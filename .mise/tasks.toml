@@ -1,0 +1,39 @@
+[install]
+description = "Install the repo's dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[setup]
+description = "Install dependencies and skill-kit, then sync (run by make setup)"
+depends = ["install"]
+run = [
+  "curl -fsSL https://raw.githubusercontent.com/omni-stove/skill-kit/main/install.sh | sh",
+  "skill-kit code sync",
+]
+
+[update]
+description = "Pull skill-kit and re-sync this repo"
+run = "skill-kit code update"
+
+[lint]
+description = "Check formatting, lint and types across the workspace (CI entry point)"
+run = ["pnpm exec biome check .", "pnpm -r typecheck"]
+
+[format]
+description = "Apply Biome formatting and safe lint fixes"
+run = "pnpm exec biome check --write ."
+
+[test]
+description = "Run every package's tests (CI entry point)"
+run = "pnpm -r test"
+
+[dev]
+description = "Start the agent Worker locally with wrangler dev"
+run = "pnpm --filter @agent/agent dev"
+
+[deploy]
+description = "Deploy the agent Worker to Cloudflare with wrangler deploy"
+run = "pnpm --filter @agent/agent deploy"
+
+[cf-typegen]
+description = "Generate the CloudflareBindings type from wrangler.jsonc"
+run = "pnpm --filter @agent/agent cf-typegen"

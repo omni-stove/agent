@@ -1,0 +1,343 @@
+# agent 設計メモ
+
+チャット（最初は Slack）のスレッドを窓口に、依頼の計画 → 未決の点の確認 → GitHub Issue への起票 → 実装の見守りまでを
+会話の形で束ねる agent。slack-pipeline を置き換える。
+
+## 前提: 既存の仕組み
+
+| repo                        | 役割                                                                                                                                                                                                                                            | この agent との関係                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `omni-stove/.github`        | `issue-worker.yml`（ラベル `bug` / `implementation` / `prototype` / `security` で起動し、エージェントが編集して PR にする）、CI Gate（レビュー・自動修正・自動マージ）、`unblock.yml`（blocked by が閉じたら待っていた Issue にラベルを付ける） | **実行エンジン。そのまま使う**                                                                         |
+| `omni-stove/skill-kit`      | `shared/skills/delegate`: 手元でタスクを分割し、親 + 子 Issue（依存は blocked by、最後に `manual`）を起票する                                                                                                                                   | **分割のロジックを planner に流用する**（`create.sh` / `parent.sh` / `report.sh` / `similar.sh`）      |
+| `omni-stove/slack-pipeline` | Slack → Issue 起票、GitHub / CI → Slack 通知（Cloudflare Workers + D1 + KV + Queues）                                                                                                                                                           | **置き換え対象。** 流用候補: Slack の署名検証、スレッド URL の要約、Notion 連携、GitHub webhook の処理 |
+
+方針: **会話の主導権は LLM、実行はラベルと決まった手順の step。**
+LLM が決めるのは「どの tool を、いつ呼ぶか」だけ。ブランチや PR の整形は `.github` の step が持つ。
+
+## 流れ
+
+```
+依頼 + 判断材料（Slack スレッド / Google / Notion の URL）
+   ▼
+判断材料を依頼者の権限で取得し、原文をそのまま保存（スナップショット）
+   ▼
+planner（Actions。workflow_dispatch）がコードと判断材料の原文を読み、分割案と未決の点（選択肢 + 推奨案）を返す
+   ├─ 未決の点なし ─────────────────────────┐
+   └─ 未決の点あり ─▶ 質問カードを出す        │
+         ├─ ボタン / 自由入力で回答 ─────────┤
+         └─ 回答が無い ─▶ リマインダー（回答まで起票しない）
+                                              ▼
+GitHub に起票し、スレッドに「こう進めます」と要約 + 親 Issue のリンクを出す
+   ├─ 1件 ：親 Issue に bug などのラベル
+   └─ 複数：親 + 子 Issue + manual Issue
+   ▼
+issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
+   └─ needs_decision ─▶ スレッドで選択 ─▶ 再開
+   ▼
+子が全部 close ─▶ manual Issue をユーザーへ ─▶ 親を close
+```
+
+## 決定事項
+
+### 1. ユーザーが決めるのは「何を作るか」。分割の仕方は agent に任せる
+
+- 分割の承認は取らない。分割案はスレッドに要約と親 Issue へのリンクを出すだけ
+- ユーザーに返すのは次の3つ:
+  - 依頼の解釈と完了条件（大きい依頼で読み違えると手戻りが大きい）
+  - 仕様上の未決の点（planner がコードを読んで初めて分かる分かれ道）
+  - ユーザーにしかできない作業（manual Issue の中身。承認ではなく予告）
+- 未決の点が無ければ、依頼の大小にかかわらず即座に起票する
+
+### 2. 未決の点はボタンで答え、自由入力は LLM が解釈する
+
+- planner は未決の点ごとに選択肢と推奨案を出す。agent はそれを質問カードにする
+
+  ```
+  ❓ 既存の通知設定画面はどうしますか？
+     [A: 置き換える（推奨）] [B: 並べて残す] [任せる]
+     ※ 別の案があればスレッドに返信してください
+  [ 残りは全部任せる ]
+  ```
+- ボタン: 値に「質問 ID + 選択肢 ID」を入れ、押されたら回答を DB に書くだけ（LLM を通さない）
+- 「任せる」は推奨案を選んだのと同じ扱い。`decided_by` には「agent に任せた」と残す
+- 自由入力: 選択肢に収まらない返信だけ LLM が受け、`answer_question(question_id, option | custom_text)` で構造化して記録する。
+  記録したら「B（古い画面は設定から隠す）で進めます」と1行返す
+- 依頼の時点で「全部任せる」も選べる（投稿のボタン、または「全部任せて」と書く）。このときは質問を出さずに推奨案で進める
+- 全部の質問に回答がそろったら起票に進む
+- 回答が来ないときはリマインダーを送る。人間の回答（「任せる」を含む）が無い限り起票しない
+- 回答は親 Issue に「決めたこと」として書き出し、worker はそれを前提に実装する
+
+### 3. 下書きは回答待ちの間だけ agent 側の DB に持つ
+
+- GitHub への起票は未決の点がそろってから。親 Issue もこのとき作る
+- planner の入力は agent から受け取る。agent が `workflow_dispatch` で draft ID を渡し、
+  planner は agent の API から入力を取り、結果を webhook で返す
+- 回答を反映して作り直すときは、前回の調査結果（読んだファイル、変更ファイルの見立て）を DB から planner に渡す
+- 判断材料は原文のまま planner に渡す（agent 側で要約しない。要約は planner が計画の中で1回だけ行う）
+  - planner は agent の API から原文を取得し、checkout の中のコミットしない作業用ディレクトリに置いて読む（PDF・画像もそのまま）
+  - 原文の分はプロンプトキャッシュが効く渡し方にする（質問の往復で planner を再実行するたびに読み込むため）
+  - 大きすぎる資料は上限で切り、「この範囲だけ渡します」とスレッドで伝える
+- planner の出力の「決めたこと」「前提にした制約」を親 Issue に書く。public な repo ではリンクだけにし、
+  worker も planner と同じ経路で原文を取得できるようにする
+
+### 4. planner は GitHub Actions で動かす
+
+- 理由: repo の checkout が要る。`.github` の `agent-run` と secrets が使える。delegate のスクリプトは `gh` だけで動く。
+  調べる環境と実装する環境（issue-worker）が同じになる
+- 弱いところ: 起動に数十秒〜1分かかり、質問の往復ごとに新しい run になる
+- 速さは問題になってから対処する。そのときは planner の実行時間を「runner の起動と checkout / コードの探索 / 往復のやり直し」に分けて測り、効く順に:
+  1. 環境を温めたままにする（clone 済みのコンテナを保持、往復の間はセッションを生かす）。Cloudflare の Sandbox / Containers、self-hosted runner、Managed Agents
+  2. repo の地図（構成・責務・入口・機能とファイルの対応）を main への push ごとに生成し、planner が最初に読む
+  3. planner の実行中に、Haiku が地図だけを見て速報を返す
+  4. 小さい依頼は effort を下げる。Opus 5.5 の fast mode（出力最大 2.5 倍速、料金 2 倍）
+- コード RAG は計画には使わない（取りこぼしがそのまま分割の誤りになる）。会話での「どこで実装されてる？」への回答には向く
+
+### 5. 止まったときは重要な判断だけユーザーに投げ返す
+
+- 自動で処理する: 機械的なコンフリクト（lockfile・生成物・他の行に触れない変更）、lint / 型の修正、再試行で直る失敗
+- 投げ返す:
+  - 同じ処理を両側が別の意図で変えているコンフリクト
+  - テストを消すか期待値を変えないと通らない（デグレの疑い）
+  - 子 Issue 同士の仕様の食い違い
+  - 自動修正を規定回数やっても直らない（`autofix_given_up`）
+- 判断が要るかは worker 自身に申告させる。`agent-run` の出力に `needs_decision: { reason, options[] }` を足す
+  （`actions/agent-run/validate-json-schema.jq` で検証している出力の拡張）
+- agent はスレッドに選択肢をボタンで出し（2 と同じカード）、選ばれた内容を Issue にコメントしてラベルを付け直して再開させる
+- 回答が来ないときはリマインダーを送り、回答があるまで再開しない
+
+### 6. 小さい依頼は子を持たない
+
+- planner が 1件で済むと判断したら、親 Issue をラベル付きで作るだけ
+
+### 7. 実行基盤は Cloudflare Agents（Workers + Durable Objects）
+
+- Chat SDK は `agents/chat-sdk` で Agent の中で動かす
+  （https://developers.cloudflare.com/agents/agent-class/communication-channels/chat-sdk/ ）
+  - `createChatSdkState()` を Chat SDK の `state` に渡すと、購読・ロック・重複排除・コールバック token などを
+    Durable Object の SQLite に保存する（sub-agent `ChatSdkStateAgent`。キーの先頭2区切り = プラットフォーム + チャンネルで分割）
+  - 親の Agent が `Chat` のインスタンスを持ち、webhook の受け口になる
+  - 連続投稿は `concurrency: { strategy: "burst", debounceMs }` でまとめる（slack-pipeline の `debounce_timers` の置き換え）
+- 必要な設定: `compatibility_flags = ["nodejs_compat"]`、新しい `compatibility_date`、親 Agent の Durable Object binding と
+  `new_sqlite_classes` の migration。`ChatSdkStateAgent` は Worker のエントリから re-export する
+- Agent はイベントで起き、状態は SQLite に残る。時間で動く処理（質問と `needs_decision` のリマインダーなど）は Agents の scheduling で書く想定
+- 参考実装: `cloudflare/agents` の `examples/chat-sdk-messenger`（Telegram）
+
+### 8. モデルの割り当て
+
+| 役割                                                  | 動く場所 | モデル                                                                      |
+| ----------------------------------------------------- | -------- | --------------------------------------------------------------------------- |
+| 会話の応答、tool の呼び分け                           | agent    | Haiku 5.5（`claude-haiku-5-5`）                                             |
+| 自由入力の回答の解釈                                  | agent    | Haiku 5.5（`answer_question` は `strict: true`）                            |
+| planner（コード調査・分割・未決の点・判断材料の読解） | Actions  | Opus 5.5（`agent-run` の tier `high`）。足りなければ `max`（Fable）と比べる |
+| worker / CI のレビュー                                | Actions  | `.github` の既定のまま（issue-worker は tier `high`）                       |
+
+- `agent-run` の tier は `resolve-model.sh` で max = Fable / high = Opus / medium = Sonnet / low = Haiku に対応し、Claude Code の alias で最新世代を指す
+- 「なぜこうした？」や `needs_decision` の状況説明で Haiku の質が足りなければ、その操作だけ Sonnet 5.5 に回す。tool ごとにモデルを差し替えられる作りにする
+- Haiku 5.5 の effort の既定は `medium`。会話の応答は `low` と比べて決める
+- Haiku 5.5 は `refusal` のサーバー側フォールバックが無い。拒否されたら「答えられませんでした」と返す
+
+## 判断材料の取り込み
+
+- 会話 LLM の tool `fetch_reference(url)` で取得する
+  - Slack: `conversations.replies`
+  - Notion: Notion API（integration を共有したページだけ）
+  - Google Docs / Sheets / Drive: Drive / Docs API。**依頼者本人の OAuth** で読む（`/connect google` で紐付け）
+- 原文をそのままスナップショットとして保存する（R2）。要点の抽出とスレッドでの確認はしない。
+  解釈のずれは planner の未決の点として上がってくる
+- 資料が更新されたら「読み直して」で取り直す
+- 依頼者が読めない資料はそこで止める
+- 外部サービスの token は agent だけが持ち、planner と worker には材料を渡す
+
+## ドキュメントの作成と書き込み
+
+agent 内で完結する経路。承認の仕組みはコード変更と共有する。
+
+### 基本方針: agent が作ったものは書ける、人が作ったものは読むだけ
+
+- 「〜を管理するシート作って」に対して、agent が自分の管理場所にファイルを作り、台帳に登録して依頼者に共有する
+- 作る場所は組織の共有ドライブ（例: `agent-managed`）。agent を管理者にする
+- 以降の「あのシート直して」は台帳から対象を解決する
+- 人が作った既存のファイルは依頼者本人の OAuth で読む。直したい場合は agent の管理場所にコピーを作って編集し、差し替えは人が行う
+
+### ファイルごとのモード
+
+- `agent-only`: 人は閲覧とコメントだけ。変更は agent 経由
+- `shared`: 人も編集できる。agent は書く前に読み直し、変更前の値を照合する
+
+### 承認
+
+| 操作                                                | 承認                                     |
+| --------------------------------------------------- | ---------------------------------------- |
+| 新規作成                                            | 不要。作ってから共有を伝える             |
+| `agent-only` の書き換え                             | 自動で適用し、「元に戻す」ボタンを付ける |
+| `shared` の書き換え、大きな構造変更（列の削除など） | 差分を見せてから承認                     |
+
+- 承認できるのは、依頼者本人かつ、そのファイルの編集権限を持つ人
+
+### 書き込みの流れ
+
+```
+変更案を作る（範囲・変更前 → 変更後）─▶ 必要ならスレッドで承認
+   ▼
+適用の直前に、対象範囲が変更前の値のままか照合
+   ├─ 一致   ─▶ batchUpdate で1回にまとめて適用
+   └─ 不一致 ─▶ 読み直して案を作り直す
+   ▼
+「元に戻す」ボタン付きで完了を通知（変更前の値は DB に保存）
+```
+
+- 数式のセルは、明示的に指示されたときだけ値で上書きする
+- 大きな変更は新しいタブやコピーに書き、差し替えは人に任せる
+- 対象: Google Sheets / Docs、Notion のページとデータベースの属性
+
+### 共有と片付け
+
+- 既定の共有先は依頼者だけ。チャンネル全体や他の人には頼まれたときに共有する
+- 共有先は組織のドメイン内に限る
+- 親 Issue が close したら、紐付くファイルをアーカイブ（閲覧のみ）にする
+
+## スレッドに投稿された資料の取り込み
+
+- agent が関わっているスレッドへの投稿から、リンクと Slack にアップロードされたファイルを検出し、台帳（`files`）に `origin: posted` として登録する
+- 登録はメタ情報（タイトル・種類・投稿者・投稿日時・元メッセージへのリンク）だけ。中身は使うときに取りに行く
+- 同じ URL は1件にまとめ、紐付くスレッドを増やす
+- 権限:
+  - 中身は、その時点で依頼した人の権限で読む。読めなければ「権限がない」と返す
+  - public な repo の親 Issue に載せるのはリンクだけ
+- Slack に直接アップロードされたファイルは保存期間の設定で消えうるので、必要なら R2 などに保存する
+- 計画への反映:
+  - 起票前（回答待ち）に資料が増えたら「資料が追加されました。案に反映しますか？」と聞く
+  - 起票後に増えたら、影響しそうな子 Issue を挙げて修正するかを聞く
+- 「やっぱり A 案で」のような決定は、最初は agent への返信やボタンで明示されたものだけを `decisions` に入れる
+
+## チャットの入出力: Chat SDK
+
+Slack 以外（Teams など）にも広げられるよう、チャットの入出力は Chat SDK（`vercel/chat`）で書く。
+最初に動かすのは Slack だけ。Teams はアダプタを足して対応する。
+
+- SDK が持つ:
+  - メンション・スレッドの受信、投稿、編集
+  - 質問カード・選択肢のボタン（カード。Slack では Block Kit、Teams では Adaptive Card に変換される）と、押されたときのイベント
+  - 各プラットフォームの署名検証
+- agent が持つ:
+  - 判断材料の取得（`fetch_reference`）。Slack スレッドの URL も取得元のひとつとして扱う。取得元は Slack / Teams（Graph API）/ Notion / Google
+  - ユーザーの紐付け（`user_links`）
+  - repo とチャンネルの紐付け。設定か DB で明示する（Teams では命名規則が使いにくいため）
+- ID: スレッドは SDK の thread ID（プラットフォームを含む文字列）、ユーザーは「プラットフォーム + ユーザー ID」で持つ
+- GitHub アダプタを使えば、Issue / PR のコメントでも同じ会話 agent と話せる（Slack で始めた依頼の続きを PR で指示する、など）
+
+## コンポーネント（案）
+
+- **会話 agent**: Cloudflare Agent。チャット（Chat SDK 経由）のイベントと GitHub / CI の webhook で起き、DB とスレッドから状況を組み立て直して tool を呼ぶ
+  - tool: `fetch_reference` / `propose_plan`（planner を起動）/ `answer_question`（自由入力の回答を記録）/
+    `file_plan`（未決の点がそろった案を起票）/
+    `read_tree`（親子ツリーと PR / CI の状態）/ `label` / `comment` / `retry` /
+    `create_file` / `propose_edit` / `apply_edit` / `revert_edit` / `list_files`
+- **planner**: `.github` に置く reusable workflow。delegate skill を CI で実行し、分割案と未決の点（選択肢 + 推奨案）を JSON で返す
+- **ボタンの処理**: Chat SDK のアクションのイベントで、回答を DB に書く。LLM を通さない
+- **リマインダー**: 回答待ちの質問と `needs_decision` に、Agents の scheduling で送る
+- **通知**: `issue-worker` / `ci-gate` / `unblock` の終わりに共通 action（`notify-agent`）で agent の webhook を呼ぶ。
+  issue-worker と planner は最初の step でも呼び、実行の開始を登録する
+- **DB**（テーブル案）
+  - 置き場所:
+    - スレッド単位の状態（`plan_drafts` / `questions` / `decisions` / `edits` など）: スレッドごとの Agent の SQLite
+    - 横断して引く情報（`threads` / `files` / `file_links` / `user_links` / `runs`、repo の対応）: D1
+    - Chat SDK の状態: `createChatSdkState()`（Durable Object の SQLite）
+  - `threads`: thread ID（Chat SDK）↔ repo ↔ 親 Issue
+  - `plan_drafts`: thread, repo, version, items(JSON), investigation(JSON。前回の調査結果), delegate_all（全部任せるか）,
+    status（waiting / filed / cancelled）
+  - `questions`: draft, question, options(JSON), recommended, answer, answered_by（ユーザー / 任された agent）, reminded_at
+  - `files`: 台帳（agent が作ったもの + 投稿されたもの）。
+    source（Sheets / Docs / Notion / Slack ファイル / Slack スレッド）, external_id, url, title, origin（agent-created / posted）,
+    mode（agent-only / shared / read-only）, purpose, schema（シートの列の定義）, posted_by, posted_at, shared_with, status（active / archived）
+  - `file_links`: file ↔ thread / 親 Issue
+  - `references`: file, thread, snapshot_key（R2 上の原文）, size, fetched_at, fetched_as（誰の権限で読んだか）
+  - `edits`: file, range, before, after, status（proposed / applied / reverted）, approved_by, applied_at
+  - `decisions`: issue / PR / thread, reason, options, chosen, decided_by
+  - `user_links`: 登録ユーザー。プラットフォーム + ユーザー ID ↔ GitHub login ↔ Google OAuth token
+  - `runs`: 実行中の planner / issue-worker。repo, issue, workflow run ID, started_at, finished_at, status
+  - `posted_by` / `approved_by` / `decided_by` も「プラットフォーム + ユーザー ID」
+
+## セキュリティ
+
+- secrets はスクリプト（決まった手順の step）の中だけで使い、LLM の実行環境に置かない
+- 外部の資料から仕込まれた実装は CI Gate のレビューが差分として検知する。追加の対策は入れない
+- 会話 agent の tool は既存の制約で十分（共有先は組織のドメイン内、`shared` の書き換えは承認、起票は人間の回答後）
+- 確認: issue-worker の `allowed-tools` に `Bash(gh:*)` / `Bash(cat:*)` があり、LLM の環境に GitHub token や API キーが見えている可能性がある。
+  `agent-run` の `tool-policy.sh` で防いでいるかを planner を作るときに確認する
+
+## 運用の決定事項
+
+### 依頼できる人は登録制
+
+- agent にユーザーを登録し、登録された人だけが依頼・質問への回答・manual Issue の close をできる
+- 登録時に GitHub アカウントを紐付ける（`user_links`）
+
+### 並行する依頼の衝突は起票前に照合する
+
+- 起票前に、進行中の Issue と open な PR の変更ファイルを照合する（`similar.sh` の拡張）
+- 重なれば blocked by を張るか、ユーザーに知らせる
+
+### 途中での中止・方針変更
+
+- 中止: 未着手の子 Issue を閉じ、作業中の PR を draft に戻す
+- 方針変更: 残りの子 Issue だけ計画し直す
+
+### 取りこぼしの回復: 実行中の登録 + 実行中があるときだけ定期照合
+
+- issue-worker（と planner）の最初の step で agent に「実行を開始した」を送り、終わりの `notify-agent` で「終わった」を送る
+- agent は実行中の一覧（`runs`）を持ち、1件以上あるときだけ定期照合を schedule する。0件になったら止める
+- 定期照合で拾うもの:
+  - 開始したのに終わりの通知が来ない run（GitHub の run の状態を見て、失敗ならスレッドに知らせる）
+  - 起票してラベルを付けたのに、一定時間たっても開始の通知が来ない Issue（workflow が起動していない）
+  - Issue / PR の状態と DB のずれ
+
+### 完了の定義
+
+- manual 以外の子 Issue（子なしなら親 Issue）がすべて merge で閉じたら、実装は完了
+- 完了したら manual Issue をユーザーに渡す。manual Issue は Slack のボタンからも閉じられる
+- manual Issue が閉じたら親 Issue を閉じる
+
+### slack-pipeline から引き継ぐ範囲を棚卸しする
+
+- Sentry のアラートの Issue 化、Notion からの起票、レビュー待ちのリマインド、リリースの通知を使っているかを確認し、移すものを決める
+
+## 機能の候補
+
+優先度高:
+
+- **進捗を1つのメッセージで見せる**: スレッドの先頭のメッセージを書き換えて
+  「#12 完了 / #13 作業中 / #14 は #12 待ち / あなたの番: なし」を出す
+- **自分待ちの一覧**: 自分の回答待ちの質問と、自分がやる manual Issue を DM やホーム画面に集める
+- **プレビューでの確認**: PR のプレビュー URL と子 Issue の「確認方法」を並べ、確認できたら押すボタンを付ける
+
+あると便利:
+
+- **「なぜこうした？」に答える**: PR の差分・`decisions`・Issue を読んで、スレッドで設計判断を説明する
+- **手元に引き取る**: 「手元でやる」ボタンで子 Issue をワーカーから外し、手元で Claude Code を開くコマンドを返す（delegate の `ISSUE_WORKER=off` と同じ考え方）
+- **よく選ばれる回答を覚える**: 同じ repo で毎回同じ選択肢が選ばれるなら、repo の文脈ファイルに規約として足す PR を提案する
+- **依頼ごとのコスト**: planner と worker の実行時間やトークンを集計し、完了時に添える
+
+## 未確認・未決
+
+- `.github` の `agent-run.yml` / `agent-fix.yml` は未読。planner をその上に乗せられるかはここ次第
+- slack-pipeline の `/custom/webhook` の呼び出し元（`.github` には無かった）
+- webhook をどの Agent インスタンスに振り分けるか（親 1つで受けてスレッドごとの Agent に渡すか）。`examples/chat-sdk-messenger` で確認する
+- `agents/chat-sdk` で Slack アダプタが動くか（ドキュメントの例は Telegram だけ）
+- Agents の scheduling の仕様（ページ未読）
+- Teams の導入の手間（Azure の Bot 登録、Entra のアプリ登録）
+- repo とチャンネルの紐付け方（設定か DB で明示する方向）
+- 登録の方法（管理者がコマンドで登録するか、本人が申請して管理者が承認するか）
+- 登録された人のうち、質問に回答できるのは依頼者だけか、登録者なら誰でもか
+- 定期照合の間隔と、「開始の通知が来ない」とみなすまでの時間
+- リマインダーの間隔と回数、打ち切るか
+- Google の書き込みの主体: agent 専用アカウント + 共有ドライブ（案）だけか、依頼者の OAuth（`drive.file`）も許すか
+- Slack にアップロードされたファイルの保存範囲（全部か、使ったものだけか）
+
+## 最初の一歩
+
+1. `agent-run.yml` を読み、planner workflow（delegate を CI で実行し、案を JSON で返す）を作る
+2. 会話 agent の最小構成（Cloudflare Agents + Chat SDK + Slack アダプタ。`examples/chat-sdk-messenger` を下敷きにする）: スレッド → planner 起動 → 質問カード → 回答がそろったら起票
+3. 通知と `needs_decision` を足す
+4. 判断材料の取り込み（Slack → Notion → Google の順）と、スレッドに投稿された資料の台帳への登録
+5. ドキュメントの作成と書き込み（agent が作ったファイルから始める）
