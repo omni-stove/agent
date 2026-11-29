@@ -16,7 +16,7 @@ run = "skill-kit code update"
 
 [lint]
 description = "Check formatting, lint and types across the workspace (CI entry point)"
-run = ["pnpm exec biome check .", "pnpm -r typecheck"]
+run = ["pnpm lint", "pnpm typecheck"]
 
 [format]
 description = "Apply Biome formatting and safe lint fixes"
@@ -24,7 +24,7 @@ run = "pnpm exec biome check --write ."
 
 [test]
 description = "Run every package's tests (CI entry point)"
-run = "pnpm -r test"
+run = "pnpm test"
 
 [dev]
 description = "Start the agent Worker locally with wrangler dev"

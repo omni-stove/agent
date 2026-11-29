@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  precheck:
+    uses: omni-stove/.github/.github/workflows/precheck.yml@main
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+
+  checks:
+    needs: precheck
+    if: needs.precheck.outputs.review == 'true'
+    uses: omni-stove/.github/.github/workflows/ci.yml@main
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    with:
+      run-review: true
+      review-provider: "claude"
+      review-allowed-bots: "omni-stove-agent" # 公開リポジトリでは外部 App の PR でもレビューが起動してしまうため、PR を作る自前の App だけにする
+    secrets: inherit
+
+  lint:
+    needs: precheck
+    if: needs.precheck.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup pnpm & Node.js
+        uses: omni-stove/.github/actions/setup-pnpm-node@main
+        with:
+          node-version: "26"
+          frozen-lockfile: false
+
+      - name: Hand the regenerated lockfile to CI Gate
+        uses: omni-stove/.github/actions/regen-diff@main
+        with:
+          pathspec: pnpm-lock.yaml
+
+      - name: Lint
+        run: "pnpm lint"
+
+      - name: Type check
+        run: "pnpm typecheck"
+
+  test:
+    needs: precheck
+    if: needs.precheck.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup pnpm & Node.js
+        uses: omni-stove/.github/actions/setup-pnpm-node@main
+        with:
+          node-version: "26"
+
+      - name: Test
+        run: "pnpm test"
+
+  ci:
+    needs: [precheck, checks, lint, test]
+    if: always()
+    uses: omni-stove/.github/.github/workflows/ci-gate.yml@main
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+    with:
+      results: ${{ toJSON(needs) }}
+      conflicted: ${{ needs.precheck.outputs.conflicted }}
+      review-comments: ${{ needs.checks.outputs.review-comments }}
+      review-result: ${{ needs.checks.outputs.review-result }}
+      run-fix: true
+      run-merge: true
+      fix-provider: "claude"
+    secrets: inherit
