@@ -32,7 +32,8 @@ function setup(routes: Record<string, FakeResponse | FakeResponse[]>) {
 			path: r.path,
 			...(r.body === undefined ? {} : { body: r.body }),
 		}));
-	const authorizations = () => operations().map((r) => r.headers.Authorization);
+	const authorizations = () =>
+		operations().map((r) => r.headers.Authorization);
 	return { github, client, apiRequests, authorizations };
 }
 
@@ -71,10 +72,7 @@ describe("GitHubClient", () => {
 		expect(
 			github.requests.filter((r) => r.path.endsWith("/access_tokens")),
 		).toHaveLength(1);
-		expect(authorizations()).toEqual([
-			"token ghs_1",
-			"token ghs_1",
-		]);
+		expect(authorizations()).toEqual(["token ghs_1", "token ghs_1"]);
 	});
 
 	it("401 が返ったらトークンを捨て、次の操作では取り直す", async () => {
@@ -154,7 +152,9 @@ describe("GitHubClient", () => {
 			client.removeLabel({ repo: "acme/app", issue: 99, label: "planning" }),
 		);
 		expect(error.status).toBe(404);
-		expect(error.reason).toMatch(/^#99 からのラベル planning の削除に失敗しました: /);
+		expect(error.reason).toMatch(
+			/^#99 からのラベル planning の削除に失敗しました: /,
+		);
 	});
 
 	it("利用上限と GitHub 側の障害と接続の失敗は、それと分かる理由にする", async () => {
@@ -165,7 +165,9 @@ describe("GitHubClient", () => {
 					body: { message: "API rate limit exceeded" },
 					headers: {
 						"x-ratelimit-remaining": "0",
-						"x-ratelimit-reset": String(Date.parse("2026-11-30T01:00:00Z") / 1000),
+						"x-ratelimit-reset": String(
+							Date.parse("2026-11-30T01:00:00Z") / 1000,
+						),
 					},
 				},
 				{ status: 502, body: null },
@@ -234,7 +236,10 @@ describe("GitHubClient", () => {
 			title: "C1 を acme/app に紐付ける",
 			body: "スレッドでの依頼",
 			files: [
-				{ path: "apps/agent/config/channels.json", content: '{"channels":[]}\n' },
+				{
+					path: "apps/agent/config/channels.json",
+					content: '{"channels":[]}\n',
+				},
 			],
 		} as const;
 
@@ -311,7 +316,9 @@ describe("GitHubClient", () => {
 					status: 422,
 					body: {
 						message: "Validation Failed",
-						errors: [{ message: "No commits between main and agent/channel-C1" }],
+						errors: [
+							{ message: "No commits between main and agent/channel-C1" },
+						],
 					},
 				},
 				"DELETE /repos/acme/agent/git/refs/heads/agent/channel-C1": {
@@ -365,7 +372,9 @@ describe("openParentIssue / replan", () => {
 		const { client, apiRequests } = setup({
 			"POST /repos/acme/app/issues/12/comments": {
 				status: 201,
-				body: { html_url: "https://github.com/acme/app/issues/12#issuecomment-9" },
+				body: {
+					html_url: "https://github.com/acme/app/issues/12#issuecomment-9",
+				},
 			},
 			"DELETE /repos/acme/app/issues/12/labels/planning": {
 				status: 200,

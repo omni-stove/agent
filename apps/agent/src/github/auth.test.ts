@@ -1,6 +1,6 @@
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { InstallationTokens, createAppJwt, importAppPrivateKey } from "./auth";
+import { createAppJwt, importAppPrivateKey, InstallationTokens } from "./auth";
 import { GitHubError } from "./errors";
 import { API_URL, fakeGitHub, generateAppKey } from "./fake-github.test-helper";
 
