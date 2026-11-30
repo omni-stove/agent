@@ -418,7 +418,6 @@ describe("Slack のスレッドから起票まで", () => {
 			text(`計画しています: ${PARENT_URL}`),
 		]);
 
-		// 1. A signed mention files the request as a parent issue labelled planning.
 		const mentioned = await t.mention(ALICE, "通知設定の画面を作り直したい");
 		expect(mentioned.status).toBe(200);
 		await t.slack.settled();
@@ -443,7 +442,6 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(texts(t.slack.outbound)).toEqual([`計画しています: ${PARENT_URL}`]);
 		expect(t.request()).toMatchObject({ issueNumber: 12, status: "planning" });
 
-		// 2. The planner's result with questions puts the summary and the card in the thread.
 		const asked = await t.planner(withQuestions);
 		expect(asked.status).toBe(200);
 		expect(await asked.json()).toEqual({ status: "delivered" });
@@ -454,7 +452,6 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(t.request()?.status).toBe("waiting");
 		const posted = currentCard(t.slack.outbound);
 
-		// 3. An unregistered user's press is refused to them alone.
 		await t.press(
 			MALLORY,
 			posted.messageId,
@@ -467,7 +464,6 @@ describe("Slack のスレッドから起票まで", () => {
 		});
 		expect(currentCard(t.slack.outbound).card).toBe(posted.card);
 
-		// 4. A registered user's option is recorded without GitHub; the card shows it.
 		await t.press(
 			ALICE,
 			posted.messageId,
@@ -478,8 +474,6 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(cardTexts(afterFirst)).toContain(`✅ 並べて残す（<@${ALICE}>）`);
 		expect(t.gitHubOperations()).toHaveLength(1);
 
-		// 5. 「残りは全部任せる」 completes the answers: they are commented on the parent issue and planning is
-		// put on again.
 		await t.press(
 			ALICE,
 			posted.messageId,
@@ -506,7 +500,6 @@ describe("Slack のスレッドから起票まで", () => {
 		);
 		expect(t.request()?.status).toBe("planning");
 
-		// 6. The planner's result with the filed issues lists them in the thread.
 		const done = await t.planner(filed);
 		expect(done.status).toBe(200);
 		const summary = texts(t.slack.outbound).at(-1);
