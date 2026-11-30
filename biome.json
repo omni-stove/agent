@@ -28,6 +28,16 @@
 			"quoteStyle": "double"
 		}
 	},
+	"overrides": [
+		{
+			"includes": ["apps/agent/config/channels.json"],
+			"json": {
+				"formatter": {
+					"lineWidth": 320
+				}
+			}
+		}
+	],
 	"assist": {
 		"enabled": true,
 		"actions": {
