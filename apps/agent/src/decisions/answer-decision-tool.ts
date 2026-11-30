@@ -62,8 +62,7 @@ export function answerDecisionTool(
 			properties: {
 				decision_id: {
 					type: "integer",
-					description:
-						"The decision's integer ID, as shown in open_decisions.",
+					description: "The decision's integer ID, as shown in open_decisions.",
 				},
 				option_id: {
 					type: ["string", "null"],
