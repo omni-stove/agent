@@ -271,10 +271,7 @@ describe("SourceReferenceReader", () => {
 describe("D1ReferenceLedger", () => {
 	function setup() {
 		const { db, sqlite } = fakeD1();
-		const objects = new Map<
-			string,
-			{ body: unknown; contentType?: string }
-		>();
+		const objects = new Map<string, { body: unknown; contentType?: string }>();
 		let nextId = 0;
 		const ledger = new D1ReferenceLedger({
 			db,
