@@ -75,7 +75,7 @@ export async function readSignedJson(input: {
 		};
 	}
 	try {
-		const decoder = new TextDecoder("utf-8", { fatal: true });
+		const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 		return { ok: true, value: JSON.parse(decoder.decode(body)) };
 	} catch {
 		return { ok: false, status: 400, error: "the body is not UTF-8 JSON" };
