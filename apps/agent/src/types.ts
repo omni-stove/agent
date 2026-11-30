@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { AgentNotify } from "./notify/types";
 import type { PlannerResult } from "./planner/types";
 
 /**
@@ -18,7 +19,10 @@ export interface Env extends CloudflareBindings {
 	AGENT_GH_APP_PRIVATE_KEY: string;
 	/** Bearer token the planner sends to `GET /api/planner/references` and the download URLs it returns. */
 	AGENT_API_TOKEN: string;
-	/** HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`. */
+	/**
+	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature` and the notification webhook's
+	 * `X-Agent-Signature`.
+	 */
 	AGENT_WEBHOOK_SECRET: string;
 	/**
 	 * The users registered before anyone can register others, as comma-separated `platform:userId=githubLogin`
@@ -264,6 +268,222 @@ export interface QuestionLog {
 	}): QuestionRecord;
 	/** Returns the request's questions in the planner's order. */
 	list(requestId: number): QuestionRecord[];
+}
+
+/** A workflow that notifies the agent, as in agent-notify.schema.json. */
+export type NotifyWorkflow = AgentNotify["workflow"];
+
+/** What a `needs_decision` notification asks the user to decide. */
+export type NeedsDecision = NonNullable<AgentNotify["needs_decision"]>;
+
+/** One choice of a {@link NeedsDecision}. */
+export type DecisionOption = NeedsDecision["options"][number];
+
+/**
+ * An answer to a {@link NeedsDecision}, in the same forms as a {@link QuestionAnswer}. `delegated` is only
+ * possible when the decision has a recommendation.
+ */
+export type DecisionAnswer = QuestionAnswer;
+
+/** A `needs_decision` ask with its answer, as stored in the thread Agent's `decisions` table. */
+export interface DecisionRecord {
+	id: number;
+	/** The request whose issue it is; its requester is the one reminded. */
+	requestId: number;
+	repo: RepoName;
+	issueNumber: number;
+	/** The PR the worker opened; the decision is commented there when present, else on the issue. */
+	prNumber: number | null;
+	/** The run that asked. A thread holds one decision per run. */
+	runId: string;
+	reason: string;
+	options: DecisionOption[];
+	/** `null` when the worker recommended nothing; the card then has no "任せる". */
+	recommended: string | null;
+	/** Removed from and re-added to the issue once decided, which resumes the worker. */
+	resumeLabel: string;
+	/** Unix epoch milliseconds. */
+	askedAt: number;
+	/** The chat message ID of the decision's card; `null` until it has been posted. */
+	cardMessageId: string | null;
+	/** Reminders sent so far for this decision. */
+	remindersSent: number;
+	answer: {
+		/** The chosen option; for a delegated answer, the recommended one. `null` for a free-text answer. */
+		optionId: string | null;
+		/** The free-text answer; `null` when an option was chosen. */
+		text: string | null;
+		decidedBy: ChatUser;
+		/** The user left this decision to the agent. */
+		delegated: boolean;
+		/** Unix epoch milliseconds. */
+		decidedAt: number;
+	} | null;
+}
+
+/**
+ * Records `needs_decision` asks and their answers in the thread Agent's SQLite (`decisions`).
+ *
+ * Synchronous, like {@link QuestionLog}, so that a caller can check whether a decision is still open and write
+ * its answer without another event of the thread running in between.
+ */
+export interface DecisionLog {
+	/**
+	 * Stores the ask of run `runId` and returns it. If the run's ask is already stored (the notification was
+	 * delivered twice), returns the stored one unchanged.
+	 *
+	 * @throws If the options are empty, option IDs repeat, or the recommendation is not one of the options.
+	 */
+	record(input: {
+		requestId: number;
+		repo: RepoName;
+		issueNumber: number;
+		prNumber: number | null;
+		runId: string;
+		decision: NeedsDecision;
+	}): DecisionRecord;
+	/**
+	 * Records `answer` by `decidedBy` and returns the stored decision. Only an open decision can be answered,
+	 * since answering resumes the worker.
+	 *
+	 * @throws If the decision does not exist or is already decided, `optionId` is not one of its options, the
+	 *   text is blank, or it is delegated without a recommendation.
+	 */
+	decide(input: {
+		id: number;
+		answer: DecisionAnswer;
+		decidedBy: ChatUser;
+	}): DecisionRecord;
+	/** Remembers the chat message of the decision's card, so that it can be redrawn once decided. */
+	rememberCard(id: number, messageId: string): void;
+	/** Counts one more reminder sent for the decision and returns it. */
+	noteReminder(id: number): DecisionRecord;
+	/** Returns the decision, or `null` if there is none with that ID. */
+	find(id: number): DecisionRecord | null;
+	/** Returns the decisions not answered yet, oldest first. */
+	open(): DecisionRecord[];
+}
+
+/** A workflow whose runs are tracked from labelling to finish: only these send `run_started`. */
+export type RunWorkflow = Extract<NotifyWorkflow, "planner" | "issue-worker">;
+
+/**
+ * Where a tracked run is.
+ *
+ * - `expected`: the agent labelled the issue and waits for the run to start.
+ * - `running`: `run_started` arrived.
+ * - `finished`: `run_finished` arrived, or the reconciliation found the run over on GitHub.
+ */
+export type RunStatus = "expected" | "running" | "finished";
+
+/** A planner or issue-worker run, as stored in D1's `runs`. */
+export interface RunRecord {
+	id: number;
+	repo: RepoName;
+	issueNumber: number;
+	workflow: RunWorkflow;
+	/** GitHub Actions' run ID; `null` while `expected`. */
+	runId: string | null;
+	status: RunStatus;
+	/** Unix epoch milliseconds. `null` for a run started by a label the agent did not set. */
+	labeledAt: number | null;
+	/** Unix epoch milliseconds. `null` until started, and for a finished run whose `run_started` was lost. */
+	startedAt: number | null;
+	/** Unix epoch milliseconds. `null` until finished. */
+	finishedAt: number | null;
+}
+
+/**
+ * The ledger of planner and issue-worker runs in D1's `runs`, which decides whether the reconciliation has to
+ * run. Every write is idempotent, as notifications may be delivered more than once and out of order.
+ */
+export interface RunLedger {
+	/**
+	 * Records that the agent labelled `repo`#`issueNumber` and waits for `workflow` to start. An issue already
+	 * waiting for the same workflow keeps its row with `labeledAt` moved to now.
+	 */
+	expect(input: {
+		repo: RepoName;
+		issueNumber: number;
+		workflow: RunWorkflow;
+	}): Promise<RunRecord>;
+	/**
+	 * Records `run_started` of `runId`: the issue's `expected` row for the workflow becomes `running`, or a new
+	 * `running` row is made if there is none. A run already started or finished is returned unchanged.
+	 */
+	start(input: {
+		repo: RepoName;
+		issueNumber: number;
+		workflow: RunWorkflow;
+		runId: string;
+	}): Promise<RunRecord>;
+	/**
+	 * Records the end of `runId` (`run_finished`, or found over by the reconciliation). A run whose start was
+	 * not recorded is matched to the issue's `expected` row, or made `finished` directly.
+	 */
+	finish(input: {
+		repo: RepoName;
+		issueNumber: number;
+		workflow: RunWorkflow;
+		runId: string;
+	}): Promise<RunRecord>;
+	/** Returns the runs that are `expected` or `running`, oldest first. The reconciliation stops when empty. */
+	active(): Promise<RunRecord[]>;
+}
+
+/** Which issue of a request an issue is. */
+export type IssueKind =
+	/** The request's parent issue, labelled itself when the plan has no children. */
+	| "parent"
+	| "child"
+	/** The child left to the user, handed over when every other child is closed. */
+	| "manual";
+
+/** The thread an issue belongs to, found from D1's `issue_links` (children) or `threads` (parent). */
+export interface IssueThreadLink {
+	repo: RepoName;
+	issueNumber: number;
+	/** The Chat SDK thread ID. */
+	threadId: string;
+	/** The request's parent issue; the issue itself when `kind` is `parent`. */
+	parentIssueNumber: number;
+	kind: IssueKind;
+}
+
+/** Finds the thread a notification's issue belongs to, and records the children when the planner files them. */
+export interface IssueThreadLookup {
+	/**
+	 * Records the issues filed for `parentIssueNumber` in `threadId`. An issue already linked is moved to
+	 * the new thread and parent, so that a re-plan that adopts an existing issue takes it over.
+	 */
+	link(input: {
+		threadId: string;
+		repo: RepoName;
+		parentIssueNumber: number;
+		issues: readonly { issueNumber: number; kind: "child" | "manual" }[];
+	}): Promise<void>;
+	/**
+	 * Returns the thread of `repo`#`issueNumber`, matching `repo` case-insensitively: a linked child or
+	 * manual issue, or else a parent issue in `threads`. `null` if the agent did not file the issue.
+	 */
+	find(input: {
+		repo: string;
+		issueNumber: number;
+	}): Promise<IssueThreadLink | null>;
+	/** Returns the children and the manual issue of a parent, in issue number order. */
+	children(input: {
+		repo: string;
+		parentIssueNumber: number;
+	}): Promise<IssueThreadLink[]>;
+}
+
+/** Hands a notification to the Agent of the thread its issue belongs to. */
+export interface NotificationReceiver {
+	/**
+	 * Delivers `notification` about `issue` to the thread `issue.threadId`. Resolves once the thread has taken
+	 * it; a rejection makes the notification webhook answer 500 so that the sender can retry.
+	 */
+	receive(issue: IssueThreadLink, notification: AgentNotify): Promise<void>;
 }
 
 /** A Claude model ID such as `claude-haiku-5-5`. */

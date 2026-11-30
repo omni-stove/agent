@@ -1,13 +1,12 @@
 import { Hono } from "hono";
 import { D1ThreadDirectory } from "../conversation/thread-directory";
 import type { Env } from "../types";
+import { verifyWebhookSignature } from "../webhook-signature";
 import type { PlannerWebhook } from "./types";
 import { parsePlannerWebhook } from "./validate";
 
 /** Where planner.yml posts its result (its `webhook-url`). */
 export const PLANNER_WEBHOOK_PATH = "/webhooks/planner";
-
-const SIGNATURE = /^sha256=([0-9a-f]{64})$/i;
 
 /** Hands a planner result to the Agent of the thread whose request it is. */
 export interface PlannerResultReceiver {
@@ -49,13 +48,12 @@ export function plannerWebhook(
 		}
 		// The signature covers the bytes as sent, so the body is read raw and only parsed once it is verified.
 		const body = new Uint8Array(await c.req.arrayBuffer());
-		const signature = SIGNATURE.exec(
-			c.req.header("X-Planner-Signature")?.trim() ?? "",
-		);
-		if (
-			signature === null ||
-			!(await signatureMatches(secret, body, signature[1]))
-		) {
+		const verified = await verifyWebhookSignature({
+			secret,
+			signature: c.req.header("X-Planner-Signature"),
+			body,
+		});
+		if (!verified) {
 			return c.json({ error: "missing or invalid X-Planner-Signature" }, 401);
 		}
 
@@ -102,29 +100,4 @@ export function plannerWebhook(
 	});
 
 	return webhook;
-}
-
-/**
- * Verifies a hex HMAC-SHA256 of `body` keyed with `secret`.
- *
- * `crypto.subtle.verify` is used instead of computing the HMAC and comparing strings, because it compares
- * in constant time.
- */
-async function signatureMatches(
-	secret: string,
-	body: Uint8Array,
-	hex: string,
-): Promise<boolean> {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["verify"],
-	);
-	const expected = new Uint8Array(hex.length / 2);
-	for (let index = 0; index < expected.length; index++) {
-		expected[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
-	}
-	return crypto.subtle.verify("HMAC", key, expected, body);
 }

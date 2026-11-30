@@ -1,0 +1,41 @@
+const SIGNATURE = /^sha256=([0-9a-f]{64})$/i;
+
+/**
+ * Verifies the signature that omni-stove/.github's workflows put on their webhooks to the agent: a header value
+ * `sha256=<hex HMAC-SHA256 of the raw body>` keyed with `AGENT_WEBHOOK_SECRET`. The planner sends it as
+ * `X-Planner-Signature`, the other workflows' notifications as `X-Agent-Signature`.
+ *
+ * Call it before parsing the body, with the bytes as received: the HMAC covers them, not a re-serialization.
+ *
+ * @param input `secret` the key; `signature` the header value as received (`undefined` if absent); `body` the
+ *   raw body.
+ * @returns Whether the signature is well-formed and matches. An empty `secret` never verifies, because HMAC
+ *   accepts an empty key and anyone could then sign with it.
+ */
+export async function verifyWebhookSignature(input: {
+	secret: string;
+	signature: string | undefined;
+	body: Uint8Array;
+}): Promise<boolean> {
+	if (input.secret === "") {
+		return false;
+	}
+	const signature = SIGNATURE.exec(input.signature?.trim() ?? "");
+	if (signature === null) {
+		return false;
+	}
+	const hex = signature[1];
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(input.secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["verify"],
+	);
+	const expected = new Uint8Array(hex.length / 2);
+	for (let index = 0; index < expected.length; index++) {
+		expected[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+	}
+	// crypto.subtle.verify compares in constant time; comparing hex strings would not.
+	return crypto.subtle.verify("HMAC", key, expected, input.body);
+}

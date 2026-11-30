@@ -158,4 +158,110 @@ describe("スレッドのスキーマ", () => {
 			);
 		expect(objectOptions).toThrow(/CHECK/);
 	});
+
+	it("質問の送ったリマインダーの回数は0から数える", () => {
+		insertQuestion(insertRequest("waiting"));
+		run("UPDATE questions SET reminders_sent = reminders_sent + 1");
+		expect(run("SELECT reminders_sent FROM questions")).toEqual([
+			{ reminders_sent: 1 },
+		]);
+		const negative = () => run("UPDATE questions SET reminders_sent = -1");
+		expect(negative).toThrow(/CHECK/);
+	});
+});
+
+describe("decisions", () => {
+	interface Decision {
+		runId?: string;
+		pr?: number | null;
+		recommended?: string | null;
+		chosen?: string;
+		text?: string;
+		by?: [platform: string, userId: string];
+		delegated?: 0 | 1;
+		at?: number;
+		options?: string;
+	}
+
+	let requestId: SqlValue;
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+		const [row] = run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 3, 'filed', 'slack', 'U1', 0, 0) RETURNING id",
+		);
+		requestId = row?.id ?? null;
+	});
+
+	function insert(decision: Decision = {}, request: SqlValue = requestId) {
+		return run(
+			"INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, reason, options, recommended, resume_label, chosen, custom_text, decided_by_platform, decided_by_user_id, delegated, asked_at, decided_at) VALUES (?, 'omni-stove/agent', 4, ?, ?, '既存の画面をどうするか', ?, ?, 'implementation', ?, ?, ?, ?, ?, 0, ?)",
+			request,
+			decision.pr === undefined ? 7 : decision.pr,
+			decision.runId ?? "10",
+			decision.options ?? options,
+			decision.recommended === undefined ? "replace" : decision.recommended,
+			decision.chosen ?? null,
+			decision.text ?? null,
+			decision.by?.[0] ?? null,
+			decision.by?.[1] ?? null,
+			decision.delegated ?? 0,
+			decision.at ?? null,
+		);
+	}
+
+	const u2: Decision["by"] = ["slack", "U2"];
+
+	it.each<[string, Decision]>([
+		["未回答", {}],
+		["PR の無い Issue への問い", { pr: null }],
+		["推奨の無い問い", { recommended: null }],
+		["選んだ回答", { chosen: "keep", by: u2, at: 1 }],
+		["自由入力の回答", { text: "設定から隠す", by: u2, at: 1 }],
+		["任せた回答", { chosen: "replace", by: u2, delegated: 1, at: 1 }],
+	])("%s を持てる", (_, decision) => {
+		insert(decision);
+		const [row] = run("SELECT reminders_sent, card_message_id FROM decisions");
+		expect(row).toEqual({ reminders_sent: 0, card_message_id: null });
+	});
+
+	it.each<[string, Decision]>([
+		["回答者のない回答", { chosen: "keep", at: 1 }],
+		["回答時刻のない回答", { chosen: "keep", by: u2 }],
+		["選択肢と自由入力の両方", { chosen: "keep", text: "x", by: u2, at: 1 }],
+		["中身のない回答", { by: u2, at: 1 }],
+		["推奨案でない「任せる」", { chosen: "keep", by: u2, delegated: 1, at: 1 }],
+		[
+			"推奨の無い問いへの「任せる」",
+			{ recommended: null, chosen: "keep", by: u2, delegated: 1, at: 1 },
+		],
+		["自由入力への「任せる」", { text: "x", by: u2, delegated: 1, at: 1 }],
+		["未回答なのに任せた", { delegated: 1 }],
+		["配列でない options", { options: "{}" }],
+		["空の run ID", { runId: "" }],
+	])("%s は拒む", (_, decision) => {
+		expect(() => insert(decision)).toThrow(/CHECK/);
+	});
+
+	it("同じ run の問いを重ねない", () => {
+		insert();
+		expect(() => insert({ pr: 8 })).toThrow(/UNIQUE/);
+	});
+
+	it("存在しない依頼の問いは拒み、依頼を消すと問いも消える", () => {
+		expect(() => insert({}, 999)).toThrow(/FOREIGN KEY/);
+		insert();
+		run("DELETE FROM requests WHERE id = ?", requestId);
+		expect(run("SELECT id FROM decisions")).toEqual([]);
+	});
+
+	it("未回答の問いだけを引ける", () => {
+		insert();
+		insert({ runId: "11", chosen: "keep", by: u2, at: 1 });
+		const rows = run(
+			"SELECT run_id FROM decisions WHERE request_id = ? AND decided_at IS NULL",
+			requestId,
+		);
+		expect(rows).toEqual([{ run_id: "10" }]);
+	});
 });

@@ -45,6 +45,13 @@ run = [
   "pnpm exec biome format --write apps/agent/src/planner/types.ts",
 ]
 
+[notify-types]
+description = "Generate the notification types from agent-notify.schema.json"
+run = [
+  "pnpm --filter @agent/agent notify-types",
+  "pnpm exec biome format --write apps/agent/src/notify/types.ts",
+]
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"
