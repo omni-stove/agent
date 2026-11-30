@@ -89,9 +89,7 @@ export function githubWebhook(
 		const secret = c.env.GITHUB_WEBHOOK_SECRET ?? "";
 		// HMAC accepts an empty key, so an unset secret would let anyone who knows that sign requests.
 		if (secret === "") {
-			console.error(
-				"GITHUB_WEBHOOK_SECRET is not set; refusing GitHub events",
-			);
+			console.error("GITHUB_WEBHOOK_SECRET is not set; refusing GitHub events");
 			return c.json({ error: "the GitHub webhook is not configured" }, 500);
 		}
 		const body = await readSignedJson({
@@ -330,8 +328,7 @@ async function findIssue(
 	lookup: IssueThreadLookup,
 	issue: { repo: string; issueNumber: number },
 ): Promise<
-	| { ok: true; link: IssueThreadLink | null }
-	| { ok: false; outcome: Outcome }
+	{ ok: true; link: IssueThreadLink | null } | { ok: false; outcome: Outcome }
 > {
 	try {
 		return { ok: true, link: await lookup.find(issue) };

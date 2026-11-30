@@ -196,13 +196,16 @@ describe("POST /webhooks/results", () => {
 	it.each([
 		["知らない Issue", { ...worker, result: { ...workerResult, issue: 99 } }],
 		["知らない repo", { ...worker, repo: "omni-stove/.github" }],
-	])("%s の result は 200 ignored を返し、run にも書かない", async (_, envelope) => {
-		const res = await send(envelope);
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ status: "ignored" });
-		expect(received).toEqual([]);
-		expect(runs()).toEqual([]);
-	});
+	])(
+		"%s の result は 200 ignored を返し、run にも書かない",
+		async (_, envelope) => {
+			const res = await send(envelope);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ status: "ignored" });
+			expect(received).toEqual([]);
+			expect(runs()).toEqual([]);
+		},
+	);
 
 	it.each([
 		["署名が無い", undefined],

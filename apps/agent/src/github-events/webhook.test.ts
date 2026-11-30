@@ -320,13 +320,16 @@ describe("POST /webhooks/github", () => {
 			"issues",
 			{ action: "closed", issue: { number: 99 }, repository: REPO },
 		],
-	])("知らない Issue の %s は 200 ignored を返し、何も書かない", async (_, name, payload) => {
-		const res = await post(name, payload);
-		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ status: "ignored" });
-		expect(runs()).toEqual([]);
-		expect(events).toEqual([]);
-	});
+	])(
+		"知らない Issue の %s は 200 ignored を返し、何も書かない",
+		async (_, name, payload) => {
+			const res = await post(name, payload);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ status: "ignored" });
+			expect(runs()).toEqual([]);
+			expect(events).toEqual([]);
+		},
+	);
 
 	it("知らない repo の run は無視する", async () => {
 		const res = await post("workflow_run", {
