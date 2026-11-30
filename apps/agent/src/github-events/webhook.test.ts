@@ -305,7 +305,9 @@ describe("POST /webhooks/github", () => {
 	it("run-name の後ろに続く題は読み飛ばす", async () => {
 		const res = await post(
 			"workflow_run",
-			workflowRun("requested", { title: "issue-worker #4 implementation 画面を直す" }),
+			workflowRun("requested", {
+				title: "issue-worker #4 implementation 画面を直す",
+			}),
 		);
 		expect(await res.json()).toEqual({ status: "recorded" });
 		expect(statuses()).toEqual(["running"]);
