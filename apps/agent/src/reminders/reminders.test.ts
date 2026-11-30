@@ -11,8 +11,8 @@ import { messageLink } from "./link";
 import {
 	planReminders,
 	type ReminderDecisions,
-	type ReminderTarget,
 	Reminders,
+	type ReminderTarget,
 } from "./reminders";
 
 const THREAD_ID = "slack:C0DEV:1700000000.000100";
