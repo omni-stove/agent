@@ -755,7 +755,7 @@ const twoChildren: PlannerWebhook = {
 		...plan,
 		questions: [],
 		issues: [
-			...plan.issues.filter((issue) => issue.label !== "manual"),
+			plan.issues[0],
 			{
 				key: "api",
 				label: "implementation",
