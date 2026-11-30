@@ -1204,9 +1204,12 @@ describe("Notion と Google の資料から起票まで", () => {
 
 		await t.say(ALICE, "Google と連携して");
 		await t.slack.settled();
-		const shown = t.slack.outbound.filter((entry) => entry.kind === "ephemeral");
+		const shown = t.slack.outbound.filter(
+			(entry) => entry.kind === "ephemeral",
+		);
 		expect(shown).toMatchObject([{ threadId: THREAD_ID, user: ALICE }]);
-		const shownText = (shown[0]?.message as { markdown: string }).markdown;
+		const shownText = ((shown[0] ?? {}) as { message?: { markdown?: string } })
+			.message?.markdown ?? "";
 		const link = /https:\/\/\S+/.exec(shownText)?.[0] ?? "";
 		expect(link.startsWith(`${ORIGIN}${START_PATH}?state=`)).toBe(true);
 		expect(texts(t.slack.outbound).at(-1)).toBe(SENT_PRIVATELY);
