@@ -10,10 +10,7 @@ import type {
 } from "./types";
 
 // Checked as sent: JSON drops the properties set to undefined below.
-function errorsOf(
-	schema: Record<string, unknown>,
-	value: unknown,
-): string[] {
+function errorsOf(schema: Record<string, unknown>, value: unknown): string[] {
 	return schemaErrors(schema, JSON.parse(JSON.stringify(value)));
 }
 
