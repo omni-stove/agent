@@ -1,12 +1,13 @@
 import type { DecisionRecord } from "../types";
+import { resumesWorker } from "./ci-gate";
 
 /** The heading of the comment that hands a decision back to the worker. */
 export const DECISION_HEADING = "## 決めたこと";
 
 /**
- * Builds the comment that writes a decided `needs_decision` down on its PR (or issue) for the worker to
- * resume from: what was asked, what was chosen (or the free text), who decided and whether it was left to
- * the agent.
+ * Builds the comment that writes a decided decision down on its PR (or issue) for the worker to resume from:
+ * which run asked (issue-worker, or CI Gate that gave up its autofix), whether the worker resumes, what was
+ * asked, what was chosen (or the free text), who decided and whether it was left to the agent.
  *
  * @param decision The decided decision.
  * @param login The decider's GitHub login, or `null` if they are no longer registered (then
@@ -21,10 +22,17 @@ export function decisionComment(
 	if (answer === null) {
 		throw new Error(`decision ${decision.id} is not decided`);
 	}
+	const asked =
+		decision.origin === "ci-gate"
+			? `CI Gate の run ${decision.runId} が自動修正を諦めたため判断を求めたところ、スレッドで次のとおり回答がありました。`
+			: `worker の run ${decision.runId} が求めた判断に、スレッドで次のとおり回答がありました。`;
+	const next = resumesWorker(decision)
+		? "これを前提に続けてください。"
+		: "この PR は手元で引き取るため、worker は再開しません。";
 	const lines = [
 		DECISION_HEADING,
 		"",
-		`worker の run ${decision.runId} が求めた判断に、スレッドで次のとおり回答がありました。これを前提に続けてください。`,
+		`${asked}${next}`,
 		"",
 		`### ${oneLine(decision.reason)}`,
 		"",

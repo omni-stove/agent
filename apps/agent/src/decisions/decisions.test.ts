@@ -1,6 +1,6 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
-import type { AgentNotify } from "../notify/types";
+import { GitHubError } from "../github/errors";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -12,13 +12,15 @@ import {
 	mallory,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import { ToolRegistry } from "../tools";
 import type {
 	ChatUser,
 	GitHubOperations,
 	IssueThreadLink,
-	NeedsDecision,
+	IssueWorkerDecision,
 	ToolContext,
+	WorkflowResultEnvelope,
 } from "../types";
 import { type DecisionActionEvent, handleDecisionAction } from "./actions";
 import { answerDecisionTool } from "./answer-decision-tool";
@@ -75,14 +77,13 @@ function buttonLabelled(card: CardElement, label: string): CardButton {
 	return button;
 }
 
-const decision: NeedsDecision = {
+const decision: IssueWorkerDecision = {
 	reason: "既存の通知設定画面と新しい画面のどちらを残しますか？",
 	options: [
 		{ id: "replace", label: "置き換える", description: "古い画面を消す" },
 		{ id: "keep", label: "並べて残す", description: "設定から隠す" },
 	],
 	recommended: "replace",
-	resume_label: "implementation",
 };
 
 const child: IssueThreadLink = {
@@ -93,18 +94,40 @@ const child: IssueThreadLink = {
 	kind: "child",
 };
 
-function notification(overrides: Partial<AgentNotify> = {}): AgentNotify {
+/** An issue-worker result envelope of run `runId` about #43, by default asking {@link decision} on PR #7. */
+function workerResult(
+	overrides: Partial<IssueWorkerResult> = {},
+	runId = "100",
+): WorkflowResultEnvelope {
 	return {
+		kind: "issue-worker",
 		repo: "omni-stove/agent",
-		issue: 43,
-		pr: 7,
-		event: "run_finished",
-		workflow: "issue-worker",
-		run_id: "100",
-		run_url: "https://github.com/omni-stove/agent/actions/runs/100",
-		conclusion: "success",
-		needs_decision: decision,
-		...overrides,
+		run_id: runId,
+		run_url: `https://github.com/omni-stove/agent/actions/runs/${runId}`,
+		job_result: "success",
+		result: {
+			mode: "implementation",
+			issue: 43,
+			label: "implementation",
+			pr: 7,
+			needs_decision: decision,
+			...overrides,
+		},
+	};
+}
+
+/** A CI Gate result envelope of run `runId` about PR #7. */
+function ciGateResult(
+	outcome: CiGateResult["outcome"] = "autofix_given_up",
+	runId = "200",
+): WorkflowResultEnvelope {
+	return {
+		kind: "ci-gate",
+		repo: "omni-stove/agent",
+		run_id: runId,
+		run_url: `https://github.com/omni-stove/agent/actions/runs/${runId}`,
+		job_result: "success",
+		result: { pr: 7, outcome },
 	};
 }
 
@@ -139,8 +162,12 @@ function setup() {
 	return { run, store, desk, requestId, failLabels, ...fake };
 }
 
-function asked(desk: DecisionDesk, overrides: Partial<AgentNotify> = {}) {
-	const outcome = desk.ask(child, notification(overrides));
+async function asked(
+	desk: DecisionDesk,
+	envelope: WorkflowResultEnvelope = workerResult(),
+	issue: IssueThreadLink = child,
+) {
+	const outcome = await desk.ask(issue, envelope);
 	if (outcome.kind !== "asked") {
 		throw new Error(`expected the ask to be recorded, got ${outcome.kind}`);
 	}
@@ -183,16 +210,17 @@ function methods(calls: { method: string }[]) {
 	return calls.map((call) => call.method);
 }
 
-describe("needs_decision を受ける", () => {
-	it("理由と選択肢を記録し、選択肢・任せるのボタン付きのカードを返す", () => {
+describe("issue-worker の result の needs_decision を受ける", () => {
+	it("理由と選択肢を記録し、選択肢・任せるのボタン付きのカードを返す", async () => {
 		const { desk, store, requestId } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		expect(recorded).toMatchObject({
 			requestId,
 			repo: "omni-stove/agent",
 			issueNumber: 43,
 			prNumber: 7,
 			runId: "100",
+			origin: "issue-worker",
 			reason: decision.reason,
 			recommended: "replace",
 			resumeLabel: "implementation",
@@ -221,45 +249,101 @@ describe("needs_decision を受ける", () => {
 		});
 	});
 
-	it("推奨が無ければ「任せる」を出さない", () => {
+	it("選ぶと、result の label を Issue から外して付け直す", async () => {
+		const { desk, calls } = setup();
+		const recorded = await asked(
+			desk,
+			workerResult({ label: "agent-implement" }),
+		);
+		expect(recorded.resumeLabel).toBe("agent-implement");
+		await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "並べて残す"),
+			alice,
+		);
+		expect(calls.slice(1)).toEqual([
+			{
+				method: "removeLabel",
+				input: {
+					repo: "omni-stove/agent",
+					issue: 43,
+					label: "agent-implement",
+				},
+			},
+			{
+				method: "addLabels",
+				input: {
+					repo: "omni-stove/agent",
+					issue: 43,
+					labels: ["agent-implement"],
+				},
+			},
+		]);
+	});
+
+	it("推奨が無ければ「任せる」を出さない", async () => {
 		const { desk } = setup();
 		const { recommended: _, ...withoutRecommendation } = decision;
-		const recorded = asked(desk, { needs_decision: withoutRecommendation });
+		const recorded = await asked(
+			desk,
+			workerResult({ needs_decision: withoutRecommendation }),
+		);
 		expect(buttons(decisionCard(recorded)).map((b) => b.label)).toEqual([
 			"置き換える",
 			"並べて残す",
 		]);
 	});
 
-	it("同じ run の通知が2度届いても、カードを出した後なら出し直さない", () => {
+	it("同じ run の result が2度届いても、カードを出した後なら出し直さない", async () => {
 		const { desk } = setup();
-		const first = asked(desk);
-		expect(desk.ask(child, notification())).toEqual({
+		const first = await asked(desk);
+		expect(await desk.ask(child, workerResult())).toEqual({
 			kind: "asked",
 			decision: first,
 		});
 		desk.rememberCard(first.id, "1.1");
-		expect(desk.ask(child, notification())).toMatchObject({
+		expect(await desk.ask(child, workerResult())).toMatchObject({
 			kind: "duplicate",
 			decision: { id: first.id, cardMessageId: "1.1" },
 		});
 	});
 
-	it("needs_decision の無い通知と、スレッドに無い依頼の通知は記録しない", () => {
-		const { desk, store } = setup();
-		const { needs_decision: _, ...plain } = notification();
-		expect(desk.ask(child, plain).kind).toBe("ignored");
+	it("needs_decision の無い result、result の無い封筒、スレッドに無い依頼の result は記録しない", async () => {
+		const { desk, store, calls } = setup();
 		expect(
-			desk.ask({ ...child, parentIssueNumber: 99 }, notification()).kind,
+			(await desk.ask(child, workerResult({ needs_decision: undefined }))).kind,
+		).toBe("ignored");
+		expect(
+			(
+				await desk.ask(child, {
+					...workerResult(),
+					job_result: "failure",
+					result: null,
+				})
+			).kind,
+		).toBe("ignored");
+		expect(
+			(await desk.ask({ ...child, parentIssueNumber: 99 }, workerResult()))
+				.kind,
 		).toBe("ignored");
 		expect(store.open()).toEqual([]);
+		expect(calls).toEqual([]);
 	});
 
-	it("推奨が選択肢に無い問いは、理由を付けて断る", () => {
+	it("needs_decision の無い result でも、worker を起動したラベルを覚える", async () => {
 		const { desk, store } = setup();
-		const outcome = desk.ask(
+		await desk.ask(
 			child,
-			notification({ needs_decision: { ...decision, recommended: "other" } }),
+			workerResult({ label: "agent-bug", needs_decision: undefined }),
+		);
+		expect(store.workerLabel("omni-stove/agent", 43)).toBe("agent-bug");
+	});
+
+	it("推奨が選択肢に無い問いは、理由を付けて断る", async () => {
+		const { desk, store } = setup();
+		const outcome = await desk.ask(
+			child,
+			workerResult({ needs_decision: { ...decision, recommended: "other" } }),
 		);
 		expect(outcome).toMatchObject({ kind: "rejected" });
 		expect(outcome.kind === "rejected" && outcome.reason).toMatch(
@@ -269,10 +353,172 @@ describe("needs_decision を受ける", () => {
 	});
 });
 
+describe("CI Gate の autofix_given_up を受ける", () => {
+	it("再試行と手元で引き取るの決まった選択肢でカードを返し、再開には issue-worker の result の label を使う", async () => {
+		const { desk, store, calls, requestId } = setup();
+		await desk.ask(
+			child,
+			workerResult({ label: "agent-implement", needs_decision: undefined }),
+		);
+		const recorded = await asked(desk, ciGateResult());
+		expect(recorded).toMatchObject({
+			requestId,
+			repo: "omni-stove/agent",
+			issueNumber: 43,
+			prNumber: 7,
+			runId: "200",
+			origin: "ci-gate",
+			recommended: null,
+			resumeLabel: "agent-implement",
+			resume: "pending",
+			answer: null,
+		});
+		expect(recorded.options.map((option) => option.id)).toEqual([
+			"retry",
+			"take-over",
+		]);
+		expect(store.open().map((open) => open.id)).toEqual([recorded.id]);
+		expect(calls).toEqual([]);
+
+		const card = decisionCard(recorded);
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"再試行する",
+			"手元で引き取る",
+		]);
+		expect(texts(card)).toContain(
+			"🤔 PR #7 の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？",
+		);
+		expect(texts(card)).toContain(
+			"対象: PR #7 https://github.com/omni-stove/agent/pull/7",
+		);
+	});
+
+	it("merged と failed は何も聞かない", async () => {
+		const { desk, store } = setup();
+		expect((await desk.ask(child, ciGateResult("merged"))).kind).toBe(
+			"ignored",
+		);
+		expect((await desk.ask(child, ciGateResult("failed"))).kind).toBe(
+			"ignored",
+		);
+		expect(store.open()).toEqual([]);
+	});
+
+	it("「再試行する」を押すと、PR に決めたことを書き、Issue のラベルを外して付け直す", async () => {
+		const { desk, calls, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await asked(desk, ciGateResult());
+		const result = await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "再試行する"),
+			alice,
+		);
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("CI Gate の run 200");
+		expect(body).toContain("これを前提に続けてください。");
+		expect(body).toContain("- 選んだもの: 再試行する（`retry`）");
+		expect(calls[2]?.input).toEqual({
+			repo: "omni-stove/agent",
+			issue: 43,
+			labels: ["implementation"],
+		});
+		expect(store.find(recorded.id)?.resume).toBe("resumed");
+		expect(texts(result.card as CardElement)).toContain(
+			"決めたことを PR #7 に書き、worker を再開しました",
+		);
+	});
+
+	it("「手元で引き取る」を押すと、PR に決めたことを書き、ラベルを外したまま worker を動かさない", async () => {
+		const { desk, calls, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await asked(desk, ciGateResult());
+		const result = await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "手元で引き取る"),
+			alice,
+		);
+		expect(methods(calls)).toEqual(["commentOnIssue", "removeLabel"]);
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("worker は再開しません");
+		expect(calls[1]?.input).toEqual({
+			repo: "omni-stove/agent",
+			issue: 43,
+			label: "implementation",
+		});
+		expect(store.find(recorded.id)).toMatchObject({
+			resume: "resumed",
+			answer: { optionId: "take-over", decidedBy: alice },
+		});
+		expect(texts(result.card as CardElement)).toContain(
+			"決めたことを PR #7 に書き、Issue #43 から worker のラベル implementation を外しました。手元で続けてください",
+		);
+	});
+
+	it("issue-worker の result が届いていなければ、Issue に付いている worker のラベルを使う", async () => {
+		const { desk, issues, calls } = setup();
+		issues.set("omni-stove/agent#43", {
+			state: "open",
+			closeReason: null,
+			labels: ["enhancement", "prototype"],
+		});
+		const recorded = await asked(desk, ciGateResult());
+		expect(recorded.resumeLabel).toBe("prototype");
+		expect(methods(calls)).toEqual(["getIssue"]);
+	});
+
+	it.each([
+		["worker のラベルが無い", ["enhancement"]],
+		["worker のラベルが2つある", ["bug", "implementation"]],
+	])("%s Issue では、理由を付けて断る", async (_, labels) => {
+		const { desk, issues, store } = setup();
+		issues.set("omni-stove/agent#43", {
+			state: "open",
+			closeReason: null,
+			labels,
+		});
+		const outcome = await desk.ask(child, ciGateResult());
+		expect(outcome).toMatchObject({ kind: "rejected" });
+		expect(outcome.kind === "rejected" && outcome.reason).toMatch(
+			/#43 で worker を起動したラベルが分からない/,
+		);
+		expect(store.open()).toEqual([]);
+	});
+
+	it("Issue のラベルを読めなければ、記録せずに失敗する", async () => {
+		const { desk, store } = setup();
+		await expect(desk.ask(child, ciGateResult())).rejects.toBeInstanceOf(
+			GitHubError,
+		);
+		expect(store.open()).toEqual([]);
+	});
+
+	it("自由入力の回答では worker を再開する", async () => {
+		const { desk, calls } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await asked(desk, ciGateResult());
+		const outcome = await desk.answer({
+			decisionId: recorded.id,
+			answer: { kind: "text", text: "テストの期待値はそのままで直して" },
+			user: alice,
+		});
+		expect(outcome.kind).toBe("resumed");
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+	});
+});
+
 describe("カードのボタン", () => {
 	it("登録者が選択肢を押すと、PR に決めたことをコメントし、Issue のラベルを外して付け直す", async () => {
 		const { desk, calls, store } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		const result = await press(
 			desk,
 			buttonLabelled(decisionCard(recorded), "並べて残す"),
@@ -330,7 +576,7 @@ describe("カードのボタン", () => {
 
 	it("PR が無ければ Issue にコメントする", async () => {
 		const { desk, calls } = setup();
-		const recorded = asked(desk, { pr: undefined });
+		const recorded = await asked(desk, workerResult({ pr: undefined }));
 		const result = await press(
 			desk,
 			buttonLabelled(decisionCard(recorded), "置き換える（推奨）"),
@@ -344,7 +590,7 @@ describe("カードのボタン", () => {
 
 	it("「任せる」は推奨案を選んだものとして記録する", async () => {
 		const { desk, store, calls } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		await press(desk, buttonLabelled(decisionCard(recorded), "任せる"), bob);
 		expect(store.find(recorded.id)?.answer).toMatchObject({
 			optionId: "replace",
@@ -357,7 +603,7 @@ describe("カードのボタン", () => {
 
 	it("未登録の人が押すと断り、何も記録せず GitHub にも書かない", async () => {
 		const { desk, calls, store } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		const result = await press(
 			desk,
 			buttonLabelled(decisionCard(recorded), "並べて残す"),
@@ -373,7 +619,7 @@ describe("カードのボタン", () => {
 
 	it("決まった後に押されたボタンは、押した人にだけ決まっていることを伝える", async () => {
 		const { desk, calls } = setup();
-		const card = decisionCard(asked(desk));
+		const card = decisionCard(await asked(desk));
 		await press(desk, buttonLabelled(card, "並べて残す"), alice);
 		const again = await press(
 			desk,
@@ -393,7 +639,7 @@ describe("カードのボタン", () => {
 
 	it("同時に押されても、GitHub に書くのは1度だけ", async () => {
 		const { desk, calls } = setup();
-		const card = decisionCard(asked(desk));
+		const card = decisionCard(await asked(desk));
 		const [first, second] = await Promise.all([
 			press(desk, buttonLabelled(card, "並べて残す"), alice),
 			press(desk, buttonLabelled(card, "置き換える（推奨）"), bob),
@@ -429,7 +675,7 @@ describe("カードのボタン", () => {
 describe("GitHub への書き込みの失敗", () => {
 	it("コメントに失敗するとカードに「送り直す」を出し、理由をスレッドに書く。送り直すと再開する", async () => {
 		const { desk, calls, failComment, store } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		failComment.push(forbidden());
 		const failed = await press(
 			desk,
@@ -462,7 +708,7 @@ describe("GitHub への書き込みの失敗", () => {
 
 	it("ラベルの付け直しだけに失敗したら、送り直しでコメントを重ねない", async () => {
 		const { desk, calls, failLabels } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		failLabels.push(forbidden());
 		const failed = await press(
 			desk,
@@ -486,7 +732,7 @@ describe("GitHub への書き込みの失敗", () => {
 
 	it("送り直しを待っていない判断の「送り直す」は何もしない", async () => {
 		const { desk, calls, failComment } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		failComment.push(forbidden());
 		const failed = await press(
 			desk,
@@ -507,7 +753,7 @@ describe("GitHub への書き込みの失敗", () => {
 
 	it("未登録の人の「送り直す」は断る", async () => {
 		const { desk, calls, failComment } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		failComment.push(forbidden());
 		const failed = await press(
 			desk,
@@ -546,7 +792,7 @@ describe("answer_decision", () => {
 
 	it("自由入力を記録して再開し、記録したものを返す", async () => {
 		const { desk, store, calls } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		const output = await tool(desk).run(
 			{
 				decision_id: recorded.id,
@@ -571,7 +817,7 @@ describe("answer_decision", () => {
 
 	it("選択肢での回答は説明付きで返す", async () => {
 		const { desk } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		const output = await tool(desk).run(
 			{ decision_id: recorded.id, option_id: "keep", custom_text: null },
 			context(),
@@ -581,7 +827,7 @@ describe("answer_decision", () => {
 
 	it("GitHub への書き込みに失敗したら理由を返す", async () => {
 		const { desk, failComment } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		failComment.push(forbidden());
 		const output = await tool(desk).run(
 			{ decision_id: recorded.id, option_id: "keep", custom_text: null },
@@ -600,7 +846,7 @@ describe("answer_decision", () => {
 		["知らない選択肢", { option_id: "other", custom_text: null }, /other/],
 	])("%s は断る", async (_, fields, message) => {
 		const { desk, calls } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		await expect(
 			tool(desk).run({ decision_id: recorded.id, ...fields }, context()),
 		).rejects.toThrow(message);
@@ -609,7 +855,7 @@ describe("answer_decision", () => {
 
 	it("未登録の人の回答と、決まった判断への回答は断る", async () => {
 		const { desk } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		const input = {
 			decision_id: recorded.id,
 			option_id: "keep",
@@ -626,10 +872,13 @@ describe("answer_decision", () => {
 });
 
 describe("DecisionStore", () => {
-	it("推奨の無い判断は任せられない", () => {
+	it("推奨の無い判断は任せられない", async () => {
 		const { desk, store } = setup();
 		const { recommended: _, ...withoutRecommendation } = decision;
-		const recorded = asked(desk, { needs_decision: withoutRecommendation });
+		const recorded = await asked(
+			desk,
+			workerResult({ needs_decision: withoutRecommendation }),
+		);
 		expect(() =>
 			store.decide({
 				id: recorded.id,
@@ -639,9 +888,9 @@ describe("DecisionStore", () => {
 		).toThrow(/推奨案が無い/);
 	});
 
-	it("リマインダーの回数を数え、カードのメッセージを覚える", () => {
+	it("リマインダーの回数を数え、カードのメッセージを覚える", async () => {
 		const { desk, store } = setup();
-		const recorded = asked(desk);
+		const recorded = await asked(desk);
 		store.rememberCard(recorded.id, "1.1");
 		expect(store.noteReminder(recorded.id)).toMatchObject({
 			remindersSent: 1,
@@ -649,15 +898,37 @@ describe("DecisionStore", () => {
 		});
 	});
 
-	it("未回答の判断を古い順に返す", () => {
+	it("未回答の判断を古い順に返す", async () => {
 		const { desk, store } = setup();
-		const first = asked(desk);
-		const second = asked(desk, { run_id: "101", issue: 44 });
+		const first = await asked(desk);
+		const second = await asked(desk, workerResult({ issue: 44 }, "101"), {
+			...child,
+			issueNumber: 44,
+		});
 		store.decide({
 			id: first.id,
 			answer: { kind: "option", optionId: "keep" },
 			decidedBy: alice,
 		});
 		expect(store.open().map((open) => open.id)).toEqual([second.id]);
+	});
+
+	it("worker を起動したラベルは、後から届いた古い run の result で上書きしない", () => {
+		const { store } = setup();
+		const note = (runId: string, label: string) =>
+			store.noteWorkerLabel({
+				repo: "omni-stove/agent",
+				issueNumber: 43,
+				runId,
+				label,
+			});
+		expect(store.workerLabel("omni-stove/agent", 43)).toBe(null);
+		note("100", "implementation");
+		note("1000", "agent-implement");
+		note("999", "bug");
+		expect(store.workerLabel("omni-stove/agent", 43)).toBe("agent-implement");
+		expect(store.workerLabel("omni-stove/agent", 44)).toBe(null);
+		expect(() => note("abc", "bug")).toThrow(/数字ではありません/);
+		expect(() => note("1001", " ")).toThrow(/ラベルが空です/);
 	});
 });

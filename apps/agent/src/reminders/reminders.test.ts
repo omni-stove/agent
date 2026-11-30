@@ -199,6 +199,7 @@ function decision(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
 		issueNumber: 43,
 		prNumber: 51,
 		runId: "123",
+		origin: "issue-worker",
 		reason: "既存の API を壊すかどうか",
 		options: [{ id: "keep", label: "残す", description: "" }],
 		recommended: "keep",

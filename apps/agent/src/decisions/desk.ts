@@ -1,28 +1,32 @@
 import { GitHubError } from "../github/errors";
-import type { AgentNotify } from "../notify/types";
 import type { ThreadStore } from "../questions/store";
+import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import type {
 	ChatUser,
 	DecisionAnswer,
 	DecisionLog,
+	DecisionOrigin,
 	DecisionRecord,
 	GitHubOperations,
 	IssueThreadLink,
+	NeedsDecision,
 	UserRegistry,
+	WorkflowResultEnvelope,
 } from "../types";
 import type { DecisionActionPayload } from "./card";
+import { ciGateDecision, resumesWorker, WORKER_MODES } from "./ci-gate";
 import { decisionComment } from "./comment";
 import { DecisionError } from "./errors";
 
 /**
- * What came of a `needs_decision` notification.
+ * What came of a workflow result handed to {@link DecisionDesk.ask}.
  *
- * - `asked`: the ask is recorded and has no card yet; post `decisionCard(decision)` and remember its message
- *   with {@link DecisionDesk.rememberCard}.
- * - `duplicate`: the run's ask was delivered before and its card is already posted; post nothing.
- * - `rejected`: the ask is malformed and was not recorded; `reason` can be posted to the thread.
- * - `ignored`: the notification carries no ask, or no request of the thread has its issue; `reason` is for
- *   the log.
+ * - `asked`: the decision is recorded and has no card yet; post `decisionCard(decision)` and remember its
+ *   message with {@link DecisionDesk.rememberCard}.
+ * - `duplicate`: the run's decision was delivered before and its card is already posted; post nothing.
+ * - `rejected`: the decision cannot be asked (it is malformed, or no label is known to resume the worker
+ *   with) and was not recorded; `reason` can be posted to the thread.
+ * - `ignored`: the result asks nothing, or no request of the thread has its issue; `reason` is for the log.
  */
 export type AskOutcome =
 	| { kind: "asked" | "duplicate"; decision: DecisionRecord }
@@ -36,7 +40,8 @@ export type AskOutcome =
  *   recommendation); nothing was recorded. `reason` can be shown to the user.
  * - `closed`: the decision was already decided (or, for 「送り直す」, is not waiting for a retry); nothing was
  *   recorded.
- * - `resumed`: the answer was commented on the PR (or issue) and the resume label was put on again.
+ * - `resumed`: the answer was commented on the PR (or issue) and the resume label was put on again; for
+ *   「手元で引き取る」 on a CI Gate decision, the label was taken off and left off instead.
  * - `resume_failed`: the answer is recorded, but writing it to GitHub failed; `reason` can be posted to the
  *   thread. {@link DecisionDesk.resend} (the card's 「送り直す」) tries again.
  *
@@ -51,8 +56,9 @@ export type DecisionOutcome =
 	| { kind: "resume_failed"; decision: DecisionRecord; reason: string };
 
 /**
- * Takes a thread's `needs_decision` asks from issue-worker and CI Gate, records the answers given on the card
- * or in words, and resumes the worker with them.
+ * Takes the decisions a thread's workflow results ask for — issue-worker's `needs_decision`, and CI Gate's
+ * `autofix_given_up` with the agent's fixed choices — records the answers given on the card or in words, and
+ * resumes the worker with them.
  *
  * Answers are written to the thread's SQLite without going through the model. Only registered users may
  * answer, and a decision is answered once: the first answer moves it to `resuming` before GitHub is called,
@@ -80,44 +86,158 @@ export class DecisionDesk {
 	}
 
 	/**
-	 * Records the `needs_decision` of a notification about one of the thread's issues, so that its card can be
-	 * posted. The ask belongs to the request whose parent issue is `issue.parentIssueNumber`.
+	 * Takes a workflow result about one of the thread's issues and records the decision it asks for, so that its
+	 * card can be posted. The decision belongs to the request whose parent issue is `issue.parentIssueNumber`.
 	 *
-	 * @param issue The notification's issue, as found in `IssueThreadLookup`.
+	 * - issue-worker: remembers the result's `label` as the issue's worker label, then records its
+	 *   `needs_decision` with that label as the one that resumes the worker. Pass every issue-worker result, also
+	 *   those without `needs_decision`, so that a later CI Gate decision on the issue knows the label.
+	 * - ci-gate: when the `outcome` is `autofix_given_up`, records the fixed choices of {@link ciGateDecision}
+	 *   (retry, or take the PR over by hand). The label that resumes the worker is the one remembered from the
+	 *   issue's issue-worker results; failing that, the one issue-worker mode label (`bug`, `implementation`,
+	 *   `prototype`, `security`) on the issue on GitHub.
+	 *
+	 * The same result may be delivered again; a run's decision is recorded once.
+	 *
+	 * @param issue The result's issue as found in `IssueThreadLookup`; for CI Gate, one of the issues its PR
+	 *   closes.
+	 * @throws {GitHubError} If reading the issue's labels from GitHub fails. The result is not recorded, so the
+	 *   caller can fail the delivery and have it sent again.
 	 */
-	ask(issue: IssueThreadLink, notification: AgentNotify): AskOutcome {
-		const decision = notification.needs_decision;
-		if (decision === undefined) {
+	async ask(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<AskOutcome> {
+		if (envelope.kind === "issue-worker") {
+			return envelope.result === null
+				? withoutResult(envelope)
+				: this.#askFromWorker(issue, envelope, envelope.result);
+		}
+		return envelope.result === null
+			? withoutResult(envelope)
+			: this.#askFromCiGate(issue, envelope, envelope.result);
+	}
+
+	#askFromWorker(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+		result: IssueWorkerResult,
+	): AskOutcome {
+		if (result.label.trim() !== "") {
+			this.#decisions.noteWorkerLabel({
+				repo: issue.repo,
+				issueNumber: issue.issueNumber,
+				runId: envelope.run_id,
+				label: result.label,
+			});
+		}
+		if (result.needs_decision === undefined) {
 			return {
 				kind: "ignored",
-				reason: "the notification has no needs_decision",
+				reason: "the issue-worker result has no needs_decision",
 			};
 		}
+		const request = this.#request(issue);
+		if (request.kind === "ignored") {
+			return request;
+		}
+		return this.#record({
+			issue,
+			envelope,
+			requestId: request.id,
+			prNumber: result.pr ?? null,
+			origin: "issue-worker",
+			decision: { ...result.needs_decision, resume_label: result.label },
+		});
+	}
+
+	async #askFromCiGate(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+		result: CiGateResult,
+	): Promise<AskOutcome> {
+		if (result.outcome !== "autofix_given_up") {
+			return {
+				kind: "ignored",
+				reason: `CI Gate ended with ${result.outcome}, which asks nothing`,
+			};
+		}
+		const request = this.#request(issue);
+		if (request.kind === "ignored") {
+			return request;
+		}
+		const label =
+			this.#decisions.workerLabel(issue.repo, issue.issueNumber) ??
+			(await this.#workerLabelOnIssue(issue));
+		if (label === null) {
+			return {
+				kind: "rejected",
+				reason: `PR #${result.pr} の自動修正が直りませんでしたが、#${issue.issueNumber} で worker を起動したラベルが分からないため、再試行するか手元で引き取るかを聞けません。PR を確かめてください: https://github.com/${issue.repo}/pull/${result.pr}`,
+			};
+		}
+		return this.#record({
+			issue,
+			envelope,
+			requestId: request.id,
+			prNumber: result.pr,
+			origin: "ci-gate",
+			decision: ciGateDecision(result.pr, label),
+		});
+	}
+
+	#request(
+		issue: IssueThreadLink,
+	): { kind: "found"; id: number } | { kind: "ignored"; reason: string } {
 		const request = this.#requests.requestForIssue(
 			issue.repo,
 			issue.parentIssueNumber,
 		);
-		if (request === null) {
-			return {
-				kind: "ignored",
-				reason: `no request of this thread has ${issue.repo}#${issue.parentIssueNumber}`,
-			};
-		}
+		return request === null
+			? {
+					kind: "ignored",
+					reason: `no request of this thread has ${issue.repo}#${issue.parentIssueNumber}`,
+				}
+			: { kind: "found", id: request.id };
+	}
+
+	// Taking more than one mode label would be a guess at which one the worker reads, so that is refused instead.
+	async #workerLabelOnIssue(issue: IssueThreadLink): Promise<string | null> {
+		const state = await this.#github.getIssue({
+			repo: issue.repo,
+			issue: issue.issueNumber,
+		});
+		const modes: readonly string[] = WORKER_MODES;
+		const [only, ...others] = state.labels.filter((label) =>
+			modes.includes(label),
+		);
+		return only !== undefined && others.length === 0 ? only : null;
+	}
+
+	#record(input: {
+		issue: IssueThreadLink;
+		envelope: WorkflowResultEnvelope;
+		requestId: number;
+		prNumber: number | null;
+		origin: DecisionOrigin;
+		decision: NeedsDecision;
+	}): AskOutcome {
+		const { issue, envelope } = input;
 		let recorded: DecisionRecord;
 		try {
 			recorded = this.#decisions.record({
-				requestId: request.id,
+				requestId: input.requestId,
 				repo: issue.repo,
-				issueNumber: notification.issue,
-				prNumber: notification.pr ?? null,
-				runId: notification.run_id,
-				decision,
+				issueNumber: issue.issueNumber,
+				prNumber: input.prNumber,
+				runId: envelope.run_id,
+				origin: input.origin,
+				decision: input.decision,
 			});
 		} catch (error) {
 			if (error instanceof DecisionError) {
 				return {
 					kind: "rejected",
-					reason: `#${notification.issue} の worker が求めた判断を受け取れませんでした: ${error.message}。run を確かめてください: ${notification.run_url}`,
+					reason: `#${issue.issueNumber} の ${envelope.kind} が求めた判断を受け取れませんでした: ${error.message}。run を確かめてください: ${envelope.run_url}`,
 				};
 			}
 			throw error;
@@ -232,7 +352,8 @@ export class DecisionDesk {
 	}
 
 	// The worker starts on the `labeled` event, so the resume label is removed and added back even when it is
-	// still on the issue. The comment goes first because the worker reads it once it resumes.
+	// still on the issue. The comment goes first because the worker reads it once it resumes. Taking a PR over by
+	// hand leaves the label off, or a later relabel by anyone would set the worker on the PR being edited.
 	async #resume(
 		decision: DecisionRecord,
 		login: string | null,
@@ -252,11 +373,13 @@ export class DecisionDesk {
 				issue: decision.issueNumber,
 				label: decision.resumeLabel,
 			});
-			await this.#github.addLabels({
-				repo: decision.repo,
-				issue: decision.issueNumber,
-				labels: [decision.resumeLabel],
-			});
+			if (resumesWorker(decision)) {
+				await this.#github.addLabels({
+					repo: decision.repo,
+					issue: decision.issueNumber,
+					labels: [decision.resumeLabel],
+				});
+			}
 			return {
 				kind: "resumed",
 				decision: this.#decisions.settleResume(decision.id, true),
@@ -274,4 +397,11 @@ export class DecisionDesk {
 			throw error;
 		}
 	}
+}
+
+function withoutResult(envelope: WorkflowResultEnvelope): AskOutcome {
+	return {
+		kind: "ignored",
+		reason: `the ${envelope.kind} run ended (${envelope.job_result}) without a result`,
+	};
 }

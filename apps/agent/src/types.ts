@@ -354,11 +354,27 @@ export interface QuestionLog {
 /** A workflow that notifies the agent, as in agent-notify.schema.json. */
 export type NotifyWorkflow = AgentNotify["workflow"];
 
-/** What a `needs_decision` notification asks the user to decide. */
-export type NeedsDecision = NonNullable<AgentNotify["needs_decision"]>;
+/**
+ * What a decision card asks the user to decide: an issue-worker result's `needs_decision` with the result's
+ * `label` as `resume_label`, or the agent's fixed choices for CI Gate's `autofix_given_up`
+ * (src/decisions/ci-gate.ts).
+ */
+export type NeedsDecision = Omit<IssueWorkerDecision, "options"> & {
+	options: DecisionOption[];
+	/** Removed from and re-added to the issue once decided, which resumes the worker. */
+	resume_label: string;
+};
 
 /** One choice of a {@link NeedsDecision}. */
-export type DecisionOption = NeedsDecision["options"][number];
+export type DecisionOption = IssueWorkerDecision["options"][number];
+
+/**
+ * Which workflow's result a decision was asked from.
+ *
+ * - `issue-worker`: the worker's own `needs_decision`.
+ * - `ci-gate`: CI Gate gave up its autofix (`autofix_given_up`); the agent asks with fixed choices.
+ */
+export type DecisionOrigin = "issue-worker" | "ci-gate";
 
 /**
  * An answer to a {@link NeedsDecision}, in the same forms as a {@link QuestionAnswer}. `delegated` is only
@@ -377,6 +393,7 @@ export interface DecisionRecord {
 	prNumber: number | null;
 	/** The run that asked. A thread holds one decision per run. */
 	runId: string;
+	origin: DecisionOrigin;
 	reason: string;
 	options: DecisionOption[];
 	/** `null` when the worker recommended nothing; the card then has no "任せる". */
@@ -435,8 +452,22 @@ export interface DecisionLog {
 		issueNumber: number;
 		prNumber: number | null;
 		runId: string;
+		origin: DecisionOrigin;
 		decision: NeedsDecision;
 	}): DecisionRecord;
+	/**
+	 * Remembers `label` as the label that started issue-worker on `repo`#`issueNumber` in run `runId`, so that a
+	 * CI Gate decision on the issue's PR, whose result names no label, can resume the worker. A result of an
+	 * older run (a smaller run ID) than the one remembered is ignored, as results may arrive out of order.
+	 */
+	noteWorkerLabel(input: {
+		repo: RepoName;
+		issueNumber: number;
+		runId: string;
+		label: string;
+	}): void;
+	/** Returns the label remembered by {@link noteWorkerLabel} for the issue, or `null` if none was. */
+	workerLabel(repo: RepoName, issueNumber: number): string | null;
 	/**
 	 * Records `answer` by `decidedBy`, moves the decision to `resuming` and returns it. Only an open decision
 	 * can be answered, since answering resumes the worker.
