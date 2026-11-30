@@ -71,9 +71,7 @@ export class DecisionStore implements DecisionLog {
 			input.runId,
 		);
 		if (stored === undefined) {
-			throw new Error(
-				`decision of run ${input.runId} vanished while recorded`,
-			);
+			throw new Error(`decision of run ${input.runId} vanished while recorded`);
 		}
 		return toDecision(stored);
 	}

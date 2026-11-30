@@ -287,8 +287,11 @@ describe("カードのボタン", () => {
 			"addLabels",
 		]);
 		const [comment, remove, add] = calls;
-		expect(comment?.input).toMatchObject({ repo: "omni-stove/agent", issue: 7 });
-		const body = (comment?.input as { body: string }).body;
+		expect(comment?.input).toMatchObject({
+			repo: "omni-stove/agent",
+			issue: 7,
+		});
+		const body = (comment?.input as { body: string } | undefined)?.body;
 		expect(body).toContain(DECISION_HEADING);
 		expect(body).toContain("run 100");
 		expect(body).toContain("- 選んだもの: 並べて残す（`keep`）: 設定から隠す");
@@ -349,7 +352,7 @@ describe("カードのボタン", () => {
 			decidedBy: bob,
 			delegated: true,
 		});
-		const body = (calls[0]?.input as { body: string }).body;
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("- agent に任せたか: 任せた（推奨案を選んだ扱い）");
 	});
 
@@ -452,7 +455,7 @@ describe("GitHub への書き込みの失敗", () => {
 			"removeLabel",
 			"addLabels",
 		]);
-		const body = (calls[1]?.input as { body: string }).body;
+		const body = (calls[1]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("- 回答者: alice-gh");
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
 		expect(buttons(resent.card as CardElement)).toEqual([]);
@@ -563,7 +566,7 @@ describe("answer_decision", () => {
 			text: "両方残して、古い方は来月消す",
 			decidedBy: alice,
 		});
-		const body = (calls[0]?.input as { body: string }).body;
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("- 回答（自由入力）: 両方残して、古い方は来月消す");
 	});
 

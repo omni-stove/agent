@@ -212,17 +212,22 @@ export class DecisionDesk {
 		if ((await this.#users.find(input.user)) === null) {
 			return { kind: "unregistered" };
 		}
+		const current = this.#decisions.find(input.decisionId);
+		if (current === null) {
+			return { kind: "rejected", reason: "この判断はこのスレッドにありません" };
+		}
+		// Looked up before the claim: a throw after it would leave the decision `resuming` with no way to retry.
+		const decider =
+			current.answer === null
+				? null
+				: await this.#users.find(current.answer.decidedBy);
 		const claimed = this.#decisions.claimResume(input.decisionId);
 		if (claimed === null) {
-			const current = this.#decisions.find(input.decisionId);
-			return current === null
-				? { kind: "rejected", reason: "この判断はこのスレッドにありません" }
-				: { kind: "closed", decision: current };
+			return {
+				kind: "closed",
+				decision: this.#decisions.find(input.decisionId) ?? current,
+			};
 		}
-		const decider =
-			claimed.answer === null
-				? null
-				: await this.#users.find(claimed.answer.decidedBy);
 		return this.#resume(claimed, decider?.githubLogin ?? null);
 	}
 
