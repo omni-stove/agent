@@ -1,0 +1,159 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import {
+	migrateThreadSchema,
+	type SqlRun,
+	type SqlValue,
+} from "../agents/thread-schema";
+import { GitHubError } from "../github/errors";
+import type {
+	ChatUser,
+	GitHubOperations,
+	PlannerQuestion,
+	RegisteredUser,
+	UserRegistry,
+} from "../types";
+import { QuestionDesk } from "./desk";
+import { ThreadStore } from "./store";
+
+/** A thread database over node:sqlite, migrated to the latest schema. */
+export function threadDatabase(): SqlRun {
+	const db = new DatabaseSync(":memory:");
+	const run: SqlRun = (query, ...bindings) => {
+		const params = bindings.map(
+			(value: SqlValue): SQLInputValue =>
+				value instanceof ArrayBuffer ? new Uint8Array(value) : value,
+		);
+		return db.prepare(query).all(...params) as Record<string, SqlValue>[];
+	};
+	migrateThreadSchema(run);
+	return run;
+}
+
+/** Inserts a request on `omni-stove/agent` #42 and returns its ID. */
+export function insertRequest(
+	run: SqlRun,
+	status: "planning" | "waiting" | "filed" | "cancelled" = "planning",
+): number {
+	const [row] = run(
+		"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 42, ?, 'slack', 'U1', 0, 0) RETURNING id",
+		status,
+	);
+	return Number(row?.id);
+}
+
+export const alice: ChatUser = { platform: "slack", userId: "U1" };
+export const bob: ChatUser = { platform: "slack", userId: "U2" };
+export const mallory: ChatUser = { platform: "slack", userId: "U9" };
+
+/** A registry where only alice (`alice-gh`) and bob (`bob-gh`) are registered. */
+export function fakeUsers(): UserRegistry {
+	const logins = new Map([
+		["U1", "alice-gh"],
+		["U2", "bob-gh"],
+	]);
+	return {
+		async find(user) {
+			const login = logins.get(user.userId);
+			if (login === undefined) {
+				return null;
+			}
+			const registered: RegisteredUser = {
+				...user,
+				githubLogin: login,
+				registeredBy: null,
+				createdAt: 0,
+			};
+			return registered;
+		},
+		async register() {
+			throw new Error("not used in these tests");
+		},
+	};
+}
+
+/** One call the fake GitHub received: the method name and its input. */
+export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
+
+/**
+ * {@link GitHubOperations} that records every call. `failComment` makes the next `commentOnIssue` calls throw
+ * a {@link GitHubError} (one per entry, popped in order).
+ */
+export function fakeGitHubOperations() {
+	const calls: GitHubCall[] = [];
+	const failComment: GitHubError[] = [];
+	const github: GitHubOperations = {
+		async createIssue(input) {
+			calls.push({ method: "createIssue", input });
+			return { repo: input.repo, number: 1, url: "https://github.com/x/y/1" };
+		},
+		async commentOnIssue(input) {
+			calls.push({ method: "commentOnIssue", input });
+			const failure = failComment.shift();
+			if (failure !== undefined) {
+				throw failure;
+			}
+			return {
+				url: `https://github.com/${input.repo}/issues/${input.issue}#issuecomment-1`,
+			};
+		},
+		async addLabels(input) {
+			calls.push({ method: "addLabels", input });
+		},
+		async removeLabel(input) {
+			calls.push({ method: "removeLabel", input });
+		},
+		async openPullRequest(input) {
+			calls.push({ method: "openPullRequest", input });
+			return { number: 1, url: "https://github.com/x/y/pull/1" };
+		},
+	};
+	return { github, calls, failComment };
+}
+
+/** The planner's two questions used across the tests. */
+export const twoQuestions: PlannerQuestion[] = [
+	{
+		id: "screen",
+		question: "既存の通知設定画面はどうしますか？",
+		options: [
+			{ id: "replace", label: "置き換える", description: "古い画面を消す" },
+			{ id: "keep", label: "並べて残す", description: "設定から隠す" },
+		],
+		recommended: "replace",
+	},
+	{
+		id: "channel",
+		question: "通知はどこに送りますか？",
+		options: [
+			{ id: "email", label: "メール", description: "" },
+			{ id: "slack", label: "Slack", description: "既存の通知チャンネル" },
+		],
+		recommended: "slack",
+	},
+];
+
+/** A desk over a fresh thread database with the fake users and GitHub, and a request asked {@link twoQuestions}. */
+export function deskWithQuestions() {
+	const run = threadDatabase();
+	let now = 1000;
+	const store = new ThreadStore(run, () => now++);
+	const fake = fakeGitHubOperations();
+	const desk = new QuestionDesk({
+		store,
+		users: fakeUsers(),
+		github: fake.github,
+	});
+	const requestId = insertRequest(run);
+	const asked = desk.ask(requestId, twoQuestions);
+	return { run, store, desk, requestId, asked, ...fake };
+}
+
+/** A {@link GitHubError} as `GitHubClient` throws for a 403. */
+export function forbidden(): GitHubError {
+	return new GitHubError(
+		"#42 へのコメント",
+		"#42 へのコメントに失敗しました: agent の GitHub App にこの操作の権限がありません",
+		403,
+		"POST /repos/omni-stove/agent/issues/42/comments → 403",
+	);
+}
