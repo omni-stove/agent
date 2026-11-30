@@ -34,6 +34,11 @@ Commit these after regenerating; do not edit them by hand.
 | --------------------------- | ------------------------------------------------------------------ | -------------------- |
 | `worker-configuration.d.ts` | `wrangler.jsonc`                                                   | `make cf-typegen`    |
 | `src/planner/types.ts`      | `src/planner/schemas/` (copies of `omni-stove/.github` `schemas/`) | `make planner-types` |
+| `src/notify/types.ts`       | `src/notify/schemas/agent-notify.schema.json`                      | `make notify-types`  |
 
 The schemas in `src/planner/schemas/` are kept byte-for-byte as in `omni-stove/.github`, which owns them:
 replace the files from there rather than editing them, then regenerate.
+
+`agent-notify.schema.json` goes the other way: this repo owns it and `omni-stove/.github` keeps a copy, so a
+change to it is copied there too. Its validator is the planner's (`src/planner/validate.ts`), so it may only
+use the keywords that validator supports.

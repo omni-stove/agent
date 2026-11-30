@@ -94,6 +94,147 @@ describe("user_links", () => {
 	});
 });
 
+describe("issue_links", () => {
+	beforeEach(() => {
+		run(
+			"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES ('slack:C1:1.0', 'omni-stove/agent', 3, 0, 0)",
+		);
+	});
+
+	function insert(
+		repo: string,
+		issue: number,
+		kind: string,
+		options: { parent?: number; thread?: string } = {},
+	) {
+		return run(
+			"INSERT INTO issue_links (repo, issue_number, thread_id, parent_issue_number, kind, created_at) VALUES (?, ?, ?, ?, ?, 0)",
+			repo,
+			issue,
+			options.thread ?? "slack:C1:1.0",
+			options.parent ?? 3,
+			kind,
+		);
+	}
+
+	it("子と manual を親ごとに引ける", () => {
+		insert("omni-stove/agent", 4, "child");
+		insert("omni-stove/agent", 5, "manual");
+		insert("omni-stove/agent", 9, "child", { parent: 8 });
+		const rows = all(
+			"SELECT issue_number, kind FROM issue_links WHERE repo = 'omni-stove/agent' AND parent_issue_number = 3 ORDER BY issue_number",
+		);
+		expect(rows).toEqual([
+			{ issue_number: 4, kind: "child" },
+			{ issue_number: 5, kind: "manual" },
+		]);
+	});
+
+	it("repo は大文字小文字を区別せずに引き、同じ Issue を重ねない", () => {
+		insert("omni-stove/agent", 4, "child");
+		const rows = all(
+			"SELECT thread_id FROM issue_links WHERE repo = 'Omni-Stove/Agent' AND issue_number = 4",
+		);
+		expect(rows).toEqual([{ thread_id: "slack:C1:1.0" }]);
+		expect(() => insert("Omni-Stove/Agent", 4, "child")).toThrow(/UNIQUE/);
+	});
+
+	it("知らない種類と、親を自分自身にしたものは拒む", () => {
+		expect(() => insert("omni-stove/agent", 4, "parent")).toThrow(/CHECK/);
+		expect(() => insert("omni-stove/agent", 3, "child")).toThrow(/CHECK/);
+	});
+
+	it("存在しないスレッドには紐付けず、スレッドを消すと紐付けも消える", () => {
+		const unknown = () =>
+			insert("omni-stove/agent", 4, "child", { thread: "slack:C1:9.0" });
+		expect(unknown).toThrow(/FOREIGN KEY/);
+		insert("omni-stove/agent", 4, "child");
+		run("DELETE FROM threads");
+		expect(all("SELECT * FROM issue_links")).toEqual([]);
+	});
+});
+
+describe("runs", () => {
+	interface Run {
+		issue?: number;
+		workflow?: string;
+		runId?: string | null;
+		status: string;
+		labeledAt?: number | null;
+		startedAt?: number | null;
+		finishedAt?: number | null;
+	}
+
+	function insert(row: Run) {
+		return run(
+			"INSERT INTO runs (repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at) VALUES ('omni-stove/agent', ?, ?, ?, ?, ?, ?, ?)",
+			row.issue ?? 4,
+			row.workflow ?? "issue-worker",
+			row.runId ?? null,
+			row.status,
+			row.labeledAt ?? null,
+			row.startedAt ?? null,
+			row.finishedAt ?? null,
+		);
+	}
+
+	const expected: Run = { status: "expected", labeledAt: 1 };
+	const running: Run = { status: "running", runId: "10", startedAt: 2 };
+	const finished: Run = {
+		status: "finished",
+		runId: "10",
+		startedAt: 2,
+		finishedAt: 3,
+	};
+
+	it.each([
+		["ラベルを付けて開始を待つ", expected],
+		["開始した", { ...running, labeledAt: 1 }],
+		["手で付けたラベルで開始した", running],
+		["終わった", finished],
+		["開始の通知を取りこぼして終わった", { ...finished, startedAt: null }],
+	])("%s run を持てる", (_, row) => {
+		insert(row);
+		expect(all("SELECT status FROM runs")).toEqual([{ status: row.status }]);
+	});
+
+	it.each([
+		["run ID のある expected", { ...expected, runId: "10" }],
+		["ラベルの時刻の無い expected", { ...expected, labeledAt: null }],
+		["run ID の無い running", { ...running, runId: null }],
+		["開始時刻の無い running", { ...running, startedAt: null }],
+		["終わった running", { ...running, finishedAt: 3 }],
+		["終わりの時刻の無い finished", { ...finished, finishedAt: null }],
+		["知らない状態", { ...finished, status: "failed" }],
+		["run を追わない workflow", { ...running, workflow: "ci-gate" }],
+	])("%s は拒む", (_, row) => {
+		expect(() => insert(row)).toThrow(/CHECK/);
+	});
+
+	it("同じ run ID は重ねない", () => {
+		insert(running);
+		expect(() => insert({ ...running, issue: 5 })).toThrow(/UNIQUE/);
+	});
+
+	it("同じ Issue と workflow で開始を待つのは1件だけで、終わった run とは並べられる", () => {
+		insert(expected);
+		expect(() => insert(expected)).toThrow(/UNIQUE/);
+		insert({ ...expected, workflow: "planner" });
+		insert(finished);
+		insert({ ...finished, runId: "11" });
+	});
+
+	it("終わっていない run だけを引ける", () => {
+		insert(expected);
+		insert({ ...running, issue: 5 });
+		insert({ ...finished, runId: "11", issue: 6 });
+		const rows = all(
+			"SELECT issue_number FROM runs WHERE status <> 'finished' ORDER BY issue_number",
+		);
+		expect(rows).toEqual([{ issue_number: 4 }, { issue_number: 5 }]);
+	});
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(

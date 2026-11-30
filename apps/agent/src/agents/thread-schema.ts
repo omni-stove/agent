@@ -82,6 +82,49 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		// A free-text answer arrives as a post, not on the card, so the card to redraw has to be found by request.
 		"ALTER TABLE requests ADD COLUMN card_message_id TEXT CHECK (card_message_id <> '')",
 	],
+	[
+		"ALTER TABLE questions ADD COLUMN reminders_sent INTEGER NOT NULL DEFAULT 0 CHECK (reminders_sent >= 0)",
+		// One row per run that asked: a notification delivered twice must not show a second card.
+		`CREATE TABLE decisions (
+			id INTEGER PRIMARY KEY,
+			request_id INTEGER NOT NULL REFERENCES requests (id) ON DELETE CASCADE,
+			repo TEXT NOT NULL CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			pr_number INTEGER CHECK (pr_number > 0),
+			run_id TEXT NOT NULL UNIQUE CHECK (run_id <> ''),
+			reason TEXT NOT NULL,
+			options TEXT NOT NULL CHECK (json_valid(options) AND json_type(options) = 'array'),
+			recommended TEXT,
+			resume_label TEXT NOT NULL CHECK (resume_label <> ''),
+			chosen TEXT,
+			custom_text TEXT,
+			decided_by_platform TEXT,
+			decided_by_user_id TEXT,
+			delegated INTEGER NOT NULL DEFAULT 0 CHECK (delegated IN (0, 1)),
+			asked_at INTEGER NOT NULL,
+			decided_at INTEGER,
+			card_message_id TEXT CHECK (card_message_id <> ''),
+			reminders_sent INTEGER NOT NULL DEFAULT 0 CHECK (reminders_sent >= 0),
+			CHECK (
+				(
+					decided_at IS NULL
+					AND chosen IS NULL
+					AND custom_text IS NULL
+					AND decided_by_platform IS NULL
+					AND decided_by_user_id IS NULL
+					AND delegated = 0
+				)
+				OR (
+					decided_at IS NOT NULL
+					AND decided_by_platform IS NOT NULL
+					AND decided_by_user_id IS NOT NULL
+					AND (chosen IS NULL) <> (custom_text IS NULL)
+					AND (delegated = 0 OR (recommended IS NOT NULL AND chosen IS recommended))
+				)
+			)
+		)`,
+		"CREATE INDEX decisions_undecided ON decisions (request_id) WHERE decided_at IS NULL",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -95,8 +138,11 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
  *   message ID of its latest question card.
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
- *   planner's latest result, and the answer: the chosen option or free text, who answered, and whether they
- *   left it to the agent.
+ *   planner's latest result, the answer: the chosen option or free text, who answered, and whether they
+ *   left it to the agent; and how many reminders were sent for it.
+ * - `decisions`: the `needs_decision` asks of issue-worker runs, one per run — the issue and PR, reason,
+ *   options (JSON), recommendation if any, the label that resumes the worker, the answer in the same form as
+ *   a question's (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.
