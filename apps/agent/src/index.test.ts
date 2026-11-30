@@ -1208,8 +1208,9 @@ describe("Notion と Google の資料から起票まで", () => {
 			(entry) => entry.kind === "ephemeral",
 		);
 		expect(shown).toMatchObject([{ threadId: THREAD_ID, user: ALICE }]);
-		const shownText = ((shown[0] ?? {}) as { message?: { markdown?: string } })
-			.message?.markdown ?? "";
+		const shownText =
+			((shown[0] ?? {}) as { message?: { markdown?: string } }).message
+				?.markdown ?? "";
 		const link = /https:\/\/\S+/.exec(shownText)?.[0] ?? "";
 		expect(link.startsWith(`${ORIGIN}${START_PATH}?state=`)).toBe(true);
 		expect(texts(t.slack.outbound).at(-1)).toBe(SENT_PRIVATELY);
