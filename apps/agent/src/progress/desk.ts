@@ -92,8 +92,9 @@ export class ProgressDesk {
 	 * - CI Gate: the failure when it returned `failed` or its job failed. Nothing for `merged` (told from
 	 *   `pull_request.closed`) or `autofix_given_up` (a decision card).
 	 *
-	 * A run is told once: nothing is posted for a result delivered again, or one whose `workflow_run.completed`
-	 * already told the same run (see {@link ProgressReports}).
+	 * An issue-worker run is told once: nothing is posted for a result delivered again, or one whose
+	 * `workflow_run.completed` already told the same run (see {@link ProgressReports}). A CI Gate failure is told
+	 * for every result, since its completion does not reach the thread to tell a re-run's attempt.
 	 *
 	 * @throws If the thread's SQLite fails.
 	 */
@@ -142,18 +143,18 @@ export class ProgressDesk {
 		if (failure === null) {
 			return [];
 		}
-		return this.#reports.resultArrived(repo, runId, "failed")
-			? markdown(
-					failedMessage({
-						repo,
-						issue: issue.issueNumber,
-						workflow: "ci-gate",
-						failure,
-						pr: result?.pr,
-						runUrl: envelope.run_url,
-					}),
-				)
-			: [];
+		// Not recorded in run_reports: a CI Gate's completion never reaches the thread, so a re-run's failure could
+		// not be told apart from the first attempt's and would be dropped.
+		return markdown(
+			failedMessage({
+				repo,
+				issue: issue.issueNumber,
+				workflow: "ci-gate",
+				failure,
+				pr: result?.pr,
+				runUrl: envelope.run_url,
+			}),
+		);
 	}
 
 	/**
