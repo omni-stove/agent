@@ -29,6 +29,8 @@ export interface FakeIssue {
 export interface FakeRun {
 	status: string;
 	conclusion: string | null;
+	/** Answered as 1 when omitted. */
+	run_attempt?: number;
 }
 
 /** A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order. */
@@ -140,6 +142,7 @@ export function fakeGitHub(
 					html_url: `https://github.com/${runPath[1]}/actions/runs/${runPath[2]}`,
 					status: run.status,
 					conclusion: run.conclusion,
+					run_attempt: run.run_attempt ?? 1,
 				},
 			});
 		}

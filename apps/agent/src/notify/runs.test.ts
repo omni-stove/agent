@@ -149,6 +149,49 @@ describe("D1RunLedger", () => {
 		expect(await ledger.activeCount()).toBe(2);
 	});
 
+	it("起動していないと知らせた expected は照合の対象から外れ、付け直すと戻る", async () => {
+		const expected = await ledger.expect(issue);
+		now = 2_000;
+		const marked = await ledger.markStalled({
+			id: expected.id,
+			labeledAt: 1_000,
+		});
+		expect(marked).toMatchObject({ status: "expected", stalledAt: 2_000 });
+		expect(await ledger.active()).toEqual([]);
+		expect(await ledger.activeCount()).toBe(0);
+		expect(
+			await ledger.markStalled({ id: expected.id, labeledAt: 1_000 }),
+		).toBeNull();
+
+		now = 3_000;
+		const relabelled = await ledger.expect(issue);
+		expect(relabelled).toMatchObject({ labeledAt: 3_000, stalledAt: null });
+		expect(await ledger.activeCount()).toBe(1);
+	});
+
+	it("照合が見た後に付け直された expected には印を付けない", async () => {
+		const expected = await ledger.expect(issue);
+		now = 2_000;
+		await ledger.expect(issue);
+		expect(
+			await ledger.markStalled({ id: expected.id, labeledAt: 1_000 }),
+		).toBeNull();
+		expect(await ledger.activeCount()).toBe(1);
+	});
+
+	it("印の付いた expected も、遅れて始まった run が引き取る", async () => {
+		const expected = await ledger.expect(issue);
+		await ledger.markStalled({ id: expected.id, labeledAt: 1_000 });
+		now = 2_000;
+		const running = await ledger.start({ ...issue, runId: "10" });
+		expect(running).toMatchObject({
+			id: expected.id,
+			status: "running",
+			stalledAt: null,
+		});
+		expect(await ledger.activeCount()).toBe(1);
+	});
+
 	it("何も無ければ照合の対象は空で 0 件", async () => {
 		expect(await ledger.active()).toEqual([]);
 		expect(await ledger.activeCount()).toBe(0);

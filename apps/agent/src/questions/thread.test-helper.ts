@@ -77,6 +77,11 @@ export function fakeUsers(): UserRegistry {
 	};
 }
 
+/** A workflow run held by {@link fakeGitHubOperations}; `runAttempt` defaults to 1. */
+interface HeldRun extends Pick<WorkflowRunState, "status" | "conclusion"> {
+	runAttempt?: number;
+}
+
 /** One call the fake GitHub received: the method name and its input. */
 export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
 
@@ -95,10 +100,7 @@ export function fakeGitHubOperations() {
 		string,
 		Pick<IssueState, "state" | "closeReason" | "labels">
 	>();
-	const runs = new Map<
-		string,
-		Pick<WorkflowRunState, "status" | "conclusion">
-	>();
+	const runs = new Map<string, HeldRun>();
 	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const github: GitHubOperations = {
 		async createIssue(input) {
@@ -138,6 +140,7 @@ export function fakeGitHubOperations() {
 			return {
 				repo: input.repo,
 				runId: input.runId,
+				runAttempt: 1,
 				...run,
 				url: `https://github.com/${input.repo}/actions/runs/${input.runId}`,
 			};

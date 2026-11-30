@@ -401,6 +401,7 @@ describe("GitHubClient", () => {
 			github.runs.set("acme/app/123", {
 				status: "completed",
 				conclusion: "failure",
+				run_attempt: 2,
 			});
 			await expect(
 				client.getWorkflowRun({ repo: "acme/app", runId: "123" }),
@@ -409,6 +410,7 @@ describe("GitHubClient", () => {
 				runId: "123",
 				status: "completed",
 				conclusion: "failure",
+				runAttempt: 2,
 				url: "https://github.com/acme/app/actions/runs/123",
 			});
 			expect(apiRequests()).toEqual([

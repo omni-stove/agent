@@ -3,6 +3,7 @@ import type {
 	IssueKind,
 	IssueThreadLink,
 	IssueThreadLookup,
+	ManualIssueWatch,
 	RepoName,
 } from "../types";
 
@@ -41,7 +42,9 @@ export class D1IssueThreadLookup implements IssueThreadLookup {
 			ON CONFLICT (repo, issue_number) DO UPDATE SET
 				thread_id = excluded.thread_id,
 				parent_issue_number = excluded.parent_issue_number,
-				kind = excluded.kind`,
+				kind = excluded.kind,
+				-- The issue now waits on another parent (and a child may not carry it at all).
+				parent_closed_at = NULL`,
 		);
 		// One batch, so that a failure leaves none of the plan's issues linked rather than some of them.
 		await this.#db.batch(
@@ -94,6 +97,40 @@ export class D1IssueThreadLookup implements IssueThreadLookup {
 			.bind(input.repo, input.parentIssueNumber)
 			.all<LinkRow>();
 		return results.map(toLink);
+	}
+}
+
+/** {@link ManualIssueWatch} over D1's `issue_links` (migrations/0004_reconcile.sql). */
+export class D1ManualIssueWatch implements ManualIssueWatch {
+	readonly #db: D1Database;
+	readonly #now: () => number;
+
+	/** @param now Unix epoch milliseconds; defaults to `Date.now`. */
+	constructor(db: D1Database, now: () => number = Date.now) {
+		this.#db = db;
+		this.#now = now;
+	}
+
+	async unsettled(): Promise<IssueThreadLink[]> {
+		// Spelled as the partial index issue_links_unsettled_manuals's condition so that the index is used.
+		const { results } = await this.#db
+			.prepare(
+				`SELECT repo, issue_number, thread_id, parent_issue_number, kind FROM issue_links
+				WHERE kind = 'manual' AND parent_closed_at IS NULL
+				ORDER BY repo, issue_number`,
+			)
+			.all<LinkRow>();
+		return results.map(toLink);
+	}
+
+	async settle(input: { repo: RepoName; issueNumber: number }): Promise<void> {
+		await this.#db
+			.prepare(
+				`UPDATE issue_links SET parent_closed_at = ?3
+				WHERE repo = ?1 AND issue_number = ?2 AND kind = 'manual' AND parent_closed_at IS NULL`,
+			)
+			.bind(input.repo, input.issueNumber, this.#now())
+			.run();
 	}
 }
 

@@ -165,6 +165,8 @@ export interface WorkflowRunState {
 	status: WorkflowRunStatus;
 	/** `null` until `status` is `completed`. */
 	conclusion: WorkflowRunConclusion | null;
+	/** The latest attempt (`run_attempt`), which `status` and `conclusion` describe; a re-run raises it. */
+	runAttempt: number;
 	/** The run's page on github.com. */
 	url: string;
 }
@@ -538,6 +540,11 @@ export interface RunRecord {
 	runAttempt: number | null;
 	/** How the run ended, from `workflow_run.completed`. `null` until then, and for notified runs. */
 	conclusion: WorkflowRunConclusion | null;
+	/**
+	 * Unix epoch milliseconds when the reconciliation told the thread that this `expected` run has not started.
+	 * `null` otherwise; relabelling the issue or the run starting clears it.
+	 */
+	stalledAt: number | null;
 }
 
 /** An event that moves a run along in {@link RunLedger}. */
@@ -585,10 +592,24 @@ export interface RunLedger {
 	): Promise<RunRecord>;
 	/** Returns the run with GitHub Actions' run ID `runId`, or `null` if none is recorded. */
 	find(runId: string): Promise<RunRecord | null>;
-	/** Returns the runs that are `expected` or `running`, oldest first. The reconciliation stops when empty. */
+	/**
+	 * Returns the runs the reconciliation looks at, oldest first: `running` ones, and `expected` ones not yet told
+	 * as not started. The reconciliation stops when empty.
+	 */
 	active(): Promise<RunRecord[]>;
-	/** Returns how many runs are `expected` or `running`, for deciding whether to schedule the reconciliation. */
+	/** Returns how many runs {@link active} lists, for deciding whether to schedule the reconciliation. */
 	activeCount(): Promise<number>;
+	/**
+	 * Records that the thread is told the `expected` run `id` has not started, which takes it out of
+	 * {@link active}. `labeledAt` is the label time the reconciliation saw, so that a relabel in between wins.
+	 *
+	 * @returns The row, or `null` if it has moved on meanwhile (started, relabelled, or already marked), in which
+	 *   case nothing is to be told.
+	 */
+	markStalled(input: {
+		id: number;
+		labeledAt: number;
+	}): Promise<RunRecord | null>;
 }
 
 /** Which issue of a request an issue is. */
@@ -635,6 +656,17 @@ export interface IssueThreadLookup {
 		repo: string;
 		parentIssueNumber: number;
 	}): Promise<IssueThreadLink[]>;
+}
+
+/**
+ * The manual issues the reconciliation checks for having been closed on GitHub, over D1's `issue_links`. A manual
+ * issue is checked until its parent issue is found closed.
+ */
+export interface ManualIssueWatch {
+	/** Returns the manual issues whose parent issue has not been found closed yet, in repo and number order. */
+	unsettled(): Promise<IssueThreadLink[]>;
+	/** Records that the parent of manual issue `repo`#`issueNumber` is closed, so that it is not checked again. */
+	settle(input: { repo: RepoName; issueNumber: number }): Promise<void>;
 }
 
 /**
