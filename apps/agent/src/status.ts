@@ -3,7 +3,8 @@ import { PLATFORMS } from "./users/registry";
 
 /**
  * The secrets without which some route cannot work. `INITIAL_USERS` is left out: it is legitimately empty
- * once users have been registered from chat.
+ * once users have been registered from chat. The Notion and Google secrets are left out too: without them only
+ * those sources cannot be read.
  */
 const REQUIRED_SECRETS = [
 	"SLACK_BOT_TOKEN",

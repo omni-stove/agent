@@ -38,6 +38,20 @@ export interface Env extends CloudflareBindings {
 	 * (`slack:U012AB3CD=octocat,slack:U045EF6GH=hubot`). They are stored only while no user is registered.
 	 */
 	INITIAL_USERS: string;
+	/**
+	 * Token of the Notion internal integration that reads Notion pages as materials. Unset means Notion pages
+	 * cannot be read; the agent works otherwise.
+	 */
+	NOTION_TOKEN?: string;
+	/** Client ID of the Google OAuth client users link their Google account with, to read Drive materials. */
+	GOOGLE_OAUTH_CLIENT_ID?: string;
+	/** Client secret of the OAuth client in `GOOGLE_OAUTH_CLIENT_ID`. */
+	GOOGLE_OAUTH_CLIENT_SECRET?: string;
+	/**
+	 * 32 random bytes in base64: the key that encrypts the stored Google refresh tokens and signs the OAuth
+	 * `state`. Replacing it makes every linked user link again.
+	 */
+	GOOGLE_TOKEN_KEY?: string;
 }
 
 /** A chat platform the agent talks on. Matches the Chat SDK adapter name and the thread ID prefix. */

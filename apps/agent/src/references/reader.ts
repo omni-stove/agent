@@ -4,19 +4,21 @@ import {
 	ReferenceReadError,
 	type ReferenceReader,
 	type ReferenceSnapshot,
+	type SourceReader,
 } from "./types";
 
 /**
- * Reads materials from every source the agent supports, choosing the source by the URL's host.
+ * Reads materials from every source the agent supports, giving each URL to the first source that handles it.
  *
- * Only Slack is read so far; any other URL is refused with a reason for the thread. Build it with
- * {@link referenceReaderFor} in the Worker, or with a fake Slack reader in tests.
+ * A URL no source handles is refused with a reason for the thread that lists what can be read. Build it with
+ * {@link referenceReaderFor} in the Worker, or with fake sources in tests.
  */
 export class SourceReferenceReader implements ReferenceReader {
-	readonly #slack: ReferenceReader;
+	readonly #sources: readonly SourceReader[];
 
-	constructor(deps: { slack: ReferenceReader }) {
-		this.#slack = deps.slack;
+	/** @param sources Tried in order, so a source that handles a narrower set of URLs goes before a broader one. */
+	constructor(sources: readonly SourceReader[]) {
+		this.#sources = sources;
 	}
 
 	/** @throws {ReferenceReadError} See {@link ReferenceReader.read}. */
@@ -27,18 +29,22 @@ export class SourceReferenceReader implements ReferenceReader {
 		} catch {
 			throw new ReferenceReadError(`${url} は URL として読めません`);
 		}
-		if (SlackReferenceReader.handles(parsed)) {
-			return this.#slack.read(url, requester);
+		const source = this.#sources.find((candidate) => candidate.handles(parsed));
+		if (source !== undefined) {
+			return source.read(url, requester);
 		}
+		const names = this.#sources.map((candidate) => candidate.sourceName);
 		throw new ReferenceReadError(
-			`${parsed.host} の資料はまだ読めません。読めるのは Slack のスレッドだけです`,
+			names.length === 0
+				? `${parsed.host} の資料はまだ読めません`
+				: `${parsed.host} の資料はまだ読めません。読めるのは ${names.join("、")}だけです`,
 		);
 	}
 }
 
 /** Returns the reader over the real sources with the Worker's secrets. */
 export function referenceReaderFor(env: Env): ReferenceReader {
-	return new SourceReferenceReader({
-		slack: new SlackReferenceReader({ botToken: env.SLACK_BOT_TOKEN }),
-	});
+	return new SourceReferenceReader([
+		new SlackReferenceReader({ botToken: env.SLACK_BOT_TOKEN }),
+	]);
 }

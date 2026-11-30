@@ -8,8 +8,11 @@ export interface ReferenceSnapshot {
 	url: string;
 	/** The MIME type of `body`. */
 	contentType: string;
-	/** The original, unsummarized. */
-	body: string;
+	/**
+	 * The original, unsummarized: text as a string, or the bytes of a binary original (a PDF or an image) as
+	 * they were downloaded.
+	 */
+	body: string | Uint8Array;
 }
 
 /** Reads a material in full with the permissions of the user who asked for it. */
@@ -19,6 +22,32 @@ export interface ReferenceReader {
 	 *   URL, a material `requester` cannot read, or the source failing.
 	 */
 	read(url: string, requester: ChatUser): Promise<ReferenceSnapshot>;
+}
+
+/**
+ * A reader for one source. `SourceReferenceReader` gives a URL to the first of its sources that
+ * {@link SourceReader.handles} it.
+ */
+export interface SourceReader extends ReferenceReader {
+	/** What the source can read, for the message refusing other URLs (e.g. `Slack のスレッド`). */
+	readonly sourceName: string;
+	/** Returns whether `url` belongs to this source. A URL it handles but cannot read is refused by `read`. */
+	handles(url: URL): boolean;
+}
+
+/**
+ * The Google access tokens of the users who linked their Google account, shared by the Google reader and the
+ * OAuth linking that stores the refresh tokens.
+ */
+export interface GoogleAccessTokens {
+	/**
+	 * Returns an access token for `user`, refreshing it when needed.
+	 *
+	 * @returns `null` when `user` has not linked a Google account.
+	 * @throws {ReferenceReadError} When the linked account's token cannot be refreshed (revoked, expired, or
+	 *   Google failing), with a reason for the thread.
+	 */
+	accessToken(user: ChatUser): Promise<string | null>;
 }
 
 /** A material registered on a parent issue, as returned by {@link ReferenceLedger.add}. */

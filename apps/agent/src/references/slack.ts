@@ -1,8 +1,8 @@
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
-	type ReferenceReader,
 	type ReferenceSnapshot,
+	type SourceReader,
 } from "./types";
 
 const SLACK_API = "https://slack.com/api/";
@@ -61,7 +61,8 @@ interface SlackPage {
  * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) on
  * top of `channels:history` and `groups:history`.
  */
-export class SlackReferenceReader implements ReferenceReader {
+export class SlackReferenceReader implements SourceReader {
+	readonly sourceName = "Slack のスレッド";
 	readonly #botToken: string;
 	readonly #fetch: typeof fetch;
 
@@ -72,12 +73,8 @@ export class SlackReferenceReader implements ReferenceReader {
 	}
 
 	/** Returns whether `url` is a Slack message permalink this reader takes. */
-	static handles(url: URL): boolean {
-		return (
-			url.protocol === "https:" &&
-			(url.hostname === "slack.com" || url.hostname.endsWith(".slack.com")) &&
-			url.pathname.startsWith("/archives/")
-		);
+	handles(url: URL): boolean {
+		return isSlackArchiveUrl(url);
 	}
 
 	/**
@@ -212,7 +209,7 @@ export function parsePermalink(url: string): {
 	} catch {
 		throw new ReferenceReadError(`${url} は URL として読めません`);
 	}
-	const match = SlackReferenceReader.handles(parsed)
+	const match = isSlackArchiveUrl(parsed)
 		? ARCHIVES_PATH.exec(parsed.pathname)
 		: null;
 	if (match === null) {
@@ -228,6 +225,14 @@ export function parsePermalink(url: string): {
 				? threadTs
 				: `${match[2]}.${match[3]}`,
 	};
+}
+
+function isSlackArchiveUrl(url: URL): boolean {
+	return (
+		url.protocol === "https:" &&
+		(url.hostname === "slack.com" || url.hostname.endsWith(".slack.com")) &&
+		url.pathname.startsWith("/archives/")
+	);
 }
 
 function firstLine(text: string): string {
