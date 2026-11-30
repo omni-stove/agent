@@ -68,6 +68,9 @@ export function fakeUsers(): UserRegistry {
 		async register() {
 			throw new Error("not used in these tests");
 		},
+		async unregister() {
+			throw new Error("not used in these tests");
+		},
 	};
 }
 
@@ -105,6 +108,10 @@ export function fakeGitHubOperations() {
 		async openPullRequest(input) {
 			calls.push({ method: "openPullRequest", input });
 			return { number: 1, url: "https://github.com/x/y/pull/1" };
+		},
+		async readFile(input) {
+			calls.push({ method: "readFile", input });
+			return "";
 		},
 	};
 	return { github, calls, failComment };

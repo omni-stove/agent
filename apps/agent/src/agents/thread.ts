@@ -11,7 +11,7 @@ import type {
 	QuestionRecord,
 	RequestRecord,
 } from "../types";
-import { D1UserRegistry } from "../users";
+import { userRegistryFor } from "../users/registry";
 import { migrateThreadSchema, type SqlRun } from "./thread-schema";
 
 /**
@@ -68,7 +68,7 @@ export class ThreadAgent extends Agent<Env> {
 		this.#store ??= new ThreadStore(this.#sql());
 		return new QuestionDesk({
 			store: this.#store,
-			users: new D1UserRegistry(this.env.DB),
+			users: userRegistryFor(this.env),
 			github: gitHubClientFor(this.env),
 		});
 	}
