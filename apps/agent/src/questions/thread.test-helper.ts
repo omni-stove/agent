@@ -8,9 +8,11 @@ import { GitHubError } from "../github/errors";
 import type {
 	ChatUser,
 	GitHubOperations,
+	IssueState,
 	PlannerQuestion,
 	RegisteredUser,
 	UserRegistry,
+	WorkflowRunState,
 } from "../types";
 import { QuestionDesk } from "./desk";
 import { ThreadStore } from "./store";
@@ -80,10 +82,22 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
 /**
  * {@link GitHubOperations} that records every call. `failComment` makes the next `commentOnIssue` calls throw
  * a {@link GitHubError} (one per entry, popped in order).
+ *
+ * `getIssue` and `getWorkflowRun` answer from `issues` (keyed `owner/name#number`) and `runs` (keyed
+ * `owner/name/runId`), which tests fill; others throw a 404 {@link GitHubError}. `closeIssue` closes the held
+ * issue, if there is one.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
 	const failComment: GitHubError[] = [];
+	const issues = new Map<
+		string,
+		Pick<IssueState, "state" | "closeReason" | "labels">
+	>();
+	const runs = new Map<
+		string,
+		Pick<WorkflowRunState, "status" | "conclusion">
+	>();
 	const github: GitHubOperations = {
 		async createIssue(input) {
 			calls.push({ method: "createIssue", input });
@@ -113,8 +127,52 @@ export function fakeGitHubOperations() {
 			calls.push({ method: "readFile", input });
 			return "";
 		},
+		async getWorkflowRun(input) {
+			calls.push({ method: "getWorkflowRun", input });
+			const run = runs.get(`${input.repo}/${input.runId}`);
+			if (run === undefined) {
+				throw notFound(`run ${input.runId} の状態の取得`);
+			}
+			return {
+				repo: input.repo,
+				runId: input.runId,
+				...run,
+				url: `https://github.com/${input.repo}/actions/runs/${input.runId}`,
+			};
+		},
+		async getIssue(input) {
+			calls.push({ method: "getIssue", input });
+			const issue = issues.get(`${input.repo}#${input.issue}`);
+			if (issue === undefined) {
+				throw notFound(`#${input.issue} の状態の取得`);
+			}
+			return {
+				repo: input.repo,
+				number: input.issue,
+				...issue,
+				labels: [...issue.labels],
+				url: `https://github.com/${input.repo}/issues/${input.issue}`,
+			};
+		},
+		async closeIssue(input) {
+			calls.push({ method: "closeIssue", input });
+			const issue = issues.get(`${input.repo}#${input.issue}`);
+			if (issue !== undefined) {
+				issue.state = "closed";
+				issue.closeReason = input.reason ?? "completed";
+			}
+		},
 	};
-	return { github, calls, failComment };
+	return { github, calls, failComment, issues, runs };
+}
+
+function notFound(operation: string): GitHubError {
+	return new GitHubError(
+		operation,
+		`${operation}に失敗しました: repo・Issue・ブランチのいずれかが見つからないか、agent の GitHub App がその repo にインストールされていません`,
+		404,
+		`${operation} → 404`,
+	);
 }
 
 /** The planner's two questions used across the tests. */

@@ -11,7 +11,8 @@ export class GitHubError extends Error {
 	/**
 	 * @param operation What was being done, in Japanese (`Issue の作成`), as it appears in {@link reason}.
 	 * @param reason The Japanese sentence for the thread: what failed and, where known, why.
-	 * @param status GitHub's HTTP status, or `null` if no response came back (network error).
+	 * @param status GitHub's HTTP status, or `null` if no response came back (network error, or the request was
+	 *   not sent because its input could not be put into a URL).
 	 * @param message The endpoint and GitHub's response, for logs.
 	 */
 	constructor(
