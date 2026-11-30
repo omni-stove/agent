@@ -1,0 +1,156 @@
+import type { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
+import type { RunWorkflow } from "../types";
+import { D1RunLedger } from "./runs";
+
+let sqlite: DatabaseSync;
+let now: number;
+let ledger: D1RunLedger;
+
+beforeEach(() => {
+	const d1 = fakeD1();
+	sqlite = d1.sqlite;
+	now = 1_000;
+	ledger = new D1RunLedger(d1.db, () => now);
+});
+
+const issue = {
+	repo: "omni-stove/agent" as const,
+	issueNumber: 4,
+	workflow: "issue-worker" as RunWorkflow,
+};
+
+function rows() {
+	return sqlite
+		.prepare(
+			"SELECT issue_number, workflow, run_id, status, labeled_at, started_at, finished_at FROM runs ORDER BY id",
+		)
+		.all();
+}
+
+describe("D1RunLedger", () => {
+	it("ラベルを付けた run は expected → running → finished と進む", async () => {
+		const expected = await ledger.expect(issue);
+		expect(expected).toMatchObject({
+			status: "expected",
+			runId: null,
+			labeledAt: 1_000,
+		});
+
+		now = 2_000;
+		const running = await ledger.start({ ...issue, runId: "10" });
+		expect(running).toMatchObject({
+			id: expected.id,
+			status: "running",
+			runId: "10",
+			labeledAt: 1_000,
+			startedAt: 2_000,
+		});
+
+		now = 3_000;
+		const finished = await ledger.finish({ ...issue, runId: "10" });
+		expect(finished).toMatchObject({
+			id: expected.id,
+			status: "finished",
+			startedAt: 2_000,
+			finishedAt: 3_000,
+		});
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("開始を待っている Issue にラベルを付け直しても行は増やさず、時刻だけ進める", async () => {
+		await ledger.expect(issue);
+		now = 5_000;
+		const again = await ledger.expect({ ...issue, repo: "Omni-Stove/Agent" });
+		expect(again.labeledAt).toBe(5_000);
+		await ledger.expect({ ...issue, workflow: "planner" });
+		expect(rows()).toHaveLength(2);
+	});
+
+	it("終わった run のある Issue に付け直すと、次の run を待つ行を作る", async () => {
+		await ledger.expect(issue);
+		await ledger.start({ ...issue, runId: "10" });
+		await ledger.finish({ ...issue, runId: "10" });
+		const next = await ledger.expect(issue);
+		expect(next.status).toBe("expected");
+		expect(rows()).toHaveLength(2);
+	});
+
+	it("手で付けたラベルの run は開始の通知から running で作る", async () => {
+		const run = await ledger.start({ ...issue, runId: "10" });
+		expect(run).toMatchObject({
+			status: "running",
+			labeledAt: null,
+			startedAt: 1_000,
+		});
+	});
+
+	it("同じ開始の通知が2度届いても1行のまま、時刻も変えない", async () => {
+		await ledger.expect(issue);
+		const first = await ledger.start({ ...issue, runId: "10" });
+		now = 9_000;
+		const second = await ledger.start({ ...issue, runId: "10" });
+		expect(second).toEqual(first);
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("run が動いている間に付け直したラベルは、その run に取られず次を待つ", async () => {
+		await ledger.expect(issue);
+		await ledger.start({ ...issue, runId: "10" });
+		await ledger.expect(issue);
+		await ledger.start({ ...issue, runId: "10" });
+		await ledger.finish({ ...issue, runId: "10" });
+		expect(rows().map((row) => row.status)).toEqual(["finished", "expected"]);
+	});
+
+	it("開始の通知を取りこぼした run は、待っていた行を直接 finished にする", async () => {
+		await ledger.expect(issue);
+		const run = await ledger.finish({ ...issue, runId: "10" });
+		expect(run).toMatchObject({
+			status: "finished",
+			runId: "10",
+			labeledAt: 1_000,
+			startedAt: null,
+			finishedAt: 1_000,
+		});
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("待っていた行も無ければ、終わりの通知から finished で作る", async () => {
+		const run = await ledger.finish({ ...issue, runId: "10" });
+		expect(run).toMatchObject({
+			status: "finished",
+			labeledAt: null,
+			startedAt: null,
+		});
+	});
+
+	it("終わった後に届いた開始や2度目の終わりは、行を変えない", async () => {
+		await ledger.start({ ...issue, runId: "10" });
+		now = 2_000;
+		const finished = await ledger.finish({ ...issue, runId: "10" });
+		now = 3_000;
+		expect(await ledger.start({ ...issue, runId: "10" })).toEqual(finished);
+		expect(await ledger.finish({ ...issue, runId: "10" })).toEqual(finished);
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("照合は終わっていない run だけを古い順に引き、件数を数える", async () => {
+		await ledger.expect(issue);
+		await ledger.start({ ...issue, issueNumber: 5, runId: "11" });
+		await ledger.start({ ...issue, issueNumber: 6, runId: "12" });
+		await ledger.finish({ ...issue, issueNumber: 6, runId: "12" });
+		const active = await ledger.active();
+		expect(active.map((run) => [run.issueNumber, run.status])).toEqual([
+			[4, "expected"],
+			[5, "running"],
+		]);
+		expect(await ledger.activeCount()).toBe(2);
+	});
+
+	it("何も無ければ照合の対象は空で 0 件", async () => {
+		expect(await ledger.active()).toEqual([]);
+		expect(await ledger.activeCount()).toBe(0);
+	});
+});

@@ -492,6 +492,8 @@ export interface RunLedger {
 	}): Promise<RunRecord>;
 	/** Returns the runs that are `expected` or `running`, oldest first. The reconciliation stops when empty. */
 	active(): Promise<RunRecord[]>;
+	/** Returns how many runs are `expected` or `running`, for deciding whether to schedule the reconciliation. */
+	activeCount(): Promise<number>;
 }
 
 /** Which issue of a request an issue is. */
