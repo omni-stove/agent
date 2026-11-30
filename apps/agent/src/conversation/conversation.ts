@@ -291,22 +291,40 @@ async function callTool(
 /**
  * Builds the reply for a turn that stopped after tools had already run: the text of each successful tool's
  * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
- * to redo what took effect. Returns `fallback` when no tool succeeded.
+ * to redo what took effect. A call whose output carries a non-null `error` (e.g. answer_question recorded the
+ * answer but could not restart the planner) is not counted as done; its reason is put in the reply instead.
+ * Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 ): string {
-	const done = toolCalls.filter((call) => call.error === null);
-	if (done.length === 0) {
+	const ran = toolCalls.filter((call) => call.error === null);
+	const partialError = (call: ToolCallRecord): string | null => {
+		const output = call.output as { error?: unknown } | null;
+		return typeof output?.error === "string" && output.error !== ""
+			? output.error
+			: null;
+	};
+	const done = ran.filter((call) => partialError(call) === null);
+	const failed = ran.filter((call) => partialError(call) !== null);
+	if (ran.length === 0) {
 		return fallback;
 	}
 	const replies = done.flatMap((call) => {
 		const output = call.output as { reply?: unknown } | null;
 		return typeof output?.reply === "string" ? [output.reply] : [];
 	});
-	const note = `${done.map((call) => call.name).join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`;
-	return [...replies, note].join("\n");
+	const notes =
+		done.length === 0
+			? [fallback]
+			: [
+					`${done.map((call) => call.name).join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`,
+				];
+	const failures = failed.map(
+		(call) => `${call.name} は途中で失敗しました: ${partialError(call)}`,
+	);
+	return [...replies, ...notes, ...failures].join("\n");
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {
