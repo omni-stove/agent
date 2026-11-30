@@ -272,7 +272,7 @@ export class GitHubClient implements GitHubOperations {
 	}): Promise<WorkflowRunState> {
 		const operation = `run ${input.runId} の状態の取得`;
 		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}`;
-		// The run ID comes from notifications and goes into the path, where `..` or `/` would reach another
+		// The run ID comes from the workflows' results and goes into the path, where `..` or `/` would reach another
 		// endpoint; escaping does not help, as fetch still resolves `..`.
 		if (!/^[1-9][0-9]*$/.test(input.runId)) {
 			throw new GitHubError(

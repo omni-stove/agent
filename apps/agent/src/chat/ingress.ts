@@ -6,29 +6,64 @@ import type {
 } from "../agents/thread-session";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
+import { handleDecisionAction } from "../decisions/actions";
+import { type DecisionActionPayload, decisionCard } from "../decisions/card";
+import type { DecisionOutcome } from "../decisions/desk";
 import type { PlannerWebhook } from "../planner/types";
+import { handleHandoverAction } from "../progress/actions";
+import { type HandoverActionPayload, handoverCard } from "../progress/card";
+import type { HandoverOutcome } from "../progress/desk";
 import {
 	handleQuestionAction,
 	type QuestionActionEvent,
 } from "../questions/actions";
 import { type QuestionActionPayload, questionCard } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
-import type { ChatUser, Platform } from "../types";
+import type { ThreadNotices } from "../runs/reconcile";
+import type {
+	ChatUser,
+	IssueThreadLink,
+	Platform,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+} from "../types";
 import { parsePlatform } from "../users/registry";
 
 /** Posted when a turn could not be handled at all (the thread's state or the user registry failed). */
 export const TURN_FAILED_REPLY =
 	"処理中にエラーが起きました。しばらくしてからもう一度お願いします";
 
-/** The part of a thread's Agent (`ThreadAgent`, a sub-agent of the ingress) that {@link ChatIngress} calls. */
+/**
+ * The part of a thread's Agent (`ThreadAgent`, a sub-agent of the ingress) that {@link ChatIngress} calls. Each
+ * method is the `ThreadSession` method of the same name; what the `remember…Card` methods return is not used here
+ * (the thread Agent schedules its reminders from it).
+ */
 export interface ThreadHandle {
 	converse(turn: ConversationTurn): Promise<ThreadReply>;
-	rememberCard(requestId: number, messageId: string): void | Promise<void>;
+	rememberCard(requestId: number, messageId: string): unknown;
+	rememberDecisionCard(decisionId: number, messageId: string): unknown;
+	rememberHandoverCard(handoverId: number, messageId: string): unknown;
 	pressQuestionButton(
 		payload: QuestionActionPayload,
 		user: ChatUser,
 	): Promise<AnswerOutcome>;
+	pressDecisionButton(
+		payload: DecisionActionPayload,
+		user: ChatUser,
+	): Promise<DecisionOutcome>;
+	pressHandoverButton(
+		payload: HandoverActionPayload,
+		user: ChatUser,
+	): Promise<HandoverOutcome>;
 	receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]>;
+	receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<ThreadPost[]>;
+	receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<ThreadPost[]>;
 }
 
 /** The part of the Chat SDK's `Thread` that {@link ChatIngress} uses. The SDK's thread satisfies it. */
@@ -59,19 +94,20 @@ export interface ThreadPoster {
 }
 
 /**
- * The ingress Agent's handling of chat events and planner results, kept free of the Agents runtime so that it
- * runs under Node in tests.
+ * The ingress Agent's handling of chat events, planner and workflow results, GitHub App events and the
+ * reconciliation's findings, kept free of the Agents runtime so that it runs under Node in tests.
  *
  * - A mention subscribes the thread and is answered as a turn; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
  *   When a turn answered a question in words, the question card is redrawn with the answer.
- * - A question card's button goes to the thread's `pressQuestionButton` (no model involved); other buttons are
- *   ignored.
- * - A planner result goes to the thread's `receivePlannerResult`, and what it returns is posted to the thread;
- *   a posted question card is remembered by the thread so that later answers in words can redraw it.
+ * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton` or `pressHandoverButton` by the
+ *   card it is on (no model involved); other buttons are ignored.
+ * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
+ *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
+ *   remembered by the thread, so that later answers can redraw it and its reminders can link to it.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
- *   posts planner results and redraws cards (called only when needed, so the Chat SDK is set up lazily).
+ *   posts outside of a chat event and redraws cards (called only when needed, so the Chat SDK is set up lazily).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -109,15 +145,21 @@ export class ChatIngress {
 		await this.#answer(thread, message, context, false);
 	}
 
-	/** Handles a button press (`onAction`). */
+	/** Handles a button press (`onAction`): routes it by the card the button is on. */
 	async action(event: QuestionActionEvent): Promise<void> {
-		const handled = await handleQuestionAction(event, async (payload, user) =>
-			(await this.#threads(event.threadId)).pressQuestionButton(payload, user),
-		);
+		const thread = () => this.#threads(event.threadId);
+		const handled =
+			(await handleQuestionAction(event, async (payload, user) =>
+				(await thread()).pressQuestionButton(payload, user),
+			)) ||
+			(await handleDecisionAction(event, async (payload, user) =>
+				(await thread()).pressDecisionButton(payload, user),
+			)) ||
+			(await handleHandoverAction(event, async (payload, user) =>
+				(await thread()).pressHandoverButton(payload, user),
+			));
 		if (!handled) {
-			console.info(
-				`action ${event.actionId} is not a question card's; ignored`,
-			);
+			console.info(`action ${event.actionId} is not on an agent card; ignored`);
 		}
 	}
 
@@ -131,21 +173,114 @@ export class ChatIngress {
 		webhook: PlannerWebhook,
 	): Promise<void> {
 		const thread = await this.#threads(threadId);
-		const posts = await thread.receivePlannerResult(webhook);
+		await this.#publish(
+			threadId,
+			thread,
+			await thread.receivePlannerResult(webhook),
+		);
+	}
+
+	/**
+	 * Hands a workflow's result about `issue` to its thread and posts what it returns, in order.
+	 *
+	 * @throws If the thread or the chat platform fails; the result webhook then answers 500.
+	 */
+	async deliverResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<void> {
+		const thread = await this.#threads(issue.threadId);
+		await this.#publish(
+			issue.threadId,
+			thread,
+			await thread.receiveResult(issue, envelope),
+		);
+	}
+
+	/**
+	 * Hands a GitHub App event about `issue` to its thread and posts what it returns, in order.
+	 *
+	 * @throws If the thread or the chat platform fails; the GitHub webhook then answers 500.
+	 */
+	async deliverGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<void> {
+		const thread = await this.#threads(issue.threadId);
+		await this.#publish(
+			issue.threadId,
+			thread,
+			await thread.receiveGitHubEvent(issue, event),
+		);
+	}
+
+	/**
+	 * Tells one thread what the reconciliation found for it, in order: a run found completed goes to the thread as
+	 * the GitHub App event it stands for, and a message is posted as it is.
+	 *
+	 * @throws If the thread or the chat platform fails. The reconciliation has already recorded what it found, so
+	 *   the rest of this thread's notices are lost; other threads are delivered separately.
+	 */
+	async deliverReconciled(found: ThreadNotices): Promise<void> {
+		const thread = await this.#threads(found.threadId);
+		for (const notice of found.notices) {
+			const posts: ThreadPost[] =
+				notice.kind === "run_finished"
+					? await thread.receiveGitHubEvent(notice.issue, notice.event)
+					: [{ kind: "markdown", text: notice.text }];
+			await this.#publish(found.threadId, thread, posts);
+		}
+	}
+
+	/**
+	 * Posts Markdown to the thread `threadId` outside of a chat event, such as a reminder its Agent sends.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async post(threadId: string, markdown: string): Promise<void> {
+		const poster = await this.#poster();
+		await poster.postMessage(threadId, { markdown });
+	}
+
+	async #publish(
+		threadId: string,
+		thread: ThreadHandle,
+		posts: readonly ThreadPost[],
+	): Promise<void> {
 		if (posts.length === 0) {
 			return;
 		}
 		const poster = await this.#poster();
 		for (const post of posts) {
-			if (post.kind === "markdown") {
-				await poster.postMessage(threadId, { markdown: post.text });
-				continue;
+			switch (post.kind) {
+				case "markdown":
+					await poster.postMessage(threadId, { markdown: post.text });
+					break;
+				case "questions": {
+					const sent = await poster.postMessage(
+						threadId,
+						questionCard(post.request, post.questions),
+					);
+					await thread.rememberCard(post.request.id, sent.id);
+					break;
+				}
+				case "decision": {
+					const sent = await poster.postMessage(
+						threadId,
+						decisionCard(post.decision),
+					);
+					await thread.rememberDecisionCard(post.decision.id, sent.id);
+					break;
+				}
+				case "handover": {
+					const sent = await poster.postMessage(
+						threadId,
+						handoverCard(post.handover),
+					);
+					await thread.rememberHandoverCard(post.handover.id, sent.id);
+					break;
+				}
 			}
-			const sent = await poster.postMessage(
-				threadId,
-				questionCard(post.request, post.questions),
-			);
-			await thread.rememberCard(post.request.id, sent.id);
 		}
 	}
 

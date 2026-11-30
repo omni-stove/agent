@@ -1,10 +1,19 @@
 import { Hono } from "hono";
 import { verifySlackSignature } from "./chat/slack-signature";
+import { type AppGitHub, githubWebhook } from "./github-events/webhook";
+import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
 import { plannerWebhook } from "./planner/webhook";
+import { resultsWebhook } from "./results/webhook";
+import { watchedLedger } from "./runs/watch";
 import type { AgentStatus } from "./status";
-import type { Env } from "./types";
+import type {
+	Env,
+	IssueThreadLink,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+} from "./types";
 
 /** Slack's Events API and Interactivity both post here (one Request URL for both). */
 export const SLACK_WEBHOOK_PATH = "/webhooks/slack";
@@ -18,7 +27,25 @@ export interface Ingress {
 		threadId: string,
 		webhook: PlannerWebhook,
 	): Promise<void>;
+	/** Hands a workflow's result about `issue` to its thread and posts what comes of it there. */
+	receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<void>;
+	/** Hands a GitHub App event about `issue` to its thread and posts what comes of it there. */
+	receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<void>;
+	/** Starts the periodic reconciliation of runs, if it is not running already. */
+	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
+}
+
+/** What {@link createApp} reaches besides the ingress Agent; each defaults to the environment's own. */
+export interface AppDeps {
+	/** What the result and GitHub webhooks read from GitHub. Defaults to the agent App's `GitHubClient`. */
+	githubFor?: (env: Env) => AppGitHub;
 }
 
 /**
@@ -29,6 +56,9 @@ export interface Ingress {
  * - `POST /webhooks/slack`: Slack's Events API and Interactivity, passed to the ingress Agent.
  * - `GET /api/planner/references[/{id}]` ({@link plannerApi}) and `POST /webhooks/planner`
  *   ({@link plannerWebhook}), whose results go to the ingress Agent.
+ * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
+ *   whose results and events go to the ingress Agent. A run they leave active in D1's `runs` starts the
+ *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -37,6 +67,7 @@ export interface Ingress {
  */
 export function createApp(
 	ingressFor: (env: Env) => Ingress | Promise<Ingress>,
+	deps: AppDeps = {},
 ): Hono<{ Bindings: Env }> {
 	const app = new Hono<{ Bindings: Env }>();
 
@@ -90,6 +121,33 @@ export function createApp(
 				await (await ingressFor(env)).receivePlannerResult(threadId, webhook);
 			},
 		})),
+	);
+
+	const ledgerFor = (env: Env) =>
+		watchedLedger(new D1RunLedger(env.DB), async () => {
+			await (await ingressFor(env)).watchRuns();
+		});
+	app.route(
+		"/",
+		resultsWebhook(
+			(env) => ({
+				async receiveResult(issue, envelope) {
+					await (await ingressFor(env)).receiveResult(issue, envelope);
+				},
+			}),
+			{ ledgerFor, githubFor: deps.githubFor },
+		),
+	);
+	app.route(
+		"/",
+		githubWebhook(
+			(env) => ({
+				async receiveGitHubEvent(issue, event) {
+					await (await ingressFor(env)).receiveGitHubEvent(issue, event);
+				},
+			}),
+			{ ledgerFor, githubFor: deps.githubFor },
+		),
 	);
 
 	return app;

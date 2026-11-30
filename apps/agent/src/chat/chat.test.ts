@@ -4,7 +4,11 @@ import type {
 	ConversationReply,
 	ConversationTurn,
 } from "../conversation/conversation";
-import type { RequestRecord } from "../types";
+import type {
+	IssueThreadLink,
+	RequestRecord,
+	ThreadGitHubEvent,
+} from "../types";
 import {
 	ChatIngress,
 	type ChatMessage,
@@ -112,6 +116,20 @@ describe("stripLeadingMention", () => {
 	});
 });
 
+/** A thread that answers nothing and posts nothing; tests override what they exercise. */
+const idleThread: ThreadHandle = {
+	converse: async () => ({ text: null, toolCalls: [], card: null }),
+	rememberCard: () => undefined,
+	rememberDecisionCard: () => undefined,
+	rememberHandoverCard: () => undefined,
+	pressQuestionButton: async () => ({ kind: "unregistered" }),
+	pressDecisionButton: async () => ({ kind: "unregistered" }),
+	pressHandoverButton: async () => ({ kind: "unregistered" }),
+	receivePlannerResult: async () => [],
+	receiveResult: async () => [],
+	receiveGitHubEvent: async () => [],
+};
+
 describe("ChatIngress", () => {
 	const threadId = "slack:C0DEV:1700000000.000100";
 	const request: RequestRecord = {
@@ -131,13 +149,11 @@ describe("ChatIngress", () => {
 		const turns: ConversationTurn[] = [];
 		const posted: string[] = [];
 		const handle: ThreadHandle = {
+			...idleThread,
 			async converse(turn) {
 				turns.push(turn);
 				return { ...(await converse(turn)), card: null };
 			},
-			rememberCard: async () => undefined,
-			pressQuestionButton: async () => ({ kind: "unregistered" }),
-			receivePlannerResult: async () => [],
 		};
 		const ingress = new ChatIngress({
 			threads: async () => handle,
@@ -212,14 +228,12 @@ describe("ChatIngress", () => {
 		const posted: string[] = [];
 		const ingress = new ChatIngress({
 			threads: async () => ({
+				...idleThread,
 				converse: async () => ({
 					text: "記録しました",
 					toolCalls: [],
 					card: { messageId: "1700000100.000001", request, questions: [] },
 				}),
-				rememberCard: () => undefined,
-				pressQuestionButton: async () => ({ kind: "unregistered" }),
-				receivePlannerResult: async () => [],
 			}),
 			poster: () => ({
 				postMessage: async () => ({ id: "1700000100.000002" }),
@@ -238,6 +252,62 @@ describe("ChatIngress", () => {
 		await ingress.message(thread, post("U1", "古い画面は残して"));
 		expect(posted).toEqual(["記録しました"]);
 		expect(console.warn).toHaveBeenCalled();
+	});
+
+	it("定期照合で見つかった run の終わりはスレッドに渡して返った文を出し、文の知らせはそのまま出す", async () => {
+		const issue: IssueThreadLink = {
+			repo: "acme/app",
+			issueNumber: 13,
+			threadId,
+			parentIssueNumber: 12,
+			kind: "child",
+		};
+		const event: ThreadGitHubEvent = {
+			kind: "run_finished",
+			deliveryId: "reconcile:501:1",
+			repo: "acme/app",
+			issueNumber: 13,
+			workflow: "issue-worker",
+			runId: "501",
+			runAttempt: 1,
+			runUrl: "https://github.com/acme/app/actions/runs/501",
+			conclusion: "failure",
+		};
+		const received: ThreadGitHubEvent[] = [];
+		const posted: unknown[] = [];
+		const ingress = new ChatIngress({
+			threads: async () => ({
+				...idleThread,
+				receiveGitHubEvent: async (_, sent) => {
+					received.push(sent);
+					return [{ kind: "markdown", text: "#13 の実装が止まりました" }];
+				},
+			}),
+			poster: () => ({
+				postMessage: async (_, message) => {
+					posted.push(message);
+					return { id: "1700000100.000001" };
+				},
+				editMessage: async () => undefined,
+			}),
+		});
+		await ingress.deliverReconciled({
+			threadId,
+			notices: [
+				{ kind: "run_finished", issue, event },
+				{
+					kind: "message",
+					reason: "not_started",
+					issue,
+					text: "workflow が起動していません",
+				},
+			],
+		});
+		expect(received).toEqual([event]);
+		expect(posted).toEqual([
+			{ markdown: "#13 の実装が止まりました" },
+			{ markdown: "workflow が起動していません" },
+		]);
 	});
 
 	it("ターンが失敗したら、決まった文をスレッドに返す", async () => {

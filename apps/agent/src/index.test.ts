@@ -23,14 +23,22 @@ import {
 } from "./github/fake-github.test-helper";
 import { parentIssueBody } from "./github/parent-issue";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
+import {
+	mergedMessage,
+	pullRequestMessage,
+	readyMessage,
+} from "./progress/messages";
 import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
 import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
+import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
-import type { Env } from "./types";
+import type { Env, WorkflowResultEnvelope } from "./types";
 
 const SLACK_SIGNING_SECRET = "slack-signing-secret";
 const AGENT_WEBHOOK_SECRET = "planner-webhook-secret";
+const GITHUB_WEBHOOK_SECRET = "github-webhook-secret";
+const APP_BOT_LOGIN = "omni-stove-agent[bot]";
 const CHANNEL = "C0DEV";
 const THREAD_TS = "1700000000.000100";
 const THREAD_ID = `slack:${CHANNEL}:${THREAD_TS}`;
@@ -87,7 +95,7 @@ function text(value: string): Scripted {
  * thread's SQLite by node:sqlite. Everything between them is the code the Worker runs.
  */
 function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
-	const { db } = fakeD1();
+	const { db, sqlite } = fakeD1();
 	const env = {
 		DB: db,
 		SLACK_BOT_TOKEN: "xoxb-test",
@@ -97,10 +105,21 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		AGENT_GH_APP_PRIVATE_KEY: privateKey,
 		AGENT_API_TOKEN: "planner-api-token",
 		AGENT_WEBHOOK_SECRET,
+		GITHUB_WEBHOOK_SECRET,
 		INITIAL_USERS: `slack:${ALICE}=alice-gh`,
 		...envOverrides,
 	} as unknown as Env;
 	const github = fakeGitHub({
+		"GET /app": { status: 200, body: { slug: "omni-stove-agent" } },
+		"POST /repos/acme/app/issues/21/comments": {
+			status: 201,
+			body: { html_url: "https://github.com/acme/app/pull/21#issuecomment-2" },
+		},
+		"DELETE /repos/acme/app/issues/13/labels/implementation": {
+			status: 200,
+			body: [],
+		},
+		"POST /repos/acme/app/issues/13/labels": { status: 200, body: [] },
 		"POST /repos/acme/app/issues": {
 			status: 201,
 			body: { number: 12, html_url: PARENT_URL },
@@ -137,6 +156,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 				session = new ThreadSession({
 					env,
 					run,
+					threadId,
 					github: client,
 					messages: api.client,
 					channels,
@@ -148,12 +168,23 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		poster: () => slack.poster,
 	});
 	slack.connect(ingress);
-	const app = createApp(() => ({
-		fetch: (request) => slack.fetch(request),
-		receivePlannerResult: (threadId, webhook) =>
-			ingress.deliverPlannerResult(threadId, webhook),
-		status: async () => agentStatus("default", env),
-	}));
+	let watchRuns = 0;
+	const app = createApp(
+		() => ({
+			fetch: (request) => slack.fetch(request),
+			receivePlannerResult: (threadId, webhook) =>
+				ingress.deliverPlannerResult(threadId, webhook),
+			receiveResult: (issue, envelope) =>
+				ingress.deliverResult(issue, envelope),
+			receiveGitHubEvent: (issue, event) =>
+				ingress.deliverGitHubEvent(issue, event),
+			watchRuns: async () => {
+				watchRuns += 1;
+			},
+			status: async () => agentStatus("default", env),
+		}),
+		{ githubFor: () => client },
+	);
 
 	const slackRequest = (
 		body: string,
@@ -245,11 +276,46 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			env,
 		);
 	};
-	// The App's own authentication requests are covered by github/auth.test.ts.
+	const result = (envelope: WorkflowResultEnvelope) => {
+		const body = JSON.stringify(envelope);
+		return app.request(
+			"https://agent.example.com/webhooks/results",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Signature-256": sign(body, AGENT_WEBHOOK_SECRET),
+				},
+				body,
+			},
+			env,
+		);
+	};
+	let deliveries = 0;
+	const gitHubEvent = (name: string, payload: unknown, delivery?: string) => {
+		const body = JSON.stringify(payload);
+		deliveries += 1;
+		return app.request(
+			"https://agent.example.com/webhooks/github",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-GitHub-Event": name,
+					"X-GitHub-Delivery": delivery ?? `delivery-${deliveries}`,
+					"X-Hub-Signature-256": sign(body, GITHUB_WEBHOOK_SECRET),
+				},
+				body,
+			},
+			env,
+		);
+	};
+	// The App's own authentication and login lookups are covered by github/auth.test.ts and client.test.ts.
 	const gitHubOperations = () =>
 		github.requests
 			.filter(
 				(request) =>
+					request.path !== "/app" &&
 					!request.path.endsWith("/installation") &&
 					!request.path.startsWith("/app/installations/"),
 			)
@@ -262,19 +328,42 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		const run = databases.get(THREAD_ID);
 		return run === undefined ? null : new ThreadStore(run).latestRequest();
 	};
+	/** The statuses of D1's `runs`, oldest first. */
+	const runStatuses = () =>
+		sqlite
+			.prepare("SELECT status FROM runs ORDER BY id")
+			.all()
+			.map((row) => row.status);
 	return {
 		app,
 		env,
 		api,
 		slack,
+		github,
 		slackRequest,
 		mention,
 		say,
 		press,
 		planner,
+		result,
+		gitHubEvent,
 		gitHubOperations,
 		request,
+		runStatuses,
+		/** The session of the thread {@link THREAD_ID}; throws until the thread has been reached. */
+		session: () => {
+			const session = sessions.get(THREAD_ID);
+			if (session === undefined) {
+				throw new Error(`${THREAD_ID} has not been reached yet`);
+			}
+			return session;
+		},
+		watchRuns: () => watchRuns,
 	};
+}
+
+function sign(body: string, secret: string): string {
+	return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 }
 
 interface CardButton {
@@ -550,7 +639,11 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(texts(t.slack.outbound).at(-1)).toContain(
 			"全部任されているので推奨案で答えました",
 		);
-		const { card } = currentCard(t.slack.outbound);
+		const { card, messageId } = currentCard(t.slack.outbound);
+		// Every question is answered already, so the card gets no reminders.
+		expect(t.session().rememberCard(t.request()?.id ?? 0, messageId)).toBe(
+			null,
+		);
 		expect(cardTexts(card)).toEqual(
 			expect.arrayContaining([
 				`✅ 置き換える（<@${ALICE}>・agent に任せた）`,
@@ -653,6 +746,354 @@ describe("Slack のスレッドから起票まで", () => {
 	});
 });
 
+/** Parent #12 filed as children #13 and #15 (#15 waits for #13) and the manual #14. */
+const twoChildren: PlannerWebhook = {
+	...filed,
+	run_id: "1003",
+	run_url: "https://github.com/omni-stove/.github/actions/runs/1003",
+	result: {
+		...plan,
+		questions: [],
+		issues: [
+			plan.issues[0],
+			{
+				key: "api",
+				label: "implementation",
+				title: "通知設定の API を作る",
+				task: "API で通知設定を読み書きできる",
+				check: "API で設定を変えて読み直す",
+				files: [],
+				blocked_by: ["screen"],
+				existing_issue: null,
+			},
+			...plan.issues.filter((issue) => issue.label === "manual"),
+		],
+	},
+	filed: {
+		parent: { number: 12, url: PARENT_URL },
+		issues: [13, 15, 14].map((number) => ({
+			key: number === 13 ? "screen" : number === 15 ? "api" : "check",
+			number,
+			url: `https://github.com/acme/app/issues/${number}`,
+		})),
+	},
+};
+
+const REPOSITORY = { full_name: "acme/app" };
+
+/** `issues.labeled` of `issue` with `label`, added by the agent App. */
+function labeled(issue: number, label = "implementation") {
+	return {
+		action: "labeled",
+		issue: { number: issue, state_reason: null },
+		label: { name: label },
+		sender: { login: APP_BOT_LOGIN, type: "Bot" },
+		repository: REPOSITORY,
+	};
+}
+
+/** `workflow_run` of issue-worker run `runId` on `issue`, started by `implementation`. */
+function workflowRun(
+	action: "requested" | "completed",
+	issue: number,
+	runId: number,
+	conclusion: string | null = action === "completed" ? "success" : null,
+) {
+	return {
+		action,
+		workflow_run: {
+			id: runId,
+			name: "issue-worker",
+			display_title: `issue-worker #${issue} implementation`,
+			run_attempt: 1,
+			event: "issues",
+			head_repository: REPOSITORY,
+			status: action === "completed" ? "completed" : "queued",
+			conclusion,
+			html_url: `https://github.com/acme/app/actions/runs/${runId}`,
+		},
+		repository: REPOSITORY,
+		sender: { login: APP_BOT_LOGIN, type: "Bot" },
+	};
+}
+
+/** `issues.closed` of `issue` as completed. */
+function closed(issue: number) {
+	return {
+		action: "closed",
+		issue: { number: issue, state_reason: "completed" },
+		repository: REPOSITORY,
+		sender: { login: "alice-gh", type: "User" },
+	};
+}
+
+/** `pull_request.closed` of pull request `pr`, merged. */
+function merged(pr: number) {
+	return {
+		action: "closed",
+		pull_request: {
+			number: pr,
+			merged: true,
+			html_url: `https://github.com/acme/app/pull/${pr}`,
+		},
+		repository: REPOSITORY,
+		sender: { login: "alice-gh", type: "User" },
+	};
+}
+
+/** The post-json envelope of issue-worker run `runId` on `issue`, started by `implementation`. */
+function workerResult(
+	issue: number,
+	runId: number,
+	options: {
+		jobResult?: WorkflowResultEnvelope["job_result"];
+		result?: Partial<IssueWorkerResult>;
+	} = {},
+): WorkflowResultEnvelope {
+	return {
+		kind: "issue-worker",
+		repo: "acme/app",
+		run_id: String(runId),
+		run_url: `https://github.com/acme/app/actions/runs/${runId}`,
+		job_result: options.jobResult ?? "success",
+		result: {
+			mode: "implementation",
+			issue,
+			label: "implementation",
+			...options.result,
+		},
+	};
+}
+
+/** Sets up a thread whose request was filed as {@link twoChildren}, with every issue open on the fake GitHub. */
+async function filedThread() {
+	const t = setup([
+		toolUse("propose_plan", {
+			title: "通知設定の画面を作り直す",
+			delegate_all: false,
+		}),
+		text(`計画しています: ${PARENT_URL}`),
+	]);
+	for (const issue of [12, 13, 14, 15]) {
+		t.github.issues.set(`acme/app#${issue}`, {
+			state: "open",
+			state_reason: null,
+			labels: [],
+		});
+	}
+	await t.mention(ALICE, "通知設定の画面を作り直したい");
+	await t.slack.settled();
+	const res = await t.planner(twoChildren);
+	expect(await res.json()).toEqual({ status: "delivered" });
+	expect(t.request()?.status).toBe("filed");
+	/** Closes `issue` on the fake GitHub, as merging its PR does. */
+	const close = (issue: number) => {
+		const held = t.github.issues.get(`acme/app#${issue}`);
+		if (held !== undefined) {
+			held.state = "closed";
+			held.state_reason = "completed";
+		}
+	};
+	return { ...t, close, posted: texts(t.slack.outbound).length };
+}
+
+describe("起票から完了の受け渡しまで", () => {
+	it("ラベル → workflow_run → result → merge → 子のクローズ → 着手できる知らせ → 最後の子のクローズで manual の受け渡し → 完了にする", async () => {
+		const t = await filedThread();
+		const status = async (res: Response | Promise<Response>) =>
+			((await (await res).json()) as { status: string }).status;
+
+		expect(await status(t.gitHubEvent("issues", labeled(13)))).toBe(
+			"delivered",
+		);
+		expect(t.runStatuses()).toEqual(["expected"]);
+		expect(t.watchRuns()).toBeGreaterThan(0);
+		expect(
+			await status(
+				t.gitHubEvent("workflow_run", workflowRun("requested", 13, 501)),
+			),
+		).toBe("recorded");
+		expect(
+			await status(t.result(workerResult(13, 501, { result: { pr: 21 } }))),
+		).toBe("delivered");
+		await t.gitHubEvent("workflow_run", workflowRun("completed", 13, 501));
+		t.github.pulls.set("acme/app#21", { closingIssues: ["acme/app#13"] });
+		expect(await status(t.gitHubEvent("pull_request", merged(21)))).toBe(
+			"delivered",
+		);
+		t.close(13);
+		await t.gitHubEvent("issues", closed(13));
+
+		// unblock labels #15 once #13 is closed; its result arrives before its workflow_run.
+		await t.gitHubEvent("issues", labeled(15));
+		await t.result(workerResult(15, 502, { result: { pr: 22 } }));
+		await t.gitHubEvent("workflow_run", workflowRun("requested", 15, 502));
+		await t.gitHubEvent("workflow_run", workflowRun("completed", 15, 502));
+		t.github.pulls.set("acme/app#22", { closingIssues: ["acme/app#15"] });
+		await t.gitHubEvent("pull_request", merged(22));
+
+		expect(texts(t.slack.outbound).slice(t.posted)).toEqual([
+			pullRequestMessage("acme/app", 13, 21),
+			mergedMessage("acme/app", 13, 21),
+			readyMessage("acme/app", 15),
+			pullRequestMessage("acme/app", 15, 22),
+			mergedMessage("acme/app", 15, 22),
+		]);
+		expect(texts(t.slack.outbound).at(-5)).toContain(
+			"https://github.com/acme/app/pull/21",
+		);
+		expect(t.runStatuses()).toEqual(["finished", "finished"]);
+
+		t.close(15);
+		await t.gitHubEvent("issues", closed(15), "close-15");
+		const handover = currentCard(t.slack.outbound);
+		expect(cardTexts(handover.card).join("\n")).toContain(
+			"#14 https://github.com/acme/app/issues/14",
+		);
+		await t.gitHubEvent("issues", closed(15), "close-15");
+		expect(currentCard(t.slack.outbound).messageId).toBe(handover.messageId);
+
+		await t.press(
+			MALLORY,
+			handover.messageId,
+			buttonLabelled(handover.card, "完了にする"),
+		);
+		await t.slack.settled();
+		expect(t.slack.outbound.at(-1)).toMatchObject({
+			kind: "ephemeral",
+			user: MALLORY,
+		});
+		expect(t.github.issues.get("acme/app#14")?.state).toBe("open");
+
+		await t.press(
+			ALICE,
+			handover.messageId,
+			buttonLabelled(handover.card, "完了にする"),
+		);
+		await t.slack.settled();
+		expect(cardTexts(currentCard(t.slack.outbound).card).join("\n")).toContain(
+			`✅ 完了にしました（<@${ALICE}>）`,
+		);
+		expect(t.github.issues.get("acme/app#14")?.state).toBe("closed");
+		expect(t.github.issues.get("acme/app#12")?.state).toBe("closed");
+	});
+
+	it.each([
+		["workflow_run.completed が先", ["completed", "result"]],
+		["result が先", ["result", "completed"]],
+	] as const)("run の失敗は、%sに届いても1度だけ知らせる", async (_, order) => {
+		const t = await filedThread();
+		await t.gitHubEvent("issues", labeled(13));
+		await t.gitHubEvent("workflow_run", workflowRun("requested", 13, 501));
+		for (const next of order) {
+			const res =
+				next === "completed"
+					? await t.gitHubEvent(
+							"workflow_run",
+							workflowRun("completed", 13, 501, "failure"),
+						)
+					: await t.result(workerResult(13, 501, { jobResult: "failure" }));
+			expect(res.status).toBe(200);
+		}
+		const told = texts(t.slack.outbound).slice(t.posted);
+		expect(told).toHaveLength(1);
+		expect(told[0]).toContain("実装（issue-worker）が止まりました");
+		expect(told[0]).toContain("https://github.com/acme/app/actions/runs/501");
+		expect(t.runStatuses()).toEqual(["finished"]);
+	});
+
+	it("needs_decision のカードを出し、リマインダーはカードを指し、押すと PR に書いてラベルを付け直す", async () => {
+		const t = await filedThread();
+		await t.gitHubEvent("issues", labeled(13));
+		const res = await t.result(
+			workerResult(13, 501, {
+				result: {
+					pr: 21,
+					needs_decision: {
+						reason: "既存の画面をどうするか",
+						options: [
+							{
+								id: "replace",
+								label: "置き換える",
+								description: "古い画面は消す",
+							},
+							{
+								id: "keep",
+								label: "並べて残す",
+								description: "設定から隠す",
+							},
+						],
+						recommended: "replace",
+					},
+				},
+			}),
+		);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(texts(t.slack.outbound).slice(t.posted)).toEqual([]);
+		const posted = currentCard(t.slack.outbound);
+		expect(cardTexts(posted.card)).toContain("🤔 既存の画面をどうするか");
+
+		const button = buttonLabelled(posted.card, "置き換える（推奨）");
+		const { decision } = JSON.parse(button.value ?? "{}") as {
+			decision: number;
+		};
+		const session = t.session();
+		const target = { kind: "decision", decisionId: decision } as const;
+		const reminders: string[] = [];
+		const remind = () =>
+			session.remind(target, async (markdown) => {
+				reminders.push(markdown);
+			});
+		expect(await remind()).toMatchObject({ kind: "sent" });
+		expect(reminders[0]).toContain(`<@${ALICE}>`);
+		expect(reminders[0]).toContain(
+			`https://slack.com/archives/${CHANNEL}/p${posted.messageId.replace(".", "")}`,
+		);
+
+		const before = t.gitHubOperations().length;
+		await t.press(ALICE, posted.messageId, button);
+		await t.slack.settled();
+		expect(
+			t
+				.gitHubOperations()
+				.slice(before)
+				.map(({ method, path }) => `${method} ${path}`),
+		).toEqual([
+			"POST /repos/acme/app/issues/21/comments",
+			"DELETE /repos/acme/app/issues/13/labels/implementation",
+			"POST /repos/acme/app/issues/13/labels",
+		]);
+		expect(t.gitHubOperations().at(-1)?.body).toEqual({
+			labels: ["implementation"],
+		});
+		const decided = cardTexts(currentCard(t.slack.outbound).card);
+		expect(decided).toContain(`✅ 置き換える（<@${ALICE}>）`);
+		expect(decided).toContain(
+			"決めたことを PR #21 に書き、worker を再開しました",
+		);
+		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
+	});
+
+	it("質問カードを覚えると、回答待ちの間だけリマインダーの対象を返す", async () => {
+		const t = setup([
+			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			text("計画しています"),
+		]);
+		await t.mention(ALICE, "通知設定の画面を作り直したい");
+		await t.slack.settled();
+		await t.planner(withQuestions);
+		const posted = currentCard(t.slack.outbound);
+		const request = t.request();
+		expect(request?.status).toBe("waiting");
+		const requestId = request?.id ?? 0;
+		expect(t.session().rememberCard(requestId, posted.messageId)).toEqual({
+			kind: "questions",
+			requestId,
+			cardMessageId: posted.messageId,
+		});
+	});
+});
+
 describe("Slack の受け口", () => {
 	it("署名付きの url_verification には challenge を返す", async () => {
 		const t = setup([]);
@@ -714,12 +1155,12 @@ describe("GET /", () => {
 	});
 
 	it("足りない secret があれば名前を挙げて 503 を返す", async () => {
-		const t = setup([], { ANTHROPIC_API_KEY: "" });
+		const t = setup([], { ANTHROPIC_API_KEY: "", GITHUB_WEBHOOK_SECRET: "" });
 		const res = await t.app.request("/", {}, t.env);
 		expect(res.status).toBe(503);
 		expect(await res.json()).toMatchObject({
 			ready: false,
-			missing_secrets: ["ANTHROPIC_API_KEY"],
+			missing_secrets: ["ANTHROPIC_API_KEY", "GITHUB_WEBHOOK_SECRET"],
 		});
 	});
 
