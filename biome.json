@@ -32,10 +32,8 @@
 	"overrides": [
 		{
 			"includes": ["apps/agent/config/channels.json"],
-			"json": {
-				"formatter": {
-					"lineWidth": 100
-				}
+			"formatter": {
+				"enabled": false
 			}
 		}
 	],
