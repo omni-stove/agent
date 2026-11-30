@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import { GitHubError } from "../github/errors";
-import {
-	D1IssueThreadLookup,
-	D1ManualIssueWatch,
-} from "../notify/issue-links";
+import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { fakeGitHubOperations } from "../questions/thread.test-helper";
 import type { GitHubOperations, RepoName } from "../types";

@@ -109,9 +109,7 @@ export interface ReconcileDeps {
  *
  * @throws If listing the active runs or the manual issues from D1 fails; nothing has been changed then.
  */
-export async function reconcile(
-	deps: ReconcileDeps,
-): Promise<ReconcileReport> {
+export async function reconcile(deps: ReconcileDeps): Promise<ReconcileReport> {
 	const now = (deps.now ?? Date.now)();
 	const runs = await deps.ledger.active();
 	const manuals = await deps.manuals.unsettled();
