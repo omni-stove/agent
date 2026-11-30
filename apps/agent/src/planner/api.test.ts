@@ -11,11 +11,25 @@ const ORIGIN = "https://agent.example.com";
 
 let env: Env;
 let sqlite: DatabaseSync;
+let snapshots: Map<string, Uint8Array>;
 
 beforeEach(() => {
 	const d1 = fakeD1();
 	sqlite = d1.sqlite;
-	env = { DB: d1.db, AGENT_API_TOKEN: TOKEN } as unknown as Env;
+	snapshots = new Map();
+	const bucket = {
+		get: async (key: string) => {
+			const bytes = snapshots.get(key);
+			return bytes === undefined
+				? null
+				: { body: new Blob([bytes]).stream(), size: bytes.byteLength };
+		},
+	};
+	env = {
+		DB: d1.db,
+		SNAPSHOTS: bucket,
+		AGENT_API_TOKEN: TOKEN,
+	} as unknown as Env;
 });
 
 function addReference(input: {
@@ -132,12 +146,24 @@ describe("GET /api/planner/references", () => {
 });
 
 describe("GET /api/planner/references/{id}", () => {
-	it("原文はまだ保存していないので、登録済みの判断材料でも 404 を返す", async () => {
+	it("snapshot_key の原文を、登録された content_type でそのまま返す", async () => {
+		addReference({ id: "a", position: 0 });
+		const original = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]);
+		snapshots.set("snapshots/a", original);
+
+		const res = await get("/api/planner/references/a", `Bearer ${TOKEN}`);
+
+		expect(res.status).toBe(200);
+		expect(res.headers.get("Content-Type")).toBe("text/markdown");
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(original);
+	});
+
+	it("登録済みでも原文が R2 に無ければ 404 を返す", async () => {
 		addReference({ id: "a", position: 0 });
 		const res = await get("/api/planner/references/a", `Bearer ${TOKEN}`);
 		expect(res.status).toBe(404);
 		expect(await res.json()).toEqual({
-			error: "the original of reference a is not stored yet",
+			error: "the original of reference a is not stored",
 		});
 	});
 
