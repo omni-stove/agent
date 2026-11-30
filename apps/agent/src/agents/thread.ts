@@ -1,4 +1,13 @@
 import { Agent } from "agents";
+import { bundledChannelResolver } from "../channels/resolver";
+import {
+	anthropicMessages,
+	Conversation,
+	type ConversationReply,
+	type ConversationTurn,
+	type MessagesClient,
+} from "../conversation/conversation";
+import { D1ThreadDirectory } from "../conversation/thread-directory";
 import { gitHubClientFor } from "../github/client";
 import type { AnswerQuestion } from "../questions/answer-question-tool";
 import type { QuestionActionPayload } from "../questions/card";
@@ -26,6 +35,7 @@ import { migrateThreadSchema, type SqlRun } from "./thread-schema";
  */
 export class ThreadAgent extends Agent<Env> {
 	#store: ThreadStore | undefined;
+	#messages: MessagesClient | undefined;
 
 	onStart(): void {
 		const run = this.#sql();
@@ -58,16 +68,40 @@ export class ThreadAgent extends Agent<Env> {
 		return this.#desk().answerWaiting(input);
 	}
 
+	/**
+	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
+	 *
+	 * @returns What to post to the thread; post `text` when it is not `null`.
+	 */
+	converse(turn: ConversationTurn): Promise<ConversationReply> {
+		this.#messages ??= anthropicMessages(this.env.ANTHROPIC_API_KEY);
+		const desk = this.#desk();
+		return new Conversation({
+			env: this.env,
+			messages: this.#messages,
+			users: userRegistryFor(this.env),
+			channels: bundledChannelResolver(),
+			github: gitHubClientFor(this.env),
+			store: this.#threadStore(),
+			answer: (input) => desk.answerWaiting(input),
+			directory: new D1ThreadDirectory(this.env.DB),
+		}).reply(turn);
+	}
+
 	#sql(): SqlRun {
 		const { storage } = this.ctx;
 		return (query, ...bindings) =>
 			storage.sql.exec(query, ...bindings).toArray();
 	}
 
-	#desk(): QuestionDesk {
+	#threadStore(): ThreadStore {
 		this.#store ??= new ThreadStore(this.#sql());
+		return this.#store;
+	}
+
+	#desk(): QuestionDesk {
 		return new QuestionDesk({
-			store: this.#store,
+			store: this.#threadStore(),
 			users: userRegistryFor(this.env),
 			github: gitHubClientFor(this.env),
 		});

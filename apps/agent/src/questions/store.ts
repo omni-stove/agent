@@ -52,6 +52,57 @@ export class ThreadStore implements QuestionLog {
 		return row === undefined ? null : toRequest(row);
 	}
 
+	/** Returns the thread's newest request in any status, or `null` if the thread has none. */
+	latestRequest(): RequestRecord | null {
+		const [row] = this.#run("SELECT * FROM requests ORDER BY id DESC LIMIT 1");
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
+	 * Adds a request in `planning` with no parent issue yet, unless the thread already has one in `planning` or
+	 * `waiting`.
+	 *
+	 * Call it before creating the parent issue, so that two requests arriving together create one issue; then
+	 * {@link attachIssue} on success, or move it to `cancelled` on failure.
+	 *
+	 * @returns The new request, or `null` if another request of the thread is still being planned.
+	 */
+	openRequest(input: {
+		repo: RepoName;
+		delegateAll: boolean;
+		requestedBy: ChatUser;
+	}): RequestRecord | null {
+		const now = this.#now();
+		const [row] = this.#run(
+			`INSERT INTO requests (repo, status, delegate_all, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			SELECT ?, 'planning', ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM requests WHERE status IN ('planning', 'waiting'))
+			RETURNING *`,
+			input.repo,
+			input.delegateAll ? 1 : 0,
+			input.requestedBy.platform,
+			input.requestedBy.userId,
+			now,
+			now,
+		);
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
+	 * Stores the parent issue of a request opened by {@link openRequest}.
+	 *
+	 * @returns The request, or `null` if it does not exist or already has a parent issue.
+	 */
+	attachIssue(id: number, issueNumber: number): RequestRecord | null {
+		const [row] = this.#run(
+			"UPDATE requests SET issue_number = ?, updated_at = ? WHERE id = ? AND issue_number IS NULL RETURNING *",
+			issueNumber,
+			this.#now(),
+			id,
+		);
+		return row === undefined ? null : toRequest(row);
+	}
+
 	/**
 	 * Moves a request from `from` to `to`, only if it is still in `from`.
 	 *

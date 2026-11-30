@@ -127,3 +127,42 @@ describe("ThreadStore.transition", () => {
 		expect(store.transition(999, "planning", "waiting")).toBe(false);
 	});
 });
+
+describe("ThreadStore.openRequest", () => {
+	const input = {
+		repo: "acme/app",
+		delegateAll: true,
+		requestedBy: alice,
+	} as const;
+
+	it("親 Issue の無い planning の依頼を作り、Issue は1回だけ付けられる", () => {
+		const store = new ThreadStore(threadDatabase(), () => 7);
+		const opened = store.openRequest(input);
+		expect(opened).toEqual({
+			id: opened?.id,
+			repo: "acme/app",
+			issueNumber: null,
+			status: "planning",
+			delegateAll: true,
+			requestedBy: alice,
+			createdAt: 7,
+			updatedAt: 7,
+		});
+		const id = opened?.id ?? 0;
+		expect(store.attachIssue(id, 12)?.issueNumber).toBe(12);
+		expect(store.attachIssue(id, 13)).toBe(null);
+		expect(store.latestRequest()?.issueNumber).toBe(12);
+	});
+
+	it("計画中か回答待ちの依頼があれば作らず、終わった依頼だけなら作る", () => {
+		const run = threadDatabase();
+		const store = new ThreadStore(run, () => 7);
+		const first = insertRequest(run, "waiting");
+		expect(store.openRequest(input)).toBe(null);
+		store.transition(first, "waiting", "filed");
+		const second = store.openRequest(input);
+		expect(second?.id).toBeGreaterThan(first);
+		expect(store.openRequest(input)).toBe(null);
+		expect(store.latestRequest()?.id).toBe(second?.id);
+	});
+});
