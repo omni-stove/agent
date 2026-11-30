@@ -46,7 +46,8 @@ export interface IssueRef {
 /**
  * GitHub operations the agent performs, all as the `omni-stove-agent` App.
  *
- * Errors from GitHub are thrown; none of the methods retry.
+ * Implemented by `GitHubClient` (src/github/client.ts). Failures are thrown as `GitHubError`
+ * (src/github/errors.ts), whose `reason` can be posted to the thread; none of the methods retry.
  */
 export interface GitHubOperations {
 	/** Creates an issue with the given labels and returns it. */

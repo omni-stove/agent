@@ -1,0 +1,266 @@
+import type { Env, GitHubOperations, IssueRef, RepoName } from "../types";
+import { InstallationTokens, repoPath } from "./auth";
+import { errorFromResponse, GitHubError } from "./errors";
+import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
+
+/**
+ * {@link GitHubOperations} over the GitHub REST API, as the agent App's installation on each repo.
+ *
+ * Get the shared instance with {@link gitHubClientFor}; construct one directly only in tests. Every method
+ * throws {@link GitHubError} on failure; none retries. A 401 drops the cached token, so the next call
+ * starts from a new one.
+ */
+export class GitHubClient implements GitHubOperations {
+	readonly #tokens: InstallationTokens;
+	readonly #fetch: Fetch;
+	readonly #apiUrl: string;
+
+	/**
+	 * @param options `appId` / `privateKey` are `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`. `fetch`,
+	 *   `apiUrl` and `now` (Unix epoch milliseconds) default to the global `fetch`, api.github.com and
+	 *   `Date.now`.
+	 */
+	constructor(options: {
+		appId: string;
+		privateKey: string;
+		fetch?: Fetch;
+		apiUrl?: string;
+		now?: () => number;
+	}) {
+		// Workers throws "Illegal invocation" when the global fetch is called detached from globalThis.
+		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
+		this.#apiUrl = options.apiUrl ?? GITHUB_API_URL;
+		this.#tokens = new InstallationTokens({
+			appId: options.appId,
+			privateKey: options.privateKey,
+			fetch: this.#fetch,
+			apiUrl: this.#apiUrl,
+			now: options.now ?? Date.now,
+		});
+	}
+
+	async createIssue(input: {
+		repo: RepoName;
+		title: string;
+		body: string;
+		labels: readonly string[];
+	}): Promise<IssueRef> {
+		const response = await this.#send(input.repo, {
+			operation: "Issue の作成",
+			method: "POST",
+			path: `/repos/${repoPath(input.repo)}/issues`,
+			body: { title: input.title, body: input.body, labels: input.labels },
+		});
+		const issue = (await response.json()) as {
+			number: number;
+			html_url: string;
+		};
+		return { repo: input.repo, number: issue.number, url: issue.html_url };
+	}
+
+	async commentOnIssue(input: {
+		repo: RepoName;
+		issue: number;
+		body: string;
+	}): Promise<{ url: string }> {
+		const response = await this.#send(input.repo, {
+			operation: `#${input.issue} へのコメント`,
+			method: "POST",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/comments`,
+			body: { body: input.body },
+		});
+		const comment = (await response.json()) as { html_url: string };
+		return { url: comment.html_url };
+	}
+
+	async addLabels(input: {
+		repo: RepoName;
+		issue: number;
+		labels: readonly string[];
+	}): Promise<void> {
+		if (input.labels.length === 0) {
+			return;
+		}
+		await this.#send(input.repo, {
+			operation: `#${input.issue} へのラベル ${input.labels.join(", ")} の付与`,
+			method: "POST",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/labels`,
+			body: { labels: input.labels },
+		});
+	}
+
+	async removeLabel(input: {
+		repo: RepoName;
+		issue: number;
+		label: string;
+	}): Promise<void> {
+		const operation = `#${input.issue} からのラベル ${input.label} の削除`;
+		const path = `/repos/${repoPath(input.repo)}/issues/${input.issue}/labels/${encodeURIComponent(input.label)}`;
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "DELETE",
+			path,
+			accept: [404],
+		});
+		if (response.status !== 404) {
+			return;
+		}
+		// GitHub answers 404 both when the label is not on the issue and when the issue does not exist; only
+		// the first is the "already removed" case this method lets through.
+		const text = await response.clone().text();
+		if (!/label does not exist/i.test(text)) {
+			throw await errorFromResponse(operation, `DELETE ${path}`, response);
+		}
+	}
+
+	async openPullRequest(input: {
+		repo: RepoName;
+		base: string;
+		branch: string;
+		commitMessage: string;
+		title: string;
+		body: string;
+		files: readonly { path: string; content: string }[];
+	}): Promise<{ number: number; url: string }> {
+		if (input.files.length === 0) {
+			throw new Error("openPullRequest needs at least one file");
+		}
+		const repo = repoPath(input.repo);
+		const baseRef = await this.#send(input.repo, {
+			operation: `ブランチ ${input.base} の取得`,
+			method: "GET",
+			path: `/repos/${repo}/git/ref/heads/${encodeRef(input.base)}`,
+		});
+		const baseSha = ((await baseRef.json()) as { object: { sha: string } })
+			.object.sha;
+		const baseCommit = await this.#send(input.repo, {
+			operation: `ブランチ ${input.base} のコミットの取得`,
+			method: "GET",
+			path: `/repos/${repo}/git/commits/${baseSha}`,
+		});
+		const baseTree = ((await baseCommit.json()) as { tree: { sha: string } })
+			.tree.sha;
+		const tree = await this.#send(input.repo, {
+			operation: "変更するファイルのツリーの作成",
+			method: "POST",
+			path: `/repos/${repo}/git/trees`,
+			body: {
+				base_tree: baseTree,
+				tree: input.files.map((file) => ({
+					path: file.path,
+					mode: "100644",
+					type: "blob",
+					content: file.content,
+				})),
+			},
+		});
+		const treeSha = ((await tree.json()) as { sha: string }).sha;
+		const commit = await this.#send(input.repo, {
+			operation: "コミットの作成",
+			method: "POST",
+			path: `/repos/${repo}/git/commits`,
+			body: { message: input.commitMessage, tree: treeSha, parents: [baseSha] },
+		});
+		const commitSha = ((await commit.json()) as { sha: string }).sha;
+		try {
+			await this.#send(input.repo, {
+				operation: `ブランチ ${input.branch} の作成`,
+				method: "POST",
+				path: `/repos/${repo}/git/refs`,
+				body: { ref: `refs/heads/${input.branch}`, sha: commitSha },
+			});
+		} catch (error) {
+			// GitHub also answers 422 for names that are not valid refs, so only its "already exists" message
+			// means a branch with this name is there.
+			if (
+				error instanceof GitHubError &&
+				error.status === 422 &&
+				/reference already exists/i.test(error.message)
+			) {
+				throw new GitHubError(
+					error.operation,
+					`ブランチ ${input.branch} の作成に失敗しました: 同じ名前のブランチが既にあります`,
+					error.status,
+					error.message,
+					{ cause: error },
+				);
+			}
+			throw error;
+		}
+		try {
+			const pull = await this.#send(input.repo, {
+				operation: "PR の作成",
+				method: "POST",
+				path: `/repos/${repo}/pulls`,
+				body: {
+					title: input.title,
+					body: input.body,
+					head: input.branch,
+					base: input.base,
+				},
+			});
+			const created = (await pull.json()) as {
+				number: number;
+				html_url: string;
+			};
+			return { number: created.number, url: created.html_url };
+		} catch (error) {
+			// The branch is deleted again so that the same request can be retried under the same branch name.
+			await this.#send(input.repo, {
+				operation: `ブランチ ${input.branch} の削除`,
+				method: "DELETE",
+				path: `/repos/${repo}/git/refs/heads/${encodeRef(input.branch)}`,
+			}).catch(() => undefined);
+			throw error;
+		}
+	}
+
+	async #send(
+		repo: RepoName,
+		request: {
+			operation: string;
+			method: string;
+			path: string;
+			body?: unknown;
+			accept?: readonly number[];
+		},
+	): Promise<Response> {
+		const token = await this.#tokens.tokenFor(repo);
+		try {
+			return await sendGitHubRequest(this.#fetch, {
+				...request,
+				apiUrl: this.#apiUrl,
+				authorization: `token ${token}`,
+			});
+		} catch (error) {
+			if (error instanceof GitHubError && error.status === 401) {
+				await this.#tokens.invalidate(repo, token);
+			}
+			throw error;
+		}
+	}
+}
+
+const clients = new Map<string, GitHubClient>();
+
+/**
+ * Returns the {@link GitHubClient} for the Worker's App credentials, shared across requests in the isolate so
+ * that installation tokens are reused until they expire.
+ */
+export function gitHubClientFor(env: Env): GitHubClient {
+	const key = `${env.AGENT_GH_APP_ID}\n${env.AGENT_GH_APP_PRIVATE_KEY}`;
+	let client = clients.get(key);
+	if (client === undefined) {
+		client = new GitHubClient({
+			appId: env.AGENT_GH_APP_ID,
+			privateKey: env.AGENT_GH_APP_PRIVATE_KEY,
+		});
+		clients.set(key, client);
+	}
+	return client;
+}
+
+// A branch name keeps its slashes in the ref path (`heads/agent/x`), but each segment is escaped.
+function encodeRef(branch: string): string {
+	return branch.split("/").map(encodeURIComponent).join("/");
+}
