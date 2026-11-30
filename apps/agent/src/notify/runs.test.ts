@@ -153,4 +153,136 @@ describe("D1RunLedger", () => {
 		expect(await ledger.active()).toEqual([]);
 		expect(await ledger.activeCount()).toBe(0);
 	});
+
+	it("run ID で引き、無ければ null を返す", async () => {
+		await ledger.start({ ...issue, runId: "10" });
+		expect(await ledger.find("10")).toMatchObject({
+			issueNumber: 4,
+			status: "running",
+		});
+		expect(await ledger.find("11")).toBeNull();
+	});
+});
+
+describe("D1RunLedger と workflow_run", () => {
+	const run = {
+		...issue,
+		runId: "10",
+		runAttempt: 1,
+		displayTitle: "issue-worker #4",
+	};
+
+	function workflowColumns() {
+		return sqlite
+			.prepare(
+				"SELECT status, run_attempt, display_title, conclusion, started_at, finished_at FROM runs ORDER BY id",
+			)
+			.all();
+	}
+
+	it("requested・in_progress・completed で回数・表示名・結論を書いて進む", async () => {
+		await ledger.expect(issue);
+		now = 2_000;
+		await ledger.start(run);
+		now = 2_500;
+		const progressing = await ledger.start(run);
+		expect(progressing).toMatchObject({
+			status: "running",
+			startedAt: 2_000,
+			runAttempt: 1,
+			displayTitle: "issue-worker #4",
+		});
+		now = 3_000;
+		const finished = await ledger.finish({ ...run, conclusion: "success" });
+		expect(finished).toMatchObject({
+			status: "finished",
+			labeledAt: 1_000,
+			startedAt: 2_000,
+			finishedAt: 3_000,
+			conclusion: "success",
+		});
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("completed が requested より先に届いても、後の requested で戻さない", async () => {
+		await ledger.expect(issue);
+		await ledger.finish({ ...run, conclusion: "failure" });
+		now = 2_000;
+		await ledger.start(run);
+		expect(workflowColumns()).toEqual([
+			{
+				status: "finished",
+				run_attempt: 1,
+				display_title: "issue-worker #4",
+				conclusion: "failure",
+				started_at: null,
+				finished_at: 1_000,
+			},
+		]);
+	});
+
+	it("再実行は終わった行を running に戻し、その completed でまた閉じる", async () => {
+		await ledger.start(run);
+		await ledger.finish({ ...run, conclusion: "failure" });
+		now = 5_000;
+		const rerun = await ledger.start({ ...run, runAttempt: 2 });
+		expect(rerun).toMatchObject({
+			status: "running",
+			runAttempt: 2,
+			startedAt: 5_000,
+			finishedAt: null,
+			conclusion: null,
+		});
+		now = 6_000;
+		await ledger.finish({ ...run, runAttempt: 2, conclusion: "success" });
+		expect(workflowColumns()).toEqual([
+			{
+				status: "finished",
+				run_attempt: 2,
+				display_title: "issue-worker #4",
+				conclusion: "success",
+				started_at: 5_000,
+				finished_at: 6_000,
+			},
+		]);
+	});
+
+	it("前の回の遅れた requested や completed では、今の回の行を変えない", async () => {
+		await ledger.start({ ...run, runAttempt: 2 });
+		const late = await ledger.finish({ ...run, conclusion: "failure" });
+		expect(late).toMatchObject({ status: "running", runAttempt: 2 });
+		await ledger.finish({ ...run, runAttempt: 2, conclusion: "success" });
+		const again = await ledger.start(run);
+		expect(again).toMatchObject({
+			status: "finished",
+			runAttempt: 2,
+			conclusion: "success",
+		});
+	});
+
+	it("再実行の requested を取りこぼしても、その completed で結論を書き換える", async () => {
+		await ledger.start(run);
+		await ledger.finish({ ...run, conclusion: "failure" });
+		now = 7_000;
+		await ledger.finish({ ...run, runAttempt: 2, conclusion: "success" });
+		expect(workflowColumns()).toEqual([
+			{
+				status: "finished",
+				run_attempt: 2,
+				display_title: "issue-worker #4",
+				conclusion: "success",
+				started_at: null,
+				finished_at: 7_000,
+			},
+		]);
+	});
+
+	it("回数を知らない result は、running の行を変えず finished の行も戻さない", async () => {
+		await ledger.start(run);
+		const before = await ledger.find("10");
+		now = 2_000;
+		expect(await ledger.start({ ...issue, runId: "10" })).toEqual(before);
+		const finished = await ledger.finish({ ...run, conclusion: "success" });
+		expect(await ledger.start({ ...issue, runId: "10" })).toEqual(finished);
+	});
 });

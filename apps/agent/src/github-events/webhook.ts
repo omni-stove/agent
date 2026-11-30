@@ -1,0 +1,377 @@
+import { Hono } from "hono";
+import { gitHubClientFor } from "../github/client";
+import { D1IssueThreadLookup } from "../notify/issue-links";
+import { D1RunLedger } from "../notify/runs";
+import { linkedIssues } from "../results/webhook";
+import type {
+	Env,
+	GitHubEventReceiver,
+	GitHubOperations,
+	IssueThreadLink,
+	IssueThreadLookup,
+	RepoName,
+	RunLedger,
+	ThreadGitHubEvent,
+} from "../types";
+import { readSignedJson } from "../webhook-signature";
+import {
+	type AppEvent,
+	parseRunName,
+	readAppEvent,
+	workflowOfLabel,
+} from "./payload";
+
+/** Where the agent App's webhook is delivered (the App's Webhook URL). */
+export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
+
+/** What the GitHub webhook reads from GitHub as the agent App. */
+export interface AppGitHub extends Pick<GitHubOperations, "listClosingIssues"> {
+	/** The App's own login as a webhook `sender` (`<slug>[bot]`), see `GitHubClient.appBotLogin`. */
+	appBotLogin(): Promise<string>;
+}
+
+/** What {@link githubWebhook} needs besides the receiver; each defaults to the environment's own. */
+export interface GitHubWebhookDeps {
+	/** Defaults to D1's `runs`. */
+	ledgerFor?: (env: Env) => RunLedger;
+	/** Defaults to D1's `issue_links` and `threads`. */
+	lookupFor?: (env: Env) => IssueThreadLookup;
+	/** Defaults to the agent App's `GitHubClient`. */
+	githubFor?: (env: Env) => AppGitHub;
+}
+
+/** The JSON a handled event answers with, and its status. */
+type Outcome =
+	| { status: 200; body: { status: "delivered" | "recorded" | "ignored" } }
+	| { status: 500; body: { error: string } };
+
+/**
+ * The receiver of the agent App's webhook, `POST /webhooks/github`.
+ *
+ * It checks `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body, keyed with GITHUB_WEBHOOK_SECRET>`,
+ * reads the event named by `X-GitHub-Event`, and acts on the ones about an issue the agent filed (in D1's
+ * `issue_links` or `threads`):
+ *
+ * - `workflow_run` `requested` / `in_progress` / `completed`: the workflow and issue are read from
+ *   `display_title` (the caller's `run-name`, `issue-worker #12 implementation`, with the label that started it); the run becomes `running`, then `finished`
+ *   in `runs`. Only `completed` is passed on, as `run_finished`.
+ * - `issues.labeled` with a label that starts the planner or issue-worker, added by the App itself: the issue's
+ *   run becomes `expected` in `runs`, and `issue_labeled` is passed on. Labels added by anyone else start no
+ *   workflow, so nothing waits for them.
+ * - `issues.closed`: passed on as `issue_closed`.
+ * - `pull_request.closed` of a merged PR: the issues the PR closes are read from GitHub, and
+ *   `pull_request_merged` is passed on once per issue the agent filed.
+ *
+ * Events are passed to `receiverFor(env).receiveGitHubEvent` with `X-GitHub-Delivery` as their `deliveryId`.
+ * Responses, all JSON, as the planner webhook's:
+ *
+ * - 200 `{ status: "delivered" }`: the threads' Agents took it.
+ * - 200 `{ status: "recorded" }`: the run's start was recorded; threads are not told of starts.
+ * - 200 `{ status: "ignored" }`: another event or action, a run or label the agent does not track, or an issue
+ *   it did not file; nothing is recorded.
+ * - 401: the signature is missing or wrong. 400: the body is not JSON, a header is missing, or an event acted
+ *   on lacks a field. 500: `GITHUB_WEBHOOK_SECRET` is unset, or reading GitHub, recording or the delivery
+ *   failed. GitHub does not redeliver by itself; every write is idempotent, so a manual redelivery is safe.
+ *
+ * Mount it on the Worker's app with `app.route("/", githubWebhook(receiverFor))`.
+ */
+export function githubWebhook(
+	receiverFor: (env: Env) => GitHubEventReceiver,
+	deps: GitHubWebhookDeps = {},
+): Hono<{ Bindings: Env }> {
+	const ledgerFor = deps.ledgerFor ?? ((env) => new D1RunLedger(env.DB));
+	const lookupFor =
+		deps.lookupFor ?? ((env) => new D1IssueThreadLookup(env.DB));
+	const githubFor = deps.githubFor ?? gitHubClientFor;
+	const webhook = new Hono<{ Bindings: Env }>();
+
+	webhook.post(GITHUB_WEBHOOK_PATH, async (c) => {
+		const secret = c.env.GITHUB_WEBHOOK_SECRET ?? "";
+		// HMAC accepts an empty key, so an unset secret would let anyone who knows that sign requests.
+		if (secret === "") {
+			console.error("GITHUB_WEBHOOK_SECRET is not set; refusing GitHub events");
+			return c.json({ error: "the GitHub webhook is not configured" }, 500);
+		}
+		const body = await readSignedJson({
+			request: c.req.raw,
+			secret,
+			header: "X-Hub-Signature-256",
+		});
+		if (!body.ok) {
+			return c.json({ error: body.error }, body.status);
+		}
+		const name = c.req.header("X-GitHub-Event") ?? "";
+		const deliveryId = c.req.header("X-GitHub-Delivery") ?? "";
+		if (name === "" || deliveryId === "") {
+			return c.json(
+				{ error: "missing X-GitHub-Event or X-GitHub-Delivery" },
+				400,
+			);
+		}
+		const read = readAppEvent(name, body.value);
+		if (!read.ok) {
+			return c.json({ error: `${name}: ${read.error}` }, 400);
+		}
+		const outcome = await handle(read.event, {
+			deliveryId,
+			ledger: ledgerFor(c.env),
+			lookup: lookupFor(c.env),
+			github: () => githubFor(c.env),
+			receiver: () => receiverFor(c.env),
+		});
+		return c.json(outcome.body, outcome.status);
+	});
+
+	return webhook;
+}
+
+interface Context {
+	deliveryId: string;
+	ledger: RunLedger;
+	lookup: IssueThreadLookup;
+	github: () => AppGitHub;
+	receiver: () => GitHubEventReceiver;
+}
+
+async function handle(event: AppEvent, context: Context): Promise<Outcome> {
+	switch (event.kind) {
+		case "ignored":
+			return ignored(`${event.reason}: ignored`);
+		case "workflow_run":
+			return handleWorkflowRun(event, context);
+		case "issue_labeled":
+			return handleLabeled(event, context);
+		case "issue_closed":
+			return handleClosed(event, context);
+		case "pull_request_merged":
+			return handleMerged(event, context);
+	}
+}
+
+async function handleWorkflowRun(
+	event: Extract<AppEvent, { kind: "workflow_run" }>,
+	context: Context,
+): Promise<Outcome> {
+	const label = `workflow_run.${event.action} of run ${event.runId} (${JSON.stringify(event.displayTitle)}) in ${event.repo}`;
+	const run = parseRunName(event.displayTitle);
+	if (run === null) {
+		return ignored(`${label}: not a tracked run, ignored`);
+	}
+	const found = await findIssue(context.lookup, {
+		repo: event.repo,
+		issueNumber: run.issueNumber,
+	});
+	if (!found.ok) {
+		return found.outcome;
+	}
+	if (found.link === null) {
+		return ignored(`${label}: no thread, ignored`);
+	}
+	const progress = {
+		repo: found.link.repo,
+		issueNumber: found.link.issueNumber,
+		workflow: run.workflow,
+		runId: event.runId,
+		runAttempt: event.runAttempt,
+		displayTitle: event.displayTitle,
+	};
+	const conclusion = event.conclusion;
+	try {
+		if (conclusion === null) {
+			await context.ledger.start(progress);
+		} else {
+			await context.ledger.finish({ ...progress, conclusion });
+		}
+	} catch (error) {
+		console.error(`${label}: recording the run failed`, error);
+		return { status: 500, body: { error: "the run could not be recorded" } };
+	}
+	if (conclusion === null) {
+		return { status: 200, body: { status: "recorded" } };
+	}
+	return deliver(
+		[found.link],
+		(issue) => ({
+			kind: "run_finished",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			workflow: run.workflow,
+			runId: event.runId,
+			runAttempt: event.runAttempt,
+			runUrl: event.runUrl,
+			conclusion,
+		}),
+		{ context, label },
+	);
+}
+
+async function handleLabeled(
+	event: Extract<AppEvent, { kind: "issue_labeled" }>,
+	context: Context,
+): Promise<Outcome> {
+	const label = `issues.labeled ${JSON.stringify(event.label)} on ${event.repo}#${event.issueNumber} by ${event.sender}`;
+	const workflow = workflowOfLabel(event.label);
+	if (workflow === null) {
+		return ignored(`${label}: starts no tracked workflow, ignored`);
+	}
+	const found = await findIssue(context.lookup, event);
+	if (!found.ok) {
+		return found.outcome;
+	}
+	if (found.link === null) {
+		return ignored(`${label}: no thread, ignored`);
+	}
+	const link = found.link;
+	let botLogin: string;
+	try {
+		botLogin = await context.github().appBotLogin();
+	} catch (error) {
+		console.error(`${label}: reading the App's login failed`, error);
+		return {
+			status: 500,
+			body: { error: "the App's login could not be read from GitHub" },
+		};
+	}
+	// GitHub logins are case-insensitive.
+	if (event.sender.toLowerCase() !== botLogin.toLowerCase()) {
+		return ignored(`${label}: not added by ${botLogin}, ignored`);
+	}
+	try {
+		await context.ledger.expect({
+			repo: link.repo,
+			issueNumber: link.issueNumber,
+			workflow,
+		});
+	} catch (error) {
+		console.error(`${label}: recording the expected run failed`, error);
+		return { status: 500, body: { error: "the run could not be recorded" } };
+	}
+	return deliver(
+		[link],
+		(issue) => ({
+			kind: "issue_labeled",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			label: event.label,
+		}),
+		{ context, label },
+	);
+}
+
+async function handleClosed(
+	event: Extract<AppEvent, { kind: "issue_closed" }>,
+	context: Context,
+): Promise<Outcome> {
+	const label = `issues.closed of ${event.repo}#${event.issueNumber}`;
+	const found = await findIssue(context.lookup, event);
+	if (!found.ok) {
+		return found.outcome;
+	}
+	if (found.link === null) {
+		return ignored(`${label}: no thread, ignored`);
+	}
+	return deliver(
+		[found.link],
+		(issue) => ({
+			kind: "issue_closed",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			closeReason: event.closeReason,
+		}),
+		{ context, label },
+	);
+}
+
+async function handleMerged(
+	event: Extract<AppEvent, { kind: "pull_request_merged" }>,
+	context: Context,
+): Promise<Outcome> {
+	const label = `pull_request.closed (merged) of ${event.repo}#${event.prNumber}`;
+	let issues: IssueThreadLink[];
+	try {
+		const closing = await context.github().listClosingIssues({
+			repo: event.repo as RepoName,
+			pull: event.prNumber,
+		});
+		issues = await linkedIssues(
+			context.lookup,
+			closing.map((issue) => ({ repo: issue.repo, issueNumber: issue.number })),
+		);
+	} catch (error) {
+		console.error(`${label}: finding the issues it closes failed`, error);
+		return {
+			status: 500,
+			body: { error: "the issues the pull request closes could not be read" },
+		};
+	}
+	if (issues.length === 0) {
+		return ignored(`${label}: closes no issue with a thread, ignored`);
+	}
+	return deliver(
+		issues,
+		(issue) => ({
+			kind: "pull_request_merged",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			prNumber: event.prNumber,
+			prUrl: event.prUrl,
+		}),
+		{ context, label },
+	);
+}
+
+async function findIssue(
+	lookup: IssueThreadLookup,
+	issue: { repo: string; issueNumber: number },
+): Promise<
+	{ ok: true; link: IssueThreadLink | null } | { ok: false; outcome: Outcome }
+> {
+	try {
+		return { ok: true, link: await lookup.find(issue) };
+	} catch (error) {
+		console.error(
+			`finding the thread of ${issue.repo}#${issue.issueNumber} failed`,
+			error,
+		);
+		return {
+			ok: false,
+			outcome: {
+				status: 500,
+				body: { error: "the issue's thread could not be read" },
+			},
+		};
+	}
+}
+
+/** Passes one event per issue to its thread, stopping at the first thread that does not take it. */
+async function deliver(
+	issues: readonly IssueThreadLink[],
+	eventFor: (issue: IssueThreadLink) => ThreadGitHubEvent,
+	options: { context: Context; label: string },
+): Promise<Outcome> {
+	const receiver = options.context.receiver();
+	for (const issue of issues) {
+		try {
+			await receiver.receiveGitHubEvent(issue, eventFor(issue));
+		} catch (error) {
+			console.error(
+				`${options.label}: delivery for ${issue.repo}#${issue.issueNumber} to ${issue.threadId} failed`,
+				error,
+			);
+			return {
+				status: 500,
+				body: { error: "the thread could not take the event" },
+			};
+		}
+	}
+	return { status: 200, body: { status: "delivered" } };
+}
+
+function ignored(message: string): Outcome {
+	console.info(message);
+	return { status: 200, body: { status: "ignored" } };
+}

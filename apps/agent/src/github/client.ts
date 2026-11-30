@@ -29,6 +29,7 @@ export class GitHubClient implements GitHubOperations {
 	readonly #tokens: InstallationTokens;
 	readonly #fetch: Fetch;
 	readonly #apiUrl: string;
+	#botLogin: Promise<string> | undefined;
 
 	/**
 	 * @param options `appId` / `privateKey` are `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`. `fetch`,
@@ -391,6 +392,49 @@ export class GitHubClient implements GitHubOperations {
 				: null;
 		} while (after !== null);
 		return issues;
+	}
+
+	/**
+	 * Returns the login GitHub shows for what the App does as an installation (`<slug>[bot]`, the `sender` of a
+	 * webhook event the App caused), read from `GET /app` once and then kept for the client's lifetime.
+	 *
+	 * Not part of {@link GitHubOperations}: only the GitHub webhook needs it, to tell the labels the App set.
+	 *
+	 * @throws {GitHubError} If GitHub refuses the App's JWT or answers without a slug. A failure is not kept, so
+	 *   the next call asks again.
+	 */
+	appBotLogin(): Promise<string> {
+		if (this.#botLogin === undefined) {
+			const lookup = this.#readBotLogin();
+			this.#botLogin = lookup;
+			lookup.catch(() => {
+				if (this.#botLogin === lookup) {
+					this.#botLogin = undefined;
+				}
+			});
+		}
+		return this.#botLogin;
+	}
+
+	async #readBotLogin(): Promise<string> {
+		const operation = "GitHub App の情報の取得";
+		const response = await sendGitHubRequest(this.#fetch, {
+			apiUrl: this.#apiUrl,
+			operation,
+			method: "GET",
+			path: "/app",
+			authorization: `Bearer ${await this.#tokens.appJwt()}`,
+		});
+		const app = (await response.json()) as { slug?: unknown };
+		if (typeof app.slug !== "string" || app.slug === "") {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: GitHub の応答に App の slug がありませんでした`,
+				response.status,
+				"GET /app returned no slug",
+			);
+		}
+		return `${app.slug}[bot]`;
 	}
 
 	/**

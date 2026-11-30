@@ -476,7 +476,8 @@ export type RunWorkflow = Extract<NotifyWorkflow, "planner" | "issue-worker">;
  * Where a tracked run is.
  *
  * - `expected`: the agent labelled the issue (`issues.labeled` by the App) and waits for the run to start.
- * - `running`: `workflow_run.requested` or `in_progress` arrived (or, from the old notifications, `run_started`).
+ * - `running`: `workflow_run.requested` or `in_progress` arrived, or the issue-worker's result before either of
+ *   them (or, from the old notifications, `run_started`).
  * - `finished`: `workflow_run.completed` arrived (or `run_finished`), or the reconciliation found the run over
  *   on GitHub.
  */
@@ -508,9 +509,22 @@ export interface RunRecord {
 	conclusion: WorkflowRunConclusion | null;
 }
 
+/** An event that moves a run along in {@link RunLedger}. */
+export interface RunProgress {
+	repo: RepoName;
+	issueNumber: number;
+	workflow: RunWorkflow;
+	/** GitHub Actions' run ID (`workflow_run.id`, `github.run_id`). */
+	runId: string;
+	/** `workflow_run.run_attempt`. Omitted by results and notifications, which do not know it. */
+	runAttempt?: number;
+	/** `workflow_run.display_title`. Omitted by results and notifications. */
+	displayTitle?: string;
+}
+
 /**
  * The ledger of planner and issue-worker runs in D1's `runs`, which decides whether the reconciliation has to
- * run. Every write is idempotent, as notifications may be delivered more than once and out of order.
+ * run. Every write is idempotent, as events may be delivered more than once and out of order.
  */
 export interface RunLedger {
 	/**
@@ -523,25 +537,23 @@ export interface RunLedger {
 		workflow: RunWorkflow;
 	}): Promise<RunRecord>;
 	/**
-	 * Records `run_started` of `runId`: the issue's `expected` row for the workflow becomes `running`, or a new
-	 * `running` row is made if there is none. A run already started or finished is returned unchanged.
+	 * Records that `runId` started (`workflow_run.requested` / `in_progress`, an issue-worker result, or the old
+	 * `run_started`): the issue's `expected` row for the workflow becomes `running`, or a new `running` row is
+	 * made if there is none. A running row only takes `runAttempt` and `displayTitle`. A finished run is returned
+	 * unchanged, unless `runAttempt` is later than its own (a re-run), which makes it `running` again.
 	 */
-	start(input: {
-		repo: RepoName;
-		issueNumber: number;
-		workflow: RunWorkflow;
-		runId: string;
-	}): Promise<RunRecord>;
+	start(input: RunProgress): Promise<RunRecord>;
 	/**
-	 * Records the end of `runId` (`run_finished`, or found over by the reconciliation). A run whose start was
-	 * not recorded is matched to the issue's `expected` row, or made `finished` directly.
+	 * Records the end of `runId` (`workflow_run.completed` with its `conclusion`, the old `run_finished`, or found
+	 * over by the reconciliation). A run whose start was not recorded is matched to the issue's `expected` row,
+	 * or made `finished` directly. A finished run is returned unchanged unless `runAttempt` is later than its own,
+	 * and a running one unless `runAttempt` is earlier than its own.
 	 */
-	finish(input: {
-		repo: RepoName;
-		issueNumber: number;
-		workflow: RunWorkflow;
-		runId: string;
-	}): Promise<RunRecord>;
+	finish(
+		input: RunProgress & { conclusion?: WorkflowRunConclusion },
+	): Promise<RunRecord>;
+	/** Returns the run with GitHub Actions' run ID `runId`, or `null` if none is recorded. */
+	find(runId: string): Promise<RunRecord | null>;
 	/** Returns the runs that are `expected` or `running`, oldest first. The reconciliation stops when empty. */
 	active(): Promise<RunRecord[]>;
 	/** Returns how many runs are `expected` or `running`, for deciding whether to schedule the reconciliation. */

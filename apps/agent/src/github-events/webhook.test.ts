@@ -1,0 +1,605 @@
+import { createHmac } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
+import { resultsWebhook } from "../results/webhook";
+import type {
+	Env,
+	GitHubEventReceiver,
+	IssueRef,
+	IssueThreadLink,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+} from "../types";
+import { type AppGitHub, githubWebhook } from "./webhook";
+
+const SECRET = "github-secret";
+const AGENT_SECRET = "agent-secret";
+const THREAD = "slack:C1:1700000000.000100";
+const BOT = "omni-stove-agent[bot]";
+const REPO = { full_name: "omni-stove/agent" };
+
+let env: Env;
+let sqlite: DatabaseSync;
+let events: { issue: IssueThreadLink; event: ThreadGitHubEvent }[];
+let results: { issue: IssueThreadLink; envelope: WorkflowResultEnvelope }[];
+let receiver: GitHubEventReceiver;
+let closing: Record<number, IssueRef[]>;
+let github: AppGitHub;
+let deliveries: number;
+
+/** Starts from a new database holding the thread of parent #3 and its child #4, and nothing received. */
+function reset() {
+	const d1 = fakeD1();
+	sqlite = d1.sqlite;
+	env = {
+		DB: d1.db,
+		GITHUB_WEBHOOK_SECRET: SECRET,
+		AGENT_WEBHOOK_SECRET: AGENT_SECRET,
+	} as unknown as Env;
+	events = [];
+	results = [];
+	sqlite
+		.prepare(
+			"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES (?, 'omni-stove/agent', 3, 0, 0)",
+		)
+		.run(THREAD);
+	sqlite
+		.prepare(
+			"INSERT INTO issue_links (repo, issue_number, thread_id, parent_issue_number, kind, created_at) VALUES ('omni-stove/agent', 4, ?, 3, 'child', 0)",
+		)
+		.run(THREAD);
+}
+
+beforeEach(() => {
+	reset();
+	deliveries = 0;
+	receiver = {
+		receiveGitHubEvent: async (issue, event) => {
+			events.push({ issue, event });
+		},
+	};
+	closing = {};
+	github = {
+		listClosingIssues: async ({ pull }) => closing[pull] ?? [],
+		appBotLogin: async () => BOT,
+	};
+});
+
+const child: IssueThreadLink = {
+	repo: "omni-stove/agent",
+	issueNumber: 4,
+	threadId: THREAD,
+	parentIssueNumber: 3,
+	kind: "child",
+};
+
+function sign(body: string, secret: string) {
+	return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+}
+
+function post(
+	event: string,
+	payload: unknown,
+	options: { signature?: string | null; delivery?: string } = {},
+) {
+	const body = JSON.stringify(payload);
+	deliveries += 1;
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+		"X-GitHub-Event": event,
+		"X-GitHub-Delivery": options.delivery ?? `delivery-${deliveries}`,
+	};
+	const signature =
+		options.signature === undefined ? sign(body, SECRET) : options.signature;
+	if (signature !== null) {
+		headers["X-Hub-Signature-256"] = signature;
+	}
+	return githubWebhook(() => receiver, { githubFor: () => github }).request(
+		"https://agent.example.com/webhooks/github",
+		{ method: "POST", headers, body },
+		env,
+	);
+}
+
+function postResult(envelope: unknown) {
+	const body = JSON.stringify(envelope);
+	return resultsWebhook(
+		() => ({
+			receiveResult: async (issue, sent) => {
+				results.push({ issue, envelope: sent });
+			},
+		}),
+		{ githubFor: () => github },
+	).request(
+		"https://agent.example.com/webhooks/results",
+		{
+			method: "POST",
+			headers: { "X-Signature-256": sign(body, AGENT_SECRET) },
+			body,
+		},
+		env,
+	);
+}
+
+function labeled(label = "implementation", sender = BOT, issue = 4) {
+	return {
+		action: "labeled",
+		issue: { number: issue, state_reason: null },
+		label: { name: label },
+		sender: { login: sender, type: "Bot" },
+		repository: REPO,
+	};
+}
+
+function workflowRun(
+	action: "requested" | "in_progress" | "completed",
+	options: {
+		title?: string;
+		attempt?: number;
+		conclusion?: string | null;
+	} = {},
+) {
+	return {
+		action,
+		workflow_run: {
+			id: 123,
+			name: "issue-worker",
+			display_title: options.title ?? "issue-worker #4 implementation",
+			run_attempt: options.attempt ?? 1,
+			event: "issues",
+			head_repository: { full_name: REPO.full_name },
+			status: action === "completed" ? "completed" : "queued",
+			conclusion:
+				options.conclusion !== undefined
+					? options.conclusion
+					: action === "completed"
+						? "success"
+						: null,
+			html_url: "https://github.com/omni-stove/agent/actions/runs/123",
+		},
+		repository: REPO,
+		sender: { login: BOT, type: "Bot" },
+	};
+}
+
+const workerResult: WorkflowResultEnvelope = {
+	kind: "issue-worker",
+	repo: "omni-stove/agent",
+	run_id: "123",
+	run_url: "https://github.com/omni-stove/agent/actions/runs/123",
+	job_result: "success",
+	result: {
+		mode: "implementation",
+		issue: 4,
+		label: "implementation",
+		pr: 7,
+	},
+};
+
+function runs() {
+	return sqlite
+		.prepare(
+			"SELECT issue_number, workflow, run_id, status, run_attempt, display_title, conclusion, labeled_at IS NOT NULL AS labeled FROM runs ORDER BY id",
+		)
+		.all();
+}
+
+function statuses() {
+	return runs().map((row) => row.status);
+}
+
+describe("POST /webhooks/github", () => {
+	it("App が付けたラベル、requested、completed で runs が expected、running、finished と進み、スレッドに渡る", async () => {
+		const label = await post("issues", labeled(), { delivery: "d-label" });
+		expect(label.status).toBe(200);
+		expect(await label.json()).toEqual({ status: "delivered" });
+		expect(statuses()).toEqual(["expected"]);
+
+		const requested = await post("workflow_run", workflowRun("requested"));
+		expect(await requested.json()).toEqual({ status: "recorded" });
+		expect(statuses()).toEqual(["running"]);
+
+		const progressing = await post("workflow_run", workflowRun("in_progress"));
+		expect(await progressing.json()).toEqual({ status: "recorded" });
+
+		const completed = await post("workflow_run", workflowRun("completed"), {
+			delivery: "d-completed",
+		});
+		expect(completed.status).toBe(200);
+		expect(await completed.json()).toEqual({ status: "delivered" });
+		expect(runs()).toEqual([
+			{
+				issue_number: 4,
+				workflow: "issue-worker",
+				run_id: "123",
+				status: "finished",
+				run_attempt: 1,
+				display_title: "issue-worker #4 implementation",
+				conclusion: "success",
+				labeled: 1,
+			},
+		]);
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "issue_labeled",
+					deliveryId: "d-label",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					label: "implementation",
+				},
+			},
+			{
+				issue: child,
+				event: {
+					kind: "run_finished",
+					deliveryId: "d-completed",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					workflow: "issue-worker",
+					runId: "123",
+					runAttempt: 1,
+					runUrl: "https://github.com/omni-stove/agent/actions/runs/123",
+					conclusion: "success",
+				},
+			},
+		]);
+	});
+
+	it("planning ラベルと planner の run は親 Issue の行で追う", async () => {
+		await post("issues", labeled("planning", BOT, 3));
+		await post(
+			"workflow_run",
+			workflowRun("requested", { title: "planner #3 planning" }),
+		);
+		expect(runs()).toMatchObject([
+			{ issue_number: 3, workflow: "planner", status: "running" },
+		]);
+		expect(events[0].issue).toEqual({
+			...child,
+			issueNumber: 3,
+			kind: "parent",
+		});
+	});
+
+	it("App 以外が付けたラベルは run を待たず、スレッドにも渡さない", async () => {
+		const res = await post("issues", labeled("implementation", "octocat"));
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(runs()).toEqual([]);
+		expect(events).toEqual([]);
+	});
+
+	it("workflow を起動しないラベルは無視する", async () => {
+		const res = await post("issues", labeled("documentation"));
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(runs()).toEqual([]);
+	});
+
+	it("App の login を読めなければ 500 を返し、run を待たない", async () => {
+		github = {
+			...github,
+			appBotLogin: async () => {
+				throw new Error("GitHub is down");
+			},
+		};
+		const res = await post("issues", labeled());
+		expect(res.status).toBe(500);
+		expect(runs()).toEqual([]);
+	});
+
+	it.each([
+		["run-name の無い run", "Merge pull request #9"],
+		["追わない workflow", "ci-gate #4"],
+		["Issue 番号の形が違う", "issue-worker #04 implementation"],
+		["ラベルの無い", "issue-worker #4"],
+		["起動しないラベルの", "issue-worker #4 documentation"],
+		["別の workflow のラベルの", "issue-worker #4 planning"],
+	])("%sの workflow_run は無視する", async (_, title) => {
+		const res = await post("workflow_run", workflowRun("requested", { title }));
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(runs()).toEqual([]);
+	});
+
+	it("run-name の後ろに続く題は読み飛ばす", async () => {
+		const res = await post(
+			"workflow_run",
+			workflowRun("requested", {
+				title: "issue-worker #4 implementation 画面を直す",
+			}),
+		);
+		expect(await res.json()).toEqual({ status: "recorded" });
+		expect(statuses()).toEqual(["running"]);
+	});
+
+	it.each([
+		["issues.labeled", "issues", labeled("implementation", BOT, 99)],
+		[
+			"workflow_run",
+			"workflow_run",
+			workflowRun("requested", { title: "issue-worker #99 implementation" }),
+		],
+		[
+			"issues.closed",
+			"issues",
+			{ action: "closed", issue: { number: 99 }, repository: REPO },
+		],
+	])(
+		"知らない Issue の %s は 200 ignored を返し、何も書かない",
+		async (_, name, payload) => {
+			const res = await post(name, payload);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ status: "ignored" });
+			expect(runs()).toEqual([]);
+			expect(events).toEqual([]);
+		},
+	);
+
+	it("知らない repo の run は無視する", async () => {
+		const res = await post("workflow_run", {
+			...workflowRun("requested"),
+			repository: { full_name: "omni-stove/.github" },
+		});
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(runs()).toEqual([]);
+	});
+
+	it("Issue が閉じたらスレッドに渡す", async () => {
+		const res = await post(
+			"issues",
+			{
+				action: "closed",
+				issue: { number: 4, state_reason: "completed" },
+				repository: REPO,
+			},
+			{ delivery: "d-closed" },
+		);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "issue_closed",
+					deliveryId: "d-closed",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					closeReason: "completed",
+				},
+			},
+		]);
+	});
+
+	it("merge された PR は GitHub で引いた Issue のうち、スレッドのあるものごとに渡す", async () => {
+		closing[7] = [
+			{
+				repo: "omni-stove/agent",
+				number: 4,
+				url: "https://github.com/omni-stove/agent/issues/4",
+			},
+			{
+				repo: "omni-stove/agent",
+				number: 99,
+				url: "https://github.com/omni-stove/agent/issues/99",
+			},
+			{
+				repo: "omni-stove/agent",
+				number: 3,
+				url: "https://github.com/omni-stove/agent/issues/3",
+			},
+		];
+		const res = await post(
+			"pull_request",
+			{
+				action: "closed",
+				pull_request: {
+					number: 7,
+					merged: true,
+					html_url: "https://github.com/omni-stove/agent/pull/7",
+				},
+				repository: REPO,
+			},
+			{ delivery: "d-merged" },
+		);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(
+			events.map(({ issue, event }) => [issue.issueNumber, event]),
+		).toEqual([
+			[
+				4,
+				{
+					kind: "pull_request_merged",
+					deliveryId: "d-merged",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					prNumber: 7,
+					prUrl: "https://github.com/omni-stove/agent/pull/7",
+				},
+			],
+			[
+				3,
+				{
+					kind: "pull_request_merged",
+					deliveryId: "d-merged",
+					repo: "omni-stove/agent",
+					issueNumber: 3,
+					prNumber: 7,
+					prUrl: "https://github.com/omni-stove/agent/pull/7",
+				},
+			],
+		]);
+	});
+
+	it("merge されずに閉じた PR と、スレッドのある Issue を閉じない PR は無視する", async () => {
+		const pull = (merged: boolean) => ({
+			action: "closed",
+			pull_request: { number: 8, merged, html_url: "u" },
+			repository: REPO,
+		});
+		expect(await (await post("pull_request", pull(false))).json()).toEqual({
+			status: "ignored",
+		});
+		expect(await (await post("pull_request", pull(true))).json()).toEqual({
+			status: "ignored",
+		});
+		expect(events).toEqual([]);
+	});
+
+	it("PR が閉じる Issue を引けなければ 500 を返す", async () => {
+		github = {
+			...github,
+			listClosingIssues: async () => {
+				throw new Error("GitHub is down");
+			},
+		};
+		const res = await post("pull_request", {
+			action: "closed",
+			pull_request: { number: 7, merged: true, html_url: "u" },
+			repository: REPO,
+		});
+		expect(res.status).toBe(500);
+	});
+
+	it.each([
+		["ping", { zen: "Keep it logically awesome." }],
+		["issues", { ...labeled(), action: "opened" }],
+		["workflow_run", { ...workflowRun("requested"), action: "queued" }],
+		["push", { ref: "refs/heads/main" }],
+	])("関係のないイベント %s は 200 ignored を返す", async (name, payload) => {
+		const res = await post(name, payload);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(runs()).toEqual([]);
+		expect(events).toEqual([]);
+	});
+
+	it.each([
+		["署名が無い", null],
+		["鍵が違う", (body: string) => sign(body, "other-secret")],
+		["AGENT_WEBHOOK_SECRET の署名", (body: string) => sign(body, AGENT_SECRET)],
+	])("%s と 401 を返し、書かずに渡さない", async (_, signature) => {
+		const payload = labeled();
+		const body = JSON.stringify(payload);
+		const res = await post("issues", payload, {
+			signature: typeof signature === "function" ? signature(body) : signature,
+		});
+		expect(res.status).toBe(401);
+		expect(runs()).toEqual([]);
+		expect(events).toEqual([]);
+	});
+
+	it("GITHUB_WEBHOOK_SECRET が未設定なら、空の鍵の署名も通さず 500 を返す", async () => {
+		env = { ...env, GITHUB_WEBHOOK_SECRET: "" };
+		const payload = labeled();
+		const res = await post("issues", payload, {
+			signature: sign(JSON.stringify(payload), ""),
+		});
+		expect(res.status).toBe(500);
+		expect(events).toEqual([]);
+	});
+
+	it.each([
+		["run ID の無い", { ...workflowRun("requested"), workflow_run: {} }],
+		["結論の無い completed の", workflowRun("completed", { conclusion: null })],
+		["Issue 番号の無い", { ...labeled(), issue: {} }],
+	])("%s イベントは 400 を返す", async (_, payload) => {
+		const name = "workflow_run" in payload ? "workflow_run" : "issues";
+		const res = await post(name, payload);
+		expect(res.status).toBe(400);
+		expect(runs()).toEqual([]);
+	});
+
+	it("スレッドが受け取れなければ 500 を返し、送り直しても run は1行のまま", async () => {
+		await post("issues", labeled());
+		receiver = {
+			receiveGitHubEvent: async () => {
+				throw new Error("agent is down");
+			},
+		};
+		const completed = workflowRun("completed");
+		expect((await post("workflow_run", completed)).status).toBe(500);
+		receiver = { receiveGitHubEvent: async () => {} };
+		expect((await post("workflow_run", completed)).status).toBe(200);
+		expect(statuses()).toEqual(["finished"]);
+	});
+
+	it("再実行は終わった run を running に戻し、その completed をまた渡す", async () => {
+		await post("workflow_run", workflowRun("requested"));
+		await post(
+			"workflow_run",
+			workflowRun("completed", { conclusion: "failure" }),
+		);
+		await post("workflow_run", workflowRun("requested", { attempt: 2 }));
+		expect(runs()).toMatchObject([{ status: "running", run_attempt: 2 }]);
+		await post("workflow_run", workflowRun("completed", { attempt: 2 }));
+		expect(runs()).toMatchObject([
+			{ status: "finished", run_attempt: 2, conclusion: "success" },
+		]);
+		expect(
+			events.map(({ event }) =>
+				event.kind === "run_finished"
+					? [event.runAttempt, event.conclusion]
+					: null,
+			),
+		).toEqual([
+			[1, "failure"],
+			[2, "success"],
+		]);
+	});
+});
+
+describe("issue-worker の result と workflow_run.completed の順番", () => {
+	async function labeledAndRequested() {
+		await post("issues", labeled());
+		await post("workflow_run", workflowRun("requested"));
+	}
+
+	function finalState() {
+		return {
+			runs: runs(),
+			results: results.map(({ issue, envelope }) => [issue, envelope]),
+			events: events.map(({ issue, event }) => [issue, event.kind]),
+		};
+	}
+
+	it("result が completed の前でも後でも、最後の状態は同じになる", async () => {
+		await labeledAndRequested();
+		expect((await postResult(workerResult)).status).toBe(200);
+		expect(statuses()).toEqual(["running"]);
+		await post("workflow_run", workflowRun("completed"));
+		const resultFirst = finalState();
+
+		reset();
+		await labeledAndRequested();
+		await post("workflow_run", workflowRun("completed"));
+		expect((await postResult(workerResult)).status).toBe(200);
+		const completedFirst = finalState();
+
+		expect(completedFirst.runs).toEqual([
+			{
+				issue_number: 4,
+				workflow: "issue-worker",
+				run_id: "123",
+				status: "finished",
+				run_attempt: 1,
+				display_title: "issue-worker #4 implementation",
+				conclusion: "success",
+				labeled: 1,
+			},
+		]);
+		expect(completedFirst.results).toEqual([[child, workerResult]]);
+		expect(completedFirst).toEqual(resultFirst);
+	});
+
+	it("requested を取りこぼしても、result で running にして completed で閉じる", async () => {
+		await post("issues", labeled());
+		await postResult(workerResult);
+		expect(runs()).toMatchObject([
+			{ run_id: "123", status: "running", labeled: 1 },
+		]);
+		await post("workflow_run", workflowRun("completed"));
+		expect(runs()).toMatchObject([
+			{ run_id: "123", status: "finished", run_attempt: 1 },
+		]);
+	});
+});

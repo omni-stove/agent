@@ -273,6 +273,7 @@ describe("POST /webhooks/notify", () => {
 				finish: async () => {
 					throw new Error("D1 is down");
 				},
+				find: async () => null,
 				active: async () => [],
 				activeCount: async () => 0,
 			}),

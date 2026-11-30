@@ -6,9 +6,10 @@ export type SignedJson =
 	| { ok: false; status: 400 | 401; error: string };
 
 /**
- * Verifies the signature that omni-stove/.github's workflows put on their webhooks to the agent: a header value
- * `sha256=<hex HMAC-SHA256 of the raw body>` keyed with `AGENT_WEBHOOK_SECRET`. The planner sends it as
- * `X-Planner-Signature`, the other workflows' notifications as `X-Agent-Signature`.
+ * Verifies a webhook signature of the form `sha256=<hex HMAC-SHA256 of the raw body>`. The workflows key it with
+ * `AGENT_WEBHOOK_SECRET` (the planner as `X-Planner-Signature`, the post-json action as `X-Signature-256`, the
+ * old notifications as `X-Agent-Signature`); GitHub keys the agent App's webhook with `GITHUB_WEBHOOK_SECRET`
+ * (`X-Hub-Signature-256`).
  *
  * Call it before parsing the body, with the bytes as received: the HMAC covers them, not a re-serialization.
  *
@@ -47,10 +48,9 @@ export async function verifyWebhookSignature(input: {
 
 /**
  * Reads a signed webhook's body: verifies the signature in `header` with {@link verifyWebhookSignature}, then
- * parses the body as UTF-8 JSON. Shared by the planner webhook and the notification webhook, which answer
- * the failures alike.
+ * parses the body as UTF-8 JSON. Shared by every signed webhook, so that they answer the failures alike.
  *
- * @param input `request` the incoming request, whose body is consumed; `secret` `AGENT_WEBHOOK_SECRET`;
+ * @param input `request` the incoming request, whose body is consumed; `secret` the key of `header`;
  *   `header` the signature header's name.
  * @returns The parsed body, or the status (401 for a missing or wrong signature, 400 for a body that is not
  *   JSON) and message to answer with.
