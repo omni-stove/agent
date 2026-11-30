@@ -87,9 +87,7 @@ describe("ToolRegistry", () => {
 		});
 
 		it("登録されていない tool の名前は拒む", () => {
-			expect(() => registry.modelAfter(["missing"])).toThrow(
-				/not registered/,
-			);
+			expect(() => registry.modelAfter(["missing"])).toThrow(/not registered/);
 		});
 	});
 });

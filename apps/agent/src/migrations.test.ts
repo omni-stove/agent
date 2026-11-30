@@ -1,15 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 
-const migrationsDir = new URL("../migrations/", import.meta.url);
+const migrationsDir = join(import.meta.dirname, "../migrations");
 
 let db: DatabaseSync;
 
 beforeEach(() => {
 	db = new DatabaseSync(":memory:");
 	for (const file of readdirSync(migrationsDir).sort()) {
-		db.exec(readFileSync(new URL(file, migrationsDir), "utf8"));
+		db.exec(readFileSync(join(migrationsDir, file), "utf8"));
 	}
 });
 

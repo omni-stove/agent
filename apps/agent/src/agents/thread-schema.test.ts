@@ -118,6 +118,23 @@ describe("スレッドのスキーマ", () => {
 		expect(() => insertQuestion(requestId, answer)).toThrow(/CHECK/);
 	});
 
+	it("任せた回答を残したまま推奨案を置き換えられる", () => {
+		const requestId = insertRequest("waiting");
+		insertQuestion(requestId, {
+			option: "replace",
+			by: u2,
+			delegated: 1,
+			at: 1,
+		});
+		run(
+			"UPDATE questions SET recommended = 'keep' WHERE request_id = ?",
+			requestId,
+		);
+		expect(run("SELECT recommended FROM questions")).toEqual([
+			{ recommended: "keep" },
+		]);
+	});
+
 	it("同じ依頼に同じ質問 ID を重ねない", () => {
 		const requestId = insertRequest("waiting");
 		insertQuestion(requestId);

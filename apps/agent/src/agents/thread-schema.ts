@@ -55,10 +55,22 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 					AND answered_by_platform IS NOT NULL
 					AND answered_by_user_id IS NOT NULL
 					AND (answer_option IS NULL) <> (answer_text IS NULL)
-					AND (delegated = 0 OR (answer_option IS NOT NULL AND answer_option = recommended))
+					AND (delegated = 0 OR answer_option IS NOT NULL)
 				)
 			)
 		)`,
+		// A table CHECK would also fire when a re-plan replaces `recommended` under a kept answer, so the
+		// delegated answer is matched against the recommendation only when the answer itself is written.
+		`CREATE TRIGGER questions_delegated_insert BEFORE INSERT ON questions
+		WHEN NEW.delegated = 1 AND NEW.answer_option IS NOT NEW.recommended
+		BEGIN
+			SELECT RAISE(ABORT, 'CHECK failed: a delegated answer must be the recommended option');
+		END`,
+		`CREATE TRIGGER questions_delegated_update BEFORE UPDATE OF answer_option, delegated ON questions
+		WHEN NEW.delegated = 1 AND NEW.answer_option IS NOT NEW.recommended
+		BEGIN
+			SELECT RAISE(ABORT, 'CHECK failed: a delegated answer must be the recommended option');
+		END`,
 		"CREATE INDEX questions_unanswered ON questions (request_id) WHERE answered_at IS NULL",
 	],
 ];

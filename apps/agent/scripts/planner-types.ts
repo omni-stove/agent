@@ -6,11 +6,11 @@
  * the repo's Biome formatting so that a second run leaves no diff.
  */
 import { writeFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { compileFromFile } from "json-schema-to-typescript";
 
-const schemas = new URL("../src/planner/schemas/", import.meta.url);
-const output = new URL("../src/planner/types.ts", import.meta.url);
+const schemas = join(import.meta.dirname, "../src/planner/schemas");
+const output = join(import.meta.dirname, "../src/planner/types.ts");
 
 // planner-result.schema.json is not compiled on its own: planner-webhook declares PlannerResult through its
 // $ref, and compiling both would declare it twice in the one module.
@@ -27,9 +27,9 @@ const banner = [
 const modules: string[] = [];
 for (const source of sources) {
 	modules.push(
-		await compileFromFile(fileURLToPath(new URL(source, schemas)), {
+		await compileFromFile(join(schemas, source), {
 			bannerComment: "",
-			cwd: fileURLToPath(schemas),
+			cwd: schemas,
 			additionalProperties: false,
 			unknownAny: true,
 		}),
