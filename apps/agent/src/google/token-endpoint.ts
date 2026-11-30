@@ -91,9 +91,7 @@ export class GoogleTokenEndpoint {
 			);
 		}
 		const email =
-			typeof body.id_token === "string"
-				? this.#emailOf(body.id_token)
-				: null;
+			typeof body.id_token === "string" ? this.#emailOf(body.id_token) : null;
 		if (email === null) {
 			throw new GoogleTokenError(
 				"malformed",
@@ -168,7 +166,9 @@ export class GoogleTokenEndpoint {
 			return body;
 		}
 		const error =
-			typeof body === "object" && body !== null && typeof body.error === "string"
+			typeof body === "object" &&
+			body !== null &&
+			typeof body.error === "string"
 				? body.error
 				: "unknown_error";
 		if (error === "invalid_grant") {

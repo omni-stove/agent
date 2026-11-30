@@ -144,7 +144,11 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 		}
 		const code = c.req.query("code") ?? "";
 		if (code === "") {
-			return page(c, 400, `Google から認可コードが届きませんでした。${ASK_AGAIN}`);
+			return page(
+				c,
+				400,
+				`Google から認可コードが届きませんでした。${ASK_AGAIN}`,
+			);
 		}
 		if (verifier === undefined || verifier === "") {
 			return page(

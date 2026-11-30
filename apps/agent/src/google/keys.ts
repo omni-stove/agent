@@ -146,9 +146,7 @@ export async function decryptRefreshToken(
 }
 
 function associatedData(user: ChatUser): Uint8Array {
-	return new TextEncoder().encode(
-		JSON.stringify([user.platform, user.userId]),
-	);
+	return new TextEncoder().encode(JSON.stringify([user.platform, user.userId]));
 }
 
 /** Who is linking a Google account, and until when (Unix epoch milliseconds) the flow may finish. */

@@ -42,7 +42,11 @@ export function connectGoogleTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const url = await googleConnectUrl(context.env, deps.origin, context.user);
+			const url = await googleConnectUrl(
+				context.env,
+				deps.origin,
+				context.user,
+			);
 			if (url === null) {
 				throw new ToolError(
 					"Google との連携はまだ設定されていません。管理者に Google の OAuth クライアントの設定を頼んでください",

@@ -127,7 +127,11 @@ async function startFlow(user: ChatUser = alice) {
 	return { location, setCookie, verifier };
 }
 
-function callback(state: string, query: Record<string, string>, cookie?: string) {
+function callback(
+	state: string,
+	query: Record<string, string>,
+	cookie?: string,
+) {
 	const params = new URLSearchParams({ state, ...query });
 	return get(`/oauth/google/callback?${params}`, cookie);
 }
@@ -259,8 +263,13 @@ describe("GET /oauth/google/start", () => {
 	});
 
 	it("改ざんした state と state の無いリンクは 400", async () => {
-		const link = new URL((await googleConnectUrl(env, ORIGIN, alice, START)) ?? "");
-		link.searchParams.set("state", tamper(link.searchParams.get("state") ?? ""));
+		const link = new URL(
+			(await googleConnectUrl(env, ORIGIN, alice, START)) ?? "",
+		);
+		link.searchParams.set(
+			"state",
+			tamper(link.searchParams.get("state") ?? ""),
+		);
 		expect((await get(link.href)).status).toBe(400);
 		expect((await get("/oauth/google/start")).status).toBe(400);
 	});
@@ -542,7 +551,10 @@ describe("D1GoogleCredentials", () => {
 		await link(alice, "1//revoked");
 		google = () =>
 			Response.json(
-				{ error: "invalid_grant", error_description: "Token has been revoked." },
+				{
+					error: "invalid_grant",
+					error_description: "Token has been revoked.",
+				},
 				{ status: 400 },
 			);
 		const store = await credentials();
