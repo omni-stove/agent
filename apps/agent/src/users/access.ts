@@ -1,0 +1,98 @@
+import type { ChatUser, RegisteredUser, UserRegistry } from "../types";
+import { isPlatformId, parseGitHubLogin } from "./registry";
+
+/**
+ * The result of an operation that may be refused for a reason the user can act on. `reason` is a Japanese
+ * sentence to post to the thread as is.
+ */
+export type Outcome<T> = ({ ok: true } & T) | { ok: false; reason: string };
+
+/** The reason given to a user who is not registered. */
+export const NOT_REGISTERED_REASON =
+	"依頼・質問への回答・ユーザーの登録は、登録済みのユーザーだけができます。登録済みの人に登録を頼んでください";
+
+/**
+ * Checks that `user` is registered, before they make a request, answer a question or register someone.
+ *
+ * @returns Their registration, or {@link NOT_REGISTERED_REASON}.
+ */
+export async function checkRegistered(
+	users: UserRegistry,
+	user: ChatUser,
+): Promise<Outcome<{ user: RegisteredUser }>> {
+	const registered = await users.find(user);
+	return registered === null
+		? { ok: false, reason: NOT_REGISTERED_REASON }
+		: { ok: true, user: registered };
+}
+
+/**
+ * Registers `user` with the GitHub login `githubLogin` on behalf of `actor`, who must be registered. Registering
+ * an already registered user changes their login.
+ *
+ * @param input `githubLogin` as the actor typed it; a leading `@` is allowed.
+ * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
+ *   not registered, or the login or user ID is not valid.
+ */
+export async function registerUser(
+	users: UserRegistry,
+	input: { actor: ChatUser; user: ChatUser; githubLogin: string },
+): Promise<Outcome<{ user: RegisteredUser; previousLogin: string | null }>> {
+	const actor = await checkRegistered(users, input.actor);
+	if (!actor.ok) {
+		return actor;
+	}
+	const githubLogin = parseGitHubLogin(input.githubLogin);
+	if (githubLogin === null) {
+		return {
+			ok: false,
+			reason: `${JSON.stringify(input.githubLogin)} は GitHub のユーザー名として正しくありません。英数字とハイフンの39文字以内で指定してください`,
+		};
+	}
+	if (!isPlatformId(input.user.userId)) {
+		return {
+			ok: false,
+			reason:
+				"登録するユーザーが分かりませんでした。メンションで指定してください",
+		};
+	}
+	const previous = await users.find(input.user);
+	const user = await users.register({
+		user: input.user,
+		githubLogin,
+		registeredBy: input.actor,
+	});
+	return { ok: true, user, previousLogin: previous?.githubLogin ?? null };
+}
+
+/**
+ * Unregisters `user` on behalf of `actor`, who must be registered.
+ *
+ * Users cannot unregister themselves, so that at least one registered user always remains to register others.
+ *
+ * @returns The registration that was removed, or a reason: the actor is not registered, is the user, or the
+ *   user is not registered.
+ */
+export async function unregisterUser(
+	users: UserRegistry,
+	input: { actor: ChatUser; user: ChatUser },
+): Promise<Outcome<{ user: RegisteredUser }>> {
+	const actor = await checkRegistered(users, input.actor);
+	if (!actor.ok) {
+		return actor;
+	}
+	if (
+		input.user.platform === input.actor.platform &&
+		input.user.userId === input.actor.userId
+	) {
+		return {
+			ok: false,
+			reason: "自分の登録は解除できません。ほかの登録済みの人に頼んでください",
+		};
+	}
+	const user = await users.find(input.user);
+	if (user === null || !(await users.unregister(input.user))) {
+		return { ok: false, reason: "そのユーザーは登録されていません" };
+	}
+	return { ok: true, user };
+}

@@ -215,6 +215,41 @@ export class GitHubClient implements GitHubOperations {
 		}
 	}
 
+	async readFile(input: {
+		repo: RepoName;
+		path: string;
+		ref: string;
+	}): Promise<string> {
+		const operation = `${input.ref} の ${input.path} の取得`;
+		const filePath = input.path.split("/").map(encodeURIComponent).join("/");
+		const ref = encodeURIComponent(input.ref);
+		const path = `/repos/${repoPath(input.repo)}/contents/${filePath}?ref=${ref}`;
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path,
+		});
+		type Contents = { type?: string; encoding?: string; content?: string };
+		const body = (await response.json()) as Contents | unknown[];
+		// A directory comes back as an array, and files over 1 MB come with encoding "none" and no content.
+		const file: Contents = Array.isArray(body) ? { type: "dir" } : body;
+		if (
+			file.type !== "file" ||
+			file.encoding !== "base64" ||
+			typeof file.content !== "string"
+		) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: ファイルでないか、大きすぎて API で読めません`,
+				response.status,
+				`GET ${path} → type ${file.type}, encoding ${file.encoding}`,
+			);
+		}
+		const binary = atob(file.content.replace(/\s/g, ""));
+		const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+		return new TextDecoder().decode(bytes);
+	}
+
 	async #send(
 		repo: RepoName,
 		request: {

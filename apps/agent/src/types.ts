@@ -20,7 +20,10 @@ export interface Env extends CloudflareBindings {
 	AGENT_API_TOKEN: string;
 	/** HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`. */
 	AGENT_WEBHOOK_SECRET: string;
-	/** JSON array of {@link InitialUser}: the users registered before anyone can register others. */
+	/**
+	 * The users registered before anyone can register others, as comma-separated `platform:userId=githubLogin`
+	 * (`slack:U012AB3CD=octocat,slack:U045EF6GH=hubot`). They are stored only while no user is registered.
+	 */
 	INITIAL_USERS: string;
 }
 
@@ -88,6 +91,12 @@ export interface GitHubOperations {
 		body: string;
 		files: readonly { path: string; content: string }[];
 	}): Promise<{ number: number; url: string }>;
+	/** Returns the UTF-8 contents of the file at `path` (from the repo root) on `ref` (a branch name). */
+	readFile(input: {
+		repo: RepoName;
+		path: string;
+		ref: string;
+	}): Promise<string>;
 }
 
 /** A user seeded from the `INITIAL_USERS` secret. */
@@ -106,19 +115,27 @@ export interface RegisteredUser extends ChatUser {
 	createdAt: number;
 }
 
-/** Registration of chat users and their GitHub login, backed by D1's `user_links`. */
+/**
+ * Registration of chat users and their GitHub login, backed by D1's `user_links`.
+ *
+ * It only stores records; who may register whom is decided in src/users/access.ts, which callers go through.
+ */
 export interface UserRegistry {
 	/** Returns the registered user, or `null` if they are not registered. */
 	find(user: ChatUser): Promise<RegisteredUser | null>;
 	/**
-	 * Registers `user` with `githubLogin`, or changes the login of an already registered user, and returns the
-	 * stored record. `registeredBy` must itself be registered; `null` is reserved for `INITIAL_USERS`.
+	 * Registers `user` with `githubLogin`, or changes the login of an already registered user (keeping who
+	 * registered them and when), and returns the stored record.
+	 *
+	 * @throws If `registeredBy` is not registered at the time of the write.
 	 */
 	register(input: {
 		user: ChatUser;
 		githubLogin: string;
-		registeredBy: ChatUser | null;
+		registeredBy: ChatUser;
 	}): Promise<RegisteredUser>;
+	/** Removes the user's registration. Returns `false` if they were not registered. */
+	unregister(user: ChatUser): Promise<boolean>;
 }
 
 /**

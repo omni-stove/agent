@@ -342,6 +342,58 @@ describe("GitHubClient", () => {
 			expect(apiRequests()).toHaveLength(1);
 		});
 	});
+
+	describe("readFile", () => {
+		const path =
+			"GET /repos/acme/agent/contents/apps/agent/config/channels.json?ref=main";
+		const input = {
+			repo: "acme/agent",
+			path: "apps/agent/config/channels.json",
+			ref: "main",
+		} as const;
+
+		it("ref のファイルを UTF-8 で返す", async () => {
+			const text = '{\n\t"channels": []\n}\n// 日本語\n';
+			const base64 = Buffer.from(text).toString("base64");
+			const { client } = setup({
+				[path]: {
+					status: 200,
+					body: {
+						type: "file",
+						encoding: "base64",
+						// GitHub wraps the base64 at 60 characters.
+						content: `${base64.slice(0, 20)}\n${base64.slice(20)}\n`,
+					},
+				},
+			});
+			await expect(client.readFile(input)).resolves.toBe(text);
+		});
+
+		it("ファイルが無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(client.readFile(input));
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(
+				/^main の apps\/agent\/config\/channels.json の取得に失敗しました: /,
+			);
+		});
+
+		it("中身の返らない大きいファイルやディレクトリは読めないとして失敗する", async () => {
+			const { client } = setup({
+				[path]: [
+					{
+						status: 200,
+						body: { type: "file", encoding: "none", content: "" },
+					},
+					{ status: 200, body: [] },
+				],
+			});
+			const large = await caught(client.readFile(input));
+			expect(large.reason).toMatch(/大きすぎて API で読めません/);
+			const directory = await caught(client.readFile(input));
+			expect(directory.reason).toMatch(/ファイルでない/);
+		});
+	});
 });
 
 describe("openParentIssue / replan", () => {
