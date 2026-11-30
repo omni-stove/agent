@@ -23,14 +23,14 @@ import {
 } from "./github/fake-github.test-helper";
 import { parentIssueBody } from "./github/parent-issue";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
-import { ANSWERS_HEADING } from "./questions/comment";
-import { ThreadStore } from "./questions/store";
-import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
 import {
 	mergedMessage,
 	pullRequestMessage,
 	readyMessage,
 } from "./progress/messages";
+import { ANSWERS_HEADING } from "./questions/comment";
+import { ThreadStore } from "./questions/store";
+import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
 import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
 import type { Env, WorkflowResultEnvelope } from "./types";

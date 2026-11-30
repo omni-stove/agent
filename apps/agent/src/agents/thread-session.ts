@@ -410,8 +410,7 @@ export class ThreadSession {
 		return new ProgressDesk({
 			store: this.#handovers,
 			reports: this.#reports,
-			links:
-				this.#deps.links ?? new D1IssueThreadLookup(this.#deps.env.DB),
+			links: this.#deps.links ?? new D1IssueThreadLookup(this.#deps.env.DB),
 			users: this.#registry(),
 			github: this.#gitHub(),
 		});

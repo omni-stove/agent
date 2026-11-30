@@ -159,9 +159,7 @@ export class ChatIngress {
 				(await thread()).pressHandoverButton(payload, user),
 			));
 		if (!handled) {
-			console.info(
-				`action ${event.actionId} is not on an agent card; ignored`,
-			);
+			console.info(`action ${event.actionId} is not on an agent card; ignored`);
 		}
 	}
 
