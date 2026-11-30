@@ -10,9 +10,9 @@ import type { DecisionRecord } from "../types";
 import { messageLink } from "./link";
 import {
 	planReminders,
+	Reminders,
 	type ReminderDecisions,
 	type ReminderTarget,
-	Reminders,
 } from "./reminders";
 
 const THREAD_ID = "slack:C0DEV:1700000000.000100";
@@ -25,8 +25,7 @@ function fakeDecisions(records: DecisionRecord[]): ReminderDecisions {
 	const byId = new Map(records.map((record) => [record.id, record]));
 	return {
 		find: (id) => byId.get(id) ?? null,
-		open: () =>
-			[...byId.values()].filter((record) => record.answer === null),
+		open: () => [...byId.values()].filter((record) => record.answer === null),
 		noteReminder(id) {
 			const record = byId.get(id);
 			if (record === undefined) {
@@ -118,8 +117,7 @@ describe("Reminders: 質問カード", () => {
 	});
 
 	it("計画し直しで足された質問は、前のカードで2回送った質問があっても送る", async () => {
-		const { reminders, target, post, run, requestId, store } =
-			questionSetup();
+		const { reminders, target, post, run, requestId, store } = questionSetup();
 		await reminders.remind(target, post);
 		await reminders.remind(target, post);
 		store.record(requestId, [
