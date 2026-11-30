@@ -10,9 +10,9 @@ import type { DecisionRecord } from "../types";
 import { messageLink } from "./link";
 import {
 	planReminders,
-	Reminders,
 	type ReminderDecisions,
 	type ReminderTarget,
+	Reminders,
 } from "./reminders";
 
 const THREAD_ID = "slack:C0DEV:1700000000.000100";
