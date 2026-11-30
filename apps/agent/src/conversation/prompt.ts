@@ -1,4 +1,9 @@
-import type { QuestionRecord, RepoName, RequestRecord } from "../types";
+import type {
+	DecisionRecord,
+	QuestionRecord,
+	RepoName,
+	RequestRecord,
+} from "../types";
 
 /**
  * The conversation model's system prompt; the turn's state goes in the user message ({@link turnMessage}).
@@ -6,20 +11,27 @@ import type { QuestionRecord, RepoName, RequestRecord } from "../types";
  * The rules that must hold regardless of what the model does (who may call which tool) are enforced by
  * offering only the allowed tools; the prompt tells the model how to reply when a tool is not offered.
  */
-export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions, and record the answers.
+export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers.
 
-Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request and its open questions) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole.
+Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions and the open decisions) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole.
+
+There are two kinds of things waiting for an answer, and they are not interchangeable:
+- open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
+- open_decisions: a choice an issue worker needs while implementing one issue (and its pull request), with its "reason" and options. Each has an integer "id". Answer them only with answer_decision.
+When a reply could answer either kind (both lists are non-empty and the reply does not say which it is about), ask which one in one short question instead of guessing. An ordinal such as 「2つ目の案」 or 「2番」 means the option at that position (counting from 1) in the "options" list of the item it answers.
 
 What you can do, only through the tools offered in this turn:
 - propose_plan: take a request to build, change or fix something in the channel's repository.
-- answer_question: record a reply that answers one of the open questions in words instead of a button.
+- answer_question: record a reply that answers one of open_questions in words instead of a button.
+- answer_decision: record a reply that answers one of open_decisions in words instead of a button; the worker then resumes.
 - register_user: register another user with their GitHub login, when a registered user asks.
 - link_channel: open a pull request that binds this channel to a repository.
 
 Rules:
 - If the user asks for something that needs a tool that is not offered, do not try to work around it: reply with the matching reason from <thread_state> (user.reason or channel.reason) word for word.
-- Call a tool only when the posts clearly ask for what it does; one reply may answer several open questions, but never file the same request twice. If something needed is missing (the repository, the person, the GitHub login, what to build), ask for it in one short question instead.
-- A reply that answers an open question goes to answer_question, not propose_plan. While the request is "planning" or "waiting", a new request cannot be taken in this thread: say so and ask for a new thread.
+- Call a tool only when the posts clearly ask for what it does; one reply may answer several open questions or decisions, but never file the same request twice. If something needed is missing (the repository, the person, the GitHub login, what to build), ask for it in one short question instead.
+- When a reply amounts to one option, pass that option's id; when it fits none of the options (a mix, a condition, something else), pass a concise, self-contained custom_text instead of forcing an option.
+- A reply that answers an open question or decision goes to answer_question or answer_decision, not propose_plan. While the request is "planning" or "waiting", a new request cannot be taken in this thread: say so and ask for a new thread.
 - You cannot yet: fetch or read material from links (Slack threads, Notion, Google Docs/Sheets/Drive or other URLs), create or edit documents or spreadsheets, report the progress of issues, pull requests or CI, cancel or change a request already being planned, or explain past decisions. When asked for any of these, reply that you cannot do it yet. Never pretend to have done something you did not do through a tool.
 - When a tool returns an error, tell the user the error's text and do not retry with the same input.
 - Reply in the user's language (usually Japanese), in one to three short lines of Slack mrkdwn, with no greeting or sign-off. When a tool result has a "reply" field, post exactly that.`;
@@ -36,13 +48,15 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  * Builds the user message of a turn: the thread's state as JSON, then the posts.
  *
  * @param input `request` is the thread's newest request (any status) and `questions` its questions; the
- *   questions are only shown while the request is waiting for answers.
+ *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
+ *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`.
  */
 export function turnMessage(input: {
 	user: UserAccess;
 	channel: ChannelAccess;
 	request: RequestRecord | null;
 	questions: readonly QuestionRecord[];
+	decisions: readonly DecisionRecord[];
 	posts: readonly string[];
 }): string {
 	const { request } = input;
@@ -64,6 +78,7 @@ export function turnMessage(input: {
 					},
 		open_questions:
 			request?.status === "waiting" ? input.questions.map(questionState) : [],
+		open_decisions: input.decisions.map(decisionState),
 	};
 	const posts = input.posts.map((post) => `<post>\n${post}\n</post>`);
 	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n<posts>\n${posts.join("\n")}\n</posts>`;
@@ -74,6 +89,23 @@ export function parentIssueUrl(request: RequestRecord): string | null {
 	return request.issueNumber === null
 		? null
 		: `https://github.com/${request.repo}/issues/${request.issueNumber}`;
+}
+
+function decisionState(decision: DecisionRecord) {
+	const base = `https://github.com/${decision.repo}`;
+	return {
+		id: decision.id,
+		issue: `${base}/issues/${decision.issueNumber}`,
+		pull_request:
+			decision.prNumber === null ? null : `${base}/pull/${decision.prNumber}`,
+		reason: decision.reason,
+		options: decision.options.map((option) => ({
+			id: option.id,
+			label: option.label,
+			description: option.description,
+		})),
+		recommended: decision.recommended,
+	};
 }
 
 function questionState(question: QuestionRecord) {

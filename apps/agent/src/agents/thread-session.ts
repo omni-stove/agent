@@ -10,6 +10,8 @@ import {
 	D1ThreadDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
+import { DecisionDesk } from "../decisions/desk";
+import { DecisionStore } from "../decisions/store";
 import { gitHubClientFor } from "../github/client";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
@@ -78,6 +80,7 @@ export interface ThreadSessionDeps {
 export class ThreadSession {
 	readonly #deps: ThreadSessionDeps;
 	readonly #store: ThreadStore;
+	readonly #decisions: DecisionStore;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -85,6 +88,7 @@ export class ThreadSession {
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
 		this.#store = new ThreadStore(deps.run, deps.now);
+		this.#decisions = new DecisionStore(deps.run, deps.now);
 	}
 
 	/**
@@ -95,6 +99,7 @@ export class ThreadSession {
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
 		const desk = this.#desk();
+		const decisionDesk = this.#decisionDesk();
 		let answered: AnswerOutcome | null = null;
 		const reply = await new Conversation({
 			env: this.#deps.env,
@@ -113,6 +118,10 @@ export class ThreadSession {
 					answered = outcome;
 				}
 				return outcome;
+			},
+			decisions: {
+				open: () => decisionDesk.open(),
+				answer: (input) => decisionDesk.answer(input),
 			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
@@ -239,6 +248,15 @@ export class ThreadSession {
 	#desk(): QuestionDesk {
 		return new QuestionDesk({
 			store: this.#store,
+			users: this.#registry(),
+			github: this.#gitHub(),
+		});
+	}
+
+	#decisionDesk(): DecisionDesk {
+		return new DecisionDesk({
+			decisions: this.#decisions,
+			requests: this.#store,
 			users: this.#registry(),
 			github: this.#gitHub(),
 		});

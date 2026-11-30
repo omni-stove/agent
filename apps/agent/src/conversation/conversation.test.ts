@@ -2,6 +2,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { fakeD1 } from "../d1.test-helper";
+import { DecisionDesk } from "../decisions/desk";
+import { DecisionStore } from "../decisions/store";
 import { parentIssueBody } from "../github/parent-issue";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
@@ -13,7 +15,7 @@ import {
 	twoQuestions,
 } from "../questions/thread.test-helper";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
-import type { ChatUser, Env } from "../types";
+import type { ChatUser, Env, NeedsDecision } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry, parseInitialUsers } from "../users/registry";
 import {
@@ -91,6 +93,13 @@ function setup(options: { bound?: boolean } = {}) {
 	const store = new ThreadStore(run, now);
 	const fake = fakeGitHubOperations();
 	const desk = new QuestionDesk({ store, users, github: fake.github });
+	const decisionStore = new DecisionStore(run, now);
+	const decisionDesk = new DecisionDesk({
+		decisions: decisionStore,
+		requests: store,
+		users,
+		github: fake.github,
+	});
 	const channels = new ConfigChannelResolver({
 		channels:
 			options.bound === false
@@ -107,6 +116,10 @@ function setup(options: { bound?: boolean } = {}) {
 			github: fake.github,
 			store,
 			answer: (input) => desk.answerWaiting(input),
+			decisions: {
+				open: () => decisionDesk.open(),
+				answer: (input) => decisionDesk.answer(input),
+			},
 			directory: new D1ThreadDirectory(db, now),
 			now,
 			...extra,
@@ -118,7 +131,18 @@ function setup(options: { bound?: boolean } = {}) {
 		user,
 		posts,
 	});
-	return { sqlite, users, run, store, desk, api, conversation, turn, ...fake };
+	return {
+		sqlite,
+		users,
+		run,
+		store,
+		desk,
+		decisionStore,
+		api,
+		conversation,
+		turn,
+		...fake,
+	};
 }
 
 function toolNames(
@@ -132,6 +156,16 @@ function userText(
 ): string {
 	const content = request?.messages[0]?.content;
 	return typeof content === "string" ? content : "";
+}
+
+/** Parses the JSON inside `<thread_state>` of the request's turn message. */
+function threadState(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+): unknown {
+	const match = /<thread_state>\n([\s\S]*?)\n<\/thread_state>/.exec(
+		userText(request),
+	);
+	return match?.[1] === undefined ? null : JSON.parse(match[1]);
 }
 
 function toolResult(
@@ -367,6 +401,194 @@ describe("Conversation: 質問への回答", () => {
 		api.respond(text("回答を待っている質問はありません"));
 		await conversation().reply(turn(["A でお願いします"]));
 		expect(toolNames(api.requests[0])).not.toContain("answer_question");
+	});
+});
+
+describe("Conversation: needs_decision への回答", () => {
+	const needsDecision: NeedsDecision = {
+		reason: "既存の通知設定画面と新しい画面のどちらを残しますか？",
+		options: [
+			{ id: "replace", label: "置き換える", description: "古い画面を消す" },
+			{ id: "keep", label: "並べて残す", description: "設定から隠す" },
+		],
+		recommended: "replace",
+		resume_label: "implementation",
+	};
+
+	function deciding(requestStatus: "planning" | "filed" = "filed") {
+		const fixture = setup();
+		const requestId = insertRequest(fixture.run, requestStatus);
+		const decision = fixture.decisionStore.record({
+			requestId,
+			repo: "omni-stove/agent",
+			issueNumber: 43,
+			prNumber: 7,
+			runId: "100",
+			decision: needsDecision,
+		});
+		return { ...fixture, requestId, decision };
+	}
+
+	it("判断待ちのスレッドで「2つ目の案で」と返すと、answer_decision を2つ目の選択肢で呼んで再開する", async () => {
+		const { api, conversation, turn, decision, decisionStore, calls } =
+			deciding();
+		api.respond(
+			toolUse("answer_decision", {
+				decision_id: decision.id,
+				option_id: "keep",
+				custom_text: null,
+			}),
+			text("並べて残す（設定から隠す）で再開します"),
+		);
+		const reply = await conversation().reply(turn(["2つ目の案で"]));
+
+		expect(reply.text).toBe("並べて残す（設定から隠す）で再開します");
+		const [first, second] = api.requests;
+		expect(first?.tools).toContainEqual(
+			expect.objectContaining({ name: "answer_decision", strict: true }),
+		);
+		expect(toolNames(first)).not.toContain("answer_question");
+		expect(threadState(first)).toMatchObject({
+			open_questions: [],
+			open_decisions: [
+				{
+					id: decision.id,
+					issue: "https://github.com/omni-stove/agent/issues/43",
+					pull_request: "https://github.com/omni-stove/agent/pull/7",
+					reason: needsDecision.reason,
+					options: needsDecision.options,
+					recommended: "replace",
+				},
+			],
+		});
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "answer_decision",
+				input: { decision_id: decision.id, option_id: "keep" },
+				error: null,
+			},
+		]);
+		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
+			recorded: "並べて残す（設定から隠す）",
+			resumed: true,
+			error: null,
+		});
+		expect(decisionStore.find(decision.id)).toMatchObject({
+			resume: "resumed",
+			answer: { optionId: "keep", text: null, decidedBy: alice },
+		});
+		expect(calls.map((call) => call.method)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		expect(calls[0]?.input).toMatchObject({
+			repo: "omni-stove/agent",
+			issue: 7,
+		});
+	});
+
+	it("選択肢に収まらない返信は custom_text として記録する", async () => {
+		const { api, conversation, turn, decision, decisionStore } = deciding();
+		api.respond(
+			toolUse("answer_decision", {
+				decision_id: decision.id,
+				option_id: null,
+				custom_text: "両方残して、古い画面は来月消す",
+			}),
+			text("「両方残して、古い画面は来月消す」で再開します"),
+		);
+		const reply = await conversation().reply(
+			turn(["とりあえず両方残しておいて、古いのは来月消そう"]),
+		);
+
+		expect(reply.toolCalls[0]?.output).toEqual({
+			recorded: "両方残して、古い画面は来月消す",
+			resumed: true,
+			error: null,
+		});
+		expect(decisionStore.find(decision.id)?.answer).toMatchObject({
+			optionId: null,
+			text: "両方残して、古い画面は来月消す",
+			decidedBy: alice,
+		});
+	});
+
+	it("GitHub に書けなければ、記録したうえで理由を model に返す", async () => {
+		const { api, conversation, turn, decision, decisionStore, failComment } =
+			deciding();
+		failComment.push(forbidden());
+		api.respond(
+			toolUse("answer_decision", {
+				decision_id: decision.id,
+				option_id: "replace",
+				custom_text: null,
+			}),
+			text(forbidden().reason),
+		);
+		const reply = await conversation().reply(turn(["置き換えで"]));
+
+		expect(reply.toolCalls[0]?.output).toEqual({
+			recorded: "置き換える（古い画面を消す）",
+			resumed: false,
+			error: forbidden().reason,
+		});
+		expect(decisionStore.find(decision.id)?.resume).toBe("failed");
+	});
+
+	it("判断待ちが無ければ answer_decision を渡さず、決まった判断も状態に出さない", async () => {
+		const empty = setup();
+		empty.api.respond(text("判断を待っているものはありません"));
+		await empty.conversation().reply(empty.turn(["2つ目の案で"]));
+		expect(toolNames(empty.api.requests[0])).not.toContain("answer_decision");
+		expect(threadState(empty.api.requests[0])).toMatchObject({
+			open_decisions: [],
+		});
+
+		const { api, conversation, turn, decision, decisionStore } = deciding();
+		decisionStore.decide({
+			id: decision.id,
+			answer: { kind: "option", optionId: "keep" },
+			decidedBy: bob,
+		});
+		api.respond(text("判断を待っているものはありません"));
+		await conversation().reply(turn(["2つ目の案で"]));
+		expect(toolNames(api.requests[0])).not.toContain("answer_decision");
+		expect(threadState(api.requests[0])).toMatchObject({
+			open_decisions: [],
+		});
+	});
+
+	it("質問と判断の両方が待っていれば、両方の tool を渡して別々の一覧で見せる", async () => {
+		const { api, conversation, turn, desk, requestId, decision } =
+			deciding("planning");
+		desk.ask(requestId, twoQuestions);
+		api.respond(text("質問と判断のどちらへの回答ですか？"));
+		await conversation().reply(turn(["2つ目で"]));
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining(["answer_question", "answer_decision"]),
+		);
+		const state = threadState(api.requests[0]) as {
+			open_questions: { id: unknown }[];
+			open_decisions: { id: unknown }[];
+		};
+		expect(state.open_questions.map((q) => q.id)).toEqual([
+			"screen",
+			"channel",
+		]);
+		expect(state.open_decisions.map((d) => d.id)).toEqual([decision.id]);
+	});
+
+	it("未登録の人には判断待ちを見せても answer_decision は渡さない", async () => {
+		const { api, conversation, turn, decision } = deciding();
+		api.respond(text(NOT_REGISTERED_REASON));
+		await conversation().reply(turn(["2つ目の案で"], mallory));
+
+		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(threadState(api.requests[0])).toMatchObject({
+			open_decisions: [{ id: decision.id }],
+		});
 	});
 });
 
