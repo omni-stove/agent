@@ -290,6 +290,7 @@ export class GitHubClient implements GitHubOperations {
 		const run = (await response.json()) as {
 			status: WorkflowRunStatus | null;
 			conclusion: WorkflowRunConclusion | null;
+			run_attempt?: number;
 			html_url: string;
 		};
 		// GitHub's schema lets `status` be null; such a run has not started, so it is read as waiting.
@@ -300,6 +301,8 @@ export class GitHubClient implements GitHubOperations {
 			status,
 			// GitHub may still report the conclusion of an earlier attempt while a re-run is in progress.
 			conclusion: status === "completed" ? run.conclusion : null,
+			// GitHub's schema marks run_attempt optional; a run that was never re-run is its first attempt.
+			runAttempt: run.run_attempt ?? 1,
 			url: run.html_url,
 		};
 	}

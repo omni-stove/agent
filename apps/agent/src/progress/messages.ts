@@ -103,6 +103,47 @@ export function failedMessage(input: {
 	].join("\n");
 }
 
+/**
+ * The message that `workflow` has not started on `repo`#`issue` `minutes` minutes after the agent labelled it,
+ * with what to check.
+ */
+export function notStartedMessage(input: {
+	repo: RepoName;
+	issue: number;
+	workflow: RunWorkflow;
+	minutes: number;
+}): string {
+	return [
+		`${issueLink(input.repo, input.issue)} にラベルを付けてから${input.minutes}分たちましたが、${workflowName(input.workflow)}の workflow が起動していません。`,
+		"repo の Actions が有効か、ラベルで起動する workflow が置かれているかを確かめてください。ラベルを付け直すと、もう一度待ちます。",
+	].join("\n");
+}
+
+/**
+ * The message that the run `runUrl` of `workflow` on `repo`#`issue` is no longer found on GitHub (deleted, or the
+ * App lost access to the repo), so the agent stopped waiting for it.
+ */
+export function runMissingMessage(input: {
+	repo: RepoName;
+	issue: number;
+	workflow: RunWorkflow;
+	runUrl: string;
+}): string {
+	return [
+		`${issueLink(input.repo, input.issue)} の${workflowName(input.workflow)}の run が GitHub で見つからないため、終わったものとして扱います。`,
+		`実行の記録: ${input.runUrl}`,
+	].join("\n");
+}
+
+/** The message that manual issue `manual` was closed on GitHub, so the agent closed parent issue `parent`. */
+export function parentClosedMessage(
+	repo: RepoName,
+	manual: number,
+	parent: number,
+): string {
+	return `manual Issue ${issueLink(repo, manual)} が GitHub で閉じられたので、親 Issue ${issueLink(repo, parent)} を閉じました。`;
+}
+
 function failureReason(failure: RunFailure): string {
 	switch (failure) {
 		case "failure":

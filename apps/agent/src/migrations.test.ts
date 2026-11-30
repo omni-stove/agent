@@ -344,6 +344,39 @@ it("runs に workflow_run の列を足しても、通知から書いた行は残
 	]);
 });
 
+describe("照合の印", () => {
+	beforeEach(() => {
+		run(
+			"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES ('slack:C1:1.0', 'omni-stove/agent', 3, 0, 0)",
+		);
+	});
+
+	it("起動していないと知らせた印は expected の run にだけ付けられる", () => {
+		run(
+			"INSERT INTO runs (repo, issue_number, workflow, status, labeled_at, stalled_at) VALUES ('omni-stove/agent', 4, 'issue-worker', 'expected', 1, 2)",
+		);
+		const running = () =>
+			run(
+				"INSERT INTO runs (repo, issue_number, workflow, run_id, status, started_at, stalled_at) VALUES ('omni-stove/agent', 5, 'issue-worker', '10', 'running', 1, 2)",
+			);
+		expect(running).toThrow(/CHECK/);
+		expect(() =>
+			run("UPDATE runs SET status = 'running', run_id = '11', started_at = 3"),
+		).toThrow(/CHECK/);
+	});
+
+	it("親を閉じたと確かめた印は manual Issue にだけ付けられる", () => {
+		const insert = (issue: number, kind: string) =>
+			run(
+				"INSERT INTO issue_links (repo, issue_number, thread_id, parent_issue_number, kind, created_at, parent_closed_at) VALUES ('omni-stove/agent', ?, 'slack:C1:1.0', 3, ?, 0, 1)",
+				issue,
+				kind,
+			);
+		insert(5, "manual");
+		expect(() => insert(4, "child")).toThrow(/CHECK/);
+	});
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(

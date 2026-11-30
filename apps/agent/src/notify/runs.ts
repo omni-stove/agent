@@ -21,10 +21,15 @@ interface RunRow {
 	display_title: string | null;
 	run_attempt: number | null;
 	conclusion: string | null;
+	stalled_at: number | null;
 }
 
 const COLUMNS =
-	"id, repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at, display_title, run_attempt, conclusion";
+	"id, repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at, display_title, run_attempt, conclusion, stalled_at";
+
+// `status <> 'finished'` is spelled as the partial index runs_active's condition so that the index is used.
+const ACTIVE =
+	"status <> 'finished' AND (status = 'running' OR stalled_at IS NULL)";
 
 // Whether an event of attempt ?2 (NULL: a result or notification, which knows no attempt) may move the run's
 // row. A running row takes any event of its attempt or a later one, so that requested and in_progress of the
@@ -37,7 +42,8 @@ const MOVABLE = `(
 )`;
 
 /**
- * {@link RunLedger} over D1's `runs` (migrations/0002_runs.sql, 0003_runs_workflow_run.sql).
+ * {@link RunLedger} over D1's `runs` (migrations/0002_runs.sql, 0003_runs_workflow_run.sql,
+ * 0004_reconcile.sql).
  *
  * Several Worker requests may write the same run at once (a redelivered webhook, or `requested` and
  * `in_progress` arriving together), so every statement is guarded to be a no-op when another one got there
@@ -63,7 +69,7 @@ export class D1RunLedger implements RunLedger {
 				`INSERT INTO runs (repo, issue_number, workflow, status, labeled_at)
 				VALUES (?1, ?2, ?3, 'expected', ?4)
 				ON CONFLICT (repo, issue_number, workflow) WHERE status = 'expected'
-				DO UPDATE SET labeled_at = excluded.labeled_at
+				DO UPDATE SET labeled_at = excluded.labeled_at, stalled_at = NULL
 				RETURNING ${COLUMNS}`,
 			)
 			.bind(input.repo, input.issueNumber, input.workflow, this.#now())
@@ -148,20 +154,32 @@ export class D1RunLedger implements RunLedger {
 	}
 
 	async active(): Promise<RunRecord[]> {
-		// Spelled as the partial index runs_active's condition so that the index is used.
 		const { results } = await this.#db
-			.prepare(
-				`SELECT ${COLUMNS} FROM runs WHERE status <> 'finished' ORDER BY id`,
-			)
+			.prepare(`SELECT ${COLUMNS} FROM runs WHERE ${ACTIVE} ORDER BY id`)
 			.all<RunRow>();
 		return results.map(toRecord);
 	}
 
 	async activeCount(): Promise<number> {
 		const count = await this.#db
-			.prepare("SELECT COUNT(*) AS count FROM runs WHERE status <> 'finished'")
+			.prepare(`SELECT COUNT(*) AS count FROM runs WHERE ${ACTIVE}`)
 			.first<number>("count");
 		return count ?? 0;
+	}
+
+	async markStalled(input: {
+		id: number;
+		labeledAt: number;
+	}): Promise<RunRecord | null> {
+		const row = await this.#db
+			.prepare(
+				`UPDATE runs SET stalled_at = ?3
+				WHERE id = ?1 AND status = 'expected' AND labeled_at = ?2 AND stalled_at IS NULL
+				RETURNING ${COLUMNS}`,
+			)
+			.bind(input.id, input.labeledAt, this.#now())
+			.first<RunRow>();
+		return row === null ? null : toRecord(row);
 	}
 
 	/**
@@ -195,7 +213,8 @@ export class D1RunLedger implements RunLedger {
 					finished_at = CASE WHEN ?5 = 'finished' THEN ?6 END,
 					run_attempt = ?7,
 					display_title = ?8,
-					conclusion = ?9
+					conclusion = ?9,
+					stalled_at = NULL
 				WHERE repo = ?1 AND issue_number = ?2 AND workflow = ?3 AND status = 'expected'
 					AND NOT EXISTS (SELECT 1 FROM runs WHERE run_id = ?4)
 				RETURNING ${COLUMNS}`,
@@ -239,5 +258,6 @@ function toRecord(row: RunRow): RunRecord {
 		displayTitle: row.display_title,
 		runAttempt: row.run_attempt,
 		conclusion: row.conclusion as WorkflowRunConclusion | null,
+		stalledAt: row.stalled_at,
 	};
 }

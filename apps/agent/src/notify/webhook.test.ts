@@ -276,6 +276,7 @@ describe("POST /webhooks/notify", () => {
 				find: async () => null,
 				active: async () => [],
 				activeCount: async () => 0,
+				markStalled: async () => null,
 			}),
 		).request(
 			"https://agent.example.com/webhooks/notify",

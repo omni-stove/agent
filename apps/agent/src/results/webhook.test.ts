@@ -322,6 +322,7 @@ describe("POST /webhooks/results", () => {
 				find: failing,
 				active: failing,
 				activeCount: failing,
+				markStalled: failing,
 			}),
 		}).request(
 			"https://agent.example.com/webhooks/results",
