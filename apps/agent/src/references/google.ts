@@ -75,7 +75,8 @@ interface GoogleErrorBody {
  * Needs the OAuth scopes `drive.readonly` (or `drive`) and `spreadsheets.readonly` on the linked account.
  */
 export class GoogleReferenceReader implements SourceReader {
-	readonly sourceName = "Google ドキュメント・スプレッドシート・スライド・ドライブのファイル";
+	readonly sourceName =
+		"Google ドキュメント・スプレッドシート・スライド・ドライブのファイル";
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
 
@@ -175,7 +176,11 @@ export class GoogleReferenceReader implements SourceReader {
 		);
 	}
 
-	#export(fileId: string, mimeType: string, token: string): Promise<Uint8Array> {
+	#export(
+		fileId: string,
+		mimeType: string,
+		token: string,
+	): Promise<Uint8Array> {
 		return this.#bytes(
 			`${DRIVE_API}${encodeURIComponent(fileId)}/export?${new URLSearchParams({ mimeType })}`,
 			token,

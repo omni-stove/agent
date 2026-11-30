@@ -43,8 +43,8 @@ function fakeGoogle(handlers: Record<string, Handler>) {
 }
 
 const drive = (id: string) => `www.googleapis.com/drive/v3/files/${id}`;
-const file = (id: string, name: string, mimeType: string, size?: number) =>
-	() => ({
+const file =
+	(id: string, name: string, mimeType: string, size?: number) => () => ({
 		id,
 		name,
 		mimeType,
