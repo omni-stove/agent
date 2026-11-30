@@ -265,3 +265,60 @@ describe("decisions", () => {
 		expect(rows).toEqual([{ run_id: "10" }]);
 	});
 });
+
+describe("handovers", () => {
+	interface Handover {
+		repo?: string;
+		manual?: number | null;
+		status?: string;
+		by?: [platform: string, userId: string];
+		at?: number;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(handover: Handover = {}) {
+		return run(
+			"INSERT INTO handovers (repo, parent_issue_number, manual_issue_number, status, offered_at, completed_by_platform, completed_by_user_id, completed_at) VALUES (?, 3, ?, ?, 0, ?, ?, ?)",
+			handover.repo ?? "omni-stove/agent",
+			handover.manual === undefined ? 12 : handover.manual,
+			handover.status ?? "offered",
+			handover.by?.[0] ?? null,
+			handover.by?.[1] ?? null,
+			handover.at ?? null,
+		);
+	}
+
+	const u2: Handover["by"] = ["slack", "U2"];
+
+	it.each<[string, Handover]>([
+		["受け渡し待ち", {}],
+		["manual の無い受け渡し", { manual: null }],
+		["閉じている途中", { status: "closing", by: u2 }],
+		["押されて完了", { status: "completed", by: u2, at: 1 }],
+		["親が閉じて完了", { status: "completed", manual: null, at: 1 }],
+	])("%s を持てる", (_, handover) => {
+		insert(handover);
+		expect(run("SELECT card_message_id FROM handovers")).toEqual([
+			{ card_message_id: null },
+		]);
+	});
+
+	it.each<[string, Handover]>([
+		["押した人のいる受け渡し待ち", { by: u2 }],
+		["押した人のいない途中", { status: "closing" }],
+		["完了時刻のない完了", { status: "completed", by: u2 }],
+		["完了時刻のある途中", { status: "closing", by: u2, at: 1 }],
+		["親と同じ manual", { manual: 3 }],
+		["知らない状態", { status: "done", at: 1 }],
+	])("%s は拒む", (_, handover) => {
+		expect(() => insert(handover)).toThrow(/CHECK/);
+	});
+
+	it("同じ親 Issue を repo の大文字小文字を問わず二度受け渡さない", () => {
+		insert();
+		expect(() => insert({ repo: "Omni-Stove/Agent" })).toThrow(/UNIQUE/);
+	});
+});
