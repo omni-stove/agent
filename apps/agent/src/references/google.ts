@@ -12,7 +12,8 @@ const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets/";
 // planner is given.
 const MAX_BYTES = 10 * 1024 * 1024;
 const FILE_ID = /^[A-Za-z0-9_-]+$/;
-const DOCS_PATH = /^\/(document|spreadsheets|presentation)\/d\/([^/]+)/;
+// `/d/e/<token>` is a file published to the web, whose token is not a Drive file ID, so it is not matched.
+const DOCS_PATH = /^\/(document|spreadsheets|presentation)\/d\/(?!e\/)([^/]+)/;
 const DRIVE_FILE_PATH = /^\/file\/d\/([^/]+)/;
 
 const MIME = {
@@ -356,5 +357,7 @@ function apiName(url: string): string {
 			? "sheets.values.batchGet"
 			: "sheets.get";
 	}
-	return pathname.endsWith("/export") ? "drive.files.export" : "drive.files.get";
+	return pathname.endsWith("/export")
+		? "drive.files.export"
+		: "drive.files.get";
 }

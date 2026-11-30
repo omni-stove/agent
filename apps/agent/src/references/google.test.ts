@@ -321,9 +321,7 @@ describe("GoogleReferenceReader", () => {
 						{
 							error: {
 								code: status,
-								errors: [
-									{ reason: status === 403 ? "forbidden" : "notFound" },
-								],
+								errors: [{ reason: status === 403 ? "forbidden" : "notFound" }],
 							},
 						},
 						{ status },
