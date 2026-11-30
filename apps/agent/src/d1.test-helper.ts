@@ -7,8 +7,8 @@ const migrationsDir = join(import.meta.dirname, "../migrations");
 /**
  * An in-memory stand-in for the Worker's D1 database, with migrations/ applied, for tests under Node.
  *
- * Only the statement methods the code uses are provided (`bind`, `first`, `all`, `run`); `sqlite` is the
- * underlying database for setting up and inspecting rows directly.
+ * Only the methods the code uses are provided (`prepare`, `batch`, and the statements' `bind`, `first`, `all`,
+ * `run`); `sqlite` is the underlying database for setting up and inspecting rows directly.
  */
 export function fakeD1(): { db: D1Database; sqlite: DatabaseSync } {
 	const sqlite = new DatabaseSync(":memory:");
@@ -38,6 +38,23 @@ export function fakeD1(): { db: D1Database; sqlite: DatabaseSync } {
 			};
 		},
 	});
-	const db = { prepare: (query: string) => statement(query, []) };
+	const db = {
+		prepare: (query: string) => statement(query, []),
+		// D1 runs a batch as one transaction.
+		batch: async (statements: ReturnType<typeof statement>[]) => {
+			sqlite.exec("BEGIN");
+			try {
+				const results = [];
+				for (const each of statements) {
+					results.push(await each.all());
+				}
+				sqlite.exec("COMMIT");
+				return results;
+			} catch (error) {
+				sqlite.exec("ROLLBACK");
+				throw error;
+			}
+		},
+	};
 	return { db: db as unknown as D1Database, sqlite };
 }
