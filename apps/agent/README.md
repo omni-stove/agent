@@ -24,7 +24,7 @@ private channels), so that replies in a thread the agent was mentioned in reach 
 
 `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` are the `omni-stove-agent` App. It must be installed on every
 repo a channel is bound to, and on this repo (channel bindings are changed by pull request), with these
-repository permissions: Issues, Contents and Pull requests read and write.
+repository permissions: Issues, Contents and Pull requests read and write, and Actions read (workflow runs).
 
 ## Generated files
 
