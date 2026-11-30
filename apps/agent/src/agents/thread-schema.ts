@@ -126,6 +126,13 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"CREATE INDEX decisions_undecided ON decisions (request_id) WHERE decided_at IS NULL",
 	],
 	[
+		// `resuming` is claimed before GitHub is called, so two presses of 「送り直す」 post the comment once; a
+		// comment already posted is not posted again when only the relabelling failed.
+		`ALTER TABLE decisions ADD COLUMN resume_state TEXT NOT NULL DEFAULT 'pending'
+			CHECK (resume_state IN ('pending', 'resuming', 'failed', 'resumed') AND (resume_state = 'pending' OR decided_at IS NOT NULL))`,
+		"ALTER TABLE decisions ADD COLUMN comment_url TEXT CHECK (comment_url IS NULL OR (comment_url <> '' AND decided_at IS NOT NULL))",
+	],
+	[
 		// One row per parent issue, so that a second notification of the last child's merge (a retried step, or
 		// the reconciliation finding the same close) offers nothing more.
 		// `completed_by` is set from the press that claims the handover (`closing`), and stays NULL for a request
@@ -166,7 +173,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   left it to the agent; and how many reminders were sent for it.
  * - `decisions`: the `needs_decision` asks of issue-worker runs, one per run — the issue and PR, reason,
  *   options (JSON), recommendation if any, the label that resumes the worker, the answer in the same form as
- *   a question's (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent.
+ *   a question's (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent;
+ *   once decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
+ *   `resumed` or `failed`) and the URL of the comment that wrote it down.
  * - `handovers`: the completion handed to the user once a parent issue's children (other than the manual one)
  *   are all closed, one per parent issue — the manual issue, status (`offered` / `closing` / `completed`), the
  *   chat message ID of its card, and who completed it and when.

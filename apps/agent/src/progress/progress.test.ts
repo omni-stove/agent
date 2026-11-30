@@ -442,7 +442,14 @@ describe("ProgressDesk", () => {
 		expect(failed.posts).toEqual([
 			`${forbidden().reason}。もう一度「完了にする」を押してください`,
 		]);
-		expect(failed.edits).toEqual([]);
+		expect(failed.edits).toHaveLength(1);
+		const [redrawn] = failed.edits;
+		if (redrawn === undefined) {
+			throw new Error("the card was not redrawn");
+		}
+		expect(buttons(redrawn).map((button) => button.label)).toEqual([
+			"完了にする",
+		]);
 		expect(store.find(handover.id)).toMatchObject({
 			status: "offered",
 			completedBy: null,

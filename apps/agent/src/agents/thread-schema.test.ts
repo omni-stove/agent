@@ -255,6 +255,28 @@ describe("decisions", () => {
 		expect(run("SELECT id FROM decisions")).toEqual([]);
 	});
 
+	it("再開の状態は pending から始まり、決まった問いだけが先へ進める", () => {
+		insert();
+		insert({ runId: "11", chosen: "keep", by: u2, at: 1 });
+		expect(run("SELECT resume_state, comment_url FROM decisions")).toEqual([
+			{ resume_state: "pending", comment_url: null },
+			{ resume_state: "pending", comment_url: null },
+		]);
+		const resuming = (runId: string) =>
+			run(
+				"UPDATE decisions SET resume_state = 'resuming', comment_url = 'https://github.com/x/y/pull/7#c' WHERE run_id = ?",
+				runId,
+			);
+		expect(() => resuming("10")).toThrow(/CHECK/);
+		resuming("11");
+		expect(() =>
+			run("UPDATE decisions SET resume_state = 'done' WHERE run_id = '11'"),
+		).toThrow(/CHECK/);
+		expect(() =>
+			run("UPDATE decisions SET comment_url = '' WHERE run_id = '11'"),
+		).toThrow(/CHECK/);
+	});
+
 	it("未回答の問いだけを引ける", () => {
 		insert();
 		insert({ runId: "11", chosen: "keep", by: u2, at: 1 });
