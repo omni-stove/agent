@@ -13,6 +13,7 @@ const REQUIRED_SECRETS = [
 	"AGENT_GH_APP_PRIVATE_KEY",
 	"AGENT_API_TOKEN",
 	"AGENT_WEBHOOK_SECRET",
+	"GITHUB_WEBHOOK_SECRET",
 ] as const satisfies readonly (keyof Env)[];
 
 /** What `GET /` returns: whether the agent can take requests. */

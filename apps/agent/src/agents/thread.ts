@@ -1,9 +1,21 @@
-import { Agent } from "agents";
+import { Agent, getAgentByName } from "agents";
 import type { ConversationTurn } from "../conversation/conversation";
+import type { DecisionActionPayload } from "../decisions/card";
+import type { DecisionOutcome } from "../decisions/desk";
 import type { PlannerWebhook } from "../planner/types";
+import type { HandoverActionPayload } from "../progress/card";
+import type { HandoverOutcome } from "../progress/desk";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
-import type { ChatUser, Env } from "../types";
+import { planReminders, type ReminderTarget } from "../reminders/reminders";
+import type {
+	ChatUser,
+	Env,
+	IssueThreadLink,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+} from "../types";
+import { INGRESS_NAME } from "./ingress-name";
 import { migrateThreadSchema, type SqlRun } from "./thread-schema";
 import {
 	type ThreadPost,
@@ -11,14 +23,21 @@ import {
 	ThreadSession,
 } from "./thread-session";
 
+/** The method the reminders' schedules call. */
+const REMINDER_CALLBACK = "sendReminder";
+
 /**
- * The Agent that holds one chat thread's state: its requests and the planner's questions with their answers
- * (see {@link migrateThreadSchema} for the tables).
+ * The Agent that holds one chat thread's state: its requests, the planner's questions, the workflows' decisions,
+ * the handovers and what has been told of its runs (see {@link migrateThreadSchema} for the tables).
  *
  * It runs as a sub-agent of `IngressAgent`, named by the Chat SDK thread ID, and is reached only through it; it
  * has no binding of its own and must stay exported from the Worker entry. The schema is migrated on start,
  * before any method runs in the instance. Each method forwards to the same method of {@link ThreadSession};
  * they take and return plain data, since they cross an RPC boundary.
+ *
+ * Remembering a question or decision card schedules its reminders here (`this.schedule`, kept in the Agent's
+ * SQLite across restarts). When one wakes up, {@link sendReminder} posts it through the ingress Agent, which owns
+ * the chat adapter.
  */
 export class ThreadAgent extends Agent<Env> {
 	#session: ThreadSession | undefined;
@@ -33,9 +52,26 @@ export class ThreadAgent extends Agent<Env> {
 		return this.#threadSession().converse(turn);
 	}
 
-	/** See {@link ThreadSession.rememberCard}. */
-	rememberCard(requestId: number, messageId: string): void {
-		this.#threadSession().rememberCard(requestId, messageId);
+	/** See {@link ThreadSession.rememberCard}; schedules the card's reminders when it waits for answers. */
+	async rememberCard(requestId: number, messageId: string): Promise<void> {
+		await this.#scheduleReminders(
+			this.#threadSession().rememberCard(requestId, messageId),
+		);
+	}
+
+	/** See {@link ThreadSession.rememberDecisionCard}; schedules the card's reminders while it is undecided. */
+	async rememberDecisionCard(
+		decisionId: number,
+		messageId: string,
+	): Promise<void> {
+		await this.#scheduleReminders(
+			this.#threadSession().rememberDecisionCard(decisionId, messageId),
+		);
+	}
+
+	/** See {@link ThreadSession.rememberHandoverCard}. */
+	rememberHandoverCard(handoverId: number, messageId: string): void {
+		this.#threadSession().rememberHandoverCard(handoverId, messageId);
 	}
 
 	/** See {@link ThreadSession.pressQuestionButton}. */
@@ -46,9 +82,70 @@ export class ThreadAgent extends Agent<Env> {
 		return this.#threadSession().pressQuestionButton(payload, user);
 	}
 
+	/** See {@link ThreadSession.pressDecisionButton}. */
+	pressDecisionButton(
+		payload: DecisionActionPayload,
+		user: ChatUser,
+	): Promise<DecisionOutcome> {
+		return this.#threadSession().pressDecisionButton(payload, user);
+	}
+
+	/** See {@link ThreadSession.pressHandoverButton}. */
+	pressHandoverButton(
+		payload: HandoverActionPayload,
+		user: ChatUser,
+	): Promise<HandoverOutcome> {
+		return this.#threadSession().pressHandoverButton(payload, user);
+	}
+
 	/** See {@link ThreadSession.receivePlannerResult}. */
 	receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]> {
 		return this.#threadSession().receivePlannerResult(webhook);
+	}
+
+	/** See {@link ThreadSession.receiveResult}. */
+	receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<ThreadPost[]> {
+		return this.#threadSession().receiveResult(issue, envelope);
+	}
+
+	/** See {@link ThreadSession.receiveGitHubEvent}. */
+	receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<ThreadPost[]> {
+		return this.#threadSession().receiveGitHubEvent(issue, event);
+	}
+
+	/**
+	 * A reminder's scheduled callback: posts the reminder about `target` to the thread if it is still due (see
+	 * {@link ThreadSession.remind}). A failed post throws, so that the schedule retries it; it is counted only
+	 * once posted.
+	 */
+	async sendReminder(target: ReminderTarget): Promise<void> {
+		const outcome = await this.#threadSession().remind(
+			target,
+			async (markdown) => {
+				const ingress = await getAgentByName(this.env.INGRESS, INGRESS_NAME);
+				await ingress.postToThread(this.name, markdown);
+			},
+		);
+		if (outcome.kind === "skipped") {
+			console.info(
+				`reminder about ${JSON.stringify(target)} in ${this.name}: skipped (${outcome.reason})`,
+			);
+		}
+	}
+
+	async #scheduleReminders(target: ReminderTarget | null): Promise<void> {
+		if (target === null) {
+			return;
+		}
+		for (const reminder of planReminders(target, Date.now())) {
+			await this.schedule(reminder.at, REMINDER_CALLBACK, reminder.target);
+		}
 	}
 
 	#sql(): SqlRun {
@@ -58,7 +155,11 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	#threadSession(): ThreadSession {
-		this.#session ??= new ThreadSession({ env: this.env, run: this.#sql() });
+		this.#session ??= new ThreadSession({
+			env: this.env,
+			run: this.#sql(),
+			threadId: this.name,
+		});
 		return this.#session;
 	}
 }

@@ -10,23 +10,40 @@ import {
 	D1ThreadDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
-import { DecisionDesk } from "../decisions/desk";
+import type { DecisionActionPayload } from "../decisions/card";
+import { DecisionDesk, type DecisionOutcome } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import { gitHubClientFor } from "../github/client";
+import { D1IssueThreadLookup } from "../notify/issue-links";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
+import type { HandoverActionPayload } from "../progress/card";
+import { type HandoverOutcome, ProgressDesk } from "../progress/desk";
+import { ProgressReports } from "../progress/reports";
+import { HandoverStore } from "../progress/store";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";
 import { ThreadStore } from "../questions/store";
+import {
+	type ReminderOutcome,
+	Reminders,
+	type ReminderTarget,
+} from "../reminders/reminders";
 import type {
 	ChannelResolver,
 	ChatUser,
+	DecisionRecord,
 	Env,
 	GitHubOperations,
+	HandoverRecord,
+	IssueThreadLink,
+	IssueThreadLookup,
 	QuestionRecord,
 	RequestRecord,
+	ThreadGitHubEvent,
 	UserRegistry,
+	WorkflowResultEnvelope,
 } from "../types";
 import { userRegistryFor } from "../users/registry";
 import type { SqlRun } from "./thread-schema";
@@ -35,11 +52,18 @@ import type { SqlRun } from "./thread-schema";
  * Something to post to the thread, as plain data so that it can cross the sub-agent RPC boundary.
  *
  * - `markdown`: a message in Markdown.
- * - `questions`: the question card of `request` (build it with `questionCard(request, questions)`).
+ * - `questions`: the question card of `request` (build it with `questionCard(request, questions)`); remember the
+ *   posted message with {@link ThreadSession.rememberCard}.
+ * - `decision`: the card of a `needs_decision` (build it with `decisionCard(decision)`); remember the posted
+ *   message with {@link ThreadSession.rememberDecisionCard}.
+ * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover)`); remember
+ *   the posted message with {@link ThreadSession.rememberHandoverCard}.
  */
 export type ThreadPost =
 	| { kind: "markdown"; text: string }
-	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] };
+	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] }
+	| { kind: "decision"; decision: DecisionRecord }
+	| { kind: "handover"; handover: HandoverRecord };
 
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {
@@ -60,18 +84,23 @@ export interface ThreadSessionDeps {
 	env: Env;
 	/** The thread's SQLite, already migrated (see `migrateThreadSchema`). */
 	run: SqlRun;
+	/** The Chat SDK thread ID: the thread Agent's name. Reminders link to cards in it. */
+	threadId: string;
 	github?: GitHubOperations;
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
 	directory?: ThreadDirectory;
+	/** Defaults to D1's `issue_links` and `threads`. */
+	links?: IssueThreadLookup;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
 
 /**
- * One chat thread's handling: the conversation model's turns, the question card's buttons, and the planner's
- * results, over the thread's SQLite.
+ * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
+ * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
+ * decision and handover cards, and the reminders about unanswered cards.
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -81,6 +110,8 @@ export class ThreadSession {
 	readonly #deps: ThreadSessionDeps;
 	readonly #store: ThreadStore;
 	readonly #decisions: DecisionStore;
+	readonly #handovers: HandoverStore;
+	readonly #reports: ProgressReports;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -89,6 +120,8 @@ export class ThreadSession {
 		this.#deps = deps;
 		this.#store = new ThreadStore(deps.run, deps.now);
 		this.#decisions = new DecisionStore(deps.run, deps.now);
+		this.#handovers = new HandoverStore(deps.run, deps.now);
+		this.#reports = new ProgressReports(deps.run, deps.now);
 	}
 
 	/**
@@ -130,9 +163,120 @@ export class ThreadSession {
 		return { ...reply, card: this.#redraw(answered) };
 	}
 
-	/** Remembers `messageId` as the question card of request `requestId` (see `ThreadStore.rememberCard`). */
-	rememberCard(requestId: number, messageId: string): void {
+	/**
+	 * Remembers `messageId` as the question card of request `requestId` (see `ThreadStore.rememberCard`).
+	 *
+	 * @returns The card to schedule reminders about (see `planReminders`), or `null` when the request is not
+	 *   waiting for answers (they were all given at once, e.g. by a requester who left everything to the agent).
+	 */
+	rememberCard(requestId: number, messageId: string): ReminderTarget | null {
 		this.#store.rememberCard(requestId, messageId);
+		return this.#store.request(requestId)?.status === "waiting"
+			? { kind: "questions", requestId, cardMessageId: messageId }
+			: null;
+	}
+
+	/**
+	 * Remembers `messageId` as the card of decision `decisionId`, so that an answer in words can redraw it.
+	 *
+	 * @returns The decision to schedule reminders about, or `null` when it was answered meanwhile.
+	 */
+	rememberDecisionCard(
+		decisionId: number,
+		messageId: string,
+	): ReminderTarget | null {
+		this.#decisionDesk().rememberCard(decisionId, messageId);
+		return this.#decisions.find(decisionId)?.answer === null
+			? { kind: "decision", decisionId }
+			: null;
+	}
+
+	/** Remembers `messageId` as the card of handover `handoverId` (see `HandoverStore.rememberCard`). */
+	rememberHandoverCard(handoverId: number, messageId: string): void {
+		this.#progressDesk().rememberCard(handoverId, messageId);
+	}
+
+	/**
+	 * Sends the reminder about `target` if it is still due (see `Reminders.remind`). Called when a reminder
+	 * scheduled for a card wakes up.
+	 *
+	 * @param post Posts Markdown to the thread.
+	 * @throws What `post` throws; the reminder is then not counted.
+	 */
+	remind(
+		target: ReminderTarget,
+		post: (markdown: string) => Promise<unknown>,
+	): Promise<ReminderOutcome> {
+		return new Reminders({
+			run: this.#deps.run,
+			store: this.#store,
+			decisions: this.#decisions,
+			threadId: this.#deps.threadId,
+		}).remind(target, post);
+	}
+
+	/**
+	 * Takes a workflow's result about `issue`, one of the thread's issues, and returns what to post, in order: the
+	 * progress it tells (see `ProgressDesk.receiveResult`), then the card of the decision it asks for (see
+	 * `DecisionDesk.ask`), or why that cannot be asked.
+	 *
+	 * The decision is recorded first: reading the issue's labels from GitHub may fail, and failing before the
+	 * progress is recorded lets the sender's retry tell it.
+	 *
+	 * @throws If the thread's SQLite fails, or GitHub fails while a CI Gate decision looks up the worker's label.
+	 */
+	async receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<ThreadPost[]> {
+		const asked = await this.#decisionDesk().ask(issue, envelope);
+		const posts: ThreadPost[] = this.#progressDesk().receiveResult(
+			issue,
+			envelope,
+		);
+		switch (asked.kind) {
+			case "asked":
+				posts.push({ kind: "decision", decision: asked.decision });
+				break;
+			case "rejected":
+				posts.push(markdown(asked.reason));
+				break;
+			case "ignored":
+				console.info(
+					`${envelope.kind} result of run ${envelope.run_id} for ${issue.repo}#${issue.issueNumber}: ${asked.reason}`,
+				);
+				break;
+			case "duplicate":
+				break;
+		}
+		return posts;
+	}
+
+	/**
+	 * Takes a GitHub App event about `issue`, one of the thread's issues, and returns what to post (see
+	 * `ProgressDesk.receiveGitHubEvent`).
+	 */
+	receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<ThreadPost[]> {
+		return this.#progressDesk().receiveGitHubEvent(issue, event);
+	}
+
+	/** Does what a pressed decision card button asks for. Pass it to `handleDecisionAction`. */
+	pressDecisionButton(
+		payload: DecisionActionPayload,
+		user: ChatUser,
+	): Promise<DecisionOutcome> {
+		return this.#decisionDesk().press(payload, user);
+	}
+
+	/** Completes a handover when 「完了にする」 is pressed. Pass it to `handleHandoverAction`. */
+	pressHandoverButton(
+		payload: HandoverActionPayload,
+		user: ChatUser,
+	): Promise<HandoverOutcome> {
+		return this.#progressDesk().press(payload, user);
 	}
 
 	/** Does what a pressed question card button asks for. Pass it to `handleQuestionAction`. */
@@ -257,6 +401,16 @@ export class ThreadSession {
 		return new DecisionDesk({
 			decisions: this.#decisions,
 			requests: this.#store,
+			users: this.#registry(),
+			github: this.#gitHub(),
+		});
+	}
+
+	#progressDesk(): ProgressDesk {
+		return new ProgressDesk({
+			store: this.#handovers,
+			reports: this.#reports,
+			links: this.#deps.links ?? new D1IssueThreadLookup(this.#deps.env.DB),
 			users: this.#registry(),
 			github: this.#gitHub(),
 		});

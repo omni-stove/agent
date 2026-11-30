@@ -313,8 +313,8 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 - **planner 用の API**: `GET /planner/references`（判断材料の一覧と原文の取得先）と、planner の結果を受ける webhook（署名を検証する）
 - **ボタンの処理**: Chat SDK のアクションのイベントで、回答を DB に書く。LLM を通さない
 - **リマインダー**: 回答待ちの質問と `needs_decision` に、Agents の scheduling で送る
-- **通知**: `issue-worker` / `ci-gate` / `unblock` の終わりに共通 action（`notify-agent`）で agent の webhook を呼ぶ。
-  issue-worker と planner は最初の step でも呼び、実行の開始を登録する
+- **通知**: `issue-worker` / `ci-gate` の結果は呼び出し側の post-json action が `POST /webhooks/results` に送る。
+  run の開始と終わり、ラベル、Issue のクローズ、PR の merge は agent App の webhook（`POST /webhooks/github`）で受ける
 - **DB**（テーブル案）
   - 置き場所:
     - スレッド単位の状態（`plan_drafts` / `questions` / `decisions` / `edits` など）: スレッドごとの Agent の SQLite
@@ -362,7 +362,7 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 
 ### 取りこぼしの回復: 実行中の登録 + 実行中があるときだけ定期照合
 
-- issue-worker（と planner）の最初の step で agent に「実行を開始した」を送り、終わりの `notify-agent` で「終わった」を送る
+- issue-worker と planner の開始と終わりは、agent App の webhook の `workflow_run`（`run-name` の `<workflow> #<issue> <label>`）で受ける
 - agent は実行中の一覧（`runs`）を持ち、1件以上あるときだけ定期照合を schedule する。0件になったら止める
 - 定期照合で拾うもの:
   - 開始したのに終わりの通知が来ない run（GitHub の run の状態を見て、失敗ならスレッドに知らせる）
