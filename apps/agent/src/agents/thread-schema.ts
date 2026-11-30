@@ -73,6 +73,11 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		END`,
 		"CREATE INDEX questions_unanswered ON questions (request_id) WHERE answered_at IS NULL",
 	],
+	[
+		// The card lists questions in the planner's latest order, which a re-plan may change while the rows (and
+		// their rowids) are kept for the answers.
+		"ALTER TABLE questions ADD COLUMN position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0)",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -84,8 +89,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
  *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, and who asked.
- * - `questions`: the planner's open points for a request — options (JSON), recommendation, and the answer:
- *   the chosen option or free text, who answered, and whether they left it to the agent.
+ * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
+ *   planner's latest result, and the answer: the chosen option or free text, who answered, and whether they
+ *   left it to the agent.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

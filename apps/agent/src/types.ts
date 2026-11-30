@@ -229,28 +229,41 @@ export interface QuestionRecord {
 	} | null;
 }
 
-/** Records a request's questions and their answers in the thread Agent's SQLite. */
+/**
+ * Records a request's questions and their answers in the thread Agent's SQLite.
+ *
+ * Synchronous, like Durable Object storage, so that a caller can check a request's status and write answers
+ * without another event of the thread running in between.
+ */
 export interface QuestionLog {
 	/**
-	 * Stores the planner's questions for a request. A question whose ID is already stored keeps its answer;
-	 * its text, options and recommendation are replaced.
+	 * Stores the planner's latest questions for a request and returns them in the planner's order.
+	 *
+	 * A question whose ID is already stored keeps its answer, unless its chosen option is gone from the new
+	 * options; its text, options, recommendation and position are replaced. Stored questions missing from
+	 * `questions` are deleted: their answers were already posted to the parent issue.
+	 *
+	 * @throws {QuestionError} If question IDs repeat, a question has no options, option IDs repeat, or the
+	 *   recommendation is not one of the options.
 	 */
 	record(
 		requestId: number,
 		questions: readonly PlannerQuestion[],
-	): Promise<QuestionRecord[]>;
+	): QuestionRecord[];
 	/**
 	 * Records `answer` by `answeredBy`, replacing an earlier answer, and returns the stored question.
-	 * Throws if the question does not exist or `optionId` is not one of its options.
+	 *
+	 * @throws {QuestionError} If the question does not exist, `optionId` is not one of its options, or the
+	 *   text is blank.
 	 */
 	answer(input: {
 		requestId: number;
 		questionId: string;
 		answer: QuestionAnswer;
 		answeredBy: ChatUser;
-	}): Promise<QuestionRecord>;
-	/** Returns the request's questions in the order they were recorded. */
-	list(requestId: number): Promise<QuestionRecord[]>;
+	}): QuestionRecord;
+	/** Returns the request's questions in the planner's order. */
+	list(requestId: number): QuestionRecord[];
 }
 
 /** A Claude model ID such as `claude-haiku-5-5`. */
