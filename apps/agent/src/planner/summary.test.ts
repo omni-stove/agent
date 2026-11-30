@@ -121,7 +121,9 @@ describe("plannerSummary", () => {
 			}),
 		);
 		expect(text).toContain("この範囲だけ渡します");
-		expect(text).toContain("• 仕様書: 途中までを渡しました（元の大きさ 878.9 KB）");
+		expect(text).toContain(
+			"• 仕様書: 途中までを渡しました（元の大きさ 878.9 KB）",
+		);
 		expect(text).toContain("• 画面.png: 渡していません（元の大きさ 2.0 KB）");
 	});
 

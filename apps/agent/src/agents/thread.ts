@@ -54,9 +54,7 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	/** Records a free-form answer on the thread's waiting request. Pass it to `answerQuestionTool`. */
-	answerQuestion(
-		input: Parameters<AnswerQuestion>[0],
-	): Promise<AnswerOutcome> {
+	answerQuestion(input: Parameters<AnswerQuestion>[0]): Promise<AnswerOutcome> {
 		return this.#desk().answerWaiting(input);
 	}
 

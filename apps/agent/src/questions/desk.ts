@@ -99,7 +99,11 @@ export class QuestionDesk {
 		}
 		this.#requireRequest(requestId);
 		const recorded = this.#store.record(requestId, questions);
-		this.#store.transition(requestId, "planning", "waiting");
+		// Nothing to wait for when the planner returns only questions already answered; `waiting` would
+		// strand the request with no button to press.
+		if (recorded.some((question) => question.answer === null)) {
+			this.#store.transition(requestId, "planning", "waiting");
+		}
 		return { request: this.#requireRequest(requestId), questions: recorded };
 	}
 

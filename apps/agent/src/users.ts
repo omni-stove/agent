@@ -1,9 +1,4 @@
-import type {
-	ChatUser,
-	Platform,
-	RegisteredUser,
-	UserRegistry,
-} from "./types";
+import type { ChatUser, Platform, RegisteredUser, UserRegistry } from "./types";
 
 interface UserLinkRow {
 	platform: string;

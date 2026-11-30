@@ -1,9 +1,9 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
 import type {
 	ChatUser,
-	Platform,
 	PlannerOption,
 	PlannerQuestion,
+	Platform,
 	QuestionAnswer,
 	QuestionLog,
 	QuestionRecord,
@@ -198,11 +198,15 @@ function validateQuestions(questions: readonly PlannerQuestion[]): void {
 			throw new QuestionError("planner の質問に ID がありません");
 		}
 		if (ids.has(question.id)) {
-			throw new QuestionError(`planner の質問 ID ${question.id} が重複しています`);
+			throw new QuestionError(
+				`planner の質問 ID ${question.id} が重複しています`,
+			);
 		}
 		ids.add(question.id);
 		if (question.options.length === 0) {
-			throw new QuestionError(`planner の質問 ${question.id} に選択肢がありません`);
+			throw new QuestionError(
+				`planner の質問 ${question.id} に選択肢がありません`,
+			);
 		}
 		const optionIds = new Set(question.options.map((option) => option.id));
 		if (optionIds.size !== question.options.length) {
@@ -247,7 +251,8 @@ function toQuestion(row: Row): QuestionRecord {
 			answeredAt === null
 				? null
 				: {
-						optionId: row.answer_option === null ? null : String(row.answer_option),
+						optionId:
+							row.answer_option === null ? null : String(row.answer_option),
 						text: row.answer_text === null ? null : String(row.answer_text),
 						answeredBy: {
 							platform: String(row.answered_by_platform) as Platform,

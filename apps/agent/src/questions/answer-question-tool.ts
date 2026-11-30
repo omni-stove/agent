@@ -65,7 +65,8 @@ export function answerQuestionTool(
 				},
 				option_id: {
 					type: ["string", "null"],
-					description: "The chosen option's ID, or null for a free-text answer.",
+					description:
+						"The chosen option's ID, or null for a free-text answer.",
 				},
 				custom_text: {
 					type: ["string", "null"],

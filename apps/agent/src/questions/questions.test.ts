@@ -110,9 +110,7 @@ describe("質問カード", () => {
 			"任せる",
 			"残りは全部任せる",
 		]);
-		expect(texts(card)).toContain(
-			"※ 別の案があればスレッドに返信してください",
-		);
+		expect(texts(card)).toContain("※ 別の案があればスレッドに返信してください");
 		const ids = buttons(card).map((button) => button.id);
 		expect(new Set(ids).size).toBe(ids.length);
 	});
@@ -153,7 +151,10 @@ describe("ボタンでの回答", () => {
 		const { desk, asked, calls, store, requestId } = deskWithQuestions();
 		const first = await press(
 			desk,
-			buttonLabelled(questionCard(asked.request, asked.questions), "並べて残す"),
+			buttonLabelled(
+				questionCard(asked.request, asked.questions),
+				"並べて残す",
+			),
 			alice,
 		);
 		expect(first.handled).toBe(true);
@@ -181,7 +182,7 @@ describe("ボタンでの回答", () => {
 		});
 		expect(calls[1]?.input).toMatchObject({ issue: 42, label: "planning" });
 		expect(calls[2]?.input).toMatchObject({ issue: 42, labels: ["planning"] });
-		const body = (calls[0]?.input as { body: string }).body;
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("既存の通知設定画面はどうしますか？");
 		expect(body).toContain("選んだもの: 並べて残す（`keep`）");
 		expect(body).toContain("回答者: alice-gh");
@@ -222,7 +223,10 @@ describe("ボタンでの回答", () => {
 		const { desk, asked, calls, store, requestId } = deskWithQuestions();
 		const { card } = await press(
 			desk,
-			buttonLabelled(questionCard(asked.request, asked.questions), "並べて残す"),
+			buttonLabelled(
+				questionCard(asked.request, asked.questions),
+				"並べて残す",
+			),
 			alice,
 		);
 		if (card === undefined) {
@@ -239,7 +243,7 @@ describe("ボタンでの回答", () => {
 			"removeLabel",
 			"addLabels",
 		]);
-		const body = (calls[0]?.input as { body: string }).body;
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("選んだもの: Slack（`slack`）");
 		expect(body).toContain("agent に任せたか: 任せた（推奨案を選んだ扱い）");
 		expect(body).toContain("agent に任せたか: 任せていない");
@@ -381,7 +385,7 @@ describe("自由入力の回答", () => {
 			user: bob,
 		});
 		expect(second.kind).toBe("replanned");
-		const body = (calls[0]?.input as { body: string }).body;
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain("回答（自由入力）: 古い画面は\n  設定から隠す");
 	});
 
