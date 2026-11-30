@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/planner-result.schema.json",
+  "title": "PlannerResult",
+  "description": "planner が1つの依頼について返す計画。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "goal",
+    "done_when",
+    "issues",
+    "questions",
+    "decisions",
+    "constraints",
+    "investigation"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "親 Issue のタイトル。「〜する」で終える。"
+    },
+    "goal": {
+      "type": "string",
+      "description": "依頼をどう解釈したか。親 Issue の本文の冒頭になる。"
+    },
+    "done_when": {
+      "type": "string",
+      "description": "依頼が完了したと言える条件。"
+    },
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "description": "分割案。1件で済むなら bug か implementation の1件だけにする。manual は最大1件で、最後に置く。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "label",
+          "title",
+          "task",
+          "check",
+          "files",
+          "blocked_by",
+          "existing_issue"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$",
+            "description": "この計画の中での ID。blocked_by から参照する。"
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "bug",
+              "implementation",
+              "manual"
+            ],
+            "description": "bug は既存の挙動の修正、implementation は新しい挙動、manual はユーザーが手元でする作業と他の Issue の確認。"
+          },
+          "title": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string",
+            "description": "その Issue で何ができればよいか。実装の手順・コード・ファイルは書かない。"
+          },
+          "check": {
+            "type": "string",
+            "description": "人が手で確かめる方法。"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "変更するファイルの見立て (repo からの相対パス)。manual は空。"
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "先に閉じている必要がある issues[].key。"
+          },
+          "existing_issue": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "この項目をそのまま担う既存の open な Issue の番号。無ければ null。"
+          }
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "description": "ユーザーが決める必要がある未決の点。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "question",
+          "options",
+          "recommended"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$",
+            "description": "質問 ID。同じ依頼で計画し直しても、同じ問いには同じ ID を使う。"
+          },
+          "question": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label",
+                "description"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                "label": {
+                  "type": "string",
+                  "description": "ボタンに出す短い文。"
+                },
+                "description": {
+                  "type": "string",
+                  "description": "選んだときに何がどう変わるか。"
+                }
+              }
+            }
+          },
+          "recommended": {
+            "type": "string",
+            "description": "推奨する options[].id。"
+          }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "description": "決めたこと。ユーザーの回答と、自分で決めた分かれ道の両方。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "decision",
+          "reason",
+          "question_id"
+        ],
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "question_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ユーザーの回答で決まったなら、その質問 ID。自分で決めたなら null。"
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "前提にした制約 (コード・資料・依頼から読み取ったもの)。"
+    },
+    "investigation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "read_files",
+        "changed_files",
+        "notes"
+      ],
+      "description": "調査結果。",
+      "properties": {
+        "read_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "読んだファイルの repo からの相対パス。"
+        },
+        "changed_files": {
+          "type": "array",
+          "description": "変更ファイルの見立て。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "description": "何のために変えるか。"
+              }
+            }
+          }
+        },
+        "notes": {
+          "type": "string",
+          "description": "計画し直すときに読み直さずに済むよう残す、コードと資料について分かったこと。"
+        }
+      }
+    }
+  }
+}

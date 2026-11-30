@@ -2,37 +2,37 @@
 	"$schema": "../../node_modules/wrangler/config-schema.json",
 	"name": "agent",
 	"main": "src/index.ts",
-	"compatibility_date": "2026-11-29"
-	// "compatibility_flags": [
-	//   "nodejs_compat"
-	// ],
-	// "vars": {
-	//   "MY_VAR": "my-variable"
-	// },
-	// "kv_namespaces": [
-	//   {
-	//     "binding": "MY_KV_NAMESPACE",
-	//     "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-	//   }
-	// ],
-	// "r2_buckets": [
-	//   {
-	//     "binding": "MY_BUCKET",
-	//     "bucket_name": "my-bucket"
-	//   }
-	// ],
-	// "d1_databases": [
-	//   {
-	//     "binding": "MY_DB",
-	//     "database_name": "my-database",
-	//     "database_id": ""
-	//   }
-	// ],
-	// "ai": {
-	//   "binding": "AI"
-	// },
-	// "observability": {
-	//   "enabled": true,
-	//   "head_sampling_rate": 1
-	// }
+	"compatibility_date": "2026-11-29",
+	// Chat SDK and its Slack adapter rely on Node built-ins (crypto, Buffer) for signature checks and API calls.
+	"compatibility_flags": ["nodejs_compat"],
+	// Only the ingress Agent needs a binding and a migration: ThreadAgent and ChatSdkStateAgent run as its
+	// sub-agents (facets), which share its namespace and only have to be exported from the entry.
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "INGRESS",
+				"class_name": "IngressAgent"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["IngressAgent"]
+		}
+	],
+	// database_id is left out so that wrangler provisions the database on the first deploy; local dev and
+	// `wrangler d1 migrations apply --local` work without it.
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "agent",
+			"migrations_dir": "migrations"
+		}
+	],
+	"observability": {
+		"logs": {
+			"enabled": true
+		}
+	}
 }
