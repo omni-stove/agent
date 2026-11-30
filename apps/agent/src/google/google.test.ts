@@ -427,8 +427,7 @@ describe("GET /oauth/google/callback", () => {
 		const state = location.searchParams.get("state") ?? "";
 		const cookie = `google_oauth_verifier=${verifier}`;
 
-		google = () =>
-			Response.json({ error: "invalid_grant" }, { status: 400 });
+		google = () => Response.json({ error: "invalid_grant" }, { status: 400 });
 		expect((await callback(state, { code: "4/used" }, cookie)).status).toBe(
 			400,
 		);
