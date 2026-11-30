@@ -219,7 +219,10 @@ export class Conversation {
 				});
 			} catch (error) {
 				console.error("the Messages API call failed", error);
-				return { text: MODEL_UNAVAILABLE_REPLY, toolCalls };
+				return {
+					text: replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls),
+					toolCalls,
+				};
 			}
 			if (response.stop_reason === "refusal") {
 				return { text: REFUSED_REPLY, toolCalls };
@@ -250,7 +253,10 @@ export class Conversation {
 					.filter((name) => registry.get(name) !== undefined),
 			);
 		}
-		return { text: TOO_MANY_ROUNDS_REPLY, toolCalls };
+		return {
+			text: replyAfterTools(TOO_MANY_ROUNDS_REPLY, toolCalls),
+			toolCalls,
+		};
 	}
 }
 
@@ -280,6 +286,27 @@ async function callTool(
 		}
 		return { name: use.name, input: use.input, output: null, error: message };
 	}
+}
+
+/**
+ * Builds the reply for a turn that stopped after tools had already run: the text of each successful tool's
+ * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
+ * to redo what took effect. Returns `fallback` when no tool succeeded.
+ */
+function replyAfterTools(
+	fallback: string,
+	toolCalls: ToolCallRecord[],
+): string {
+	const done = toolCalls.filter((call) => call.error === null);
+	if (done.length === 0) {
+		return fallback;
+	}
+	const replies = done.flatMap((call) => {
+		const output = call.output as { reply?: unknown } | null;
+		return typeof output?.reply === "string" ? [output.reply] : [];
+	});
+	const note = `${done.map((call) => call.name).join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`;
+	return [...replies, note].join("\n");
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {
