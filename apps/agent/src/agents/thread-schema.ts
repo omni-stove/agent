@@ -133,6 +133,72 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE decisions ADD COLUMN comment_url TEXT CHECK (comment_url IS NULL OR (comment_url <> '' AND decided_at IS NOT NULL))",
 	],
 	[
+		// One row per parent issue, so that a second notification of the last child's merge (a retried step, or
+		// the reconciliation finding the same close) offers nothing more.
+		// `completed_by` is set from the press that claims the handover (`closing`), and stays NULL for a request
+		// whose parent issue closed by itself, which nobody had to confirm.
+		`CREATE TABLE handovers (
+			id INTEGER PRIMARY KEY,
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			parent_issue_number INTEGER NOT NULL CHECK (parent_issue_number > 0),
+			manual_issue_number INTEGER CHECK (manual_issue_number > 0),
+			status TEXT NOT NULL CHECK (status IN ('offered', 'closing', 'completed')),
+			offered_at INTEGER NOT NULL,
+			card_message_id TEXT CHECK (card_message_id <> ''),
+			completed_by_platform TEXT,
+			completed_by_user_id TEXT,
+			completed_at INTEGER,
+			UNIQUE (repo, parent_issue_number),
+			CHECK (manual_issue_number IS NOT parent_issue_number),
+			CHECK ((completed_by_platform IS NULL) = (completed_by_user_id IS NULL)),
+			CHECK ((status = 'completed') = (completed_at IS NOT NULL)),
+			CHECK (status <> 'offered' OR completed_by_platform IS NULL),
+			CHECK (status <> 'closing' OR completed_by_platform IS NOT NULL)
+		)`,
+	],
+	[
+		// A run's result (post-json) and its `workflow_run.completed` arrive in either order, and the result does not
+		// carry the run attempt. `outcome` is NULL while only a completion without anything to report has arrived,
+		// and `run_attempt` is NULL while only the result has, so that whichever comes second is matched to it.
+		`CREATE TABLE run_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			run_id TEXT NOT NULL CHECK (run_id <> ''),
+			outcome TEXT CHECK (outcome IN ('pull_request', 'decision', 'failed')),
+			run_attempt INTEGER CHECK (run_attempt > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, run_id),
+			CHECK (outcome IS NOT NULL OR run_attempt IS NOT NULL)
+		)`,
+		// A PR that closes several issues of the thread is delivered once per issue, and GitHub redelivers.
+		`CREATE TABLE merge_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			pr_number INTEGER NOT NULL CHECK (pr_number > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, pr_number)
+		)`,
+		// The App also labels an issue when the planner files it and when a decision resumes the worker; a row here
+		// marks an issue whose readiness is told already or that has had a run, so later labels say nothing.
+		`CREATE TABLE ready_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			announced INTEGER NOT NULL CHECK (announced IN (0, 1)),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, issue_number)
+		)`,
+	],
+	[
+		// A CI Gate's result is delivered once per issue the PR closes. `issue_number` is the first issue it reached,
+		// so that a later result of the same run for another issue is that fan-out, while one for the same issue is a
+		// re-run's.
+		`CREATE TABLE ci_gate_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			run_id TEXT NOT NULL CHECK (run_id <> ''),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, run_id)
+		)`,
+	],
+	[
 		"ALTER TABLE decisions ADD COLUMN origin TEXT NOT NULL DEFAULT 'issue-worker' CHECK (origin IN ('issue-worker', 'ci-gate'))",
 		// CI Gate's result names only the PR, so the label that resumes the worker on its issue is kept from the
 		// issue-worker results. run_id is GitHub's run ID, which grows with time, so a late older result can be
@@ -167,6 +233,14 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent; once
  *   decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
  *   `resumed` or `failed`) and the URL of the comment that wrote it down.
+ * - `handovers`: the completion handed to the user once a parent issue's children (other than the manual one)
+ *   are all closed, one per parent issue — the manual issue, status (`offered` / `closing` / `completed`), the
+ *   chat message ID of its card, and who completed it and when.
+ * - `run_reports`: what the thread told of a planner, issue-worker or CI Gate run, one per run — the outcome
+ *   (`pull_request` / `decision` / `failed`, or NULL while nothing was told) and the attempt it belongs to.
+ * - `merge_reports`: the pull requests whose merge the thread told, one per PR.
+ * - `ready_reports`: the issues whose readiness to be worked on is no longer to be told, and whether it was told.
+ * - `ci_gate_reports`: the first issue each CI Gate run's failure was told for, one per run.
  * - `worker_labels`: per issue, the label that started issue-worker in its latest run, and that run's ID.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it

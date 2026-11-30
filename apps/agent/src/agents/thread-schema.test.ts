@@ -335,3 +335,129 @@ describe("worker_labels", () => {
 		expect(() => insert(row)).toThrow(/CHECK/);
 	});
 });
+
+describe("handovers", () => {
+	interface Handover {
+		repo?: string;
+		manual?: number | null;
+		status?: string;
+		by?: [platform: string, userId: string];
+		at?: number;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(handover: Handover = {}) {
+		return run(
+			"INSERT INTO handovers (repo, parent_issue_number, manual_issue_number, status, offered_at, completed_by_platform, completed_by_user_id, completed_at) VALUES (?, 3, ?, ?, 0, ?, ?, ?)",
+			handover.repo ?? "omni-stove/agent",
+			handover.manual === undefined ? 12 : handover.manual,
+			handover.status ?? "offered",
+			handover.by?.[0] ?? null,
+			handover.by?.[1] ?? null,
+			handover.at ?? null,
+		);
+	}
+
+	const u2: Handover["by"] = ["slack", "U2"];
+
+	it.each<[string, Handover]>([
+		["受け渡し待ち", {}],
+		["manual の無い受け渡し", { manual: null }],
+		["閉じている途中", { status: "closing", by: u2 }],
+		["押されて完了", { status: "completed", by: u2, at: 1 }],
+		["親が閉じて完了", { status: "completed", manual: null, at: 1 }],
+	])("%s を持てる", (_, handover) => {
+		insert(handover);
+		expect(run("SELECT card_message_id FROM handovers")).toEqual([
+			{ card_message_id: null },
+		]);
+	});
+
+	it.each<[string, Handover]>([
+		["押した人のいる受け渡し待ち", { by: u2 }],
+		["押した人のいない途中", { status: "closing" }],
+		["完了時刻のない完了", { status: "completed", by: u2 }],
+		["完了時刻のある途中", { status: "closing", by: u2, at: 1 }],
+		["親と同じ manual", { manual: 3 }],
+		["知らない状態", { status: "done", at: 1 }],
+	])("%s は拒む", (_, handover) => {
+		expect(() => insert(handover)).toThrow(/CHECK/);
+	});
+
+	it("同じ親 Issue を repo の大文字小文字を問わず二度受け渡さない", () => {
+		insert();
+		expect(() => insert({ repo: "Omni-Stove/Agent" })).toThrow(/UNIQUE/);
+	});
+});
+
+describe("run_reports", () => {
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(
+		outcome: string | null,
+		attempt: number | null,
+		repo = "omni-stove/agent",
+	) {
+		return run(
+			"INSERT INTO run_reports (repo, run_id, outcome, run_attempt, reported_at) VALUES (?, '777', ?, ?, 0)",
+			repo,
+			outcome,
+			attempt,
+		);
+	}
+
+	it.each<[string, string | null, number | null]>([
+		["attempt の分からない result", "pull_request", null],
+		["何も出さなかった completed", null, 1],
+		["completed の失敗", "failed", 2],
+		["判断を求めた result", "decision", null],
+	])("%s を持てる", (_, outcome, attempt) => {
+		insert(outcome, attempt);
+		expect(run("SELECT outcome, run_attempt FROM run_reports")).toEqual([
+			{ outcome, run_attempt: attempt },
+		]);
+	});
+
+	it.each<[string, string | null, number | null]>([
+		["中身の無い行", null, null],
+		["知らない outcome", "merged", 1],
+		["0 の attempt", "failed", 0],
+	])("%s は拒む", (_, outcome, attempt) => {
+		expect(() => insert(outcome, attempt)).toThrow(/CHECK/);
+	});
+
+	it("同じ run を repo の大文字小文字を問わず重ねない", () => {
+		insert("failed", 1);
+		expect(() => insert("failed", 1, "Omni-Stove/Agent")).toThrow(/UNIQUE/);
+	});
+});
+
+describe("merge_reports と ready_reports", () => {
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	it("同じ PR の merge と同じ Issue の着手を重ねない", () => {
+		const merge = (repo: string) =>
+			run(
+				"INSERT INTO merge_reports (repo, pr_number, reported_at) VALUES (?, 110, 0)",
+				repo,
+			);
+		merge("omni-stove/agent");
+		expect(() => merge("Omni-Stove/Agent")).toThrow(/UNIQUE/);
+
+		const ready = (announced: number) =>
+			run(
+				"INSERT INTO ready_reports (repo, issue_number, announced, reported_at) VALUES ('omni-stove/agent', 11, ?, 0)",
+				announced,
+			);
+		expect(() => ready(2)).toThrow(/CHECK/);
+		ready(1);
+		expect(() => ready(0)).toThrow(/UNIQUE/);
+	});
+});

@@ -8,6 +8,7 @@ import { GitHubError } from "../github/errors";
 import type {
 	ChatUser,
 	GitHubOperations,
+	IssueRef,
 	IssueState,
 	PlannerQuestion,
 	RegisteredUser,
@@ -83,9 +84,9 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * {@link GitHubOperations} that records every call. `failComment` makes the next `commentOnIssue` calls throw
  * a {@link GitHubError} (one per entry, popped in order).
  *
- * `getIssue` and `getWorkflowRun` answer from `issues` (keyed `owner/name#number`) and `runs` (keyed
- * `owner/name/runId`), which tests fill; others throw a 404 {@link GitHubError}. `closeIssue` closes the held
- * issue, if there is one.
+ * `getIssue`, `getWorkflowRun` and `listClosingIssues` answer from `issues` (keyed `owner/name#number`),
+ * `runs` (keyed `owner/name/runId`) and `pulls` (keyed `owner/name#number`, holding the closing issues), which
+ * tests fill; others throw a 404 {@link GitHubError}. `closeIssue` closes the held issue, if there is one.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -98,6 +99,7 @@ export function fakeGitHubOperations() {
 		string,
 		Pick<WorkflowRunState, "status" | "conclusion">
 	>();
+	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const github: GitHubOperations = {
 		async createIssue(input) {
 			calls.push({ method: "createIssue", input });
@@ -162,8 +164,19 @@ export function fakeGitHubOperations() {
 				issue.closeReason = input.reason ?? "completed";
 			}
 		},
+		async listClosingIssues(input) {
+			calls.push({ method: "listClosingIssues", input });
+			const closing = pulls.get(`${input.repo}#${input.pull}`);
+			if (closing === undefined) {
+				throw notFound(`PR #${input.pull} が閉じる Issue の取得`);
+			}
+			return closing.map((ref) => ({
+				...ref,
+				url: `https://github.com/${ref.repo}/issues/${ref.number}`,
+			}));
+		},
 	};
-	return { github, calls, failComment, issues, runs };
+	return { github, calls, failComment, issues, runs, pulls };
 }
 
 function notFound(operation: string): GitHubError {

@@ -10,7 +10,12 @@ import type {
 	WorkflowRunStatus,
 } from "../types";
 import { InstallationTokens, repoPath } from "./auth";
-import { errorFromResponse, GitHubError } from "./errors";
+import {
+	errorFromGraphQL,
+	errorFromResponse,
+	GitHubError,
+	type GraphQLError,
+} from "./errors";
 import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
 
 /**
@@ -340,6 +345,97 @@ export class GitHubClient implements GitHubOperations {
 		});
 	}
 
+	async listClosingIssues(input: {
+		repo: RepoName;
+		pull: number;
+	}): Promise<IssueRef[]> {
+		const operation = `PR #${input.pull} が閉じる Issue の取得`;
+		const [owner, name] = input.repo.split("/");
+		const issues: IssueRef[] = [];
+		let after: string | null = null;
+		do {
+			const data: ClosingIssuesData = await this.#graphql<ClosingIssuesData>(
+				input.repo,
+				{
+					operation,
+					query: CLOSING_ISSUES_QUERY,
+					variables: {
+						owner,
+						name,
+						number: input.pull,
+						first: CLOSING_ISSUES_PAGE_SIZE,
+						after,
+					},
+				},
+			);
+			const references = data.repository?.pullRequest?.closingIssuesReferences;
+			if (references === undefined || references === null) {
+				throw new GitHubError(
+					operation,
+					`${operation}に失敗しました: PR が見つかりません`,
+					404,
+					`POST /graphql → no pull request ${input.repo}#${input.pull}`,
+				);
+			}
+			for (const node of references.nodes ?? []) {
+				if (node !== null) {
+					issues.push({
+						repo: node.repository.nameWithOwner as RepoName,
+						number: node.number,
+						url: node.url,
+					});
+				}
+			}
+			after = references.pageInfo.hasNextPage
+				? references.pageInfo.endCursor
+				: null;
+		} while (after !== null);
+		return issues;
+	}
+
+	/**
+	 * Sends one GraphQL query and returns its `data`.
+	 *
+	 * @throws {GitHubError} If the request fails, or GitHub answers with `errors` (it does so with status 200).
+	 *   Partial `data` alongside `errors` is not returned, so that a caller never acts on an incomplete answer.
+	 */
+	async #graphql<T>(
+		repo: RepoName,
+		request: {
+			operation: string;
+			query: string;
+			variables: Record<string, unknown>;
+		},
+	): Promise<T> {
+		const response = await this.#send(repo, {
+			operation: request.operation,
+			method: "POST",
+			path: "/graphql",
+			body: { query: request.query, variables: request.variables },
+		});
+		const body = (await response.json()) as {
+			data?: T | null;
+			errors?: GraphQLError[];
+		};
+		if (body.errors !== undefined && body.errors.length > 0) {
+			throw errorFromGraphQL(
+				request.operation,
+				"POST /graphql",
+				response,
+				body.errors,
+			);
+		}
+		if (body.data === undefined || body.data === null) {
+			throw new GitHubError(
+				request.operation,
+				`${request.operation}に失敗しました: GitHub の応答に結果がありませんでした`,
+				response.status,
+				`POST /graphql → ${response.status}: no data`,
+			);
+		}
+		return body.data;
+	}
+
 	async #send(
 		repo: RepoName,
 		request: {
@@ -393,6 +489,38 @@ function closeReasonOf(
 		reason === "duplicate"
 		? reason
 		: null;
+}
+
+// The REST API has no endpoint for a pull request's closing issues; only GraphQL exposes them.
+const CLOSING_ISSUES_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: $first, after: $after) {
+        nodes { number url repository { nameWithOwner } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
+
+// GraphQL's largest page.
+const CLOSING_ISSUES_PAGE_SIZE = 100;
+
+interface ClosingIssuesData {
+	repository: {
+		pullRequest: {
+			closingIssuesReferences: {
+				nodes:
+					| ({
+							number: number;
+							url: string;
+							repository: { nameWithOwner: string };
+					  } | null)[]
+					| null;
+				pageInfo: { hasNextPage: boolean; endCursor: string | null };
+			} | null;
+		} | null;
+	} | null;
 }
 
 // A branch name keeps its slashes in the ref path (`heads/agent/x`), but each segment is escaped.

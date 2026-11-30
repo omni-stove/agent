@@ -31,6 +31,11 @@ export interface FakeRun {
 	conclusion: string | null;
 }
 
+/** A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order. */
+export interface FakePull {
+	closingIssues: string[];
+}
+
 export const API_URL = "https://github.test";
 
 /**
@@ -41,8 +46,10 @@ export const API_URL = "https://github.test";
  * then repeating its last entry.
  *
  * Requests no route matches are also answered from `issues` (keyed `owner/name#number`; `GET` and `PATCH` of
- * an issue) and `runs` (keyed `owner/name/runId`; `GET` of a run), which tests fill and inspect. A `PATCH`
- * changes the held issue as GitHub would.
+ * an issue), `runs` (keyed `owner/name/runId`; `GET` of a run) and `pulls` (keyed `owner/name#number`; the
+ * GraphQL query for a pull request's closing issues, paged by its `first` and `after` variables), which tests
+ * fill and inspect. A `PATCH` changes the held issue as GitHub would. A pull request not in `pulls` is answered
+ * as GitHub does: status 200 with a `NOT_FOUND` error.
  */
 export function fakeGitHub(
 	routes: Record<string, FakeResponse | FakeResponse[]>,
@@ -52,6 +59,7 @@ export function fakeGitHub(
 	const served = new Map<string, number>();
 	const issues = new Map<string, FakeIssue>();
 	const runs = new Map<string, FakeRun>();
+	const pulls = new Map<string, FakePull>();
 	let tokens = 0;
 	const fetch: Fetch = async (input, init) => {
 		const path = input.slice(API_URL.length);
@@ -135,9 +143,76 @@ export function fakeGitHub(
 				},
 			});
 		}
+		if (method === "POST" && path === "/graphql") {
+			const { query, variables } = JSON.parse(String(init.body)) as {
+				query: string;
+				variables: ClosingIssuesVariables;
+			};
+			if (query.includes("closingIssuesReferences")) {
+				return respond({
+					status: 200,
+					body: closingIssuesAnswer(pulls, variables),
+				});
+			}
+		}
 		return respond({ status: 404, body: { message: "Not Found" } });
 	};
-	return { fetch, requests, issues, runs };
+	return { fetch, requests, issues, runs, pulls };
+}
+
+interface ClosingIssuesVariables {
+	owner: string;
+	name: string;
+	number: number;
+	first: number;
+	after: string | null;
+}
+
+// Cursors are the index of the next issue, as a string.
+function closingIssuesAnswer(
+	pulls: Map<string, FakePull>,
+	variables: ClosingIssuesVariables,
+) {
+	const repo = `${variables.owner}/${variables.name}`;
+	const pull = pulls.get(`${repo}#${variables.number}`);
+	if (pull === undefined) {
+		return {
+			data: { repository: { pullRequest: null } },
+			errors: [
+				{
+					type: "NOT_FOUND",
+					path: ["repository", "pullRequest"],
+					message: `Could not resolve to a PullRequest with the number of ${variables.number}.`,
+				},
+			],
+		};
+	}
+	const start = variables.after === null ? 0 : Number(variables.after);
+	const end = start + variables.first;
+	const nodes = pull.closingIssues.slice(start, end).map((ref) => {
+		const [issueRepo, number] = ref.split("#");
+		return {
+			number: Number(number),
+			url: `https://github.com/${issueRepo}/issues/${number}`,
+			repository: { nameWithOwner: issueRepo },
+		};
+	});
+	const hasNextPage = end < pull.closingIssues.length;
+	return {
+		data: {
+			repository: {
+				pullRequest: {
+					closingIssuesReferences: {
+						nodes,
+						pageInfo: {
+							hasNextPage,
+							endCursor: nodes.length === 0 ? null : String(end),
+						},
+					},
+				},
+			},
+		},
+	};
 }
 
 function respond(response: FakeResponse): Response {

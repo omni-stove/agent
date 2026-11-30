@@ -1,0 +1,663 @@
+import type { CardElement } from "chat";
+import { describe, expect, it } from "vitest";
+import type { QuestionActionEvent } from "../questions/actions";
+import {
+	alice,
+	fakeGitHubOperations,
+	fakeUsers,
+	forbidden,
+	mallory,
+	threadDatabase,
+} from "../questions/thread.test-helper";
+import type { CiGateResult, IssueWorkerResult } from "../results/types";
+import type {
+	ChatUser,
+	IssueThreadLink,
+	IssueThreadLookup,
+	RepoName,
+	RunWorkflow,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+	WorkflowRunConclusion,
+} from "../types";
+import { handleHandoverAction } from "./actions";
+import { handoverCard, parseHandoverAction } from "./card";
+import { ProgressDesk, type ProgressPost } from "./desk";
+import { ProgressReports } from "./reports";
+import { HandoverStore } from "./store";
+
+const repo: RepoName = "omni-stove/agent";
+const thread = "slack:C1:1.0";
+
+interface CardButton {
+	id: string;
+	label: string;
+	value?: string;
+}
+
+function walk(node: unknown, visit: (node: Record<string, unknown>) => void) {
+	if (typeof node !== "object" || node === null) {
+		return;
+	}
+	const record = node as Record<string, unknown>;
+	visit(record);
+	if (Array.isArray(record.children)) {
+		for (const child of record.children) {
+			walk(child, visit);
+		}
+	}
+}
+
+function buttons(card: CardElement): CardButton[] {
+	const found: CardButton[] = [];
+	walk(card, (node) => {
+		if (node.type === "button") {
+			found.push(node as unknown as CardButton);
+		}
+	});
+	return found;
+}
+
+function texts(card: CardElement): string {
+	const found: string[] = [];
+	walk(card, (node) => {
+		if (node.type === "text" && typeof node.content === "string") {
+			found.push(node.content);
+		}
+	});
+	return found.join("\n");
+}
+
+/** A lookup over fixed links: parent #3 with the given children. */
+function fakeLinks(links: IssueThreadLink[]): IssueThreadLookup {
+	return {
+		async link() {
+			throw new Error("not used in these tests");
+		},
+		async find(input) {
+			return (
+				links.find(
+					(entry) =>
+						entry.repo.toLowerCase() === input.repo.toLowerCase() &&
+						entry.issueNumber === input.issueNumber,
+				) ?? null
+			);
+		},
+		async children(input) {
+			return links.filter(
+				(entry) =>
+					entry.kind !== "parent" &&
+					entry.repo.toLowerCase() === input.repo.toLowerCase() &&
+					entry.parentIssueNumber === input.parentIssueNumber,
+			);
+		},
+	};
+}
+
+function link(issueNumber: number, kind: IssueThreadLink["kind"]) {
+	return {
+		repo,
+		issueNumber,
+		threadId: thread,
+		parentIssueNumber: kind === "parent" ? issueNumber : 3,
+		kind,
+	} satisfies IssueThreadLink;
+}
+
+/** Parent #3 with children #10 and #11 and the manual #12, all open on the fake GitHub. */
+function twoChildrenAndManual() {
+	const fake = fakeGitHubOperations();
+	for (const issue of [3, 10, 11, 12]) {
+		fake.issues.set(`${repo}#${issue}`, {
+			state: "open",
+			closeReason: null,
+			labels: [],
+		});
+	}
+	const run = threadDatabase();
+	let now = 1000;
+	const store = new HandoverStore(run, () => now++);
+	const desk = new ProgressDesk({
+		store,
+		reports: new ProgressReports(run, () => now++),
+		links: fakeLinks([
+			link(10, "child"),
+			link(11, "child"),
+			link(12, "manual"),
+		]),
+		users: fakeUsers(),
+		github: fake.github,
+	});
+	/** Closes `issue` on GitHub and delivers its `issues.closed`. */
+	const close = (issue: number, deliveryId = `close-${issue}`) => {
+		const held = fake.issues.get(`${repo}#${issue}`);
+		if (held !== undefined) {
+			held.state = "closed";
+			held.closeReason = "completed";
+		}
+		return desk.receiveGitHubEvent(link(issue, "child"), {
+			kind: "issue_closed",
+			deliveryId,
+			repo,
+			issueNumber: issue,
+			closeReason: "completed",
+		});
+	};
+	return { ...fake, run, store, desk, close };
+}
+
+const runUrl = `https://github.com/${repo}/actions/runs/777`;
+
+function workerResult(
+	fields: Partial<Omit<IssueWorkerResult, "mode" | "label">> = {},
+	jobResult: WorkflowResultEnvelope["job_result"] = "success",
+): WorkflowResultEnvelope {
+	return {
+		kind: "issue-worker",
+		repo,
+		run_id: "777",
+		run_url: runUrl,
+		job_result: jobResult,
+		result: {
+			mode: "implementation",
+			issue: 10,
+			label: "implementation",
+			...fields,
+		},
+	};
+}
+
+/** Child #10 and #11, the manual #12 and the parent #3 of {@link twoChildrenAndManual}. */
+const child10 = link(10, "child");
+const child11 = link(11, "child");
+const manual12 = link(12, "manual");
+const parent3 = link(3, "parent");
+
+/** What a desk returns for one Markdown message; `value` may be an asymmetric matcher. */
+function text(value: unknown) {
+	return [{ kind: "markdown", text: value }];
+}
+
+function ciGateResult(
+	result: CiGateResult | null,
+	jobResult: WorkflowResultEnvelope["job_result"] = "success",
+): WorkflowResultEnvelope {
+	return {
+		kind: "ci-gate",
+		repo,
+		run_id: "888",
+		run_url: `https://github.com/${repo}/actions/runs/888`,
+		job_result: jobResult,
+		result,
+	};
+}
+
+function completed(
+	conclusion: WorkflowRunConclusion,
+	runAttempt = 1,
+	workflow: RunWorkflow = "issue-worker",
+): Extract<ThreadGitHubEvent, { kind: "run_finished" }> {
+	return {
+		kind: "run_finished",
+		deliveryId: `completed-${runAttempt}`,
+		repo,
+		issueNumber: 10,
+		workflow,
+		runId: "777",
+		runAttempt,
+		runUrl,
+		conclusion,
+	};
+}
+
+function labeled(issue: number): ThreadGitHubEvent {
+	return {
+		kind: "issue_labeled",
+		deliveryId: `labeled-${issue}`,
+		repo,
+		issueNumber: issue,
+		label: "implementation",
+	};
+}
+
+const prLink = `[#10](https://github.com/${repo}/issues/10) の PR を作りました: [#110](https://github.com/${repo}/pull/110)`;
+
+function handoverOf(posts: ProgressPost[]) {
+	const found = posts.filter((post) => post.kind === "handover");
+	expect(found).toHaveLength(1);
+	const [post] = found;
+	if (post?.kind !== "handover") {
+		throw new Error("no handover post");
+	}
+	return post.handover;
+}
+
+/** Presses 「完了にする」 on `card` as `user` through the Chat SDK handler, and records what it did. */
+async function press(desk: ProgressDesk, card: CardElement, user: ChatUser) {
+	const [button] = buttons(card);
+	if (button === undefined) {
+		throw new Error("the card has no button");
+	}
+	const edits: CardElement[] = [];
+	const ephemerals: string[] = [];
+	const posts: string[] = [];
+	const event: QuestionActionEvent = {
+		actionId: button.id,
+		value: button.value,
+		user: { userId: user.userId },
+		threadId: thread,
+		messageId: "1.5",
+		adapter: {
+			name: "slack",
+			async editMessage(_threadId, _messageId, message) {
+				edits.push(message);
+			},
+		},
+		thread: {
+			async post(message) {
+				posts.push(message);
+			},
+			async postEphemeral(_user, message) {
+				ephemerals.push(message);
+			},
+		},
+	};
+	const handled = await handleHandoverAction(event, (payload, presser) =>
+		desk.press(payload, presser),
+	);
+	return { handled, edits, ephemerals, posts };
+}
+
+describe("ProgressDesk の result と workflow_run", () => {
+	it("result と completed のどちらが先でも、PR のリンクは1回だけ出る", async () => {
+		const resultFirst = twoChildrenAndManual().desk;
+		const pr = workerResult({ pr: 110 });
+		expect(resultFirst.receiveResult(child10, pr)).toEqual(text(prLink));
+		expect(
+			await resultFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
+		expect(resultFirst.receiveResult(child10, pr)).toEqual([]);
+
+		const completedFirst = twoChildrenAndManual().desk;
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
+		expect(completedFirst.receiveResult(child10, pr)).toEqual(text(prLink));
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
+	});
+
+	it("失敗は result と completed のどちらが先でも1回だけ、理由と run のリンクを付けて出る", async () => {
+		const failed = workerResult({}, "failure");
+		const resultFirst = twoChildrenAndManual().desk;
+		expect(resultFirst.receiveResult(child10, failed)).toEqual(
+			text(
+				[
+					`[#10](https://github.com/${repo}/issues/10) の実装（issue-worker）が止まりました。`,
+					"理由: run が失敗で終わりました。実行の記録で失敗した step を確かめてください",
+					`実行の記録: ${runUrl}`,
+				].join("\n"),
+			),
+		);
+		expect(
+			await resultFirst.receiveGitHubEvent(child10, completed("failure")),
+		).toEqual([]);
+
+		const completedFirst = twoChildrenAndManual().desk;
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
+		).toEqual(
+			text(expect.stringContaining("理由: run が時間切れで止まりました")),
+		);
+		expect(completedFirst.receiveResult(child10, failed)).toEqual([]);
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
+		).toEqual([]);
+	});
+
+	it("result が届かない失敗も completed から出し、planner の失敗も出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		const posts = await desk.receiveGitHubEvent(parent3, {
+			...completed("startup_failure", 1, "planner"),
+			issueNumber: 3,
+			runId: "555",
+		});
+		expect(posts).toEqual(
+			text(
+				expect.stringContaining(
+					`[#3](https://github.com/${repo}/issues/3) の計画（planner）が止まりました。`,
+				),
+			),
+		);
+	});
+
+	it("re-run で同じ run ID の後の attempt が失敗したら、もう一度出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		const finished = (attempt: number) =>
+			desk.receiveGitHubEvent(child10, completed("failure", attempt));
+		expect(await finished(1)).toHaveLength(1);
+		const failed = workerResult({}, "failure");
+		expect(desk.receiveResult(child10, failed)).toEqual([]);
+		expect(await finished(2)).toHaveLength(1);
+		expect(await finished(1)).toEqual([]);
+	});
+
+	it("re-run で PR ができたら、前の attempt が失敗していても PR のリンクを出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		await desk.receiveGitHubEvent(child10, completed("failure", 1));
+		const pr = workerResult({ pr: 110 });
+		expect(desk.receiveResult(child10, pr)).toEqual(text(prLink));
+		const rerun = completed("success", 2);
+		expect(await desk.receiveGitHubEvent(child10, rerun)).toEqual([]);
+	});
+
+	it("PR の無い成功は何も出さず、needs_decision は completed の失敗ごと出さない", async () => {
+		const { desk } = twoChildrenAndManual();
+		expect(desk.receiveResult(child10, workerResult())).toEqual([]);
+		const decision = workerResult({
+			pr: 110,
+			needs_decision: {
+				reason: "どちらにしますか",
+				options: [{ id: "a", label: "A", description: "" }],
+			},
+		});
+		expect(desk.receiveResult(child10, decision)).toEqual([]);
+		const failed = completed("failure");
+		expect(await desk.receiveGitHubEvent(child10, failed)).toEqual([]);
+	});
+
+	it("CI Gate は failed だけを1回出し、merged と autofix_given_up は出さない", () => {
+		const { desk } = twoChildrenAndManual();
+		const merged = ciGateResult({ pr: 110, outcome: "merged" });
+		expect(desk.receiveResult(child10, merged)).toEqual([]);
+		const gaveUp = ciGateResult({ pr: 110, outcome: "autofix_given_up" });
+		expect(desk.receiveResult(child10, gaveUp)).toEqual([]);
+
+		const failed = twoChildrenAndManual().desk;
+		const result = ciGateResult({ pr: 110, outcome: "failed" });
+		expect(failed.receiveResult(child10, result)).toEqual(
+			text(
+				[
+					`[#10](https://github.com/${repo}/issues/10) の CI Gate が止まりました。`,
+					"理由: レビューか CI が通りませんでした。PR を確かめてください",
+					`PR: [#110](https://github.com/${repo}/pull/110)`,
+					`実行の記録: https://github.com/${repo}/actions/runs/888`,
+				].join("\n"),
+			),
+		);
+		expect(failed.receiveResult(child11, result)).toEqual([]);
+	});
+});
+
+describe("ProgressDesk の merge とラベル", () => {
+	it("merge は PR ごとに1回だけ出し、完了の受け渡しは出さない", async () => {
+		const { desk } = twoChildrenAndManual();
+		const merged: ThreadGitHubEvent = {
+			kind: "pull_request_merged",
+			deliveryId: "merged-110",
+			repo,
+			issueNumber: 10,
+			prNumber: 110,
+			prUrl: `https://github.com/${repo}/pull/110`,
+		};
+		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual(
+			text(
+				`[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge しました。`,
+			),
+		);
+		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual([]);
+		expect(
+			await desk.receiveGitHubEvent(child11, { ...merged, issueNumber: 11 }),
+		).toEqual([]);
+	});
+
+	it("ほかの子が閉じた後に App が付けたラベルだけを、1回だけ着手できると出す", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const label = () => desk.receiveGitHubEvent(child11, labeled(11));
+		expect(await label()).toEqual([]);
+
+		const blocker = issues.get(`${repo}#10`);
+		if (blocker !== undefined) {
+			blocker.state = "closed";
+		}
+		expect(await label()).toEqual(
+			text(
+				`[#11](https://github.com/${repo}/issues/11) に着手できるようになりました。`,
+			),
+		);
+		expect(await label()).toEqual([]);
+	});
+
+	it("run のあった Issue の付け直し（判断の後の再開）と、manual と親へのラベルは出さない", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const closed = issues.get(`${repo}#10`);
+		if (closed !== undefined) {
+			closed.state = "closed";
+		}
+		desk.receiveResult(child11, { ...workerResult(), run_id: "999" });
+		expect(await desk.receiveGitHubEvent(child11, labeled(11))).toEqual([]);
+		expect(await desk.receiveGitHubEvent(manual12, labeled(12))).toEqual([]);
+		expect(await desk.receiveGitHubEvent(parent3, labeled(3))).toEqual([]);
+	});
+
+	it("ほかの子の状態を読めないときは何も出さず、後のラベルで出せる", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const label = () => desk.receiveGitHubEvent(child11, labeled(11));
+		const stored = issues.get(`${repo}#10`);
+		issues.delete(`${repo}#10`);
+		expect(await label()).toEqual([]);
+		if (stored !== undefined) {
+			issues.set(`${repo}#10`, { ...stored, state: "closed" });
+		}
+		expect(await label()).toHaveLength(1);
+	});
+});
+
+describe("ProgressDesk の完了の受け渡し", () => {
+	it("子2つと manual の依頼で、2つ目の子の issues.closed の後にだけ manual のリンクと「完了にする」が出る", async () => {
+		const { close } = twoChildrenAndManual();
+
+		expect(await close(10)).toEqual([]);
+
+		const handover = handoverOf(await close(11));
+		expect(handover).toMatchObject({
+			repo,
+			parentIssueNumber: 3,
+			manualIssueNumber: 12,
+			status: "offered",
+		});
+		const card = handoverCard(handover);
+		expect(texts(card)).toContain(`#12 https://github.com/${repo}/issues/12`);
+		expect(buttons(card).map((button) => button.label)).toEqual(["完了にする"]);
+	});
+
+	it("does not hand the same completion over twice", async () => {
+		const { close } = twoChildrenAndManual();
+		await close(10);
+		handoverOf(await close(11));
+
+		expect(await close(11, "redelivered")).toEqual([]);
+		expect(await close(10, "redelivered")).toEqual([]);
+	});
+
+	it("takes the closed child as closed even before GitHub shows it closed", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const closed = issues.get(`${repo}#10`);
+		if (closed !== undefined) {
+			closed.state = "closed";
+		}
+		const posts = await desk.receiveGitHubEvent(link(11, "child"), {
+			kind: "issue_closed",
+			deliveryId: "close-11",
+			repo,
+			issueNumber: 11,
+			closeReason: "completed",
+		});
+		expect(handoverOf(posts).manualIssueNumber).toBe(12);
+	});
+
+	it("says so when the children's states cannot be read, and hands over once they can", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const stored = issues.get(`${repo}#10`);
+		issues.delete(`${repo}#10`);
+		expect(await desk.issueClosed(link(11, "child"))).toEqual([
+			{
+				kind: "markdown",
+				text: expect.stringContaining(
+					"子 Issue がすべて閉じたかを確かめられませんでした",
+				),
+			},
+		]);
+
+		if (stored !== undefined) {
+			issues.set(`${repo}#10`, { ...stored, state: "closed" });
+		}
+		handoverOf(await desk.issueClosed(link(11, "child")));
+	});
+
+	it("refuses an unregistered presser, and closes the manual and then the parent issue for a registered one", async () => {
+		const { close, desk, calls, issues } = twoChildrenAndManual();
+		await close(10);
+		const card = handoverCard(handoverOf(await close(11)));
+
+		const refused = await press(desk, card, mallory);
+		expect(refused.handled).toBe(true);
+		expect(refused.ephemerals).toEqual([
+			"登録されていないため完了にできません。登録済みの人に、agent への登録を頼んでください",
+		]);
+		expect(refused.edits).toEqual([]);
+		expect(calls.filter((call) => call.method === "closeIssue")).toEqual([]);
+		expect(issues.get(`${repo}#12`)?.state).toBe("open");
+
+		const done = await press(desk, card, alice);
+		expect(
+			calls
+				.filter((call) => call.method === "closeIssue")
+				.map((call) => call.input),
+		).toEqual([
+			{ repo, issue: 12, reason: "completed" },
+			{ repo, issue: 3, reason: "completed" },
+		]);
+		expect(issues.get(`${repo}#12`)?.state).toBe("closed");
+		expect(issues.get(`${repo}#3`)?.state).toBe("closed");
+		const [edited] = done.edits;
+		if (edited === undefined) {
+			throw new Error("the card was not redrawn");
+		}
+		expect(buttons(edited)).toEqual([]);
+		expect(texts(edited)).toContain("完了にしました（<@U1>）");
+		expect(done.ephemerals).toEqual([]);
+
+		const again = await press(desk, card, alice);
+		expect(again.ephemerals).toEqual(["この依頼はもう完了しています"]);
+		expect(calls.filter((call) => call.method === "closeIssue")).toHaveLength(
+			2,
+		);
+	});
+
+	it("keeps the button when closing fails, and skips the issue already closed on retry", async () => {
+		const { close, desk, github, calls, store } = twoChildrenAndManual();
+		await close(10);
+		const handover = handoverOf(await close(11));
+		const card = handoverCard(handover);
+		const closeIssue = github.closeIssue.bind(github);
+		let failParent = true;
+		github.closeIssue = async (input) => {
+			if (input.issue === 3 && failParent) {
+				failParent = false;
+				calls.push({ method: "closeIssue", input });
+				throw forbidden();
+			}
+			return closeIssue(input);
+		};
+
+		const failed = await press(desk, card, alice);
+		expect(failed.posts).toEqual([
+			`${forbidden().reason}。もう一度「完了にする」を押してください`,
+		]);
+		expect(failed.edits).toHaveLength(1);
+		const [redrawn] = failed.edits;
+		if (redrawn === undefined) {
+			throw new Error("the card was not redrawn");
+		}
+		expect(buttons(redrawn).map((button) => button.label)).toEqual([
+			"完了にする",
+		]);
+		expect(store.find(handover.id)).toMatchObject({
+			status: "offered",
+			completedBy: null,
+		});
+
+		const retried = await press(desk, card, alice);
+		expect(retried.posts).toEqual([]);
+		expect(
+			calls
+				.filter((call) => call.method === "closeIssue")
+				.map((call) => (call.input as { issue: number }).issue),
+		).toEqual([12, 3, 3]);
+		expect(store.find(handover.id)?.status).toBe("completed");
+	});
+
+	it("rejects a card for a handover the thread does not have", async () => {
+		const { desk } = twoChildrenAndManual();
+		const stale = await desk.press({ handover: 99 }, alice);
+		expect(stale).toEqual({
+			kind: "rejected",
+			reason: "この完了の受け渡しはこのスレッドにありません",
+		});
+	});
+
+	it("completes a request without children once its parent issue is closed, with no button", async () => {
+		const fake = fakeGitHubOperations();
+		const run = threadDatabase();
+		const desk = new ProgressDesk({
+			store: new HandoverStore(run),
+			reports: new ProgressReports(run),
+			links: fakeLinks([]),
+			users: fakeUsers(),
+			github: fake.github,
+		});
+		const posts = await desk.receiveGitHubEvent(link(3, "parent"), {
+			kind: "issue_closed",
+			deliveryId: "close-3",
+			repo,
+			issueNumber: 3,
+			closeReason: "completed",
+		});
+		const handover = handoverOf(posts);
+		expect(handover).toMatchObject({
+			manualIssueNumber: null,
+			status: "completed",
+			completedBy: null,
+		});
+		const card = handoverCard(handover);
+		expect(buttons(card)).toEqual([]);
+		expect(texts(card)).toContain("この依頼は完了しました");
+		expect(fake.calls).toEqual([]);
+	});
+
+	it("hands nothing over for a manual issue or a parent issue that has children", async () => {
+		const { desk } = twoChildrenAndManual();
+		expect(await desk.issueClosed(link(12, "manual"))).toEqual([]);
+		expect(await desk.issueClosed(link(3, "parent"))).toEqual([]);
+	});
+});
+
+describe("parseHandoverAction", () => {
+	it("reads only 「完了にする」 with a well-formed value", () => {
+		expect(
+			parseHandoverAction("handover:complete", JSON.stringify({ handover: 4 })),
+		).toEqual({ handover: 4 });
+		expect(
+			parseHandoverAction("question:rest", JSON.stringify({ handover: 4 })),
+		).toBeNull();
+		expect(parseHandoverAction("handover:complete", "{")).toBeNull();
+		expect(
+			parseHandoverAction(
+				"handover:complete",
+				JSON.stringify({ handover: "4" }),
+			),
+		).toBeNull();
+	});
+});
