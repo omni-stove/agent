@@ -151,9 +151,7 @@ describe("NotionReferenceReader", () => {
 			blocks: [
 				{
 					...block("b1", true),
-					children: [
-						{ ...block("b1-1", true), children: [block("b1-1-1")] },
-					],
+					children: [{ ...block("b1-1", true), children: [block("b1-1-1")] }],
 				},
 				block("b2"),
 				block("b3"),
