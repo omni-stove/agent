@@ -354,17 +354,20 @@ export class GitHubClient implements GitHubOperations {
 		const issues: IssueRef[] = [];
 		let after: string | null = null;
 		do {
-			const data: ClosingIssuesData = await this.#graphql<ClosingIssuesData>(input.repo, {
-				operation,
-				query: CLOSING_ISSUES_QUERY,
-				variables: {
-					owner,
-					name,
-					number: input.pull,
-					first: CLOSING_ISSUES_PAGE_SIZE,
-					after,
+			const data: ClosingIssuesData = await this.#graphql<ClosingIssuesData>(
+				input.repo,
+				{
+					operation,
+					query: CLOSING_ISSUES_QUERY,
+					variables: {
+						owner,
+						name,
+						number: input.pull,
+						first: CLOSING_ISSUES_PAGE_SIZE,
+						after,
+					},
 				},
-			});
+			);
 			const references = data.repository?.pullRequest?.closingIssuesReferences;
 			if (references === undefined || references === null) {
 				throw new GitHubError(

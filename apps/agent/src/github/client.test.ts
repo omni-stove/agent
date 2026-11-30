@@ -605,7 +605,10 @@ describe("GitHubClient", () => {
 
 		it("1ページに収まらなければ続きのページも読む", async () => {
 			const { github, client, apiRequests } = setup({});
-			const closing = Array.from({ length: 101 }, (_, i) => `acme/app#${i + 1}`);
+			const closing = Array.from(
+				{ length: 101 },
+				(_, i) => `acme/app#${i + 1}`,
+			);
 			github.pulls.set("acme/app#12", { closingIssues: closing });
 			const issues = await client.listClosingIssues({
 				repo: "acme/app",
