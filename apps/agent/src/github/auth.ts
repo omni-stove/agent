@@ -172,6 +172,16 @@ export class InstallationTokens {
 		}
 	}
 
+	/**
+	 * Returns a JWT of the App itself, for the endpoints that act as the App rather than an installation
+	 * (`GET /app`). It lives 9 minutes; ask again rather than keeping it.
+	 *
+	 * @throws {GitHubError} If `AGENT_GH_APP_PRIVATE_KEY` is not a usable key.
+	 */
+	appJwt(): Promise<string> {
+		return this.#jwt();
+	}
+
 	#installationFor(repo: RepoName): Promise<number> {
 		const key = ownerKey(repo);
 		const cached = this.#installations.get(key);

@@ -808,3 +808,34 @@ describe("openParentIssue / replan", () => {
 		});
 	});
 });
+
+describe("GitHubClient.appBotLogin", () => {
+	it("App の JWT で GET /app を読み、slug の bot login を返して使い回す", async () => {
+		const { github, client } = setup({
+			"GET /app": { status: 200, body: { slug: "omni-stove-agent" } },
+		});
+		expect(await client.appBotLogin()).toBe("omni-stove-agent[bot]");
+		expect(await client.appBotLogin()).toBe("omni-stove-agent[bot]");
+		const reads = github.requests.filter((r) => r.path === "/app");
+		expect(reads).toHaveLength(1);
+		expect(reads[0].headers.Authorization).toMatch(/^Bearer /);
+	});
+
+	it("失敗は覚えず、次の呼び出しで読み直す", async () => {
+		const { github, client } = setup({
+			"GET /app": [
+				{ status: 500, body: { message: "boom" } },
+				{ status: 200, body: { slug: "omni-stove-agent" } },
+			],
+		});
+		await caught(client.appBotLogin());
+		expect(await client.appBotLogin()).toBe("omni-stove-agent[bot]");
+		expect(github.requests.filter((r) => r.path === "/app")).toHaveLength(2);
+	});
+
+	it("slug の無い応答は GitHubError にする", async () => {
+		const { client } = setup({ "GET /app": { status: 200, body: {} } });
+		const error = await caught(client.appBotLogin());
+		expect(error.reason).toContain("slug");
+	});
+});
