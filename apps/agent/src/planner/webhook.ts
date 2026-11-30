@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { D1ThreadDirectory } from "../conversation/thread-directory";
-import type { Env } from "../types";
-import { verifyWebhookSignature } from "../webhook-signature";
+import { D1IssueThreadLookup, filedIssueLinks } from "../notify/issue-links";
+import type { Env, RepoName } from "../types";
+import { readSignedJson } from "../webhook-signature";
 import type { PlannerWebhook } from "./types";
 import { parsePlannerWebhook } from "./validate";
 
@@ -22,13 +23,14 @@ export interface PlannerResultReceiver {
  *
  * It checks `X-Planner-Signature: sha256=<hex HMAC-SHA256 of the raw body, keyed with AGENT_WEBHOOK_SECRET>`,
  * then the body against planner-webhook.schema.json, looks up the thread linked to `repo`#`issue` in D1's
- * `threads`, and passes the body to `receiverFor(env).receive`. Responses, all JSON:
+ * `threads`, records the `filed` children and manual issue in `issue_links` under that thread, and passes the
+ * body to `receiverFor(env).receive`. Responses, all JSON:
  *
  * - 200 `{ status: "delivered" }`: the thread's Agent took it.
  * - 200 `{ status: "ignored" }`: no thread has this issue, e.g. a parent issue made by hand. The planner
  *   must not retry these, hence not 404.
  * - 401: the signature is missing or wrong. 400: the body is not JSON or does not match the schema, with
- *   the violations in `errors`. 500: `AGENT_WEBHOOK_SECRET` is unset, or the delivery failed.
+ *   the violations in `errors`. 500: `AGENT_WEBHOOK_SECRET` is unset, or recording or the delivery failed.
  *
  * Mount it on the Worker's app with `app.route("/", plannerWebhook(receiverFor))`.
  */
@@ -46,28 +48,15 @@ export function plannerWebhook(
 			);
 			return c.json({ error: "the planner webhook is not configured" }, 500);
 		}
-		// The signature covers the bytes as sent, so the body is read raw and only parsed once it is verified.
-		const body = new Uint8Array(await c.req.arrayBuffer());
-		const verified = await verifyWebhookSignature({
+		const body = await readSignedJson({
+			request: c.req.raw,
 			secret,
-			signature: c.req.header("X-Planner-Signature"),
-			body,
+			header: "X-Planner-Signature",
 		});
-		if (!verified) {
-			return c.json({ error: "missing or invalid X-Planner-Signature" }, 401);
+		if (!body.ok) {
+			return c.json({ error: body.error }, body.status);
 		}
-
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(
-				new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-					body,
-				),
-			);
-		} catch {
-			return c.json({ error: "the body is not UTF-8 JSON" }, 400);
-		}
-		const result = parsePlannerWebhook(parsed);
+		const result = parsePlannerWebhook(body.value);
 		if (!result.ok) {
 			return c.json(
 				{
@@ -86,6 +75,22 @@ export function plannerWebhook(
 		if (threadId === null) {
 			console.info(`planner webhook for ${repo}#${issue}: no thread, ignored`);
 			return c.json({ status: "ignored" });
+		}
+		// Linked before the thread hears of the plan, so that a child's notification arriving right after
+		// already finds its thread.
+		try {
+			await new D1IssueThreadLookup(c.env.DB).link({
+				threadId,
+				repo: repo as RepoName,
+				parentIssueNumber: issue,
+				issues: filedIssueLinks(result.webhook),
+			});
+		} catch (error) {
+			console.error(
+				`planner webhook for ${repo}#${issue}: linking the filed issues to ${threadId} failed`,
+				error,
+			);
+			return c.json({ error: "the filed issues could not be recorded" }, 500);
 		}
 		try {
 			await receiverFor(c.env).receive(threadId, result.webhook);
