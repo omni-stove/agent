@@ -1,0 +1,262 @@
+import { describe, expect, it } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
+import type { ChatUser, Env } from "../types";
+import {
+	checkRegistered,
+	NOT_REGISTERED_REASON,
+	registerUser,
+	unregisterUser,
+} from "./access";
+import {
+	D1UserRegistry,
+	parseGitHubLogin,
+	parseInitialUsers,
+	userRegistryFor,
+} from "./registry";
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
+const NOT_FOUND = "そのユーザーは登録されていません";
+
+function setup(initialUsers = "slack:U0ALICE=alice-gh") {
+	const { db, sqlite } = fakeD1();
+	let time = 1_000;
+	const users = new D1UserRegistry({
+		db,
+		initialUsers: parseInitialUsers(initialUsers),
+		now: () => time++,
+	});
+	const count = () =>
+		Number(sqlite.prepare("SELECT count(*) AS n FROM user_links").get()?.n);
+	return { db, sqlite, users, count };
+}
+
+describe("parseInitialUsers", () => {
+	it("カンマ区切りの platform:userId=login を読み、前後の空白と @ を許す", () => {
+		expect(
+			parseInitialUsers(" slack:U012AB3CD=octocat , slack:U045=@hu-bot,"),
+		).toEqual([
+			{ platform: "slack", userId: "U012AB3CD", githubLogin: "octocat" },
+			{ platform: "slack", userId: "U045", githubLogin: "hu-bot" },
+		]);
+		expect(parseInitialUsers("")).toEqual([]);
+	});
+
+	const invalid = [
+		"U012AB3CD=octocat",
+		"slack:U012AB3CD",
+		"teams:U012AB3CD=octocat",
+		"slack:U01 2=octocat",
+		"slack:U012AB3CD=-octocat",
+		"slack:U012AB3CD=octo--cat",
+		"slack:U1=a:b",
+	];
+	it.each(invalid)("形の違う %s は、その項目を挙げて拒む", (entry) => {
+		expect(() => parseInitialUsers(`slack:U9=ok,${entry}`)).toThrow(
+			JSON.stringify(entry),
+		);
+	});
+
+	it("同じユーザーを2回挙げたら拒む", () => {
+		expect(() => parseInitialUsers("slack:U1=a,slack:U1=b")).toThrow(
+			/slack:U1 more than once/,
+		);
+	});
+
+	it("D1 の1文で入れられる数を超えたら拒む", () => {
+		const entries = (n: number) =>
+			Array.from({ length: n }, (_, i) => `slack:U${i}=user${i}`).join(",");
+		expect(parseInitialUsers(entries(33))).toHaveLength(33);
+		expect(() => parseInitialUsers(entries(34))).toThrow(/at most 33/);
+	});
+});
+
+describe("parseGitHubLogin", () => {
+	it("GitHub の login の規則に従う", () => {
+		expect(parseGitHubLogin(" @Octo-Cat ")).toBe("Octo-Cat");
+		expect(parseGitHubLogin("a".repeat(39))).toBe("a".repeat(39));
+		for (const bad of ["", "a".repeat(40), "octo_cat", "cat-", "a b"]) {
+			expect(parseGitHubLogin(bad)).toBeNull();
+		}
+	});
+});
+
+describe("D1UserRegistry", () => {
+	it("誰も登録されていなければ、最初の操作の前に INITIAL_USERS の人を登録者なしで入れる", async () => {
+		const { users } = setup("slack:U0ALICE=alice-gh,slack:U0BOB=bob-gh");
+		await expect(users.find(alice)).resolves.toEqual({
+			...alice,
+			githubLogin: "alice-gh",
+			registeredBy: null,
+			createdAt: 1_000,
+		});
+		await expect(users.find(bob)).resolves.toMatchObject({
+			githubLogin: "bob-gh",
+		});
+	});
+
+	it("既に誰かが登録されていれば INITIAL_USERS は入れない", async () => {
+		const { db, sqlite } = fakeD1();
+		sqlite.exec(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U0CAROL', 'carol-gh', 0)",
+		);
+		const users = new D1UserRegistry({
+			db,
+			initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
+		});
+		await expect(users.find(alice)).resolves.toBeNull();
+		await expect(users.find(carol)).resolves.not.toBeNull();
+	});
+
+	it("INITIAL_USERS を入れるのはインスタンスごとに1回だけ", async () => {
+		const { users, sqlite } = setup();
+		await users.find(alice);
+		sqlite.exec("DELETE FROM user_links");
+		await expect(users.find(alice)).resolves.toBeNull();
+	});
+
+	it("登録者と登録日時を残し、login を変えても最初の登録者と日時は変えない", async () => {
+		const { users } = setup();
+		const registered = await users.register({
+			user: bob,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+		expect(registered).toEqual({
+			...bob,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+			createdAt: 1_001,
+		});
+		await users.register({ user: carol, githubLogin: "c", registeredBy: bob });
+		const changed = await users.register({
+			user: bob,
+			githubLogin: "bob-new",
+			registeredBy: carol,
+		});
+		expect(changed).toEqual({ ...registered, githubLogin: "bob-new" });
+	});
+
+	it("登録されていない人を登録者にした書き込みは拒み、何も残さない", async () => {
+		const { users, count } = setup();
+		await expect(
+			users.register({ user: carol, githubLogin: "c", registeredBy: bob }),
+		).rejects.toThrow(/slack:U0BOB is not registered/);
+		expect(count()).toBe(1);
+	});
+
+	it("登録を解除し、登録されていなければ false を返す", async () => {
+		const { users } = setup();
+		await users.register({ user: bob, githubLogin: "b", registeredBy: alice });
+		await expect(users.unregister(bob)).resolves.toBe(true);
+		await expect(users.unregister(bob)).resolves.toBe(false);
+		await expect(users.find(bob)).resolves.toBeNull();
+	});
+
+	it("ユーザー ID はプラットフォームの中でだけ区別する", async () => {
+		const { users } = setup();
+		const other = { platform: "teams", userId: alice.userId } as never;
+		await expect(users.find(other)).resolves.toBeNull();
+	});
+});
+
+describe("userRegistryFor", () => {
+	it("同じ DB と INITIAL_USERS には同じインスタンスを返し、壊れた INITIAL_USERS は使う前に拒む", () => {
+		const { db } = fakeD1();
+		const env = { DB: db, INITIAL_USERS: "slack:U1=a" } as Env;
+		expect(userRegistryFor(env)).toBe(userRegistryFor({ ...env }));
+		expect(() => userRegistryFor({ ...env, INITIAL_USERS: "U1=a" })).toThrow(
+			/INITIAL_USERS entry/,
+		);
+	});
+});
+
+describe("登録の可否", () => {
+	it("INITIAL_USERS の人は別の人を登録でき、登録された人も依頼や登録ができる", async () => {
+		const { users } = setup();
+		await expect(checkRegistered(users, alice)).resolves.toMatchObject({
+			ok: true,
+			user: { githubLogin: "alice-gh" },
+		});
+		await expect(
+			registerUser(users, { actor: alice, user: bob, githubLogin: "@bob-gh" }),
+		).resolves.toMatchObject({
+			ok: true,
+			user: { ...bob, githubLogin: "bob-gh", registeredBy: alice },
+			previousLogin: null,
+		});
+		await expect(checkRegistered(users, bob)).resolves.toMatchObject({
+			ok: true,
+		});
+		await expect(
+			registerUser(users, { actor: bob, user: carol, githubLogin: "carol" }),
+		).resolves.toMatchObject({ ok: true });
+	});
+
+	it("未登録の人は依頼も登録もできず、登録を頼むよう理由を返す", async () => {
+		const { users, count } = setup();
+		await expect(checkRegistered(users, bob)).resolves.toEqual({
+			ok: false,
+			reason: NOT_REGISTERED_REASON,
+		});
+		await expect(
+			registerUser(users, { actor: bob, user: carol, githubLogin: "carol" }),
+		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+		await expect(
+			registerUser(users, { actor: bob, user: bob, githubLogin: "bob" }),
+		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+		await expect(
+			unregisterUser(users, { actor: bob, user: alice }),
+		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+		expect(NOT_REGISTERED_REASON).toMatch(/登録済みの人に登録を頼んで/);
+		expect(count()).toBe(1);
+	});
+
+	it("登録済みの人を登録し直すと login が変わり、前の login を返す", async () => {
+		const { users } = setup();
+		await registerUser(users, { actor: alice, user: bob, githubLogin: "old" });
+		await expect(
+			registerUser(users, { actor: alice, user: bob, githubLogin: "new" }),
+		).resolves.toMatchObject({
+			ok: true,
+			user: { githubLogin: "new" },
+			previousLogin: "old",
+		});
+	});
+
+	it("GitHub の login として正しくなければ登録しない", async () => {
+		const { users, count } = setup();
+		const result = await registerUser(users, {
+			actor: alice,
+			user: bob,
+			githubLogin: "bob gh",
+		});
+		expect(result).toMatchObject({ ok: false });
+		expect(!result.ok && result.reason).toMatch(/GitHub のユーザー名/);
+		expect(count()).toBe(1);
+	});
+
+	it("登録済みの人は別の人の登録を解除でき、解除された人はもう依頼できない", async () => {
+		const { users } = setup();
+		await registerUser(users, { actor: alice, user: bob, githubLogin: "bob" });
+		await expect(
+			unregisterUser(users, { actor: alice, user: bob }),
+		).resolves.toMatchObject({ ok: true, user: { githubLogin: "bob" } });
+		await expect(checkRegistered(users, bob)).resolves.toMatchObject({
+			ok: false,
+		});
+		await expect(
+			unregisterUser(users, { actor: alice, user: bob }),
+		).resolves.toEqual({ ok: false, reason: NOT_FOUND });
+	});
+
+	it("自分の登録は解除できない", async () => {
+		const { users } = setup();
+		const result = await unregisterUser(users, { actor: alice, user: alice });
+		expect(result).toMatchObject({ ok: false });
+		await expect(checkRegistered(users, alice)).resolves.toMatchObject({
+			ok: true,
+		});
+	});
+});

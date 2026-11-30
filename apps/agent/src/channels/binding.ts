@@ -1,0 +1,160 @@
+import type {
+	ChannelsConfig,
+	ChatUser,
+	GitHubOperations,
+	RepoName,
+	UserRegistry,
+} from "../types";
+import { checkRegistered, type Outcome } from "../users/access";
+import { isPlatformId } from "../users/registry";
+import {
+	type ChatChannel,
+	channelKey,
+	parseRepoName,
+	validateChannelsConfig,
+} from "./resolver";
+
+/** Where the channel bindings live: this repo's apps/agent/config/channels.json on `main`. */
+export const CHANNELS_FILE = {
+	repo: "omni-stove/agent",
+	base: "main",
+	path: "apps/agent/config/channels.json",
+} as const satisfies { repo: RepoName; base: string; path: string };
+
+/**
+ * Formats the bindings as channels.json is kept: one binding per line, so that binding a channel adds one line.
+ *
+ * The output is what Biome's formatter leaves as it is (biome.json raises the line width for this file).
+ */
+export function formatChannelsConfig(config: ChannelsConfig): string {
+	if (config.channels.length === 0) {
+		return '{\n\t"channels": []\n}\n';
+	}
+	const lines = config.channels.map(
+		({ platform, channelId, repo }) =>
+			`\t\t{ "platform": ${JSON.stringify(platform)}, "channelId": ${JSON.stringify(channelId)}, "repo": ${JSON.stringify(repo)} }`,
+	);
+	return `{\n\t"channels": [\n${lines.join(",\n")}\n\t]\n}\n`;
+}
+
+/**
+ * Returns `config` with `channel` bound to `repo`: an existing binding of the channel is replaced in place,
+ * otherwise the binding is appended.
+ *
+ * @returns The new config and the repo the channel was bound to before (`null` if it was not).
+ */
+export function bindChannel(
+	config: ChannelsConfig,
+	channel: ChatChannel,
+	repo: RepoName,
+): { config: ChannelsConfig; previous: RepoName | null } {
+	const key = channelKey(channel);
+	const binding = { ...channel, repo };
+	const index = config.channels.findIndex((b) => channelKey(b) === key);
+	if (index === -1) {
+		return {
+			config: { ...config, channels: [...config.channels, binding] },
+			previous: null,
+		};
+	}
+	const channels = config.channels.with(index, binding);
+	return {
+		config: { ...config, channels },
+		previous: config.channels[index].repo as RepoName,
+	};
+}
+
+/**
+ * Opens a pull request, as the agent App, that binds `channel` to `repo` in {@link CHANNELS_FILE}. The binding
+ * takes effect once the pull request is merged and the Worker deployed.
+ *
+ * The file is read from GitHub rather than taken from the bundled copy, so bindings merged but not yet deployed
+ * are kept.
+ *
+ * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
+ * @param input `actor` is the user asking; `repo` as they typed it (`owner/name` or its github.com URL).
+ * @returns The pull request, or a reason: the actor is not registered, the repo is not valid, or the channel is
+ *   already bound to it on `main`.
+ * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
+ * @throws {Error} If channels.json on `main` is not valid JSON or not valid bindings.
+ */
+export async function requestChannelBinding(
+	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
+	input: { actor: ChatUser; channel: ChatChannel; repo: string },
+): Promise<
+	Outcome<{ url: string; number: number; previous: RepoName | null }>
+> {
+	const actor = await checkRegistered(deps.users, input.actor);
+	if (!actor.ok) {
+		return actor;
+	}
+	const repo = parseRepoName(input.repo);
+	if (repo === null) {
+		return {
+			ok: false,
+			reason: `${JSON.stringify(input.repo)} は repo として読めませんでした。owner/name の形で指定してください`,
+		};
+	}
+	if (!isPlatformId(input.channel.channelId)) {
+		throw new Error(
+			`channel ID ${JSON.stringify(input.channel.channelId)} cannot be written to channels.json`,
+		);
+	}
+	const text = await deps.github.readFile({
+		repo: CHANNELS_FILE.repo,
+		path: CHANNELS_FILE.path,
+		ref: CHANNELS_FILE.base,
+	});
+	const current = parseChannelsFile(text);
+	const { config, previous } = bindChannel(current, input.channel, repo);
+	if (previous === repo) {
+		return {
+			ok: false,
+			reason: `このチャンネルは設定ファイルで既に ${repo} に紐付いています。まだ効いていなければ、デプロイの後に効きます`,
+		};
+	}
+	const channel = channelKey(input.channel);
+	const title =
+		previous === null
+			? `チャンネル ${channel} を ${repo} に紐付ける`
+			: `チャンネル ${channel} の紐付けを ${previous} から ${repo} に変える`;
+	const now = (deps.now ?? Date.now)();
+	const branchChannel = channel.replace(/[^A-Za-z0-9_-]/g, "-");
+	const pull = await deps.github.openPullRequest({
+		repo: CHANNELS_FILE.repo,
+		base: CHANNELS_FILE.base,
+		branch: `agent/bind-channel-${branchChannel}-${now.toString(36)}`,
+		commitMessage: title,
+		title,
+		body: [
+			`${actor.user.githubLogin} さんの依頼で、チャンネル ${channel} の依頼の起票先を ${repo} にします。`,
+			"",
+			"merge して Worker をデプロイした後から効きます。",
+			"",
+		].join("\n"),
+		files: [
+			{ path: CHANNELS_FILE.path, content: formatChannelsConfig(config) },
+		],
+	});
+	return { ok: true, url: pull.url, number: pull.number, previous };
+}
+
+function parseChannelsFile(text: string): ChannelsConfig {
+	let value: unknown;
+	try {
+		value = JSON.parse(text);
+	} catch (cause) {
+		throw new Error(
+			`${CHANNELS_FILE.path} on ${CHANNELS_FILE.base} is not valid JSON`,
+			{ cause },
+		);
+	}
+	try {
+		return validateChannelsConfig(value);
+	} catch (cause) {
+		throw new Error(
+			`${CHANNELS_FILE.path} on ${CHANNELS_FILE.base} has invalid bindings`,
+			{ cause },
+		);
+	}
+}
