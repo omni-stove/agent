@@ -394,6 +394,167 @@ describe("GitHubClient", () => {
 			expect(directory.reason).toMatch(/ファイルでない/);
 		});
 	});
+
+	describe("getWorkflowRun", () => {
+		it("run の状態と結果と URL を返す", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.runs.set("acme/app/123", {
+				status: "completed",
+				conclusion: "failure",
+			});
+			await expect(
+				client.getWorkflowRun({ repo: "acme/app", runId: "123" }),
+			).resolves.toEqual({
+				repo: "acme/app",
+				runId: "123",
+				status: "completed",
+				conclusion: "failure",
+				url: "https://github.com/acme/app/actions/runs/123",
+			});
+			expect(apiRequests()).toEqual([
+				{ method: "GET", path: "/repos/acme/app/actions/runs/123" },
+			]);
+		});
+
+		it("終わっていない run の結果は、前の試行のものが返っても null にする", async () => {
+			const { github, client } = setup({});
+			github.runs.set("acme/app/123", {
+				status: "in_progress",
+				conclusion: "success",
+			});
+			await expect(
+				client.getWorkflowRun({ repo: "acme/app", runId: "123" }),
+			).resolves.toMatchObject({ status: "in_progress", conclusion: null });
+		});
+
+		it("run が無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.getWorkflowRun({ repo: "acme/app", runId: "9" }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^run 9 の状態の取得に失敗しました: /);
+		});
+
+		it("数字でない run ID は GitHub に送らずに失敗する", async () => {
+			const { client, apiRequests } = setup({});
+			const error = await caught(
+				client.getWorkflowRun({ repo: "acme/app", runId: "../../issues/1" }),
+			);
+			expect(error.status).toBeNull();
+			expect(error.reason).toMatch(/run ID が数字ではありません/);
+			expect(apiRequests()).toEqual([]);
+		});
+	});
+
+	describe("getIssue", () => {
+		it("開いている Issue の状態とラベルを返す", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: "reopened",
+				labels: ["implementation", "needs review"],
+			});
+			await expect(
+				client.getIssue({ repo: "acme/app", issue: 3 }),
+			).resolves.toEqual({
+				repo: "acme/app",
+				number: 3,
+				state: "open",
+				closeReason: null,
+				labels: ["implementation", "needs review"],
+				url: "https://github.com/acme/app/issues/3",
+			});
+			expect(apiRequests()).toEqual([
+				{ method: "GET", path: "/repos/acme/app/issues/3" },
+			]);
+		});
+
+		it("閉じた Issue は閉じた理由を返し、GitHub が理由を持たなければ null にする", async () => {
+			const { github, client } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "closed",
+				state_reason: "not_planned",
+				labels: [],
+			});
+			github.issues.set("acme/app#4", {
+				state: "closed",
+				state_reason: null,
+				labels: [],
+			});
+			await expect(
+				client.getIssue({ repo: "acme/app", issue: 3 }),
+			).resolves.toMatchObject({ state: "closed", closeReason: "not_planned" });
+			await expect(
+				client.getIssue({ repo: "acme/app", issue: 4 }),
+			).resolves.toMatchObject({ state: "closed", closeReason: null });
+		});
+
+		it("Issue が無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.getIssue({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^#99 の状態の取得に失敗しました: /);
+		});
+	});
+
+	describe("closeIssue", () => {
+		it("既定では完了として閉じる", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			await client.closeIssue({ repo: "acme/app", issue: 3 });
+			expect(apiRequests()).toEqual([
+				{
+					method: "PATCH",
+					path: "/repos/acme/app/issues/3",
+					body: { state: "closed", state_reason: "completed" },
+				},
+			]);
+			await expect(
+				client.getIssue({ repo: "acme/app", issue: 3 }),
+			).resolves.toMatchObject({ state: "closed", closeReason: "completed" });
+		});
+
+		it("理由を指定して閉じる", async () => {
+			const { github, client } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			await client.closeIssue({
+				repo: "acme/app",
+				issue: 3,
+				reason: "not_planned",
+			});
+			expect(github.issues.get("acme/app#3")).toMatchObject({
+				state: "closed",
+				state_reason: "not_planned",
+			});
+		});
+
+		it("閉じられなければ GitHub の理由を付けて失敗する", async () => {
+			const { client } = setup({
+				"PATCH /repos/acme/app/issues/3": {
+					status: 403,
+					body: { message: "Resource not accessible by integration" },
+				},
+			});
+			const error = await caught(
+				client.closeIssue({ repo: "acme/app", issue: 3 }),
+			);
+			expect(error.status).toBe(403);
+			expect(error.reason).toBe(
+				"#3 のクローズに失敗しました: agent の GitHub App にこの操作の権限がありません（GitHub: Resource not accessible by integration）",
+			);
+		});
+	});
 });
 
 describe("openParentIssue / replan", () => {

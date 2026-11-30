@@ -18,6 +18,19 @@ export interface FakeResponse {
 	headers?: Record<string, string>;
 }
 
+/** An issue the fake GitHub holds, in the shape of GitHub's REST API. */
+export interface FakeIssue {
+	state: "open" | "closed";
+	state_reason: string | null;
+	labels: string[];
+}
+
+/** A workflow run the fake GitHub holds, in the shape of GitHub's REST API. */
+export interface FakeRun {
+	status: string;
+	conclusion: string | null;
+}
+
 export const API_URL = "https://github.test";
 
 /**
@@ -26,6 +39,10 @@ export const API_URL = "https://github.test";
  * App authentication is answered by default (installation 7, token `ghs_1`, `ghs_2`, … valid for an hour
  * from `now()`), so tests only list the endpoints they exercise. A route may be a list, answered in order and
  * then repeating its last entry.
+ *
+ * Requests no route matches are also answered from `issues` (keyed `owner/name#number`; `GET` and `PATCH` of
+ * an issue) and `runs` (keyed `owner/name/runId`; `GET` of a run), which tests fill and inspect. A `PATCH`
+ * changes the held issue as GitHub would.
  */
 export function fakeGitHub(
 	routes: Record<string, FakeResponse | FakeResponse[]>,
@@ -33,6 +50,8 @@ export function fakeGitHub(
 ) {
 	const requests: RecordedRequest[] = [];
 	const served = new Map<string, number>();
+	const issues = new Map<string, FakeIssue>();
+	const runs = new Map<string, FakeRun>();
 	let tokens = 0;
 	const fetch: Fetch = async (input, init) => {
 		const path = input.slice(API_URL.length);
@@ -68,9 +87,57 @@ export function fakeGitHub(
 				},
 			});
 		}
+		const issuePath = /^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(path);
+		const issue =
+			issuePath === null
+				? undefined
+				: issues.get(`${issuePath[1]}#${issuePath[2]}`);
+		if (issuePath !== null && issue !== undefined) {
+			if (method === "PATCH") {
+				const body = JSON.parse(String(init.body)) as {
+					state?: "open" | "closed";
+					state_reason?: string | null;
+				};
+				if (body.state !== undefined) {
+					issue.state = body.state;
+					issue.state_reason =
+						body.state === "closed"
+							? (body.state_reason ?? "completed")
+							: "reopened";
+				}
+			}
+			if (method === "GET" || method === "PATCH") {
+				return respond({
+					status: 200,
+					body: {
+						number: Number(issuePath[2]),
+						html_url: `https://github.com/${issuePath[1]}/issues/${issuePath[2]}`,
+						state: issue.state,
+						state_reason: issue.state_reason,
+						labels: issue.labels.map((name) => ({ name })),
+					},
+				});
+			}
+		}
+		const runPath = /^\/repos\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)$/.exec(
+			path,
+		);
+		const run =
+			runPath === null ? undefined : runs.get(`${runPath[1]}/${runPath[2]}`);
+		if (runPath !== null && run !== undefined && method === "GET") {
+			return respond({
+				status: 200,
+				body: {
+					id: Number(runPath[2]),
+					html_url: `https://github.com/${runPath[1]}/actions/runs/${runPath[2]}`,
+					status: run.status,
+					conclusion: run.conclusion,
+				},
+			});
+		}
 		return respond({ status: 404, body: { message: "Not Found" } });
 	};
-	return { fetch, requests };
+	return { fetch, requests, issues, runs };
 }
 
 function respond(response: FakeResponse): Response {

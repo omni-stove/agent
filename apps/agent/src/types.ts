@@ -101,6 +101,69 @@ export interface GitHubOperations {
 		path: string;
 		ref: string;
 	}): Promise<string>;
+	/** Returns where a GitHub Actions run is and, once completed, how it ended. `runId` is its numeric ID. */
+	getWorkflowRun(input: {
+		repo: RepoName;
+		runId: string;
+	}): Promise<WorkflowRunState>;
+	/** Returns whether an issue is open or closed, why it was closed, and its labels. */
+	getIssue(input: { repo: RepoName; issue: number }): Promise<IssueState>;
+	/**
+	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
+	 * error; its close reason is then replaced.
+	 */
+	closeIssue(input: {
+		repo: RepoName;
+		issue: number;
+		reason?: IssueCloseReason;
+	}): Promise<void>;
+}
+
+/** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
+export type WorkflowRunStatus =
+	| "requested"
+	| "queued"
+	| "pending"
+	| "waiting"
+	| "in_progress"
+	| "completed";
+
+/** How a completed workflow run ended, as GitHub reports it. */
+export type WorkflowRunConclusion =
+	| "success"
+	| "failure"
+	| "cancelled"
+	| "skipped"
+	| "neutral"
+	| "timed_out"
+	| "action_required"
+	| "stale"
+	| "startup_failure";
+
+/** A GitHub Actions run, as read by {@link GitHubOperations.getWorkflowRun}. */
+export interface WorkflowRunState {
+	repo: RepoName;
+	runId: string;
+	status: WorkflowRunStatus;
+	/** `null` until `status` is `completed`. */
+	conclusion: WorkflowRunConclusion | null;
+	/** The run's page on github.com. */
+	url: string;
+}
+
+/** Why an issue was closed. */
+export type IssueCloseReason = "completed" | "not_planned" | "duplicate";
+
+/** An issue's state, as read by {@link GitHubOperations.getIssue}. */
+export interface IssueState {
+	repo: RepoName;
+	number: number;
+	state: "open" | "closed";
+	/** `null` while open, and for issues closed before GitHub recorded reasons. */
+	closeReason: IssueCloseReason | null;
+	/** Label names. */
+	labels: string[];
+	url: string;
 }
 
 /** A user seeded from the `INITIAL_USERS` secret. */

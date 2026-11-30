@@ -1,4 +1,14 @@
-import type { Env, GitHubOperations, IssueRef, RepoName } from "../types";
+import type {
+	Env,
+	GitHubOperations,
+	IssueCloseReason,
+	IssueRef,
+	IssueState,
+	RepoName,
+	WorkflowRunConclusion,
+	WorkflowRunState,
+	WorkflowRunStatus,
+} from "../types";
 import { InstallationTokens, repoPath } from "./auth";
 import { errorFromResponse, GitHubError } from "./errors";
 import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
@@ -250,6 +260,86 @@ export class GitHubClient implements GitHubOperations {
 		return new TextDecoder().decode(bytes);
 	}
 
+	async getWorkflowRun(input: {
+		repo: RepoName;
+		runId: string;
+	}): Promise<WorkflowRunState> {
+		const operation = `run ${input.runId} の状態の取得`;
+		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}`;
+		// The run ID comes from notifications and goes into the path, where `..` or `/` would reach another
+		// endpoint; escaping does not help, as fetch still resolves `..`.
+		if (!/^[1-9][0-9]*$/.test(input.runId)) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: run ID が数字ではありません`,
+				null,
+				`GET ${path} → not sent: run ID is not numeric`,
+			);
+		}
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path,
+		});
+		const run = (await response.json()) as {
+			status: WorkflowRunStatus | null;
+			conclusion: WorkflowRunConclusion | null;
+			html_url: string;
+		};
+		// GitHub's schema lets `status` be null; such a run has not started, so it is read as waiting.
+		const status = run.status ?? "queued";
+		return {
+			repo: input.repo,
+			runId: input.runId,
+			status,
+			// GitHub may still report the conclusion of an earlier attempt while a re-run is in progress.
+			conclusion: status === "completed" ? run.conclusion : null,
+			url: run.html_url,
+		};
+	}
+
+	async getIssue(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<IssueState> {
+		const response = await this.#send(input.repo, {
+			operation: `#${input.issue} の状態の取得`,
+			method: "GET",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
+		});
+		const issue = (await response.json()) as {
+			number: number;
+			html_url: string;
+			state: "open" | "closed";
+			state_reason?: string | null;
+			labels: (string | { name?: string })[];
+		};
+		return {
+			repo: input.repo,
+			number: issue.number,
+			state: issue.state,
+			closeReason:
+				issue.state === "closed" ? closeReasonOf(issue.state_reason) : null,
+			labels: issue.labels
+				.map((label) => (typeof label === "string" ? label : label.name))
+				.filter((name): name is string => typeof name === "string"),
+			url: issue.html_url,
+		};
+	}
+
+	async closeIssue(input: {
+		repo: RepoName;
+		issue: number;
+		reason?: IssueCloseReason;
+	}): Promise<void> {
+		await this.#send(input.repo, {
+			operation: `#${input.issue} のクローズ`,
+			method: "PATCH",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
+			body: { state: "closed", state_reason: input.reason ?? "completed" },
+		});
+	}
+
 	async #send(
 		repo: RepoName,
 		request: {
@@ -293,6 +383,16 @@ export function gitHubClientFor(env: Env): GitHubClient {
 		clients.set(key, client);
 	}
 	return client;
+}
+
+function closeReasonOf(
+	reason: string | null | undefined,
+): IssueCloseReason | null {
+	return reason === "completed" ||
+		reason === "not_planned" ||
+		reason === "duplicate"
+		? reason
+		: null;
 }
 
 // A branch name keeps its slashes in the ref path (`heads/agent/x`), but each segment is escaped.
