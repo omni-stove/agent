@@ -1,0 +1,192 @@
+import plannerResultSchema from "./schemas/planner-result.schema.json";
+import plannerWebhookSchema from "./schemas/planner-webhook.schema.json";
+import type { PlannerWebhook } from "./types";
+
+type Schema = { [keyword: string]: unknown };
+
+// Keywords that only document the schema and never reject a value.
+const ANNOTATIONS = new Set(["$schema", "$id", "title", "description"]);
+const ASSERTIONS = new Set([
+	"type",
+	"enum",
+	"pattern",
+	"properties",
+	"required",
+	"additionalProperties",
+	"items",
+	"minItems",
+	"anyOf",
+	"$ref",
+]);
+
+// $ref in the copied schemas names a sibling file, as in omni-stove/.github's schemas/.
+const SCHEMAS_BY_FILE: Record<string, Schema> = {
+	"planner-result.schema.json": plannerResultSchema,
+	"planner-webhook.schema.json": plannerWebhookSchema,
+};
+
+/**
+ * Checks `value` against a JSON Schema (2020-12) from src/planner/schemas/ and returns what is wrong with it.
+ *
+ * Only the keywords the planner schemas use are implemented (type, enum, pattern, properties, required,
+ * additionalProperties, items, minItems, anyOf, and $ref to a sibling schema file). Reaching a subschema that
+ * uses any other keyword throws instead of half-checking the value, so that a schema update copied from
+ * omni-stove/.github that needs more of JSON Schema is noticed rather than silently accepted.
+ *
+ * @returns One message per violation, each starting with the JSON Pointer of the offending value (`/` for the
+ *   root); an empty array when the value is valid.
+ * @throws If the schema uses an unsupported keyword or a `$ref` that is not a known schema file.
+ */
+export function schemaErrors(schema: Schema, value: unknown): string[] {
+	const errors: string[] = [];
+	check(schema, value, "", errors);
+	return errors;
+}
+
+/**
+ * Narrows a parsed webhook body to {@link PlannerWebhook} by checking it against planner-webhook.schema.json.
+ *
+ * @returns The body, or the violations (see {@link schemaErrors}) when it does not match.
+ */
+export function parsePlannerWebhook(
+	value: unknown,
+): { ok: true; webhook: PlannerWebhook } | { ok: false; errors: string[] } {
+	const errors = schemaErrors(plannerWebhookSchema, value);
+	return errors.length === 0
+		? { ok: true, webhook: value as PlannerWebhook }
+		: { ok: false, errors };
+}
+
+function check(
+	schema: Schema,
+	value: unknown,
+	path: string,
+	errors: string[],
+): void {
+	for (const keyword of Object.keys(schema)) {
+		if (!ANNOTATIONS.has(keyword) && !ASSERTIONS.has(keyword)) {
+			throw new Error(`JSON Schema keyword ${keyword} is not supported`);
+		}
+	}
+	const at = path === "" ? "/" : path;
+
+	if (typeof schema.$ref === "string") {
+		const target = SCHEMAS_BY_FILE[schema.$ref];
+		if (target === undefined) {
+			throw new Error(`JSON Schema $ref ${schema.$ref} is not a known schema`);
+		}
+		check(target, value, path, errors);
+	}
+
+	if (Array.isArray(schema.anyOf)) {
+		const branches = schema.anyOf as Schema[];
+		const failures = branches.map((branch) => {
+			const branchErrors: string[] = [];
+			check(branch, value, path, branchErrors);
+			return branchErrors;
+		});
+		if (failures.every((failure) => failure.length > 0)) {
+			// The branch with the fewest violations is the one the sender most likely meant.
+			const closest = failures.reduce((best, failure) =>
+				failure.length < best.length ? failure : best,
+			);
+			errors.push(...closest);
+		}
+	}
+
+	if (schema.type !== undefined) {
+		const types = (
+			Array.isArray(schema.type) ? schema.type : [schema.type]
+		) as string[];
+		if (!types.some((type) => hasType(value, type))) {
+			errors.push(`${at}: must be ${types.join(" or ")}`);
+			return;
+		}
+	}
+
+	if (
+		Array.isArray(schema.enum) &&
+		!schema.enum.some((allowed) => allowed === value)
+	) {
+		errors.push(
+			`${at}: must be one of ${schema.enum.map((allowed) => JSON.stringify(allowed)).join(", ")}`,
+		);
+	}
+
+	if (typeof schema.pattern === "string" && typeof value === "string") {
+		if (!new RegExp(schema.pattern, "u").test(value)) {
+			errors.push(`${at}: must match ${schema.pattern}`);
+		}
+	}
+
+	if (Array.isArray(value)) {
+		if (typeof schema.minItems === "number" && value.length < schema.minItems) {
+			errors.push(`${at}: must have at least ${schema.minItems} items`);
+		}
+		if (isSchema(schema.items)) {
+			const items = schema.items;
+			value.forEach((item, index) => {
+				check(items, item, `${path}/${index}`, errors);
+			});
+		}
+	}
+
+	if (isObject(value)) {
+		const properties = isSchema(schema.properties)
+			? (schema.properties as Record<string, Schema>)
+			: {};
+		if (Array.isArray(schema.required)) {
+			for (const name of schema.required as string[]) {
+				if (!Object.hasOwn(value, name)) {
+					errors.push(`${at}: must have property ${name}`);
+				}
+			}
+		}
+		for (const [name, propertyValue] of Object.entries(value)) {
+			const propertyPath = `${path}/${escapePointer(name)}`;
+			const propertySchema = Object.hasOwn(properties, name)
+				? properties[name]
+				: undefined;
+			if (propertySchema !== undefined) {
+				check(propertySchema, propertyValue, propertyPath, errors);
+			} else if (schema.additionalProperties === false) {
+				errors.push(`${propertyPath}: is not allowed`);
+			} else if (isSchema(schema.additionalProperties)) {
+				check(schema.additionalProperties, propertyValue, propertyPath, errors);
+			}
+		}
+	}
+}
+
+function hasType(value: unknown, type: string): boolean {
+	switch (type) {
+		case "object":
+			return isObject(value);
+		case "array":
+			return Array.isArray(value);
+		case "string":
+			return typeof value === "string";
+		case "integer":
+			return typeof value === "number" && Number.isInteger(value);
+		case "number":
+			return typeof value === "number" && Number.isFinite(value);
+		case "boolean":
+			return typeof value === "boolean";
+		case "null":
+			return value === null;
+		default:
+			throw new Error(`JSON Schema type ${type} is not supported`);
+	}
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSchema(value: unknown): value is Schema {
+	return isObject(value);
+}
+
+function escapePointer(name: string): string {
+	return name.replaceAll("~", "~0").replaceAll("/", "~1");
+}
