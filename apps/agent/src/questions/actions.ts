@@ -1,13 +1,12 @@
 import type { CardElement } from "chat";
-import type { ChatUser, Platform } from "../types";
+import type { ChatUser } from "../types";
+import { parsePlatform } from "../users/registry";
 import {
 	parseQuestionAction,
 	type QuestionActionPayload,
 	questionCard,
 } from "./card";
 import type { AnswerOutcome } from "./desk";
-
-const PLATFORMS: readonly Platform[] = ["slack"];
 
 /**
  * The part of the Chat SDK's `ActionEvent` that {@link handleQuestionAction} uses. The SDK's event satisfies
@@ -60,8 +59,8 @@ export async function handleQuestionAction(
 	if (payload === null) {
 		return false;
 	}
-	const platform = PLATFORMS.find((name) => name === event.adapter.name);
-	if (platform === undefined) {
+	const platform = parsePlatform(event.adapter.name);
+	if (platform === null) {
 		return false;
 	}
 	const tell = (message: string) =>
