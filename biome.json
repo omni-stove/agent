@@ -10,7 +10,8 @@
 		"includes": [
 			"**",
 			"!apps/agent/worker-configuration.d.ts",
-			"!apps/agent/src/planner/schemas"
+			"!apps/agent/src/planner/schemas",
+			"!apps/agent/src/results/schemas"
 		]
 	},
 	"formatter": {

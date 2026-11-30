@@ -52,6 +52,13 @@ run = [
   "pnpm exec biome format --write apps/agent/src/notify/types.ts",
 ]
 
+[result-types]
+description = "Generate the workflow result types from the schemas copied from omni-stove/.github"
+run = [
+  "pnpm --filter @agent/agent result-types",
+  "pnpm exec biome format --write apps/agent/src/results/types.ts",
+]
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"

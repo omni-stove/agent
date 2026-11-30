@@ -4,6 +4,7 @@ import type {
 	RunRecord,
 	RunStatus,
 	RunWorkflow,
+	WorkflowRunConclusion,
 } from "../types";
 
 interface RunRow {
@@ -16,13 +17,16 @@ interface RunRow {
 	labeled_at: number | null;
 	started_at: number | null;
 	finished_at: number | null;
+	display_title: string | null;
+	run_attempt: number | null;
+	conclusion: string | null;
 }
 
 const COLUMNS =
-	"id, repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at";
+	"id, repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at, display_title, run_attempt, conclusion";
 
 /**
- * {@link RunLedger} over D1's `runs` (migrations/0002_runs.sql).
+ * {@link RunLedger} over D1's `runs` (migrations/0002_runs.sql, 0003_runs_workflow_run.sql).
  *
  * Several Worker requests may write the same run at once (a retried notification), so every statement is
  * guarded to be a no-op when another one got there first, and the row is then read back by its run ID.
@@ -194,5 +198,8 @@ function toRecord(row: RunRow): RunRecord {
 		labeledAt: row.labeled_at,
 		startedAt: row.started_at,
 		finishedAt: row.finished_at,
+		displayTitle: row.display_title,
+		runAttempt: row.run_attempt,
+		conclusion: row.conclusion as WorkflowRunConclusion | null,
 	};
 }

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/post-json.schema.json",
+  "title": "PostJsonEnvelope",
+  "description": "post-json action が url に POST する封筒。X-Signature-256 ヘッダーに、本文の HMAC-SHA256 (鍵は action に渡した secret) を sha256=<hex> の形で付ける。url が空なら何も送らない。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "repo",
+    "run_id",
+    "run_url",
+    "job_result",
+    "result"
+  ],
+  "properties": {
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "result の種類。受け手はこれで result の schema を選ぶ (issue-worker は issue-worker-result.schema.json、ci-gate は ci-gate-result.schema.json)。"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+      "description": "呼び出し側の workflow が動いた repo (owner/name)。"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "呼び出し側の workflow の run ID (github.run_id)。App の webhook の workflow_run.id と同じ。"
+    },
+    "run_url": {
+      "type": "string",
+      "description": "呼び出し側の workflow の run の URL。"
+    },
+    "job_result": {
+      "type": "string",
+      "enum": [
+        "success",
+        "failure",
+        "cancelled",
+        "skipped"
+      ],
+      "description": "結果を返した job の needs.<job>.result。"
+    },
+    "result": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "description": "結果を返した job の outputs.result を JSON として読んだもの。job が result を返す前に終わり outputs.result が空なら null。"
+    }
+  }
+}

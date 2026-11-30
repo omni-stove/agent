@@ -224,6 +224,65 @@ describe("runs", () => {
 		insert({ ...finished, runId: "11" });
 	});
 
+	describe("workflow_run の列", () => {
+		interface AppRun extends Run {
+			displayTitle?: string | null;
+			runAttempt?: number | null;
+			conclusion?: string | null;
+		}
+
+		function insertFromApp(row: AppRun) {
+			return run(
+				"INSERT INTO runs (repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at, display_title, run_attempt, conclusion) VALUES ('omni-stove/agent', 4, 'issue-worker', ?, ?, ?, ?, ?, ?, ?, ?)",
+				row.runId ?? null,
+				row.status,
+				row.labeledAt ?? null,
+				row.startedAt ?? null,
+				row.finishedAt ?? null,
+				row.displayTitle ?? null,
+				row.runAttempt ?? null,
+				row.conclusion ?? null,
+			);
+		}
+
+		const fromApp = { displayTitle: "issue-worker #4", runAttempt: 1 };
+
+		it.each<[string, AppRun]>([
+			["requested で動き始めた", { ...running, ...fromApp }],
+			[
+				"completed で終わった",
+				{ ...finished, ...fromApp, conclusion: "failure" },
+			],
+			[
+				"requested を取りこぼして completed で終わった",
+				{ ...finished, ...fromApp, startedAt: null, conclusion: "success" },
+			],
+			["再実行された", { ...running, ...fromApp, runAttempt: 2 }],
+		])("%s run を持てる", (_, row) => {
+			insertFromApp(row);
+			expect(
+				all("SELECT display_title, run_attempt, conclusion FROM runs"),
+			).toEqual([
+				{
+					display_title: row.displayTitle,
+					run_attempt: row.runAttempt,
+					conclusion: row.conclusion ?? null,
+				},
+			]);
+		});
+
+		it.each<[string, AppRun]>([
+			["空の display_title", { ...running, ...fromApp, displayTitle: "" }],
+			["0 回目の実行", { ...running, ...fromApp, runAttempt: 0 }],
+			[
+				"知らない conclusion",
+				{ ...finished, ...fromApp, conclusion: "merged" },
+			],
+		])("%s は拒む", (_, row) => {
+			expect(() => insertFromApp(row)).toThrow(/CHECK/);
+		});
+	});
+
 	it("終わっていない run だけを引ける", () => {
 		insert(expected);
 		insert({ ...running, issue: 5 });
@@ -233,6 +292,56 @@ describe("runs", () => {
 		);
 		expect(rows).toEqual([{ issue_number: 4 }, { issue_number: 5 }]);
 	});
+});
+
+it("runs に workflow_run の列を足しても、通知から書いた行は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const before = files.filter((file) => file < "0003");
+	const after = files.filter((file) => file >= "0003");
+	for (const file of before) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO runs (repo, issue_number, workflow, run_id, status, labeled_at, started_at, finished_at) VALUES
+			('omni-stove/agent', 4, 'issue-worker', NULL, 'expected', 1, NULL, NULL),
+			('omni-stove/agent', 5, 'issue-worker', '10', 'running', 1, 2, NULL),
+			('omni-stove/agent', 6, 'planner', '11', 'finished', NULL, 2, 3)`,
+	);
+	for (const file of after) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	const rows = old
+		.prepare(
+			"SELECT issue_number, run_id, status, display_title, run_attempt, conclusion FROM runs ORDER BY id",
+		)
+		.all();
+	expect(rows).toEqual([
+		{
+			issue_number: 4,
+			run_id: null,
+			status: "expected",
+			display_title: null,
+			run_attempt: null,
+			conclusion: null,
+		},
+		{
+			issue_number: 5,
+			run_id: "10",
+			status: "running",
+			display_title: null,
+			run_attempt: null,
+			conclusion: null,
+		},
+		{
+			issue_number: 6,
+			run_id: "11",
+			status: "finished",
+			display_title: null,
+			run_attempt: null,
+			conclusion: null,
+		},
+	]);
 });
 
 describe("issue_references", () => {
