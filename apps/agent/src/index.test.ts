@@ -492,7 +492,7 @@ describe("Slack のスレッドから起票まで", () => {
 			"DELETE /repos/acme/app/issues/12/labels/planning",
 			"POST /repos/acme/app/issues/12/labels",
 		]);
-		const comment = (replanned[0]?.body as { body: string }).body;
+		const comment = ((replanned[0]?.body ?? {}) as { body: string }).body;
 		expect(comment.startsWith(ANSWERS_HEADING)).toBe(true);
 		expect(comment).toContain("- 選んだもの: 並べて残す（`keep`）");
 		expect(comment).toContain("- 選んだもの: Slack（`slack`）");
@@ -550,7 +550,7 @@ describe("Slack のスレッドから起票まで", () => {
 		const comment = t
 			.gitHubOperations()
 			.find((operation) => operation.path.endsWith("/comments"));
-		expect((comment?.body as { body: string }).body).toContain(
+		expect(((comment?.body ?? {}) as { body: string }).body).toContain(
 			"- 選んだもの: 置き換える（`replace`）",
 		);
 		expect(t.request()?.status).toBe("planning");
@@ -587,9 +587,7 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(texts(t.slack.outbound).at(-1)).toContain(
 			"planner の質問を受け取れませんでした",
 		);
-		expect(t.slack.outbound.some((entry) => isCard(entry.message))).toBe(
-			false,
-		);
+		expect(t.slack.outbound.some((entry) => isCard(entry.message))).toBe(false);
 		expect(t.request()?.status).toBe("planning");
 	});
 

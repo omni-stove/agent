@@ -10,12 +10,12 @@ Commands run from the repo root (`make <task>`; list them with `mise tasks`).
 
 ## Routes
 
-| Route                              | Caller                                                                 |
-| ---------------------------------- | ---------------------------------------------------------------------- |
-| `GET /`                            | Anyone: the agent's status. 503 lists the unset secrets by name.       |
-| `POST /webhooks/slack`             | Slack: the Request URL of both Event Subscriptions and Interactivity.  |
-| `GET /api/planner/references`      | planner.yml: its `agent-api-url` is the Worker's origin + `/api`.      |
-| `POST /webhooks/planner`           | planner.yml: its `webhook-url`.                                        |
+| Route                         | Caller                                                                |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `GET /`                       | Anyone: the agent's status. 503 lists the unset secrets by name.      |
+| `POST /webhooks/slack`        | Slack: the Request URL of both Event Subscriptions and Interactivity. |
+| `GET /api/planner/references` | planner.yml: its `agent-api-url` is the Worker's origin + `/api`.     |
+| `POST /webhooks/planner`      | planner.yml: its `webhook-url`.                                       |
 
 The Slack app subscribes to the bot events `app_mention` and `message.channels` (plus `message.groups` for
 private channels), so that replies in a thread the agent was mentioned in reach it.
