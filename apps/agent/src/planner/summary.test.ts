@@ -111,6 +111,17 @@ describe("plannerSummary", () => {
 		);
 	});
 
+	it("全部任されていれば、カードで答えるよう促さず推奨案で答えたと伝える", () => {
+		const text = plannerSummary(
+			webhook({ result: { ...result, questions: twoQuestions } }),
+			{ delegated: true },
+		);
+		expect(text).toContain(
+			"未決の点が 2 件ありましたが、全部任されているので推奨案で答えました。",
+		);
+		expect(text).not.toContain("下のカードで答えてください");
+	});
+
 	it("切り詰めた判断材料があれば「この範囲だけ渡します」と伝える", () => {
 		const text = plannerSummary(
 			webhook({

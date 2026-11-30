@@ -9,8 +9,14 @@ import type { PlannerWebhook } from "./types";
  * - either way, the materials that went over the size limit, as 「この範囲だけ渡します」.
  *
  * The questions themselves are not listed: they go on the card ({@link questionCard}).
+ *
+ * @param options `delegated`: the requester left every question to the agent, so the questions were answered
+ *   with the recommended options instead of being asked.
  */
-export function plannerSummary(webhook: PlannerWebhook): string {
+export function plannerSummary(
+	webhook: PlannerWebhook,
+	options: { delegated?: boolean } = {},
+): string {
 	const parentUrl =
 		webhook.filed?.parent.url ??
 		`https://github.com/${webhook.repo}/issues/${webhook.issue}`;
@@ -36,7 +42,7 @@ export function plannerSummary(webhook: PlannerWebhook): string {
 				parent,
 			].join("\n"),
 		);
-		blocks.push(nextStep(webhook, result));
+		blocks.push(nextStep(webhook, result, options.delegated === true));
 	}
 	if (webhook.truncated_references.length > 0) {
 		blocks.push(
@@ -59,6 +65,7 @@ export function plannerSummary(webhook: PlannerWebhook): string {
 function nextStep(
 	webhook: PlannerWebhook,
 	result: NonNullable<PlannerWebhook["result"]>,
+	delegated: boolean,
 ): string {
 	const { filed } = webhook;
 	if (filed !== null) {
@@ -74,6 +81,9 @@ function nextStep(
 				return `• [#${issue.number}](${issue.url}) ${title}`;
 			}),
 		].join("\n");
+	}
+	if (result.questions.length > 0 && delegated) {
+		return `未決の点が ${result.questions.length} 件ありましたが、全部任されているので推奨案で答えました。`;
 	}
 	if (result.questions.length > 0) {
 		return `決めてほしい点が ${result.questions.length} 件あります。下のカードで答えてください。回答がそろうまで起票しません。`;

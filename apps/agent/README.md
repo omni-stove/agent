@@ -8,6 +8,18 @@ Commands run from the repo root (`make <task>`; list them with `mise tasks`).
 2. `make db-migrate` applies `migrations/` to the local D1 database. Run it again after adding a migration.
 3. `make dev`
 
+## Routes
+
+| Route                         | Caller                                                                |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `GET /`                       | Anyone: the agent's status. 503 lists the unset secrets by name.      |
+| `POST /webhooks/slack`        | Slack: the Request URL of both Event Subscriptions and Interactivity. |
+| `GET /api/planner/references` | planner.yml: its `agent-api-url` is the Worker's origin + `/api`.     |
+| `POST /webhooks/planner`      | planner.yml: its `webhook-url`.                                       |
+
+The Slack app subscribes to the bot events `app_mention` and `message.channels` (plus `message.groups` for
+private channels), so that replies in a thread the agent was mentioned in reach it.
+
 ## GitHub App
 
 `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` are the `omni-stove-agent` App. It must be installed on every
