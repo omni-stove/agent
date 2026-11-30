@@ -147,6 +147,8 @@ function workflowRun(
 			name: "issue-worker",
 			display_title: options.title ?? "issue-worker #4",
 			run_attempt: options.attempt ?? 1,
+			event: "issues",
+			head_repository: { full_name: REPO.full_name },
 			status: action === "completed" ? "completed" : "queued",
 			conclusion:
 				options.conclusion !== undefined
@@ -292,10 +294,7 @@ describe("POST /webhooks/github", () => {
 		["追わない workflow", "ci-gate #4"],
 		["Issue 番号の形が違う", "issue-worker #04"],
 	])("%sの workflow_run は無視する", async (_, title) => {
-		const res = await post(
-			"workflow_run",
-			workflowRun("requested", { title }),
-		);
+		const res = await post("workflow_run", workflowRun("requested", { title }));
 		expect(await res.json()).toEqual({ status: "ignored" });
 		expect(runs()).toEqual([]);
 	});

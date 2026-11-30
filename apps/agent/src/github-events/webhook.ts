@@ -25,8 +25,7 @@ import {
 export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
 
 /** What the GitHub webhook reads from GitHub as the agent App. */
-export interface AppGitHub
-	extends Pick<GitHubOperations, "listClosingIssues"> {
+export interface AppGitHub extends Pick<GitHubOperations, "listClosingIssues"> {
 	/** The App's own login as a webhook `sender` (`<slug>[bot]`), see `GitHubClient.appBotLogin`. */
 	appBotLogin(): Promise<string>;
 }

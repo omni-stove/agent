@@ -100,6 +100,18 @@ export function readAppEvent(
 		if (typeof run.html_url !== "string") {
 			return missing("workflow_run.html_url");
 		}
+		// Anyone can open a PR from a fork whose workflow sets `run-name: issue-worker #4`; the callers run on
+		// `issues` in the repository itself, so only such runs may stand for an issue's run.
+		const head = run.head_repository;
+		if (run.event !== "issues" || !isObject(head) || head.full_name !== repo) {
+			return {
+				ok: true,
+				event: {
+					kind: "ignored",
+					reason: `workflow_run ${run.id} in ${repo} not triggered by an issue of the repository itself`,
+				},
+			};
+		}
 		let conclusion: WorkflowRunConclusion | null = null;
 		if (action === "completed") {
 			const found = CONCLUSIONS.find((each) => each === run.conclusion);
@@ -239,9 +251,7 @@ const WORKFLOW_LABELS: Record<string, RunWorkflow> = {
 
 /** Returns the workflow that `label` starts on an issue, or `null` if it starts none the agent tracks. */
 export function workflowOfLabel(label: string): RunWorkflow | null {
-	return Object.hasOwn(WORKFLOW_LABELS, label)
-		? WORKFLOW_LABELS[label]
-		: null;
+	return Object.hasOwn(WORKFLOW_LABELS, label) ? WORKFLOW_LABELS[label] : null;
 }
 
 function repoOf(payload: Record<string, unknown>): string | null {
