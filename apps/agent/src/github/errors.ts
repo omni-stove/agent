@@ -12,7 +12,9 @@ export class GitHubError extends Error {
 	 * @param operation What was being done, in Japanese (`Issue の作成`), as it appears in {@link reason}.
 	 * @param reason The Japanese sentence for the thread: what failed and, where known, why.
 	 * @param status GitHub's HTTP status, or `null` if no response came back (network error, or the request was
-	 *   not sent because its input could not be put into a URL).
+	 *   not sent because its input could not be put into a URL). For a GraphQL error, which GitHub answers with
+	 *   200, it is the status of the matching REST error (404 for `NOT_FOUND`, 403 for `FORBIDDEN`, 429 for
+	 *   `RATE_LIMITED`), and otherwise the status GitHub answered with.
 	 * @param message The endpoint and GitHub's response, for logs.
 	 */
 	constructor(
@@ -60,9 +62,49 @@ export async function errorFromResponse(
 				: "";
 	return new GitHubError(
 		operation,
-		`${operation}に失敗しました: ${describe(response, detail)}`,
+		`${operation}に失敗しました: ${describe(response.status, response.headers, detail)}`,
 		response.status,
 		`${request} → ${response.status}${logged}`,
+	);
+}
+
+/** One entry of the `errors` array in a GraphQL response. */
+export interface GraphQLError {
+	type?: string;
+	message?: string;
+}
+
+/**
+ * Builds the {@link GitHubError} for a GraphQL response that carries `errors`.
+ *
+ * @param operation What was being done, in Japanese.
+ * @param request The method and path, for the log message.
+ * @param response GitHub's response; only its status and headers are read.
+ * @param errors The response's `errors`.
+ */
+export function errorFromGraphQL(
+	operation: string,
+	request: string,
+	response: Response,
+	errors: readonly GraphQLError[],
+): GitHubError {
+	const types = new Set(errors.map((error) => error.type));
+	const status = types.has("RATE_LIMITED")
+		? 429
+		: types.has("FORBIDDEN")
+			? 403
+			: types.has("NOT_FOUND")
+				? 404
+				: response.status;
+	const detail = errors
+		.map((error) => error.message ?? error.type ?? "")
+		.filter((message) => message !== "")
+		.join(" / ");
+	return new GitHubError(
+		operation,
+		`${operation}に失敗しました: ${describe(status, response.headers, detail)}`,
+		status,
+		`${request} → ${response.status}: ${detail}`,
 	);
 }
 
@@ -93,15 +135,15 @@ function githubMessage(body: GitHubErrorBody): string {
 	return [body.message, ...details].filter(Boolean).join(" / ");
 }
 
-function describe(response: Response, detail: string): string {
+function describe(status: number, headers: Headers, detail: string): string {
 	const suffix = detail === "" ? "" : `（GitHub: ${detail}）`;
-	const { status } = response;
 	if (
-		(status === 403 || status === 429) &&
-		(response.headers.get("x-ratelimit-remaining") === "0" ||
-			response.headers.has("retry-after"))
+		status === 429 ||
+		(status === 403 &&
+			(headers.get("x-ratelimit-remaining") === "0" ||
+				headers.has("retry-after")))
 	) {
-		return `GitHub の API の利用上限に達しました。${resetHint(response)}やり直してください${suffix}`;
+		return `GitHub の API の利用上限に達しました。${resetHint(headers)}やり直してください${suffix}`;
 	}
 	switch (status) {
 		case 401:
@@ -123,12 +165,12 @@ function describe(response: Response, detail: string): string {
 	}
 }
 
-function resetHint(response: Response): string {
-	const retryAfter = Number(response.headers.get("retry-after"));
+function resetHint(headers: Headers): string {
+	const retryAfter = Number(headers.get("retry-after"));
 	if (Number.isFinite(retryAfter) && retryAfter > 0) {
 		return `${Math.ceil(retryAfter / 60)} 分ほど待ってから`;
 	}
-	const reset = Number(response.headers.get("x-ratelimit-reset"));
+	const reset = Number(headers.get("x-ratelimit-reset"));
 	if (Number.isFinite(reset) && reset > 0) {
 		return `${new Date(reset * 1000).toISOString()} 以降に`;
 	}

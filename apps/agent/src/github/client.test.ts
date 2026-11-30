@@ -555,6 +555,178 @@ describe("GitHubClient", () => {
 			);
 		});
 	});
+
+	describe("listClosingIssues", () => {
+		it("PR が閉じる Issue を、別の repo のものも含めて GraphQL で読む", async () => {
+			const { github, client, apiRequests, authorizations } = setup({});
+			github.pulls.set("acme/app#12", {
+				closingIssues: ["acme/app#3", "acme/lib#8"],
+			});
+			await expect(
+				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 3,
+					url: "https://github.com/acme/app/issues/3",
+				},
+				{
+					repo: "acme/lib",
+					number: 8,
+					url: "https://github.com/acme/lib/issues/8",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "POST",
+					path: "/graphql",
+					body: {
+						query: expect.stringContaining("closingIssuesReferences"),
+						variables: {
+							owner: "acme",
+							name: "app",
+							number: 12,
+							first: 100,
+							after: null,
+						},
+					},
+				},
+			]);
+			expect(authorizations()).toEqual(["token ghs_1"]);
+		});
+
+		it("閉じる Issue が無ければ空の一覧を返す", async () => {
+			const { github, client } = setup({});
+			github.pulls.set("acme/app#12", { closingIssues: [] });
+			await expect(
+				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
+			).resolves.toEqual([]);
+		});
+
+		it("1ページに収まらなければ続きのページも読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			const closing = Array.from(
+				{ length: 101 },
+				(_, i) => `acme/app#${i + 1}`,
+			);
+			github.pulls.set("acme/app#12", { closingIssues: closing });
+			const issues = await client.listClosingIssues({
+				repo: "acme/app",
+				pull: 12,
+			});
+			expect(issues.map((issue) => issue.number)).toEqual(
+				closing.map((_, i) => i + 1),
+			);
+			expect(
+				apiRequests().map(
+					(r) =>
+						(r.body as { variables: { after: string | null } }).variables.after,
+				),
+			).toEqual([null, "100"]);
+		});
+
+		it("PR が無ければ、GitHub が 200 で返しても 404 の理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listClosingIssues({ repo: "acme/app", pull: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toBe(
+				"PR #99 が閉じる Issue の取得に失敗しました: repo・Issue・ブランチのいずれかが見つからないか、agent の GitHub App がその repo にインストールされていません（GitHub: Could not resolve to a PullRequest with the number of 99.）",
+			);
+		});
+
+		it("一部でもエラーが返れば、読めた分を返さずに失敗する", async () => {
+			const { client } = setup({
+				"POST /graphql": {
+					status: 200,
+					body: {
+						data: {
+							repository: {
+								pullRequest: {
+									closingIssuesReferences: {
+										nodes: [
+											{
+												number: 3,
+												url: "https://github.com/acme/app/issues/3",
+												repository: { nameWithOwner: "acme/app" },
+											},
+											null,
+										],
+										pageInfo: { hasNextPage: false, endCursor: "2" },
+									},
+								},
+							},
+						},
+						errors: [
+							{
+								type: "FORBIDDEN",
+								path: [
+									"repository",
+									"pullRequest",
+									"closingIssuesReferences",
+									"nodes",
+									1,
+								],
+								message: "Resource not accessible by integration",
+							},
+						],
+					},
+				},
+			});
+			const error = await caught(
+				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
+			);
+			expect(error.status).toBe(403);
+			expect(error.reason).toBe(
+				"PR #12 が閉じる Issue の取得に失敗しました: agent の GitHub App にこの操作の権限がありません（GitHub: Resource not accessible by integration）",
+			);
+		});
+
+		it("GraphQL の利用上限は、それと分かる理由にする", async () => {
+			const { client } = setup({
+				"POST /graphql": {
+					status: 200,
+					body: {
+						data: null,
+						errors: [
+							{
+								type: "RATE_LIMITED",
+								message: "API rate limit exceeded for installation ID 7.",
+							},
+						],
+					},
+					headers: {
+						"x-ratelimit-remaining": "0",
+						"x-ratelimit-reset": String(
+							Date.parse("2026-11-30T01:00:00Z") / 1000,
+						),
+					},
+				},
+			});
+			const error = await caught(
+				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
+			);
+			expect(error.status).toBe(429);
+			expect(error.reason).toBe(
+				"PR #12 が閉じる Issue の取得に失敗しました: GitHub の API の利用上限に達しました。2026-11-30T01:00:00.000Z 以降にやり直してください（GitHub: API rate limit exceeded for installation ID 7.）",
+			);
+		});
+
+		it("HTTP のエラーはほかの操作と同じく理由つきで失敗し、再試行しない", async () => {
+			const { client, apiRequests } = setup({
+				"POST /graphql": { status: 502, body: null },
+			});
+			const error = await caught(
+				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
+			);
+			expect(error.status).toBe(502);
+			expect(error.reason).toMatch(
+				/^PR #12 が閉じる Issue の取得に失敗しました: GitHub 側でエラーが起きました（502）/,
+			);
+			expect(apiRequests()).toHaveLength(1);
+		});
+	});
 });
 
 describe("openParentIssue / replan", () => {

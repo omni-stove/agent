@@ -53,7 +53,7 @@ export interface ChatUser {
 /** A GitHub repository as `owner/name`. */
 export type RepoName = `${string}/${string}`;
 
-/** An issue in a repository, as returned after creating it. */
+/** An issue in a repository, as returned after creating it or listing a pull request's closing issues. */
 export interface IssueRef {
 	repo: RepoName;
 	number: number;
@@ -127,6 +127,14 @@ export interface GitHubOperations {
 		issue: number;
 		reason?: IssueCloseReason;
 	}): Promise<void>;
+	/**
+	 * Returns the issues pull request `pull` will close when merged (GitHub's "Development" links: closing
+	 * keywords in its body and issues linked by hand), oldest link first. They may be in other repos.
+	 */
+	listClosingIssues(input: {
+		repo: RepoName;
+		pull: number;
+	}): Promise<IssueRef[]>;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
