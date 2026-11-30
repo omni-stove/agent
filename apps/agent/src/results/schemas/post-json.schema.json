@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/omni-stove/.github/schemas/post-json.schema.json",
   "title": "PostJsonEnvelope",
-  "description": "post-json action が url に POST する封筒。X-Signature-256 ヘッダーに、本文の HMAC-SHA256 (鍵は action に渡した secret) を sha256=<hex> の形で付ける。url が空なら何も送らない。",
+  "description": "post-json action が url に POST する封筒。Authorization: Bearer ヘッダーに、audience を url にした GitHub Actions の OIDC トークンを付ける (呼び出し側の job に id-token: write が要る)。受け手はトークンの署名・iss・aud・repository_owner・期限を確かめ、repo と run_id がトークンの repository と run_id と同じであることを確かめる。本文は署名しないので、改ざんは TLS に任せる。url が空なら何も送らない。",
   "type": "object",
   "additionalProperties": false,
   "required": [

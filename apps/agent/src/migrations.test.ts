@@ -377,6 +377,64 @@ describe("照合の印", () => {
 	});
 });
 
+describe("result_deliveries", () => {
+	function insert(repo: string, runId: string, attempt: number, kind: string) {
+		return run(
+			"INSERT INTO result_deliveries (repo, run_id, run_attempt, kind, delivered_at) VALUES (?, ?, ?, ?, 0)",
+			repo,
+			runId,
+			attempt,
+			kind,
+		);
+	}
+
+	it("同じ run の同じ kind は repo の綴りが違っても1件だけで、再実行と別の kind は並べられる", () => {
+		insert("omni-stove/agent", "123", 1, "issue-worker");
+		const duplicate = () =>
+			insert("Omni-Stove/Agent", "123", 1, "issue-worker");
+		expect(duplicate).toThrow(/UNIQUE/);
+		insert("omni-stove/agent", "123", 2, "issue-worker");
+		insert("omni-stove/agent", "123", 1, "ci-gate");
+		expect(all("SELECT * FROM result_deliveries")).toHaveLength(3);
+	});
+
+	it.each<[string, [string, string, number, string]]>([
+		["owner/name でない repo", ["agent", "123", 1, "issue-worker"]],
+		["数字でない run_id", ["omni-stove/agent", "12a", 1, "issue-worker"]],
+		["空の run_id", ["omni-stove/agent", "", 1, "issue-worker"]],
+		["0 回目の実行", ["omni-stove/agent", "123", 0, "issue-worker"]],
+		["空の kind", ["omni-stove/agent", "123", 1, ""]],
+	])("%s は拒む", (_, row) => {
+		expect(() => insert(...row)).toThrow(/CHECK/);
+	});
+});
+
+it("result_deliveries を足しても、既存の表の行は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0005")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES ('slack:C1:1.0', 'omni-stove/agent', 3, 0, 0);
+		INSERT INTO issue_links (repo, issue_number, thread_id, parent_issue_number, kind, created_at) VALUES ('omni-stove/agent', 4, 'slack:C1:1.0', 3, 'child', 0);
+		INSERT INTO runs (repo, issue_number, workflow, run_id, status, started_at) VALUES ('omni-stove/agent', 4, 'issue-worker', '10', 'running', 1);`,
+	);
+	for (const file of files.filter((file) => file >= "0005")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT thread_id FROM threads").all()).toEqual([
+		{ thread_id: "slack:C1:1.0" },
+	]);
+	expect(old.prepare("SELECT issue_number FROM issue_links").all()).toEqual([
+		{ issue_number: 4 },
+	]);
+	expect(old.prepare("SELECT run_id, status FROM runs").all()).toEqual([
+		{ run_id: "10", status: "running" },
+	]);
+	expect(old.prepare("SELECT * FROM result_deliveries").all()).toEqual([]);
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(

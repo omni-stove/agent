@@ -2,6 +2,11 @@ import { createHmac } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
+import {
+	actionsToken,
+	localKeys,
+	signingKey,
+} from "../results/oidc.test-helper";
 import { resultsWebhook } from "../results/webhook";
 import type {
 	Env,
@@ -15,6 +20,7 @@ import { type AppGitHub, githubWebhook } from "./webhook";
 
 const SECRET = "github-secret";
 const AGENT_SECRET = "agent-secret";
+const RESULT_KEY = signingKey("github-key");
 const THREAD = "slack:C1:1700000000.000100";
 const BOT = "omni-stove-agent[bot]";
 const REPO = { full_name: "omni-stove/agent" };
@@ -102,21 +108,26 @@ function post(
 	);
 }
 
-function postResult(envelope: unknown) {
-	const body = JSON.stringify(envelope);
+function postResult(envelope: WorkflowResultEnvelope) {
+	const url = "https://agent.example.com/webhooks/results";
+	const token = actionsToken(RESULT_KEY, {
+		aud: url,
+		repository: envelope.repo,
+		runId: envelope.run_id,
+	});
 	return resultsWebhook(
 		() => ({
 			receiveResult: async (issue, sent) => {
 				results.push({ issue, envelope: sent });
 			},
 		}),
-		{ githubFor: () => github },
+		{ githubFor: () => github, keys: localKeys(RESULT_KEY) },
 	).request(
-		"https://agent.example.com/webhooks/results",
+		url,
 		{
 			method: "POST",
-			headers: { "X-Signature-256": sign(body, AGENT_SECRET) },
-			body,
+			headers: { Authorization: `Bearer ${token}` },
+			body: JSON.stringify(envelope),
 		},
 		env,
 	);
