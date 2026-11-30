@@ -1,0 +1,110 @@
+export type SqlValue = string | number | null | ArrayBuffer;
+
+/**
+ * Runs one SQL statement with positional bindings and returns its rows.
+ *
+ * ThreadAgent passes Durable Object storage (`ctx.storage.sql.exec(...).toArray()`); tests pass node:sqlite.
+ */
+export type SqlRun = (
+	query: string,
+	...bindings: SqlValue[]
+) => Record<string, SqlValue>[];
+
+// Each entry is one schema version, applied in order and never edited once released: add a new entry instead.
+// Statements are kept one per string because Durable Object storage binds parameters to the last statement only.
+const MIGRATIONS: readonly (readonly string[])[] = [
+	[
+		`CREATE TABLE requests (
+			id INTEGER PRIMARY KEY,
+			repo TEXT NOT NULL CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER CHECK (issue_number > 0),
+			status TEXT NOT NULL CHECK (status IN ('planning', 'waiting', 'filed', 'cancelled')),
+			delegate_all INTEGER NOT NULL DEFAULT 0 CHECK (delegate_all IN (0, 1)),
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		// The planner keeps a question's ID across re-plans, so (request, question ID) identifies it and an answer
+		// given before a re-plan stays attached.
+		`CREATE TABLE questions (
+			request_id INTEGER NOT NULL REFERENCES requests (id) ON DELETE CASCADE,
+			question_id TEXT NOT NULL CHECK (question_id <> ''),
+			question TEXT NOT NULL,
+			options TEXT NOT NULL CHECK (json_valid(options) AND json_type(options) = 'array'),
+			recommended TEXT NOT NULL,
+			answer_option TEXT,
+			answer_text TEXT,
+			answered_by_platform TEXT,
+			answered_by_user_id TEXT,
+			delegated INTEGER NOT NULL DEFAULT 0 CHECK (delegated IN (0, 1)),
+			asked_at INTEGER NOT NULL,
+			answered_at INTEGER,
+			PRIMARY KEY (request_id, question_id),
+			CHECK (
+				(
+					answered_at IS NULL
+					AND answer_option IS NULL
+					AND answer_text IS NULL
+					AND answered_by_platform IS NULL
+					AND answered_by_user_id IS NULL
+					AND delegated = 0
+				)
+				OR (
+					answered_at IS NOT NULL
+					AND answered_by_platform IS NOT NULL
+					AND answered_by_user_id IS NOT NULL
+					AND (answer_option IS NULL) <> (answer_text IS NULL)
+					AND (delegated = 0 OR answer_option = recommended)
+				)
+			)
+		)`,
+		"CREATE INDEX questions_unanswered ON questions (request_id) WHERE answered_at IS NULL",
+	],
+];
+
+/** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
+export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
+
+/**
+ * Brings a thread Agent's SQLite database up to {@link THREAD_SCHEMA_VERSION}.
+ *
+ * Tables:
+ * - `requests`: one row per request made in the thread — repo, parent issue, status
+ *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, and who asked.
+ * - `questions`: the planner's open points for a request — options (JSON), recommendation, and the answer:
+ *   the chosen option or free text, who answered, and whether they left it to the agent.
+ *
+ * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
+ * inside one transaction so that a failed version leaves nothing half-applied.
+ *
+ * @param run Executes one statement; see {@link SqlRun}.
+ * @returns The version the database was at before the call.
+ * @throws If the database is at a newer version than this code knows, which means a rollback of the Worker.
+ */
+export function migrateThreadSchema(run: SqlRun): number {
+	run(
+		"CREATE TABLE IF NOT EXISTS thread_schema_version (version INTEGER NOT NULL)",
+	);
+	const [row] = run("SELECT version FROM thread_schema_version");
+	const current = row === undefined ? 0 : Number(row.version);
+	if (current > MIGRATIONS.length) {
+		throw new Error(
+			`thread schema is at version ${current}, newer than the ${MIGRATIONS.length} this Worker knows`,
+		);
+	}
+	for (const statements of MIGRATIONS.slice(current)) {
+		for (const statement of statements) {
+			run(statement);
+		}
+	}
+	if (row === undefined) {
+		run(
+			"INSERT INTO thread_schema_version (version) VALUES (?)",
+			MIGRATIONS.length,
+		);
+	} else if (current < MIGRATIONS.length) {
+		run("UPDATE thread_schema_version SET version = ?", MIGRATIONS.length);
+	}
+	return current;
+}

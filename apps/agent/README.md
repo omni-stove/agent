@@ -1,21 +1,21 @@
-```txt
-npm install
-npm run dev
-```
+# @agent/agent
 
-```txt
-npm run deploy
-```
+Commands run from the repo root (`make <task>`; list them with `mise tasks`).
 
-[For generating/synchronizing types based on your Worker configuration run](https://developers.cloudflare.com/workers/wrangler/commands/#types):
+## Local setup
 
-```txt
-npm run cf-typegen
-```
+1. `cp apps/agent/.env.example apps/agent/.env` and fill in the secrets.
+2. `make db-migrate` applies `migrations/` to the local D1 database. Run it again after adding a migration.
+3. `make dev`
 
-Pass the `CloudflareBindings` as generics when instantiating `Hono`:
+## Generated files
 
-```ts
-// src/index.ts
-const app = new Hono<{ Bindings: CloudflareBindings }>();
-```
+Commit these after regenerating; do not edit them by hand.
+
+| File                        | Source                                                             | Regenerate           |
+| --------------------------- | ------------------------------------------------------------------ | -------------------- |
+| `worker-configuration.d.ts` | `wrangler.jsonc`                                                   | `make cf-typegen`    |
+| `src/planner/types.ts`      | `src/planner/schemas/` (copies of `omni-stove/.github` `schemas/`) | `make planner-types` |
+
+The schemas in `src/planner/schemas/` are kept byte-for-byte as in `omni-stove/.github`, which owns them:
+replace the files from there rather than editing them, then regenerate.

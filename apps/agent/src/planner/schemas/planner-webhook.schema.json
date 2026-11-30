@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/planner-webhook.schema.json",
+  "title": "PlannerWebhook",
+  "description": "planner.yml が agent の webhook に POST する本文。X-Planner-Signature ヘッダーに、本文の HMAC-SHA256 (鍵は AGENT_WEBHOOK_SECRET) を sha256=<hex> の形で付ける。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "repo",
+    "issue",
+    "run_id",
+    "run_url",
+    "status",
+    "result",
+    "filed",
+    "truncated_references",
+    "error"
+  ],
+  "properties": {
+    "repo": {
+      "type": "string",
+      "description": "owner/name"
+    },
+    "issue": {
+      "type": "integer",
+      "description": "planning ラベルが付いた Issue (親 Issue) の番号。"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "run_url": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed"
+      ]
+    },
+    "result": {
+      "description": "status が succeeded のときの計画。failed なら null。",
+      "anyOf": [
+        {
+          "$ref": "planner-result.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "filed": {
+      "description": "起票した Issue。未決の点が残っている、起票に使う agent App のトークンが無い、または failed なら null。",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parent",
+            "issues"
+          ],
+          "properties": {
+            "parent": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "number",
+                "url"
+              ],
+              "properties": {
+                "number": {
+                  "type": "integer"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            },
+            "issues": {
+              "type": "array",
+              "description": "子 Issue (existing_issue を子にしたものを含む)。子を作らず親にラベルを付けたときは空。",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "number",
+                  "url"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "planner-result の issues[].key"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "truncated_references": {
+      "type": "array",
+      "description": "上限に収まらず、切り詰めたか渡さなかった資料。agent はスレッドで「この範囲だけ渡します」と伝える。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "action",
+          "bytes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "truncated",
+              "skipped"
+            ]
+          },
+          "bytes": {
+            "type": "integer",
+            "description": "資料の元の大きさ。"
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "string",
+      "description": "status が failed のときの理由。succeeded なら空文字。"
+    }
+  }
+}

@@ -37,3 +37,14 @@ run = "pnpm --filter @agent/agent deploy"
 [cf-typegen]
 description = "Generate the CloudflareBindings type from wrangler.jsonc"
 run = "pnpm --filter @agent/agent cf-typegen"
+
+[planner-types]
+description = "Generate the planner types from the schemas copied from omni-stove/.github"
+run = [
+  "pnpm --filter @agent/agent planner-types",
+  "pnpm exec biome format --write apps/agent/src/planner/types.ts",
+]
+
+[db-migrate]
+description = "Apply the D1 migrations to the local database used by make dev"
+run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"

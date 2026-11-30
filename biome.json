@@ -6,7 +6,12 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"ignoreUnknown": false
+		"ignoreUnknown": false,
+		"includes": [
+			"**",
+			"!apps/agent/worker-configuration.d.ts",
+			"!apps/agent/src/planner/schemas"
+		]
 	},
 	"formatter": {
 		"enabled": true,

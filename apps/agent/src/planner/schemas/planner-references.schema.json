@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/planner-references.schema.json",
+  "title": "PlannerReferences",
+  "description": "agent の API が GET {agent-api-url}/planner/references?repo=<owner/name>&issue=<number> (Authorization: Bearer AGENT_API_TOKEN) に返す、判断材料の原文の一覧。planner は download_url を同じ token で GET して原文のまま保存する。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["references"],
+  "properties": {
+    "references": {
+      "type": "array",
+      "description": "planner が読む順。順序を保つとプロンプトキャッシュが効くので、同じ依頼では追加分を末尾に足す。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "url", "content_type", "download_url"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+          "title": { "type": "string" },
+          "url": { "type": "string", "description": "元の資料の URL (Slack / Notion / Google)。" },
+          "content_type": { "type": "string", "description": "原文の MIME type (text/markdown、application/pdf、image/png など)。" },
+          "download_url": { "type": "string", "description": "原文の取得先。agent-api-url と同じオリジンに限る。" }
+        }
+      }
+    }
+  }
+}
