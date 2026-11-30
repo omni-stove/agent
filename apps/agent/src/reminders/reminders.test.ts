@@ -207,6 +207,8 @@ function decision(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
 		cardMessageId: CARD_ID,
 		remindersSent: 0,
 		answer: null,
+		resume: "pending",
+		commentUrl: null,
 		...overrides,
 	};
 }
