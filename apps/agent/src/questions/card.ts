@@ -96,7 +96,8 @@ export function questionCard(
 			]),
 		);
 	}
-	return Card({ title: "未決の点があります", children });
+	// Card() is typed as the general ChatElement, but what it builds is always a card.
+	return Card({ title: "未決の点があります", children }) as CardElement;
 }
 
 /**
