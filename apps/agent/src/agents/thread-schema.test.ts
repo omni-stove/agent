@@ -110,6 +110,7 @@ describe("スレッドのスキーマ", () => {
 		["選択肢と自由入力の両方", { option: "keep", text: "x", by: u2, at: 1 }],
 		["中身のない回答", { by: u2, at: 1 }],
 		["推奨案でない「任せる」", { option: "keep", by: u2, delegated: 1, at: 1 }],
+		["自由入力への「任せる」", { text: "x", by: u2, delegated: 1, at: 1 }],
 		["未回答なのに任せた", { delegated: 1 }],
 	];
 	it.each(invalid)("%s は拒む", (_, answer) => {

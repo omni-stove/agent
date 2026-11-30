@@ -55,7 +55,7 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 					AND answered_by_platform IS NOT NULL
 					AND answered_by_user_id IS NOT NULL
 					AND (answer_option IS NULL) <> (answer_text IS NULL)
-					AND (delegated = 0 OR answer_option = recommended)
+					AND (delegated = 0 OR (answer_option IS NOT NULL AND answer_option = recommended))
 				)
 			)
 		)`,
