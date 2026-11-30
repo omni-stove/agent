@@ -25,6 +25,9 @@ import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";
 import { ThreadStore } from "../questions/store";
+import { D1ReferenceLedger } from "../references/ledger";
+import { referenceReaderFor } from "../references/reader";
+import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
 	type ReminderOutcome,
 	Reminders,
@@ -93,6 +96,10 @@ export interface ThreadSessionDeps {
 	directory?: ThreadDirectory;
 	/** Defaults to D1's `issue_links` and `threads`. */
 	links?: IssueThreadLookup;
+	/** Defaults to reading Slack with `SLACK_BOT_TOKEN`. */
+	reader?: ReferenceReader;
+	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
+	ledger?: ReferenceLedger;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -158,6 +165,16 @@ export class ThreadSession {
 			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
+			references: {
+				reader: this.#deps.reader ?? referenceReaderFor(this.#deps.env),
+				ledger:
+					this.#deps.ledger ??
+					new D1ReferenceLedger({
+						db: this.#deps.env.DB,
+						bucket: this.#deps.env.SNAPSHOTS,
+						now: this.#deps.now,
+					}),
+			},
 			now: this.#deps.now,
 		}).reply(turn);
 		return { ...reply, card: this.#redraw(answered) };
