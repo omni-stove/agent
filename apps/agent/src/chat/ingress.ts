@@ -1,10 +1,11 @@
 import type { CardElement } from "chat";
-import type { ThreadPost } from "../agents/thread-session";
-import type { ChatChannel } from "../channels/resolver";
 import type {
-	ConversationReply,
-	ConversationTurn,
-} from "../conversation/conversation";
+	CardRedraw,
+	ThreadPost,
+	ThreadReply,
+} from "../agents/thread-session";
+import type { ChatChannel } from "../channels/resolver";
+import type { ConversationTurn } from "../conversation/conversation";
 import type { PlannerWebhook } from "../planner/types";
 import {
 	handleQuestionAction,
@@ -21,7 +22,8 @@ export const TURN_FAILED_REPLY =
 
 /** The part of a thread's Agent (`ThreadAgent`, a sub-agent of the ingress) that {@link ChatIngress} calls. */
 export interface ThreadHandle {
-	converse(turn: ConversationTurn): Promise<ConversationReply>;
+	converse(turn: ConversationTurn): Promise<ThreadReply>;
+	rememberCard(requestId: number, messageId: string): void | Promise<void>;
 	pressQuestionButton(
 		payload: QuestionActionPayload,
 		user: ChatUser,
@@ -43,11 +45,16 @@ export interface ChatMessage {
 	author: { userId: string; isMe?: unknown };
 }
 
-/** Posts to a thread outside of a chat event: the Chat SDK adapter's `postMessage`. */
+/** Posts to and edits a thread outside of a chat event: the Chat SDK adapter's `postMessage` and `editMessage`. */
 export interface ThreadPoster {
 	postMessage(
 		threadId: string,
 		message: { markdown: string } | CardElement,
+	): Promise<{ id: string }>;
+	editMessage(
+		threadId: string,
+		messageId: string,
+		message: CardElement,
 	): Promise<unknown>;
 }
 
@@ -57,12 +64,14 @@ export interface ThreadPoster {
  *
  * - A mention subscribes the thread and is answered as a turn; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
+ *   When a turn answered a question in words, the question card is redrawn with the answer.
  * - A question card's button goes to the thread's `pressQuestionButton` (no model involved); other buttons are
  *   ignored.
- * - A planner result goes to the thread's `receivePlannerResult`, and what it returns is posted to the thread.
+ * - A planner result goes to the thread's `receivePlannerResult`, and what it returns is posted to the thread;
+ *   a posted question card is remembered by the thread so that later answers in words can redraw it.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
- *   posts planner results (called only when one arrives, so the Chat SDK is set up lazily).
+ *   posts planner results and redraws cards (called only when needed, so the Chat SDK is set up lazily).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -128,12 +137,15 @@ export class ChatIngress {
 		}
 		const poster = await this.#poster();
 		for (const post of posts) {
-			await poster.postMessage(
+			if (post.kind === "markdown") {
+				await poster.postMessage(threadId, { markdown: post.text });
+				continue;
+			}
+			const sent = await poster.postMessage(
 				threadId,
-				post.kind === "markdown"
-					? { markdown: post.text }
-					: questionCard(post.request, post.questions),
+				questionCard(post.request, post.questions),
 			);
+			await thread.rememberCard(post.request.id, sent.id);
 		}
 	}
 
@@ -162,16 +174,37 @@ export class ChatIngress {
 					mentioned ? stripLeadingMention(text) : text,
 				),
 			};
-			let reply: ConversationReply;
+			let reply: ThreadReply;
 			try {
 				reply = await handle.converse(turn);
 			} catch (error) {
 				console.error(`turn in ${thread.id} failed`, error);
-				reply = { text: TURN_FAILED_REPLY, toolCalls: [] };
+				reply = { text: TURN_FAILED_REPLY, toolCalls: [], card: null };
 			}
 			if (reply.text !== null) {
 				await thread.post({ markdown: reply.text });
 			}
+			if (reply.card !== null) {
+				await this.#redraw(thread.id, reply.card);
+			}
+		}
+	}
+
+	// The answer is already recorded and the reply posted, so a card that cannot be edited (deleted, or too old
+	// for the platform) only leaves it stale; failing the turn would hide that the answer went through.
+	async #redraw(threadId: string, card: CardRedraw): Promise<void> {
+		try {
+			const poster = await this.#poster();
+			await poster.editMessage(
+				threadId,
+				card.messageId,
+				questionCard(card.request, card.questions),
+			);
+		} catch (error) {
+			console.warn(
+				`could not redraw the question card ${card.messageId} in ${threadId}`,
+				error,
+			);
 		}
 	}
 }

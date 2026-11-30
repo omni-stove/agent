@@ -166,3 +166,14 @@ describe("ThreadStore.openRequest", () => {
 		expect(store.latestRequest()?.id).toBe(second?.id);
 	});
 });
+
+describe("ThreadStore.rememberCard", () => {
+	it("覚えるまでは null で、計画し直しで新しいカードを覚えたらそちらを返す", () => {
+		const { store, requestId } = setup();
+		expect(store.cardMessageId(requestId)).toBe(null);
+		store.rememberCard(requestId, "1700000100.000001");
+		store.rememberCard(requestId, "1700000100.000002");
+		expect(store.cardMessageId(requestId)).toBe("1700000100.000002");
+		expect(store.cardMessageId(requestId + 1)).toBe(null);
+	});
+});

@@ -4,6 +4,7 @@ import type {
 	ConversationReply,
 	ConversationTurn,
 } from "../conversation/conversation";
+import type { RequestRecord } from "../types";
 import {
 	ChatIngress,
 	type ChatMessage,
@@ -113,6 +114,16 @@ describe("stripLeadingMention", () => {
 
 describe("ChatIngress", () => {
 	const threadId = "slack:C0DEV:1700000000.000100";
+	const request: RequestRecord = {
+		id: 1,
+		repo: "acme/app",
+		issueNumber: 12,
+		status: "waiting",
+		delegateAll: false,
+		requestedBy: { platform: "slack", userId: "U1" },
+		createdAt: 0,
+		updatedAt: 0,
+	};
 
 	function setup(
 		converse: (turn: ConversationTurn) => Promise<ConversationReply>,
@@ -122,14 +133,18 @@ describe("ChatIngress", () => {
 		const handle: ThreadHandle = {
 			async converse(turn) {
 				turns.push(turn);
-				return converse(turn);
+				return { ...(await converse(turn)), card: null };
 			},
+			rememberCard: async () => undefined,
 			pressQuestionButton: async () => ({ kind: "unregistered" }),
 			receivePlannerResult: async () => [],
 		};
 		const ingress = new ChatIngress({
 			threads: async () => handle,
-			poster: () => ({ postMessage: async () => undefined }),
+			poster: () => ({
+				postMessage: async () => ({ id: "1700000100.000001" }),
+				editMessage: async () => undefined,
+			}),
 		});
 		let subscribed = false;
 		const thread: ChatThread = {
@@ -190,6 +205,39 @@ describe("ChatIngress", () => {
 		const t = setup(async () => ({ text: null, toolCalls: [] }));
 		await t.ingress.message(t.thread, post("U1", "ありがとう"));
 		expect(t.posted).toEqual([]);
+	});
+
+	it("カードを書き換えられなくても、返事は投稿してターンを終える", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const posted: string[] = [];
+		const ingress = new ChatIngress({
+			threads: async () => ({
+				converse: async () => ({
+					text: "記録しました",
+					toolCalls: [],
+					card: { messageId: "1700000100.000001", request, questions: [] },
+				}),
+				rememberCard: () => undefined,
+				pressQuestionButton: async () => ({ kind: "unregistered" }),
+				receivePlannerResult: async () => [],
+			}),
+			poster: () => ({
+				postMessage: async () => ({ id: "1700000100.000002" }),
+				editMessage: async () => {
+					throw new Error("message_not_found");
+				},
+			}),
+		});
+		const thread: ChatThread = {
+			id: threadId,
+			post: async (message) => {
+				posted.push(message.markdown);
+			},
+			subscribe: async () => undefined,
+		};
+		await ingress.message(thread, post("U1", "古い画面は残して"));
+		expect(posted).toEqual(["記録しました"]);
+		expect(console.warn).toHaveBeenCalled();
 	});
 
 	it("ターンが失敗したら、決まった文をスレッドに返す", async () => {

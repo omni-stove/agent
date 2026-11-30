@@ -39,7 +39,7 @@ export function isCard(message: SlackMessage): message is CardElement {
  * background; await {@link settled} before looking at the results.
  *
  * Everything the agent posts, edits or shows ephemerally is kept in `outbound`, and `poster` is what the ingress
- * posts planner results with.
+ * posts planner results and redraws cards with.
  */
 export function fakeSlackChat() {
 	const outbound: SlackOutbound[] = [];
@@ -55,7 +55,12 @@ export function fakeSlackChat() {
 		outbound.push({ kind: "post", threadId, messageId, message });
 		return { id: messageId };
 	};
-	const poster: ThreadPoster = { postMessage: post };
+	const poster: ThreadPoster = {
+		postMessage: post,
+		async editMessage(threadId, messageId, message) {
+			outbound.push({ kind: "edit", threadId, messageId, message });
+		},
+	};
 
 	const thread = (threadId: string): ChatThread => ({
 		id: threadId,

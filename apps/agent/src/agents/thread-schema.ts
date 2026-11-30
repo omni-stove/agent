@@ -78,6 +78,10 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		// their rowids) are kept for the answers.
 		"ALTER TABLE questions ADD COLUMN position INTEGER NOT NULL DEFAULT 0 CHECK (position >= 0)",
 	],
+	[
+		// A free-text answer arrives as a post, not on the card, so the card to redraw has to be found by request.
+		"ALTER TABLE requests ADD COLUMN card_message_id TEXT CHECK (card_message_id <> '')",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -88,7 +92,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
- *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, and who asked.
+ *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
+ *   message ID of its latest question card.
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
  *   planner's latest result, and the answer: the chosen option or free text, who answered, and whether they
  *   left it to the agent.
