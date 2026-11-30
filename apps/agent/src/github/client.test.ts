@@ -32,8 +32,7 @@ function setup(routes: Record<string, FakeResponse | FakeResponse[]>) {
 			path: r.path,
 			...(r.body === undefined ? {} : { body: r.body }),
 		}));
-	const authorizations = () =>
-		operations().map((r) => r.headers.Authorization);
+	const authorizations = () => operations().map((r) => r.headers.Authorization);
 	return { github, client, apiRequests, authorizations };
 }
 
@@ -48,7 +47,9 @@ describe("GitHubClient", () => {
 		const { github, client } = setup({
 			"POST /repos/acme/app/issues/3/comments": {
 				status: 201,
-				body: { html_url: "https://github.com/acme/app/issues/3#issuecomment-1" },
+				body: {
+					html_url: "https://github.com/acme/app/issues/3#issuecomment-1",
+				},
 			},
 		});
 		await client.commentOnIssue({ repo: "acme/app", issue: 3, body: "x" });

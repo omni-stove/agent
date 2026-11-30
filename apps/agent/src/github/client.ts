@@ -170,7 +170,13 @@ export class GitHubClient implements GitHubOperations {
 				body: { ref: `refs/heads/${input.branch}`, sha: commitSha },
 			});
 		} catch (error) {
-			if (error instanceof GitHubError && error.status === 422) {
+			// GitHub also answers 422 for names that are not valid refs, so only its "already exists" message
+			// means a branch with this name is there.
+			if (
+				error instanceof GitHubError &&
+				error.status === 422 &&
+				/reference already exists/i.test(error.message)
+			) {
 				throw new GitHubError(
 					error.operation,
 					`ブランチ ${input.branch} の作成に失敗しました: 同じ名前のブランチが既にあります`,

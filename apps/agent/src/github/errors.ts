@@ -52,7 +52,11 @@ export async function errorFromResponse(
 	}
 	const detail = githubMessage(body);
 	const logged =
-		detail !== "" ? `: ${detail}` : text !== "" ? `: ${text.slice(0, 500)}` : "";
+		detail !== ""
+			? `: ${detail}`
+			: text !== ""
+				? `: ${text.slice(0, 500)}`
+				: "";
 	return new GitHubError(
 		operation,
 		`${operation}に失敗しました: ${describe(response, detail)}`,

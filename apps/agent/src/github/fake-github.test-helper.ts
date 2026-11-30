@@ -52,7 +52,10 @@ export function fakeGitHub(
 			served.set(key, index + 1);
 			return respond(list[Math.min(index, list.length - 1)]);
 		}
-		if (method === "GET" && /^\/repos\/[^/]+\/[^/]+\/installation$/.test(path)) {
+		if (
+			method === "GET" &&
+			/^\/repos\/[^/]+\/[^/]+\/installation$/.test(path)
+		) {
 			return respond({ status: 200, body: { id: 7 } });
 		}
 		if (method === "POST" && path === "/app/installations/7/access_tokens") {

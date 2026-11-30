@@ -138,9 +138,16 @@ export class InstallationTokens {
 		}
 		const fresh = this.#createToken(installation);
 		this.#tokens.set(installation, fresh);
-		fresh.catch(() => {
+		fresh.catch((error) => {
 			if (this.#tokens.get(installation) === fresh) {
 				this.#tokens.delete(installation);
+			}
+			// A reinstalled App gets a new installation ID, so a 401/404 here may mean the cached ID is stale.
+			if (
+				error instanceof GitHubError &&
+				(error.status === 401 || error.status === 404)
+			) {
+				this.#installations.delete(ownerKey(repo));
 			}
 		});
 		return (await fresh).token;
@@ -254,7 +261,10 @@ function base64Url(bytes: Uint8Array): string {
 	for (const byte of bytes) {
 		binary += String.fromCharCode(byte);
 	}
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	return btoa(binary)
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
 }
 
 const RSA_ALGORITHM_IDENTIFIER = Uint8Array.of(
