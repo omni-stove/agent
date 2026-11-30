@@ -7,7 +7,7 @@ import type {
 	RepoName,
 } from "../types";
 import type { Outcome } from "../users/access";
-import { isPlatformId, parsePlatform, PLATFORMS } from "../users/registry";
+import { isPlatformId, PLATFORMS, parsePlatform } from "../users/registry";
 
 /** A channel on a chat platform. */
 export interface ChatChannel {

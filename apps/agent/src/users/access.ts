@@ -37,9 +37,7 @@ export async function checkRegistered(
 export async function registerUser(
 	users: UserRegistry,
 	input: { actor: ChatUser; user: ChatUser; githubLogin: string },
-): Promise<
-	Outcome<{ user: RegisteredUser; previousLogin: string | null }>
-> {
+): Promise<Outcome<{ user: RegisteredUser; previousLogin: string | null }>> {
 	const actor = await checkRegistered(users, input.actor);
 	if (!actor.ok) {
 		return actor;

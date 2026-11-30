@@ -8,8 +8,8 @@ import type {
 import { checkRegistered, type Outcome } from "../users/access";
 import { isPlatformId } from "../users/registry";
 import {
-	channelKey,
 	type ChatChannel,
+	channelKey,
 	parseRepoName,
 	validateChannelsConfig,
 } from "./resolver";

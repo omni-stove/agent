@@ -381,7 +381,10 @@ describe("GitHubClient", () => {
 		it("中身の返らない大きいファイルやディレクトリは読めないとして失敗する", async () => {
 			const { client } = setup({
 				[path]: [
-					{ status: 200, body: { type: "file", encoding: "none", content: "" } },
+					{
+						status: 200,
+						body: { type: "file", encoding: "none", content: "" },
+					},
 					{ status: 200, body: [] },
 				],
 			});
