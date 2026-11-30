@@ -91,6 +91,9 @@ type Bot = ReturnType<typeof createBot>;
 export class IngressAgent extends Agent<Env> {
 	#bot: Bot | undefined;
 	#ingress: ChatIngress | undefined;
+	// Taken from Slack's requests rather than configured, like the OAuth callback's redirect URI. Every turn is
+	// answered while handling the Slack request that brought it, so it is known by then.
+	#origin: string | null = null;
 
 	/**
 	 * Starts the reconciliation if runs are active, so that a run whose webhook failed to start it (see
@@ -108,9 +111,11 @@ export class IngressAgent extends Agent<Env> {
 
 	/**
 	 * Passes a Slack request (Events API or Interactivity) to the Chat SDK. The SDK answers at once and runs the
-	 * handlers in the background, as Slack expects an answer within 3 seconds.
+	 * handlers in the background, as Slack expects an answer within 3 seconds. The request's origin is the
+	 * Worker's public origin, given to the turns for the Google linking link.
 	 */
 	async onRequest(request: Request): Promise<Response> {
+		this.#origin = new URL(request.url).origin;
 		const { chat } = this.#chatBot();
 		return chat.webhooks.slack(request, {
 			waitUntil: (task: Promise<unknown>) => this.ctx.waitUntil(task),
@@ -222,6 +227,7 @@ export class IngressAgent extends Agent<Env> {
 				await chat.initialize();
 				return slack;
 			},
+			origin: () => this.#origin,
 		});
 		return this.#ingress;
 	}

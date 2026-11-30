@@ -18,6 +18,8 @@ Commands run from the repo root (`make <task>`; list them with `mise tasks`).
 | `POST /webhooks/planner`      | planner.yml: its `webhook-url`.                                       |
 | `POST /webhooks/results`      | The callers' post-json action: its `url` (issue-worker, CI Gate).     |
 | `POST /webhooks/github`       | The `omni-stove-agent` App's Webhook URL.                             |
+| `GET /oauth/google/start`     | A user's browser, from the link `connect_google` shows them alone.    |
+| `GET /oauth/google/callback`  | Google: the OAuth client's authorized redirect URI.                   |
 
 The Slack app subscribes to the bot events `app_mention` and `message.channels` (plus `message.groups` for
 private channels), so that replies in a thread the agent was mentioned in reach it.

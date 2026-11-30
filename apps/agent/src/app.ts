@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { verifySlackSignature } from "./chat/slack-signature";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
+import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
@@ -49,6 +50,8 @@ export interface AppDeps {
 	githubFor?: (env: Env) => AppGitHub;
 	/** The keys that sign the result senders' OIDC tokens. Defaults to GitHub Actions'. */
 	keys?: ActionsKeySource;
+	/** What the Google linking routes reach. Defaults to Google's token endpoint and the clock. */
+	google?: GoogleOAuthDeps;
 }
 
 /**
@@ -62,6 +65,8 @@ export interface AppDeps {
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
  *   whose results and events go to the ingress Agent. A run they leave active in D1's `runs` starts the
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
+ * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
+ *   their Google account from the link `connect_google` showed them alone.
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -152,6 +157,7 @@ export function createApp(
 			{ ledgerFor, githubFor: deps.githubFor },
 		),
 	);
+	app.route("/", googleOAuth(deps.google));
 
 	return app;
 }

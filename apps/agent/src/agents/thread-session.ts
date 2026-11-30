@@ -96,7 +96,7 @@ export interface ThreadSessionDeps {
 	directory?: ThreadDirectory;
 	/** Defaults to D1's `issue_links` and `threads`. */
 	links?: IssueThreadLookup;
-	/** Defaults to reading Slack with `SLACK_BOT_TOKEN`. */
+	/** Defaults to reading Slack, Notion and Google with the Worker's secrets (`referenceReaderFor`). */
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
@@ -134,8 +134,9 @@ export class ThreadSession {
 	/**
 	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
 	 *
-	 * @returns What to post to the thread: post `text` when it is not `null`, and edit `card` when it is set so
-	 *   that the card shows the answers given in words.
+	 * @returns What to post to the thread: post `text` when it is not `null`, show `ephemeral` to the turn's user
+	 *   alone when it is not `null`, and edit `card` when it is set so that the card shows the answers given in
+	 *   words.
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
 		const desk = this.#desk();

@@ -22,6 +22,7 @@ import {
 	generateAppKey,
 } from "./github/fake-github.test-helper";
 import { parentIssueBody } from "./github/parent-issue";
+import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import {
 	mergedMessage,
@@ -31,6 +32,7 @@ import {
 import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
 import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
+import { referenceReaderFor } from "./references/reader";
 import {
 	actionsToken,
 	localKeys,
@@ -53,6 +55,18 @@ const THREAD_URL = `https://slack.com/archives/${CHANNEL}/p1700000000000100`;
 const PARENT_URL = "https://github.com/acme/app/issues/12";
 const ALICE = "U0ALICE";
 const MALLORY = "U0MALLORY";
+const ORIGIN = "https://agent.example.com";
+const PLANNER_API_TOKEN = "planner-api-token";
+const NOTION_TOKEN = "ntn_test";
+const GOOGLE_CLIENT_ID = "client-123.apps.googleusercontent.com";
+const GOOGLE_CODE = "4/code-alice";
+const GOOGLE_REFRESH_TOKEN = "1//refresh-alice";
+const GOOGLE_ACCESS_TOKEN = "ya29.alice";
+const GOOGLE_DOC_ID = "DOC1";
+const GOOGLE_DOC_URL = `https://docs.google.com/document/d/${GOOGLE_DOC_ID}/edit`;
+const GOOGLE_DOC_MARKDOWN = "# 決済の仕様\n\n返金は 30 日以内";
+const NOTION_PAGE_UUID = "01234567-89ab-cdef-0123-456789abcdef";
+const NOTION_URL = `https://www.notion.so/acme/Spec-${NOTION_PAGE_UUID.replaceAll("-", "")}`;
 
 const { privateKey } = generateAppKey();
 
@@ -97,23 +111,200 @@ function text(value: string): Scripted {
 }
 
 /**
+ * Google (its token endpoint and the Drive API) and the Notion API the materials are read from, in one `fetch`.
+ *
+ * Google gives alice's account for {@link GOOGLE_CODE}, then access tokens for her refresh token, with which
+ * Drive serves the document {@link GOOGLE_DOC_ID}. Notion has the page {@link NOTION_PAGE_UUID}, shared with the
+ * integration only once `notion.shared` is set.
+ */
+function fakeSources() {
+	const notion = { shared: false };
+	const json = (body: unknown, status = 200) => Response.json(body, { status });
+	const notionNotFound = {
+		object: "error",
+		status: 404,
+		code: "object_not_found",
+		message: "Could not find the page",
+	};
+	const googleNotFound = {
+		error: { code: 404, errors: [{ reason: "notFound" }] },
+	};
+	const notFound = (url: URL): Response =>
+		url.hostname === "api.notion.com"
+			? json(notionNotFound, 404)
+			: json(googleNotFound, 404);
+	const base64url = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	const idToken = (claims: Record<string, unknown>) =>
+		`${base64url({ alg: "RS256", kid: "k" })}.${base64url(claims)}.signature`;
+	const scope = [
+		"openid",
+		"https://www.googleapis.com/auth/userinfo.email",
+		"https://www.googleapis.com/auth/drive.readonly",
+		"https://www.googleapis.com/auth/spreadsheets.readonly",
+	].join(" ");
+
+	const token = (form: URLSearchParams): Response => {
+		if (
+			form.get("grant_type") === "authorization_code" &&
+			form.get("code") === GOOGLE_CODE &&
+			(form.get("code_verifier") ?? "") !== ""
+		) {
+			return json({
+				access_token: "ya29.first",
+				expires_in: 3599,
+				refresh_token: GOOGLE_REFRESH_TOKEN,
+				scope,
+				token_type: "Bearer",
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: GOOGLE_CLIENT_ID,
+					sub: "1234",
+					email: "alice@example.com",
+					email_verified: true,
+				}),
+			});
+		}
+		if (
+			form.get("grant_type") === "refresh_token" &&
+			form.get("refresh_token") === GOOGLE_REFRESH_TOKEN
+		) {
+			return json({
+				access_token: GOOGLE_ACCESS_TOKEN,
+				expires_in: 3599,
+				scope,
+				token_type: "Bearer",
+			});
+		}
+		return json({ error: "invalid_grant" }, 400);
+	};
+
+	const drive = (url: URL, authorization: string | null): Response => {
+		if (authorization !== `Bearer ${GOOGLE_ACCESS_TOKEN}`) {
+			return json({ error: { code: 401, status: "UNAUTHENTICATED" } }, 401);
+		}
+		const file = `/drive/v3/files/${GOOGLE_DOC_ID}`;
+		if (url.pathname === file) {
+			return json({
+				id: GOOGLE_DOC_ID,
+				name: "決済の仕様",
+				mimeType: "application/vnd.google-apps.document",
+			});
+		}
+		if (
+			url.pathname === `${file}/export` &&
+			url.searchParams.get("mimeType") === "text/markdown"
+		) {
+			return new Response(GOOGLE_DOC_MARKDOWN, {
+				headers: { "Content-Type": "text/markdown" },
+			});
+		}
+		return notFound(url);
+	};
+
+	const notionApi = (url: URL, authorization: string | null): Response => {
+		expect(authorization).toBe(`Bearer ${NOTION_TOKEN}`);
+		if (!notion.shared) {
+			return notFound(url);
+		}
+		if (url.pathname === `/v1/pages/${NOTION_PAGE_UUID}`) {
+			return json({
+				object: "page",
+				id: NOTION_PAGE_UUID,
+				properties: {
+					Name: {
+						id: "title",
+						type: "title",
+						title: [{ plain_text: "通知の仕様" }],
+					},
+				},
+			});
+		}
+		if (url.pathname === `/v1/blocks/${NOTION_PAGE_UUID}/children`) {
+			return json({
+				object: "list",
+				results: [
+					{
+						object: "block",
+						id: "block-1",
+						type: "paragraph",
+						has_children: false,
+						paragraph: { rich_text: [{ plain_text: "1 日 1 回まで" }] },
+					},
+				],
+				has_more: false,
+				next_cursor: null,
+			});
+		}
+		return notFound(url);
+	};
+
+	const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(String(input));
+		const authorization = new Headers(init?.headers).get("Authorization");
+		if (url.href === GOOGLE_TOKEN_URL) {
+			return token(new URLSearchParams(String(init?.body)));
+		}
+		if (url.hostname === "www.googleapis.com") {
+			return drive(url, authorization);
+		}
+		if (url.hostname === "api.notion.com") {
+			return notionApi(url, authorization);
+		}
+		throw new Error(`unexpected request to ${url.href}`);
+	}) as typeof globalThis.fetch;
+	return { fetch, notion };
+}
+
+/** An R2 bucket in memory, with the `put` the ledger writes originals with and the `get` the planner API reads. */
+function fakeBucket() {
+	const objects = new Map<string, Uint8Array>();
+	return {
+		objects,
+		bucket: {
+			async put(key: string, value: string | Uint8Array) {
+				objects.set(
+					key,
+					typeof value === "string" ? new TextEncoder().encode(value) : value,
+				);
+				return null;
+			},
+			async get(key: string) {
+				const bytes = objects.get(key);
+				return bytes === undefined
+					? null
+					: { body: new Blob([bytes]).stream(), size: bytes.byteLength };
+			},
+		},
+	};
+}
+
+/**
  * The Worker's routes with every external API swapped out: Slack and the Chat SDK by {@link fakeSlackChat},
- * GitHub by {@link fakeGitHub} under the real {@link GitHubClient}, the Messages API by `script`, D1 and each
- * thread's SQLite by node:sqlite. Everything between them is the code the Worker runs.
+ * GitHub by {@link fakeGitHub} under the real {@link GitHubClient}, Google and Notion by {@link fakeSources},
+ * the Messages API by `script`, D1 and each thread's SQLite by node:sqlite, R2 by {@link fakeBucket}.
+ * Everything between them is the code the Worker runs.
  */
 function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 	const { db, sqlite } = fakeD1();
+	const snapshots = fakeBucket();
+	const sources = fakeSources();
 	const env = {
 		DB: db,
+		SNAPSHOTS: snapshots.bucket,
 		SLACK_BOT_TOKEN: "xoxb-test",
 		SLACK_SIGNING_SECRET,
 		ANTHROPIC_API_KEY: "sk-ant-test",
 		AGENT_GH_APP_ID: "12345",
 		AGENT_GH_APP_PRIVATE_KEY: privateKey,
-		AGENT_API_TOKEN: "planner-api-token",
+		AGENT_API_TOKEN: PLANNER_API_TOKEN,
 		AGENT_WEBHOOK_SECRET,
 		GITHUB_WEBHOOK_SECRET,
 		INITIAL_USERS: `slack:${ALICE}=alice-gh`,
+		NOTION_TOKEN,
+		GOOGLE_OAUTH_CLIENT_ID: GOOGLE_CLIENT_ID,
+		GOOGLE_OAUTH_CLIENT_SECRET: "google-client-secret",
+		GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
 		...envOverrides,
 	} as unknown as Env;
 	const github = fakeGitHub({
@@ -167,12 +358,14 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					github: client,
 					messages: api.client,
 					channels,
+					reader: referenceReaderFor(env, { fetch: sources.fetch }),
 				});
 				sessions.set(threadId, session);
 			}
 			return session;
 		},
 		poster: () => slack.poster,
+		origin: () => ORIGIN,
 	});
 	slack.connect(ingress);
 	let watchRuns = 0;
@@ -190,7 +383,11 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			},
 			status: async () => agentStatus("default", env),
 		}),
-		{ githubFor: () => client, keys: localKeys(ACTIONS_KEY) },
+		{
+			githubFor: () => client,
+			keys: localKeys(ACTIONS_KEY),
+			google: { fetch: sources.fetch },
+		},
 	);
 
 	const slackRequest = (
@@ -346,12 +543,30 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			.prepare("SELECT status FROM runs ORDER BY id")
 			.all()
 			.map((row) => row.status);
+	/** A browser opening `url` on the Worker, with the cookies in `cookie`. */
+	const browse = (url: string, cookie?: string) =>
+		app.request(
+			url,
+			cookie === undefined ? {} : { headers: { Cookie: cookie } },
+			env,
+		);
+	/** The planner reading `url` from the planner API (the list or a download URL). */
+	const plannerApi = (url: string) =>
+		app.request(
+			url,
+			{ headers: { Authorization: `Bearer ${PLANNER_API_TOKEN}` } },
+			env,
+		);
 	return {
 		app,
 		env,
 		api,
 		slack,
 		github,
+		sqlite,
+		sources,
+		browse,
+		plannerApi,
 		slackRequest,
 		mention,
 		say,
@@ -908,6 +1123,192 @@ async function filedThread() {
 	};
 	return { ...t, close, posted: texts(t.slack.outbound).length };
 }
+
+/** The `tool_result` the Messages API was last sent. */
+function lastToolResult(
+	requests: readonly Anthropic.Messages.MessageCreateParamsNonStreaming[],
+): Anthropic.Messages.ToolResultBlockParam | undefined {
+	const content = requests.at(-1)?.messages.at(-1)?.content;
+	if (!Array.isArray(content)) {
+		return undefined;
+	}
+	const found = content.find((block) => block.type === "tool_result");
+	return found as Anthropic.Messages.ToolResultBlockParam | undefined;
+}
+
+/** The GitHub calls made so far, as `METHOD path`. */
+function operationLines(t: ReturnType<typeof setup>): string[] {
+	return t.gitHubOperations().map((call) => `${call.method} ${call.path}`);
+}
+
+/** What the planner reads of parent issue #12 through the planner API: each material with its original. */
+async function plannedMaterials(t: ReturnType<typeof setup>) {
+	const listed = await t.plannerApi(
+		`${ORIGIN}/api/planner/references?repo=acme/app&issue=12`,
+	);
+	expect(listed.status).toBe(200);
+	const { references } = (await listed.json()) as {
+		references: {
+			title: string;
+			url: string;
+			content_type: string;
+			download_url: string;
+		}[];
+	};
+	return Promise.all(
+		references.map(async (reference) => {
+			const original = await t.plannerApi(reference.download_url);
+			expect(original.status).toBe(200);
+			return {
+				title: reference.title,
+				url: reference.url,
+				content_type: reference.content_type,
+				body: await original.text(),
+			};
+		}),
+	);
+}
+
+describe("Notion と Google の資料から起票まで", () => {
+	const NOT_LINKED =
+		"Google の資料を読むには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
+	const NOT_SHARED =
+		"Notion の integration にこのページが共有されていません。ページの「接続」に agent を追加してください";
+	const SENT_PRIVATELY = "リンクをあなたにだけ送りました";
+	const START_PATH = "/oauth/google/start";
+
+	it("Google のリンク付きの依頼は、連携前は理由を返し、本人にだけ届いたリンクで連携すると親 Issue に原文が付いて planner が読める", async () => {
+		const proposed = {
+			title: "返金の期限を直す",
+			delegate_all: false,
+			reference_urls: [GOOGLE_DOC_URL],
+		};
+		const t = setup([
+			toolUse("propose_plan", proposed),
+			text(NOT_LINKED),
+			toolUse("connect_google", {}),
+			text(SENT_PRIVATELY),
+			toolUse("propose_plan", proposed),
+			text(`計画しています: ${PARENT_URL}\n判断材料: Google Docs: 決済の仕様`),
+		]);
+
+		await t.mention(ALICE, `返金の期限を直して ${GOOGLE_DOC_URL}`);
+		await t.slack.settled();
+		expect(lastToolResult(t.api.requests)).toMatchObject({
+			is_error: true,
+			content: NOT_LINKED,
+		});
+		expect(texts(t.slack.outbound)).toEqual([NOT_LINKED]);
+		expect(t.gitHubOperations()).toEqual([]);
+		expect(t.request()).toBe(null);
+
+		await t.say(ALICE, "Google と連携して");
+		await t.slack.settled();
+		const shown = t.slack.outbound.filter(
+			(entry) => entry.kind === "ephemeral",
+		);
+		expect(shown).toMatchObject([{ threadId: THREAD_ID, user: ALICE }]);
+		const shownText =
+			((shown[0] ?? {}) as { message?: { markdown?: string } }).message
+				?.markdown ?? "";
+		const link = /https:\/\/\S+/.exec(shownText)?.[0] ?? "";
+		expect(link.startsWith(`${ORIGIN}${START_PATH}?state=`)).toBe(true);
+		expect(texts(t.slack.outbound).at(-1)).toBe(SENT_PRIVATELY);
+		const inThread = t.slack.outbound.filter(
+			(entry) => entry.kind !== "ephemeral",
+		);
+		expect(JSON.stringify(inThread)).not.toContain(START_PATH);
+		expect(JSON.stringify(t.api.requests)).not.toContain(START_PATH);
+
+		const started = await t.browse(link);
+		expect(started.status).toBe(302);
+		const consent = new URL(started.headers.get("Location") ?? "");
+		const cookie = started.headers.get("Set-Cookie") ?? "";
+		const verifier = /google_oauth_verifier=([^;]+)/.exec(cookie)?.[1] ?? "";
+		const callback = new URL("/oauth/google/callback", ORIGIN);
+		callback.search = new URLSearchParams({
+			state: consent.searchParams.get("state") ?? "",
+			code: GOOGLE_CODE,
+		}).toString();
+		const linked = await t.browse(
+			callback.href,
+			`google_oauth_verifier=${verifier}`,
+		);
+		expect(linked.status).toBe(200);
+		expect(await linked.text()).toContain("連携しました");
+		const stored = t.sqlite.prepare("SELECT * FROM google_links").all();
+		expect(stored).toMatchObject([
+			{ user_id: ALICE, google_email: "alice@example.com" },
+		]);
+		expect(String(stored[0]?.refresh_token)).not.toContain(
+			GOOGLE_REFRESH_TOKEN,
+		);
+
+		await t.say(ALICE, "連携したので、さっきの依頼をお願い");
+		await t.slack.settled();
+		expect(operationLines(t)).toEqual([
+			"POST /repos/acme/app/issues",
+			"POST /repos/acme/app/issues/12/labels",
+		]);
+		expect(t.request()).toMatchObject({ issueNumber: 12, status: "planning" });
+		const toolResult = lastToolResult(t.api.requests);
+		expect(JSON.parse(String(toolResult?.content))).toMatchObject({
+			references: ["Google Docs: 決済の仕様"],
+		});
+		expect(await plannedMaterials(t)).toEqual([
+			{
+				title: "Google Docs: 決済の仕様",
+				url: GOOGLE_DOC_URL,
+				content_type: "text/markdown",
+				body: GOOGLE_DOC_MARKDOWN,
+			},
+		]);
+	});
+
+	it("Notion のリンク付きの依頼は、integration に共有されていなければ理由を返し、共有後は親 Issue に原文が付いて planner が読める", async () => {
+		const proposed = {
+			title: "通知の回数を仕様に合わせる",
+			delegate_all: false,
+			reference_urls: [NOTION_URL],
+		};
+		const t = setup([
+			toolUse("propose_plan", proposed),
+			text(NOT_SHARED),
+			toolUse("propose_plan", proposed),
+			text(`計画しています: ${PARENT_URL}\n判断材料: Notion: 通知の仕様`),
+		]);
+
+		await t.mention(ALICE, `通知の回数を合わせて ${NOTION_URL}`);
+		await t.slack.settled();
+		expect(lastToolResult(t.api.requests)).toMatchObject({
+			is_error: true,
+			content: NOT_SHARED,
+		});
+		expect(t.gitHubOperations()).toEqual([]);
+		expect(t.request()).toBe(null);
+
+		t.sources.notion.shared = true;
+		await t.say(ALICE, "共有したので、もう一度お願い");
+		await t.slack.settled();
+		expect(operationLines(t)).toEqual([
+			"POST /repos/acme/app/issues",
+			"POST /repos/acme/app/issues/12/labels",
+		]);
+		expect(t.request()).toMatchObject({ issueNumber: 12, status: "planning" });
+		const [material, ...rest] = await plannedMaterials(t);
+		expect(rest).toEqual([]);
+		expect(material).toMatchObject({
+			title: "Notion: 通知の仕様",
+			url: NOTION_URL,
+			content_type: "application/json",
+		});
+		expect(JSON.parse(material?.body ?? "null")).toMatchObject({
+			page: { id: NOTION_PAGE_UUID },
+			blocks: [{ id: "block-1" }],
+			truncated: false,
+		});
+	});
+});
 
 describe("起票から完了の受け渡しまで", () => {
 	it("ラベル → workflow_run → result → merge → 子のクローズ → 着手できる知らせ → 最後の子のクローズで manual の受け渡し → 完了にする", async () => {

@@ -1,4 +1,7 @@
+import { googleAccessTokensFor } from "../google/credentials";
 import type { ChatUser, Env } from "../types";
+import { GoogleReferenceReader } from "./google";
+import { NotionReferenceReader } from "./notion";
 import { SlackReferenceReader } from "./slack";
 import {
 	ReferenceReadError,
@@ -42,9 +45,27 @@ export class SourceReferenceReader implements ReferenceReader {
 	}
 }
 
-/** Returns the reader over the real sources with the Worker's secrets. */
-export function referenceReaderFor(env: Env): ReferenceReader {
+/**
+ * Returns the reader over the real sources with the Worker's secrets: Slack threads with `SLACK_BOT_TOKEN`,
+ * Notion pages with `NOTION_TOKEN`, and Google files with the requester's linked Google account (D1's
+ * `google_links`). A source whose secrets are unset still takes its links, and refuses them as not set up.
+ *
+ * @param deps `fetch` for every source's API and Google's token endpoint, defaulting to the global one; `now`
+ *   (Unix epoch milliseconds) defaults to `Date.now`. Tests pass fake APIs.
+ */
+export function referenceReaderFor(
+	env: Env,
+	deps: { fetch?: typeof fetch; now?: () => number } = {},
+): ReferenceReader {
 	return new SourceReferenceReader([
-		new SlackReferenceReader({ botToken: env.SLACK_BOT_TOKEN }),
+		new SlackReferenceReader({
+			botToken: env.SLACK_BOT_TOKEN,
+			fetch: deps.fetch,
+		}),
+		new NotionReferenceReader({ token: env.NOTION_TOKEN, fetch: deps.fetch }),
+		new GoogleReferenceReader({
+			tokens: googleAccessTokensFor(env, deps),
+			fetch: deps.fetch,
+		}),
 	]);
 }

@@ -535,7 +535,11 @@ describe("Conversation: 未登録の人", () => {
 			turn(["通知設定を作り直したい"], mallory),
 		);
 
-		expect(reply).toEqual({ text: NOT_REGISTERED_REASON, toolCalls: [] });
+		expect(reply).toEqual({
+			text: NOT_REGISTERED_REASON,
+			ephemeral: null,
+			toolCalls: [],
+		});
 		expect(api.requests[0]?.tools).toBeUndefined();
 		expect(userText(api.requests[0])).toContain(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
@@ -889,6 +893,79 @@ describe("Conversation: 登録と紐付け", () => {
 	});
 });
 
+describe("Conversation: Google との連携", () => {
+	const origin = "https://agent.example.com";
+	const googleEnv = {
+		GOOGLE_OAUTH_CLIENT_ID: "client-123.apps.googleusercontent.com",
+		GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
+		GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
+	} as unknown as Env;
+	const SENT = "リンクをあなたにだけ送りました";
+	const START = `${origin}/oauth/google/start`;
+
+	it("「Google と連携して」で connect_google を呼び、リンクは本人向けに分けて model には渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("connect_google", {}), text(SENT));
+		const reply = await conversation({ env: googleEnv }).reply({
+			...turn(["Google と連携して"]),
+			origin,
+		});
+
+		expect(toolNames(api.requests[0])).toContain("connect_google");
+		expect(reply.text).toBe(SENT);
+		expect(reply.ephemeral).toContain(`${START}?state=`);
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "connect_google",
+				input: {},
+				output: { reply: SENT },
+				error: null,
+			},
+		]);
+		const sent = JSON.stringify(api.requests);
+		expect(sent).not.toContain("/oauth/google/start");
+		expect(sent).not.toContain("ephemeral");
+	});
+
+	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		api.respond(toolUse("connect_google", {}));
+		const reply = await conversation({ env: googleEnv }).reply({
+			...turn(["Google と連携して"]),
+			origin,
+		});
+
+		expect(reply.text?.startsWith(`${SENT}\n`)).toBe(true);
+		expect(reply.ephemeral).toContain(START);
+	});
+
+	it("Google の secret が無ければ理由を model に返し、本人向けには何も出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("connect_google", {}), text("…"));
+		const reply = await conversation().reply({
+			...turn(["Google と連携して"]),
+			origin,
+		});
+
+		expect(reply.ephemeral).toBe(null);
+		expect(reply.toolCalls[0]?.error).toMatch(/まだ設定されていません/);
+	});
+
+	it("Worker の origin が分からないターンや未登録の人には connect_google を渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"), text("…"));
+		await conversation({ env: googleEnv }).reply(turn(["Google と連携して"]));
+		await conversation({ env: googleEnv }).reply({
+			...turn(["Google と連携して"], mallory),
+			origin,
+		});
+
+		expect(toolNames(api.requests[0])).not.toContain("connect_google");
+		expect(api.requests[1]?.tools).toBeUndefined();
+	});
+});
+
 describe("Conversation: モデル", () => {
 	it("tool ごとに、その結果の後の応答のモデルを差し替えられる", async () => {
 		const { api, conversation, turn } = setup();
@@ -920,7 +997,11 @@ describe("Conversation: モデル", () => {
 		const { conversation, turn } = setup();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const reply = await conversation().reply(turn(["x を作って"]));
-		expect(reply).toEqual({ text: MODEL_UNAVAILABLE_REPLY, toolCalls: [] });
+		expect(reply).toEqual({
+			text: MODEL_UNAVAILABLE_REPLY,
+			ephemeral: null,
+			toolCalls: [],
+		});
 	});
 
 	it("tool を呼び続けるモデルは決まった回数で止める", async () => {
@@ -936,7 +1017,7 @@ describe("Conversation: モデル", () => {
 	it("空の投稿だけなら API を呼ばない", async () => {
 		const { api, conversation, turn } = setup();
 		const reply = await conversation().reply(turn([" ", ""]));
-		expect(reply).toEqual({ text: null, toolCalls: [] });
+		expect(reply).toEqual({ text: null, ephemeral: null, toolCalls: [] });
 		expect(api.requests).toEqual([]);
 	});
 });
