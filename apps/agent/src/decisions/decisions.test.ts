@@ -311,8 +311,7 @@ describe("カードのボタン", () => {
 		const decided = store.find(recorded.id);
 		expect(decided).toMatchObject({
 			resume: "resumed",
-			commentUrl:
-				"https://github.com/omni-stove/agent/issues/7#issuecomment-1",
+			commentUrl: "https://github.com/omni-stove/agent/issues/7#issuecomment-1",
 			answer: {
 				optionId: "keep",
 				text: null,
