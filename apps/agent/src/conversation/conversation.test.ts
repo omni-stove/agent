@@ -121,8 +121,10 @@ function setup(options: { bound?: boolean } = {}) {
 	return { sqlite, users, run, store, desk, api, conversation, turn, ...fake };
 }
 
-function toolNames(request: { tools?: { name: string }[] } | undefined) {
-	return request?.tools?.map((tool) => tool.name);
+function toolNames(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+) {
+	return request?.tools?.map((tool) => ("name" in tool ? tool.name : null));
 }
 
 function userText(
