@@ -1,5 +1,5 @@
 import { GitHubError } from "../github/errors";
-import type { AgentNotify } from "../notify/types";
+import type { PostJsonEnvelope } from "../results/types";
 import type {
 	ChatUser,
 	GitHubOperations,
@@ -7,10 +7,20 @@ import type {
 	IssueThreadLink,
 	IssueThreadLookup,
 	RepoName,
+	ThreadGitHubEvent,
 	UserRegistry,
+	WorkflowResultEnvelope,
 } from "../types";
 import type { HandoverActionPayload } from "./card";
-import { progressMessage } from "./messages";
+import {
+	failedMessage,
+	failureOf,
+	mergedMessage,
+	pullRequestMessage,
+	type RunFailure,
+	readyMessage,
+} from "./messages";
+import type { ProgressReports } from "./reports";
 import type { HandoverStore } from "./store";
 
 /**
@@ -45,62 +55,169 @@ export type HandoverOutcome =
 	| { kind: "failed"; handover: HandoverRecord; reason: string };
 
 /**
- * Decides what a thread posts for the notifications about its issues, and hands a request's completion to the
- * user once its children are closed.
+ * Decides what a thread posts for the workflows' results (`POST /webhooks/results`) and the GitHub App's events
+ * (`POST /webhooks/github`) about its issues, and hands a request's completion to the user once its children are
+ * closed. The two sources arrive in either order and may be delivered again; each fact is posted once.
  *
  * Completion is handed over once per parent issue: the handover is recorded in the thread's SQLite after GitHub
- * confirmed the other children closed and before anything is posted, so a notification delivered twice, or two
- * children merged together, post one card.
+ * confirmed the other children closed and before anything is posted, so an `issues.closed` delivered twice, or two
+ * children closed together, post one card.
  */
 export class ProgressDesk {
 	readonly #store: HandoverStore;
+	readonly #reports: ProgressReports;
 	readonly #links: IssueThreadLookup;
 	readonly #users: UserRegistry;
 	readonly #github: GitHubOperations;
 
 	constructor(deps: {
 		store: HandoverStore;
+		reports: ProgressReports;
 		links: IssueThreadLookup;
 		users: UserRegistry;
 		github: GitHubOperations;
 	}) {
 		this.#store = deps.store;
+		this.#reports = deps.reports;
 		this.#links = deps.links;
 		this.#users = deps.users;
 		this.#github = deps.github;
 	}
 
 	/**
-	 * Takes a notification about `issue` (one of the thread's issues) and returns what to post, in order: the
-	 * message from `progressMessage`, then, when the notification is a merge that closed the last open child,
-	 * the handover card (see {@link issueClosed}).
+	 * Takes a workflow's result about `issue` (one of the thread's issues) and returns what to post.
+	 *
+	 * - issue-worker: the PR's link, or, when the job failed or was cancelled, the failure with the run's link.
+	 *   Nothing for a `needs_decision` (its card is the decisions desk's) or a run that ended without a PR.
+	 * - CI Gate: the failure when it returned `failed` or its job failed. Nothing for `merged` (told from
+	 *   `pull_request.closed`) or `autofix_given_up` (a decision card).
+	 *
+	 * A run is told once: nothing is posted for a result delivered again, or one whose `workflow_run.completed`
+	 * already told the same run (see {@link ProgressReports}).
+	 *
+	 * @throws If the thread's SQLite fails.
+	 */
+	receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): ProgressPost[] {
+		const repo = issue.repo;
+		const runId = envelope.run_id;
+		const jobFailure = jobFailureOf(envelope.job_result);
+		if (envelope.kind === "issue-worker") {
+			this.#reports.runSeen(repo, issue.issueNumber);
+			const result = envelope.result;
+			if (result?.needs_decision !== undefined) {
+				this.#reports.resultArrived(repo, runId, "decision");
+				return [];
+			}
+			if (jobFailure !== null) {
+				return this.#reports.resultArrived(repo, runId, "failed")
+					? markdown(
+							failedMessage({
+								repo,
+								issue: issue.issueNumber,
+								workflow: "issue-worker",
+								failure: jobFailure,
+								pr: result?.pr,
+								runUrl: envelope.run_url,
+							}),
+						)
+					: [];
+			}
+			if (result?.pr === undefined) {
+				return [];
+			}
+			return this.#reports.resultArrived(repo, runId, "pull_request")
+				? markdown(pullRequestMessage(repo, issue.issueNumber, result.pr))
+				: [];
+		}
+		const result = envelope.result;
+		const failure: RunFailure | null =
+			result === null
+				? jobFailure
+				: result.outcome === "failed"
+					? "ci_failed"
+					: null;
+		if (failure === null) {
+			return [];
+		}
+		return this.#reports.resultArrived(repo, runId, "failed")
+			? markdown(
+					failedMessage({
+						repo,
+						issue: issue.issueNumber,
+						workflow: "ci-gate",
+						failure,
+						pr: result?.pr,
+						runUrl: envelope.run_url,
+					}),
+				)
+			: [];
+	}
+
+	/**
+	 * Takes a GitHub App event about `issue` (one of the thread's issues) and returns what to post.
+	 *
+	 * - `run_finished`: the failure with the run's link, when the run did not succeed and its result has not told
+	 *   it already. A successful run tells nothing: its PR comes with the result.
+	 * - `pull_request_merged`: that the PR was merged, once per PR.
+	 * - `issue_closed`: the handover, when it closed the last open child (see {@link issueClosed}).
+	 * - `issue_labeled`: that a child can now be worked on, once per issue, when the label is unblock's: another
+	 *   child of the request is closed on GitHub, and the issue has had no run (a label on a fresh filing or on a
+	 *   resumed decision tells nothing).
 	 *
 	 * @throws If the thread's SQLite or the issue lookup fails, or GitHub fails in an unexpected way.
 	 */
-	async receive(
+	async receiveGitHubEvent(
 		issue: IssueThreadLink,
-		notification: AgentNotify,
+		event: ThreadGitHubEvent,
 	): Promise<ProgressPost[]> {
-		const posts: ProgressPost[] = [];
-		const text = progressMessage(notification);
-		if (text !== null) {
-			posts.push({ kind: "markdown", text });
+		const repo = issue.repo;
+		switch (event.kind) {
+			case "run_finished": {
+				if (event.workflow === "issue-worker") {
+					this.#reports.runSeen(repo, issue.issueNumber);
+				}
+				const failure = failureOf(event.conclusion);
+				const tell = this.#reports.runCompleted(
+					repo,
+					event.runId,
+					event.runAttempt,
+					failure !== null,
+				);
+				if (!tell || failure === null) {
+					return [];
+				}
+				return markdown(
+					failedMessage({
+						repo,
+						issue: issue.issueNumber,
+						workflow: event.workflow,
+						failure,
+						runUrl: event.runUrl,
+					}),
+				);
+			}
+			case "pull_request_merged": {
+				const pr = event.prNumber;
+				return this.#reports.mergeArrived(repo, pr)
+					? markdown(mergedMessage(repo, issue.issueNumber, pr))
+					: [];
+			}
+			case "issue_closed":
+				return this.issueClosed(issue);
+			case "issue_labeled":
+				return this.#issueLabeled(issue);
 		}
-		if (
-			notification.event === "run_finished" &&
-			notification.conclusion === "merged"
-		) {
-			posts.push(...(await this.issueClosed(issue)));
-		}
-		return posts;
 	}
 
 	/**
 	 * Hands the request's completion over if `issue`, now closed, was the last one to wait for.
 	 *
 	 * - a child: GitHub is asked whether every other child but the manual one is closed (`issue` itself is taken
-	 *   as closed, since GitHub may close it a moment after the merge is notified). If so, the handover card
-	 *   with the manual issue's link and 「完了にする」.
+	 *   as closed, since its `issues.closed` is what told so). If so, the handover card with the manual issue's
+	 *   link and 「完了にする」.
 	 * - a parent issue without children: the request is done; a completed card with no button.
 	 * - a manual issue, or a parent issue with children: nothing (they close through the handover).
 	 *
@@ -222,6 +339,49 @@ export class ProgressDesk {
 		this.#store.rememberCard(handoverId, messageId);
 	}
 
+	async #issueLabeled(issue: IssueThreadLink): Promise<ProgressPost[]> {
+		const { repo, issueNumber, parentIssueNumber } = issue;
+		if (
+			issue.kind !== "child" ||
+			this.#reports.readySettled(repo, issueNumber)
+		) {
+			return [];
+		}
+		const linked = await this.#links.children({ repo, parentIssueNumber });
+		const siblings = linked.filter(
+			(child) => child.kind === "child" && child.issueNumber !== issueNumber,
+		);
+		let unblocked: boolean;
+		try {
+			const states = await Promise.all(
+				siblings.map(async (child) => {
+					const read = await this.#github.getIssue({
+						repo,
+						issue: child.issueNumber,
+					});
+					return read.state;
+				}),
+			);
+			unblocked = states.some((state) => state === "closed");
+		} catch (error) {
+			if (error instanceof GitHubError) {
+				// Readiness is a courtesy: a label is not worth a message saying it could not be checked, and the
+				// issue's run will tell its own outcome.
+				console.warn(
+					`could not tell whether ${repo}#${issueNumber} was unblocked: ${error.reason}`,
+				);
+				return [];
+			}
+			throw error;
+		}
+		if (!unblocked) {
+			return [];
+		}
+		return this.#reports.readyArrived(repo, issueNumber)
+			? markdown(readyMessage(repo, issueNumber))
+			: [];
+	}
+
 	#offer(input: {
 		repo: RepoName;
 		parentIssueNumber: number;
@@ -237,5 +397,23 @@ export class ProgressDesk {
 		if (state.state === "open") {
 			await this.#github.closeIssue({ repo, issue, reason: "completed" });
 		}
+	}
+}
+
+function markdown(text: string): ProgressPost[] {
+	return [{ kind: "markdown", text }];
+}
+
+/** Reads a result job's `job_result` as a failure to tell; `null` when it succeeded or was skipped. */
+function jobFailureOf(
+	jobResult: PostJsonEnvelope["job_result"],
+): RunFailure | null {
+	switch (jobResult) {
+		case "failure":
+		case "cancelled":
+			return jobResult;
+		case "success":
+		case "skipped":
+			return null;
 	}
 }

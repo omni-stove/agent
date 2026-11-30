@@ -156,6 +156,36 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (status <> 'closing' OR completed_by_platform IS NOT NULL)
 		)`,
 	],
+	[
+		// A run's result (post-json) and its `workflow_run.completed` arrive in either order, and the result does not
+		// carry the run attempt. `outcome` is NULL while only a completion without anything to report has arrived,
+		// and `run_attempt` is NULL while only the result has, so that whichever comes second is matched to it.
+		`CREATE TABLE run_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			run_id TEXT NOT NULL CHECK (run_id <> ''),
+			outcome TEXT CHECK (outcome IN ('pull_request', 'decision', 'failed')),
+			run_attempt INTEGER CHECK (run_attempt > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, run_id),
+			CHECK (outcome IS NOT NULL OR run_attempt IS NOT NULL)
+		)`,
+		// A PR that closes several issues of the thread is delivered once per issue, and GitHub redelivers.
+		`CREATE TABLE merge_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			pr_number INTEGER NOT NULL CHECK (pr_number > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, pr_number)
+		)`,
+		// The App also labels an issue when the planner files it and when a decision resumes the worker; a row here
+		// marks an issue whose readiness is told already or that has had a run, so later labels say nothing.
+		`CREATE TABLE ready_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			announced INTEGER NOT NULL CHECK (announced IN (0, 1)),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, issue_number)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -179,6 +209,10 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `handovers`: the completion handed to the user once a parent issue's children (other than the manual one)
  *   are all closed, one per parent issue — the manual issue, status (`offered` / `closing` / `completed`), the
  *   chat message ID of its card, and who completed it and when.
+ * - `run_reports`: what the thread told of a planner, issue-worker or CI Gate run, one per run — the outcome
+ *   (`pull_request` / `decision` / `failed`, or NULL while nothing was told) and the attempt it belongs to.
+ * - `merge_reports`: the pull requests whose merge the thread told, one per PR.
+ * - `ready_reports`: the issues whose readiness to be worked on is no longer to be told, and whether it was told.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

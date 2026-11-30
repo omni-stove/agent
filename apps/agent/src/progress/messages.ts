@@ -1,5 +1,4 @@
-import type { AgentNotify } from "../notify/types";
-import type { NotifyWorkflow } from "../types";
+import type { RepoName, RunWorkflow, WorkflowRunConclusion } from "../types";
 
 /** The page of `repo`#`issue` on github.com. GitHub redirects it to the pull request when it is one. */
 export function issueUrl(repo: string, issue: number): string {
@@ -11,77 +10,117 @@ export function pullUrl(repo: string, pr: number): string {
 	return `https://github.com/${repo}/pull/${pr}`;
 }
 
-/**
- * Builds the short Markdown message a thread posts for a notification about one of its issues.
- *
- * - `run_started`: nothing (the run ledger records it).
- * - `run_finished`, `success`: the PR's link — opened by issue-worker, or passed by CI Gate. Nothing when the
- *   notification names no PR (the planner's result arrives through its own webhook).
- * - `run_finished`, `merged`: that the PR was merged.
- * - `run_finished`, `failure` / `cancelled`: what failed, why, and the run's link.
- * - `issues_unblocked`: that the issue can now be worked on.
- *
- * A `run_finished` carrying `needs_decision` gets nothing here, because the decision's card says it. So does one
- * from `unblock`, whose result arrives as `issues_unblocked`, and one without a `conclusion`.
- *
- * @returns The message, or `null` when nothing is to be posted.
- */
-export function progressMessage(notification: AgentNotify): string | null {
-	const issue = `[#${notification.issue}](${issueUrl(notification.repo, notification.issue)})`;
-	switch (notification.event) {
-		case "run_started":
-			return null;
-		case "issues_unblocked":
-			return `${issue} に着手できるようになりました。`;
-		case "run_finished":
-			return finishedMessage(notification, issue);
-	}
-}
+/** A workflow whose failure a thread tells. */
+export type ProgressWorkflow = RunWorkflow | "ci-gate";
 
-function finishedMessage(
-	notification: AgentNotify,
-	issue: string,
-): string | null {
-	if (
-		notification.needs_decision !== undefined ||
-		notification.workflow === "unblock"
-	) {
-		return null;
-	}
-	const pr =
-		notification.pr === undefined
-			? null
-			: `[#${notification.pr}](${pullUrl(notification.repo, notification.pr)})`;
-	switch (notification.conclusion) {
-		case undefined:
-			return null;
-		case "merged":
-			return pr === null
-				? `${issue} の PR を merge しました。`
-				: `${issue} の PR ${pr} を merge しました。`;
-		case "success":
-			if (pr === null) {
-				return null;
-			}
-			return notification.workflow === "ci-gate"
-				? `${issue} の PR ${pr} が CI Gate を通りました。`
-				: `${issue} の PR を作りました: ${pr}`;
+/**
+ * Why a run stopped, as told to the thread.
+ *
+ * - `failure` / `cancelled` / `timed_out` / `startup_failure` / `action_required`: the run's conclusion on
+ *   GitHub, or the result job's `job_result`.
+ * - `ci_failed`: CI Gate returned `failed` (the review or CI did not pass).
+ */
+export type RunFailure =
+	| "failure"
+	| "cancelled"
+	| "timed_out"
+	| "startup_failure"
+	| "action_required"
+	| "ci_failed";
+
+/**
+ * Reads a completed run's conclusion as a failure to tell.
+ *
+ * @returns The failure, or `null` for a conclusion that tells nothing (`success`, `skipped`, `neutral`, `stale`).
+ */
+export function failureOf(
+	conclusion: WorkflowRunConclusion,
+): RunFailure | null {
+	switch (conclusion) {
 		case "failure":
 		case "cancelled":
-			return [
-				`${issue} の${workflowName(notification.workflow)}が止まりました。`,
-				`理由: ${
-					notification.conclusion === "failure"
-						? "run が失敗で終わりました。実行の記録で失敗した step を確かめてください"
-						: "run が取り消されました"
-				}`,
-				...(pr === null ? [] : [`PR: ${pr}`]),
-				`実行の記録: ${notification.run_url}`,
-			].join("\n");
+		case "timed_out":
+		case "startup_failure":
+		case "action_required":
+			return conclusion;
+		case "success":
+		case "skipped":
+		case "neutral":
+		case "stale":
+			return null;
 	}
 }
 
-function workflowName(workflow: NotifyWorkflow): string {
+function issueLink(repo: RepoName, issue: number): string {
+	return `[#${issue}](${issueUrl(repo, issue)})`;
+}
+
+function pullLink(repo: RepoName, pr: number): string {
+	return `[#${pr}](${pullUrl(repo, pr)})`;
+}
+
+/** The message that issue-worker opened (or updated) pull request `pr` for `repo`#`issue`. */
+export function pullRequestMessage(
+	repo: RepoName,
+	issue: number,
+	pr: number,
+): string {
+	return `${issueLink(repo, issue)} の PR を作りました: ${pullLink(repo, pr)}`;
+}
+
+/** The message that pull request `pr` of `repo`#`issue` was merged. */
+export function mergedMessage(
+	repo: RepoName,
+	issue: number,
+	pr: number,
+): string {
+	return `${issueLink(repo, issue)} の PR ${pullLink(repo, pr)} を merge しました。`;
+}
+
+/** The message that `repo`#`issue` can now be worked on (the issue it waited for closed). */
+export function readyMessage(repo: RepoName, issue: number): string {
+	return `${issueLink(repo, issue)} に着手できるようになりました。`;
+}
+
+/**
+ * The message that a run for `repo`#`issue` stopped: which workflow, why, the PR when known, and the run's link
+ * to find the failed step from.
+ */
+export function failedMessage(input: {
+	repo: RepoName;
+	issue: number;
+	workflow: ProgressWorkflow;
+	failure: RunFailure;
+	pr?: number;
+	runUrl: string;
+}): string {
+	const { repo, pr } = input;
+	return [
+		`${issueLink(repo, input.issue)} の${workflowName(input.workflow)}が止まりました。`,
+		`理由: ${failureReason(input.failure)}`,
+		...(pr === undefined ? [] : [`PR: ${pullLink(repo, pr)}`]),
+		`実行の記録: ${input.runUrl}`,
+	].join("\n");
+}
+
+function failureReason(failure: RunFailure): string {
+	switch (failure) {
+		case "failure":
+			return "run が失敗で終わりました。実行の記録で失敗した step を確かめてください";
+		case "cancelled":
+			return "run が取り消されました";
+		case "timed_out":
+			return "run が時間切れで止まりました";
+		case "startup_failure":
+			return "run を始められませんでした。workflow の設定を確かめてください";
+		case "action_required":
+			return "run を動かすには承認が要ります。実行の記録から承認してください";
+		case "ci_failed":
+			return "レビューか CI が通りませんでした。PR を確かめてください";
+	}
+}
+
+function workflowName(workflow: ProgressWorkflow): string {
 	switch (workflow) {
 		case "planner":
 			return "計画（planner）";
@@ -89,7 +128,5 @@ function workflowName(workflow: NotifyWorkflow): string {
 			return "実装（issue-worker）";
 		case "ci-gate":
 			return " CI Gate ";
-		case "unblock":
-			return "unblock";
 	}
 }
