@@ -21,15 +21,17 @@ LLM が決めるのは「どの tool を、いつ呼ぶか」だけ。ブラン�
    ▼
 判断材料を依頼者の権限で取得し、原文をそのまま保存（スナップショット）
    ▼
-planner（Actions。workflow_dispatch）がコードと判断材料の原文を読み、分割案と未決の点（選択肢 + 推奨案）を返す
-   ├─ 未決の点なし ─────────────────────────┐
-   └─ 未決の点あり ─▶ 質問カードを出す        │
-         ├─ ボタン / 自由入力で回答 ─────────┤
-         └─ 回答が無い ─▶ リマインダー（回答まで起票しない）
-                                              ▼
-GitHub に起票し、スレッドに「こう進めます」と要約 + 親 Issue のリンクを出す
-   ├─ 1件 ：親 Issue に bug などのラベル
-   └─ 複数：親 + 子 Issue + manual Issue
+親 Issue を作り、`planning` ラベルを付ける
+   ▼
+planner（Actions）がコードと判断材料の原文を読み、分割案と未決の点（選択肢 + 推奨案）を親 Issue にコメントし、agent に返す
+   ├─ 未決の点なし ───────────────────────────────────┐
+   └─ 未決の点あり ─▶ 質問カードを出す                  │
+         ├─ ボタン / 自由入力で回答 ─▶ 回答を親 Issue にコメントし、`planning` を付け直す（planner が計画し直す）
+         └─ 回答が無い ─▶ リマインダー（回答まで子 Issue を起票しない）
+                                                        ▼
+同じ run の中で planner が起票し（LLM を通さない）、agent はスレッドに「こう進めます」と要約 + 親 Issue のリンクを出す
+   ├─ 1件 ：親 Issue の本文に計画を足し、`planning` を外して bug などのラベル
+   └─ 複数：子 Issue（sub-issue）+ manual Issue
    ▼
 issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
    └─ needs_decision ─▶ スレッドで選択 ─▶ 再開
@@ -67,23 +69,48 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
 - 回答が来ないときはリマインダーを送る。人間の回答（「任せる」を含む）が無い限り起票しない
 - 回答は親 Issue に「決めたこと」として書き出し、worker はそれを前提に実装する
 
-### 3. 下書きは回答待ちの間だけ agent 側の DB に持つ
+### 3. 子 Issue は未決の点がそろってから起票する。計画のやり取りは親 Issue で行う
 
-- GitHub への起票は未決の点がそろってから。親 Issue もこのとき作る
-- planner の入力は agent から受け取る。agent が `workflow_dispatch` で draft ID を渡し、
-  planner は agent の API から入力を取り、結果を webhook で返す
-- 回答を反映して作り直すときは、前回の調査結果（読んだファイル、変更ファイルの見立て）を DB から planner に渡す
-- 判断材料は原文のまま planner に渡す（agent 側で要約しない。要約は planner が計画の中で1回だけ行う）
-  - planner は agent の API から原文を取得し、checkout の中のコミットしない作業用ディレクトリに置いて読む（PDF・画像もそのまま）
-  - 原文の分はプロンプトキャッシュが効く渡し方にする（質問の往復で planner を再実行するたびに読み込むため）
-  - 大きすぎる資料は上限で切り、「この範囲だけ渡します」とスレッドで伝える
-- planner の出力の「決めたこと」「前提にした制約」を親 Issue に書く。public な repo ではリンクだけにし、
+- 依頼を受けたら親 Issue を1つ作り、`planning` ラベルを付けて planner を起動する。
+  子 Issue は未決の点がそろってから起票する（回答待ちの間に作り直しで捨てる子 Issue を残さないため。親 1つなら捨てるものにならない）
+- planner の入力は GitHub から取る。agent の DB から渡すものは無い
+  - 依頼: 親 Issue の本文
+  - 回答と追加の依頼: 親 Issue のコメント。agent は回答をコメントしてから `planning` を付け直す
+  - 前回の調査結果（読んだファイル、変更ファイルの見立て）: planner 自身の前回の結果コメントの JSON。github-actions が書いたコメントだけを信用する
+- 判断材料は原文のまま planner に渡す（agent 側で要約しない。要約は planner が計画の中で1回だけ行う）。原文だけは agent の API から取る
+  - `GET {agent-api-url}/planner/references?repo=owner/name&issue=N`（Bearer `AGENT_API_TOKEN`）→
+    `{ references: [{ id, title, url, content_type, download_url }] }`
+  - `download_url` は API と同じオリジンに限る。checkout の中のコミットしない `.planner/references/` に原文のまま置いて読む（PDF・画像もそのまま）
+  - 合計の上限（既定 600000 バイト）を超えた分は、テキストなら切り詰め、それ以外は渡さない。
+    渡しきれなかった分は `truncated_references` で返し、agent が「この範囲だけ渡します」とスレッドで伝える
+- planner の出力は親 Issue へのコメント（表 + JSON）。`webhook-url` があれば同じ結果を POST する
+  （`X-Planner-Signature: sha256=HMAC(AGENT_WEBHOOK_SECRET, body)`）。planner のエージェントが失敗しても `status: failed` で送る
+- 未決の点（questions）が空なら、planner が同じ run の中で `actions/planner-report/file.sh` で起票する（LLM を通さない）
+  - トークンは agent App のもの（`AGENT_GH_APP_*`）。`github.token` で付けたラベルでは issue-worker が起動しないため。App が無ければ起票しない
+  - 1件: 子を作らず、親 Issue の本文に計画を足し、`planning` を外してから `bug` などのラベルを付ける
+  - 複数: 子は sub-issue として作る。依存の無いものはラベル付きで作り、あるものはラベル無しで blocked by を張る（`bug` には Bug の type を付ける）。
+    manual は他のすべての子を待つ。`existing_issue` のある項目は新しく作らず、既存の Issue を子にする
+  - 子 Issue の本文は「やること」（その Issue で何ができればよいか）と「確認方法」だけにする。ファイル・手順・コードは書かず、実装の仕方は worker に任せる。
+    `issues[].files` は分割の判断と計画のコメントの表に使う見立てで、Issue の本文には出さない
+  - 親の本文の末尾に計画の節（goal・完了条件・決めたこと・前提にした制約・子 Issue の一覧）を書き、`planning` を外す
+  - 既に sub-issue があるか、Worker のラベルが付いている親では起票し直さない
+  - webhook の本文の `filed` に `{ parent: { number, url }, issues: [{ key, number, url }] }` を入れる。
+    未決の点が残っている、App が無い、または失敗のときは `null`
+- `agent-api-url` / `webhook-url` を渡さなければ Issue だけで動く。手元で試すときはこの形で動かす（fixture は作らない）
+- schema は `.github` の `schemas/`: `planner-result.schema.json`（計画）/ `planner-webhook.schema.json`（webhook の本文）/
+  `planner-references.schema.json`（agent の API が返す一覧）
+- 「決めたこと」「前提にした制約」は親 Issue に残る。public な repo では判断材料はリンクだけにし、
   worker も planner と同じ経路で原文を取得できるようにする
 
 ### 4. planner は GitHub Actions で動かす
 
 - 理由: repo の checkout が要る。`.github` の `agent-run` と secrets が使える。delegate のスクリプトは `gh` だけで動く。
   調べる環境と実装する環境（issue-worker）が同じになる
+- reusable の `agent-run.yml` ではなく、composite の `actions/agent-run` に直接乗せる。tier は `high`
+- 起動は Issue への `planning` ラベル
+- LLM には Read / Glob / Grep だけを渡し、`/proc` などの Read は deny にする。LLM の job の GitHub トークンは contents / issues の read だけで、
+  コメントは別の job が書く。`AGENT_API_TOKEN` と `AGENT_WEBHOOK_SECRET` は、入力を集める step と結果を返す step にしか渡さない
+- プロンプトは固定の文にし、最初に判断材料を決まった順で Read させる。ただし run をまたいでキャッシュが効くのは TTL（5分）の中だけ
 - 弱いところ: 起動に数十秒〜1分かかり、質問の往復ごとに新しい run になる
 - 速さは問題になってから対処する。そのときは planner の実行時間を「runner の起動と checkout / コードの探索 / 往復のやり直し」に分けて測り、効く順に:
   1. 環境を温めたままにする（clone 済みのコンテナを保持、往復の間はセッションを生かす）。Cloudflare の Sandbox / Containers、self-hosted runner、Managed Agents
@@ -107,7 +134,7 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
 
 ### 6. 小さい依頼は子を持たない
 
-- planner が 1件で済むと判断したら、親 Issue をラベル付きで作るだけ
+- planner が 1件で済むと判断したら、親 Issue に bug などのラベルを付けるだけ
 
 ### 7. 実行基盤は Cloudflare Agents（Workers + Durable Objects）
 
@@ -116,6 +143,13 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
   - `createChatSdkState()` を Chat SDK の `state` に渡すと、購読・ロック・重複排除・コールバック token などを
     Durable Object の SQLite に保存する（sub-agent `ChatSdkStateAgent`。キーの先頭2区切り = プラットフォーム + チャンネルで分割）
   - 親の Agent が `Chat` のインスタンスを持ち、webhook の受け口になる
+  - webhook は Worker のエントリが `getAgentByName(env.<親>, "default")` で親 1つに渡す（例と同じ）。
+    スレッドごとの状態は親の `this.subAgent(<スレッドの Agent>, <thread ID から作った名前>)` に持つ。
+    `ChatSdkStateAgent` はチャンネルごとの shard になる。shard 名は Slack の thread ID `slack:<チャンネル>:<thread_ts>` の先頭2区切り
+  - Slack アダプタ（`@chat-adapter/slack`）は Workers（`nodejs_compat`）で動く。手元の `wrangler dev` で次を確かめた:
+    署名の検証（不正な署名は 401）、`url_verification`、`app_mention` → `onNewMention`、
+    ボタン（`block_actions`）→ `onAction`、Slack API の呼び出し。
+    Events API と Interactivity の Request URL は同じ1つの URL でよい
   - 連続投稿は `concurrency: { strategy: "burst", debounceMs }` でまとめる（slack-pipeline の `debounce_timers` の置き換え）
 - 必要な設定: `compatibility_flags = ["nodejs_compat"]`、新しい `compatibility_date`、親 Agent の Durable Object binding と
   `new_sqlite_classes` の migration。`ChatSdkStateAgent` は Worker のエントリから re-export する
@@ -222,18 +256,21 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 - agent が持つ:
   - 判断材料の取得（`fetch_reference`）。Slack スレッドの URL も取得元のひとつとして扱う。取得元は Slack / Teams（Graph API）/ Notion / Google
   - ユーザーの紐付け（`user_links`）
-  - repo とチャンネルの紐付け。設定か DB で明示する（Teams では命名規則が使いにくいため）
+  - repo とチャンネルの紐付け。この repo の設定ファイルで明示する（Teams では命名規則が使いにくいため）。
+    agent からも「このチャンネルは owner/name で」と頼めば直せる。agent は設定ファイルを変える PR を出し、merge とデプロイの後に効く
 - ID: スレッドは SDK の thread ID（プラットフォームを含む文字列）、ユーザーは「プラットフォーム + ユーザー ID」で持つ
 - GitHub アダプタを使えば、Issue / PR のコメントでも同じ会話 agent と話せる（Slack で始めた依頼の続きを PR で指示する、など）
 
 ## コンポーネント（案）
 
 - **会話 agent**: Cloudflare Agent。チャット（Chat SDK 経由）のイベントと GitHub / CI の webhook で起き、DB とスレッドから状況を組み立て直して tool を呼ぶ
-  - tool: `fetch_reference` / `propose_plan`（planner を起動）/ `answer_question`（自由入力の回答を記録）/
-    `file_plan`（未決の点がそろった案を起票）/
+  - tool: `fetch_reference` / `propose_plan`（親 Issue を作り、`planning` ラベルで planner を起動）/
+    `answer_question`（自由入力の回答を記録し、親 Issue にコメントして `planning` を付け直す。そろっていれば planner がそのまま起票する）/
     `read_tree`（親子ツリーと PR / CI の状態）/ `label` / `comment` / `retry` /
     `create_file` / `propose_edit` / `apply_edit` / `revert_edit` / `list_files`
-- **planner**: `.github` に置く reusable workflow。delegate skill を CI で実行し、分割案と未決の点（選択肢 + 推奨案）を JSON で返す
+- **planner**: `.github` に置く workflow（`actions/agent-run` の上）。親 Issue の `planning` ラベルで起動し、
+  分割案と未決の点（選択肢 + 推奨案）を親 Issue のコメントと webhook で返す。未決の点が無ければ子 Issue の起票まで行う
+- **planner 用の API**: `GET /planner/references`（判断材料の一覧と原文の取得先）と、planner の結果を受ける webhook（署名を検証する）
 - **ボタンの処理**: Chat SDK のアクションのイベントで、回答を DB に書く。LLM を通さない
 - **リマインダー**: 回答待ちの質問と `needs_decision` に、Agents の scheduling で送る
 - **通知**: `issue-worker` / `ci-gate` / `unblock` の終わりに共通 action（`notify-agent`）で agent の webhook を呼ぶ。
@@ -244,8 +281,8 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
     - 横断して引く情報（`threads` / `files` / `file_links` / `user_links` / `runs`、repo の対応）: D1
     - Chat SDK の状態: `createChatSdkState()`（Durable Object の SQLite）
   - `threads`: thread ID（Chat SDK）↔ repo ↔ 親 Issue
-  - `plan_drafts`: thread, repo, version, items(JSON), investigation(JSON。前回の調査結果), delegate_all（全部任せるか）,
-    status（waiting / filed / cancelled）
+  - `plan_drafts`: thread, repo, 親 Issue, version, items(JSON), delegate_all（全部任せるか）,
+    status（waiting / filed / cancelled）。前回の調査結果は planner が親 Issue のコメントから取るので持たない
   - `questions`: draft, question, options(JSON), recommended, answer, answered_by（ユーザー / 任された agent）, reminded_at
   - `files`: 台帳（agent が作ったもの + 投稿されたもの）。
     source（Sheets / Docs / Notion / Slack ファイル / Slack スレッド）, external_id, url, title, origin（agent-created / posted）,
@@ -263,20 +300,20 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 - secrets はスクリプト（決まった手順の step）の中だけで使い、LLM の実行環境に置かない
 - 外部の資料から仕込まれた実装は CI Gate のレビューが差分として検知する。追加の対策は入れない
 - 会話 agent の tool は既存の制約で十分（共有先は組織のドメイン内、`shared` の書き換えは承認、起票は人間の回答後）
-- 確認: issue-worker の `allowed-tools` に `Bash(gh:*)` / `Bash(cat:*)` があり、LLM の環境に GitHub token や API キーが見えている可能性がある。
-  `agent-run` の `tool-policy.sh` で防いでいるかを planner を作るときに確認する
+- **未修正: issue-worker では GitHub token が LLM から見えている。**
+  claude-code-action は `github_token` を Claude のプロセスの `GH_TOKEN` / `GITHUB_TOKEN` に入れ、issue-worker は agent App の書き込みトークンを渡している。
+  `Bash(gh:*)` なら `gh auth token`、`Bash(cat:*)` なら `cat /proc/self/environ` で読める。
+  `tool-policy.sh` のパス検査は Codex の hook にしか使われておらず、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` も有効になっていない
+  （planner はこれを避けた作り。決定4を参照）
 
 ## 運用の決定事項
 
 ### 依頼できる人は登録制
 
 - agent にユーザーを登録し、登録された人だけが依頼・質問への回答・manual Issue の close をできる
+- 登録は、登録済みのユーザーがスレッドで agent に頼んで行う（例: 「@agent @taro を登録して。GitHub は taro」）。最初の1人は設定で入れる
 - 登録時に GitHub アカウントを紐付ける（`user_links`）
-
-### 並行する依頼の衝突は起票前に照合する
-
-- 起票前に、進行中の Issue と open な PR の変更ファイルを照合する（`similar.sh` の拡張）
-- 重なれば blocked by を張るか、ユーザーに知らせる
+- 質問に回答できるのは依頼者に限らず、登録者なら誰でもよい
 
 ### 途中での中止・方針変更
 
@@ -320,15 +357,9 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 
 ## 未確認・未決
 
-- `.github` の `agent-run.yml` / `agent-fix.yml` は未読。planner をその上に乗せられるかはここ次第
 - slack-pipeline の `/custom/webhook` の呼び出し元（`.github` には無かった）
-- webhook をどの Agent インスタンスに振り分けるか（親 1つで受けてスレッドごとの Agent に渡すか）。`examples/chat-sdk-messenger` で確認する
-- `agents/chat-sdk` で Slack アダプタが動くか（ドキュメントの例は Telegram だけ）
 - Agents の scheduling の仕様（ページ未読）
 - Teams の導入の手間（Azure の Bot 登録、Entra のアプリ登録）
-- repo とチャンネルの紐付け方（設定か DB で明示する方向）
-- 登録の方法（管理者がコマンドで登録するか、本人が申請して管理者が承認するか）
-- 登録された人のうち、質問に回答できるのは依頼者だけか、登録者なら誰でもか
 - 定期照合の間隔と、「開始の通知が来ない」とみなすまでの時間
 - リマインダーの間隔と回数、打ち切るか
 - Google の書き込みの主体: agent 専用アカウント + 共有ドライブ（案）だけか、依頼者の OAuth（`drive.file`）も許すか
@@ -336,8 +367,9 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 
 ## 最初の一歩
 
-1. `agent-run.yml` を読み、planner workflow（delegate を CI で実行し、案を JSON で返す）を作る
-2. 会話 agent の最小構成（Cloudflare Agents + Chat SDK + Slack アダプタ。`examples/chat-sdk-messenger` を下敷きにする）: スレッド → planner 起動 → 質問カード → 回答がそろったら起票
+1. planner workflow（`.github` の `planner-workflow` ブランチで実装中）
+2. 会話 agent の最小構成（Cloudflare Agents + Chat SDK + Slack アダプタ。`examples/chat-sdk-messenger` を下敷きにする）:
+   スレッド → 親 Issue + `planning` → 質問カード → 回答をコメントして計画し直す（そろえば planner が起票）→ `filed` をスレッドに出す。planner 用の API と webhook もここで作る
 3. 通知と `needs_decision` を足す
 4. 判断材料の取り込み（Slack → Notion → Google の順）と、スレッドに投稿された資料の台帳への登録
 5. ドキュメントの作成と書き込み（agent が作ったファイルから始める）
