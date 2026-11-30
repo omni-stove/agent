@@ -86,7 +86,8 @@ describe("SlackReferenceReader", () => {
 			url: permalink,
 			contentType: "application/json",
 		});
-		expect(JSON.parse(snapshot.body)).toEqual({
+		expect(typeof snapshot.body).toBe("string");
+		expect(JSON.parse(snapshot.body as string)).toEqual({
 			channel: { id: "C0SPEC", name: "spec" },
 			thread_ts: "1700000000.000200",
 			truncated: false,
@@ -182,26 +183,98 @@ describe("SlackReferenceReader", () => {
 	});
 });
 
-describe("SourceReferenceReader", () => {
-	const slack = { read: vi.fn(async () => ({}) as ReferenceSnapshot) };
-	const reader = new SourceReferenceReader({ slack });
+describe("SlackReferenceReader.handles", () => {
+	const { reader } = fakeSlack({});
 
-	it("Slack のリンクは Slack から読む", async () => {
+	it.each([
+		[permalink, true],
+		["https://slack.com/archives/C0SPEC/p1700000000000200", true],
+		["http://acme.slack.com/archives/C0SPEC/p1700000000000200", false],
+		["https://acme.slack.com/messages/C0SPEC", false],
+		["https://evil.example.com/archives/C0SPEC/p1700000000000200", false],
+	])("%s → %s", (url, expected) => {
+		expect(reader.handles(new URL(url))).toBe(expected);
+	});
+});
+
+describe("SourceReferenceReader", () => {
+	/** A source that takes the URLs on `host` and records what it was asked to read. */
+	function fakeSource(host: string, sourceName: string) {
+		return {
+			sourceName,
+			handles: vi.fn((url: URL) => url.hostname === host),
+			read: vi.fn(async () => ({}) as ReferenceSnapshot),
+		};
+	}
+
+	it("URL を handles した最初の source から読む", async () => {
+		const slack = fakeSource("acme.slack.com", "Slack のスレッド");
+		const other = fakeSource("acme.slack.com", "別の Slack");
+		const reader = new SourceReferenceReader([slack, other]);
+
 		await reader.read(permalink, alice);
+
 		expect(slack.read).toHaveBeenCalledWith(permalink, alice);
+		expect(other.handles).not.toHaveBeenCalled();
+		expect(other.read).not.toHaveBeenCalled();
 	});
 
-	it("Slack 以外はまだ読めないと伝える", async () => {
+	it("先の source が handles しなければ次の source に渡す", async () => {
+		const slack = fakeSource("acme.slack.com", "Slack のスレッド");
+		const notion = fakeSource("www.notion.so", "Notion のページ");
+		const reader = new SourceReferenceReader([slack, notion]);
+		const url = "https://www.notion.so/acme/spec-123";
+
+		await reader.read(url, alice);
+
+		expect(slack.read).not.toHaveBeenCalled();
+		expect(notion.read).toHaveBeenCalledWith(url, alice);
+	});
+
+	it("どの source も handles しなければ、読める source を挙げてまだ読めないと伝える", async () => {
+		const reader = new SourceReferenceReader([
+			fakeSource("acme.slack.com", "Slack のスレッド"),
+			fakeSource("www.notion.so", "Notion のページ"),
+		]);
+
+		await expect(
+			reader.read("https://docs.google.com/document/d/abc", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"docs.google.com の資料はまだ読めません。読めるのは Slack のスレッド、Notion のページだけです",
+			),
+		);
+	});
+
+	it("実際の Slack の reader なら、Slack 以外はこれまでどおり断る", async () => {
+		const { reader: slack } = fakeSlack({});
+		const reader = new SourceReferenceReader([slack]);
+
 		await expect(
 			reader.read("https://www.notion.so/acme/spec-123", alice),
-		).rejects.toThrow("www.notion.so の資料はまだ読めません");
+		).rejects.toThrow(
+			"www.notion.so の資料はまだ読めません。読めるのは Slack のスレッドだけです",
+		);
+	});
+
+	it("URL でなければ断る", async () => {
+		const reader = new SourceReferenceReader([
+			fakeSource("acme.slack.com", "Slack のスレッド"),
+		]);
+
+		await expect(reader.read("not a url", alice)).rejects.toThrow(
+			"not a url は URL として読めません",
+		);
 	});
 });
 
 describe("D1ReferenceLedger", () => {
 	function setup() {
 		const { db, sqlite } = fakeD1();
-		const objects = new Map<string, { body: string; contentType?: string }>();
+		const objects = new Map<
+			string,
+			{ body: unknown; contentType?: string }
+		>();
 		let nextId = 0;
 		const ledger = new D1ReferenceLedger({
 			db,
@@ -215,7 +288,7 @@ describe("D1ReferenceLedger", () => {
 						| { contentType?: string }
 						| undefined;
 					objects.set(key, {
-						body: String(value),
+						body: value,
 						contentType: httpMetadata?.contentType,
 					});
 					return null;
@@ -309,5 +382,25 @@ describe("D1ReferenceLedger", () => {
 			{ id: "ref2", position: 1 },
 		]);
 		expect(objects.get("references/ref1")?.body).toBe('{"new":true}');
+	});
+
+	it("バイナリの原文は Uint8Array のまま R2 に置く", async () => {
+		const { ledger, objects } = setup();
+		const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x00, 0xff]);
+
+		await ledger.add(
+			{ repo: "acme/app", issueNumber: 3 },
+			{
+				title: "spec.pdf",
+				url: "https://drive.google.com/file/d/abc/view",
+				contentType: "application/pdf",
+				body: pdf,
+			},
+		);
+
+		const stored = objects.get("references/ref1");
+		expect(stored?.contentType).toBe("application/pdf");
+		expect(stored?.body).toBeInstanceOf(Uint8Array);
+		expect(stored?.body).toEqual(pdf);
 	});
 });
