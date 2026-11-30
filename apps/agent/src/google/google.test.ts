@@ -1,0 +1,657 @@
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { ToolError } from "../conversation/errors";
+import { connectGoogleTool } from "../conversation/tools/connect-google";
+import { fakeD1 } from "../d1.test-helper";
+import { ReferenceReadError } from "../references/types";
+import type { ChatUser, Env, ToolContext } from "../types";
+import { D1UserRegistry } from "../users/registry";
+import { GOOGLE_LINK_LOST_REASON, googleCredentialsFor } from "./credentials";
+import {
+	decryptRefreshToken,
+	encryptRefreshToken,
+	importGoogleKeys,
+	signState,
+	verifyState,
+} from "./keys";
+import { googleConnectUrl } from "./link";
+import { GOOGLE_AUTHORIZE_URL, googleOAuth } from "./oauth";
+import { GOOGLE_TOKEN_URL } from "./token-endpoint";
+
+const ORIGIN = "https://agent.example.com";
+const CLIENT_ID = "client-123.apps.googleusercontent.com";
+const CLIENT_SECRET = "client-secret";
+const TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
+const OTHER_KEY = Buffer.alloc(32, 9).toString("base64");
+const DRIVE = "https://www.googleapis.com/auth/drive.readonly";
+const SHEETS = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const GRANTED = `openid https://www.googleapis.com/auth/userinfo.email ${DRIVE} ${SHEETS}`;
+const START = 1_800_000_000_000;
+const TEN_MINUTES = 10 * 60 * 1000;
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+
+type Answer = (params: URLSearchParams) => Response | object;
+
+let env: Env;
+let sqlite: DatabaseSync;
+let clock: number;
+let google: Answer;
+let tokenRequests: URLSearchParams[];
+
+/** Google's token endpoint, answering with `google` and recording each request's form. */
+const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+	expect(String(input)).toBe(GOOGLE_TOKEN_URL);
+	expect(init?.method).toBe("POST");
+	const params = new URLSearchParams(String(init?.body));
+	tokenRequests.push(params);
+	const answer = google(params);
+	return answer instanceof Response ? answer : Response.json(answer);
+}) as typeof fetch;
+
+const now = () => clock;
+
+beforeEach(() => {
+	const d1 = fakeD1();
+	sqlite = d1.sqlite;
+	clock = START;
+	tokenRequests = [];
+	google = () => Response.json({ error: "unexpected" }, { status: 500 });
+	env = {
+		DB: d1.db,
+		GOOGLE_OAUTH_CLIENT_ID: CLIENT_ID,
+		GOOGLE_OAUTH_CLIENT_SECRET: CLIENT_SECRET,
+		GOOGLE_TOKEN_KEY: TOKEN_KEY,
+	} as unknown as Env;
+	register(alice);
+});
+
+function register(user: ChatUser) {
+	sqlite
+		.prepare(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES (?, ?, ?, 0)",
+		)
+		.run(user.platform, user.userId, user.userId.toLowerCase());
+}
+
+function idToken(claims: Record<string, unknown>): string {
+	const part = (value: unknown) =>
+		Buffer.from(JSON.stringify(value)).toString("base64url");
+	return `${part({ alg: "RS256", kid: "k" })}.${part(claims)}.signature`;
+}
+
+function codeExchange(overrides: Record<string, unknown> = {}) {
+	return {
+		access_token: "ya29.first",
+		expires_in: 3599,
+		refresh_token: "1//refresh-alice",
+		scope: GRANTED,
+		token_type: "Bearer",
+		id_token: idToken({
+			iss: "https://accounts.google.com",
+			aud: CLIENT_ID,
+			sub: "1234",
+			email: "alice@example.com",
+			email_verified: true,
+		}),
+		...overrides,
+	};
+}
+
+function oauth() {
+	return googleOAuth({ fetch: fakeFetch, now });
+}
+
+function get(path: string, cookie?: string) {
+	const headers = cookie === undefined ? undefined : { Cookie: cookie };
+	return oauth().request(
+		path.startsWith("http") ? path : `${ORIGIN}${path}`,
+		{ headers },
+		env,
+	);
+}
+
+/** Opens alice's link and returns the consent screen URL and the verifier cookie it set. */
+async function startFlow(user: ChatUser = alice) {
+	const link = await googleConnectUrl(env, ORIGIN, user, clock);
+	if (link === null) {
+		throw new Error("Google is not configured");
+	}
+	const response = await get(link);
+	expect(response.status).toBe(302);
+	const location = new URL(response.headers.get("Location") ?? "");
+	const setCookie = response.headers.get("Set-Cookie") ?? "";
+	const verifier = /google_oauth_verifier=([^;]+)/.exec(setCookie)?.[1] ?? "";
+	return { location, setCookie, verifier };
+}
+
+function callback(
+	state: string,
+	query: Record<string, string>,
+	cookie?: string,
+) {
+	const params = new URLSearchParams({ state, ...query });
+	return get(`/oauth/google/callback?${params}`, cookie);
+}
+
+/** Changes the first character of a state's signature, which every bit of counts. */
+function tamper(state: string): string {
+	const [payload, signature] = state.split(".");
+	const first = signature?.[0] === "A" ? "B" : "A";
+	return `${payload}.${first}${signature?.slice(1) ?? ""}`;
+}
+
+function storedLinks() {
+	return sqlite
+		.prepare(
+			"SELECT platform, user_id, google_email, refresh_token, scopes, created_at, updated_at FROM google_links ORDER BY user_id",
+		)
+		.all();
+}
+
+describe("GOOGLE_TOKEN_KEY", () => {
+	it.each([
+		["base64 でない", "not base64!"],
+		["32 bytes でない", Buffer.alloc(16).toString("base64")],
+	])("%s鍵は使わない", async (_, key) => {
+		await expect(importGoogleKeys(key)).rejects.toThrow(/GOOGLE_TOKEN_KEY/);
+	});
+
+	it("暗号化した refresh token は同じ鍵・同じユーザーでだけ戻せる", async () => {
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const stored = await encryptRefreshToken(keys, alice, "1//secret");
+		expect(stored).not.toContain("secret");
+		expect(await decryptRefreshToken(keys, alice, stored)).toBe("1//secret");
+		expect(await decryptRefreshToken(keys, bob, stored)).toBeNull();
+		const other = await importGoogleKeys(OTHER_KEY);
+		expect(await decryptRefreshToken(other, alice, stored)).toBeNull();
+		expect(await decryptRefreshToken(keys, alice, "v1.broken")).toBeNull();
+	});
+});
+
+describe("state", () => {
+	it("署名した state は10分間だけ通る", async () => {
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const state = await signState(keys, alice, START);
+		expect(await verifyState(keys, state, START + TEN_MINUTES - 1)).toEqual({
+			ok: true,
+			state: { ...alice, exp: START + TEN_MINUTES },
+		});
+		expect(await verifyState(keys, state, START + TEN_MINUTES)).toEqual({
+			ok: false,
+			reason: "expired",
+		});
+	});
+
+	it("書き換えた state と別の鍵の state は通さない", async () => {
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const state = await signState(keys, alice, START);
+		const [, signature] = state.split(".");
+		const forged = `${Buffer.from(
+			JSON.stringify({ ...bob, exp: START + TEN_MINUTES }),
+		).toString("base64url")}.${signature}`;
+		expect(await verifyState(keys, forged, START)).toEqual({
+			ok: false,
+			reason: "invalid",
+		});
+		const other = await importGoogleKeys(OTHER_KEY);
+		const foreign = await signState(other, alice, START);
+		expect(await verifyState(keys, foreign, START)).toMatchObject({
+			ok: false,
+		});
+		expect(await verifyState(keys, "", START)).toMatchObject({ ok: false });
+		expect(await verifyState(keys, "a.b.c", START)).toMatchObject({
+			ok: false,
+		});
+	});
+});
+
+describe("googleConnectUrl", () => {
+	it("start に署名した state を付けたリンクを作る", async () => {
+		const link = await googleConnectUrl(env, `${ORIGIN}/ignored`, alice, START);
+		const url = new URL(link ?? "");
+		expect(url.origin + url.pathname).toBe(`${ORIGIN}/oauth/google/start`);
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		expect(
+			await verifyState(keys, url.searchParams.get("state") ?? "", START),
+		).toMatchObject({ ok: true, state: alice });
+	});
+
+	it.each([
+		"GOOGLE_OAUTH_CLIENT_ID",
+		"GOOGLE_OAUTH_CLIENT_SECRET",
+		"GOOGLE_TOKEN_KEY",
+	] as const)("%s が無ければ null", async (name) => {
+		env = { ...env, [name]: "" };
+		expect(await googleConnectUrl(env, ORIGIN, alice)).toBeNull();
+	});
+});
+
+describe("GET /oauth/google/start", () => {
+	it("PKCE つきで Google の同意画面へ送る", async () => {
+		const { location, setCookie, verifier } = await startFlow();
+
+		expect(location.origin + location.pathname).toBe(GOOGLE_AUTHORIZE_URL);
+		const params = Object.fromEntries(location.searchParams);
+		expect(params).toMatchObject({
+			client_id: CLIENT_ID,
+			redirect_uri: `${ORIGIN}/oauth/google/callback`,
+			response_type: "code",
+			scope: `openid email ${DRIVE} ${SHEETS}`,
+			access_type: "offline",
+			prompt: "consent",
+			code_challenge_method: "S256",
+		});
+		expect(verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(params.code_challenge).toBe(
+			createHash("sha256").update(verifier).digest("base64url"),
+		);
+		expect(params.state).not.toContain(verifier);
+		expect(setCookie).toMatch(/HttpOnly/i);
+		expect(setCookie).toMatch(/Secure/i);
+		expect(setCookie).toMatch(/Path=\/oauth\/google\/callback/i);
+	});
+
+	it("期限の切れたリンクは 400", async () => {
+		const link = await googleConnectUrl(env, ORIGIN, alice, START);
+		clock = START + TEN_MINUTES;
+		const response = await get(link ?? "");
+		expect(response.status).toBe(400);
+		expect(await response.text()).toContain("期限");
+	});
+
+	it("改ざんした state と state の無いリンクは 400", async () => {
+		const link = new URL(
+			(await googleConnectUrl(env, ORIGIN, alice, START)) ?? "",
+		);
+		link.searchParams.set(
+			"state",
+			tamper(link.searchParams.get("state") ?? ""),
+		);
+		expect((await get(link.href)).status).toBe(400);
+		expect((await get("/oauth/google/start")).status).toBe(400);
+	});
+
+	it("Google の secret が無ければ 500", async () => {
+		const link = await googleConnectUrl(env, ORIGIN, alice, START);
+		env = { ...env, GOOGLE_OAUTH_CLIENT_SECRET: undefined };
+		expect((await get(link ?? "")).status).toBe(500);
+	});
+});
+
+describe("GET /oauth/google/callback", () => {
+	it("code を交換し、メールと暗号化した refresh token を保存する", async () => {
+		google = () => codeExchange();
+		const { location, verifier } = await startFlow();
+		const state = location.searchParams.get("state") ?? "";
+		clock = START + 60_000;
+
+		const response = await callback(
+			state,
+			{ code: "4/code" },
+			`google_oauth_verifier=${verifier}`,
+		);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toMatch(/text\/html/);
+		expect(await response.text()).toContain(
+			"連携しました。スレッドに戻ってください",
+		);
+		expect(Object.fromEntries(tokenRequests[0] ?? [])).toEqual({
+			grant_type: "authorization_code",
+			code: "4/code",
+			code_verifier: verifier,
+			redirect_uri: `${ORIGIN}/oauth/google/callback`,
+			client_id: CLIENT_ID,
+			client_secret: CLIENT_SECRET,
+		});
+		const [row] = storedLinks() as { refresh_token: string }[];
+		expect(row).toMatchObject({
+			platform: "slack",
+			user_id: "U0ALICE",
+			google_email: "alice@example.com",
+			scopes: GRANTED,
+			created_at: START + 60_000,
+			updated_at: START + 60_000,
+		});
+		expect(row.refresh_token).not.toContain("refresh-alice");
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		expect(await decryptRefreshToken(keys, alice, row.refresh_token)).toBe(
+			"1//refresh-alice",
+		);
+		expect(response.headers.get("Set-Cookie")).toMatch(
+			/google_oauth_verifier=;/,
+		);
+	});
+
+	it("連携し直すと account と token を上書きし、最初に連携した時刻は残す", async () => {
+		google = () => codeExchange();
+		const first = await startFlow();
+		await callback(
+			first.location.searchParams.get("state") ?? "",
+			{ code: "4/first" },
+			`google_oauth_verifier=${first.verifier}`,
+		);
+		clock = START + 3_600_000;
+		google = () =>
+			codeExchange({
+				refresh_token: "1//refresh-again",
+				id_token: idToken({
+					iss: "accounts.google.com",
+					aud: CLIENT_ID,
+					email: "alice@work.example.com",
+				}),
+			});
+		const second = await startFlow();
+		const response = await callback(
+			second.location.searchParams.get("state") ?? "",
+			{ code: "4/second" },
+			`google_oauth_verifier=${second.verifier}`,
+		);
+
+		expect(response.status).toBe(200);
+		const rows = storedLinks() as {
+			google_email: string;
+			refresh_token: string;
+			created_at: number;
+			updated_at: number;
+		}[];
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			google_email: "alice@work.example.com",
+			created_at: START,
+			updated_at: START + 3_600_000,
+		});
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		expect(
+			await decryptRefreshToken(keys, alice, rows[0]?.refresh_token ?? ""),
+		).toBe("1//refresh-again");
+	});
+
+	it("期限切れ・改ざんの state は Google に問い合わせずに 400", async () => {
+		google = () => codeExchange();
+		const { location, verifier } = await startFlow();
+		const state = location.searchParams.get("state") ?? "";
+		const cookie = `google_oauth_verifier=${verifier}`;
+
+		clock = START + TEN_MINUTES;
+		expect((await callback(state, { code: "4/code" }, cookie)).status).toBe(
+			400,
+		);
+		clock = START;
+		expect(
+			(await callback(tamper(state), { code: "4/code" }, cookie)).status,
+		).toBe(400);
+		expect(tokenRequests).toEqual([]);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("start と別のブラウザ（verifier の cookie が無い）なら 400", async () => {
+		google = () => codeExchange();
+		const { location } = await startFlow();
+		const response = await callback(location.searchParams.get("state") ?? "", {
+			code: "4/code",
+		});
+		expect(response.status).toBe(400);
+		expect(tokenRequests).toEqual([]);
+	});
+
+	it("同意を断ったら 400 で何も保存しない", async () => {
+		const { location, verifier } = await startFlow();
+		const response = await callback(
+			location.searchParams.get("state") ?? "",
+			{ error: "access_denied" },
+			`google_oauth_verifier=${verifier}`,
+		);
+		expect(response.status).toBe(400);
+		expect(await response.text()).toContain("取りやめました");
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("Drive か Sheets の権限を外されたら 400 で保存しない", async () => {
+		google = () => codeExchange({ scope: `openid email ${DRIVE}` });
+		const { location, verifier } = await startFlow();
+		const response = await callback(
+			location.searchParams.get("state") ?? "",
+			{ code: "4/code" },
+			`google_oauth_verifier=${verifier}`,
+		);
+		expect(response.status).toBe(400);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("Google が code を受け付けなければ 400、Google が落ちていれば 502", async () => {
+		const { location, verifier } = await startFlow();
+		const state = location.searchParams.get("state") ?? "";
+		const cookie = `google_oauth_verifier=${verifier}`;
+
+		google = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+		expect((await callback(state, { code: "4/used" }, cookie)).status).toBe(
+			400,
+		);
+		google = () => new Response("down", { status: 503 });
+		expect((await callback(state, { code: "4/code" }, cookie)).status).toBe(
+			502,
+		);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("別のクライアント宛ての id_token は受け取らない", async () => {
+		google = () =>
+			codeExchange({
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: "someone-else",
+					email: "mallory@example.com",
+				}),
+			});
+		const { location, verifier } = await startFlow();
+		const response = await callback(
+			location.searchParams.get("state") ?? "",
+			{ code: "4/code" },
+			`google_oauth_verifier=${verifier}`,
+		);
+		expect(response.status).toBe(502);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("リンクを出した後に登録を外された人は 403 で保存しない", async () => {
+		google = () => codeExchange();
+		const { location, verifier } = await startFlow();
+		sqlite.prepare("DELETE FROM user_links").run();
+		const response = await callback(
+			location.searchParams.get("state") ?? "",
+			{ code: "4/code" },
+			`google_oauth_verifier=${verifier}`,
+		);
+		expect(response.status).toBe(403);
+		expect(storedLinks()).toEqual([]);
+	});
+});
+
+describe("D1GoogleCredentials", () => {
+	async function credentials() {
+		const result = await googleCredentialsFor(env, { fetch: fakeFetch, now });
+		if (result === null) {
+			throw new Error("Google is not configured");
+		}
+		return result;
+	}
+
+	async function link(user: ChatUser, refreshToken: string) {
+		const saved = await (await credentials()).save({
+			user,
+			googleEmail: `${user.userId}@example.com`,
+			refreshToken,
+			scopes: GRANTED,
+		});
+		expect(saved).toBe(true);
+	}
+
+	it("Google の secret が無ければ作らない", async () => {
+		env = { ...env, GOOGLE_TOKEN_KEY: undefined };
+		expect(await googleCredentialsFor(env)).toBeNull();
+	});
+
+	it("連携していない人は null", async () => {
+		expect(await (await credentials()).accessToken(alice)).toBeNull();
+		expect(tokenRequests).toEqual([]);
+	});
+
+	it("保存した refresh token で毎回 access token を取り直す", async () => {
+		await link(alice, "1//refresh-alice");
+		let issued = 0;
+		google = () => ({
+			access_token: `ya29.${++issued}`,
+			expires_in: 3599,
+			token_type: "Bearer",
+		});
+		const store = await credentials();
+
+		expect(await store.accessToken(alice)).toBe("ya29.1");
+		expect(await store.accessToken(alice)).toBe("ya29.2");
+		expect(tokenRequests.map((params) => Object.fromEntries(params))).toEqual([
+			{
+				grant_type: "refresh_token",
+				refresh_token: "1//refresh-alice",
+				client_id: CLIENT_ID,
+				client_secret: CLIENT_SECRET,
+			},
+			{
+				grant_type: "refresh_token",
+				refresh_token: "1//refresh-alice",
+				client_id: CLIENT_ID,
+				client_secret: CLIENT_SECRET,
+			},
+		]);
+	});
+
+	it("Google が refresh token を入れ替えたら新しいほうを保存する", async () => {
+		await link(alice, "1//old");
+		google = (params) =>
+			params.get("refresh_token") === "1//old"
+				? { access_token: "ya29.a", refresh_token: "1//new" }
+				: { access_token: "ya29.b" };
+		const store = await credentials();
+		clock = START + 1000;
+
+		expect(await store.accessToken(alice)).toBe("ya29.a");
+		expect(await store.accessToken(alice)).toBe("ya29.b");
+		expect(tokenRequests.map((params) => params.get("refresh_token"))).toEqual([
+			"1//old",
+			"1//new",
+		]);
+		expect((await store.find(alice))?.updatedAt).toBe(START + 1000);
+	});
+
+	it("invalid_grant なら紐付けを消し、連携し直すよう伝える", async () => {
+		await link(alice, "1//revoked");
+		google = () =>
+			Response.json(
+				{
+					error: "invalid_grant",
+					error_description: "Token has been revoked.",
+				},
+				{ status: 400 },
+			);
+		const store = await credentials();
+
+		const failure = store.accessToken(alice);
+		await expect(failure).rejects.toThrow(ReferenceReadError);
+		await expect(failure).rejects.toThrow(GOOGLE_LINK_LOST_REASON);
+		expect(await store.find(alice)).toBeNull();
+		expect(await store.accessToken(alice)).toBeNull();
+	});
+
+	it("GOOGLE_TOKEN_KEY を入れ替えて読めなくなった token は Google に送らずに消す", async () => {
+		await link(alice, "1//refresh-alice");
+		env = { ...env, GOOGLE_TOKEN_KEY: OTHER_KEY };
+		const store = await credentials();
+
+		await expect(store.accessToken(alice)).rejects.toThrow(
+			GOOGLE_LINK_LOST_REASON,
+		);
+		expect(tokenRequests).toEqual([]);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it.each([
+		[
+			"Google が落ちている",
+			() => new Response("unavailable", { status: 503 }),
+			"しばらくしてから",
+		],
+		[
+			"クライアントが拒まれた",
+			() => Response.json({ error: "invalid_client" }, { status: 401 }),
+			"管理者",
+		],
+	])("%s ときは紐付けを残して理由を返す", async (_, answer, reason) => {
+		await link(alice, "1//refresh-alice");
+		google = answer;
+		const store = await credentials();
+
+		await expect(store.accessToken(alice)).rejects.toThrow(reason);
+		expect(await store.find(alice)).toMatchObject({
+			googleEmail: "U0ALICE@example.com",
+		});
+	});
+
+	it("登録を外すと紐付けも消える", async () => {
+		await link(alice, "1//refresh-alice");
+		const users = new D1UserRegistry({ db: env.DB, initialUsers: [] });
+		expect(await users.unregister(alice)).toBe(true);
+		expect(storedLinks()).toEqual([]);
+	});
+
+	it("登録されていない人の紐付けは保存しない", async () => {
+		const saved = await (await credentials()).save({
+			user: bob,
+			googleEmail: "bob@example.com",
+			refreshToken: "1//refresh-bob",
+			scopes: GRANTED,
+		});
+		expect(saved).toBe(false);
+		expect(storedLinks()).toEqual([]);
+	});
+});
+
+describe("connect_google", () => {
+	const users = () => new D1UserRegistry({ db: env.DB, initialUsers: [] });
+
+	function context(user: ChatUser): ToolContext {
+		return { env, threadId: "slack:C1:1.0", user };
+	}
+
+	it("登録済みの人に本人だけに見せるリンクを返す", async () => {
+		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
+
+		const output = await tool.run({}, context(alice));
+
+		expect(output.reply).toBe("リンクをあなたにだけ送りました");
+		expect(output.reply).not.toContain(ORIGIN);
+		const url = /https:\/\/\S+/.exec(output.ephemeral)?.[0] ?? "";
+		expect(url.startsWith(`${ORIGIN}/oauth/google/start?state=`)).toBe(true);
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const state = new URL(url).searchParams.get("state") ?? "";
+		expect(await verifyState(keys, state, Date.now())).toMatchObject({
+			ok: true,
+			state: alice,
+		});
+	});
+
+	it("登録されていない人には出さない", async () => {
+		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
+		await expect(tool.run({}, context(bob))).rejects.toThrow(ToolError);
+	});
+
+	it("Google の secret が無ければ設定されていないと返す", async () => {
+		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
+		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
+		await expect(tool.run({}, context(alice))).rejects.toThrow(
+			"まだ設定されていません",
+		);
+	});
+});

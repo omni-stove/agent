@@ -1,0 +1,297 @@
+import { type Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { ChatUser, Env } from "../types";
+import { D1GoogleCredentials } from "./credentials";
+import {
+	encodeBase64Url,
+	type GoogleConfig,
+	type GoogleKeys,
+	googleConfig,
+	importGoogleKeys,
+	STATE_LIFETIME_MS,
+	signState,
+	verifyState,
+} from "./keys";
+import { GOOGLE_OAUTH_CALLBACK_PATH, GOOGLE_OAUTH_START_PATH } from "./link";
+import {
+	type ExchangedCode,
+	GoogleTokenEndpoint,
+	GoogleTokenError,
+} from "./token-endpoint";
+
+/** Google's consent screen. */
+export const GOOGLE_AUTHORIZE_URL =
+	"https://accounts.google.com/o/oauth2/v2/auth";
+
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+
+/** The scopes asked for: the account's address, and reading Drive files and spreadsheets. */
+export const GOOGLE_SCOPES = ["openid", "email", DRIVE_SCOPE, SHEETS_SCOPE];
+
+// Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
+const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
+
+// The PKCE verifier must not travel with the code through the redirect, or whoever intercepts the redirect
+// could redeem the code; a cookie scoped to the callback keeps it in the browser that started.
+const VERIFIER_COOKIE = "google_oauth_verifier";
+
+const ASK_AGAIN = "スレッドでもう一度「Google と連携して」と頼んでください";
+
+/** What the OAuth routes reach besides the Worker's environment. */
+export interface GoogleOAuthDeps {
+	/** For the token endpoint; defaults to the global `fetch`. Tests pass a fake Google. */
+	fetch?: typeof fetch;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
+
+type AppContext = Context<{ Bindings: Env }>;
+
+/**
+ * The routes with which a registered user links their Google account, opened from the link of
+ * `googleConnectUrl`:
+ *
+ * - `GET /oauth/google/start?state=…` checks the signed `state` and redirects to Google's consent screen for
+ *   {@link GOOGLE_SCOPES}, offline (to get a refresh token), always asking for consent (so that a refresh token
+ *   is returned even to a user who linked before), with PKCE (S256).
+ * - `GET /oauth/google/callback` exchanges the code, and stores the account's address and the encrypted refresh
+ *   token for the user in `state` (`D1GoogleCredentials.save`), replacing an earlier link. It answers an HTML
+ *   page telling the user to go back to the thread.
+ *
+ * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
+ * the user declined, missing scopes, a code Google no longer accepts, and a callback opened in another browser
+ * than the start. A user unregistered meanwhile is 403, Google failing 502, and unset Google secrets 500. Mount
+ * it with `app.route("/", googleOAuth())`; register `<origin>/oauth/google/callback` as the OAuth client's
+ * redirect URI.
+ */
+export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
+	Bindings: Env;
+}> {
+	const app = new Hono<{ Bindings: Env }>();
+	const now = deps.now ?? Date.now;
+
+	app.get(GOOGLE_OAUTH_START_PATH, async (c) => {
+		const setup = await googleSetup(c);
+		if (!setup.ok) {
+			return setup.response;
+		}
+		const checked = await checkState(c, setup.keys, now());
+		if (!checked.ok) {
+			return checked.response;
+		}
+		// The link may have been opened late in its 10 minutes; the consent screen gets its own 10 from here.
+		const state = await signState(setup.keys, checked.user, now());
+		const verifier = encodeBase64Url(
+			crypto.getRandomValues(new Uint8Array(32)),
+		);
+		const challenge = encodeBase64Url(
+			new Uint8Array(
+				await crypto.subtle.digest(
+					"SHA-256",
+					new TextEncoder().encode(verifier),
+				),
+			),
+		);
+		setCookie(c, VERIFIER_COOKIE, verifier, {
+			path: GOOGLE_OAUTH_CALLBACK_PATH,
+			httpOnly: true,
+			secure: true,
+			// Lax, not Strict: the callback is a navigation from accounts.google.com.
+			sameSite: "Lax",
+			maxAge: STATE_LIFETIME_MS / 1000,
+		});
+		const authorize = new URL(GOOGLE_AUTHORIZE_URL);
+		authorize.search = new URLSearchParams({
+			client_id: setup.config.clientId,
+			redirect_uri: callbackUrl(c),
+			response_type: "code",
+			scope: GOOGLE_SCOPES.join(" "),
+			access_type: "offline",
+			prompt: "consent",
+			state,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+		}).toString();
+		c.header("Cache-Control", "no-store");
+		return c.redirect(authorize.href, 302);
+	});
+
+	app.get(GOOGLE_OAUTH_CALLBACK_PATH, async (c) => {
+		const setup = await googleSetup(c);
+		if (!setup.ok) {
+			return setup.response;
+		}
+		const checked = await checkState(c, setup.keys, now());
+		if (!checked.ok) {
+			return checked.response;
+		}
+		const user = checked.user;
+		const verifier = getCookie(c, VERIFIER_COOKIE);
+		deleteCookie(c, VERIFIER_COOKIE, {
+			path: GOOGLE_OAUTH_CALLBACK_PATH,
+			secure: true,
+		});
+		const denied = c.req.query("error");
+		if (denied !== undefined) {
+			return page(
+				c,
+				400,
+				denied === "access_denied"
+					? `Google との連携を取りやめました。連携するときは${ASK_AGAIN}`
+					: `Google との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+			);
+		}
+		const code = c.req.query("code") ?? "";
+		if (code === "") {
+			return page(
+				c,
+				400,
+				`Google から認可コードが届きませんでした。${ASK_AGAIN}`,
+			);
+		}
+		if (verifier === undefined || verifier === "") {
+			return page(
+				c,
+				400,
+				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
+			);
+		}
+		const endpoint = new GoogleTokenEndpoint(setup.config, {
+			fetch: deps.fetch,
+		});
+		let exchanged: ExchangedCode;
+		try {
+			exchanged = await endpoint.exchangeCode({
+				code,
+				codeVerifier: verifier,
+				redirectUri: callbackUrl(c),
+			});
+		} catch (error) {
+			if (!(error instanceof GoogleTokenError)) {
+				throw error;
+			}
+			if (error.kind === "invalid_grant") {
+				return page(c, 400, `連携の手続きが期限切れになりました。${ASK_AGAIN}`);
+			}
+			console.error("exchanging a Google authorization code failed", error);
+			return page(
+				c,
+				502,
+				error.kind === "unavailable"
+					? "Google に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
+					: "Google との連携に失敗しました。管理者に Google の OAuth クライアントの設定を確かめてもらってください",
+			);
+		}
+		const granted = new Set(exchanged.scopes.split(" "));
+		if (!REQUIRED_SCOPES.every((scope) => granted.has(scope))) {
+			return page(
+				c,
+				400,
+				`Google ドライブとスプレッドシートを読む権限が許可されませんでした。${ASK_AGAIN}。同意画面ではすべての項目を許可してください`,
+			);
+		}
+		const credentials = new D1GoogleCredentials({
+			db: c.env.DB,
+			keys: setup.keys,
+			endpoint,
+			now,
+		});
+		const saved = await credentials.save({
+			user,
+			googleEmail: exchanged.email,
+			refreshToken: exchanged.refreshToken,
+			scopes: exchanged.scopes,
+		});
+		if (!saved) {
+			return page(
+				c,
+				403,
+				"登録済みのユーザーだけが Google と連携できます。登録済みの人に登録を頼んでください",
+			);
+		}
+		return page(c, 200, "連携しました。スレッドに戻ってください");
+	});
+
+	return app;
+}
+
+type Setup =
+	| { ok: true; config: GoogleConfig; keys: GoogleKeys }
+	| { ok: false; response: Response };
+
+async function googleSetup(c: AppContext): Promise<Setup> {
+	const config = googleConfig(c.env);
+	if (config === null) {
+		console.error(
+			"GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET or GOOGLE_TOKEN_KEY is not set; refusing Google linking",
+		);
+		return {
+			ok: false,
+			response: page(c, 500, "Google との連携はまだ設定されていません"),
+		};
+	}
+	try {
+		return { ok: true, config, keys: await importGoogleKeys(config.tokenKey) };
+	} catch (error) {
+		console.error("GOOGLE_TOKEN_KEY cannot be used", error);
+		return {
+			ok: false,
+			response: page(c, 500, "Google との連携の設定に問題があります"),
+		};
+	}
+}
+
+async function checkState(
+	c: AppContext,
+	keys: GoogleKeys,
+	now: number,
+): Promise<{ ok: true; user: ChatUser } | { ok: false; response: Response }> {
+	const verified = await verifyState(keys, c.req.query("state") ?? "", now);
+	if (verified.ok) {
+		const { platform, userId } = verified.state;
+		return { ok: true, user: { platform, userId } };
+	}
+	return {
+		ok: false,
+		response: page(
+			c,
+			400,
+			verified.reason === "expired"
+				? `リンクの期限（10分）が切れました。${ASK_AGAIN}`
+				: `リンクが正しくありません。${ASK_AGAIN}`,
+		),
+	};
+}
+
+// Derived from the request rather than configured, so that the start and the code exchange use the same URI.
+function callbackUrl(c: AppContext): string {
+	return new URL(GOOGLE_OAUTH_CALLBACK_PATH, c.req.url).href;
+}
+
+function page(
+	c: AppContext,
+	status: 200 | 400 | 403 | 500 | 502,
+	message: string,
+): Response {
+	c.header("Cache-Control", "no-store");
+	// The callback's URL carries the code and state, which must not leak to anything the page could load.
+	c.header("Referrer-Policy", "no-referrer");
+	c.header("Content-Security-Policy", "default-src 'none'");
+	return c.html(
+		`<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Google との連携</title></head>
+<body><p>${escapeHtml(message)}</p></body>
+</html>`,
+		status,
+	);
+}
+
+function escapeHtml(text: string): string {
+	return text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;");
+}

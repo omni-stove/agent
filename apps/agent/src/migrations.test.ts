@@ -435,6 +435,81 @@ it("result_deliveries を足しても、既存の表の行は残る", () => {
 	expect(old.prepare("SELECT * FROM result_deliveries").all()).toEqual([]);
 });
 
+describe("google_links", () => {
+	beforeEach(() => {
+		run(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0), ('slack', 'U2', 'hubot', 0)",
+		);
+	});
+
+	function insert(
+		userId: string,
+		options: { email?: string; token?: string } = {},
+	) {
+		return run(
+			"INSERT INTO google_links (platform, user_id, google_email, refresh_token, scopes, created_at, updated_at) VALUES ('slack', ?, ?, ?, 'openid email', 0, 0)",
+			userId,
+			options.email ?? "a@example.com",
+			options.token ?? "v1.iv.ciphertext",
+		);
+	}
+
+	it("登録済みのユーザーごとに1件だけ持てる", () => {
+		insert("U1");
+		insert("U2", { email: "a@example.com" });
+		expect(() => insert("U1", { email: "b@example.com" })).toThrow(/UNIQUE/);
+	});
+
+	it("登録されていないユーザーの紐付けは持てず、登録を外すと紐付けも消える", () => {
+		expect(() => insert("U9")).toThrow(/FOREIGN KEY/);
+		insert("U1");
+		insert("U2");
+		run("DELETE FROM user_links WHERE user_id = 'U1'");
+		expect(all("SELECT user_id FROM google_links")).toEqual([
+			{ user_id: "U2" },
+		]);
+	});
+
+	it("登録者を変えずにログインを変えても紐付けは残る", () => {
+		insert("U1");
+		run(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'renamed', 0) ON CONFLICT (platform, user_id) DO UPDATE SET github_login = excluded.github_login",
+		);
+		expect(all("SELECT user_id FROM google_links")).toEqual([
+			{ user_id: "U1" },
+		]);
+	});
+
+	it.each([
+		["空のメール", { email: "" }],
+		["空の refresh token", { token: "" }],
+	])("%s は拒む", (_, options) => {
+		expect(() => insert("U1", options)).toThrow(/CHECK/);
+	});
+});
+
+it("google_links を足しても、既存の表の行は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0006")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0);
+		INSERT INTO result_deliveries (repo, run_id, run_attempt, kind, delivered_at) VALUES ('omni-stove/agent', '10', 1, 'issue-worker', 0);`,
+	);
+	for (const file of files.filter((file) => file >= "0006")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT user_id FROM user_links").all()).toEqual([
+		{ user_id: "U1" },
+	]);
+	expect(old.prepare("SELECT run_id FROM result_deliveries").all()).toEqual([
+		{ run_id: "10" },
+	]);
+	expect(old.prepare("SELECT * FROM google_links").all()).toEqual([]);
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(
