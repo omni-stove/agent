@@ -619,7 +619,8 @@ describe("GitHubClient", () => {
 			);
 			expect(
 				apiRequests().map(
-					(r) => (r.body as { variables: { after: string | null } }).variables.after,
+					(r) =>
+						(r.body as { variables: { after: string | null } }).variables.after,
 				),
 			).toEqual([null, "100"]);
 		});
@@ -720,7 +721,9 @@ describe("GitHubClient", () => {
 				client.listClosingIssues({ repo: "acme/app", pull: 12 }),
 			);
 			expect(error.status).toBe(502);
-			expect(error.reason).toMatch(/^PR #12 が閉じる Issue の取得に失敗しました: GitHub 側でエラーが起きました（502）/);
+			expect(error.reason).toMatch(
+				/^PR #12 が閉じる Issue の取得に失敗しました: GitHub 側でエラーが起きました（502）/,
+			);
 			expect(apiRequests()).toHaveLength(1);
 		});
 	});
