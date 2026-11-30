@@ -22,7 +22,7 @@ const QUESTION_COLUMNS =
  * The thread Agent's requests and their questions, over its SQLite (schema in src/agents/thread-schema.ts).
  *
  * Every method runs synchronously, so a caller that reads a request's status and then writes sees no other
- * event of the thread in between. ThreadAgent builds one over Durable Object storage; tests over node:sqlite.
+ * event of the thread in between. ThreadSession builds one over the thread Agent's storage; tests over node:sqlite.
  */
 export class ThreadStore implements QuestionLog {
 	readonly #run: SqlRun;
@@ -55,6 +55,21 @@ export class ThreadStore implements QuestionLog {
 	/** Returns the thread's newest request in any status, or `null` if the thread has none. */
 	latestRequest(): RequestRecord | null {
 		const [row] = this.#run("SELECT * FROM requests ORDER BY id DESC LIMIT 1");
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
+	 * Returns the thread's newest request filed as `repo`#`issueNumber`, or `null` if none is.
+	 *
+	 * `repo` is matched case-insensitively, as GitHub does: the planner sends the canonical name, while the
+	 * stored one comes from channels.json as someone typed it.
+	 */
+	requestForIssue(repo: string, issueNumber: number): RequestRecord | null {
+		const [row] = this.#run(
+			"SELECT * FROM requests WHERE repo = ? COLLATE NOCASE AND issue_number = ? ORDER BY id DESC LIMIT 1",
+			repo,
+			issueNumber,
+		);
 		return row === undefined ? null : toRequest(row);
 	}
 

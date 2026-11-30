@@ -1,5 +1,25 @@
-// Durable Object classes, including sub-agents, must be exported from the entry module for the runtime to find them.
+import { getAgentByName } from "agents";
+import { createApp, type Ingress } from "./app";
+import type { PlannerWebhook } from "./planner/types";
+import type { AgentStatus } from "./status";
+import type { Env } from "./types";
+
+// Durable Object classes, including sub-agents, must be exported from the entry module for the runtime to find
+// them. Nothing else is exported: the runtime takes every named export of the entry as an entrypoint.
 export { ChatSdkStateAgent } from "agents/chat-sdk";
 export { IngressAgent } from "./agents/ingress";
 export { ThreadAgent } from "./agents/thread";
-export { default } from "./app";
+
+const INGRESS_NAME = "default";
+
+async function ingressFor(env: Env): Promise<Ingress> {
+	const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
+	return {
+		fetch: (request) => agent.fetch(request),
+		receivePlannerResult: (threadId: string, webhook: PlannerWebhook) =>
+			agent.receivePlannerResult(threadId, webhook),
+		status: () => agent.status() as Promise<AgentStatus>,
+	};
+}
+
+export default createApp(ingressFor);

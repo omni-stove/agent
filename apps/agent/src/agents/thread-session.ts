@@ -1,0 +1,227 @@
+import { bundledChannelResolver } from "../channels/resolver";
+import {
+	anthropicMessages,
+	Conversation,
+	type ConversationReply,
+	type ConversationTurn,
+	type MessagesClient,
+} from "../conversation/conversation";
+import {
+	D1ThreadDirectory,
+	type ThreadDirectory,
+} from "../conversation/thread-directory";
+import { gitHubClientFor } from "../github/client";
+import { plannerSummary } from "../planner/summary";
+import type { PlannerWebhook } from "../planner/types";
+import type { QuestionActionPayload } from "../questions/card";
+import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
+import { QuestionError } from "../questions/errors";
+import { ThreadStore } from "../questions/store";
+import type {
+	ChannelResolver,
+	ChatUser,
+	Env,
+	GitHubOperations,
+	QuestionRecord,
+	RequestRecord,
+	UserRegistry,
+} from "../types";
+import { userRegistryFor } from "../users/registry";
+import type { SqlRun } from "./thread-schema";
+
+/**
+ * Something to post to the thread, as plain data so that it can cross the sub-agent RPC boundary.
+ *
+ * - `markdown`: a message in Markdown.
+ * - `questions`: the question card of `request` (build it with `questionCard(request, questions)`).
+ */
+export type ThreadPost =
+	| { kind: "markdown"; text: string }
+	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] };
+
+/** What {@link ThreadSession} works with. Every dependency but `env` and `run` defaults to the real one. */
+export interface ThreadSessionDeps {
+	env: Env;
+	/** The thread's SQLite, already migrated (see `migrateThreadSchema`). */
+	run: SqlRun;
+	github?: GitHubOperations;
+	messages?: MessagesClient;
+	users?: UserRegistry;
+	channels?: ChannelResolver;
+	directory?: ThreadDirectory;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
+
+/**
+ * One chat thread's handling: the conversation model's turns, the question card's buttons, and the planner's
+ * results, over the thread's SQLite.
+ *
+ * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
+ * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
+ * a malformed secret fails the call that needs it rather than the thread's start.
+ */
+export class ThreadSession {
+	readonly #deps: ThreadSessionDeps;
+	readonly #store: ThreadStore;
+	#github: GitHubOperations | undefined;
+	#messages: MessagesClient | undefined;
+	#users: UserRegistry | undefined;
+
+	constructor(deps: ThreadSessionDeps) {
+		this.#deps = deps;
+		this.#store = new ThreadStore(deps.run, deps.now);
+	}
+
+	/**
+	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
+	 *
+	 * @returns What to post to the thread; post `text` when it is not `null`.
+	 */
+	converse(turn: ConversationTurn): Promise<ConversationReply> {
+		const desk = this.#desk();
+		return new Conversation({
+			env: this.#deps.env,
+			messages: this.#messagesClient(),
+			users: this.#registry(),
+			channels: this.#deps.channels ?? bundledChannelResolver(),
+			github: this.#gitHub(),
+			store: this.#store,
+			answer: (input) => desk.answerWaiting(input),
+			directory:
+				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
+			now: this.#deps.now,
+		}).reply(turn);
+	}
+
+	/** Does what a pressed question card button asks for. Pass it to `handleQuestionAction`. */
+	pressQuestionButton(
+		payload: QuestionActionPayload,
+		user: ChatUser,
+	): Promise<AnswerOutcome> {
+		return this.#desk().press(payload, user);
+	}
+
+	/**
+	 * Takes the planner's result for one of the thread's requests and returns what to post to the thread, in
+	 * order.
+	 *
+	 * - failed: the summary with the planner's reason. The request stays `planning`, so putting `planning` on the
+	 *   parent issue again re-runs the planner and its result still lands here.
+	 * - filed: the request moves to `filed`; the summary lists the filed issues.
+	 * - questions (while the request is `planning` or `waiting`): they are stored and the request waits for
+	 *   answers; the summary is followed by the card. If the requester left everything to the agent, the
+	 *   recommended options are recorded in their name and the answers go to the parent issue at once; the
+	 *   card then shows them. If that fails, the card offers 「送り直す」 and the reason is posted.
+	 * - otherwise (nothing filed and no questions, or a request already filed or cancelled): the summary only.
+	 *
+	 * A result delivered again (the planner retrying after a failed post) is posted again; answers already given
+	 * are kept.
+	 *
+	 * @returns Nothing if no request of the thread has the webhook's parent issue.
+	 * @throws If the thread's SQLite or the user registry fails, or GitHub fails in an unexpected way.
+	 */
+	async receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]> {
+		const store = this.#store;
+		const request = store.requestForIssue(webhook.repo, webhook.issue);
+		if (request === null) {
+			console.warn(
+				`planner result for ${webhook.repo}#${webhook.issue}: no request of this thread has it`,
+			);
+			return [];
+		}
+		const summary = (): ThreadPost => markdown(plannerSummary(webhook));
+		const { result, filed } = webhook;
+		if (webhook.status === "failed" || result === null) {
+			return [summary()];
+		}
+		if (filed !== null) {
+			if (!store.transition(request.id, "planning", "filed")) {
+				store.transition(request.id, "waiting", "filed");
+			}
+			return [summary()];
+		}
+		if (
+			result.questions.length === 0 ||
+			(request.status !== "planning" && request.status !== "waiting")
+		) {
+			return [summary()];
+		}
+
+		const desk = this.#desk();
+		let asked: { request: RequestRecord; questions: QuestionRecord[] };
+		try {
+			asked = desk.ask(request.id, result.questions);
+		} catch (error) {
+			if (error instanceof QuestionError) {
+				return [
+					summary(),
+					markdown(
+						`planner の質問を受け取れませんでした: ${error.message}。親 Issue に planning を付け直して計画し直してください`,
+					),
+				];
+			}
+			throw error;
+		}
+		if (request.delegateAll && asked.request.status === "waiting") {
+			const outcome = await desk.answer({
+				requestId: request.id,
+				choice: { rest: "delegated" },
+				user: request.requestedBy,
+			});
+			const delegated = markdown(plannerSummary(webhook, { delegated: true }));
+			if (outcome.kind === "replanned") {
+				return [delegated, card(outcome)];
+			}
+			if (outcome.kind === "replan_failed") {
+				return [delegated, card(outcome), markdown(outcome.reason)];
+			}
+			// The requester may have been unregistered since; then the questions are asked like any others.
+			console.warn(
+				`request ${request.id}: answering everything for the requester came to ${outcome.kind}; asking instead`,
+			);
+		}
+		return [summary(), card(asked)];
+	}
+
+	#desk(): QuestionDesk {
+		return new QuestionDesk({
+			store: this.#store,
+			users: this.#registry(),
+			github: this.#gitHub(),
+		});
+	}
+
+	#gitHub(): GitHubOperations {
+		this.#github ??= this.#deps.github ?? gitHubClientFor(this.#deps.env);
+		return this.#github;
+	}
+
+	#messagesClient(): MessagesClient {
+		if (this.#messages === undefined) {
+			const { env, messages } = this.#deps;
+			this.#messages = messages ?? anthropicMessages(env.ANTHROPIC_API_KEY);
+		}
+		return this.#messages;
+	}
+
+	#registry(): UserRegistry {
+		this.#users ??= this.#deps.users ?? userRegistryFor(this.#deps.env);
+		return this.#users;
+	}
+}
+
+function markdown(text: string): ThreadPost {
+	return { kind: "markdown", text };
+}
+
+function card(asked: {
+	request: RequestRecord;
+	questions: QuestionRecord[];
+}): ThreadPost {
+	return {
+		kind: "questions",
+		request: asked.request,
+		questions: asked.questions,
+	};
+}

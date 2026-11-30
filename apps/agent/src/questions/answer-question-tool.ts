@@ -26,7 +26,7 @@ export interface AnswerQuestionOutput {
 	error: string | null;
 }
 
-/** Records a free-form answer: `ThreadAgent.answerQuestion` of the conversation's thread. */
+/** Records a free-form answer on the conversation's thread: `QuestionDesk.answerWaiting`. */
 export type AnswerQuestion = (input: {
 	questionId: string;
 	answer: QuestionAnswer;
