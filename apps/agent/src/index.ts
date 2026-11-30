@@ -1,4 +1,5 @@
 import { getAgentByName } from "agents";
+import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
 import type { PlannerWebhook } from "./planner/types";
 import type { AgentStatus } from "./status";
@@ -10,14 +11,16 @@ export { ChatSdkStateAgent } from "agents/chat-sdk";
 export { IngressAgent } from "./agents/ingress";
 export { ThreadAgent } from "./agents/thread";
 
-const INGRESS_NAME = "default";
-
 async function ingressFor(env: Env): Promise<Ingress> {
 	const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
 	return {
 		fetch: (request) => agent.fetch(request),
 		receivePlannerResult: (threadId: string, webhook: PlannerWebhook) =>
 			agent.receivePlannerResult(threadId, webhook),
+		receiveResult: (issue, envelope) => agent.receiveResult(issue, envelope),
+		receiveGitHubEvent: (issue, event) =>
+			agent.receiveGitHubEvent(issue, event),
+		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};
 }

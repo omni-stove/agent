@@ -13,7 +13,7 @@ import { D1ResultDeliveryLog } from "./deliveries";
 import { type ActionsKeySource, CachedJwks } from "./oidc";
 import { actionsToken, localKeys, signingKey } from "./oidc.test-helper";
 import type { IssueWorkerResult } from "./types";
-import { resultsWebhook, type ResultsWebhookDeps } from "./webhook";
+import { type ResultsWebhookDeps, resultsWebhook } from "./webhook";
 
 const THREAD = "slack:C1:1700000000.000100";
 const ENDPOINT = "https://agent.example.com/webhooks/results";

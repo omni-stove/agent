@@ -1,5 +1,4 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { AgentNotify } from "./notify/types";
 import type { PlannerResult } from "./planner/types";
 import type {
 	CiGateResult,
@@ -25,8 +24,8 @@ export interface Env extends CloudflareBindings {
 	/** Bearer token the planner sends to `GET /api/planner/references` and the download URLs it returns. */
 	AGENT_API_TOKEN: string;
 	/**
-	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature` and the notification webhook's
-	 * `X-Agent-Signature`. The result webhook does not use it: it verifies the senders' GitHub Actions OIDC tokens.
+	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`. The result webhook does not use it: it
+	 * verifies the senders' GitHub Actions OIDC tokens.
 	 */
 	AGENT_WEBHOOK_SECRET: string;
 	/**
@@ -353,9 +352,6 @@ export interface QuestionLog {
 	list(requestId: number): QuestionRecord[];
 }
 
-/** A workflow that notifies the agent, as in agent-notify.schema.json. */
-export type NotifyWorkflow = AgentNotify["workflow"];
-
 /**
  * What a decision card asks the user to decide: an issue-worker result's `needs_decision` with the result's
  * `label` as `resume_label`, or the agent's fixed choices for CI Gate's `autofix_given_up`
@@ -502,17 +498,16 @@ export interface DecisionLog {
 	open(): DecisionRecord[];
 }
 
-/** A workflow whose runs are tracked from labelling to finish: only these send `run_started`. */
-export type RunWorkflow = Extract<NotifyWorkflow, "planner" | "issue-worker">;
+/** A workflow whose runs are tracked from labelling to finish, by the `run-name` its caller sets. */
+export type RunWorkflow = "planner" | "issue-worker";
 
 /**
  * Where a tracked run is.
  *
  * - `expected`: the agent labelled the issue (`issues.labeled` by the App) and waits for the run to start.
  * - `running`: `workflow_run.requested` or `in_progress` arrived, or the issue-worker's result before either of
- *   them (or, from the old notifications, `run_started`).
- * - `finished`: `workflow_run.completed` arrived (or `run_finished`), or the reconciliation found the run over
- *   on GitHub.
+ *   them.
+ * - `finished`: `workflow_run.completed` arrived, or the reconciliation found the run over on GitHub.
  */
 export type RunStatus = "expected" | "running" | "finished";
 
@@ -554,9 +549,9 @@ export interface RunProgress {
 	workflow: RunWorkflow;
 	/** GitHub Actions' run ID (`workflow_run.id`, `github.run_id`). */
 	runId: string;
-	/** `workflow_run.run_attempt`. Omitted by results and notifications, which do not know it. */
+	/** `workflow_run.run_attempt`. Omitted by results, which do not know it. */
 	runAttempt?: number;
-	/** `workflow_run.display_title`. Omitted by results and notifications. */
+	/** `workflow_run.display_title`. Omitted by results. */
 	displayTitle?: string;
 }
 
@@ -575,15 +570,14 @@ export interface RunLedger {
 		workflow: RunWorkflow;
 	}): Promise<RunRecord>;
 	/**
-	 * Records that `runId` started (`workflow_run.requested` / `in_progress`, an issue-worker result, or the old
-	 * `run_started`): the issue's `expected` row for the workflow becomes `running`, or a new `running` row is
+	 * Records that `runId` started (`workflow_run.requested` / `in_progress`, or an issue-worker result): the issue's `expected` row for the workflow becomes `running`, or a new `running` row is
 	 * made if there is none. A running row only takes `runAttempt` and `displayTitle`. A finished run is returned
 	 * unchanged, unless `runAttempt` is later than its own (a re-run), which makes it `running` again.
 	 */
 	start(input: RunProgress): Promise<RunRecord>;
 	/**
-	 * Records the end of `runId` (`workflow_run.completed` with its `conclusion`, the old `run_finished`, or found
-	 * over by the reconciliation). A run whose start was not recorded is matched to the issue's `expected` row,
+	 * Records the end of `runId` (`workflow_run.completed` with its `conclusion`, or found over by the
+	 * reconciliation). A run whose start was not recorded is matched to the issue's `expected` row,
 	 * or made `finished` directly. A finished run is returned unchanged unless `runAttempt` is later than its own,
 	 * and a running one unless `runAttempt` is earlier than its own.
 	 */
@@ -694,15 +688,6 @@ export interface HandoverRecord {
 	completedBy: ChatUser | null;
 	/** Unix epoch milliseconds; `null` until `completed`. */
 	completedAt: number | null;
-}
-
-/** Hands a notification to the Agent of the thread its issue belongs to. */
-export interface NotificationReceiver {
-	/**
-	 * Delivers `notification` about `issue` to the thread `issue.threadId`. Resolves once the thread has taken
-	 * it; a rejection makes the notification webhook answer 500 so that the sender can retry.
-	 */
-	receive(issue: IssueThreadLink, notification: AgentNotify): Promise<void>;
 }
 
 /** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */

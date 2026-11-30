@@ -110,7 +110,10 @@ export function resultsWebhook(
 
 		let body: unknown;
 		try {
-			const decoder = new TextDecoder("utf-8", { fatal: true });
+			const decoder = new TextDecoder("utf-8", {
+				fatal: true,
+				ignoreBOM: false,
+			});
 			body = JSON.parse(decoder.decode(await c.req.arrayBuffer()));
 		} catch {
 			return c.json({ error: "the body is not UTF-8 JSON" }, 400);
@@ -121,8 +124,7 @@ export function resultsWebhook(
 		}
 		// GitHub treats repo names case-insensitively, so only the spelling may differ from the token's.
 		if (
-			parsed.envelope.repo.toLowerCase() !==
-				claims.repository.toLowerCase() ||
+			parsed.envelope.repo.toLowerCase() !== claims.repository.toLowerCase() ||
 			parsed.envelope.run_id !== claims.runId
 		) {
 			return c.json(

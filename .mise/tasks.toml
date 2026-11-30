@@ -45,13 +45,6 @@ run = [
   "pnpm exec biome format --write apps/agent/src/planner/types.ts",
 ]
 
-[notify-types]
-description = "Generate the notification types from agent-notify.schema.json"
-run = [
-  "pnpm --filter @agent/agent notify-types",
-  "pnpm exec biome format --write apps/agent/src/notify/types.ts",
-]
-
 [result-types]
 description = "Generate the workflow result types from the schemas copied from omni-stove/.github"
 run = [

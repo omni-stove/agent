@@ -282,7 +282,7 @@ function decodeJsonPart(part: string): Record<string, unknown> | null {
 	}
 	try {
 		const value: unknown = JSON.parse(
-			new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+			new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
 		);
 		return typeof value === "object" && value !== null && !Array.isArray(value)
 			? (value as Record<string, unknown>)

@@ -47,14 +47,8 @@ describe("verifyActionsToken", () => {
 		return `${token.split(".").slice(0, 2).join(".")}.`;
 	};
 	it.each<[string, () => string]>([
-		[
-			"別の鍵で署名した",
-			() => actionsToken(signingKey("key-1"), { aud: AUD }),
-		],
-		[
-			"知らない kid の",
-			() => actionsToken(signingKey("key-9"), { aud: AUD }),
-		],
+		["別の鍵で署名した", () => actionsToken(signingKey("key-1"), { aud: AUD })],
+		["知らない kid の", () => actionsToken(signingKey("key-9"), { aud: AUD })],
 		["alg が none の", unsigned],
 		[
 			"alg を HS256 にした",
