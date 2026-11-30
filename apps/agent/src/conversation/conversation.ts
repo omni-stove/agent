@@ -1,5 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
+import {
+	type AnswerDecision,
+	answerDecisionTool,
+} from "../decisions/answer-decision-tool";
 import { GitHubError } from "../github/errors";
 import {
 	type AnswerQuestion,
@@ -11,6 +15,7 @@ import type {
 	ChannelResolver,
 	ChatUser,
 	ConversationTool,
+	DecisionRecord,
 	Env,
 	GitHubOperations,
 	ModelId,
@@ -50,6 +55,7 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 export type ConversationToolName =
 	| "propose_plan"
 	| "answer_question"
+	| "answer_decision"
 	| "register_user"
 	| "link_channel";
 
@@ -110,6 +116,14 @@ export interface ConversationDeps {
 	store: ThreadStore;
 	/** Records a free-form answer on the thread's waiting request (`QuestionDesk.answerWaiting`). */
 	answer: AnswerQuestion;
+	/**
+	 * The thread's `needs_decision` asks: `open` lists those not answered yet, and `answer` records an answer in
+	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`).
+	 */
+	decisions: {
+		open(): DecisionRecord[];
+		answer: AnswerDecision;
+	};
 	directory: ThreadDirectory;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
@@ -124,7 +138,8 @@ export interface ConversationDeps {
  * tools that file a request, record an answer, register a user or bind the channel.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets none, and `propose_plan` needs the channel to be bound. The model is then told the reason to give.
+ * gets none, `propose_plan` needs the channel to be bound, `answer_question` needs the request to be waiting
+ * for answers and `answer_decision` an open decision. The model is then told the reason to give.
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -158,6 +173,7 @@ export class Conversation {
 			: { repo: null, reason: bound.reason };
 		const request = deps.store.latestRequest();
 		const questions = request === null ? [] : deps.store.list(request.id);
+		const decisions = deps.decisions.open();
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
@@ -182,6 +198,9 @@ export class Conversation {
 			if (request?.status === "waiting" && questions.length > 0) {
 				offer(answerQuestionTool(deps.answer));
 			}
+			if (decisions.length > 0) {
+				offer(answerDecisionTool((input) => deps.decisions.answer(input)));
+			}
 			offer(registerUserTool({ users: deps.users }));
 			offer(
 				linkChannelTool({
@@ -202,7 +221,14 @@ export class Conversation {
 		const messages: Anthropic.Messages.MessageParam[] = [
 			{
 				role: "user",
-				content: turnMessage({ user, channel, request, questions, posts }),
+				content: turnMessage({
+					user,
+					channel,
+					request,
+					questions,
+					decisions,
+					posts,
+				}),
 			},
 		];
 		const toolCalls: ToolCallRecord[] = [];

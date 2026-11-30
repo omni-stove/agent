@@ -47,9 +47,10 @@ export function answerDecisionTool(
 	return {
 		name: "answer_decision",
 		description: [
-			"Record the user's reply as the answer to a decision an issue worker asked for in this thread,",
-			"which resumes the worker. Use it only for replies that answer an open decision in words instead of",
-			"pressing a button. Set option_id when the reply amounts to one of the decision's options, otherwise",
+			"Record the user's reply as the answer to a decision an issue worker asked for in this thread",
+			"(one of open_decisions), which resumes the worker. Use it only for replies that answer an open",
+			"decision in words instead of pressing a button; never for the planner's open_questions, which go to",
+			"answer_question. Set option_id when the reply amounts to one of the decision's options, otherwise",
 			"set custom_text to a concise, self-contained statement of what the user wants (in the user's",
 			"language); set the other field to null. After it succeeds, reply in one line such as",
 			"「並べて残す（設定から隠す）で再開します」 using `recorded`. If `error` is set, tell the user the decision",
@@ -61,8 +62,7 @@ export function answerDecisionTool(
 			properties: {
 				decision_id: {
 					type: "integer",
-					description:
-						"The decision's ID, as shown in the list of open decisions.",
+					description: "The decision's integer ID, as shown in open_decisions.",
 				},
 				option_id: {
 					type: ["string", "null"],

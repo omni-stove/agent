@@ -48,8 +48,9 @@ export function answerQuestionTool(
 	return {
 		name: "answer_question",
 		description: [
-			"Record the user's reply as the answer to one of the planner's open questions in this thread.",
-			"Use it only for replies that answer a question in words instead of pressing a button.",
+			"Record the user's reply as the answer to one of the planner's open questions in this thread",
+			"(one of open_questions). Use it only for replies that answer a question in words instead of pressing",
+			"a button; never for an issue worker's open_decisions, which go to answer_decision.",
 			"Set option_id when the reply amounts to one of the question's options, otherwise set custom_text",
 			"to a concise, self-contained statement of what the user wants (in the user's language); set the",
 			"other field to null. After it succeeds, reply in one line such as 「B（古い画面は設定から隠す）で進めます」",
@@ -61,7 +62,7 @@ export function answerQuestionTool(
 			properties: {
 				question_id: {
 					type: "string",
-					description: "The question's ID, as shown in the question list.",
+					description: "The question's ID, as shown in open_questions.",
 				},
 				option_id: {
 					type: ["string", "null"],
