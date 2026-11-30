@@ -115,6 +115,58 @@ describe("POST /webhooks/planner", () => {
 		expect(received).toEqual([{ threadId: THREAD, webhook }]);
 	});
 
+	it("起票した子と manual を issue_links にスレッドと親ごと書いてから渡す", async () => {
+		const withManual: PlannerResult = {
+			...plan,
+			issues: [
+				plan.issues[0],
+				{ ...plan.issues[0], key: "check", label: "manual", files: [] },
+			],
+		};
+		const webhook: PlannerWebhook = {
+			...succeeded,
+			result: withManual,
+			filed: {
+				parent: { number: 3, url: "https://github.com/omni-stove/agent/3" },
+				issues: [
+					{
+						key: "api",
+						number: 4,
+						url: "https://github.com/omni-stove/agent/4",
+					},
+					{
+						key: "check",
+						number: 5,
+						url: "https://github.com/omni-stove/agent/5",
+					},
+				],
+			},
+		};
+		const body = JSON.stringify(webhook);
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(200);
+		const links = sqlite
+			.prepare(
+				"SELECT issue_number, thread_id, parent_issue_number, kind FROM issue_links ORDER BY issue_number",
+			)
+			.all();
+		expect(links).toEqual([
+			{
+				issue_number: 4,
+				thread_id: THREAD,
+				parent_issue_number: 3,
+				kind: "child",
+			},
+			{
+				issue_number: 5,
+				thread_id: THREAD,
+				parent_issue_number: 3,
+				kind: "manual",
+			},
+		]);
+		expect(received).toHaveLength(1);
+	});
+
 	it("署名の16進は大文字でもよい", async () => {
 		const body = JSON.stringify(succeeded);
 		const hex = sign(body).slice("sha256=".length).toUpperCase();

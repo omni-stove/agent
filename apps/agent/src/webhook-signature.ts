@@ -1,5 +1,10 @@
 const SIGNATURE = /^sha256=([0-9a-f]{64})$/i;
 
+/** What {@link readSignedJson} read: the parsed body, or how to refuse the request. */
+export type SignedJson =
+	| { ok: true; value: unknown }
+	| { ok: false; status: 400 | 401; error: string };
+
 /**
  * Verifies the signature that omni-stove/.github's workflows put on their webhooks to the agent: a header value
  * `sha256=<hex HMAC-SHA256 of the raw body>` keyed with `AGENT_WEBHOOK_SECRET`. The planner sends it as
@@ -38,4 +43,41 @@ export async function verifyWebhookSignature(input: {
 	}
 	// crypto.subtle.verify compares in constant time; comparing hex strings would not.
 	return crypto.subtle.verify("HMAC", key, expected, input.body);
+}
+
+/**
+ * Reads a signed webhook's body: verifies the signature in `header` with {@link verifyWebhookSignature}, then
+ * parses the body as UTF-8 JSON. Shared by the planner webhook and the notification webhook, which answer
+ * the failures alike.
+ *
+ * @param input `request` the incoming request, whose body is consumed; `secret` `AGENT_WEBHOOK_SECRET`;
+ *   `header` the signature header's name.
+ * @returns The parsed body, or the status (401 for a missing or wrong signature, 400 for a body that is not
+ *   JSON) and message to answer with.
+ */
+export async function readSignedJson(input: {
+	request: Request;
+	secret: string;
+	header: string;
+}): Promise<SignedJson> {
+	// The signature covers the bytes as sent, so the body is read raw and only parsed once it is verified.
+	const body = new Uint8Array(await input.request.arrayBuffer());
+	const verified = await verifyWebhookSignature({
+		secret: input.secret,
+		signature: input.request.headers.get(input.header) ?? undefined,
+		body,
+	});
+	if (!verified) {
+		return {
+			ok: false,
+			status: 401,
+			error: `missing or invalid ${input.header}`,
+		};
+	}
+	try {
+		const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+		return { ok: true, value: JSON.parse(decoder.decode(body)) };
+	} catch {
+		return { ok: false, status: 400, error: "the body is not UTF-8 JSON" };
+	}
 }
