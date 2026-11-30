@@ -88,7 +88,7 @@ function workflowName(workflow: NotifyWorkflow): string {
 		case "issue-worker":
 			return "実装（issue-worker）";
 		case "ci-gate":
-			return "CI Gate";
+			return " CI Gate ";
 		case "unblock":
 			return "unblock";
 	}

@@ -332,12 +332,8 @@ describe("ProgressDesk", () => {
 			status: "offered",
 		});
 		const card = handoverCard(handover);
-		expect(texts(card)).toContain(
-			`#12 https://github.com/${repo}/issues/12`,
-		);
-		expect(buttons(card).map((button) => button.label)).toEqual([
-			"完了にする",
-		]);
+		expect(texts(card)).toContain(`#12 https://github.com/${repo}/issues/12`);
+		expect(buttons(card).map((button) => button.label)).toEqual(["完了にする"]);
 	});
 
 	it("does not hand the same completion over twice", async () => {
