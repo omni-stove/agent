@@ -371,6 +371,10 @@ export interface DecisionRecord {
 	cardMessageId: string | null;
 	/** Reminders sent so far for this decision. */
 	remindersSent: number;
+	/** How far handing the answer back to GitHub got; `pending` until decided. */
+	resume: DecisionResume;
+	/** The comment that wrote the answer down on the PR or issue; `null` until it has been posted. */
+	commentUrl: string | null;
 	answer: {
 		/** The chosen option; for a delegated answer, the recommended one. `null` for a free-text answer. */
 		optionId: string | null;
@@ -383,6 +387,16 @@ export interface DecisionRecord {
 		decidedAt: number;
 	} | null;
 }
+
+/**
+ * How far a decided {@link DecisionRecord} got in being handed back to GitHub.
+ *
+ * - `pending`: not decided yet.
+ * - `resuming`: decided; the comment and the relabelling are under way.
+ * - `failed`: a GitHub write failed; 「送り直す」 tries again.
+ * - `resumed`: the answer is commented and the resume label was put on again.
+ */
+export type DecisionResume = "pending" | "resuming" | "failed" | "resumed";
 
 /**
  * Records `needs_decision` asks and their answers in the thread Agent's SQLite (`decisions`).
@@ -406,8 +420,8 @@ export interface DecisionLog {
 		decision: NeedsDecision;
 	}): DecisionRecord;
 	/**
-	 * Records `answer` by `decidedBy` and returns the stored decision. Only an open decision can be answered,
-	 * since answering resumes the worker.
+	 * Records `answer` by `decidedBy`, moves the decision to `resuming` and returns it. Only an open decision
+	 * can be answered, since answering resumes the worker.
 	 *
 	 * @throws If the decision does not exist or is already decided, `optionId` is not one of its options, the
 	 *   text is blank, or it is delegated without a recommendation.
@@ -417,6 +431,16 @@ export interface DecisionLog {
 		answer: DecisionAnswer;
 		decidedBy: ChatUser;
 	}): DecisionRecord;
+	/**
+	 * Moves a `failed` decision back to `resuming`, so that only one retry runs at a time.
+	 *
+	 * @returns The decision, or `null` if it is not `failed` (another retry claimed it, or it resumed).
+	 */
+	claimResume(id: number): DecisionRecord | null;
+	/** Remembers the URL of the comment that wrote the answer down, so that a retry does not post it again. */
+	noteComment(id: number, url: string): void;
+	/** Ends a `resuming` decision as `resumed` (`ok`) or `failed`, and returns it. */
+	settleResume(id: number, ok: boolean): DecisionRecord;
 	/** Remembers the chat message of the decision's card, so that it can be redrawn once decided. */
 	rememberCard(id: number, messageId: string): void;
 	/** Counts one more reminder sent for the decision and returns it. */
