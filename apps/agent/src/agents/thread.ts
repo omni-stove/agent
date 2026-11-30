@@ -1,14 +1,15 @@
 import { Agent } from "agents";
-import type {
-	ConversationReply,
-	ConversationTurn,
-} from "../conversation/conversation";
+import type { ConversationTurn } from "../conversation/conversation";
 import type { PlannerWebhook } from "../planner/types";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
 import type { ChatUser, Env } from "../types";
 import { migrateThreadSchema, type SqlRun } from "./thread-schema";
-import { type ThreadPost, ThreadSession } from "./thread-session";
+import {
+	type ThreadPost,
+	type ThreadReply,
+	ThreadSession,
+} from "./thread-session";
 
 /**
  * The Agent that holds one chat thread's state: its requests and the planner's questions with their answers
@@ -28,8 +29,13 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	/** See {@link ThreadSession.converse}. */
-	converse(turn: ConversationTurn): Promise<ConversationReply> {
+	converse(turn: ConversationTurn): Promise<ThreadReply> {
 		return this.#threadSession().converse(turn);
+	}
+
+	/** See {@link ThreadSession.rememberCard}. */
+	rememberCard(requestId: number, messageId: string): void {
+		this.#threadSession().rememberCard(requestId, messageId);
 	}
 
 	/** See {@link ThreadSession.pressQuestionButton}. */

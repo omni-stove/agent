@@ -197,6 +197,23 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			}),
 			"application/json",
 		);
+	const say = (user: string, said: string) =>
+		slackRequest(
+			JSON.stringify({
+				type: "event_callback",
+				team_id: "T0ACME",
+				event_id: "Ev0002",
+				event: {
+					type: "message",
+					user,
+					text: said,
+					channel: CHANNEL,
+					ts: "1700000200.000001",
+					thread_ts: THREAD_TS,
+				},
+			}),
+			"application/json",
+		);
 	const press = (user: string, messageId: string, button: CardButton) =>
 		slackRequest(
 			new URLSearchParams({
@@ -252,6 +269,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		slack,
 		slackRequest,
 		mention,
+		say,
 		press,
 		planner,
 		gitHubOperations,
@@ -547,6 +565,38 @@ describe("Slack のスレッドから起票まで", () => {
 			"- 選んだもの: 置き換える（`replace`）",
 		);
 		expect(t.request()?.status).toBe("planning");
+	});
+
+	it("質問に言葉で答えると、記録した回答でカードを書き換える", async () => {
+		const t = setup([
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+			}),
+			text(`計画しています: ${PARENT_URL}`),
+			toolUse("answer_question", {
+				question_id: "screen",
+				option_id: null,
+				custom_text: "古い画面は1か月残してから消す",
+			}),
+			text("古い画面は1か月残してから消す、で進めます"),
+		]);
+		await t.mention(ALICE, "通知設定の画面を作り直したい");
+		await t.slack.settled();
+		await t.planner(withQuestions);
+		const posted = currentCard(t.slack.outbound);
+
+		await t.say(ALICE, "古い画面はひと月くらい残してから消してほしい");
+		await t.slack.settled();
+		expect(texts(t.slack.outbound).at(-1)).toBe(
+			"古い画面は1か月残してから消す、で進めます",
+		);
+		const redrawn = currentCard(t.slack.outbound);
+		expect(redrawn.messageId).toBe(posted.messageId);
+		expect(cardTexts(redrawn.card)).toContain(
+			`✅ 古い画面は1か月残してから消す（<@${ALICE}>）`,
+		);
+		expect(t.request()?.status).toBe("waiting");
 	});
 
 	it("planner の結果がこのスレッドの依頼に無い Issue のものなら、何も投稿しない", async () => {

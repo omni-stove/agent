@@ -39,6 +39,20 @@ export type ThreadPost =
 	| { kind: "markdown"; text: string }
 	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] };
 
+/** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
+export interface CardRedraw {
+	/** The chat message ID of the card. */
+	messageId: string;
+	request: RequestRecord;
+	questions: QuestionRecord[];
+}
+
+/** What {@link ThreadSession.converse} returns: the conversation's reply, and the card to redraw if any. */
+export interface ThreadReply extends ConversationReply {
+	/** Set when the turn recorded an answer in words and the request's card is known; `null` otherwise. */
+	card: CardRedraw | null;
+}
+
 /** What {@link ThreadSession} works with. Every dependency but `env` and `run` defaults to the real one. */
 export interface ThreadSessionDeps {
 	env: Env;
@@ -76,22 +90,40 @@ export class ThreadSession {
 	/**
 	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
 	 *
-	 * @returns What to post to the thread; post `text` when it is not `null`.
+	 * @returns What to post to the thread: post `text` when it is not `null`, and edit `card` when it is set so
+	 *   that the card shows the answers given in words.
 	 */
-	converse(turn: ConversationTurn): Promise<ConversationReply> {
+	async converse(turn: ConversationTurn): Promise<ThreadReply> {
 		const desk = this.#desk();
-		return new Conversation({
+		let answered: AnswerOutcome | null = null;
+		const reply = await new Conversation({
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
 			users: this.#registry(),
 			channels: this.#deps.channels ?? bundledChannelResolver(),
 			github: this.#gitHub(),
 			store: this.#store,
-			answer: (input) => desk.answerWaiting(input),
+			answer: async (input) => {
+				const outcome = await desk.answerWaiting(input);
+				if (
+					outcome.kind === "recorded" ||
+					outcome.kind === "replanned" ||
+					outcome.kind === "replan_failed"
+				) {
+					answered = outcome;
+				}
+				return outcome;
+			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
 			now: this.#deps.now,
 		}).reply(turn);
+		return { ...reply, card: this.#redraw(answered) };
+	}
+
+	/** Remembers `messageId` as the question card of request `requestId` (see `ThreadStore.rememberCard`). */
+	rememberCard(requestId: number, messageId: string): void {
+		this.#store.rememberCard(requestId, messageId);
 	}
 
 	/** Does what a pressed question card button asks for. Pass it to `handleQuestionAction`. */
@@ -182,6 +214,26 @@ export class ThreadSession {
 			);
 		}
 		return [summary(), card(asked)];
+	}
+
+	#redraw(outcome: AnswerOutcome | null): CardRedraw | null {
+		if (
+			outcome === null ||
+			(outcome.kind !== "recorded" &&
+				outcome.kind !== "replanned" &&
+				outcome.kind !== "replan_failed")
+		) {
+			return null;
+		}
+		const messageId = this.#store.cardMessageId(outcome.request.id);
+		if (messageId === null) {
+			return null;
+		}
+		return {
+			messageId,
+			request: outcome.request,
+			questions: outcome.questions,
+		};
 	}
 
 	#desk(): QuestionDesk {

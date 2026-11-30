@@ -135,6 +135,28 @@ export class ThreadStore implements QuestionLog {
 		return rows.length > 0;
 	}
 
+	/**
+	 * Remembers `messageId` as the request's question card, replacing the one posted before (a re-plan posts a
+	 * new card). Call it after posting the card, so that a free-text answer can redraw it.
+	 */
+	rememberCard(requestId: number, messageId: string): void {
+		this.#run(
+			"UPDATE requests SET card_message_id = ? WHERE id = ?",
+			messageId,
+			requestId,
+		);
+	}
+
+	/** Returns the chat message ID of the request's latest question card, or `null` if none was remembered. */
+	cardMessageId(requestId: number): string | null {
+		const [row] = this.#run(
+			"SELECT card_message_id FROM requests WHERE id = ?",
+			requestId,
+		);
+		const id = row?.card_message_id;
+		return id === undefined || id === null ? null : String(id);
+	}
+
 	record(
 		requestId: number,
 		questions: readonly PlannerQuestion[],

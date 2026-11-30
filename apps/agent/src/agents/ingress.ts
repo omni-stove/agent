@@ -3,17 +3,14 @@ import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
-import type {
-	ConversationReply,
-	ConversationTurn,
-} from "../conversation/conversation";
+import type { ConversationTurn } from "../conversation/conversation";
 import type { PlannerWebhook } from "../planner/types";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
 import { type AgentStatus, agentStatus } from "../status";
 import type { ChatUser, Env } from "../types";
 import { ThreadAgent } from "./thread";
-import type { ThreadPost } from "./thread-session";
+import type { ThreadPost, ThreadReply } from "./thread-session";
 
 /** How long the Chat SDK waits for a pause in a user's posts before answering them together. */
 const BURST_DEBOUNCE_MS = 1500;
@@ -107,7 +104,7 @@ export class IngressAgent extends Agent<Env> {
 			threads: (threadId) => this.#thread(threadId),
 			poster: async () => {
 				const { chat, slack } = this.#chatBot();
-				// Webhooks set the adapter up on their own; posting a planner result happens outside of one.
+				// Webhooks set the adapter up on their own, but a planner result is posted outside of one.
 				await chat.initialize();
 				return slack;
 			},
@@ -120,7 +117,9 @@ export class IngressAgent extends Agent<Env> {
 		// The stub's methods are typed through RPC serialization; the values are the plain data they return.
 		return {
 			converse: (turn: ConversationTurn) =>
-				thread.converse(turn) as Promise<ConversationReply>,
+				thread.converse(turn) as Promise<ThreadReply>,
+			rememberCard: (requestId: number, messageId: string) =>
+				thread.rememberCard(requestId, messageId) as Promise<void>,
 			pressQuestionButton: (payload: QuestionActionPayload, user: ChatUser) =>
 				thread.pressQuestionButton(payload, user) as Promise<AnswerOutcome>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
