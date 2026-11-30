@@ -30,9 +30,7 @@ export type UserAccess =
 	| { registered: false; reason: string };
 
 /** The channel's binding, as shown to the model. */
-export type ChannelAccess =
-	| { repo: RepoName }
-	| { repo: null; reason: string };
+export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
 
 /**
  * Builds the user message of a turn: the thread's state as JSON, then the posts.
