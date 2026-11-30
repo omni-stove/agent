@@ -30,6 +30,12 @@
 			"migrations_dir": "migrations"
 		}
 	],
+	// bucket_name is left out for the same reason as database_id: wrangler provisions the bucket on the first deploy.
+	"r2_buckets": [
+		{
+			"binding": "SNAPSHOTS"
+		}
+	],
 	"observability": {
 		"logs": {
 			"enabled": true

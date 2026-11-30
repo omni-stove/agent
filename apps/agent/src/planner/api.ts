@@ -40,8 +40,9 @@ const requireApiToken = createMiddleware<{ Bindings: Env }>(async (c, next) => {
  *   `issue_references` as planner-references.schema.json, in the order they were registered. An issue with no
  *   materials gets an empty list. Each `download_url` is `/api/planner/references/{id}` on the request's
  *   origin, which takes the same token.
- * - `GET /api/planner/references/{id}` would return the material's original. Originals are not stored yet, so
- *   it answers 404 for every material (and for unknown IDs).
+ * - `GET /api/planner/references/{id}` returns the material's original as stored, read from the `SNAPSHOTS`
+ *   R2 bucket at its `snapshot_key`, with the registered `content_type`. It answers 404 for an unknown ID and
+ *   for a material whose original is not in the bucket.
  *
  * A missing or wrong token gets 401, malformed `repo` / `issue` / `id` 400, and an unset `AGENT_API_TOKEN`
  * 500. Errors are JSON `{ error }`. Mount it on the Worker's app with `app.route("/", plannerApi())`.
@@ -88,18 +89,26 @@ export function plannerApi(): Hono<{ Bindings: Env }> {
 			return c.json({ error: "id must match ^[A-Za-z0-9_-]+$" }, 400);
 		}
 		const row = await c.env.DB.prepare(
-			"SELECT id FROM issue_references WHERE id = ?1",
+			"SELECT content_type, snapshot_key FROM issue_references WHERE id = ?1",
 		)
 			.bind(id)
-			.first<{ id: string }>();
+			.first<{ content_type: string; snapshot_key: string }>();
 		if (row === null) {
 			return c.json({ error: `reference ${id} does not exist` }, 404);
 		}
-		// Storing originals under snapshot_key is a later stage; until then none can be served.
-		return c.json(
-			{ error: `the original of reference ${id} is not stored yet` },
-			404,
-		);
+		const snapshot = await c.env.SNAPSHOTS.get(row.snapshot_key);
+		if (snapshot === null) {
+			console.error(
+				`reference ${id} has no original at ${row.snapshot_key} in SNAPSHOTS`,
+			);
+			return c.json(
+				{ error: `the original of reference ${id} is not stored` },
+				404,
+			);
+		}
+		return new Response(snapshot.body, {
+			headers: { "Content-Type": row.content_type },
+		});
 	});
 
 	return api;
