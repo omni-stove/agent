@@ -104,8 +104,15 @@ export class ThreadSession {
 			github: this.#gitHub(),
 			store: this.#store,
 			answer: async (input) => {
-				answered = await desk.answerWaiting(input);
-				return answered;
+				const outcome = await desk.answerWaiting(input);
+				if (
+					outcome.kind === "recorded" ||
+					outcome.kind === "replanned" ||
+					outcome.kind === "replan_failed"
+				) {
+					answered = outcome;
+				}
+				return outcome;
 			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
