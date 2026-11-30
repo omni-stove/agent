@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
-import type { ChatUser } from "../types";
+import { GOOGLE_NOT_CONFIGURED_REASON } from "../google/credentials";
+import type { ChatUser, Env } from "../types";
 import { D1ReferenceLedger } from "./ledger";
-import { SourceReferenceReader } from "./reader";
+import { referenceReaderFor, SourceReferenceReader } from "./reader";
 import { parsePermalink, SlackReferenceReader } from "./slack";
 import { ReferenceReadError, type ReferenceSnapshot } from "./types";
 
@@ -265,6 +266,73 @@ describe("SourceReferenceReader", () => {
 		await expect(reader.read("not a url", alice)).rejects.toThrow(
 			"not a url は URL として読めません",
 		);
+	});
+});
+
+describe("referenceReaderFor", () => {
+	const unreachable = (async () => {
+		throw new Error("no source should be called");
+	}) as typeof fetch;
+	const envWith = (secrets: Partial<Env> = {}) =>
+		({
+			DB: fakeD1().db,
+			SLACK_BOT_TOKEN: "xoxb-test",
+			...secrets,
+		}) as unknown as Env;
+
+	it("Slack・Notion・Google 以外のリンクは、読めるものを挙げて断る", async () => {
+		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+
+		await expect(
+			reader.read("https://www.example.com/specs/payments", alice),
+		).rejects.toThrow(
+			"www.example.com の資料はまだ読めません。読めるのは Slack のスレッド、Notion のページ、Google ドキュメント・スプレッドシート・スライド・ドライブのファイルだけです",
+		);
+	});
+
+	it("Notion と Google の secret が無ければ、それぞれのリンクを設定が無いとして断る", async () => {
+		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+
+		await expect(
+			reader.read(
+				"https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef",
+				alice,
+			),
+		).rejects.toThrow("Notion はまだ設定されていません");
+		await expect(
+			reader.read("https://docs.google.com/document/d/DOC1/edit", alice),
+		).rejects.toThrow(GOOGLE_NOT_CONFIGURED_REASON);
+	});
+
+	it("GOOGLE_TOKEN_KEY が使えなければ、Google のリンクだけを理由を付けて断る", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const reader = referenceReaderFor(
+			envWith({
+				GOOGLE_OAUTH_CLIENT_ID: "client",
+				GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+				GOOGLE_TOKEN_KEY: "too-short",
+			}),
+			{ fetch: unreachable },
+		);
+
+		await expect(
+			reader.read("https://docs.google.com/document/d/DOC1/edit", alice),
+		).rejects.toThrow(/GOOGLE_TOKEN_KEY を確かめて/);
+	});
+
+	it("連携していない人の Google のリンクは、連携するよう伝える", async () => {
+		const reader = referenceReaderFor(
+			envWith({
+				GOOGLE_OAUTH_CLIENT_ID: "client",
+				GOOGLE_OAUTH_CLIENT_SECRET: "secret",
+				GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
+			}),
+			{ fetch: unreachable },
+		);
+
+		await expect(
+			reader.read("https://docs.google.com/document/d/DOC1/edit", alice),
+		).rejects.toThrow(/先に「Google と連携して」と頼んで/);
 	});
 });
 

@@ -36,7 +36,8 @@ export function fetchReferenceTool(deps: {
 	return {
 		name: "fetch_reference",
 		description: [
-			"Read a material from a link (a Slack thread) in full and add it to the parent issue of the thread's",
+			"Read a material from a link (a Slack thread, a Notion page or database, or a Google Docs, Sheets, Slides",
+			"or Drive file) in full and add it to the parent issue of the thread's",
 			"request, so the planner reads it the next time it plans. Call it when the user gives a link as material",
 			"for the request, or asks to read a link again (「読み直して」). Pass the link as the user wrote it.",
 			"After it succeeds, post `reply` as it is.",

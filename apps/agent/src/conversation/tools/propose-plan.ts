@@ -77,7 +77,8 @@ export function proposePlanTool(deps: {
 			"Call it when the posts ask for something to be built, changed or fixed. The issue body is the user's posts",
 			"as written, so pass only a short title. Set delegate_all to true only when the user explicitly leaves every",
 			"decision to the agent (e.g. 「全部任せて」「判断はお任せ」). Put every link the user gives as material for",
-			"the request (a Slack thread) in reference_urls; they are read before the issue is filed. After it",
+			"the request (a Slack thread, a Notion page or database, or a Google Docs, Sheets, Slides or Drive file) in",
+			"reference_urls; they are read before the issue is filed. After it",
 			"succeeds, post `reply` as it is.",
 		].join(" "),
 		inputSchema: {

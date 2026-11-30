@@ -55,16 +55,46 @@ export function fakeSlackChat() {
 		outbound.push({ kind: "post", threadId, messageId, message });
 		return { id: messageId };
 	};
+	/**
+	 * How the fake answers messages for one user: `ephemeral` shows them (`shown`), cannot (`unsupported`, the
+	 * SDK's `null`) or throws (`fails`); `dm` opens DMs (`works`) or throws (`fails`).
+	 */
+	const privacy = {
+		ephemeral: "shown" as "shown" | "unsupported" | "fails",
+		dm: "works" as "works" | "fails",
+	};
 	const poster: ThreadPoster = {
 		postMessage: post,
 		async editMessage(threadId, messageId, message) {
 			outbound.push({ kind: "edit", threadId, messageId, message });
+		},
+		async openDM(userId) {
+			if (privacy.dm === "fails") {
+				throw new Error("cannot_dm_bot");
+			}
+			return `slack:D${userId}:`;
 		},
 	};
 
 	const thread = (threadId: string): ChatThread => ({
 		id: threadId,
 		post: (message) => post(threadId, message),
+		async postEphemeral(user, message) {
+			if (privacy.ephemeral === "fails") {
+				throw new Error("user_not_in_channel");
+			}
+			if (privacy.ephemeral === "unsupported") {
+				return null;
+			}
+			outbound.push({
+				kind: "ephemeral",
+				threadId,
+				messageId: "",
+				user,
+				message,
+			});
+			return { id: "", threadId, usedFallback: false };
+		},
 		subscribe: async () => {
 			subscribed.add(threadId);
 		},
@@ -142,6 +172,7 @@ export function fakeSlackChat() {
 		poster,
 		outbound,
 		subscribed,
+		privacy,
 		/** Routes Slack's events to `target` from now on. */
 		connect(target: ChatIngress) {
 			ingress = target;

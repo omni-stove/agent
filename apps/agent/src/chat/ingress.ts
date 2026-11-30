@@ -33,6 +33,10 @@ import { parsePlatform } from "../users/registry";
 export const TURN_FAILED_REPLY =
 	"処理中にエラーが起きました。しばらくしてからもう一度お願いします";
 
+/** Posted when what a turn had for its user alone reached them neither ephemerally nor by DM. */
+export const PRIVATE_DELIVERY_FAILED_REPLY =
+	"あなたにだけ見せる内容を送れませんでした。しばらくしてからもう一度頼んでください";
+
 /**
  * The part of a thread's Agent (`ThreadAgent`, a sub-agent of the ingress) that {@link ChatIngress} calls. Each
  * method is the `ThreadSession` method of the same name; what the `remember…Card` methods return is not used here
@@ -71,6 +75,15 @@ export interface ChatThread {
 	/** The Chat SDK thread ID (Slack: `slack:<channel>:<thread_ts>`). */
 	readonly id: string;
 	post(message: { markdown: string }): Promise<unknown>;
+	/**
+	 * Shows a message in the thread to `user` alone. With `fallbackToDM: false` it resolves to `null` when the
+	 * platform cannot show one, and to anything else when it was shown.
+	 */
+	postEphemeral(
+		user: string,
+		message: { markdown: string },
+		options: { fallbackToDM: boolean },
+	): Promise<unknown>;
 	subscribe(): Promise<unknown>;
 }
 
@@ -80,8 +93,13 @@ export interface ChatMessage {
 	author: { userId: string; isMe?: unknown };
 }
 
-/** Posts to and edits a thread outside of a chat event: the Chat SDK adapter's `postMessage` and `editMessage`. */
+/**
+ * Posts to and edits a thread outside of a chat event, and opens a DM: the Chat SDK adapter's `postMessage`,
+ * `editMessage` and `openDM`.
+ */
 export interface ThreadPoster {
+	/** Opens (or finds) the DM with `userId` and returns its thread ID, to post to with `postMessage`. */
+	openDM(userId: string): Promise<string>;
 	postMessage(
 		threadId: string,
 		message: { markdown: string } | CardElement,
@@ -99,7 +117,9 @@ export interface ThreadPoster {
  *
  * - A mention subscribes the thread and is answered as a turn; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
- *   When a turn answered a question in words, the question card is redrawn with the answer.
+ *   When a turn answered a question in words, the question card is redrawn with the answer. What a turn has for
+ *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
+ *   thread, or sent by DM when that fails; if neither works the thread is told, without the content.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton` or `pressHandoverButton` by the
  *   card it is on (no model involved); other buttons are ignored.
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
@@ -107,18 +127,23 @@ export interface ThreadPoster {
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
- *   posts outside of a chat event and redraws cards (called only when needed, so the Chat SDK is set up lazily).
+ *   posts outside of a chat event, redraws cards and opens DMs (called only when needed, so the Chat SDK is set
+ *   up lazily); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
+ *   it is not known.
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
 	readonly #poster: () => ThreadPoster | Promise<ThreadPoster>;
+	readonly #origin: () => string | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
 		poster: () => ThreadPoster | Promise<ThreadPoster>;
+		origin?: () => string | null;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
+		this.#origin = deps.origin ?? (() => null);
 	}
 
 	/**
@@ -299,6 +324,7 @@ export class ChatIngress {
 			(post) => post.author.isMe !== true,
 		);
 		const handle = await this.#threads(thread.id);
+		const origin = this.#origin();
 		for (const run of authorRuns(posts)) {
 			const turn: ConversationTurn = {
 				threadId: thread.id,
@@ -308,20 +334,71 @@ export class ChatIngress {
 				posts: run.texts.map((text) =>
 					mentioned ? stripLeadingMention(text) : text,
 				),
+				...(origin === null ? {} : { origin }),
 			};
 			let reply: ThreadReply;
 			try {
 				reply = await handle.converse(turn);
 			} catch (error) {
 				console.error(`turn in ${thread.id} failed`, error);
-				reply = { text: TURN_FAILED_REPLY, toolCalls: [], card: null };
+				reply = {
+					text: TURN_FAILED_REPLY,
+					ephemeral: null,
+					toolCalls: [],
+					card: null,
+				};
 			}
+			// Shown before the reply, which may tell the user that it was sent to them.
+			const delivered =
+				reply.ephemeral === null ||
+				(await this.#tellPrivately(thread, run.userId, reply.ephemeral));
 			if (reply.text !== null) {
 				await thread.post({ markdown: reply.text });
+			}
+			if (!delivered) {
+				await thread.post({ markdown: PRIVATE_DELIVERY_FAILED_REPLY });
 			}
 			if (reply.card !== null) {
 				await this.#redraw(thread.id, reply.card);
 			}
+		}
+	}
+
+	/**
+	 * Shows `markdown` to `userId` alone: ephemerally in `thread`, or in a DM when the platform cannot show it
+	 * there or refuses (Slack does for a user who is not in the channel).
+	 *
+	 * @returns Whether either reached the user. Failures are logged without the message, which may hold a link
+	 *   meant for the user alone.
+	 */
+	async #tellPrivately(
+		thread: ChatThread,
+		userId: string,
+		markdown: string,
+	): Promise<boolean> {
+		try {
+			const shown = await thread.postEphemeral(
+				userId,
+				{ markdown },
+				{ fallbackToDM: false },
+			);
+			if (shown !== null) {
+				return true;
+			}
+		} catch (error) {
+			console.warn(
+				`could not show ${userId} a message alone in ${thread.id}; sending it by DM`,
+				error,
+			);
+		}
+		try {
+			const poster = await this.#poster();
+			const dm = await poster.openDM(userId);
+			await poster.postMessage(dm, { markdown });
+			return true;
+		} catch (error) {
+			console.error(`could not send ${userId} a DM`, error);
+			return false;
 		}
 	}
 

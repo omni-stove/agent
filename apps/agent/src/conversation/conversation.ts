@@ -32,6 +32,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
+import { connectGoogleTool } from "./tools/connect-google";
 import { fetchReferenceTool } from "./tools/fetch-reference";
 import { linkChannelTool } from "./tools/link-channel";
 import { proposePlanTool } from "./tools/propose-plan";
@@ -60,7 +61,8 @@ export type ConversationToolName =
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
-	| "link_channel";
+	| "link_channel"
+	| "connect_google";
 
 /** Posted when the model refuses to answer. */
 export const REFUSED_REPLY = "答えられませんでした";
@@ -89,13 +91,21 @@ export interface ConversationTurn {
 	user: ChatUser;
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
+	/**
+	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
+	 * the chat platform's request came to. Without it `connect_google` is not offered.
+	 */
+	origin?: string;
 }
 
 /** A tool the model called during a turn, for logs and tests. */
 export interface ToolCallRecord {
 	name: string;
 	input: unknown;
-	/** What the tool returned; `null` if it failed. */
+	/**
+	 * What the tool returned, without its `ephemeral` (see {@link ConversationReply.ephemeral}); `null` if it
+	 * failed.
+	 */
 	output: unknown;
 	/** What the model was told about the failure; `null` if it succeeded. */
 	error: string | null;
@@ -105,6 +115,11 @@ export interface ToolCallRecord {
 export interface ConversationReply {
 	/** The text to post to the thread; `null` if the model had nothing to say. */
 	text: string | null;
+	/**
+	 * Text to show to the author of the posts alone (e.g. the link of `connect_google`), or `null`. It is what
+	 * the turn's tools returned as `ephemeral`, joined, and is never given to the model nor posted to the thread.
+	 */
+	ephemeral: string | null;
 	toolCalls: ToolCallRecord[];
 }
 
@@ -143,12 +158,14 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
- * tools that file a request, record an answer, register a user or bind the channel.
+ * tools that file a request, record an answer, register a user, bind the channel or link a Google account.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` needs the channel to be bound, `fetch_reference` a request with a parent issue
  * that is being planned or waits for answers, `answer_question` needs the request to be waiting for answers
- * and `answer_decision` an open decision. The model is then told the reason to give.
+ * and `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
+ * is then told the reason to give. What a tool returns as `ephemeral` is kept from the model and returned apart
+ * ({@link ConversationReply.ephemeral}).
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -159,7 +176,8 @@ export class Conversation {
 	}
 
 	/**
-	 * Answers one turn. Post `text` to the thread when it is not `null`.
+	 * Answers one turn. Post `text` to the thread when it is not `null`, and show `ephemeral` to the author of
+	 * the posts alone when it is not `null`.
 	 *
 	 * A refusal by the model, a failure of the Messages API, and a model that does not stop calling tools are
 	 * all turned into a fixed reply rather than thrown, so the thread always hears back.
@@ -169,7 +187,7 @@ export class Conversation {
 	async reply(turn: ConversationTurn): Promise<ConversationReply> {
 		const posts = turn.posts.filter((post) => post.trim() !== "");
 		if (posts.length === 0) {
-			return { text: null, toolCalls: [] };
+			return { text: null, ephemeral: null, toolCalls: [] };
 		}
 		const deps = this.#deps;
 		const registered = await checkRegistered(deps.users, turn.user);
@@ -235,6 +253,9 @@ export class Conversation {
 					now: deps.now,
 				}),
 			);
+			if (turn.origin !== undefined) {
+				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
+			}
 		}
 
 		const context: ToolContext = {
@@ -257,6 +278,12 @@ export class Conversation {
 			},
 		];
 		const toolCalls: ToolCallRecord[] = [];
+		const ephemerals: string[] = [];
+		const done = (text: string | null): ConversationReply => ({
+			text,
+			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),
+			toolCalls,
+		});
 		let model = registry.defaultModel;
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			let response: Anthropic.Messages.Message;
@@ -270,26 +297,26 @@ export class Conversation {
 				});
 			} catch (error) {
 				console.error("the Messages API call failed", error);
-				return {
-					text: replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls),
-					toolCalls,
-				};
+				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
 			}
 			if (response.stop_reason === "refusal") {
-				return { text: REFUSED_REPLY, toolCalls };
+				return done(REFUSED_REPLY);
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
 					block.type === "tool_use",
 			);
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
-				return { text: replyText(response), toolCalls };
+				return done(replyText(response));
 			}
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
 			for (const use of uses) {
-				const call = await callTool(registry, use, context);
+				const { call, ephemeral } = await callTool(registry, use, context);
 				toolCalls.push(call);
+				if (ephemeral !== null) {
+					ephemerals.push(ephemeral);
+				}
 				results.push({
 					type: "tool_result",
 					tool_use_id: use.id,
@@ -304,30 +331,39 @@ export class Conversation {
 					.filter((name) => registry.get(name) !== undefined),
 			);
 		}
-		return {
-			text: replyAfterTools(TOO_MANY_ROUNDS_REPLY, toolCalls),
-			toolCalls,
-		};
+		return done(replyAfterTools(TOO_MANY_ROUNDS_REPLY, toolCalls));
 	}
 }
 
+/**
+ * Runs the tool `use` calls, and splits a string `ephemeral` off its output: what is shown to the caller alone
+ * must not reach the model, which writes to the thread.
+ */
 async function callTool(
 	registry: ToolRegistry,
 	use: Anthropic.Messages.ToolUseBlock,
 	context: ToolContext,
-): Promise<ToolCallRecord> {
+): Promise<{ call: ToolCallRecord; ephemeral: string | null }> {
 	const tool = registry.get(use.name);
 	if (tool === undefined) {
 		return {
-			name: use.name,
-			input: use.input,
-			output: null,
-			error: `${use.name} はこのターンでは使えません`,
+			call: {
+				name: use.name,
+				input: use.input,
+				output: null,
+				error: `${use.name} はこのターンでは使えません`,
+			},
+			ephemeral: null,
 		};
 	}
 	try {
-		const output = await tool.run(use.input, context);
-		return { name: use.name, input: use.input, output, error: null };
+		const { output, ephemeral } = splitEphemeral(
+			await tool.run(use.input, context),
+		);
+		return {
+			call: { name: use.name, input: use.input, output, error: null },
+			ephemeral,
+		};
 	} catch (error) {
 		const { message, expected } = toolErrorMessage(error);
 		if (!expected) {
@@ -335,8 +371,32 @@ async function callTool(
 		} else if (error instanceof GitHubError) {
 			console.warn(`tool ${use.name}: ${error.message}`);
 		}
-		return { name: use.name, input: use.input, output: null, error: message };
+		return {
+			call: { name: use.name, input: use.input, output: null, error: message },
+			ephemeral: null,
+		};
 	}
+}
+
+function splitEphemeral(output: unknown): {
+	output: unknown;
+	ephemeral: string | null;
+} {
+	if (
+		typeof output !== "object" ||
+		output === null ||
+		!("ephemeral" in output)
+	) {
+		return { output, ephemeral: null };
+	}
+	const { ephemeral, ...rest } = output as { ephemeral: unknown };
+	return {
+		output: rest,
+		ephemeral:
+			typeof ephemeral === "string" && ephemeral.trim() !== ""
+				? ephemeral
+				: null,
+	};
 }
 
 /**

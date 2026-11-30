@@ -13,6 +13,7 @@ import {
 	ChatIngress,
 	type ChatMessage,
 	type ChatThread,
+	PRIVATE_DELIVERY_FAILED_REPLY,
 	parseThreadId,
 	stripLeadingMention,
 	type ThreadHandle,
@@ -118,7 +119,12 @@ describe("stripLeadingMention", () => {
 
 /** A thread that answers nothing and posts nothing; tests override what they exercise. */
 const idleThread: ThreadHandle = {
-	converse: async () => ({ text: null, toolCalls: [], card: null }),
+	converse: async () => ({
+		text: null,
+		ephemeral: null,
+		toolCalls: [],
+		card: null,
+	}),
 	rememberCard: () => undefined,
 	rememberDecisionCard: () => undefined,
 	rememberHandoverCard: () => undefined,
@@ -143,11 +149,22 @@ describe("ChatIngress", () => {
 		updatedAt: 0,
 	};
 
+	/**
+	 * An ingress over one thread answering with `converse`. What is posted to the thread, shown ephemerally and
+	 * sent by DM is kept in order in `sent`; `options` set the origin given to turns (defaults to
+	 * `https://agent.example.com`) and how the ephemeral and the DM fare.
+	 */
 	function setup(
 		converse: (turn: ConversationTurn) => Promise<ConversationReply>,
+		options: {
+			origin?: string | null;
+			ephemeral?: "shown" | "unsupported" | "fails";
+			dm?: "works" | "fails";
+		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
 		const posted: string[] = [];
+		const sent: { to: string; markdown: string }[] = [];
 		const handle: ThreadHandle = {
 			...idleThread,
 			async converse(turn) {
@@ -158,15 +175,41 @@ describe("ChatIngress", () => {
 		const ingress = new ChatIngress({
 			threads: async () => handle,
 			poster: () => ({
-				postMessage: async () => ({ id: "1700000100.000001" }),
+				postMessage: async (to, message) => {
+					if ("markdown" in message) {
+						sent.push({ to, markdown: message.markdown });
+					}
+					return { id: "1700000100.000001" };
+				},
 				editMessage: async () => undefined,
+				openDM: async (userId) => {
+					if (options.dm === "fails") {
+						throw new Error("cannot_dm");
+					}
+					return `slack:D${userId}:`;
+				},
 			}),
+			origin: () =>
+				options.origin === undefined
+					? "https://agent.example.com"
+					: options.origin,
 		});
 		let subscribed = false;
 		const thread: ChatThread = {
 			id: threadId,
 			post: async (message) => {
 				posted.push(message.markdown);
+				sent.push({ to: threadId, markdown: message.markdown });
+			},
+			postEphemeral: async (user, message) => {
+				if (options.ephemeral === "fails") {
+					throw new Error("user_not_in_channel");
+				}
+				if (options.ephemeral === "unsupported") {
+					return null;
+				}
+				sent.push({ to: `ephemeral:${user}`, markdown: message.markdown });
+				return { id: "", threadId, usedFallback: false };
 			},
 			subscribe: async () => {
 				subscribed = true;
@@ -177,9 +220,15 @@ describe("ChatIngress", () => {
 			thread,
 			turns,
 			posted,
+			sent,
 			subscribed: () => subscribed,
 		};
 	}
+
+	const reply = (
+		text: string | null,
+		ephemeral: string | null = null,
+	): ConversationReply => ({ text, ephemeral, toolCalls: [] });
 
 	const post = (userId: string, text: string, isMe = false): ChatMessage => ({
 		text,
@@ -187,7 +236,7 @@ describe("ChatIngress", () => {
 	});
 
 	it("メンションでスレッドを購読し、メンションを外した投稿を1ターンとして答える", async () => {
-		const t = setup(async () => ({ text: "了解です", toolCalls: [] }));
+		const t = setup(async () => reply("了解です"));
 		await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
 		expect(t.subscribed()).toBe(true);
 		expect(t.turns).toEqual([
@@ -197,16 +246,62 @@ describe("ChatIngress", () => {
 				channel: { platform: "slack", channelId: "C0DEV" },
 				user: { platform: "slack", userId: "U1" },
 				posts: ["直して"],
+				origin: "https://agent.example.com",
 			},
 		]);
 		expect(t.posted).toEqual(["了解です"]);
 	});
 
+	it("Worker の origin がまだ分からなければ、ターンに origin を付けない", async () => {
+		const t = setup(async () => reply("了解です"), { origin: null });
+		await t.ingress.message(t.thread, post("U1", "直して"));
+		expect(t.turns[0]).not.toHaveProperty("origin");
+	});
+
+	const SENT = "リンクをあなたにだけ送りました";
+	const LINK = "https://agent.example.com/oauth/google/start?state=s";
+	const linked = async () => reply(SENT, LINK);
+	const unshown = ["unsupported", "fails"] as const;
+
+	it("本人にだけ見せる文は、返事より先に投稿者へ ephemeral で見せ、スレッドには出さない", async () => {
+		const t = setup(linked);
+		await t.ingress.message(t.thread, post("U1", "Google と連携して"));
+		expect(t.sent).toEqual([
+			{ to: "ephemeral:U1", markdown: LINK },
+			{ to: threadId, markdown: SENT },
+		]);
+	});
+
+	it.each(unshown)("ephemeral が %s なら DM で送る", async (ephemeral) => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const t = setup(linked, { ephemeral });
+		await t.ingress.message(t.thread, post("U1", "Google と連携して"));
+		expect(t.sent).toEqual([
+			{ to: "slack:DU1:", markdown: LINK },
+			{ to: threadId, markdown: SENT },
+		]);
+	});
+
+	it("ephemeral も DM も送れなければ、中身は出さずに送れなかったことをスレッドに伝える", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup(linked, { ephemeral: "fails", dm: "fails" });
+		await t.ingress.message(t.thread, post("U1", "Google と連携して"));
+		expect(t.sent).toEqual([
+			{ to: threadId, markdown: SENT },
+			{ to: threadId, markdown: PRIVATE_DELIVERY_FAILED_REPLY },
+		]);
+		const logged = JSON.stringify([
+			...vi.mocked(console.warn).mock.calls,
+			...vi.mocked(console.error).mock.calls,
+		]);
+		expect(logged).not.toContain(LINK);
+	});
+
 	it("burst でまとめられた投稿は、同じ人の続きを1ターンにし、agent 自身の投稿は除く", async () => {
-		const t = setup(async (turn) => ({
-			text: `${turn.user.userId}: ${turn.posts.join(" / ")}`,
-			toolCalls: [],
-		}));
+		const t = setup(async (turn) =>
+			reply(`${turn.user.userId}: ${turn.posts.join(" / ")}`),
+		);
 		await t.ingress.message(t.thread, post("U2", "三つ目"), {
 			skipped: [
 				post("U1", "一つ目"),
@@ -218,7 +313,7 @@ describe("ChatIngress", () => {
 	});
 
 	it("返す文が無ければ投稿しない", async () => {
-		const t = setup(async () => ({ text: null, toolCalls: [] }));
+		const t = setup(async () => reply(null));
 		await t.ingress.message(t.thread, post("U1", "ありがとう"));
 		expect(t.posted).toEqual([]);
 	});
@@ -231,6 +326,7 @@ describe("ChatIngress", () => {
 				...idleThread,
 				converse: async () => ({
 					text: "記録しました",
+					ephemeral: null,
 					toolCalls: [],
 					card: { messageId: "1700000100.000001", request, questions: [] },
 				}),
@@ -240,6 +336,7 @@ describe("ChatIngress", () => {
 				editMessage: async () => {
 					throw new Error("message_not_found");
 				},
+				openDM: async (userId) => `slack:D${userId}:`,
 			}),
 		});
 		const thread: ChatThread = {
@@ -247,6 +344,7 @@ describe("ChatIngress", () => {
 			post: async (message) => {
 				posted.push(message.markdown);
 			},
+			postEphemeral: async () => null,
 			subscribe: async () => undefined,
 		};
 		await ingress.message(thread, post("U1", "古い画面は残して"));
@@ -289,6 +387,7 @@ describe("ChatIngress", () => {
 					return { id: "1700000100.000001" };
 				},
 				editMessage: async () => undefined,
+				openDM: async (userId) => `slack:D${userId}:`,
 			}),
 		});
 		await ingress.deliverReconciled({

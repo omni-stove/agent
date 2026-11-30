@@ -54,6 +54,44 @@ export async function googleCredentialsFor(
 	});
 }
 
+/** The reason given for a Google link while the Worker's Google secrets are not all set. */
+export const GOOGLE_NOT_CONFIGURED_REASON =
+	"Google の資料を読む設定がまだありません。管理者に Google の OAuth クライアントの設定を頼んでください";
+
+/**
+ * Returns the {@link GoogleAccessTokens} the Google reader gets access tokens from: the
+ * {@link D1GoogleCredentials} of {@link googleCredentialsFor}, built on the first call.
+ *
+ * Built lazily so that a Worker without the Google secrets, or with a malformed `GOOGLE_TOKEN_KEY`, still reads
+ * every other source, and refuses only Google links with a reason.
+ *
+ * @param deps As for {@link googleCredentialsFor}.
+ */
+export function googleAccessTokensFor(
+	env: Env,
+	deps: { fetch?: typeof fetch; now?: () => number } = {},
+): GoogleAccessTokens {
+	let credentials: Promise<D1GoogleCredentials | null> | undefined;
+	return {
+		async accessToken(user) {
+			credentials ??= googleCredentialsFor(env, deps);
+			let built: D1GoogleCredentials | null;
+			try {
+				built = await credentials;
+			} catch (error) {
+				console.error("GOOGLE_TOKEN_KEY cannot be used", error);
+				throw new ReferenceReadError(
+					"Google の連携の設定に問題があり、資料を読めませんでした。管理者に GOOGLE_TOKEN_KEY を確かめてもらってください",
+				);
+			}
+			if (built === null) {
+				throw new ReferenceReadError(GOOGLE_NOT_CONFIGURED_REASON);
+			}
+			return built.accessToken(user);
+		},
+	};
+}
+
 interface GoogleLinkRow {
 	platform: string;
 	user_id: string;
