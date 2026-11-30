@@ -1,3 +1,5 @@
 {
-	"channels": [{ "platform": "slack", "channelId": "C0CMTMT8U78", "repo": "omni-stove/stock-signals" }]
+	"channels": [
+		{ "platform": "slack", "channelId": "C0CMTMT8U78", "repo": "omni-stove/stock-signals" }
+	]
 }
