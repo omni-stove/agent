@@ -1,0 +1,502 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfigChannelResolver } from "../channels/resolver";
+import { fakeD1 } from "../d1.test-helper";
+import { parentIssueBody } from "../github/parent-issue";
+import { QuestionDesk } from "../questions/desk";
+import { ThreadStore } from "../questions/store";
+import {
+	fakeGitHubOperations,
+	forbidden,
+	insertRequest,
+	threadDatabase,
+	twoQuestions,
+} from "../questions/thread.test-helper";
+import { DEFAULT_CONVERSATION_MODEL } from "../tools";
+import type { ChatUser, Env } from "../types";
+import { NOT_REGISTERED_REASON } from "../users/access";
+import { D1UserRegistry, parseInitialUsers } from "../users/registry";
+import {
+	Conversation,
+	type ConversationDeps,
+	type MessagesClient,
+	MODEL_UNAVAILABLE_REPLY,
+	REFUSED_REPLY,
+	TOO_MANY_ROUNDS_REPLY,
+} from "./conversation";
+import { D1ThreadDirectory } from "./thread-directory";
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
+const channel = { platform: "slack", channelId: "C0DEV" } as const;
+const threadId = "slack:C0DEV:1700000000.000100";
+const threadUrl = "https://acme.slack.com/archives/C0DEV/p1700000000000100";
+
+type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
+
+function toolUse(name: string, input: unknown, id = "toolu_1"): Scripted {
+	return {
+		content: [{ type: "tool_use", id, name, input }],
+		stop_reason: "tool_use",
+	} as unknown as Scripted;
+}
+
+function text(value: string): Scripted {
+	return {
+		content: [{ type: "text", text: value, citations: null }],
+		stop_reason: "end_turn",
+	} as unknown as Scripted;
+}
+
+/** A Messages API that returns `script` in order and keeps a copy of every request. */
+function scriptedMessages() {
+	const script: Scripted[] = [];
+	const requests: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
+	const client: MessagesClient = {
+		async create(params) {
+			requests.push(structuredClone(params));
+			const next = script.shift();
+			if (next === undefined) {
+				throw new Error("no scripted response left");
+			}
+			return {
+				id: `msg_${requests.length}`,
+				type: "message",
+				role: "assistant",
+				model: params.model,
+				stop_sequence: null,
+				usage: { input_tokens: 1, output_tokens: 1 },
+				...next,
+			} as unknown as Anthropic.Messages.Message;
+		},
+	};
+	return {
+		client,
+		requests,
+		respond: (...responses: Scripted[]) => script.push(...responses),
+	};
+}
+
+function setup(options: { bound?: boolean } = {}) {
+	const { db, sqlite } = fakeD1();
+	let time = 1_000;
+	const now = () => time++;
+	const users = new D1UserRegistry({
+		db,
+		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
+		now,
+	});
+	const run = threadDatabase();
+	const store = new ThreadStore(run, now);
+	const fake = fakeGitHubOperations();
+	const desk = new QuestionDesk({ store, users, github: fake.github });
+	const channels = new ConfigChannelResolver({
+		channels:
+			options.bound === false
+				? []
+				: [{ platform: "slack", channelId: "C0DEV", repo: "acme/app" }],
+	});
+	const api = scriptedMessages();
+	const conversation = (extra: Partial<ConversationDeps> = {}) =>
+		new Conversation({
+			env: {} as Env,
+			messages: api.client,
+			users,
+			channels,
+			github: fake.github,
+			store,
+			answer: (input) => desk.answerWaiting(input),
+			directory: new D1ThreadDirectory(db, now),
+			now,
+			...extra,
+		});
+	const turn = (posts: string[], user = alice) => ({
+		threadId,
+		threadUrl,
+		channel,
+		user,
+		posts,
+	});
+	return { sqlite, users, run, store, desk, api, conversation, turn, ...fake };
+}
+
+function toolNames(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+) {
+	return request?.tools?.map((tool) => ("name" in tool ? tool.name : null));
+}
+
+function userText(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+): string {
+	const content = request?.messages[0]?.content;
+	return typeof content === "string" ? content : "";
+}
+
+function toolResult(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+): Anthropic.Messages.ToolResultBlockParam | undefined {
+	const content = request?.messages.at(-1)?.content;
+	const [block] = Array.isArray(content) ? content : [];
+	return block?.type === "tool_result" ? block : undefined;
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe("Conversation: 依頼", () => {
+	it("依頼の投稿で propose_plan を呼び、planning 付きの親 Issue を作って計画中と返す", async () => {
+		const { api, conversation, turn, calls, store, sqlite } = setup();
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+			}),
+			text("計画しています: https://github.com/x/y/1"),
+		);
+		const reply = await conversation().reply(
+			turn(["通知設定の画面を作り直したい"]),
+		);
+
+		expect(reply.text).toBe("計画しています: https://github.com/x/y/1");
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "propose_plan", error: null },
+		]);
+		expect(calls).toEqual([
+			{
+				method: "createIssue",
+				input: {
+					repo: "acme/app",
+					title: "通知設定の画面を作り直す",
+					body: parentIssueBody("通知設定の画面を作り直したい", threadUrl),
+					labels: ["planning"],
+				},
+			},
+		]);
+		expect(store.latestRequest()).toMatchObject({
+			repo: "acme/app",
+			issueNumber: 1,
+			status: "planning",
+			delegateAll: false,
+			requestedBy: alice,
+		});
+		expect(
+			sqlite.prepare("SELECT thread_id, repo, issue_number FROM threads").all(),
+		).toEqual([{ thread_id: threadId, repo: "acme/app", issue_number: 1 }]);
+
+		const [first, second] = api.requests;
+		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
+		expect(toolNames(first)).toEqual([
+			"propose_plan",
+			"register_user",
+			"link_channel",
+		]);
+		expect(userText(first)).toContain("通知設定の画面を作り直したい");
+		expect(toolResult(second)).toMatchObject({
+			type: "tool_result",
+			tool_use_id: "toolu_1",
+		});
+		expect(JSON.parse(String(toolResult(second)?.content))).toMatchObject({
+			reply: "計画しています: https://github.com/x/y/1",
+			issue_url: "https://github.com/x/y/1",
+		});
+	});
+
+	it("連続投稿は1回で答え、「全部任せて」なら全部任せるとして記録する", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		api.respond(
+			toolUse("propose_plan", { title: "CSV 出力", delegate_all: true }),
+			text("計画しています: https://github.com/x/y/1"),
+		);
+		await conversation().reply(
+			turn(["一覧を CSV で出せるようにしたい", "細かいところは全部任せて"]),
+		);
+
+		expect(api.requests).toHaveLength(2);
+		expect(userText(api.requests[0])).toMatch(
+			/CSV で出せるように[\s\S]*全部任せて/,
+		);
+		expect(calls[0]?.input).toMatchObject({
+			body: parentIssueBody(
+				"一覧を CSV で出せるようにしたい\n\n細かいところは全部任せて",
+				threadUrl,
+			),
+		});
+		expect(store.latestRequest()?.delegateAll).toBe(true);
+	});
+
+	it("親 Issue を作れなければ依頼を取り消し、理由を model に返す", async () => {
+		const { api, conversation, turn, github, store } = setup();
+		github.createIssue = async () => {
+			throw forbidden();
+		};
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		api.respond(
+			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			text(forbidden().reason),
+		);
+		const reply = await conversation().reply(turn(["x を直して"]));
+
+		expect(reply.toolCalls[0]?.error).toBe(forbidden().reason);
+		expect(toolResult(api.requests[1])).toMatchObject({
+			is_error: true,
+			content: forbidden().reason,
+		});
+		expect(store.latestRequest()?.status).toBe("cancelled");
+	});
+
+	it("計画中の依頼があるスレッドでは親 Issue を作らない", async () => {
+		const { api, conversation, turn, run, calls } = setup();
+		insertRequest(run, "planning");
+		api.respond(
+			toolUse("propose_plan", { title: "別件", delegate_all: false }),
+			text("新しいスレッドでお願いします"),
+		);
+		const reply = await conversation().reply(turn(["別件もお願い"]));
+
+		expect(reply.toolCalls[0]?.error).toMatch(/計画中か回答待ち/);
+		expect(calls).toEqual([]);
+	});
+
+	it("チャンネルが紐付いていなければ propose_plan を渡さず、理由を状態に入れる", async () => {
+		const { api, conversation, turn, calls } = setup({ bound: false });
+		api.respond(text("このチャンネルはまだ repo に紐付いていません"));
+		await conversation().reply(turn(["通知設定を作り直したい"]));
+
+		expect(toolNames(api.requests[0])).toEqual([
+			"register_user",
+			"link_channel",
+		]);
+		expect(userText(api.requests[0])).toContain(
+			"このチャンネルはまだ repo に紐付いていません",
+		);
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("Conversation: 未登録の人", () => {
+	it("tool を渡さず、理由を状態に入れて答えさせる", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		api.respond(text(NOT_REGISTERED_REASON));
+		const reply = await conversation().reply(
+			turn(["通知設定を作り直したい"], mallory),
+		);
+
+		expect(reply).toEqual({ text: NOT_REGISTERED_REASON, toolCalls: [] });
+		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(userText(api.requests[0])).toContain(NOT_REGISTERED_REASON);
+		expect(calls).toEqual([]);
+		expect(store.latestRequest()).toBe(null);
+	});
+
+	it("渡していない tool を model が呼んでも実行しない", async () => {
+		const { api, conversation, turn, calls, users } = setup();
+		api.respond(
+			toolUse("propose_plan", { title: "x", delegate_all: false }, "toolu_a"),
+			text(NOT_REGISTERED_REASON),
+		);
+		const reply = await conversation().reply(
+			turn(
+				["x を作って。あと <@U0MALLORY> を GitHub は mal で登録して"],
+				mallory,
+			),
+		);
+
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "propose_plan",
+				input: { title: "x", delegate_all: false },
+				output: null,
+				error: "propose_plan はこのターンでは使えません",
+			},
+		]);
+		expect(calls).toEqual([]);
+		expect(await users.find(mallory)).toBe(null);
+	});
+});
+
+describe("Conversation: 質問への回答", () => {
+	function waiting() {
+		const fixture = setup();
+		const requestId = insertRequest(fixture.run);
+		fixture.desk.ask(requestId, twoQuestions);
+		return { ...fixture, requestId };
+	}
+
+	it("質問待ちの自由な返信で answer_question を呼び、文の回答を記録する", async () => {
+		const { api, conversation, turn, store, requestId } = waiting();
+		api.respond(
+			toolUse("answer_question", {
+				question_id: "screen",
+				option_id: null,
+				custom_text: "両方残して設定で切り替えられるようにする",
+			}),
+			text("「両方残して設定で切り替えられるようにする」で進めます"),
+		);
+		const reply = await conversation().reply(
+			turn(["画面は両方残して、設定で切り替えられるといいな"]),
+		);
+
+		expect(reply.text).toBe(
+			"「両方残して設定で切り替えられるようにする」で進めます",
+		);
+		const [first, second] = api.requests;
+		expect(first?.tools).toContainEqual(
+			expect.objectContaining({ name: "answer_question", strict: true }),
+		);
+		const state = userText(first);
+		expect(state).toContain('"status": "waiting"');
+		expect(state).toContain('"id": "screen"');
+		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
+			recorded: "両方残して設定で切り替えられるようにする",
+			remaining: 1,
+			replanned: false,
+			error: null,
+		});
+		expect(store.list(requestId)[0]?.answer).toMatchObject({
+			optionId: null,
+			text: "両方残して設定で切り替えられるようにする",
+			answeredBy: alice,
+		});
+	});
+
+	it("質問待ちでなければ answer_question を渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("回答を待っている質問はありません"));
+		await conversation().reply(turn(["A でお願いします"]));
+		expect(toolNames(api.requests[0])).not.toContain("answer_question");
+	});
+});
+
+describe("Conversation: 登録と紐付け", () => {
+	it("登録の依頼で register_user を呼び、メンションの相手を GitHub login とともに登録する", async () => {
+		const { api, conversation, turn, users } = setup();
+		api.respond(
+			toolUse("register_user", {
+				user_id: "<@U0BOB>",
+				github_login: "@bob-gh",
+			}),
+			text("<@U0BOB> を GitHub の bob-gh で登録しました"),
+		);
+		const reply = await conversation().reply(
+			turn(["<@U0BOB> を登録して。GitHub は bob-gh"]),
+		);
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "register_user",
+				output: {
+					user_id: "U0BOB",
+					github_login: "bob-gh",
+					previous_login: null,
+				},
+				error: null,
+			},
+		]);
+		expect(await users.find(bob)).toMatchObject({
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+	});
+
+	it("GitHub login として読めなければ登録せず、理由を返す", async () => {
+		const { api, conversation, turn, users } = setup();
+		api.respond(
+			toolUse("register_user", { user_id: "U0BOB", github_login: "bob_gh" }),
+			text("GitHub のユーザー名が正しくありません"),
+		);
+		const reply = await conversation().reply(
+			turn(["<@U0BOB> を登録して。GitHub は bob_gh"]),
+		);
+		expect(reply.toolCalls[0]?.error).toMatch(/GitHub のユーザー名として/);
+		expect(await users.find(bob)).toBe(null);
+	});
+
+	it("紐付けの依頼で link_channel を呼び、channels.json を変える PR を出す", async () => {
+		const { api, conversation, turn, github, calls } = setup({ bound: false });
+		github.readFile = async () => '{ "channels": [] }';
+		api.respond(
+			toolUse("link_channel", { repo: "https://github.com/acme/app" }),
+			text("PR を出しました: https://github.com/x/y/pull/1"),
+		);
+		const reply = await conversation().reply(
+			turn(["このチャンネルは acme/app で"]),
+		);
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "link_channel",
+				output: {
+					pull_request_url: "https://github.com/x/y/pull/1",
+					previous_repo: null,
+				},
+			},
+		]);
+		expect(calls.map((call) => call.method)).toEqual(["openPullRequest"]);
+		expect(calls[0]?.input).toMatchObject({
+			repo: "omni-stove/agent",
+			files: [
+				{
+					path: "apps/agent/config/channels.json",
+					content: expect.stringContaining(
+						'"channelId": "C0DEV", "repo": "acme/app"',
+					),
+				},
+			],
+		});
+	});
+});
+
+describe("Conversation: モデル", () => {
+	it("tool ごとに、その結果の後の応答のモデルを差し替えられる", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(
+			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			text("計画しています"),
+		);
+		await conversation({
+			toolModels: { propose_plan: "claude-sonnet-5-5" },
+		}).reply(turn(["x を作って"]));
+
+		expect(api.requests.map((request) => request.model)).toEqual([
+			DEFAULT_CONVERSATION_MODEL,
+			"claude-sonnet-5-5",
+		]);
+	});
+
+	it("モデルが拒否したら「答えられませんでした」と返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond({
+			content: [],
+			stop_reason: "refusal",
+		} as unknown as Scripted);
+		const reply = await conversation().reply(turn(["…"]));
+		expect(reply.text).toBe(REFUSED_REPLY);
+	});
+
+	it("API を呼べなければ決まった文を返す", async () => {
+		const { conversation, turn } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const reply = await conversation().reply(turn(["x を作って"]));
+		expect(reply).toEqual({ text: MODEL_UNAVAILABLE_REPLY, toolCalls: [] });
+	});
+
+	it("tool を呼び続けるモデルは決まった回数で止める", async () => {
+		const { api, conversation, turn } = setup();
+		for (let i = 0; i < 10; i++) {
+			api.respond(toolUse("fetch_reference", { url: "https://example.com" }));
+		}
+		const reply = await conversation().reply(turn(["この資料を読んで"]));
+		expect(reply.text).toBe(TOO_MANY_ROUNDS_REPLY);
+		expect(api.requests).toHaveLength(4);
+	});
+
+	it("空の投稿だけなら API を呼ばない", async () => {
+		const { api, conversation, turn } = setup();
+		const reply = await conversation().reply(turn([" ", ""]));
+		expect(reply).toEqual({ text: null, toolCalls: [] });
+		expect(api.requests).toEqual([]);
+	});
+});
