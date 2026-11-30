@@ -417,9 +417,9 @@ describe("ProgressDesk", () => {
 
 		const again = await press(desk, card, alice);
 		expect(again.ephemerals).toEqual(["この依頼はもう完了しています"]);
-		expect(
-			calls.filter((call) => call.method === "closeIssue"),
-		).toHaveLength(2);
+		expect(calls.filter((call) => call.method === "closeIssue")).toHaveLength(
+			2,
+		);
 	});
 
 	it("keeps the button when closing fails, and skips the issue already closed on retry", async () => {
