@@ -10,6 +10,7 @@ import {
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
 import type { ThreadStore } from "../questions/store";
+import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import { ToolRegistry } from "../tools";
 import type {
 	ChannelResolver,
@@ -31,6 +32,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
+import { fetchReferenceTool } from "./tools/fetch-reference";
 import { linkChannelTool } from "./tools/link-channel";
 import { proposePlanTool } from "./tools/propose-plan";
 import { registerUserTool } from "./tools/register-user";
@@ -54,6 +56,7 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 /** The names of the tools the conversation offers. */
 export type ConversationToolName =
 	| "propose_plan"
+	| "fetch_reference"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
@@ -125,6 +128,11 @@ export interface ConversationDeps {
 		answer: AnswerDecision;
 	};
 	directory: ThreadDirectory;
+	/**
+	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
+	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
+	 */
+	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -138,8 +146,9 @@ export interface ConversationDeps {
  * tools that file a request, record an answer, register a user or bind the channel.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets none, `propose_plan` needs the channel to be bound, `answer_question` needs the request to be waiting
- * for answers and `answer_decision` an open decision. The model is then told the reason to give.
+ * gets none, `propose_plan` needs the channel to be bound, `fetch_reference` a request with a parent issue
+ * that is being planned or waits for answers, `answer_question` needs the request to be waiting for answers
+ * and `answer_decision` an open decision. The model is then told the reason to give.
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -188,10 +197,26 @@ export class Conversation {
 						github: deps.github,
 						users: deps.users,
 						directory: deps.directory,
+						reader: deps.references.reader,
+						ledger: deps.references.ledger,
 						repo: bound.repo,
 						threadId: turn.threadId,
 						threadUrl: turn.threadUrl,
 						posts,
+					}),
+				);
+			}
+			if (
+				request !== null &&
+				request.issueNumber !== null &&
+				(request.status === "planning" || request.status === "waiting")
+			) {
+				offer(
+					fetchReferenceTool({
+						reader: deps.references.reader,
+						ledger: deps.references.ledger,
+						users: deps.users,
+						issue: { repo: request.repo, issueNumber: request.issueNumber },
 					}),
 				);
 			}

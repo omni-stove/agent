@@ -14,6 +14,12 @@ import {
 	threadDatabase,
 	twoQuestions,
 } from "../questions/thread.test-helper";
+import { D1ReferenceLedger } from "../references/ledger";
+import {
+	ReferenceReadError,
+	type ReferenceReader,
+	type ReferenceSnapshot,
+} from "../references/types";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { ChatUser, Env, NeedsDecision } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
@@ -107,6 +113,33 @@ function setup(options: { bound?: boolean } = {}) {
 				: [{ platform: "slack", channelId: "C0DEV", repo: "acme/app" }],
 	});
 	const api = scriptedMessages();
+	const snapshots = new Map<string, string>();
+	const readable = new Map<string, ReferenceSnapshot>();
+	const reads: { url: string; user: ChatUser }[] = [];
+	const reader: ReferenceReader = {
+		async read(url, user) {
+			reads.push({ url, user });
+			const snapshot = readable.get(url);
+			if (snapshot === undefined) {
+				throw new ReferenceReadError(
+					"依頼した人が入っていない非公開チャンネルのため読めません",
+				);
+			}
+			return snapshot;
+		},
+	};
+	let nextId = 0;
+	const ledger = new D1ReferenceLedger({
+		db,
+		bucket: {
+			put: async (key: string, value: unknown) => {
+				snapshots.set(key, String(value));
+				return null;
+			},
+		} as unknown as Pick<R2Bucket, "put">,
+		now,
+		newId: () => `ref${++nextId}`,
+	});
 	const conversation = (extra: Partial<ConversationDeps> = {}) =>
 		new Conversation({
 			env: {} as Env,
@@ -121,6 +154,7 @@ function setup(options: { bound?: boolean } = {}) {
 				answer: (input) => decisionDesk.answer(input),
 			},
 			directory: new D1ThreadDirectory(db, now),
+			references: { reader, ledger },
 			now,
 			...extra,
 		});
@@ -138,6 +172,9 @@ function setup(options: { bound?: boolean } = {}) {
 		store,
 		desk,
 		decisionStore,
+		snapshots,
+		readable,
+		reads,
 		api,
 		conversation,
 		turn,
@@ -307,6 +344,186 @@ describe("Conversation: 依頼", () => {
 			"このチャンネルはまだ repo に紐付いていません",
 		);
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("Conversation: 判断材料", () => {
+	const slackUrl = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
+	const snapshot: ReferenceSnapshot = {
+		title: "Slack #spec のスレッド: 通知の仕様",
+		url: slackUrl,
+		contentType: "application/json",
+		body: '{"messages":[]}',
+	};
+
+	it("依頼と一緒に渡されたリンクを読み、登録してから planning を付ける", async () => {
+		const {
+			api,
+			conversation,
+			turn,
+			calls,
+			sqlite,
+			snapshots,
+			readable,
+			reads,
+		} = setup();
+		readable.set(slackUrl, snapshot);
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+				reference_urls: [slackUrl, ` ${slackUrl} `],
+			}),
+			text("ok"),
+		);
+		const reply = await conversation().reply(
+			turn([`この仕様で通知設定を作り直したい ${slackUrl}`]),
+		);
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "propose_plan",
+				error: null,
+				output: {
+					reply: `計画しています: https://github.com/x/y/1\n判断材料: ${snapshot.title}`,
+					references: [snapshot.title],
+				},
+			},
+		]);
+		expect(reads).toEqual([{ url: slackUrl, user: alice }]);
+		expect(calls).toMatchObject([
+			{ method: "createIssue", input: { labels: [] } },
+			{
+				method: "addLabels",
+				input: { repo: "acme/app", issue: 1, labels: ["planning"] },
+			},
+		]);
+		expect(
+			sqlite
+				.prepare(
+					"SELECT id, repo, issue_number, position, title, url, content_type, snapshot_key FROM issue_references",
+				)
+				.all(),
+		).toEqual([
+			{
+				id: "ref1",
+				repo: "acme/app",
+				issue_number: 1,
+				position: 0,
+				title: snapshot.title,
+				url: slackUrl,
+				content_type: "application/json",
+				snapshot_key: "references/ref1",
+			},
+		]);
+		expect(snapshots.get("references/ref1")).toBe(snapshot.body);
+	});
+
+	it("読めない資料があれば何も起票せず、理由を model に返す", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知設定",
+				delegate_all: false,
+				reference_urls: [slackUrl],
+			}),
+			text("読めませんでした"),
+		);
+		const reply = await conversation().reply(turn([`これで ${slackUrl}`]));
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "propose_plan",
+				error: "依頼した人が入っていない非公開チャンネルのため読めません",
+			},
+		]);
+		expect(calls).toEqual([]);
+		expect(store.latestRequest()).toBeNull();
+	});
+
+	it("資料の登録に失敗したら planner を起動せず、依頼を取り消して Issue を伝える", async () => {
+		const { api, conversation, turn, calls, store, readable } = setup();
+		readable.set(slackUrl, snapshot);
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知設定",
+				delegate_all: false,
+				reference_urls: [slackUrl],
+			}),
+			text("失敗しました"),
+		);
+		const failing = {
+			add: async () => {
+				throw new Error("D1 is down");
+			},
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const reply = await conversation({
+			references: {
+				reader: { read: async () => snapshot },
+				ledger: failing,
+			},
+		}).reply(turn([`これで ${slackUrl}`]));
+
+		expect(reply.toolCalls[0]?.error).toContain(
+			"親 Issue https://github.com/x/y/1 は作りましたが",
+		);
+		expect(calls.map((call) => call.method)).toEqual(["createIssue"]);
+		expect(store.latestRequest()?.status).toBe("cancelled");
+	});
+
+	it("計画中の依頼に fetch_reference で資料を足し、同じリンクは読み直して差し替える", async () => {
+		const { api, conversation, turn, run, sqlite, snapshots, readable } =
+			setup();
+		insertRequest(run, "planning");
+		readable.set(slackUrl, snapshot);
+		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		const first = await conversation().reply(turn([`これも見て ${slackUrl}`]));
+
+		expect(toolNames(api.requests[0])).toContain("fetch_reference");
+		expect(first.toolCalls).toMatchObject([
+			{
+				name: "fetch_reference",
+				error: null,
+				output: {
+					reply: `判断材料に足しました: ${snapshot.title}\nplanner は次に計画するときにこの資料を読みます`,
+					refreshed: false,
+				},
+			},
+		]);
+
+		readable.set(slackUrl, { ...snapshot, body: '{"messages":[1]}' });
+		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		const second = await conversation().reply(turn(["さっきのを読み直して"]));
+
+		expect(second.toolCalls[0]?.output).toMatchObject({ refreshed: true });
+		expect(
+			sqlite
+				.prepare(
+					"SELECT id, issue_number, position, snapshot_key FROM issue_references",
+				)
+				.all(),
+		).toEqual([
+			{
+				id: "ref1",
+				issue_number: 42,
+				position: 0,
+				snapshot_key: "references/ref1",
+			},
+		]);
+		expect(snapshots.get("references/ref1")).toBe('{"messages":[1]}');
+	});
+
+	it("親 Issue のある計画中か回答待ちの依頼が無ければ fetch_reference を渡さない", async () => {
+		const { api, conversation, turn, run } = setup();
+		api.respond(text("まず依頼をください"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+		insertRequest(run, "filed");
+		api.respond(text("起票済みです"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+
+		expect(toolNames(api.requests[0])).not.toContain("fetch_reference");
+		expect(toolNames(api.requests[1])).not.toContain("fetch_reference");
 	});
 });
 

@@ -10,20 +10,39 @@ export const PLANNING_LABEL = "planning";
  * followed by a link back to the thread.
  *
  * @param input `title` is the issue title; `request` the request's text; `threadUrl` the permalink of the
- *   chat thread it came from.
+ *   chat thread it came from. With `startPlanner: false` the issue is created without the label, so that
+ *   materials can be registered on it before the planner reads them; then call {@link startPlanner}.
  * @returns The created issue; store its number on the thread's request.
  * @throws {GitHubError} With a reason that can be posted to the thread.
  */
 export function openParentIssue(
 	github: GitHubOperations,
-	input: { repo: RepoName; title: string; request: string; threadUrl: string },
+	input: {
+		repo: RepoName;
+		title: string;
+		request: string;
+		threadUrl: string;
+		startPlanner?: boolean;
+	},
 ): Promise<IssueRef> {
 	return github.createIssue({
 		repo: input.repo,
 		title: input.title,
 		body: parentIssueBody(input.request, input.threadUrl),
-		labels: [PLANNING_LABEL],
+		labels: input.startPlanner === false ? [] : [PLANNING_LABEL],
 	});
+}
+
+/**
+ * Starts the planner on a parent issue opened with `startPlanner: false`, by adding {@link PLANNING_LABEL}.
+ *
+ * @throws {GitHubError} With a reason that can be posted to the thread.
+ */
+export function startPlanner(
+	github: GitHubOperations,
+	issue: { repo: RepoName; issue: number },
+): Promise<void> {
+	return github.addLabels({ ...issue, labels: [PLANNING_LABEL] });
 }
 
 /** Returns the body {@link openParentIssue} gives a parent issue. */
