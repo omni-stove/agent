@@ -52,7 +52,8 @@ export async function registerUser(
 	if (!isPlatformId(input.user.userId)) {
 		return {
 			ok: false,
-			reason: "登録するユーザーが分かりませんでした。メンションで指定してください",
+			reason:
+				"登録するユーザーが分かりませんでした。メンションで指定してください",
 		};
 	}
 	const previous = await users.find(input.user);
