@@ -18,22 +18,20 @@ interface ReferenceRow {
 	content_type: string;
 }
 
-const requireApiToken = createMiddleware<{ Bindings: Env }>(
-	async (c, next) => {
-		const expected = c.env.AGENT_API_TOKEN ?? "";
-		// With an empty secret, whether a request gets in would hinge on how an empty bearer token is parsed.
-		if (expected === "") {
-			console.error("AGENT_API_TOKEN is not set; refusing the planner API");
-			return c.json({ error: "the planner API is not configured" }, 500);
-		}
-		const match = BEARER.exec(c.req.header("Authorization") ?? "");
-		if (match === null || !(await tokensEqual(match[1], expected))) {
-			c.header("WWW-Authenticate", 'Bearer realm="planner"');
-			return c.json({ error: "missing or invalid bearer token" }, 401);
-		}
-		await next();
-	},
-);
+const requireApiToken = createMiddleware<{ Bindings: Env }>(async (c, next) => {
+	const expected = c.env.AGENT_API_TOKEN ?? "";
+	// With an empty secret, whether a request gets in would hinge on how an empty bearer token is parsed.
+	if (expected === "") {
+		console.error("AGENT_API_TOKEN is not set; refusing the planner API");
+		return c.json({ error: "the planner API is not configured" }, 500);
+	}
+	const match = BEARER.exec(c.req.header("Authorization") ?? "");
+	if (match === null || !(await tokensEqual(match[1], expected))) {
+		c.header("WWW-Authenticate", 'Bearer realm="planner"');
+		return c.json({ error: "missing or invalid bearer token" }, 401);
+	}
+	await next();
+});
 
 /**
  * The planner's read API, authenticated with `Authorization: Bearer AGENT_API_TOKEN`:

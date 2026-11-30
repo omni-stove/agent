@@ -119,7 +119,10 @@ describe("GET /api/planner/references", () => {
 		["repo が無い", "/api/planner/references?issue=3"],
 		["repo が owner/name でない", "/api/planner/references?repo=agent&issue=3"],
 		["issue が無い", "/api/planner/references?repo=omni-stove/agent"],
-		["issue が数でない", "/api/planner/references?repo=omni-stove/agent&issue=x"],
+		[
+			"issue が数でない",
+			"/api/planner/references?repo=omni-stove/agent&issue=x",
+		],
 		["issue が 0", "/api/planner/references?repo=omni-stove/agent&issue=0"],
 		["issue が負", "/api/planner/references?repo=omni-stove/agent&issue=-1"],
 	])("%s と 400 を返す", async (_, path) => {

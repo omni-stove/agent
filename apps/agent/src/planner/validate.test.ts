@@ -74,14 +74,13 @@ describe("src/planner/schemas", () => {
 		];
 	}
 
-	it.each([
-		referencesSchema,
-		resultSchema,
-		webhookSchema,
-	])("$title は検証器が対応する keyword だけを使う", (schema) => {
-		const unsupported = keywords(schema).filter((key) => !supported.has(key));
-		expect(unsupported).toEqual([]);
-	});
+	it.each([referencesSchema, resultSchema, webhookSchema])(
+		"$title は検証器が対応する keyword だけを使う",
+		(schema) => {
+			const unsupported = keywords(schema).filter((key) => !supported.has(key));
+			expect(unsupported).toEqual([]);
+		},
+	);
 });
 
 describe("parsePlannerWebhook", () => {
