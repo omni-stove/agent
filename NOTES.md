@@ -67,6 +67,8 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
 - 依頼の時点で「全部任せる」も選べる（投稿のボタン、または「全部任せて」と書く）。このときは質問を出さずに推奨案で進める
 - 全部の質問に回答がそろったら起票に進む
 - 回答が来ないときはリマインダーを送る。人間の回答（「任せる」を含む）が無い限り起票しない
+- リマインダーは質問から24時間後と3日後の2回で打ち切る。打ち切った後も「自分待ちの一覧」には残す。
+  送るのは平日の業務時間（JST）だけにし、外れる時刻なら次の業務時間の始まりに送る
 - 回答は親 Issue に「決めたこと」として書き出し、worker はそれを前提に実装する
 
 ### 3. 子 Issue は未決の点がそろってから起票する。計画のやり取りは親 Issue で行う
@@ -130,7 +132,7 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
 - 判断が要るかは worker 自身に申告させる。`agent-run` の出力に `needs_decision: { reason, options[] }` を足す
   （`actions/agent-run/validate-json-schema.jq` で検証している出力の拡張）
 - agent はスレッドに選択肢をボタンで出し（2 と同じカード）、選ばれた内容を Issue にコメントしてラベルを付け直して再開させる
-- 回答が来ないときはリマインダーを送り、回答があるまで再開しない
+- 回答が来ないときはリマインダーを送り、回答があるまで再開しない（間隔と回数は質問カードと同じ。決定2）
 
 ### 6. 小さい依頼は子を持たない
 
@@ -153,7 +155,13 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
   - 連続投稿は `concurrency: { strategy: "burst", debounceMs }` でまとめる（slack-pipeline の `debounce_timers` の置き換え）
 - 必要な設定: `compatibility_flags = ["nodejs_compat"]`、新しい `compatibility_date`、親 Agent の Durable Object binding と
   `new_sqlite_classes` の migration。`ChatSdkStateAgent` は Worker のエントリから re-export する
-- Agent はイベントで起き、状態は SQLite に残る。時間で動く処理（質問と `needs_decision` のリマインダーなど）は Agents の scheduling で書く想定
+- Agent はイベントで起き、状態は SQLite に残る。時間で動く処理（質問と `needs_decision` のリマインダー、定期照合）は Agents の scheduling で書く
+  - 一度きりは `this.schedule(秒 | Date, "method", payload)`、繰り返しは `this.scheduleEvery(秒, ...)`。
+    予定は SQLite に残り、Durable Object の alarm で起きるので、再起動をまたいでも消えない
+  - `scheduleEvery` は callback 名・間隔・payload が同じなら重複しないので、`onStart()` で呼んでよい
+  - sub-agent（スレッドの Agent）の中でも使える。alarm は親が持ち、`deleteSubAgent` で sub-agent の予定もまとめて消える
+  - cron は UTC で評価される。JST の業務時間に合わせる処理は `Date` で次の時刻を計算して `schedule` する
+  - callback が失敗したら既定で3回まで再試行する
 - 参考実装: `cloudflare/agents` の `examples/chat-sdk-messenger`（Telegram）
 
 ### 8. モデルの割り当て
@@ -169,6 +177,25 @@ issue-worker ─▶ PR ─▶ CI Gate ─▶ スレッドに通知
 - 「なぜこうした？」や `needs_decision` の状況説明で Haiku の質が足りなければ、その操作だけ Sonnet 5.5 に回す。tool ごとにモデルを差し替えられる作りにする
 - Haiku 5.5 の effort の既定は `medium`。会話の応答は `low` と比べて決める
 - Haiku 5.5 は `refusal` のサーバー側フォールバックが無い。拒否されたら「答えられませんでした」と返す
+
+### 9. 顧客情報の原本は Google 側に置き、越境は LLM の呼び先で決める
+
+- 前提: 顧客情報は LLM に解釈させる。シートやドキュメントごとに形式が違うので、LLM に渡す量は減らせない。
+  応答は Slack / GitHub に返り、会話を続けるために DO のスレッド履歴にも残る
+- 越境の判断は LLM の呼び先で決まり、Workers を使うかどうかとは関係ない
+  - 越境を許容する: Anthropic API を直接呼ぶ（`inference_geo` は `us` / `global` だけで、日本は指定できない）
+  - 国内処理が必要: Vertex AI か Bedrock の東京リージョンを呼ぶ
+- Cloudflare 側で抑えるもの: Workers Logs に本文を出さない。不要になったスレッド履歴を消す
+- つなぐデータソースは Google Drive（ドキュメント・シート・チェックシート・Meet の文字起こし）、Gmail、Slack、GitHub。
+  agent で代わりが利くもの（Jira / Linear、議事録ツール、社内ナレッジ、名刺管理）と、Google と役割が重なるもの（Box / SharePoint / Outlook）はつながない。
+  CRM（Salesforce など）や問い合わせ管理は今は使っていないのでつながない
+- 読めるソースは許可リストで管理する（Drive の共有ドライブ・フォルダ、Gmail の対象範囲）。依頼者の OAuth で読める場所でも、許可リストの外は読まない。
+  新しいソースは許可リストに足す手順を踏み、そのときに読ませる範囲と EU のデータが入っていないかを確かめる
+- 顧客台帳は D1 に持たず、GCP の Firestore（`asia-northeast1`）に置く。保存場所をリージョンで保証でき、顧客情報の原本が Google 側にまとまる。
+  Worker はサービスアカウントの JWT を WebCrypto で署名してトークンに替え、REST で読み書きする（Google の SDK は Node 前提で Workers では動かないことがある）。
+  サービスアカウントの権限は Firestore の読み書きだけにする
+- GDPR は適用外にする: EU に拠点を持たず、EU の人に向けて提供しない。許可リストのソースに EU の顧客データを置かないことを社内ルールにする。
+  内容から EU の人かを判定する、Cloudflare で EU からのアクセスを遮断する、は効かない（判定は取りこぼす。webhook の送信元はデータの持ち主と関係ない）
 
 ## 判断材料の取り込み
 
@@ -189,7 +216,9 @@ agent 内で完結する経路。承認の仕組みはコード変更と共有�
 ### 基本方針: agent が作ったものは書ける、人が作ったものは読むだけ
 
 - 「〜を管理するシート作って」に対して、agent が自分の管理場所にファイルを作り、台帳に登録して依頼者に共有する
-- 作る場所は組織の共有ドライブ（例: `agent-managed`）。agent を管理者にする
+- 作る場所は組織の共有ドライブ（例: `agent-managed`）。書き込みの主体は agent 専用アカウントで、共有ドライブの管理者にする
+- 依頼者の OAuth は読むためだけに使い、書き込み（`drive.file` を含む）には使わない。
+  依頼者のマイドライブにファイルが散ると台帳で管理できず、依頼者が抜けたときに agent が触れなくなるため
 - 以降の「あのシート直して」は台帳から対象を解決する
 - 人が作った既存のファイルは依頼者本人の OAuth で読む。直したい場合は agent の管理場所にコピーを作って編集し、差し替えは人が行う
 
@@ -238,7 +267,8 @@ agent 内で完結する経路。承認の仕組みはコード変更と共有�
 - 権限:
   - 中身は、その時点で依頼した人の権限で読む。読めなければ「権限がない」と返す
   - public な repo の親 Issue に載せるのはリンクだけ
-- Slack に直接アップロードされたファイルは保存期間の設定で消えうるので、必要なら R2 などに保存する
+- Slack に直接アップロードされたファイルは、`fetch_reference` で使ったときだけ原文のスナップショットとして R2 に保存する（判断材料と同じ扱い）。
+  使わないファイルまで保存すると、要らない顧客情報を抱えることになるため。使う前に Slack の保存期間で消えたら「消えている」と返す
 - 計画への反映:
   - 起票前（回答待ち）に資料が増えたら「資料が追加されました。案に反映しますか？」と聞く
   - 起票後に増えたら、影響しそうな子 Issue を挙げて修正するかを聞く
@@ -247,7 +277,17 @@ agent 内で完結する経路。承認の仕組みはコード変更と共有�
 ## チャットの入出力: Chat SDK
 
 Slack 以外（Teams など）にも広げられるよう、チャットの入出力は Chat SDK（`vercel/chat`）で書く。
-最初に動かすのは Slack だけ。Teams はアダプタを足して対応する。
+最初に動かすのは Slack だけ。Teams はアダプタ（`@chat-adapter/teams`）を足して対応する。
+
+- Teams の導入の手間:
+  - Entra のアプリ登録・クライアントシークレット・Azure Bot の登録・Teams チャネルの設定は Teams CLI（`teams app create`）で一度に作れる。
+    組織内だけで使うので SingleTenant にし、`TEAMS_APP_TENANT_ID` を設定する
+  - アプリのパッケージを Teams にアップロードする（組織で配るなら Teams 管理センターでの許可が要る）
+  - スレッドの履歴の取得（`fetchMessages`）には RSC の `ChannelMessage.Read.Group` / `ChatMessage.Read.Chat` を付ける（管理者の同意は不要）。
+    DM の履歴は `Chat.Read.All` と管理者の同意が要るので、DM の履歴は読まない
+  - RSC を付けると、メンションなしでもチャネルの全メッセージが届く。メンションか agent が関わるスレッド以外は捨てる
+  - 未対応: スラッシュコマンド、select menu、単一メッセージの取得。ボタンと Adaptive Card は使える
+  - Workers で動くかは未確認。足すときに `wrangler dev` で Slack と同じ項目を確かめる
 
 - SDK が持つ:
   - メンション・スレッドの受信、投稿、編集
@@ -328,6 +368,8 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
   - 開始したのに終わりの通知が来ない run（GitHub の run の状態を見て、失敗ならスレッドに知らせる）
   - 起票してラベルを付けたのに、一定時間たっても開始の通知が来ない Issue（workflow が起動していない）
   - Issue / PR の状態と DB のずれ
+- 間隔は5分（`scheduleEvery(300)`）。ラベルを付けてから10分たっても開始の通知が来なければ、workflow が起動していないとみなす
+  （runner の起動は通常1分以内のため）
 
 ### 完了の定義
 
@@ -338,6 +380,8 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 ### slack-pipeline から引き継ぐ範囲を棚卸しする
 
 - Sentry のアラートの Issue 化、Notion からの起票、レビュー待ちのリマインド、リリースの通知を使っているかを確認し、移すものを決める
+- `/custom/webhook` の呼び出し元は org（`omni-stove`）の repo のコードに無い（GitHub の code search、既定ブランチ）。
+  repo の外（手元のスクリプトや外部サービス）から呼ばれているかは、slack-pipeline の Workers のログで `type` ごとに確かめ、来ていない `type` は移さない
 
 ## 機能の候補
 
@@ -354,16 +398,6 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 - **手元に引き取る**: 「手元でやる」ボタンで子 Issue をワーカーから外し、手元で Claude Code を開くコマンドを返す（delegate の `ISSUE_WORKER=off` と同じ考え方）
 - **よく選ばれる回答を覚える**: 同じ repo で毎回同じ選択肢が選ばれるなら、repo の文脈ファイルに規約として足す PR を提案する
 - **依頼ごとのコスト**: planner と worker の実行時間やトークンを集計し、完了時に添える
-
-## 未確認・未決
-
-- slack-pipeline の `/custom/webhook` の呼び出し元（`.github` には無かった）
-- Agents の scheduling の仕様（ページ未読）
-- Teams の導入の手間（Azure の Bot 登録、Entra のアプリ登録）
-- 定期照合の間隔と、「開始の通知が来ない」とみなすまでの時間
-- リマインダーの間隔と回数、打ち切るか
-- Google の書き込みの主体: agent 専用アカウント + 共有ドライブ（案）だけか、依頼者の OAuth（`drive.file`）も許すか
-- Slack にアップロードされたファイルの保存範囲（全部か、使ったものだけか）
 
 ## 最初の一歩
 
