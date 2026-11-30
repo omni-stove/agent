@@ -62,7 +62,9 @@ export function plannerWebhook(
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(
-				new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body),
+				new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
+					body,
+				),
 			);
 		} catch {
 			return c.json({ error: "the body is not UTF-8 JSON" }, 400);
