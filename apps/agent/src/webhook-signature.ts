@@ -7,9 +7,8 @@ export type SignedJson =
 
 /**
  * Verifies a webhook signature of the form `sha256=<hex HMAC-SHA256 of the raw body>`. The workflows key it with
- * `AGENT_WEBHOOK_SECRET` (the planner as `X-Planner-Signature`, the post-json action as `X-Signature-256`);
- * GitHub keys the agent App's webhook with `GITHUB_WEBHOOK_SECRET`
- * (`X-Hub-Signature-256`).
+ * `AGENT_WEBHOOK_SECRET` (the planner as `X-Planner-Signature`); GitHub keys the agent App's webhook with
+ * `GITHUB_WEBHOOK_SECRET` (`X-Hub-Signature-256`).
  *
  * Call it before parsing the body, with the bytes as received: the HMAC covers them, not a re-serialization.
  *

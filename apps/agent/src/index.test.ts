@@ -31,11 +31,18 @@ import {
 import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
 import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
+import {
+	actionsToken,
+	localKeys,
+	signingKey,
+} from "./results/oidc.test-helper";
 import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
 import type { Env, WorkflowResultEnvelope } from "./types";
 
 const SLACK_SIGNING_SECRET = "slack-signing-secret";
+/** Stands in for GitHub Actions' OIDC key: the fixtures' `acme/app` is not omni-stove's, so tokens override `repository_owner`. */
+const ACTIONS_KEY = signingKey("github-actions");
 const AGENT_WEBHOOK_SECRET = "planner-webhook-secret";
 const GITHUB_WEBHOOK_SECRET = "github-webhook-secret";
 const APP_BOT_LOGIN = "omni-stove-agent[bot]";
@@ -183,7 +190,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			},
 			status: async () => agentStatus("default", env),
 		}),
-		{ githubFor: () => client },
+		{ githubFor: () => client, keys: localKeys(ACTIONS_KEY) },
 	);
 
 	const slackRequest = (
@@ -284,7 +291,12 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					"X-Signature-256": sign(body, AGENT_WEBHOOK_SECRET),
+					Authorization: `Bearer ${actionsToken(ACTIONS_KEY, {
+						aud: "https://agent.example.com/webhooks/results",
+						repository: envelope.repo,
+						runId: envelope.run_id,
+						claims: { repository_owner: "omni-stove" },
+					})}`,
 				},
 				body,
 			},

@@ -5,6 +5,7 @@ import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
 import { plannerWebhook } from "./planner/webhook";
+import type { ActionsKeySource } from "./results/oidc";
 import { resultsWebhook } from "./results/webhook";
 import { watchedLedger } from "./runs/watch";
 import type { AgentStatus } from "./status";
@@ -46,6 +47,8 @@ export interface Ingress {
 export interface AppDeps {
 	/** What the result and GitHub webhooks read from GitHub. Defaults to the agent App's `GitHubClient`. */
 	githubFor?: (env: Env) => AppGitHub;
+	/** The keys that sign the result senders' OIDC tokens. Defaults to GitHub Actions'. */
+	keys?: ActionsKeySource;
 }
 
 /**
@@ -135,7 +138,7 @@ export function createApp(
 					await (await ingressFor(env)).receiveResult(issue, envelope);
 				},
 			}),
-			{ ledgerFor, githubFor: deps.githubFor },
+			{ ledgerFor, githubFor: deps.githubFor, keys: deps.keys },
 		),
 	);
 	app.route(

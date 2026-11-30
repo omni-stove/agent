@@ -24,8 +24,8 @@ export interface Env extends CloudflareBindings {
 	/** Bearer token the planner sends to `GET /api/planner/references` and the download URLs it returns. */
 	AGENT_API_TOKEN: string;
 	/**
-	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature` and the result webhook's `X-Signature-256`
-	 * (sent by the post-json action).
+	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`. The result webhook does not use it: it
+	 * verifies the senders' GitHub Actions OIDC tokens.
 	 */
 	AGENT_WEBHOOK_SECRET: string;
 	/**

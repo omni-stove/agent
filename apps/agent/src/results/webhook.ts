@@ -12,7 +12,18 @@ import type {
 	RunLedger,
 	WorkflowResultEnvelope,
 } from "../types";
-import { readSignedJson } from "../webhook-signature";
+import {
+	D1ResultDeliveryLog,
+	type ResultDeliveryKey,
+	type ResultDeliveryLog,
+} from "./deliveries";
+import {
+	type ActionsKeySource,
+	type ActionsTokenVerification,
+	bearerToken,
+	githubActionsKeys,
+	verifyActionsToken,
+} from "./oidc";
 import { parseResultEnvelope } from "./validate";
 
 /** Where the callers' post-json action posts the workflows' results (its `url`). */
@@ -26,14 +37,23 @@ export interface ResultsWebhookDeps {
 	lookupFor?: (env: Env) => IssueThreadLookup;
 	/** Resolves the issues a CI Gate result's PR closes. Defaults to the agent App's `GitHubClient`. */
 	githubFor?: (env: Env) => Pick<GitHubOperations, "listClosingIssues">;
+	/** The keys that sign the senders' OIDC tokens. Defaults to GitHub Actions' (`githubActionsKeys`). */
+	keys?: ActionsKeySource;
+	/** Defaults to D1's `result_deliveries`. */
+	deliveriesFor?: (env: Env) => ResultDeliveryLog;
 }
 
 /**
  * The receiver of the workflows' results, `POST /webhooks/results`.
  *
- * It checks `X-Signature-256: sha256=<hex HMAC-SHA256 of the raw body, keyed with AGENT_WEBHOOK_SECRET>`, then
- * the body against post-json.schema.json and its `result` against the schema of its `kind` (issue-worker or
- * ci-gate), and finds the issues the result is about:
+ * It checks `Authorization: Bearer <GitHub Actions OIDC token>` with `verifyActionsToken` (signed by GitHub,
+ * issued for a workflow of omni-stove, unexpired, and with `aud` the URL of this request), then the body against
+ * post-json.schema.json and its `result` against the schema of its `kind` (issue-worker or ci-gate), and that
+ * the body's `repo` and `run_id` are the token's `repository` and `run_id`. The body itself is not signed; TLS
+ * keeps it from being altered. From then on the token's values are used, as only they are signed by GitHub.
+ *
+ * A result whose run (`repo`, `run_id`, `run_attempt`, all from the token) and `kind` was delivered before is
+ * answered as a duplicate without going further. Otherwise it finds the issues the result is about:
  *
  * - issue-worker: `result.issue` in `repo`. Without a result (the job ended before returning one), the issue of
  *   the run `run_id` in D1's `runs`, which the run's `workflow_run` events recorded.
@@ -42,13 +62,16 @@ export interface ResultsWebhookDeps {
  * Of those, the ones the agent filed (in `issue_links` or `threads`) are kept. For issue-worker the run is then
  * recorded as started in `runs` (see `RunLedger.start`, which leaves a run that `workflow_run.completed` already
  * finished as it is, so that the result and the event may arrive in either order), and finally the envelope is
- * passed to `receiverFor(env).receiveResult` once per issue. Responses, all JSON, as the planner webhook's:
+ * passed to `receiverFor(env).receiveResult` once per issue, and the delivery recorded in `result_deliveries`.
+ * Responses, all JSON, as the planner webhook's:
  *
  * - 200 `{ status: "delivered" }`: the threads' Agents took it.
+ * - 200 `{ status: "duplicate" }`: the same result was delivered before; nothing is passed on.
  * - 200 `{ status: "ignored" }`: the result is about no issue the agent filed; nothing is recorded.
- * - 401: the signature is missing or wrong. 400: the body is not JSON, does not match the schemas (the
- *   violations in `errors`), or has a `kind` the agent does not take. 500: `AGENT_WEBHOOK_SECRET` is unset, or
- *   reading GitHub, recording or the delivery failed; the sender may retry, as every write is idempotent.
+ * - 401: the token is missing or refused, or the body's `repo` or `run_id` is not the token's. 400: the body is
+ *   not JSON, does not match the schemas (the violations in `errors`), or has a `kind` the agent does not take.
+ *   500: GitHub's keys could not be fetched, or reading GitHub or D1, recording or the delivery failed; the sender
+ *   may retry, as every write is idempotent and a delivered result is not delivered again.
  *
  * Mount it on the Worker's app with `app.route("/", resultsWebhook(receiverFor))`.
  */
@@ -60,29 +83,77 @@ export function resultsWebhook(
 	const lookupFor =
 		deps.lookupFor ?? ((env) => new D1IssueThreadLookup(env.DB));
 	const githubFor = deps.githubFor ?? gitHubClientFor;
+	const deliveriesFor =
+		deps.deliveriesFor ?? ((env) => new D1ResultDeliveryLog(env.DB));
 	const webhook = new Hono<{ Bindings: Env }>();
 
 	webhook.post(RESULTS_WEBHOOK_PATH, async (c) => {
-		const secret = c.env.AGENT_WEBHOOK_SECRET ?? "";
-		// HMAC accepts an empty key, so an unset secret would let anyone who knows that sign requests.
-		if (secret === "") {
-			console.error("AGENT_WEBHOOK_SECRET is not set; refusing results");
-			return c.json({ error: "the result webhook is not configured" }, 500);
+		const token = bearerToken(c.req.header("Authorization"));
+		if (token === null) {
+			return c.json({ error: "missing Authorization: Bearer token" }, 401);
 		}
-		const body = await readSignedJson({
-			request: c.req.raw,
-			secret,
-			header: "X-Signature-256",
-		});
-		if (!body.ok) {
-			return c.json({ error: body.error }, body.status);
+		let verified: ActionsTokenVerification;
+		try {
+			verified = await verifyActionsToken({
+				token,
+				audience: c.req.url,
+				keys: deps.keys ?? githubActionsKeys(),
+			});
+		} catch (error) {
+			console.error("fetching GitHub Actions' signing keys failed", error);
+			return c.json({ error: "the token could not be verified" }, 500);
 		}
-		const parsed = parseResultEnvelope(body.value);
+		if (!verified.ok) {
+			return c.json({ error: verified.error }, 401);
+		}
+		const claims = verified.claims;
+
+		let body: unknown;
+		try {
+			const decoder = new TextDecoder("utf-8", {
+				fatal: true,
+				ignoreBOM: false,
+			});
+			body = JSON.parse(decoder.decode(await c.req.arrayBuffer()));
+		} catch {
+			return c.json({ error: "the body is not UTF-8 JSON" }, 400);
+		}
+		const parsed = parseResultEnvelope(body);
 		if (!parsed.ok) {
 			return c.json({ error: parsed.error, errors: parsed.errors }, 400);
 		}
-		const envelope = parsed.envelope;
-		const label = `${envelope.kind} result of run ${envelope.run_id} in ${envelope.repo}`;
+		// GitHub treats repo names case-insensitively, so only the spelling may differ from the token's.
+		if (
+			parsed.envelope.repo.toLowerCase() !== claims.repository.toLowerCase() ||
+			parsed.envelope.run_id !== claims.runId
+		) {
+			return c.json(
+				{ error: "repo and run_id are not those of the token's run" },
+				401,
+			);
+		}
+		const envelope: WorkflowResultEnvelope = {
+			...parsed.envelope,
+			repo: claims.repository,
+			run_id: claims.runId,
+		};
+		const label = `${envelope.kind} result of run ${claims.runId} (attempt ${claims.runAttempt}) in ${claims.repository}`;
+		const key: ResultDeliveryKey = {
+			repo: claims.repository,
+			runId: claims.runId,
+			runAttempt: claims.runAttempt,
+			kind: envelope.kind,
+		};
+		const deliveries = deliveriesFor(c.env);
+		try {
+			if (await deliveries.delivered(key)) {
+				console.info(`${label}: already delivered, duplicate`);
+				return c.json({ status: "duplicate" });
+			}
+		} catch (error) {
+			console.error(`${label}: reading past deliveries failed`, error);
+			return c.json({ error: "past deliveries could not be read" }, 500);
+		}
 		const ledger = ledgerFor(c.env);
 
 		let issues: IssueThreadLink[];
@@ -131,6 +202,12 @@ export function resultsWebhook(
 				);
 				return c.json({ error: "the thread could not take the result" }, 500);
 			}
+		}
+		try {
+			await deliveries.record(key);
+		} catch (error) {
+			// The threads have taken it; a 500 would make the sender retry and the threads tell it twice.
+			console.error(`${label}: recording the delivery failed`, error);
 		}
 		return c.json({ status: "delivered" });
 	});
