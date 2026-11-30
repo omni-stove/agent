@@ -252,7 +252,7 @@ function fakeSources() {
 			return notionApi(url, authorization);
 		}
 		throw new Error(`unexpected request to ${url.href}`);
-	}) as typeof fetch;
+	}) as typeof globalThis.fetch;
 	return { fetch, notion };
 }
 
