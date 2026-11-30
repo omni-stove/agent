@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import referencesSchema from "./schemas/planner-references.schema.json";
+import resultSchema from "./schemas/planner-result.schema.json";
+import webhookSchema from "./schemas/planner-webhook.schema.json";
+import { parsePlannerWebhook, schemaErrors } from "./validate";
+
+describe("schemaErrors", () => {
+	const schema = {
+		type: "object",
+		additionalProperties: false,
+		required: ["id", "tags"],
+		properties: {
+			id: { type: "string", pattern: "^[a-z]+$" },
+			tags: { type: "array", minItems: 1, items: { type: "string" } },
+			"a/b": { type: ["integer", "null"] },
+		},
+	};
+
+	it("合う値には何も返さない", () => {
+		expect(schemaErrors(schema, { id: "a", tags: ["x"], "a/b": null })).toEqual(
+			[],
+		);
+	});
+
+	it("違反ごとに JSON Pointer つきで返す", () => {
+		expect(
+			schemaErrors(schema, { id: "A", tags: [1], "a/b": 1.5, extra: 0 }),
+		).toEqual([
+			"/id: must match ^[a-z]+$",
+			"/tags/0: must be string",
+			"/a~1b: must be integer or null",
+			"/extra: is not allowed",
+		]);
+		expect(schemaErrors(schema, { tags: [] })).toEqual([
+			"/: must have property id",
+			"/tags: must have at least 1 items",
+		]);
+	});
+
+	it("対応していない keyword を使う schema は検証せずに投げる", () => {
+		expect(() => schemaErrors({ maxLength: 3 }, "abcd")).toThrow(/maxLength/);
+		expect(() => schemaErrors({ $ref: "other.json" }, 1)).toThrow(/other/);
+	});
+});
+
+describe("src/planner/schemas", () => {
+	const supported = new Set([
+		"$schema",
+		"$id",
+		"title",
+		"description",
+		"type",
+		"enum",
+		"pattern",
+		"properties",
+		"required",
+		"additionalProperties",
+		"items",
+		"minItems",
+		"anyOf",
+		"$ref",
+	]);
+
+	function keywords(schema: Record<string, unknown>): string[] {
+		const nested = [
+			...Object.values((schema.properties ?? {}) as object),
+			...((schema.anyOf ?? []) as object[]),
+			schema.items,
+			schema.additionalProperties,
+		].filter((value) => typeof value === "object" && value !== null);
+		return [
+			...Object.keys(schema),
+			...nested.flatMap((value) => keywords(value as Record<string, unknown>)),
+		];
+	}
+
+	it.each([
+		referencesSchema,
+		resultSchema,
+		webhookSchema,
+	])("$title は検証器が対応する keyword だけを使う", (schema) => {
+		const unsupported = keywords(schema).filter((key) => !supported.has(key));
+		expect(unsupported).toEqual([]);
+	});
+});
+
+describe("parsePlannerWebhook", () => {
+	it("schema に合わない本文は理由とともに拒む", () => {
+		const parsed = parsePlannerWebhook({});
+		expect(parsed.ok).toBe(false);
+		if (!parsed.ok) {
+			expect(parsed.errors).toContain("/: must have property repo");
+		}
+	});
+});

@@ -42,4 +42,28 @@ export class D1ThreadDirectory implements ThreadDirectory {
 			.bind(input.threadId, input.repo, input.issueNumber, now)
 			.run();
 	}
+
+	/**
+	 * Returns the thread whose current request is `repo`#`issueNumber`, or `null` if no thread has it (the issue
+	 * was not filed by the agent, or the thread has moved on to a later request).
+	 *
+	 * `repo` is matched case-insensitively, as GitHub does: the planner sends the repository's canonical name,
+	 * while the stored one comes from channels.json as someone typed it.
+	 */
+	async find(input: {
+		repo: string;
+		issueNumber: number;
+	}): Promise<string | null> {
+		// The unique index is on the exact repo, so two spellings could both match; the latest link wins.
+		const row = await this.#db
+			.prepare(
+				`SELECT thread_id FROM threads
+				WHERE repo = ?1 COLLATE NOCASE AND issue_number = ?2
+				ORDER BY updated_at DESC
+				LIMIT 1`,
+			)
+			.bind(input.repo, input.issueNumber)
+			.first<{ thread_id: string }>();
+		return row?.thread_id ?? null;
+	}
 }

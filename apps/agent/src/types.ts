@@ -16,7 +16,7 @@ export interface Env extends CloudflareBindings {
 	AGENT_GH_APP_ID: string;
 	/** PEM private key of the `omni-stove-agent` GitHub App. */
 	AGENT_GH_APP_PRIVATE_KEY: string;
-	/** Bearer token the planner sends to `GET /planner/references`. */
+	/** Bearer token the planner sends to `GET /api/planner/references` and the download URLs it returns. */
 	AGENT_API_TOKEN: string;
 	/** HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`. */
 	AGENT_WEBHOOK_SECRET: string;
