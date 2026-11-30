@@ -53,7 +53,7 @@ type Outcome =
  * `issue_links` or `threads`):
  *
  * - `workflow_run` `requested` / `in_progress` / `completed`: the workflow and issue are read from
- *   `display_title` (the caller's `run-name`, `issue-worker #12`); the run becomes `running`, then `finished`
+ *   `display_title` (the caller's `run-name`, `issue-worker #12 implementation`, with the label that started it); the run becomes `running`, then `finished`
  *   in `runs`. Only `completed` is passed on, as `run_finished`.
  * - `issues.labeled` with a label that starts the planner or issue-worker, added by the App itself: the issue's
  *   run becomes `expected` in `runs`, and `issue_labeled` is passed on. Labels added by anyone else start no

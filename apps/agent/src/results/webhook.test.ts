@@ -213,8 +213,7 @@ describe("POST /webhooks/results", () => {
 		["本文が違う", (body: string) => sign(`${body} `)],
 	])("%s と 401 を返し、書かずに渡さない", async (_, signature) => {
 		const body = JSON.stringify(worker);
-		const value =
-			typeof signature === "function" ? signature(body) : signature;
+		const value = typeof signature === "function" ? signature(body) : signature;
 		const res = await post(
 			body,
 			value === undefined ? {} : { "X-Signature-256": value },

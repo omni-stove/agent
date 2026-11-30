@@ -217,15 +217,17 @@ export function readAppEvent(
 	};
 }
 
-// The callers' templates set `run-name: <workflow> #<issue>`. Anything may follow after a space, so that a
-// caller can add the issue's title without the agent losing track of the run.
-const RUN_NAME = /^(planner|issue-worker) #([1-9][0-9]*)(?:\s|$)/;
+// The callers' templates set `run-name: <workflow> #<issue> <label>`. The callers start on every label, so the
+// label tells a run that works from one that exits at once. Anything may follow after a space, so that a caller
+// can add the issue's title without the agent losing track of the run.
+const RUN_NAME = /^(planner|issue-worker) #([1-9][0-9]*) (\S+)(?:\s|$)/;
 
 /**
  * Reads which tracked workflow a run is and the issue it works on from its `display_title` (the caller's
- * `run-name`, such as `issue-worker #12`).
+ * `run-name`, such as `issue-worker #12 implementation`).
  *
- * @returns The workflow and issue number, or `null` for a run of any other workflow or with another title.
+ * @returns The workflow and issue number, or `null` for a run of any other workflow, with another title, or
+ *   started by a label that does not start that workflow.
  */
 export function parseRunName(
 	displayTitle: string,
@@ -235,8 +237,10 @@ export function parseRunName(
 		return null;
 	}
 	const issueNumber = Number(match[2]);
-	return Number.isSafeInteger(issueNumber)
-		? { workflow: match[1] as RunWorkflow, issueNumber }
+	const workflow = match[1] as RunWorkflow;
+	return Number.isSafeInteger(issueNumber) &&
+		workflowOfLabel(match[3]) === workflow
+		? { workflow, issueNumber }
 		: null;
 }
 

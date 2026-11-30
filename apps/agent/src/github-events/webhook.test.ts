@@ -145,7 +145,7 @@ function workflowRun(
 		workflow_run: {
 			id: 123,
 			name: "issue-worker",
-			display_title: options.title ?? "issue-worker #4",
+			display_title: options.title ?? "issue-worker #4 implementation",
 			run_attempt: options.attempt ?? 1,
 			event: "issues",
 			head_repository: { full_name: REPO.full_name },
@@ -215,7 +215,7 @@ describe("POST /webhooks/github", () => {
 				run_id: "123",
 				status: "finished",
 				run_attempt: 1,
-				display_title: "issue-worker #4",
+				display_title: "issue-worker #4 implementation",
 				conclusion: "success",
 				labeled: 1,
 			},
@@ -252,7 +252,7 @@ describe("POST /webhooks/github", () => {
 		await post("issues", labeled("planning", BOT, 3));
 		await post(
 			"workflow_run",
-			workflowRun("requested", { title: "planner #3" }),
+			workflowRun("requested", { title: "planner #3 planning" }),
 		);
 		expect(runs()).toMatchObject([
 			{ issue_number: 3, workflow: "planner", status: "running" },
@@ -292,7 +292,10 @@ describe("POST /webhooks/github", () => {
 	it.each([
 		["run-name の無い run", "Merge pull request #9"],
 		["追わない workflow", "ci-gate #4"],
-		["Issue 番号の形が違う", "issue-worker #04"],
+		["Issue 番号の形が違う", "issue-worker #04 implementation"],
+		["ラベルの無い", "issue-worker #4"],
+		["起動しないラベルの", "issue-worker #4 documentation"],
+		["別の workflow のラベルの", "issue-worker #4 planning"],
 	])("%sの workflow_run は無視する", async (_, title) => {
 		const res = await post("workflow_run", workflowRun("requested", { title }));
 		expect(await res.json()).toEqual({ status: "ignored" });
@@ -302,7 +305,7 @@ describe("POST /webhooks/github", () => {
 	it("run-name の後ろに続く題は読み飛ばす", async () => {
 		const res = await post(
 			"workflow_run",
-			workflowRun("requested", { title: "issue-worker #4 画面を直す" }),
+			workflowRun("requested", { title: "issue-worker #4 implementation 画面を直す" }),
 		);
 		expect(await res.json()).toEqual({ status: "recorded" });
 		expect(statuses()).toEqual(["running"]);
@@ -313,7 +316,7 @@ describe("POST /webhooks/github", () => {
 		[
 			"workflow_run",
 			"workflow_run",
-			workflowRun("requested", { title: "issue-worker #99" }),
+			workflowRun("requested", { title: "issue-worker #99 implementation" }),
 		],
 		[
 			"issues.closed",
@@ -495,10 +498,7 @@ describe("POST /webhooks/github", () => {
 
 	it.each([
 		["run ID の無い", { ...workflowRun("requested"), workflow_run: {} }],
-		[
-			"結論の無い completed の",
-			workflowRun("completed", { conclusion: null }),
-		],
+		["結論の無い completed の", workflowRun("completed", { conclusion: null })],
 		["Issue 番号の無い", { ...labeled(), issue: {} }],
 	])("%s イベントは 400 を返す", async (_, payload) => {
 		const name = "workflow_run" in payload ? "workflow_run" : "issues";
@@ -580,7 +580,7 @@ describe("issue-worker の result と workflow_run.completed の順番", () => {
 				run_id: "123",
 				status: "finished",
 				run_attempt: 1,
-				display_title: "issue-worker #4",
+				display_title: "issue-worker #4 implementation",
 				conclusion: "success",
 				labeled: 1,
 			},
