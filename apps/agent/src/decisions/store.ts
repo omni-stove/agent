@@ -4,6 +4,7 @@ import type {
 	DecisionAnswer,
 	DecisionLog,
 	DecisionOption,
+	DecisionOrigin,
 	DecisionRecord,
 	DecisionResume,
 	NeedsDecision,
@@ -43,13 +44,14 @@ export class DecisionStore implements DecisionLog {
 		issueNumber: number;
 		prNumber: number | null;
 		runId: string;
+		origin: DecisionOrigin;
 		decision: NeedsDecision;
 	}): DecisionRecord {
 		const { decision } = input;
 		validateDecision(decision);
 		const [inserted] = this.#run(
-			`INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, reason, options, recommended, resume_label, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, origin, reason, options, recommended, resume_label, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (run_id) DO NOTHING
 			RETURNING *`,
 			input.requestId,
@@ -57,6 +59,7 @@ export class DecisionStore implements DecisionLog {
 			input.issueNumber,
 			input.prNumber,
 			input.runId,
+			input.origin,
 			decision.reason.trim(),
 			JSON.stringify(decision.options),
 			decision.recommended ?? null,
@@ -74,6 +77,45 @@ export class DecisionStore implements DecisionLog {
 			throw new Error(`decision of run ${input.runId} vanished while recorded`);
 		}
 		return toDecision(stored);
+	}
+
+	/** @throws {DecisionError} If the label is blank, or the run ID is not GitHub's numeric run ID. */
+	noteWorkerLabel(input: {
+		repo: RepoName;
+		issueNumber: number;
+		runId: string;
+		label: string;
+	}): void {
+		const label = input.label.trim();
+		if (label === "") {
+			throw new DecisionError("worker を起動したラベルが空です");
+		}
+		if (!/^[0-9]+$/.test(input.runId)) {
+			throw new DecisionError(`run ID ${input.runId} が数字ではありません`);
+		}
+		this.#run(
+			`INSERT INTO worker_labels (repo, issue_number, label, run_id, noted_at)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (repo, issue_number) DO UPDATE SET
+				label = excluded.label,
+				run_id = excluded.run_id,
+				noted_at = excluded.noted_at
+			WHERE CAST(excluded.run_id AS INTEGER) >= CAST(worker_labels.run_id AS INTEGER)`,
+			input.repo,
+			input.issueNumber,
+			label,
+			input.runId,
+			this.#now(),
+		);
+	}
+
+	workerLabel(repo: RepoName, issueNumber: number): string | null {
+		const [row] = this.#run(
+			"SELECT label FROM worker_labels WHERE repo = ? AND issue_number = ?",
+			repo,
+			issueNumber,
+		);
+		return row === undefined ? null : String(row.label);
 	}
 
 	/**
@@ -234,6 +276,7 @@ function toDecision(row: Row): DecisionRecord {
 		issueNumber: Number(row.issue_number),
 		prNumber: row.pr_number === null ? null : Number(row.pr_number),
 		runId: String(row.run_id),
+		origin: String(row.origin) as DecisionOrigin,
 		reason: String(row.reason),
 		options: JSON.parse(String(row.options)) as DecisionOption[],
 		recommended: row.recommended === null ? null : String(row.recommended),

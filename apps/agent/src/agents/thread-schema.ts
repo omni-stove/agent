@@ -132,6 +132,20 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (resume_state IN ('pending', 'resuming', 'failed', 'resumed') AND (resume_state = 'pending' OR decided_at IS NOT NULL))`,
 		"ALTER TABLE decisions ADD COLUMN comment_url TEXT CHECK (comment_url IS NULL OR (comment_url <> '' AND decided_at IS NOT NULL))",
 	],
+	[
+		"ALTER TABLE decisions ADD COLUMN origin TEXT NOT NULL DEFAULT 'issue-worker' CHECK (origin IN ('issue-worker', 'ci-gate'))",
+		// CI Gate's result names only the PR, so the label that resumes the worker on its issue is kept from the
+		// issue-worker results. run_id is GitHub's run ID, which grows with time, so a late older result can be
+		// told apart and dropped.
+		`CREATE TABLE worker_labels (
+			repo TEXT NOT NULL CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			label TEXT NOT NULL CHECK (label <> ''),
+			run_id TEXT NOT NULL CHECK (run_id <> '' AND run_id NOT GLOB '*[^0-9]*'),
+			noted_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, issue_number)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -147,11 +161,13 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
  *   planner's latest result, the answer: the chosen option or free text, who answered, and whether they
  *   left it to the agent; and how many reminders were sent for it.
- * - `decisions`: the `needs_decision` asks of issue-worker runs, one per run — the issue and PR, reason,
- *   options (JSON), recommendation if any, the label that resumes the worker, the answer in the same form as
- *   a question's (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent;
- *   once decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
+ * - `decisions`: the `needs_decision` asks of issue-worker runs and the agent's asks for CI Gate runs that gave
+ *   up their autofix, one per run — which of the two (`origin`), the issue and PR, reason, options (JSON),
+ *   recommendation if any, the label that resumes the worker, the answer in the same form as a question's
+ *   (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent; once
+ *   decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
  *   `resumed` or `failed`) and the URL of the comment that wrote it down.
+ * - `worker_labels`: per issue, the label that started issue-worker in its latest run, and that run's ID.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

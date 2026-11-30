@@ -286,4 +286,52 @@ describe("decisions", () => {
 		);
 		expect(rows).toEqual([{ run_id: "10" }]);
 	});
+
+	it("問いの出どころは issue-worker から始まり、issue-worker か ci-gate に限る", () => {
+		insert();
+		expect(run("SELECT origin FROM decisions")).toEqual([
+			{ origin: "issue-worker" },
+		]);
+		run("UPDATE decisions SET origin = 'ci-gate'");
+		const unknown = () => run("UPDATE decisions SET origin = 'planner'");
+		expect(unknown).toThrow(/CHECK/);
+	});
+});
+
+describe("worker_labels", () => {
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(row: {
+		repo?: string;
+		issue?: number;
+		label?: string;
+		runId?: string;
+	}) {
+		return run(
+			"INSERT INTO worker_labels (repo, issue_number, label, run_id, noted_at) VALUES (?, ?, ?, ?, 0)",
+			row.repo ?? "omni-stove/agent",
+			row.issue ?? 4,
+			row.label ?? "implementation",
+			row.runId ?? "10",
+		);
+	}
+
+	it("Issue ごとに1つのラベルを持つ", () => {
+		insert({});
+		expect(() => insert({ label: "bug", runId: "11" })).toThrow(/UNIQUE/);
+		insert({ issue: 5 });
+		expect(run("SELECT issue_number FROM worker_labels")).toHaveLength(2);
+	});
+
+	it.each([
+		["空のラベル", { label: "" }],
+		["数字でない run ID", { runId: "10a" }],
+		["空の run ID", { runId: "" }],
+		["0 以下の Issue", { issue: 0 }],
+		["owner/name でない repo", { repo: "agent" }],
+	])("%s は拒む", (_, row) => {
+		expect(() => insert(row)).toThrow(/CHECK/);
+	});
 });

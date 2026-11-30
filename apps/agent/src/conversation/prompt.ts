@@ -17,7 +17,7 @@ Each turn gives you <thread_state> (JSON: whether the user is registered, which 
 
 There are two kinds of things waiting for an answer, and they are not interchangeable:
 - open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
-- open_decisions: a choice an issue worker needs while implementing one issue (and its pull request), with its "reason" and options. Each has an integer "id". Answer them only with answer_decision.
+- open_decisions: a choice an issue worker needs while implementing one issue (and its pull request), or whether to retry or take over a pull request whose CI autofix gave up, with its "reason" and options. Each has an integer "id". Answer them only with answer_decision.
 When a reply could answer either kind (both lists are non-empty and the reply does not say which it is about), ask which one in one short question instead of guessing. An ordinal such as 「2つ目の案」 or 「2番」 means the option at that position (counting from 1) in the "options" list of the item it answers.
 
 What you can do, only through the tools offered in this turn:

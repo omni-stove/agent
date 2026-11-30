@@ -5,6 +5,7 @@ import type {
 	DecisionAnswer,
 	DecisionRecord,
 } from "../types";
+import { resumesWorker } from "./ci-gate";
 import type { DecisionOutcome } from "./desk";
 
 /** The input of `answer_decision`, as the model sends it. */
@@ -18,7 +19,10 @@ export interface AnswerDecisionInput {
 export interface AnswerDecisionOutput {
 	/** The answer as recorded, e.g. 「並べて残す（設定から隠す）」, for the model's one-line reply. */
 	recorded: string;
-	/** The decision was written to GitHub and the worker was resumed. */
+	/**
+	 * The decision was written to GitHub and the worker was resumed. `false` with no `error` when the answer took
+	 * the PR over by hand (「手元で引き取る」 on a CI Gate decision): its label was taken off instead.
+	 */
 	resumed: boolean;
 	/** Why writing the decision to GitHub failed; `null` if it did not. */
 	error: string | null;
@@ -53,8 +57,9 @@ export function answerDecisionTool(
 			"answer_question. Set option_id when the reply amounts to one of the decision's options, otherwise",
 			"set custom_text to a concise, self-contained statement of what the user wants (in the user's",
 			"language); set the other field to null. After it succeeds, reply in one line such as",
-			"「並べて残す（設定から隠す）で再開します」 using `recorded`. If `error` is set, tell the user the decision",
-			"could not be written to GitHub and why.",
+			"「並べて残す（設定から隠す）で再開します」 using `recorded`; if `resumed` is false and `error` is null, the",
+			"user took the pull request over by hand, so say the worker was stopped instead. If `error` is set, tell",
+			"the user the decision could not be written to GitHub and why.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -107,7 +112,7 @@ export function answerDecisionTool(
 				case "resumed":
 					return {
 						recorded: recordedAs(outcome.decision),
-						resumed: true,
+						resumed: resumesWorker(outcome.decision),
 						error: null,
 					};
 				case "resume_failed":

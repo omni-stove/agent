@@ -8,6 +8,7 @@ import {
 } from "chat";
 import { mention } from "../questions/card";
 import type { DecisionRecord } from "../types";
+import { resumesWorker } from "./ci-gate";
 
 type CardPart =
 	| ReturnType<typeof CardText>
@@ -38,7 +39,8 @@ export type DecisionActionPayload =
  * While open, the card shows the reason, the PR or issue, each option's description, a button per option (the
  * recommended one labelled 「（推奨）」), 「任せる」 when there is a recommendation, and a note that other ideas
  * can be replied in the thread. Once decided it shows the answer and who gave it, followed by where handing
- * it back to GitHub got; if that failed, 「送り直す」.
+ * it back to GitHub got (resuming the worker, or for 「手元で引き取る」 taking its label off); if that failed,
+ * 「送り直す」.
  *
  * Button action IDs start with {@link DECISION_ACTION_PREFIX} and are unique within the card, as Slack
  * requires; the button's value is a {@link DecisionActionPayload} (read it with {@link parseDecisionAction}).
@@ -145,17 +147,22 @@ function targetUrl(decision: DecisionRecord): string {
 }
 
 function resumeFooter(decision: DecisionRecord): CardPart[] {
+	const resumes = resumesWorker(decision);
 	switch (decision.resume) {
 		case "resumed":
 			return [
 				CardText(
-					`決めたことを ${targetName(decision)} に書き、worker を再開しました`,
+					resumes
+						? `決めたことを ${targetName(decision)} に書き、worker を再開しました`
+						: `決めたことを ${targetName(decision)} に書き、Issue #${decision.issueNumber} から worker のラベル ${decision.resumeLabel} を外しました。手元で続けてください`,
 				),
 			];
 		case "failed":
 			return [
 				CardText(
-					"決めたことを GitHub に書けなかったか、worker を再開できませんでした。送り直してください",
+					resumes
+						? "決めたことを GitHub に書けなかったか、worker を再開できませんでした。送り直してください"
+						: "決めたことを GitHub に書けなかったか、worker のラベルを外せませんでした。送り直してください",
 				),
 				Actions([
 					button(
@@ -167,7 +174,13 @@ function resumeFooter(decision: DecisionRecord): CardPart[] {
 				]),
 			];
 		default:
-			return [CardText("決めたことを GitHub に書き、worker を再開しています")];
+			return [
+				CardText(
+					resumes
+						? "決めたことを GitHub に書き、worker を再開しています"
+						: "決めたことを GitHub に書き、worker のラベルを外しています",
+				),
+			];
 	}
 }
 
