@@ -1,3 +1,4 @@
+import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
 	type ReferenceSnapshot,
@@ -102,7 +103,7 @@ export class NotionReferenceReader implements SourceReader {
 	 * @throws {ReferenceReadError} When `NOTION_TOKEN` is not set, the link has no page ID, the page is not
 	 *   shared with the integration, or Notion refuses or fails.
 	 */
-	async read(url: string): Promise<ReferenceSnapshot> {
+	async read(url: string, _requester: ChatUser): Promise<ReferenceSnapshot> {
 		const id = parseNotionUrl(url);
 		if (this.#token === "") {
 			throw new ReferenceReadError("Notion はまだ設定されていません");
