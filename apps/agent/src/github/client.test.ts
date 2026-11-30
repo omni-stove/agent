@@ -1,0 +1,416 @@
+import { describe, expect, it } from "vitest";
+import { GitHubClient } from "./client";
+import { GitHubError } from "./errors";
+import {
+	API_URL,
+	type FakeResponse,
+	fakeGitHub,
+	generateAppKey,
+} from "./fake-github.test-helper";
+import { openParentIssue, PLANNING_LABEL, replan } from "./parent-issue";
+
+const { privateKey } = generateAppKey();
+
+function setup(routes: Record<string, FakeResponse | FakeResponse[]>) {
+	const github = fakeGitHub(routes);
+	const client = new GitHubClient({
+		appId: "12345",
+		privateKey,
+		fetch: github.fetch,
+		apiUrl: API_URL,
+	});
+	// The App's own authentication requests are covered by auth.test.ts.
+	const operations = () =>
+		github.requests.filter(
+			(r) =>
+				!r.path.endsWith("/installation") &&
+				!r.path.startsWith("/app/installations/"),
+		);
+	const apiRequests = () =>
+		operations().map((r) => ({
+			method: r.method,
+			path: r.path,
+			...(r.body === undefined ? {} : { body: r.body }),
+		}));
+	const authorizations = () =>
+		operations().map((r) => r.headers.Authorization);
+	return { github, client, apiRequests, authorizations };
+}
+
+async function caught(promise: Promise<unknown>): Promise<GitHubError> {
+	const error = await promise.catch((e: unknown) => e);
+	expect(error).toBeInstanceOf(GitHubError);
+	return error as GitHubError;
+}
+
+describe("GitHubClient", () => {
+	it("API の版と User-Agent を付け、インストールトークンで呼ぶ", async () => {
+		const { github, client } = setup({
+			"POST /repos/acme/app/issues/3/comments": {
+				status: 201,
+				body: { html_url: "https://github.com/acme/app/issues/3#issuecomment-1" },
+			},
+		});
+		await client.commentOnIssue({ repo: "acme/app", issue: 3, body: "x" });
+		expect(github.requests.at(-1)?.headers).toMatchObject({
+			Accept: "application/vnd.github+json",
+			Authorization: "token ghs_1",
+			"X-GitHub-Api-Version": "2022-11-28",
+			"User-Agent": "omni-stove-agent",
+			"Content-Type": "application/json",
+		});
+	});
+
+	it("トークンは操作をまたいで使い回す", async () => {
+		const { github, client, authorizations } = setup({
+			"POST /repos/acme/app/issues/3/labels": { status: 200, body: [] },
+		});
+		await client.addLabels({ repo: "acme/app", issue: 3, labels: ["a"] });
+		await client.addLabels({ repo: "acme/app", issue: 3, labels: ["b"] });
+		expect(
+			github.requests.filter((r) => r.path.endsWith("/access_tokens")),
+		).toHaveLength(1);
+		expect(authorizations()).toEqual([
+			"token ghs_1",
+			"token ghs_1",
+		]);
+	});
+
+	it("401 が返ったらトークンを捨て、次の操作では取り直す", async () => {
+		const { client, authorizations } = setup({
+			"POST /repos/acme/app/issues/3/labels": [
+				{ status: 401, body: { message: "Bad credentials" } },
+				{ status: 200, body: [] },
+			],
+		});
+		const error = await caught(
+			client.addLabels({ repo: "acme/app", issue: 3, labels: ["a"] }),
+		);
+		expect(error.status).toBe(401);
+		expect(error.reason).toBe(
+			"#3 へのラベル a の付与に失敗しました: agent の GitHub App の認証が通りませんでした。App ID と秘密鍵の設定を確かめてください（GitHub: Bad credentials）",
+		);
+		await client.addLabels({ repo: "acme/app", issue: 3, labels: ["a"] });
+		expect(authorizations()).toEqual(["token ghs_1", "token ghs_2"]);
+	});
+
+	it("createIssue はラベルつきで Issue を作り、番号と URL を返す", async () => {
+		const { client, apiRequests } = setup({
+			"POST /repos/acme/app/issues": {
+				status: 201,
+				body: { number: 12, html_url: "https://github.com/acme/app/issues/12" },
+			},
+		});
+		await expect(
+			client.createIssue({
+				repo: "acme/app",
+				title: "通知を減らす",
+				body: "本文",
+				labels: ["planning"],
+			}),
+		).resolves.toEqual({
+			repo: "acme/app",
+			number: 12,
+			url: "https://github.com/acme/app/issues/12",
+		});
+		expect(apiRequests()).toEqual([
+			{
+				method: "POST",
+				path: "/repos/acme/app/issues",
+				body: { title: "通知を減らす", body: "本文", labels: ["planning"] },
+			},
+		]);
+	});
+
+	it("removeLabel はラベル名を URL に埋め込めるようにし、付いていないラベルなら何もしない", async () => {
+		const { client, apiRequests } = setup({
+			"DELETE /repos/acme/app/issues/3/labels/needs%20review": {
+				status: 404,
+				body: { message: "Label does not exist" },
+			},
+		});
+		await client.removeLabel({
+			repo: "acme/app",
+			issue: 3,
+			label: "needs review",
+		});
+		expect(apiRequests()).toEqual([
+			{
+				method: "DELETE",
+				path: "/repos/acme/app/issues/3/labels/needs%20review",
+			},
+		]);
+	});
+
+	it("removeLabel でも Issue が無いときの 404 はエラーにする", async () => {
+		const { client } = setup({
+			"DELETE /repos/acme/app/issues/99/labels/planning": {
+				status: 404,
+				body: { message: "Not Found" },
+			},
+		});
+		const error = await caught(
+			client.removeLabel({ repo: "acme/app", issue: 99, label: "planning" }),
+		);
+		expect(error.status).toBe(404);
+		expect(error.reason).toMatch(/^#99 からのラベル planning の削除に失敗しました: /);
+	});
+
+	it("利用上限と GitHub 側の障害と接続の失敗は、それと分かる理由にする", async () => {
+		const { client } = setup({
+			"POST /repos/acme/app/issues": [
+				{
+					status: 403,
+					body: { message: "API rate limit exceeded" },
+					headers: {
+						"x-ratelimit-remaining": "0",
+						"x-ratelimit-reset": String(Date.parse("2026-11-30T01:00:00Z") / 1000),
+					},
+				},
+				{ status: 502, body: null },
+			],
+		});
+		const input = {
+			repo: "acme/app",
+			title: "t",
+			body: "b",
+			labels: [],
+		} as const;
+		expect((await caught(client.createIssue(input))).reason).toBe(
+			"Issue の作成に失敗しました: GitHub の API の利用上限に達しました。2026-11-30T01:00:00.000Z 以降にやり直してください（GitHub: API rate limit exceeded）",
+		);
+		const outage = await caught(client.createIssue(input));
+		expect(outage.status).toBe(502);
+		expect(outage.reason).toBe(
+			"Issue の作成に失敗しました: GitHub 側でエラーが起きました（502）。しばらくしてからやり直してください",
+		);
+
+		const offline = new GitHubClient({
+			appId: "12345",
+			privateKey,
+			apiUrl: API_URL,
+			fetch: async () => {
+				throw new TypeError("fetch failed");
+			},
+		});
+		const network = await caught(offline.createIssue(input));
+		expect(network.status).toBeNull();
+		expect(network.reason).toMatch(/GitHub に接続できませんでした/);
+	});
+
+	describe("openPullRequest", () => {
+		const routes = {
+			"GET /repos/acme/agent/git/ref/heads/main": {
+				status: 200,
+				body: { object: { sha: "base-sha" } },
+			},
+			"GET /repos/acme/agent/git/commits/base-sha": {
+				status: 200,
+				body: { tree: { sha: "base-tree" } },
+			},
+			"POST /repos/acme/agent/git/trees": {
+				status: 201,
+				body: { sha: "new-tree" },
+			},
+			"POST /repos/acme/agent/git/commits": {
+				status: 201,
+				body: { sha: "new-commit" },
+			},
+			"POST /repos/acme/agent/git/refs": {
+				status: 201,
+				body: { ref: "refs/heads/agent/channel-C1" },
+			},
+			"POST /repos/acme/agent/pulls": {
+				status: 201,
+				body: { number: 5, html_url: "https://github.com/acme/agent/pull/5" },
+			},
+		} satisfies Record<string, FakeResponse>;
+		const input = {
+			repo: "acme/agent",
+			base: "main",
+			branch: "agent/channel-C1",
+			commitMessage: "C1 を acme/app に紐付ける",
+			title: "C1 を acme/app に紐付ける",
+			body: "スレッドでの依頼",
+			files: [
+				{ path: "apps/agent/config/channels.json", content: '{"channels":[]}\n' },
+			],
+		} as const;
+
+		it("base の先頭からファイルを書き換えたコミットでブランチを作り、PR を出す", async () => {
+			const { client, apiRequests } = setup(routes);
+			await expect(client.openPullRequest(input)).resolves.toEqual({
+				number: 5,
+				url: "https://github.com/acme/agent/pull/5",
+			});
+			expect(apiRequests()).toEqual([
+				{ method: "GET", path: "/repos/acme/agent/git/ref/heads/main" },
+				{ method: "GET", path: "/repos/acme/agent/git/commits/base-sha" },
+				{
+					method: "POST",
+					path: "/repos/acme/agent/git/trees",
+					body: {
+						base_tree: "base-tree",
+						tree: [
+							{
+								path: "apps/agent/config/channels.json",
+								mode: "100644",
+								type: "blob",
+								content: '{"channels":[]}\n',
+							},
+						],
+					},
+				},
+				{
+					method: "POST",
+					path: "/repos/acme/agent/git/commits",
+					body: {
+						message: "C1 を acme/app に紐付ける",
+						tree: "new-tree",
+						parents: ["base-sha"],
+					},
+				},
+				{
+					method: "POST",
+					path: "/repos/acme/agent/git/refs",
+					body: { ref: "refs/heads/agent/channel-C1", sha: "new-commit" },
+				},
+				{
+					method: "POST",
+					path: "/repos/acme/agent/pulls",
+					body: {
+						title: "C1 を acme/app に紐付ける",
+						body: "スレッドでの依頼",
+						head: "agent/channel-C1",
+						base: "main",
+					},
+				},
+			]);
+		});
+
+		it("同じ名前のブランチがあれば、そう分かる理由にする", async () => {
+			const { client, apiRequests } = setup({
+				...routes,
+				"POST /repos/acme/agent/git/refs": {
+					status: 422,
+					body: { message: "Reference already exists" },
+				},
+			});
+			const error = await caught(client.openPullRequest(input));
+			expect(error.reason).toBe(
+				"ブランチ agent/channel-C1 の作成に失敗しました: 同じ名前のブランチが既にあります",
+			);
+			expect(apiRequests().at(-1)?.path).toBe("/repos/acme/agent/git/refs");
+		});
+
+		it("PR を出せなければ作ったブランチを消し、PR の失敗の理由を返す", async () => {
+			const { client, apiRequests } = setup({
+				...routes,
+				"POST /repos/acme/agent/pulls": {
+					status: 422,
+					body: {
+						message: "Validation Failed",
+						errors: [{ message: "No commits between main and agent/channel-C1" }],
+					},
+				},
+				"DELETE /repos/acme/agent/git/refs/heads/agent/channel-C1": {
+					status: 204,
+				},
+			});
+			const error = await caught(client.openPullRequest(input));
+			expect(error.reason).toBe(
+				"PR の作成に失敗しました: GitHub が内容を受け付けませんでした（GitHub: Validation Failed / No commits between main and agent/channel-C1）",
+			);
+			expect(apiRequests().at(-1)).toMatchObject({
+				method: "DELETE",
+				path: "/repos/acme/agent/git/refs/heads/agent/channel-C1",
+			});
+		});
+
+		it("base のブランチが無ければ、何も作らずに理由つきで失敗する", async () => {
+			const { client, apiRequests } = setup({});
+			const error = await caught(client.openPullRequest(input));
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^ブランチ main の取得に失敗しました: /);
+			expect(apiRequests()).toHaveLength(1);
+		});
+	});
+});
+
+describe("openParentIssue / replan", () => {
+	it("依頼の文とスレッドへのリンクを本文にした親 Issue を planning つきで作る", async () => {
+		const { client, apiRequests } = setup({
+			"POST /repos/acme/app/issues": {
+				status: 201,
+				body: { number: 12, html_url: "https://github.com/acme/app/issues/12" },
+			},
+		});
+		await expect(
+			openParentIssue(client, {
+				repo: "acme/app",
+				title: "通知を減らす",
+				request: "  通知が多すぎるので減らしたい\n",
+				threadUrl: "https://example.slack.com/archives/C1/p1",
+			}),
+		).resolves.toMatchObject({ number: 12 });
+		expect(apiRequests()[0].body).toEqual({
+			title: "通知を減らす",
+			body: "通知が多すぎるので減らしたい\n\n---\n\n依頼のスレッド: https://example.slack.com/archives/C1/p1\n",
+			labels: [PLANNING_LABEL],
+		});
+	});
+
+	it("回答をコメントしてから planning を外して付け直す", async () => {
+		const { client, apiRequests } = setup({
+			"POST /repos/acme/app/issues/12/comments": {
+				status: 201,
+				body: { html_url: "https://github.com/acme/app/issues/12#issuecomment-9" },
+			},
+			"DELETE /repos/acme/app/issues/12/labels/planning": {
+				status: 200,
+				body: [],
+			},
+			"POST /repos/acme/app/issues/12/labels": {
+				status: 200,
+				body: [{ name: "planning" }],
+			},
+		});
+		await expect(
+			replan(client, { repo: "acme/app", issue: 12, comment: "## 決めたこと" }),
+		).resolves.toEqual({
+			url: "https://github.com/acme/app/issues/12#issuecomment-9",
+		});
+		expect(apiRequests()).toEqual([
+			{
+				method: "POST",
+				path: "/repos/acme/app/issues/12/comments",
+				body: { body: "## 決めたこと" },
+			},
+			{ method: "DELETE", path: "/repos/acme/app/issues/12/labels/planning" },
+			{
+				method: "POST",
+				path: "/repos/acme/app/issues/12/labels",
+				body: { labels: ["planning"] },
+			},
+		]);
+	});
+
+	it("planning が既に外れていても付け直す", async () => {
+		const { client, apiRequests } = setup({
+			"POST /repos/acme/app/issues/12/comments": {
+				status: 201,
+				body: { html_url: "u" },
+			},
+			"DELETE /repos/acme/app/issues/12/labels/planning": {
+				status: 404,
+				body: { message: "Label does not exist" },
+			},
+			"POST /repos/acme/app/issues/12/labels": { status: 200, body: [] },
+		});
+		await replan(client, { repo: "acme/app", issue: 12, comment: "c" });
+		expect(apiRequests().at(-1)).toMatchObject({
+			method: "POST",
+			path: "/repos/acme/app/issues/12/labels",
+		});
+	});
+});

@@ -1,0 +1,64 @@
+import type { GitHubOperations, IssueRef, RepoName } from "../types";
+
+/** The label that starts the planner on a parent issue. */
+export const PLANNING_LABEL = "planning";
+
+/**
+ * Files a request as a parent issue labelled {@link PLANNING_LABEL}, which starts the planner on it.
+ *
+ * The planner reads the issue body as the request, so the body is the request's text as the user wrote it,
+ * followed by a link back to the thread.
+ *
+ * @param input `title` is the issue title; `request` the request's text; `threadUrl` the permalink of the
+ *   chat thread it came from.
+ * @returns The created issue; store its number on the thread's request.
+ * @throws {GitHubError} With a reason that can be posted to the thread.
+ */
+export function openParentIssue(
+	github: GitHubOperations,
+	input: { repo: RepoName; title: string; request: string; threadUrl: string },
+): Promise<IssueRef> {
+	return github.createIssue({
+		repo: input.repo,
+		title: input.title,
+		body: parentIssueBody(input.request, input.threadUrl),
+		labels: [PLANNING_LABEL],
+	});
+}
+
+/** Returns the body {@link openParentIssue} gives a parent issue. */
+export function parentIssueBody(request: string, threadUrl: string): string {
+	return `${request.trim()}\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
+}
+
+/**
+ * Posts `comment` (the answers, or a follow-up request) on the parent issue and starts the planner again.
+ *
+ * The planner starts on the `labeled` event, so {@link PLANNING_LABEL} is removed and added back even when it
+ * is still on the issue. The comment goes first because the planner reads the issue's comments as its input.
+ *
+ * @returns The comment's URL.
+ * @throws {GitHubError} With a reason that can be posted to the thread. If it is thrown after the comment was
+ *   posted, the comment stays and the issue may be left without the label.
+ */
+export async function replan(
+	github: GitHubOperations,
+	input: { repo: RepoName; issue: number; comment: string },
+): Promise<{ url: string }> {
+	const comment = await github.commentOnIssue({
+		repo: input.repo,
+		issue: input.issue,
+		body: input.comment,
+	});
+	await github.removeLabel({
+		repo: input.repo,
+		issue: input.issue,
+		label: PLANNING_LABEL,
+	});
+	await github.addLabels({
+		repo: input.repo,
+		issue: input.issue,
+		labels: [PLANNING_LABEL],
+	});
+	return comment;
+}
