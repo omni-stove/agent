@@ -132,6 +132,30 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (resume_state IN ('pending', 'resuming', 'failed', 'resumed') AND (resume_state = 'pending' OR decided_at IS NOT NULL))`,
 		"ALTER TABLE decisions ADD COLUMN comment_url TEXT CHECK (comment_url IS NULL OR (comment_url <> '' AND decided_at IS NOT NULL))",
 	],
+	[
+		// One row per parent issue, so that a second notification of the last child's merge (a retried step, or
+		// the reconciliation finding the same close) offers nothing more.
+		// `completed_by` is set from the press that claims the handover (`closing`), and stays NULL for a request
+		// whose parent issue closed by itself, which nobody had to confirm.
+		`CREATE TABLE handovers (
+			id INTEGER PRIMARY KEY,
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			parent_issue_number INTEGER NOT NULL CHECK (parent_issue_number > 0),
+			manual_issue_number INTEGER CHECK (manual_issue_number > 0),
+			status TEXT NOT NULL CHECK (status IN ('offered', 'closing', 'completed')),
+			offered_at INTEGER NOT NULL,
+			card_message_id TEXT CHECK (card_message_id <> ''),
+			completed_by_platform TEXT,
+			completed_by_user_id TEXT,
+			completed_at INTEGER,
+			UNIQUE (repo, parent_issue_number),
+			CHECK (manual_issue_number IS NOT parent_issue_number),
+			CHECK ((completed_by_platform IS NULL) = (completed_by_user_id IS NULL)),
+			CHECK ((status = 'completed') = (completed_at IS NOT NULL)),
+			CHECK (status <> 'offered' OR completed_by_platform IS NULL),
+			CHECK (status <> 'closing' OR completed_by_platform IS NOT NULL)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -152,6 +176,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   a question's (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent;
  *   once decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
  *   `resumed` or `failed`) and the URL of the comment that wrote it down.
+ * - `handovers`: the completion handed to the user once a parent issue's children (other than the manual one)
+ *   are all closed, one per parent issue — the manual issue, status (`offered` / `closing` / `completed`), the
+ *   chat message ID of its card, and who completed it and when.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

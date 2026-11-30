@@ -586,6 +586,33 @@ export interface IssueThreadLookup {
 	}): Promise<IssueThreadLink[]>;
 }
 
+/**
+ * Where a completion handed to the user is.
+ *
+ * - `offered`: the card with 「完了にする」 is out, waiting for a registered user to press it.
+ * - `closing`: someone pressed it and the manual and parent issues are being closed.
+ * - `completed`: the issues are closed; for a request without children, its parent issue closed by itself.
+ */
+export type HandoverStatus = "offered" | "closing" | "completed";
+
+/** The completion of a request handed to the user, as stored in the thread Agent's `handovers` table. */
+export interface HandoverRecord {
+	id: number;
+	repo: RepoName;
+	parentIssueNumber: number;
+	/** The issue left to the user; `null` when the plan has none (or no children at all). */
+	manualIssueNumber: number | null;
+	status: HandoverStatus;
+	/** Unix epoch milliseconds. */
+	offeredAt: number;
+	/** The chat message ID of the handover's card; `null` until it has been posted. */
+	cardMessageId: string | null;
+	/** Who pressed 「完了にする」; `null` until pressed, and for a parent issue that closed by itself. */
+	completedBy: ChatUser | null;
+	/** Unix epoch milliseconds; `null` until `completed`. */
+	completedAt: number | null;
+}
+
 /** Hands a notification to the Agent of the thread its issue belongs to. */
 export interface NotificationReceiver {
 	/**
