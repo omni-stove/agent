@@ -38,10 +38,7 @@ export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
  * @param pr The PR CI Gate gave up on.
  * @param resumeLabel The label that starts issue-worker on the PR's issue.
  */
-export function ciGateDecision(
-	pr: number,
-	resumeLabel: string,
-): NeedsDecision {
+export function ciGateDecision(pr: number, resumeLabel: string): NeedsDecision {
 	return {
 		reason: `PR #${pr} の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？`,
 		options: CI_GATE_OPTIONS.map((option) => ({ ...option })),

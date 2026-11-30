@@ -12,8 +12,8 @@ import {
 	mallory,
 	threadDatabase,
 } from "../questions/thread.test-helper";
-import { ToolRegistry } from "../tools";
 import type { CiGateResult, IssueWorkerResult } from "../results/types";
+import { ToolRegistry } from "../tools";
 import type {
 	ChatUser,
 	GitHubOperations,
