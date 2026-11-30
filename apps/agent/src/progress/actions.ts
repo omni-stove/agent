@@ -72,6 +72,11 @@ export async function handleHandoverAction(
 			);
 			return true;
 		case "failed":
+			await event.adapter.editMessage(
+				event.threadId,
+				event.messageId,
+				handoverCard(outcome.handover),
+			);
 			await event.thread.post(
 				`${outcome.reason}。もう一度「完了にする」を押してください`,
 			);
