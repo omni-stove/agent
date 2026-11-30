@@ -90,10 +90,7 @@ export function plannerWebhook(
 				`planner webhook for ${repo}#${issue}: linking the filed issues to ${threadId} failed`,
 				error,
 			);
-			return c.json(
-				{ error: "the filed issues could not be recorded" },
-				500,
-			);
+			return c.json({ error: "the filed issues could not be recorded" }, 500);
 		}
 		try {
 			await receiverFor(c.env).receive(threadId, result.webhook);

@@ -129,9 +129,7 @@ export class D1RunLedger implements RunLedger {
 
 	async activeCount(): Promise<number> {
 		const count = await this.#db
-			.prepare(
-				"SELECT COUNT(*) AS count FROM runs WHERE status <> 'finished'",
-			)
+			.prepare("SELECT COUNT(*) AS count FROM runs WHERE status <> 'finished'")
 			.first<number>("count");
 		return count ?? 0;
 	}
