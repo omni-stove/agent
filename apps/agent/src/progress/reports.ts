@@ -121,6 +121,26 @@ export class ProgressReports {
 		return failed;
 	}
 
+	/**
+	 * Records that CI Gate run `runId`'s failure is told for `issue`.
+	 *
+	 * @returns `true` if it is to be told: the run was not told yet, or was told for this same issue (a re-run's
+	 *   result). `false` for the same run's result delivered for another issue of the same PR.
+	 */
+	ciGateFailed(repo: RepoName, runId: string, issue: number): boolean {
+		const rows = this.#run(
+			`INSERT INTO ci_gate_reports (repo, run_id, issue_number, reported_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (repo, run_id) DO UPDATE SET reported_at = excluded.reported_at
+			WHERE issue_number = excluded.issue_number
+			RETURNING issue_number`,
+			repo,
+			runId,
+			issue,
+			this.#now(),
+		);
+		return rows.length > 0;
+	}
+
 	/** Records the merge of pull request `pr`. @returns `true` the first time, `false` when already told. */
 	mergeArrived(repo: RepoName, pr: number): boolean {
 		const rows = this.#run(

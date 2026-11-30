@@ -186,6 +186,18 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			PRIMARY KEY (repo, issue_number)
 		)`,
 	],
+	[
+		// A CI Gate's result is delivered once per issue the PR closes. `issue_number` is the first issue it reached,
+		// so that a later result of the same run for another issue is that fan-out, while one for the same issue is a
+		// re-run's.
+		`CREATE TABLE ci_gate_reports (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			run_id TEXT NOT NULL CHECK (run_id <> ''),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			reported_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, run_id)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -213,6 +225,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`pull_request` / `decision` / `failed`, or NULL while nothing was told) and the attempt it belongs to.
  * - `merge_reports`: the pull requests whose merge the thread told, one per PR.
  * - `ready_reports`: the issues whose readiness to be worked on is no longer to be told, and whether it was told.
+ * - `ci_gate_reports`: the first issue each CI Gate run's failure was told for, one per run.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.
