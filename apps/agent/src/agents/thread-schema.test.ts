@@ -221,9 +221,7 @@ describe("decisions", () => {
 		["任せた回答", { chosen: "replace", by: u2, delegated: 1, at: 1 }],
 	])("%s を持てる", (_, decision) => {
 		insert(decision);
-		const [row] = run(
-			"SELECT reminders_sent, card_message_id FROM decisions",
-		);
+		const [row] = run("SELECT reminders_sent, card_message_id FROM decisions");
 		expect(row).toEqual({ reminders_sent: 0, card_message_id: null });
 	});
 
