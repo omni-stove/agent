@@ -46,7 +46,14 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onSubscribedMessage((thread, message, context?: unknown) =>
 		ingress.message(thread, message, context),
 	);
-	chat.onAction((event) => ingress.action(event));
+	chat.onAction(async (event) => {
+		// The SDK has no thread for a press outside of one (e.g. a message in a DM-less surface); there is nowhere to answer.
+		const { thread } = event;
+		if (thread === null) {
+			return;
+		}
+		await ingress.action({ ...event, thread });
+	});
 	return { chat, slack };
 }
 
