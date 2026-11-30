@@ -53,9 +53,7 @@ describe("ToolRegistry", () => {
 		expect(() => registry.register(tool("echo"))).toThrow(/already/);
 		expect(() => registry.register(tool("has space"))).toThrow(/must match/);
 		expect(() => registry.register(tool(""))).toThrow(/must match/);
-		expect(() => registry.register(tool("a".repeat(65)))).toThrow(
-			/must match/,
-		);
+		expect(() => registry.register(tool("a".repeat(65)))).toThrow(/must match/);
 	});
 
 	describe("modelAfter", () => {
