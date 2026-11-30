@@ -1,6 +1,11 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentNotify } from "./notify/types";
 import type { PlannerResult } from "./planner/types";
+import type {
+	CiGateResult,
+	IssueWorkerResult,
+	PostJsonEnvelope,
+} from "./results/types";
 
 /**
  * The Worker's environment: the bindings from wrangler.jsonc (generated into `CloudflareBindings` by
@@ -20,10 +25,15 @@ export interface Env extends CloudflareBindings {
 	/** Bearer token the planner sends to `GET /api/planner/references` and the download URLs it returns. */
 	AGENT_API_TOKEN: string;
 	/**
-	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature` and the notification webhook's
-	 * `X-Agent-Signature`.
+	 * HMAC-SHA256 key of the planner webhook's `X-Planner-Signature`, the notification webhook's
+	 * `X-Agent-Signature` and the result webhook's `X-Signature-256` (sent by the post-json action).
 	 */
 	AGENT_WEBHOOK_SECRET: string;
+	/**
+	 * Webhook secret of the `omni-stove-agent` GitHub App: the HMAC-SHA256 key of `X-Hub-Signature-256` on the
+	 * App's `workflow_run`, `issues` and `pull_request` events.
+	 */
+	GITHUB_WEBHOOK_SECRET: string;
 	/**
 	 * The users registered before anyone can register others, as comma-separated `platform:userId=githubLogin`
 	 * (`slack:U012AB3CD=octocat,slack:U045EF6GH=hubot`). They are stored only while no user is registered.
@@ -433,9 +443,10 @@ export type RunWorkflow = Extract<NotifyWorkflow, "planner" | "issue-worker">;
 /**
  * Where a tracked run is.
  *
- * - `expected`: the agent labelled the issue and waits for the run to start.
- * - `running`: `run_started` arrived.
- * - `finished`: `run_finished` arrived, or the reconciliation found the run over on GitHub.
+ * - `expected`: the agent labelled the issue (`issues.labeled` by the App) and waits for the run to start.
+ * - `running`: `workflow_run.requested` or `in_progress` arrived (or, from the old notifications, `run_started`).
+ * - `finished`: `workflow_run.completed` arrived (or `run_finished`), or the reconciliation found the run over
+ *   on GitHub.
  */
 export type RunStatus = "expected" | "running" | "finished";
 
@@ -454,6 +465,15 @@ export interface RunRecord {
 	startedAt: number | null;
 	/** Unix epoch milliseconds. `null` until finished. */
 	finishedAt: number | null;
+	/**
+	 * `workflow_run.display_title` (the caller's `run-name`, e.g. `issue-worker #12`). `null` while `expected`
+	 * and for runs recorded from a notification.
+	 */
+	displayTitle: string | null;
+	/** `workflow_run.run_attempt`, which a re-run raises. `null` while `expected` and for notified runs. */
+	runAttempt: number | null;
+	/** How the run ended, from `workflow_run.completed`. `null` until then, and for notified runs. */
+	conclusion: WorkflowRunConclusion | null;
 }
 
 /**
@@ -549,6 +569,96 @@ export interface NotificationReceiver {
 	 * it; a rejection makes the notification webhook answer 500 so that the sender can retry.
 	 */
 	receive(issue: IssueThreadLink, notification: AgentNotify): Promise<void>;
+}
+
+/** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */
+export type IssueWorkerDecision = NonNullable<
+	IssueWorkerResult["needs_decision"]
+>;
+
+/** How CI Gate left a pull request, as in ci-gate-result.schema.json. */
+export type CiGateOutcome = CiGateResult["outcome"];
+
+/**
+ * A post-json envelope (`POST /webhooks/results`) whose `kind` is one the agent takes and whose `result` has been
+ * checked against that kind's schema. `result` is `null` when the job ended before returning one; `job_result`
+ * then tells how it ended.
+ */
+export type WorkflowResultEnvelope =
+	| (Omit<PostJsonEnvelope, "kind" | "result"> & {
+			kind: "issue-worker";
+			result: IssueWorkerResult | null;
+	  })
+	| (Omit<PostJsonEnvelope, "kind" | "result"> & {
+			kind: "ci-gate";
+			result: CiGateResult | null;
+	  });
+
+/** An envelope `kind` the agent takes. Envelopes of other kinds are refused. */
+export type ResultKind = WorkflowResultEnvelope["kind"];
+
+/** Hands a workflow's result to the Agent of the thread its issue belongs to. */
+export interface ResultReceiver {
+	/**
+	 * Delivers `envelope` about `issue` to the thread `issue.threadId`. A CI Gate result names only its PR, so the
+	 * caller resolves the issues the PR closes and delivers it once per issue. Resolves once the thread has taken
+	 * it; a rejection makes the result webhook answer 500 so that the sender can retry. The same envelope may be
+	 * delivered again, and before or after the GitHub events of the same run.
+	 */
+	receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<void>;
+}
+
+/** Fields every {@link ThreadGitHubEvent} carries. */
+interface ThreadGitHubEventBase {
+	/** `X-GitHub-Delivery`: kept by GitHub across redeliveries, so a thread can drop an event it already took. */
+	deliveryId: string;
+	repo: RepoName;
+	issueNumber: number;
+}
+
+/**
+ * A GitHub App event (`POST /webhooks/github`) that a thread acts on, after the ingress has matched it to an issue.
+ *
+ * - `run_finished`: `workflow_run.completed` of a planner or issue-worker run, matched by its `display_title`.
+ *   The start is not delivered: threads do not show it.
+ * - `issue_labeled`: `issues.labeled` with a label the App itself set (the planner's filing, or unblock).
+ * - `issue_closed`: `issues.closed`.
+ * - `pull_request_merged`: `pull_request.closed` of a merged PR, once per issue the PR closes.
+ */
+export type ThreadGitHubEvent =
+	| (ThreadGitHubEventBase & {
+			kind: "run_finished";
+			workflow: RunWorkflow;
+			runId: string;
+			runAttempt: number;
+			runUrl: string;
+			conclusion: WorkflowRunConclusion;
+	  })
+	| (ThreadGitHubEventBase & { kind: "issue_labeled"; label: string })
+	| (ThreadGitHubEventBase & {
+			kind: "issue_closed";
+			closeReason: IssueCloseReason | null;
+	  })
+	| (ThreadGitHubEventBase & {
+			kind: "pull_request_merged";
+			prNumber: number;
+			prUrl: string;
+	  });
+
+/** Hands a GitHub App event to the Agent of the thread its issue belongs to. */
+export interface GitHubEventReceiver {
+	/**
+	 * Delivers `event` about `issue` to the thread `issue.threadId`. Resolves once the thread has taken it; a
+	 * rejection makes the GitHub webhook answer 500 so that GitHub marks the delivery failed. The event may arrive
+	 * before or after the workflow's result.
+	 */
+	receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<void>;
 }
 
 /** A Claude model ID such as `claude-haiku-5-5`. */

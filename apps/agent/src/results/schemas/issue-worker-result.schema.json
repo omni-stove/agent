@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/issue-worker-result.schema.json",
+  "title": "IssueWorkerResult",
+  "description": "issue-worker.yml が outputs.result に JSON で返す、1回の実行の結果。送るかどうかと送り先は呼び出し側が決め、post-json action の封筒の result に入れて送る。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "issue",
+    "label"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "bug",
+        "implementation",
+        "prototype",
+        "security"
+      ],
+      "description": "どの種類の作業として動いたか。"
+    },
+    "issue": {
+      "type": "integer",
+      "description": "作業した Issue の番号。"
+    },
+    "label": {
+      "type": "string",
+      "description": "この実行を起動したラベル。needs_decision が決まった後、Issue から外して付け直すと worker が再開する。"
+    },
+    "pr": {
+      "type": "integer",
+      "description": "開いたか更新した PR の番号。PR が無ければ付けない。"
+    },
+    "needs_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "options"
+      ],
+      "description": "進めるのにユーザーの判断が要るとき。判断を求めないなら付けない。",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "何を決めてほしいか。カードの本文になる。"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "description"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "label": {
+                "type": "string",
+                "description": "ボタンに出す短い文。"
+              },
+              "description": {
+                "type": "string",
+                "description": "選んだときに何がどう変わるか。"
+              }
+            }
+          }
+        },
+        "recommended": {
+          "type": "string",
+          "description": "推奨する options[].id。無ければ付けず、カードに「任せる」を出さない。"
+        }
+      }
+    }
+  }
+}

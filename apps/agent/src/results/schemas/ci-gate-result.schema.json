@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/ci-gate-result.schema.json",
+  "title": "CiGateResult",
+  "description": "CI Gate の workflow が outputs.result に JSON で返す、1つの PR についての結果。送るかどうかと送り先は呼び出し側が決め、post-json action の封筒の result に入れて送る。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "pr",
+    "outcome"
+  ],
+  "properties": {
+    "pr": {
+      "type": "integer",
+      "description": "見た PR の番号。"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "merged",
+        "failed",
+        "autofix_given_up"
+      ],
+      "description": "merged は PR を merge した。failed はレビューか CI が通らず止まった。autofix_given_up は自動修正を試したが直せず、人の手が要る。"
+    }
+  }
+}
