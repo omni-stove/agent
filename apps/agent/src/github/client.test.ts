@@ -32,8 +32,7 @@ function setup(routes: Record<string, FakeResponse | FakeResponse[]>) {
 			path: r.path,
 			...(r.body === undefined ? {} : { body: r.body }),
 		}));
-	const authorizations = () =>
-		operations().map((r) => r.headers.Authorization);
+	const authorizations = () => operations().map((r) => r.headers.Authorization);
 	return { github, client, apiRequests, authorizations };
 }
 
