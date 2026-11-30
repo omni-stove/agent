@@ -24,7 +24,7 @@ export const CHANNELS_FILE = {
 /**
  * Formats the bindings as channels.json is kept: one binding per line, so that binding a channel adds one line.
  *
- * The output is what Biome's formatter leaves as it is (biome.json raises the line width for this file).
+ * biome.json leaves channels.json out of the formatter, so Biome does not rewrite this output.
  */
 export function formatChannelsConfig(config: ChannelsConfig): string {
 	if (config.channels.length === 0) {
