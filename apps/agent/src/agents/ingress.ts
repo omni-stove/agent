@@ -4,11 +4,28 @@ import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
 import type { ConversationTurn } from "../conversation/conversation";
+import type { DecisionActionPayload } from "../decisions/card";
+import type { DecisionOutcome } from "../decisions/desk";
+import { gitHubClientFor } from "../github/client";
+import {
+	D1IssueThreadLookup,
+	D1ManualIssueWatch,
+} from "../notify/issue-links";
+import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
+import type { HandoverActionPayload } from "../progress/card";
+import type { HandoverOutcome } from "../progress/desk";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
+import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
 import { type AgentStatus, agentStatus } from "../status";
-import type { ChatUser, Env } from "../types";
+import type {
+	ChatUser,
+	Env,
+	IssueThreadLink,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+} from "../types";
 import { ThreadAgent } from "./thread";
 import type { ThreadPost, ThreadReply } from "./thread-session";
 
@@ -17,6 +34,9 @@ const BURST_DEBOUNCE_MS = 1500;
 
 /** The name the bot goes by in the Chat SDK. */
 const BOT_USER_NAME = "agent";
+
+/** The method `scheduleEvery` calls; also how the reconciliation's schedule is found to cancel it. */
+const RECONCILE_CALLBACK = "reconcileRuns";
 
 /**
  * Builds the Chat SDK `Chat` with the Slack adapter, its state in `ChatSdkStateAgent` sub-agents, and the
@@ -57,18 +77,37 @@ function createBot(env: Env, ingress: ChatIngress) {
 type Bot = ReturnType<typeof createBot>;
 
 /**
- * The single Agent (instance name `default`, binding `INGRESS`) that receives chat webhooks and planner results.
+ * The single Agent (instance name `default`, binding `INGRESS`) that receives chat webhooks, planner and workflow
+ * results and the GitHub App's events, and reconciles runs with GitHub.
  *
  * It owns the Chat SDK `Chat` with the Slack adapter; the SDK keeps its subscriptions, locks and deduplication in
  * `ChatSdkStateAgent` sub-agents (`createChatSdkState()`). Each thread's state lives in a `ThreadAgent` sub-agent
  * named by the thread ID. What is done with events is in {@link ChatIngress}.
  *
- * Reached from the Worker entry: `fetch` with a Slack request already verified there, `receivePlannerResult`
- * from the planner webhook, `status` for `GET /`.
+ * Reached from the Worker entry: `fetch` with a Slack request already verified there, `receivePlannerResult`,
+ * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
+ * `status` for `GET /`; and from a `ThreadAgent`, `postToThread` for its reminders.
+ *
+ * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
+ * it stops itself once none is left.
  */
 export class IngressAgent extends Agent<Env> {
 	#bot: Bot | undefined;
 	#ingress: ChatIngress | undefined;
+
+	/**
+	 * Starts the reconciliation if runs are active, so that a run whose webhook failed to start it (see
+	 * `watchedLedger`) is reconciled once the Agent wakes again.
+	 */
+	async onStart(): Promise<void> {
+		try {
+			if ((await new D1RunLedger(this.env.DB).activeCount()) > 0) {
+				await this.watchRuns();
+			}
+		} catch (error) {
+			console.error("checking for active runs on start failed", error);
+		}
+	}
 
 	/**
 	 * Passes a Slack request (Events API or Interactivity) to the Chat SDK. The SDK answers at once and runs the
@@ -89,9 +128,87 @@ export class IngressAgent extends Agent<Env> {
 		await this.#chatIngress().deliverPlannerResult(threadId, webhook);
 	}
 
+	/** Hands a workflow's result about `issue` to its thread and posts what comes of it there. */
+	async receiveResult(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<void> {
+		await this.#chatIngress().deliverResult(issue, envelope);
+	}
+
+	/** Hands a GitHub App event about `issue` to its thread and posts what comes of it there. */
+	async receiveGitHubEvent(
+		issue: IssueThreadLink,
+		event: ThreadGitHubEvent,
+	): Promise<void> {
+		await this.#chatIngress().deliverGitHubEvent(issue, event);
+	}
+
+	/** Posts Markdown to the thread `threadId`; a `ThreadAgent` sends its reminders through this. */
+	async postToThread(threadId: string, markdown: string): Promise<void> {
+		await this.#chatIngress().post(threadId, markdown);
+	}
+
+	/**
+	 * Starts {@link reconcileRuns} every {@link RECONCILE_INTERVAL_SECONDS} seconds. Calling it while the schedule
+	 * exists does nothing: `scheduleEvery` keeps one schedule per callback, interval and payload.
+	 */
+	async watchRuns(): Promise<void> {
+		await this.scheduleEvery(RECONCILE_INTERVAL_SECONDS, RECONCILE_CALLBACK);
+	}
+
+	/**
+	 * The reconciliation's scheduled callback: checks the active runs and the manual issues against GitHub (see
+	 * `reconcile`), tells each thread what was found, and cancels its own schedule once no run is active.
+	 *
+	 * A thread that fails to take its notices is logged and the others are still told; what was found is already
+	 * recorded, so it is not found again.
+	 */
+	async reconcileRuns(): Promise<void> {
+		const ledger = new D1RunLedger(this.env.DB);
+		const report = await reconcile({
+			ledger,
+			links: new D1IssueThreadLookup(this.env.DB),
+			manuals: new D1ManualIssueWatch(this.env.DB),
+			github: gitHubClientFor(this.env),
+		});
+		const ingress = this.#chatIngress();
+		for (const found of report.threads) {
+			try {
+				await ingress.deliverReconciled(found);
+			} catch (error) {
+				console.error(
+					`telling ${found.threadId} what the reconciliation found failed`,
+					error,
+				);
+			}
+		}
+		if (report.failures > 0) {
+			console.warn(
+				`reconcile: ${report.failures} runs or manual issues could not be checked; they are checked again next time`,
+			);
+		}
+		if (report.idle) {
+			await this.#stopReconciling(ledger);
+		}
+	}
+
 	/** Returns whether the agent is ready to take requests. */
 	async status(): Promise<AgentStatus> {
 		return agentStatus(this.name, this.env);
+	}
+
+	// A webhook may record a run between the reconciliation's count and the cancel, and its watchRuns then found the
+	// schedule still there; counting again after the cancel puts the schedule back for it.
+	async #stopReconciling(ledger: D1RunLedger): Promise<void> {
+		for (const schedule of this.getSchedules()) {
+			if (schedule.callback === RECONCILE_CALLBACK) {
+				await this.cancelSchedule(schedule.id);
+			}
+		}
+		if ((await ledger.activeCount()) > 0) {
+			await this.watchRuns();
+		}
 	}
 
 	#chatBot(): Bot {
@@ -104,7 +221,7 @@ export class IngressAgent extends Agent<Env> {
 			threads: (threadId) => this.#thread(threadId),
 			poster: async () => {
 				const { chat, slack } = this.#chatBot();
-				// Webhooks set the adapter up on their own, but a planner result is posted outside of one.
+				// Webhooks set the adapter up on their own, but results, events and reminders are posted outside of one.
 				await chat.initialize();
 				return slack;
 			},
@@ -120,10 +237,22 @@ export class IngressAgent extends Agent<Env> {
 				thread.converse(turn) as Promise<ThreadReply>,
 			rememberCard: (requestId: number, messageId: string) =>
 				thread.rememberCard(requestId, messageId) as Promise<void>,
+			rememberDecisionCard: (decisionId: number, messageId: string) =>
+				thread.rememberDecisionCard(decisionId, messageId) as Promise<void>,
+			rememberHandoverCard: (handoverId: number, messageId: string) =>
+				thread.rememberHandoverCard(handoverId, messageId) as Promise<void>,
 			pressQuestionButton: (payload: QuestionActionPayload, user: ChatUser) =>
 				thread.pressQuestionButton(payload, user) as Promise<AnswerOutcome>,
+			pressDecisionButton: (payload: DecisionActionPayload, user: ChatUser) =>
+				thread.pressDecisionButton(payload, user) as Promise<DecisionOutcome>,
+			pressHandoverButton: (payload: HandoverActionPayload, user: ChatUser) =>
+				thread.pressHandoverButton(payload, user) as Promise<HandoverOutcome>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
 				thread.receivePlannerResult(webhook) as Promise<ThreadPost[]>,
+			receiveResult: (issue, envelope) =>
+				thread.receiveResult(issue, envelope) as Promise<ThreadPost[]>,
+			receiveGitHubEvent: (issue, event) =>
+				thread.receiveGitHubEvent(issue, event) as Promise<ThreadPost[]>,
 		};
 	}
 }
