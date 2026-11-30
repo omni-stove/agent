@@ -1,6 +1,5 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
-import type { AgentNotify } from "../notify/types";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,
@@ -10,16 +9,21 @@ import {
 	mallory,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import type {
 	ChatUser,
 	IssueThreadLink,
 	IssueThreadLookup,
 	RepoName,
+	RunWorkflow,
+	ThreadGitHubEvent,
+	WorkflowResultEnvelope,
+	WorkflowRunConclusion,
 } from "../types";
 import { handleHandoverAction } from "./actions";
 import { handoverCard, parseHandoverAction } from "./card";
 import { ProgressDesk, type ProgressPost } from "./desk";
-import { progressMessage } from "./messages";
+import { ProgressReports } from "./reports";
 import { HandoverStore } from "./store";
 
 const repo: RepoName = "omni-stove/agent";
@@ -115,6 +119,7 @@ function twoChildrenAndManual() {
 	const store = new HandoverStore(run, () => now++);
 	const desk = new ProgressDesk({
 		store,
+		reports: new ProgressReports(run, () => now++),
 		links: fakeLinks([
 			link(10, "child"),
 			link(11, "child"),
@@ -123,38 +128,99 @@ function twoChildrenAndManual() {
 		users: fakeUsers(),
 		github: fake.github,
 	});
-	/** Closes `issue` on GitHub and notifies its PR's merge, as CI Gate does. */
-	const merge = (issue: number) => {
+	/** Closes `issue` on GitHub and delivers its `issues.closed`. */
+	const close = (issue: number, deliveryId = `close-${issue}`) => {
 		const held = fake.issues.get(`${repo}#${issue}`);
 		if (held !== undefined) {
 			held.state = "closed";
 			held.closeReason = "completed";
 		}
-		return desk.receive(
-			link(issue, "child"),
-			notify({
-				issue,
-				pr: issue + 100,
-				event: "run_finished",
-				workflow: "ci-gate",
-				conclusion: "merged",
-			}),
-		);
+		return desk.receiveGitHubEvent(link(issue, "child"), {
+			kind: "issue_closed",
+			deliveryId,
+			repo,
+			issueNumber: issue,
+			closeReason: "completed",
+		});
 	};
-	return { ...fake, run, store, desk, merge };
+	return { ...fake, run, store, desk, close };
 }
 
-function notify(
-	fields: Partial<AgentNotify> & Pick<AgentNotify, "event" | "workflow">,
-): AgentNotify {
+const runUrl = `https://github.com/${repo}/actions/runs/777`;
+
+function workerResult(
+	fields: Partial<Omit<IssueWorkerResult, "mode" | "label">> = {},
+	jobResult: WorkflowResultEnvelope["job_result"] = "success",
+): WorkflowResultEnvelope {
 	return {
+		kind: "issue-worker",
 		repo,
-		issue: 10,
 		run_id: "777",
-		run_url: `https://github.com/${repo}/actions/runs/777`,
-		...fields,
+		run_url: runUrl,
+		job_result: jobResult,
+		result: {
+			mode: "implementation",
+			issue: 10,
+			label: "implementation",
+			...fields,
+		},
 	};
 }
+
+/** Child #10 and #11, the manual #12 and the parent #3 of {@link twoChildrenAndManual}. */
+const child10 = link(10, "child");
+const child11 = link(11, "child");
+const manual12 = link(12, "manual");
+const parent3 = link(3, "parent");
+
+/** What a desk returns for one Markdown message; `value` may be an asymmetric matcher. */
+function text(value: unknown) {
+	return [{ kind: "markdown", text: value }];
+}
+
+function ciGateResult(
+	result: CiGateResult | null,
+	jobResult: WorkflowResultEnvelope["job_result"] = "success",
+): WorkflowResultEnvelope {
+	return {
+		kind: "ci-gate",
+		repo,
+		run_id: "888",
+		run_url: `https://github.com/${repo}/actions/runs/888`,
+		job_result: jobResult,
+		result,
+	};
+}
+
+function completed(
+	conclusion: WorkflowRunConclusion,
+	runAttempt = 1,
+	workflow: RunWorkflow = "issue-worker",
+): Extract<ThreadGitHubEvent, { kind: "run_finished" }> {
+	return {
+		kind: "run_finished",
+		deliveryId: `completed-${runAttempt}`,
+		repo,
+		issueNumber: 10,
+		workflow,
+		runId: "777",
+		runAttempt,
+		runUrl,
+		conclusion,
+	};
+}
+
+function labeled(issue: number): ThreadGitHubEvent {
+	return {
+		kind: "issue_labeled",
+		deliveryId: `labeled-${issue}`,
+		repo,
+		issueNumber: issue,
+		label: "implementation",
+	};
+}
+
+const prLink = `[#10](https://github.com/${repo}/issues/10) の PR を作りました: [#110](https://github.com/${repo}/pull/110)`;
 
 function handoverOf(posts: ProgressPost[]) {
 	const found = posts.filter((post) => post.kind === "handover");
@@ -202,129 +268,199 @@ async function press(desk: ProgressDesk, card: CardElement, user: ChatUser) {
 	return { handled, edits, ephemerals, posts };
 }
 
-describe("progressMessage", () => {
-	it("posts nothing when a run starts", () => {
+describe("ProgressDesk の result と workflow_run", () => {
+	it("result と completed のどちらが先でも、PR のリンクは1回だけ出る", async () => {
+		const resultFirst = twoChildrenAndManual().desk;
+		const pr = workerResult({ pr: 110 });
+		expect(resultFirst.receiveResult(child10, pr)).toEqual(text(prLink));
 		expect(
-			progressMessage(
-				notify({ event: "run_started", workflow: "issue-worker" }),
-			),
-		).toBeNull();
+			await resultFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
+		expect(resultFirst.receiveResult(child10, pr)).toEqual([]);
+
+		const completedFirst = twoChildrenAndManual().desk;
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
+		expect(completedFirst.receiveResult(child10, pr)).toEqual(text(prLink));
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("success")),
+		).toEqual([]);
 	});
 
-	it("links the PR an issue-worker run opened", () => {
-		expect(
-			progressMessage(
-				notify({
-					event: "run_finished",
-					workflow: "issue-worker",
-					conclusion: "success",
-					pr: 110,
-				}),
+	it("失敗は result と completed のどちらが先でも1回だけ、理由と run のリンクを付けて出る", async () => {
+		const failed = workerResult({}, "failure");
+		const resultFirst = twoChildrenAndManual().desk;
+		expect(resultFirst.receiveResult(child10, failed)).toEqual(
+			text(
+				[
+					`[#10](https://github.com/${repo}/issues/10) の実装（issue-worker）が止まりました。`,
+					"理由: run が失敗で終わりました。実行の記録で失敗した step を確かめてください",
+					`実行の記録: ${runUrl}`,
+				].join("\n"),
 			),
-		).toBe(
-			`[#10](https://github.com/${repo}/issues/10) の PR を作りました: [#110](https://github.com/${repo}/pull/110)`,
 		);
+		expect(
+			await resultFirst.receiveGitHubEvent(child10, completed("failure")),
+		).toEqual([]);
+
+		const completedFirst = twoChildrenAndManual().desk;
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
+		).toEqual(
+			text(expect.stringContaining("理由: run が時間切れで止まりました")),
+		);
+		expect(completedFirst.receiveResult(child10, failed)).toEqual([]);
+		expect(
+			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
+		).toEqual([]);
 	});
 
-	it("gives the reason and the run's link when a run fails or is cancelled", () => {
-		const failed = progressMessage(
-			notify({
-				event: "run_finished",
-				workflow: "issue-worker",
-				conclusion: "failure",
-			}),
-		);
-		expect(failed).toContain("実装（issue-worker）が止まりました");
-		expect(failed).toContain("理由: run が失敗で終わりました");
-		expect(failed).toContain(
-			`実行の記録: https://github.com/${repo}/actions/runs/777`,
-		);
-		const cancelled = progressMessage(
-			notify({
-				event: "run_finished",
-				workflow: "ci-gate",
-				conclusion: "cancelled",
-				pr: 110,
-			}),
-		);
-		expect(cancelled).toContain("CI Gate が止まりました");
-		expect(cancelled).toContain("理由: run が取り消されました");
-		expect(cancelled).toContain(
-			`PR: [#110](https://github.com/${repo}/pull/110)`,
-		);
-	});
-
-	it("says a merge was done", () => {
-		expect(
-			progressMessage(
-				notify({
-					event: "run_finished",
-					workflow: "ci-gate",
-					conclusion: "merged",
-					pr: 110,
-				}),
+	it("result が届かない失敗も completed から出し、planner の失敗も出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		const posts = await desk.receiveGitHubEvent(parent3, {
+			...completed("startup_failure", 1, "planner"),
+			issueNumber: 3,
+			runId: "555",
+		});
+		expect(posts).toEqual(
+			text(
+				expect.stringContaining(
+					`[#3](https://github.com/${repo}/issues/3) の計画（planner）が止まりました。`,
+				),
 			),
-		).toBe(
-			`[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge しました。`,
 		);
 	});
 
-	it("names the issue that can now be worked on", () => {
-		expect(
-			progressMessage(
-				notify({ event: "issues_unblocked", workflow: "unblock", issue: 11 }),
-			),
-		).toBe(
-			`[#11](https://github.com/${repo}/issues/11) に着手できるようになりました。`,
-		);
+	it("re-run で同じ run ID の後の attempt が失敗したら、もう一度出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		const finished = (attempt: number) =>
+			desk.receiveGitHubEvent(child10, completed("failure", attempt));
+		expect(await finished(1)).toHaveLength(1);
+		const failed = workerResult({}, "failure");
+		expect(desk.receiveResult(child10, failed)).toEqual([]);
+		expect(await finished(2)).toHaveLength(1);
+		expect(await finished(1)).toEqual([]);
 	});
 
-	it("leaves a decision to its card, and a planner's success to its webhook", () => {
-		expect(
-			progressMessage(
-				notify({
-					event: "run_finished",
-					workflow: "issue-worker",
-					conclusion: "success",
-					pr: 110,
-					needs_decision: {
-						reason: "どちらにしますか",
-						options: [{ id: "a", label: "A", description: "" }],
-						resume_label: "implementation",
-					},
-				}),
+	it("re-run で PR ができたら、前の attempt が失敗していても PR のリンクを出す", async () => {
+		const { desk } = twoChildrenAndManual();
+		await desk.receiveGitHubEvent(child10, completed("failure", 1));
+		const pr = workerResult({ pr: 110 });
+		expect(desk.receiveResult(child10, pr)).toEqual(text(prLink));
+		const rerun = completed("success", 2);
+		expect(await desk.receiveGitHubEvent(child10, rerun)).toEqual([]);
+	});
+
+	it("PR の無い成功は何も出さず、needs_decision は completed の失敗ごと出さない", async () => {
+		const { desk } = twoChildrenAndManual();
+		expect(desk.receiveResult(child10, workerResult())).toEqual([]);
+		const decision = workerResult({
+			pr: 110,
+			needs_decision: {
+				reason: "どちらにしますか",
+				options: [{ id: "a", label: "A", description: "" }],
+			},
+		});
+		expect(desk.receiveResult(child10, decision)).toEqual([]);
+		const failed = completed("failure");
+		expect(await desk.receiveGitHubEvent(child10, failed)).toEqual([]);
+	});
+
+	it("CI Gate は failed だけを1回出し、merged と autofix_given_up は出さない", () => {
+		const { desk } = twoChildrenAndManual();
+		const merged = ciGateResult({ pr: 110, outcome: "merged" });
+		expect(desk.receiveResult(child10, merged)).toEqual([]);
+		const gaveUp = ciGateResult({ pr: 110, outcome: "autofix_given_up" });
+		expect(desk.receiveResult(child10, gaveUp)).toEqual([]);
+
+		const failed = twoChildrenAndManual().desk;
+		const result = ciGateResult({ pr: 110, outcome: "failed" });
+		expect(failed.receiveResult(child10, result)).toEqual(
+			text(
+				[
+					`[#10](https://github.com/${repo}/issues/10) の CI Gate が止まりました。`,
+					"理由: レビューか CI が通りませんでした。PR を確かめてください",
+					`PR: [#110](https://github.com/${repo}/pull/110)`,
+					`実行の記録: https://github.com/${repo}/actions/runs/888`,
+				].join("\n"),
 			),
-		).toBeNull();
-		expect(
-			progressMessage(
-				notify({
-					event: "run_finished",
-					workflow: "planner",
-					conclusion: "success",
-				}),
-			),
-		).toBeNull();
+		);
+		expect(failed.receiveResult(child11, result)).toEqual([]);
 	});
 });
 
-describe("ProgressDesk", () => {
-	it("hands the manual issue over only after the second of two children is merged", async () => {
-		const { merge } = twoChildrenAndManual();
+describe("ProgressDesk の merge とラベル", () => {
+	it("merge は PR ごとに1回だけ出し、完了の受け渡しは出さない", async () => {
+		const { desk } = twoChildrenAndManual();
+		const merged: ThreadGitHubEvent = {
+			kind: "pull_request_merged",
+			deliveryId: "merged-110",
+			repo,
+			issueNumber: 10,
+			prNumber: 110,
+			prUrl: `https://github.com/${repo}/pull/110`,
+		};
+		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual(
+			text(
+				`[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge しました。`,
+			),
+		);
+		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual([]);
+		expect(
+			await desk.receiveGitHubEvent(child11, { ...merged, issueNumber: 11 }),
+		).toEqual([]);
+	});
 
-		const first = await merge(10);
-		expect(first).toEqual([
-			{
-				kind: "markdown",
-				text: `[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge しました。`,
-			},
-		]);
+	it("ほかの子が閉じた後に App が付けたラベルだけを、1回だけ着手できると出す", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const label = () => desk.receiveGitHubEvent(child11, labeled(11));
+		expect(await label()).toEqual([]);
 
-		const second = await merge(11);
-		expect(second[0]).toEqual({
-			kind: "markdown",
-			text: `[#11](https://github.com/${repo}/issues/11) の PR [#111](https://github.com/${repo}/pull/111) を merge しました。`,
-		});
-		const handover = handoverOf(second);
+		const blocker = issues.get(`${repo}#10`);
+		if (blocker !== undefined) {
+			blocker.state = "closed";
+		}
+		expect(await label()).toEqual(
+			text(
+				`[#11](https://github.com/${repo}/issues/11) に着手できるようになりました。`,
+			),
+		);
+		expect(await label()).toEqual([]);
+	});
+
+	it("run のあった Issue の付け直し（判断の後の再開）と、manual と親へのラベルは出さない", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const closed = issues.get(`${repo}#10`);
+		if (closed !== undefined) {
+			closed.state = "closed";
+		}
+		desk.receiveResult(child11, { ...workerResult(), run_id: "999" });
+		expect(await desk.receiveGitHubEvent(child11, labeled(11))).toEqual([]);
+		expect(await desk.receiveGitHubEvent(manual12, labeled(12))).toEqual([]);
+		expect(await desk.receiveGitHubEvent(parent3, labeled(3))).toEqual([]);
+	});
+
+	it("ほかの子の状態を読めないときは何も出さず、後のラベルで出せる", async () => {
+		const { desk, issues } = twoChildrenAndManual();
+		const label = () => desk.receiveGitHubEvent(child11, labeled(11));
+		const stored = issues.get(`${repo}#10`);
+		issues.delete(`${repo}#10`);
+		expect(await label()).toEqual([]);
+		if (stored !== undefined) {
+			issues.set(`${repo}#10`, { ...stored, state: "closed" });
+		}
+		expect(await label()).toHaveLength(1);
+	});
+});
+
+describe("ProgressDesk の完了の受け渡し", () => {
+	it("子2つと manual の依頼で、2つ目の子の issues.closed の後にだけ manual のリンクと「完了にする」が出る", async () => {
+		const { close } = twoChildrenAndManual();
+
+		expect(await close(10)).toEqual([]);
+
+		const handover = handoverOf(await close(11));
 		expect(handover).toMatchObject({
 			repo,
 			parentIssueNumber: 3,
@@ -337,29 +473,27 @@ describe("ProgressDesk", () => {
 	});
 
 	it("does not hand the same completion over twice", async () => {
-		const { merge, desk } = twoChildrenAndManual();
-		await merge(10);
-		handoverOf(await merge(11));
+		const { close } = twoChildrenAndManual();
+		await close(10);
+		handoverOf(await close(11));
 
-		expect(await merge(11)).toHaveLength(1);
-		expect(await desk.issueClosed(link(10, "child"))).toEqual([]);
+		expect(await close(11, "redelivered")).toEqual([]);
+		expect(await close(10, "redelivered")).toEqual([]);
 	});
 
-	it("takes the merged child as closed even before GitHub shows it closed", async () => {
+	it("takes the closed child as closed even before GitHub shows it closed", async () => {
 		const { desk, issues } = twoChildrenAndManual();
 		const closed = issues.get(`${repo}#10`);
 		if (closed !== undefined) {
 			closed.state = "closed";
 		}
-		const posts = await desk.receive(
-			link(11, "child"),
-			notify({
-				issue: 11,
-				event: "run_finished",
-				workflow: "ci-gate",
-				conclusion: "merged",
-			}),
-		);
+		const posts = await desk.receiveGitHubEvent(link(11, "child"), {
+			kind: "issue_closed",
+			deliveryId: "close-11",
+			repo,
+			issueNumber: 11,
+			closeReason: "completed",
+		});
 		expect(handoverOf(posts).manualIssueNumber).toBe(12);
 	});
 
@@ -383,9 +517,9 @@ describe("ProgressDesk", () => {
 	});
 
 	it("refuses an unregistered presser, and closes the manual and then the parent issue for a registered one", async () => {
-		const { merge, desk, calls, issues } = twoChildrenAndManual();
-		await merge(10);
-		const card = handoverCard(handoverOf(await merge(11)));
+		const { close, desk, calls, issues } = twoChildrenAndManual();
+		await close(10);
+		const card = handoverCard(handoverOf(await close(11)));
 
 		const refused = await press(desk, card, mallory);
 		expect(refused.handled).toBe(true);
@@ -423,11 +557,11 @@ describe("ProgressDesk", () => {
 	});
 
 	it("keeps the button when closing fails, and skips the issue already closed on retry", async () => {
-		const { merge, desk, github, calls, store } = twoChildrenAndManual();
-		await merge(10);
-		const handover = handoverOf(await merge(11));
+		const { close, desk, github, calls, store } = twoChildrenAndManual();
+		await close(10);
+		const handover = handoverOf(await close(11));
 		const card = handoverCard(handover);
-		const close = github.closeIssue.bind(github);
+		const closeIssue = github.closeIssue.bind(github);
 		let failParent = true;
 		github.closeIssue = async (input) => {
 			if (input.issue === 3 && failParent) {
@@ -435,7 +569,7 @@ describe("ProgressDesk", () => {
 				calls.push({ method: "closeIssue", input });
 				throw forbidden();
 			}
-			return close(input);
+			return closeIssue(input);
 		};
 
 		const failed = await press(desk, card, alice);
@@ -474,24 +608,23 @@ describe("ProgressDesk", () => {
 		});
 	});
 
-	it("completes a request without children once its parent issue is merged, with no button", async () => {
+	it("completes a request without children once its parent issue is closed, with no button", async () => {
 		const fake = fakeGitHubOperations();
+		const run = threadDatabase();
 		const desk = new ProgressDesk({
-			store: new HandoverStore(threadDatabase()),
+			store: new HandoverStore(run),
+			reports: new ProgressReports(run),
 			links: fakeLinks([]),
 			users: fakeUsers(),
 			github: fake.github,
 		});
-		const posts = await desk.receive(
-			link(3, "parent"),
-			notify({
-				issue: 3,
-				pr: 103,
-				event: "run_finished",
-				workflow: "ci-gate",
-				conclusion: "merged",
-			}),
-		);
+		const posts = await desk.receiveGitHubEvent(link(3, "parent"), {
+			kind: "issue_closed",
+			deliveryId: "close-3",
+			repo,
+			issueNumber: 3,
+			closeReason: "completed",
+		});
 		const handover = handoverOf(posts);
 		expect(handover).toMatchObject({
 			manualIssueNumber: null,
