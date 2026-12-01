@@ -14,7 +14,7 @@ import {
 	threadDatabase,
 	twoQuestions,
 } from "../questions/thread.test-helper";
-import { D1ReferenceLedger } from "../references/ledger";
+import { D1ReferenceLedger, type SnapshotBucket } from "../references/ledger";
 import {
 	ReferenceReadError,
 	type ReferenceReader,
@@ -136,7 +136,12 @@ function setup(options: { bound?: boolean } = {}) {
 				snapshots.set(key, String(value));
 				return null;
 			},
-		} as unknown as Pick<R2Bucket, "put">,
+			delete: async (keys: string | string[]) => {
+				for (const key of [keys].flat()) {
+					snapshots.delete(key);
+				}
+			},
+		} as unknown as SnapshotBucket,
 		now,
 		newId: () => `ref${++nextId}`,
 	});
@@ -456,6 +461,8 @@ describe("Conversation: 判断材料", () => {
 			add: async () => {
 				throw new Error("D1 is down");
 			},
+			list: async () => [],
+			remove: async () => null,
 		};
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const reply = await conversation({

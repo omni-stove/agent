@@ -1,11 +1,12 @@
 import type {
+	ListedReference,
 	ReferenceLedger,
 	ReferenceSnapshot,
 	StoredReference,
 } from "./types";
 
 /** The part of the `SNAPSHOTS` binding the ledger uses. */
-export type SnapshotBucket = Pick<R2Bucket, "put">;
+export type SnapshotBucket = Pick<R2Bucket, "put" | "delete">;
 
 /**
  * The parent issues' materials in D1's `issue_references`, with each original in the `SNAPSHOTS` R2 bucket at
@@ -82,5 +83,63 @@ export class D1ReferenceLedger implements ReferenceLedger {
 			)
 			.run();
 		return { id, title: snapshot.title, url: snapshot.url, refreshed: false };
+	}
+
+	/**
+	 * Lists the materials of `repo`#`issueNumber` (see {@link ReferenceLedger.list}).
+	 *
+	 * @throws If D1 fails.
+	 */
+	async list(issue: {
+		repo: string;
+		issueNumber: number;
+	}): Promise<ListedReference[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT id, title, url FROM issue_references
+				WHERE repo = ?1 COLLATE NOCASE AND issue_number = ?2
+				ORDER BY position`,
+			)
+			.bind(issue.repo, issue.issueNumber)
+			.all<ListedReference>();
+		return results.map(({ id, title, url }) => ({ id, title, url }));
+	}
+
+	/**
+	 * Removes the material of `repo`#`issueNumber` registered under `url` (see {@link ReferenceLedger.remove}).
+	 *
+	 * The row is deleted before the original, so the planner never lists a material whose original is missing.
+	 * The other materials keep their positions, so the planner's order (and its prompt cache) is not shuffled.
+	 *
+	 * @throws If D1 fails; nothing is removed then. A failure to delete the original is only logged: the
+	 *   material is already out of the planner's list, and throwing would tell the user it is still there.
+	 */
+	async remove(
+		issue: { repo: string; issueNumber: number },
+		url: string,
+	): Promise<ListedReference | null> {
+		// add keeps one row per URL, but the table does not enforce it, so every matching row goes.
+		const { results } = await this.#db
+			.prepare(
+				`DELETE FROM issue_references
+				WHERE repo = ?1 COLLATE NOCASE AND issue_number = ?2 AND url = ?3
+				RETURNING id, title, url, snapshot_key`,
+			)
+			.bind(issue.repo, issue.issueNumber, url)
+			.all<ListedReference & { snapshot_key: string }>();
+		const [removed] = results;
+		if (removed === undefined) {
+			return null;
+		}
+		const keys = results.map((row) => row.snapshot_key);
+		try {
+			await this.#bucket.delete(keys);
+		} catch (error) {
+			console.error(
+				`reference ${removed.id} was removed but its original (${keys.join(", ")}) is left in SNAPSHOTS`,
+				error,
+			);
+		}
+		return { id: removed.id, title: removed.title, url: removed.url };
 	}
 }

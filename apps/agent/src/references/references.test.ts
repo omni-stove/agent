@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import { GOOGLE_NOT_CONFIGURED_REASON } from "../google/credentials";
 import type { ChatUser, Env } from "../types";
-import { D1ReferenceLedger } from "./ledger";
+import { D1ReferenceLedger, type SnapshotBucket } from "./ledger";
 import { referenceReaderFor, SourceReferenceReader } from "./reader";
 import { parsePermalink, SlackReferenceReader } from "./slack";
 import { ReferenceReadError, type ReferenceSnapshot } from "./types";
@@ -337,13 +337,21 @@ describe("referenceReaderFor", () => {
 });
 
 describe("D1ReferenceLedger", () => {
-	function setup() {
+	function setup(options: { failDelete?: boolean } = {}) {
 		const { db, sqlite } = fakeD1();
 		const objects = new Map<string, { body: unknown; contentType?: string }>();
 		let nextId = 0;
 		const ledger = new D1ReferenceLedger({
 			db,
 			bucket: {
+				delete: async (keys: string | string[]) => {
+					if (options.failDelete === true) {
+						throw new Error("R2 is down");
+					}
+					for (const key of [keys].flat()) {
+						objects.delete(key);
+					}
+				},
 				put: async (
 					key: string,
 					value: unknown,
@@ -358,7 +366,7 @@ describe("D1ReferenceLedger", () => {
 					});
 					return null;
 				},
-			} as unknown as Pick<R2Bucket, "put">,
+			} as unknown as SnapshotBucket,
 			now: () => 5,
 			newId: () => `ref${++nextId}`,
 		});
@@ -467,5 +475,83 @@ describe("D1ReferenceLedger", () => {
 		expect(stored?.contentType).toBe("application/pdf");
 		expect(stored?.body).toBeInstanceOf(Uint8Array);
 		expect(stored?.body).toEqual(pdf);
+	});
+
+	it("一覧は Issue ごとに登録順で、読み直した資料も元の位置に並ぶ", async () => {
+		const { ledger } = setup();
+		const issue = { repo: "acme/app", issueNumber: 3 };
+		await ledger.add(issue, snapshot("https://a"));
+		await ledger.add(issue, snapshot("https://b"));
+		await ledger.add({ ...issue, issueNumber: 4 }, snapshot("https://c"));
+		await ledger.add(issue, snapshot("https://a"));
+
+		expect(await ledger.list({ repo: "Acme/App", issueNumber: 3 })).toEqual([
+			{ id: "ref1", title: "title of https://a", url: "https://a" },
+			{ id: "ref2", title: "title of https://b", url: "https://b" },
+		]);
+		expect(await ledger.list({ ...issue, issueNumber: 5 })).toEqual([]);
+	});
+
+	it("除外で D1 の行と R2 の原文を消し、残りの順番と次の登録位置は保つ", async () => {
+		const { ledger, objects, rows } = setup();
+		const issue = { repo: "acme/app", issueNumber: 3 };
+		await ledger.add(issue, snapshot("https://a"));
+		await ledger.add(issue, snapshot("https://b"));
+		await ledger.add({ ...issue, issueNumber: 4 }, snapshot("https://a"));
+
+		const removed = await ledger.remove(
+			{ repo: "Acme/App", issueNumber: 3 },
+			"https://a",
+		);
+		await ledger.add(issue, snapshot("https://d"));
+
+		expect(removed).toEqual({
+			id: "ref1",
+			title: "title of https://a",
+			url: "https://a",
+		});
+		expect(rows()).toMatchObject([
+			{ id: "ref2", issue_number: 3, position: 1 },
+			{ id: "ref4", issue_number: 3, position: 2 },
+			{ id: "ref3", issue_number: 4, position: 0 },
+		]);
+		expect(objects.has("references/ref1")).toBe(false);
+		expect(objects.has("references/ref2")).toBe(true);
+		expect(objects.has("references/ref3")).toBe(true);
+	});
+
+	it("登録の無い URL の除外は何も消さずに null を返す", async () => {
+		const { ledger, objects, rows } = setup();
+		const issue = { repo: "acme/app", issueNumber: 3 };
+		await ledger.add(issue, snapshot("https://a"));
+
+		const otherIssue = await ledger.remove(
+			{ ...issue, issueNumber: 4 },
+			"https://a",
+		);
+		const otherUrl = await ledger.remove(issue, "https://b");
+
+		expect(otherIssue).toBeNull();
+		expect(otherUrl).toBeNull();
+		expect(rows()).toHaveLength(1);
+		expect(objects.has("references/ref1")).toBe(true);
+	});
+
+	it("原文を消せなくても行は消えたまま外したことを返し、ログに残す", async () => {
+		const { ledger, objects, rows } = setup({ failDelete: true });
+		const issue = { repo: "acme/app", issueNumber: 3 };
+		await ledger.add(issue, snapshot("https://a"));
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		const removed = await ledger.remove(issue, "https://a");
+
+		expect(removed).toMatchObject({ id: "ref1" });
+		expect(rows()).toEqual([]);
+		expect(objects.has("references/ref1")).toBe(true);
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("references/ref1"),
+			expect.any(Error),
+		);
+		error.mockRestore();
 	});
 });
