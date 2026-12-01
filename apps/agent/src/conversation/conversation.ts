@@ -41,7 +41,7 @@ import {
 	turnMessage,
 	type UserAccess,
 } from "./prompt";
-import type { ThreadDirectory } from "./thread-directory";
+import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { amendIssueTool } from "./tools/amend-issue";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { connectGoogleTool } from "./tools/connect-google";
@@ -180,7 +180,8 @@ export const MODEL_UNAVAILABLE_REPLY =
 export const TOO_MANY_ROUNDS_REPLY =
 	"やり取りが長くなりすぎたため、途中で止めました。もう一度お願いします";
 
-// Each turn needs one round to call the tools and one to reply; the rest leaves room for a retry after an error.
+// Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
+// the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
@@ -269,7 +270,11 @@ export interface ConversationDeps {
 		open(): DecisionRecord[];
 		answer: AnswerDecision;
 	};
-	directory: ThreadDirectory;
+	/**
+	 * D1's `threads`: where `propose_plan` records the thread of a new request, and finds the other threads'
+	 * recent requests on the repo.
+	 */
+	directory: ThreadDirectory & RequestDirectory;
 	/**
 	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
 	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
@@ -280,7 +285,10 @@ export interface ConversationDeps {
 	 * `replan` withdraws.
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
-	/** The planner and issue-worker runs in flight, for `read_tree`, `retry` and `amend_issue` (D1's `runs`). */
+	/**
+	 * The planner and issue-worker runs in flight, for `read_tree`, `retry`, `amend_issue`, and `propose_plan` on
+	 * other threads' requests (D1's `runs`).
+	 */
 	runs: IssueRunLookup;
 	/** Where `replan`, `retry` and `cancel_request` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
@@ -398,6 +406,9 @@ export class Conversation {
 						threadId: turn.threadId,
 						threadUrl: turn.threadUrl,
 						posts: [...earlierPosts(turn, request), ...posts],
+						requests: deps.directory,
+						runs: deps.runs,
+						now: deps.now,
 					}),
 				);
 				offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));

@@ -191,6 +191,7 @@ export function fakeGitHubOperations() {
 			return {
 				repo: input.repo,
 				number: input.issue,
+				title: issue.title ?? `Issue ${input.issue}`,
 				state: issue.state,
 				closeReason: issue.closeReason,
 				labels: [...issue.labels],

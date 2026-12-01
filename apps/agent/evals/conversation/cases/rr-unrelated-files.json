@@ -1,0 +1,20 @@
+{
+	"aspect": "related_requests",
+	"note": "ほかのスレッドの依頼が別の作業なら、利用者に聞き返さず related_checked で起票し直す",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "一覧を CSV で書き出せるようにする",
+				"request": "管理画面の注文一覧を CSV でダウンロードしたい"
+			}
+		],
+		"posts": ["ログイン画面にパスワードを表示する目のアイコンを付けて"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "propose_plan" },
+			{ "name": "propose_plan", "input": { "related_checked": true } }
+		]
+	}
+}

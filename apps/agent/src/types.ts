@@ -283,6 +283,7 @@ export type IssueCloseReason = "completed" | "not_planned" | "duplicate";
 export interface IssueState {
 	repo: RepoName;
 	number: number;
+	title: string;
 	state: "open" | "closed";
 	/** `null` while open, and for issues closed before GitHub recorded reasons. */
 	closeReason: IssueCloseReason | null;

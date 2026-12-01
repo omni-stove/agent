@@ -9,6 +9,7 @@ import {
 import { ThreadHistory } from "../conversation/history";
 import {
 	D1ThreadDirectory,
+	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
 import type { DecisionActionPayload } from "../decisions/card";
@@ -108,7 +109,7 @@ export interface ThreadSessionDeps {
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
-	directory?: ThreadDirectory;
+	directory?: ThreadDirectory & RequestDirectory;
 	/** Defaults to D1's `issue_links` and `threads`; `replan` also forgets withdrawn manual issues with it. */
 	links?: IssueThreadLookup & IssueUnlinker;
 	/** The runs in flight on an issue, for `read_tree` and `retry`; defaults to D1's `runs`. */

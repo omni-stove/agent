@@ -307,6 +307,8 @@ describe("cancel_request", () => {
 			threadId,
 			threadUrl,
 			posts: ["CSV 出力を足して"],
+			requests: { recentRequests: async () => [] },
+			runs: { activeOn: async () => [] },
 		});
 	}
 
@@ -352,7 +354,10 @@ describe("cancel_request", () => {
 		).rejects.toThrow("まだ計画中か回答待ち");
 		await fixture.cancel.run({}, fixture.context());
 		const output = await proposePlan(fixture).run(input, fixture.context());
-		expect(output.issue_url).toBe("https://github.com/x/y/1");
+		expect(output).toMatchObject({
+			filed: true,
+			issue_url: "https://github.com/x/y/1",
+		});
 		expect(fixture.methods().at(-1)).toBe("createIssue");
 		expect(fixture.store.latestRequest()).toMatchObject({
 			status: "planning",
