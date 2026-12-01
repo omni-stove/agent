@@ -473,7 +473,7 @@ describe("ChatIngress", () => {
 									}
 									const bytes = new TextEncoder().encode(object.bytes);
 									return {
-										arrayBuffer: async () => bytes.buffer,
+										arrayBuffer: async () => bytes.buffer as ArrayBuffer,
 										httpMetadata:
 											object.contentType === undefined
 												? {}
