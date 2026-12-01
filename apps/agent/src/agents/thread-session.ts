@@ -22,7 +22,11 @@ import { NotionApiPageWriter } from "../notion/writer";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
-import { type HandoverOutcome, ProgressDesk } from "../progress/desk";
+import {
+	type HandoverOutcome,
+	ProgressDesk,
+	type ScreenshotsPost,
+} from "../progress/desk";
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
 import type { QuestionActionPayload } from "../questions/card";
@@ -68,12 +72,15 @@ import type { SqlRun } from "./thread-schema";
  *   message with {@link ThreadSession.rememberDecisionCard}.
  * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover)`); remember
  *   the posted message with {@link ThreadSession.rememberHandoverCard}.
+ * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
+ *   attached (see {@link ScreenshotsPost}).
  */
 export type ThreadPost =
 	| { kind: "markdown"; text: string }
 	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] }
 	| { kind: "decision"; decision: DecisionRecord }
-	| { kind: "handover"; handover: HandoverRecord };
+	| { kind: "handover"; handover: HandoverRecord }
+	| ScreenshotsPost;
 
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {

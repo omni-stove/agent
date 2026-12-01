@@ -12,7 +12,7 @@ import type { DecisionOutcome } from "../decisions/desk";
 import type { PlannerWebhook } from "../planner/types";
 import { handleHandoverAction } from "../progress/actions";
 import { type HandoverActionPayload, handoverCard } from "../progress/card";
-import type { HandoverOutcome } from "../progress/desk";
+import type { HandoverOutcome, ScreenshotsPost } from "../progress/desk";
 import {
 	handleQuestionAction,
 	type QuestionActionEvent,
@@ -36,6 +36,24 @@ export const TURN_FAILED_REPLY =
 /** Posted when what a turn had for its user alone reached them neither ephemerally nor by DM. */
 export const PRIVATE_DELIVERY_FAILED_REPLY =
 	"あなたにだけ見せる内容を送れませんでした。しばらくしてからもう一度頼んでください";
+
+/** Added to a screenshots post's text, in place of its images, when they cannot be read from the bucket. */
+export const SCREENSHOTS_UNAVAILABLE_NOTICE = "画像を出せませんでした";
+
+/** The part of the `SNAPSHOTS` R2 bucket that {@link ChatIngress} reads screenshots from. R2's bucket satisfies it. */
+export interface SnapshotBucket {
+	get(key: string): Promise<{
+		arrayBuffer(): Promise<ArrayBuffer>;
+		httpMetadata?: { contentType?: string };
+	} | null>;
+}
+
+/** A file to upload with a message, in the form the Chat SDK's `files` takes. */
+export interface FileAttachment {
+	data: ArrayBuffer;
+	filename: string;
+	mimeType: string;
+}
 
 /**
  * The part of a thread's Agent (`ThreadAgent`, a sub-agent of the ingress) that {@link ChatIngress} calls. Each
@@ -100,9 +118,10 @@ export interface ChatMessage {
 export interface ThreadPoster {
 	/** Opens (or finds) the DM with `userId` and returns its thread ID, to post to with `postMessage`. */
 	openDM(userId: string): Promise<string>;
+	/** Posts a message; `files` are uploaded to the thread with it. */
 	postMessage(
 		threadId: string,
-		message: { markdown: string } | CardElement,
+		message: { markdown: string; files?: FileAttachment[] } | CardElement,
 	): Promise<{ id: string }>;
 	editMessage(
 		threadId: string,
@@ -124,26 +143,31 @@ export interface ThreadPoster {
  *   card it is on (no model involved); other buttons are ignored.
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
- *   remembered by the thread, so that later answers can redraw it and its reminders can link to it.
+ *   remembered by the thread, so that later answers can redraw it and its reminders can link to it. A
+ *   `screenshots` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
+ *   is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
  *   posts outside of a chat event, redraws cards and opens DMs (called only when needed, so the Chat SDK is set
  *   up lazily); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
- *   it is not known.
+ *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
 	readonly #poster: () => ThreadPoster | Promise<ThreadPoster>;
 	readonly #origin: () => string | null;
+	readonly #snapshots: SnapshotBucket | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
 		poster: () => ThreadPoster | Promise<ThreadPoster>;
 		origin?: () => string | null;
+		snapshots?: SnapshotBucket;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
 		this.#origin = deps.origin ?? (() => null);
+		this.#snapshots = deps.snapshots ?? null;
 	}
 
 	/**
@@ -305,7 +329,64 @@ export class ChatIngress {
 					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
 				}
+				case "screenshots":
+					await poster.postMessage(
+						threadId,
+						await this.#screenshotsMessage(threadId, post),
+					);
+					break;
 			}
+		}
+	}
+
+	/**
+	 * Reads a screenshots post's images from the bucket. All of them or none are attached, so that the thread never
+	 * shows a partial set as if it were the whole.
+	 */
+	async #screenshotsMessage(
+		threadId: string,
+		post: ScreenshotsPost,
+	): Promise<{ markdown: string; files?: FileAttachment[] }> {
+		const files: FileAttachment[] = [];
+		for (const [index, image] of post.images.entries()) {
+			const file = await this.#readScreenshot(threadId, image.key);
+			if (file === null) {
+				return {
+					markdown: `${post.text}\n\n${SCREENSHOTS_UNAVAILABLE_NOTICE}`,
+				};
+			}
+			files.push({
+				data: file.data,
+				filename: screenshotFilename(index, image),
+				mimeType: file.mimeType,
+			});
+		}
+		return files.length === 0
+			? { markdown: post.text }
+			: { markdown: post.text, files };
+	}
+
+	async #readScreenshot(
+		threadId: string,
+		key: string,
+	): Promise<{ data: ArrayBuffer; mimeType: string } | null> {
+		if (this.#snapshots === null) {
+			console.warn(`no snapshot bucket to read ${key} for ${threadId} from`);
+			return null;
+		}
+		try {
+			const object = await this.#snapshots.get(key);
+			if (object === null) {
+				console.warn(`screenshot ${key} for ${threadId} is not in the bucket`);
+				return null;
+			}
+			return {
+				data: await object.arrayBuffer(),
+				mimeType: object.httpMetadata?.contentType ?? "image/png",
+			};
+		} catch (error) {
+			console.warn(`could not read screenshot ${key} for ${threadId}`, error);
+			return null;
 		}
 	}
 
@@ -476,6 +557,23 @@ function isChatMessage(value: unknown): value is ChatMessage {
 		typeof message?.text === "string" &&
 		typeof message.author?.userId === "string"
 	);
+}
+
+/**
+ * Names the `index`-th (from 0) screenshot of a post after the page it shows, numbered so that names stay unique
+ * and in order (`/settings/profile` → `1-settings-profile.png`), with the extension of its bucket key.
+ */
+export function screenshotFilename(
+	index: number,
+	image: { path: string; key: string },
+): string {
+	const page =
+		image.path
+			.replace(/[?#].*$/, "")
+			.replace(/[^A-Za-z0-9_-]+/g, "-")
+			.replace(/^-+|-+$/g, "") || "index";
+	const extension = /\.([A-Za-z0-9]{1,5})$/.exec(image.key)?.[1] ?? "png";
+	return `${index + 1}-${page}.${extension.toLowerCase()}`;
 }
 
 /** Splits posts into runs of consecutive posts by the same author, keeping their order. */

@@ -29,8 +29,12 @@ export const CHANNELS_FILE = {
  */
 export function formatChannelsConfig(config: ChannelsConfig): string {
 	const lines = config.channels.map(
-		({ platform, channelId, repo }) =>
-			`\t\t{ "platform": ${JSON.stringify(platform)}, "channelId": ${JSON.stringify(channelId)}, "repo": ${JSON.stringify(repo)} }`,
+		({ platform, channelId, repo, sentry }) =>
+			`\t\t{ "platform": ${JSON.stringify(platform)}, "channelId": ${JSON.stringify(channelId)}, "repo": ${JSON.stringify(repo)}${
+				sentry === undefined
+					? ""
+					: `, "sentry": { "org": ${JSON.stringify(sentry.org)}, "project": ${JSON.stringify(sentry.project)} }`
+			} }`,
 	);
 	// An empty list keeps its brackets on separate lines, so that the first binding and the last unbinding are
 	// also one-line changes.

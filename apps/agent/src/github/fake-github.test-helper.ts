@@ -40,12 +40,15 @@ export interface FakeRun {
 }
 
 /**
- * A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order, and
- * its state (`OPEN` when omitted).
+ * A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order, its
+ * state (`OPEN` when omitted), the SHA of its head commit and the SHAs of the other commits it contains (both
+ * omitted for a pull request whose commits no test asks about).
  */
 export interface FakePull {
 	closingIssues: string[];
 	state?: "OPEN" | "CLOSED" | "MERGED";
+	headSha?: string;
+	commits?: string[];
 }
 
 export const API_URL = "https://github.test";
@@ -64,8 +67,9 @@ export const API_URL = "https://github.test";
  * `owner/name#number`, holding its blockers in the same way; `GET …/dependencies/blocked_by` paged likewise),
  * `runs` (keyed `owner/name/runId`; `GET` of a run) and `pulls` (keyed `owner/name#number`; the GraphQL queries
  * for a pull request's closing issues and for an issue's closing pull requests, which lists every pull request
- * in `pulls` naming the issue, in key order, paged by their `first` and `after` variables), which tests fill and
- * inspect. A `PATCH` or `DELETE` changes what is held as GitHub would. A parent or waiting issue not in
+ * in `pulls` naming the issue, in key order, paged by their `first` and `after` variables; and `GET
+ * …/commits/{sha}/pulls`, which lists every pull request of the repo in `pulls` whose `headSha` or `commits`
+ * holds the SHA, in key order, paged by `per_page` and `page`), which tests fill and inspect. A `PATCH` or `DELETE` changes what is held as GitHub would. A parent or waiting issue not in
  * `issues`, and a `sub_issue_id` not among its sub-issues, are answered 404. A pull request not in `pulls`, and
  * an issue not in `issues` asked for its pull requests, are answered as GitHub does: status 200 with a
  * `NOT_FOUND` error.
@@ -226,6 +230,30 @@ export function fakeGitHub(
 				},
 			});
 		}
+		const commitPullsPath =
+			/^\/repos\/([^/]+\/[^/]+)\/commits\/([^/?]+)\/pulls(?:\?(.*))?$/.exec(
+				path,
+			);
+		if (commitPullsPath !== null && method === "GET") {
+			const [, repo, sha] = commitPullsPath;
+			const query = new URLSearchParams(commitPullsPath[3] ?? "");
+			const perPage = Number(query.get("per_page") ?? 30);
+			const page = Number(query.get("page") ?? 1);
+			const containing = [...pulls.entries()]
+				.filter(
+					([key, pull]) =>
+						key.startsWith(`${repo}#`) &&
+						(pull.headSha === sha || (pull.commits ?? []).includes(sha)),
+				)
+				.sort(([a], [b]) => a.localeCompare(b))
+				.slice((page - 1) * perPage, page * perPage);
+			return respond({
+				status: 200,
+				body: containing.map(([key, pull]) =>
+					commitPullAnswer(repo, Number(key.split("#")[1]), pull),
+				),
+			});
+		}
 		if (method === "POST" && path === "/graphql") {
 			const { query, variables } = JSON.parse(String(init.body)) as {
 				query: string;
@@ -261,6 +289,19 @@ function issueAnswer(repo: string, number: number, issue: FakeIssue) {
 		state_reason: issue.state_reason,
 		labels: issue.labels.map((name) => ({ name })),
 		body: issue.body ?? null,
+	};
+}
+
+/** Returns `pull` in the shape of GitHub's REST pull request object, with the fields GitHubClient reads. */
+function commitPullAnswer(repo: string, number: number, pull: FakePull) {
+	const state = pull.state ?? "OPEN";
+	return {
+		number,
+		html_url: `https://github.com/${repo}/pull/${number}`,
+		state: state === "OPEN" ? "open" : "closed",
+		merged_at: state === "MERGED" ? "2026-01-01T00:00:00Z" : null,
+		head: { sha: pull.headSha ?? "0".repeat(40) },
+		base: { repo: { full_name: repo } },
 	};
 }
 

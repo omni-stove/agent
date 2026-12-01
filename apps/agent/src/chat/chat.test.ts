@@ -15,6 +15,7 @@ import {
 	type ChatThread,
 	PRIVATE_DELIVERY_FAILED_REPLY,
 	parseThreadId,
+	SCREENSHOTS_UNAVAILABLE_NOTICE,
 	stripLeadingMention,
 	type ThreadHandle,
 	TURN_FAILED_REPLY,
@@ -407,6 +408,148 @@ describe("ChatIngress", () => {
 			{ markdown: "#13 の実装が止まりました" },
 			{ markdown: "workflow が起動していません" },
 		]);
+	});
+
+	describe("screenshots の投稿", () => {
+		const issue: IssueThreadLink = {
+			repo: "acme/app",
+			issueNumber: 13,
+			threadId,
+			parentIssueNumber: 12,
+			kind: "child",
+		};
+		const event: ThreadGitHubEvent = {
+			kind: "preview_ready",
+			deliveryId: "d-1",
+			repo: "acme/app",
+			issueNumber: 13,
+			prNumber: 20,
+			prUrl: "https://github.com/acme/app/pull/20",
+			sha: "a".repeat(40),
+			environmentUrl: "https://pr-20.preview.example.com",
+		};
+		const text = "PR #20 のプレビューです";
+		const images = [
+			{ path: "/", key: "screenshots/acme/app/20/top.png" },
+			{ path: "/settings/profile", key: "screenshots/acme/app/20/profile.jpg" },
+		];
+
+		/**
+		 * An ingress whose thread answers `event` with a screenshots post of `images`, over a bucket holding
+		 * `stored` (key → bytes and content type). `failing` keys throw when read.
+		 */
+		function screenshots(options: {
+			stored: Record<string, { bytes: string; contentType?: string }>;
+			failing?: string[];
+			bucket?: boolean;
+		}) {
+			const posted: unknown[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					receiveGitHubEvent: async () => [
+						{ kind: "screenshots", text, images },
+					],
+				}),
+				poster: () => ({
+					postMessage: async (_, message) => {
+						posted.push(message);
+						return { id: "1700000100.000001" };
+					},
+					editMessage: async () => undefined,
+					openDM: async (userId) => `slack:D${userId}:`,
+				}),
+				...(options.bucket === false
+					? {}
+					: {
+							snapshots: {
+								async get(key: string) {
+									if (options.failing?.includes(key)) {
+										throw new Error("R2 is down");
+									}
+									const object = options.stored[key];
+									if (object === undefined) {
+										return null;
+									}
+									const bytes = new TextEncoder().encode(object.bytes);
+									return {
+										arrayBuffer: async () => bytes.buffer,
+										httpMetadata:
+											object.contentType === undefined
+												? {}
+												: { contentType: object.contentType },
+									};
+								},
+							},
+						}),
+			});
+			return { ingress, posted };
+		}
+
+		const decoded = (data: ArrayBuffer) => new TextDecoder().decode(data);
+		const both = {
+			[images[0].key]: { bytes: "top", contentType: "image/png" },
+			[images[1].key]: { bytes: "profile", contentType: "image/jpeg" },
+		};
+
+		it("R2 から読んだ画像を本文と一緒に、ページ順にアップロードする", async () => {
+			const t = screenshots({ stored: both });
+			await t.ingress.deliverGitHubEvent(issue, event);
+			expect(t.posted).toHaveLength(1);
+			const message = t.posted[0] as {
+				markdown: string;
+				files: { data: ArrayBuffer; filename: string; mimeType: string }[];
+			};
+			expect(message.markdown).toBe(text);
+			expect(
+				message.files.map((file) => ({ ...file, data: decoded(file.data) })),
+			).toEqual([
+				{ data: "top", filename: "1-index.png", mimeType: "image/png" },
+				{
+					data: "profile",
+					filename: "2-settings-profile.jpg",
+					mimeType: "image/jpeg",
+				},
+			]);
+		});
+
+		it("content type の無い画像は PNG として出す", async () => {
+			const t = screenshots({
+				stored: {
+					[images[0].key]: { bytes: "top" },
+					[images[1].key]: { bytes: "profile" },
+				},
+			});
+			await t.ingress.deliverGitHubEvent(issue, event);
+			const message = t.posted[0] as { files: { mimeType: string }[] };
+			expect(message.files.map((file) => file.mimeType)).toEqual([
+				"image/png",
+				"image/png",
+			]);
+		});
+
+		const unreadable = [
+			{
+				name: "画像の一つが bucket に無い",
+				options: { stored: { [images[0].key]: both[images[0].key] } },
+			},
+			{
+				name: "bucket の読み出しが失敗する",
+				options: { stored: both, failing: [images[1].key] },
+			},
+			{ name: "bucket が無い", options: { stored: both, bucket: false } },
+		];
+		it.each(unreadable)(
+			"$name なら、画像は付けずに本文と断り書きだけを投稿する",
+			async ({ options }) => {
+				vi.spyOn(console, "warn").mockImplementation(() => undefined);
+				const t = screenshots(options);
+				await t.ingress.deliverGitHubEvent(issue, event);
+				expect(t.posted).toEqual([
+					{ markdown: `${text}\n\n${SCREENSHOTS_UNAVAILABLE_NOTICE}` },
+				]);
+			},
+		);
 	});
 
 	it("ターンが失敗したら、決まった文をスレッドに返す", async () => {
