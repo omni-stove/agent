@@ -449,6 +449,7 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
+			"list_pull_requests",
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
