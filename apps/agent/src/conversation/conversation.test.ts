@@ -435,6 +435,42 @@ describe("Conversation: tool が返す posts", () => {
 	});
 });
 
+describe("Conversation: PR 一覧のカード", () => {
+	it("list_pull_requests だけを呼んだターンは、返答を出さずカードだけを返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(
+			toolUse("list_pull_requests", {}),
+			text("open な PR は0件です"),
+		);
+		const reply = await conversation().reply(turn(["開発状況どんな感じ"]));
+
+		expect(reply.text).toBeNull();
+		expect(reply.posts.map((post) => post.kind)).toEqual(["pull_requests"]);
+	});
+
+	it("ほかの tool も呼んだターンは、返答も出す", async () => {
+		const { api, conversation, turn } = setup();
+		fakeTool.registerUser = {
+			name: "register_user",
+			description: "fake",
+			inputSchema: { type: "object", properties: {} },
+			async run() {
+				return { reply: "登録しました" };
+			},
+		};
+		api.respond(
+			toolUse("list_pull_requests", {}),
+			toolUse("register_user", {}, "toolu_2"),
+			text("登録して、PR 一覧を出しました"),
+		);
+		const reply = await conversation().reply(
+			turn(["bob を登録して、開発状況も教えて"]),
+		);
+
+		expect(reply.text).toBe("登録して、PR 一覧を出しました");
+	});
+});
+
 describe("Conversation: 同じ tool の呼び直し", () => {
 	const countingTool = (): ConversationTool & { runs: () => number } => {
 		let calls = 0;

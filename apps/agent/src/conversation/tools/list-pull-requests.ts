@@ -55,8 +55,8 @@ export function listPullRequestsTool(deps: {
 			"(conflicting, CI autofix given up, CI failing or running, changes requested, waiting for review, approved).",
 			"Call it for questions about the repository's development as a whole, and for any progress question when",
 			"read_tree is not offered.",
-			"A card listing them, with a button that re-runs the autofix on each refixable one, is posted after your",
-			"reply.",
+			"A card listing them, with a button that re-runs the autofix on each refixable one, is posted as the whole",
+			"answer: when this is the only tool of the turn, your reply is not posted.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
