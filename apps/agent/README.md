@@ -32,6 +32,30 @@ repository permissions: Issues, Contents and Pull requests read and write, and A
 reads runs). Its webhook is set to `POST /webhooks/github` with `GITHUB_WEBHOOK_SECRET` as the secret, and
 subscribes to the Issues, Pull request and Workflow run events.
 
+## Notion
+
+`NOTION_TOKEN` is an internal integration's secret. The integration needs the capabilities "Read content"
+(「コンテンツを読み取る」), to read pages given as material, and "Insert content" (「コンテンツを挿入」), for
+`create_notion_page` to create pages. A page or database is reached only once it is shared with the integration
+(its 「接続」 menu); a new page is created under one of those, by the integration, not as the user who asked.
+
+## Google
+
+`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` are a web application OAuth client whose authorized
+redirect URI is the Worker's origin + `/oauth/google/callback`. Its Google Cloud project must have the Drive,
+Sheets and Slides APIs enabled (Slides is used only to create slides), and its OAuth consent screen must list
+these scopes:
+
+- `openid` and `email`: telling which account was linked.
+- `https://www.googleapis.com/auth/drive.readonly`: reading Docs, Slides and Drive files given as material.
+- `https://www.googleapis.com/auth/spreadsheets.readonly`: reading Sheets given as material.
+- `https://www.googleapis.com/auth/drive.file`: `create_google_doc`, `create_google_sheet` and
+  `create_google_slides`.
+
+`drive.file` reaches only the files the agent created. A user who linked Google before it was asked for has a
+link without it: they can still read, but creating a file fails with a reason that asks them to link again
+(「Google と連携して」), which asks for every scope above.
+
 ## Generated files
 
 Commit these after regenerating; do not edit them by hand.

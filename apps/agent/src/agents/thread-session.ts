@@ -13,8 +13,11 @@ import {
 import type { DecisionActionPayload } from "../decisions/card";
 import { DecisionDesk, type DecisionOutcome } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
+import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { gitHubClientFor } from "../github/client";
+import { googleFileWriterFor } from "../google/writer";
 import { D1IssueThreadLookup } from "../notify/issue-links";
+import { NotionApiPageWriter } from "../notion/writer";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
@@ -100,6 +103,13 @@ export interface ThreadSessionDeps {
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
+	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
+	notionWriter?: NotionPageWriter;
+	/**
+	 * Creates Google Docs, Sheets and Slides files; defaults to the requester's linked Google account
+	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
+	 */
+	googleWriter?: GoogleFileWriter;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -175,6 +185,14 @@ export class ThreadSession {
 						bucket: this.#deps.env.SNAPSHOTS,
 						now: this.#deps.now,
 					}),
+			},
+			documents: {
+				notion:
+					this.#deps.notionWriter ??
+					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
+				google:
+					this.#deps.googleWriter ??
+					googleFileWriterFor(this.#deps.env),
 			},
 			now: this.#deps.now,
 		}).reply(turn);

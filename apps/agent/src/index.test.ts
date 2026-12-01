@@ -22,7 +22,10 @@ import {
 	generateAppKey,
 } from "./github/fake-github.test-helper";
 import { parentIssueBody } from "./github/parent-issue";
+import { googleCredentialsFor } from "./google/credentials";
 import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
+import { googleFileWriterFor } from "./google/writer";
+import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import {
 	mergedMessage,
@@ -67,6 +70,10 @@ const GOOGLE_DOC_URL = `https://docs.google.com/document/d/${GOOGLE_DOC_ID}/edit
 const GOOGLE_DOC_MARKDOWN = "# 決済の仕様\n\n返金は 30 日以内";
 const NOTION_PAGE_UUID = "01234567-89ab-cdef-0123-456789abcdef";
 const NOTION_URL = `https://www.notion.so/acme/Spec-${NOTION_PAGE_UUID.replaceAll("-", "")}`;
+const NEW_NOTION_PAGE_UUID = "fedcba98-7654-3210-fedc-ba9876543210";
+const NEW_NOTION_PAGE_URL = `https://www.notion.so/acme/Minutes-${NEW_NOTION_PAGE_UUID.replaceAll("-", "")}`;
+const NEW_GOOGLE_DOC_ID = "NEWDOC1";
+const NEW_GOOGLE_DOC_URL = `https://docs.google.com/document/d/${NEW_GOOGLE_DOC_ID}/edit?usp=drivesdk`;
 
 const { privateKey } = generateAppKey();
 
@@ -111,14 +118,20 @@ function text(value: string): Scripted {
 }
 
 /**
- * Google (its token endpoint and the Drive API) and the Notion API the materials are read from, in one `fetch`.
+ * Google (its token endpoint and the Drive API) and the Notion API the materials are read from and documents are
+ * created in, in one `fetch`.
  *
  * Google gives alice's account for {@link GOOGLE_CODE}, then access tokens for her refresh token, with which
- * Drive serves the document {@link GOOGLE_DOC_ID}. Notion has the page {@link NOTION_PAGE_UUID}, shared with the
- * integration only once `notion.shared` is set.
+ * Drive serves the document {@link GOOGLE_DOC_ID} and takes uploads, creating {@link NEW_GOOGLE_DOC_ID}. Notion
+ * has the page {@link NOTION_PAGE_UUID}, shared with the integration only once `notion.shared` is set, and
+ * creates {@link NEW_NOTION_PAGE_UUID} under it. `created` keeps each creation's request.
  */
 function fakeSources() {
 	const notion = { shared: false };
+	const created: {
+		notion: unknown[];
+		google: { contentType: string | null; body: string }[];
+	} = { notion: [], google: [] };
 	const json = (body: unknown, status = 200) => Response.json(body, { status });
 	const notionNotFound = {
 		object: "error",
@@ -179,9 +192,30 @@ function fakeSources() {
 		return json({ error: "invalid_grant" }, 400);
 	};
 
-	const drive = (url: URL, authorization: string | null): Response => {
+	const drive = (
+		url: URL,
+		authorization: string | null,
+		init: RequestInit | undefined,
+	): Response => {
 		if (authorization !== `Bearer ${GOOGLE_ACCESS_TOKEN}`) {
 			return json({ error: { code: 401, status: "UNAUTHENTICATED" } }, 401);
+		}
+		if (
+			init?.method === "POST" &&
+			url.pathname === "/upload/drive/v3/files" &&
+			url.searchParams.get("uploadType") === "multipart"
+		) {
+			const body = String(init.body);
+			created.google.push({
+				contentType: new Headers(init.headers).get("Content-Type"),
+				body,
+			});
+			const metadata = /\{"name":.*\}/.exec(body)?.[0] ?? "{}";
+			return json({
+				id: NEW_GOOGLE_DOC_ID,
+				name: (JSON.parse(metadata) as { name?: string }).name,
+				webViewLink: NEW_GOOGLE_DOC_URL,
+			});
 		}
 		const file = `/drive/v3/files/${GOOGLE_DOC_ID}`;
 		if (url.pathname === file) {
@@ -202,10 +236,28 @@ function fakeSources() {
 		return notFound(url);
 	};
 
-	const notionApi = (url: URL, authorization: string | null): Response => {
+	const notionApi = (
+		url: URL,
+		authorization: string | null,
+		init: RequestInit | undefined,
+	): Response => {
 		expect(authorization).toBe(`Bearer ${NOTION_TOKEN}`);
 		if (!notion.shared) {
 			return notFound(url);
+		}
+		if (init?.method === "POST" && url.pathname === "/v1/pages") {
+			const body = JSON.parse(String(init.body)) as {
+				parent?: { page_id?: string };
+			};
+			if (body.parent?.page_id !== NOTION_PAGE_UUID) {
+				return notFound(url);
+			}
+			created.notion.push(body);
+			return json({
+				object: "page",
+				id: NEW_NOTION_PAGE_UUID,
+				url: NEW_NOTION_PAGE_URL,
+			});
 		}
 		if (url.pathname === `/v1/pages/${NOTION_PAGE_UUID}`) {
 			return json({
@@ -246,14 +298,14 @@ function fakeSources() {
 			return token(new URLSearchParams(String(init?.body)));
 		}
 		if (url.hostname === "www.googleapis.com") {
-			return drive(url, authorization);
+			return drive(url, authorization, init);
 		}
 		if (url.hostname === "api.notion.com") {
-			return notionApi(url, authorization);
+			return notionApi(url, authorization, init);
 		}
 		throw new Error(`unexpected request to ${url.href}`);
 	}) as typeof globalThis.fetch;
-	return { fetch, notion };
+	return { fetch, notion, created };
 }
 
 /** An R2 bucket in memory, with the `put` the ledger writes originals with and the `get` the planner API reads. */
@@ -359,6 +411,11 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					messages: api.client,
 					channels,
 					reader: referenceReaderFor(env, { fetch: sources.fetch }),
+					notionWriter: new NotionApiPageWriter({
+						token: env.NOTION_TOKEN,
+						fetch: sources.fetch,
+					}),
+					googleWriter: googleFileWriterFor(env, { fetch: sources.fetch }),
 				});
 				sessions.set(threadId, session);
 			}
@@ -1307,6 +1364,135 @@ describe("Notion と Google の資料から起票まで", () => {
 			blocks: [{ id: "block-1" }],
 			truncated: false,
 		});
+	});
+});
+
+describe("スレッドから Notion と Google に作る", () => {
+	const minutes = "# 決まったこと\n\n- 画面は alice が作る";
+
+	it("Notion の親ページのリンク付きで頼むと、integration に共有されていなければ理由を返し、共有後はその下にページを作ってリンクを返す", async () => {
+		const NOT_SHARED =
+			"Notion の integration に親のページかデータベースが共有されていません。親の「接続」に agent を追加してください";
+		const CREATED = `Notion にページを作りました: 議事録\n${NEW_NOTION_PAGE_URL}`;
+		const input = { parent_url: NOTION_URL, title: "議事録", markdown: minutes };
+		const t = setup([
+			toolUse("create_notion_page", input),
+			text(NOT_SHARED),
+			toolUse("create_notion_page", input),
+			text(CREATED),
+		]);
+
+		await t.mention(
+			ALICE,
+			`${NOTION_URL} の下に議事録のページを作って。決まったこと: 画面は alice が作る`,
+		);
+		await t.slack.settled();
+		expect(lastToolResult(t.api.requests)).toMatchObject({
+			is_error: true,
+			content: NOT_SHARED,
+		});
+		expect(texts(t.slack.outbound)).toEqual([NOT_SHARED]);
+		expect(t.sources.created.notion).toEqual([]);
+
+		t.sources.notion.shared = true;
+		await t.say(ALICE, "共有したので、もう一度お願い");
+		await t.slack.settled();
+		expect(t.sources.created.notion).toMatchObject([
+			{
+				parent: { page_id: NOTION_PAGE_UUID },
+				properties: {
+					title: { title: [{ text: { content: "議事録" } }] },
+				},
+				children: [
+					{
+						type: "heading_1",
+						heading_1: { rich_text: [{ text: { content: "決まったこと" } }] },
+					},
+					{
+						type: "bulleted_list_item",
+						bulleted_list_item: {
+							rich_text: [{ text: { content: "画面は alice が作る" } }],
+						},
+					},
+				],
+			},
+		]);
+		const result = JSON.parse(String(lastToolResult(t.api.requests)?.content));
+		expect(result).toEqual({
+			reply: CREATED,
+			title: "議事録",
+			url: NEW_NOTION_PAGE_URL,
+		});
+		expect(texts(t.slack.outbound).at(-1)).toBe(CREATED);
+		expect(t.gitHubOperations()).toEqual([]);
+		expect(t.request()).toBe(null);
+	});
+
+	it("Google ドキュメントを頼むと、連携前は理由を返し、連携後は本人のドライブに作ってリンクを返す", async () => {
+		const NOT_LINKED =
+			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
+		const CREATED = `Google ドキュメントを作りました（あなたのドライブにあり、まだ誰にも共有していません）: 議事録\n${NEW_GOOGLE_DOC_URL}`;
+		const input = { title: "議事録", markdown: minutes };
+		const t = setup([
+			toolUse("create_google_doc", input),
+			text(NOT_LINKED),
+			toolUse("create_google_doc", input),
+			text(CREATED),
+		]);
+
+		await t.mention(
+			ALICE,
+			"決まったことを議事録の Google ドキュメントにして。画面は alice が作る",
+		);
+		await t.slack.settled();
+		expect(lastToolResult(t.api.requests)).toMatchObject({
+			is_error: true,
+			content: NOT_LINKED,
+		});
+		expect(texts(t.slack.outbound)).toEqual([NOT_LINKED]);
+		expect(t.sources.created.google).toEqual([]);
+
+		// The OAuth round trip itself is covered by the materials test above; here alice links directly.
+		const credentials = await googleCredentialsFor(t.env, {
+			fetch: t.sources.fetch,
+		});
+		expect(
+			await credentials?.save({
+				user: { platform: "slack", userId: ALICE },
+				googleEmail: "alice@example.com",
+				refreshToken: GOOGLE_REFRESH_TOKEN,
+				scopes: [
+					"openid",
+					"https://www.googleapis.com/auth/userinfo.email",
+					"https://www.googleapis.com/auth/drive.readonly",
+					"https://www.googleapis.com/auth/spreadsheets.readonly",
+					"https://www.googleapis.com/auth/drive.file",
+				].join(" "),
+			}),
+		).toBe(true);
+
+		await t.say(ALICE, "連携したので、もう一度お願い");
+		await t.slack.settled();
+		const [upload, ...rest] = t.sources.created.google;
+		expect(rest).toEqual([]);
+		expect(upload?.contentType).toMatch(/^multipart\/related; boundary=/);
+		expect(upload?.body).toContain(
+			JSON.stringify({
+				name: "議事録",
+				mimeType: "application/vnd.google-apps.document",
+			}),
+		);
+		expect(upload?.body).toContain(
+			"<h1>決まったこと</h1><ul><li>画面は alice が作る</li></ul>",
+		);
+		const result = JSON.parse(String(lastToolResult(t.api.requests)?.content));
+		expect(result).toEqual({
+			reply: CREATED,
+			title: "議事録",
+			url: NEW_GOOGLE_DOC_URL,
+		});
+		expect(texts(t.slack.outbound).at(-1)).toBe(CREATED);
+		expect(t.gitHubOperations()).toEqual([]);
 	});
 });
 
