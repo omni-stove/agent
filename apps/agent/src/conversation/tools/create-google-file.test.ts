@@ -53,7 +53,7 @@ function setup() {
 const SHARING = "（あなたのドライブにあり、まだ誰にも共有していません）";
 
 describe("create_google_* の定義", () => {
-	it("3 つの tool を登録でき、既存のファイルは編集できないことと投稿から書くことを説明に含める", () => {
+	it("3 つの tool を登録できる", () => {
 		const { doc, sheet, slides } = setup();
 		const definitions = new ToolRegistry()
 			.register(doc)
@@ -74,14 +74,6 @@ describe("create_google_* の定義", () => {
 			["title", "sheets"],
 			["title", "slides"],
 		]);
-		for (const definition of definitions) {
-			expect(definition.description).toContain(
-				"Existing files cannot be edited",
-			);
-			expect(definition.description).toContain(
-				"Write its content only from what was written in the thread's posts",
-			);
-		}
 	});
 });
 

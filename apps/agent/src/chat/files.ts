@@ -87,7 +87,10 @@ export class SlackFileDownloader {
 	 * @returns The bytes, the file's name and its MIME type (without parameters).
 	 * @throws {ThreadFileError} When the file cannot be downloaded or is not taken; see {@link ThreadFileErrorKind}.
 	 */
-	download(file: ThreadFile, options: DownloadOptions): Promise<DownloadedFile> {
+	download(
+		file: ThreadFile,
+		options: DownloadOptions,
+	): Promise<DownloadedFile> {
 		return downloadThreadFile(
 			{
 				label: "Slack",
@@ -126,7 +129,10 @@ export class DiscordFileDownloader {
 	 * @returns The bytes, the file's name and its MIME type (without parameters).
 	 * @throws {ThreadFileError} When the file cannot be downloaded or is not taken; see {@link ThreadFileErrorKind}.
 	 */
-	download(file: ThreadFile, options: DownloadOptions): Promise<DownloadedFile> {
+	download(
+		file: ThreadFile,
+		options: DownloadOptions,
+	): Promise<DownloadedFile> {
 		return downloadThreadFile(
 			{
 				label: "Discord",

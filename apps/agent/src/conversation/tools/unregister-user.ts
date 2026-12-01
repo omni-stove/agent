@@ -1,3 +1,4 @@
+import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { unregisterUser } from "../../users/access";
 import { mentionedUserId } from "../../users/registry";
@@ -10,6 +11,8 @@ export interface UnregisterUserInput {
 
 /** What `unregister_user` returns to the model. */
 export interface UnregisterUserOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	user_id: string;
 	/** The GitHub login the user was registered with. */
 	github_login: string;
@@ -26,10 +29,8 @@ export function unregisterUserTool(deps: {
 	return {
 		name: "unregister_user",
 		description: [
-			"Remove another chat user's registration, so that they can no longer make requests or answer questions.",
-			"Call it only when the posts ask to unregister someone and give the person (a mention); if it is missing,",
-			"ask for it instead. To fix someone's GitHub login, use register_user instead. After it succeeds, say in",
-			"one line whose registration (and which GitHub login) was removed.",
+			"Remove another chat user's registration. Call it only when the posts ask to unregister someone and name",
+			"them with a mention.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -37,7 +38,7 @@ export function unregisterUserTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the person to unregister, from their mention (Slack: U012AB3CD).",
+						"The chat user ID of the person to unregister, from their mention.",
 				},
 			},
 			required: ["user_id"],
@@ -55,6 +56,7 @@ export function unregisterUserTool(deps: {
 				throw new ToolError(outcome.reason);
 			}
 			return {
+				reply: `${mention(outcome.user)}（GitHub の ${outcome.user.githubLogin}）の登録を外しました`,
 				user_id: outcome.user.userId,
 				github_login: outcome.user.githubLogin,
 			};

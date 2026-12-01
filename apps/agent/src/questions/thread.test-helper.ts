@@ -11,6 +11,7 @@ import type {
 	GitHubOperations,
 	IssueRef,
 	IssueState,
+	MergedPullRequest,
 	MergedPullRequestRef,
 	OpenPullRequest,
 	PlannerQuestion,
@@ -128,7 +129,8 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * from `commitPulls` (keyed `owner/name@sha`, holding the open pull requests whose head is that commit), and
  * with an empty list for a commit not in it. `requestFix` only records the call.
  * `listOpenPullRequests` and `getOpenPullRequest` answer from `repoPulls` (keyed by `owner/name`, in GitHub's
- * order), and `getOpenPullRequest` with `null` for a PR not in it.
+ * order), and `getOpenPullRequest` with `null` for a PR not in it. `listMergedPullRequests` answers with the pull
+ * requests of `repoMerged` (keyed by `owner/name`) merged within the window, earliest first.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -151,6 +153,7 @@ export function fakeGitHubOperations() {
 		Pick<MergedPullRequestRef, "repo" | "number" | "mergedAt">[]
 	>();
 	const repoPulls = new Map<string, OpenPullRequest[]>();
+	const repoMerged = new Map<string, MergedPullRequest[]>();
 	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
 		const issue = issues.get(`${ref.repo}#${ref.number}`);
 		if (issue === undefined) {
@@ -336,6 +339,15 @@ export function fakeGitHubOperations() {
 				) ?? null
 			);
 		},
+		async listMergedPullRequests(input) {
+			calls.push({ method: "listMergedPullRequests", input });
+			const all = (repoMerged.get(input.repo) ?? [])
+				.filter(
+					(pull) => pull.mergedAt >= input.since && pull.mergedAt < input.until,
+				)
+				.sort((a, b) => a.mergedAt - b.mergedAt);
+			return { pulls: all.slice(0, input.limit), totalCount: all.length };
+		},
 	};
 	return {
 		github,
@@ -350,6 +362,7 @@ export function fakeGitHubOperations() {
 		commitPulls,
 		mergedPulls,
 		repoPulls,
+		repoMerged,
 	};
 }
 

@@ -1,3 +1,4 @@
+import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { registerUser } from "../../users/access";
 import { mentionedUserId } from "../../users/registry";
@@ -11,6 +12,8 @@ export interface RegisterUserInput {
 
 /** What `register_user` returns to the model. */
 export interface RegisterUserOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	user_id: string;
 	github_login: string;
 	/** The login the user had before, or `null` if they were not registered. */
@@ -31,11 +34,9 @@ export function registerUserTool(deps: {
 	return {
 		name: "register_user",
 		description: [
-			"Register a chat user so that they can make requests and answer questions, linking them to their GitHub",
-			"login, or correct the GitHub login of a user already registered (the caller may mention themselves). Call",
-			"it only when the posts ask to register someone or to fix someone's GitHub login, and give both the person",
-			"(a mention) and the GitHub login; if either is missing, ask for it instead. After it succeeds, say in one",
-			"line who is now linked to which GitHub login, and the previous login if previous_login is not null.",
+			"Register a chat user with their GitHub login, or correct the GitHub login of a registered user, the",
+			"caller included. Call it only when the posts ask for it and give both the person (a mention) and the",
+			"GitHub login.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -43,7 +44,7 @@ export function registerUserTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the person to register or correct, from their mention (Slack: U012AB3CD).",
+						"The chat user ID of the person to register or correct, from their mention.",
 				},
 				github_login: {
 					type: "string",
@@ -66,7 +67,12 @@ export function registerUserTool(deps: {
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}
+			const who = mention(outcome.user);
 			return {
+				reply:
+					outcome.previousLogin === null
+						? `${who} を GitHub の ${outcome.user.githubLogin} として登録しました`
+						: `${who} の GitHub のログインを ${outcome.previousLogin} から ${outcome.user.githubLogin} に直しました`,
 				user_id: outcome.user.userId,
 				github_login: outcome.user.githubLogin,
 				previous_login: outcome.previousLogin,

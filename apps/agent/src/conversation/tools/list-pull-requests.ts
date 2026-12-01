@@ -51,12 +51,8 @@ export function listPullRequestsTool(deps: {
 	return {
 		name: "list_pull_requests",
 		description: [
-			"List the open pull requests of the repository this channel is bound to, with where each stands",
-			"(conflicting, CI autofix given up, CI failing or running, changes requested, waiting for review, approved).",
-			"Call it for questions about the repository's development as a whole, and for any progress question when",
-			"read_tree is not offered.",
-			"A card listing them, with a button that re-runs the autofix on each refixable one, is posted as the whole",
-			"answer: when this is the only tool of the turn, your reply is not posted.",
+			"Post a card that lists the open pull requests of the channel's repository, with where each stands and",
+			"a 「修正をやり直す」 button on each one whose autofix can run again.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

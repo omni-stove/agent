@@ -282,7 +282,9 @@ describe("DiscordFileDownloader", () => {
 	it("期限切れなどで断られれば、上げ直すよう伝える", async () => {
 		const discord = fakeDiscord(() => new Response(null, { status: 404 }));
 
-		const error = await failure(discord.downloader.download(ATTACHMENT, IMAGES));
+		const error = await failure(
+			discord.downloader.download(ATTACHMENT, IMAGES),
+		);
 
 		expect(error.kind).toBe("forbidden");
 		expect(error.message).toContain("もう一度上げて");

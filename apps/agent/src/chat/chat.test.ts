@@ -547,28 +547,6 @@ describe("ChatIngress", () => {
 		expect(sent).toEqual(["slack:C0DEV:"]);
 	});
 
-	it("env なしで作られていれば、チャンネルへは投稿しない", async () => {
-		const sent: string[] = [];
-		const ingress = new ChatIngress({
-			threads: async () => idleThread,
-			poster: () => ({
-				postMessage: async (to) => {
-					sent.push(to);
-					return { id: "1700000100.000001" };
-				},
-				editMessage: async () => undefined,
-				openDM: async (userId) => `slack:D${userId}:`,
-			}),
-		});
-		await expect(
-			ingress.postToChannel(
-				{ platform: "slack", channelId: "C0DEV" },
-				Card({ title: "t", children: [] }) as CardElement,
-			),
-		).rejects.toThrow(/without env/);
-		expect(sent).toEqual([]);
-	});
-
 	it("スレッド外からの投稿は、スレッド ID のプラットフォームのアダプタに頼み、表に無いものは断る", async () => {
 		const asked: string[] = [];
 		const ingress = new ChatIngress({

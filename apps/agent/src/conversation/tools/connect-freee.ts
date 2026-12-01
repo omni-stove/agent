@@ -27,10 +27,9 @@ export function connectFreeeTool(deps: {
 	return {
 		name: "connect_freee",
 		description: [
-			"Send the user who wrote the last post a link, shown only to them, with which they link their own freee",
-			"account and choose the company (事業所) so that expense applications are filed as them. Call it when they ask",
-			"to connect or link freee (「freee と連携して」), or to link again after being told the link was lost.",
-			"After it succeeds, post `reply` as it is. Never post the link itself.",
+			"Send the user who wrote the last post a link, shown only to them, to link their own freee account and",
+			"choose the company (事業所) their expense applications are filed to. Call it when they ask to link freee,",
+			"or to link again after being told the link was lost.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

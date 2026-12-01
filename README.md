@@ -79,6 +79,7 @@ flowchart TD
     A["repo に紐付いたチャンネルで<br/>@agent 開発状況は？"] --> B["open な PR を、止まっているものから順に<br/>状態つきのカードで返す"]
     S["平日の朝 8 時（JST）"] --> T["紐付いた各チャンネルに<br/>同じカードを投稿する<br/>（open な PR が無ければ出さない）"]
     T --> C
+    M["平日の朝 8 時（前の営業日の朝から）<br/>金曜 18 時（直近 7 日）"] --> N["期間内に merge された PR を<br/>タイトルで並べて紐付いた各チャンネルに投稿する<br/>（1 件も無ければ出さない）"]
     P["依頼スレッドの無い PR（手元で作ったものなど）を<br/>CI Gate が止めた"] --> Q["紐付いたチャンネルに、作者と担当を<br/>メンションしてその PR のカードを投稿する"]
     Q --> D
     B --> C{"コンフリクト / 自動修正で直らず<br/>止まっている PR がある"}
@@ -144,6 +145,22 @@ sequenceDiagram
 ```
 
 予約サイトの操作は `apps/errand` の Worker が受け持ち、agent は Service Binding（`ERRAND`）越しに呼ぶ。手元では `make dev` と `make dev-errand` を並べて起動する。確認メールの照合と予定の登録には、Google の連携に `gmail.readonly` と `calendar.events` が要る。無い人の予約はその2つを飛ばし、「Google と連携して」と頼み直すよう伝える。
+
+## 店探し
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant H as ホットペッパーグルメ
+
+    U->>A: @agent 新宿で個室のある焼き鳥屋を探して
+    A->>H: 地名・ジャンル・条件で店を調べる
+    H-->>A: 合う店
+    A-->>U: 店名・ジャンル・予算・アクセスと店のページのリンク + ホットペッパーのクレジット表記
+```
+
+agent は店を探すだけで、空席は分からず予約もしない。予約したい店は、予約サイト（TableCheck など）の店のページを送ると「店の予約」の流れになる。ホットペッパーグルメ Webサービスの API キー（`HOTPEPPER_API_KEY`）が要る。
 
 ## 宿の空室検索
 

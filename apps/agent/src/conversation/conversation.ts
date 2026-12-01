@@ -84,6 +84,10 @@ import {
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
+import {
+	type RestaurantSearch,
+	searchRestaurantsTool,
+} from "./tools/search-restaurants";
 import { HELP_LEAD, helpText, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
@@ -129,6 +133,7 @@ export type ConversationToolName =
 	| "submit_booking_code"
 	| "cancel_booking"
 	| "search_hotels"
+	| "search_restaurants"
 	| "show_help";
 
 /**
@@ -306,8 +311,8 @@ export interface ToolCallRecord {
 /** The outcome of a turn. */
 export interface ConversationReply {
 	/**
-	 * The text to post to the thread; `null` if the model had nothing to say, or if the turn only listed the pull
-	 * requests, whose card is the whole answer (see {@link answeredByCard}).
+	 * The text to post to the thread: each tool's `reply`, then the model's own text (see {@link turnText});
+	 * `null` when neither has anything to say.
 	 */
 	text: string | null;
 	/**
@@ -401,6 +406,11 @@ export interface ConversationDeps {
 	 * application ID or access key is not set, which the tool, still offered, answers with.
 	 */
 	hotels: HotelSearch | null;
+	/**
+	 * Looks up ホットペッパーグルメ's restaurants for `search_restaurants` (`hotPepperGourmetFrom`); `null` when the
+	 * Hot Pepper API key is not set, which the tool, still offered, answers with.
+	 */
+	restaurants: RestaurantSearch | null;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -415,7 +425,8 @@ export interface ConversationDeps {
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
- * code or cancel a restaurant booking, look up hotels with a vacancy on 楽天トラベル, or post what it can do.
+ * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
+ * 楽天トラベル, or post what it can do.
  *
  * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
  * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
@@ -425,7 +436,7 @@ export interface ConversationDeps {
  * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. So is `search_hotels`, which books nothing,
+ * Google account with `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book nothing,
  * and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
@@ -654,6 +665,12 @@ export class Conversation {
 				now: deps.now,
 			}),
 		);
+		offer(
+			searchRestaurantsTool({
+				users: deps.users,
+				gourmet: deps.restaurants,
+			}),
+		);
 		offer(showHelpTool({ user, channel, hidden }));
 		const bookings: BookingRecord[] =
 			deps.bookings !== undefined
@@ -704,6 +721,7 @@ export class Conversation {
 		let withFiles = attachments !== null && attachments.blocks.length > 0;
 		const toolCalls: ToolCallRecord[] = [];
 		const earlierCalls = new Map<string, ToolCallRecord>();
+		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
 		const usage = new Map<string, ModelTokens>();
@@ -759,7 +777,7 @@ export class Conversation {
 					block.type === "tool_use",
 			);
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
-				return done(answeredByCard(toolCalls) ? null : replyText(response));
+				return done(turnText(replyText(response), toolCalls, answered));
 			}
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
@@ -773,6 +791,9 @@ export class Conversation {
 					const ran = await callTool(registry, use, context);
 					call = ran.call;
 					earlierCalls.set(key, call);
+					if (ran.posts.length > 0 || replyOf(call) !== null) {
+						answered.add(call);
+					}
 					if (ran.ephemeral !== null) {
 						ephemerals.push(ran.ephemeral);
 					}
@@ -780,6 +801,9 @@ export class Conversation {
 				} else {
 					console.warn(`tool ${use.name} was called again with the same input`);
 					call = { ...earlier, repeated: true };
+					if (answered.has(earlier)) {
+						answered.add(call);
+					}
 				}
 				toolCalls.push(call);
 				results.push({
@@ -903,10 +927,7 @@ function replyAfterTools(
 	if (ran.length === 0) {
 		return fallback;
 	}
-	const replies = done.flatMap((call) => {
-		const output = call.output as { reply?: unknown } | null;
-		return typeof output?.reply === "string" ? [output.reply] : [];
-	});
+	const replies = done.flatMap((call) => replyOf(call) ?? []);
 	const notes =
 		done.length === 0
 			? [fallback]
@@ -940,16 +961,36 @@ function addUsage(
 }
 
 /**
- * Returns whether the turn's only tool was `list_pull_requests` and it posted its card. The card already shows
- * every pull request, where it stands and the 「修正をやり直す」 buttons, so the model's reply could only say the
- * same again; the turn then posts the card alone.
+ * Builds the text a turn posts once the model stops: each tool's `reply`, in the order the tools ran, then
+ * `modelText`. The model's text is dropped when every call answered with a `reply` or `posts`, since they
+ * already say what the turn did.
+ *
+ * @param answered The calls whose output carried a `reply` or `posts`.
+ * @returns `null` when there is nothing to post.
  */
-function answeredByCard(calls: readonly ToolCallRecord[]): boolean {
-	return (
-		calls.length > 0 &&
-		calls.every((call) => call.name === "list_pull_requests") &&
-		calls.some((call) => call.error === null && call.repeated !== true)
+function turnText(
+	modelText: string | null,
+	calls: readonly ToolCallRecord[],
+	answered: WeakSet<ToolCallRecord>,
+): string | null {
+	const replies = calls.flatMap((call) =>
+		call.repeated === true ? [] : (replyOf(call) ?? []),
 	);
+	const byTools = calls.length > 0 && calls.every((call) => answered.has(call));
+	const parts =
+		byTools || modelText === null ? replies : [...replies, modelText];
+	return parts.length === 0 ? null : parts.join("\n\n");
+}
+
+/** Returns the `reply` of a call that succeeded, or `null` when it has none. */
+function replyOf(call: ToolCallRecord): string | null {
+	if (call.error !== null) {
+		return null;
+	}
+	const output = call.output as { reply?: unknown } | null;
+	return typeof output?.reply === "string" && output.reply.trim() !== ""
+		? output.reply
+		: null;
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {

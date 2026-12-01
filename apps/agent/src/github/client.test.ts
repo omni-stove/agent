@@ -1533,3 +1533,64 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 		expect(error.status).toBe(404);
 	});
 });
+
+describe("listMergedPullRequests", () => {
+	it("期間で search し、merge 順に並べ、終わりちょうどに merge されたものは次の期間に回す", async () => {
+		const since = Date.parse("2026-11-30T23:00:00Z");
+		const until = Date.parse("2026-12-01T23:00:00Z");
+		const node = (number: number, mergedAt: string) => ({
+			number,
+			title: `PR ${number}`,
+			url: `https://github.com/acme/app/pull/${number}`,
+			mergedAt,
+			author: { login: "octocat" },
+		});
+		const { client, apiRequests } = setup({
+			"POST /graphql": {
+				status: 200,
+				body: {
+					data: {
+						search: {
+							issueCount: 4,
+							nodes: [
+								node(3, "2026-12-01T05:00:00Z"),
+								node(2, "2026-12-01T23:00:00Z"),
+								{ ...node(1, "2026-12-01T01:00:00Z"), author: null },
+								null,
+							],
+						},
+					},
+				},
+			},
+		});
+		await expect(
+			client.listMergedPullRequests({
+				repo: "acme/app",
+				since,
+				until,
+				limit: 500,
+			}),
+		).resolves.toEqual({
+			totalCount: 3,
+			pulls: [
+				{
+					repo: "acme/app",
+					number: 1,
+					title: "PR 1",
+					url: "https://github.com/acme/app/pull/1",
+					author: null,
+					mergedAt: Date.parse("2026-12-01T01:00:00Z"),
+				},
+				expect.objectContaining({ number: 3, author: "octocat" }),
+			],
+		});
+		const graphql = apiRequests().find((r) => r.path === "/graphql");
+		expect(graphql?.body).toMatchObject({
+			variables: {
+				query:
+					"repo:acme/app is:pr is:merged merged:2026-11-30T23:00:00Z..2026-12-01T23:00:00Z",
+				first: 100,
+			},
+		});
+	});
+});

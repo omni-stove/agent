@@ -208,8 +208,8 @@ export interface ThreadPoster {
  *   needed, so the Chat SDK is set up lazily; it may throw for a platform that is not set up); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
  *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be);
  *   `refix` carries out 「修正をやり直す」 (`refixPullRequest`; without it, the button is ignored); `env` the
- *   Worker's environment, which the platforms read what a channel's top-level thread ID needs from (without it,
- *   {@link postToChannel} refuses).
+ *   Worker's environment, which a platform reads to address the top level of a channel (without it, the
+ *   platforms' defaults).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -219,7 +219,7 @@ export class ChatIngress {
 	readonly #origin: () => string | null;
 	readonly #snapshots: SnapshotBucket | null;
 	readonly #refix: RefixPullRequest | null;
-	readonly #env: Env | null;
+	readonly #env: Readonly<Partial<Env>>;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -227,14 +227,14 @@ export class ChatIngress {
 		origin?: () => string | null;
 		snapshots?: SnapshotBucket;
 		refix?: RefixPullRequest;
-		env?: Env;
+		env?: Readonly<Partial<Env>>;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
 		this.#origin = deps.origin ?? (() => null);
 		this.#snapshots = deps.snapshots ?? null;
 		this.#refix = deps.refix ?? null;
-		this.#env = deps.env ?? null;
+		this.#env = deps.env ?? {};
 	}
 
 	/**
@@ -366,8 +366,8 @@ export class ChatIngress {
 	 * Posts `card` at the top level of `channel`, outside of any thread, such as the daily list of open pull
 	 * requests. Pressing a button on it is handled in the thread of that post.
 	 *
-	 * @throws If the channel's platform is not one the agent talks on, this was built without `env`, or the chat
-	 *   platform fails.
+	 * @throws If the channel's platform is not one the agent talks on, it lacks a setting it addresses the channel
+	 *   with, or the chat platform fails.
 	 */
 	async postToChannel(channel: ChatChannel, card: CardElement): Promise<void> {
 		const platform = chatPlatform(channel.platform);
@@ -376,14 +376,11 @@ export class ChatIngress {
 				`${channel.platform} is not a platform the agent talks on`,
 			);
 		}
-		if (this.#env === null) {
-			throw new Error(
-				"ChatIngress was built without env; cannot post to a channel",
-			);
-		}
-		const threadId = platform.channelThreadId(channel.channelId, this.#env);
 		const poster = await this.#poster(platform.name);
-		await poster.postMessage(threadId, card);
+		await poster.postMessage(
+			platform.channelThreadId(channel.channelId, this.#env),
+			card,
+		);
 	}
 
 	/**

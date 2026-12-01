@@ -28,9 +28,8 @@ export function listReferencesTool(deps: {
 	return {
 		name: "list_references",
 		description: [
-			"List the materials the planner reads for the thread's request (those added with propose_plan's",
-			"reference_urls or fetch_reference), in the order they were added, with their titles and links. Call it",
-			"when the user asks what materials the request has. Post `reply` as it is.",
+			"List the materials the planner reads for the thread's request, in the order they were added, with their",
+			"titles and links. Call it when the user asks what materials the request has.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

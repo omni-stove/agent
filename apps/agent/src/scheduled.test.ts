@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isJapaneseDayOff } from "./calendar/holidays";
-import { OPEN_PULL_REQUESTS_CRON, runScheduled } from "./scheduled";
+import type { MergeWindow } from "./pulls/digest";
+import { runScheduled, SCHEDULED_CRON } from "./scheduled";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -36,6 +37,27 @@ describe("isJapaneseDayOff", () => {
 });
 
 describe("runScheduled", () => {
+	function jobs(fail: { open?: Error; merged?: Error } = {}) {
+		const windows: MergeWindow[] = [];
+		const open = vi.fn(async () => {
+			if (fail.open !== undefined) {
+				throw fail.open;
+			}
+		});
+		const merged = vi.fn(async (window: MergeWindow) => {
+			windows.push(window);
+			if (fail.merged !== undefined) {
+				throw fail.merged;
+			}
+		});
+		return {
+			jobs: { postOpenPullRequests: open, postMergedPullRequests: merged },
+			open,
+			merged,
+			windows,
+		};
+	}
+
 	it("is the cron wrangler.jsonc triggers", () => {
 		const text = readFileSync(
 			join(import.meta.dirname, "../wrangler.jsonc"),
@@ -44,57 +66,95 @@ describe("runScheduled", () => {
 		const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, "")) as {
 			triggers: { crons: string[] };
 		};
-		expect(config.triggers.crons).toEqual([OPEN_PULL_REQUESTS_CRON]);
+		expect(config.triggers.crons).toEqual([SCHEDULED_CRON]);
 	});
 
-	it("posts on a weekday morning", async () => {
-		const post = vi.fn(async () => {});
+	it("posts the merges since the previous morning and the open PRs on a weekday morning", async () => {
+		const { jobs: run, open, windows } = jobs();
 		await runScheduled(
 			{
-				cron: OPEN_PULL_REQUESTS_CRON,
 				scheduledTime: Date.parse("2026-11-30T23:00:00Z"),
 			},
-			post,
+			run,
 		);
-		expect(post).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
+		expect(windows).toEqual([
+			{
+				period: "daily",
+				since: Date.parse("2026-11-29T23:00:00Z"),
+				until: Date.parse("2026-11-30T23:00:00Z"),
+			},
+		]);
+	});
+
+	it("sums up from the last workday morning across a weekend and a holiday", async () => {
+		const { jobs: run, windows } = jobs();
+		// Tuesday 2026-11-24 8:00 JST, after the weekend and the Monday holiday of 11/23.
+		await runScheduled(
+			{
+				scheduledTime: Date.parse("2026-11-23T23:00:00Z"),
+			},
+			run,
+		);
+		expect(windows[0]?.since).toBe(Date.parse("2026-11-19T23:00:00Z"));
 	});
 
 	it("does not post when the JST day is a holiday", async () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
-		const post = vi.fn(async () => {});
+		const { jobs: run, open, merged } = jobs();
 		await runScheduled(
 			{
-				cron: OPEN_PULL_REQUESTS_CRON,
 				scheduledTime: Date.parse("2026-11-22T23:00:00Z"),
 			},
-			post,
+			run,
 		);
-		expect(post).not.toHaveBeenCalled();
+		expect(open).not.toHaveBeenCalled();
+		expect(merged).not.toHaveBeenCalled();
 	});
 
-	it("logs an unknown cron and does not post", async () => {
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		const post = vi.fn(async () => {});
+	it("posts the merges of the past 7 days on Friday evening", async () => {
+		const { jobs: run, open, windows } = jobs();
 		await runScheduled(
-			{ cron: "0 0 * * *", scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
-			post,
+			{
+				scheduledTime: Date.parse("2026-12-04T09:00:00Z"),
+			},
+			run,
 		);
-		expect(post).not.toHaveBeenCalled();
-		expect(error).toHaveBeenCalledWith(expect.stringContaining("0 0 * * *"));
+		expect(open).not.toHaveBeenCalled();
+		expect(windows).toEqual([
+			{
+				period: "weekly",
+				since: Date.parse("2026-11-27T09:00:00Z"),
+				until: Date.parse("2026-12-04T09:00:00Z"),
+			},
+		]);
 	});
 
-	it("logs a failed post instead of rejecting", async () => {
+	it.each([
+		["9:00 UTC on a weekday other than Friday", "2026-12-03T09:00:00Z"],
+		["23:00 UTC Friday", "2026-12-04T23:00:00Z"],
+		["23:00 UTC Saturday", "2026-12-05T23:00:00Z"],
+		["another hour", "2026-11-30T00:00:00Z"],
+	])("does not post at %s", async (_, at) => {
+		const { jobs: run, open, merged } = jobs();
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
+		expect(open).not.toHaveBeenCalled();
+		expect(merged).not.toHaveBeenCalled();
+	});
+
+	it("logs a failed post instead of rejecting, and still makes the other", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		const failure = new Error("channels.json is invalid");
+		const { jobs: run, open } = jobs({ merged: failure });
 		await expect(
 			runScheduled(
 				{
-					cron: OPEN_PULL_REQUESTS_CRON,
 					scheduledTime: Date.parse("2026-11-30T23:00:00Z"),
 				},
-				() => Promise.reject(failure),
+				run,
 			),
 		).resolves.toBeUndefined();
 		expect(error).toHaveBeenCalledWith(expect.any(String), failure);
+		expect(open).toHaveBeenCalledOnce();
 	});
 });

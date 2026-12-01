@@ -34,9 +34,15 @@ export default {
 	fetch: app.fetch,
 	async scheduled(controller, env, ctx) {
 		ctx.waitUntil(
-			runScheduled(controller, async () => {
-				const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
-				return agent.postOpenPullRequests();
+			runScheduled(controller, {
+				postOpenPullRequests: async () =>
+					(
+						await getAgentByName(env.INGRESS, INGRESS_NAME)
+					).postOpenPullRequests(),
+				postMergedPullRequests: async (window) =>
+					(
+						await getAgentByName(env.INGRESS, INGRESS_NAME)
+					).postMergedPullRequests(window),
 			}),
 		);
 	},

@@ -15,6 +15,8 @@ export interface LinkChannelInput {
 
 /** What `link_channel` returns to the model. */
 export interface LinkChannelOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	pull_request_url: string;
 	/** The repo the channel was bound to before, or `null` if it was not. */
 	previous_repo: RepoName | null;
@@ -35,10 +37,8 @@ export function linkChannelTool(deps: {
 	return {
 		name: "link_channel",
 		description: [
-			"Open a pull request that makes requests in this channel go to the given GitHub repository.",
-			"Call it only when the posts ask to bind or change this channel's repository and name the repository.",
-			"After it succeeds, say in one line that the pull request was opened, with its link, and that it takes",
-			"effect once merged and deployed.",
+			"Open a pull request that binds this channel to the given GitHub repository. Call it only when the posts",
+			"ask to bind or rebind this channel and name the repository.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -64,7 +64,11 @@ export function linkChannelTool(deps: {
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}
-			return { pull_request_url: outcome.url, previous_repo: outcome.previous };
+			return {
+				reply: `このチャンネルの依頼の起票先を ${outcome.previous === null ? "" : `${outcome.previous} から `}${outcome.repo} にする PR を開きました。merge してデプロイされると有効になります: ${outcome.url}`,
+				pull_request_url: outcome.url,
+				previous_repo: outcome.previous,
+			};
 		},
 	};
 }

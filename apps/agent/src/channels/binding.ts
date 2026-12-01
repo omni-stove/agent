@@ -79,7 +79,7 @@ export function bindChannel(
  *
  * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
  * @param input `actor` is the user asking; `repo` as they typed it (`owner/name` or its github.com URL).
- * @returns The pull request, or a reason: the actor is not registered, the repo is not valid, or the channel is
+ * @returns The pull request and the repo as read, or a reason: the actor is not registered, the repo is not valid, or the channel is
  *   already bound to it on `main`.
  * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
  * @throws {Error} If channels.json on `main` is not valid JSON or not valid bindings.
@@ -88,7 +88,12 @@ export async function requestChannelBinding(
 	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
 	input: { actor: ChatUser; channel: ChatChannel; repo: string },
 ): Promise<
-	Outcome<{ url: string; number: number; previous: RepoName | null }>
+	Outcome<{
+		url: string;
+		number: number;
+		repo: RepoName;
+		previous: RepoName | null;
+	}>
 > {
 	const actor = await checkRegistered(deps.users, input.actor);
 	if (!actor.ok) {
@@ -135,7 +140,7 @@ export async function requestChannelBinding(
 			{ path: CHANNELS_FILE.path, content: formatChannelsConfig(config) },
 		],
 	});
-	return { ok: true, url: pull.url, number: pull.number, previous };
+	return { ok: true, url: pull.url, number: pull.number, repo, previous };
 }
 
 /**

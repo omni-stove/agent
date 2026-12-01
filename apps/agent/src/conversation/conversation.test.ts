@@ -91,7 +91,7 @@ const ACCOUNT_TOOLS = [
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
- * document tools, `create_freee_expense` and `search_hotels`.
+ * document tools, `create_freee_expense`, `search_hotels` and `search_restaurants`.
  */
 const DOCUMENT_TOOLS = [
 	"create_notion_page",
@@ -100,6 +100,7 @@ const DOCUMENT_TOOLS = [
 	"create_google_slides",
 	"create_freee_expense",
 	"search_hotels",
+	"search_restaurants",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -278,6 +279,7 @@ function setup(options: { bound?: boolean } = {}) {
 				},
 			},
 			hotels: null,
+			restaurants: null,
 			links: {
 				async find() {
 					return null;
@@ -397,7 +399,7 @@ describe("Conversation: tool が返す posts", () => {
 		};
 	};
 
-	it("posts はモデルに渡さず、turn の順に返す", async () => {
+	it("posts はモデルに渡さず、turn の順に返し、reply は tool の順に投稿する", async () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = postingTool();
 		api.respond(
@@ -407,7 +409,7 @@ describe("Conversation: tool が返す posts", () => {
 		);
 		const reply = await conversation().reply(turn(["予約して"]));
 
-		expect(reply.text).toBe("カードを出しました");
+		expect(reply.text).toBe("準備しました 1\n\n準備しました 2");
 		expect(reply.posts).toEqual([card, screenshots]);
 		expect(reply.toolCalls.map((call) => call.output)).toEqual([
 			{ reply: "準備しました 1" },
@@ -449,7 +451,7 @@ describe("Conversation: PR 一覧のカード", () => {
 		expect(reply.posts.map((post) => post.kind)).toEqual(["pull_requests"]);
 	});
 
-	it("ほかの tool も呼んだターンは、返答も出す", async () => {
+	it("ほかの tool も reply で答えたターンは、その reply だけを出す", async () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = {
 			name: "register_user",
@@ -468,7 +470,27 @@ describe("Conversation: PR 一覧のカード", () => {
 			turn(["bob を登録して、開発状況も教えて"]),
 		);
 
-		expect(reply.text).toBe("登録して、PR 一覧を出しました");
+		expect(reply.text).toBe("登録しました");
+	});
+
+	it("reply も posts も返さなかった tool があるターンは、reply のあとにモデルの文を出す", async () => {
+		const { api, conversation, turn } = setup();
+		fakeTool.registerUser = {
+			name: "register_user",
+			description: "fake",
+			inputSchema: { type: "object", properties: {} },
+			async run() {
+				return { reply: "登録しました" };
+			},
+		};
+		api.respond(
+			toolUse("register_user", {}),
+			toolUse("no_such_tool", {}, "toolu_2"),
+			text("もう一つは今はできません"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(reply.text).toBe("登録しました\n\nもう一つは今はできません");
 	});
 });
 
@@ -1230,7 +1252,7 @@ describe("Conversation: 質問への回答", () => {
 		);
 
 		expect(reply.text).toBe(
-			"「両方残して設定で切り替えられるようにする」で進めます",
+			"「両方残して設定で切り替えられるようにする」と記録しました（残りの質問 1 件）",
 		);
 		const [first, second] = api.requests;
 		expect(first?.tools).toContainEqual(
@@ -1240,6 +1262,8 @@ describe("Conversation: 質問への回答", () => {
 		expect(state).toContain('"status": "waiting"');
 		expect(state).toContain('"id": "screen"');
 		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
+			reply:
+				"「両方残して設定で切り替えられるようにする」と記録しました（残りの質問 1 件）",
 			recorded: "両方残して設定で切り替えられるようにする",
 			remaining: 1,
 			replanned: false,
@@ -1299,7 +1323,9 @@ describe("Conversation: needs_decision への回答", () => {
 		);
 		const reply = await conversation().reply(turn(["2つ目の案で"]));
 
-		expect(reply.text).toBe("並べて残す（設定から隠す）で再開します");
+		expect(reply.text).toBe(
+			"「並べて残す（設定から隠す）」と記録し、worker を再開しました",
+		);
 		const [first, second] = api.requests;
 		expect(first?.tools).toContainEqual(
 			expect.objectContaining({ name: "answer_decision", strict: true }),
@@ -1326,6 +1352,7 @@ describe("Conversation: needs_decision への回答", () => {
 			},
 		]);
 		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
+			reply: "「並べて残す（設定から隠す）」と記録し、worker を再開しました",
 			recorded: "並べて残す（設定から隠す）",
 			done: "relabel",
 			error: null,
@@ -1360,6 +1387,8 @@ describe("Conversation: needs_decision への回答", () => {
 		);
 
 		expect(reply.toolCalls[0]?.output).toEqual({
+			reply:
+				"「両方残して、古い画面は来月消す」と記録し、worker を再開しました",
 			recorded: "両方残して、古い画面は来月消す",
 			done: "relabel",
 			error: null,
@@ -1386,6 +1415,7 @@ describe("Conversation: needs_decision への回答", () => {
 		const reply = await conversation().reply(turn(["置き換えで"]));
 
 		expect(reply.toolCalls[0]?.output).toEqual({
+			reply: `「置き換える（古い画面を消す）」と記録しましたが、GitHub に書けませんでした: ${forbidden().reason}`,
 			recorded: "置き換える（古い画面を消す）",
 			done: null,
 			error: forbidden().reason,
@@ -1994,7 +2024,11 @@ describe("Conversation: 登録と紐付け", () => {
 			{
 				name: "unregister_user",
 				input: { user_id: "<@U0BOB>" },
-				output: { user_id: "U0BOB", github_login: "bob-gh" },
+				output: {
+					reply: "<@U0BOB>（GitHub の bob-gh）の登録を外しました",
+					user_id: "U0BOB",
+					github_login: "bob-gh",
+				},
 				error: null,
 			},
 		]);
@@ -2476,6 +2510,29 @@ describe("Conversation: 宿の空室", () => {
 				output: null,
 				error:
 					"楽天の設定がないため、宿を探せません。管理者に楽天ウェブサービスのアプリ ID とアクセスキーの設定を頼んでください",
+			},
+		]);
+	});
+});
+
+describe("Conversation: 店探し", () => {
+	it("ホットペッパーの設定が無くても search_restaurants を渡し、呼ばれたら設定を頼むよう model に返す", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(
+			toolUse("search_restaurants", { keyword: "新宿 焼き鳥" }),
+			text("…"),
+		);
+		const reply = await conversation().reply(
+			turn(["新宿で美味しい焼き鳥屋を探して"]),
+		);
+		expect(toolNames(api.requests[0])).toContain("search_restaurants");
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "search_restaurants",
+				input: expect.anything(),
+				output: null,
+				error:
+					"ホットペッパーの設定がないため、店を探せません。管理者にホットペッパーグルメ Webサービスの API キーの設定を頼んでください",
 			},
 		]);
 	});

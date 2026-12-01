@@ -148,9 +148,7 @@ describe("slackPlatform", () => {
 	});
 
 	it("チャンネル直下への投稿はスレッド部分の空いた ID に出す", () => {
-		expect(slackPlatform.channelThreadId("C0DEV", slackEnv)).toBe(
-			"slack:C0DEV:",
-		);
+		expect(slackPlatform.channelThreadId("C0DEV", {})).toBe("slack:C0DEV:");
 	});
 
 	it("署名を確かめ、通らなければ 401 で断る", async () => {

@@ -6,6 +6,7 @@ import type {
 	IssueRef,
 	IssueState,
 	LinkedIssue,
+	MergedPullRequest,
 	MergedPullRequestRef,
 	OpenPullRequest,
 	PullRequestRef,
@@ -771,6 +772,44 @@ export class GitHubClient implements GitHubOperations {
 			: null;
 	}
 
+	async listMergedPullRequests(input: {
+		repo: RepoName;
+		since: number;
+		until: number;
+		limit: number;
+	}): Promise<{ pulls: MergedPullRequest[]; totalCount: number }> {
+		const data = await this.#graphql<MergedPullRequestsData>(input.repo, {
+			operation: `${input.repo} の merge された PR の取得`,
+			query: MERGED_PULL_REQUESTS_QUERY,
+			variables: {
+				query: `repo:${input.repo} is:pr is:merged merged:${searchTime(input.since)}..${searchTime(input.until)}`,
+				first: Math.min(Math.max(input.limit, 1), SEARCH_MAX),
+			},
+		});
+		const found = data.search.nodes ?? [];
+		const pulls = found
+			.filter(
+				(node): node is MergedPullRequestNode =>
+					node !== null && node.mergedAt !== undefined,
+			)
+			.map((node) => ({
+				repo: input.repo,
+				number: node.number,
+				title: node.title,
+				url: node.url,
+				author: node.author?.login ?? null,
+				mergedAt: Date.parse(node.mergedAt),
+			}));
+		// The search's range includes `until`, which the next window starts at; one merged there is left to it.
+		const inWindow = pulls.filter(
+			(pull) => pull.mergedAt >= input.since && pull.mergedAt < input.until,
+		);
+		return {
+			pulls: inWindow.sort((a, b) => a.mergedAt - b.mergedAt),
+			totalCount: data.search.issueCount - (pulls.length - inWindow.length),
+		};
+	}
+
 	/**
 	 * Returns the numbers of the pull requests of `repo` that a queued or running `fix-request.yml` run is fixing,
 	 * read from the runs' names (`fix-request #<number>`, the caller workflow's `run-name`). A repo without the
@@ -1036,6 +1075,37 @@ interface ClosingPullRequestsData {
 
 // GitHub caps a connection's page at 100. More open PRs than this is past what a chat card can show anyway.
 const OPEN_PULLS_MAX = 50;
+
+// GitHub caps a search's page at 100.
+const SEARCH_MAX = 100;
+
+const MERGED_PULL_REQUESTS_QUERY = `query ($query: String!, $first: Int!) {
+  search(type: ISSUE, query: $query, first: $first) {
+    issueCount
+    nodes { ... on PullRequest { number title url mergedAt author { login } } }
+  }
+}`;
+
+interface MergedPullRequestNode {
+	number: number;
+	title: string;
+	url: string;
+	mergedAt: string;
+	author: { login: string } | null;
+}
+
+interface MergedPullRequestsData {
+	search: {
+		issueCount: number;
+		// A node that is not a pull request comes back empty; the query asks only for pull requests, though.
+		nodes: (Partial<MergedPullRequestNode> | null)[] | null;
+	};
+}
+
+// Search takes ISO 8601 without milliseconds.
+function searchTime(at: number): string {
+	return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
 
 /** The workflow omni-stove/.github's install.sh writes to fix a pull request on request (`workflow_dispatch`). */
 const FIX_REQUEST_WORKFLOW = "fix-request.yml";

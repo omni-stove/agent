@@ -7,9 +7,9 @@ import {
 import { DiscordFileDownloader } from "../files";
 import type { ChatPlatform } from "./types";
 
-// `discord:<guild>:<channel>` or `discord:<guild>:<channel>:<thread>`; the guild is `@me` in DMs. Snowflakes never
-// contain a colon.
-const THREAD_ID = /^discord:([^:]+):([^:]+)(?::([^:]+))?$/;
+// `discord:<guild>:<channel>` or `discord:<guild>:<channel>:<thread>`; the guild is `@me` in DMs. Matching only
+// digits and `@me` lets the parts go into discord.com links as they are: percent-encoding `@me` breaks DM links.
+const THREAD_ID = /^discord:(\d+|@me):(\d+)(?::(\d+))?$/;
 
 // `<@!id>` is the nickname form older clients still send.
 const MENTION = /^<@!?(\d+)>$/;
@@ -82,14 +82,11 @@ export const discordPlatform: ChatPlatform = {
 			return null;
 		}
 		const [, guildId, channelId, thread] = match;
-		const channelUrl = `https://discord.com/channels/${encodeURIComponent(guildId)}/${encodeURIComponent(channelId)}`;
+		const channelUrl = `https://discord.com/channels/${guildId}/${channelId}`;
 		return {
 			channel: { platform: "discord", channelId },
 			// The thread's first post lies in the parent channel, under the thread's own ID.
-			url:
-				thread === undefined
-					? channelUrl
-					: `${channelUrl}/${encodeURIComponent(thread)}`,
+			url: thread === undefined ? channelUrl : `${channelUrl}/${thread}`,
 		};
 	},
 
@@ -100,7 +97,7 @@ export const discordPlatform: ChatPlatform = {
 		}
 		const [, guildId, channelId, thread] = match;
 		// Replies the agent posts live in the thread, which Discord addresses as a channel of its own.
-		return `https://discord.com/channels/${encodeURIComponent(guildId)}/${encodeURIComponent(thread ?? channelId)}/${encodeURIComponent(messageId)}`;
+		return `https://discord.com/channels/${guildId}/${thread ?? channelId}/${encodeURIComponent(messageId)}`;
 	},
 
 	mention(userId) {

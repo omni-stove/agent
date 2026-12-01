@@ -123,7 +123,9 @@ describe("discordPlatform", () => {
 		expect(
 			discordPlatform.mentionedUserId("<@&1700000000000000000>"),
 		).toBeNull();
-		expect(discordPlatform.mentionedUserId("<#1700000000000000000>")).toBeNull();
+		expect(
+			discordPlatform.mentionedUserId("<#1700000000000000000>"),
+		).toBeNull();
 		expect(discordPlatform.mentionedUserId("1700000000000000000")).toBeNull();
 		expect(discordPlatform.mentionedUserId("@taro")).toBeNull();
 	});
@@ -194,9 +196,7 @@ describe("discordPlatform.verifyWebhook", () => {
 	});
 
 	it("Gateway から転送されたイベントは、bot token が一致するときだけ通す", async () => {
-		const body = new TextEncoder().encode(
-			'{"type":"GATEWAY_MESSAGE_CREATE"}',
-		);
+		const body = new TextEncoder().encode('{"type":"GATEWAY_MESSAGE_CREATE"}');
 		expect(
 			await discordPlatform.verifyWebhook(
 				{ headers: new Headers({ [GATEWAY_TOKEN_HEADER]: "bot-token" }), body },
@@ -227,10 +227,12 @@ describe("discordPlatform.fileDownloader", () => {
 		"https://files.slack.com/files-pri/T1-F1/receipt.png",
 	])("Discord の CDN 以外の URL (%s) は取りに行かずに断る", async (url) => {
 		const fetcher = vi.spyOn(globalThis, "fetch");
-		const failure = discordPlatform.fileDownloader(env)?.download(
-			{ name: "receipt.png", mimeType: "image/png", size: 4, url },
-			{ maxBytes: 100, accept: () => true },
-		);
+		const failure = discordPlatform
+			.fileDownloader(env)
+			?.download(
+				{ name: "receipt.png", mimeType: "image/png", size: 4, url },
+				{ maxBytes: 100, accept: () => true },
+			);
 		await expect(failure).rejects.toBeInstanceOf(ThreadFileError);
 		await expect(failure).rejects.toMatchObject({ kind: "unsupported_url" });
 		expect(fetcher).not.toHaveBeenCalled();

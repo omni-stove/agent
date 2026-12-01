@@ -88,6 +88,11 @@ export interface Env extends CloudflareBindings {
 	RAKUTEN_APPLICATION_ID?: string;
 	/** Access key of the Rakuten app in `RAKUTEN_APPLICATION_ID`. */
 	RAKUTEN_ACCESS_KEY?: string;
+	/**
+	 * API key of ホットペッパーグルメ Webサービス, with which `search_restaurants` looks up restaurants. Unset means
+	 * `search_restaurants` answers that Hot Pepper is not set up.
+	 */
+	HOTPEPPER_API_KEY?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */
@@ -288,6 +293,16 @@ export interface GitHubOperations {
 		repo: RepoName;
 		pull: number;
 	}): Promise<OpenPullRequest | null>;
+	/**
+	 * Returns up to `limit` pull requests of `repo` merged at or after `since` and before `until` (Unix epoch
+	 * milliseconds), earliest merged first, and how many were merged in that window in all.
+	 */
+	listMergedPullRequests(input: {
+		repo: RepoName;
+		since: number;
+		until: number;
+		limit: number;
+	}): Promise<{ pulls: MergedPullRequest[]; totalCount: number }>;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
@@ -372,6 +387,18 @@ export interface PullRequestRef {
 /** A merged pull request, as read by {@link GitHubOperations.listMergedPullRequestsClosing}. */
 export interface MergedPullRequestRef extends PullRequestRef {
 	/** When it was merged, in Unix epoch milliseconds. */
+	mergedAt: number;
+}
+
+/** A merged pull request as read by {@link GitHubOperations.listMergedPullRequests}. */
+export interface MergedPullRequest {
+	repo: RepoName;
+	number: number;
+	title: string;
+	url: string;
+	/** `null` for a deleted account. */
+	author: string | null;
+	/** Unix epoch milliseconds. */
 	mergedAt: number;
 }
 

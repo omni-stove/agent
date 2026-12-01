@@ -2,6 +2,7 @@ import { Actions, Button, Card, type CardElement, CardText } from "chat";
 import { mention } from "../questions/card";
 import type {
 	ChatUser,
+	MergedPullRequest,
 	OpenPullRequest,
 	PullRequestsPost,
 	RepoName,
@@ -51,6 +52,55 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 	}
 	children.push(...refixParts(sorted.filter(canRefix).slice(0, MAX_BUTTONS)));
 	return Card({ title, children }) as CardElement;
+}
+
+/**
+ * What {@link mergedPullRequestsCard} shows: the pull requests of `repo` merged from `since` until `until` (Unix
+ * epoch milliseconds), and how many were merged in all.
+ */
+export interface MergedPullRequestsPost {
+	repo: RepoName;
+	period: "daily" | "weekly";
+	since: number;
+	until: number;
+	pulls: MergedPullRequest[];
+	totalCount: number;
+}
+
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+/**
+ * Builds the card summing up what was merged into a repo in a window: the window in JST, then one line per pull
+ * request in the order merged, with its number, title, author and link. The titles are the summary; no model reads
+ * the pull requests. Posted by `postMergedPullRequests`.
+ */
+export function mergedPullRequestsCard(
+	post: MergedPullRequestsPost,
+): CardElement {
+	const label = post.period === "weekly" ? "今週の merge" : "前回からの merge";
+	const children = [
+		CardText(`${jstLabel(post.since)} 〜 ${jstLabel(post.until)}`),
+		...post.pulls.map((pull) => {
+			const author = pull.author === null ? "" : `（${pull.author}）`;
+			return CardText(`#${pull.number} ${pull.title}${author} ${pull.url}`);
+		}),
+	];
+	const left = post.totalCount - post.pulls.length;
+	if (left > 0) {
+		children.push(CardText(`ほか ${left} 件は省きました`));
+	}
+	return Card({
+		title: `${post.repo} の${label}（${post.totalCount} 件）`,
+		children,
+	}) as CardElement;
+}
+
+// Workers run in UTC, so the JST fields are read from a shifted instant's UTC fields.
+function jstLabel(at: number): string {
+	const jst = new Date(at + JST_OFFSET_MS);
+	const minutes = String(jst.getUTCMinutes()).padStart(2, "0");
+	return `${jst.getUTCMonth() + 1}/${jst.getUTCDate()}（${WEEKDAYS[jst.getUTCDay()]}）${jst.getUTCHours()}:${minutes}`;
 }
 
 /**

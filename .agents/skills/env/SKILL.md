@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -45,6 +45,10 @@ Rakuten (`RAKUTEN_APPLICATION_ID` / `RAKUTEN_ACCESS_KEY`)
 
 - An app registered on Rakuten Developers (https://webservice.rakuten.co.jp/), whose アプリ情報 shows both keys.
 - If the app lists allowed websites, add `<origin>`: the agent sends `<origin>/` as `Referer` when it knows the origin.
+
+Hot Pepper (`HOTPEPPER_API_KEY`)
+
+- Sign up for ホットペッパーグルメ Webサービス (https://webservice.recruit.co.jp/) with an email address; the API key comes by mail.
 
 Figma (`FIGMA_TOKEN`)
 

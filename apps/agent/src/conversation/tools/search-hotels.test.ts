@@ -99,7 +99,11 @@ describe("search_hotels", () => {
 			status: "found",
 			area: "東京都 > 東京23区内 > 新宿・中野・荻窪・四谷",
 			total_hotels: 42,
-			credit: RAKUTEN_CREDIT,
+			reply: [
+				"- **ホテル西新宿** 【素泊まり】シンプルステイ（食事なし）合計 22,000円 [予約ページ](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=74944&f_flg=PLAN&f_camp_id=5123457&f_syu=stw)",
+				"- **新宿ゲストハウス** 2食付きプラン（朝食・夕食付き）合計 26,000円 [予約ページ](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=180001&f_flg=PLAN&f_camp_id=77)",
+				RAKUTEN_CREDIT,
+			].join("\n"),
 			hotels: [
 				{
 					name: "ホテル西新宿",
@@ -282,7 +286,7 @@ describe("search_hotels", () => {
 			area: "東京都 > 東京23区内 > 新宿・中野・荻窪・四谷",
 			hotels: [],
 			total_hotels: 0,
-			credit: RAKUTEN_CREDIT,
+			reply: `空室のある宿は見つかりませんでした。日程・場所・予算を変えて探せます\n${RAKUTEN_CREDIT}`,
 		});
 	});
 
