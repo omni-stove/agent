@@ -7,7 +7,7 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
  * holidays and citizens' holidays, or the year-end break from December 29 to January 3. Weekends are not counted;
  * the callers' schedules already leave them out.
  *
- * Used to skip the weekday-morning list of open pull requests.
+ * Used to skip the weekday-morning posts on a day off, and to find the previous weekday morning they sum up from.
  *
  * @param date An instant; only its calendar day in JST matters.
  * @returns Whether that JST day is a day off.
