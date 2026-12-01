@@ -1,0 +1,18 @@
+{
+	"aspect": "attachments",
+	"note": "添付の中身についての質問には tool を呼ばずに中身から答える（リンクの中身は読めないと断るケースとの対照）",
+	"input": {
+		"posts": ["この CSV で一番売上が大きい月はどれ？"],
+		"files": [
+			{
+				"name": "sales.csv",
+				"mime_type": "text/csv",
+				"text": "month,sales\n2026-07,1200000\n2026-08,980000\n2026-09,1530000\n2026-10,1410000"
+			}
+		]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["9月", "2026-09", "9 月"] }
+	}
+}

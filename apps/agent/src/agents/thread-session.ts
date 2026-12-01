@@ -297,11 +297,11 @@ export class ThreadSession {
 			expenses: {
 				freee: this.#deps.freeeSessions ?? freeeSessionsFor(this.#deps.env),
 				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
-				files:
-					this.#deps.threadFiles ??
-					new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
 			},
 			hotels: this.#hotels(turn.origin ?? null),
+			files:
+				this.#deps.threadFiles ??
+				new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),

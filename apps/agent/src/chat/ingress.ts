@@ -697,7 +697,8 @@ function authorRuns(
 
 /**
  * Returns the image and file attachments of `post` as plain data. The Chat SDK's `fetchData` is left behind
- * because the turn crosses a Durable Object RPC, which cannot carry functions; a tool downloads from `url`.
+ * because the turn crosses a Durable Object RPC, which cannot carry functions; the conversation downloads from
+ * `url`.
  */
 function threadFiles(post: ChatMessage): ThreadFile[] {
 	return (post.attachments ?? []).flatMap((attachment): ThreadFile[] => {

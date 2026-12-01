@@ -14,8 +14,10 @@ import type {
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
+import { attachmentSnapshot } from "../attachments";
 import { ToolError } from "../errors";
 import type { RequestDirectory, ThreadDirectory } from "../thread-directory";
+import type { ThreadFileDownloader } from "./create-freee-expense";
 import { findRelatedRequests, type RelatedRequest } from "./related-requests";
 
 /** The input of `propose_plan`, as the model sends it. */
@@ -24,6 +26,8 @@ export interface ProposePlanInput {
 	delegate_all: boolean;
 	/** Links to materials for the planner, as the user wrote them; omitted or empty when there are none. */
 	reference_urls?: string[];
+	/** The numbers (from 1) of the turn's files to give the planner; omitted or empty when there are none. */
+	reference_files?: number[];
 	/**
 	 * Whether the related requests a previous call returned were already weighed, so the request is filed without
 	 * looking for them again.
@@ -62,6 +66,9 @@ export interface ProposePlanHeld {
 const MAX_TITLE_LENGTH = 256;
 // Each material is read in full while the user waits for the reply; more than this belongs in a follow-up.
 const MAX_REFERENCES = 5;
+/** The issue body of a request made only of attached files, which the planner reads as materials. */
+const FILES_ONLY_REQUEST =
+	"依頼の内容は、判断材料に足した Slack の添付ファイルにあります。";
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**
@@ -73,8 +80,9 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
  *
- * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, so an
- * unreadable one stops the request with its reason. They are then registered on the issue before the
+ * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, and the
+ * turn's files named in `reference_files` downloaded, so an unreadable one stops the request with its reason. A
+ * request whose posts have no text but whose files are given is filed with a body that points at them. They are then registered on the issue before the
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
@@ -96,6 +104,7 @@ export function proposePlanTool(deps: {
 	directory: ThreadDirectory;
 	reader: ReferenceReader;
 	ledger: ReferenceLedger;
+	files: ThreadFileDownloader;
 	repo: RepoName;
 	threadId: string;
 	threadUrl: string;
@@ -112,7 +121,8 @@ export function proposePlanTool(deps: {
 			"instead. The issue body is the user's posts as written, so pass only a short title. Set delegate_all to",
 			"true only when the user explicitly leaves every decision to the agent (e.g. 「全部任せて」「判断はお任せ」).",
 			"Put every link the user gives as material for the request (a Slack thread, a Notion page or database, or",
-			"a Google Docs, Sheets, Slides or Drive file) in reference_urls; they are read before the issue is filed.",
+			"a Google Docs, Sheets, Slides or Drive file) in reference_urls, and the numbers of the files in <files>",
+			"that bear on it in reference_files; they are read before the issue is filed.",
 			"While other threads have recent requests on the repository, it files nothing and returns them as",
 			"`related` (filed: false), with where each stands. Once filed (filed: true), post `reply` as it is.",
 		].join(" "),
@@ -135,6 +145,12 @@ export function proposePlanTool(deps: {
 					description:
 						"Links to materials for the request, exactly as they appear in the posts. Omit when there are none.",
 				},
+				reference_files: {
+					type: "array",
+					items: { type: "integer" },
+					description:
+						"The numbers in <files> of the attached files that are material for the request. Omit when there are none.",
+				},
 				related_checked: {
 					type: "boolean",
 					description:
@@ -155,10 +171,13 @@ export function proposePlanTool(deps: {
 			if (title === "") {
 				throw new ToolError("Issue のタイトルが空です");
 			}
-			const request = deps.posts
+			const fileNumbers = referenceFiles(input.reference_files);
+			const written = deps.posts
 				.map((post) => post.trim())
 				.filter((post) => post !== "")
 				.join("\n\n");
+			const request =
+				written === "" && fileNumbers.length > 0 ? FILES_ONLY_REQUEST : written;
 			if (request === "") {
 				throw new ToolError("依頼の文が空です");
 			}
@@ -167,7 +186,7 @@ export function proposePlanTool(deps: {
 				throw new ToolError(actor.reason);
 			}
 			const urls = referenceUrls(input.reference_urls);
-			if (urls.length > MAX_REFERENCES) {
+			if (urls.length + fileNumbers.length > MAX_REFERENCES) {
 				throw new ToolError(
 					`一度に渡せる資料は ${MAX_REFERENCES} 件までです。残りは依頼の後に送ってください`,
 				);
@@ -197,6 +216,11 @@ export function proposePlanTool(deps: {
 			const snapshots: ReferenceSnapshot[] = [];
 			for (const url of urls) {
 				snapshots.push(await deps.reader.read(url, context.user));
+			}
+			for (const number of fileNumbers) {
+				snapshots.push(
+					await attachmentSnapshot(deps.files, context.files, number),
+				);
 			}
 			const delegateAll = input.delegate_all === true;
 			const opened = deps.store.openRequest({
@@ -271,6 +295,18 @@ export function proposePlanTool(deps: {
 			};
 		},
 	};
+}
+
+/** Reads `reference_files` as the model sent it and returns the numbers without duplicates, in order. */
+function referenceFiles(value: unknown): number[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	return [
+		...new Set(
+			value.filter((number): number is number => Number.isInteger(number)),
+		),
+	];
 }
 
 function referenceUrls(value: unknown): string[] {

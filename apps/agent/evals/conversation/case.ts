@@ -122,8 +122,21 @@ export interface CaseInput {
 	 * (`agent`). Defaults to none.
 	 */
 	history?: { role: "user" | "agent"; text: string }[];
-	/** The posts of the turn, oldest first. */
+	/** The posts of the turn, oldest first. Only a turn with `files` may have no text. */
 	posts: string[];
+	/**
+	 * Text files attached to the posts, as the model is shown them (numbered from 1). Defaults to none. Only text,
+	 * so that a case stays a JSON file; images and PDFs take the same path in the conversation.
+	 */
+	files?: CaseFile[];
+}
+
+/** A text file attached to a case's posts. */
+export interface CaseFile {
+	name: string;
+	/** A text MIME type such as `text/plain` or `text/csv`. */
+	mime_type: string;
+	text: string;
 }
 
 /**
@@ -253,12 +266,35 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	if (!isObject(input)) {
 		return fail("input がありません");
 	}
+	const files = input.files;
+	if (
+		files !== undefined &&
+		!(
+			Array.isArray(files) &&
+			files.length > 0 &&
+			files.every(
+				(file) =>
+					isObject(file) &&
+					typeof file.name === "string" &&
+					file.name.trim() !== "" &&
+					typeof file.mime_type === "string" &&
+					file.mime_type.startsWith("text/") &&
+					typeof file.text === "string",
+			)
+		)
+	) {
+		return fail(
+			"input.files は name・mime_type（text/…）・text を持つ要素の配列にしてください",
+		);
+	}
 	if (
 		!Array.isArray(input.posts) ||
-		input.posts.length === 0 ||
+		(input.posts.length === 0 && files === undefined) ||
 		!input.posts.every((post) => typeof post === "string" && post.trim())
 	) {
-		return fail("input.posts は空でない文字列の配列にしてください");
+		return fail(
+			"input.posts は空でない文字列の配列にしてください（files があるときだけ空にできます）",
+		);
 	}
 	if (
 		input.history !== undefined &&
