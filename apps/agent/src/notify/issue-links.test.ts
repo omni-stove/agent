@@ -2,17 +2,23 @@ import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import type { PlannerResult, PlannerWebhook } from "../planner/types";
-import { D1IssueThreadLookup, filedIssueLinks } from "./issue-links";
+import {
+	D1IssueThreadLookup,
+	D1ManualIssueWatch,
+	filedIssueLinks,
+} from "./issue-links";
 
 const THREAD = "slack:C1:1.0";
 const OTHER_THREAD = "slack:C1:2.0";
 
 let sqlite: DatabaseSync;
+let db: D1Database;
 let lookup: D1IssueThreadLookup;
 
 beforeEach(() => {
 	const d1 = fakeD1();
 	sqlite = d1.sqlite;
+	db = d1.db;
 	lookup = new D1IssueThreadLookup(d1.db, () => 0);
 	const insert = sqlite.prepare(
 		"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES (?, 'omni-stove/agent', ?, 0, 0)",
@@ -92,6 +98,37 @@ describe("D1IssueThreadLookup", () => {
 		expect(
 			await lookup.children({ repo: "omni-stove/agent", parentIssueNumber: 3 }),
 		).toEqual([]);
+	});
+
+	it("unlink はその親に紐付いた Issue だけを外し、manual の見張りからも外す", async () => {
+		await lookup.link({
+			threadId: THREAD,
+			repo: "omni-stove/agent",
+			parentIssueNumber: 3,
+			issues: [
+				{ issueNumber: 4, kind: "child" },
+				{ issueNumber: 5, kind: "manual" },
+			],
+		});
+		await lookup.unlink({
+			repo: "Omni-Stove/Agent",
+			parentIssueNumber: 3,
+			issueNumber: 5,
+		});
+		await lookup.unlink({
+			repo: "omni-stove/agent",
+			parentIssueNumber: 8,
+			issueNumber: 4,
+		});
+		expect(
+			await lookup.find({ repo: "omni-stove/agent", issueNumber: 5 }),
+		).toBeNull();
+		const children = await lookup.children({
+			repo: "omni-stove/agent",
+			parentIssueNumber: 3,
+		});
+		expect(children.map((child) => child.issueNumber)).toEqual([4]);
+		expect(await new D1ManualIssueWatch(db).unsettled()).toEqual([]);
 	});
 
 	it("1件でも書けなければ、どれも紐付けない", async () => {

@@ -3,6 +3,7 @@ import type {
 	IssueKind,
 	IssueThreadLink,
 	IssueThreadLookup,
+	IssueUnlinker,
 	ManualIssueWatch,
 	RepoName,
 } from "../types";
@@ -15,8 +16,8 @@ interface LinkRow {
 	kind: string;
 }
 
-/** {@link IssueThreadLookup} over D1's `issue_links` and `threads` (migrations/). */
-export class D1IssueThreadLookup implements IssueThreadLookup {
+/** {@link IssueThreadLookup} and {@link IssueUnlinker} over D1's `issue_links` and `threads` (migrations/). */
+export class D1IssueThreadLookup implements IssueThreadLookup, IssueUnlinker {
 	readonly #db: D1Database;
 	readonly #now: () => number;
 
@@ -97,6 +98,19 @@ export class D1IssueThreadLookup implements IssueThreadLookup {
 			.bind(input.repo, input.parentIssueNumber)
 			.all<LinkRow>();
 		return results.map(toLink);
+	}
+
+	async unlink(input: {
+		repo: RepoName;
+		parentIssueNumber: number;
+		issueNumber: number;
+	}): Promise<void> {
+		await this.#db
+			.prepare(
+				"DELETE FROM issue_links WHERE repo = ?1 AND issue_number = ?2 AND parent_issue_number = ?3",
+			)
+			.bind(input.repo, input.issueNumber, input.parentIssueNumber)
+			.run();
 	}
 }
 

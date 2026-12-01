@@ -306,6 +306,8 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 - **会話 agent**: Cloudflare Agent。チャット（Chat SDK 経由）のイベントと GitHub / CI の webhook で起き、DB とスレッドから状況を組み立て直して tool を呼ぶ
   - tool: `fetch_reference` / `propose_plan`（親 Issue を作り、`planning` ラベルで planner を起動）/
     `answer_question`（自由入力の回答を記録し、親 Issue にコメントして `planning` を付け直す。そろっていれば planner がそのまま起票する）/
+    `replan`（理由を親 Issue にコメントして planner を走らせ直す。起票済みは子が manual だけのときに限り、manual を取り下げて最初から計画させる）/
+    `cancel_request`（計画中・回答待ちの依頼を取り消し、親 Issue を not_planned で閉じる）/
     `read_tree`（親子ツリーと PR / CI の状態）/ `label` / `comment` / `retry` /
     `create_file` / `propose_edit` / `apply_edit` / `revert_edit` / `list_files`
 - **planner**: `.github` に置く workflow（`actions/agent-run` の上）。親 Issue の `planning` ラベルで起動し、
