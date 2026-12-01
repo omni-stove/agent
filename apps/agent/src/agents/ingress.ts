@@ -337,6 +337,7 @@ export class IngressAgent extends Agent<Env> {
 			},
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,
+			env: this.env,
 			refix: (input) =>
 				refixPullRequest(
 					{
