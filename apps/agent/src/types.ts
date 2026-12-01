@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { BookingPost } from "./bookings/card";
 import type { PlannerResult } from "./planner/types";
 import type {
 	CiGateResult,
@@ -973,6 +974,9 @@ export interface ScreenshotsPost {
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
+ * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
+ *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with
+ *   `ThreadSession.rememberBookingCard`.
  */
 export type ThreadPost =
 	| { kind: "markdown"; text: string }
@@ -980,7 +984,8 @@ export type ThreadPost =
 	| { kind: "decision"; decision: DecisionRecord }
 	| { kind: "handover"; handover: HandoverRecord }
 	| PullRequestsPost
-	| ScreenshotsPost;
+	| ScreenshotsPost
+	| BookingPost;
 
 /**
  * The open pull requests of a repo as `list_pull_requests` read them, posted as `pullRequestsCard(post)`, which

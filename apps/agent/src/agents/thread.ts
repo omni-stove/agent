@@ -1,4 +1,6 @@
 import { Agent, getAgentByName } from "agents";
+import type { BookingActionPayload } from "../bookings/card";
+import type { BookingOutcome } from "../bookings/desk";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
@@ -29,7 +31,7 @@ const REMINDER_CALLBACK = "sendReminder";
 
 /**
  * The Agent that holds one chat thread's state: its requests, the planner's questions, the workflows' decisions,
- * the handovers and what has been told of its runs (see {@link migrateThreadSchema} for the tables).
+ * the handovers, what has been told of its runs and its bookings (see {@link migrateThreadSchema} for the tables).
  *
  * It runs as a sub-agent of `IngressAgent`, named by the Chat SDK thread ID, and is reached only through it; it
  * has no binding of its own and must stay exported from the Worker entry. The schema is migrated on start,
@@ -73,6 +75,20 @@ export class ThreadAgent extends Agent<Env> {
 	/** See {@link ThreadSession.rememberHandoverCard}. */
 	rememberHandoverCard(handoverId: number, messageId: string): void {
 		this.#threadSession().rememberHandoverCard(handoverId, messageId);
+	}
+
+	/** See {@link ThreadSession.rememberBookingCard}. */
+	rememberBookingCard(bookingId: string, messageId: string): void {
+		this.#threadSession().rememberBookingCard(bookingId, messageId);
+	}
+
+	/** See {@link ThreadSession.pressBookingButton}. */
+	pressBookingButton(
+		payload: BookingActionPayload,
+		user: ChatUser,
+		origin: string | null,
+	): Promise<BookingOutcome> {
+		return this.#threadSession().pressBookingButton(payload, user, origin);
 	}
 
 	/** See {@link ThreadSession.pressQuestionButton}. */

@@ -1,8 +1,26 @@
+import type { ErrandService } from "@agent/errand-contract";
+import type { BookingActionPayload } from "../bookings/card";
+import {
+	type BookingCalendar,
+	BookingDesk,
+	type BookingDeskDeps,
+	type BookingMailbox,
+	type BookingOutcome,
+	type BookingScreenshots,
+} from "../bookings/desk";
+import {
+	type BookingGoogleLinks,
+	bookingGoogleGrants,
+	bookingGoogleLinksFor,
+} from "../bookings/google";
+import { R2BookingScreenshots } from "../bookings/screenshots";
+import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
 import { SlackFileDownloader } from "../chat/files";
 import {
 	anthropicMessages,
 	Conversation,
+	type ConversationBookings,
 	type ConversationReply,
 	type ConversationTurn,
 	type MessagesClient,
@@ -18,6 +36,7 @@ import type {
 	FreeeSessions,
 	ThreadFileDownloader,
 } from "../conversation/tools/create-freee-expense";
+import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -33,6 +52,9 @@ import {
 	freeeCredentialsFor,
 } from "../freee/credentials";
 import { gitHubClientFor } from "../github/client";
+import { googleCalendarFor } from "../google/calendar";
+import { googleCalendarEventsFor } from "../google/calendar-events";
+import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
@@ -147,6 +169,21 @@ export interface ThreadSessionDeps {
 	events?: RequestEventLog;
 	/** Where the conversation's token usage is recorded; defaults to D1's `llm_usage` (`usageLedgerFor`). */
 	usageLedger?: UsageLedger;
+	/** The errand Worker that searches and books on restaurant sites; defaults to the `ERRAND` Service Binding. */
+	errand?: ErrandService;
+	/**
+	 * Keeps errand's screenshots for the booking cards, as URLs on `origin` (the Worker's public origin, `null`
+	 * while it is not known); defaults to the `SNAPSHOTS` bucket ({@link R2BookingScreenshots}).
+	 */
+	bookingScreenshots?: (origin: string | null) => BookingScreenshots;
+	/** The requester's Gmail, searched for a booking's confirmation mail; defaults to `googleGmailFor(env)`. */
+	mailbox?: BookingMailbox;
+	/** The requester's calendar, which a booking is added to; defaults to `googleCalendarEventsFor(env)`. */
+	calendarEvents?: BookingCalendar;
+	/** The requester's free/busy, which free slots are checked against; defaults to `googleCalendarFor(env)`. */
+	freeBusy?: SlotCalendar;
+	/** The users' Google links, for the email to book with and the scopes; defaults to D1's `google_links`. */
+	googleLinks?: BookingGoogleLinks;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -154,7 +191,7 @@ export interface ThreadSessionDeps {
 /**
  * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
  * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
- * decision and handover cards, and the reminders about unanswered cards.
+ * decision, handover and booking cards, and the reminders about unanswered cards.
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -166,11 +203,13 @@ export class ThreadSession {
 	readonly #decisions: DecisionStore;
 	readonly #handovers: HandoverStore;
 	readonly #reports: ProgressReports;
+	readonly #bookings: BookingStore;
 	readonly #history: ThreadHistory;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
 	#events: RequestEventLog | undefined;
+	#googleLinks: BookingGoogleLinks | undefined;
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
@@ -178,6 +217,7 @@ export class ThreadSession {
 		this.#decisions = new DecisionStore(deps.run, deps.now);
 		this.#handovers = new HandoverStore(deps.run, deps.now);
 		this.#reports = new ProgressReports(deps.run, deps.now);
+		this.#bookings = new BookingStore(deps.run, deps.now);
 		this.#history = new ThreadHistory(deps.run, deps.now);
 	}
 
@@ -259,6 +299,7 @@ export class ThreadSession {
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
+			bookings: this.#conversationBookings(turn.origin ?? null),
 			now: this.#deps.now,
 		}).reply({
 			...turn,
@@ -350,6 +391,30 @@ export class ThreadSession {
 	/** Remembers `messageId` as the card of handover `handoverId` (see `HandoverStore.rememberCard`). */
 	rememberHandoverCard(handoverId: number, messageId: string): void {
 		this.#progressDesk().rememberCard(handoverId, messageId);
+	}
+
+	/**
+	 * Remembers `messageId` as the card of booking `bookingId`, so that the tools that act on the booking later
+	 * redraw that card rather than post another (see `BookingStore.rememberCard`).
+	 */
+	rememberBookingCard(bookingId: string, messageId: string): void {
+		this.#bookings.rememberCard(bookingId, messageId);
+	}
+
+	/**
+	 * Does what a pressed booking card button asks for (see `BookingDesk.press`): 「予約する」 has errand book it,
+	 * then searches the requester's Gmail for the confirmation mail and adds the booking to their calendar, as far
+	 * as their Google link allows. Pass it to `handleBookingAction`.
+	 *
+	 * @param origin The Worker's public origin, which the card's new screenshots are served from; `null` while it
+	 *   is not known, when the card keeps the screenshot it has.
+	 */
+	pressBookingButton(
+		payload: BookingActionPayload,
+		user: ChatUser,
+		origin: string | null,
+	): Promise<BookingOutcome> {
+		return new BookingDesk(this.#bookingDeskDeps(origin)).press(payload, user);
 	}
 
 	/**
@@ -598,6 +663,43 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			threadId: this.#deps.threadId,
 		});
+	}
+
+	#conversationBookings(origin: string | null): ConversationBookings {
+		const env = this.#deps.env;
+		return {
+			...this.#bookingDeskDeps(origin),
+			errand: this.#errand(),
+			googleAccounts: this.#googleLinksOf(),
+			slotCalendar: this.#deps.freeBusy ?? googleCalendarFor(env),
+		};
+	}
+
+	#bookingDeskDeps(origin: string | null): BookingDeskDeps {
+		const { env } = this.#deps;
+		return {
+			store: this.#bookings,
+			errand: this.#errand(),
+			screenshots:
+				this.#deps.bookingScreenshots?.(origin) ??
+				new R2BookingScreenshots({ bucket: env.SNAPSHOTS, origin }),
+			mailbox: this.#deps.mailbox ?? googleGmailFor(env),
+			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
+			grants: bookingGoogleGrants(this.#googleLinksOf()),
+		};
+	}
+
+	#errand(): ErrandService {
+		// The generated binding type wraps each method's result for RPC; the values are the contract's plain data.
+		return (
+			this.#deps.errand ?? (this.#deps.env.ERRAND as unknown as ErrandService)
+		);
+	}
+
+	#googleLinksOf(): BookingGoogleLinks {
+		this.#googleLinks ??=
+			this.#deps.googleLinks ?? bookingGoogleLinksFor(this.#deps.env);
+		return this.#googleLinks;
 	}
 
 	#eventLog(): RequestEventLog {

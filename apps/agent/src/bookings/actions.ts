@@ -3,6 +3,7 @@ import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 import {
 	type BookingActionPayload,
+	bookedReport,
 	bookingCard,
 	parseBookingAction,
 } from "./card";
@@ -26,7 +27,8 @@ export type PressBookingButton = (
  * No model is involved.
  *
  * A press by someone other than the requester, and a press on a booking no longer awaiting approval, are told only
- * to the presser.
+ * to the presser. A press that booked the booking is also reported to the thread ({@link bookedReport}), with the
+ * booking number and the calendar event's link.
  *
  * @returns `false` if the action is not a booking card's button, so the caller can route it elsewhere.
  */
@@ -54,14 +56,28 @@ export async function handleBookingAction(
 		await tell(outcome.reason);
 		return true;
 	}
-	await event.adapter.editMessage(
-		event.threadId,
-		event.messageId,
-		bookingCard(outcome.booking),
-	);
+	// The press has taken effect on the site by now, so a card that cannot be redrawn must not keep the thread
+	// from hearing how it went.
+	try {
+		await event.adapter.editMessage(
+			event.threadId,
+			event.messageId,
+			bookingCard(outcome.booking),
+		);
+	} catch (error) {
+		console.warn(
+			`could not redraw the booking card ${event.messageId} in ${event.threadId}`,
+			error,
+		);
+	}
 	if (outcome.kind === "closed") {
 		await tell(closedNotice(outcome.booking.status));
-	} else if (outcome.notice !== null) {
+		return true;
+	}
+	if (outcome.booking.status === "booked") {
+		await event.thread.post(bookedReport(outcome.booking));
+	}
+	if (outcome.notice !== null) {
 		await tell(outcome.notice);
 	}
 	return true;

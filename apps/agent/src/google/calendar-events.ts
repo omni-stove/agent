@@ -177,7 +177,7 @@ export class GoogleCalendarEvents {
 	async #token(user: ChatUser): Promise<string | null> {
 		try {
 			const link = await this.#links.find(user);
-			if (link === null || !grantsEvents(link.scopes)) {
+			if (link === null || !grantsCalendarEvents(link.scopes)) {
 				return null;
 			}
 			// `null` also when the user unlinked between reading the link and refreshing its token.
@@ -255,6 +255,7 @@ export function googleCalendarEventsFor(
 	});
 }
 
-function grantsEvents(scopes: string): boolean {
+/** Whether the space-separated `scopes` of a Google link include one that writes calendar events. */
+export function grantsCalendarEvents(scopes: string): boolean {
 	return scopes.split(/\s+/).some((scope) => EVENTS_SCOPES.has(scope));
 }

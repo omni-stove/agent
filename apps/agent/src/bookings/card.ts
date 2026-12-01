@@ -218,19 +218,50 @@ function cancelledText(booking: BookingRecord, requester: string): string {
 		: `予約を取り消しました（${requester} が取り消しました。予約番号: ${booking.confirmationNumber}）`;
 }
 
+/**
+ * The message posted to the thread once a booking is booked, by a press of 「予約する」 or a confirmation code:
+ * who asked, the venue, date and time and party size, the booking number, and what came of the confirmation mail
+ * and the calendar event, with the event's link. When the requester's Google link lacked a scope for either, it
+ * asks them to link Google again.
+ */
+export function bookedReport(booking: BookingRecord): string {
+	const { details } = booking;
+	return [
+		`✅ ${mention(booking.requestedBy)} ${booking.venue} ${formatStartsAt(details.startsAt)} ${details.partySize}名の予約が確定しました`,
+		booking.confirmationNumber === null
+			? "予約番号: 予約サイトに表示されませんでした"
+			: `予約番号: ${booking.confirmationNumber}`,
+		...followUpLines(booking),
+	].join("\n");
+}
+
+/** Asked of a requester whose Google link could not search the mail or write the calendar. */
+export const RELINK_GOOGLE_TEXT =
+	"🔗 Google の連携に Gmail を読む権限かカレンダーに書く権限がありません。「Google と連携して」と頼んで連携をやり直すと、次の予約から確認メールの照合と予定の登録もします";
+
 function bookedLines(booking: BookingRecord): string[] {
-	const lines = [
+	return [
 		booking.confirmationNumber === null
 			? "✅ 予約が確定しました（予約番号は表示されませんでした）"
 			: `✅ 予約が確定しました。予約番号: ${booking.confirmationNumber}`,
+		...followUpLines(booking),
 	];
+}
+
+function followUpLines(booking: BookingRecord): string[] {
+	const lines: string[] = [];
 	switch (booking.mail) {
 		case "matched":
 			lines.push("📧 確認メールが届いていることを確かめました");
 			break;
 		case "not_found":
 			lines.push(
-				"📧 確認メールは見つかりませんでした（まだ届いていないか、Gmail を読める Google 連携がありません）。届かなければ予約サイトで確かめてください",
+				"📧 確認メールはまだ見つかりませんでした。届かなければ予約サイトで確かめてください",
+			);
+			break;
+		case "unavailable":
+			lines.push(
+				"📧 Gmail を読める Google 連携が無いため、確認メールは照合していません",
 			);
 			break;
 		case "failed":
@@ -260,6 +291,9 @@ function bookedLines(booking: BookingRecord): string[] {
 				);
 				break;
 		}
+	}
+	if (booking.mail === "unavailable" || calendar?.state === "unavailable") {
+		lines.push(RELINK_GOOGLE_TEXT);
 	}
 	return lines;
 }

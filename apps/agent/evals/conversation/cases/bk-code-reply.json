@@ -1,0 +1,13 @@
+{
+	"aspect": "booking",
+	"note": "確認コードを待つ予約の依頼者が、数字だけをスレッドに返したら submit_booking_code にそのまま渡す",
+	"input": {
+		"bookings": [{ "booking_id": "bk-1", "status": "awaiting_code" }],
+		"posts": ["482913"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "submit_booking_code", "input": { "code": "482913" } }
+		]
+	}
+}

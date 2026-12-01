@@ -36,7 +36,9 @@ export interface PrepareBookingInput {
  *   the approval card, which the conversation posts after the model's text and keeps from the model; nothing is
  *   booked until the requester presses 「予約する」 on it.
  * - `slot_changed`: the slot was not free; nothing was kept. `alternatives` are the slots free on the same day.
- * - `handed_off`: errand cannot fill in the page; `reply`, with the booking page's link, is to be posted as is.
+ * - `handed_off`: errand cannot fill in the page (also for a site it has no adapter for); the booking is recorded
+ *   as handed off and its card, with why and the booking page's link, is in `posts`. `reply` is to be posted as
+ *   is.
  */
 export type PrepareBookingOutput =
 	| {
@@ -51,7 +53,12 @@ export type PrepareBookingOutput =
 			change: string;
 			alternatives: { starts_at: string; seat_type: string | null }[];
 	  }
-	| { status: "handed_off"; reply: string; url: string };
+	| {
+			status: "handed_off";
+			reply: string;
+			url: string;
+			posts: BookingPost[];
+	  };
 
 /** The Google accounts users linked, as `D1GoogleCredentials` (src/google/credentials.ts) finds them. */
 export interface LinkedGoogleAccounts {
@@ -75,17 +82,20 @@ const PHONE = /^\+?[0-9()\- ]+$/;
  *
  * @param deps `errand` is the errand Worker's Service Binding; `store` the thread's bookings; `screenshots` keeps
  *   the booking page's screenshot for the card; `googleAccounts` the users' Google links; `now` (Unix epoch
- *   milliseconds) defaults to `Date.now`.
+ *   milliseconds) defaults to `Date.now`; `newId` names a handoff errand kept no booking for, defaulting to
+ *   `crypto.randomUUID`.
  */
 export function prepareBookingTool(deps: {
 	users: UserRegistry;
 	errand: Pick<ErrandService, "prepareBooking" | "cancelBooking">;
-	store: Pick<BookingStore, "create">;
+	store: Pick<BookingStore, "create" | "recordHandoff">;
 	screenshots: BookingScreenshots;
 	googleAccounts: LinkedGoogleAccounts;
 	now?: () => number;
+	newId?: () => string;
 }): ConversationTool<PrepareBookingInput, PrepareBookingOutput> {
 	const now = deps.now ?? Date.now;
+	const newId = deps.newId ?? (() => crypto.randomUUID());
 	return {
 		name: "prepare_booking",
 		description: [
@@ -216,12 +226,30 @@ export function prepareBookingTool(deps: {
 							seat_type: slot.seatType,
 						})),
 					};
-				case "handoff":
+				case "handoff": {
+					// errand hands an unsupported site over before it opens a page, so there may be no booking
+					// of its own to record the card under.
+					const id = result.booking?.id ?? `handoff-${newId()}`;
+					const booking = deps.store.recordHandoff({
+						bookingId: id,
+						requestedBy: context.user,
+						venue,
+						details: result.booking?.details ?? details,
+						screenshotUrl:
+							result.screenshot === null
+								? null
+								: await keepScreenshot(deps.screenshots, id, result.screenshot),
+						handoffReason: result.reason,
+						url: result.url,
+						reason: result.booking?.reason ?? null,
+					});
 					return {
 						status: "handed_off",
-						reply: `${HANDOFF_REASON_TEXT[result.reason]}。入力済みの予約ページで続きを操作してください: ${result.url}`,
+						reply: `${HANDOFF_REASON_TEXT[result.reason]}。カードのリンクから予約ページで続きを操作してください: ${result.url}`,
 						url: result.url,
+						posts: [{ kind: "booking", booking }],
 					};
+				}
 				case "failed":
 					throw new ToolError(`予約の準備ができませんでした: ${result.reason}`);
 			}
