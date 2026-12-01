@@ -159,9 +159,9 @@ describe("search_hotels", () => {
 
 		expect(env.rakuten.calls("GetAreaClass")).toHaveLength(1);
 		expect(
-			env.rakuten.calls("VacantHotelSearch")[1].searchParams.get(
-				"smallClassCode",
-			),
+			env.rakuten
+				.calls("VacantHotelSearch")[1]
+				.searchParams.get("smallClassCode"),
 		).toBe("nahashi");
 	});
 

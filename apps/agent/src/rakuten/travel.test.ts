@@ -62,9 +62,7 @@ describe("parseAreaClasses", () => {
 			detailClassCode: "F",
 			leaf: true,
 		});
-		expect(
-			areas.map((area) => [area.names.join("/"), area.leaf]),
-		).toEqual([
+		expect(areas.map((area) => [area.names.join("/"), area.leaf])).toEqual([
 			["北海道", false],
 			["北海道/札幌", false],
 			["北海道/札幌/札幌駅・大通公園・すすきの", true],
