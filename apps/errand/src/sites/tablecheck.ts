@@ -552,25 +552,10 @@ export class TableCheckAdapter implements SiteAdapter {
 			return { kind: "too_many" };
 		}
 		const party = page.locator(reserve.partySize).first();
-		const before = await timeSignature(page);
-		let changed = false;
-		if ((await party.inputValue()) !== String(partySize)) {
-			await party.selectOption(String(partySize));
-			changed = true;
-		}
-		const dateField = await this.#required(
-			page,
-			reserve.date,
-			step,
-			"日付の入力欄",
-		);
-		if ((await dateField.inputValue()) !== date) {
-			await dateField.fill(date);
-			await dateField.dispatchEvent("change");
-			changed = true;
-		}
-		await page.waitForLoadState("networkidle");
-		if (changed) {
+		// Each change is waited for on its own: a redraw from the party size would otherwise end the
+		// wait before the date's redraw, leaving the times of the old date.
+		const awaitRedraw = async (before: string): Promise<void> => {
+			await page.waitForLoadState("networkidle");
 			// The time select drawn for the old conditions stays in the DOM until the page redraws, and
 			// networkidle returns at once when the page was idle before. The new times may equal the old
 			// ones, so a timeout here is not an error.
@@ -580,6 +565,23 @@ export class TableCheckAdapter implements SiteAdapter {
 					setTimeout(resolve, this.#timing.pollMs),
 				);
 			}
+		};
+		if ((await party.inputValue()) !== String(partySize)) {
+			const before = await timeSignature(page);
+			await party.selectOption(String(partySize));
+			await awaitRedraw(before);
+		}
+		const dateField = await this.#required(
+			page,
+			reserve.date,
+			step,
+			"日付の入力欄",
+		);
+		if ((await dateField.inputValue()) !== date) {
+			const before = await timeSignature(page);
+			await dateField.fill(date);
+			await dateField.dispatchEvent("change");
+			await awaitRedraw(before);
 		}
 		const times = await this.#waitFor(
 			page,
