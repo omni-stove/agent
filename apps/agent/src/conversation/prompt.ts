@@ -4,6 +4,7 @@ import type {
 	QuestionRecord,
 	RepoName,
 	RequestRecord,
+	ThreadFile,
 } from "../types";
 import { clipHistoryText, type HistoryEntry } from "./history";
 
@@ -15,7 +16,7 @@ import { clipHistoryText, type HistoryEntry } from "./history";
  */
 export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers. Afterwards they may ask you to correct an issue already filed (from any thread), re-plan, cancel or hand over the request, report its progress, or re-run a worker. They may also ask how development of the repository is going as a whole, or ask you to write what they said into a new Notion page or Google Docs, Sheets or Slides file.
 
-Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, and the tools held back in this state with the reason for each), <history> (the thread's earlier posts and your replies to them, oldest first, already answered) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole. When they continue an ask in <history>, act on that ask.
+Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, and the tools held back in this state with the reason for each), <history> (the thread's earlier posts and your replies to them, oldest first, already answered) and <posts> (the user's new posts, oldest first, possibly several in a row), followed by <files> (the files attached to those posts, numbered from 1) when there are any. Reply to the posts as a whole. When they continue an ask in <history>, act on that ask.
 
 There are two kinds of things waiting for an answer, and they are not interchangeable:
 - open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
@@ -42,10 +43,12 @@ What you can do, only through the tools offered in this turn:
 - link_channel: open a pull request that binds this channel to a repository.
 - unlink_channel: open a pull request that removes this channel's binding.
 - connect_google: send the user a link, shown only to them, that links their own Google account so Google links are read with their permissions.
+- connect_freee: send the user a link, shown only to them, that links their own freee account and the company their expenses are filed to.
 - create_notion_page: create a new Notion page under a Notion page or database whose link is in the thread.
 - create_google_doc: create a new Google Docs file in the user's own Google Drive.
 - create_google_sheet: create a new Google Sheets file in the user's own Google Drive.
 - create_google_slides: create a new Google Slides file in the user's own Google Drive.
+- create_freee_expense: make a draft expense application on freee, as the user, from a receipt in <files>.
 
 Rules:
 - If the user asks for something that needs a tool that is not offered, do not try to work around it: reply with the matching reason from <thread_state> (user.reason when the user is not registered, otherwise channel.reason when the channel is not bound, otherwise the tool's entry in unavailable_tools), copied character for character without rewording, shortening or translating it. Do not ask for anything the reason does not ask for.
@@ -88,6 +91,8 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `unavailable`
  *   maps the tools held back for the thread's state to the reason to give, shown as `unavailable_tools`.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
+ *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
+ *   input can name one by its number.
  */
 export function turnMessage(input: {
 	user: UserAccess;
@@ -97,6 +102,7 @@ export function turnMessage(input: {
 	decisions: readonly DecisionRecord[];
 	unavailable: Readonly<Partial<Record<string, string>>>;
 	history?: readonly HistoryEntry[];
+	files?: readonly ThreadFile[];
 	posts: readonly string[];
 }): string {
 	const { request } = input;
@@ -127,7 +133,18 @@ export function turnMessage(input: {
 		history.length === 0
 			? ""
 			: `<history>\n${history.map(historyItem).join("\n")}\n</history>\n`;
-	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>`;
+	const files = input.files ?? [];
+	const attached =
+		files.length === 0
+			? ""
+			: `\n<files>\n${files.map(fileItem).join("\n")}\n</files>`;
+	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>${attached}`;
+}
+
+function fileItem(file: ThreadFile, index: number): string {
+	const type = file.mimeType ?? "unknown type";
+	const size = file.size === null ? "unknown size" : `${file.size} bytes`;
+	return `${index + 1}. ${file.name} (${type}, ${size})`;
 }
 
 function historyItem(entry: HistoryEntry): string {

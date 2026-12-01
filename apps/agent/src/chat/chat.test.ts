@@ -321,6 +321,51 @@ describe("ChatIngress", () => {
 		expect(t.posted).toEqual(["U1: 一つ目 / 二つ目", "U2: 三つ目"]);
 	});
 
+	it("投稿に付いた画像とファイルは、その投稿者のターンに URL などの記述だけを載せる", async () => {
+		const t = setup(async () => reply("了解です"));
+		const receipt = {
+			...post("U1", "これ経費にして"),
+			attachments: [
+				{
+					type: "image",
+					name: "receipt.jpg",
+					mimeType: "image/jpeg",
+					size: 2048,
+					url: "https://files.slack.com/files-pri/T1-F1/receipt.jpg",
+					fetchData: async () => new ArrayBuffer(0),
+				},
+				{ type: "video", name: "clip.mp4", url: "https://files.slack.com/v" },
+				{ type: "file", name: "no-url.pdf" },
+			],
+		};
+		await t.ingress.message(t.thread, post("U2", "別の人"), {
+			skipped: [
+				receipt,
+				{
+					...post("U1", "もう一枚"),
+					attachments: [
+						{ type: "file", url: "https://files.slack.com/files-pri/T1-F2/x" },
+					],
+				},
+			],
+		});
+		expect(t.turns[0].files).toEqual([
+			{
+				name: "receipt.jpg",
+				mimeType: "image/jpeg",
+				size: 2048,
+				url: "https://files.slack.com/files-pri/T1-F1/receipt.jpg",
+			},
+			{
+				name: "file",
+				mimeType: null,
+				size: null,
+				url: "https://files.slack.com/files-pri/T1-F2/x",
+			},
+		]);
+		expect(t.turns[1]).not.toHaveProperty("files");
+	});
+
 	it("返す文が無ければ投稿しない", async () => {
 		const t = setup(async () => reply(null));
 		await t.ingress.message(t.thread, post("U1", "ありがとう"));

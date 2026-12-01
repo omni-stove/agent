@@ -47,7 +47,13 @@ const otherThreadId = "slack:C0DEV:1690000000.000100";
 
 /** A call a fake other than GitHub recorded instead of reaching an outside service. */
 export interface FakeEffect {
-	target: "reference" | "notion" | "google" | "schedule" | "issue_links";
+	target:
+		| "reference"
+		| "notion"
+		| "google"
+		| "freee"
+		| "schedule"
+		| "issue_links";
 	call: string;
 	input: unknown;
 }
@@ -231,6 +237,60 @@ export async function caseFixture(
 				createDocument: created("google", "createDocument"),
 				createSpreadsheet: created("google", "createSpreadsheet"),
 				createPresentation: created("google", "createPresentation"),
+			},
+		},
+		expenses: {
+			freee: {
+				async session() {
+					return {
+						accessToken: "eval",
+						companyId: 1,
+						companyName: "eval 株式会社",
+					};
+				},
+			},
+			accounting: {
+				async expenseLineTemplates() {
+					return [
+						{
+							id: 1,
+							name: "会議費",
+							accountItemName: "会議費",
+							requiredReceipt: true,
+						},
+						{
+							id: 2,
+							name: "接待交際費",
+							accountItemName: "交際費",
+							requiredReceipt: true,
+						},
+					];
+				},
+				async uploadReceipt(_token, receipt) {
+					effects.push({
+						target: "freee",
+						call: "uploadReceipt",
+						input: { ...receipt, file: { name: receipt.file.name } },
+					});
+					return { id: 1 };
+				},
+				async createDraftExpense(_token, expense) {
+					effects.push({
+						target: "freee",
+						call: "createDraftExpense",
+						input: expense,
+					});
+					return { id: 1, applicationNumber: "1", status: "draft" };
+				},
+			},
+			files: {
+				async download(file) {
+					return {
+						bytes: new Uint8Array(),
+						name: file.name,
+						mimeType: "image/jpeg",
+					};
+				},
 			},
 		},
 		links: {

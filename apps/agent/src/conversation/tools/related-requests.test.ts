@@ -340,6 +340,7 @@ describe("propose_plan と似た依頼", () => {
 			env: {} as ToolContext["env"],
 			threadId: THIS_THREAD,
 			user: alice,
+			files: [],
 		};
 		const created = () =>
 			fake.calls.filter((call) => call.method === "createIssue");
