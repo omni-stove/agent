@@ -49,7 +49,10 @@ export const AREA_CLASSES = {
 										smallClasses: [
 											{
 												smallClass: [
-													{ smallClassCode: "tokyo", smallClassName: "東京23区内" },
+													{
+														smallClassCode: "tokyo",
+														smallClassName: "東京23区内",
+													},
 													{
 														detailClasses: [
 															{

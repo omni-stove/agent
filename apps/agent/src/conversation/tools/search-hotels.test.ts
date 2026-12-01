@@ -5,10 +5,7 @@ import {
 	RAKUTEN_CREDIT,
 	RakutenTravel,
 } from "../../rakuten/travel";
-import {
-	fakeRakuten,
-	rakutenError,
-} from "../../rakuten/travel.test-helper";
+import { fakeRakuten, rakutenError } from "../../rakuten/travel.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
@@ -65,9 +62,7 @@ describe("search_hotels の定義", () => {
 			"checkout_date",
 			"adults",
 		]);
-		expect(
-			Object.keys(definition.input_schema.properties as object),
-		).toEqual([
+		expect(Object.keys(definition.input_schema.properties as object)).toEqual([
 			"checkin_date",
 			"checkout_date",
 			"adults",
@@ -358,7 +353,11 @@ describe("search_hotels", () => {
 			{ checkin_date: "12/11" },
 			"チェックイン日は YYYY-MM-DD で指定してください",
 		],
-		["ない日付", { checkout_date: "2026-02-30" }, "2026-02-30 という日付はありません"],
+		[
+			"ない日付",
+			{ checkout_date: "2026-02-30" },
+			"2026-02-30 という日付はありません",
+		],
 		[
 			"過ぎたチェックイン日",
 			{ checkin_date: "2026-11-30", checkout_date: "2026-12-02" },
@@ -370,7 +369,11 @@ describe("search_hotels", () => {
 			"チェックアウト日（2026-12-11）はチェックイン日（2026-12-11）より後にしてください",
 		],
 		["0 人", { adults: 0 }, "大人の人数は 1 以上の整数で指定してください"],
-		["部屋数の上限", { rooms: 11 }, "部屋数は 1 から 10 の整数で指定してください"],
+		[
+			"部屋数の上限",
+			{ rooms: 11 },
+			"部屋数は 1 から 10 の整数で指定してください",
+		],
 		[
 			"部屋に分けられない人数",
 			{ adults: 3, rooms: 2 },

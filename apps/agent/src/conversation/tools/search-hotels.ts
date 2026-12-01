@@ -462,7 +462,9 @@ function requireRooms(value: unknown): number {
 		value < 1 ||
 		value > MAX_ROOMS
 	) {
-		throw new ToolError(`部屋数は 1 から ${MAX_ROOMS} の整数で指定してください`);
+		throw new ToolError(
+			`部屋数は 1 から ${MAX_ROOMS} の整数で指定してください`,
+		);
 	}
 	return value;
 }

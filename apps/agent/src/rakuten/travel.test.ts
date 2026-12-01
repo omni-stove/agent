@@ -9,11 +9,7 @@ import {
 	VACANT_HOTEL_SEARCH_API,
 	type VacantHotelQuery,
 } from "./travel";
-import {
-	AREA_CLASSES,
-	fakeRakuten,
-	rakutenError,
-} from "./travel.test-helper";
+import { AREA_CLASSES, fakeRakuten, rakutenError } from "./travel.test-helper";
 
 function client(fake: ReturnType<typeof fakeRakuten>, now = () => 0) {
 	return new RakutenTravel({

@@ -461,7 +461,9 @@ export function parseAreaClasses(json: unknown): AreaClass[] {
 	const areas: AreaClass[] = [];
 	const parents = new Set<string>();
 	for (const context of found.values()) {
-		const deepest = LEVELS.findLastIndex((level) => context[level] !== undefined);
+		const deepest = LEVELS.findLastIndex(
+			(level) => context[level] !== undefined,
+		);
 		if (deepest > 1) {
 			parents.add(areaKey(context, deepest - 1));
 		}
