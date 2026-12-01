@@ -1,6 +1,6 @@
 import type { CardElement } from "chat";
 import type { CardRedraw, ThreadReply } from "../agents/thread-session";
-import type { ChatChannel } from "../channels/resolver";
+import { type ChatChannel, channelKey } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
 import { type DecisionActionPayload, decisionCard } from "../decisions/card";
@@ -304,6 +304,18 @@ export class ChatIngress {
 	async post(threadId: string, markdown: string): Promise<void> {
 		const poster = await this.#poster();
 		await poster.postMessage(threadId, { markdown });
+	}
+
+	/**
+	 * Posts `card` at the top level of `channel`, outside of any thread, such as the daily list of open pull
+	 * requests. Pressing a button on it is handled in the thread of that post.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postToChannel(channel: ChatChannel, card: CardElement): Promise<void> {
+		const poster = await this.#poster();
+		// The Slack adapter posts a thread ID whose thread part is empty at the top level of the channel.
+		await poster.postMessage(`${channelKey(channel)}:`, card);
 	}
 
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {

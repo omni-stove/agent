@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import { handleRefixAction } from "./actions";
 import { parseRefixAction, pullRequestsCard } from "./card";
+import { postOpenPullRequests } from "./digest";
 import { refixPullRequest } from "./refix";
 import { byUrgency, canRefix, conditionOf } from "./status";
 
@@ -220,6 +221,62 @@ describe("list_pull_requests", () => {
 				totalCount: 2,
 			},
 		]);
+	});
+});
+
+describe("postOpenPullRequests", () => {
+	const other: RepoName = "omni-stove/shooter";
+
+	it("紐付いたチャンネルごとに open な PR のカードを出し、PR が無い repo のチャンネルには出さない", async () => {
+		const { github, repoPulls, calls } = fakeGitHubOperations();
+		repoPulls.set(repo, [pull({ number: 1 })]);
+		const posted: [ChatChannel, CardElement][] = [];
+		const report = await postOpenPullRequests({
+			github,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C2", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c, card) => {
+				posted.push([c, card]);
+			},
+		});
+		expect(report).toEqual({ posted: 2, empty: 1, failures: 0 });
+		expect(posted.map(([c]) => c.channelId)).toEqual(["C1", "C2"]);
+		expect(posted[0]?.[1]).toEqual(
+			pullRequestsCard({
+				kind: "pull_requests",
+				repo,
+				pulls: [pull({ number: 1 })],
+				totalCount: 1,
+			}),
+		);
+		expect(
+			calls.filter((call) => call.method === "listOpenPullRequests"),
+		).toHaveLength(2);
+	});
+
+	it("1つのチャンネルで投稿に失敗しても、残りのチャンネルには出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [pull({ number: 1 })]);
+		repoPulls.set(other, [pull({ number: 2, repo: other })]);
+		const posted: string[] = [];
+		const report = await postOpenPullRequests({
+			github,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c) => {
+				if (c.channelId === "C1") {
+					throw new Error("channel_not_found");
+				}
+				posted.push(c.channelId);
+			},
+		});
+		expect(report).toEqual({ posted: 1, empty: 0, failures: 1 });
+		expect(posted).toEqual(["C3"]);
 	});
 });
 
