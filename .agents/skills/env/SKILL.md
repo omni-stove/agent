@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -12,6 +12,7 @@ Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
+- Bot scope `files:read` on top of the others, so that a tool can download a file posted in the thread (a receipt for an expense). Without it Slack answers its sign-in page and the tool says so.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 
@@ -32,3 +33,10 @@ Google (`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_TOKEN_
 - Enable the Drive, Sheets, Slides, Gmail and Calendar APIs.
 - The consent screen lists `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`, `https://www.googleapis.com/auth/spreadsheets.readonly`, `https://www.googleapis.com/auth/drive.file`, `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/calendar.events`. `gmail.readonly` is a restricted scope: until the app passes Google's verification, add the users as test users.
 - `GOOGLE_TOKEN_KEY` is `openssl rand -base64 32`.
+
+freee (`FREEE_OAUTH_CLIENT_ID` / `FREEE_OAUTH_CLIENT_SECRET` / `FREEE_TOKEN_KEY`)
+
+- An app made in the freee app store's developer console (アプリ管理), with the callback URL `<origin>/oauth/freee/callback`.
+- Permissions: 経費申請 and ファイルボックス (証憑) read and write; ユーザー情報 and 事業所 read.
+- The company needs a freee 会計 plan with 経費精算 (法人ベーシック and above, or 個人事業主プレミアム).
+- `FREEE_TOKEN_KEY` is `openssl rand -base64 32`.

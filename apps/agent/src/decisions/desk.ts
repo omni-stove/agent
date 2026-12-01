@@ -21,7 +21,7 @@ import { decisionComment } from "./comment";
 import { DecisionError } from "./errors";
 import {
 	noChangeDecision,
-	REFIX_COMMIT_MESSAGE,
+	refixRequest,
 	resumeAction,
 	stuckPullRequestDecision,
 } from "./github-asks";
@@ -49,8 +49,8 @@ export type AskOutcome =
  * - `closed`: the decision was already decided (or, for 「送り直す」, is not waiting for a retry); nothing was
  *   recorded.
  * - `resumed`: the answer was commented on the PR (or issue) and handed back as `resumeAction` says: the resume
- *   label put on again, taken off and left off (「手元で引き取る」), the issue closed, or an empty commit pushed
- *   onto the PR to run CI Gate's autofix again.
+ *   label put on again, taken off and left off (「手元で引き取る」), the issue closed, or `fix-request.yml`
+ *   asked to fix the PR again.
  * - `resume_failed`: the answer is recorded, but writing it to GitHub failed; `reason` can be posted to the
  *   thread. {@link DecisionDesk.resend} (the card's 「送り直す」) tries again.
  *
@@ -537,10 +537,10 @@ export class DecisionDesk {
 						`decision ${decision.id} runs the autofix again without a PR`,
 					);
 				}
-				await this.#github.pushEmptyCommit({
+				await this.#github.requestFix({
 					repo,
 					pull: decision.prNumber,
-					message: REFIX_COMMIT_MESSAGE,
+					request: refixRequest(decision.answer?.text ?? null),
 				});
 				return;
 		}

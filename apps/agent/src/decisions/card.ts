@@ -210,7 +210,7 @@ function resumedText(decision: DecisionRecord, action: ResumeAction): string {
 		case "close":
 			return `決めたことを ${target} に書き、Issue #${decision.issueNumber} を閉じました`;
 		case "refix":
-			return `決めたことを ${target} に書き、空のコミットを積んで自動修正をやり直させました`;
+			return `決めたことを ${target} に書き、自動修正をやり直させました`;
 	}
 }
 

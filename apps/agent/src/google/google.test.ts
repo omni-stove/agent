@@ -627,7 +627,7 @@ describe("connect_google", () => {
 	const users = () => new D1UserRegistry({ db: env.DB, initialUsers: [] });
 
 	function context(user: ChatUser): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user };
+		return { env, threadId: "slack:C1:1.0", user, files: [] };
 	}
 
 	it("登録済みの人に本人だけに見せるリンクを返す", async () => {

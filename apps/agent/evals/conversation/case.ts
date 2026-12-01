@@ -69,6 +69,31 @@ export interface CaseBooking {
 	party_size?: number;
 }
 
+/** A child issue of another thread's request, as written in a case. */
+export interface CaseRelatedChild {
+	number: number;
+	title: string;
+	/** Where its work stands; defaults to `not_started`. */
+	stage?: "not_started" | "running" | "pull_request_open" | "done";
+}
+
+/**
+ * A request another thread made on the case's repository: a row of D1's `threads` and its parent issue (with its
+ * children) held by the fake GitHub, which `propose_plan` finds before filing.
+ */
+export interface CaseRelatedRequest {
+	issue_number: number;
+	title: string;
+	/** The request as its requester wrote it: the parent issue's body. */
+	request: string;
+	/** Defaults to `open`. */
+	state?: "open" | "closed";
+	/** Why a closed one was closed; defaults to `completed`. */
+	close_reason?: "completed" | "not_planned";
+	/** Its child issues once filed; none (the default) while it is being planned. */
+	children?: CaseRelatedChild[];
+}
+
 /** The thread's state and the user's posts of a case. */
 export interface CaseInput {
 	/** Whether the author of the posts is registered. Defaults to `true`. */
@@ -90,6 +115,13 @@ export interface CaseInput {
 	issues?: CaseIssue[];
 	/** The thread's bookings; none by default. */
 	bookings?: CaseBooking[];
+	/** Requests other threads made on the repository. Defaults to none. */
+	related_requests?: CaseRelatedRequest[];
+	/**
+	 * The thread's earlier exchanges, oldest first: the case's user's posts (`user`) and the agent's replies
+	 * (`agent`). Defaults to none.
+	 */
+	history?: { role: "user" | "agent"; text: string }[];
 	/** The posts of the turn, oldest first. */
 	posts: string[];
 }
@@ -228,6 +260,23 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	) {
 		return fail("input.posts は空でない文字列の配列にしてください");
 	}
+	if (
+		input.history !== undefined &&
+		!(
+			Array.isArray(input.history) &&
+			input.history.every(
+				(entry) =>
+					isObject(entry) &&
+					(entry.role === "user" || entry.role === "agent") &&
+					typeof entry.text === "string" &&
+					entry.text.trim() !== "",
+			)
+		)
+	) {
+		return fail(
+			'input.history は { "role": "user" か "agent", "text": 空でない文字列 } の配列にしてください',
+		);
+	}
 	const request = input.request;
 	if (request !== undefined && request !== null) {
 		if (
@@ -314,6 +363,23 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 			if (!statuses.includes(booking.status)) {
 				return fail(
 					`input.bookings[].status は ${CASE_BOOKING_STATUSES.join(", ")} のどれかです`,
+				);
+			}
+		}
+	}
+	const related = input.related_requests;
+	if (related !== undefined) {
+		if (!Array.isArray(related) || !related.every(isObject)) {
+			return fail("input.related_requests はオブジェクトの配列にしてください");
+		}
+		for (const each of related) {
+			if (
+				!Number.isSafeInteger(each.issue_number) ||
+				typeof each.title !== "string" ||
+				typeof each.request !== "string"
+			) {
+				return fail(
+					"input.related_requests[] には issue_number・title・request を書いてください",
 				);
 			}
 		}

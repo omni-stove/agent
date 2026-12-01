@@ -4,7 +4,7 @@ import { handleBookingAction } from "../bookings/actions";
 import { type BookingActionPayload, bookingCard } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
-import type { ChatChannel } from "../channels/resolver";
+import { type ChatChannel, channelKey } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
 import { type DecisionActionPayload, decisionCard } from "../decisions/card";
@@ -28,6 +28,7 @@ import type {
 	IssueThreadLink,
 	Platform,
 	ScreenshotsPost,
+	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
@@ -127,6 +128,16 @@ export interface ChatThread {
 export interface ChatMessage {
 	text: string;
 	author: { userId: string; isMe?: unknown };
+	attachments?: readonly ChatAttachment[];
+}
+
+/** The part of the Chat SDK's `Attachment` that {@link ChatIngress} hands to the conversation. */
+export interface ChatAttachment {
+	type: string;
+	name?: string;
+	mimeType?: string;
+	size?: number;
+	url?: string;
 }
 
 /**
@@ -321,6 +332,18 @@ export class ChatIngress {
 		await poster.postMessage(threadId, { markdown });
 	}
 
+	/**
+	 * Posts `card` at the top level of `channel`, outside of any thread, such as the daily list of open pull
+	 * requests. Pressing a button on it is handled in the thread of that post.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postToChannel(channel: ChatChannel, card: CardElement): Promise<void> {
+		const poster = await this.#poster();
+		// The Slack adapter posts a thread ID whose thread part is empty at the top level of the channel.
+		await poster.postMessage(`${channelKey(channel)}:`, card);
+	}
+
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
 		const refix = this.#refix;
 		const location = parseThreadId(event.threadId);
@@ -489,6 +512,7 @@ export class ChatIngress {
 				posts: run.texts.map((text) =>
 					mentioned ? stripLeadingMention(text) : text,
 				),
+				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
 			};
 			let reply: ThreadReply;
@@ -656,15 +680,45 @@ export function screenshotFilename(
 /** Splits posts into runs of consecutive posts by the same author, keeping their order. */
 function authorRuns(
 	posts: readonly ChatMessage[],
-): { userId: string; texts: string[] }[] {
-	const runs: { userId: string; texts: string[] }[] = [];
+): { userId: string; texts: string[]; files: ThreadFile[] }[] {
+	const runs: { userId: string; texts: string[]; files: ThreadFile[] }[] = [];
 	for (const post of posts) {
+		const files = threadFiles(post);
 		const last = runs.at(-1);
 		if (last?.userId === post.author.userId) {
 			last.texts.push(post.text);
+			last.files.push(...files);
 		} else {
-			runs.push({ userId: post.author.userId, texts: [post.text] });
+			runs.push({ userId: post.author.userId, texts: [post.text], files });
 		}
 	}
 	return runs;
+}
+
+/**
+ * Returns the image and file attachments of `post` as plain data. The Chat SDK's `fetchData` is left behind
+ * because the turn crosses a Durable Object RPC, which cannot carry functions; a tool downloads from `url`.
+ */
+function threadFiles(post: ChatMessage): ThreadFile[] {
+	return (post.attachments ?? []).flatMap((attachment): ThreadFile[] => {
+		if (
+			(attachment.type !== "image" && attachment.type !== "file") ||
+			typeof attachment.url !== "string" ||
+			attachment.url === ""
+		) {
+			return [];
+		}
+		return [
+			{
+				name: attachment.name?.trim() || "file",
+				mimeType: attachment.mimeType?.trim() || null,
+				size:
+					typeof attachment.size === "number" &&
+					Number.isFinite(attachment.size)
+						? attachment.size
+						: null,
+				url: attachment.url,
+			},
+		];
+	});
 }

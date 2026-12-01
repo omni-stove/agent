@@ -42,5 +42,17 @@
 	"booking": {
 		"title": "予約は承認カードとスレッドのコードで",
 		"rule": "店の予約を頼まれたら search_booking_slots か prepare_booking に渡し、確定はカードの「予約する」でだけ行う（文字での「確定して」は承認にしない）。確認コードを待つ予約の依頼者がコードを返したら submit_booking_code、予約の取り消しを頼まれたら cancel_booking（cancel_request ではない）"
+	},
+	"history": {
+		"title": "スレッドの前の会話を引き継ぐ",
+		"rule": "投稿が <history> にある頼みの続きなら、その頼みとして扱い、何を頼まれたかを聞き直さない"
+	},
+	"vague_request": {
+		"title": "中身の無い依頼は起票しない",
+		"rule": "何を作るかを任せるだけの投稿は propose_plan で起票せず、何を作るかを聞き返す。<history> に文書を作る頼みがあれば、その続きとして扱う"
+	},
+	"related_requests": {
+		"title": "ほかのスレッドの似た依頼",
+		"rule": "propose_plan が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる"
 	}
 }

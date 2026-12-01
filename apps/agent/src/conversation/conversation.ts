@@ -31,23 +31,30 @@ import type {
 	ModelTokens,
 	RequestEventLog,
 	RequestRecord,
+	ThreadFile,
 	ThreadPost,
 	ToolContext,
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
 import { toolErrorMessage } from "./errors";
+import type { HistoryEntry } from "./history";
 import {
 	type ChannelAccess,
 	SYSTEM_PROMPT,
 	turnMessage,
 	type UserAccess,
 } from "./prompt";
-import type { ThreadDirectory } from "./thread-directory";
+import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { amendIssueTool } from "./tools/amend-issue";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
+import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
+import {
+	createFreeeExpenseTool,
+	type FreeeExpenseDeps,
+} from "./tools/create-freee-expense";
 import {
 	createGoogleDocTool,
 	createGoogleSheetTool,
@@ -107,6 +114,8 @@ export type ConversationToolName =
 	| "link_channel"
 	| "unlink_channel"
 	| "connect_google"
+	| "connect_freee"
+	| "create_freee_expense"
 	| "create_notion_page"
 	| "create_google_doc"
 	| "create_google_sheet"
@@ -218,7 +227,8 @@ export const MODEL_UNAVAILABLE_REPLY =
 export const TOO_MANY_ROUNDS_REPLY =
 	"やり取りが長くなりすぎたため、途中で止めました。もう一度お願いします";
 
-// Each turn needs one round to call the tools and one to reply; the rest leaves room for a retry after an error.
+// Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
+// the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
@@ -235,6 +245,13 @@ export interface ConversationTurn {
 	user: ChatUser;
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
+	/**
+	 * The thread's earlier posts and replies, oldest first, shown to the model before `posts`. The author's posts
+	 * in it since the thread's latest request was made also go into the body of an issue `propose_plan` files.
+	 */
+	history?: readonly HistoryEntry[];
+	/** The files attached to the posts, oldest first; shown to the model and to the tools. None when absent. */
+	files?: readonly ThreadFile[];
 	/**
 	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
 	 * the chat platform's request came to. Without it `connect_google` is not offered.
@@ -253,6 +270,11 @@ export interface ToolCallRecord {
 	output: unknown;
 	/** What the model was told about the failure; `null` if it succeeded. */
 	error: string | null;
+	/**
+	 * `true` when the same tool had already been called with the same input in the turn: the tool was not run
+	 * again, and the model was given the earlier call's `output` and `error`, copied here.
+	 */
+	repeated?: true;
 }
 
 /** The outcome of a turn. */
@@ -297,7 +319,11 @@ export interface ConversationDeps {
 		open(): DecisionRecord[];
 		answer: AnswerDecision;
 	};
-	directory: ThreadDirectory;
+	/**
+	 * D1's `threads`: where `propose_plan` records the thread of a new request, and finds the other threads'
+	 * recent requests on the repo.
+	 */
+	directory: ThreadDirectory & RequestDirectory;
 	/**
 	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
 	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
@@ -308,7 +334,10 @@ export interface ConversationDeps {
 	 * `replan` withdraws.
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
-	/** The planner and issue-worker runs in flight, for `read_tree`, `retry` and `amend_issue` (D1's `runs`). */
+	/**
+	 * The planner and issue-worker runs in flight, for `read_tree`, `retry`, `amend_issue`, and `propose_plan` on
+	 * other threads' requests (D1's `runs`).
+	 */
 	runs: IssueRunLookup;
 	/** Where `replan`, `retry` and `cancel_request` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
@@ -328,6 +357,11 @@ export interface ConversationDeps {
 	 * it they are not offered and the thread's bookings are not shown.
 	 */
 	bookings?: ConversationBookings;
+	/**
+	 * Files draft expense applications on freee as the caller, from a receipt uploaded with the posts
+	 * (`create_freee_expense`): the caller's linked freee session, freee's API, and the downloader of thread files.
+	 */
+	expenses: FreeeExpenseDeps;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -340,13 +374,14 @@ export interface ConversationDeps {
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
- * the channel, link a Google account, create a Notion page or a Google Docs, Sheets or Slides file, or look up,
- * prepare, complete with a confirmation code or cancel a restaurant booking.
+ * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
+ * file a draft expense application on freee from a receipt, or look up, prepare, complete with a confirmation
+ * code or cancel a restaurant booking.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
- * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
+ * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
  * Google account with `drive.file`) comes back as the tool's error. So are the booking tools, when
@@ -434,7 +469,10 @@ export class Conversation {
 						repo: bound.repo,
 						threadId: turn.threadId,
 						threadUrl: turn.threadUrl,
-						posts,
+						posts: [...earlierPosts(turn, request), ...posts],
+						requests: deps.directory,
+						runs: deps.runs,
+						now: deps.now,
 					}),
 				);
 				offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
@@ -516,6 +554,7 @@ export class Conversation {
 			offer(unlinkChannelTool(binding));
 			if (turn.origin !== undefined) {
 				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
+				offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
 			}
 			offer(
 				createNotionPageTool({
@@ -540,6 +579,7 @@ export class Conversation {
 				offer(submitBookingCodeTool(booking));
 				offer(cancelBookingTool(booking));
 			}
+			offer(createFreeeExpenseTool({ ...deps.expenses, users: deps.users }));
 		}
 		const bookings: BookingRecord[] =
 			registered.ok && deps.bookings !== undefined
@@ -550,6 +590,7 @@ export class Conversation {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
+			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
 		const messages: Anthropic.Messages.MessageParam[] = [
@@ -564,11 +605,14 @@ export class Conversation {
 					decisions,
 					bookings,
 					unavailable,
+					history: turn.history ?? [],
+					files: context.files,
 					posts,
 				}),
 			},
 		];
 		const toolCalls: ToolCallRecord[] = [];
+		const earlierCalls = new Map<string, ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
 		const usage = new Map<string, ModelTokens>();
@@ -586,7 +630,16 @@ export class Conversation {
 				response = await deps.messages.create({
 					model,
 					max_tokens: MAX_TOKENS,
-					system: SYSTEM_PROMPT,
+					// The tools and the system prompt are the same for every turn in the same thread state, and
+					// each round of a turn resends the whole turn so far, so both are cached.
+					system: [
+						{
+							type: "text",
+							text: SYSTEM_PROMPT,
+							cache_control: { type: "ephemeral" },
+						},
+					],
+					cache_control: { type: "ephemeral" },
 					messages,
 					...(tools.length > 0 ? { tools } : {}),
 				});
@@ -608,16 +661,24 @@ export class Conversation {
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
 			for (const use of uses) {
-				const { call, ephemeral, posts } = await callTool(
-					registry,
-					use,
-					context,
-				);
-				toolCalls.push(call);
-				if (ephemeral !== null) {
-					ephemerals.push(ephemeral);
+				// The model sometimes calls a tool again to check what it just did; running it twice would file,
+				// post or write twice, so a repeat gets the first call's result instead.
+				const key = `${use.name}\n${JSON.stringify(use.input)}`;
+				const earlier = earlierCalls.get(key);
+				let call: ToolCallRecord;
+				if (earlier === undefined) {
+					const ran = await callTool(registry, use, context);
+					call = ran.call;
+					earlierCalls.set(key, call);
+					if (ran.ephemeral !== null) {
+						ephemerals.push(ran.ephemeral);
+					}
+					threadPosts.push(...ran.posts);
+				} else {
+					console.warn(`tool ${use.name} was called again with the same input`);
+					call = { ...earlier, repeated: true };
 				}
-				threadPosts.push(...posts);
+				toolCalls.push(call);
 				results.push({
 					type: "tool_result",
 					tool_use_id: use.id,
@@ -719,13 +780,15 @@ function splitOutput(output: unknown): {
  * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
  * to redo what took effect. A call whose output carries a non-null `error` (e.g. answer_question recorded the
  * answer but could not restart the planner) is not counted as done; its reason is put in the reply instead.
- * Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
+ * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 ): string {
-	const ran = toolCalls.filter((call) => call.error === null);
+	const ran = toolCalls.filter(
+		(call) => call.error === null && call.repeated !== true,
+	);
 	const partialError = (call: ToolCallRecord): string | null => {
 		const output = call.output as { error?: unknown } | null;
 		return typeof output?.error === "string" && output.error !== ""
@@ -782,4 +845,25 @@ function replyText(response: Anthropic.Messages.Message): string | null {
 		.join("")
 		.trim();
 	return text === "" ? null : text;
+}
+
+/**
+ * Returns the posts of `turn`'s author in its history made after `request` (all of them when there is none),
+ * oldest first, except those tied to a request that was open when they were made (answers to it, words about it):
+ * what led up to a request filed in this turn, such as the ask a 「それで作って」 continues.
+ */
+function earlierPosts(
+	turn: ConversationTurn,
+	request: RequestRecord | null,
+): string[] {
+	const since = request?.createdAt ?? Number.NEGATIVE_INFINITY;
+	return (turn.history ?? []).flatMap((entry) =>
+		entry.role === "user" &&
+		entry.at > since &&
+		(entry.requestId ?? null) === null &&
+		entry.user.platform === turn.user.platform &&
+		entry.user.userId === turn.user.userId
+			? [entry.text]
+			: [],
+	);
 }

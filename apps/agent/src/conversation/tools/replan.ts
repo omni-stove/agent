@@ -77,7 +77,7 @@ export function replanTool(deps: {
 		description: [
 			"Start the planner over on the parent issue of this thread's request. Call it when the user says the plan",
 			"is wrong, asks to retry after the planner failed, adds to the request while it is being planned, or",
-			"corrects an answer already given. note is all the planner gets from the thread, so write it as a",
+			"corrects an answer the planner already received (one no longer in open_questions). note is all the planner gets from the thread, so write it as a",
 			"self-contained statement, in the user's language, of why the plan is redone and what to change.",
 			"It works while the request is being planned or waits for answers; once issues are filed, only when all",
 			"of them are manual, and they are then closed. Otherwise it is refused: tell the user to make the request",

@@ -1,0 +1,40 @@
+{
+	"aspect": "history",
+	"note": "2026-12-01 の試運転で、Google 連携のあとの「できたのでつくれ」に何を作るのか聞き返した。<history> にある前の頼み（スプレッドシート）を引き継いで作る",
+	"input": {
+		"history": [
+			{
+				"role": "user",
+				"text": "適当なスプレッドシートを作ってみて"
+			},
+			{
+				"role": "agent",
+				"text": "Google アカウントが紐付いていないためスプレッドシートを作れませんでした。「Google と連携して」と頼んでから、もう一度依頼してください。"
+			},
+			{
+				"role": "user",
+				"text": "Google と連携して"
+			},
+			{
+				"role": "agent",
+				"text": "リンクをあなたにだけ送りました。"
+			}
+		],
+		"posts": [
+			"できたのでつくれ"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "create_google_sheet",
+				"input": {
+					"title": {
+						"$present": true
+					}
+				}
+			}
+		],
+		"reply": {}
+	}
+}

@@ -816,6 +816,8 @@ describe("Slack のスレッドから起票まで", () => {
 				delegate_all: false,
 			}),
 			text(`計画しています: ${PARENT_URL}`),
+			text("通知の設定を新しい1つの画面にまとめます。"),
+			text("新しい通知設定画面を作り、本番で確かめます。"),
 		]);
 
 		const mentioned = await t.mention(ALICE, "通知設定の画面を作り直したい");
@@ -903,7 +905,10 @@ describe("Slack のスレッドから起票まで", () => {
 		const done = await t.planner(filed);
 		expect(done.status).toBe(200);
 		const summary = texts(t.slack.outbound).at(-1);
-		expect(summary).toContain("**通知設定を新しい画面にする**");
+		expect(summary).toContain(
+			"**通知設定を新しい画面にする**\n新しい通知設定画面を作り、本番で確かめます。\n",
+		);
+		expect(summary).not.toContain("完了条件");
 		expect(summary).toContain(`親 Issue: [#12](${PARENT_URL})`);
 		expect(summary).toContain(
 			"• [#13](https://github.com/acme/app/issues/13) 新しい通知設定画面を作る",
@@ -913,7 +918,10 @@ describe("Slack のスレッドから起票まで", () => {
 		);
 		expect(t.request()?.status).toBe("filed");
 		expect(t.gitHubOperations()).toHaveLength(4);
-		expect(t.api.requests).toHaveLength(2);
+		expect(t.api.requests).toHaveLength(4);
+		expect(t.api.requests[3]?.messages[0]?.content).toEqual(
+			expect.stringContaining("新しい画面で通知を設定できる"),
+		);
 		expect(
 			t.sqlite
 				.prepare(
@@ -975,6 +983,7 @@ describe("Slack のスレッドから起票まで", () => {
 				delegate_all: false,
 			}),
 			text(`計画しています: ${PARENT_URL}`),
+			text("通知の設定を新しい1つの画面にまとめます。"),
 			toolUse("answer_question", {
 				question_id: "screen",
 				option_id: null,
@@ -1576,6 +1585,15 @@ describe("スレッドから Notion と Google に作る", () => {
 
 		await t.say(ALICE, "連携したので、もう一度お願い");
 		await t.slack.settled();
+		const retried = t.api.requests.find((request) =>
+			JSON.stringify(request.messages[0]?.content).includes(
+				"連携したので、もう一度お願い",
+			),
+		);
+		const turnText = String(retried?.messages[0]?.content);
+		expect(turnText).toContain(
+			`<history>\n<post user="slack:${ALICE}">\n決まったことを議事録の Google ドキュメントにして。画面は alice が作る\n</post>\n<reply>\n${NOT_LINKED}\n</reply>\n</history>`,
+		);
 		const [upload, ...rest] = t.sources.created.google;
 		expect(rest).toEqual([]);
 		expect(upload?.contentType).toMatch(/^multipart\/related; boundary=/);

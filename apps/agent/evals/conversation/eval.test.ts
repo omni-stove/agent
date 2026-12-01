@@ -93,6 +93,70 @@ describe("cases/", () => {
 	}
 });
 
+describe("caseFixture", () => {
+	it("related_requests をほかのスレッドの依頼として propose_plan に見せる", async () => {
+		const [each] = loadCases().filter(
+			(candidate) => candidate.id === "rr-not-started-amend",
+		);
+		if (each === undefined) {
+			throw new Error("rr-not-started-amend が無い");
+		}
+		const replies = [
+			{
+				stop_reason: "tool_use",
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_1",
+						name: "propose_plan",
+						input: { title: "メール通知の切り替え", delegate_all: false },
+					},
+				],
+			},
+			{
+				stop_reason: "end_turn",
+				content: [{ type: "text", text: "了解しました", citations: null }],
+			},
+		];
+		const client: MessagesClient = {
+			async create(params) {
+				const reply = replies.shift();
+				return {
+					id: "msg_1",
+					type: "message",
+					role: "assistant",
+					model: params.model,
+					stop_sequence: null,
+					usage: { input_tokens: 1, output_tokens: 1 },
+					...reply,
+				} as unknown as Anthropic.Messages.Message;
+			},
+		};
+		const fixture = await caseFixture(each.input, client, "claude-haiku-5-5");
+		const { toolCalls } = await fixture.conversation.reply(fixture.turn);
+		expect(toolCalls[0]?.output).toMatchObject({
+			filed: false,
+			related: [
+				{
+					issue: "#50",
+					stage: "filed",
+					items: [
+						{
+							issue: "#51",
+							stage: "pull_request_open",
+							pull_requests: ["https://github.com/acme/app/pull/951"],
+						},
+						{ issue: "#52", stage: "not_started" },
+					],
+				},
+			],
+		});
+		expect(fixture.github.some((call) => call.method === "createIssue")).toBe(
+			false,
+		);
+	});
+});
+
 describe("parseCase", () => {
 	const valid = {
 		aspect: "progress",
@@ -273,6 +337,15 @@ describe("scoreTurn", () => {
 	it("聞き返し・含む語・tool のエラーの伝達を判定する", () => {
 		const ask: ReplyExpectation = { ask: true };
 		expect(replyFailures("質問と判断のどちらへの回答ですか", ask)).toEqual([]);
+		expect(
+			replyFailures("#52 に追記してよいですか。別件なら教えてください", ask),
+		).toEqual([]);
+		expect(replyFailures("起票してよいでしょうか。(https://x)", ask)).toEqual(
+			[],
+		);
+		expect(replyFailures("未着手ですから追記します", ask)).toEqual([
+			"返信が聞き返しになっていない",
+		]);
 		expect(replyFailures("おすすめで進めます", ask)).toEqual([
 			"返信が聞き返しになっていない",
 		]);

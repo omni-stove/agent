@@ -101,6 +101,17 @@ describe("plannerSummary", () => {
 		expect(text).toContain("子 Issue は作らず、親 Issue で進めます。");
 	});
 
+	it("要約があれば、goal と完了条件の代わりに要約を出す", () => {
+		const text = plannerSummary(webhook({}), {
+			gist: "通知設定の画面を新しく作ります。",
+		});
+		expect(text).toContain(
+			"**通知設定を新しい画面にする**\n通知設定の画面を新しく作ります。\n親 Issue:",
+		);
+		expect(text).not.toContain("完了条件");
+		expect(text).not.toContain("通知の設定を1つの画面にまとめる");
+	});
+
 	it("未決の点があればカードで答えるよう促し、親 Issue のリンクは repo から作る", () => {
 		const text = plannerSummary(
 			webhook({ result: { ...result, questions: twoQuestions } }),

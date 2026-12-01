@@ -16,6 +16,7 @@ import {
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
+import { SlackFileDownloader } from "../chat/files";
 import {
 	anthropicMessages,
 	Conversation,
@@ -24,10 +25,17 @@ import {
 	type ConversationTurn,
 	type MessagesClient,
 } from "../conversation/conversation";
+import { ThreadHistory } from "../conversation/history";
 import {
 	D1ThreadDirectory,
+	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
+import type {
+	FreeeExpenseDeps,
+	FreeeSessions,
+	ThreadFileDownloader,
+} from "../conversation/tools/create-freee-expense";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
@@ -37,6 +45,12 @@ import {
 } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
+import { FreeeAccounting } from "../freee/accounting";
+import {
+	FREEE_NOT_CONFIGURED_REASON,
+	FreeeSessionError,
+	freeeCredentialsFor,
+} from "../freee/credentials";
 import { gitHubClientFor } from "../github/client";
 import { googleCalendarFor } from "../google/calendar";
 import { googleCalendarEventsFor } from "../google/calendar-events";
@@ -47,6 +61,7 @@ import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
+import { planGist } from "../planner/gist";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
@@ -89,6 +104,9 @@ import type {
 import { userRegistryFor } from "../users/registry";
 import type { SqlRun } from "./thread-schema";
 
+// Enough for the ask that a short follow-up continues, without resending a long thread on every turn.
+const HISTORY_LENGTH = 20;
+
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {
 	/** The chat message ID of the card. */
@@ -125,7 +143,7 @@ export interface ThreadSessionDeps {
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
-	directory?: ThreadDirectory;
+	directory?: ThreadDirectory & RequestDirectory;
 	/** Defaults to D1's `issue_links` and `threads`; `replan` also forgets withdrawn manual issues with it. */
 	links?: IssueThreadLookup & IssueUnlinker;
 	/** The runs in flight on an issue, for `read_tree` and `retry`; defaults to D1's `runs`. */
@@ -141,6 +159,12 @@ export interface ThreadSessionDeps {
 	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
 	 */
 	googleWriter?: GoogleFileWriter;
+	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
+	freeeSessions?: FreeeSessions;
+	/** Calls freee's API; defaults to the real one. */
+	freeeAccounting?: FreeeExpenseAccounting;
+	/** Downloads files uploaded to the thread; defaults to Slack's with `SLACK_BOT_TOKEN`. */
+	threadFiles?: ThreadFileDownloader;
 	/** Where the request's milestones are recorded; defaults to D1's `request_events`. */
 	events?: RequestEventLog;
 	/** Where the conversation's token usage is recorded; defaults to D1's `llm_usage` (`usageLedgerFor`). */
@@ -180,6 +204,7 @@ export class ThreadSession {
 	readonly #handovers: HandoverStore;
 	readonly #reports: ProgressReports;
 	readonly #bookings: BookingStore;
+	readonly #history: ThreadHistory;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -193,10 +218,12 @@ export class ThreadSession {
 		this.#handovers = new HandoverStore(deps.run, deps.now);
 		this.#reports = new ProgressReports(deps.run, deps.now);
 		this.#bookings = new BookingStore(deps.run, deps.now);
+		this.#history = new ThreadHistory(deps.run, deps.now);
 	}
 
 	/**
-	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
+	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}), showing it the
+	 * thread's latest exchanges, and then records the turn's posts and reply among them.
 	 *
 	 * The turn's token usage is recorded per model in the usage ledger with the thread's parent issue (or else the
 	 * channel's repo) before returning; a failure to record it is logged and does not stop the reply.
@@ -206,6 +233,16 @@ export class ThreadSession {
 	 *   `null`, and edit `card` when it is set so that the card shows the answers given in words.
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
+		// The turn's exchanges are stamped with its start, so that a request filed during the turn is newer than
+		// the posts that led to it.
+		const startedAt = (this.#deps.now ?? Date.now)();
+		// Read before the turn: a request filed by this turn must not claim the posts that led to it.
+		const before = this.#store.latestRequest();
+		const openRequestId =
+			before !== null &&
+			(before.status === "planning" || before.status === "waiting")
+				? before.id
+				: null;
 		const desk = this.#desk();
 		const decisionDesk = this.#decisionDesk();
 		const channels = this.#deps.channels ?? bundledChannelResolver();
@@ -250,6 +287,13 @@ export class ThreadSession {
 					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
 				google: this.#deps.googleWriter ?? googleFileWriterFor(this.#deps.env),
 			},
+			expenses: {
+				freee: this.#deps.freeeSessions ?? freeeSessionsFor(this.#deps.env),
+				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
+				files:
+					this.#deps.threadFiles ??
+					new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
+			},
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
@@ -257,7 +301,17 @@ export class ThreadSession {
 			schedule: this.#deps.schedule,
 			bookings: this.#conversationBookings(turn.origin ?? null),
 			now: this.#deps.now,
-		}).reply(turn);
+		}).reply({
+			...turn,
+			history: this.#history.recent(HISTORY_LENGTH, false),
+		});
+		this.#history.record(
+			turn.user,
+			turn.posts,
+			reply.text,
+			startedAt,
+			openRequestId,
+		);
 		await this.#recordUsage(usage, () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
 			const request = this.#store.latestRequest();
@@ -465,6 +519,9 @@ export class ThreadSession {
 	 * Takes the planner's result for one of the thread's requests and returns what to post to the thread, in
 	 * order.
 	 *
+	 * The summary of a succeeded result carries the plan summarized for the requester by the conversation model
+	 * (`planGist`), whose tokens are recorded under the parent issue; if that call fails, the goal and done_when.
+	 *
 	 * - failed: the summary with the planner's reason. The request stays `planning`, so putting `planning` on the
 	 *   parent issue again re-runs the planner and its result still lands here.
 	 * - filed: the request moves to `filed`; the summary lists the filed issues.
@@ -489,8 +546,18 @@ export class ThreadSession {
 			);
 			return [];
 		}
-		const summary = (): ThreadPost => markdown(plannerSummary(webhook));
 		const { result, filed } = webhook;
+		let gist: string | null = null;
+		if (webhook.status === "succeeded" && result !== null) {
+			const made = await planGist(this.#messagesClient(), result);
+			gist = made.text;
+			await this.#recordUsage(made.usage, () => ({
+				repo: request.repo,
+				issueNumber: webhook.issue,
+			}));
+		}
+		const summary = (): ThreadPost =>
+			markdown(plannerSummary(webhook, { gist }));
 		if (webhook.status === "failed" || result === null) {
 			return [summary()];
 		}
@@ -528,7 +595,9 @@ export class ThreadSession {
 				choice: { rest: "delegated" },
 				user: request.requestedBy,
 			});
-			const delegated = markdown(plannerSummary(webhook, { delegated: true }));
+			const delegated = markdown(
+				plannerSummary(webhook, { delegated: true, gist }),
+			);
 			if (outcome.kind === "replanned") {
 				return [delegated, card(outcome)];
 			}
@@ -688,5 +757,30 @@ function card(asked: {
 		kind: "questions",
 		request: asked.request,
 		questions: asked.questions,
+	};
+}
+
+/** The part of freee's API that `create_freee_expense` calls. */
+type FreeeExpenseAccounting = FreeeExpenseDeps["accounting"];
+
+/**
+ * Returns the {@link FreeeSessions} over D1's `freee_links`, built when a session is asked for so that a Worker without the
+ * freee secrets, or with a malformed `FREEE_TOKEN_KEY`, still answers every other tool and refuses only freee.
+ */
+function freeeSessionsFor(env: Env): FreeeSessions {
+	return {
+		async session(user) {
+			let credentials: Awaited<ReturnType<typeof freeeCredentialsFor>>;
+			try {
+				credentials = await freeeCredentialsFor(env);
+			} catch (error) {
+				console.error("FREEE_TOKEN_KEY is malformed", error);
+				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+			}
+			if (credentials === null) {
+				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+			}
+			return credentials.session(user);
+		},
 	};
 }

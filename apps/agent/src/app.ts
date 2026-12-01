@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import { verifySlackSignature } from "./chat/slack-signature";
+import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { D1RunLedger } from "./notify/runs";
@@ -53,6 +54,8 @@ export interface AppDeps {
 	keys?: ActionsKeySource;
 	/** What the Google linking routes reach. Defaults to Google's token endpoint and the clock. */
 	google?: GoogleOAuthDeps;
+	/** What the freee linking routes reach. Defaults to freee's token endpoint and API, and the clock. */
+	freee?: FreeeOAuthDeps;
 }
 
 /**
@@ -68,6 +71,8 @@ export interface AppDeps {
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
  * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
  *   their Google account from the link `connect_google` showed them alone.
+ * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
+ *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
  *
@@ -161,6 +166,7 @@ export function createApp(
 		),
 	);
 	app.route("/", googleOAuth(deps.google));
+	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
 
 	return app;

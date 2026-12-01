@@ -2,6 +2,7 @@ import { getAgentByName } from "agents";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
 import type { PlannerWebhook } from "./planner/types";
+import { runScheduled } from "./scheduled";
 import type { AgentStatus } from "./status";
 import type { Env } from "./types";
 
@@ -25,4 +26,16 @@ async function ingressFor(env: Env): Promise<Ingress> {
 	};
 }
 
-export default createApp(ingressFor);
+const app = createApp(ingressFor);
+
+export default {
+	fetch: app.fetch,
+	async scheduled(controller, env, ctx) {
+		ctx.waitUntil(
+			runScheduled(controller, async () => {
+				const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
+				return agent.postOpenPullRequests();
+			}),
+		);
+	},
+} satisfies ExportedHandler<Env>;

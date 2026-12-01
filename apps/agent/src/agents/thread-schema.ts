@@ -252,6 +252,25 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		)`,
 	],
 	[
+		`CREATE TABLE exchanges (
+			id INTEGER PRIMARY KEY,
+			role TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+			platform TEXT,
+			user_id TEXT,
+			text TEXT NOT NULL CHECK (text <> ''),
+			at INTEGER NOT NULL,
+			CHECK (
+				(role = 'user' AND platform <> '' AND user_id <> '')
+				OR (role = 'agent' AND platform IS NULL AND user_id IS NULL)
+			)
+		)`,
+	],
+	[
+		// The request still open when the post was made, which the post belongs to (an answer to its question, a
+		// word about it); NULL for a post made while no request was open.
+		"ALTER TABLE exchanges ADD COLUMN request_id INTEGER",
+	],
+	[
 		// A slot that changed before approval is prepared again as a new errand booking, which takes over the old
 		// one's card; the old row is kept as `replaced` so that a press on the card drawn before finds its successor.
 		`CREATE TABLE bookings (
@@ -320,6 +339,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `previews`: per pull request, the pages its issue-worker result asked to shoot (`paths`, a JSON array of
  *   paths) and its latest preview deployment (`sha` and `environment_url`); either is NULL until it arrives.
  * - `preview_shots`: the commits of each pull request whose preview has been shot, one per commit.
+ * - `exchanges`: the thread's posts answered by the conversation and the agent's replies to them, in order —
+ *   who wrote each (`role` `user` with the author, or `agent`), its text and when, and the request open at the time
+ *   (`request_id`) if any.
  * - `bookings`: one row per booking errand prepared in the thread — errand's booking ID, who asked, the chat
  *   message ID of its card, the status (see `BookingStatus`), what the card shows, and, once booked, the booking
  *   number and what came of the confirmation mail and the calendar event.

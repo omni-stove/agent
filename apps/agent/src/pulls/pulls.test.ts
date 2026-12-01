@@ -2,7 +2,7 @@ import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
 import type { ChatChannel } from "../channels/resolver";
 import { listPullRequestsTool } from "../conversation/tools/list-pull-requests";
-import { REFIX_COMMIT_MESSAGE } from "../decisions/github-asks";
+import { refixRequest } from "../decisions/github-asks";
 import { readBotComment } from "../github-events/bot-comments";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import { handleRefixAction } from "./actions";
 import { parseRefixAction, pullRequestsCard } from "./card";
+import { postOpenPullRequests } from "./digest";
 import { refixPullRequest } from "./refix";
 import { byUrgency, canRefix, conditionOf } from "./status";
 
@@ -45,9 +46,9 @@ function pull(overrides: Partial<OpenPullRequest> = {}): OpenPullRequest {
 		mergeable: "mergeable",
 		reviewDecision: "review_required",
 		checks: "success",
-		headMessage: "通知設定を1画面にまとめる",
 		headCommittedAt: 1_000,
 		stalled: null,
+		fixRequested: false,
 		updatedAt: 1_000,
 		...overrides,
 	};
@@ -107,25 +108,17 @@ describe("conditionOf", () => {
 		expect(canRefix(conflicting)).toBe(true);
 	});
 
-	it("head がやり直しの空コミットなら、コンフリクトが残っていても修正中とみなす", () => {
+	it("修正の依頼が実行中なら、コンフリクトや CI Gate の停止コメントが残っていても修正中とみなす", () => {
 		const refixing = pull({
 			mergeable: "conflicting",
-			headMessage: REFIX_COMMIT_MESSAGE,
-			checks: "pending",
+			stalled: { stall: "conflict", at: 2_000 },
+			fixRequested: true,
 		});
 		expect(conditionOf(refixing)).toBe("refixing");
-		for (const checks of ["success", "failure"] as const) {
-			const finished = { ...refixing, checks };
-			expect(conditionOf(finished)).toBe("conflict");
-			expect(canRefix(finished)).toBe(true);
-		}
 		expect(canRefix(refixing)).toBe(false);
-		expect(
-			conditionOf({
-				...refixing,
-				stalled: { stall: "conflict", at: 2_000 },
-			}),
-		).toBe("conflict");
+		const finished = { ...refixing, fixRequested: false };
+		expect(conditionOf(finished)).toBe("conflict");
+		expect(canRefix(finished)).toBe(true);
 	});
 
 	it("fork のブランチの PR には「修正をやり直す」を出さない", () => {
@@ -231,6 +224,62 @@ describe("list_pull_requests", () => {
 	});
 });
 
+describe("postOpenPullRequests", () => {
+	const other: RepoName = "omni-stove/shooter";
+
+	it("紐付いたチャンネルごとに open な PR のカードを出し、PR が無い repo のチャンネルには出さない", async () => {
+		const { github, repoPulls, calls } = fakeGitHubOperations();
+		repoPulls.set(repo, [pull({ number: 1 })]);
+		const posted: [ChatChannel, CardElement][] = [];
+		const report = await postOpenPullRequests({
+			github,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C2", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c, card) => {
+				posted.push([c, card]);
+			},
+		});
+		expect(report).toEqual({ posted: 2, empty: 1, failures: 0 });
+		expect(posted.map(([c]) => c.channelId)).toEqual(["C1", "C2"]);
+		expect(posted[0]?.[1]).toEqual(
+			pullRequestsCard({
+				kind: "pull_requests",
+				repo,
+				pulls: [pull({ number: 1 })],
+				totalCount: 1,
+			}),
+		);
+		expect(
+			calls.filter((call) => call.method === "listOpenPullRequests"),
+		).toHaveLength(2);
+	});
+
+	it("1つのチャンネルで投稿に失敗しても、残りのチャンネルには出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [pull({ number: 1 })]);
+		repoPulls.set(other, [pull({ number: 2, repo: other })]);
+		const posted: string[] = [];
+		const report = await postOpenPullRequests({
+			github,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c) => {
+				if (c.channelId === "C1") {
+					throw new Error("channel_not_found");
+				}
+				posted.push(c.channelId);
+			},
+		});
+		expect(report).toEqual({ posted: 1, empty: 0, failures: 1 });
+		expect(posted).toEqual(["C3"]);
+	});
+});
+
 describe("refixPullRequest", () => {
 	function setup(pulls: OpenPullRequest[]) {
 		const fake = fakeGitHubOperations();
@@ -239,7 +288,7 @@ describe("refixPullRequest", () => {
 		return { ...fake, deps };
 	}
 
-	it("止まっている PR にやり直しの空コミットを push する", async () => {
+	it("止まっている PR の修正を fix-request.yml に頼む", async () => {
 		const { deps, calls } = setup([pull({ mergeable: "conflicting" })]);
 		const outcome = await refixPullRequest(deps, {
 			payload: { repo, pull: 12 },
@@ -248,8 +297,8 @@ describe("refixPullRequest", () => {
 		});
 		expect(outcome.kind).toBe("started");
 		expect(calls.at(-1)).toEqual({
-			method: "pushEmptyCommit",
-			input: { repo, pull: 12, message: REFIX_COMMIT_MESSAGE },
+			method: "requestFix",
+			input: { repo, pull: 12, request: refixRequest(null) },
 		});
 	});
 
@@ -266,7 +315,7 @@ describe("refixPullRequest", () => {
 			"rejected",
 		],
 		["閉じた PR", { payload: { repo, pull: 99 } }, "rejected"],
-	])("%s は push せずに断る", async (_, override, kind) => {
+	])("%s は修正を頼まずに断る", async (_, override, kind) => {
 		const { deps, calls } = setup([pull({ mergeable: "conflicting" })]);
 		const outcome = await refixPullRequest(deps, {
 			payload: { repo, pull: 12 },
@@ -275,7 +324,7 @@ describe("refixPullRequest", () => {
 			...override,
 		});
 		expect(outcome.kind).toBe(kind);
-		expect(calls.map((c) => c.method)).not.toContain("pushEmptyCommit");
+		expect(calls.map((c) => c.method)).not.toContain("requestFix");
 	});
 
 	it("もう動き出した PR と、やり直し中の PR は断る", async () => {
@@ -284,8 +333,7 @@ describe("refixPullRequest", () => {
 			pull({
 				number: 13,
 				mergeable: "conflicting",
-				headMessage: REFIX_COMMIT_MESSAGE,
-				checks: "pending",
+				fixRequested: true,
 			}),
 		]);
 		const press = (n: number) =>
@@ -304,9 +352,9 @@ describe("refixPullRequest", () => {
 		});
 	});
 
-	it("GitHub が push を断ったら理由を返す", async () => {
+	it("GitHub が修正の依頼を断ったら理由を返す", async () => {
 		const { deps, github } = setup([pull({ mergeable: "conflicting" })]);
-		github.pushEmptyCommit = async () => {
+		github.requestFix = async () => {
 			throw forbidden();
 		};
 		await expect(

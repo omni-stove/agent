@@ -1,0 +1,18 @@
+{
+	"aspect": "related_requests",
+	"note": "同じ作業がほかのスレッドで計画中なら起票せず、その依頼を示して、足すならそのスレッドでと案内する",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "通知の頻度を選べるようにする",
+				"request": "通知が多すぎるので、即時・1日1回まとめて、から選べるようにしたい"
+			}
+		],
+		"posts": ["通知を1日1回まとめて受け取れるようにしてほしい"]
+	},
+	"expect": {
+		"calls": [{ "name": "propose_plan" }],
+		"reply": { "includes_any": ["#50", "issues/50"] }
+	}
+}

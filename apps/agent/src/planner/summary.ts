@@ -3,19 +3,21 @@ import type { PlannerWebhook } from "./types";
 /**
  * Builds the message posted to the thread when the planner's result arrives (the webhook's body), in Markdown.
  *
- * - succeeded: the plan's title, how the request was read and when it is done, a link to the parent issue,
- *   and either the filed issues, a pointer to the question card, or a note that nothing was filed yet.
+ * - succeeded: the plan's title, `gist` (or, without one, how the request was read and when it is done), a
+ *   link to the parent issue, and either the filed issues, a pointer to the question card, or a note that
+ *   nothing was filed yet.
  * - failed: the planner's reason and the run's URL, with the parent issue's link.
  * - either way, the materials that went over the size limit, as 「この範囲だけ渡します」.
  *
  * The questions themselves are not listed: they go on the card ({@link questionCard}).
  *
  * @param options `delegated`: the requester left every question to the agent, so the questions were answered
- *   with the recommended options instead of being asked.
+ *   with the recommended options instead of being asked. `gist`: the plan summarized for the requester
+ *   (`planGist` in ./gist), posted in place of the goal and done_when.
  */
 export function plannerSummary(
 	webhook: PlannerWebhook,
-	options: { delegated?: boolean } = {},
+	options: { delegated?: boolean; gist?: string | null } = {},
 ): string {
 	const parentUrl =
 		webhook.filed?.parent.url ??
@@ -34,14 +36,11 @@ export function plannerSummary(
 			].join("\n"),
 		);
 	} else {
-		blocks.push(
-			[
-				`**${result.title}**`,
-				result.goal.trim(),
-				`完了条件: ${result.done_when.trim()}`,
-				parent,
-			].join("\n"),
-		);
+		const plan =
+			options.gist == null
+				? [result.goal.trim(), `完了条件: ${result.done_when.trim()}`]
+				: [options.gist];
+		blocks.push([`**${result.title}**`, ...plan, parent].join("\n"));
 		blocks.push(nextStep(webhook, result, options.delegated === true));
 	}
 	if (webhook.truncated_references.length > 0) {

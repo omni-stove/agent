@@ -607,7 +607,6 @@ describe("submit_booking_code", () => {
 			calendar: { state: "unavailable" },
 		});
 		expect(output.reply).toContain("「Google と連携して」");
-		});
 	});
 
 	it("awaiting_code でない予約へのコードは errand に送らずに断る", async () => {

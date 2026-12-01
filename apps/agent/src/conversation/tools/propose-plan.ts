@@ -9,12 +9,14 @@ import type {
 	ConversationTool,
 	GitHubOperations,
 	IssueRef,
+	IssueRunLookup,
 	RepoName,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
-import type { ThreadDirectory } from "../thread-directory";
+import type { RequestDirectory, ThreadDirectory } from "../thread-directory";
+import { findRelatedRequests, type RelatedRequest } from "./related-requests";
 
 /** The input of `propose_plan`, as the model sends it. */
 export interface ProposePlanInput {
@@ -22,30 +24,51 @@ export interface ProposePlanInput {
 	delegate_all: boolean;
 	/** Links to materials for the planner, as the user wrote them; omitted or empty when there are none. */
 	reference_urls?: string[];
+	/**
+	 * Whether the related requests a previous call returned were already weighed, so the request is filed without
+	 * looking for them again.
+	 */
+	related_checked?: boolean;
+	/** The parent issues of other requests the new one overlaps or follows, written into the issue for the planner. */
+	related_issue_urls?: string[];
 }
 
 /** What `propose_plan` returns to the model. */
-export interface ProposePlanOutput {
+export type ProposePlanOutput = ProposePlanFiled | ProposePlanHeld;
+
+/** The request was filed. */
+export interface ProposePlanFiled {
+	filed: true;
 	/** The line to post to the thread: 「計画しています」 and the parent issue's link. */
 	reply: string;
 	issue_url: string;
 	delegate_all: boolean;
 	/** The titles of the materials registered on the issue, in the order given. */
 	references: string[];
-	/** Set when the issue was created but the thread could not be recorded for the planner's result. */
+	/**
+	 * Set when the issue was created but the thread could not be recorded for the planner's result, or when other
+	 * threads' requests could not be checked.
+	 */
 	warning: string | null;
+}
+
+/** Nothing was filed, because other threads have recent requests on the repo to weigh first. */
+export interface ProposePlanHeld {
+	filed: false;
+	related: RelatedRequest[];
 }
 
 // GitHub rejects longer issue titles.
 const MAX_TITLE_LENGTH = 256;
 // Each material is read in full while the user waits for the reply; more than this belongs in a follow-up.
 const MAX_REFERENCES = 5;
+const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**
  * Builds the conversation tool `propose_plan`, which files the user's request as a parent issue labelled
  * `planning` on the channel's repo, so the planner starts on it.
  *
- * The issue body is the posts of the turn as the user wrote them (the planner reads it as the request); the
+ * The issue body is the user's posts as written (the planner reads it as the request); the
  * model only writes the title and says whether everything is left to the agent. The request is stored in the
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
@@ -55,8 +78,16 @@ const MAX_REFERENCES = 5;
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
- * @param deps `repo` is the channel's repo; `posts` the turn's posts; `threadUrl` the thread's permalink for
- *   the issue body.
+ * Before filing, it looks for the requests other threads made on the repo recently (`findRelatedRequests`).
+ * If there are any, it files nothing and returns them with where each stands, so the model can tell the user
+ * that the work is already planned, under way or done, instead of planning it twice; the model calls it again
+ * with `related_checked` when none overlaps or the user chose to go ahead. A failure to look them up does not
+ * stop the request; it is reported in `warning`.
+ *
+ * @param deps `repo` is the channel's repo; `posts` the user's posts that make the request (the turn's, after
+ *   their earlier ones in the thread since its latest request); `threadUrl` the thread's permalink for
+ *   the issue body; `requests` and `runs` where other threads' requests and the runs on their issues are read;
+ *   `now` Unix epoch milliseconds, defaulting to `Date.now`.
  */
 export function proposePlanTool(deps: {
 	store: ThreadStore;
@@ -69,17 +100,21 @@ export function proposePlanTool(deps: {
 	threadId: string;
 	threadUrl: string;
 	posts: readonly string[];
+	requests: RequestDirectory;
+	runs: IssueRunLookup;
+	now?: () => number;
 }): ConversationTool<ProposePlanInput, ProposePlanOutput> {
 	return {
 		name: "propose_plan",
 		description: [
 			"File the user's request to change the channel's repository as a parent issue and start the planner on it.",
-			"Call it when the posts ask for something to be built, changed or fixed. The issue body is the user's posts",
-			"as written, so pass only a short title. Set delegate_all to true only when the user explicitly leaves every",
-			"decision to the agent (e.g. 「全部任せて」「判断はお任せ」). Put every link the user gives as material for",
-			"the request (a Slack thread, a Notion page or database, or a Google Docs, Sheets, Slides or Drive file) in",
-			"reference_urls; they are read before the issue is filed. After it",
-			"succeeds, post `reply` as it is.",
+			"Call it when the posts say what to build, change or fix; when they leave that to you, ask what to build",
+			"instead. The issue body is the user's posts as written, so pass only a short title. Set delegate_all to",
+			"true only when the user explicitly leaves every decision to the agent (e.g. 「全部任せて」「判断はお任せ」).",
+			"Put every link the user gives as material for the request (a Slack thread, a Notion page or database, or",
+			"a Google Docs, Sheets, Slides or Drive file) in reference_urls; they are read before the issue is filed.",
+			"While other threads have recent requests on the repository, it files nothing and returns them as",
+			"`related` (filed: false), with where each stands. Once filed (filed: true), post `reply` as it is.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -99,6 +134,17 @@ export function proposePlanTool(deps: {
 					items: { type: "string" },
 					description:
 						"Links to materials for the request, exactly as they appear in the posts. Omit when there are none.",
+				},
+				related_checked: {
+					type: "boolean",
+					description:
+						"Whether the requests an earlier call returned in `related` were already weighed, so the request is filed without looking for them again.",
+				},
+				related_issue_urls: {
+					type: "array",
+					items: { type: "string" },
+					description:
+						"The `url` of each request in `related` this one overlaps, builds on or should wait for, written into the issue for the planner. Omit when there are none.",
 				},
 			},
 			required: ["title", "delegate_all"],
@@ -126,6 +172,28 @@ export function proposePlanTool(deps: {
 					`一度に渡せる資料は ${MAX_REFERENCES} 件までです。残りは依頼の後に送ってください`,
 				);
 			}
+			const related = relatedIssueUrls(input.related_issue_urls, deps.repo);
+			let warning: string | null = null;
+			if (input.related_checked !== true) {
+				let found: RelatedRequest[] = [];
+				try {
+					found = await findRelatedRequests(
+						{ directory: deps.requests, github: deps.github, runs: deps.runs },
+						{
+							repo: deps.repo,
+							threadId: deps.threadId,
+							now: (deps.now ?? Date.now)(),
+						},
+					);
+				} catch (error) {
+					console.error("failed to look for related requests", error);
+					warning =
+						"ほかのスレッドの依頼と重なっていないかを確かめられませんでした";
+				}
+				if (found.length > 0) {
+					return { filed: false, related: found };
+				}
+			}
 			const snapshots: ReferenceSnapshot[] = [];
 			for (const url of urls) {
 				snapshots.push(await deps.reader.read(url, context.user));
@@ -148,6 +216,7 @@ export function proposePlanTool(deps: {
 					title: truncate(title, MAX_TITLE_LENGTH),
 					request,
 					threadUrl: deps.threadUrl,
+					related,
 					startPlanner: snapshots.length === 0,
 				});
 			} catch (error) {
@@ -177,7 +246,6 @@ export function proposePlanTool(deps: {
 					);
 				}
 			}
-			let warning: string | null = null;
 			try {
 				await deps.directory.link({
 					threadId: deps.threadId,
@@ -186,10 +254,12 @@ export function proposePlanTool(deps: {
 				});
 			} catch (error) {
 				console.error("failed to record the thread of", issue.url, error);
-				warning =
+				const unlinked =
 					"親 Issue は作りましたが、スレッドとの対応を保存できなかったため、計画の結果をこのスレッドに返せないかもしれません。親 Issue のコメントを見てください";
+				warning = warning === null ? unlinked : `${warning}。${unlinked}`;
 			}
 			return {
+				filed: true,
 				reply:
 					titles.length === 0
 						? `計画しています: ${issue.url}`
@@ -212,6 +282,25 @@ function referenceUrls(value: unknown): string[] {
 		.map((url) => url.trim())
 		.filter((url) => url !== "");
 	return [...new Set(urls)];
+}
+
+/**
+ * Reads `related_issue_urls` as the model sent it (`value`) and returns the issue URLs without duplicates, for the
+ * parent issue's 「関連する依頼」. Only `repo`'s issues are taken, since `related` lists only requests on it.
+ *
+ * @throws {ToolError} If one is not an issue of `repo`.
+ */
+function relatedIssueUrls(value: unknown, repo: RepoName): string[] {
+	const urls = referenceUrls(value);
+	for (const url of urls) {
+		const match = ISSUE_URL.exec(url);
+		if (match === null || match[1].toLowerCase() !== repo.toLowerCase()) {
+			throw new ToolError(
+				`関連する依頼に渡せるのは ${repo} の Issue の URL だけです: ${url}`,
+			);
+		}
+	}
+	return urls;
 }
 
 function truncate(text: string, max: number): string {

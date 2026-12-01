@@ -561,9 +561,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		);
 		expect(report).toContain("予約番号: R-123456");
 		expect(report).toContain(CALENDAR_URL);
-		expect(report).toContain(
-			"確認メールが届いていることを確かめました",
-		);
+		expect(report).toContain("確認メールが届いていることを確かめました");
 		expect(report).not.toContain(RELINK_GOOGLE_TEXT);
 		expect(t.store.find("bk-1")).toMatchObject({
 			status: "booked",
@@ -584,9 +582,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 	it("「確定して」と書いただけでは確定せず、ボタンを押すよう伝える", async () => {
 		const t = setup();
 		await requested(t);
-		t.api.script.push(
-			text("確定はカードの「予約する」ボタンを押してください"),
-		);
+		t.api.script.push(text("確定はカードの「予約する」ボタンを押してください"));
 		await t.say(ALICE, "この内容で確定して");
 
 		expect(t.errand.confirmBooking).not.toHaveBeenCalled();

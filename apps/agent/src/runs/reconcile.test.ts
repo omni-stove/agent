@@ -54,7 +54,22 @@ function deps(): ReconcileDeps {
 	return { ledger, links, manuals, github, now: () => now };
 }
 
+function hold(
+	issue: number,
+	state: "open" | "closed",
+	reason: "completed" | "not_planned" = "completed",
+) {
+	fake.issues.set(`${REPO}#${issue}`, {
+		state,
+		closeReason: state === "closed" ? reason : null,
+		labels: [],
+	});
+}
+
 async function label(issue: number) {
+	if (!fake.issues.has(`${REPO}#${issue}`)) {
+		hold(issue, "open");
+	}
 	await ledger.expect({
 		repo: REPO,
 		issueNumber: issue,
@@ -269,6 +284,26 @@ describe("reconcile: 起動しない workflow", () => {
 		expect((await reconcile(deps())).threads).toHaveLength(1);
 	});
 
+	it("閉じられた issue の expected は知らせずに、以後は待たない", async () => {
+		await label(4);
+		hold(4, "closed", "not_planned");
+		now += 11 * MINUTE;
+
+		const report = await reconcile(deps());
+
+		expect(report).toEqual({ threads: [], idle: true, failures: 0 });
+	});
+
+	it("GitHub に無い issue の expected は知らせずに、以後は待たない", async () => {
+		await label(4);
+		fake.issues.delete(`${REPO}#4`);
+		now += 11 * MINUTE;
+
+		const report = await reconcile(deps());
+
+		expect(report).toEqual({ threads: [], idle: true, failures: 0 });
+	});
+
 	it("スレッドごとにまとめて返す", async () => {
 		await label(4);
 		await label(5);
@@ -290,18 +325,6 @@ describe("reconcile: 起動しない workflow", () => {
 });
 
 describe("reconcile: Issue の状態のずれ", () => {
-	function hold(
-		issue: number,
-		state: "open" | "closed",
-		reason: "completed" | "not_planned" = "completed",
-	) {
-		fake.issues.set(`${REPO}#${issue}`, {
-			state,
-			closeReason: state === "closed" ? reason : null,
-			labels: [],
-		});
-	}
-
 	function closes() {
 		return fake.calls.filter((call) => call.method === "closeIssue");
 	}

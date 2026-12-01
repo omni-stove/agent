@@ -4,8 +4,12 @@ import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
-import { bundledChannelResolver } from "../channels/resolver";
+import {
+	bundledChannelResolver,
+	validateChannelsConfig,
+} from "../channels/resolver";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
+import { channelsConfig } from "../config";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
@@ -15,6 +19,7 @@ import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
+import { type DigestReport, postOpenPullRequests } from "../pulls/digest";
 import { refixPullRequest } from "../pulls/refix";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
@@ -89,7 +94,8 @@ type Bot = ReturnType<typeof createBot>;
  *
  * Reached from the Worker entry: `fetch` with a Slack request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
- * `status` for `GET /`; and from a `ThreadAgent`, `postToThread` for its reminders.
+ * `status` for `GET /`, `postOpenPullRequests` from the Cron Trigger; and from a `ThreadAgent`, `postToThread` for
+ * its reminders.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -199,6 +205,25 @@ export class IngressAgent extends Agent<Env> {
 		if (report.idle) {
 			await this.#stopReconciling(ledger);
 		}
+	}
+
+	/**
+	 * Posts each bound channel's open pull requests at the top level of the channel (see
+	 * {@link postOpenPullRequests}). The Worker's Cron Trigger calls it every weekday morning.
+	 *
+	 * @returns How many channels were posted to, skipped for having none, and failed.
+	 */
+	async postOpenPullRequests(): Promise<DigestReport> {
+		const ingress = this.#chatIngress();
+		const report = await postOpenPullRequests({
+			github: gitHubClientFor(this.env),
+			channels: validateChannelsConfig(channelsConfig).channels,
+			post: (channel, card) => ingress.postToChannel(channel, card),
+		});
+		console.log(
+			`open pull requests: posted to ${report.posted} channels, ${report.empty} had none, ${report.failures} failed`,
+		);
+		return report;
 	}
 
 	/** Returns whether the agent is ready to take requests. */
