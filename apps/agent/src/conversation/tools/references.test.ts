@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import { fakeD1 } from "../../d1.test-helper";
+import { plannerApi } from "../../planner/api";
+import {
+	D1ReferenceLedger,
+	type SnapshotBucket,
+} from "../../references/ledger";
+import type { ReferenceSnapshot } from "../../references/types";
+import { ToolRegistry } from "../../tools";
+import type { ChatUser, Env, ToolContext } from "../../types";
+import { NOT_REGISTERED_REASON } from "../../users/access";
+import { D1UserRegistry, parseInitialUsers } from "../../users/registry";
+import { ToolError } from "../errors";
+import { listReferencesTool } from "./list-references";
+import { removeReferenceTool } from "./remove-reference";
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
+const issue = { repo: "acme/app", issueNumber: 3 };
+const TOKEN = "planner-token";
+
+const snapshot = (url: string, title: string): ReferenceSnapshot => ({
+	title,
+	url,
+	contentType: "text/markdown",
+	body: `# ${title}`,
+});
+
+function setup() {
+	const { db, sqlite } = fakeD1();
+	const objects = new Map<string, string>();
+	const bucket = {
+		put: async (key: string, value: string) => {
+			objects.set(key, value);
+			return null;
+		},
+		get: async (key: string) => {
+			const body = objects.get(key);
+			return body === undefined
+				? null
+				: { body: new Blob([body]).stream(), size: body.length };
+		},
+		delete: async (keys: string | string[]) => {
+			for (const key of [keys].flat()) {
+				objects.delete(key);
+			}
+		},
+	};
+	let nextId = 0;
+	const ledger = new D1ReferenceLedger({
+		db,
+		bucket: bucket as unknown as SnapshotBucket,
+		newId: () => `ref${++nextId}`,
+	});
+	const users = new D1UserRegistry({
+		db,
+		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
+	});
+	const list = listReferencesTool({ ledger, issue });
+	const remove = removeReferenceTool({ ledger, users, issue });
+	const context = (user = alice) =>
+		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
+	const rows = () =>
+		sqlite.prepare("SELECT id, url FROM issue_references").all();
+	const planned = async () => {
+		const res = await plannerApi().request(
+			"https://agent.example.com/api/planner/references?repo=acme/app&issue=3",
+			{ headers: { Authorization: `Bearer ${TOKEN}` } },
+			{ DB: db, SNAPSHOTS: bucket, AGENT_API_TOKEN: TOKEN } as unknown as Env,
+		);
+		const body = (await res.json()) as { references: { url: string }[] };
+		return body.references.map((reference) => reference.url);
+	};
+	return { ledger, objects, list, remove, context, rows, planned };
+}
+
+describe("list_references", () => {
+	it("入力を取らない tool として登録できる", () => {
+		const { list } = setup();
+		const [definition] = new ToolRegistry().register(list).definitions();
+		expect(definition).toMatchObject({
+			name: "list_references",
+			input_schema: { type: "object", properties: {} },
+		});
+	});
+
+	it("親 Issue の判断材料を登録順にタイトルと URL で返す", async () => {
+		const { ledger, list, context } = setup();
+		await ledger.add(issue, snapshot("https://b.example/2", "仕様"));
+		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
+		await ledger.add(
+			{ ...issue, issueNumber: 4 },
+			snapshot("https://c.example", "別の依頼"),
+		);
+
+		const output = await list.run({}, context());
+
+		expect(output).toEqual({
+			reply: [
+				"この依頼の判断材料（planner が読む順）:",
+				"1. 仕様 https://b.example/2",
+				"2. 議事録 https://a.example/1",
+			].join("\n"),
+			references: [
+				{ title: "仕様", url: "https://b.example/2" },
+				{ title: "議事録", url: "https://a.example/1" },
+			],
+		});
+	});
+
+	it("判断材料が無ければそう返す", async () => {
+		const { list, context } = setup();
+		expect(await list.run({}, context())).toEqual({
+			reply: "この依頼の判断材料はまだありません",
+			references: [],
+		});
+	});
+});
+
+describe("remove_reference", () => {
+	it("URL で指定した資料の行と原文を消し、planner の一覧から外す", async () => {
+		const { ledger, objects, remove, context, rows, planned } = setup();
+		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
+		await ledger.add(issue, snapshot("https://b.example/2", "仕様"));
+		expect(await planned()).toEqual([
+			"https://a.example/1",
+			"https://b.example/2",
+		]);
+
+		const output = await remove.run({ url: " https://a.example/1 " }, context());
+
+		expect(output).toEqual({
+			reply: [
+				"判断材料から外しました: 議事録",
+				"次に計画するときからこの資料は使いません",
+			].join("\n"),
+			title: "議事録",
+			url: "https://a.example/1",
+		});
+		expect(rows()).toEqual([{ id: "ref2", url: "https://b.example/2" }]);
+		expect([...objects.keys()]).toEqual(["references/ref2"]);
+		expect(await planned()).toEqual(["https://b.example/2"]);
+	});
+
+	it("登録の無い URL は理由を付けて断り、何も消さない", async () => {
+		const { ledger, remove, context, rows } = setup();
+		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
+
+		const removing = remove.run({ url: "https://z.example" }, context());
+
+		await expect(removing).rejects.toThrow(ToolError);
+		await expect(removing).rejects.toThrow(
+			"https://z.example はこの依頼の判断材料に登録されていないため外せません",
+		);
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("別の親 Issue の資料は外せない", async () => {
+		const { ledger, remove, context, rows } = setup();
+		await ledger.add(
+			{ ...issue, issueNumber: 4 },
+			snapshot("https://a.example/1", "議事録"),
+		);
+
+		const removing = remove.run({ url: "https://a.example/1" }, context());
+
+		await expect(removing).rejects.toThrow(/登録されていないため外せません/);
+		expect(rows()).toHaveLength(1);
+	});
+
+	it("空の URL と未登録のユーザーは断る", async () => {
+		const { ledger, remove, context, rows } = setup();
+		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
+
+		const empty = remove.run({ url: "  " }, context());
+		await expect(empty).rejects.toThrow("外す資料のリンクが空です");
+		const unregistered = remove.run(
+			{ url: "https://a.example/1" },
+			context(mallory),
+		);
+		await expect(unregistered).rejects.toThrow(NOT_REGISTERED_REASON);
+		expect(rows()).toHaveLength(1);
+	});
+});
