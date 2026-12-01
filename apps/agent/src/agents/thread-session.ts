@@ -190,9 +190,7 @@ export class ThreadSession {
 				notion:
 					this.#deps.notionWriter ??
 					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
-				google:
-					this.#deps.googleWriter ??
-					googleFileWriterFor(this.#deps.env),
+				google: this.#deps.googleWriter ?? googleFileWriterFor(this.#deps.env),
 			},
 			now: this.#deps.now,
 		}).reply(turn);

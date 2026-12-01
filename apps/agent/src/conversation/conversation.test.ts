@@ -1121,7 +1121,10 @@ describe("Conversation: Notion と Google の作成", () => {
 						type: "tool_use",
 						id: "toolu_doc",
 						name: "create_google_doc",
-						input: { title: "議事録", markdown: "# 決まったこと\n\n画面は alice" },
+						input: {
+							title: "議事録",
+							markdown: "# 決まったこと\n\n画面は alice",
+						},
 					},
 					{
 						type: "tool_use",

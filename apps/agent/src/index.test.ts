@@ -1374,7 +1374,11 @@ describe("スレッドから Notion と Google に作る", () => {
 		const NOT_SHARED =
 			"Notion の integration に親のページかデータベースが共有されていません。親の「接続」に agent を追加してください";
 		const CREATED = `Notion にページを作りました: 議事録\n${NEW_NOTION_PAGE_URL}`;
-		const input = { parent_url: NOTION_URL, title: "議事録", markdown: minutes };
+		const input = {
+			parent_url: NOTION_URL,
+			title: "議事録",
+			markdown: minutes,
+		};
 		const t = setup([
 			toolUse("create_notion_page", input),
 			text(NOT_SHARED),
