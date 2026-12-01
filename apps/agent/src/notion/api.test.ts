@@ -146,10 +146,7 @@ describe("notionIdFromUrl", () => {
 			`https://www.notion.so/acme/Board-ffffffffffffffffffffffffffffffff?p=${pageId}&pm=s`,
 			pageUuid,
 		],
-		[
-			`https://www.notion.so/acme/Spec-${pageId}?p=not-an-id`,
-			pageUuid,
-		],
+		[`https://www.notion.so/acme/Spec-${pageId}?p=not-an-id`, pageUuid],
 	])("%s → %s", (url, expected) => {
 		expect(notionIdFromUrl(new URL(url))).toBe(expected);
 	});
