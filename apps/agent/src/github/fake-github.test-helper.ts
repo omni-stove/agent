@@ -399,6 +399,7 @@ function closingPullRequestsAnswer(
 			number: Number(number),
 			url: `https://github.com/${pullRepo}/pull/${number}`,
 			state: pull.state ?? "OPEN",
+			mergedAt: pull.state === "MERGED" ? "2026-01-01T00:00:00Z" : null,
 			repository: { nameWithOwner: pullRepo },
 		};
 	});

@@ -26,7 +26,8 @@ import {
 export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
 
 /** What the GitHub webhook reads from GitHub as the agent App. */
-export interface AppGitHub extends Pick<GitHubOperations, "listClosingIssues"> {
+export interface AppGitHub
+	extends Pick<GitHubOperations, "listClosingIssues" | "pullRequestsOfCommit"> {
 	/** The App's own login as a webhook `sender` (`<slug>[bot]`), see `GitHubClient.appBotLogin`. */
 	appBotLogin(): Promise<string>;
 }
@@ -62,6 +63,9 @@ type Outcome =
  * - `issues.closed`: passed on as `issue_closed`.
  * - `pull_request.closed` of a merged PR: the issues the PR closes are read from GitHub, and
  *   `pull_request_merged` is passed on once per issue the agent filed.
+ * - `deployment_status` of a successful preview deployment (not production, with a URL): the open PRs whose head
+ *   is the deployed commit are read from GitHub, then the issues each closes, and `preview_ready` is passed on
+ *   once per PR and issue the agent filed.
  * - `issue_comment.created` / `.edited` by a bot, read with `readBotComment`: issue-worker's comment that a run
  *   changed nothing is passed on as `worker_no_change`; CI Gate's comment that it left a PR for a person is
  *   passed on as `pull_request_stalled` once per issue the PR closes that the agent filed.
@@ -151,7 +155,66 @@ async function handle(event: AppEvent, context: Context): Promise<Outcome> {
 			return handleMerged(event, context);
 		case "bot_comment":
 			return handleBotComment(event, context);
+		case "preview_deployed":
+			return handlePreviewDeployed(event, context);
 	}
+}
+
+async function handlePreviewDeployed(
+	event: Extract<AppEvent, { kind: "preview_deployed" }>,
+	context: Context,
+): Promise<Outcome> {
+	const { repo, sha, environmentUrl } = event.deployment;
+	const label = `deployment_status of ${repo}@${sha.slice(0, 7)}`;
+	const targets: { issue: IssueThreadLink; prNumber: number; prUrl: string }[] =
+		[];
+	try {
+		const github = context.github();
+		for (const pull of await github.pullRequestsOfCommit(repo, sha)) {
+			const closing = await github.listClosingIssues({
+				repo: pull.repo,
+				pull: pull.number,
+			});
+			const issues = await linkedIssues(
+				context.lookup,
+				closing.map((issue) => ({
+					repo: issue.repo,
+					issueNumber: issue.number,
+				})),
+			);
+			for (const issue of issues) {
+				targets.push({ issue, prNumber: pull.number, prUrl: pull.url });
+			}
+		}
+	} catch (error) {
+		console.error(
+			`${label}: finding the PRs and the issues they close failed`,
+			error,
+		);
+		return {
+			status: 500,
+			body: { error: "the pull requests of the deployment could not be read" },
+		};
+	}
+	if (targets.length === 0) {
+		return ignored(
+			`${label}: no open PR of it closes an issue with a thread, ignored`,
+		);
+	}
+	return deliver(
+		targets.map((target) => target.issue),
+		(issue, index) => ({
+			kind: "preview_ready",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			prNumber: targets[index].prNumber,
+			prUrl: targets[index].prUrl,
+			sha,
+			environmentUrl,
+		}),
+		{ context, label },
+	);
 }
 
 async function handleWorkflowRun(
@@ -425,16 +488,19 @@ async function findIssue(
 	}
 }
 
-/** Passes one event per issue to its thread, stopping at the first thread that does not take it. */
+/**
+ * Passes one event per issue to its thread, stopping at the first thread that does not take it. `eventFor` is
+ * given each issue with its index in `issues`.
+ */
 async function deliver(
 	issues: readonly IssueThreadLink[],
-	eventFor: (issue: IssueThreadLink) => ThreadGitHubEvent,
+	eventFor: (issue: IssueThreadLink, index: number) => ThreadGitHubEvent,
 	options: { context: Context; label: string },
 ): Promise<Outcome> {
 	const receiver = options.context.receiver();
-	for (const issue of issues) {
+	for (const [index, issue] of issues.entries()) {
 		try {
-			await receiver.receiveGitHubEvent(issue, eventFor(issue));
+			await receiver.receiveGitHubEvent(issue, eventFor(issue, index));
 		} catch (error) {
 			console.error(
 				`${options.label}: delivery for ${issue.repo}#${issue.issueNumber} to ${issue.threadId} failed`,

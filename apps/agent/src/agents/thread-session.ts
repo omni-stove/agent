@@ -16,6 +16,7 @@ import {
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
+import { sentryProjectFor } from "../channels/sentry";
 import { SlackFileDownloader } from "../chat/files";
 import {
 	anthropicMessages,
@@ -65,8 +66,16 @@ import { NotionApiPageWriter } from "../notion/writer";
 import { planGist } from "../planner/gist";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
+import { launchPreviewBrowser } from "../preview/browser";
+import { capturePreview } from "../preview/post";
+import { PreviewStore, type PreviewTarget } from "../preview/store";
 import type { HandoverActionPayload } from "../progress/card";
-import { type HandoverOutcome, ProgressDesk } from "../progress/desk";
+import {
+	type HandoverOutcome,
+	ProgressDesk,
+	type ProgressPost,
+	type ProgressSentry,
+} from "../progress/desk";
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
 import type { QuestionActionPayload } from "../questions/card";
@@ -83,6 +92,8 @@ import {
 	Reminders,
 	type ReminderTarget,
 } from "../reminders/reminders";
+import { SentryApi } from "../sentry/api";
+import { compareErrorsSinceMerge } from "../sentry/regression";
 import type {
 	ChannelResolver,
 	ChatUser,
@@ -150,7 +161,7 @@ export interface ThreadSessionDeps {
 	links?: IssueThreadLookup & IssueUnlinker;
 	/** The runs in flight on an issue, for `read_tree` and `retry`; defaults to D1's `runs`. */
 	runs?: IssueRunLookup;
-	/** Defaults to reading Slack, Notion and Google with the Worker's secrets (`referenceReaderFor`). */
+	/** Defaults to reading Slack, Notion, Google, Figma and Sentry with the Worker's secrets (`referenceReaderFor`). */
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
@@ -191,6 +202,19 @@ export interface ThreadSessionDeps {
 	freeBusy?: SlotCalendar;
 	/** The users' Google links, for the email to book with and the scopes; defaults to D1's `google_links`. */
 	googleLinks?: BookingGoogleLinks;
+	/**
+	 * Shoots a pull request's preview and builds its post; defaults to `capturePreview` with Browser Rendering
+	 * (`BROWSER`), the `SNAPSHOTS` bucket and `PREVIEW_LOGINS`.
+	 */
+	capturePreview?: (
+		target: PreviewTarget,
+		prUrl: string,
+	) => Promise<ProgressPost>;
+	/**
+	 * Compares a repo's Sentry errors around a finished request's first merge; defaults to the channel bindings'
+	 * `sentry` and Sentry's API with `SENTRY_TOKEN`.
+	 */
+	sentry?: ProgressSentry;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -212,6 +236,7 @@ export class ThreadSession {
 	readonly #reports: ProgressReports;
 	readonly #bookings: BookingStore;
 	readonly #history: ThreadHistory;
+	readonly #previews: PreviewStore;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -226,6 +251,7 @@ export class ThreadSession {
 		this.#reports = new ProgressReports(deps.run, deps.now);
 		this.#bookings = new BookingStore(deps.run, deps.now);
 		this.#history = new ThreadHistory(deps.run, deps.now);
+		this.#previews = new PreviewStore(deps.run, deps.now);
 	}
 
 	/**
@@ -426,8 +452,9 @@ export class ThreadSession {
 	}
 
 	/**
-	 * Sends the reminder about `target` if it is still due (see `Reminders.remind`). Called when a reminder
-	 * scheduled for a card, or for the end of a postponement, wakes up.
+	 * Sends the reminder about `target` if it is still due (see `Reminders.remind`), or schedules it again for when
+	 * the requester is back when their calendar says they are away. Called when a reminder scheduled for a card,
+	 * or for the end of a postponement, wakes up.
 	 *
 	 * @param post Posts Markdown to the thread.
 	 * @throws What `post` throws; the reminder is then not counted.
@@ -442,14 +469,19 @@ export class ThreadSession {
 			decisions: this.#decisions,
 			threadId: this.#deps.threadId,
 			events: this.#eventLog(),
+			absence: {
+				calendar: this.#deps.freeBusy ?? googleCalendarFor(this.#deps.env),
+				schedule: this.#deps.schedule,
+			},
 			now: this.#deps.now,
 		}).remind(target, post);
 	}
 
 	/**
 	 * Takes a workflow's result about `issue`, one of the thread's issues, and returns what to post, in order: the
-	 * progress it tells (see `ProgressDesk.receiveResult`), then the card of the decision it asks for (see
-	 * `DecisionDesk.ask`), or why that cannot be asked.
+	 * progress it tells (see `ProgressDesk.receiveResult`), the card of the decision it asks for (see
+	 * `DecisionDesk.ask`) or why that cannot be asked, then the PR's preview when its deployment arrived first
+	 * (see `ProgressDesk.receivePreviewPaths`).
 	 *
 	 * The decision is recorded first: reading the issue's labels from GitHub may fail, and failing before the
 	 * progress is recorded lets the sender's retry tell it.
@@ -461,15 +493,14 @@ export class ThreadSession {
 		envelope: WorkflowResultEnvelope,
 	): Promise<ThreadPost[]> {
 		const asked = await this.#decisionDesk().ask(issue, envelope);
-		const posts: ThreadPost[] = this.#progressDesk().receiveResult(
-			issue,
-			envelope,
-		);
+		const progress = this.#progressDesk();
+		const posts: ThreadPost[] = progress.receiveResult(issue, envelope);
 		posts.push(
 			...askedPosts(
 				asked,
 				`${envelope.kind} result of run ${envelope.run_id} for ${issue.repo}#${issue.issueNumber}`,
 			),
+			...(await progress.receivePreviewPaths(issue, envelope)),
 		);
 		return posts;
 	}
@@ -670,7 +701,34 @@ export class ThreadSession {
 			github: this.#gitHub(),
 			events: this.#eventLog(),
 			threadId: this.#deps.threadId,
+			previews: {
+				store: this.#previews,
+				capture: this.#deps.capturePreview ?? this.#capturePreview,
+			},
+			sentry: this.#deps.sentry ?? this.#sentryOf(),
 		});
+	}
+
+	#capturePreview = (target: PreviewTarget, prUrl: string) => {
+		const { env } = this.#deps;
+		return capturePreview(
+			{
+				launch: () => launchPreviewBrowser(env.BROWSER),
+				bucket: env.SNAPSHOTS,
+				logins: env.PREVIEW_LOGINS,
+			},
+			target,
+			prUrl,
+		);
+	};
+
+	#sentryOf(): ProgressSentry {
+		const api = new SentryApi({ token: this.#deps.env.SENTRY_TOKEN });
+		return {
+			projectFor: (repo) => sentryProjectFor(repo),
+			compare: (input) => compareErrorsSinceMerge({ api }, input),
+			now: this.#deps.now,
+		};
 	}
 
 	#conversationBookings(origin: string | null): ConversationBookings {

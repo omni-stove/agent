@@ -2,7 +2,7 @@
 // Do not edit by hand: change the schema (copied from omni-stove/.github) and regenerate.
 
 /**
- * post-json action が url に POST する封筒。X-Signature-256 ヘッダーに、本文の HMAC-SHA256 (鍵は action に渡した secret) を sha256=<hex> の形で付ける。url が空なら何も送らない。
+ * post-json action が url に POST する封筒。Authorization: Bearer ヘッダーに、audience を url にした GitHub Actions の OIDC トークンを付ける (呼び出し側の job に id-token: write が要る)。受け手はトークンの署名・iss・aud・repository_owner・期限を確かめ、repo と run_id がトークンの repository と run_id と同じであることを確かめる。本文は署名しないので、改ざんは TLS に任せる。url が空なら何も送らない。
  */
 export interface PostJsonEnvelope {
 	/**
@@ -53,6 +53,18 @@ export interface IssueWorkerResult {
 	 * 開いたか更新した PR の番号。PR が無ければ付けない。
 	 */
 	pr?: number;
+	/**
+	 * PR の変更を目で確かめられる画面の path。UI に触れない PR や、撮る画面がないときは付けない。
+	 *
+	 * @maxItems 5
+	 */
+	preview_paths?:
+		| []
+		| [string]
+		| [string, string]
+		| [string, string, string]
+		| [string, string, string, string]
+		| [string, string, string, string, string];
 	/**
 	 * 進めるのにユーザーの判断が要るとき。判断を求めないなら付けない。
 	 */

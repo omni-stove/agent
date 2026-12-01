@@ -280,14 +280,28 @@ describe("referenceReaderFor", () => {
 			...secrets,
 		}) as unknown as Env;
 
-	it("Slack・Notion・Google 以外のリンクは、読めるものを挙げて断る", async () => {
+	it("Slack・Notion・Google・Figma・Sentry 以外のリンクは、読めるものを挙げて断る", async () => {
 		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
 
 		await expect(
 			reader.read("https://www.example.com/specs/payments", alice),
 		).rejects.toThrow(
-			"www.example.com の資料はまだ読めません。読めるのは Slack のスレッド、Notion のページ、Google ドキュメント・スプレッドシート・スライド・ドライブのファイルだけです",
+			"www.example.com の資料はまだ読めません。読めるのは Slack のスレッド、Notion のページ、Google ドキュメント・スプレッドシート・スライド・ドライブのファイル、Figma のフレーム、Sentry の issueだけです",
 		);
+	});
+
+	it("Figma と Sentry のリンクはそれぞれの reader に振り分け、token が無ければ設定が無いとして断る", async () => {
+		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+
+		await expect(
+			reader.read(
+				"https://www.figma.com/design/AbC123/Checkout?node-id=12-345",
+				alice,
+			),
+		).rejects.toThrow("Figma はまだ設定されていません");
+		await expect(
+			reader.read("https://acme.sentry.io/issues/4567/", alice),
+		).rejects.toThrow("Sentry はまだ設定されていません");
 	});
 
 	it("Notion と Google の secret が無ければ、それぞれのリンクを設定が無いとして断る", async () => {

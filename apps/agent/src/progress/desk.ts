@@ -1,4 +1,5 @@
 import { GitHubError } from "../github/errors";
+import type { PreviewStore, PreviewTarget } from "../preview/store";
 import { mention } from "../questions/card";
 import type { PostJsonEnvelope } from "../results/types";
 import type {
@@ -12,6 +13,7 @@ import type {
 	RequestEventKind,
 	RequestEventLog,
 	ScreenshotsPost,
+	SentryProject,
 	ThreadGitHubEvent,
 	UserRegistry,
 	WorkflowResultEnvelope,
@@ -22,6 +24,7 @@ import {
 	failureOf,
 	mergedMessage,
 	pullRequestMessage,
+	pullUrl,
 	type RunFailure,
 	readyMessage,
 } from "./messages";
@@ -47,6 +50,35 @@ export type ProgressGitHubEvent = Exclude<
 	ThreadGitHubEvent,
 	{ kind: "worker_no_change" | "pull_request_stalled" }
 >;
+
+/**
+ * How a thread shows a pull request's preview deployment: the issue-worker result names the pages to shoot
+ * (`preview_paths`) and GitHub's `deployment_status` tells where the preview is, in either order.
+ */
+export interface ProgressPreviews {
+	/** Remembers both halves and hands out each commit's preview once. */
+	store: PreviewStore;
+	/**
+	 * Shoots `target`'s pages and builds the post for it (see `capturePreview`); never throws.
+	 *
+	 * @param prUrl The pull request's page, linked from the post.
+	 */
+	capture(target: PreviewTarget, prUrl: string): Promise<ProgressPost>;
+}
+
+/** How a thread compares a repo's Sentry errors before and after a finished request's first merge. */
+export interface ProgressSentry {
+	/** The Sentry project of `repo` from the channel bindings (see `sentryProjectFor`), or `null` for none. */
+	projectFor(repo: RepoName): SentryProject | null;
+	/** The comparison's Markdown (see `compareErrorsSinceMerge`); never throws. */
+	compare(input: {
+		project: SentryProject;
+		mergedAt: Date;
+		now: Date;
+	}): Promise<string>;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
 
 /**
  * What came of pressing 「完了にする」.
@@ -86,10 +118,13 @@ export class ProgressDesk {
 	readonly #github: GitHubOperations;
 	readonly #events: RequestEventLog;
 	readonly #threadId: string;
+	readonly #previews: ProgressPreviews | null;
+	readonly #sentry: ProgressSentry | null;
 
 	/**
 	 * @param deps `events` records under `threadId` (the Chat SDK thread ID) each child's PR merged
-	 *   (`implemented`) and each request handed over as done (`completed`).
+	 *   (`implemented`) and each request handed over as done (`completed`). Without `previews`, no preview is
+	 *   shot; without `sentry`, no completion is compared with Sentry.
 	 */
 	constructor(deps: {
 		store: HandoverStore;
@@ -99,6 +134,8 @@ export class ProgressDesk {
 		github: GitHubOperations;
 		events: RequestEventLog;
 		threadId: string;
+		previews?: ProgressPreviews;
+		sentry?: ProgressSentry;
 	}) {
 		this.#store = deps.store;
 		this.#reports = deps.reports;
@@ -107,6 +144,40 @@ export class ProgressDesk {
 		this.#github = deps.github;
 		this.#events = deps.events;
 		this.#threadId = deps.threadId;
+		this.#previews = deps.previews ?? null;
+		this.#sentry = deps.sentry ?? null;
+	}
+
+	/**
+	 * Remembers the pages an issue-worker result asked to shoot on its pull request's preview (`preview_paths`,
+	 * none when it named none), and shoots them when the PR's preview deployment has already arrived. Call it
+	 * with every result besides {@link receiveResult}; a result without a PR, from a failed job, or of CI Gate is
+	 * ignored.
+	 *
+	 * @returns The preview's post when it was shot now; otherwise nothing.
+	 * @throws If the thread's SQLite fails.
+	 */
+	async receivePreviewPaths(
+		issue: IssueThreadLink,
+		envelope: WorkflowResultEnvelope,
+	): Promise<ProgressPost[]> {
+		if (
+			this.#previews === null ||
+			envelope.kind !== "issue-worker" ||
+			jobFailureOf(envelope.job_result) !== null ||
+			envelope.result?.pr === undefined
+		) {
+			return [];
+		}
+		const pr = envelope.result.pr;
+		const target = this.#previews.store.pathsArrived(
+			issue.repo,
+			pr,
+			envelope.result.preview_paths ?? [],
+		);
+		return target === null
+			? []
+			: [await this.#previews.capture(target, pullUrl(target.repo, pr))];
 	}
 
 	/**
@@ -209,7 +280,8 @@ export class ProgressDesk {
 	 * - `issue_labeled`: that a child can now be worked on, once per issue, when the label is unblock's: another
 	 *   child of the request is closed on GitHub, and the issue has had no run (a label on a fresh filing or on a
 	 *   resumed decision tells nothing).
-	 * - `preview_ready`: nothing.
+	 * - `preview_ready`: the preview's URL and the screenshots of the pages the PR's issue-worker result named,
+	 *   once per commit, when that result has arrived (otherwise when it arrives, see {@link receivePreviewPaths}).
 	 *
 	 * @throws If the thread's SQLite or the issue lookup fails, or GitHub fails in an unexpected way.
 	 */
@@ -268,8 +340,20 @@ export class ProgressDesk {
 				return this.issueClosed(issue);
 			case "issue_labeled":
 				return this.#issueLabeled(issue);
-			case "preview_ready":
-				return [];
+			case "preview_ready": {
+				if (this.#previews === null) {
+					return [];
+				}
+				const target = this.#previews.store.deploymentArrived(
+					repo,
+					event.prNumber,
+					event.sha,
+					event.environmentUrl,
+				);
+				return target === null
+					? []
+					: [await this.#previews.capture(target, event.prUrl)];
+			}
 		}
 	}
 
@@ -282,7 +366,8 @@ export class ProgressDesk {
 	 * - a parent issue without children: the request is done; a completed card with no button.
 	 * - a manual issue, or a parent issue with children: nothing (they close through the handover).
 	 *
-	 * Nothing is posted for a parent issue already handed over.
+	 * Nothing is posted for a parent issue already handed over. When the repo's binding names a Sentry project,
+	 * the card is led by how the project's errors changed since the request's first merge.
 	 *
 	 * @returns The posts: none, the handover card, or a message that the children's states could not be read.
 	 * @throws If the thread's SQLite or the issue lookup fails, or GitHub fails in an unexpected way.
@@ -299,12 +384,15 @@ export class ProgressDesk {
 		if (issue.kind === "parent") {
 			return linked.length > 0
 				? []
-				: this.#offer({
-						repo,
-						parentIssueNumber,
-						manualIssueNumber: null,
-						completed: true,
-					});
+				: this.#offer(
+						{
+							repo,
+							parentIssueNumber,
+							manualIssueNumber: null,
+							completed: true,
+						},
+						[parentIssueNumber],
+					);
 		}
 		const manuals = linked.filter((child) => child.kind === "manual");
 		if (manuals.length > 1) {
@@ -343,12 +431,17 @@ export class ProgressDesk {
 		if (states.some((state) => state === "open")) {
 			return [];
 		}
-		return this.#offer({
-			repo,
-			parentIssueNumber,
-			manualIssueNumber: manuals[0]?.issueNumber ?? null,
-			completed: false,
-		});
+		return this.#offer(
+			{
+				repo,
+				parentIssueNumber,
+				manualIssueNumber: manuals[0]?.issueNumber ?? null,
+				completed: false,
+			},
+			linked
+				.filter((child) => child.kind === "child")
+				.map((child) => child.issueNumber),
+		);
 	}
 
 	/**
@@ -458,12 +551,21 @@ export class ProgressDesk {
 		return requester === null ? text : `${mention(requester)} ${text}`;
 	}
 
-	async #offer(input: {
-		repo: RepoName;
-		parentIssueNumber: number;
-		manualIssueNumber: number | null;
-		completed: boolean;
-	}): Promise<ProgressPost[]> {
+	/**
+	 * Offers the handover and returns its card, led by the Sentry comparison when there is one.
+	 *
+	 * @param worked The issues whose closing PRs carried the request's work: its children, or the parent issue
+	 *   itself when it has none.
+	 */
+	async #offer(
+		input: {
+			repo: RepoName;
+			parentIssueNumber: number;
+			manualIssueNumber: number | null;
+			completed: boolean;
+		},
+		worked: readonly number[],
+	): Promise<ProgressPost[]> {
 		const handover = this.#store.offer(input);
 		if (handover === null) {
 			return [];
@@ -474,7 +576,51 @@ export class ProgressDesk {
 				manualIssue: null,
 			});
 		}
-		return [{ kind: "handover", handover }];
+		const note = await this.#sentryNote(input.repo, worked);
+		const card: ProgressPost = { kind: "handover", handover };
+		return note === null ? [card] : [{ kind: "markdown", text: note }, card];
+	}
+
+	/**
+	 * Compares the repo's Sentry errors since the earliest `merged_at` among the merged PRs that close `worked`
+	 * with the same length of time before it.
+	 *
+	 * @returns The comparison, or `null` when the repo has no Sentry project or no merged PR closes `worked`.
+	 *   Reading the PRs from GitHub is a courtesy to the card, so a failure is logged and gives `null` too.
+	 */
+	async #sentryNote(
+		repo: RepoName,
+		worked: readonly number[],
+	): Promise<string | null> {
+		const project = this.#sentry?.projectFor(repo) ?? null;
+		if (this.#sentry === null || project === null) {
+			return null;
+		}
+		let merges: number[];
+		try {
+			const pulls = await Promise.all(
+				worked.map((issue) =>
+					this.#github.listMergedPullRequestsClosing({ repo, issue }),
+				),
+			);
+			merges = pulls.flat().map((pull) => pull.mergedAt);
+		} catch (error) {
+			if (error instanceof GitHubError) {
+				console.warn(
+					`could not read the merged PRs of ${repo} ${worked.map((issue) => `#${issue}`).join(" ")}: ${error.reason}`,
+				);
+				return null;
+			}
+			throw error;
+		}
+		if (merges.length === 0) {
+			return null;
+		}
+		return this.#sentry.compare({
+			project,
+			mergedAt: new Date(Math.min(...merges)),
+			now: new Date((this.#sentry.now ?? Date.now)()),
+		});
 	}
 
 	#record(

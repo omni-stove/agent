@@ -33,6 +33,15 @@
       "type": "integer",
       "description": "開いたか更新した PR の番号。PR が無ければ付けない。"
     },
+    "preview_paths": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "string",
+        "pattern": "^/"
+      },
+      "description": "PR の変更を目で確かめられる画面の path。UI に触れない PR や、撮る画面がないときは付けない。"
+    },
     "needs_decision": {
       "type": "object",
       "additionalProperties": false,

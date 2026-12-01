@@ -22,12 +22,14 @@ import {
 	generateAppKey,
 } from "./github/fake-github.test-helper";
 import { parentIssueBody } from "./github/parent-issue";
+import type { BusyInterval } from "./google/calendar";
 import { googleCredentialsFor } from "./google/credentials";
 import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
 import { googleFileWriterFor } from "./google/writer";
 import { estimateCostUsd } from "./metrics/pricing";
 import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
+import type { PreviewTarget } from "./preview/store";
 import {
 	mergedMessage,
 	pullRequestMessage,
@@ -37,6 +39,7 @@ import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
 import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
 import { referenceReaderFor } from "./references/reader";
+import type { ReminderTarget } from "./reminders/reminders";
 import {
 	actionsToken,
 	localKeys,
@@ -404,6 +407,12 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 	});
 	const databases = new Map<string, SqlRun>();
 	const sessions = new Map<string, ThreadSession>();
+	/** The previews the threads were asked to shoot, in order; Browser Rendering does not run here. */
+	const previews: { target: PreviewTarget; prUrl: string }[] = [];
+	/** The requesters' busy intervals the threads read before a reminder; `null` is no Google link. */
+	const calendar: { busy: BusyInterval[] | null } = { busy: null };
+	/** The reminders the threads scheduled again, in order. */
+	const scheduled: { at: Date; target: ReminderTarget }[] = [];
 	const slack = fakeSlackChat();
 	const ingress = new ChatIngress({
 		threads: async (threadId) => {
@@ -415,7 +424,10 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					env,
 					run,
 					threadId,
-					schedule: async () => {},
+					schedule: async (at, target) => {
+						scheduled.push({ at, target });
+					},
+					freeBusy: { busyIntervals: async () => calendar.busy },
 					github: client,
 					messages: api.client,
 					channels,
@@ -425,6 +437,13 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 						fetch: sources.fetch,
 					}),
 					googleWriter: googleFileWriterFor(env, { fetch: sources.fetch }),
+					capturePreview: async (target, prUrl) => {
+						previews.push({ target, prUrl });
+						return {
+							kind: "markdown",
+							text: `preview ${target.environmentUrl} ${target.paths.join(" ")}`,
+						};
+					},
 				});
 				sessions.set(threadId, session);
 			}
@@ -643,6 +662,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		gitHubOperations,
 		request,
 		runStatuses,
+		previews,
+		calendar,
+		scheduled,
 		/** The session of the thread {@link THREAD_ID}; throws until the thread has been reached. */
 		session: () => {
 			const session = sessions.get(THREAD_ID);
@@ -1698,6 +1720,49 @@ describe("起票から完了の受け渡しまで", () => {
 		expect(t.github.issues.get("acme/app#12")?.state).toBe("closed");
 	});
 
+	it("result の preview_paths と preview の deployment_status から、PR の Issue のスレッドに preview を1度だけ出す", async () => {
+		const t = await filedThread();
+		const sha = "d".repeat(40);
+		t.github.pulls.set("acme/app#21", {
+			closingIssues: ["acme/app#13"],
+			headSha: sha,
+		});
+		await t.result(
+			workerResult(13, 501, {
+				result: { pr: 21, preview_paths: ["/settings/notifications"] },
+			}),
+		);
+		const deployed = {
+			action: "created",
+			deployment_status: {
+				state: "success",
+				environment: "Preview",
+				environment_url: "https://pr-21.app.example.com",
+			},
+			deployment: { sha, environment: "Preview" },
+			repository: REPOSITORY,
+		};
+		const res = await t.gitHubEvent("deployment_status", deployed);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		await t.gitHubEvent("deployment_status", deployed, "redelivered");
+
+		expect(t.previews).toEqual([
+			{
+				target: {
+					repo: "acme/app",
+					prNumber: 21,
+					sha,
+					environmentUrl: "https://pr-21.app.example.com/",
+					paths: ["/settings/notifications"],
+				},
+				prUrl: "https://github.com/acme/app/pull/21",
+			},
+		]);
+		expect(texts(t.slack.outbound).at(-1)).toBe(
+			"preview https://pr-21.app.example.com/ /settings/notifications",
+		);
+	});
+
 	it.each([
 		["workflow_run.completed が先", ["completed", "result"]],
 		["result が先", ["result", "completed"]],
@@ -1792,6 +1857,50 @@ describe("起票から完了の受け渡しまで", () => {
 			"決めたことを PR #21 に書き、worker を再開しました",
 		);
 		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
+	});
+
+	it("依頼者が不在なら判断のリマインダーを戻る日に1度だけ延ばし、その次は引き継ぎの提案を付けて送る", async () => {
+		const t = await filedThread();
+		await t.gitHubEvent("issues", labeled(13));
+		await t.result(
+			workerResult(13, 501, {
+				result: {
+					pr: 21,
+					needs_decision: {
+						reason: "既存の画面をどうするか",
+						options: [
+							{ id: "replace", label: "置き換える", description: "" },
+							{ id: "keep", label: "並べて残す", description: "" },
+						],
+					},
+				},
+			}),
+		);
+		const button = buttonLabelled(
+			currentCard(t.slack.outbound).card,
+			"置き換える",
+		);
+		const { decision } = JSON.parse(button.value ?? "{}") as {
+			decision: number;
+		};
+		const day = 24 * 60 * 60 * 1000;
+		t.calendar.busy = [{ start: Date.now() - day, end: Date.now() + 30 * day }];
+		const session = t.session();
+		const target = { kind: "decision", decisionId: decision } as const;
+		const reminders: string[] = [];
+		const remind = () =>
+			session.remind(target, async (markdown) => {
+				reminders.push(markdown);
+			});
+
+		const deferred = await remind();
+		expect(deferred.kind).toBe("deferred");
+		expect(t.scheduled.at(-1)?.target).toMatchObject(target);
+		expect(reminders).toEqual([]);
+
+		expect(await remind()).toMatchObject({ kind: "sent" });
+		expect(reminders[0]).toContain(`<@${ALICE}>`);
+		expect(reminders[0]).toContain("引き継ぐなら『@誰々 に引き継いで』");
 	});
 
 	it("worker が何も変更しなかったコメントでカードを出し、「Issue を閉じる」で Issue に書いて閉じる", async () => {

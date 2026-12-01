@@ -585,6 +585,105 @@ describe("Reminders: 依頼の引き継ぎ", () => {
 	});
 });
 
+describe("Reminders: 依頼者の不在", () => {
+	// Wednesday 2026-12-02 10:00 JST.
+	const dueAt = Date.parse("2026-12-02T01:00:00Z");
+	const jst = (iso: string) => Date.parse(`${iso}+09:00`);
+
+	/** Reminders over the question card whose requester's calendar holds `busy`, or throws when it is `"error"`. */
+	async function absenceSetup(
+		busy: { start: number; end: number }[] | null | "error",
+	) {
+		const setup = await questionSetup();
+		const scheduled: { at: Date; target: ReminderTarget }[] = [];
+		const reads: { from: number; to: number }[] = [];
+		const reminders = new Reminders({
+			run: setup.run,
+			store: setup.store,
+			decisions: fakeDecisions([]),
+			threadId: THREAD_ID,
+			events: setup.metrics.eventLog,
+			absence: {
+				calendar: {
+					async busyIntervals(_user, range) {
+						reads.push(range);
+						if (busy === "error") {
+							throw new Error("Google is down");
+						}
+						return busy;
+					},
+				},
+				async schedule(at, target) {
+					scheduled.push({ at, target });
+				},
+			},
+			now: () => dueAt,
+		});
+		return {
+			...setup,
+			reminders,
+			target: { ...setup.target, dueAt },
+			scheduled,
+			reads,
+		};
+	}
+
+	it("予定の日に終日の予定があれば、翌営業日の朝に予定し直して今回は送らない", async () => {
+		const { reminders, target, post, posted, scheduled } = await absenceSetup([
+			{ start: jst("2026-12-02T00:00:00"), end: jst("2026-12-03T00:00:00") },
+		]);
+		expect(await reminders.remind(target, post)).toEqual({
+			kind: "deferred",
+			until: jst("2026-12-03T09:00:00"),
+		});
+		expect(posted).toEqual([]);
+		expect(scheduled).toEqual([
+			{
+				at: new Date(jst("2026-12-03T09:00:00")),
+				target: { ...target, dueAt: jst("2026-12-03T09:00:00") },
+			},
+		]);
+	});
+
+	it("延ばすのは1枚のカードにつき1回だけで、2日以上の不在なら引き継ぎの提案を末尾に付けて送る", async () => {
+		const { reminders, target, post, posted, scheduled } = await absenceSetup([
+			{ start: jst("2026-12-02T00:00:00"), end: jst("2026-12-04T00:00:00") },
+		]);
+		expect((await reminders.remind(target, post)).kind).toBe("deferred");
+		const outcome = await reminders.remind(target, post);
+		expect(outcome.kind).toBe("sent");
+		expect(scheduled).toHaveLength(1);
+		expect(posted).toHaveLength(1);
+		const [sent] = posted;
+		expect(sent).toMatch(/^<@U1> 未回答の質問が 2 件あります。/);
+		expect(sent).toMatch(
+			/\n.*まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください$/,
+		);
+	});
+
+	it("会議だけの日、Google の連携が無い人、読めないカレンダーではいつもどおり送る", async () => {
+		for (const busy of [
+			[{ start: jst("2026-12-02T10:00:00"), end: jst("2026-12-02T12:00:00") }],
+			null,
+			"error" as const,
+		]) {
+			const { reminders, target, post, posted, scheduled } =
+				await absenceSetup(busy);
+			expect((await reminders.remind(target, post)).kind).toBe("sent");
+			expect(posted).toHaveLength(1);
+			expect(scheduled).toEqual([]);
+		}
+	});
+
+	it("送らない予約ではカレンダーを読まない", async () => {
+		const { reminders, target, post, store, requestId, reads } =
+			await absenceSetup([]);
+		store.transition(requestId, "waiting", "cancelled");
+		expect((await reminders.remind(target, post)).kind).toBe("skipped");
+		expect(reads).toEqual([]);
+	});
+});
+
 describe("messageLink", () => {
 	it("Slack のスレッド内のメッセージへのリンクを作る", () => {
 		expect(messageLink(THREAD_ID, CARD_ID)).toBe(CARD_URL);

@@ -208,6 +208,15 @@ export interface GitHubOperations {
 		issue: number;
 	}): Promise<PullRequestRef[]>;
 	/**
+	 * Returns the merged pull requests linked to issue `issue` as closing it (GitHub's "Development" links), with
+	 * when each was merged, oldest link first. They may be in other repos. Used to find when a request's work
+	 * first reached the default branch.
+	 */
+	listMergedPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<MergedPullRequestRef[]>;
+	/**
 	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
 	 * error; its close reason is then replaced.
 	 */
@@ -336,6 +345,12 @@ export interface PullRequestRef {
 	repo: RepoName;
 	number: number;
 	url: string;
+}
+
+/** A merged pull request, as read by {@link GitHubOperations.listMergedPullRequestsClosing}. */
+export interface MergedPullRequestRef extends PullRequestRef {
+	/** When it was merged, in Unix epoch milliseconds. */
+	mergedAt: number;
 }
 
 /**
