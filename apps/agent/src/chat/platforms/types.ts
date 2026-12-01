@@ -74,8 +74,9 @@ export interface ChatPlatform {
 	/**
 	 * Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread.
 	 *
-	 * @param env The settings the platform addresses its channels with (Teams: `TEAMS_SERVICE_URL`); one left out
-	 *   takes its default.
+	 * @param env The settings the platform addresses its channels with (Teams: `TEAMS_SERVICE_URL`, Discord:
+	 *   `DISCORD_GUILD_ID`); one left out takes its default.
+	 * @throws If `env` lacks a setting the platform has no default for (Discord: `DISCORD_GUILD_ID`).
 	 */
 	channelThreadId(channelId: string, env: Readonly<Partial<Env>>): string;
 	/**

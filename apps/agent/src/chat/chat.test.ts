@@ -6,6 +6,7 @@ import type {
 	ConversationTurn,
 } from "../conversation/conversation";
 import type {
+	Env,
 	IssueThreadLink,
 	RequestRecord,
 	ThreadGitHubEvent,
@@ -537,6 +538,7 @@ describe("ChatIngress", () => {
 				editMessage: async () => undefined,
 				openDM: async (userId) => `slack:D${userId}:`,
 			}),
+			env: {} as Env,
 		});
 		await ingress.postToChannel(
 			{ platform: "slack", channelId: "C0DEV" },

@@ -1,0 +1,508 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GATEWAY_TOKEN_HEADER } from "../chat/discord-signature";
+import {
+	CONNECTION_LIFETIME_MS,
+	DiscordGatewaySession,
+	forwardedMessage,
+	GATEWAY_INTENTS,
+	GATEWAY_URL,
+	type GatewaySocketHandlers,
+	RECONNECT_DELAY_MS,
+	WATCH_INTERVAL_MS,
+} from "./discord-gateway-session";
+
+const TOKEN = "bot-token";
+const WEBHOOK = "https://agent.example/webhooks/discord";
+const START = 1_700_000_000_000;
+const HEARTBEAT_INTERVAL = 40_000;
+const RESUME_URL = "wss://resume.discord.gg";
+const BOT = "1100000000000000000";
+const GUILD = "1200000000000000000";
+
+interface FakeSocket {
+	url: string;
+	handlers: GatewaySocketHandlers;
+	sent: { op: number; d: unknown }[];
+	closed: { code: number; reason: string } | null;
+}
+
+function fakeGateway() {
+	const clock = { now: START };
+	const values = new Map<string, unknown>();
+	const alarms: number[] = [];
+	const sockets: FakeSocket[] = [];
+	const forwarded: Request[] = [];
+	const lookups: string[] = [];
+	const session = new DiscordGatewaySession({
+		storage: {
+			async get<T>(key: string) {
+				return values.get(key) as T | undefined;
+			},
+			async put<T>(key: string, value: T) {
+				values.set(key, value);
+			},
+			async delete(key: string) {
+				return values.delete(key);
+			},
+			async setAlarm(time: number) {
+				alarms.push(time);
+			},
+		},
+		token: TOKEN,
+		connect: async (url, handlers) => {
+			const socket: FakeSocket = { url, handlers, sent: [], closed: null };
+			sockets.push(socket);
+			return {
+				send: (data) => {
+					socket.sent.push(JSON.parse(data));
+				},
+				close: (code, reason) => {
+					socket.closed = { code, reason };
+				},
+			};
+		},
+		forward: async (request) => {
+			forwarded.push(request);
+			return new Response(null, { status: 200 });
+		},
+		fetch: (async (input: RequestInfo | URL) => {
+			lookups.push(String(input));
+			return Response.json({ id: "1900000000000000000", type: 0 });
+		}) as typeof fetch,
+		now: () => clock.now,
+		random: () => 0.5,
+	});
+	return { clock, values, alarms, sockets, forwarded, lookups, session };
+}
+
+type Fake = ReturnType<typeof fakeGateway>;
+
+/** Lets every pending promise run; the session's timers are faked, but setImmediate is not. */
+async function settle(): Promise<void> {
+	for (let round = 0; round < 5; round++) {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+	}
+}
+
+function receive(socket: FakeSocket, payload: object): void {
+	socket.handlers.onMessage(JSON.stringify(payload));
+}
+
+/** Starts the session and takes it through HELLO and READY on the first socket. */
+async function started(fake: Fake): Promise<FakeSocket> {
+	await fake.session.ensureRunning(WEBHOOK);
+	const socket = fake.sockets[0];
+	receive(socket, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+	await settle();
+	receive(socket, {
+		op: 0,
+		s: 1,
+		t: "READY",
+		d: {
+			session_id: "session-1",
+			resume_gateway_url: RESUME_URL,
+			user: { id: BOT },
+		},
+	});
+	await settle();
+	return socket;
+}
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	vi.spyOn(console, "log").mockImplementation(() => {});
+	vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+describe("DiscordGatewaySession.ensureRunning", () => {
+	it("何度呼んでも、同時に呼んでも、つながりは1本のままで、alarm を予定する", async () => {
+		const fake = fakeGateway();
+
+		await Promise.all([
+			fake.session.ensureRunning(WEBHOOK),
+			fake.session.ensureRunning(WEBHOOK),
+			fake.session.ensureRunning(WEBHOOK),
+		]);
+		await fake.session.ensureRunning(WEBHOOK);
+
+		expect(fake.sockets).toHaveLength(1);
+		expect(fake.sockets[0].url).toBe(`${GATEWAY_URL}/?v=10&encoding=json`);
+		expect(fake.sockets[0].closed).toBeNull();
+		expect(fake.alarms.at(-1)).toBe(START + WATCH_INTERVAL_MS);
+	});
+
+	it("HELLO を受けると bot token と intents で IDENTIFY し、間隔の途中から heartbeat を送る", async () => {
+		const fake = fakeGateway();
+		const socket = await started(fake);
+
+		expect(socket.sent).toEqual([
+			{
+				op: 2,
+				d: {
+					token: TOKEN,
+					intents: GATEWAY_INTENTS,
+					properties: { os: "cloudflare", browser: "agent", device: "agent" },
+				},
+			},
+		]);
+
+		vi.advanceTimersByTime(HEARTBEAT_INTERVAL / 2);
+		expect(socket.sent.at(-1)).toEqual({ op: 1, d: 1 });
+	});
+
+	it("bot token が無い、または転送先が URL でなければ、つながずに断る", async () => {
+		const fake = fakeGateway();
+		await expect(fake.session.ensureRunning("not a url")).rejects.toThrow(
+			/not a URL/,
+		);
+		await expect(
+			fake.session.ensureRunning("ftp://agent.example/webhooks/discord"),
+		).rejects.toThrow(/not a URL/);
+
+		const blank = new DiscordGatewaySession({
+			storage: {
+				get: async () => undefined,
+				put: async () => undefined,
+				delete: async () => false,
+				setAlarm: async () => undefined,
+			},
+			token: " ",
+			connect: async () => {
+				throw new Error("must not connect");
+			},
+			forward: async () => new Response(null),
+		});
+		await expect(blank.ensureRunning(WEBHOOK)).rejects.toThrow(
+			/DISCORD_BOT_TOKEN/,
+		);
+		expect(fake.sockets).toHaveLength(0);
+	});
+});
+
+describe("DiscordGatewaySession.alarm", () => {
+	it("つながる時間が切れる前に次の alarm を予定し、切れたら閉じて resume でつなぎ直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		fake.clock.now = START + CONNECTION_LIFETIME_MS - 10_000;
+		await fake.session.alarm();
+		expect(fake.sockets).toHaveLength(1);
+		expect(fake.alarms.at(-1)).toBe(START + CONNECTION_LIFETIME_MS);
+
+		fake.clock.now = START + CONNECTION_LIFETIME_MS;
+		await fake.session.alarm();
+		expect(first.closed).toEqual({
+			code: 4000,
+			reason: "the connection reached its lifetime",
+		});
+		expect(fake.sockets).toHaveLength(2);
+		const second = fake.sockets[1];
+		expect(second.url).toBe(`${RESUME_URL}/?v=10&encoding=json`);
+		expect(fake.alarms.at(-1)).toBe(fake.clock.now + WATCH_INTERVAL_MS);
+
+		receive(second, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+		await settle();
+		expect(second.sent).toEqual([
+			{ op: 6, d: { token: TOKEN, session_id: "session-1", seq: 1 } },
+		]);
+	});
+
+	it("つながりが生きていて若ければ、新しくはつながない", async () => {
+		const fake = fakeGateway();
+		await started(fake);
+
+		fake.clock.now = START + WATCH_INTERVAL_MS;
+		await fake.session.alarm();
+
+		expect(fake.sockets).toHaveLength(1);
+		expect(fake.alarms.at(-1)).toBe(START + 2 * WATCH_INTERVAL_MS);
+	});
+
+	it("ensureRunning の前には何もしない", async () => {
+		const fake = fakeGateway();
+
+		await fake.session.alarm();
+
+		expect(fake.sockets).toHaveLength(0);
+		expect(fake.alarms).toHaveLength(0);
+	});
+
+	it("Durable Object が作り直されても、保存したセッションを resume する", async () => {
+		const fake = fakeGateway();
+		await started(fake);
+		const restarted = new DiscordGatewaySession({
+			storage: {
+				get: async <T>(key: string) => fake.values.get(key) as T | undefined,
+				put: async <T>(key: string, value: T) => {
+					fake.values.set(key, value);
+				},
+				delete: async (key: string) => fake.values.delete(key),
+				setAlarm: async () => undefined,
+			},
+			token: TOKEN,
+			connect: async (url, handlers) => {
+				const socket: FakeSocket = { url, handlers, sent: [], closed: null };
+				fake.sockets.push(socket);
+				return {
+					send: (data) => {
+						socket.sent.push(JSON.parse(data));
+					},
+					close: () => undefined,
+				};
+			},
+			forward: async () => new Response(null),
+		});
+
+		await restarted.alarm();
+		const socket = fake.sockets[1];
+		receive(socket, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+		await settle();
+
+		expect(socket.url).toBe(`${RESUME_URL}/?v=10&encoding=json`);
+		expect(socket.sent[0]).toMatchObject({
+			op: 6,
+			d: { session_id: "session-1" },
+		});
+	});
+});
+
+describe("DiscordGatewaySession の切断", () => {
+	it("heartbeat に ACK が来なければ閉じてつなぎ直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		vi.advanceTimersByTime(HEARTBEAT_INTERVAL / 2);
+		vi.advanceTimersByTime(HEARTBEAT_INTERVAL);
+		await settle();
+
+		expect(first.closed?.code).toBe(4000);
+		expect(fake.sockets).toHaveLength(2);
+	});
+
+	it("ACK が来ていれば heartbeat を続ける", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		vi.advanceTimersByTime(HEARTBEAT_INTERVAL / 2);
+		receive(first, { op: 11 });
+		vi.advanceTimersByTime(HEARTBEAT_INTERVAL);
+		await settle();
+
+		expect(first.closed).toBeNull();
+		expect(first.sent.filter((payload) => payload.op === 1)).toHaveLength(2);
+		expect(fake.sockets).toHaveLength(1);
+	});
+
+	it("Discord の RECONNECT では閉じて resume でつなぎ直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		receive(first, { op: 7, d: null });
+		await settle();
+
+		expect(first.closed?.code).toBe(4000);
+		expect(fake.sockets).toHaveLength(2);
+		expect(fake.sockets[1].url).toBe(`${RESUME_URL}/?v=10&encoding=json`);
+	});
+
+	it("resume できない INVALID_SESSION ではセッションを捨て、待ってから IDENTIFY し直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		receive(first, { op: 9, d: false });
+		await settle();
+		expect(fake.values.has("session")).toBe(false);
+		expect(fake.sockets).toHaveLength(1);
+
+		vi.advanceTimersByTime(5_000);
+		await settle();
+		const second = fake.sockets[1];
+		expect(second.url).toBe(`${GATEWAY_URL}/?v=10&encoding=json`);
+		receive(second, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+		await settle();
+		expect(second.sent[0]).toMatchObject({ op: 2 });
+	});
+
+	it("向こうから切られれば、少し待ってつなぎ直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		first.handlers.onClose(1006, "");
+		await settle();
+		expect(fake.sockets).toHaveLength(1);
+
+		vi.advanceTimersByTime(RECONNECT_DELAY_MS);
+		await settle();
+		expect(fake.sockets).toHaveLength(2);
+	});
+
+	it("認証の失敗で切られれば、alarm でもつながず、ensureRunning でまたつなぐ", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+
+		first.handlers.onClose(4004, "Authentication failed.");
+		await settle();
+		vi.advanceTimersByTime(RECONNECT_DELAY_MS);
+		await settle();
+		const alarms = fake.alarms.length;
+		await fake.session.alarm();
+
+		expect(fake.sockets).toHaveLength(1);
+		expect(fake.alarms).toHaveLength(alarms);
+
+		await fake.session.ensureRunning(WEBHOOK);
+		expect(fake.sockets).toHaveLength(2);
+		expect(fake.values.has("halted")).toBe(false);
+	});
+});
+
+describe("DiscordGatewaySession の転送", () => {
+	it("MESSAGE_CREATE を bot token 付きでアダプタの転送の形にして送り、自分の投稿は送らない", async () => {
+		const fake = fakeGateway();
+		const socket = await started(fake);
+
+		receive(socket, {
+			op: 0,
+			s: 2,
+			t: "GUILD_CREATE",
+			d: {
+				id: GUILD,
+				channels: [{ id: "1300000000000000000", type: 0 }],
+				threads: [
+					{
+						id: "1400000000000000000",
+						type: 11,
+						parent_id: "1300000000000000000",
+					},
+				],
+			},
+		});
+		receive(socket, {
+			op: 0,
+			s: 3,
+			t: "MESSAGE_CREATE",
+			d: {
+				id: "1500000000000000000",
+				channel_id: "1400000000000000000",
+				guild_id: GUILD,
+				author: { id: "1700000000000000000", username: "taro" },
+				content: `<@${BOT}> 状況は？`,
+				mentions: [{ id: BOT }],
+				attachments: [],
+			},
+		});
+		receive(socket, {
+			op: 0,
+			s: 4,
+			t: "MESSAGE_CREATE",
+			d: {
+				id: "1600000000000000000",
+				channel_id: "1400000000000000000",
+				guild_id: GUILD,
+				author: { id: BOT },
+				content: "返事",
+			},
+		});
+		await settle();
+
+		expect(fake.forwarded).toHaveLength(1);
+		const [request] = fake.forwarded;
+		expect(request.url).toBe(WEBHOOK);
+		expect(request.method).toBe("POST");
+		expect(request.headers.get(GATEWAY_TOKEN_HEADER)).toBe(TOKEN);
+		expect(await request.json()).toEqual({
+			type: "GATEWAY_MESSAGE_CREATE",
+			timestamp: START,
+			data: {
+				id: "1500000000000000000",
+				channel_id: "1400000000000000000",
+				guild_id: GUILD,
+				author: { id: "1700000000000000000", username: "taro" },
+				content: `<@${BOT}> 状況は？`,
+				mentions: [{ id: BOT }],
+				attachments: [],
+				is_mention: true,
+				channel_type: 11,
+				thread: {
+					id: "1400000000000000000",
+					parent_id: "1300000000000000000",
+				},
+			},
+		});
+		expect(fake.values.get("session")).toMatchObject({ seq: 4 });
+		expect(fake.lookups).toEqual([]);
+	});
+
+	it("Gateway から知らされていないチャンネルは REST で一度だけ読む", async () => {
+		const fake = fakeGateway();
+		const socket = await started(fake);
+		const message = {
+			channel_id: "1900000000000000000",
+			guild_id: GUILD,
+			author: { id: "1700000000000000000" },
+			content: "まだある？",
+		};
+
+		receive(socket, {
+			op: 0,
+			s: 2,
+			t: "MESSAGE_CREATE",
+			d: { ...message, id: "2000000000000000000" },
+		});
+		receive(socket, {
+			op: 0,
+			s: 3,
+			t: "MESSAGE_CREATE",
+			d: { ...message, id: "2100000000000000000" },
+		});
+		await settle();
+
+		expect(fake.lookups).toEqual([
+			"https://discord.com/api/v10/channels/1900000000000000000",
+		]);
+		expect(fake.forwarded).toHaveLength(2);
+		const body = (await fake.forwarded[0].json()) as {
+			data: Record<string, unknown>;
+		};
+		expect(body.data).toMatchObject({ channel_type: 0, is_mention: false });
+		expect(body.data.thread).toBeUndefined();
+	});
+});
+
+describe("forwardedMessage", () => {
+	it("DM のメッセージはスレッドなしで、チャンネルの種類だけを添える", () => {
+		expect(
+			forwardedMessage(
+				{
+					id: "1",
+					channel_id: "2",
+					author: { id: "3" },
+					mentions: [],
+				},
+				{ botUserId: BOT, channel: { type: 1, parentId: null } },
+			),
+		).toEqual({
+			id: "1",
+			channel_id: "2",
+			author: { id: "3" },
+			mentions: [],
+			is_mention: false,
+			channel_type: 1,
+		});
+	});
+
+	it("READY の前は bot を知らないので、メンションとはみなさない", () => {
+		expect(
+			forwardedMessage(
+				{ id: "1", channel_id: "2", mentions: [{ id: BOT }] },
+				{ botUserId: null, channel: null },
+			).is_mention,
+		).toBe(false);
+	});
+});
