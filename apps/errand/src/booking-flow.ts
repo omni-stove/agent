@@ -424,7 +424,14 @@ export class BookingFlow {
 			}
 			const outcome = await adapter.cancel(session.page, record.booking);
 			if (outcome.kind === "handoff") {
-				return await this.#handOff(record, adapter, outcome);
+				// The booking stays on the site, so it stays `booked` rather than being handed off.
+				return {
+					kind: "handoff",
+					reason: outcome.reason,
+					url: adapter.bookingPageUrl(record.booking.details),
+					booking: record.booking,
+					screenshot: outcome.screenshot,
+				};
 			}
 			await this.#moveTo(record, "cancelled");
 			return {

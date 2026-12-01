@@ -425,7 +425,12 @@ export class BookingDesk {
 			case "slot_changed":
 				return this.#rebook(booking, result);
 			case "unchanged":
-				return updated(this.#store.current(id) ?? booking);
+				// errand is still confirming only while another operation runs; any other state is settled here, or the
+				// card would stay `confirming` for good.
+				if (result.booking.status === "confirming") {
+					return updated(this.#store.current(id) ?? booking);
+				}
+				return this.#settleKnown(booking, result.booking);
 			case "handoff":
 				return updated(
 					this.#store.settle(id, {
@@ -463,6 +468,14 @@ export class BookingDesk {
 				lookup,
 			);
 		}
+		return this.#settleKnown(booking, known);
+	}
+
+	/** Moves the `confirming` `booking` to where errand says it stands; `known` is null when that is unknown. */
+	async #settleKnown(
+		booking: BookingRecord,
+		known: Booking | null,
+	): Promise<BookingOutcome> {
 		// A booking errand stopped on `slot_changed` stays `prepared` and must not be confirmed again, so it is
 		// dropped and prepared anew like in #rebook.
 		if (known?.status === "prepared") {
