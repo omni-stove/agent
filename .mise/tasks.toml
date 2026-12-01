@@ -60,6 +60,10 @@ run = "node apps/agent/evals/conversation/run.ts"
 description = "Write an empty case for the conversation eval: make eval-case-conversation <name> [aspect]"
 run = "node apps/agent/evals/conversation/new-case.ts"
 
+[metrics]
+description = "Summarize each request's cost and how often it needed the user from D1 (pass --remote, --since, --until, --days, --json as ARGS)"
+run = "node apps/agent/scripts/metrics.ts"
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"
