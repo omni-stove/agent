@@ -166,8 +166,7 @@ function activityChannelType(body: Uint8Array): string | null {
 		return null;
 	}
 	const channel = property(property(activity, "channelData"), "channel");
-	const type =
-		property(channel, "type") ?? property(channel, "membershipType");
+	const type = property(channel, "type") ?? property(channel, "membershipType");
 	return typeof type === "string" ? type.toLowerCase() : null;
 }
 

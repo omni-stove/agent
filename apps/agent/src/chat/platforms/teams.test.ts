@@ -132,9 +132,9 @@ describe("teamsPlatform", () => {
 		});
 
 		it("先頭の <at>…</at> と @name を外し、後のメンションは残す", () => {
-			expect(
-				teamsPlatform.stripLeadingMention("<at>agent</at> 直して"),
-			).toBe("直して");
+			expect(teamsPlatform.stripLeadingMention("<at>agent</at> 直して")).toBe(
+				"直して",
+			);
 			expect(
 				teamsPlatform.stripLeadingMention(
 					"<at>agent</at> <at>Taro</at> を登録して",
