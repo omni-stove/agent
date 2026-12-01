@@ -37,13 +37,15 @@ describe("parseMarkdown", () => {
 	});
 
 	it("parses ATX headings and folds levels 4 to 6 into 3", () => {
-		expect(parseMarkdown("# 一\n## 二 ##\n### 三\n#### 四\n###### 六")).toEqual([
-			{ type: "heading", level: 1, content: [text("一")] },
-			{ type: "heading", level: 2, content: [text("二")] },
-			{ type: "heading", level: 3, content: [text("三")] },
-			{ type: "heading", level: 3, content: [text("四")] },
-			{ type: "heading", level: 3, content: [text("六")] },
-		]);
+		expect(parseMarkdown("# 一\n## 二 ##\n### 三\n#### 四\n###### 六")).toEqual(
+			[
+				{ type: "heading", level: 1, content: [text("一")] },
+				{ type: "heading", level: 2, content: [text("二")] },
+				{ type: "heading", level: 3, content: [text("三")] },
+				{ type: "heading", level: 3, content: [text("四")] },
+				{ type: "heading", level: 3, content: [text("六")] },
+			],
+		);
 	});
 
 	it("parses setext headings", () => {

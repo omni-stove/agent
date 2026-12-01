@@ -320,9 +320,18 @@ function readList(lines: string[], i: number): Parsed | null {
 			if (isBlank(line)) {
 				let n = k + 1;
 				while (n < lines.length && isBlank(lines[n])) n++;
-				if (n < lines.length && indentOf(lines[n]) >= marker.contentIndent) {
-					for (; k < n; k++) itemLines.push("");
-					continue;
+				if (n < lines.length) {
+					const nextIndent = indentOf(lines[n]);
+					if (nextIndent >= marker.contentIndent) {
+						for (; k < n; k++) itemLines.push("");
+						continue;
+					}
+					if (nextIndent > marker.indent && listMarker(lines[n]) !== null) {
+						for (; k < n; k++) itemLines.push("");
+						itemLines.push(lines[n].slice(nextIndent));
+						k = n + 1;
+						continue;
+					}
 				}
 				break;
 			}
