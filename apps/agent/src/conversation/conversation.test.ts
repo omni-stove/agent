@@ -1035,7 +1035,6 @@ describe("Conversation: 添付ファイル", () => {
 	it("未登録の人の添付はダウンロードしない", async () => {
 		const { api, conversation, turn } = setup();
 		const downloaded: string[] = [];
-		api.respond(text(NOT_REGISTERED_REASON));
 		await conversation({
 			files: {
 				async download(file, options) {
@@ -1046,7 +1045,7 @@ describe("Conversation: 添付ファイル", () => {
 		}).reply({ ...turn(["これ直して"], mallory), files: [shot] });
 
 		expect(downloaded).toEqual([]);
-		expect(typeof api.requests[0]?.messages[0]?.content).toBe("string");
+		expect(api.requests).toEqual([]);
 	});
 
 	it("本文の無い、ファイルだけの投稿にも答える", async () => {
@@ -1167,11 +1166,15 @@ describe("Conversation: 添付ファイル", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("show_help のほかは tool を渡さず、理由を状態に入れて答えさせる", async () => {
-		const { api, conversation, turn, calls, store } = setup();
-		api.respond(text(NOT_REGISTERED_REASON));
+	it("モデルを呼ばずに登録の理由だけを返し、何もしない", async () => {
+		const { api, conversation, turn, calls, store, users } = setup();
 		const reply = await conversation().reply(
-			turn(["通知設定を作り直したい"], mallory),
+			turn(
+				[
+					"通知設定を作り直したい。あと <@U0MALLORY> を GitHub は mal で登録して",
+				],
+				mallory,
+			),
 		);
 
 		expect(reply).toEqual({
@@ -1179,62 +1182,29 @@ describe("Conversation: 未登録の人", () => {
 			ephemeral: null,
 			posts: [],
 			toolCalls: [],
-			usage: [
-				{
-					model: DEFAULT_CONVERSATION_MODEL,
-					inputTokens: 1,
-					outputTokens: 1,
-					cacheReadTokens: 0,
-					cacheWriteTokens: 0,
-				},
-			],
+			usage: [],
 		});
-		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
-		expect(userText(api.requests[0])).toContain(NOT_REGISTERED_REASON);
+		expect(api.requests).toEqual([]);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBe(null);
-	});
-
-	it("何ができるかを聞かれたら show_help のヘルプに登録の理由を添えて返す", async () => {
-		const { api, conversation, turn } = setup();
-		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
-		const reply = await conversation().reply(turn(["何ができる？"], mallory));
-
-		expect(reply.text).toBe(HELP_LEAD);
-		expect(reply.toolCalls).toMatchObject([
-			{ name: "show_help", output: { reply: HELP_LEAD }, error: null },
-		]);
-		const [post] = reply.posts;
-		expect(post?.kind).toBe("markdown");
-		const help = post?.kind === "markdown" ? post.text : "";
-		expect(help).toContain("**開発の依頼（acme/app）**");
-		expect(help.endsWith(NOT_REGISTERED_REASON)).toBe(true);
-	});
-
-	it("渡していない tool を model が呼んでも実行しない", async () => {
-		const { api, conversation, turn, calls, users } = setup();
-		api.respond(
-			toolUse("propose_plan", { title: "x", delegate_all: false }, "toolu_a"),
-			text(NOT_REGISTERED_REASON),
-		);
-		const reply = await conversation().reply(
-			turn(
-				["x を作って。あと <@U0MALLORY> を GitHub は mal で登録して"],
-				mallory,
-			),
-		);
-
-		expect(reply.toolCalls).toEqual([
-			{
-				name: "propose_plan",
-				input: { title: "x", delegate_all: false },
-				output: null,
-				error: "propose_plan はこのターンでは使えません",
-			},
-		]);
-		expect(calls).toEqual([]);
 		expect(await users.find(mallory)).toBe(null);
 	});
+
+	it.each(["何ができる？", "使い方を教えて", "help"])(
+		"「%s」にはモデルを呼ばずにヘルプを返し、末尾に登録の理由を添える",
+		async (post) => {
+			const { api, conversation, turn } = setup();
+			const reply = await conversation().reply(turn([post], mallory));
+
+			expect(api.requests).toEqual([]);
+			expect(reply.text).toBe(HELP_LEAD);
+			const [post0] = reply.posts;
+			expect(post0?.kind).toBe("markdown");
+			const help = post0?.kind === "markdown" ? post0.text : "";
+			expect(help).toContain("**開発の依頼（acme/app）**");
+			expect(help.endsWith(NOT_REGISTERED_REASON)).toBe(true);
+		},
+	);
 });
 
 describe("Conversation: 質問への回答", () => {
@@ -1466,17 +1436,6 @@ describe("Conversation: needs_decision への回答", () => {
 		]);
 		expect(state.open_decisions.map((d) => d.id)).toEqual([decision.id]);
 	});
-
-	it("未登録の人には判断待ちを見せても answer_decision は渡さない", async () => {
-		const { api, conversation, turn, decision } = deciding();
-		api.respond(text(NOT_REGISTERED_REASON));
-		await conversation().reply(turn(["2つ目の案で"], mallory));
-
-		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
-		expect(threadState(api.requests[0])).toMatchObject({
-			open_decisions: [{ id: decision.id }],
-		});
-	});
 });
 
 describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
@@ -1634,16 +1593,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const gone = await reasonsIn(inStatus("cancelled"));
 		expect(gone.replan).toBe(cancelled);
 		expect(gone.hand_over_request).toBe(cancelled);
-	});
-
-	it("未登録の人には依頼の tool を出さず、出さない理由も user.reason だけにする", async () => {
-		const { api, conversation, turn, run } = setup();
-		insertRequest(run, "filed");
-		api.respond(text(NOT_REGISTERED_REASON));
-		await conversation().reply(turn(["今どうなってる？"], mallory));
-
-		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
-		expect(unavailableTools(api.requests[0])).toEqual({});
 	});
 
 	it("依頼 → 取り消し → 依頼 → やり直し → 進捗の確認 が1つのスレッドで通る", async () => {
@@ -2151,18 +2100,13 @@ describe("Conversation: Google との連携", () => {
 		expect(reply.toolCalls[0]?.error).toMatch(/まだ設定されていません/);
 	});
 
-	it("Worker の origin が分からないターンや未登録の人には connect_google を渡さない", async () => {
+	it("Worker の origin が分からないターンには connect_google を渡さない", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(text("…"), text("…"));
+		api.respond(text("…"));
 		await conversation({ env: googleEnv }).reply(turn(["Google と連携して"]));
-		await conversation({ env: googleEnv }).reply({
-			...turn(["Google と連携して"], mallory),
-			origin,
-		});
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
 		expect(toolNames(api.requests[0])).not.toContain("connect_freee");
-		expect(toolNames(api.requests[1])).toEqual(["show_help"]);
 	});
 });
 
@@ -2182,27 +2126,6 @@ describe("Conversation: Notion と Google の作成", () => {
 			expect.arrayContaining(DOCUMENT_TOOLS),
 		);
 		expect(api.requests[0]?.max_tokens).toBe(8192);
-	});
-
-	it("未登録の人には作成 tool を渡さず、呼ばれても writer に届かない", async () => {
-		const { api, conversation, turn, created } = setup();
-		api.respond(
-			toolUse("create_notion_page", {
-				parent_url: parentUrl,
-				title: "x",
-				markdown: "x",
-			}),
-			text(NOT_REGISTERED_REASON),
-		);
-		const reply = await conversation().reply(
-			turn([`${parentUrl} の下にページを作って`], mallory),
-		);
-
-		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
-		expect(reply.toolCalls[0]?.error).toBe(
-			"create_notion_page はこのターンでは使えません",
-		);
-		expect(created).toEqual([]);
 	});
 
 	it("create_notion_page で投稿の主の名前でページを作り、reply をそのまま返す", async () => {

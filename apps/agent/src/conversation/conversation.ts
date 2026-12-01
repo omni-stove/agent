@@ -84,7 +84,7 @@ import {
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
-import { showHelpTool } from "./tools/show-help";
+import { HELP_LEAD, helpText, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
@@ -417,8 +417,10 @@ export interface ConversationDeps {
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up hotels with a vacancy on 楽天トラベル, or post what it can do.
  *
- * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets only `show_help`; `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
+ * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
+ * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
+ * For a registered user, who may do what is decided before the model runs, by offering only the allowed tools:
+ * `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
  * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
@@ -468,6 +470,24 @@ export class Conversation {
 		const channel: ChannelAccess = bound.ok
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
+		const hidden = new Set<ConversationToolName>([
+			...(deps.bookings === undefined ? BOOKING_TOOLS : []),
+			...(turn.origin === undefined ? LINKING_TOOLS : []),
+		]);
+		// Anyone who can post in the workspace, Slack Connect guests included, reaches here; answering an
+		// unregistered user with the model would hand them a free chatbot on this deployment's API key.
+		if (!registered.ok) {
+			const help = asksForHelp(posts);
+			return {
+				text: help ? HELP_LEAD : registered.reason,
+				ephemeral: null,
+				posts: help
+					? [{ kind: "markdown", text: helpText({ user, channel, hidden }) }]
+					: [],
+				toolCalls: [],
+				usage: [],
+			};
+		}
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
 		const questions = request === null ? [] : deps.store.list(request.id);
@@ -496,158 +516,147 @@ export class Conversation {
 			}
 			offer(tool);
 		};
-		if (registered.ok) {
-			if (bound.ok) {
-				offer(
-					proposePlanTool({
-						store: deps.store,
-						github: deps.github,
-						users: deps.users,
-						directory: deps.directory,
-						reader: deps.references.reader,
-						ledger: deps.references.ledger,
-						files: deps.files,
-						repo: bound.repo,
-						threadId: turn.threadId,
-						threadUrl: turn.threadUrl,
-						posts: [...earlierPosts(turn, request), ...posts],
-						requests: deps.directory,
-						runs: deps.runs,
-						now: deps.now,
-					}),
-				);
-				offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
-			}
+		if (bound.ok) {
 			offer(
-				amendIssueTool({
-					github: deps.github,
-					users: deps.users,
-					links: deps.links,
-					runs: deps.runs,
-					repo: bound.ok ? bound.repo : null,
-				}),
-			);
-			const { reader, ledger } = deps.references;
-			offerFor("fetch_reference", () =>
-				parent === null
-					? null
-					: fetchReferenceTool({
-							reader,
-							ledger,
-							files: deps.files,
-							users: deps.users,
-							issue: parent,
-						}),
-			);
-			offerFor("list_references", () =>
-				parent === null ? null : listReferencesTool({ ledger, issue: parent }),
-			);
-			offerFor("remove_reference", () =>
-				parent === null
-					? null
-					: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
-			);
-			if (request?.status === "waiting" && questions.length > 0) {
-				offer(answerQuestionTool(deps.answer));
-			}
-			if (decisions.length > 0) {
-				offer(answerDecisionTool((input) => deps.decisions.answer(input)));
-			}
-			const onRequest = {
-				store: deps.store,
-				github: deps.github,
-				users: deps.users,
-			};
-			const events = deps.events;
-			offerFor("replan", () =>
-				replanTool({ ...onRequest, links: deps.links, events }),
-			);
-			offerFor("cancel_request", () =>
-				cancelRequestTool({ ...onRequest, events }),
-			);
-			offerFor("read_tree", () =>
-				readTreeTool({
+				proposePlanTool({
 					store: deps.store,
 					github: deps.github,
-					runs: deps.runs,
-				}),
-			);
-			offerFor("retry", () =>
-				retryTool({ ...onRequest, runs: deps.runs, events }),
-			);
-			offerFor("pause_reminders", () =>
-				pauseRemindersTool({
-					store: deps.store,
 					users: deps.users,
-					schedule: deps.schedule,
-					now: deps.now,
-				}),
-			);
-			offerFor("hand_over_request", () => handOverRequestTool(onRequest));
-			offer(registerUserTool({ users: deps.users }));
-			offer(unregisterUserTool({ users: deps.users }));
-			const binding = {
-				github: deps.github,
-				users: deps.users,
-				channel: turn.channel,
-				now: deps.now,
-			};
-			offer(linkChannelTool(binding));
-			offer(unlinkChannelTool(binding));
-			if (turn.origin !== undefined) {
-				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
-				offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
-			}
-			offer(
-				createNotionPageTool({
-					writer: deps.documents.notion,
-					users: deps.users,
-				}),
-			);
-			const google = { writer: deps.documents.google, users: deps.users };
-			offer(createGoogleDocTool(google));
-			offer(createGoogleSheetTool(google));
-			offer(createGoogleSlidesTool(google));
-			if (deps.bookings !== undefined) {
-				const booking = { ...deps.bookings, users: deps.users };
-				offer(
-					searchBookingSlotsTool({
-						users: deps.users,
-						errand: booking.errand,
-						calendar: booking.slotCalendar,
-					}),
-				);
-				offer(prepareBookingTool({ ...booking, now: deps.now }));
-				offer(submitBookingCodeTool(booking));
-				offer(cancelBookingTool(booking));
-			}
-			offer(
-				createFreeeExpenseTool({
-					...deps.expenses,
+					directory: deps.directory,
+					reader: deps.references.reader,
+					ledger: deps.references.ledger,
 					files: deps.files,
-					users: deps.users,
-				}),
-			);
-			offer(
-				searchHotelsTool({
-					users: deps.users,
-					travel: deps.hotels,
+					repo: bound.repo,
+					threadId: turn.threadId,
+					threadUrl: turn.threadUrl,
+					posts: [...earlierPosts(turn, request), ...posts],
+					requests: deps.directory,
+					runs: deps.runs,
 					now: deps.now,
 				}),
 			);
+			offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
 		}
 		offer(
-			showHelpTool({
-				user,
-				channel,
-				hidden: new Set([
-					...(deps.bookings === undefined ? BOOKING_TOOLS : []),
-					...(turn.origin === undefined ? LINKING_TOOLS : []),
-				]),
+			amendIssueTool({
+				github: deps.github,
+				users: deps.users,
+				links: deps.links,
+				runs: deps.runs,
+				repo: bound.ok ? bound.repo : null,
 			}),
 		);
+		const { reader, ledger } = deps.references;
+		offerFor("fetch_reference", () =>
+			parent === null
+				? null
+				: fetchReferenceTool({
+						reader,
+						ledger,
+						files: deps.files,
+						users: deps.users,
+						issue: parent,
+					}),
+		);
+		offerFor("list_references", () =>
+			parent === null ? null : listReferencesTool({ ledger, issue: parent }),
+		);
+		offerFor("remove_reference", () =>
+			parent === null
+				? null
+				: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
+		);
+		if (request?.status === "waiting" && questions.length > 0) {
+			offer(answerQuestionTool(deps.answer));
+		}
+		if (decisions.length > 0) {
+			offer(answerDecisionTool((input) => deps.decisions.answer(input)));
+		}
+		const onRequest = {
+			store: deps.store,
+			github: deps.github,
+			users: deps.users,
+		};
+		const events = deps.events;
+		offerFor("replan", () =>
+			replanTool({ ...onRequest, links: deps.links, events }),
+		);
+		offerFor("cancel_request", () =>
+			cancelRequestTool({ ...onRequest, events }),
+		);
+		offerFor("read_tree", () =>
+			readTreeTool({
+				store: deps.store,
+				github: deps.github,
+				runs: deps.runs,
+			}),
+		);
+		offerFor("retry", () =>
+			retryTool({ ...onRequest, runs: deps.runs, events }),
+		);
+		offerFor("pause_reminders", () =>
+			pauseRemindersTool({
+				store: deps.store,
+				users: deps.users,
+				schedule: deps.schedule,
+				now: deps.now,
+			}),
+		);
+		offerFor("hand_over_request", () => handOverRequestTool(onRequest));
+		offer(registerUserTool({ users: deps.users }));
+		offer(unregisterUserTool({ users: deps.users }));
+		const binding = {
+			github: deps.github,
+			users: deps.users,
+			channel: turn.channel,
+			now: deps.now,
+		};
+		offer(linkChannelTool(binding));
+		offer(unlinkChannelTool(binding));
+		if (turn.origin !== undefined) {
+			offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
+			offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
+		}
+		offer(
+			createNotionPageTool({
+				writer: deps.documents.notion,
+				users: deps.users,
+			}),
+		);
+		const google = { writer: deps.documents.google, users: deps.users };
+		offer(createGoogleDocTool(google));
+		offer(createGoogleSheetTool(google));
+		offer(createGoogleSlidesTool(google));
+		if (deps.bookings !== undefined) {
+			const booking = { ...deps.bookings, users: deps.users };
+			offer(
+				searchBookingSlotsTool({
+					users: deps.users,
+					errand: booking.errand,
+					calendar: booking.slotCalendar,
+				}),
+			);
+			offer(prepareBookingTool({ ...booking, now: deps.now }));
+			offer(submitBookingCodeTool(booking));
+			offer(cancelBookingTool(booking));
+		}
+		offer(
+			createFreeeExpenseTool({
+				...deps.expenses,
+				files: deps.files,
+				users: deps.users,
+			}),
+		);
+		offer(
+			searchHotelsTool({
+				users: deps.users,
+				travel: deps.hotels,
+				now: deps.now,
+			}),
+		);
+		offer(showHelpTool({ user, channel, hidden }));
 		const bookings: BookingRecord[] =
-			registered.ok && deps.bookings !== undefined
+			deps.bookings !== undefined
 				? deps.bookings.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
 
@@ -658,9 +667,8 @@ export class Conversation {
 			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
-		// Only a registered user's files are downloaded: the others get no tool that takes a file, only the reason to register.
 		const attachments =
-			registered.ok && context.files.length > 0
+			context.files.length > 0
 				? await readAttachments(deps.files, context.files)
 				: null;
 		const today = (deps.now ?? Date.now)();
@@ -974,4 +982,15 @@ function earlierPosts(
 			? [entry.text]
 			: [],
 	);
+}
+
+const HELP_ASK =
+	/何ができ|なにができ|できること|使い方|つかいかた|ヘルプ|\bhelp\b/i;
+
+/**
+ * Returns whether `posts` ask what the agent can do (「何ができる？」「使い方を教えて」「help」), by matching words
+ * rather than by the model, for the turns of unregistered users, which do not reach the model.
+ */
+export function asksForHelp(posts: readonly string[]): boolean {
+	return posts.some((post) => HELP_ASK.test(post));
 }
