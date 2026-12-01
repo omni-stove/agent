@@ -1,4 +1,5 @@
 ---
+
 name: env
 description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth and the secrets — for local development or the deployed Worker.
 ---
@@ -8,10 +9,12 @@ For local development, run `.agents/skills/env/scripts/local.sh`. It prints the 
 Walk the user through only the services whose keys are unset. `<origin>` is the Worker's origin.
 
 Slack app
+
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
+
 - Install it on this repo and on every repo a channel is bound to.
 - Repository permissions: Issues, Contents and Pull requests read and write; Actions read.
 - Webhook URL `<origin>/webhooks/github`, secret `GITHUB_WEBHOOK_SECRET`, events Issues, Pull request and Workflow run.
@@ -19,10 +22,12 @@ GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` passes `<origin>/api` as `agent-api-url` and `<origin>/webhooks/planner` as `webhook-url`; the callers' post-json action posts to `<origin>/webhooks/results`.
 
 Notion (`NOTION_TOKEN`)
+
 - An internal integration with the capabilities 「コンテンツを読み取る」 and 「コンテンツを挿入」.
 - Each page or database the agent reads or creates under must be shared with it from the page's 「接続」 menu.
 
 Google (`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_TOKEN_KEY`)
+
 - A web application OAuth client with the authorized redirect URI `<origin>/oauth/google/callback`.
 - Enable the Drive, Sheets and Slides APIs.
 - The consent screen lists `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`, `https://www.googleapis.com/auth/spreadsheets.readonly` and `https://www.googleapis.com/auth/drive.file`.
