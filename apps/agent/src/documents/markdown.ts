@@ -315,6 +315,9 @@ function readList(lines: string[], i: number): Parsed | null {
 		if (marker === null || marker.kind !== first.kind) break;
 		const itemLines = [marker.content];
 		let k = j + 1;
+		// The column a shallow nested marker was taken from; the lines that
+		// follow it are relative to that column, not to this item's content.
+		let shift: number | null = null;
 		while (k < lines.length) {
 			const line = lines[k];
 			if (isBlank(line)) {
@@ -329,6 +332,7 @@ function readList(lines: string[], i: number): Parsed | null {
 					if (nextIndent > marker.indent && listMarker(lines[n]) !== null) {
 						for (; k < n; k++) itemLines.push("");
 						itemLines.push(lines[n].slice(nextIndent));
+						shift = nextIndent;
 						k = n + 1;
 						continue;
 					}
@@ -337,12 +341,13 @@ function readList(lines: string[], i: number): Parsed | null {
 			}
 			const indent = indentOf(line);
 			if (indent >= marker.contentIndent) {
-				itemLines.push(line.slice(marker.contentIndent));
+				itemLines.push(line.slice(shift ?? marker.contentIndent));
 			} else if (indent > marker.indent && listMarker(line) !== null) {
 				// Models often nest under `1. ` with two spaces, short of its content
 				// column. CommonMark would end the ordered list there and restart its
 				// numbering, so any deeper marker nests instead.
 				itemLines.push(line.slice(indent));
+				shift = indent;
 			} else if (
 				endsParagraphText(itemLines[itemLines.length - 1]) &&
 				!interruptsParagraph(lines, k) &&
