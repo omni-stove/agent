@@ -55,7 +55,7 @@ export const SELECTORS = {
 		email: 'input[name="reservation[customer][email]"]',
 		requests: 'textarea[name="reservation[memo]"]',
 		agreements: 'form#new_reservation input[type="checkbox"][required]',
-		toConfirm: 'form#new_reservation button[type="submit"]',
+		toConfirm: 'form#new_reservation button[name="confirm"]',
 		error: ".alert-danger, .field_with_errors",
 	},
 	confirm: {
@@ -359,7 +359,13 @@ export class TableCheckAdapter implements SiteAdapter {
 		if (first !== "") {
 			await this.#fill(page, guest.firstName, first, step, "名の入力欄");
 		}
-		await this.#fill(page, guest.phone, details.phone, step, "電話番号の入力欄");
+		await this.#fill(
+			page,
+			guest.phone,
+			details.phone,
+			step,
+			"電話番号の入力欄",
+		);
 		await this.#fill(page, guest.email, details.email, step, "メールの入力欄");
 		const requests = details.requests?.trim() ?? "";
 		if (requests !== "") {

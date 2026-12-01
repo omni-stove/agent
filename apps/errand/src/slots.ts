@@ -22,6 +22,7 @@ export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export { localParts };
 
 /**

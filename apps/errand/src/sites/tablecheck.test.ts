@@ -326,7 +326,14 @@ describe("bookingPageUrl", () => {
 
 describe("startsAtOf", () => {
 	it("gives the shop's local time with the offset the value and label imply", () => {
-		expect(startsAtOf(timeOption("19:30"))).toBe(`${DATE}T19:30:00+09:00`);
+		const jst = timeOption("19:30");
+		expect(
+			startsAtOf({
+				value: jst.attrs?.value ?? null,
+				label: "19:30",
+				disabled: false,
+			}),
+		).toBe(`${DATE}T19:30:00+09:00`);
 		const honolulu = Date.parse("2026-12-24T19:30:00-10:00") / 1000;
 		expect(
 			startsAtOf({ value: String(honolulu), label: "19:30", disabled: false }),
@@ -673,9 +680,7 @@ describe("cancel", () => {
 				tab.show({ [cancel.confirm]: [{}] });
 			}
 		});
-		tab.onClick.set(cancel.confirm, () =>
-			tab.show({ [cancel.done]: [{}] }),
-		);
+		tab.onClick.set(cancel.confirm, () => tab.show({ [cancel.done]: [{}] }));
 	});
 
 	it("cancels from the booking's page, accepting the site's confirmation", async () => {
