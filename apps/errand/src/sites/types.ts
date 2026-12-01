@@ -83,10 +83,7 @@ export interface SiteAdapter {
 	 * Looks up the open slots of `query.storeUrl` whose start falls in `query.timeRange` (both ends included) on
 	 * `query.date` for `query.partySize`. Books nothing.
 	 */
-	searchSlots(
-		page: SitePage,
-		query: SlotQuery,
-	): Promise<SiteSearchResult>;
+	searchSlots(page: SitePage, query: SlotQuery): Promise<SiteSearchResult>;
 
 	/**
 	 * Opens the booking form for `details.startsAt` and `details.partySize`, enters the guest's details and stops

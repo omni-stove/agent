@@ -196,6 +196,8 @@ export class BookingDesk {
 				);
 			case "slot_changed":
 				return this.#rebook(booking, result);
+			case "unchanged":
+				return updated(this.#store.current(id) ?? booking);
 			case "handoff":
 				return updated(
 					this.#store.settle(id, {

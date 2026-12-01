@@ -116,10 +116,7 @@ export class BookingFlow {
 	): Promise<PrepareBookingResult> {
 		const existing = await this.#deps.store.load();
 		if (existing !== null || this.#busy) {
-			return failed(
-				`予約 ${id} は既に作られている`,
-				existing?.booking ?? null,
-			);
+			return failed(`予約 ${id} は既に作られている`, existing?.booking ?? null);
 		}
 		const invalid = invalidDetails(details);
 		if (invalid !== null) {

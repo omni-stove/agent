@@ -122,10 +122,7 @@ export function fakeAdapter(open: Slot[] = [slotAt("19:30")]) {
 		site: "tablecheck" as const,
 		matches: (url: URL) => url.hostname === "shop.example",
 		searchSlots: vi.fn(
-			async (
-				_page: SitePage,
-				query: SlotQuery,
-			): Promise<SiteSearchResult> => {
+			async (_page: SitePage, query: SlotQuery): Promise<SiteSearchResult> => {
 				const { from, to } = query.timeRange;
 				const slots = adapter.open.filter((slot) => {
 					const time = slot.startsAt.slice(11, 16);
