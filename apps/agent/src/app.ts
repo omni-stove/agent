@@ -16,6 +16,7 @@ import type { AgentStatus } from "./status";
 import type {
 	Env,
 	IssueThreadLink,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
 } from "./types";
@@ -42,6 +43,8 @@ export interface Ingress {
 		issue: IssueThreadLink,
 		event: ThreadGitHubEvent,
 	): Promise<void>;
+	/** Tells the channels bound to the repo that CI Gate left a PR no thread follows for a person. */
+	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -188,6 +191,9 @@ export function createApp(
 			(env) => ({
 				async receiveGitHubEvent(issue, event) {
 					await (await ingressFor(env)).receiveGitHubEvent(issue, event);
+				},
+				async notifyStalledPullRequest(notice) {
+					await (await ingressFor(env)).notifyStalledPullRequest(notice);
 				},
 			}),
 			{ ledgerFor, githubFor: deps.githubFor },

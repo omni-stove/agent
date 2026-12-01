@@ -21,6 +21,8 @@ async function ingressFor(env: Env): Promise<Ingress> {
 		receiveResult: (issue, envelope) => agent.receiveResult(issue, envelope),
 		receiveGitHubEvent: (issue, event) =>
 			agent.receiveGitHubEvent(issue, event),
+		notifyStalledPullRequest: (notice) =>
+			agent.notifyStalledPullRequest(notice),
 		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};

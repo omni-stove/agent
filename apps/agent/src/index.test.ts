@@ -463,6 +463,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 				ingress.deliverResult(issue, envelope),
 			receiveGitHubEvent: (issue, event) =>
 				ingress.deliverGitHubEvent(issue, event),
+			notifyStalledPullRequest: async () => {},
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
