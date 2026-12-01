@@ -4,6 +4,8 @@ import type {
 	IssueCloseReason,
 	IssueRef,
 	IssueState,
+	LinkedIssue,
+	PullRequestRef,
 	RepoName,
 	SubIssue,
 	WorkflowRunConclusion,
@@ -365,9 +367,11 @@ export class GitHubClient implements GitHubOperations {
 			const issues = (await response.json()) as {
 				id: number;
 				number: number;
+				title: string;
 				html_url: string;
 				repository_url?: string;
 				state: "open" | "closed";
+				state_reason?: string | null;
 				labels: (string | { name?: string })[];
 			}[];
 			for (const issue of issues) {
@@ -375,7 +379,10 @@ export class GitHubClient implements GitHubOperations {
 					id: issue.id,
 					repo: repoOf(issue.repository_url) ?? input.repo,
 					number: issue.number,
+					title: issue.title,
 					state: issue.state,
+					closeReason:
+						issue.state === "closed" ? closeReasonOf(issue.state_reason) : null,
 					labels: labelNames(issue.labels),
 					url: issue.html_url,
 				});
@@ -402,6 +409,84 @@ export class GitHubClient implements GitHubOperations {
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/sub_issue`,
 			body: { sub_issue_id: input.subIssue.id },
 		});
+	}
+
+	async listBlockedBy(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<LinkedIssue[]> {
+		const blockers: LinkedIssue[] = [];
+		for (let page = 1; ; page++) {
+			const response = await this.#send(input.repo, {
+				operation: `#${input.issue} が待っている Issue の取得`,
+				method: "GET",
+				path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/dependencies/blocked_by?per_page=${BLOCKED_BY_PAGE_SIZE}&page=${page}`,
+			});
+			const issues = (await response.json()) as {
+				number: number;
+				html_url: string;
+				repository_url?: string;
+				state: "open" | "closed";
+			}[];
+			for (const issue of issues) {
+				blockers.push({
+					repo: repoOf(issue.repository_url) ?? input.repo,
+					number: issue.number,
+					state: issue.state,
+					url: issue.html_url,
+				});
+			}
+			if (issues.length < BLOCKED_BY_PAGE_SIZE) {
+				return blockers;
+			}
+		}
+	}
+
+	async listOpenPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<PullRequestRef[]> {
+		const operation = `#${input.issue} を閉じる PR の取得`;
+		const [owner, name] = input.repo.split("/");
+		const pulls: PullRequestRef[] = [];
+		let after: string | null = null;
+		do {
+			const data: ClosingPullRequestsData =
+				await this.#graphql<ClosingPullRequestsData>(input.repo, {
+					operation,
+					query: CLOSING_PULL_REQUESTS_QUERY,
+					variables: {
+						owner,
+						name,
+						number: input.issue,
+						first: CLOSING_ISSUES_PAGE_SIZE,
+						after,
+					},
+				});
+			const references = data.repository?.issue?.closedByPullRequestsReferences;
+			if (references === undefined || references === null) {
+				throw new GitHubError(
+					operation,
+					`${operation}に失敗しました: Issue が見つかりません`,
+					404,
+					`POST /graphql → no issue ${input.repo}#${input.issue}`,
+				);
+			}
+			for (const node of references.nodes ?? []) {
+				// GitHub does not document whether `includeClosedPrs: false` also leaves merged PRs out.
+				if (node !== null && node.state === "OPEN") {
+					pulls.push({
+						repo: node.repository.nameWithOwner as RepoName,
+						number: node.number,
+						url: node.url,
+					});
+				}
+			}
+			after = references.pageInfo.hasNextPage
+				? references.pageInfo.endCursor
+				: null;
+		} while (after !== null);
+		return pulls;
 	}
 
 	async closeIssue(input: {
@@ -620,6 +705,7 @@ function repoOf(repositoryUrl: string | undefined): RepoName | null {
 
 // The REST API's largest page.
 const SUB_ISSUES_PAGE_SIZE = 100;
+const BLOCKED_BY_PAGE_SIZE = 100;
 
 // The REST API has no endpoint for a pull request's closing issues; only GraphQL exposes them.
 const CLOSING_ISSUES_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
@@ -644,6 +730,36 @@ interface ClosingIssuesData {
 					| ({
 							number: number;
 							url: string;
+							repository: { nameWithOwner: string };
+					  } | null)[]
+					| null;
+				pageInfo: { hasNextPage: boolean; endCursor: string | null };
+			} | null;
+		} | null;
+	} | null;
+}
+
+// The REST API has no endpoint for the pull requests that close an issue; only GraphQL exposes them.
+const CLOSING_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      closedByPullRequestsReferences(first: $first, after: $after, includeClosedPrs: false) {
+        nodes { number url state repository { nameWithOwner } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
+
+interface ClosingPullRequestsData {
+	repository: {
+		issue: {
+			closedByPullRequestsReferences: {
+				nodes:
+					| ({
+							number: number;
+							url: string;
+							state: "OPEN" | "CLOSED" | "MERGED";
 							repository: { nameWithOwner: string };
 					  } | null)[]
 					| null;

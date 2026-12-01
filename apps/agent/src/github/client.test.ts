@@ -638,12 +638,14 @@ describe("GitHubClient", () => {
 				state_reason: "completed",
 				labels: ["implementation"],
 				id: 9004,
+				title: "通知の設定を足す",
 			});
 			github.issues.set("acme/lib#8", {
 				state: "open",
-				state_reason: null,
+				state_reason: "reopened",
 				labels: ["manual", "needs review"],
 				id: 9008,
+				title: "本番で確かめる",
 			});
 			github.subIssues.set("acme/app#3", ["acme/app#4", "acme/lib#8"]);
 			await expect(
@@ -653,7 +655,9 @@ describe("GitHubClient", () => {
 					id: 9004,
 					repo: "acme/app",
 					number: 4,
+					title: "通知の設定を足す",
 					state: "closed",
+					closeReason: "completed",
 					labels: ["implementation"],
 					url: "https://github.com/acme/app/issues/4",
 				},
@@ -661,7 +665,9 @@ describe("GitHubClient", () => {
 					id: 9008,
 					repo: "acme/lib",
 					number: 8,
+					title: "本番で確かめる",
 					state: "open",
+					closeReason: null,
 					labels: ["manual", "needs review"],
 					url: "https://github.com/acme/lib/issues/8",
 				},
@@ -788,6 +794,137 @@ describe("GitHubClient", () => {
 			expect(otherRepo.reason).toMatch(
 				/^#3 からの sub-issue acme\/lib#9 の取り外しに失敗しました: /,
 			);
+		});
+	});
+
+	describe("listBlockedBy", () => {
+		it("待っている Issue を、閉じたものや別の repo のものも含めて並び順に返す", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#5", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.issues.set("acme/app#4", {
+				state: "closed",
+				state_reason: "completed",
+				labels: [],
+			});
+			github.issues.set("acme/lib#8", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.blockedBy.set("acme/app#5", ["acme/app#4", "acme/lib#8"]);
+			await expect(
+				client.listBlockedBy({ repo: "acme/app", issue: 5 }),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 4,
+					state: "closed",
+					url: "https://github.com/acme/app/issues/4",
+				},
+				{
+					repo: "acme/lib",
+					number: 8,
+					state: "open",
+					url: "https://github.com/acme/lib/issues/8",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "GET",
+					path: "/repos/acme/app/issues/5/dependencies/blocked_by?per_page=100&page=1",
+				},
+			]);
+		});
+
+		it("1ページに収まらなければ続きのページも読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			const blockers = Array.from({ length: 101 }, (_, i) => i + 2);
+			for (const number of [1, ...blockers]) {
+				github.issues.set(`acme/app#${number}`, {
+					state: "open",
+					state_reason: null,
+					labels: [],
+				});
+			}
+			github.blockedBy.set(
+				"acme/app#1",
+				blockers.map((number) => `acme/app#${number}`),
+			);
+			const issues = await client.listBlockedBy({ repo: "acme/app", issue: 1 });
+			expect(issues.map((issue) => issue.number)).toEqual(blockers);
+			expect(apiRequests()).toHaveLength(2);
+		});
+
+		it("Issue が無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listBlockedBy({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(
+				/^#99 が待っている Issue の取得に失敗しました: /,
+			);
+		});
+	});
+
+	describe("listOpenPullRequestsClosing", () => {
+		it("Issue を閉じる PR のうち開いているものだけを GraphQL で読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.pulls.set("acme/app#12", { closingIssues: ["acme/app#3"] });
+			github.pulls.set("acme/app#13", {
+				closingIssues: ["acme/app#3"],
+				state: "MERGED",
+			});
+			github.pulls.set("acme/lib#20", { closingIssues: ["acme/app#3"] });
+			github.pulls.set("acme/app#14", { closingIssues: ["acme/app#4"] });
+			await expect(
+				client.listOpenPullRequestsClosing({ repo: "acme/app", issue: 3 }),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 12,
+					url: "https://github.com/acme/app/pull/12",
+				},
+				{
+					repo: "acme/lib",
+					number: 20,
+					url: "https://github.com/acme/lib/pull/20",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "POST",
+					path: "/graphql",
+					body: {
+						query: expect.stringContaining("closedByPullRequestsReferences"),
+						variables: {
+							owner: "acme",
+							name: "app",
+							number: 3,
+							first: 100,
+							after: null,
+						},
+					},
+				},
+			]);
+		});
+
+		it("Issue が無ければ、GitHub が 200 で返しても 404 の理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listOpenPullRequestsClosing({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^#99 を閉じる PR の取得に失敗しました: /);
 		});
 	});
 

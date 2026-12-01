@@ -152,6 +152,23 @@ export interface GitHubOperations {
 		subIssue: Pick<SubIssue, "id" | "repo" | "number">;
 	}): Promise<void>;
 	/**
+	 * Returns the issues that issue `issue` is marked "blocked by" (GitHub's issue dependencies), open and closed,
+	 * in the order GitHub shows them. They may be in other repos. An issue blocked by nothing gives an empty list.
+	 */
+	listBlockedBy(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<LinkedIssue[]>;
+	/**
+	 * Returns the open pull requests that will close issue `issue` when merged (GitHub's "Development" links:
+	 * closing keywords in their body and pull requests linked by hand), oldest link first. They may be in other
+	 * repos.
+	 */
+	listOpenPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<PullRequestRef[]>;
+	/**
 	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
 	 * error; its close reason is then replaced.
 	 */
@@ -225,9 +242,24 @@ export interface IssueState {
 export interface SubIssue extends IssueRef {
 	/** GitHub's ID for the issue (not its number), which {@link GitHubOperations.removeSubIssue} needs. */
 	id: number;
+	title: string;
 	state: "open" | "closed";
+	/** `null` while open, and for issues closed before GitHub recorded reasons. */
+	closeReason: IssueCloseReason | null;
 	/** Label names. */
 	labels: string[];
+}
+
+/** An issue linked to another one, as read by {@link GitHubOperations.listBlockedBy}. */
+export interface LinkedIssue extends IssueRef {
+	state: "open" | "closed";
+}
+
+/** A pull request, as read by {@link GitHubOperations.listOpenPullRequestsClosing}. */
+export interface PullRequestRef {
+	repo: RepoName;
+	number: number;
+	url: string;
 }
 
 /** A user seeded from the `INITIAL_USERS` secret. */
@@ -659,6 +691,15 @@ export interface RunLedger {
 		id: number;
 		labeledAt: number;
 	}): Promise<RunRecord | null>;
+}
+
+/** Finds the runs in flight on an issue, for the tools that look at or restart its worker. */
+export interface IssueRunLookup {
+	/**
+	 * Returns the runs on `repo`#`issueNumber` that {@link RunLedger.active} would list (`running` ones, and
+	 * `expected` ones not yet told as not started), oldest first. `repo` is matched case-insensitively.
+	 */
+	activeOn(input: { repo: string; issueNumber: number }): Promise<RunRecord[]>;
 }
 
 /** Which issue of a request an issue is. */
