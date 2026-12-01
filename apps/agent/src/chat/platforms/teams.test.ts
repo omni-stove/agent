@@ -140,9 +140,7 @@ describe("teamsPlatform", () => {
 					"<at>agent</at> <at>Taro</at> を登録して",
 				),
 			).toBe("<at>Taro</at> を登録して");
-			expect(teamsPlatform.stripLeadingMention("@agent 直して")).toBe(
-				"直して",
-			);
+			expect(teamsPlatform.stripLeadingMention("@agent 直して")).toBe("直して");
 			expect(teamsPlatform.stripLeadingMention("直して")).toBe("直して");
 		});
 	});
