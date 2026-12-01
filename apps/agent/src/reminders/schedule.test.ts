@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	businessDay,
+	jstDateLabel,
 	jstLabel,
 	parseJstTime,
 	reminderTimes,
@@ -87,5 +89,30 @@ describe("jstLabel", () => {
 		expect(jstLabel(Date.parse("2026-12-07T15:05Z"))).toBe(
 			"2026年12月8日(火) 0:05",
 		);
+	});
+});
+
+describe("jstDateLabel", () => {
+	it("JST の日付と曜日だけを書く", () => {
+		expect(jstDateLabel(Date.parse("2026-12-07T15:05Z"))).toBe(
+			"2026年12月8日(火)",
+		);
+	});
+});
+
+describe("businessDay", () => {
+	const cases: [string, string][] = [
+		["2026-12-01T13:15", "2026-12-01T09:00"],
+		["2026-12-01T20:00", "2026-12-01T09:00"],
+		// 0:30 JST is still the previous day in UTC, so the day must be taken in JST.
+		["2026-12-02T00:30", "2026-12-02T09:00"],
+		["2026-12-05T12:00", "2026-12-07T09:00"],
+		["2026-12-06T23:59", "2026-12-07T09:00"],
+	];
+	it.each(cases)("%s JST の営業日は %s JST に始まる", (at, opens) => {
+		expect(businessDay(jst(at))).toEqual({
+			opens: jst(opens),
+			closes: jst(opens) + 9 * 60 * 60 * 1000,
+		});
 	});
 });
