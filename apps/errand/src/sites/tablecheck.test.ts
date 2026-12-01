@@ -649,6 +649,17 @@ describe("enterCode", () => {
 		});
 	});
 
+	it("does not read an earlier wrong code's error as this code's result", async () => {
+		tab.show({ ...CODE_PAGE, [code.error]: [{ text: "コードが違います" }] });
+		tab.onClick.set(code.submit, () => {
+			setTimeout(() => tab.show(DONE_PAGE), 2);
+		});
+
+		const result = await adapter.enterCode(tab.asPage(), "1234");
+
+		expect(result).toMatchObject({ kind: "booked" });
+	});
+
 	it("asks again when the code page stays as it was", async () => {
 		tab.onClick.set(code.submit, () => {});
 

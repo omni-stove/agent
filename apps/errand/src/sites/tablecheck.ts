@@ -437,14 +437,15 @@ export class TableCheckAdapter implements SiteAdapter {
 	async enterCode(page: SitePage, code: string): Promise<SiteSubmitResult> {
 		const step = "確認コードの入力";
 		const selectors = SELECTORS.code;
+		// An error left by an earlier wrong code would read as this code's result before the submit lands.
+		const staleError = await visible(page, selectors.error);
 		await this.#fill(page, selectors.input, code, step, "確認コードの入力欄");
 		await this.#click(page, selectors.submit, step, "確認コードの送信ボタン");
 		await page.waitForLoadState("networkidle");
-		const shown = await this.#poll(page, {
-			...SELECTORS.blockers,
-			done: SELECTORS.done.number,
-			wrong: selectors.error,
-		});
+		const outcomes = { ...SELECTORS.blockers, done: SELECTORS.done.number };
+		const shown: keyof typeof outcomes | "wrong" | null = staleError
+			? await this.#poll(page, outcomes)
+			: await this.#poll(page, { ...outcomes, wrong: selectors.error });
 		if (shown === "done") {
 			return await booked(page, step);
 		}
@@ -714,10 +715,7 @@ async function readTimeOptions(page: SitePage): Promise<TimeOption[]> {
 	return options;
 }
 
-async function booked(
-	page: SitePage,
-	step: string,
-): Promise<SiteSubmitResult> {
+async function booked(page: SitePage, step: string): Promise<SiteSubmitResult> {
 	const text = await textOf(page, SELECTORS.done.number);
 	const number = CONFIRMATION_NUMBER.exec(text)?.[0];
 	if (number === undefined) {
