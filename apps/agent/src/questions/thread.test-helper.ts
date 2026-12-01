@@ -71,6 +71,20 @@ export function fakeUsers(): UserRegistry {
 			};
 			return registered;
 		},
+		async findByGitHubLogins(input) {
+			const wanted = new Set(
+				input.githubLogins.map((login) => login.toLowerCase()),
+			);
+			return [...logins]
+				.filter(([, login]) => wanted.has(login.toLowerCase()))
+				.map(([userId, login]) => ({
+					platform: input.platform,
+					userId,
+					githubLogin: login,
+					registeredBy: null,
+					createdAt: 0,
+				}));
+		},
 		async register() {
 			throw new Error("not used in these tests");
 		},

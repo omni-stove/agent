@@ -17,6 +17,8 @@ const INITIAL_USER_ENTRY = /^([^:=]+):([^:=]+)=([^:=]+)$/;
 // D1 binds at most 100 parameters per statement, and the initial users are seeded by one statement with three
 // parameters each (plus the time), so that seeding stays a single atomic "only if empty" write.
 const MAX_INITIAL_USERS = 33;
+// The same limit of 100 parameters, less the one for the platform.
+const LOGINS_PER_LOOKUP = 99;
 
 /** Returns `value` as a {@link Platform}, or `null` if the agent does not talk on it. */
 export function parsePlatform(value: string): Platform | null {
@@ -149,6 +151,29 @@ export class D1UserRegistry implements UserRegistry {
 			.bind(user.platform, user.userId)
 			.first<UserLinkRow>();
 		return row === null ? null : toRegisteredUser(row);
+	}
+
+	async findByGitHubLogins(input: {
+		platform: Platform;
+		githubLogins: readonly string[];
+	}): Promise<RegisteredUser[]> {
+		await this.#seed();
+		const logins = [
+			...new Set(input.githubLogins.map((login) => login.toLowerCase())),
+		];
+		const found: RegisteredUser[] = [];
+		for (let start = 0; start < logins.length; start += LOGINS_PER_LOOKUP) {
+			const chunk = logins.slice(start, start + LOGINS_PER_LOOKUP);
+			const { results } = await this.#db
+				.prepare(
+					`SELECT ${COLUMNS} FROM user_links
+					WHERE platform = ?1 AND github_login COLLATE NOCASE IN (${chunk.map((_, index) => `?${index + 2}`).join(", ")})`,
+				)
+				.bind(input.platform, ...chunk)
+				.all<UserLinkRow>();
+			found.push(...results.map(toRegisteredUser));
+		}
+		return found;
 	}
 
 	async register(input: {

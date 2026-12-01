@@ -128,23 +128,35 @@ export class HandoverStore {
 		);
 	}
 
-	// Read apart rather than joined into each statement, since most of them return the row they wrote.
-	#toHandover(row: Row): HandoverRecord {
+	/**
+	 * Returns who made the thread's request filed as `repo`#`parentIssueNumber` (the latest, if it was filed
+	 * again), or `null` if the thread has no such request.
+	 */
+	requesterOf(repo: RepoName, parentIssueNumber: number): ChatUser | null {
 		const [request] = this.#run(
 			`SELECT requested_by_platform, requested_by_user_id FROM requests
 			WHERE repo = ? COLLATE NOCASE AND issue_number = ?
 			ORDER BY id DESC LIMIT 1`,
-			row.repo ?? null,
-			row.parent_issue_number ?? null,
+			repo,
+			parentIssueNumber,
 		);
-		const requestedBy: ChatUser | null =
-			request === undefined
-				? null
-				: {
-						platform: String(request.requested_by_platform) as Platform,
-						userId: String(request.requested_by_user_id),
-					};
-		return toHandover(row, requestedBy);
+		return request === undefined
+			? null
+			: {
+					platform: String(request.requested_by_platform) as Platform,
+					userId: String(request.requested_by_user_id),
+				};
+	}
+
+	// Read apart rather than joined into each statement, since most of them return the row they wrote.
+	#toHandover(row: Row): HandoverRecord {
+		return toHandover(
+			row,
+			this.requesterOf(
+				String(row.repo) as RepoName,
+				Number(row.parent_issue_number),
+			),
+		);
 	}
 }
 

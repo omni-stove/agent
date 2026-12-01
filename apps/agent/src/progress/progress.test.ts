@@ -360,6 +360,34 @@ describe("ProgressDesk の result と workflow_run", () => {
 		expect(await desk.receiveGitHubEvent(child10, rerun)).toEqual([]);
 	});
 
+	it("依頼した人が分かれば、PR・merge・失敗の知らせを依頼した人へのメンションで始める", async () => {
+		const requested = () => {
+			const { desk, run } = twoChildrenAndManual();
+			run(
+				"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES (?, 3, 'filed', 'slack', 'U9', 0, 0)",
+				repo,
+			);
+			return desk;
+		};
+		expect(
+			await requested().receiveGitHubEvent(child10, completed("failure")),
+		).toEqual(text(expect.stringMatching(/^<@U9> .*止まりました/)));
+		const desk = requested();
+		expect(desk.receiveResult(child10, workerResult({ pr: 110 }))).toEqual(
+			text(`<@U9> ${prLink}`),
+		);
+		expect(
+			await desk.receiveGitHubEvent(child10, {
+				kind: "pull_request_merged",
+				deliveryId: "merged-110",
+				repo,
+				issueNumber: 10,
+				prNumber: 110,
+				prUrl: `https://github.com/${repo}/pull/110`,
+			}),
+		).toEqual(text(expect.stringMatching(/^<@U9> .*merge しました/)));
+	});
+
 	it("PR の無い成功は何も出さず、needs_decision は completed の失敗ごと出さない", async () => {
 		const { desk } = twoChildrenAndManual();
 		expect(desk.receiveResult(child10, workerResult())).toEqual([]);
@@ -706,6 +734,10 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		const card = handoverCard(handover);
 		expect(buttons(card)).toEqual([]);
 		expect(texts(card)).toContain("この依頼は完了しました");
+		expect(texts(card)).not.toContain("<@");
+		expect(texts(handoverCard({ ...handover, requestedBy: alice }))).toContain(
+			`✅ <@${alice.userId}> 親 Issue`,
+		);
 		expect(fake.calls).toEqual([]);
 
 		expect(

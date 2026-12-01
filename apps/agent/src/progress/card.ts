@@ -31,7 +31,7 @@ export function handoverCard(handover: HandoverRecord): CardElement {
 	if (handover.status === "completed") {
 		const text =
 			handover.completedBy === null
-				? `✅ 親 Issue ${parent} が閉じ、この依頼は完了しました`
+				? `✅ ${handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `}親 Issue ${parent} が閉じ、この依頼は完了しました`
 				: manual === null
 					? `✅ 完了にしました（${mention(handover.completedBy)}）。親 Issue ${parent} を閉じました`
 					: `✅ 完了にしました（${mention(handover.completedBy)}）。manual Issue ${manual} と親 Issue ${parent} を閉じました`;

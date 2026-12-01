@@ -1,4 +1,5 @@
 import { GitHubError } from "../github/errors";
+import { mention } from "../questions/card";
 import type { PostJsonEnvelope } from "../results/types";
 import type {
 	ChatUser,
@@ -69,7 +70,9 @@ export type HandoverOutcome =
 /**
  * Decides what a thread posts for the workflows' results (`POST /webhooks/results`) and the GitHub App's events
  * (`POST /webhooks/github`) about its issues, and hands a request's completion to the user once its children are
- * closed. The two sources arrive in either order and may be delivered again; each fact is posted once.
+ * closed. The two sources arrive in either order and may be delivered again; each fact is posted once. A PR
+ * opened or merged and a run stopped are told mentioning the requester, so that they hear of it without watching
+ * the thread.
  *
  * Completion is handed over once per parent issue: the handover is recorded in the thread's SQLite after GitHub
  * confirmed the other children closed and before anything is posted, so an `issues.closed` delivered twice, or two
@@ -138,14 +141,17 @@ export class ProgressDesk {
 			if (jobFailure !== null) {
 				return this.#reports.resultArrived(repo, runId, "failed")
 					? markdown(
-							failedMessage({
-								repo,
-								issue: issue.issueNumber,
-								workflow: "issue-worker",
-								failure: jobFailure,
-								pr: result?.pr,
-								runUrl: envelope.run_url,
-							}),
+							this.#addressed(
+								issue,
+								failedMessage({
+									repo,
+									issue: issue.issueNumber,
+									workflow: "issue-worker",
+									failure: jobFailure,
+									pr: result?.pr,
+									runUrl: envelope.run_url,
+								}),
+							),
 						)
 					: [];
 			}
@@ -153,7 +159,12 @@ export class ProgressDesk {
 				return [];
 			}
 			return this.#reports.resultArrived(repo, runId, "pull_request")
-				? markdown(pullRequestMessage(repo, issue.issueNumber, result.pr))
+				? markdown(
+						this.#addressed(
+							issue,
+							pullRequestMessage(repo, issue.issueNumber, result.pr),
+						),
+					)
 				: [];
 		}
 		const result = envelope.result;
@@ -173,14 +184,17 @@ export class ProgressDesk {
 			return [];
 		}
 		return markdown(
-			failedMessage({
-				repo,
-				issue: issue.issueNumber,
-				workflow: "ci-gate",
-				failure,
-				pr: result?.pr,
-				runUrl: envelope.run_url,
-			}),
+			this.#addressed(
+				issue,
+				failedMessage({
+					repo,
+					issue: issue.issueNumber,
+					workflow: "ci-gate",
+					failure,
+					pr: result?.pr,
+					runUrl: envelope.run_url,
+				}),
+			),
 		);
 	}
 
@@ -220,13 +234,16 @@ export class ProgressDesk {
 					return [];
 				}
 				return markdown(
-					failedMessage({
-						repo,
-						issue: issue.issueNumber,
-						workflow: event.workflow,
-						failure,
-						runUrl: event.runUrl,
-					}),
+					this.#addressed(
+						issue,
+						failedMessage({
+							repo,
+							issue: issue.issueNumber,
+							workflow: event.workflow,
+							failure,
+							runUrl: event.runUrl,
+						}),
+					),
 				);
 			}
 			case "pull_request_merged": {
@@ -238,7 +255,9 @@ export class ProgressDesk {
 					issue: issue.issueNumber,
 					pr,
 				});
-				return markdown(mergedMessage(repo, issue.issueNumber, pr));
+				return markdown(
+					this.#addressed(issue, mergedMessage(repo, issue.issueNumber, pr)),
+				);
 			}
 			case "issue_closed":
 				// A childless parent would otherwise be reported as completed. One with children hands nothing
@@ -428,6 +447,15 @@ export class ProgressDesk {
 		return this.#reports.readyArrived(repo, issueNumber)
 			? markdown(readyMessage(repo, issueNumber))
 			: [];
+	}
+
+	/** Returns `text` led by a mention of who made the request `issue` belongs to, or as is if none is known. */
+	#addressed(issue: IssueThreadLink, text: string): string {
+		const requester = this.#store.requesterOf(
+			issue.repo,
+			issue.parentIssueNumber,
+		);
+		return requester === null ? text : `${mention(requester)} ${text}`;
 	}
 
 	async #offer(input: {

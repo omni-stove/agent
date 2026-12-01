@@ -1412,6 +1412,14 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 		reviewDecision: null,
 		updatedAt: "2026-11-30T03:00:00Z",
 		author: { login: "omni-stove-agent" },
+		assignees: { nodes: [{ login: "octocat" }, null] },
+		reviewRequests: {
+			nodes: [
+				{ requestedReviewer: { __typename: "User", login: "hubot" } },
+				{ requestedReviewer: { __typename: "Team" } },
+				{ requestedReviewer: null },
+			],
+		},
 		commits: {
 			nodes: [
 				{
@@ -1484,6 +1492,8 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 					title: "通知設定をまとめる",
 					url: "https://github.com/acme/app/pull/7",
 					author: "omni-stove-agent",
+					assignees: ["octocat"],
+					reviewers: ["hubot"],
 					draft: false,
 					crossRepository: false,
 					mergeable: "conflicting",

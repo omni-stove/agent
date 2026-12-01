@@ -349,6 +349,13 @@ export interface OpenPullRequest {
 	url: string;
 	/** `null` for a deleted account. */
 	author: string | null;
+	/** The GitHub logins assigned to it, at most 10. */
+	assignees: string[];
+	/**
+	 * The GitHub logins asked to review it who have not reviewed since, at most 10. Team requests are left out,
+	 * as a team cannot be mentioned in chat.
+	 */
+	reviewers: string[];
 	draft: boolean;
 	/** The head branch is in another repo (a fork), where the App cannot push. */
 	crossRepository: boolean;
@@ -395,6 +402,14 @@ export interface RegisteredUser extends ChatUser {
 export interface UserRegistry {
 	/** Returns the registered user, or `null` if they are not registered. */
 	find(user: ChatUser): Promise<RegisteredUser | null>;
+	/**
+	 * Returns the users of `platform` registered with any of `githubLogins`, compared case-insensitively. A login
+	 * may be linked from several users, so it may give more than one.
+	 */
+	findByGitHubLogins(input: {
+		platform: Platform;
+		githubLogins: readonly string[];
+	}): Promise<RegisteredUser[]>;
 	/**
 	 * Registers `user` with `githubLogin`, or changes the login of an already registered user (keeping who
 	 * registered them and when), and returns the stored record.
@@ -1004,6 +1019,11 @@ export interface PullRequestsPost {
 	pulls: OpenPullRequest[];
 	/** How many are open in all; more than `pulls.length` when some were left out. */
 	totalCount: number;
+	/**
+	 * The chat users to mention for the PRs' assignees and reviewers, keyed by lowercased GitHub login. A login
+	 * not in it is shown as `@login`. Omitted when the card should notify no one.
+	 */
+	mentions?: Record<string, ChatUser[]>;
 }
 
 /** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */
