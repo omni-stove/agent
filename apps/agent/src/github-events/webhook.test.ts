@@ -14,6 +14,7 @@ import type {
 	IssueRef,
 	IssueThreadLink,
 	PullRequestRef,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
 } from "../types";
@@ -29,6 +30,7 @@ const REPO = { full_name: "omni-stove/agent" };
 let env: Env;
 let sqlite: DatabaseSync;
 let events: { issue: IssueThreadLink; event: ThreadGitHubEvent }[];
+let notices: StalledPullRequestNotice[];
 let results: { issue: IssueThreadLink; envelope: WorkflowResultEnvelope }[];
 let receiver: GitHubEventReceiver;
 let closing: Record<number, IssueRef[]>;
@@ -47,6 +49,7 @@ function reset() {
 		AGENT_WEBHOOK_SECRET: AGENT_SECRET,
 	} as unknown as Env;
 	events = [];
+	notices = [];
 	results = [];
 	sqlite
 		.prepare(
@@ -66,6 +69,9 @@ beforeEach(() => {
 	receiver = {
 		receiveGitHubEvent: async (issue, event) => {
 			events.push({ issue, event });
+		},
+		notifyStalledPullRequest: async (notice) => {
+			notices.push(notice);
 		},
 	};
 	closing = {};
@@ -629,6 +635,63 @@ describe("POST /webhooks/github", () => {
 		]);
 	});
 
+	it("スレッドのある Issue を閉じない PR を CI Gate が止めたら、チャンネルへの通知に渡し、同じ run の編集や再送では渡さない", async () => {
+		const stalled = (run: number) =>
+			comment({
+				number: 9,
+				onPullRequest: true,
+				action: "edited",
+				body: `<!-- agent-fix-giveup -->\n自動修正を打ち切った。\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/${run}`,
+			});
+		expect(await (await post("issue_comment", stalled(70))).json()).toEqual({
+			status: "delivered",
+		});
+		expect(await (await post("issue_comment", stalled(70))).json()).toEqual({
+			status: "ignored",
+		});
+		expect(await (await post("issue_comment", stalled(71))).json()).toEqual({
+			status: "delivered",
+		});
+		expect(events).toEqual([]);
+		expect(notices).toEqual([
+			{
+				repo: "omni-stove/agent",
+				prNumber: 9,
+				stall: "fix_gave_up",
+				runId: "70",
+				runUrl: "https://github.com/omni-stove/agent/actions/runs/70",
+			},
+			{
+				repo: "omni-stove/agent",
+				prNumber: 9,
+				stall: "fix_gave_up",
+				runId: "71",
+				runUrl: "https://github.com/omni-stove/agent/actions/runs/71",
+			},
+		]);
+	});
+
+	it("チャンネルへの通知に失敗したら 500 を返し、送り直せば通知する", async () => {
+		const stalled = comment({
+			number: 9,
+			onPullRequest: true,
+			body: "<!-- agent-fix-conflict -->\n解消できなかった。\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/80",
+		});
+		const notify = receiver.notifyStalledPullRequest;
+		receiver = {
+			...receiver,
+			notifyStalledPullRequest: async () => {
+				throw new Error("slack is down");
+			},
+		};
+		expect((await post("issue_comment", stalled)).status).toBe(500);
+		receiver = { ...receiver, notifyStalledPullRequest: notify };
+		expect(await (await post("issue_comment", stalled)).json()).toEqual({
+			status: "delivered",
+		});
+		expect(notices.map((notice) => notice.runId)).toEqual(["80"]);
+	});
+
 	it("人のコメント、他の文面のコメント、スレッドの無い Issue へのコメントは無視する", async () => {
 		const noChange =
 			"エージェントはコードを変更せずに終了したため、PR は作成していない。";
@@ -712,13 +775,14 @@ describe("POST /webhooks/github", () => {
 	it("スレッドが受け取れなければ 500 を返し、送り直しても run は1行のまま", async () => {
 		await post("issues", labeled());
 		receiver = {
+			...receiver,
 			receiveGitHubEvent: async () => {
 				throw new Error("agent is down");
 			},
 		};
 		const completed = workflowRun("completed");
 		expect((await post("workflow_run", completed)).status).toBe(500);
-		receiver = { receiveGitHubEvent: async () => {} };
+		receiver = { ...receiver, receiveGitHubEvent: async () => {} };
 		expect((await post("workflow_run", completed)).status).toBe(200);
 		expect(statuses()).toEqual(["finished"]);
 	});

@@ -435,6 +435,33 @@ it("result_deliveries を足しても、既存の表の行は残る", () => {
 	expect(old.prepare("SELECT * FROM result_deliveries").all()).toEqual([]);
 });
 
+describe("stall_notices", () => {
+	function insert(repo: string, pr: number, runId: string) {
+		return run(
+			"INSERT INTO stall_notices (repo, pr_number, run_id, notified_at) VALUES (?, ?, ?, 0)",
+			repo,
+			pr,
+			runId,
+		);
+	}
+
+	it("同じ PR の同じ run は repo の綴りが違っても1件だけで、別の run は並べられる", () => {
+		insert("omni-stove/agent", 9, "70");
+		expect(() => insert("Omni-Stove/Agent", 9, "70")).toThrow(/UNIQUE/);
+		insert("omni-stove/agent", 9, "71");
+		insert("omni-stove/agent", 9, "comment-5");
+		expect(all("SELECT * FROM stall_notices")).toHaveLength(3);
+	});
+
+	it.each<[string, [string, number, string]]>([
+		["owner/name でない repo", ["agent", 9, "70"]],
+		["0 番の PR", ["omni-stove/agent", 0, "70"]],
+		["空の run_id", ["omni-stove/agent", 9, ""]],
+	])("%s は拒む", (_, row) => {
+		expect(() => insert(...row)).toThrow(/CHECK/);
+	});
+});
+
 describe("google_links", () => {
 	beforeEach(() => {
 		run(

@@ -21,9 +21,14 @@ import type {
 	ToolContext,
 } from "../types";
 import { handleRefixAction } from "./actions";
-import { parseRefixAction, pullRequestsCard } from "./card";
+import {
+	parseRefixAction,
+	pullRequestsCard,
+	stalledPullRequestCard,
+} from "./card";
 import { postOpenPullRequests } from "./digest";
 import { refixPullRequest } from "./refix";
+import { notifyStalledPullRequest } from "./stalled";
 import { byUrgency, canRefix, conditionOf } from "./status";
 
 const repo: RepoName = "omni-stove/agent";
@@ -326,6 +331,167 @@ describe("postOpenPullRequests", () => {
 		});
 		expect(report.posted).toBe(1);
 		expect(JSON.stringify(posted[0])).toContain("担当: @alice-gh");
+	});
+});
+
+describe("notifyStalledPullRequest", () => {
+	const notice = {
+		repo,
+		prNumber: 12,
+		stall: "conflict" as const,
+		runId: "66",
+		runUrl: "https://github.com/omni-stove/agent/actions/runs/66",
+	};
+	const conflicting = pull({
+		author: "alice-gh",
+		assignees: ["carol"],
+		reviewers: ["bob-gh"],
+		stalled: { stall: "conflict", at: 2_000 },
+	});
+
+	it("repo に紐付いたチャンネルの直下に、作者と担当をメンションしてボタン付きのカードを出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [conflicting]);
+		const posted: [ChatChannel, CardElement][] = [];
+		const outcome = await notifyStalledPullRequest(
+			{
+				github,
+				users: fakeUsers(),
+				channels: [
+					{ platform: "slack", channelId: "C1", repo: "Omni-Stove/Agent" },
+					{ platform: "slack", channelId: "C3", repo: "omni-stove/shooter" },
+				],
+				post: async (c, card) => {
+					posted.push([c, card]);
+				},
+			},
+			notice,
+		);
+		expect(outcome).toEqual({ kind: "posted", channels: 1, failures: 0 });
+		expect(posted.map(([c]) => c.channelId)).toEqual(["C1"]);
+		const card = posted[0]?.[1] as CardElement;
+		expect(texts(card)).toContain(
+			"<@U1> @carol 自動修正では直せませんでした。手で直してください。",
+		);
+		expect(texts(card)).toContain("🔴 コンフリクトで止まっている");
+		expect(texts(card)).toContain("レビュー: <@U2>");
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"#12 の修正をやり直す",
+		]);
+	});
+
+	it("紐付いたチャンネルが無ければ PR を読まずに何も出さない", async () => {
+		const { github, calls } = fakeGitHubOperations();
+		const outcome = await notifyStalledPullRequest(
+			{
+				github,
+				users: fakeUsers(),
+				channels: [
+					{ platform: "slack", channelId: "C3", repo: "omni-stove/shooter" },
+				],
+				post: async () => {
+					throw new Error("must not post");
+				},
+			},
+			notice,
+		);
+		expect(outcome).toEqual({ kind: "unbound" });
+		expect(calls).toEqual([]);
+	});
+
+	it.each<[string, OpenPullRequest[], string]>([
+		["閉じた PR", [], "closed"],
+		[
+			"その後 push されて動いている PR",
+			[{ ...conflicting, headCommittedAt: 3_000, mergeable: "mergeable" }],
+			"moving",
+		],
+		[
+			"修正をやり直している PR",
+			[{ ...conflicting, fixRequested: true }],
+			"moving",
+		],
+	])("%s には出さない", async (_, pulls, kind) => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, pulls);
+		const outcome = await notifyStalledPullRequest(
+			{
+				github,
+				users: fakeUsers(),
+				channels: [{ platform: "slack", channelId: "C1", repo }],
+				post: async () => {
+					throw new Error("must not post");
+				},
+			},
+			notice,
+		);
+		expect(outcome).toEqual({ kind });
+	});
+
+	it("一部のチャンネルで失敗しても残りに出し、すべて失敗したときだけ投げる", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [conflicting]);
+		const deps = {
+			github,
+			users: fakeUsers(),
+			channels: [
+				{ platform: "slack" as const, channelId: "C1", repo },
+				{ platform: "slack" as const, channelId: "C2", repo },
+			],
+		};
+		expect(
+			await notifyStalledPullRequest(
+				{
+					...deps,
+					post: async (c) => {
+						if (c.channelId === "C1") {
+							throw new Error("channel_not_found");
+						}
+					},
+				},
+				notice,
+			),
+		).toEqual({ kind: "posted", channels: 1, failures: 1 });
+		await expect(
+			notifyStalledPullRequest(
+				{
+					...deps,
+					post: async () => {
+						throw new Error("invalid_auth");
+					},
+				},
+				notice,
+			),
+		).rejects.toThrow("invalid_auth");
+	});
+});
+
+describe("stalledPullRequestCard", () => {
+	it("fork の PR にはボタンを出さず、作者も担当もいなければ呼びかけだけにする", () => {
+		const card = stalledPullRequestCard(
+			pull({
+				author: null,
+				crossRepository: true,
+				mergeable: "conflicting",
+			}),
+			{},
+		);
+		expect(texts(card)).toContain(
+			"自動修正では直せませんでした。手で直してください。",
+		);
+		expect(buttons(card)).toEqual([]);
+	});
+
+	it("作者と担当が同じ人なら1度だけ呼ぶ", () => {
+		const card = stalledPullRequestCard(
+			pull({
+				author: "Alice-GH",
+				assignees: ["alice-gh"],
+				mergeable: "conflicting",
+			}),
+			{},
+		);
+		expect(texts(card)).toContain("@Alice-GH 自動修正では直せませんでした。");
 	});
 });
 

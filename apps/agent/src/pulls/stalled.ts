@@ -1,0 +1,97 @@
+import type { CardElement } from "chat";
+import type { ChatChannel } from "../channels/resolver";
+import type {
+	ChannelBinding,
+	GitHubOperations,
+	StalledPullRequestNotice,
+	UserRegistry,
+} from "../types";
+import { stalledPullRequestCard } from "./card";
+import { mentionsOf } from "./digest";
+import { conditionOf, isStuck } from "./status";
+
+/**
+ * What {@link notifyStalledPullRequest} did, for the log.
+ *
+ * - `unbound`: no channel is bound to the repo.
+ * - `closed`: the PR is merged or closed.
+ * - `moving`: the PR is no longer stuck (pushed since, or a fix is under way).
+ * - `posted`: the card was posted to `channels` channels; `failures` more failed and were logged.
+ */
+export type StalledNoticeOutcome =
+	| { kind: "unbound" }
+	| { kind: "closed" }
+	| { kind: "moving" }
+	| { kind: "posted"; channels: number; failures: number };
+
+/**
+ * Tells the channels bound to the PR's repo that CI Gate left it for a person, with `stalledPullRequestCard` at
+ * the top level of each, mentioning its author and assignees who are registered on the channel's platform. It is
+ * for PRs no thread follows, whose stall would otherwise reach no one until the next morning's list.
+ *
+ * The PR is read again from GitHub first, as the card shows where it stands now; one that is closed or no longer
+ * stuck is not posted. Called by the ingress Agent for the GitHub webhook, which keeps a notice from being posted
+ * twice.
+ *
+ * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
+ * @throws If reading the PR fails, or posting fails in every bound channel, so that the webhook answers 500 and
+ *   the delivery can be sent again.
+ */
+export async function notifyStalledPullRequest(
+	deps: {
+		github: Pick<GitHubOperations, "getOpenPullRequest">;
+		users: Pick<UserRegistry, "findByGitHubLogins">;
+		channels: readonly ChannelBinding[];
+		post: (channel: ChatChannel, card: CardElement) => Promise<unknown>;
+	},
+	notice: StalledPullRequestNotice,
+): Promise<StalledNoticeOutcome> {
+	const bound = deps.channels.filter(
+		(binding) => binding.repo.toLowerCase() === notice.repo.toLowerCase(),
+	);
+	if (bound.length === 0) {
+		return { kind: "unbound" };
+	}
+	const pull = await deps.github.getOpenPullRequest({
+		repo: notice.repo,
+		pull: notice.prNumber,
+	});
+	if (pull === null) {
+		return { kind: "closed" };
+	}
+	if (!isStuck(conditionOf(pull))) {
+		return { kind: "moving" };
+	}
+	const logins = [
+		...(pull.author === null ? [] : [pull.author]),
+		...pull.assignees,
+		...pull.reviewers,
+	];
+	let channels = 0;
+	let failures = 0;
+	let lastError: unknown;
+	for (const binding of bound) {
+		try {
+			await deps.post(
+				{ platform: binding.platform, channelId: binding.channelId },
+				stalledPullRequestCard(
+					pull,
+					await mentionsOf(deps.users, binding.platform, logins),
+				),
+			);
+			channels++;
+		} catch (error) {
+			failures++;
+			lastError = error;
+			console.error(
+				`posting stalled PR ${notice.repo}#${notice.prNumber} to ${binding.platform}:${binding.channelId} failed`,
+				error,
+			);
+		}
+	}
+	// Posting again to the channels that took it would repeat the card there, so only a total failure is retried.
+	if (channels === 0) {
+		throw lastError;
+	}
+	return { kind: "posted", channels, failures };
+}

@@ -65,7 +65,11 @@ export async function postOpenPullRequests(deps: {
 					repo,
 					pulls,
 					totalCount,
-					mentions: await mentionsOf(deps.users, binding.platform, pulls),
+					mentions: await mentionsOf(
+						deps.users,
+						binding.platform,
+						pulls.flatMap((pull) => [...pull.assignees, ...pull.reviewers]),
+					),
 				}),
 			);
 			report.posted++;
@@ -80,15 +84,18 @@ export async function postOpenPullRequests(deps: {
 	return report;
 }
 
-async function mentionsOf(
+/**
+ * Finds the chat users on `platform` registered for `githubLogins`, for the mentions of a pull request card. Used
+ * by {@link postOpenPullRequests} and `notifyStalledPullRequest`.
+ *
+ * @returns The users of each login, keyed by the lowercased login; empty when the registry cannot be read (logged),
+ *   so that the card is still posted with every login as plain `@login`.
+ */
+export async function mentionsOf(
 	users: Pick<UserRegistry, "findByGitHubLogins">,
 	platform: Platform,
-	pulls: readonly OpenPullRequest[],
+	githubLogins: readonly string[],
 ): Promise<Record<string, ChatUser[]>> {
-	const githubLogins = pulls.flatMap((pull) => [
-		...pull.assignees,
-		...pull.reviewers,
-	]);
 	if (githubLogins.length === 0) {
 		return {};
 	}
@@ -97,7 +104,7 @@ async function mentionsOf(
 		registered = await users.findByGitHubLogins({ platform, githubLogins });
 	} catch (error) {
 		console.error(
-			`reading the chat users of the pull requests' assignees and reviewers on ${platform} failed; posting without mentions`,
+			`reading the chat users of ${githubLogins.join(", ")} on ${platform} failed; posting without mentions`,
 			error,
 		);
 		return {};

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { gitHubClientFor } from "../github/client";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
+import { D1StallNoticeLog, type StallNoticeLog } from "../pulls/stall-notices";
 import { linkedIssues } from "../results/webhook";
 import type {
 	Env,
@@ -11,6 +12,7 @@ import type {
 	IssueThreadLookup,
 	RepoName,
 	RunLedger,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 } from "../types";
 import { readSignedJson } from "../webhook-signature";
@@ -40,6 +42,8 @@ export interface GitHubWebhookDeps {
 	lookupFor?: (env: Env) => IssueThreadLookup;
 	/** Defaults to the agent App's `GitHubClient`. */
 	githubFor?: (env: Env) => AppGitHub;
+	/** Defaults to D1's `stall_notices`. */
+	stallNoticesFor?: (env: Env) => StallNoticeLog;
 }
 
 /** The JSON a handled event answers with, and its status. */
@@ -68,7 +72,9 @@ type Outcome =
  *   once per PR and issue the agent filed.
  * - `issue_comment.created` / `.edited` by a bot, read with `readBotComment`: issue-worker's comment that a run
  *   changed nothing is passed on as `worker_no_change`; CI Gate's comment that it left a PR for a person is
- *   passed on as `pull_request_stalled` once per issue the PR closes that the agent filed.
+ *   passed on as `pull_request_stalled` once per issue the PR closes that the agent filed. When the PR closes no
+ *   such issue (one opened by hand, for example), it is passed to `notifyStalledPullRequest` instead, once per PR
+ *   and run (kept in `stall_notices`), for the channels bound to the repo.
  *
  * Events are passed to `receiverFor(env).receiveGitHubEvent` with `X-GitHub-Delivery` as their `deliveryId`.
  * Responses, all JSON, as the planner webhook's:
@@ -91,6 +97,8 @@ export function githubWebhook(
 	const lookupFor =
 		deps.lookupFor ?? ((env) => new D1IssueThreadLookup(env.DB));
 	const githubFor = deps.githubFor ?? gitHubClientFor;
+	const stallNoticesFor =
+		deps.stallNoticesFor ?? ((env) => new D1StallNoticeLog(env.DB));
 	const webhook = new Hono<{ Bindings: Env }>();
 
 	webhook.post(GITHUB_WEBHOOK_PATH, async (c) => {
@@ -124,6 +132,7 @@ export function githubWebhook(
 			deliveryId,
 			ledger: ledgerFor(c.env),
 			lookup: lookupFor(c.env),
+			stallNotices: stallNoticesFor(c.env),
 			github: () => githubFor(c.env),
 			receiver: () => receiverFor(c.env),
 		});
@@ -137,6 +146,7 @@ interface Context {
 	deliveryId: string;
 	ledger: RunLedger;
 	lookup: IssueThreadLookup;
+	stallNotices: StallNoticeLog;
 	github: () => AppGitHub;
 	receiver: () => GitHubEventReceiver;
 }
@@ -447,7 +457,16 @@ async function handleBotComment(
 		};
 	}
 	if (issues.length === 0) {
-		return ignored(`${label}: the PR closes no issue with a thread, ignored`);
+		return notifyChannels(
+			{
+				repo: event.repo as RepoName,
+				prNumber: event.issueNumber,
+				stall: told.stall,
+				runId: told.runId,
+				runUrl: told.runUrl,
+			},
+			{ context, label },
+		);
 	}
 	return deliver(
 		issues,
@@ -463,6 +482,31 @@ async function handleBotComment(
 		}),
 		{ context, label },
 	);
+}
+
+async function notifyChannels(
+	notice: StalledPullRequestNotice,
+	{ context, label }: { context: Context; label: string },
+): Promise<Outcome> {
+	const key = {
+		repo: notice.repo,
+		prNumber: notice.prNumber,
+		runId: notice.runId,
+	};
+	try {
+		if (await context.stallNotices.notified(key)) {
+			return ignored(`${label}: run ${notice.runId} was already told, ignored`);
+		}
+		await context.receiver().notifyStalledPullRequest(notice);
+		await context.stallNotices.record(key);
+	} catch (error) {
+		console.error(`${label}: telling the channels failed`, error);
+		return {
+			status: 500,
+			body: { error: "the stalled pull request could not be told" },
+		};
+	}
+	return { status: 200, body: { status: "delivered" } };
 }
 
 async function findIssue(
