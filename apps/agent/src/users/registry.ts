@@ -33,6 +33,20 @@ export function parseGitHubLogin(value: string): string | null {
 	return GITHUB_LOGIN.test(login) ? login : null;
 }
 
+// Slack sends a mention as <@U012AB3CD> or <@U012AB3CD|name>; the model may pass it on as is.
+const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
+
+/**
+ * Reads the user ID out of a user as the conversation model passed it to a tool: a mention, an ID with a
+ * leading `@`, or the bare ID. Check the result with {@link isPlatformId}.
+ *
+ * @returns The ID, or `""` if `value` is not a string.
+ */
+export function mentionedUserId(value: unknown): string {
+	const raw = typeof value === "string" ? value.trim() : "";
+	return MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
+}
+
 /** Returns whether `value` can be a platform's user or channel ID. */
 export function isPlatformId(value: string): boolean {
 	return PLATFORM_ID.test(value);

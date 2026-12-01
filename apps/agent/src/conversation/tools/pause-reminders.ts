@@ -1,0 +1,145 @@
+import type { ThreadStore } from "../../questions/store";
+import {
+	postponedReminder,
+	type ReminderTarget,
+} from "../../reminders/reminders";
+import {
+	jstLabel,
+	parseJstTime,
+	withinBusinessHours,
+} from "../../reminders/schedule";
+import type {
+	ConversationTool,
+	ReminderPause,
+	UserRegistry,
+} from "../../types";
+import { checkRegistered } from "../../users/access";
+import { ToolError } from "../errors";
+import {
+	ISSUE_NUMBER_PROPERTY,
+	requestLabel,
+	requestToActOn,
+} from "./thread-request";
+
+/** The input of `pause_reminders`, as the model sends it. */
+export interface PauseRemindersInput {
+	/** `pause` stops (with `until`: postpones) the reminders; `resume` lifts the pause. */
+	action: "pause" | "resume";
+	/** The end of a postponement: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, JST unless an offset is given. */
+	until?: string;
+	issue_number?: number;
+}
+
+/** What `pause_reminders` returns to the model. */
+export interface PauseRemindersOutput {
+	/**
+	 * - `stopped`: no reminders until the pause is lifted.
+	 * - `postponed`: none until `until`, then one reminder, then the planned ones again.
+	 * - `resumed`: the pause was lifted; the next planned reminders are sent.
+	 */
+	state: "stopped" | "postponed" | "resumed";
+	/** The request as `owner/name#number`, or `null` while its parent issue is being created. */
+	request: string | null;
+	/** When the postponed reminder is sent, in JST (「2026年12月8日(火) 9:00」); `null` unless `postponed`. */
+	until: string | null;
+}
+
+/**
+ * Builds the conversation tool `pause_reminders`, with which a registered user stops a request's reminders
+ * (「止めて」), postpones them to a date (「来週まで」), or lifts the pause.
+ *
+ * A postponement ends at the given time moved into business hours (`withinBusinessHours`). The reminders that
+ * fall in the pause are not sent, and one reminder covering every card still waiting is scheduled through
+ * `schedule` for its end (`postponedReminder`); the planned reminders after it are sent as usual, still up to
+ * `MAX_REMINDERS` per card. A new pause replaces the previous one, whose scheduled reminder then sends nothing.
+ *
+ * @param deps `store` is the thread's SQLite, and `schedule` schedules a reminder on the thread Agent (its
+ *   `this.schedule(at, "sendReminder", target)`).
+ */
+export function pauseRemindersTool(deps: {
+	store: ThreadStore;
+	users: UserRegistry;
+	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
+	now?: () => number;
+}): ConversationTool<PauseRemindersInput, PauseRemindersOutput> {
+	const now = deps.now ?? Date.now;
+	return {
+		name: "pause_reminders",
+		description: [
+			"Stop, postpone or restart the reminders the agent posts about a request's unanswered questions and",
+			"decisions. Call it with action `pause` and no `until` when the posts ask to stop the reminders",
+			"(「リマインダーを止めて」), with action `pause` and `until` when they ask to hold them until a date",
+			"(「来週まで待って」: the date the reminders should come back), and with action `resume` when they ask to",
+			"restart them. After it succeeds, say in one line what was done, with `until` when it is set.",
+		].join(" "),
+		inputSchema: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["pause", "resume"] },
+				until: {
+					type: "string",
+					description:
+						"Only with `pause`, when the posts give an end: YYYY-MM-DD (the reminder comes at 9:00 JST) or YYYY-MM-DDTHH:MM in JST.",
+				},
+				issue_number: ISSUE_NUMBER_PROPERTY,
+			},
+			required: ["action"],
+			additionalProperties: false,
+		},
+		async run(input, context) {
+			const actor = await checkRegistered(deps.users, context.user);
+			if (!actor.ok) {
+				throw new ToolError(actor.reason);
+			}
+			const request = requestToActOn(deps.store, input.issue_number);
+			const name =
+				request.issueNumber === null
+					? null
+					: `${request.repo}#${request.issueNumber}`;
+			if (input.action === "resume") {
+				if (deps.store.liftReminderPause(request.id) === null) {
+					throw new ToolError(
+						`${requestLabel(request)}のリマインダーは止まっていません`,
+					);
+				}
+				return { state: "resumed", request: name, until: null };
+			}
+			if (input.action !== "pause") {
+				throw new ToolError(
+					"リマインダーを止めるのか再開するのかが分かりませんでした",
+				);
+			}
+			const text: unknown = input.until;
+			if (
+				text === undefined ||
+				text === null ||
+				(typeof text === "string" && text.trim() === "")
+			) {
+				paused(deps.store.pauseReminders(request.id, null), request.id);
+				return { state: "stopped", request: name, until: null };
+			}
+			const given = typeof text === "string" ? parseJstTime(text) : null;
+			if (given === null) {
+				throw new ToolError(
+					`期限 ${JSON.stringify(text)} を日時として読めませんでした。いつまで止めるかを日付か日時で指定してください`,
+				);
+			}
+			const until = withinBusinessHours(given);
+			if (until <= now()) {
+				throw new ToolError(
+					`期限 ${jstLabel(given)} はもう過ぎています。これから先の日時を指定してください`,
+				);
+			}
+			const reminder = postponedReminder(request.id, until);
+			await deps.schedule(reminder.at, reminder.target);
+			paused(deps.store.pauseReminders(request.id, until), request.id);
+			return { state: "postponed", request: name, until: jstLabel(until) };
+		},
+	};
+}
+
+function paused(pause: ReminderPause | null, requestId: number): void {
+	if (pause === null) {
+		throw new Error(`request ${requestId} vanished while being paused`);
+	}
+}

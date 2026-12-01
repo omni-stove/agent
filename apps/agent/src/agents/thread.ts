@@ -7,7 +7,11 @@ import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
-import { planReminders, type ReminderTarget } from "../reminders/reminders";
+import {
+	planReminders,
+	type ReminderCard,
+	type ReminderTarget,
+} from "../reminders/reminders";
 import type {
 	ChatUser,
 	Env,
@@ -139,11 +143,11 @@ export class ThreadAgent extends Agent<Env> {
 		}
 	}
 
-	async #scheduleReminders(target: ReminderTarget | null): Promise<void> {
-		if (target === null) {
+	async #scheduleReminders(card: ReminderCard | null): Promise<void> {
+		if (card === null) {
 			return;
 		}
-		for (const reminder of planReminders(target, Date.now())) {
+		for (const reminder of planReminders(card, Date.now())) {
 			await this.schedule(reminder.at, REMINDER_CALLBACK, reminder.target);
 		}
 	}

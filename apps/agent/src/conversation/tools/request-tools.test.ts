@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import { handoverCard } from "../../progress/card";
+import { HandoverStore } from "../../progress/store";
+import { ThreadStore } from "../../questions/store";
+import {
+	alice,
+	bob,
+	fakeGitHubOperations,
+	fakeUsers,
+	forbidden,
+	insertRequest,
+	mallory,
+	threadDatabase,
+} from "../../questions/thread.test-helper";
+import type { ReminderTarget } from "../../reminders/reminders";
+import { ToolRegistry } from "../../tools";
+import type { ChatUser, ToolContext } from "../../types";
+import { handOverComment, handOverRequestTool } from "./hand-over-request";
+import { pauseRemindersTool } from "./pause-reminders";
+
+const context = (user: ChatUser = alice) =>
+	({ threadId: "slack:C1:1.0", user }) as unknown as ToolContext;
+
+// 2026-12-04 is a Friday.
+const NOW = Date.parse("2026-12-04T10:00+09:00");
+const MONDAY = Date.parse("2026-12-07T09:00+09:00");
+const REQUEST = "依頼 omni-stove/agent#42 ";
+const NOT_REGISTERED = /登録済みのユーザーだけ/;
+
+function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
+	const run = threadDatabase();
+	const store = new ThreadStore(run, () => NOW);
+	const requestId = insertRequest(run, status);
+	const scheduled: { at: Date; target: ReminderTarget }[] = [];
+	const pause = pauseRemindersTool({
+		store,
+		users: fakeUsers(),
+		schedule: async (at, target) => {
+			scheduled.push({ at, target });
+		},
+		now: () => NOW,
+	});
+	const fake = fakeGitHubOperations();
+	const handOver = handOverRequestTool({
+		store,
+		users: fakeUsers(),
+		github: fake.github,
+	});
+	return { run, store, requestId, scheduled, pause, handOver, ...fake };
+}
+
+describe("pause_reminders", () => {
+	it("tool として登録できる", () => {
+		const { pause, handOver } = setup();
+		const registry = new ToolRegistry().register(pause).register(handOver);
+		const names = registry.definitions().map((tool) => tool.name);
+		expect(names).toEqual(["pause_reminders", "hand_over_request"]);
+	});
+
+	it("期限なしで止め、何も予約しない", async () => {
+		const { pause, store, requestId, scheduled } = setup();
+		const output = await pause.run({ action: "pause" }, context());
+		expect(output).toEqual({
+			state: "stopped",
+			request: "omni-stove/agent#42",
+			until: null,
+		});
+		const paused = store.reminderPause(requestId);
+		expect(paused).toEqual({ since: NOW, until: null });
+		expect(scheduled).toEqual([]);
+	});
+
+	it("延期は期限を平日の業務時間に寄せ、その時刻に1回だけの送り直しを予約する", async () => {
+		const { pause, store, requestId, scheduled } = setup();
+		const input = { action: "pause", until: "2026-12-05" } as const;
+		const output = await pause.run(input, context());
+		expect(output).toEqual({
+			state: "postponed",
+			request: "omni-stove/agent#42",
+			until: "2026年12月7日(月) 9:00",
+		});
+		const paused = store.reminderPause(requestId);
+		expect(paused).toEqual({ since: NOW, until: MONDAY });
+		expect(scheduled).toEqual([
+			{
+				at: new Date(MONDAY),
+				target: { kind: "postponed", requestId, until: MONDAY },
+			},
+		]);
+	});
+
+	it("止めているリマインダーを解除し、止まっていなければ断る", async () => {
+		const { pause, store, requestId } = setup();
+		await pause.run({ action: "pause" }, context());
+		const output = await pause.run({ action: "resume" }, context());
+		expect(output).toMatchObject({ state: "resumed", until: null });
+		expect(store.reminderPause(requestId)).toBe(null);
+		const again = pause.run({ action: "resume" }, context());
+		await expect(again).rejects.toThrow(
+			`${REQUEST}のリマインダーは止まっていません`,
+		);
+	});
+
+	const refused: [string, string][] = [
+		["来週", '期限 "来週" を日時として読めませんでした'],
+		["2026-12-01", "期限 2026年12月1日(火) 9:00 はもう過ぎています"],
+	];
+	it.each(refused)("期限 %s は断り、何も止めない", async (until, reason) => {
+		const { pause, store, requestId, scheduled } = setup();
+		const paused = pause.run({ action: "pause", until }, context());
+		await expect(paused).rejects.toThrow(reason);
+		expect(store.reminderPause(requestId)).toBe(null);
+		expect(scheduled).toEqual([]);
+	});
+
+	it("未登録のユーザー・取り消された依頼・無い親 Issue は断る", async () => {
+		const byMallory = setup().pause.run({ action: "pause" }, context(mallory));
+		await expect(byMallory).rejects.toThrow(NOT_REGISTERED);
+		const cancelled = setup("cancelled").pause;
+		await expect(cancelled.run({ action: "pause" }, context())).rejects.toThrow(
+			`${REQUEST}は取り消されています`,
+		);
+		const missing = { action: "pause", issue_number: 7 } as const;
+		await expect(setup().pause.run(missing, context())).rejects.toThrow(
+			"#7 を親 Issue とする依頼はこのスレッドにありません",
+		);
+	});
+
+	it("依頼の無いスレッドでは断る", async () => {
+		const tool = pauseRemindersTool({
+			store: new ThreadStore(threadDatabase()),
+			users: fakeUsers(),
+			schedule: async () => {},
+		});
+		await expect(tool.run({ action: "pause" }, context())).rejects.toThrow(
+			"このスレッドにはまだ依頼がありません",
+		);
+	});
+});
+
+describe("hand_over_request", () => {
+	it("登録済みの別ユーザーに依頼者を替え、親 Issue にコメントする", async () => {
+		const { handOver, store, requestId, calls } = setup("filed");
+		const output = await handOver.run({ user_id: "<@U2|bob>" }, context());
+		expect(output).toEqual({
+			request: "omni-stove/agent#42",
+			previous_user_id: "U1",
+			user_id: "U2",
+			github_login: "bob-gh",
+			comment_url:
+				"https://github.com/omni-stove/agent/issues/42#issuecomment-1",
+		});
+		expect(store.request(requestId)?.requestedBy).toEqual(bob);
+		const body = handOverComment({
+			from: "alice-gh",
+			to: "bob-gh",
+			by: "alice-gh",
+		});
+		expect(body).toContain("依頼者を alice-gh から bob-gh に替えました");
+		expect(calls).toEqual([
+			{
+				method: "commentOnIssue",
+				input: { repo: "omni-stove/agent", issue: 42, body },
+			},
+		]);
+	});
+
+	it("未登録の相手への引き継ぎは断り、何も変えない", async () => {
+		const { handOver, store, requestId, calls } = setup();
+		const handed = handOver.run({ user_id: "U9" }, context());
+		await expect(handed).rejects.toThrow(
+			"<@U9> は登録されていないため、依頼を引き継げません",
+		);
+		expect(store.request(requestId)?.requestedBy).toEqual(alice);
+		expect(calls).toEqual([]);
+	});
+
+	it("今の依頼者への引き継ぎ・分からない相手・未登録の人からの引き継ぎは断る", async () => {
+		const { handOver } = setup();
+		await expect(handOver.run({ user_id: "U1" }, context())).rejects.toThrow(
+			`<@U1> はすでに${REQUEST}の依頼者です`,
+		);
+		await expect(handOver.run({ user_id: "" }, context())).rejects.toThrow(
+			"引き継ぐ相手が分かりませんでした",
+		);
+		const byMallory = handOver.run({ user_id: "U2" }, context(mallory));
+		await expect(byMallory).rejects.toThrow(NOT_REGISTERED);
+	});
+
+	it("親 Issue にコメントできなければ依頼者を替えない", async () => {
+		const { handOver, store, requestId, failComment } = setup();
+		failComment.push(forbidden());
+		const handed = handOver.run({ user_id: "U2" }, context());
+		await expect(handed).rejects.toThrow(
+			`親 Issue にコメントできなかったため、依頼者は替えていません: ${forbidden().reason}`,
+		);
+		expect(store.request(requestId)?.requestedBy).toEqual(alice);
+	});
+
+	it("引き継いだ後の完了の受け渡しカードは新しい依頼者宛てになる", async () => {
+		const { handOver, run } = setup("filed");
+		const handovers = new HandoverStore(run, () => NOW);
+		const offered = handovers.offer({
+			repo: "omni-stove/agent",
+			parentIssueNumber: 42,
+			manualIssueNumber: null,
+			completed: false,
+		});
+		expect(offered?.requestedBy).toEqual(alice);
+
+		await handOver.run({ user_id: "U2" }, context());
+
+		const handover = handovers.find(offered?.id ?? 0);
+		if (handover === null) {
+			throw new Error("the handover is missing");
+		}
+		expect(handover.requestedBy).toEqual(bob);
+		const card = JSON.stringify(handoverCard(handover));
+		expect(card).toContain("<@U2> 子 Issue がすべて閉じました");
+	});
+});

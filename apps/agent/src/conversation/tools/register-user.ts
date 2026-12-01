@@ -1,5 +1,6 @@
 import type { ConversationTool, UserRegistry } from "../../types";
 import { registerUser } from "../../users/access";
+import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
 /** The input of `register_user`, as the model sends it. */
@@ -15,9 +16,6 @@ export interface RegisterUserOutput {
 	/** The login the user had before, or `null` if they were not registered. */
 	previous_login: string | null;
 }
-
-// Slack sends a mention as <@U012AB3CD> or <@U012AB3CD|name>; the model may pass it on as is.
-const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
 
 /**
  * Builds the conversation tool `register_user`, with which a registered user registers another user of the
@@ -54,8 +52,7 @@ export function registerUserTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const raw = typeof input.user_id === "string" ? input.user_id.trim() : "";
-			const userId = MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
+			const userId = mentionedUserId(input.user_id);
 			const outcome = await registerUser(deps.users, {
 				actor: context.user,
 				user: { platform: context.user.platform, userId },
