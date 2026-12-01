@@ -687,10 +687,7 @@ async function findBlocker(page: SitePage): Promise<Blocker | null> {
 	return null;
 }
 
-async function handoff(
-	page: SitePage,
-	reason: Blocker,
-): Promise<SiteHandoff> {
+async function handoff(page: SitePage, reason: Blocker): Promise<SiteHandoff> {
 	return { kind: "handoff", reason, screenshot: await captureQuietly(page) };
 }
 
