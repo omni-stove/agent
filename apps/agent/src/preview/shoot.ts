@@ -118,9 +118,7 @@ export async function shootPreview(
 	}
 	const failAll = (reason: PreviewShotFailure) => {
 		shots.failed.push(...pages.map(({ path }) => ({ path, reason })));
-		shots.failed.sort(
-			(a, b) => paths.indexOf(a.path) - paths.indexOf(b.path),
-		);
+		shots.failed.sort((a, b) => paths.indexOf(a.path) - paths.indexOf(b.path));
 		return shots;
 	};
 
