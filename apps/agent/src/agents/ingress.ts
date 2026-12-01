@@ -20,7 +20,12 @@ import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
-import { type DigestReport, postOpenPullRequests } from "../pulls/digest";
+import {
+	type DigestReport,
+	type MergeWindow,
+	postMergedPullRequests,
+	postOpenPullRequests,
+} from "../pulls/digest";
 import { refixPullRequest } from "../pulls/refix";
 import { notifyStalledPullRequest } from "../pulls/stalled";
 import type { QuestionActionPayload } from "../questions/card";
@@ -103,7 +108,7 @@ type Bot = ReturnType<typeof createBot>;
  *
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
- * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` from the Cron Trigger; and from a `ThreadAgent`, `postToThread` for
+ * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
@@ -268,6 +273,26 @@ export class IngressAgent extends Agent<Env> {
 		});
 		console.log(
 			`open pull requests: posted to ${report.posted} channels, ${report.empty} had none, ${report.failures} failed`,
+		);
+		return report;
+	}
+
+	/**
+	 * Posts to each bound channel the pull requests its repo merged in `window`, at the top level of the channel
+	 * (see {@link postMergedPullRequests}). The Worker's Cron Triggers call it every weekday morning and weekly.
+	 *
+	 * @returns How many channels were posted to, skipped for having none, and failed.
+	 */
+	async postMergedPullRequests(window: MergeWindow): Promise<DigestReport> {
+		const ingress = this.#chatIngress();
+		const report = await postMergedPullRequests({
+			github: gitHubClientFor(this.env),
+			channels: validateChannelsConfig(channelsConfig).channels,
+			window,
+			post: (channel, card) => ingress.postToChannel(channel, card),
+		});
+		console.log(
+			`${window.period} merged pull requests: posted to ${report.posted} channels, ${report.empty} had none, ${report.failures} failed`,
 		);
 		return report;
 	}

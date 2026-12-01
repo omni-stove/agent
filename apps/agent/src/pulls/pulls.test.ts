@@ -1,5 +1,5 @@
 import type { CardElement } from "chat";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatChannel } from "../channels/resolver";
 import { listPullRequestsTool } from "../conversation/tools/list-pull-requests";
 import { refixRequest } from "../decisions/github-asks";
@@ -15,6 +15,7 @@ import {
 import { ToolRegistry } from "../tools";
 import type {
 	ChannelResolver,
+	MergedPullRequest,
 	OpenPullRequest,
 	PullRequestsPost,
 	RepoName,
@@ -22,11 +23,12 @@ import type {
 } from "../types";
 import { handleRefixAction } from "./actions";
 import {
+	mergedPullRequestsCard,
 	parseRefixAction,
 	pullRequestsCard,
 	stalledPullRequestCard,
 } from "./card";
-import { postOpenPullRequests } from "./digest";
+import { postMergedPullRequests, postOpenPullRequests } from "./digest";
 import { refixPullRequest } from "./refix";
 import { notifyStalledPullRequest } from "./stalled";
 import { byUrgency, canRefix, conditionOf } from "./status";
@@ -331,6 +333,105 @@ describe("postOpenPullRequests", () => {
 		});
 		expect(report.posted).toBe(1);
 		expect(JSON.stringify(posted[0])).toContain("担当: @alice-gh");
+	});
+});
+
+describe("postMergedPullRequests", () => {
+	const other: RepoName = "omni-stove/shooter";
+	// 2026-12-01 8:00 JST to 2026-12-02 8:00 JST.
+	const window = {
+		period: "daily",
+		since: Date.parse("2026-11-30T23:00:00Z"),
+		until: Date.parse("2026-12-01T23:00:00Z"),
+	} as const;
+
+	function merged(
+		number: number,
+		mergedAt: string,
+		overrides: Partial<MergedPullRequest> = {},
+	): MergedPullRequest {
+		return {
+			repo,
+			number,
+			title: `PR ${number}`,
+			url: `https://github.com/${repo}/pull/${number}`,
+			author: "alice-gh",
+			mergedAt: Date.parse(mergedAt),
+			...overrides,
+		};
+	}
+
+	it("期間内に merge された PR を merge 順に見出しで並べ、1件も無い repo のチャンネルには出さない", async () => {
+		const { github, repoMerged, calls } = fakeGitHubOperations();
+		repoMerged.set(repo, [
+			merged(3, "2026-12-01T05:00:00Z", { title: "通知設定をまとめる" }),
+			merged(2, "2026-12-01T01:00:00Z", { author: null }),
+			merged(1, "2026-11-30T22:59:59Z"),
+		]);
+		repoMerged.set(other, [merged(9, "2026-11-29T00:00:00Z", { repo: other })]);
+		const posted: [ChatChannel, CardElement][] = [];
+		const report = await postMergedPullRequests({
+			github,
+			window,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C2", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c, card) => {
+				posted.push([c, card]);
+			},
+		});
+		expect(report).toEqual({ posted: 2, empty: 1, failures: 0 });
+		expect(posted.map(([c]) => c.channelId)).toEqual(["C1", "C2"]);
+		const card = posted[0]?.[1] as CardElement;
+		expect(JSON.stringify(card)).toContain(
+			`${repo} の前回からの merge（2 件）`,
+		);
+		expect(texts(card).split("\n")).toEqual([
+			"12/1（火）8:00 〜 12/2（水）8:00",
+			`#2 PR 2 https://github.com/${repo}/pull/2`,
+			`#3 通知設定をまとめる（alice-gh） https://github.com/${repo}/pull/3`,
+		]);
+		expect(
+			calls.filter((call) => call.method === "listMergedPullRequests"),
+		).toHaveLength(2);
+	});
+
+	it("1つのチャンネルで投稿に失敗しても、残りのチャンネルには出す", async () => {
+		const { github, repoMerged } = fakeGitHubOperations();
+		repoMerged.set(repo, [merged(1, "2026-12-01T01:00:00Z")]);
+		repoMerged.set(other, [merged(2, "2026-12-01T01:00:00Z", { repo: other })]);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const posted: string[] = [];
+		const report = await postMergedPullRequests({
+			github,
+			window,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C3", repo: other },
+			],
+			post: async (c) => {
+				if (c.channelId === "C1") {
+					throw new Error("channel_not_found");
+				}
+				posted.push(c.channelId);
+			},
+		});
+		expect(report).toEqual({ posted: 1, empty: 0, failures: 1 });
+		expect(posted).toEqual(["C3"]);
+	});
+
+	it("週次は今週の merge と見出しを付け、載せきれない分は件数で書く", () => {
+		const card = mergedPullRequestsCard({
+			...window,
+			period: "weekly",
+			repo,
+			pulls: [merged(1, "2026-12-01T01:00:00Z")],
+			totalCount: 45,
+		});
+		expect(JSON.stringify(card)).toContain(`${repo} の今週の merge（45 件）`);
+		expect(texts(card)).toContain("ほか 44 件は省きました");
 	});
 });
 

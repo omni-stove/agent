@@ -5,18 +5,23 @@ import type {
 	ChannelBinding,
 	ChatUser,
 	GitHubOperations,
+	MergedPullRequest,
 	OpenPullRequest,
 	Platform,
 	RepoName,
 	UserRegistry,
 } from "../types";
-import { pullRequestsCard } from "./card";
+import {
+	type MergedPullRequestsPost,
+	mergedPullRequestsCard,
+	pullRequestsCard,
+} from "./card";
 
-/** What {@link postOpenPullRequests} did, for the log. */
+/** What {@link postOpenPullRequests} or {@link postMergedPullRequests} did, for the log. */
 export interface DigestReport {
 	/** Channels the card was posted to. */
 	posted: number;
-	/** Channels skipped because their repo has no open pull request. */
+	/** Channels skipped because their repo has no open pull request, or merged none in the window. */
 	empty: number;
 	/** Channels whose repo could not be read or whose post failed; each is logged. */
 	failures: number;
@@ -77,6 +82,70 @@ export async function postOpenPullRequests(deps: {
 			report.failures++;
 			console.error(
 				`posting the open pull requests of ${repo} to ${binding.platform}:${binding.channelId} failed`,
+				error,
+			);
+		}
+	}
+	return report;
+}
+
+/** The window {@link postMergedPullRequests} sums up, in Unix epoch milliseconds, `until` excluded. */
+export type MergeWindow = Pick<
+	MergedPullRequestsPost,
+	"period" | "since" | "until"
+>;
+
+// A Slack message holds at most 50 blocks; the card spends one on its title and two on the window and the rest.
+const LISTED_MERGED = 40;
+
+/**
+ * Posts to each bound channel the pull requests its repo merged in `window`, as {@link mergedPullRequestsCard}, at
+ * the top level of the channel. A channel whose repo merged none is skipped. No model is involved.
+ *
+ * Run by the Worker's Cron Triggers through the ingress Agent: daily since the previous weekday morning, and weekly.
+ * A repo bound to several channels is read once. A channel that fails is logged and the others are still posted to.
+ *
+ * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
+ * @returns How many channels were posted to, skipped and failed.
+ */
+export async function postMergedPullRequests(deps: {
+	github: Pick<GitHubOperations, "listMergedPullRequests">;
+	channels: readonly ChannelBinding[];
+	window: MergeWindow;
+	post: (channel: ChatChannel, card: CardElement) => Promise<unknown>;
+}): Promise<DigestReport> {
+	const report: DigestReport = { posted: 0, empty: 0, failures: 0 };
+	const reads = new Map<
+		string,
+		Promise<{ pulls: MergedPullRequest[]; totalCount: number }>
+	>();
+	for (const binding of deps.channels) {
+		const repo = binding.repo as RepoName;
+		try {
+			let read = reads.get(repo);
+			if (read === undefined) {
+				read = deps.github.listMergedPullRequests({
+					repo,
+					since: deps.window.since,
+					until: deps.window.until,
+					limit: LISTED_MERGED,
+				});
+				reads.set(repo, read);
+			}
+			const { pulls, totalCount } = await read;
+			if (totalCount === 0) {
+				report.empty++;
+				continue;
+			}
+			await deps.post(
+				{ platform: binding.platform, channelId: binding.channelId },
+				mergedPullRequestsCard({ ...deps.window, repo, pulls, totalCount }),
+			);
+			report.posted++;
+		} catch (error) {
+			report.failures++;
+			console.error(
+				`posting the merged pull requests of ${repo} to ${binding.platform}:${binding.channelId} failed`,
 				error,
 			);
 		}
