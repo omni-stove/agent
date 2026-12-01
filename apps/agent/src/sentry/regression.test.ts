@@ -234,11 +234,14 @@ describe("compareErrorsSinceMerge", () => {
 			},
 			"merge 前後のエラーを比べられませんでした（Sentry の API が応答しませんでした（200））。",
 		],
-	])("Sentry が失敗したら理由の一文を返す: %s", async (_, overrides, message) => {
-		const { compare } = fakeSentry({ counts: {}, overrides });
+	])(
+		"Sentry が失敗したら理由の一文を返す: %s",
+		async (_, overrides, message) => {
+			const { compare } = fakeSentry({ counts: {}, overrides });
 
-		expect(await compare()).toBe(message);
-	});
+			expect(await compare()).toBe(message);
+		},
+	);
 
 	it("Sentry に接続できなくても例外を投げない", async () => {
 		const api = new SentryApi({

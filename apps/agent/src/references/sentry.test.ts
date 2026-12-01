@@ -27,7 +27,10 @@ function fakeSentry(handlers: Record<string, Handler>, token = "sntrys_test") {
 		const body = handler(url);
 		return body instanceof Response ? body : Response.json(body);
 	}) as typeof fetch;
-	return { calls, reader: new SentryReferenceReader({ token, fetch: fetcher }) };
+	return {
+		calls,
+		reader: new SentryReferenceReader({ token, fetch: fetcher }),
+	};
 }
 
 const ISSUE_PATH = "organizations/acme/issues/4321/";
@@ -185,7 +188,9 @@ describe("SentryReferenceReader.read", () => {
 		expect(snapshot.title).toBe(
 			"Sentry WEB-1A: TypeError: Cannot read properties of undefined (reading 'total')",
 		);
-		expect(snapshot.url).toBe("https://acme.sentry.io/issues/4321/?project=7");
+		expect(snapshot.url).toBe(
+			"https://acme.sentry.io/issues/4321/?project=7",
+		);
 		expect(snapshot.contentType).toBe("text/markdown");
 		expect(snapshot.body).toBe(`# TypeError: Cannot read properties of undefined (reading 'total')
 

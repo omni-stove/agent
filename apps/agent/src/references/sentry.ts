@@ -308,7 +308,9 @@ function renderFrame(frame: SentryFrame): string {
 		.join(":");
 	const where = position === "" ? file : `${file}:${position}`;
 	const line = `${frame.inApp ? "[app] " : ""}${where} in ${frame.function || "?"}`;
-	const source = frame.context?.find(([lineNo]) => lineNo === frame.lineNo)?.[1];
+	const source = frame.context?.find(
+		([lineNo]) => lineNo === frame.lineNo,
+	)?.[1];
 	return source === undefined || source.trim() === ""
 		? line
 		: `${line}\n    ${source.trim()}`;

@@ -184,7 +184,9 @@ export class SentryApi {
 		try {
 			return (await response.json()) as T;
 		} catch {
-			console.error(`Sentry GET ${path} answered ${response.status} without JSON`);
+			console.error(
+				`Sentry GET ${path} answered ${response.status} without JSON`,
+			);
 			throw new SentryApiError("invalidResponse", response.status, undefined);
 		}
 	}
