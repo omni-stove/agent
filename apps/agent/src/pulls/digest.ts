@@ -1,11 +1,11 @@
 import type { CardElement } from "chat";
 import type { ChatChannel } from "../channels/resolver";
+import type { MessagesClient } from "../conversation/conversation";
 import { LISTED_PULLS } from "../conversation/tools/list-pull-requests";
 import type {
 	ChannelBinding,
 	ChatUser,
 	GitHubOperations,
-	MergedPullRequest,
 	OpenPullRequest,
 	Platform,
 	RepoName,
@@ -16,6 +16,7 @@ import {
 	mergedPullRequestsCard,
 	pullRequestsCard,
 } from "./card";
+import { mergedGist } from "./merged-gist";
 
 /** What {@link postOpenPullRequests} or {@link postMergedPullRequests} did, for the log. */
 export interface DigestReport {
@@ -95,21 +96,26 @@ export type MergeWindow = Pick<
 	"period" | "since" | "until"
 >;
 
-// A Slack message holds at most 50 blocks; the card spends one on its title and two on the window and the rest.
-const LISTED_MERGED = 40;
+// The most GitHub's search returns at once; the summary is made from these titles.
+const SUMMARIZED_MERGED = 100;
 
 /**
- * Posts to each bound channel the pull requests its repo merged in `window`, as {@link mergedPullRequestsCard}, at
- * the top level of the channel. A channel whose repo merged none is skipped. No model is involved.
+ * Posts to each bound channel how many pull requests its repo merged in `window` and what they changed, summarized
+ * from their titles by the conversation model ({@link mergedGist}), as {@link mergedPullRequestsCard}, at the top
+ * level of the channel. A channel whose repo merged none is skipped. When the summary cannot be made, the card is
+ * posted without it.
  *
  * Run by the Worker's Cron Triggers through the ingress Agent: daily since the previous weekday morning, and weekly.
- * A repo bound to several channels is read once. A channel that fails is logged and the others are still posted to.
+ * A repo bound to several channels is read and summarized once. A channel that fails is logged and the others are
+ * still posted to.
  *
- * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
+ * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel;
+ *   `messages` makes the summary.
  * @returns How many channels were posted to, skipped and failed.
  */
 export async function postMergedPullRequests(deps: {
 	github: Pick<GitHubOperations, "listMergedPullRequests">;
+	messages: MessagesClient;
 	channels: readonly ChannelBinding[];
 	window: MergeWindow;
 	post: (channel: ChatChannel, card: CardElement) => Promise<unknown>;
@@ -117,29 +123,36 @@ export async function postMergedPullRequests(deps: {
 	const report: DigestReport = { posted: 0, empty: 0, failures: 0 };
 	const reads = new Map<
 		string,
-		Promise<{ pulls: MergedPullRequest[]; totalCount: number }>
+		Promise<{ totalCount: number; gist: string | null }>
 	>();
+	const summarize = async (repo: RepoName) => {
+		const { pulls, totalCount } = await deps.github.listMergedPullRequests({
+			repo,
+			since: deps.window.since,
+			until: deps.window.until,
+			limit: SUMMARIZED_MERGED,
+		});
+		return {
+			totalCount,
+			gist: totalCount === 0 ? null : await mergedGist(deps.messages, pulls),
+		};
+	};
 	for (const binding of deps.channels) {
 		const repo = binding.repo as RepoName;
 		try {
 			let read = reads.get(repo);
 			if (read === undefined) {
-				read = deps.github.listMergedPullRequests({
-					repo,
-					since: deps.window.since,
-					until: deps.window.until,
-					limit: LISTED_MERGED,
-				});
+				read = summarize(repo);
 				reads.set(repo, read);
 			}
-			const { pulls, totalCount } = await read;
+			const { totalCount, gist } = await read;
 			if (totalCount === 0) {
 				report.empty++;
 				continue;
 			}
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
-				mergedPullRequestsCard({ ...deps.window, repo, pulls, totalCount }),
+				mergedPullRequestsCard({ ...deps.window, repo, totalCount, gist }),
 			);
 			report.posted++;
 		} catch (error) {
