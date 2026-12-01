@@ -62,6 +62,13 @@ export interface Env extends CloudflareBindings {
 	 * Replacing it makes every linked user link again.
 	 */
 	FREEE_TOKEN_KEY?: string;
+	/**
+	 * Application ID of the app registered on Rakuten Developers, with which `search_hotels` looks up 楽天トラベル's
+	 * vacancies. Unset, or without `RAKUTEN_ACCESS_KEY`, means `search_hotels` answers that Rakuten is not set up.
+	 */
+	RAKUTEN_APPLICATION_ID?: string;
+	/** Access key of the Rakuten app in `RAKUTEN_APPLICATION_ID`. */
+	RAKUTEN_ACCESS_KEY?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */

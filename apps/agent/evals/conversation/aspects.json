@@ -43,6 +43,10 @@
 		"title": "予約は承認カードとスレッドのコードで",
 		"rule": "店の予約を頼まれたら search_booking_slots か prepare_booking に渡し、確定はカードの「予約する」でだけ行う（文字での「確定して」は承認にしない）。確認コードを待つ予約の依頼者がコードを返したら submit_booking_code、予約の取り消しを頼まれたら cancel_booking（cancel_request ではない）"
 	},
+	"hotel": {
+		"title": "宿の空室は search_hotels",
+		"rule": "宿の空室を頼まれたら search_hotels で調べ（今日の日付から日程を決める）、店の予約の tool には渡さない。店の予約には search_hotels を使わない。宿は本人が予約ページで予約し、結果の投稿にはクレジット表記を残す"
+	},
 	"history": {
 		"title": "スレッドの前の会話を引き継ぐ",
 		"rule": "投稿が <history> にある頼みの続きなら、その頼みとして扱い、何を頼まれたかを聞き直さない"

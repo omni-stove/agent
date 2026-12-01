@@ -155,6 +155,70 @@ describe("caseFixture", () => {
 			false,
 		);
 	});
+
+	it("search_hotels は fake の楽天で 新宿 の宿を見つけ、検索を effects に残す", async () => {
+		const [each] = loadCases().filter(
+			(candidate) => candidate.id === "ht-hotel-vacancy",
+		);
+		if (each === undefined) {
+			throw new Error("ht-hotel-vacancy が無い");
+		}
+		const replies = [
+			{
+				stop_reason: "tool_use",
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_1",
+						name: "search_hotels",
+						input: {
+							checkin_date: "2026-12-11",
+							checkout_date: "2026-12-12",
+							adults: 2,
+							place: "新宿",
+						},
+					},
+				],
+			},
+			{
+				stop_reason: "end_turn",
+				content: [{ type: "text", text: "見つかりました", citations: null }],
+			},
+		];
+		const client: MessagesClient = {
+			async create(params) {
+				return {
+					id: "msg_1",
+					type: "message",
+					role: "assistant",
+					model: params.model,
+					stop_sequence: null,
+					usage: { input_tokens: 1, output_tokens: 1 },
+					...replies.shift(),
+				} as unknown as Anthropic.Messages.Message;
+			},
+		};
+		const fixture = await caseFixture(each.input, client, "claude-haiku-5-5");
+		const { toolCalls } = await fixture.conversation.reply(fixture.turn);
+		expect(toolCalls[0]).toMatchObject({
+			error: null,
+			output: {
+				status: "found",
+				area: "東京都 > 東京23区内 > 新宿・中野・荻窪・四谷",
+			},
+		});
+		expect(fixture.effects).toEqual([
+			{
+				target: "rakuten",
+				call: "searchVacantHotels",
+				input: expect.objectContaining({
+					checkinDate: "2026-12-11",
+					checkoutDate: "2026-12-12",
+					adults: 2,
+				}),
+			},
+		]);
+	});
 });
 
 describe("parseCase", () => {
@@ -321,6 +385,19 @@ describe("scoreTurn", () => {
 				{ text, toolCalls: [tree], reasons },
 			).passed,
 		).toBe(true);
+	});
+
+	it("search_hotels が見つけた宿の一覧は行数を問わず、見つからなければ 3 行までにする", () => {
+		const text = "あ\nい\nう\nえ";
+		const score = (output: unknown) =>
+			scoreTurn(
+				{ calls: [{ name: "search_hotels" }] },
+				{ text, toolCalls: [call("search_hotels", {}, { output })], reasons },
+			).failures;
+		expect(score({ status: "found", hotels: [] })).toEqual([]);
+		expect(score({ status: "ask_place", candidates: [] })).toEqual([
+			"返信が 4 行ある（3 行まで）",
+		]);
 	});
 
 	it("理由は一字一句含むことを求める", () => {

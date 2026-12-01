@@ -81,6 +81,7 @@ import {
 	type SlotCalendar,
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
+import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
@@ -123,7 +124,8 @@ export type ConversationToolName =
 	| "search_booking_slots"
 	| "prepare_booking"
 	| "submit_booking_code"
-	| "cancel_booking";
+	| "cancel_booking"
+	| "search_hotels";
 
 /**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -362,6 +364,11 @@ export interface ConversationDeps {
 	 * (`create_freee_expense`): the caller's linked freee session, freee's API, and the downloader of thread files.
 	 */
 	expenses: FreeeExpenseDeps;
+	/**
+	 * Looks up 楽天トラベル's hotels with a vacancy for `search_hotels` (`rakutenTravelFrom`); `null` when Rakuten's
+	 * application ID or access key is not set, which the tool, still offered, answers with.
+	 */
+	hotels: HotelSearch | null;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -375,8 +382,8 @@ export interface ConversationDeps {
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
- * file a draft expense application on freee from a receipt, or look up, prepare, complete with a confirmation
- * code or cancel a restaurant booking.
+ * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
+ * code or cancel a restaurant booking, or look up hotels with a vacancy on 楽天トラベル.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
@@ -384,7 +391,8 @@ export interface ConversationDeps {
  * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. So are the booking tools, when
+ * Google account with `drive.file`) comes back as the tool's error. So is `search_hotels`, which books nothing,
+ * and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -580,6 +588,13 @@ export class Conversation {
 				offer(cancelBookingTool(booking));
 			}
 			offer(createFreeeExpenseTool({ ...deps.expenses, users: deps.users }));
+			offer(
+				searchHotelsTool({
+					users: deps.users,
+					travel: deps.hotels,
+					now: deps.now,
+				}),
+			);
 		}
 		const bookings: BookingRecord[] =
 			registered.ok && deps.bookings !== undefined
@@ -608,6 +623,7 @@ export class Conversation {
 					history: turn.history ?? [],
 					files: context.files,
 					posts,
+					now: (deps.now ?? Date.now)(),
 				}),
 			},
 		];
