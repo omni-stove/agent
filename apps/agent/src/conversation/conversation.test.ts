@@ -7,6 +7,7 @@ import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import { DocumentWriteError } from "../documents/types";
 import { parentIssueBody } from "../github/parent-issue";
+import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
 import {
@@ -130,13 +131,22 @@ function setup(options: { bound?: boolean } = {}) {
 	const run = threadDatabase();
 	const store = new ThreadStore(run, now);
 	const fake = fakeGitHubOperations();
-	const desk = new QuestionDesk({ store, users, github: fake.github });
+	const metrics = fakeMetrics();
+	const desk = new QuestionDesk({
+		store,
+		users,
+		github: fake.github,
+		events: metrics.eventLog,
+		threadId,
+	});
 	const decisionStore = new DecisionStore(run, now);
 	const decisionDesk = new DecisionDesk({
 		decisions: decisionStore,
 		requests: store,
 		users,
 		github: fake.github,
+		events: metrics.eventLog,
+		threadId,
 	});
 	const channels = new ConfigChannelResolver({
 		channels:
@@ -240,6 +250,7 @@ function setup(options: { bound?: boolean } = {}) {
 					);
 				},
 			},
+			events: metrics.eventLog,
 			schedule: async (at, target) => {
 				scheduled.push({ at, target });
 			},
@@ -272,6 +283,7 @@ function setup(options: { bound?: boolean } = {}) {
 		api,
 		conversation,
 		turn,
+		events: metrics.events,
 		...fake,
 	};
 }
@@ -671,15 +683,15 @@ describe("Conversation: 未登録の人", () => {
 });
 
 describe("Conversation: 質問への回答", () => {
-	function waiting() {
+	async function waiting() {
 		const fixture = setup();
 		const requestId = insertRequest(fixture.run);
-		fixture.desk.ask(requestId, twoQuestions);
+		await fixture.desk.ask(requestId, twoQuestions);
 		return { ...fixture, requestId };
 	}
 
 	it("質問待ちの自由な返信で answer_question を呼び、文の回答を記録する", async () => {
-		const { api, conversation, turn, store, requestId } = waiting();
+		const { api, conversation, turn, store, requestId } = await waiting();
 		api.respond(
 			toolUse("answer_question", {
 				question_id: "screen",
@@ -882,7 +894,7 @@ describe("Conversation: needs_decision への回答", () => {
 	it("質問と判断の両方が待っていれば、両方の tool を渡して別々の一覧で見せる", async () => {
 		const { api, conversation, turn, desk, requestId, decision } =
 			deciding("planning");
-		desk.ask(requestId, twoQuestions);
+		await desk.ask(requestId, twoQuestions);
 		api.respond(text("質問と判断のどちらへの回答ですか？"));
 		await conversation().reply(turn(["2つ目で"]));
 
@@ -950,7 +962,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 	const states: {
 		state: string;
-		prepare: (fixture: Fixture) => void;
+		prepare: (fixture: Fixture) => void | Promise<void>;
 		offered: string[];
 	}[] = [
 		{ state: "依頼なし", prepare: () => {}, offered: [] },
@@ -981,8 +993,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		},
 		{
 			state: "回答待ち",
-			prepare: ({ run, desk }) => {
-				desk.ask(insertRequest(run), twoQuestions);
+			prepare: async ({ run, desk }) => {
+				await desk.ask(insertRequest(run), twoQuestions);
 			},
 			offered: [
 				"fetch_reference",
@@ -1022,7 +1034,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	for (const { state, prepare, offered } of states) {
 		it(`${state}: 状態に合う tool だけを出し、出さない tool の理由を状態に入れる`, async () => {
 			const fixture = setup();
-			prepare(fixture);
+			await prepare(fixture);
 			fixture.api.respond(text("…"));
 			await fixture.conversation().reply(fixture.turn(["どうなってる？"]));
 
@@ -1207,9 +1219,10 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	});
 
 	it("回答待ちでは answer_question と replan の両方を出し、replan は依頼を計画中に戻す", async () => {
-		const { api, conversation, turn, run, desk, store, calls } = setup();
+		const { api, conversation, turn, run, desk, store, calls, events } =
+			setup();
 		const requestId = insertRequest(run);
-		desk.ask(requestId, twoQuestions);
+		await desk.ask(requestId, twoQuestions);
 		const note = "通知の対象に管理者も含める";
 		api.respond(toolUse("replan", { note }), text("計画し直しています"));
 		const reply = await conversation().reply(
@@ -1228,6 +1241,22 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			"commentOnIssue",
 			"removeLabel",
 			"addLabels",
+		]);
+		expect(events).toEqual([
+			{
+				threadId,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "question_asked",
+				detail: { questions: 2 },
+			},
+			{
+				threadId,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "replanned",
+				detail: { from: "waiting", withdrawn: 0 },
+			},
 		]);
 	});
 

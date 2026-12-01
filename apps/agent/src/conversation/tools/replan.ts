@@ -7,6 +7,7 @@ import type {
 	IssueState,
 	IssueUnlinker,
 	RepoName,
+	RequestEventLog,
 	RequestRecord,
 	SubIssue,
 	UserRegistry,
@@ -58,13 +59,18 @@ const MANUAL_LABEL = "manual";
  * re-plan it and a new request cannot be opened meanwhile; on a refusal or a failed step it is moved back, and a
  * failure names the steps done. Calling the tool again then picks up where it stopped (the note is posted again).
  *
- * @param deps `links` forgets the withdrawn manual issues (D1's `issue_links`).
+ * A re-plan that went through records a `replanned` event for the request, with the status it left and the number
+ * of withdrawn manual issues as `detail`.
+ *
+ * @param deps `links` forgets the withdrawn manual issues (D1's `issue_links`); `events` is where the event is
+ *   recorded.
  */
 export function replanTool(deps: {
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
 	links: IssueUnlinker;
+	events: RequestEventLog;
 }): ConversationTool<ReplanInput, ReplanOutput> {
 	return {
 		name: "replan",
@@ -117,13 +123,21 @@ export function replanTool(deps: {
 				note,
 				login: actor.user.githubLogin,
 			};
-			switch (request.status) {
-				case "planning":
-				case "waiting":
-					return replanUnfiled(deps, target, request.status);
-				case "filed":
-					return replanFiled(deps, target);
-			}
+			const output =
+				request.status === "filed"
+					? await replanFiled(deps, target)
+					: await replanUnfiled(deps, target, request.status);
+			await deps.events.record({
+				threadId: context.threadId,
+				repo: request.repo,
+				issueNumber: request.issueNumber,
+				kind: "replanned",
+				detail: {
+					from: output.previous_status,
+					withdrawn: output.withdrawn_issues.length,
+				},
+			});
+			return output;
 		},
 	};
 }

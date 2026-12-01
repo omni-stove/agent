@@ -25,6 +25,7 @@ import type {
 	IssueThreadLookup,
 	IssueUnlinker,
 	ModelId,
+	RequestEventLog,
 	RequestRecord,
 	ToolContext,
 	UserRegistry,
@@ -255,6 +256,8 @@ export interface ConversationDeps {
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
 	/** The planner and issue-worker runs in flight, for `read_tree`, `retry` and `amend_issue` (D1's `runs`). */
 	runs: IssueRunLookup;
+	/** Where `replan`, `retry` and `cancel_request` record the request's milestones (D1's `request_events`). */
+	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
 	 * a postponement by `pause_reminders`.
@@ -405,8 +408,13 @@ export class Conversation {
 				github: deps.github,
 				users: deps.users,
 			};
-			offerFor("replan", () => replanTool({ ...onRequest, links: deps.links }));
-			offerFor("cancel_request", () => cancelRequestTool(onRequest));
+			const events = deps.events;
+			offerFor("replan", () =>
+				replanTool({ ...onRequest, links: deps.links, events }),
+			);
+			offerFor("cancel_request", () =>
+				cancelRequestTool({ ...onRequest, events }),
+			);
 			offerFor("read_tree", () =>
 				readTreeTool({
 					store: deps.store,
@@ -414,7 +422,9 @@ export class Conversation {
 					runs: deps.runs,
 				}),
 			);
-			offerFor("retry", () => retryTool({ ...onRequest, runs: deps.runs }));
+			offerFor("retry", () =>
+				retryTool({ ...onRequest, runs: deps.runs, events }),
+			);
 			offerFor("pause_reminders", () =>
 				pauseRemindersTool({
 					store: deps.store,

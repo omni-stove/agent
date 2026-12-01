@@ -7,6 +7,7 @@ import type {
 	IssueRunLookup,
 	PullRequestRef,
 	RepoName,
+	RequestEventLog,
 	RequestRecord,
 	SubIssue,
 	UserRegistry,
@@ -48,13 +49,18 @@ export const RETRY_HEADING = "## やり直しの指示";
  * The request is the thread's newest one that has a parent issue and is not cancelled. Register it in the turn's
  * `ToolRegistry`.
  *
- * @param deps `store` is the thread's SQLite; `runs` the run ledger (D1's `runs`).
+ * A retry that put the label back on records a `retried` event for the request, with the issue, the label and
+ * whether an instruction was given as `detail`.
+ *
+ * @param deps `store` is the thread's SQLite; `runs` the run ledger (D1's `runs`); `events` where the event is
+ *   recorded.
  */
 export function retryTool(deps: {
 	store: ThreadStore;
 	github: GitHubOperations;
 	runs: IssueRunLookup;
 	users: UserRegistry;
+	events: RequestEventLog;
 }): ConversationTool<RetryInput, RetryOutput> {
 	return {
 		name: "retry",
@@ -161,6 +167,17 @@ export function retryTool(deps: {
 					partialFailure({ name, label, commentUrls, labelRemoved, error }),
 				);
 			}
+			await deps.events.record({
+				threadId: context.threadId,
+				repo: request.repo,
+				issueNumber: request.issueNumber,
+				kind: "retried",
+				detail: {
+					issue: target.number,
+					label,
+					instructed: instruction !== "",
+				},
+			});
 			return {
 				reply:
 					instruction === ""

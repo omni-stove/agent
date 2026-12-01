@@ -1,5 +1,6 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
+import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,
@@ -121,6 +122,7 @@ function twoChildrenAndManual() {
 	const run = threadDatabase();
 	let now = 1000;
 	const store = new HandoverStore(run, () => now++);
+	const metrics = fakeMetrics();
 	const desk = new ProgressDesk({
 		store,
 		reports: new ProgressReports(run, () => now++),
@@ -131,6 +133,8 @@ function twoChildrenAndManual() {
 		]),
 		users: fakeUsers(),
 		github: fake.github,
+		events: metrics.eventLog,
+		threadId: thread,
 	});
 	/** Closes `issue` on GitHub and delivers its `issues.closed`. */
 	const close = (issue: number, deliveryId = `close-${issue}`) => {
@@ -147,7 +151,7 @@ function twoChildrenAndManual() {
 			closeReason: "completed",
 		});
 	};
-	return { ...fake, run, store, desk, close };
+	return { ...fake, run, store, desk, close, metrics, events: metrics.events };
 }
 
 const runUrl = `https://github.com/${repo}/actions/runs/777`;
@@ -396,7 +400,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 
 describe("ProgressDesk の merge とラベル", () => {
 	it("merge は PR ごとに1回だけ出し、完了の受け渡しは出さない", async () => {
-		const { desk } = twoChildrenAndManual();
+		const { desk, events } = twoChildrenAndManual();
 		const merged: ProgressGitHubEvent = {
 			kind: "pull_request_merged",
 			deliveryId: "merged-110",
@@ -414,6 +418,30 @@ describe("ProgressDesk の merge とラベル", () => {
 		expect(
 			await desk.receiveGitHubEvent(child11, { ...merged, issueNumber: 11 }),
 		).toEqual([]);
+		expect(events).toEqual([
+			{
+				threadId: thread,
+				repo,
+				issueNumber: 3,
+				kind: "implemented",
+				detail: { issue: 10, pr: 110 },
+			},
+		]);
+	});
+
+	it("記録に失敗しても merge を出す", async () => {
+		const { desk, metrics } = twoChildrenAndManual();
+		metrics.failing = true;
+		expect(
+			await desk.receiveGitHubEvent(child10, {
+				kind: "pull_request_merged",
+				deliveryId: "merged-110",
+				repo,
+				issueNumber: 10,
+				prNumber: 110,
+				prUrl: `https://github.com/${repo}/pull/110`,
+			}),
+		).toHaveLength(1);
 	});
 
 	it("プレビューの準備ができた知らせには何も出さず、GitHub にも触れない", async () => {
@@ -537,11 +565,12 @@ describe("ProgressDesk の完了の受け渡し", () => {
 	});
 
 	it("refuses an unregistered presser, and closes the manual and then the parent issue for a registered one", async () => {
-		const { close, desk, calls, issues } = twoChildrenAndManual();
+		const { close, desk, calls, issues, events } = twoChildrenAndManual();
 		await close(10);
 		const card = handoverCard(handoverOf(await close(11)));
 
 		const refused = await press(desk, card, mallory);
+		expect(events).toEqual([]);
 		expect(refused.handled).toBe(true);
 		expect(refused.ephemerals).toEqual([
 			"登録されていないため完了にできません。登録済みの人に、agent への登録を頼んでください",
@@ -574,6 +603,25 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		expect(calls.filter((call) => call.method === "closeIssue")).toHaveLength(
 			2,
 		);
+		expect(events).toEqual([
+			{
+				threadId: thread,
+				repo,
+				issueNumber: 3,
+				kind: "completed",
+				detail: { via: "handover", manualIssue: 12 },
+			},
+		]);
+	});
+
+	it("記録に失敗しても完了にする", async () => {
+		const { close, desk, metrics, store } = twoChildrenAndManual();
+		await close(10);
+		const handover = handoverOf(await close(11));
+		metrics.failing = true;
+		const done = await press(desk, handoverCard(handover), alice);
+		expect(done.ephemerals).toEqual([]);
+		expect(store.find(handover.id)?.status).toBe("completed");
 	});
 
 	it("keeps the button when closing fails, and skips the issue already closed on retry", async () => {
@@ -631,20 +679,24 @@ describe("ProgressDesk の完了の受け渡し", () => {
 	it("completes a request without children once its parent issue is closed, with no button", async () => {
 		const fake = fakeGitHubOperations();
 		const run = threadDatabase();
+		const metrics = fakeMetrics();
 		const desk = new ProgressDesk({
 			store: new HandoverStore(run),
 			reports: new ProgressReports(run),
 			links: fakeLinks([]),
 			users: fakeUsers(),
 			github: fake.github,
+			events: metrics.eventLog,
+			threadId: thread,
 		});
-		const posts = await desk.receiveGitHubEvent(link(3, "parent"), {
+		const closed: ProgressGitHubEvent = {
 			kind: "issue_closed",
 			deliveryId: "close-3",
 			repo,
 			issueNumber: 3,
 			closeReason: "completed",
-		});
+		};
+		const posts = await desk.receiveGitHubEvent(link(3, "parent"), closed);
 		const handover = handoverOf(posts);
 		expect(handover).toMatchObject({
 			manualIssueNumber: null,
@@ -655,18 +707,37 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		expect(buttons(card)).toEqual([]);
 		expect(texts(card)).toContain("この依頼は完了しました");
 		expect(fake.calls).toEqual([]);
+
+		expect(
+			await desk.receiveGitHubEvent(link(3, "parent"), {
+				...closed,
+				deliveryId: "redelivered",
+			}),
+		).toEqual([]);
+		expect(metrics.events).toEqual([
+			{
+				threadId: thread,
+				repo,
+				issueNumber: 3,
+				kind: "completed",
+				detail: { via: "parent_closed", manualIssue: null },
+			},
+		]);
 	});
 
 	it("does not complete a request whose parent issue was closed as not planned", async () => {
 		const fake = fakeGitHubOperations();
 		const run = threadDatabase();
 		const store = new HandoverStore(run);
+		const metrics = fakeMetrics();
 		const desk = new ProgressDesk({
 			store,
 			reports: new ProgressReports(run),
 			links: fakeLinks([]),
 			users: fakeUsers(),
 			github: fake.github,
+			events: metrics.eventLog,
+			threadId: thread,
 		});
 		const posts = await desk.receiveGitHubEvent(link(3, "parent"), {
 			kind: "issue_closed",
@@ -677,6 +748,7 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		});
 		expect(posts).toEqual([]);
 		expect(store.forParent(repo, 3)).toBeNull();
+		expect(metrics.events).toEqual([]);
 	});
 
 	it("hands nothing over for a manual issue or a parent issue that has children", async () => {

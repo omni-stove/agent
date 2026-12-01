@@ -20,6 +20,7 @@ import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { gitHubClientFor } from "../github/client";
 import { googleFileWriterFor } from "../google/writer";
+import { requestEventLogFor } from "../metrics/ledger";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
@@ -58,6 +59,7 @@ import type {
 	IssueThreadLookup,
 	IssueUnlinker,
 	QuestionRecord,
+	RequestEventLog,
 	RequestRecord,
 	ThreadGitHubEvent,
 	UserRegistry,
@@ -135,6 +137,8 @@ export interface ThreadSessionDeps {
 	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
 	 */
 	googleWriter?: GoogleFileWriter;
+	/** Where the request's milestones are recorded; defaults to D1's `request_events`. */
+	events?: RequestEventLog;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -157,6 +161,7 @@ export class ThreadSession {
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
+	#events: RequestEventLog | undefined;
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
@@ -220,6 +225,7 @@ export class ThreadSession {
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
+			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 		}).reply(turn);
@@ -244,11 +250,11 @@ export class ThreadSession {
 	 *
 	 * @returns The decision to schedule reminders about, or `null` when it was answered meanwhile.
 	 */
-	rememberDecisionCard(
+	async rememberDecisionCard(
 		decisionId: number,
 		messageId: string,
-	): ReminderCard | null {
-		this.#decisionDesk().rememberCard(decisionId, messageId);
+	): Promise<ReminderCard | null> {
+		await this.#decisionDesk().rememberCard(decisionId, messageId);
 		return this.#decisions.find(decisionId)?.answer === null
 			? { kind: "decision", decisionId }
 			: null;
@@ -275,6 +281,7 @@ export class ThreadSession {
 			store: this.#store,
 			decisions: this.#decisions,
 			threadId: this.#deps.threadId,
+			events: this.#eventLog(),
 			now: this.#deps.now,
 		}).remind(target, post);
 	}
@@ -405,7 +412,7 @@ export class ThreadSession {
 		const desk = this.#desk();
 		let asked: { request: RequestRecord; questions: QuestionRecord[] };
 		try {
-			asked = desk.ask(request.id, result.questions);
+			asked = await desk.ask(request.id, result.questions);
 		} catch (error) {
 			if (error instanceof QuestionError) {
 				return [
@@ -463,6 +470,8 @@ export class ThreadSession {
 			store: this.#store,
 			users: this.#registry(),
 			github: this.#gitHub(),
+			events: this.#eventLog(),
+			threadId: this.#deps.threadId,
 		});
 	}
 
@@ -472,6 +481,8 @@ export class ThreadSession {
 			requests: this.#store,
 			users: this.#registry(),
 			github: this.#gitHub(),
+			events: this.#eventLog(),
+			threadId: this.#deps.threadId,
 		});
 	}
 
@@ -482,7 +493,14 @@ export class ThreadSession {
 			links: this.#links(),
 			users: this.#registry(),
 			github: this.#gitHub(),
+			events: this.#eventLog(),
+			threadId: this.#deps.threadId,
 		});
+	}
+
+	#eventLog(): RequestEventLog {
+		this.#events ??= this.#deps.events ?? requestEventLogFor(this.#deps.env);
+		return this.#events;
 	}
 
 	#links(): IssueThreadLookup & IssueUnlinker {

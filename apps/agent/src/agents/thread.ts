@@ -69,7 +69,7 @@ export class ThreadAgent extends Agent<Env> {
 		messageId: string,
 	): Promise<void> {
 		await this.#scheduleReminders(
-			this.#threadSession().rememberDecisionCard(decisionId, messageId),
+			await this.#threadSession().rememberDecisionCard(decisionId, messageId),
 		);
 	}
 
