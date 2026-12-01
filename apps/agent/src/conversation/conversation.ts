@@ -28,6 +28,7 @@ import type {
 	ModelTokens,
 	RequestEventLog,
 	RequestRecord,
+	ThreadFile,
 	ThreadPost,
 	ToolContext,
 	UserRegistry,
@@ -44,7 +45,12 @@ import {
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { amendIssueTool } from "./tools/amend-issue";
 import { cancelRequestTool } from "./tools/cancel-request";
+import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
+import {
+	createFreeeExpenseTool,
+	type FreeeExpenseDeps,
+} from "./tools/create-freee-expense";
 import {
 	createGoogleDocTool,
 	createGoogleSheetTool,
@@ -95,6 +101,8 @@ export type ConversationToolName =
 	| "link_channel"
 	| "unlink_channel"
 	| "connect_google"
+	| "connect_freee"
+	| "create_freee_expense"
 	| "create_notion_page"
 	| "create_google_doc"
 	| "create_google_sheet"
@@ -203,6 +211,8 @@ export interface ConversationTurn {
 	 * in it since the thread's latest request was made also go into the body of an issue `propose_plan` files.
 	 */
 	history?: readonly HistoryEntry[];
+	/** The files attached to the posts, oldest first; shown to the model and to the tools. None when absent. */
+	files?: readonly ThreadFile[];
 	/**
 	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
 	 * the chat platform's request came to. Without it `connect_google` is not offered.
@@ -303,6 +313,11 @@ export interface ConversationDeps {
 	 * (`create_google_doc`, `create_google_sheet` and `create_google_slides`).
 	 */
 	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
+	/**
+	 * Files draft expense applications on freee as the caller, from a receipt uploaded with the posts
+	 * (`create_freee_expense`): the caller's linked freee session, freee's API, and the downloader of thread files.
+	 */
+	expenses: FreeeExpenseDeps;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -315,12 +330,13 @@ export interface ConversationDeps {
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
- * the channel, link a Google account, or create a Notion page or a Google Docs, Sheets or Slides file.
+ * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file, or
+ * file a draft expense application on freee from a receipt.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
- * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
+ * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
  * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` or
@@ -490,6 +506,7 @@ export class Conversation {
 			offer(unlinkChannelTool(binding));
 			if (turn.origin !== undefined) {
 				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
+				offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
 			}
 			offer(
 				createNotionPageTool({
@@ -501,12 +518,14 @@ export class Conversation {
 			offer(createGoogleDocTool(google));
 			offer(createGoogleSheetTool(google));
 			offer(createGoogleSlidesTool(google));
+			offer(createFreeeExpenseTool({ ...deps.expenses, users: deps.users }));
 		}
 
 		const context: ToolContext = {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
+			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
 		const messages: Anthropic.Messages.MessageParam[] = [
@@ -520,6 +539,7 @@ export class Conversation {
 					decisions,
 					unavailable,
 					history: turn.history ?? [],
+					files: context.files,
 					posts,
 				}),
 			},

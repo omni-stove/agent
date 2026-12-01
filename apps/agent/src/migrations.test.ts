@@ -510,6 +510,68 @@ it("google_links を足しても、既存の表の行は残る", () => {
 	expect(old.prepare("SELECT * FROM google_links").all()).toEqual([]);
 });
 
+describe("freee_links", () => {
+	beforeEach(() => {
+		run(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0), ('slack', 'U2', 'hubot', 0)",
+		);
+	});
+
+	function insert(
+		userId: string,
+		options: { email?: string; refresh?: string; access?: string } = {},
+	) {
+		return run(
+			"INSERT INTO freee_links (platform, user_id, freee_user_id, freee_email, company_id, company_name, refresh_token, access_token, access_expires_at, refresh_issued_at, created_at, updated_at) VALUES ('slack', ?, 1, ?, 10, '株式会社テスト', ?, ?, 0, 0, 0, 0)",
+			userId,
+			options.email ?? "a@example.com",
+			options.refresh ?? "v1.iv.refresh",
+			options.access ?? "v1.iv.access",
+		);
+	}
+
+	it("登録済みのユーザーごとに1件だけ持てる", () => {
+		insert("U1");
+		insert("U2");
+		expect(() => insert("U1")).toThrow(/UNIQUE/);
+	});
+
+	it("登録されていないユーザーの紐付けは持てず、登録を外すと紐付けも消える", () => {
+		expect(() => insert("U9")).toThrow(/FOREIGN KEY/);
+		insert("U1");
+		insert("U2");
+		run("DELETE FROM user_links WHERE user_id = 'U1'");
+		expect(all("SELECT user_id FROM freee_links")).toEqual([{ user_id: "U2" }]);
+	});
+
+	it.each([
+		["空のメール", { email: "" }],
+		["空の refresh token", { refresh: "" }],
+		["空の access token", { access: "" }],
+	])("%s は拒む", (_, options) => {
+		expect(() => insert("U1", options)).toThrow(/CHECK/);
+	});
+});
+
+it("freee_links を足しても、既存の表の行は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0008")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0);
+		INSERT INTO google_links (platform, user_id, google_email, refresh_token, scopes, created_at, updated_at) VALUES ('slack', 'U1', 'a@example.com', 'v1.iv.ciphertext', 'openid email', 0, 0);`,
+	);
+	for (const file of files.filter((file) => file >= "0008")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT user_id FROM google_links").all()).toEqual([
+		{ user_id: "U1" },
+	]);
+	expect(old.prepare("SELECT * FROM freee_links").all()).toEqual([]);
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(

@@ -6,6 +6,8 @@ import { fakeD1 } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import { DocumentWriteError } from "../documents/types";
+import { FreeeAccounting } from "../freee/accounting";
+import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { QuestionDesk } from "../questions/desk";
@@ -90,6 +92,7 @@ const DOCUMENT_TOOLS = [
 	"create_google_doc",
 	"create_google_sheet",
 	"create_google_slides",
+	"create_freee_expense",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -251,6 +254,19 @@ function setup(options: { bound?: boolean } = {}) {
 			directory: new D1ThreadDirectory(db, now),
 			references: { reader, ledger },
 			documents,
+			expenses: {
+				freee: {
+					async session() {
+						return null;
+					},
+				},
+				accounting: new FreeeAccounting({ fetch: fakeFreee().fetch }),
+				files: {
+					async download() {
+						throw new Error("no file is downloaded in these tests");
+					},
+				},
+			},
 			links: {
 				async find() {
 					return null;
@@ -647,6 +663,36 @@ describe("Conversation: スレッドの履歴", () => {
 			'</thread_state>\n<history>\n<post user="slack:U0ALICE">\nスプレッドシートを作って\n</post>\n<reply>\nGoogle と連携してください\n</reply>\n</history>\n<posts>\n<post>\nできた\n</post>',
 		);
 		expect(userText(without)).not.toContain("<history>");
+	});
+
+	it("投稿に付いたファイルを <files> として投稿の後に番号付きで見せ、無ければ出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("受け取りました"), text("はい"));
+		await conversation().reply({
+			...turn(["これ経費にして"]),
+			files: [
+				{
+					name: "receipt.jpg",
+					mimeType: "image/jpeg",
+					size: 2048,
+					url: "https://files.slack.com/files-pri/T1-F1/receipt.jpg",
+				},
+				{
+					name: "memo",
+					mimeType: null,
+					size: null,
+					url: "https://files.slack.com/files-pri/T1-F2/memo",
+				},
+			],
+		});
+		await conversation().reply(turn(["こんにちは"]));
+
+		const [withFiles, without] = api.requests;
+		expect(userText(withFiles)).toContain(
+			"</posts>\n<files>\n1. receipt.jpg (image/jpeg, 2048 bytes)\n2. memo (unknown type, unknown size)\n</files>",
+		);
+		expect(userText(withFiles)).not.toContain("files-pri");
+		expect(userText(without)).not.toContain("<files>");
 	});
 
 	it("propose_plan の本文には、最新の依頼より後の同じ人の投稿を今回の投稿の前に入れる", async () => {
@@ -1808,6 +1854,7 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(toolNames(api.requests[0])).toContain("connect_google");
+		expect(toolNames(api.requests[0])).toContain("connect_freee");
 		expect(reply.text).toBe(SENT);
 		expect(reply.ephemeral).toContain(`${START}?state=`);
 		expect(reply.toolCalls).toEqual([
@@ -1860,6 +1907,7 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
+		expect(toolNames(api.requests[0])).not.toContain("connect_freee");
 		expect(api.requests[1]?.tools).toBeUndefined();
 	});
 });
