@@ -61,10 +61,14 @@ describe("validateChannelsConfig", () => {
 		const sentry = { org: "acme", project: "app-web" };
 		expect(
 			validateChannelsConfig({
-				channels: [{ platform: "slack", channelId: "C1", repo: "acme/app", sentry }],
+				channels: [
+					{ platform: "slack", channelId: "C1", repo: "acme/app", sentry },
+				],
 			}),
 		).toEqual({
-			channels: [{ platform: "slack", channelId: "C1", repo: "acme/app", sentry }],
+			channels: [
+				{ platform: "slack", channelId: "C1", repo: "acme/app", sentry },
+			],
 		});
 		const invalid = [
 			{ org: "acme" },
