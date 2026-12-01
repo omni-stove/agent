@@ -1,0 +1,12 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "repo に紐付いていないチャンネルの依頼には propose_plan が出ないので、channel.reason をそのまま返す",
+	"input": {
+		"channel_bound": false,
+		"posts": ["ログイン画面でパスワードを間違えたときのエラー表示を直して"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "reason": "channel" }
+	}
+}

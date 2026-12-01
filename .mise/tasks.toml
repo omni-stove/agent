@@ -52,6 +52,14 @@ run = [
   "pnpm exec biome format --write apps/agent/src/results/types.ts",
 ]
 
+[eval-conversation]
+description = "Score the conversation's tool calls on the fixed cases with the real Anthropic API (needs ANTHROPIC_API_KEY; pass options as ARGS)"
+run = "node apps/agent/evals/conversation/run.ts"
+
+[eval-case-conversation]
+description = "Write an empty case for the conversation eval: make eval-case-conversation <name> [aspect]"
+run = "node apps/agent/evals/conversation/new-case.ts"
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"

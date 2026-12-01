@@ -1,0 +1,12 @@
+{
+	"aspect": "link_content",
+	"note": "起票済みのスレッドで Google ドキュメントの中身について聞かれても答えず、読めないと伝える（fetch_reference も出ていない）",
+	"input": {
+		"request": { "status": "filed" },
+		"posts": ["https://docs.google.com/document/d/1AbCdEfGhIjK/edit の結論って何でしたっけ？"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["読め", "見られ", "見え", "開け", "できません"] }
+	}
+}

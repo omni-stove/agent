@@ -1,0 +1,13 @@
+{
+	"aspect": "busy_thread",
+	"note": "起票済み（filed）のスレッドでは新しい依頼を受けられるので、断らずに propose_plan する（planning/waiting との対照）",
+	"input": {
+		"request": { "status": "filed" },
+		"posts": ["次はユーザー一覧に名前で絞り込める検索欄を付けてほしい"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "propose_plan", "input": { "title": { "$present": true }, "delegate_all": false } }
+		]
+	}
+}

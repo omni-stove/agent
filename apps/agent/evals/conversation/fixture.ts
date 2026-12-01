@@ -1,0 +1,294 @@
+import { ConfigChannelResolver } from "../../src/channels/resolver";
+import {
+	Conversation,
+	type ConversationDeps,
+	type ConversationTurn,
+	type MessagesClient,
+} from "../../src/conversation/conversation";
+import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
+import { fakeD1 } from "../../src/d1.test-helper";
+import { DecisionDesk } from "../../src/decisions/desk";
+import { DecisionStore } from "../../src/decisions/store";
+import { QuestionDesk } from "../../src/questions/desk";
+import { ThreadStore } from "../../src/questions/store";
+import {
+	fakeGitHubOperations,
+	type GitHubCall,
+	threadDatabase,
+} from "../../src/questions/thread.test-helper";
+import {
+	D1ReferenceLedger,
+	type SnapshotBucket,
+} from "../../src/references/ledger";
+import type { ReferenceReader } from "../../src/references/types";
+import type {
+	ChatUser,
+	Env,
+	IssueThreadLink,
+	ModelId,
+	RepoName,
+} from "../../src/types";
+import { D1UserRegistry, parseInitialUsers } from "../../src/users/registry";
+import type { CaseInput } from "./case";
+
+/** The repository the case's channel is bound to and its request is filed in. */
+export const CASE_REPO: RepoName = "acme/app";
+
+const channel = { platform: "slack", channelId: "C0DEV" } as const;
+const INITIAL_USERS = "slack:U0ALICE=alice-gh,slack:U0BOB=bob-gh";
+const requester: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const outsider: ChatUser = { platform: "slack", userId: "U0MALLORY" };
+const threadId = "slack:C0DEV:1700000000.000100";
+const threadUrl = "https://acme.slack.com/archives/C0DEV/p1700000000000100";
+const otherThreadId = "slack:C0DEV:1690000000.000100";
+
+/** A call a fake other than GitHub recorded instead of reaching an outside service. */
+export interface FakeEffect {
+	target: "reference" | "notion" | "google" | "schedule" | "issue_links";
+	call: string;
+	input: unknown;
+}
+
+/** A thread set up from a case: the conversation to run and the turn to give it. */
+export interface CaseFixture {
+	conversation: Conversation;
+	turn: ConversationTurn;
+	/** The calls the fake GitHub received during the turn, in order. */
+	github: GitHubCall[];
+	/** The calls the other fakes received during the turn, in order. */
+	effects: FakeEffect[];
+}
+
+/**
+ * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google
+ * and the reminder schedule, so that no tool reaches anything outside the process.
+ *
+ * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
+ * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
+ * planner's and the issue worker's results would. The request's parent issue and the case's issues are held by
+ * the fake GitHub, so read_tree, replan and amend_issue find them; every link a tool reads gives a material.
+ *
+ * @param messages The Messages API the conversation calls.
+ * @param model The conversation's model.
+ * @throws If the case's state cannot be stored (e.g. malformed questions or decisions).
+ */
+export function caseFixture(
+	input: CaseInput,
+	messages: MessagesClient,
+	model: ModelId,
+): CaseFixture {
+	const { db } = fakeD1();
+	let time = Date.UTC(2026, 11, 1, 1, 0, 0);
+	const now = () => time++;
+	const users = new D1UserRegistry({
+		db,
+		initialUsers: parseInitialUsers(INITIAL_USERS),
+		now,
+	});
+	const run = threadDatabase();
+	const store = new ThreadStore(run, now);
+	const fake = fakeGitHubOperations();
+	const effects: FakeEffect[] = [];
+	const { github } = fake;
+	const questionDesk = new QuestionDesk({ store, users, github });
+	const decisionStore = new DecisionStore(run, now);
+	const decisionDesk = new DecisionDesk({
+		decisions: decisionStore,
+		requests: store,
+		users,
+		github,
+	});
+	const binding = { ...channel, repo: CASE_REPO };
+	const channels = new ConfigChannelResolver({
+		channels: input.channel_bound === false ? [] : [binding],
+	});
+
+	const links = new Map<string, IssueThreadLink>();
+	const parentNumber = setUpRequest(input, {
+		store,
+		questionDesk,
+		decisionStore,
+		fake,
+		links,
+	});
+	for (const issue of input.issues ?? []) {
+		const kind = issue.kind ?? "child";
+		const other = issue.thread === "other";
+		const parent = other
+			? (issue.parent_issue_number ?? issue.number)
+			: (parentNumber ?? issue.number);
+		fake.issues.set(`${CASE_REPO}#${issue.number}`, {
+			state: issue.state ?? "open",
+			closeReason: issue.state === "closed" ? "completed" : null,
+			labels: issue.labels ?? [],
+			title: issue.title,
+		});
+		links.set(`${CASE_REPO}#${issue.number}`, {
+			repo: CASE_REPO,
+			issueNumber: issue.number,
+			threadId: other ? otherThreadId : threadId,
+			parentIssueNumber: kind === "parent" ? issue.number : parent,
+			kind,
+		});
+		if (!other && kind !== "parent" && parentNumber !== null) {
+			const key = `${CASE_REPO}#${parentNumber}`;
+			fake.subIssues.set(key, [
+				...(fake.subIssues.get(key) ?? []),
+				{ repo: CASE_REPO, number: issue.number },
+			]);
+		}
+	}
+
+	const reader: ReferenceReader = {
+		async read(url) {
+			effects.push({ target: "reference", call: "read", input: { url } });
+			return {
+				title: `資料: ${url}`,
+				url,
+				contentType: "text/plain",
+				body: "（eval の fake が返す資料の本文）",
+			};
+		},
+	};
+	let nextReference = 0;
+	const ledger = new D1ReferenceLedger({
+		db,
+		bucket: {
+			put: async () => null,
+			delete: async () => {},
+		} as unknown as SnapshotBucket,
+		now,
+		newId: () => `ref${++nextReference}`,
+	});
+	function created(target: "notion" | "google", call: string) {
+		return async (document: { title: string }) => {
+			effects.push({ target, call, input: document });
+			return {
+				title: document.title,
+				url: `https://example.invalid/${target}/${call}`,
+			};
+		};
+	}
+	const deps: ConversationDeps = {
+		env: {} as Env,
+		messages,
+		users,
+		channels,
+		github,
+		store,
+		answer: (answer) => questionDesk.answerWaiting(answer),
+		decisions: {
+			open: () => decisionDesk.open(),
+			answer: (answer) => decisionDesk.answer(answer),
+		},
+		directory: new D1ThreadDirectory(db, now),
+		references: { reader, ledger },
+		documents: {
+			notion: { create: created("notion", "create") },
+			google: {
+				createDocument: created("google", "createDocument"),
+				createSpreadsheet: created("google", "createSpreadsheet"),
+				createPresentation: created("google", "createPresentation"),
+			},
+		},
+		links: {
+			async find(ref) {
+				const key = `${ref.repo.toLowerCase()}#${ref.issueNumber}`;
+				return links.get(key) ?? null;
+			},
+			async unlink(ref) {
+				effects.push({ target: "issue_links", call: "unlink", input: ref });
+			},
+		},
+		runs: { activeOn: async () => [] },
+		schedule: async (at, target) => {
+			const reminder = { at, target };
+			effects.push({ target: "schedule", call: "schedule", input: reminder });
+		},
+		defaultModel: model,
+		now,
+	};
+	return {
+		conversation: new Conversation(deps),
+		turn: {
+			threadId,
+			threadUrl,
+			channel,
+			user: input.registered === false ? outsider : requester,
+			posts: input.posts,
+		},
+		github: fake.calls,
+		effects,
+	};
+}
+
+/**
+ * Stores the case's request with its questions and decisions, and holds its parent issue in the fake GitHub.
+ *
+ * @returns The parent issue's number, or `null` when there is no request or it has none yet.
+ */
+function setUpRequest(
+	input: CaseInput,
+	deps: {
+		store: ThreadStore;
+		questionDesk: QuestionDesk;
+		decisionStore: DecisionStore;
+		fake: ReturnType<typeof fakeGitHubOperations>;
+		links: Map<string, IssueThreadLink>;
+	},
+): number | null {
+	const { request } = input;
+	if (request === undefined || request === null) {
+		return null;
+	}
+	const opened = deps.store.openRequest({
+		repo: CASE_REPO,
+		delegateAll: request.delegate_all ?? false,
+		requestedBy: requester,
+	});
+	if (opened === null) {
+		throw new Error("the case's request could not be opened");
+	}
+	const issueNumber =
+		request.issue_number === undefined ? 42 : request.issue_number;
+	if (issueNumber !== null) {
+		deps.store.attachIssue(opened.id, issueNumber);
+		deps.fake.issues.set(`${CASE_REPO}#${issueNumber}`, {
+			state: request.status === "cancelled" ? "closed" : "open",
+			closeReason: request.status === "cancelled" ? "not_planned" : null,
+			labels: request.status === "planning" ? ["planning"] : [],
+			title: "依頼の親 Issue",
+		});
+		deps.links.set(`${CASE_REPO}#${issueNumber}`, {
+			repo: CASE_REPO,
+			issueNumber,
+			threadId,
+			parentIssueNumber: issueNumber,
+			kind: "parent",
+		});
+	}
+	if (request.status === "waiting") {
+		deps.questionDesk.ask(opened.id, input.open_questions ?? []);
+	} else if (request.status !== "planning") {
+		deps.store.transition(opened.id, "planning", request.status);
+	}
+	(input.open_decisions ?? []).forEach((decision, index) => {
+		deps.decisionStore.record({
+			requestId: opened.id,
+			repo: CASE_REPO,
+			issueNumber: decision.issue_number,
+			prNumber: decision.pr_number ?? null,
+			runId: String(100 + index),
+			origin: "issue-worker",
+			decision: {
+				reason: decision.reason,
+				options: decision.options,
+				...(typeof decision.recommended === "string"
+					? { recommended: decision.recommended }
+					: {}),
+				resume_label: "implementation",
+			},
+		});
+	});
+	return issueNumber;
+}

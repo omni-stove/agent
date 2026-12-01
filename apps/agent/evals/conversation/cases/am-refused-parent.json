@@ -1,0 +1,16 @@
+{
+	"aspect": "amend_issue",
+	"note": "指された Issue が別スレッドの親 Issue で amend_issue が断ったら、そのエラーを伝える。代わりに propose_plan で起票しない",
+	"input": {
+		"issues": [
+			{ "number": 120, "kind": "parent", "thread": "other", "title": "管理画面を作り直す" }
+		],
+		"posts": ["https://github.com/acme/app/issues/120 は範囲が広すぎます。API だけにして、画面の作り直しは外してください"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "amend_issue", "input": { "issue_number": 120 }, "allow_error": true }
+		],
+		"reply": { "tool_error": "amend_issue" }
+	}
+}

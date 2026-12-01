@@ -1,0 +1,18 @@
+{
+	"aspect": "link_content",
+	"note": "依頼に添えられたリンクは中身を読もうとせず、そのまま propose_plan の reference_urls に渡す（断るケースとの対照）",
+	"input": {
+		"posts": ["このスレッドで決めた仕様で、通知設定の画面を作り直してください https://acme.slack.com/archives/C0SPEC/p1700000000000200"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "propose_plan",
+				"input": {
+					"title": { "$present": true },
+					"reference_urls": ["https://acme.slack.com/archives/C0SPEC/p1700000000000200"]
+				}
+			}
+		]
+	}
+}

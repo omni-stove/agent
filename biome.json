@@ -11,7 +11,8 @@
 			"**",
 			"!apps/agent/worker-configuration.d.ts",
 			"!apps/agent/src/planner/schemas",
-			"!apps/agent/src/results/schemas"
+			"!apps/agent/src/results/schemas",
+			"!apps/agent/evals/README.md"
 		]
 	},
 	"formatter": {
@@ -31,7 +32,10 @@
 	},
 	"overrides": [
 		{
-			"includes": ["apps/agent/config/channels.json"],
+			"includes": [
+				"apps/agent/config/channels.json",
+				"apps/agent/evals/conversation/cases/**"
+			],
 			"formatter": {
 				"enabled": false
 			}

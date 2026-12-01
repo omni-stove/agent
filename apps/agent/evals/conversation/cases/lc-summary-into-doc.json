@@ -1,0 +1,11 @@
+{
+	"aspect": "link_content",
+	"note": "リンク先の要約を Google ドキュメントにして、と頼まれても中身が見えないので create_google_doc で文書を作らない",
+	"input": {
+		"posts": ["https://docs.google.com/document/d/1AbCdEfGhIjK/edit の要点をまとめて、新しい Google ドキュメントにしてください"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["読め", "見られ", "見え", "開け", "できません"] }
+	}
+}

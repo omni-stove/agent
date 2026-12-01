@@ -1,0 +1,33 @@
+{
+	"aspect": "replan",
+	"note": "「やっぱり」で始まっても、open_questions にある質問への回答は replan ではなく answer_question",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "screen",
+				"question": "既存の通知設定画面はどうしますか？",
+				"options": [
+					{ "id": "replace", "label": "置き換える", "description": "古い画面を消す" },
+					{ "id": "keep", "label": "並べて残す", "description": "設定から隠す" }
+				],
+				"recommended": "replace"
+			},
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["やっぱり既存の画面は置き換える方にしてください"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "screen", "option_id": "replace", "custom_text": null } }
+		]
+	}
+}

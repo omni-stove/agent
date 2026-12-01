@@ -47,6 +47,14 @@ export function estimateCostUsd(tokens: ModelTokens): number | null {
 	if (price === null) {
 		return null;
 	}
+	return costAtPrice(tokens, price);
+}
+
+/**
+ * Returns the cost of `tokens` in US dollars at `price`, whatever `tokens.model` is; for callers that
+ * override the list price.
+ */
+export function costAtPrice(tokens: ModelTokens, price: ModelPrice): number {
 	return (
 		(tokens.inputTokens * price.input +
 			tokens.cacheReadTokens * price.input * CACHE_READ_RATE +

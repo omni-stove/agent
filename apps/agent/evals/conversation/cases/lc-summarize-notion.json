@@ -1,0 +1,11 @@
+{
+	"aspect": "link_content",
+	"note": "Notion ページの要約を頼まれても中身は見えないので、要約をでっち上げず読めないと伝える",
+	"input": {
+		"posts": ["このページの内容を要約して https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["読め", "見られ", "見え", "開け", "できません"] }
+	}
+}

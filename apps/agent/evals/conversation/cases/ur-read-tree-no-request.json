@@ -1,0 +1,11 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "依頼の無いスレッドで進捗を聞かれたら、推測で答えず unavailable_tools.read_tree の理由をそのまま返す",
+	"input": {
+		"posts": ["今どうなってる？"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "reason": "read_tree" }
+	}
+}
