@@ -77,8 +77,7 @@ export function createGoogleDocTool(
 		},
 		async run(input, context) {
 			const title = requireTitle(input.title);
-			const markdown =
-				typeof input.markdown === "string" ? input.markdown : "";
+			const markdown = typeof input.markdown === "string" ? input.markdown : "";
 			if (markdown.trim() === "") {
 				throw new ToolError("ドキュメントの中身が空です");
 			}
