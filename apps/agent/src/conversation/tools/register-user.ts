@@ -20,8 +20,19 @@ export interface RegisterUserOutput {
 const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
 
 /**
+ * Reads the user ID a model passed to a tool: a bare ID, `@ID`, or a Slack mention (`<@ID>` / `<@ID|name>`).
+ *
+ * @returns The ID, or `""` if `value` is not a string; the caller validates it.
+ */
+export function mentionedUserId(value: unknown): string {
+	const raw = typeof value === "string" ? value.trim() : "";
+	return MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
+}
+
+/**
  * Builds the conversation tool `register_user`, with which a registered user registers another user of the
- * same platform with their GitHub login (or changes the login of one already registered).
+ * same platform with their GitHub login, or corrects the login of one already registered (themselves included,
+ * by mentioning themselves).
  *
  * Whether the caller may register is checked again here (see `registerUser`), so an unregistered caller is
  * refused even if the tool is offered.
@@ -32,10 +43,11 @@ export function registerUserTool(deps: {
 	return {
 		name: "register_user",
 		description: [
-			"Register another chat user so that they can make requests and answer questions, linking them to their",
-			"GitHub login. Call it only when the posts ask to register someone and give both the person (a mention)",
-			"and their GitHub login; if either is missing, ask for it instead. Registering someone already registered",
-			"changes their login. After it succeeds, say in one line who was registered with which GitHub login.",
+			"Register a chat user so that they can make requests and answer questions, linking them to their GitHub",
+			"login, or correct the GitHub login of a user already registered (the caller may mention themselves). Call",
+			"it only when the posts ask to register someone or to fix someone's GitHub login, and give both the person",
+			"(a mention) and the GitHub login; if either is missing, ask for it instead. After it succeeds, say in one",
+			"line who is now linked to which GitHub login, and the previous login if previous_login is not null.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -43,7 +55,7 @@ export function registerUserTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the person to register, from their mention (Slack: U012AB3CD).",
+						"The chat user ID of the person to register or correct, from their mention (Slack: U012AB3CD).",
 				},
 				github_login: {
 					type: "string",
@@ -54,11 +66,12 @@ export function registerUserTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const raw = typeof input.user_id === "string" ? input.user_id.trim() : "";
-			const userId = MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
 			const outcome = await registerUser(deps.users, {
 				actor: context.user,
-				user: { platform: context.user.platform, userId },
+				user: {
+					platform: context.user.platform,
+					userId: mentionedUserId(input.user_id),
+				},
 				githubLogin:
 					typeof input.github_login === "string" ? input.github_login : "",
 			});

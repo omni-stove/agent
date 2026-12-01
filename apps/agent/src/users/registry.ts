@@ -102,7 +102,8 @@ const COLUMNS =
  * {@link UserRegistry} over D1's `user_links`.
  *
  * Before its first read or write, it stores `initialUsers` if (and only if) no user is registered yet, so the
- * first users come from `INITIAL_USERS` and come back only if everyone has been unregistered. Get the shared
+ * first users come from `INITIAL_USERS` and come back only if `user_links` is emptied by hand (`unregister` never
+ * removes the last user). Get the shared
  * instance with {@link userRegistryFor}; construct one directly only in tests.
  */
 export class D1UserRegistry implements UserRegistry {
@@ -170,11 +171,26 @@ export class D1UserRegistry implements UserRegistry {
 		return toRegisteredUser(row);
 	}
 
-	async unregister(user: ChatUser): Promise<boolean> {
+	async unregister(input: {
+		user: ChatUser;
+		unregisteredBy: ChatUser;
+	}): Promise<boolean> {
 		await this.#seed();
+		// The remover is checked in the same statement, so that two users unregistering each other at once cannot
+		// both succeed and leave no one to register others.
 		const result = await this.#db
-			.prepare("DELETE FROM user_links WHERE platform = ? AND user_id = ?")
-			.bind(user.platform, user.userId)
+			.prepare(
+				`DELETE FROM user_links
+				WHERE platform = ?1 AND user_id = ?2
+				AND NOT (?1 = ?3 AND ?2 = ?4)
+				AND EXISTS (SELECT 1 FROM user_links WHERE platform = ?3 AND user_id = ?4)`,
+			)
+			.bind(
+				input.user.platform,
+				input.user.userId,
+				input.unregisteredBy.platform,
+				input.unregisteredBy.userId,
+			)
 			.run();
 		return result.meta.changes > 0;
 	}

@@ -65,13 +65,17 @@ export async function registerUser(
 	return { ok: true, user, previousLogin: previous?.githubLogin ?? null };
 }
 
+/** The reason given when the user to unregister is not registered. */
+export const NOT_FOUND_REASON = "そのユーザーは登録されていません";
+
 /**
  * Unregisters `user` on behalf of `actor`, who must be registered.
  *
- * Users cannot unregister themselves, so that at least one registered user always remains to register others.
+ * Users cannot unregister themselves, and the actor must still be registered when the registration is removed,
+ * so the last registered user is never unregistered and someone always remains to register others.
  *
- * @returns The registration that was removed, or a reason: the actor is not registered, is the user, or the
- *   user is not registered.
+ * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
+ *   meanwhile), is the user, the user ID is not valid, or the user is not registered.
  */
 export async function unregisterUser(
 	users: UserRegistry,
@@ -87,12 +91,34 @@ export async function unregisterUser(
 	) {
 		return {
 			ok: false,
-			reason: "自分の登録は解除できません。ほかの登録済みの人に頼んでください",
+			reason:
+				"自分の登録は解除できません。登録済みの人が誰もいなくならないよう、ほかの登録済みの人に頼んでください",
+		};
+	}
+	if (!isPlatformId(input.user.userId)) {
+		return {
+			ok: false,
+			reason:
+				"登録を解除するユーザーが分かりませんでした。メンションで指定してください",
 		};
 	}
 	const user = await users.find(input.user);
-	if (user === null || !(await users.unregister(input.user))) {
-		return { ok: false, reason: "そのユーザーは登録されていません" };
+	if (user === null) {
+		return { ok: false, reason: NOT_FOUND_REASON };
 	}
-	return { ok: true, user };
+	const removed = await users.unregister({
+		user: input.user,
+		unregisteredBy: input.actor,
+	});
+	if (removed) {
+		return { ok: true, user };
+	}
+	if ((await users.find(input.actor)) === null) {
+		return {
+			ok: false,
+			reason:
+				"解除する前にあなたの登録が解除されたため、解除しませんでした。登録済みの人が誰もいなくならないようにしています",
+		};
+	}
+	return { ok: false, reason: NOT_FOUND_REASON };
 }

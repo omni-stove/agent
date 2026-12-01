@@ -234,8 +234,18 @@ export interface UserRegistry {
 		githubLogin: string;
 		registeredBy: ChatUser;
 	}): Promise<RegisteredUser>;
-	/** Removes the user's registration. Returns `false` if they were not registered. */
-	unregister(user: ChatUser): Promise<boolean>;
+	/**
+	 * Removes `user`'s registration on behalf of `unregisteredBy`, only if `unregisteredBy` is a different user
+	 * who is registered at the time of the write. So the last registered user is never removed, even when two
+	 * users unregister each other at once.
+	 *
+	 * @returns `false`, removing nothing, if `user` is not registered, `unregisteredBy` is not registered or is
+	 *   `user`.
+	 */
+	unregister(input: {
+		user: ChatUser;
+		unregisteredBy: ChatUser;
+	}): Promise<boolean>;
 }
 
 /**
