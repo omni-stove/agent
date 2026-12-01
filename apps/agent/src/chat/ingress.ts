@@ -43,6 +43,12 @@ export const TURN_FAILED_REPLY =
 export const PRIVATE_DELIVERY_FAILED_REPLY =
 	"あなたにだけ見せる内容を送れませんでした。しばらくしてからもう一度頼んでください";
 
+/**
+ * The reaction (a Chat SDK emoji name) put on each post that mentions the agent, so that its author sees the post
+ * was taken before the reply, which may take a while, is posted.
+ */
+export const MENTION_REACTION = "eyes";
+
 /** Added to a screenshots post's text, in place of its images, when they cannot be read from the bucket. */
 export const SCREENSHOTS_UNAVAILABLE_NOTICE = "画像を出せませんでした";
 
@@ -122,11 +128,23 @@ export interface ChatThread {
 		options: { fallbackToDM: boolean },
 	): Promise<unknown>;
 	subscribe(): Promise<unknown>;
+	/** The thread's adapter; its `addReaction` takes the thread ID, the post's ID and an emoji name. */
+	readonly adapter: {
+		addReaction(
+			threadId: string,
+			messageId: string,
+			emoji: string,
+		): Promise<void>;
+	};
 }
 
 /** The part of the Chat SDK's `Message` that {@link ChatIngress} uses. The SDK's message satisfies it. */
 export interface ChatMessage {
+	/** The post's ID on the platform (Slack: its `ts`). */
+	id: string;
 	text: string;
+	/** Whether the post mentions the agent. */
+	isMention?: boolean;
 	author: { userId: string; isMe?: unknown };
 	attachments?: readonly ChatAttachment[];
 }
@@ -163,7 +181,8 @@ export interface ThreadPoster {
  * The ingress Agent's handling of chat events, planner and workflow results, GitHub App events and the
  * reconciliation's findings, kept free of the Agents runtime so that it runs under Node in tests.
  *
- * - A mention subscribes the thread and is answered as a turn; later posts in a subscribed thread are turns too.
+ * - A mention subscribes the thread and is answered as a turn; each post that mentions the agent, in a new or a
+ *   subscribed thread, first gets {@link MENTION_REACTION}; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
  *   When a turn answered a question in words, the question card is redrawn with the answer. What the turn's tools
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
@@ -487,6 +506,29 @@ export class ChatIngress {
 		}
 	}
 
+	/**
+	 * Puts {@link MENTION_REACTION} on each of `posts`. A reaction that fails is logged and the turn goes on, since
+	 * the reply still tells the author the post was taken.
+	 */
+	async #acknowledge(
+		thread: ChatThread,
+		posts: readonly ChatMessage[],
+	): Promise<void> {
+		await Promise.all(
+			posts.map(async (post) => {
+				try {
+					await thread.adapter.addReaction(
+						thread.id,
+						post.id,
+						MENTION_REACTION,
+					);
+				} catch (error) {
+					console.warn(`reacting to ${post.id} in ${thread.id} failed`, error);
+				}
+			}),
+		);
+	}
+
 	async #answer(
 		thread: ChatThread,
 		message: ChatMessage,
@@ -500,6 +542,12 @@ export class ChatIngress {
 		}
 		const posts = [...skippedMessages(context), message].filter(
 			(post) => post.author.isMe !== true,
+		);
+		await this.#acknowledge(
+			thread,
+			posts.filter(
+				(post) => post.isMention === true || (mentioned && post === message),
+			),
 		);
 		const handle = await this.#threads(thread.id);
 		const origin = this.#origin();
@@ -655,7 +703,8 @@ function skippedMessages(context: unknown): ChatMessage[] {
 function isChatMessage(value: unknown): value is ChatMessage {
 	const message = value as Partial<ChatMessage> | null;
 	return (
-		typeof message?.text === "string" &&
+		typeof message?.id === "string" &&
+		typeof message.text === "string" &&
 		typeof message.author?.userId === "string"
 	);
 }

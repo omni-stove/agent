@@ -24,6 +24,13 @@ export interface SlackOutbound {
 	message: SlackMessage;
 }
 
+/** A reaction the agent put on a post: `emoji` is the Chat SDK emoji name. */
+export interface SlackReaction {
+	threadId: string;
+	messageId: string;
+	emoji: string;
+}
+
 /** Returns whether a message the agent sent is a card rather than text. */
 export function isCard(message: SlackMessage): message is CardElement {
 	return typeof message === "object" && !("markdown" in message);
@@ -38,11 +45,12 @@ export function isCard(message: SlackMessage): message is CardElement {
  * sends it) reaches `action` once per action. Like the SDK, it answers at once and runs the handler in the
  * background; await {@link settled} before looking at the results.
  *
- * Everything the agent posts, edits or shows ephemerally is kept in `outbound`, and `poster` is what the ingress
- * posts planner results and redraws cards with.
+ * Everything the agent posts, edits or shows ephemerally is kept in `outbound`, the reactions it puts on posts in
+ * `reactions`, and `poster` is what the ingress posts planner results and redraws cards with.
  */
 export function fakeSlackChat() {
 	const outbound: SlackOutbound[] = [];
+	const reactions: SlackReaction[] = [];
 	const subscribed = new Set<string>();
 	const pending = new Set<Promise<void>>();
 	const failures: unknown[] = [];
@@ -98,6 +106,11 @@ export function fakeSlackChat() {
 		subscribe: async () => {
 			subscribed.add(threadId);
 		},
+		adapter: {
+			async addReaction(reactedThread, messageId, emoji) {
+				reactions.push({ threadId: reactedThread, messageId, emoji });
+			},
+		},
 	});
 
 	const background = (task: Promise<void>) => {
@@ -143,7 +156,9 @@ export function fakeSlackChat() {
 			const { event } = body;
 			const threadId = `slack:${event.channel}:${event.thread_ts ?? event.ts}`;
 			const message: ChatMessage = {
+				id: event.ts,
 				text: event.text,
+				isMention: event.text.includes(`<@${BOT_USER_ID}>`),
 				author: { userId: event.user, isMe: event.user === BOT_USER_ID },
 			};
 			if (event.type === "app_mention") {
@@ -171,6 +186,7 @@ export function fakeSlackChat() {
 		settled,
 		poster,
 		outbound,
+		reactions,
 		subscribed,
 		privacy,
 		/** Routes Slack's events to `target` from now on. */

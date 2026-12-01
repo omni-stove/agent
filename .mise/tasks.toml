@@ -32,7 +32,7 @@ run = "pnpm --filter @agent/agent dev"
 
 [deploy]
 description = "Deploy the agent Worker to Cloudflare with wrangler deploy"
-run = "pnpm --filter @agent/agent deploy"
+run = "pnpm --filter @agent/agent run deploy"
 
 [cf-typegen]
 description = "Generate the CloudflareBindings type from wrangler.jsonc"
@@ -44,7 +44,7 @@ run = "pnpm --filter @agent/errand dev"
 
 [deploy-errand]
 description = "Deploy the errand Worker to Cloudflare with wrangler deploy"
-run = "pnpm --filter @agent/errand deploy"
+run = "pnpm --filter @agent/errand run deploy"
 
 [cf-typegen-errand]
 description = "Generate the errand Worker's CloudflareBindings type from its wrangler.jsonc"
