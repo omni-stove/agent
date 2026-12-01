@@ -173,6 +173,9 @@ export class ThreadSession {
 	 *   `null`, and edit `card` when it is set so that the card shows the answers given in words.
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
+		// The turn's exchanges are stamped with its start, so that a request filed during the turn is newer than
+		// the posts that led to it.
+		const startedAt = (this.#deps.now ?? Date.now)();
 		const desk = this.#desk();
 		const decisionDesk = this.#decisionDesk();
 		const channels = this.#deps.channels ?? bundledChannelResolver();
@@ -224,7 +227,7 @@ export class ThreadSession {
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 		}).reply({ ...turn, history: this.#history.recent(HISTORY_LENGTH) });
-		this.#history.record(turn.user, turn.posts, reply.text);
+		this.#history.record(turn.user, turn.posts, reply.text, startedAt);
 		await this.#recordUsage(usage, () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
 			const request = this.#store.latestRequest();

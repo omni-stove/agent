@@ -40,10 +40,14 @@ export class ThreadHistory {
 
 	/**
 	 * Appends a turn: `posts` by `user`, oldest first, then the agent's `reply` when it is not `null`. Blank texts
-	 * are skipped and long ones cut to {@link MAX_TEXT_LENGTH} characters.
+	 * are skipped and long ones cut to {@link MAX_TEXT_LENGTH} characters. `at` stamps them; it defaults to now.
 	 */
-	record(user: ChatUser, posts: readonly string[], reply: string | null): void {
-		const at = this.#now();
+	record(
+		user: ChatUser,
+		posts: readonly string[],
+		reply: string | null,
+		at: number = this.#now(),
+	): void {
 		for (const post of posts) {
 			this.#insert("user", user, post, at);
 		}
