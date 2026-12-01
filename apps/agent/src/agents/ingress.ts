@@ -2,6 +2,7 @@ import { createSlackAdapter } from "@chat-adapter/slack";
 import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
+import { bundledChannelResolver } from "../channels/resolver";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
@@ -12,6 +13,7 @@ import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
+import { refixPullRequest } from "../pulls/refix";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
@@ -24,6 +26,7 @@ import type {
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
+import { userRegistryFor } from "../users/registry";
 import { ThreadAgent } from "./thread";
 import type { ThreadReply } from "./thread-session";
 
@@ -230,6 +233,15 @@ export class IngressAgent extends Agent<Env> {
 			},
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,
+			refix: (input) =>
+				refixPullRequest(
+					{
+						github: gitHubClientFor(this.env),
+						users: userRegistryFor(this.env),
+						channels: bundledChannelResolver(),
+					},
+					input,
+				),
 		});
 		return this.#ingress;
 	}

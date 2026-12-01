@@ -53,6 +53,7 @@ import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
+import { listPullRequestsTool } from "./tools/list-pull-requests";
 import { listReferencesTool } from "./tools/list-references";
 import { pauseRemindersTool } from "./tools/pause-reminders";
 import { proposePlanTool } from "./tools/propose-plan";
@@ -85,6 +86,7 @@ export type ConversationToolName =
 	| RequestToolName
 	| "propose_plan"
 	| "amend_issue"
+	| "list_pull_requests"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
@@ -292,12 +294,12 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
- * tools that file a request, correct a filed issue, record an answer, re-plan, cancel or hand over a request, read its progress, retry
- * a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
+ * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
+ * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google account, or create a Notion page or a Google Docs, Sheets or Slides file.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets none, `propose_plan` needs the channel to be bound, the tools on the thread's request follow its status
+ * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
  * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
@@ -387,6 +389,7 @@ export class Conversation {
 						posts,
 					}),
 				);
+				offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
 			}
 			offer(
 				amendIssueTool({

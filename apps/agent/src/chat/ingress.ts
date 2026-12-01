@@ -9,6 +9,9 @@ import type { PlannerWebhook } from "../planner/types";
 import { handleHandoverAction } from "../progress/actions";
 import { type HandoverActionPayload, handoverCard } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
+import { handleRefixAction, type PressRefixButton } from "../pulls/actions";
+import { pullRequestsCard, type RefixActionPayload } from "../pulls/card";
+import type { RefixOutcome } from "../pulls/refix";
 import {
 	handleQuestionAction,
 	type QuestionActionEvent,
@@ -86,6 +89,13 @@ export interface ThreadHandle {
 	): Promise<ThreadPost[]>;
 }
 
+/** Carries out 「修正をやり直す」 in `channel`, the channel of the pressed card's thread: `refixPullRequest`. */
+export type RefixPullRequest = (input: {
+	payload: RefixActionPayload;
+	user: ChatUser;
+	channel: ChatChannel;
+}) => Promise<RefixOutcome>;
+
 /** The part of the Chat SDK's `Thread` that {@link ChatIngress} uses. The SDK's thread satisfies it. */
 export interface ChatThread {
 	/** The Chat SDK thread ID (Slack: `slack:<channel>:<thread_ts>`). */
@@ -139,7 +149,8 @@ export interface ThreadPoster {
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton` or `pressHandoverButton` by the
- *   card it is on (no model involved); other buttons are ignored.
+ *   card it is on (no model involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel
+ *   of its thread; other buttons are ignored.
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it. A
@@ -149,24 +160,28 @@ export interface ThreadPoster {
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
  *   posts outside of a chat event, redraws cards and opens DMs (called only when needed, so the Chat SDK is set
  *   up lazily); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
- *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be).
+ *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be);
+ *   `refix` carries out 「修正をやり直す」 (`refixPullRequest`; without it, the button is ignored).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
 	readonly #poster: () => ThreadPoster | Promise<ThreadPoster>;
 	readonly #origin: () => string | null;
 	readonly #snapshots: SnapshotBucket | null;
+	readonly #refix: RefixPullRequest | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
 		poster: () => ThreadPoster | Promise<ThreadPoster>;
 		origin?: () => string | null;
 		snapshots?: SnapshotBucket;
+		refix?: RefixPullRequest;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
 		this.#origin = deps.origin ?? (() => null);
 		this.#snapshots = deps.snapshots ?? null;
+		this.#refix = deps.refix ?? null;
 	}
 
 	/**
@@ -205,7 +220,8 @@ export class ChatIngress {
 			)) ||
 			(await handleHandoverAction(event, async (payload, user) =>
 				(await thread()).pressHandoverButton(payload, user),
-			));
+			)) ||
+			(await this.#handleRefix(event));
 		if (!handled) {
 			console.info(`action ${event.actionId} is not on an agent card; ignored`);
 		}
@@ -290,6 +306,17 @@ export class ChatIngress {
 		await poster.postMessage(threadId, { markdown });
 	}
 
+	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
+		const refix = this.#refix;
+		const location = parseThreadId(event.threadId);
+		if (refix === null || location === null) {
+			return false;
+		}
+		const press: PressRefixButton = (payload, user) =>
+			refix({ payload, user, channel: location.channel });
+		return handleRefixAction(event, press);
+	}
+
 	async #publish(
 		threadId: string,
 		thread: ThreadHandle,
@@ -328,6 +355,9 @@ export class ChatIngress {
 					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
 				}
+				case "pull_requests":
+					await poster.postMessage(threadId, pullRequestsCard(post));
+					break;
 				case "screenshots":
 					await poster.postMessage(
 						threadId,

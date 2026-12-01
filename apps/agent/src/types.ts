@@ -226,6 +226,19 @@ export interface GitHubOperations {
 		pull: number;
 		message: string;
 	}): Promise<{ sha: string }>;
+	/**
+	 * Returns up to `limit` open pull requests of `repo`, most recently updated first, with what tells whether
+	 * each is moving or stuck, and how many are open in all.
+	 */
+	listOpenPullRequests(input: {
+		repo: RepoName;
+		limit: number;
+	}): Promise<{ pulls: OpenPullRequest[]; totalCount: number }>;
+	/** Returns open pull request `pull` as {@link listOpenPullRequests} does, or `null` if it is merged or closed. */
+	getOpenPullRequest(input: {
+		repo: RepoName;
+		pull: number;
+	}): Promise<OpenPullRequest | null>;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
@@ -304,6 +317,39 @@ export interface PullRequestRef {
 	repo: RepoName;
 	number: number;
 	url: string;
+}
+
+/**
+ * An open pull request as read by {@link GitHubOperations.listOpenPullRequests}, with GitHub's own values and
+ * CI Gate's last word on it. Whether it is stuck is decided in src/pulls/status.ts.
+ */
+export interface OpenPullRequest {
+	repo: RepoName;
+	number: number;
+	title: string;
+	url: string;
+	/** `null` for a deleted account. */
+	author: string | null;
+	draft: boolean;
+	/** The head branch is in another repo (a fork), where the App cannot push. */
+	crossRepository: boolean;
+	/** `unknown` while GitHub is still computing it, which it does lazily after a push to either branch. */
+	mergeable: "mergeable" | "conflicting" | "unknown";
+	/** `null` when the base branch requires no review. */
+	reviewDecision: "approved" | "changes_requested" | "review_required" | null;
+	/** The combined state of the head commit's checks and statuses; `null` when it has none. */
+	checks: "success" | "failure" | "pending" | null;
+	/** The first line of the head commit's message. */
+	headMessage: string;
+	/** When the head commit was committed, Unix epoch milliseconds. */
+	headCommittedAt: number;
+	/**
+	 * CI Gate's latest comment that it left the PR for a person, and when it was last written (Unix epoch
+	 * milliseconds); `null` when it wrote none among the PR's recent comments.
+	 */
+	stalled: { stall: PullRequestStall; at: number } | null;
+	/** Unix epoch milliseconds. */
+	updatedAt: number;
 }
 
 /** A user seeded from the `INITIAL_USERS` secret. */
@@ -903,6 +949,7 @@ export interface ScreenshotsPost {
  *   message with `ThreadSession.rememberDecisionCard`.
  * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover)`); remember
  *   the posted message with `ThreadSession.rememberHandoverCard`.
+ * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
  */
@@ -911,7 +958,20 @@ export type ThreadPost =
 	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] }
 	| { kind: "decision"; decision: DecisionRecord }
 	| { kind: "handover"; handover: HandoverRecord }
+	| PullRequestsPost
 	| ScreenshotsPost;
+
+/**
+ * The open pull requests of a repo as `list_pull_requests` read them, posted as `pullRequestsCard(post)`, which
+ * offers 「修正をやり直す」 on those stuck.
+ */
+export interface PullRequestsPost {
+	kind: "pull_requests";
+	repo: RepoName;
+	pulls: OpenPullRequest[];
+	/** How many are open in all; more than `pulls.length` when some were left out. */
+	totalCount: number;
+}
 
 /** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */
 export type IssueWorkerDecision = NonNullable<
