@@ -25,11 +25,23 @@ export const GOOGLE_AUTHORIZE_URL =
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
-/** The scopes asked for: the account's address, and reading Drive files and spreadsheets. */
-export const GOOGLE_SCOPES = ["openid", "email", DRIVE_SCOPE, SHEETS_SCOPE];
+/**
+ * The scopes asked for: the account's address, reading Drive files and spreadsheets, and creating Docs, Sheets
+ * and Slides files in the account's Drive (`drive.file`, which reaches only the files the agent created).
+ */
+export const GOOGLE_SCOPES = [
+	"openid",
+	"email",
+	DRIVE_SCOPE,
+	SHEETS_SCOPE,
+	DRIVE_FILE_SCOPE,
+];
 
 // Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
+// `drive.file` is not among them so that a user who unchecks it keeps reading; creating a file then fails
+// with a reason that asks them to link again.
 const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 
 // The PKCE verifier must not travel with the code through the redirect, or whoever intercepts the redirect
