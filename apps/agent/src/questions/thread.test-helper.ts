@@ -11,6 +11,7 @@ import type {
 	IssueRef,
 	IssueState,
 	PlannerQuestion,
+	PullRequestRef,
 	RegisteredUser,
 	UserRegistry,
 	WorkflowRunState,
@@ -82,10 +83,11 @@ interface HeldRun extends Pick<WorkflowRunState, "status" | "conclusion"> {
 	runAttempt?: number;
 }
 
-/** An issue held by {@link fakeGitHubOperations}; `body` defaults to `""`. */
+/** An issue held by {@link fakeGitHubOperations}; `body` defaults to `""` and `title` to `Issue <number>`. */
 interface HeldIssue
 	extends Pick<IssueState, "state" | "closeReason" | "labels"> {
 	body?: string;
+	title?: string;
 }
 
 /** One call the fake GitHub received: the method name and its input. */
@@ -100,15 +102,29 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * closing issues), which tests fill; others throw a 404 {@link GitHubError}. `listSubIssues` and
  * `removeSubIssue` work on `subIssues` (keyed by the parent's `owner/name#number`, holding its sub-issues in
  * order, each of which must be in `issues`; a sub-issue's `id` is its number), and throw a 404 for a parent not
- * in `issues` or a sub-issue not attached to it. `closeIssue` closes the held issue, if there is one.
+ * in `issues` or a sub-issue not attached to it. `listBlockedBy` answers from `blockedBy` (keyed by the waiting
+ * issue's `owner/name#number`, holding its blockers, each of which must be in `issues`) and
+ * `listOpenPullRequestsClosing` from `openPulls` (keyed by the issue's `owner/name#number`); both throw a 404 for
+ * an issue not in `issues`. `closeIssue` closes the held issue, if there is one.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
 	const failComment: GitHubError[] = [];
 	const issues = new Map<string, HeldIssue>();
 	const subIssues = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
+	const blockedBy = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const runs = new Map<string, HeldRun>();
 	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
+	const openPulls = new Map<string, Pick<PullRequestRef, "repo" | "number">[]>();
+	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
+		const issue = issues.get(`${ref.repo}#${ref.number}`);
+		if (issue === undefined) {
+			throw new Error(
+				`fakeGitHubOperations: ${ref.repo}#${ref.number} is not in issues`,
+			);
+		}
+		return issue;
+	};
 	const github: GitHubOperations = {
 		async createIssue(input) {
 			calls.push({ method: "createIssue", input });
@@ -183,20 +199,40 @@ export function fakeGitHubOperations() {
 				throw notFound(`#${input.issue} の sub-issue の取得`);
 			}
 			return (subIssues.get(parent) ?? []).map((ref) => {
-				const issue = issues.get(`${ref.repo}#${ref.number}`);
-				if (issue === undefined) {
-					throw new Error(
-						`fakeGitHubOperations: sub-issue ${ref.repo}#${ref.number} is not in issues`,
-					);
-				}
+				const issue = held(ref);
 				return {
 					...ref,
 					id: ref.number,
+					title: issue.title ?? `Issue ${ref.number}`,
 					state: issue.state,
+					closeReason: issue.state === "closed" ? issue.closeReason : null,
 					labels: [...issue.labels],
 					url: `https://github.com/${ref.repo}/issues/${ref.number}`,
 				};
 			});
+		},
+		async listBlockedBy(input) {
+			calls.push({ method: "listBlockedBy", input });
+			const waiting = `${input.repo}#${input.issue}`;
+			if (!issues.has(waiting)) {
+				throw notFound(`#${input.issue} が待っている Issue の取得`);
+			}
+			return (blockedBy.get(waiting) ?? []).map((ref) => ({
+				...ref,
+				state: held(ref).state,
+				url: `https://github.com/${ref.repo}/issues/${ref.number}`,
+			}));
+		},
+		async listOpenPullRequestsClosing(input) {
+			calls.push({ method: "listOpenPullRequestsClosing", input });
+			const issue = `${input.repo}#${input.issue}`;
+			if (!issues.has(issue)) {
+				throw notFound(`#${input.issue} を閉じる PR の取得`);
+			}
+			return (openPulls.get(issue) ?? []).map((ref) => ({
+				...ref,
+				url: `https://github.com/${ref.repo}/pull/${ref.number}`,
+			}));
 		},
 		async removeSubIssue(input) {
 			calls.push({ method: "removeSubIssue", input });
@@ -233,7 +269,17 @@ export function fakeGitHubOperations() {
 			}));
 		},
 	};
-	return { github, calls, failComment, issues, subIssues, runs, pulls };
+	return {
+		github,
+		calls,
+		failComment,
+		issues,
+		subIssues,
+		blockedBy,
+		runs,
+		pulls,
+		openPulls,
+	};
 }
 
 function notFound(operation: string): GitHubError {
