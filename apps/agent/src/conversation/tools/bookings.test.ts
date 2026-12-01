@@ -586,9 +586,9 @@ describe("submit_booking_code", () => {
 		).rejects.toThrow(
 			"確認コードを待っていません（カードの承認を待っています）",
 		);
-		await expect(
-			submit.run({ code: "123456" }, env.context()),
-		).rejects.toThrow("確認コードを待っている予約はありません");
+		await expect(submit.run({ code: "123456" }, env.context())).rejects.toThrow(
+			"確認コードを待っている予約はありません",
+		);
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 		expect(env.store.find("bk-1")?.status).toBe("awaiting_approval");
 	});

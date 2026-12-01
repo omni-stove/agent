@@ -10,7 +10,6 @@ import type { ChatUser, UserRegistry } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
 
-// Hosts of the sites errand has a site adapter for, by `ErrandSite`.
 const SITES: readonly { host: RegExp; site: ErrandSite }[] = [
 	{ host: /(^|\.)tablecheck\.com$/, site: "tablecheck" },
 ];
