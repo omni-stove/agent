@@ -207,7 +207,7 @@ describe("GitHubClient", () => {
 		expect(network.reason).toMatch(/GitHub に接続できませんでした/);
 	});
 
-	describe("pushEmptyCommit", () => {
+	describe("requestFix", () => {
 		const pull = (
 			overrides: { state?: string; headRepo?: string | null } = {},
 		): FakeResponse => ({
@@ -215,55 +215,46 @@ describe("GitHubClient", () => {
 			body: {
 				state: overrides.state ?? "open",
 				head: {
-					ref: "agent/issue-4",
-					sha: "head-sha",
 					repo:
 						overrides.headRepo === null
 							? null
 							: { full_name: overrides.headRepo ?? "acme/agent" },
 				},
+				base: { repo: { default_branch: "trunk" } },
 			},
 		});
+		const dispatch =
+			"POST /repos/acme/agent/actions/workflows/fix-request.yml/dispatches";
 		const routes = {
 			"GET /repos/acme/agent/pulls/7": pull(),
-			"GET /repos/acme/agent/git/commits/head-sha": {
-				status: 200,
-				body: { tree: { sha: "head-tree" } },
-			},
-			"POST /repos/acme/agent/git/commits": {
-				status: 201,
-				body: { sha: "empty-sha" },
-			},
-			"PATCH /repos/acme/agent/git/refs/heads/agent/issue-4": {
-				status: 200,
-				body: {},
-			},
+			[dispatch]: { status: 204 },
 		} satisfies Record<string, FakeResponse>;
-		const input = { repo: "acme/agent", pull: 7, message: "やり直す" } as const;
+		const input = { repo: "acme/agent", pull: 7, request: "直す" } as const;
 
-		it("head と同じツリーのコミットを head の上に作り、ブランチを早送りで進める", async () => {
+		it("既定ブランチの fix-request.yml を、PR 番号と依頼文で dispatch する", async () => {
 			const { client, apiRequests } = setup(routes);
-			await expect(client.pushEmptyCommit(input)).resolves.toEqual({
-				sha: "empty-sha",
-			});
+			await expect(client.requestFix(input)).resolves.toBeUndefined();
 			expect(apiRequests()).toEqual([
 				{ method: "GET", path: "/repos/acme/agent/pulls/7" },
-				{ method: "GET", path: "/repos/acme/agent/git/commits/head-sha" },
 				{
 					method: "POST",
-					path: "/repos/acme/agent/git/commits",
+					path: "/repos/acme/agent/actions/workflows/fix-request.yml/dispatches",
 					body: {
-						message: "やり直す",
-						tree: "head-tree",
-						parents: ["head-sha"],
+						ref: "trunk",
+						inputs: { "pr-number": "7", request: "直す" },
 					},
 				},
-				{
-					method: "PATCH",
-					path: "/repos/acme/agent/git/refs/heads/agent/issue-4",
-					body: { sha: "empty-sha", force: false },
-				},
 			]);
+		});
+
+		it("fix-request.yml の無い repo では、入れ方を理由にして失敗する", async () => {
+			const { client } = setup({
+				...routes,
+				[dispatch]: { status: 404, body: { message: "Not Found" } },
+			});
+			const error = await caught(client.requestFix(input));
+			expect(error.status).toBe(404);
+			expect(error.reason).toContain("install.sh --fix");
 		});
 
 		it.each([
@@ -278,14 +269,13 @@ describe("GitHubClient", () => {
 				{ headRepo: null },
 				"PR のブランチが別の repo にあります",
 			],
-		] as const)("%s には積まない", async (_, overrides, reason) => {
+		] as const)("%s には頼まない", async (_, overrides, reason) => {
 			const { client, apiRequests } = setup({
 				...routes,
 				"GET /repos/acme/agent/pulls/7": pull(overrides),
 			});
-			const error = await client.pushEmptyCommit(input).catch((e) => e);
-			expect(error).toBeInstanceOf(GitHubError);
-			expect((error as GitHubError).reason).toContain(reason);
+			const error = await caught(client.requestFix(input));
+			expect(error.reason).toContain(reason);
 			expect(apiRequests()).toHaveLength(1);
 		});
 	});
@@ -1424,7 +1414,6 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 			nodes: [
 				{
 					commit: {
-						messageHeadline: "[agent-fix] lint を直した",
 						committedDate: "2026-11-30T01:00:00Z",
 						statusCheckRollup: { state: "ERROR" },
 					},
@@ -1453,16 +1442,32 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 		...overrides,
 	});
 
-	it("GitHub の値を読み替え、bot の最新の停止コメントを拾う", async () => {
+	const runs =
+		"GET /repos/acme/app/actions/workflows/fix-request.yml/runs?per_page=30";
+
+	it("GitHub の値を読み替え、bot の最新の停止コメントと実行中の修正の依頼を拾う", async () => {
 		const { client, apiRequests } = setup({
 			"POST /graphql": {
 				status: 200,
 				body: {
 					data: {
 						repository: {
-							pullRequests: { totalCount: 31, nodes: [node(), null] },
+							pullRequests: {
+								totalCount: 31,
+								nodes: [node(), node({ number: 8 }), null],
+							},
 						},
 					},
+				},
+			},
+			[runs]: {
+				status: 200,
+				body: {
+					workflow_runs: [
+						{ status: "queued", display_title: "fix-request #7" },
+						{ status: "completed", display_title: "fix-request #8" },
+						{ status: "in_progress", display_title: "Fix Request" },
+					],
 				},
 			},
 		});
@@ -1482,17 +1487,19 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 					mergeable: "conflicting",
 					reviewDecision: null,
 					checks: "failure",
-					headMessage: "[agent-fix] lint を直した",
 					headCommittedAt: Date.parse("2026-11-30T01:00:00Z"),
 					stalled: {
 						stall: "fix_gave_up",
 						at: Date.parse("2026-11-30T02:00:00Z"),
 					},
+					fixRequested: true,
 					updatedAt: Date.parse("2026-11-30T03:00:00Z"),
 				},
+				expect.objectContaining({ number: 8, fixRequested: false }),
 			],
 		});
-		const body = apiRequests()[0].body as { variables: { first: number } };
+		const graphql = apiRequests().find((r) => r.path === "/graphql");
+		const body = graphql?.body as { variables: { first: number } };
 		expect(body.variables.first).toBe(50);
 	});
 
@@ -1503,6 +1510,7 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 		});
 		const { client } = setup({
 			"POST /graphql": [answer(node({ state: "MERGED" })), answer(null)],
+			[runs]: { status: 404, body: { message: "Not Found" } },
 		});
 		await expect(
 			client.getOpenPullRequest({ repo: "acme/app", pull: 7 }),

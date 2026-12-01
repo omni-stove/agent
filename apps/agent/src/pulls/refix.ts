@@ -1,6 +1,6 @@
 import type { ChatChannel } from "../channels/resolver";
 import { repoForChannel } from "../channels/resolver";
-import { REFIX_COMMIT_MESSAGE } from "../decisions/github-asks";
+import { refixRequest } from "../decisions/github-asks";
 import { GitHubError } from "../github/errors";
 import type {
 	ChannelResolver,
@@ -19,8 +19,8 @@ import { CONDITION_LABELS, conditionOf, isStuck } from "./status";
  * - `unregistered`: the presser is not registered.
  * - `rejected`: the press does not fit (another repo's PR, a PR closed or no longer stuck, a fork, a fix already
  *   under way) or the PR could not be read; `reason` is for the presser alone.
- * - `started`: the empty commit was pushed onto `pull`.
- * - `failed`: GitHub refused the push; `reason` is for the thread.
+ * - `started`: `fix-request.yml` was asked to fix `pull`.
+ * - `failed`: GitHub refused the request (the repo may lack `fix-request.yml`); `reason` is for the thread.
  */
 export type RefixOutcome =
 	| { kind: "unregistered" }
@@ -29,13 +29,13 @@ export type RefixOutcome =
 	| { kind: "failed"; reason: string };
 
 /**
- * Runs CI Gate's autofix again on a stuck pull request, when 「修正をやり直す」 on the card of `list_pull_requests`
- * is pressed: pushes {@link REFIX_COMMIT_MESSAGE} as an empty commit onto it, as a `stuck-pr` decision's
- * 「修正をやり直す」 does, which runs its CI and CI Gate's autofix and conflict resolution again.
+ * Runs the fix of a stuck pull request again, when 「修正をやり直す」 on the card of `list_pull_requests` is
+ * pressed: asks `fix-request.yml` to fix it ({@link refixRequest}), as a `stuck-pr` decision's 「修正をやり直す」
+ * does, which resolves the conflicts with the base and fixes CI and the review comments.
  *
  * The PR is read again first, since the card is a snapshot: it must be in the repo the channel is bound to, open,
- * on a branch of that repo, and still stuck. A PR whose head already is the empty commit is refused, so that
- * pressing twice pushes once. Only registered users may press it.
+ * on a branch of that repo, and still stuck. A PR whose fix is already queued or running is refused, so that
+ * pressing twice runs it once. Only registered users may press it.
  *
  * Pass it as `refix` to `ChatIngress`, which hands it to `handleRefixAction`.
  *
@@ -83,14 +83,14 @@ export async function refixPullRequest(
 	if (pull.crossRepository) {
 		return {
 			kind: "rejected",
-			reason: `${name} のブランチは fork にあり、agent からは push できません`,
+			reason: `${name} のブランチは fork にあり、agent からは直せません`,
 		};
 	}
 	const condition = conditionOf(pull);
 	if (condition === "refixing") {
 		return {
 			kind: "rejected",
-			reason: `${name} はもう修正をやり直しています。CI Gate の結果を待ってください`,
+			reason: `${name} はもう修正をやり直しています。終わるまで待ってください`,
 		};
 	}
 	if (!isStuck(condition)) {
@@ -100,10 +100,10 @@ export async function refixPullRequest(
 		};
 	}
 	try {
-		await deps.github.pushEmptyCommit({
+		await deps.github.requestFix({
 			repo: bound.repo,
 			pull: payload.pull,
-			message: REFIX_COMMIT_MESSAGE,
+			request: refixRequest(null),
 		});
 	} catch (error) {
 		if (error instanceof GitHubError) {
