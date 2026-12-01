@@ -1,7 +1,9 @@
 import { googleAccessTokensFor } from "../google/credentials";
 import type { ChatUser, Env } from "../types";
+import { FigmaReferenceReader } from "./figma";
 import { GoogleReferenceReader } from "./google";
 import { NotionReferenceReader } from "./notion";
+import { SentryReferenceReader } from "./sentry";
 import { SlackReferenceReader } from "./slack";
 import {
 	ReferenceReadError,
@@ -47,8 +49,8 @@ export class SourceReferenceReader implements ReferenceReader {
 
 /**
  * Returns the reader over the real sources with the Worker's secrets: Slack threads with `SLACK_BOT_TOKEN`,
- * Notion pages with `NOTION_TOKEN`, and Google files with the requester's linked Google account (D1's
- * `google_links`). A source whose secrets are unset still takes its links, and refuses them as not set up.
+ * Notion pages with `NOTION_TOKEN`, Google files with the requester's linked Google account (D1's
+ * `google_links`), Figma frames with `FIGMA_TOKEN` and Sentry issues with `SENTRY_TOKEN`. A source whose secrets are unset still takes its links, and refuses them as not set up.
  *
  * @param deps `fetch` for every source's API and Google's token endpoint, defaulting to the global one; `now`
  *   (Unix epoch milliseconds) defaults to `Date.now`. Tests pass fake APIs.
@@ -67,5 +69,7 @@ export function referenceReaderFor(
 			tokens: googleAccessTokensFor(env, deps),
 			fetch: deps.fetch,
 		}),
+		new FigmaReferenceReader({ token: env.FIGMA_TOKEN, fetch: deps.fetch }),
+		new SentryReferenceReader({ token: env.SENTRY_TOKEN, fetch: deps.fetch }),
 	]);
 }

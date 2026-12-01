@@ -1,6 +1,7 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
+import { PreviewStore, type PreviewTarget } from "../preview/store";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,
@@ -27,6 +28,8 @@ import {
 	ProgressDesk,
 	type ProgressGitHubEvent,
 	type ProgressPost,
+	type ProgressPreviews,
+	type ProgressSentry,
 } from "./desk";
 import { ProgressReports } from "./reports";
 import { HandoverStore } from "./store";
@@ -109,8 +112,13 @@ function link(issueNumber: number, kind: IssueThreadLink["kind"]) {
 	} satisfies IssueThreadLink;
 }
 
-/** Parent #3 with children #10 and #11 and the manual #12, all open on the fake GitHub. */
-function twoChildrenAndManual() {
+/**
+ * Parent #3 with children #10 and #11 and the manual #12, all open on the fake GitHub. `extra` gives the desk
+ * its previews and Sentry.
+ */
+function twoChildrenAndManual(
+	extra: { previews?: ProgressPreviews; sentry?: ProgressSentry } = {},
+) {
 	const fake = fakeGitHubOperations();
 	for (const issue of [3, 10, 11, 12]) {
 		fake.issues.set(`${repo}#${issue}`, {
@@ -135,6 +143,7 @@ function twoChildrenAndManual() {
 		github: fake.github,
 		events: metrics.eventLog,
 		threadId: thread,
+		...extra,
 	});
 	/** Closes `issue` on GitHub and delivers its `issues.closed`. */
 	const close = (issue: number, deliveryId = `close-${issue}`) => {
@@ -787,6 +796,153 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		const { desk } = twoChildrenAndManual();
 		expect(await desk.issueClosed(link(12, "manual"))).toEqual([]);
 		expect(await desk.issueClosed(link(3, "parent"))).toEqual([]);
+	});
+});
+
+describe("ProgressDesk の preview", () => {
+	const sha = "a".repeat(40);
+	const environmentUrl = "https://pr-110.preview.example.com/";
+	const ready = (deliveryId = "preview-1"): ProgressGitHubEvent => ({
+		kind: "preview_ready",
+		deliveryId,
+		repo,
+		issueNumber: 10,
+		prNumber: 110,
+		prUrl: `https://github.com/${repo}/pull/110`,
+		sha,
+		environmentUrl,
+	});
+
+	/** A desk whose previews record what was captured instead of starting a browser. */
+	function withPreviews() {
+		const captured: { target: PreviewTarget; prUrl: string }[] = [];
+		const previews: ProgressPreviews = {
+			store: new PreviewStore(threadDatabase()),
+			async capture(target, prUrl) {
+				captured.push({ target, prUrl });
+				return { kind: "markdown", text: `preview ${target.sha}` };
+			},
+		};
+		return { ...twoChildrenAndManual({ previews }), captured };
+	}
+
+	it("result の preview_paths の後に deployment が来たら、その画面を1度だけ撮る", async () => {
+		const { desk, captured } = withPreviews();
+		const result = workerResult({ pr: 110, preview_paths: ["/settings"] });
+
+		expect(await desk.receivePreviewPaths(child10, result)).toEqual([]);
+		expect(await desk.receiveGitHubEvent(child10, ready())).toEqual(
+			text(`preview ${sha}`),
+		);
+		expect(await desk.receiveGitHubEvent(child11, ready("preview-2"))).toEqual(
+			[],
+		);
+		expect(captured).toEqual([
+			{
+				target: {
+					repo,
+					prNumber: 110,
+					sha,
+					environmentUrl,
+					paths: ["/settings"],
+				},
+				prUrl: `https://github.com/${repo}/pull/110`,
+			},
+		]);
+	});
+
+	it("deployment が先に来たら、result が届いたときに撮る。preview_paths が無ければ URL だけの対象になる", async () => {
+		const { desk, captured } = withPreviews();
+
+		expect(await desk.receiveGitHubEvent(child10, ready())).toEqual([]);
+		expect(
+			await desk.receivePreviewPaths(child10, workerResult({ pr: 110 })),
+		).toEqual(text(`preview ${sha}`));
+		expect(captured.map(({ target }) => target.paths)).toEqual([[]]);
+	});
+
+	it("PR の無い result、失敗した job、CI Gate の result では何も覚えない", async () => {
+		const { desk, captured } = withPreviews();
+		await desk.receiveGitHubEvent(child10, ready());
+
+		expect(await desk.receivePreviewPaths(child10, workerResult())).toEqual([]);
+		expect(
+			await desk.receivePreviewPaths(
+				child10,
+				workerResult({ pr: 110 }, "failure"),
+			),
+		).toEqual([]);
+		expect(
+			await desk.receivePreviewPaths(
+				child10,
+				ciGateResult({ pr: 110, outcome: "merged" }),
+			),
+		).toEqual([]);
+		expect(captured).toEqual([]);
+	});
+
+	it("previews が無ければ preview_ready では何も出さない", async () => {
+		const { desk } = twoChildrenAndManual();
+		expect(await desk.receiveGitHubEvent(child10, ready())).toEqual([]);
+	});
+});
+
+describe("ProgressDesk の完了前の Sentry の比較", () => {
+	const project = { org: "acme", project: "web" };
+
+	function withSentry(projectFor: ProgressSentry["projectFor"]) {
+		const compared: { mergedAt: Date; now: Date }[] = [];
+		const sentry: ProgressSentry = {
+			projectFor,
+			async compare(input) {
+				compared.push({ mergedAt: input.mergedAt, now: input.now });
+				return `Sentry ${input.project.org}/${input.project.project}`;
+			},
+			now: () => Date.parse("2026-12-02T00:00:00Z"),
+		};
+		return { ...twoChildrenAndManual({ sentry }), compared };
+	}
+
+	it("子 Issue を閉じた PR のうち最も早い merged_at から比べ、カードの直前に出す", async () => {
+		const { close, mergedPulls, compared } = withSentry(() => project);
+		mergedPulls.set(`${repo}#10`, [
+			{ repo, number: 110, mergedAt: Date.parse("2026-11-30T00:00:00Z") },
+		]);
+		mergedPulls.set(`${repo}#11`, [
+			{ repo, number: 111, mergedAt: Date.parse("2026-11-29T12:00:00Z") },
+			{ repo, number: 112, mergedAt: Date.parse("2026-12-01T00:00:00Z") },
+		]);
+		await close(10);
+
+		const posts = await close(11);
+		expect(posts[0]).toEqual({ kind: "markdown", text: "Sentry acme/web" });
+		expect(posts[1]?.kind).toBe("handover");
+		expect(compared).toEqual([
+			{
+				mergedAt: new Date("2026-11-29T12:00:00Z"),
+				now: new Date("2026-12-02T00:00:00Z"),
+			},
+		]);
+	});
+
+	it("binding に sentry が無ければ、merge 済みの PR も読まずにカードだけを出す", async () => {
+		const { close, calls, compared } = withSentry(() => null);
+		await close(10);
+
+		const posts = await close(11);
+		expect(posts.map((post) => post.kind)).toEqual(["handover"]);
+		expect(compared).toEqual([]);
+		expect(
+			calls.filter((call) => call.method === "listMergedPullRequestsClosing"),
+		).toEqual([]);
+	});
+
+	it("merge 済みの PR が見つからなければ比べない", async () => {
+		const { close, compared } = withSentry(() => project);
+		await close(10);
+
+		expect((await close(11)).map((post) => post.kind)).toEqual(["handover"]);
+		expect(compared).toEqual([]);
 	});
 });
 

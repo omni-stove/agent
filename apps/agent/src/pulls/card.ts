@@ -1,6 +1,11 @@
 import { Actions, Button, Card, type CardElement, CardText } from "chat";
 import { mention } from "../questions/card";
-import type { ChatUser, PullRequestsPost, RepoName } from "../types";
+import type {
+	ChatUser,
+	OpenPullRequest,
+	PullRequestsPost,
+	RepoName,
+} from "../types";
 import { byUrgency, CONDITION_LABELS, canRefix, conditionOf } from "./status";
 
 /**
@@ -37,50 +42,96 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 		}) as CardElement;
 	}
 	const sorted = byUrgency(post.pulls);
-	const lines = sorted.map((pull) => {
-		const author = pull.author === null ? "" : `（${pull.author}）`;
-		const roles = [
-			...(pull.assignees.length === 0
-				? []
-				: [`担当: ${people(pull.assignees, post.mentions)}`]),
-			...(pull.reviewers.length === 0
-				? []
-				: [`レビュー: ${people(pull.reviewers, post.mentions)}`]),
-		];
-		return [
-			CONDITION_LABELS[conditionOf(pull)],
-			`#${pull.number} ${pull.title}${author} ${pull.url}`,
-			...(roles.length === 0 ? [] : [roles.join("　")]),
-		].join("\n");
-	});
-	const children: CardPart[] = lines.map((line) => CardText(line));
+	const children: CardPart[] = sorted.map((pull) =>
+		CardText(pullLine(pull, post.mentions)),
+	);
 	const left = post.totalCount - post.pulls.length;
 	if (left > 0) {
 		children.push(CardText(`ほか ${left} 件は更新が古いため省きました`));
 	}
-	const refixable = sorted.filter(canRefix).slice(0, MAX_BUTTONS);
-	if (refixable.length > 0) {
-		children.push(
-			CardText(
-				"「修正をやり直す」を押すと、自動修正（コンフリクトの解消を含む）を走らせ直します",
-			),
-			Actions(
-				refixable.map((pull) => {
-					const payload: RefixActionPayload = {
-						repo: pull.repo,
-						pull: pull.number,
-					};
-					return Button({
-						id: `${REFIX_ACTION_PREFIX}${pull.number}`,
-						label: `#${pull.number} の修正をやり直す`,
-						value: JSON.stringify(payload),
-						style: "primary",
-					});
-				}),
-			),
-		);
-	}
+	children.push(...refixParts(sorted.filter(canRefix).slice(0, MAX_BUTTONS)));
 	return Card({ title, children }) as CardElement;
+}
+
+/**
+ * Builds the card telling a bound channel that CI Gate left `pull` for a person, for a PR no thread follows (one
+ * opened by hand, for example): a line mentioning its author and assignees (registered ones as chat mentions,
+ * others as `@login`), then the PR as {@link pullRequestsCard} shows it, with 「修正をやり直す」 when the App can
+ * push to it. Posted by `notifyStalledPullRequest`; a press is handled as on {@link pullRequestsCard}.
+ *
+ * @param mentions The registered chat users of each GitHub login, keyed by the lowercased login.
+ */
+export function stalledPullRequestCard(
+	pull: OpenPullRequest,
+	mentions: PullRequestsPost["mentions"],
+): CardElement {
+	const owners: string[] = [];
+	for (const login of [
+		...(pull.author === null ? [] : [pull.author]),
+		...pull.assignees,
+	]) {
+		// GitHub logins are case-insensitive.
+		if (!owners.some((owner) => owner.toLowerCase() === login.toLowerCase())) {
+			owners.push(login);
+		}
+	}
+	const lead =
+		owners.length === 0
+			? "自動修正では直せませんでした。手で直してください。"
+			: `${people(owners, mentions)} 自動修正では直せませんでした。手で直してください。`;
+	return Card({
+		title: `${pull.repo} の PR #${pull.number} が止まっています`,
+		children: [
+			CardText(lead),
+			CardText(pullLine(pull, mentions)),
+			...refixParts(canRefix(pull) ? [pull] : []),
+		],
+	}) as CardElement;
+}
+
+function pullLine(
+	pull: OpenPullRequest,
+	mentions: PullRequestsPost["mentions"],
+): string {
+	const author = pull.author === null ? "" : `（${pull.author}）`;
+	const roles = [
+		...(pull.assignees.length === 0
+			? []
+			: [`担当: ${people(pull.assignees, mentions)}`]),
+		...(pull.reviewers.length === 0
+			? []
+			: [`レビュー: ${people(pull.reviewers, mentions)}`]),
+	];
+	return [
+		CONDITION_LABELS[conditionOf(pull)],
+		`#${pull.number} ${pull.title}${author} ${pull.url}`,
+		...(roles.length === 0 ? [] : [roles.join("　")]),
+	].join("\n");
+}
+
+function refixParts(refixable: readonly OpenPullRequest[]): CardPart[] {
+	if (refixable.length === 0) {
+		return [];
+	}
+	return [
+		CardText(
+			"「修正をやり直す」を押すと、自動修正（コンフリクトの解消を含む）を走らせ直します",
+		),
+		Actions(
+			refixable.map((pull) => {
+				const payload: RefixActionPayload = {
+					repo: pull.repo,
+					pull: pull.number,
+				};
+				return Button({
+					id: `${REFIX_ACTION_PREFIX}${pull.number}`,
+					label: `#${pull.number} の修正をやり直す`,
+					value: JSON.stringify(payload),
+					style: "primary",
+				});
+			}),
+		),
+	];
 }
 
 // `@login` rather than the bare login, so that a reader can tell it is a GitHub account and not a chat user.

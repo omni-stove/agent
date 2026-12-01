@@ -1,3 +1,7 @@
+import {
+	type PreviewDeployment,
+	readPreviewDeployment,
+} from "../preview/deployment";
 import type {
 	IssueCloseReason,
 	RunWorkflow,
@@ -14,6 +18,8 @@ import type {
  * - `pull_request_merged`: `pull_request.closed` of a merged PR.
  * - `bot_comment`: `issue_comment.created` or `.edited` by a bot (GitHub's `user.type` `Bot`), on an issue or a PR
  *   (`onPullRequest`). Comments by people are ignored: anyone can write the wording the agent reads.
+ * - `preview_deployed`: a `deployment_status` of a successful, non-production deployment with a URL (see
+ *   `readPreviewDeployment`).
  * - `ignored`: any other event or action, with the reason for the log.
  */
 export type AppEvent =
@@ -57,6 +63,7 @@ export type AppEvent =
 			commentUrl: string;
 			body: string;
 	  }
+	| { kind: "preview_deployed"; deployment: PreviewDeployment }
 	| { kind: "ignored"; reason: string };
 
 const CONCLUSIONS: readonly WorkflowRunConclusion[] = [
@@ -261,6 +268,20 @@ export function readAppEvent(
 				// GitHub answers null for a comment whose body was left empty.
 				body: typeof comment.body === "string" ? comment.body : "",
 			},
+		};
+	}
+	if (event === "deployment_status") {
+		const deployment = readPreviewDeployment(payload);
+		return {
+			ok: true,
+			event:
+				deployment === null
+					? {
+							kind: "ignored",
+							reason:
+								"deployment_status that is not a successful preview deployment with a URL",
+						}
+					: { kind: "preview_deployed", deployment },
 		};
 	}
 	return {

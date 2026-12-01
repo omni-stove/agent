@@ -11,6 +11,7 @@ import type {
 	GitHubOperations,
 	IssueRef,
 	IssueState,
+	MergedPullRequestRef,
 	OpenPullRequest,
 	PlannerQuestion,
 	PullRequestRef,
@@ -121,7 +122,9 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * in `issues` or a sub-issue not attached to it. `listBlockedBy` answers from `blockedBy` (keyed by the waiting
  * issue's `owner/name#number`, holding its blockers, each of which must be in `issues`) and
  * `listOpenPullRequestsClosing` from `openPulls` (keyed by the issue's `owner/name#number`); both throw a 404 for
- * an issue not in `issues`. `closeIssue` closes the held issue, if there is one. `pullRequestsOfCommit` answers
+ * an issue not in `issues`. `listMergedPullRequestsClosing` answers from `mergedPulls` (keyed by the issue's
+ * `owner/name#number`, holding each merged pull request with its `mergedAt`), and with an empty list for an
+ * issue not in it. `closeIssue` closes the held issue, if there is one. `pullRequestsOfCommit` answers
  * from `commitPulls` (keyed `owner/name@sha`, holding the open pull requests whose head is that commit), and
  * with an empty list for a commit not in it. `requestFix` only records the call.
  * `listOpenPullRequests` and `getOpenPullRequest` answer from `repoPulls` (keyed by `owner/name`, in GitHub's
@@ -142,6 +145,10 @@ export function fakeGitHubOperations() {
 	const commitPulls = new Map<
 		string,
 		Pick<PullRequestRef, "repo" | "number">[]
+	>();
+	const mergedPulls = new Map<
+		string,
+		Pick<MergedPullRequestRef, "repo" | "number" | "mergedAt">[]
 	>();
 	const repoPulls = new Map<string, OpenPullRequest[]>();
 	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
@@ -263,6 +270,15 @@ export function fakeGitHubOperations() {
 				url: `https://github.com/${ref.repo}/pull/${ref.number}`,
 			}));
 		},
+		async listMergedPullRequestsClosing(input) {
+			calls.push({ method: "listMergedPullRequestsClosing", input });
+			return (mergedPulls.get(`${input.repo}#${input.issue}`) ?? []).map(
+				(ref) => ({
+					...ref,
+					url: `https://github.com/${ref.repo}/pull/${ref.number}`,
+				}),
+			);
+		},
 		async removeSubIssue(input) {
 			calls.push({ method: "removeSubIssue", input });
 			const parent = `${input.repo}#${input.issue}`;
@@ -332,6 +348,7 @@ export function fakeGitHubOperations() {
 		pulls,
 		openPulls,
 		commitPulls,
+		mergedPulls,
 		repoPulls,
 	};
 }

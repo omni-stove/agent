@@ -22,6 +22,7 @@ import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
 import { type DigestReport, postOpenPullRequests } from "../pulls/digest";
 import { refixPullRequest } from "../pulls/refix";
+import { notifyStalledPullRequest } from "../pulls/stalled";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
@@ -31,6 +32,7 @@ import type {
 	Env,
 	IssueThreadLink,
 	Platform,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
@@ -101,7 +103,7 @@ type Bot = ReturnType<typeof createBot>;
  *
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
- * `status` for `GET /`, `postOpenPullRequests` from the Cron Trigger; and from a `ThreadAgent`, `postToThread` for
+ * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` from the Cron Trigger; and from a `ThreadAgent`, `postToThread` for
  * its reminders.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
@@ -175,6 +177,30 @@ export class IngressAgent extends Agent<Env> {
 		event: ThreadGitHubEvent,
 	): Promise<void> {
 		await this.#chatIngress().deliverGitHubEvent(issue, event);
+	}
+
+	/**
+	 * Tells the channels bound to the repo that CI Gate left a PR no thread follows for a person (see
+	 * {@link notifyStalledPullRequest}). The GitHub webhook calls it.
+	 *
+	 * @throws If the PR cannot be read, or no bound channel could be posted to.
+	 */
+	async notifyStalledPullRequest(
+		notice: StalledPullRequestNotice,
+	): Promise<void> {
+		const ingress = this.#chatIngress();
+		const outcome = await notifyStalledPullRequest(
+			{
+				github: gitHubClientFor(this.env),
+				users: userRegistryFor(this.env),
+				channels: validateChannelsConfig(channelsConfig).channels,
+				post: (channel, card) => ingress.postToChannel(channel, card),
+			},
+			notice,
+		);
+		console.log(
+			`stalled PR ${notice.repo}#${notice.prNumber} (run ${notice.runId}): ${JSON.stringify(outcome)}`,
+		);
 	}
 
 	/** Posts Markdown to the thread `threadId`; a `ThreadAgent` sends its reminders through this. */

@@ -230,6 +230,15 @@ export interface GitHubOperations {
 		issue: number;
 	}): Promise<PullRequestRef[]>;
 	/**
+	 * Returns the merged pull requests linked to issue `issue` as closing it (GitHub's "Development" links), with
+	 * when each was merged, oldest link first. They may be in other repos. Used to find when a request's work
+	 * first reached the default branch.
+	 */
+	listMergedPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<MergedPullRequestRef[]>;
+	/**
 	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
 	 * error; its close reason is then replaced.
 	 */
@@ -358,6 +367,12 @@ export interface PullRequestRef {
 	repo: RepoName;
 	number: number;
 	url: string;
+}
+
+/** A merged pull request, as read by {@link GitHubOperations.listMergedPullRequestsClosing}. */
+export interface MergedPullRequestRef extends PullRequestRef {
+	/** When it was merged, in Unix epoch milliseconds. */
+	mergedAt: number;
 }
 
 /**
@@ -1162,6 +1177,23 @@ export interface GitHubEventReceiver {
 		issue: IssueThreadLink,
 		event: ThreadGitHubEvent,
 	): Promise<void>;
+	/**
+	 * Tells the channels bound to `notice.repo` that CI Gate left a PR no thread follows for a person. Resolves
+	 * once it is told, or found not to need telling; a rejection makes the GitHub webhook answer 500.
+	 */
+	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
+}
+
+/**
+ * CI Gate's comment that run `runId` left PR `prNumber` of `repo` for a person, about a PR that closes no issue
+ * with a thread (one opened by hand, for example).
+ */
+export interface StalledPullRequestNotice {
+	repo: RepoName;
+	prNumber: number;
+	stall: PullRequestStall;
+	runId: string;
+	runUrl: string;
 }
 
 /** Where LLM tokens were spent: the agent's own conversation, or a workflow run on an issue. */

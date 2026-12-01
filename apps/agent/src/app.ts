@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import { chatPlatform } from "./chat/platforms";
 import { missingSecrets } from "./chat/platforms/types";
+import { botTeamId, slackRequestTeam } from "./chat/slack-team";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
@@ -16,6 +17,7 @@ import type { AgentStatus } from "./status";
 import type {
 	Env,
 	IssueThreadLink,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
 } from "./types";
@@ -45,6 +47,8 @@ export interface Ingress {
 		issue: IssueThreadLink,
 		event: ThreadGitHubEvent,
 	): Promise<void>;
+	/** Tells the channels bound to the repo that CI Gate left a PR no thread follows for a person. */
+	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -60,6 +64,8 @@ export interface AppDeps {
 	google?: GoogleOAuthDeps;
 	/** What the freee linking routes reach. Defaults to freee's token endpoint and API, and the clock. */
 	freee?: FreeeOAuthDeps;
+	/** Returns the workspace ID `SLACK_BOT_TOKEN` belongs to. Defaults to Slack's `auth.test` ({@link botTeamId}). */
+	slackTeam?: (env: Env) => Promise<string>;
 }
 
 /**
@@ -69,7 +75,8 @@ export interface AppDeps {
  *   Agent does not answer.
  * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API and Interactivity), passed to the
  *   ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a platform the
- *   agent does not talk on, 500 for one whose secrets are not all set.
+ *   agent does not talk on, 500 for one whose secrets are not all set. Slack's must also be sent from the
+ *   workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise).
  * - `GET /api/planner/references[/{id}]` ({@link plannerApi}) and `POST /webhooks/planner`
  *   ({@link plannerWebhook}), whose results go to the ingress Agent.
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
@@ -135,6 +142,9 @@ export function createApp(
 				async receiveGitHubEvent(issue, event) {
 					await (await ingressFor(env)).receiveGitHubEvent(issue, event);
 				},
+				async notifyStalledPullRequest(notice) {
+					await (await ingressFor(env)).notifyStalledPullRequest(notice);
+				},
 			}),
 			{ ledgerFor, githubFor: deps.githubFor },
 		),
@@ -168,6 +178,33 @@ export function createApp(
 		if (!verdict.ok) {
 			return c.json({ error: verdict.error }, verdict.status);
 		}
+		// The signature only proves the request came through this Slack app: were the app ever distributed to
+		// another workspace, that workspace's members would get answers built from this one's data. It lives here
+		// rather than in `verifyWebhook` because the workspace lookup is injected through `deps`.
+		if (platform.name === "slack") {
+			const team = slackRequestTeam(body, c.req.header("Content-Type"));
+			if (team.kind !== "verification") {
+				let expected: string;
+				try {
+					expected = await (deps.slackTeam ?? defaultSlackTeam)(c.env);
+				} catch (error) {
+					console.error(
+						"the bot token's workspace could not be looked up",
+						error,
+					);
+					return c.json(
+						{ error: "the Slack workspace could not be checked" },
+						500,
+					);
+				}
+				if (team.kind !== "team" || team.teamId !== expected) {
+					console.warn(
+						`refused a Slack request from workspace ${team.kind === "team" ? team.teamId : "(none)"}`,
+					);
+					return c.json({ error: "this workspace is not served" }, 403);
+				}
+			}
+		}
 		// The body was consumed above, so the adapter gets a copy with the same bytes and headers.
 		const forwarded = new Request(c.req.url, {
 			method: "POST",
@@ -186,4 +223,8 @@ export function createApp(
 	});
 
 	return app;
+}
+
+function defaultSlackTeam(env: Env): Promise<string> {
+	return botTeamId(env.SLACK_BOT_TOKEN);
 }

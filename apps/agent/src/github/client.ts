@@ -6,6 +6,7 @@ import type {
 	IssueRef,
 	IssueState,
 	LinkedIssue,
+	MergedPullRequestRef,
 	OpenPullRequest,
 	PullRequestRef,
 	RepoName,
@@ -493,6 +494,54 @@ export class GitHubClient implements GitHubOperations {
 		return pulls;
 	}
 
+	async listMergedPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<MergedPullRequestRef[]> {
+		const operation = `#${input.issue} を閉じた merge 済みの PR の取得`;
+		const [owner, name] = input.repo.split("/");
+		const pulls: MergedPullRequestRef[] = [];
+		let after: string | null = null;
+		do {
+			const data: ClosingPullRequestsData =
+				await this.#graphql<ClosingPullRequestsData>(input.repo, {
+					operation,
+					query: MERGED_CLOSING_PULL_REQUESTS_QUERY,
+					variables: {
+						owner,
+						name,
+						number: input.issue,
+						first: CLOSING_ISSUES_PAGE_SIZE,
+						after,
+					},
+				});
+			const references = data.repository?.issue?.closedByPullRequestsReferences;
+			if (references === undefined || references === null) {
+				throw new GitHubError(
+					operation,
+					`${operation}に失敗しました: Issue が見つかりません`,
+					404,
+					`POST /graphql → no issue ${input.repo}#${input.issue}`,
+				);
+			}
+			for (const node of references.nodes ?? []) {
+				const mergedAt = Date.parse(node?.mergedAt ?? "");
+				if (node?.state === "MERGED" && !Number.isNaN(mergedAt)) {
+					pulls.push({
+						repo: node.repository.nameWithOwner as RepoName,
+						number: node.number,
+						url: node.url,
+						mergedAt,
+					});
+				}
+			}
+			after = references.pageInfo.hasNextPage
+				? references.pageInfo.endCursor
+				: null;
+		} while (after !== null);
+		return pulls;
+	}
+
 	async closeIssue(input: {
 		repo: RepoName;
 		issue: number;
@@ -953,6 +1002,18 @@ const CLOSING_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $nu
   }
 }`;
 
+// `includeClosedPrs: true`, since a merged pull request is no longer open.
+const MERGED_CLOSING_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      closedByPullRequestsReferences(first: $first, after: $after, includeClosedPrs: true) {
+        nodes { number url state mergedAt repository { nameWithOwner } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
+
 interface ClosingPullRequestsData {
 	repository: {
 		issue: {
@@ -962,6 +1023,8 @@ interface ClosingPullRequestsData {
 							number: number;
 							url: string;
 							state: "OPEN" | "CLOSED" | "MERGED";
+							/** Asked only by the merged pull requests' query. */
+							mergedAt?: string | null;
 							repository: { nameWithOwner: string };
 					  } | null)[]
 					| null;

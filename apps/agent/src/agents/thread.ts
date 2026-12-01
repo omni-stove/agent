@@ -137,7 +137,8 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	/**
-	 * A reminder's scheduled callback: posts the reminder about `target` to the thread if it is still due (see
+	 * A reminder's scheduled callback: posts the reminder about `target` to the thread if it is still due, or
+	 * schedules it again for when the requester is back from an absence their calendar shows (see
 	 * {@link ThreadSession.remind}). A failed post throws, so that the schedule retries it; it is counted only
 	 * once posted.
 	 */
@@ -152,6 +153,10 @@ export class ThreadAgent extends Agent<Env> {
 		if (outcome.kind === "skipped") {
 			console.info(
 				`reminder about ${JSON.stringify(target)} in ${this.name}: skipped (${outcome.reason})`,
+			);
+		} else if (outcome.kind === "deferred") {
+			console.info(
+				`reminder about ${JSON.stringify(target)} in ${this.name}: deferred to ${new Date(outcome.until).toISOString()}, the requester being away`,
 			);
 		}
 	}

@@ -304,6 +304,15 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK ((calendar_state = 'added') = (calendar_event_id IS NOT NULL))
 		)`,
 	],
+	[
+		// A card's reminders are each scheduled apart, so without a row per card every one of them that wakes during
+		// the requester's absence would be pushed back again.
+		`CREATE TABLE reminder_deferrals (
+			card TEXT PRIMARY KEY CHECK (card <> ''),
+			deferred_to INTEGER NOT NULL,
+			deferred_at INTEGER NOT NULL
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -345,6 +354,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `bookings`: one row per booking errand prepared in the thread — errand's booking ID, who asked, the chat
  *   message ID of its card, the status (see `BookingStatus`), what the card shows, and, once booked, the booking
  *   number and what came of the confirmation mail and the calendar event.
+ * - `reminder_deferrals`: the cards whose reminder was pushed back because the requester was away, one per card
+ *   (`questions:<request ID>:<card message ID>` or `decision:<decision ID>`), and until when.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

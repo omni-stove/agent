@@ -13,6 +13,8 @@ import type {
 	GitHubEventReceiver,
 	IssueRef,
 	IssueThreadLink,
+	PullRequestRef,
+	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
 } from "../types";
@@ -28,9 +30,12 @@ const REPO = { full_name: "omni-stove/agent" };
 let env: Env;
 let sqlite: DatabaseSync;
 let events: { issue: IssueThreadLink; event: ThreadGitHubEvent }[];
+let notices: StalledPullRequestNotice[];
 let results: { issue: IssueThreadLink; envelope: WorkflowResultEnvelope }[];
 let receiver: GitHubEventReceiver;
 let closing: Record<number, IssueRef[]>;
+/** The open PRs whose head is each commit, keyed by its SHA. */
+let commitPulls: Record<string, PullRequestRef[]>;
 let github: AppGitHub;
 let deliveries: number;
 
@@ -44,6 +49,7 @@ function reset() {
 		AGENT_WEBHOOK_SECRET: AGENT_SECRET,
 	} as unknown as Env;
 	events = [];
+	notices = [];
 	results = [];
 	sqlite
 		.prepare(
@@ -64,10 +70,15 @@ beforeEach(() => {
 		receiveGitHubEvent: async (issue, event) => {
 			events.push({ issue, event });
 		},
+		notifyStalledPullRequest: async (notice) => {
+			notices.push(notice);
+		},
 	};
 	closing = {};
+	commitPulls = {};
 	github = {
 		listClosingIssues: async ({ pull }) => closing[pull] ?? [],
+		pullRequestsOfCommit: async (_repo, sha) => commitPulls[sha] ?? [],
 		appBotLogin: async () => BOT,
 	};
 });
@@ -153,6 +164,20 @@ function comment(input: {
 			body: input.body,
 			user: { login: "github-actions[bot]", type: input.userType ?? "Bot" },
 		},
+		repository: REPO,
+	};
+}
+
+/** A `deployment_status` payload of a successful preview deployment of commit `sha`. */
+function deploymentStatus(sha: string) {
+	return {
+		action: "created",
+		deployment_status: {
+			state: "success",
+			environment: "Preview",
+			environment_url: "https://pr-7.preview.example.com",
+		},
+		deployment: { sha, environment: "Preview" },
 		repository: REPO,
 	};
 }
@@ -480,6 +505,74 @@ describe("POST /webhooks/github", () => {
 		expect(events).toEqual([]);
 	});
 
+	it("preview の deployment_status は、その commit を head に持つ PR が閉じる Issue ごとに preview_ready として渡す", async () => {
+		const sha = "a".repeat(40);
+		commitPulls[sha] = [
+			{
+				repo: "omni-stove/agent",
+				number: 7,
+				url: "https://github.com/omni-stove/agent/pull/7",
+			},
+		];
+		closing[7] = [
+			{
+				repo: "omni-stove/agent",
+				number: 4,
+				url: "https://github.com/omni-stove/agent/issues/4",
+			},
+			{
+				repo: "omni-stove/agent",
+				number: 99,
+				url: "https://github.com/omni-stove/agent/issues/99",
+			},
+		];
+		const res = await post("deployment_status", deploymentStatus(sha), {
+			delivery: "d-preview",
+		});
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "preview_ready",
+					deliveryId: "d-preview",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					prNumber: 7,
+					prUrl: "https://github.com/omni-stove/agent/pull/7",
+					sha,
+					environmentUrl: "https://pr-7.preview.example.com/",
+				},
+			},
+		]);
+	});
+
+	it("本番や失敗の deployment_status、スレッドのある Issue を閉じる PR が無い commit は無視する", async () => {
+		const sha = "b".repeat(40);
+		const production = deploymentStatus(sha);
+		production.deployment.environment = "Production";
+		const failed = deploymentStatus(sha);
+		failed.deployment_status.state = "failure";
+		for (const payload of [production, failed, deploymentStatus(sha)]) {
+			expect(await (await post("deployment_status", payload)).json()).toEqual({
+				status: "ignored",
+			});
+		}
+		expect(events).toEqual([]);
+	});
+
+	it("deployment の PR を GitHub で引けなければ 500 を返す", async () => {
+		github.pullRequestsOfCommit = async () => {
+			throw new Error("GitHub is down");
+		};
+		const res = await post(
+			"deployment_status",
+			deploymentStatus("c".repeat(40)),
+		);
+		expect(res.status).toBe(500);
+		expect(events).toEqual([]);
+	});
+
 	it("worker が何も変更しなかったという bot のコメントは、Issue のスレッドに worker_no_change として渡す", async () => {
 		const res = await post(
 			"issue_comment",
@@ -540,6 +633,63 @@ describe("POST /webhooks/github", () => {
 				},
 			},
 		]);
+	});
+
+	it("スレッドのある Issue を閉じない PR を CI Gate が止めたら、チャンネルへの通知に渡し、同じ run の編集や再送では渡さない", async () => {
+		const stalled = (run: number) =>
+			comment({
+				number: 9,
+				onPullRequest: true,
+				action: "edited",
+				body: `<!-- agent-fix-giveup -->\n自動修正を打ち切った。\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/${run}`,
+			});
+		expect(await (await post("issue_comment", stalled(70))).json()).toEqual({
+			status: "delivered",
+		});
+		expect(await (await post("issue_comment", stalled(70))).json()).toEqual({
+			status: "ignored",
+		});
+		expect(await (await post("issue_comment", stalled(71))).json()).toEqual({
+			status: "delivered",
+		});
+		expect(events).toEqual([]);
+		expect(notices).toEqual([
+			{
+				repo: "omni-stove/agent",
+				prNumber: 9,
+				stall: "fix_gave_up",
+				runId: "70",
+				runUrl: "https://github.com/omni-stove/agent/actions/runs/70",
+			},
+			{
+				repo: "omni-stove/agent",
+				prNumber: 9,
+				stall: "fix_gave_up",
+				runId: "71",
+				runUrl: "https://github.com/omni-stove/agent/actions/runs/71",
+			},
+		]);
+	});
+
+	it("チャンネルへの通知に失敗したら 500 を返し、送り直せば通知する", async () => {
+		const stalled = comment({
+			number: 9,
+			onPullRequest: true,
+			body: "<!-- agent-fix-conflict -->\n解消できなかった。\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/80",
+		});
+		const notify = receiver.notifyStalledPullRequest;
+		receiver = {
+			...receiver,
+			notifyStalledPullRequest: async () => {
+				throw new Error("slack is down");
+			},
+		};
+		expect((await post("issue_comment", stalled)).status).toBe(500);
+		receiver = { ...receiver, notifyStalledPullRequest: notify };
+		expect(await (await post("issue_comment", stalled)).json()).toEqual({
+			status: "delivered",
+		});
+		expect(notices.map((notice) => notice.runId)).toEqual(["80"]);
 	});
 
 	it("人のコメント、他の文面のコメント、スレッドの無い Issue へのコメントは無視する", async () => {
@@ -625,13 +775,14 @@ describe("POST /webhooks/github", () => {
 	it("スレッドが受け取れなければ 500 を返し、送り直しても run は1行のまま", async () => {
 		await post("issues", labeled());
 		receiver = {
+			...receiver,
 			receiveGitHubEvent: async () => {
 				throw new Error("agent is down");
 			},
 		};
 		const completed = workflowRun("completed");
 		expect((await post("workflow_run", completed)).status).toBe(500);
-		receiver = { receiveGitHubEvent: async () => {} };
+		receiver = { ...receiver, receiveGitHubEvent: async () => {} };
 		expect((await post("workflow_run", completed)).status).toBe(200);
 		expect(statuses()).toEqual(["finished"]);
 	});

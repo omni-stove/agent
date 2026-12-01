@@ -1,7 +1,9 @@
 import type { SqlRun } from "../agents/thread-schema";
+import type { BusyInterval } from "../google/calendar";
 import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
 import type {
+	ChatUser,
 	DecisionLog,
 	DecisionRecord,
 	JsonValue,
@@ -9,6 +11,7 @@ import type {
 	RequestEventLog,
 	RequestRecord,
 } from "../types";
+import { type AbsenceJudgement, absenceWindow, judgeAbsence } from "./absence";
 import { messageLink } from "./link";
 import { MAX_REMINDERS, reminderTimes } from "./schedule";
 
@@ -59,10 +62,30 @@ export type ReminderSkip =
 	| "stale"
 	| "unlinkable";
 
-/** What {@link Reminders.remind} did. */
+/**
+ * What {@link Reminders.remind} did. `deferred`: the requester is away when it was due, so it was scheduled again
+ * for `until` (Unix epoch milliseconds), when they are back, and not sent now.
+ */
 export type ReminderOutcome =
 	| { kind: "sent"; markdown: string }
-	| { kind: "skipped"; reason: ReminderSkip };
+	| { kind: "skipped"; reason: ReminderSkip }
+	| { kind: "deferred"; until: number };
+
+/** What {@link Reminders} needs to hold a card's reminder back while its requester is away. */
+export interface ReminderAbsence {
+	/**
+	 * Reads the requester's busy intervals (see `GoogleCalendar.busyIntervals`): `null` when they have no Google
+	 * link that reads free/busy.
+	 */
+	calendar: {
+		busyIntervals(
+			user: ChatUser,
+			range: { from: number; to: number },
+		): Promise<BusyInterval[] | null>;
+	};
+	/** Schedules a reminder on the thread Agent, as `planReminders`' are. */
+	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
+}
 
 /** The part of the thread's {@link DecisionLog} that {@link Reminders} uses. */
 export type ReminderDecisions = Pick<
@@ -129,6 +152,11 @@ export function postponedReminder(
  * A postponement's reminder sends one message covering every card of the request that is due, counts one
  * reminder for each, and lifts the pause.
  *
+ * With `absence`, a card's reminder first reads the requester's calendar (see `judgeAbsence`). When they are
+ * away on the day it is due, it is scheduled again for the morning they are back and not sent, once per card: a
+ * later reminder of the same card is sent even while they are away. When they are away for days from today, the
+ * reminder sent ends with a suggestion to hand the request over. A calendar that cannot be read changes nothing.
+ *
  * Built by the thread session over the thread's SQLite; `threadId` is the Agent's name.
  */
 export class Reminders {
@@ -137,13 +165,14 @@ export class Reminders {
 	readonly #decisions: ReminderDecisions;
 	readonly #threadId: string;
 	readonly #events: RequestEventLog;
+	readonly #absence: ReminderAbsence | null;
 	readonly #now: () => number;
 
 	/**
 	 * @param deps `run` is the thread's SQLite (already migrated), `store` the requests over it, `decisions`
 	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, `events`
-	 *   where each reminder sent is recorded (`reminder_sent`), and `now` Unix epoch milliseconds (defaults to
-	 *   `Date.now`).
+	 *   where each reminder sent is recorded (`reminder_sent`), `absence` how to tell the requester is away (none
+	 *   is told without it), and `now` Unix epoch milliseconds (defaults to `Date.now`).
 	 */
 	constructor(deps: {
 		run: SqlRun;
@@ -151,6 +180,7 @@ export class Reminders {
 		decisions: ReminderDecisions;
 		threadId: string;
 		events: RequestEventLog;
+		absence?: ReminderAbsence;
 		now?: () => number;
 	}) {
 		this.#run = deps.run;
@@ -158,6 +188,7 @@ export class Reminders {
 		this.#decisions = deps.decisions;
 		this.#threadId = deps.threadId;
 		this.#events = deps.events;
+		this.#absence = deps.absence ?? null;
 		this.#now = deps.now ?? Date.now;
 	}
 
@@ -180,10 +211,75 @@ export class Reminders {
 		if ("skipped" in due) {
 			return { kind: "skipped", reason: due.skipped };
 		}
-		await post(due.markdown);
+		const away = await this.#awayOf(
+			due.request.requestedBy,
+			target.dueAt ?? this.#now(),
+		);
+		if (
+			away?.postponeTo != null &&
+			(await this.#defer(target, away.postponeTo))
+		) {
+			return { kind: "deferred", until: away.postponeTo };
+		}
+		const markdown =
+			away?.handover == null
+				? due.markdown
+				: `${due.markdown}\n${away.handover}`;
+		await post(markdown);
 		this.#noteSent(target);
 		await this.#recordSent(due.request, due.detail);
-		return { kind: "sent", markdown: due.markdown };
+		return { kind: "sent", markdown };
+	}
+
+	/** Judges whether `requester` is away around `dueAt`; `null` without `absence` or a calendar to read. */
+	async #awayOf(
+		requester: ChatUser,
+		dueAt: number,
+	): Promise<AbsenceJudgement | null> {
+		if (this.#absence === null) {
+			return null;
+		}
+		const now = this.#now();
+		let busy: BusyInterval[] | null;
+		try {
+			busy = await this.#absence.calendar.busyIntervals(
+				requester,
+				absenceWindow(dueAt, now),
+			);
+		} catch (error) {
+			console.warn(
+				`could not read the calendar of ${requester.platform}:${requester.userId}; reminding as usual`,
+				error,
+			);
+			return null;
+		}
+		return busy === null ? null : judgeAbsence({ busy, dueAt, now });
+	}
+
+	/**
+	 * Schedules `card`'s reminder again at `until` unless the card was deferred before, and records it.
+	 *
+	 * @returns Whether it was deferred.
+	 */
+	async #defer(card: ReminderCard, until: number): Promise<boolean> {
+		const key = deferralKey(card);
+		if (
+			this.#absence === null ||
+			this.#run("SELECT 1 FROM reminder_deferrals WHERE card = ?", key).length >
+				0
+		) {
+			return false;
+		}
+		// Scheduled before it is recorded: a failure then leaves the card deferrable, and the schedule's retry
+		// tries again.
+		await this.#absence.schedule(new Date(until), { ...card, dueAt: until });
+		this.#run(
+			"INSERT INTO reminder_deferrals (card, deferred_to, deferred_at) VALUES (?, ?, ?) ON CONFLICT (card) DO NOTHING",
+			key,
+			until,
+			this.#now(),
+		);
+		return true;
 	}
 
 	async #remindPostponed(
@@ -367,6 +463,13 @@ export class Reminders {
 			markdown: decisionText(request, decision, waiting, link),
 		};
 	}
+}
+
+/** The `reminder_deferrals` key of `card`. */
+function deferralKey(card: ReminderCard): string {
+	return card.kind === "questions"
+		? `questions:${card.requestId}:${card.cardMessageId}`
+		: `decision:${card.decisionId}`;
 }
 
 function decisionText(
