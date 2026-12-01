@@ -41,19 +41,18 @@ export interface FoundRestaurant {
 }
 
 /**
- * What `search_restaurants` returns to the model: the shops that match (possibly none). `reply` lists the first
- * {@link LISTED_SHOPS} and ends with Hot Pepper's credit, as its guideline requires. `total_shops` counts every
- * shop Hot Pepper found, beyond those in `shops`.
+ * What `search_restaurants` returns to the model: the shops that match (possibly none). The model writes the
+ * list, choosing by budget, and ends it with `credit`, as Hot Pepper's guideline requires. `total_shops` counts
+ * every shop Hot Pepper found, beyond those in `shops`.
  */
 export interface SearchRestaurantsOutput {
 	status: "found";
-	reply: string;
+	credit: string;
 	shops: FoundRestaurant[];
 	total_shops: number;
 }
 
 const SHOPS = 10;
-const LISTED_SHOPS = 5;
 const DEFAULT_RADIUS_M: SearchRadius = 1000;
 
 /**
@@ -76,6 +75,7 @@ export function searchRestaurantsTool(deps: {
 			"Look up restaurants in Japan on Hot Pepper Gourmet (ホットペッパーグルメ) by words and/or a point with a",
 			"radius, when the user asks for somewhere to eat. It does not know which slots are free. Each shop's `url`",
 			"is its Hot Pepper page, where the user books it themselves; never pass it to search_booking_slots.",
+				"It cannot filter by budget: choose the shops by each shop's budget yourself, and end the list with `credit`.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -145,26 +145,12 @@ export function searchRestaurantsTool(deps: {
 			const shops = result.shops.map(foundShop);
 			return {
 				status: "found",
-				reply: shopsReply(shops),
+				credit: HOTPEPPER_CREDIT,
 				shops,
 				total_shops: result.available,
 			};
 		},
 	};
-}
-
-/** Lists the first {@link LISTED_SHOPS} of `shops` with their Hot Pepper page, and Hot Pepper's credit. */
-function shopsReply(shops: readonly FoundRestaurant[]): string {
-	const lines = shops.slice(0, LISTED_SHOPS).map((shop) => {
-		const genre = shop.genre === null ? "" : `（${shop.genre}）`;
-		const budget = shop.budget_average ?? shop.budget;
-		return `- **${shop.name}**${genre}${budget === null ? "" : ` 予算 ${budget}`} [ホットペッパー](${shop.url})`;
-	});
-	const body =
-		lines.length === 0
-			? "条件に合う店は見つかりませんでした。場所や条件を変えて探せます"
-			: lines.join("\n");
-	return `${body}\n${HOTPEPPER_CREDIT}`;
 }
 
 /** Turns a failed search into what the user can do about it. */
