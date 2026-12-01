@@ -1,18 +1,33 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
 
-Walk the user through only the services whose keys are unset. `<origin>` is the Worker's origin.
+Walk the user through only the services whose keys are unset. `<origin>` is the Worker's origin. Teams and Discord are optional: set up only the platforms the user talks on, each with all of its keys; `local.sh` prints their keys only for a platform that has some of them set.
 
 Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
 - Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read` and `files:read`.
+
+Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD`, optional `TEAMS_APP_TENANT_ID` / `TEAMS_SERVICE_URL`)
+
+- An Azure Bot, made with the Teams CLI (`teams app create`) or in the Azure Portal, with the messaging endpoint `<origin>/webhooks/teams`. Made in the Portal, add the Microsoft Teams channel to it.
+- `TEAMS_APP_ID` is its Microsoft App ID and `TEAMS_APP_PASSWORD` a client secret of that app. For a SingleTenant bot, set `TEAMS_APP_TENANT_ID` to its tenant ID; leave it unset for a MultiTenant one.
+- Set `TEAMS_SERVICE_URL` only if the default `https://smba.trafficmanager.net/teams/` does not reach the tenant's Teams.
+- Install the app in each team the agent talks in. Bind each standard channel in `apps/agent/config/channels.json` by its ID, which is the `19:…@thread.tacv2` part of the channel's 「チャンネルへのリンクを取得」 link, URL-decoded: `{ "platform": "teams", "channelId": "19:…@thread.tacv2", "repo": "owner/name" }`. Private and shared channels are refused.
+- Files attached in channels cannot be read.
+
+Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID`)
+
+- An application with a bot, made in the Discord Developer Portal. On its Bot page, turn on Message Content Intent and reset the token for `DISCORD_BOT_TOKEN`; its General Information page shows `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`.
+- Interactions Endpoint URL `<origin>/webhooks/discord`. Discord checks it with a signed request on saving, so the Worker must already have the Discord secrets.
+- Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
+- With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID` and 「チャンネルIDをコピー」 the ID to bind each channel by in `apps/agent/config/channels.json`: `{ "platform": "discord", "channelId": "<channel ID>", "repo": "owner/name" }`.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 
