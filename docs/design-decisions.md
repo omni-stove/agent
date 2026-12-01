@@ -16,7 +16,8 @@
 ## 止まった Issue と PR
 
 - **worker や CI Gate に結果を送らせて知るのを待たない。** 何も変更しなかった worker も、自動修正を諦めた CI Gate も Issue や PR に決まった文面でコメントするので、App が受け取る `issue_comment` から読む。上流の workflow を変えずに済む
-- **止まった PR の修正のやり直しに worker を使わない。** worker は base から作り直して PR のブランチをマージするので、base とのコンフリクトをそのまま持ち込む。空のコミットを積んで CI Gate の自動修正と解消を走らせ直す。自動修正の連続回数も、`[agent-fix]` 以外のコミットで数え直しになる
+- **止まった PR の修正のやり直しに worker を使わない。** worker は base から作り直して PR のブランチをマージするので、base とのコンフリクトをそのまま持ち込む。repo の `fix-request.yml`（omni-stove/.github の install.sh `--fix` が入れる）を dispatch し、CI Gate と同じ自動修正に base とのコンフリクトの解消から頼む
+- **止まった PR の修正のやり直しに空のコミットを積まない。** コンフリクトしている PR では GitHub が `pull_request` の workflow を起動しないので、push しても CI Gate の自動修正も解消も始まらない。実行中かどうかは head のコミットでは分からないので、`fix-request.yml` の run の名前（`fix-request #<PR 番号>`）で見分ける
 
 ## チャット
 

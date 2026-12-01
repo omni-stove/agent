@@ -727,7 +727,7 @@ describe("CI Gate が止めた PR", () => {
 		},
 	);
 
-	it("「修正をやり直す」を押すと、PR に決めたことを書いて空のコミットを積み、ラベルは触らない", async () => {
+	it("「修正をやり直す」を押すと、PR に決めたことを書いて fix-request.yml に修正を頼み、ラベルは触らない", async () => {
 		const { desk, calls, store } = setup();
 		await desk.ask(child, workerResult({ needs_decision: undefined }));
 		const recorded = await askedFromEvent(desk, stalled("conflict"));
@@ -736,20 +736,21 @@ describe("CI Gate が止めた PR", () => {
 			buttonLabelled(decisionCard(recorded), "修正をやり直す"),
 			alice,
 		);
-		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+		expect(methods(calls)).toEqual(["commentOnIssue", "requestFix"]);
 		expect(calls[0]?.input).toMatchObject({ issue: 7 });
 		expect(calls[1]?.input).toEqual({
 			repo: "omni-stove/agent",
 			pull: 7,
-			message: "[agent-refix] 自動修正をやり直す",
+			request:
+				"base とのコンフリクトがあれば解消し、CI の失敗と未解決のレビュー指摘が残っていれば直す。",
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを PR #7 に書き、空のコミットを積んで自動修正をやり直させました",
+			"決めたことを PR #7 に書き、自動修正をやり直させました",
 		);
 	});
 
-	it("自由入力の指示も PR に書いて、自動修正をやり直させる", async () => {
+	it("自由入力の指示は PR に書き、修正の依頼にも添える", async () => {
 		const { desk, calls } = setup();
 		await desk.ask(child, workerResult({ needs_decision: undefined }));
 		const recorded = await askedFromEvent(desk, stalled());
@@ -758,11 +759,14 @@ describe("CI Gate が止めた PR", () => {
 			answer: { kind: "text", text: "lint の設定は変えずに直して" },
 			user: alice,
 		});
-		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+		expect(methods(calls)).toEqual(["commentOnIssue", "requestFix"]);
 		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain(
 			"自動修正とコンフリクトの解消をやり直してください。",
 		);
+		const request = (calls[1]?.input as { request: string } | undefined)
+			?.request;
+		expect(request).toMatch(/直し方の指示:\nlint の設定は変えずに直して$/);
 	});
 
 	it("「手元で引き取る」を押すと、worker のラベルを外すだけにする", async () => {
@@ -795,7 +799,7 @@ describe("CI Gate が止めた PR", () => {
 		expect(store.open()).toHaveLength(1);
 	});
 
-	it("空のコミットを積めなければ「送り直す」を出し、送り直すとコメントを重ねずに積み直す", async () => {
+	it("修正を頼めなければ「送り直す」を出し、送り直すとコメントを重ねずに頼み直す", async () => {
 		const { desk, calls, store, github, run } = setup();
 		let failures = 1;
 		const flaky = new DecisionDesk({
@@ -806,11 +810,11 @@ describe("CI Gate が止めた PR", () => {
 			threadId: THREAD_ID,
 			github: {
 				...github,
-				async pushEmptyCommit(input) {
+				async requestFix(input) {
 					if (failures-- > 0) {
 						throw forbidden();
 					}
-					return github.pushEmptyCommit(input);
+					return github.requestFix(input);
 				},
 			},
 		});
@@ -827,7 +831,7 @@ describe("CI Gate が止めた PR", () => {
 		);
 		const resent = await flaky.resend({ decisionId: recorded.id, user: alice });
 		expect(resent.kind).toBe("resumed");
-		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+		expect(methods(calls)).toEqual(["commentOnIssue", "requestFix"]);
 	});
 });
 

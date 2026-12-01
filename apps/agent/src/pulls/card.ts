@@ -48,7 +48,7 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 	if (refixable.length > 0) {
 		children.push(
 			CardText(
-				"「修正をやり直す」を押すと PR に空のコミットを積み、CI と自動修正（コンフリクトの解消を含む）を走らせ直します",
+				"「修正をやり直す」を押すと、自動修正（コンフリクトの解消を含む）を走らせ直します",
 			),
 			Actions(
 				refixable.map((pull) => {
