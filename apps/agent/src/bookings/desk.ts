@@ -430,6 +430,24 @@ export class BookingDesk {
 				if (result.booking.status === "confirming") {
 					return updated(this.#store.current(id) ?? booking);
 				}
+				if (result.booking.status === "cancelled") {
+					return updated(this.#store.settle(id, { status: "cancelled" }));
+				}
+				// Booking carries no handoff reason, so a handed-off booking is settled as failed with errand's own reason.
+				if (
+					result.booking.status === "failed" ||
+					result.booking.status === "handed_off"
+				) {
+					return updated(
+						this.#store.settle(id, {
+							status: "failed",
+							reason:
+								result.booking.reason ??
+								"予約サイトでの操作が完了しなかったため、予約していません",
+							screenshotUrl: null,
+						}),
+					);
+				}
 				return this.#settleKnown(booking, result.booking);
 			case "handoff":
 				return updated(
