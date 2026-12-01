@@ -56,13 +56,13 @@ export class HandoverStore {
 			now,
 			input.completed ? now : null,
 		);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/** Returns the handover, or `null` if the thread has none with this ID. */
 	find(id: number): HandoverRecord | null {
 		const [row] = this.#run("SELECT * FROM handovers WHERE id = ?", id);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/**
@@ -75,7 +75,7 @@ export class HandoverStore {
 			repo,
 			parentIssueNumber,
 		);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/**
@@ -93,7 +93,7 @@ export class HandoverStore {
 			user.userId,
 			id,
 		);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/** Moves a `closing` handover back to `offered` after closing the issues failed, so it can be pressed again. */
@@ -104,7 +104,7 @@ export class HandoverStore {
 			RETURNING *`,
 			id,
 		);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/** Moves a `closing` handover to `completed` once its issues are closed. */
@@ -116,7 +116,7 @@ export class HandoverStore {
 			this.#now(),
 			id,
 		);
-		return row === undefined ? null : toHandover(row);
+		return row === undefined ? null : this.#toHandover(row);
 	}
 
 	/** Remembers `messageId` as the handover's card. Call it after posting the card. */
@@ -127,9 +127,28 @@ export class HandoverStore {
 			id,
 		);
 	}
+
+	// Read apart rather than joined into each statement, since most of them return the row they wrote.
+	#toHandover(row: Row): HandoverRecord {
+		const [request] = this.#run(
+			`SELECT requested_by_platform, requested_by_user_id FROM requests
+			WHERE repo = ? COLLATE NOCASE AND issue_number = ?
+			ORDER BY id DESC LIMIT 1`,
+			row.repo ?? null,
+			row.parent_issue_number ?? null,
+		);
+		const requestedBy: ChatUser | null =
+			request === undefined
+				? null
+				: {
+						platform: String(request.requested_by_platform) as Platform,
+						userId: String(request.requested_by_user_id),
+					};
+		return toHandover(row, requestedBy);
+	}
 }
 
-function toHandover(row: Row): HandoverRecord {
+function toHandover(row: Row, requestedBy: ChatUser | null): HandoverRecord {
 	const completedBy: ChatUser | null =
 		row.completed_by_platform === null
 			? null
@@ -148,6 +167,7 @@ function toHandover(row: Row): HandoverRecord {
 		cardMessageId:
 			row.card_message_id === null ? null : String(row.card_message_id),
 		completedBy,
+		requestedBy,
 		completedAt: row.completed_at === null ? null : Number(row.completed_at),
 	};
 }

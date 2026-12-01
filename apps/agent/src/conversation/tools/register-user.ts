@@ -1,5 +1,6 @@
 import type { ConversationTool, UserRegistry } from "../../types";
 import { registerUser } from "../../users/access";
+import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
 /** The input of `register_user`, as the model sends it. */
@@ -14,19 +15,6 @@ export interface RegisterUserOutput {
 	github_login: string;
 	/** The login the user had before, or `null` if they were not registered. */
 	previous_login: string | null;
-}
-
-// Slack sends a mention as <@U012AB3CD> or <@U012AB3CD|name>; the model may pass it on as is.
-const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
-
-/**
- * Reads the user ID a model passed to a tool: a bare ID, `@ID`, or a Slack mention (`<@ID>` / `<@ID|name>`).
- *
- * @returns The ID, or `""` if `value` is not a string; the caller validates it.
- */
-export function mentionedUserId(value: unknown): string {
-	const raw = typeof value === "string" ? value.trim() : "";
-	return MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
 }
 
 /**

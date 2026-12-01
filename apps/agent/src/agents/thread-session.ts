@@ -32,6 +32,7 @@ import { D1ReferenceLedger } from "../references/ledger";
 import { referenceReaderFor } from "../references/reader";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
+	type ReminderCard,
 	type ReminderOutcome,
 	Reminders,
 	type ReminderTarget,
@@ -203,7 +204,7 @@ export class ThreadSession {
 	 * @returns The card to schedule reminders about (see `planReminders`), or `null` when the request is not
 	 *   waiting for answers (they were all given at once, e.g. by a requester who left everything to the agent).
 	 */
-	rememberCard(requestId: number, messageId: string): ReminderTarget | null {
+	rememberCard(requestId: number, messageId: string): ReminderCard | null {
 		this.#store.rememberCard(requestId, messageId);
 		return this.#store.request(requestId)?.status === "waiting"
 			? { kind: "questions", requestId, cardMessageId: messageId }
@@ -218,7 +219,7 @@ export class ThreadSession {
 	rememberDecisionCard(
 		decisionId: number,
 		messageId: string,
-	): ReminderTarget | null {
+	): ReminderCard | null {
 		this.#decisionDesk().rememberCard(decisionId, messageId);
 		return this.#decisions.find(decisionId)?.answer === null
 			? { kind: "decision", decisionId }
@@ -232,7 +233,7 @@ export class ThreadSession {
 
 	/**
 	 * Sends the reminder about `target` if it is still due (see `Reminders.remind`). Called when a reminder
-	 * scheduled for a card wakes up.
+	 * scheduled for a card, or for the end of a postponement, wakes up.
 	 *
 	 * @param post Posts Markdown to the thread.
 	 * @throws What `post` throws; the reminder is then not counted.
@@ -246,6 +247,7 @@ export class ThreadSession {
 			store: this.#store,
 			decisions: this.#decisions,
 			threadId: this.#deps.threadId,
+			now: this.#deps.now,
 		}).remind(target, post);
 	}
 

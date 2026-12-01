@@ -1,4 +1,5 @@
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 // JST has no daylight saving time, so a fixed offset is exact and no time zone database is needed.
 const JST_OFFSET_MS = 9 * HOUR_MS;
@@ -56,6 +57,60 @@ export function reminderTimes(postedAt: number): Date[] {
 		times.push(at);
 	}
 	return times.map((at) => new Date(at));
+}
+
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_TIME =
+	/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?$/;
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"] as const;
+
+/**
+ * Reads a time a user gave, as the conversation model wrote it down.
+ *
+ * @param text `YYYY-MM-DD`, taken as the opening of that day (9:00 JST), or `YYYY-MM-DDTHH:MM[:SS]` with an
+ *   optional `Z` or `±HH:MM` offset, taken as JST without one.
+ * @returns Unix epoch milliseconds, or `null` if `text` is in neither form or names a date that does not exist.
+ */
+export function parseJstTime(text: string): number | null {
+	const trimmed = text.trim();
+	const date = DATE_ONLY.exec(trimmed);
+	const time = date === null ? DATE_TIME.exec(trimmed) : null;
+	const fields = date ?? time;
+	if (fields === null) {
+		return null;
+	}
+	const year = Number(fields[1]);
+	const month = Number(fields[2]);
+	const day = Number(fields[3]);
+	const hour = time === null ? OPEN_HOUR : Number(time[4]);
+	const minute = time === null ? 0 : Number(time[5]);
+	const second = time?.[6] === undefined ? 0 : Number(time[6]);
+	if (hour > 23 || minute > 59 || second > 59) {
+		return null;
+	}
+	const local = Date.UTC(year, month - 1, day, hour, minute, second);
+	const check = new Date(local);
+	if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+		return null;
+	}
+	const zone = time?.[7];
+	if (zone === undefined) {
+		return local - JST_OFFSET_MS;
+	}
+	if (zone === "Z") {
+		return local;
+	}
+	const sign = zone.startsWith("-") ? -1 : 1;
+	const hours = Number(zone.slice(1, 3));
+	const minutes = Number(zone.slice(4, 6));
+	return local - sign * (hours * HOUR_MS + minutes * MINUTE_MS);
+}
+
+/** Writes `at` (Unix epoch milliseconds) as JST for the thread, e.g. 「2026年12月8日(火) 9:00」. */
+export function jstLabel(at: number): string {
+	const local = new Date(at + JST_OFFSET_MS);
+	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
+	return `${local.getUTCFullYear()}年${local.getUTCMonth() + 1}月${local.getUTCDate()}日(${WEEKDAYS[local.getUTCDay()]}) ${local.getUTCHours()}:${minutes}`;
 }
 
 /** Returns 9:00 JST of the first weekday after the JST day that contains `at`. */

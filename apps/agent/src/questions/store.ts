@@ -7,6 +7,7 @@ import type {
 	QuestionAnswer,
 	QuestionLog,
 	QuestionRecord,
+	ReminderPause,
 	RepoName,
 	RequestRecord,
 	RequestStatus,
@@ -82,6 +83,90 @@ export class ThreadStore implements QuestionLog {
 			issueNumber,
 		);
 		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
+	 * Returns the thread's newest request whose parent issue is #`issueNumber` in any repo, or `null` if none is.
+	 * For a user naming a request by its number alone, as a thread's requests normally share one repo.
+	 */
+	requestForIssueNumber(issueNumber: number): RequestRecord | null {
+		const [row] = this.#run(
+			"SELECT * FROM requests WHERE issue_number = ? ORDER BY id DESC LIMIT 1",
+			issueNumber,
+		);
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
+	 * Makes `to` the requester of the request, only if `from` still is, so that a requester changed meanwhile by
+	 * another turn is not overwritten. Reminders and handover cards read the requester when they are sent, so
+	 * they go to `to` from then on.
+	 *
+	 * @returns The request, or `null` if it does not exist or its requester is no longer `from`.
+	 */
+	changeRequester(
+		id: number,
+		from: ChatUser,
+		to: ChatUser,
+	): RequestRecord | null {
+		const [row] = this.#run(
+			`UPDATE requests SET requested_by_platform = ?, requested_by_user_id = ?, updated_at = ?
+			WHERE id = ? AND requested_by_platform = ? AND requested_by_user_id = ?
+			RETURNING *`,
+			to.platform,
+			to.userId,
+			this.#now(),
+			id,
+			from.platform,
+			from.userId,
+		);
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/** Returns how the request's reminders are paused, or `null` if they are not (or there is no such request). */
+	reminderPause(id: number): ReminderPause | null {
+		const [row] = this.#run(
+			"SELECT reminders_paused_at, reminders_paused_until FROM requests WHERE id = ?",
+			id,
+		);
+		return row === undefined ? null : toPause(row);
+	}
+
+	/**
+	 * Pauses the request's reminders from now, replacing an earlier pause: until `until` (see
+	 * {@link ReminderPause.until}), or until lifted when `until` is `null`.
+	 *
+	 * @returns The pause, or `null` if there is no such request.
+	 */
+	pauseReminders(id: number, until: number | null): ReminderPause | null {
+		const [row] = this.#run(
+			`UPDATE requests SET reminders_paused_at = ?, reminders_paused_until = ?
+			WHERE id = ?
+			RETURNING reminders_paused_at, reminders_paused_until`,
+			this.#now(),
+			until,
+			id,
+		);
+		return row === undefined ? null : toPause(row);
+	}
+
+	/**
+	 * Lifts the request's pause.
+	 *
+	 * @param until When given, the pause is lifted only if it still ends at `until`: the postponed reminder lifts
+	 *   the pause it was scheduled for, and leaves alone one that replaced it.
+	 * @returns The pause that was lifted, or `null` if there was none (or it was another one).
+	 */
+	liftReminderPause(id: number, until?: number): ReminderPause | null {
+		const pause = this.reminderPause(id);
+		if (pause === null || (until !== undefined && pause.until !== until)) {
+			return null;
+		}
+		this.#run(
+			"UPDATE requests SET reminders_paused_at = NULL, reminders_paused_until = NULL WHERE id = ?",
+			id,
+		);
+		return pause;
 	}
 
 	/**
@@ -334,6 +419,19 @@ function toRequest(row: Row): RequestRecord {
 		},
 		createdAt: Number(row.created_at),
 		updatedAt: Number(row.updated_at),
+	};
+}
+
+function toPause(row: Row): ReminderPause | null {
+	if (row.reminders_paused_at === null) {
+		return null;
+	}
+	return {
+		since: Number(row.reminders_paused_at),
+		until:
+			row.reminders_paused_until === null
+				? null
+				: Number(row.reminders_paused_until),
 	};
 }
 

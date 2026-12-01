@@ -14,8 +14,8 @@ export interface HandoverActionPayload {
 /**
  * Builds the card that hands a request's completion to the user, and that replaces itself once completed.
  *
- * - `offered`: the manual issue's link (when there is one) and 「完了にする」, which closes the manual issue and
- *   then the parent issue.
+ * - `offered`: addressed to the request's current requester (when the thread has the request), the manual
+ *   issue's link (when there is one) and 「完了にする」, which closes the manual issue and then the parent issue.
  * - `closing`: the same without the button, while the issues are being closed.
  * - `completed`: which issues were closed and who completed it; for a request without children, that its
  *   parent issue closed and the request is done.
@@ -40,10 +40,12 @@ export function handoverCard(handover: HandoverRecord): CardElement {
 			children: [CardText(text)],
 		}) as CardElement;
 	}
+	const to =
+		handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `;
 	const lead =
 		manual === null
-			? `子 Issue がすべて閉じました。「完了にする」を押すと親 Issue ${parent} を閉じます`
-			: `manual 以外の子 Issue がすべて閉じました。残りはあなたの作業です: ${manual}\n終わったら「完了にする」を押してください。manual Issue と親 Issue ${parent} を閉じます`;
+			? `${to}子 Issue がすべて閉じました。「完了にする」を押すと親 Issue ${parent} を閉じます`
+			: `${to}manual 以外の子 Issue がすべて閉じました。残りはあなたの作業です: ${manual}\n終わったら「完了にする」を押してください。manual Issue と親 Issue ${parent} を閉じます`;
 	if (handover.status === "closing") {
 		return Card({
 			title: "実装が終わりました",

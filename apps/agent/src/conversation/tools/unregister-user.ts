@@ -1,7 +1,7 @@
 import type { ConversationTool, UserRegistry } from "../../types";
 import { unregisterUser } from "../../users/access";
+import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
-import { mentionedUserId } from "./register-user";
 
 /** The input of `unregister_user`, as the model sends it. */
 export interface UnregisterUserInput {

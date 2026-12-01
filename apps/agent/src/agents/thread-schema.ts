@@ -212,6 +212,12 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			PRIMARY KEY (repo, issue_number)
 		)`,
 	],
+	[
+		// Scheduled reminders live in the Agent's own table and cannot be cancelled one by one, so a pause is kept
+		// on the request and each reminder reads it when it wakes up.
+		"ALTER TABLE requests ADD COLUMN reminders_paused_at INTEGER",
+		"ALTER TABLE requests ADD COLUMN reminders_paused_until INTEGER CHECK (reminders_paused_until IS NULL OR reminders_paused_at IS NOT NULL)",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -223,7 +229,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
  *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
- *   message ID of its latest question card.
+ *   message ID of its latest question card; and, while its reminders are paused, since when and until when
+ *   (`reminders_paused_until` is NULL for a pause without an end).
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
  *   planner's latest result, the answer: the chosen option or free text, who answered, and whether they
  *   left it to the agent; and how many reminders were sent for it.
@@ -247,10 +254,15 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * inside one transaction so that a failed version leaves nothing half-applied.
  *
  * @param run Executes one statement; see {@link SqlRun}.
+ * @param target The version to stop at; defaults to {@link THREAD_SCHEMA_VERSION}. Tests pass an older one to
+ *   build a database as an earlier release left it. A database already past it is left as it is.
  * @returns The version the database was at before the call.
  * @throws If the database is at a newer version than this code knows, which means a rollback of the Worker.
  */
-export function migrateThreadSchema(run: SqlRun): number {
+export function migrateThreadSchema(
+	run: SqlRun,
+	target: number = MIGRATIONS.length,
+): number {
 	run(
 		"CREATE TABLE IF NOT EXISTS thread_schema_version (version INTEGER NOT NULL)",
 	);
@@ -261,18 +273,16 @@ export function migrateThreadSchema(run: SqlRun): number {
 			`thread schema is at version ${current}, newer than the ${MIGRATIONS.length} this Worker knows`,
 		);
 	}
-	for (const statements of MIGRATIONS.slice(current)) {
+	const version = Math.max(current, Math.min(target, MIGRATIONS.length));
+	for (const statements of MIGRATIONS.slice(current, version)) {
 		for (const statement of statements) {
 			run(statement);
 		}
 	}
 	if (row === undefined) {
-		run(
-			"INSERT INTO thread_schema_version (version) VALUES (?)",
-			MIGRATIONS.length,
-		);
-	} else if (current < MIGRATIONS.length) {
-		run("UPDATE thread_schema_version SET version = ?", MIGRATIONS.length);
+		run("INSERT INTO thread_schema_version (version) VALUES (?)", version);
+	} else if (current < version) {
+		run("UPDATE thread_schema_version SET version = ?", version);
 	}
 	return current;
 }

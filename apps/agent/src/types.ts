@@ -362,6 +362,17 @@ export interface RequestRecord {
 	updatedAt: number;
 }
 
+/** A request's reminders being held back, as stored on its row of the thread Agent's `requests` table. */
+export interface ReminderPause {
+	/** Unix epoch milliseconds. */
+	since: number;
+	/**
+	 * Unix epoch milliseconds, already moved into business hours: the one reminder of a postponement is sent then,
+	 * and the reminders due after it are sent as planned. `null` when stopped until the pause is lifted.
+	 */
+	until: number | null;
+}
+
 /** A question the planner asks, as in its result. */
 export type PlannerQuestion = PlannerResult["questions"][number];
 
@@ -796,6 +807,11 @@ export interface HandoverRecord {
 	cardMessageId: string | null;
 	/** Who pressed 「完了にする」; `null` until pressed, and for a parent issue that closed by itself. */
 	completedBy: ChatUser | null;
+	/**
+	 * The current requester of the thread's request with this parent issue, whom the card is addressed to; read
+	 * with the handover, so it follows a hand-over of the request. `null` if the thread has no such request.
+	 */
+	requestedBy: ChatUser | null;
 	/** Unix epoch milliseconds; `null` until `completed`. */
 	completedAt: number | null;
 }

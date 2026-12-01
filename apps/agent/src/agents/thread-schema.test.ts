@@ -45,6 +45,39 @@ describe("migrateThreadSchema", () => {
 		expect(rows).toEqual([{ version: THREAD_SCHEMA_VERSION }]);
 	});
 
+	it("リマインダーの停止を足す前の版の依頼と質問は、最新の版にしても止まっていないまま残る", () => {
+		migrateThreadSchema(run, THREAD_SCHEMA_VERSION - 1);
+		const [request] = run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at, card_message_id) VALUES ('omni-stove/agent', 42, 'waiting', 'slack', 'U1', 0, 0, '1700000000.000200') RETURNING *",
+		);
+		run(
+			"INSERT INTO questions (request_id, question_id, question, options, recommended, asked_at, reminders_sent) VALUES (?, 'screen', '既存の画面は？', ?, 'replace', 0, 1)",
+			request?.id ?? null,
+			options,
+		);
+		const pause =
+			"SELECT reminders_paused_at, reminders_paused_until FROM requests";
+		expect(() => run(pause)).toThrow();
+
+		expect(migrateThreadSchema(run)).toBe(THREAD_SCHEMA_VERSION - 1);
+
+		expect(run("SELECT * FROM requests")).toEqual([
+			{
+				...request,
+				reminders_paused_at: null,
+				reminders_paused_until: null,
+			},
+		]);
+		const questions = run("SELECT question_id, reminders_sent FROM questions");
+		expect(questions).toEqual([{ question_id: "screen", reminders_sent: 1 }]);
+		const untilAlone = "UPDATE requests SET reminders_paused_until = 1";
+		expect(() => run(untilAlone)).toThrow(/CHECK/);
+		run("UPDATE requests SET reminders_paused_at = 1");
+		expect(run(pause)).toEqual([
+			{ reminders_paused_at: 1, reminders_paused_until: null },
+		]);
+	});
+
 	it("このコードより新しい版のデータベースは拒む", () => {
 		migrateThreadSchema(run);
 		const newer = THREAD_SCHEMA_VERSION + 1;

@@ -1,37 +1,61 @@
 import type { SqlRun } from "../agents/thread-schema";
 import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
-import type { DecisionLog, DecisionRecord, RequestRecord } from "../types";
+import type {
+	DecisionLog,
+	DecisionRecord,
+	ReminderPause,
+	RequestRecord,
+} from "../types";
 import { messageLink } from "./link";
 import { MAX_REMINDERS, reminderTimes } from "./schedule";
 
 /**
- * The card a reminder is about, as plain data so that it can be the payload of the thread Agent's
- * `this.schedule(Date, …)`.
+ * A card a reminder is about.
  *
  * - `questions`: the question card `cardMessageId` of request `requestId`. A re-plan posts a new card with
  *   reminders of its own, so the old card's reminders are dropped once it is no longer the request's card.
  * - `decision`: the card of the `needs_decision` with ID `decisionId`.
+ *
+ * `dueAt` is when the reminder was scheduled for (Unix epoch milliseconds), which decides whether it falls in a
+ * pause of the request's reminders. Reminders scheduled before it was recorded lack it; the time they wake up
+ * is taken instead.
+ */
+export type ReminderCard =
+	| {
+			kind: "questions";
+			requestId: number;
+			cardMessageId: string;
+			dueAt?: number;
+	  }
+	| { kind: "decision"; decisionId: number; dueAt?: number };
+
+/**
+ * What a scheduled reminder is about, as plain data so that it can be the payload of the thread Agent's
+ * `this.schedule(Date, …)`: a {@link ReminderCard}, or `postponed`, the one reminder sent when the pause of
+ * request `requestId` that ends at `until` ends (see {@link postponedReminder}). It covers every card of the
+ * request still waiting for an answer.
  */
 export type ReminderTarget =
-	| { kind: "questions"; requestId: number; cardMessageId: string }
-	| { kind: "decision"; decisionId: number };
-
-/** A reminder due now: Markdown to post to the thread, mentioning the requester. */
-export interface DueReminder {
-	target: ReminderTarget;
-	markdown: string;
-}
+	| ReminderCard
+	| { kind: "postponed"; requestId: number; until: number };
 
 /**
  * Why no reminder is due.
  *
  * - `answered`: nothing on the card is waiting for an answer any more (or the request no longer takes one).
  * - `exhausted`: {@link MAX_REMINDERS} were already sent.
- * - `stale`: the card was replaced by a newer one, or its request or decision is gone.
+ * - `paused`: the request's reminders are paused at the reminder's time.
+ * - `stale`: the card was replaced by a newer one, or its request or decision is gone; for `postponed`, the pause
+ *   it was scheduled for was lifted or replaced.
  * - `unlinkable`: the thread ID or card message is not known, so there is nothing to link to.
  */
-export type ReminderSkip = "answered" | "exhausted" | "stale" | "unlinkable";
+export type ReminderSkip =
+	| "answered"
+	| "exhausted"
+	| "paused"
+	| "stale"
+	| "unlinkable";
 
 /** What {@link Reminders.remind} did. */
 export type ReminderOutcome =
@@ -44,6 +68,13 @@ export type ReminderDecisions = Pick<
 	"find" | "open" | "noteReminder"
 >;
 
+interface DueCard {
+	card: ReminderCard;
+	markdown: string;
+}
+
+type Due<T> = T | { skipped: ReminderSkip };
+
 /**
  * Plans {@link MAX_REMINDERS} reminders for a card just posted.
  *
@@ -51,22 +82,46 @@ export type ReminderDecisions = Pick<
  * {@link Reminders.remind}.
  *
  * @param postedAt When the card was posted, in Unix epoch milliseconds.
- * @returns The send times (see `reminderTimes`) with the target to remind about, in order.
+ * @returns The send times (see `reminderTimes`) with the target to remind about, carrying its `dueAt`, in order.
  */
 export function planReminders(
-	target: ReminderTarget,
+	card: ReminderCard,
 	postedAt: number,
 ): { at: Date; target: ReminderTarget }[] {
-	return reminderTimes(postedAt).map((at) => ({ at, target }));
+	return reminderTimes(postedAt).map((at) => ({
+		at,
+		target: { ...card, dueAt: at.getTime() },
+	}));
+}
+
+/**
+ * Plans the one reminder of a postponement: at the end of the pause, for every card of the request still
+ * waiting. Schedule it like {@link planReminders}' when the request's reminders are paused until `until`.
+ *
+ * @param until The end of the pause as stored (see `ReminderPause.until`), already in business hours.
+ */
+export function postponedReminder(
+	requestId: number,
+	until: number,
+): { at: Date; target: ReminderTarget } {
+	return {
+		at: new Date(until),
+		target: { kind: "postponed", requestId, until },
+	};
 }
 
 /**
  * Decides, when a scheduled reminder wakes up, whether to send it, and counts the ones sent.
  *
- * A reminder is sent only while its card still waits for an answer and fewer than {@link MAX_REMINDERS} were
- * sent for it; it mentions the requester of the card's request, says how many answers are missing and links
- * the card. For a question card the count is kept per question (`questions.reminders_sent`), so a question
- * added by a re-plan is reminded about even if the questions kept from the previous card already were.
+ * A reminder is sent only while its card still waits for an answer, fewer than {@link MAX_REMINDERS} were
+ * sent for it and the request's reminders are not paused at its time; it mentions the requester of the card's
+ * request as stored then (so a request handed over reminds its new requester), says how many answers are
+ * missing and links the card. For a question card the count is kept per question (`questions.reminders_sent`),
+ * so a question added by a re-plan is reminded about even if the questions kept from the previous card already
+ * were.
+ *
+ * A postponement's reminder sends one message covering every card of the request that is due, counts one
+ * reminder for each, and lifts the pause.
  *
  * Built by the thread session over the thread's SQLite; `threadId` is the Agent's name.
  */
@@ -75,72 +130,139 @@ export class Reminders {
 	readonly #store: ThreadStore;
 	readonly #decisions: ReminderDecisions;
 	readonly #threadId: string;
+	readonly #now: () => number;
 
 	/**
 	 * @param deps `run` is the thread's SQLite (already migrated), `store` the requests over it, `decisions`
-	 *   the `needs_decision` asks over it, and `threadId` the Chat SDK thread ID the cards are posted in.
+	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, and `now`
+	 *   Unix epoch milliseconds (defaults to `Date.now`).
 	 */
 	constructor(deps: {
 		run: SqlRun;
 		store: ThreadStore;
 		decisions: ReminderDecisions;
 		threadId: string;
+		now?: () => number;
 	}) {
 		this.#run = deps.run;
 		this.#store = deps.store;
 		this.#decisions = deps.decisions;
 		this.#threadId = deps.threadId;
+		this.#now = deps.now ?? Date.now;
 	}
 
 	/**
 	 * Sends the reminder for `target` if one is due, and counts it once `post` has succeeded.
 	 *
 	 * @param post Posts Markdown to the thread.
-	 * @throws What `post` throws; the reminder is then not counted, so the next one is still sent.
+	 * @throws What `post` throws; the reminder is then not counted (and a postponement's pause is kept), so the
+	 *   schedule's retry still sends it.
 	 */
 	async remind(
 		target: ReminderTarget,
 		post: (markdown: string) => Promise<unknown>,
 	): Promise<ReminderOutcome> {
-		const due = this.due(target);
+		if (target.kind === "postponed") {
+			return this.#remindPostponed(target, post);
+		}
+		const due = this.#due(target, true);
 		if ("skipped" in due) {
 			return { kind: "skipped", reason: due.skipped };
 		}
 		await post(due.markdown);
-		this.noteSent(target);
+		this.#noteSent(target);
 		return { kind: "sent", markdown: due.markdown };
 	}
 
-	/**
-	 * Returns the reminder to send for `target` now, or why none is due. Call {@link noteSent} after posting
-	 * it; {@link remind} does both.
-	 */
-	due(target: ReminderTarget): DueReminder | { skipped: ReminderSkip } {
-		return target.kind === "questions"
-			? this.#dueQuestions(target)
-			: this.#dueDecision(target);
+	async #remindPostponed(
+		target: Extract<ReminderTarget, { kind: "postponed" }>,
+		post: (markdown: string) => Promise<unknown>,
+	): Promise<ReminderOutcome> {
+		if (this.#store.reminderPause(target.requestId)?.until !== target.until) {
+			return { kind: "skipped", reason: "stale" };
+		}
+		const request = this.#store.request(target.requestId);
+		const cards: ReminderCard[] = [];
+		const cardMessageId = this.#store.cardMessageId(target.requestId);
+		if (request?.status === "waiting" && cardMessageId !== null) {
+			cards.push({
+				kind: "questions",
+				requestId: target.requestId,
+				cardMessageId,
+			});
+		}
+		for (const decision of this.#decisions.open()) {
+			if (decision.requestId === target.requestId) {
+				cards.push({ kind: "decision", decisionId: decision.id });
+			}
+		}
+		const due: DueCard[] = [];
+		let skipped: ReminderSkip = "answered";
+		for (const card of cards) {
+			const one = this.#due(card, false);
+			if ("skipped" in one) {
+				skipped = one.skipped;
+			} else {
+				due.push(one);
+			}
+		}
+		if (due.length === 0) {
+			this.#store.liftReminderPause(target.requestId, target.until);
+			return { kind: "skipped", reason: skipped };
+		}
+		const markdown = due.map((one) => one.markdown).join("\n");
+		await post(markdown);
+		for (const one of due) {
+			this.#noteSent(one.card);
+		}
+		this.#store.liftReminderPause(target.requestId, target.until);
+		return { kind: "sent", markdown };
 	}
 
-	/** Counts one reminder sent for `target`. */
-	noteSent(target: ReminderTarget): void {
-		if (target.kind === "questions") {
+	/**
+	 * Returns the reminder to send for `card` now, or why none is due.
+	 *
+	 * @param heedPause Whether a pause of the request holds it back; not for a postponement's own reminder.
+	 */
+	#due(card: ReminderCard, heedPause: boolean): Due<DueCard> {
+		const pausedAt = heedPause ? (card.dueAt ?? this.#now()) : null;
+		return card.kind === "questions"
+			? this.#dueQuestions(card, pausedAt)
+			: this.#dueDecision(card, pausedAt);
+	}
+
+	#noteSent(card: ReminderCard): void {
+		if (card.kind === "questions") {
 			this.#run(
 				"UPDATE questions SET reminders_sent = reminders_sent + 1 WHERE request_id = ? AND answered_at IS NULL AND reminders_sent < ?",
-				target.requestId,
+				card.requestId,
 				MAX_REMINDERS,
 			);
 		} else {
-			this.#decisions.noteReminder(target.decisionId);
+			this.#decisions.noteReminder(card.decisionId);
 		}
 	}
 
+	/**
+	 * Whether the request's reminders are paused at `at`. A postponement holds back reminders up to its end
+	 * included, since its own reminder is sent then.
+	 */
+	#paused(requestId: number, at: number | null): boolean {
+		if (at === null) {
+			return false;
+		}
+		const pause: ReminderPause | null = this.#store.reminderPause(requestId);
+		return pause !== null && (pause.until === null || at <= pause.until);
+	}
+
 	#dueQuestions(
-		target: Extract<ReminderTarget, { kind: "questions" }>,
-	): DueReminder | { skipped: ReminderSkip } {
-		const request = this.#store.request(target.requestId);
+		card: Extract<ReminderCard, { kind: "questions" }>,
+		pausedAt: number | null,
+	): Due<DueCard> {
+		const request = this.#store.request(card.requestId);
 		if (
 			request === null ||
-			this.#store.cardMessageId(request.id) !== target.cardMessageId
+			this.#store.cardMessageId(request.id) !== card.cardMessageId
 		) {
 			return { skipped: "stale" };
 		}
@@ -154,35 +276,42 @@ export class Reminders {
 		if (counts.length === 0) {
 			return { skipped: "answered" };
 		}
+		if (this.#paused(request.id, pausedAt)) {
+			return { skipped: "paused" };
+		}
 		if (counts.every((sent) => sent >= MAX_REMINDERS)) {
 			return { skipped: "exhausted" };
 		}
-		const link = messageLink(this.#threadId, target.cardMessageId);
+		const link = messageLink(this.#threadId, card.cardMessageId);
 		if (link === null) {
 			return { skipped: "unlinkable" };
 		}
 		return {
-			target,
+			card,
 			markdown: `${mention(request.requestedBy)} 未回答の質問が ${counts.length} 件あります。[質問カード](${link})のボタンか、このスレッドへの返信で答えてください`,
 		};
 	}
 
 	#dueDecision(
-		target: Extract<ReminderTarget, { kind: "decision" }>,
-	): DueReminder | { skipped: ReminderSkip } {
-		const decision = this.#decisions.find(target.decisionId);
+		card: Extract<ReminderCard, { kind: "decision" }>,
+		pausedAt: number | null,
+	): Due<DueCard> {
+		const decision = this.#decisions.find(card.decisionId);
 		if (decision === null) {
 			return { skipped: "stale" };
 		}
 		if (decision.answer !== null) {
 			return { skipped: "answered" };
 		}
-		if (decision.remindersSent >= MAX_REMINDERS) {
-			return { skipped: "exhausted" };
-		}
 		const request = this.#store.request(decision.requestId);
 		if (request === null) {
 			return { skipped: "stale" };
+		}
+		if (this.#paused(request.id, pausedAt)) {
+			return { skipped: "paused" };
+		}
+		if (decision.remindersSent >= MAX_REMINDERS) {
+			return { skipped: "exhausted" };
 		}
 		const link =
 			decision.cardMessageId === null
@@ -193,7 +322,7 @@ export class Reminders {
 		}
 		const waiting = this.#decisions.open().length;
 		return {
-			target,
+			card,
 			markdown: decisionText(request, decision, waiting, link),
 		};
 	}
