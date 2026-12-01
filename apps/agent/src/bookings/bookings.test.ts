@@ -140,6 +140,10 @@ function fakeErrand(
 ) {
 	const errand = {
 		confirmBooking: vi.fn(confirm),
+		submitCode: vi.fn(
+			async (id: string, _code: string): Promise<CompleteBookingResult> =>
+				confirm(id),
+		),
 		cancelBooking: vi.fn(
 			async (id: string): Promise<CancelBookingResult> => ({
 				kind: "ok",
@@ -176,6 +180,9 @@ function setup(errand = fakeErrand()) {
 					id: "evt0123",
 					htmlLink: "https://calendar.google.com/event?eid=1",
 				}) as { id: string; htmlLink?: string } | null,
+		),
+		deleteEvent: vi.fn(
+			async (_user: ChatUser, _eventId: string) => true as boolean | null,
 		),
 	};
 	let shots = 0;
@@ -306,6 +313,23 @@ describe("bookingCard", () => {
 		expect(text).toContain("CAPTCHA");
 		expect(text).toContain(
 			"https://www.tablecheck.com/ja/shops/sushi-sato/reserve?num_people=2",
+		);
+	});
+
+	it("確定後に取り消した予約は、やめた予約と分けて予約番号つきで出す", () => {
+		const card = bookingCard(
+			stored({
+				status: "cancelled",
+				confirmationNumber: "R-123456",
+				mail: "matched",
+			}),
+		);
+		const text = cardText(card);
+		expect(text).toContain("予約を取り消しました");
+		expect(text).toContain("予約番号: R-123456");
+		expect(text).not.toContain("予約はしていません");
+		expect(cardText(bookingCard(stored({ status: "cancelled" })))).toContain(
+			"予約はしていません",
 		);
 	});
 
