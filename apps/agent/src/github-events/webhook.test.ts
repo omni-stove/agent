@@ -133,6 +133,30 @@ function postResult(envelope: WorkflowResultEnvelope) {
 	);
 }
 
+/** An `issue_comment` payload on #`number`, by a bot unless `userType` says otherwise. */
+function comment(input: {
+	number: number;
+	body: string;
+	onPullRequest?: boolean;
+	action?: "created" | "edited";
+	userType?: "Bot" | "User";
+}) {
+	return {
+		action: input.action ?? "created",
+		issue: {
+			number: input.number,
+			...(input.onPullRequest === true ? { pull_request: { url: "u" } } : {}),
+		},
+		comment: {
+			id: 1000 + input.number,
+			html_url: `https://github.com/omni-stove/agent/issues/${input.number}#issuecomment-1`,
+			body: input.body,
+			user: { login: "github-actions[bot]", type: input.userType ?? "Bot" },
+		},
+		repository: REPO,
+	};
+}
+
 function labeled(label = "implementation", sender = BOT, issue = 4) {
 	return {
 		action: "labeled",
@@ -453,6 +477,84 @@ describe("POST /webhooks/github", () => {
 		expect(await (await post("pull_request", pull(true))).json()).toEqual({
 			status: "ignored",
 		});
+		expect(events).toEqual([]);
+	});
+
+	it("worker が何も変更しなかったという bot のコメントは、Issue のスレッドに worker_no_change として渡す", async () => {
+		const res = await post(
+			"issue_comment",
+			comment({
+				number: 4,
+				body: "エージェントはコードを変更せずに終了したため、PR は作成していない。\n\n> 既に実装済みだった\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/55",
+			}),
+			{ delivery: "d-no-change" },
+		);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "worker_no_change",
+					deliveryId: "d-no-change",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					runId: "55",
+					runUrl: "https://github.com/omni-stove/agent/actions/runs/55",
+					message: "既に実装済みだった",
+				},
+			},
+		]);
+	});
+
+	it("CI Gate が PR を止めたという bot のコメントは、PR が閉じる Issue ごとに pull_request_stalled として渡す", async () => {
+		closing[7] = [
+			{
+				repo: "omni-stove/agent",
+				number: 4,
+				url: "https://github.com/omni-stove/agent/issues/4",
+			},
+		];
+		const res = await post(
+			"issue_comment",
+			comment({
+				number: 7,
+				onPullRequest: true,
+				action: "edited",
+				body: "<!-- agent-fix-conflict -->\nCI の実行中に `agent/4` が base とコンフリクトするようになり、自動では解消しきれなかったため push を見送った。手で直してほしい。\n\n実行ログ: https://github.com/omni-stove/agent/actions/runs/66",
+			}),
+			{ delivery: "d-stalled" },
+		);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "pull_request_stalled",
+					deliveryId: "d-stalled",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					prNumber: 7,
+					stall: "conflict",
+					runId: "66",
+					runUrl: "https://github.com/omni-stove/agent/actions/runs/66",
+				},
+			},
+		]);
+	});
+
+	it("人のコメント、他の文面のコメント、スレッドの無い Issue へのコメントは無視する", async () => {
+		const noChange =
+			"エージェントはコードを変更せずに終了したため、PR は作成していない。";
+		for (const payload of [
+			comment({ number: 4, body: noChange, userType: "User" }),
+			comment({ number: 4, body: "PR を作りました" }),
+			comment({ number: 99, body: noChange }),
+			comment({ number: 4, body: "<!-- agent-fix-giveup -->\n止めた" }),
+		]) {
+			expect(await (await post("issue_comment", payload)).json()).toEqual({
+				status: "ignored",
+			});
+		}
 		expect(events).toEqual([]);
 	});
 

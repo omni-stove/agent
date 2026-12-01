@@ -14,6 +14,7 @@ import type {
 	ThreadGitHubEvent,
 } from "../types";
 import { readSignedJson } from "../webhook-signature";
+import { readBotComment } from "./bot-comments";
 import {
 	type AppEvent,
 	parseRunName,
@@ -61,6 +62,9 @@ type Outcome =
  * - `issues.closed`: passed on as `issue_closed`.
  * - `pull_request.closed` of a merged PR: the issues the PR closes are read from GitHub, and
  *   `pull_request_merged` is passed on once per issue the agent filed.
+ * - `issue_comment.created` / `.edited` by a bot, read with `readBotComment`: issue-worker's comment that a run
+ *   changed nothing is passed on as `worker_no_change`; CI Gate's comment that it left a PR for a person is
+ *   passed on as `pull_request_stalled` once per issue the PR closes that the agent filed.
  *
  * Events are passed to `receiverFor(env).receiveGitHubEvent` with `X-GitHub-Delivery` as their `deliveryId`.
  * Responses, all JSON, as the planner webhook's:
@@ -145,6 +149,8 @@ async function handle(event: AppEvent, context: Context): Promise<Outcome> {
 			return handleClosed(event, context);
 		case "pull_request_merged":
 			return handleMerged(event, context);
+		case "bot_comment":
+			return handleBotComment(event, context);
 	}
 }
 
@@ -319,6 +325,78 @@ async function handleMerged(
 			issueNumber: issue.issueNumber,
 			prNumber: event.prNumber,
 			prUrl: event.prUrl,
+		}),
+		{ context, label },
+	);
+}
+
+async function handleBotComment(
+	event: Extract<AppEvent, { kind: "bot_comment" }>,
+	context: Context,
+): Promise<Outcome> {
+	const label = `issue_comment ${event.commentId} on ${event.repo}#${event.issueNumber}`;
+	const told = readBotComment({
+		body: event.body,
+		onPullRequest: event.onPullRequest,
+		id: event.commentId,
+		url: event.commentUrl,
+	});
+	if (told === null) {
+		return ignored(`${label}: tells nothing, ignored`);
+	}
+	if (told.kind === "no_change") {
+		const found = await findIssue(context.lookup, event);
+		if (!found.ok) {
+			return found.outcome;
+		}
+		if (found.link === null) {
+			return ignored(`${label}: no thread, ignored`);
+		}
+		return deliver(
+			[found.link],
+			(issue) => ({
+				kind: "worker_no_change",
+				deliveryId: context.deliveryId,
+				repo: issue.repo,
+				issueNumber: issue.issueNumber,
+				runId: told.runId,
+				runUrl: told.runUrl,
+				message: told.message,
+			}),
+			{ context, label },
+		);
+	}
+	let issues: IssueThreadLink[];
+	try {
+		const closing = await context.github().listClosingIssues({
+			repo: event.repo as RepoName,
+			pull: event.issueNumber,
+		});
+		issues = await linkedIssues(
+			context.lookup,
+			closing.map((issue) => ({ repo: issue.repo, issueNumber: issue.number })),
+		);
+	} catch (error) {
+		console.error(`${label}: finding the issues the PR closes failed`, error);
+		return {
+			status: 500,
+			body: { error: "the issues the pull request closes could not be read" },
+		};
+	}
+	if (issues.length === 0) {
+		return ignored(`${label}: the PR closes no issue with a thread, ignored`);
+	}
+	return deliver(
+		issues,
+		(issue) => ({
+			kind: "pull_request_stalled",
+			deliveryId: context.deliveryId,
+			repo: issue.repo,
+			issueNumber: issue.issueNumber,
+			prNumber: event.issueNumber,
+			stall: told.stall,
+			runId: told.runId,
+			runUrl: told.runUrl,
 		}),
 		{ context, label },
 	);

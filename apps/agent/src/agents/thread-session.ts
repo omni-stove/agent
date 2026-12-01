@@ -11,7 +11,11 @@ import {
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
 import type { DecisionActionPayload } from "../decisions/card";
-import { DecisionDesk, type DecisionOutcome } from "../decisions/desk";
+import {
+	type AskOutcome,
+	DecisionDesk,
+	type DecisionOutcome,
+} from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { gitHubClientFor } from "../github/client";
@@ -294,32 +298,37 @@ export class ThreadSession {
 			issue,
 			envelope,
 		);
-		switch (asked.kind) {
-			case "asked":
-				posts.push({ kind: "decision", decision: asked.decision });
-				break;
-			case "rejected":
-				posts.push(markdown(asked.reason));
-				break;
-			case "ignored":
-				console.info(
-					`${envelope.kind} result of run ${envelope.run_id} for ${issue.repo}#${issue.issueNumber}: ${asked.reason}`,
-				);
-				break;
-			case "duplicate":
-				break;
-		}
+		posts.push(
+			...askedPosts(
+				asked,
+				`${envelope.kind} result of run ${envelope.run_id} for ${issue.repo}#${issue.issueNumber}`,
+			),
+		);
 		return posts;
 	}
 
 	/**
-	 * Takes a GitHub App event about `issue`, one of the thread's issues, and returns what to post (see
+	 * Takes a GitHub App event about `issue`, one of the thread's issues, and returns what to post: for a worker
+	 * run that changed nothing or a PR CI Gate left for a person, the card of the decision the agent asks (see
+	 * `DecisionDesk.askFromEvent`), or why that cannot be asked; for any other event, the progress it tells (see
 	 * `ProgressDesk.receiveGitHubEvent`).
+	 *
+	 * @throws If the thread's SQLite fails, or GitHub fails while looking up the worker's label.
 	 */
-	receiveGitHubEvent(
+	async receiveGitHubEvent(
 		issue: IssueThreadLink,
 		event: ThreadGitHubEvent,
 	): Promise<ThreadPost[]> {
+		if (
+			event.kind === "worker_no_change" ||
+			event.kind === "pull_request_stalled"
+		) {
+			const asked = await this.#decisionDesk().askFromEvent(issue, event);
+			return askedPosts(
+				asked,
+				`${event.kind} of run ${event.runId} for ${issue.repo}#${issue.issueNumber}`,
+			);
+		}
 		return this.#progressDesk().receiveGitHubEvent(issue, event);
 	}
 
@@ -496,6 +505,21 @@ export class ThreadSession {
 	#registry(): UserRegistry {
 		this.#users ??= this.#deps.users ?? userRegistryFor(this.#deps.env);
 		return this.#users;
+	}
+}
+
+/** What to post for a decision asked from a result or an event; `label` names where it came from in the log. */
+function askedPosts(asked: AskOutcome, label: string): ThreadPost[] {
+	switch (asked.kind) {
+		case "asked":
+			return [{ kind: "decision", decision: asked.decision }];
+		case "rejected":
+			return [markdown(asked.reason)];
+		case "ignored":
+			console.info(`${label}: ${asked.reason}`);
+			return [];
+		case "duplicate":
+			return [];
 	}
 }
 

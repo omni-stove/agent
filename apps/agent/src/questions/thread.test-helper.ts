@@ -107,7 +107,7 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * `listOpenPullRequestsClosing` from `openPulls` (keyed by the issue's `owner/name#number`); both throw a 404 for
  * an issue not in `issues`. `closeIssue` closes the held issue, if there is one. `pullRequestsOfCommit` answers
  * from `commitPulls` (keyed `owner/name@sha`, holding the open pull requests whose head is that commit), and
- * with an empty list for a commit not in it.
+ * with an empty list for a commit not in it. `pushEmptyCommit` answers `empty-<pull>` as the commit's SHA.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -283,6 +283,10 @@ export function fakeGitHubOperations() {
 				...ref,
 				url: `https://github.com/${ref.repo}/pull/${ref.number}`,
 			}));
+		},
+		async pushEmptyCommit(input) {
+			calls.push({ method: "pushEmptyCommit", input });
+			return { sha: `empty-${input.pull}` };
 		},
 	};
 	return {

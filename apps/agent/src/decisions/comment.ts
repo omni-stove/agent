@@ -1,13 +1,14 @@
 import type { DecisionRecord } from "../types";
-import { resumesWorker } from "./ci-gate";
+import { resumeAction } from "./github-asks";
 
 /** The heading of the comment that hands a decision back to the worker. */
 export const DECISION_HEADING = "## 決めたこと";
 
 /**
- * Builds the comment that writes a decided decision down on its PR (or issue) for the worker to resume from:
- * which run asked (issue-worker, or CI Gate that gave up its autofix), whether the worker resumes, what was
- * asked, what was chosen (or the free text), who decided and whether it was left to the agent.
+ * Builds the comment that writes a decided decision down on its PR (or issue) for the worker or CI Gate's autofix
+ * to resume from: which run asked (issue-worker, CI Gate, or the agent on a run that changed nothing or left a
+ * PR for a person), what happens next (see `resumeAction`), what was asked, what was chosen (or the free text),
+ * who decided and whether it was left to the agent.
  *
  * @param decision The decided decision.
  * @param login The decider's GitHub login, or `null` if they are no longer registered (then
@@ -22,17 +23,10 @@ export function decisionComment(
 	if (answer === null) {
 		throw new Error(`decision ${decision.id} is not decided`);
 	}
-	const asked =
-		decision.origin === "ci-gate"
-			? `CI Gate の run ${decision.runId} が自動修正を諦めたため判断を求めたところ、スレッドで次のとおり回答がありました。`
-			: `worker の run ${decision.runId} が求めた判断に、スレッドで次のとおり回答がありました。`;
-	const next = resumesWorker(decision)
-		? "これを前提に続けてください。"
-		: "この PR は手元で引き取るため、worker は再開しません。";
 	const lines = [
 		DECISION_HEADING,
 		"",
-		`${asked}${next}`,
+		`${askedBy(decision)}${NEXT[resumeAction(decision)]}`,
 		"",
 		`### ${oneLine(decision.reason)}`,
 		"",
@@ -63,6 +57,26 @@ export function decisionComment(
 	lines.push("");
 	return lines.join("\n");
 }
+
+function askedBy(decision: DecisionRecord): string {
+	switch (decision.origin) {
+		case "issue-worker":
+			return `worker の run ${decision.runId} が求めた判断に、スレッドで次のとおり回答がありました。`;
+		case "ci-gate":
+			return `CI Gate の run ${decision.runId} が自動修正を諦めたため判断を求めたところ、スレッドで次のとおり回答がありました。`;
+		case "no-change":
+			return `worker の run ${decision.runId} が何も変更せずに終わったため判断を求めたところ、スレッドで次のとおり回答がありました。`;
+		case "stuck-pr":
+			return `CI Gate がこの PR を人の手に委ねたため判断を求めたところ、スレッドで次のとおり回答がありました。`;
+	}
+}
+
+const NEXT: Record<ReturnType<typeof resumeAction>, string> = {
+	relabel: "これを前提に続けてください。",
+	unlabel: "この PR は手元で引き取るため、worker は再開しません。",
+	close: "やることが残っていないため、この Issue を閉じます。",
+	refix: "これを前提に、自動修正とコンフリクトの解消をやり直してください。",
+};
 
 // A heading or list item ends at a newline, so text that goes into one is kept on one line.
 function oneLine(text: string): string {
