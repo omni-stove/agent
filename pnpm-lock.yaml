@@ -153,6 +153,12 @@ importers:
         specifier: ^4.169.0
         version: 4.169.0(@types/node@26.6.11)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)))
 
+  packages/errand-contract:
+    devDependencies:
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
 packages:
 
   '@anthropic-ai/sdk@1.14.0':

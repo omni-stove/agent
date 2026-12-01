@@ -1,0 +1,15 @@
+{
+	"name": "@agent/errand-contract",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"types": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}
