@@ -164,8 +164,10 @@ function show(value: unknown): string {
 }
 
 const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
-// A question in Japanese ends in か (ですか, ますか, でしょうか) when it has no question mark.
-const QUESTION = /[?？]|(です|ます|でしょう)か[。.]?\s*$/m;
+// A question in Japanese ends in か (ですか, ますか, でしょうか) when it has no question mark, and it may be followed
+// by more sentences or a link; a following kana means a word such as ですから instead.
+const QUESTION =
+	/[?？]|(です|ます|でしょう)か(?![\p{Script=Hiragana}\p{Script=Katakana}])/u;
 
 function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 	const { text } = outcome;

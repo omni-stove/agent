@@ -1,0 +1,412 @@
+import { describe, expect, it } from "vitest";
+import { fakeD1 } from "../../d1.test-helper";
+import { parentIssueBody } from "../../github/parent-issue";
+import { ThreadStore } from "../../questions/store";
+import {
+	alice,
+	fakeGitHubOperations,
+	fakeUsers,
+	threadDatabase,
+} from "../../questions/thread.test-helper";
+import type { ReferenceLedger, ReferenceReader } from "../../references/types";
+import type {
+	IssueRunLookup,
+	RunRecord,
+	RunWorkflow,
+	ToolContext,
+} from "../../types";
+import { D1ThreadDirectory, type RequestDirectory } from "../thread-directory";
+import { proposePlanTool } from "./propose-plan";
+import { findRelatedRequests, RELATED_WINDOW_MS } from "./related-requests";
+
+const REPO = "omni-stove/agent" as const;
+const THIS_THREAD = "slack:C1:9.0";
+const OTHER_THREAD = "slack:C1:1.0";
+const OTHER_URL = "https://example.slack.com/archives/C1/p1000";
+const NOW = Date.UTC(2026, 11, 1);
+const DAY = 24 * 60 * 60 * 1000;
+
+function insertThread(
+	sqlite: ReturnType<typeof fakeD1>["sqlite"],
+	threadId: string,
+	issueNumber: number,
+	at: number,
+	repo: string = REPO,
+) {
+	sqlite
+		.prepare(
+			"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+		)
+		.run(threadId, repo, issueNumber, at, at);
+}
+
+function insertChild(
+	sqlite: ReturnType<typeof fakeD1>["sqlite"],
+	threadId: string,
+	issueNumber: number,
+	parent: number,
+	at: number,
+) {
+	sqlite
+		.prepare(
+			"INSERT INTO issue_links (repo, issue_number, thread_id, parent_issue_number, kind, created_at) VALUES (?, ?, ?, ?, 'child', ?)",
+		)
+		.run(REPO, issueNumber, threadId, parent, at);
+}
+
+function run(issueNumber: number, workflow: RunWorkflow): RunRecord {
+	return {
+		id: issueNumber,
+		repo: REPO,
+		issueNumber,
+		workflow,
+		runId: "1",
+		status: "running",
+		labeledAt: 0,
+		startedAt: 0,
+		finishedAt: null,
+		displayTitle: null,
+		runAttempt: 1,
+		conclusion: null,
+		stalledAt: null,
+	};
+}
+
+function runsOf(active: RunRecord[]): IssueRunLookup {
+	return {
+		async activeOn(input) {
+			return active.filter((r) => r.issueNumber === input.issueNumber);
+		},
+	};
+}
+
+describe("D1ThreadDirectory.recentRequests", () => {
+	it("ほかのスレッドの親 Issue を、threads と issue_links から新しい順に返す", async () => {
+		const { db, sqlite } = fakeD1();
+		insertThread(sqlite, OTHER_THREAD, 20, NOW - 2 * DAY);
+		insertChild(sqlite, OTHER_THREAD, 11, 10, NOW - 5 * DAY);
+		insertThread(sqlite, "slack:C1:2.0", 30, NOW - DAY);
+		insertThread(sqlite, THIS_THREAD, 40, NOW);
+		insertThread(sqlite, "slack:C1:3.0", 50, NOW, "omni-stove/other");
+		const directory = new D1ThreadDirectory(db);
+		await expect(
+			directory.recentRequests({
+				repo: "Omni-Stove/Agent",
+				excludeThreadId: THIS_THREAD,
+				since: NOW - 30 * DAY,
+				limit: 10,
+			}),
+		).resolves.toEqual([
+			{ threadId: "slack:C1:2.0", issueNumber: 30 },
+			{ threadId: OTHER_THREAD, issueNumber: 20 },
+			{ threadId: OTHER_THREAD, issueNumber: 10 },
+		]);
+	});
+
+	it("since より前のものは返さず、limit で切る", async () => {
+		const { db, sqlite } = fakeD1();
+		insertThread(sqlite, "slack:C1:1.0", 10, NOW - 90 * DAY);
+		insertThread(sqlite, "slack:C1:2.0", 20, NOW - 2 * DAY);
+		insertThread(sqlite, "slack:C1:3.0", 30, NOW - DAY);
+		const directory = new D1ThreadDirectory(db);
+		await expect(
+			directory.recentRequests({
+				repo: REPO,
+				excludeThreadId: THIS_THREAD,
+				since: NOW - RELATED_WINDOW_MS,
+				limit: 1,
+			}),
+		).resolves.toEqual([{ threadId: "slack:C1:3.0", issueNumber: 30 }]);
+	});
+});
+
+describe("findRelatedRequests", () => {
+	function directoryOf(issueNumbers: number[]): RequestDirectory {
+		return {
+			async recentRequests() {
+				return issueNumbers.map((issueNumber) => ({
+					threadId: OTHER_THREAD,
+					issueNumber,
+				}));
+			},
+		};
+	}
+
+	it("子 Issue の無い open な親 Issue は planning とし、planner が動いているかを添える", async () => {
+		const fake = fakeGitHubOperations();
+		fake.issues.set(`${REPO}#10`, {
+			state: "open",
+			closeReason: null,
+			labels: ["planning"],
+			title: "通知を減らす",
+			body: `${parentIssueBody("通知が多すぎるので減らしたい", OTHER_URL)}\n<!-- planner-plan -->\n計画`,
+		});
+		const related = await findRelatedRequests(
+			{
+				directory: directoryOf([10]),
+				github: fake.github,
+				runs: runsOf([run(10, "planner")]),
+			},
+			{ repo: REPO, threadId: THIS_THREAD, now: NOW },
+		);
+		expect(related).toEqual([
+			{
+				issue: "#10",
+				url: `https://github.com/${REPO}/issues/10`,
+				title: "通知を減らす",
+				request: "通知が多すぎるので減らしたい",
+				thread_url: OTHER_URL,
+				stage: "planning",
+				planner_running: true,
+				items: [],
+			},
+		]);
+	});
+
+	it("起票済みの依頼は子 Issue ごとに、未着手・実行中・PR あり・manual・完了を見分ける", async () => {
+		const fake = fakeGitHubOperations();
+		fake.issues.set(`${REPO}#10`, {
+			state: "open",
+			closeReason: null,
+			labels: [],
+			title: "通知を減らす",
+			body: "",
+		});
+		const children = [
+			[11, "open", ["implementation"]],
+			[12, "open", ["implementation"]],
+			[13, "open", ["implementation"]],
+			[14, "open", ["manual"]],
+			[15, "closed", ["implementation"]],
+		] as const;
+		for (const [number, state, labels] of children) {
+			fake.issues.set(`${REPO}#${number}`, {
+				state,
+				closeReason: state === "closed" ? "completed" : null,
+				labels: [...labels],
+				title: `子 ${number}`,
+			});
+		}
+		fake.subIssues.set(
+			`${REPO}#10`,
+			children.map(([number]) => ({ repo: REPO, number })),
+		);
+		fake.openPulls.set(`${REPO}#13`, [{ repo: REPO, number: 99 }]);
+		const [related] = await findRelatedRequests(
+			{
+				directory: directoryOf([10]),
+				github: fake.github,
+				runs: runsOf([run(12, "issue-worker")]),
+			},
+			{ repo: REPO, threadId: THIS_THREAD, now: NOW },
+		);
+		expect(related?.stage).toBe("filed");
+		expect(related?.thread_url).toBeNull();
+		expect(
+			related?.items.map((item) => [
+				item.issue,
+				item.stage,
+				item.pull_requests,
+			]),
+		).toEqual([
+			["#11", "not_started", []],
+			["#12", "running", []],
+			["#13", "pull_request_open", [`https://github.com/${REPO}/pull/99`]],
+			["#14", "manual", []],
+			["#15", "done", []],
+		]);
+	});
+
+	it("子 Issue の無い計画は、worker のラベルが付いた親 Issue そのものを作業の Issue にする", async () => {
+		const fake = fakeGitHubOperations();
+		fake.issues.set(`${REPO}#10`, {
+			state: "open",
+			closeReason: null,
+			labels: ["bug"],
+			title: "ログインが落ちる",
+		});
+		const [related] = await findRelatedRequests(
+			{ directory: directoryOf([10]), github: fake.github, runs: runsOf([]) },
+			{ repo: REPO, threadId: THIS_THREAD, now: NOW },
+		);
+		expect(related?.stage).toBe("filed");
+		expect(related?.items).toEqual([
+			{
+				issue: "#10",
+				url: `https://github.com/${REPO}/issues/10`,
+				title: "ログインが落ちる",
+				stage: "not_started",
+				pull_requests: [],
+			},
+		]);
+	});
+
+	it("閉じた親 Issue は、完了なら done、それ以外は dropped にし、子 Issue は読まない", async () => {
+		const fake = fakeGitHubOperations();
+		fake.issues.set(`${REPO}#10`, {
+			state: "closed",
+			closeReason: "completed",
+			labels: [],
+		});
+		fake.issues.set(`${REPO}#20`, {
+			state: "closed",
+			closeReason: "not_planned",
+			labels: [],
+		});
+		const related = await findRelatedRequests(
+			{
+				directory: directoryOf([10, 20]),
+				github: fake.github,
+				runs: runsOf([]),
+			},
+			{ repo: REPO, threadId: THIS_THREAD, now: NOW },
+		);
+		expect(related.map((r) => [r.issue, r.stage])).toEqual([
+			["#10", "done"],
+			["#20", "dropped"],
+		]);
+		expect(fake.calls.map((call) => call.method)).toEqual([
+			"getIssue",
+			"getIssue",
+		]);
+	});
+
+	it("読めない親 Issue は飛ばす", async () => {
+		const fake = fakeGitHubOperations();
+		fake.issues.set(`${REPO}#20`, {
+			state: "closed",
+			closeReason: "completed",
+			labels: [],
+		});
+		const related = await findRelatedRequests(
+			{
+				directory: directoryOf([10, 20]),
+				github: fake.github,
+				runs: runsOf([]),
+			},
+			{ repo: REPO, threadId: THIS_THREAD, now: NOW },
+		);
+		expect(related.map((r) => r.issue)).toEqual(["#20"]);
+	});
+});
+
+describe("propose_plan と似た依頼", () => {
+	function setup(options: { related: number[]; failLookup?: boolean }) {
+		const fake = fakeGitHubOperations();
+		for (const number of options.related) {
+			fake.issues.set(`${REPO}#${number}`, {
+				state: "open",
+				closeReason: null,
+				labels: ["planning"],
+				title: `依頼 ${number}`,
+			});
+		}
+		const store = new ThreadStore(threadDatabase());
+		const unused = async (): Promise<never> => {
+			throw new Error("not used in these tests");
+		};
+		const reader: ReferenceReader = { read: unused };
+		const ledger: ReferenceLedger = {
+			add: unused,
+			list: unused,
+			remove: unused,
+		};
+		const tool = proposePlanTool({
+			store,
+			github: fake.github,
+			users: fakeUsers(),
+			directory: { async link() {} },
+			reader,
+			ledger,
+			repo: REPO,
+			threadId: THIS_THREAD,
+			threadUrl: "https://example.slack.com/archives/C1/p9000",
+			posts: ["通知を減らしたい"],
+			requests: {
+				async recentRequests() {
+					if (options.failLookup === true) {
+						throw new Error("D1 is down");
+					}
+					return options.related.map((issueNumber) => ({
+						threadId: OTHER_THREAD,
+						issueNumber,
+					}));
+				},
+			},
+			runs: runsOf([]),
+			now: () => NOW,
+		});
+		const context: ToolContext = {
+			env: {} as ToolContext["env"],
+			threadId: THIS_THREAD,
+			user: alice,
+		};
+		const created = () =>
+			fake.calls.filter((call) => call.method === "createIssue");
+		return { tool, context, store, created };
+	}
+
+	it("ほかのスレッドに最近の依頼があれば起票せず、related として返す", async () => {
+		const { tool, context, store, created } = setup({ related: [10] });
+		const output = await tool.run(
+			{ title: "通知を減らす", delegate_all: false },
+			context,
+		);
+		expect(output).toMatchObject({
+			filed: false,
+			related: [{ issue: "#10", stage: "planning" }],
+		});
+		expect(created()).toEqual([]);
+		expect(store.latestRequest()).toBeNull();
+	});
+
+	it("related_checked なら探さずに起票し、related_issue_urls を本文に書く", async () => {
+		const { tool, context, created } = setup({ related: [10] });
+		const url = `https://github.com/${REPO}/issues/10`;
+		const output = await tool.run(
+			{
+				title: "通知を減らす",
+				delegate_all: false,
+				related_checked: true,
+				related_issue_urls: [url, url],
+			},
+			context,
+		);
+		expect(output).toMatchObject({ filed: true, warning: null });
+		expect(created()[0]?.input).toMatchObject({
+			body: parentIssueBody(
+				"通知を減らしたい",
+				"https://example.slack.com/archives/C1/p9000",
+				[url],
+			),
+		});
+	});
+
+	it("ほかの repo の Issue は related_issue_urls に渡せない", async () => {
+		const { tool, context, created } = setup({ related: [] });
+		await expect(
+			tool.run(
+				{
+					title: "通知を減らす",
+					delegate_all: false,
+					related_issue_urls: ["https://github.com/omni-stove/other/issues/1"],
+				},
+				context,
+			),
+		).rejects.toThrow("omni-stove/agent の Issue の URL だけです");
+		expect(created()).toEqual([]);
+	});
+
+	it("似た依頼を探せなくても起票し、warning で知らせる", async () => {
+		const { tool, context, created } = setup({ related: [], failLookup: true });
+		const output = await tool.run(
+			{ title: "通知を減らす", delegate_all: false },
+			context,
+		);
+		expect(output).toMatchObject({
+			filed: true,
+			warning: "ほかのスレッドの依頼と重なっていないかを確かめられませんでした",
+		});
+		expect(created()).toHaveLength(1);
+	});
+});

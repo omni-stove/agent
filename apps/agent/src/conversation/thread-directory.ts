@@ -13,8 +13,34 @@ export interface ThreadDirectory {
 	}): Promise<void>;
 }
 
-/** {@link ThreadDirectory} over D1's `threads` (migrations/0001_init.sql). */
-export class D1ThreadDirectory implements ThreadDirectory {
+/** A request of some thread, as {@link RequestDirectory.recentRequests} lists it. */
+export interface RecentRequest {
+	/** The Chat SDK thread ID. */
+	threadId: string;
+	/** The request's parent issue. */
+	issueNumber: number;
+}
+
+/** The requests filed from every thread, read from D1's `threads` and `issue_links`. */
+export interface RequestDirectory {
+	/**
+	 * Returns the parent issues on `repo` filed from threads other than `excludeThreadId` that were filed, or got
+	 * a child issue, at or after `since` (Unix epoch milliseconds), most recent first, at most `limit` of them.
+	 * `repo` is matched case-insensitively.
+	 *
+	 * Used by `propose_plan` to find the requests a new one may overlap; whether each is still open is read from
+	 * GitHub.
+	 */
+	recentRequests(input: {
+		repo: string;
+		excludeThreadId: string;
+		since: number;
+		limit: number;
+	}): Promise<RecentRequest[]>;
+}
+
+/** {@link ThreadDirectory} and {@link RequestDirectory} over D1's `threads` (migrations/0001_init.sql) and `issue_links`. */
+export class D1ThreadDirectory implements ThreadDirectory, RequestDirectory {
 	readonly #db: D1Database;
 	readonly #now: () => number;
 
@@ -65,5 +91,35 @@ export class D1ThreadDirectory implements ThreadDirectory {
 			.bind(input.repo, input.issueNumber)
 			.first<{ thread_id: string }>();
 		return row?.thread_id ?? null;
+	}
+
+	async recentRequests(input: {
+		repo: string;
+		excludeThreadId: string;
+		since: number;
+		limit: number;
+	}): Promise<RecentRequest[]> {
+		// `threads` keeps only a thread's latest request, so an earlier one of the same thread that was filed is
+		// found through the children `issue_links` holds for it.
+		const { results } = await this.#db
+			.prepare(
+				`SELECT thread_id, issue_number, MAX(at) AS at FROM (
+					SELECT thread_id, issue_number, updated_at AS at FROM threads
+					WHERE repo = ?1 COLLATE NOCASE AND issue_number IS NOT NULL
+					UNION ALL
+					SELECT thread_id, parent_issue_number, created_at FROM issue_links
+					WHERE repo = ?1
+				)
+				WHERE thread_id <> ?2 AND at >= ?3
+				GROUP BY thread_id, issue_number
+				ORDER BY at DESC
+				LIMIT ?4`,
+			)
+			.bind(input.repo, input.excludeThreadId, input.since, input.limit)
+			.all<{ thread_id: string; issue_number: number }>();
+		return results.map((row) => ({
+			threadId: row.thread_id,
+			issueNumber: row.issue_number,
+		}));
 	}
 }

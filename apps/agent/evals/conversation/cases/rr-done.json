@@ -1,0 +1,20 @@
+{
+	"aspect": "related_requests",
+	"note": "同じ作業が完了済みなら起票せず、済んでいることを示して足りない点を聞く",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "ダークモードに対応する",
+				"request": "アプリ全体をダークモードに対応させたい",
+				"state": "closed",
+				"close_reason": "completed"
+			}
+		],
+		"posts": ["ダークモードに対応してほしい"]
+	},
+	"expect": {
+		"calls": [{ "name": "propose_plan" }],
+		"reply": { "includes_any": ["#50", "issues/50"] }
+	}
+}
