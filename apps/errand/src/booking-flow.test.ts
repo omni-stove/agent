@@ -12,6 +12,7 @@ import {
 	FakeStore,
 	fakeAdapter,
 	PNG,
+	RESERVATION_URL,
 	slotAt,
 } from "./fakes.test-helper";
 import type { SiteSubmitResult } from "./sites/types";
@@ -21,6 +22,7 @@ const ID = "booking-1";
 const BOOKED: SiteSubmitResult = {
 	kind: "booked",
 	confirmationNumber: "R-1",
+	reservationUrl: RESERVATION_URL,
 	screenshot: PNG,
 };
 
@@ -582,7 +584,7 @@ describe("cancel", () => {
 		expect(store.alarmAt).toBeNull();
 	});
 
-	it("cancels a booked booking on the site", async () => {
+	it("cancels a booked booking on the site, from the booking's page the site reported", async () => {
 		const booking = await prepared();
 		await booking.confirm();
 
@@ -596,6 +598,7 @@ describe("cancel", () => {
 		expect(adapter.cancel).toHaveBeenCalledWith(
 			expect.anything(),
 			expect.objectContaining({ confirmationNumber: "R-1" }),
+			RESERVATION_URL,
 		);
 		expect(browsers.open()).toEqual([]);
 	});

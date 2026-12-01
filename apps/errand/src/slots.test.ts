@@ -41,8 +41,12 @@ describe("adapterFor", () => {
 		expect(adapterFor("not a url", [adapter])).toBeNull();
 	});
 
-	it("supports no site yet", () => {
-		expect(SITE_ADAPTERS).toEqual([]);
+	it("supports TableCheck's shop pages and nothing else", () => {
+		expect(SITE_ADAPTERS.map((site) => site.site)).toEqual(["tablecheck"]);
+		expect(
+			adapterFor("https://www.tablecheck.com/ja/shops/sushi-sato/reserve")
+				?.site,
+		).toBe("tablecheck");
 		expect(adapterFor(STORE_URL)).toBeNull();
 	});
 });
