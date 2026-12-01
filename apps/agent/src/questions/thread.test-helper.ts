@@ -115,7 +115,10 @@ export function fakeGitHubOperations() {
 	const blockedBy = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const runs = new Map<string, HeldRun>();
 	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
-	const openPulls = new Map<string, Pick<PullRequestRef, "repo" | "number">[]>();
+	const openPulls = new Map<
+		string,
+		Pick<PullRequestRef, "repo" | "number">[]
+	>();
 	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
 		const issue = issues.get(`${ref.repo}#${ref.number}`);
 		if (issue === undefined) {

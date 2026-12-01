@@ -212,9 +212,9 @@ describe("D1RunLedger", () => {
 				(run) => run.status,
 			),
 		).toEqual(["expected"]);
-		expect(
-			await ledger.activeOn({ repo: issue.repo, issueNumber: 6 }),
-		).toEqual([]);
+		expect(await ledger.activeOn({ repo: issue.repo, issueNumber: 6 })).toEqual(
+			[],
+		);
 		expect(
 			await ledger.activeOn({ repo: "omni-stove/other", issueNumber: 4 }),
 		).toEqual([]);

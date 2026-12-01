@@ -218,7 +218,10 @@ describe("read_tree", () => {
 		const { readTree, context, subIssues } = setup({ children: true });
 		subIssues.set(`${REPO}#42`, [{ repo: REPO, number: 43 }]);
 		const output = await readTree.run({}, context());
-		expect(output.reply.split("\n").slice(-2)).toEqual(["", "あなたの番: なし"]);
+		expect(output.reply.split("\n").slice(-2)).toEqual([
+			"",
+			"あなたの番: なし",
+		]);
 	});
 
 	it("起票した依頼の無いスレッドでは断る", async () => {
@@ -258,7 +261,10 @@ describe("retry", () => {
 		active.length = 0;
 		openPulls.set(`${REPO}#43`, [{ repo: REPO, number: 50 }]);
 		const output = await retry.run(
-			{ issue_number: 43, instruction: "  権限を直したので、もう一度読み直して  " },
+			{
+				issue_number: 43,
+				instruction: "  権限を直したので、もう一度読み直して  ",
+			},
 			context(),
 		);
 		const body = [
@@ -344,7 +350,9 @@ describe("retry", () => {
 			const error = await refused(
 				retry.run({ issue_number: 42, instruction: null }, context()),
 			);
-			expect(error.message).toMatch(/^#42 は issue-worker の起動を待っています/);
+			expect(error.message).toMatch(
+				/^#42 は issue-worker の起動を待っています/,
+			);
 			expect(writes()).toEqual([]);
 		});
 

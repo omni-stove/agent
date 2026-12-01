@@ -463,8 +463,7 @@ export class GitHubClient implements GitHubOperations {
 						after,
 					},
 				});
-			const references =
-				data.repository?.issue?.closedByPullRequestsReferences;
+			const references = data.repository?.issue?.closedByPullRequestsReferences;
 			if (references === undefined || references === null) {
 				throw new GitHubError(
 					operation,

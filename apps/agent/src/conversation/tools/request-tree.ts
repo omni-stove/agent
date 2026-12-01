@@ -108,7 +108,9 @@ async function withProgress(
 export function formatRequestTree(tree: RequestTree): string {
 	const { request, parent, children } = tree;
 	const repo = request.repo;
-	const lines = [`依頼 ${repo}#${parent.number}（${STATUS_TEXT[request.status]}）`];
+	const lines = [
+		`依頼 ${repo}#${parent.number}（${STATUS_TEXT[request.status]}）`,
+	];
 	lines.push(issueLine(repo, parent));
 	for (const child of children.filter((c) => c.kind === "child")) {
 		lines.push(issueLine(repo, child));
