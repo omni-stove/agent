@@ -2,9 +2,7 @@ import { TableCheckAdapter } from "./tablecheck";
 import type { SiteAdapter } from "./types";
 
 /** Every site errand can operate. A store URL that none of them matches is handed off as `unsupported_site`. */
-export const SITE_ADAPTERS: readonly SiteAdapter[] = [
-	new TableCheckAdapter(),
-];
+export const SITE_ADAPTERS: readonly SiteAdapter[] = [new TableCheckAdapter()];
 
 /**
  * Picks the adapter for the store page at `url` from `adapters` (the first that matches).

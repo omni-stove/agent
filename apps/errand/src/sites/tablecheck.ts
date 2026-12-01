@@ -5,7 +5,7 @@ import type {
 	SlotQuery,
 } from "@agent/errand-contract";
 import { capture, captureQuietly } from "../capture";
-import { localParts } from "../slots";
+import { localParts } from "../local-parts";
 import type {
 	SiteAdapter,
 	SiteCancelResult,
@@ -308,10 +308,7 @@ export class TableCheckAdapter implements SiteAdapter {
 		};
 	}
 
-	async fill(
-		page: SitePage,
-		details: BookingDetails,
-	): Promise<SiteFillResult> {
+	async fill(page: SitePage, details: BookingDetails): Promise<SiteFillResult> {
 		const slug = requireSlug(details.storeUrl);
 		const parts = localParts(details.startsAt);
 		if (parts === null) {

@@ -202,11 +202,7 @@ const BOOKING: Booking = {
 };
 
 /** The time option for `time` (JST) on {@link DATE}. */
-function timeOption(
-	time: string,
-	label = time,
-	disabled = false,
-): FakeElement {
+function timeOption(time: string, label = time, disabled = false): FakeElement {
 	const epoch = Date.parse(`${DATE}T${time}:00+09:00`) / 1000;
 	return {
 		text: label,
