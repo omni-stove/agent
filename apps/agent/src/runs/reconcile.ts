@@ -98,7 +98,8 @@ export interface ReconcileDeps {
  *   `run_finished` notice is returned whatever the conclusion (the thread tells only failures). A run GitHub no
  *   longer has (404) is made `finished` without a conclusion, with a `run_missing` message.
  * - An `expected` run whose label is {@link START_DEADLINE_MS} old or older gets a `not_started` message and is
- *   marked so that it is told once and no longer counts as active (see {@link RunLedger.markStalled}).
+ *   marked so that it is told once and no longer counts as active (see {@link RunLedger.markStalled}). If its
+ *   issue is closed or gone from GitHub (404), it is marked the same way without a message: the user stopped it.
  * - A manual issue closed on GitHub whose parent issue is open has its parent closed (`not_planned` if the manual
  *   issue was, else `completed`), with a `parent_closed` message. Once the parent is found closed, the manual issue
  *   is no longer checked; a manual issue or parent gone from GitHub (404) is dropped the same way.
@@ -242,8 +243,9 @@ async function reconcileExpected(
 	}
 	// Looked up before marking: once marked, the run is not listed again, so a failed lookup would lose the notice.
 	const link = await deps.links.find(run);
+	const stopped = await isIssueStopped(run, deps);
 	const marked = await deps.ledger.markStalled({ id: run.id, labeledAt });
-	if (marked === null) {
+	if (marked === null || stopped) {
 		return null;
 	}
 	if (link === null) {
@@ -263,6 +265,24 @@ async function reconcileExpected(
 			minutes: Math.floor((now - labeledAt) / 60_000),
 		}),
 	};
+}
+
+async function isIssueStopped(
+	run: RunRecord,
+	deps: ReconcileDeps,
+): Promise<boolean> {
+	try {
+		const state = await deps.github.getIssue({
+			repo: run.repo,
+			issue: run.issueNumber,
+		});
+		return state.state === "closed";
+	} catch (error) {
+		if (isNotFound(error)) {
+			return true;
+		}
+		throw error;
+	}
 }
 
 async function reconcileManual(
