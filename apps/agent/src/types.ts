@@ -1254,7 +1254,8 @@ export type ModelId = Anthropic.Messages.Model;
 
 /**
  * A file the user attached to a post of the turn, as the chat platform describes it. Only the description crosses
- * into the conversation; a tool that needs the bytes downloads them from `url` (`SlackFileDownloader`).
+ * into the thread's Agent; the conversation downloads the bytes from `url` (`SlackFileDownloader`) for the model
+ * to read and for the tools that take files.
  */
 export interface ThreadFile {
 	name: string;

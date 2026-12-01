@@ -318,6 +318,7 @@ describe("propose_plan と似た依頼", () => {
 			directory: { async link() {} },
 			reader,
 			ledger,
+			files: { download: unused },
 			repo: REPO,
 			threadId: THIS_THREAD,
 			threadUrl: "https://example.slack.com/archives/C1/p9000",

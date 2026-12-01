@@ -303,6 +303,11 @@ describe("cancel_request", () => {
 			directory: { async link() {} },
 			reader,
 			ledger,
+			files: {
+				async download() {
+					throw new Error("not used in these tests");
+				},
+			},
 			repo,
 			threadId,
 			threadUrl,

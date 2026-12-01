@@ -1,0 +1,25 @@
+{
+	"aspect": "attachments",
+	"note": "依頼を書かずにエラーのログだけを貼って「これ直して」と頼まれたら、ログを読んで依頼として起票し、ログを reference_files で planner に渡す",
+	"input": {
+		"posts": ["これ直して"],
+		"files": [
+			{
+				"name": "error.log",
+				"mime_type": "text/plain",
+				"text": "2026-12-01T09:12:03Z ERROR POST /api/notifications/settings 500\nTypeError: Cannot read properties of undefined (reading 'channel')\n    at saveNotificationSettings (src/notifications/settings.ts:42:18)\n    at handler (src/api/notifications.ts:17:9)"
+			}
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "propose_plan",
+				"input": {
+					"title": { "$present": true },
+					"reference_files": [1]
+				}
+			}
+		]
+	}
+}

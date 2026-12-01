@@ -1,6 +1,7 @@
 import type { Booking, ErrandService } from "@agent/errand-contract";
 import { BookingStore } from "../../src/bookings/store";
 import { ConfigChannelResolver } from "../../src/channels/resolver";
+import { ThreadFileError } from "../../src/chat/files";
 import {
 	Conversation,
 	type ConversationBookings,
@@ -58,6 +59,7 @@ export interface FakeEffect {
 		| "notion"
 		| "google"
 		| "freee"
+		| "file"
 		| "schedule"
 		| "issue_links"
 		| "errand"
@@ -299,14 +301,29 @@ export async function caseFixture(
 					return { id: 1, applicationNumber: "1", status: "draft" };
 				},
 			},
-			files: {
-				async download(file) {
-					return {
-						bytes: new Uint8Array(),
-						name: file.name,
-						mimeType: "image/jpeg",
-					};
-				},
+		},
+		files: {
+			async download(file, options) {
+				const attached = (input.files ?? []).find(
+					(candidate) => fileUrl(candidate.name) === file.url,
+				);
+				const mimeType = attached?.mime_type ?? "image/jpeg";
+				if (!options.accept(mimeType)) {
+					throw new ThreadFileError(
+						"unsupported_type",
+						`「${file.name}」はこの用途には使えない種類のファイルです`,
+					);
+				}
+				effects.push({
+					target: "file",
+					call: "download",
+					input: { name: file.name },
+				});
+				return {
+					bytes: new TextEncoder().encode(attached?.text ?? ""),
+					name: file.name,
+					mimeType,
+				};
 			},
 		},
 		links: {
@@ -342,6 +359,12 @@ export async function caseFixture(
 					: { role: "user", user: author, text: entry.text, at: now() },
 			),
 			posts: input.posts,
+			files: (input.files ?? []).map((file) => ({
+				name: file.name,
+				mimeType: file.mime_type,
+				size: new TextEncoder().encode(file.text).byteLength,
+				url: fileUrl(file.name),
+			})),
 		},
 		github: fake.calls,
 		effects,
@@ -650,4 +673,9 @@ async function setUpRequest(
 		});
 	});
 	return issueNumber;
+}
+
+/** The `url_private` a case's file is given, unique per name. */
+function fileUrl(name: string): string {
+	return `https://files.slack.com/files-pri/T0EVAL-F0EVAL/${encodeURIComponent(name)}`;
 }

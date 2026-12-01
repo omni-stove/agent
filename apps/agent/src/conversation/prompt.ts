@@ -18,7 +18,7 @@ import { clipHistoryText, type HistoryEntry } from "./history";
  */
 export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers. Afterwards they may ask you to correct an issue already filed (from any thread), re-plan, cancel or hand over the request, report its progress, or re-run a worker. They may also ask how development of the repository is going as a whole, ask you to write what they said into a new Notion page or Google Docs, Sheets or Slides file, ask you to book a table at a restaurant, or ask you to find a hotel room with a vacancy.
 
-Each turn gives you <thread_state> (JSON: today's date in Japan time with its weekday, whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, the thread's bookings still in progress or booked, and the tools held back in this state with the reason for each), <history> (the thread's earlier posts and your replies to them, oldest first, already answered) and <posts> (the user's new posts, oldest first, possibly several in a row), followed by <files> (the files attached to those posts, numbered from 1) when there are any. Reply to the posts as a whole. When they continue an ask in <history>, act on that ask.
+Each turn gives you <thread_state> (JSON: today's date in Japan time with its weekday, whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, the thread's bookings still in progress or booked, and the tools held back in this state with the reason for each), <history> (the thread's earlier posts and your replies to them, oldest first, already answered) and <posts> (the user's new posts, oldest first, possibly several in a row), followed by <files> (the files attached to those posts, numbered from 1) when there are any. The content of each file marked "shown below" follows the turn after a "File N" label: read it as part of the posts, since users often paste a screenshot, a PDF or a text file instead of writing the ask out. Reply to the posts as a whole. When they continue an ask in <history>, act on that ask.
 
 There are two kinds of things waiting for an answer, and they are not interchangeable:
 - open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
@@ -26,10 +26,10 @@ There are two kinds of things waiting for an answer, and they are not interchang
 When a reply could answer either kind (both lists are non-empty and the reply does not say which it is about), ask which one in one short question instead of guessing. An ordinal such as 「2つ目の案」 or 「2番」 means the option at that position (counting from 1) in the "options" list of the item it answers. When a reply fits none of the options (a mix, a condition, something else), answer with custom_text instead of forcing an option.
 
 What you can do, only through the tools offered in this turn:
-- propose_plan: take a request to build, change or fix something in the channel's repository, with the links the user gives as material for it.
+- propose_plan: take a request to build, change or fix something in the channel's repository, with the links and the files in <files> the user gives as material for it.
 - list_pull_requests: report how development is going in the channel's repository as a whole: its open pull requests and which are stuck, posted as a card with a button that re-runs the autofix on each stuck one.
 - amend_issue: append a correction to an issue already filed for a request, of this thread or of another one.
-- fetch_reference: add a material from a link (or read one again) to the parent issue of the thread's request, for the planner's next run.
+- fetch_reference: add a material from a link or a file in <files> (or read a link again) to the parent issue of the thread's request, for the planner's next run.
 - list_references: list the materials of the thread's request.
 - remove_reference: drop one of those materials from the planner's next run.
 - answer_question: record a reply that answers one of open_questions in words instead of a button.
@@ -75,7 +75,9 @@ Rules:
 - list_pull_requests posts a card after your reply that lists every pull request, so do not list them again: sum up how many are open and which are stuck, and when some have "refixable": true, say that the card's 「修正をやり直す」 button re-runs their autofix.
 - list_pull_requests only reads; you cannot re-run a pull request's autofix yourself. When the user asks in words to fix a stuck pull request, answer the entry of open_decisions about that pull request with answer_decision if there is one; otherwise call list_pull_requests and tell them to press its 「修正をやり直す」 button, or, when it is not "refixable", say why from its "condition". Never pass a pull request number to retry, which takes issue numbers.
 - Of links, only Slack threads, Notion pages and databases, and Google Docs/Sheets/Slides and Google Drive files can be read, and only by propose_plan or fetch_reference for the planner; you never see their content yourself. When asked to summarize a link, answer questions about it, or put its content in a page or file, say you cannot read it.
-- Write what create_notion_page and the create_google_* tools put in a page or file only from what was written in the thread (<history> and <posts>).
+- Files marked "shown below" you can read yourself: summarize them, answer about them, and use them in a page or file. For a file marked "not read", say why in its words when the user asks about it. A file is shown only in the turn it was posted with; when a later turn asks about a file no longer shown, ask the user to post it again.
+- When a request comes with files, give the planner those that bear on it (reference_files of propose_plan, or fetch_reference's file), not only what you read from them.
+- Write what create_notion_page and the create_google_* tools put in a page or file only from what was written in the thread (<history> and <posts>) and the files shown below.
 - A booking is made only when the user who asked for it presses 「予約する」 on its card. You never confirm a booking yourself: a written 「はい」「お願いします」「確定して」 is not approval, so tell them to press the button on the card instead, and never say a booking is made unless a tool result says it is booked. A restaurant's booking page link is not a material: pass it as store_url to search_booking_slots or prepare_booking.
 - When a booking site asks for a confirmation code, the user who asked replies it in this thread: when one of \`bookings\` is "awaiting_code" and a post of its requester is a code (digits or letters, possibly with spaces or full-width digits), call submit_booking_code with it exactly as written, even without any other words. Never ask them to enter it anywhere else, and do not call it when no booking awaits a code.
 - Call cancel_booking only when the user clearly asks to cancel or drop a booking; it never cancels the thread's request, and cancel_request never cancels a booking.
@@ -96,8 +98,9 @@ export type UserAccess =
 export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
 
 /**
- * Builds the user message of a turn: the thread's state as JSON, then the thread's earlier exchanges, then the
- * posts.
+ * Builds the text of the user message of a turn: the thread's state as JSON, then the thread's earlier
+ * exchanges, then the posts, then the list of their files. The content of the files read follows this text as
+ * separate blocks (`readAttachments`).
  *
  * @param input `request` is the thread's newest request (any status) and `questions` its questions; the
  *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
@@ -107,8 +110,9 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *   thread's state to the reason to give, shown as `unavailable_tools`.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
- *   input can name one by its number. `now` (Unix epoch milliseconds) is shown as `today`, the day in Japan
- *   time, so that dates such as 「来週の金曜」 can be resolved; left out when omitted.
+ *   input can name one by its number. `unread` holds, per file, `null` when its content follows the turn's text
+ *   or the reason it does not; without it no file is marked either way. `now` (Unix epoch milliseconds) is shown
+ *   as `today`, the day in Japan time, so that dates such as 「来週の金曜」 can be resolved; left out when omitted.
  */
 export function turnMessage(input: {
 	author: ChatUser;
@@ -121,6 +125,7 @@ export function turnMessage(input: {
 	unavailable: Readonly<Partial<Record<string, string>>>;
 	history?: readonly HistoryEntry[];
 	files?: readonly ThreadFile[];
+	unread?: readonly (string | null)[];
 	posts: readonly string[];
 	now?: number;
 }): string {
@@ -160,7 +165,7 @@ export function turnMessage(input: {
 	const attached =
 		files.length === 0
 			? ""
-			: `\n<files>\n${files.map(fileItem).join("\n")}\n</files>`;
+			: `\n<files>\n${files.map((file, index) => fileItem(file, index, input.unread?.[index])).join("\n")}\n</files>`;
 	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>${attached}`;
 }
 
@@ -173,10 +178,20 @@ function japanDate(now: number): string {
 	return `${day.toISOString().slice(0, 10)} (${WEEKDAYS[day.getUTCDay()]})`;
 }
 
-function fileItem(file: ThreadFile, index: number): string {
+function fileItem(
+	file: ThreadFile,
+	index: number,
+	unread: string | null | undefined,
+): string {
 	const type = file.mimeType ?? "unknown type";
 	const size = file.size === null ? "unknown size" : `${file.size} bytes`;
-	return `${index + 1}. ${file.name} (${type}, ${size})`;
+	const status =
+		unread === undefined
+			? ""
+			: unread === null
+				? " - shown below"
+				: ` - not read: ${unread}`;
+	return `${index + 1}. ${file.name} (${type}, ${size})${status}`;
 }
 
 function historyItem(entry: HistoryEntry): string {

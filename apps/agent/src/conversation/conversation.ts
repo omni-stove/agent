@@ -37,6 +37,7 @@ import type {
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
+import { readAttachments, type TurnAttachments } from "./attachments";
 import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
 import {
@@ -54,6 +55,7 @@ import { connectGoogleTool } from "./tools/connect-google";
 import {
 	createFreeeExpenseTool,
 	type FreeeExpenseDeps,
+	type ThreadFileDownloader,
 } from "./tools/create-freee-expense";
 import {
 	createGoogleDocTool,
@@ -229,6 +231,9 @@ export const MODEL_UNAVAILABLE_REPLY =
 export const TOO_MANY_ROUNDS_REPLY =
 	"やり取りが長くなりすぎたため、途中で止めました。もう一度お願いします";
 
+/** Shown in <files> for every file when the Messages API refused the turn with them. */
+const UNREADABLE_FILE = "このファイルは会話のモデルに渡せませんでした";
+
 // Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
 // the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
@@ -252,7 +257,10 @@ export interface ConversationTurn {
 	 * in it since the thread's latest request was made also go into the body of an issue `propose_plan` files.
 	 */
 	history?: readonly HistoryEntry[];
-	/** The files attached to the posts, oldest first; shown to the model and to the tools. None when absent. */
+	/**
+	 * The files attached to the posts, oldest first. Those a registered user attached are read and shown to the model,
+	 * and the tools take them by number. None when absent.
+	 */
 	files?: readonly ThreadFile[];
 	/**
 	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
@@ -361,9 +369,14 @@ export interface ConversationDeps {
 	bookings?: ConversationBookings;
 	/**
 	 * Files draft expense applications on freee as the caller, from a receipt uploaded with the posts
-	 * (`create_freee_expense`): the caller's linked freee session, freee's API, and the downloader of thread files.
+	 * (`create_freee_expense`): the caller's linked freee session and freee's API.
 	 */
-	expenses: FreeeExpenseDeps;
+	expenses: Omit<FreeeExpenseDeps, "files">;
+	/**
+	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
+	 * (`propose_plan` and `fetch_reference`), and as receipts (`create_freee_expense`).
+	 */
+	files: ThreadFileDownloader;
 	/**
 	 * Looks up 楽天トラベル's hotels with a vacancy for `search_hotels` (`rakutenTravelFrom`); `null` when Rakuten's
 	 * application ID or access key is not set, which the tool, still offered, answers with.
@@ -378,7 +391,7 @@ export interface ConversationDeps {
 }
 
 /**
- * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
+ * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
@@ -418,7 +431,7 @@ export class Conversation {
 	 */
 	async reply(turn: ConversationTurn): Promise<ConversationReply> {
 		const posts = turn.posts.filter((post) => post.trim() !== "");
-		if (posts.length === 0) {
+		if (posts.length === 0 && (turn.files ?? []).length === 0) {
 			return {
 				text: null,
 				ephemeral: null,
@@ -474,6 +487,7 @@ export class Conversation {
 						directory: deps.directory,
 						reader: deps.references.reader,
 						ledger: deps.references.ledger,
+						files: deps.files,
 						repo: bound.repo,
 						threadId: turn.threadId,
 						threadUrl: turn.threadUrl,
@@ -501,6 +515,7 @@ export class Conversation {
 					: fetchReferenceTool({
 							reader,
 							ledger,
+							files: deps.files,
 							users: deps.users,
 							issue: parent,
 						}),
@@ -587,7 +602,13 @@ export class Conversation {
 				offer(submitBookingCodeTool(booking));
 				offer(cancelBookingTool(booking));
 			}
-			offer(createFreeeExpenseTool({ ...deps.expenses, users: deps.users }));
+			offer(
+				createFreeeExpenseTool({
+					...deps.expenses,
+					files: deps.files,
+					users: deps.users,
+				}),
+			);
 			offer(
 				searchHotelsTool({
 					users: deps.users,
@@ -608,25 +629,42 @@ export class Conversation {
 			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
-		const messages: Anthropic.Messages.MessageParam[] = [
-			{
+		// Only a registered user's files are downloaded: the others get no tools, only the reason to register.
+		const attachments =
+			registered.ok && context.files.length > 0
+				? await readAttachments(deps.files, context.files)
+				: null;
+		const today = (deps.now ?? Date.now)();
+		const firstMessage = (
+			read: TurnAttachments | null,
+		): Anthropic.Messages.MessageParam => {
+			const text = turnMessage({
+				author: turn.user,
+				user,
+				channel,
+				request,
+				questions,
+				decisions,
+				bookings,
+				unavailable,
+				history: turn.history ?? [],
+				files: context.files,
+				unread: read?.unread,
+				posts,
+				now: today,
+			});
+			return {
 				role: "user",
-				content: turnMessage({
-					author: turn.user,
-					user,
-					channel,
-					request,
-					questions,
-					decisions,
-					bookings,
-					unavailable,
-					history: turn.history ?? [],
-					files: context.files,
-					posts,
-					now: (deps.now ?? Date.now)(),
-				}),
-			},
+				content:
+					read === null || read.blocks.length === 0
+						? text
+						: [{ type: "text", text }, ...read.blocks],
+			};
+		};
+		const messages: Anthropic.Messages.MessageParam[] = [
+			firstMessage(attachments),
 		];
+		let withFiles = attachments !== null && attachments.blocks.length > 0;
 		const toolCalls: ToolCallRecord[] = [];
 		const earlierCalls = new Map<string, ToolCallRecord>();
 		const ephemerals: string[] = [];
@@ -660,6 +698,18 @@ export class Conversation {
 					...(tools.length > 0 ? { tools } : {}),
 				});
 			} catch (error) {
+				// An image the API cannot take (too many pixels, a corrupt file) fails the whole request; the turn
+				// is answered again without the files rather than not at all.
+				if (withFiles && error instanceof Anthropic.BadRequestError) {
+					console.warn("the Messages API refused the turn's files", error);
+					withFiles = false;
+					messages[0] = firstMessage({
+						unread: context.files.map(() => UNREADABLE_FILE),
+						blocks: [],
+					});
+					round--;
+					continue;
+				}
 				console.error("the Messages API call failed", error);
 				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
 			}

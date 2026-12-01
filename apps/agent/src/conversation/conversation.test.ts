@@ -1,7 +1,8 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatChannelsConfig } from "../channels/binding";
 import { ConfigChannelResolver } from "../channels/resolver";
+import { ThreadFileError } from "../chat/files";
 import { fakeD1 } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
@@ -35,6 +36,7 @@ import type {
 	NeedsDecision,
 	RequestStatus,
 	RunRecord,
+	ThreadFile,
 	ThreadPost,
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
@@ -265,10 +267,13 @@ function setup(options: { bound?: boolean } = {}) {
 					},
 				},
 				accounting: new FreeeAccounting({ fetch: fakeFreee().fetch }),
-				files: {
-					async download() {
-						throw new Error("no file is downloaded in these tests");
-					},
+			},
+			files: {
+				async download(file) {
+					throw new ThreadFileError(
+						"forbidden",
+						`「${file.name}」を Slack から読めませんでした`,
+					);
 				},
 			},
 			hotels: null,
@@ -337,7 +342,11 @@ function userText(
 	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
 ): string {
 	const content = request?.messages[0]?.content;
-	return typeof content === "string" ? content : "";
+	if (typeof content === "string") {
+		return content;
+	}
+	const first = content?.[0];
+	return first?.type === "text" ? first.text : "";
 }
 
 /** Parses the JSON inside `<thread_state>` of the request's turn message. */
@@ -694,7 +703,7 @@ describe("Conversation: スレッドの履歴", () => {
 
 		const [withFiles, without] = api.requests;
 		expect(userText(withFiles)).toContain(
-			"</posts>\n<files>\n1. receipt.jpg (image/jpeg, 2048 bytes)\n2. memo (unknown type, unknown size)\n</files>",
+			"</posts>\n<files>\n1. receipt.jpg (image/jpeg, 2048 bytes) - not read: 「receipt.jpg」を Slack から読めませんでした\n2. memo (unknown type, unknown size) - not read: 「memo」を Slack から読めませんでした\n</files>",
 		);
 		expect(userText(withFiles)).not.toContain("files-pri");
 		expect(userText(without)).not.toContain("<files>");
@@ -930,6 +939,191 @@ describe("Conversation: 判断材料", () => {
 
 		expect(toolNames(api.requests[0])).not.toContain("fetch_reference");
 		expect(toolNames(api.requests[1])).not.toContain("fetch_reference");
+	});
+});
+
+describe("Conversation: 添付ファイル", () => {
+	const shot: ThreadFile = {
+		name: "error.png",
+		mimeType: "image/png",
+		size: 3,
+		url: "https://files.slack.com/files-pri/T1-F1/error.png",
+	};
+	const book: ThreadFile = {
+		name: "book.xlsx",
+		mimeType: "application/vnd.ms-excel",
+		size: 4,
+		url: "https://files.slack.com/files-pri/T1-F2/book.xlsx",
+	};
+	const files: ConversationDeps["files"] = {
+		async download(file, options) {
+			if (!options.accept(file.mimeType ?? "")) {
+				throw new ThreadFileError("unsupported_type", "unsupported");
+			}
+			return {
+				bytes: new TextEncoder().encode("png"),
+				name: file.name,
+				mimeType: file.mimeType ?? "",
+			};
+		},
+	};
+
+	it("登録した人の添付を読んでターンの本文の後に置き、<files> に読めたかどうかを書く", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("ボタンが押せないエラーですね"));
+		await conversation({ files }).reply({
+			...turn(["これ直して"]),
+			files: [shot, book],
+		});
+
+		const content = api.requests[0]?.messages[0]?.content;
+		expect(userText(api.requests[0])).toContain(
+			"<files>\n1. error.png (image/png, 3 bytes) - shown below\n2. book.xlsx (application/vnd.ms-excel, 4 bytes) - not read: 画像・PDF・テキスト以外のファイルは読めません\n</files>",
+		);
+		expect(Array.isArray(content) ? content.slice(1) : content).toEqual([
+			{ type: "text", text: "File 1: error.png" },
+			{
+				type: "image",
+				source: {
+					type: "base64",
+					media_type: "image/png",
+					data: Buffer.from("png").toString("base64"),
+				},
+			},
+		]);
+	});
+
+	it("未登録の人の添付はダウンロードしない", async () => {
+		const { api, conversation, turn } = setup();
+		const downloaded: string[] = [];
+		api.respond(text(NOT_REGISTERED_REASON));
+		await conversation({
+			files: {
+				async download(file, options) {
+					downloaded.push(file.name);
+					return files.download(file, options);
+				},
+			},
+		}).reply({ ...turn(["これ直して"], mallory), files: [shot] });
+
+		expect(downloaded).toEqual([]);
+		expect(typeof api.requests[0]?.messages[0]?.content).toBe("string");
+	});
+
+	it("本文の無い、ファイルだけの投稿にも答える", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("エラーの画面ですね。どうしますか？"));
+		const reply = await conversation({ files }).reply({
+			...turn([""]),
+			files: [shot],
+		});
+
+		expect(reply.text).toBe("エラーの画面ですね。どうしますか？");
+		expect(userText(api.requests[0])).toContain("1. error.png");
+	});
+
+	it("API がファイルごと断ったら、ファイルを外して読めなかったと書いて答え直す", async () => {
+		const { api, conversation, turn } = setup();
+		const sent: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
+		api.respond(text("画像は読めませんでした"));
+		const reply = await conversation({
+			files,
+			messages: {
+				async create(params) {
+					sent.push(structuredClone(params));
+					if (sent.length === 1) {
+						throw new Anthropic.BadRequestError(
+							400,
+							undefined,
+							"image exceeds max allowed size",
+							new Headers(),
+						);
+					}
+					return api.client.create(params);
+				},
+			},
+		}).reply({ ...turn(["これ直して"]), files: [shot] });
+
+		expect(reply.text).toBe("画像は読めませんでした");
+		expect(Array.isArray(sent[0]?.messages[0]?.content)).toBe(true);
+		expect(sent[1]?.messages[0]?.content).toEqual(
+			expect.stringContaining(
+				"1. error.png (image/png, 3 bytes) - not read: このファイルは会話のモデルに渡せませんでした",
+			),
+		);
+	});
+
+	it("propose_plan の reference_files の添付を判断材料に登録し、本文が無ければ添付を指す本文で起票する", async () => {
+		const { api, conversation, turn, calls, sqlite, snapshots } = setup();
+		api.respond(
+			toolUse("propose_plan", {
+				title: "エラーを直す",
+				delegate_all: false,
+				reference_files: [1],
+			}),
+			text("ok"),
+		);
+		const reply = await conversation({ files }).reply({
+			...turn([""]),
+			files: [shot],
+		});
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "propose_plan",
+				error: null,
+				output: { references: ["Slack に添付されたファイル: error.png"] },
+			},
+		]);
+		expect(calls[0]).toMatchObject({
+			method: "createIssue",
+			input: {
+				body: expect.stringContaining(
+					"依頼の内容は、判断材料に足した Slack の添付ファイルにあります。",
+				),
+			},
+		});
+		expect(
+			sqlite
+				.prepare("SELECT title, url, content_type FROM issue_references")
+				.all(),
+		).toEqual([
+			{
+				title: "Slack に添付されたファイル: error.png",
+				url: shot.url,
+				content_type: "image/png",
+			},
+		]);
+		expect(snapshots.get("references/ref1")).toBe(
+			String(new TextEncoder().encode("png")),
+		);
+	});
+
+	it("fetch_reference の file で添付を計画中の依頼の判断材料に足し、無い番号は断る", async () => {
+		const { api, conversation, turn, run, sqlite } = setup();
+		insertRequest(run, "planning");
+		api.respond(
+			toolUse("fetch_reference", { file: 2 }),
+			text("ありません"),
+			toolUse("fetch_reference", { file: 1 }),
+			text("ok"),
+		);
+		const missing = await conversation({ files }).reply({
+			...turn(["これも見て"]),
+			files: [shot],
+		});
+		const added = await conversation({ files }).reply({
+			...turn(["これも見て"]),
+			files: [shot],
+		});
+
+		expect(missing.toolCalls[0]?.error).toBe(
+			"2 番のファイルはありません。付いているのは 1 件です",
+		);
+		expect(added.toolCalls[0]).toMatchObject({ error: null });
+		expect(
+			sqlite.prepare("SELECT issue_number, url FROM issue_references").all(),
+		).toEqual([{ issue_number: 42, url: shot.url }]);
 	});
 });
 
