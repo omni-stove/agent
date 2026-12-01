@@ -11,6 +11,9 @@ import type { ConversationTool, UserRegistry } from "../../types";
 import { ToolError } from "../errors";
 import { requireRegistered } from "./booking-input";
 
+/** The part of {@link RakutenTravel} that `search_hotels` calls. */
+export type HotelSearch = Pick<RakutenTravel, "areas" | "searchVacantHotels">;
+
 /** The input of `search_hotels`, as the model sends it. */
 export interface SearchHotelsInput {
 	/** `YYYY-MM-DD`, Japan time. */
@@ -100,7 +103,7 @@ const PATH_SEPARATOR = " > ";
  */
 export function searchHotelsTool(deps: {
 	users: UserRegistry;
-	travel: Pick<RakutenTravel, "areas" | "searchVacantHotels"> | null;
+	travel: HotelSearch | null;
 	now?: () => number;
 }): ConversationTool<SearchHotelsInput, SearchHotelsOutput> {
 	const now = deps.now ?? Date.now;

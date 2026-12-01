@@ -37,6 +37,7 @@ import type {
 	ThreadFileDownloader,
 } from "../conversation/tools/create-freee-expense";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
+import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -67,6 +68,7 @@ import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import { type HandoverOutcome, ProgressDesk } from "../progress/desk";
 import { ProgressReports } from "../progress/reports";
+import { rakutenTravelFrom } from "../rakuten/travel";
 import { HandoverStore } from "../progress/store";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
@@ -163,6 +165,11 @@ export interface ThreadSessionDeps {
 	freeeSessions?: FreeeSessions;
 	/** Calls freee's API; defaults to the real one. */
 	freeeAccounting?: FreeeExpenseAccounting;
+	/**
+	 * Looks up 楽天トラベル's vacancies for `search_hotels` (`null` for Rakuten not set up); defaults to Rakuten's API
+	 * with `RAKUTEN_APPLICATION_ID` and `RAKUTEN_ACCESS_KEY`, sending the turn's origin as `Referer`.
+	 */
+	hotels?: HotelSearch | null;
 	/** Downloads files uploaded to the thread; defaults to Slack's with `SLACK_BOT_TOKEN`. */
 	threadFiles?: ThreadFileDownloader;
 	/** Where the request's milestones are recorded; defaults to D1's `request_events`. */
@@ -294,6 +301,7 @@ export class ThreadSession {
 					this.#deps.threadFiles ??
 					new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
 			},
+			hotels: this.#hotels(turn.origin ?? null),
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
@@ -687,6 +695,18 @@ export class ThreadSession {
 			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
 		};
+	}
+
+	#hotels(origin: string | null): HotelSearch | null {
+		if (this.#deps.hotels !== undefined) {
+			return this.#deps.hotels;
+		}
+		const { env } = this.#deps;
+		return rakutenTravelFrom({
+			applicationId: env.RAKUTEN_APPLICATION_ID,
+			accessKey: env.RAKUTEN_ACCESS_KEY,
+			referer: origin === null ? null : `${origin}/`,
+		});
 	}
 
 	#errand(): ErrandService {

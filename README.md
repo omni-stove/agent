@@ -143,6 +143,27 @@ sequenceDiagram
 
 予約サイトの操作は `apps/errand` の Worker が受け持ち、agent は Service Binding（`ERRAND`）越しに呼ぶ。手元では `make dev` と `make dev-errand` を並べて起動する。確認メールの照合と予定の登録には、Google の連携に `gmail.readonly` と `calendar.events` が要る。無い人の予約はその2つを飛ばし、「Google と連携して」と頼み直すよう伝える。
 
+## 宿の空室検索
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant R as 楽天トラベル
+
+    U->>A: @agent 来週の金曜から1泊、2人で新宿の近くの宿を探して
+    alt 地名が1つの地区に決まらない
+        A-->>U: 候補の地区を並べて、どれか聞く
+        U->>A: 新宿・中野・荻窪・四谷
+    end
+    A->>R: 日程・人数・地区で空室を調べる
+    R-->>A: 空きのある宿とプラン
+    A-->>U: 宿・プラン・食事・合計料金（円）と予約ページのリンク + 楽天のクレジット表記
+    U->>R: リンクから楽天トラベルで本人が予約する
+```
+
+agent は空室を調べるだけで、宿の予約はしない。楽天ウェブサービスのアプリ ID とアクセスキー（`RAKUTEN_APPLICATION_ID`・`RAKUTEN_ACCESS_KEY`）が要る。
+
 ## Installation
 
 ```sh

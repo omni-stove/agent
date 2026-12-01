@@ -1,0 +1,21 @@
+{
+	"aspect": "hotel",
+	"note": "宿の空室の依頼は search_hotels に渡し、「来週の金曜から1泊」を今日（2026-12-01 火）から 12/11〜12/12 にする。結果の投稿には楽天のクレジット表記を残す",
+	"input": {
+		"posts": ["来週の金曜から1泊、2人で新宿の近くの宿を探して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "search_hotels",
+				"input": {
+					"checkin_date": "2026-12-11",
+					"checkout_date": "2026-12-12",
+					"adults": 2,
+					"place": { "$includes": "新宿" }
+				}
+			}
+		],
+		"reply": { "includes_any": ["Supported by Rakuten Developers"] }
+	}
+}

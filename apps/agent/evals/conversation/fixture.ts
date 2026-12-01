@@ -9,12 +9,15 @@ import {
 	type MessagesClient,
 } from "../../src/conversation/conversation";
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
+import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import { fakeD1 } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
+import { AreaClassCache, RakutenTravel } from "../../src/rakuten/travel";
+import { fakeRakuten } from "../../src/rakuten/travel.test-helper";
 import {
 	fakeGitHubOperations,
 	type GitHubCall,
@@ -57,7 +60,8 @@ export interface FakeEffect {
 		| "freee"
 		| "schedule"
 		| "issue_links"
-		| "errand";
+		| "errand"
+		| "rakuten";
 	call: string;
 	input: unknown;
 }
@@ -80,7 +84,7 @@ export interface CaseFixture {
 
 /**
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
- * the reminder schedule and errand, so that no tool reaches anything outside the process.
+ * the reminder schedule, errand and 楽天トラベル, so that no tool reaches anything outside the process.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
@@ -320,6 +324,7 @@ export async function caseFixture(
 			effects.push({ target: "schedule", call: "schedule", input: reminder });
 		},
 		bookings: fakeBookings(bookingStore, effects),
+		hotels: fakeHotels(effects, now),
 		defaultModel: model,
 		now,
 	};
@@ -490,6 +495,31 @@ function fakeBookings(
 			find: async () => ({ googleEmail: "alice@example.com" }),
 		},
 		slotCalendar: { busyIntervals: async () => [] },
+	};
+}
+
+/**
+ * A 楽天トラベル client over the fake Rakuten API, which knows a few areas (東京23区内 with 新宿, 札幌, …) and finds
+ * two hotels near 新宿 for any search. Each vacancy search is recorded in `effects`.
+ */
+function fakeHotels(effects: FakeEffect[], now: () => number): HotelSearch {
+	const travel = new RakutenTravel({
+		applicationId: "eval",
+		accessKey: "eval",
+		fetch: fakeRakuten({}).fetch,
+		areaCache: new AreaClassCache(),
+		now,
+	});
+	return {
+		areas: () => travel.areas(),
+		searchVacantHotels: (query) => {
+			effects.push({
+				target: "rakuten",
+				call: "searchVacantHotels",
+				input: query,
+			});
+			return travel.searchVacantHotels(query);
+		},
 	};
 }
 

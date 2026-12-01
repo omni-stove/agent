@@ -86,13 +86,17 @@ const ACCOUNT_TOOLS = [
 	"link_channel",
 	"unlink_channel",
 ];
-/** The tools every registered user is offered, after the ones that depend on the thread. */
+/**
+ * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
+ * document tools, `create_freee_expense` and `search_hotels`.
+ */
 const DOCUMENT_TOOLS = [
 	"create_notion_page",
 	"create_google_doc",
 	"create_google_sheet",
 	"create_google_slides",
 	"create_freee_expense",
+	"search_hotels",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -267,6 +271,7 @@ function setup(options: { bound?: boolean } = {}) {
 					},
 				},
 			},
+			hotels: null,
 			links: {
 				async find() {
 					return null;
@@ -2262,5 +2267,44 @@ describe("Conversation: モデル", () => {
 			usage: [],
 		});
 		expect(api.requests).toEqual([]);
+	});
+});
+
+describe("Conversation: 宿の空室", () => {
+	it("状態に日本時間の今日を曜日つきで入れる", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({ now: () => Date.UTC(2026, 10, 30, 15, 0, 0) }).reply(
+			turn(["来週の金曜から1泊したい"]),
+		);
+		expect(threadState(api.requests[0])).toMatchObject({
+			today: "2026-12-01 (火)",
+		});
+	});
+
+	it("楽天の設定が無くても search_hotels を渡し、呼ばれたら設定を頼むよう model に返す", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(
+			toolUse("search_hotels", {
+				checkin_date: "2099-12-11",
+				checkout_date: "2099-12-12",
+				adults: 2,
+				place: "新宿",
+			}),
+			text("…"),
+		);
+		const reply = await conversation().reply(
+			turn(["2099-12-11 から1泊、2人で新宿の近くの宿を探して"]),
+		);
+		expect(toolNames(api.requests[0])).toContain("search_hotels");
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "search_hotels",
+				input: expect.anything(),
+				output: null,
+				error:
+					"楽天の設定がないため、宿を探せません。管理者に楽天ウェブサービスのアプリ ID とアクセスキーの設定を頼んでください",
+			},
+		]);
 	});
 });

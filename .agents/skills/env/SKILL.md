@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -40,3 +40,8 @@ freee (`FREEE_OAUTH_CLIENT_ID` / `FREEE_OAUTH_CLIENT_SECRET` / `FREEE_TOKEN_KEY`
 - Permissions: 経費申請 and ファイルボックス (証憑) read and write; ユーザー情報 and 事業所 read.
 - The company needs a freee 会計 plan with 経費精算 (法人ベーシック and above, or 個人事業主プレミアム).
 - `FREEE_TOKEN_KEY` is `openssl rand -base64 32`.
+
+Rakuten (`RAKUTEN_APPLICATION_ID` / `RAKUTEN_ACCESS_KEY`)
+
+- An app registered on Rakuten Developers (https://webservice.rakuten.co.jp/), whose アプリ情報 shows both keys.
+- If the app lists allowed websites, add `<origin>`: the agent sends `<origin>/` as `Referer` when it knows the origin.
