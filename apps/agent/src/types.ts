@@ -52,6 +52,15 @@ export interface Env extends CloudflareBindings {
 	 * `state`. Replacing it makes every linked user link again.
 	 */
 	GOOGLE_TOKEN_KEY?: string;
+	/** Client ID of the freee app users link their freee account with, to file expense applications as themselves. */
+	FREEE_OAUTH_CLIENT_ID?: string;
+	/** Client secret of the freee app in `FREEE_OAUTH_CLIENT_ID`. */
+	FREEE_OAUTH_CLIENT_SECRET?: string;
+	/**
+	 * 32 random bytes in base64: the key that encrypts the stored freee tokens and signs the OAuth `state`.
+	 * Replacing it makes every linked user link again.
+	 */
+	FREEE_TOKEN_KEY?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */
@@ -283,6 +292,7 @@ export type IssueCloseReason = "completed" | "not_planned" | "duplicate";
 export interface IssueState {
 	repo: RepoName;
 	number: number;
+	title: string;
 	state: "open" | "closed";
 	/** `null` while open, and for issues closed before GitHub recorded reasons. */
 	closeReason: IssueCloseReason | null;
@@ -403,12 +413,12 @@ export interface UserRegistry {
 }
 
 /**
- * One entry of apps/agent/config/channels.json: requests in this channel go to this repo.
+ * One entry of apps/agent/config/channels.json as read, before `validateChannelsConfig` checks it.
  *
- * The fields are plain strings because the file is JSON; the channel resolver validates them.
+ * `platform` is a plain string because the file is JSON.
  */
-export interface ChannelBinding {
-	/** A {@link Platform}. */
+export interface ChannelBindingEntry {
+	/** Should be a {@link Platform}. */
 	platform: string;
 	/** The platform's channel ID (Slack: `C…`). */
 	channelId: string;
@@ -418,13 +428,23 @@ export interface ChannelBinding {
 	sentry?: SentryProject;
 }
 
+/** A {@link ChannelBindingEntry} that `validateChannelsConfig` accepted: requests in this channel go to this repo. */
+export interface ChannelBinding extends ChannelBindingEntry {
+	platform: Platform;
+}
+
 /** A Sentry project, by the slugs of its organization and of itself. */
 export interface SentryProject {
 	org: string;
 	project: string;
 }
 
-/** The shape of apps/agent/config/channels.json. */
+/** The shape of apps/agent/config/channels.json, before `validateChannelsConfig` checks it. */
+export interface ChannelsFile {
+	channels: ChannelBindingEntry[];
+}
+
+/** apps/agent/config/channels.json once `validateChannelsConfig` accepted it. */
 export interface ChannelsConfig {
 	channels: ChannelBinding[];
 }
@@ -1200,6 +1220,20 @@ export interface RequestEventLog {
 /** A Claude model ID such as `claude-haiku-5-5`. */
 export type ModelId = Anthropic.Messages.Model;
 
+/**
+ * A file the user attached to a post of the turn, as the chat platform describes it. Only the description crosses
+ * into the conversation; a tool that needs the bytes downloads them from `url` (`SlackFileDownloader`).
+ */
+export interface ThreadFile {
+	name: string;
+	/** `null` when the platform gave none. */
+	mimeType: string | null;
+	/** In bytes; `null` when the platform gave none. */
+	size: number | null;
+	/** Where the bytes are, behind the platform's auth: Slack's `url_private`. */
+	url: string;
+}
+
 /** What a conversation tool sees of the turn that called it. */
 export interface ToolContext {
 	env: Env;
@@ -1207,6 +1241,8 @@ export interface ToolContext {
 	threadId: string;
 	/** The user whose message the model is answering. */
 	user: ChatUser;
+	/** The files attached to the turn's posts, in the order the model is shown them (numbered from 1). */
+	files: readonly ThreadFile[];
 }
 
 /**

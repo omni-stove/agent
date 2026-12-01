@@ -9,6 +9,7 @@ import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import { fakeD1 } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
+import { parentIssueBody } from "../../src/github/parent-issue";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -24,13 +25,14 @@ import type { ReferenceReader } from "../../src/references/types";
 import type {
 	ChatUser,
 	Env,
+	IssueRunLookup,
 	IssueThreadLink,
 	ModelId,
 	RepoName,
 	RequestEventLog,
 } from "../../src/types";
 import { D1UserRegistry, parseInitialUsers } from "../../src/users/registry";
-import type { CaseInput } from "./case";
+import type { CaseInput, CaseRelatedRequest } from "./case";
 
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
@@ -45,7 +47,13 @@ const otherThreadId = "slack:C0DEV:1690000000.000100";
 
 /** A call a fake other than GitHub recorded instead of reaching an outside service. */
 export interface FakeEffect {
-	target: "reference" | "notion" | "google" | "schedule" | "issue_links";
+	target:
+		| "reference"
+		| "notion"
+		| "google"
+		| "freee"
+		| "schedule"
+		| "issue_links";
 	call: string;
 	input: unknown;
 }
@@ -78,7 +86,7 @@ export async function caseFixture(
 	messages: MessagesClient,
 	model: ModelId,
 ): Promise<CaseFixture> {
-	const { db } = fakeD1();
+	const { db, sqlite } = fakeD1();
 	let time = Date.UTC(2026, 11, 1, 1, 0, 0);
 	const now = () => time++;
 	const users = new D1UserRegistry({
@@ -149,6 +157,35 @@ export async function caseFixture(
 		}
 	}
 
+	const running = new Set<number>();
+	(input.related_requests ?? []).forEach((related, index) => {
+		setUpRelatedRequest(related, index, { sqlite, fake, running, at: now() });
+	});
+	const runs: IssueRunLookup = {
+		async activeOn(ref) {
+			if (!running.has(ref.issueNumber)) {
+				return [];
+			}
+			return [
+				{
+					id: ref.issueNumber,
+					repo: CASE_REPO,
+					issueNumber: ref.issueNumber,
+					workflow: "issue-worker",
+					runId: String(ref.issueNumber),
+					status: "running",
+					labeledAt: 0,
+					startedAt: 0,
+					finishedAt: null,
+					displayTitle: null,
+					runAttempt: 1,
+					conclusion: null,
+					stalledAt: null,
+				},
+			];
+		},
+	};
+
 	const reader: ReferenceReader = {
 		async read(url) {
 			effects.push({ target: "reference", call: "read", input: { url } });
@@ -202,6 +239,60 @@ export async function caseFixture(
 				createPresentation: created("google", "createPresentation"),
 			},
 		},
+		expenses: {
+			freee: {
+				async session() {
+					return {
+						accessToken: "eval",
+						companyId: 1,
+						companyName: "eval 株式会社",
+					};
+				},
+			},
+			accounting: {
+				async expenseLineTemplates() {
+					return [
+						{
+							id: 1,
+							name: "会議費",
+							accountItemName: "会議費",
+							requiredReceipt: true,
+						},
+						{
+							id: 2,
+							name: "接待交際費",
+							accountItemName: "交際費",
+							requiredReceipt: true,
+						},
+					];
+				},
+				async uploadReceipt(_token, receipt) {
+					effects.push({
+						target: "freee",
+						call: "uploadReceipt",
+						input: { ...receipt, file: { name: receipt.file.name } },
+					});
+					return { id: 1 };
+				},
+				async createDraftExpense(_token, expense) {
+					effects.push({
+						target: "freee",
+						call: "createDraftExpense",
+						input: expense,
+					});
+					return { id: 1, applicationNumber: "1", status: "draft" };
+				},
+			},
+			files: {
+				async download(file) {
+					return {
+						bytes: new Uint8Array(),
+						name: file.name,
+						mimeType: "image/jpeg",
+					};
+				},
+			},
+		},
 		links: {
 			async find(ref) {
 				const key = `${ref.repo.toLowerCase()}#${ref.issueNumber}`;
@@ -211,7 +302,7 @@ export async function caseFixture(
 				effects.push({ target: "issue_links", call: "unlink", input: ref });
 			},
 		},
-		runs: { activeOn: async () => [] },
+		runs,
 		schedule: async (at, target) => {
 			const reminder = { at, target };
 			effects.push({ target: "schedule", call: "schedule", input: reminder });
@@ -237,6 +328,64 @@ export async function caseFixture(
 		github: fake.calls,
 		effects,
 	};
+}
+
+/**
+ * Records another thread's request in D1's `threads` and holds its parent issue and children in the fake GitHub:
+ * a running child is added to `running`, and one with a pull request open gets pull request 900 + its number.
+ * `index` (the request's position in the case) makes its thread ID and link; `at` is when it was filed. Called by
+ * {@link caseFixture} for each of `related_requests`.
+ */
+function setUpRelatedRequest(
+	related: CaseRelatedRequest,
+	index: number,
+	deps: {
+		sqlite: ReturnType<typeof fakeD1>["sqlite"];
+		fake: ReturnType<typeof fakeGitHubOperations>;
+		running: Set<number>;
+		at: number;
+	},
+): void {
+	const { fake } = deps;
+	const thread = `slack:C0DEV:16800000${String(index).padStart(2, "0")}.000100`;
+	deps.sqlite
+		.prepare(
+			"INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+		)
+		.run(thread, CASE_REPO, related.issue_number, deps.at, deps.at);
+	const children = related.children ?? [];
+	const closed = related.state === "closed";
+	fake.issues.set(`${CASE_REPO}#${related.issue_number}`, {
+		state: closed ? "closed" : "open",
+		closeReason: closed ? (related.close_reason ?? "completed") : null,
+		labels: !closed && children.length === 0 ? ["planning"] : [],
+		title: related.title,
+		body: parentIssueBody(
+			related.request,
+			`https://acme.slack.com/archives/C0DEV/p16800000${index}`,
+		),
+	});
+	for (const child of children) {
+		const done = child.stage === "done";
+		fake.issues.set(`${CASE_REPO}#${child.number}`, {
+			state: done ? "closed" : "open",
+			closeReason: done ? "completed" : null,
+			labels: ["implementation"],
+			title: child.title,
+		});
+		if (child.stage === "running") {
+			deps.running.add(child.number);
+		}
+		if (child.stage === "pull_request_open") {
+			fake.openPulls.set(`${CASE_REPO}#${child.number}`, [
+				{ repo: CASE_REPO, number: 900 + child.number },
+			]);
+		}
+	}
+	fake.subIssues.set(
+		`${CASE_REPO}#${related.issue_number}`,
+		children.map((child) => ({ repo: CASE_REPO, number: child.number })),
+	);
 }
 
 /**

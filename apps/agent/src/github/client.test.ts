@@ -530,19 +530,21 @@ describe("GitHubClient", () => {
 	});
 
 	describe("getIssue", () => {
-		it("開いている Issue の状態とラベルを返す", async () => {
+		it("開いている Issue のタイトル・状態・ラベルを返す", async () => {
 			const { github, client, apiRequests } = setup({});
 			github.issues.set("acme/app#3", {
 				state: "open",
 				state_reason: "reopened",
 				labels: ["implementation", "needs review"],
 				body: "通知を減らしたい",
+				title: "通知を減らす",
 			});
 			await expect(
 				client.getIssue({ repo: "acme/app", issue: 3 }),
 			).resolves.toEqual({
 				repo: "acme/app",
 				number: 3,
+				title: "通知を減らす",
 				state: "open",
 				closeReason: null,
 				labels: ["implementation", "needs review"],

@@ -1,0 +1,312 @@
+import { type Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { STATE_LIFETIME_MS, signState, verifyState } from "../google/keys";
+import type { ChatUser, Env } from "../types";
+import { FreeeAccounting, FreeeApiError, type FreeeUser } from "./accounting";
+import { D1FreeeCredentials } from "./credentials";
+import {
+	type FreeeConfig,
+	type FreeeKeys,
+	freeeConfig,
+	importFreeeKeys,
+} from "./keys";
+import { FREEE_OAUTH_CALLBACK_PATH, FREEE_OAUTH_START_PATH } from "./link";
+import {
+	FreeeTokenEndpoint,
+	FreeeTokenError,
+	type FreeeTokens,
+} from "./token-endpoint";
+
+/** freee's consent screen. */
+export const FREEE_AUTHORIZE_URL =
+	"https://accounts.secure.freee.co.jp/public_api/authorize";
+
+// freee documents no PKCE, so the browser that started is told apart by the state it was given, kept in a cookie
+// scoped to the callback: a code redirected to another browser arrives without it.
+const STATE_COOKIE = "freee_oauth_state";
+
+const ASK_AGAIN = "スレッドでもう一度「freee と連携して」と頼んでください";
+
+/** What the OAuth routes reach besides the Worker's environment. */
+export interface FreeeOAuthDeps {
+	/** For the token endpoint and `users/me`; defaults to the global `fetch`. Tests pass a fake freee. */
+	fetch?: typeof fetch;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
+
+type AppContext = Context<{ Bindings: Env }>;
+
+/**
+ * The routes with which a registered user links their freee account, opened from the link of
+ * `freeeConnectUrl`:
+ *
+ * - `GET /oauth/freee/start?state=…` checks the signed `state` and redirects to freee's consent screen with
+ *   `prompt=select_company`, so that the user picks the one company (事業所) the link files to.
+ * - `GET /oauth/freee/callback` exchanges the code, reads the user's freee account and the chosen company's
+ *   name (`users/me`), and stores them with the encrypted tokens for the user in `state`
+ *   (`D1FreeeCredentials.save`), replacing an earlier link. It answers an HTML page telling the user to go back
+ *   to the thread.
+ *
+ * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
+ * the user declined, a code freee no longer accepts, no company chosen, and a callback opened in another browser
+ * than the start. A user unregistered meanwhile is 403, freee failing 502, and unset freee secrets 500. Mount it
+ * with `app.route("/", freeeOAuth())`; register `<origin>/oauth/freee/callback` as the freee app's callback URL.
+ */
+export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
+	Bindings: Env;
+}> {
+	const app = new Hono<{ Bindings: Env }>();
+	const now = deps.now ?? Date.now;
+
+	app.get(FREEE_OAUTH_START_PATH, async (c) => {
+		const setup = await freeeSetup(c);
+		if (!setup.ok) {
+			return setup.response;
+		}
+		const checked = await checkState(c, setup.keys, now());
+		if (!checked.ok) {
+			return checked.response;
+		}
+		// The link may have been opened late in its 10 minutes; the consent screen gets its own 10 from here.
+		const state = await signState(setup.keys, checked.user, now());
+		setCookie(c, STATE_COOKIE, state, {
+			path: FREEE_OAUTH_CALLBACK_PATH,
+			httpOnly: true,
+			secure: true,
+			// Lax, not Strict: the callback is a navigation from accounts.secure.freee.co.jp.
+			sameSite: "Lax",
+			maxAge: STATE_LIFETIME_MS / 1000,
+		});
+		const authorize = new URL(FREEE_AUTHORIZE_URL);
+		authorize.search = new URLSearchParams({
+			client_id: setup.config.clientId,
+			redirect_uri: callbackUrl(c),
+			response_type: "code",
+			prompt: "select_company",
+			state,
+		}).toString();
+		c.header("Cache-Control", "no-store");
+		return c.redirect(authorize.href, 302);
+	});
+
+	app.get(FREEE_OAUTH_CALLBACK_PATH, async (c) => {
+		const setup = await freeeSetup(c);
+		if (!setup.ok) {
+			return setup.response;
+		}
+		const checked = await checkState(c, setup.keys, now());
+		if (!checked.ok) {
+			return checked.response;
+		}
+		const user = checked.user;
+		const started = getCookie(c, STATE_COOKIE);
+		deleteCookie(c, STATE_COOKIE, {
+			path: FREEE_OAUTH_CALLBACK_PATH,
+			secure: true,
+		});
+		const denied = c.req.query("error");
+		if (denied !== undefined) {
+			return page(
+				c,
+				400,
+				denied === "access_denied"
+					? `freee との連携を取りやめました。連携するときは${ASK_AGAIN}`
+					: `freee との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+			);
+		}
+		const code = c.req.query("code") ?? "";
+		if (code === "") {
+			return page(
+				c,
+				400,
+				`freee から認可コードが届きませんでした。${ASK_AGAIN}`,
+			);
+		}
+		if (started === undefined || started !== c.req.query("state")) {
+			return page(
+				c,
+				400,
+				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
+			);
+		}
+		const endpoint = new FreeeTokenEndpoint(setup.config, {
+			fetch: deps.fetch,
+		});
+		let tokens: FreeeTokens;
+		try {
+			tokens = await endpoint.exchangeCode({
+				code,
+				redirectUri: callbackUrl(c),
+			});
+		} catch (error) {
+			if (!(error instanceof FreeeTokenError)) {
+				throw error;
+			}
+			if (error.kind === "invalid_grant") {
+				return page(c, 400, `連携の手続きが期限切れになりました。${ASK_AGAIN}`);
+			}
+			console.error("exchanging a freee authorization code failed", error);
+			return page(
+				c,
+				502,
+				error.kind === "unavailable"
+					? "freee に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
+					: "freee との連携に失敗しました。管理者に freee アプリの設定を確かめてもらってください",
+			);
+		}
+		let me: FreeeUser;
+		try {
+			me = await new FreeeAccounting({ fetch: deps.fetch }).me(
+				tokens.accessToken,
+			);
+		} catch (error) {
+			if (!(error instanceof FreeeApiError)) {
+				throw error;
+			}
+			console.error("reading the linked freee user failed", error);
+			return page(
+				c,
+				502,
+				"freee からアカウントの情報を読めませんでした。しばらくしてからスレッドでもう一度頼んでください",
+			);
+		}
+		const company = chosenCompany(tokens.companyId, me);
+		if (company === null) {
+			return page(
+				c,
+				400,
+				`連携する事業所が選ばれませんでした。${ASK_AGAIN}。同意画面では経費を申請する事業所を1つ選んでください`,
+			);
+		}
+		const credentials = new D1FreeeCredentials({
+			db: c.env.DB,
+			keys: setup.keys,
+			endpoint,
+			now,
+		});
+		const saved = await credentials.save({
+			user,
+			freeeUserId: me.id,
+			freeeEmail: me.email,
+			companyId: company.id,
+			companyName: company.displayName,
+			tokens,
+		});
+		if (!saved) {
+			return page(
+				c,
+				403,
+				"登録済みのユーザーだけが freee と連携できます。登録済みの人に登録を頼んでください",
+			);
+		}
+		return page(
+			c,
+			200,
+			`freee の「${company.displayName}」と連携しました。スレッドに戻ってください`,
+		);
+	});
+
+	return app;
+}
+
+/**
+ * The company the token is bound to: the one picked on the consent screen, or the user's only company when freee
+ * named none. Its name comes from `users/me`, or stands as its ID when the user's list lacks it.
+ */
+function chosenCompany(
+	companyId: number | null,
+	me: FreeeUser,
+): { id: number; displayName: string } | null {
+	if (companyId === null) {
+		return me.companies.length === 1 ? (me.companies[0] ?? null) : null;
+	}
+	const listed = me.companies.find((company) => company.id === companyId);
+	return {
+		id: companyId,
+		displayName:
+			listed !== undefined && listed.displayName !== ""
+				? listed.displayName
+				: `事業所 ${companyId}`,
+	};
+}
+
+type Setup =
+	| { ok: true; config: FreeeConfig; keys: FreeeKeys }
+	| { ok: false; response: Response };
+
+async function freeeSetup(c: AppContext): Promise<Setup> {
+	const config = freeeConfig(c.env);
+	if (config === null) {
+		console.error(
+			"FREEE_OAUTH_CLIENT_ID, FREEE_OAUTH_CLIENT_SECRET or FREEE_TOKEN_KEY is not set; refusing freee linking",
+		);
+		return {
+			ok: false,
+			response: page(c, 500, "freee との連携はまだ設定されていません"),
+		};
+	}
+	try {
+		return { ok: true, config, keys: await importFreeeKeys(config.tokenKey) };
+	} catch (error) {
+		console.error("FREEE_TOKEN_KEY cannot be used", error);
+		return {
+			ok: false,
+			response: page(c, 500, "freee との連携の設定に問題があります"),
+		};
+	}
+}
+
+async function checkState(
+	c: AppContext,
+	keys: FreeeKeys,
+	now: number,
+): Promise<{ ok: true; user: ChatUser } | { ok: false; response: Response }> {
+	const verified = await verifyState(keys, c.req.query("state") ?? "", now);
+	if (verified.ok) {
+		const { platform, userId } = verified.state;
+		return { ok: true, user: { platform, userId } };
+	}
+	return {
+		ok: false,
+		response: page(
+			c,
+			400,
+			verified.reason === "expired"
+				? `リンクの期限（10分）が切れました。${ASK_AGAIN}`
+				: `リンクが正しくありません。${ASK_AGAIN}`,
+		),
+	};
+}
+
+// Derived from the request rather than configured, so that the start and the code exchange use the same URI.
+function callbackUrl(c: AppContext): string {
+	return new URL(FREEE_OAUTH_CALLBACK_PATH, c.req.url).href;
+}
+
+function page(
+	c: AppContext,
+	status: 200 | 400 | 403 | 500 | 502,
+	message: string,
+): Response {
+	c.header("Cache-Control", "no-store");
+	// The callback's URL carries the code and state, which must not leak to anything the page could load.
+	c.header("Referrer-Policy", "no-referrer");
+	c.header("Content-Security-Policy", "default-src 'none'");
+	return c.html(
+		`<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>freee との連携</title></head>
+<body><p>${escapeHtml(message)}</p></body>
+</html>`,
+		status,
+	);
+}
+
+function escapeHtml(text: string): string {
+	return text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;")
+		.replaceAll('"', "&quot;");
+}

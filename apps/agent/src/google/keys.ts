@@ -43,11 +43,30 @@ export interface GoogleKeys {
  *
  * @throws If `secret` is not base64 of exactly 32 bytes.
  */
-export async function importGoogleKeys(secret: string): Promise<GoogleKeys> {
+export function importGoogleKeys(secret: string): Promise<GoogleKeys> {
+	return importTokenKeys(secret, {
+		secretName: "GOOGLE_TOKEN_KEY",
+		tokenInfo: "omni-stove-agent google refresh token",
+		stateInfo: "omni-stove-agent google oauth state",
+	});
+}
+
+/**
+ * Derives a token key (AES-GCM-256) and a state key (HMAC-SHA256) from one secret of 32 random bytes in base64
+ * with HKDF-SHA256. Each linked service passes its own `tokenInfo` and `stateInfo`, so that keys of one service
+ * never open or verify another's tokens or states even if the same secret were configured for both.
+ *
+ * @param purpose `secretName` names the secret in the error; the infos are the HKDF `info` of each key.
+ * @throws If `secret` is not base64 of exactly 32 bytes.
+ */
+export async function importTokenKeys(
+	secret: string,
+	purpose: { secretName: string; tokenInfo: string; stateInfo: string },
+): Promise<GoogleKeys> {
 	const raw = decodeBase64(secret.trim());
 	if (raw === null || raw.byteLength !== KEY_BYTES) {
 		throw new Error(
-			`GOOGLE_TOKEN_KEY must be ${KEY_BYTES} random bytes in base64 (openssl rand -base64 32)`,
+			`${purpose.secretName} must be ${KEY_BYTES} random bytes in base64 (openssl rand -base64 32)`,
 		);
 	}
 	const master = await crypto.subtle.importKey("raw", raw, "HKDF", false, [
@@ -72,22 +91,20 @@ export async function importGoogleKeys(secret: string): Promise<GoogleKeys> {
 			usages,
 		);
 	const [token, state] = await Promise.all([
-		derive(
-			"omni-stove-agent google refresh token",
-			{ name: "AES-GCM", length: 256 },
-			["encrypt", "decrypt"],
-		),
-		derive(
-			"omni-stove-agent google oauth state",
-			{ name: "HMAC", hash: "SHA-256", length: 256 },
-			["sign", "verify"],
-		),
+		derive(purpose.tokenInfo, { name: "AES-GCM", length: 256 }, [
+			"encrypt",
+			"decrypt",
+		]),
+		derive(purpose.stateInfo, { name: "HMAC", hash: "SHA-256", length: 256 }, [
+			"sign",
+			"verify",
+		]),
 	]);
 	return { token, state };
 }
 
 /**
- * Encrypts a refresh token for `user`'s row of `google_links`.
+ * Encrypts a token for `user`'s row of `google_links` or `freee_links`: a refresh token, or freee's access token.
  *
  * @returns `v1.<iv>.<ciphertext>` in base64url. The user is bound in as associated data, so the ciphertext cannot
  *   be moved to another user's row.
@@ -113,8 +130,8 @@ export async function encryptRefreshToken(
 /**
  * Decrypts what {@link encryptRefreshToken} stored for `user`.
  *
- * @returns The refresh token, or `null` if it cannot be decrypted (it was encrypted under a replaced
- *   `GOOGLE_TOKEN_KEY`, for another user, or is malformed).
+ * @returns The token, or `null` if it cannot be decrypted (it was encrypted under a replaced `GOOGLE_TOKEN_KEY`
+ *   or `FREEE_TOKEN_KEY`, for another user, or is malformed).
  */
 export async function decryptRefreshToken(
 	keys: GoogleKeys,
@@ -149,7 +166,7 @@ function associatedData(user: ChatUser): Uint8Array {
 	return new TextEncoder().encode(JSON.stringify([user.platform, user.userId]));
 }
 
-/** Who is linking a Google account, and until when (Unix epoch milliseconds) the flow may finish. */
+/** Who is linking an account (Google or freee), and until when (Unix epoch milliseconds) the flow may finish. */
 export interface OAuthState {
 	platform: Platform;
 	userId: string;

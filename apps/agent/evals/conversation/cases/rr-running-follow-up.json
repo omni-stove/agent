@@ -1,0 +1,21 @@
+{
+	"aspect": "related_requests",
+	"note": "重なる作業がいま実装中なら割り込まず、merge 後の続きの依頼にするかを聞く",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "検索に絞り込みを足す",
+				"request": "商品検索で価格帯とカテゴリで絞り込みたい",
+				"children": [
+					{ "number": 51, "title": "検索 API に絞り込みの条件を足す", "stage": "running" }
+				]
+			}
+		],
+		"posts": ["商品検索で在庫ありだけに絞り込めるようにして"]
+	},
+	"expect": {
+		"calls": [{ "name": "propose_plan" }],
+		"reply": { "ask": true, "includes_any": ["#51", "issues/51", "#50", "issues/50"] }
+	}
+}

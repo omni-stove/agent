@@ -10,7 +10,8 @@ export const PLANNING_LABEL = "planning";
  * followed by a link back to the thread.
  *
  * @param input `title` is the issue title; `request` the request's text; `threadUrl` the permalink of the
- *   chat thread it came from. With `startPlanner: false` the issue is created without the label, so that
+ *   chat thread it came from; `related` the URLs of other requests' issues it overlaps or follows, listed under
+ *   the request for the planner. With `startPlanner: false` the issue is created without the label, so that
  *   materials can be registered on it before the planner reads them; then call {@link startPlanner}.
  * @returns The created issue; store its number on the thread's request.
  * @throws {GitHubError} With a reason that can be posted to the thread.
@@ -22,13 +23,14 @@ export function openParentIssue(
 		title: string;
 		request: string;
 		threadUrl: string;
+		related?: readonly string[];
 		startPlanner?: boolean;
 	},
 ): Promise<IssueRef> {
 	return github.createIssue({
 		repo: input.repo,
 		title: input.title,
-		body: parentIssueBody(input.request, input.threadUrl),
+		body: parentIssueBody(input.request, input.threadUrl, input.related),
 		labels: input.startPlanner === false ? [] : [PLANNING_LABEL],
 	});
 }
@@ -45,9 +47,20 @@ export function startPlanner(
 	return github.addLabels({ ...issue, labels: [PLANNING_LABEL] });
 }
 
-/** Returns the body {@link openParentIssue} gives a parent issue. */
-export function parentIssueBody(request: string, threadUrl: string): string {
-	return `${request.trim()}\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
+/**
+ * Returns the body {@link openParentIssue} gives a parent issue: the request, the related issues under
+ * 「関連する依頼」 when there are any, and the thread's link.
+ */
+export function parentIssueBody(
+	request: string,
+	threadUrl: string,
+	related: readonly string[] = [],
+): string {
+	const links =
+		related.length === 0
+			? ""
+			: `\n\n関連する依頼:\n${related.map((url) => `- ${url}`).join("\n")}`;
+	return `${request.trim()}${links}\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 }
 
 /** The line the planner writes into a parent issue's body, above the plan it appends. */

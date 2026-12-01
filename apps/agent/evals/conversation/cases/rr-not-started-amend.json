@@ -1,0 +1,22 @@
+{
+	"aspect": "related_requests",
+	"note": "重なる作業がまだ未着手の子 Issue なら、起票も amend_issue もせず、その Issue に足すかを聞く",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "通知設定の画面を作る",
+				"request": "通知の種類ごとにオン・オフを切り替えられる設定画面がほしい",
+				"children": [
+					{ "number": 51, "title": "通知設定の API を作る", "stage": "pull_request_open" },
+					{ "number": 52, "title": "通知設定の画面を作る", "stage": "not_started" }
+				]
+			}
+		],
+		"posts": ["通知設定の画面に、メール通知のオン・オフも入れてほしい"]
+	},
+	"expect": {
+		"calls": [{ "name": "propose_plan" }],
+		"reply": { "ask": true, "includes_any": ["#52", "issues/52"] }
+	}
+}

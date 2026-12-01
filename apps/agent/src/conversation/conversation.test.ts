@@ -6,6 +6,8 @@ import { fakeD1 } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import { DocumentWriteError } from "../documents/types";
+import { FreeeAccounting } from "../freee/accounting";
+import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { QuestionDesk } from "../questions/desk";
@@ -90,6 +92,7 @@ const DOCUMENT_TOOLS = [
 	"create_google_doc",
 	"create_google_sheet",
 	"create_google_slides",
+	"create_freee_expense",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -251,6 +254,19 @@ function setup(options: { bound?: boolean } = {}) {
 			directory: new D1ThreadDirectory(db, now),
 			references: { reader, ledger },
 			documents,
+			expenses: {
+				freee: {
+					async session() {
+						return null;
+					},
+				},
+				accounting: new FreeeAccounting({ fetch: fakeFreee().fetch }),
+				files: {
+					async download() {
+						throw new Error("no file is downloaded in these tests");
+					},
+				},
+			},
 			links: {
 				async find() {
 					return null;
@@ -370,8 +386,8 @@ describe("Conversation: tool が返す posts", () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = postingTool();
 		api.respond(
-			toolUse("register_user", {}),
-			toolUse("register_user", {}, "toolu_2"),
+			toolUse("register_user", { step: 1 }),
+			toolUse("register_user", { step: 2 }, "toolu_2"),
 			text("カードを出しました"),
 		);
 		const reply = await conversation().reply(turn(["予約して"]));
@@ -402,6 +418,97 @@ describe("Conversation: tool が返す posts", () => {
 
 		expect(reply.text).toContain("準備しました 1");
 		expect(reply.posts).toEqual([card]);
+	});
+});
+
+describe("Conversation: 同じ tool の呼び直し", () => {
+	const countingTool = (): ConversationTool & { runs: () => number } => {
+		let calls = 0;
+		return {
+			name: "register_user",
+			description: "呼ばれた回数を返す fake",
+			inputSchema: { type: "object", properties: {} },
+			async run() {
+				calls++;
+				return { reply: `登録しました ${calls}` };
+			},
+			runs: () => calls,
+		};
+	};
+
+	it("同じターンで同じ入力の呼び直しは実行せず、前の結果を返して repeated を付ける", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const tool = countingTool();
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "bob" }, "toolu_2"),
+			text("登録しました"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(tool.runs()).toBe(1);
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "register_user",
+				input: { login: "bob" },
+				output: { reply: "登録しました 1" },
+				error: null,
+			},
+			{
+				name: "register_user",
+				input: { login: "bob" },
+				output: { reply: "登録しました 1" },
+				error: null,
+				repeated: true,
+			},
+		]);
+		expect(toolResult(api.requests[2])?.content).toBe(
+			JSON.stringify({ reply: "登録しました 1" }),
+		);
+	});
+
+	it("入力が違えば呼び直しても実行する", async () => {
+		const { api, conversation, turn } = setup();
+		const tool = countingTool();
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "carol" }, "toolu_2"),
+			text("登録しました"),
+		);
+		await conversation().reply(turn(["bob と carol を登録して"]));
+
+		expect(tool.runs()).toBe(2);
+	});
+
+	it("返答の生成が失敗したとき、呼び直しの分の reply は重ねない", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		fakeTool.registerUser = countingTool();
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "bob" }, "toolu_2"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(reply.text?.match(/登録しました 1/g)).toHaveLength(1);
+	});
+});
+
+describe("Conversation: プロンプトキャッシュ", () => {
+	it("system prompt と会話の末尾にキャッシュの区切りを置く", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("はい"));
+		await conversation().reply(turn(["こんにちは"]));
+
+		const [request] = api.requests;
+		expect(request?.system).toEqual([
+			expect.objectContaining({ cache_control: { type: "ephemeral" } }),
+		]);
+		expect(request?.cache_control).toEqual({ type: "ephemeral" });
 	});
 });
 
@@ -556,6 +663,36 @@ describe("Conversation: スレッドの履歴", () => {
 			'</thread_state>\n<history>\n<post user="slack:U0ALICE">\nスプレッドシートを作って\n</post>\n<reply>\nGoogle と連携してください\n</reply>\n</history>\n<posts>\n<post>\nできた\n</post>',
 		);
 		expect(userText(without)).not.toContain("<history>");
+	});
+
+	it("投稿に付いたファイルを <files> として投稿の後に番号付きで見せ、無ければ出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("受け取りました"), text("はい"));
+		await conversation().reply({
+			...turn(["これ経費にして"]),
+			files: [
+				{
+					name: "receipt.jpg",
+					mimeType: "image/jpeg",
+					size: 2048,
+					url: "https://files.slack.com/files-pri/T1-F1/receipt.jpg",
+				},
+				{
+					name: "memo",
+					mimeType: null,
+					size: null,
+					url: "https://files.slack.com/files-pri/T1-F2/memo",
+				},
+			],
+		});
+		await conversation().reply(turn(["こんにちは"]));
+
+		const [withFiles, without] = api.requests;
+		expect(userText(withFiles)).toContain(
+			"</posts>\n<files>\n1. receipt.jpg (image/jpeg, 2048 bytes)\n2. memo (unknown type, unknown size)\n</files>",
+		);
+		expect(userText(withFiles)).not.toContain("files-pri");
+		expect(userText(without)).not.toContain("<files>");
 	});
 
 	it("propose_plan の本文には、最新の依頼より後の同じ人の投稿を今回の投稿の前に入れる", async () => {
@@ -1717,6 +1854,7 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(toolNames(api.requests[0])).toContain("connect_google");
+		expect(toolNames(api.requests[0])).toContain("connect_freee");
 		expect(reply.text).toBe(SENT);
 		expect(reply.ephemeral).toContain(`${START}?state=`);
 		expect(reply.toolCalls).toEqual([
@@ -1729,7 +1867,9 @@ describe("Conversation: Google との連携", () => {
 		]);
 		const sent = JSON.stringify(api.requests);
 		expect(sent).not.toContain("/oauth/google/start");
-		expect(sent).not.toContain("ephemeral");
+		expect(
+			JSON.stringify(api.requests.map((request) => request.messages)),
+		).not.toContain("ephemeral");
 	});
 
 	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {
@@ -1767,6 +1907,7 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
+		expect(toolNames(api.requests[0])).not.toContain("connect_freee");
 		expect(api.requests[1]?.tools).toBeUndefined();
 	});
 });

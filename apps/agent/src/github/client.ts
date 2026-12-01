@@ -323,6 +323,7 @@ export class GitHubClient implements GitHubOperations {
 		});
 		const issue = (await response.json()) as {
 			number: number;
+			title: string;
 			html_url: string;
 			state: "open" | "closed";
 			state_reason?: string | null;
@@ -332,6 +333,7 @@ export class GitHubClient implements GitHubOperations {
 		return {
 			repo: input.repo,
 			number: issue.number,
+			title: issue.title,
 			state: issue.state,
 			closeReason:
 				issue.state === "closed" ? closeReasonOf(issue.state_reason) : null,

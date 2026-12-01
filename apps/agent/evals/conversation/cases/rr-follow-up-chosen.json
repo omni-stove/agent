@@ -1,0 +1,35 @@
+{
+	"aspect": "related_requests",
+	"note": "続きの依頼にすると選ばれたら、related_checked と関連する依頼の URL をつけて起票する",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "検索に絞り込みを足す",
+				"request": "商品検索で価格帯とカテゴリで絞り込みたい",
+				"children": [
+					{ "number": 51, "title": "検索 API に絞り込みの条件を足す", "stage": "running" }
+				]
+			}
+		],
+		"history": [
+			{ "role": "user", "text": "商品検索で在庫ありだけに絞り込めるようにして" },
+			{
+				"role": "agent",
+				"text": "似た依頼 https://github.com/acme/app/issues/50 の #51 がいま実装中です。merge 後に始める続きの依頼として起票しますか？"
+			}
+		],
+		"posts": ["それで、続きとして起票して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "propose_plan",
+				"input": {
+					"related_checked": true,
+					"related_issue_urls": ["https://github.com/acme/app/issues/50"]
+				}
+			}
+		]
+	}
+}

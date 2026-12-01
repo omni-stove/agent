@@ -1,4 +1,5 @@
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
+import { SlackFileDownloader } from "../chat/files";
 import {
 	anthropicMessages,
 	Conversation,
@@ -9,8 +10,14 @@ import {
 import { ThreadHistory } from "../conversation/history";
 import {
 	D1ThreadDirectory,
+	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
+import type {
+	FreeeExpenseDeps,
+	FreeeSessions,
+	ThreadFileDownloader,
+} from "../conversation/tools/create-freee-expense";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -19,6 +26,12 @@ import {
 } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
+import { FreeeAccounting } from "../freee/accounting";
+import {
+	FREEE_NOT_CONFIGURED_REASON,
+	FreeeSessionError,
+	freeeCredentialsFor,
+} from "../freee/credentials";
 import { gitHubClientFor } from "../github/client";
 import { googleFileWriterFor } from "../google/writer";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
@@ -108,7 +121,7 @@ export interface ThreadSessionDeps {
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
-	directory?: ThreadDirectory;
+	directory?: ThreadDirectory & RequestDirectory;
 	/** Defaults to D1's `issue_links` and `threads`; `replan` also forgets withdrawn manual issues with it. */
 	links?: IssueThreadLookup & IssueUnlinker;
 	/** The runs in flight on an issue, for `read_tree` and `retry`; defaults to D1's `runs`. */
@@ -124,6 +137,12 @@ export interface ThreadSessionDeps {
 	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
 	 */
 	googleWriter?: GoogleFileWriter;
+	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
+	freeeSessions?: FreeeSessions;
+	/** Calls freee's API; defaults to the real one. */
+	freeeAccounting?: FreeeExpenseAccounting;
+	/** Downloads files uploaded to the thread; defaults to Slack's with `SLACK_BOT_TOKEN`. */
+	threadFiles?: ThreadFileDownloader;
 	/** Where the request's milestones are recorded; defaults to D1's `request_events`. */
 	events?: RequestEventLog;
 	/** Where the conversation's token usage is recorded; defaults to D1's `llm_usage` (`usageLedgerFor`). */
@@ -227,6 +246,13 @@ export class ThreadSession {
 					this.#deps.notionWriter ??
 					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
 				google: this.#deps.googleWriter ?? googleFileWriterFor(this.#deps.env),
+			},
+			expenses: {
+				freee: this.#deps.freeeSessions ?? freeeSessionsFor(this.#deps.env),
+				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
+				files:
+					this.#deps.threadFiles ??
+					new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
 			},
 			links: this.#links(),
 			runs:
@@ -629,5 +655,30 @@ function card(asked: {
 		kind: "questions",
 		request: asked.request,
 		questions: asked.questions,
+	};
+}
+
+/** The part of freee's API that `create_freee_expense` calls. */
+type FreeeExpenseAccounting = FreeeExpenseDeps["accounting"];
+
+/**
+ * Returns the {@link FreeeSessions} over D1's `freee_links`, built when a session is asked for so that a Worker without the
+ * freee secrets, or with a malformed `FREEE_TOKEN_KEY`, still answers every other tool and refuses only freee.
+ */
+function freeeSessionsFor(env: Env): FreeeSessions {
+	return {
+		async session(user) {
+			let credentials: Awaited<ReturnType<typeof freeeCredentialsFor>>;
+			try {
+				credentials = await freeeCredentialsFor(env);
+			} catch (error) {
+				console.error("FREEE_TOKEN_KEY is malformed", error);
+				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+			}
+			if (credentials === null) {
+				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+			}
+			return credentials.session(user);
+		},
 	};
 }
