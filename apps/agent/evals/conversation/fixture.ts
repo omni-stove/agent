@@ -292,4 +292,3 @@ function setUpRequest(
 	});
 	return issueNumber;
 }
-

@@ -64,9 +64,7 @@ function checkCalls(
 		const mismatches: string[] = [];
 		const match = sameName.find((candidate) => {
 			const problems =
-				call.input === undefined
-					? []
-					: matchInput(call.input, candidate.input);
+				call.input === undefined ? [] : matchInput(call.input, candidate.input);
 			if (problems.length > 0) {
 				mismatches.push(problems.join("、"));
 			}
@@ -169,10 +167,7 @@ const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 // A question in Japanese ends in か (ですか, ますか, でしょうか) when it has no question mark.
 const QUESTION = /[?？]|(です|ます|でしょう)か[。.]?\s*$/m;
 
-function checkReply(
-	expect: ReplyExpectation,
-	outcome: TurnOutcome,
-): string[] {
+function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 	const { text } = outcome;
 	if (text === null) {
 		return ["返信が無い"];

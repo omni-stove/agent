@@ -257,9 +257,7 @@ describe("scoreTurn", () => {
 
 	it("理由は一字一句含むことを求める", () => {
 		const cancel: ReplyExpectation = { reason: "cancel_request" };
-		expect(replyFailures("起票済みの依頼は取り消せません", cancel)).toEqual(
-			[],
-		);
+		expect(replyFailures("起票済みの依頼は取り消せません", cancel)).toEqual([]);
 		expect(replyFailures("起票済みなので取り消せません", cancel)).toEqual([
 			"返信が cancel_request の理由「起票済みの依頼は取り消せません」をそのまま含まない",
 		]);

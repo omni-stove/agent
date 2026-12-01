@@ -1,5 +1,5 @@
 import type { GitHubCall } from "../../src/questions/thread.test-helper";
-import { type AspectId, ASPECTS } from "./case";
+import { ASPECTS, type AspectId } from "./case";
 import type { FakeEffect } from "./fixture";
 import type { EvalOptions } from "./options";
 import { addUsage, type TokenUsage } from "./usage";
@@ -121,11 +121,11 @@ export function formatReport(report: EvalReport): string {
 			["l", ...right(6)],
 		),
 		"## ケースごと",
-		table(
-			["ケース", "観点", ...caseHeader],
-			caseRows,
-			["l", "l", ...right(caseHeader.length)],
-		),
+		table(["ケース", "観点", ...caseHeader], caseRows, [
+			"l",
+			"l",
+			...right(caseHeader.length),
+		]),
 		`## 失敗（${failed.length} 件）`,
 		failed.length === 0 ? "なし" : failed.map(failedRun).join("\n"),
 	]

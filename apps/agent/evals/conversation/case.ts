@@ -280,9 +280,7 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 			return fail("expect.calls[] には name を書いてください");
 		}
 		if (call.input !== undefined && !isObject(call.input)) {
-			return fail(
-				`expect.calls の ${call.name} の input はオブジェクトです`,
-			);
+			return fail(`expect.calls の ${call.name} の input はオブジェクトです`);
 		}
 	}
 	if (expect.reply !== undefined && !isObject(expect.reply)) {
