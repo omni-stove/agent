@@ -12,6 +12,7 @@ import {
 } from "../questions/answer-question-tool";
 import type { ThreadStore } from "../questions/store";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
+import type { ReminderTarget } from "../reminders/reminders";
 import { ToolRegistry } from "../tools";
 import type {
 	ChannelResolver,
@@ -20,7 +21,10 @@ import type {
 	DecisionRecord,
 	Env,
 	GitHubOperations,
+	IssueRunLookup,
+	IssueUnlinker,
 	ModelId,
+	RequestRecord,
 	ToolContext,
 	UserRegistry,
 } from "../types";
@@ -33,6 +37,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
+import { cancelRequestTool } from "./tools/cancel-request";
 import { connectGoogleTool } from "./tools/connect-google";
 import {
 	createGoogleDocTool,
@@ -41,9 +46,18 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
+import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
+import { listReferencesTool } from "./tools/list-references";
+import { pauseRemindersTool } from "./tools/pause-reminders";
 import { proposePlanTool } from "./tools/propose-plan";
+import { readTreeTool } from "./tools/read-tree";
 import { registerUserTool } from "./tools/register-user";
+import { removeReferenceTool } from "./tools/remove-reference";
+import { replanTool } from "./tools/replan";
+import { retryTool } from "./tools/retry";
+import { unlinkChannelTool } from "./tools/unlink-channel";
+import { unregisterUserTool } from "./tools/unregister-user";
 
 /**
  * The one Messages API call the conversation makes. `anthropicMessages` gives the real one; tests pass a fake
@@ -63,17 +77,88 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 
 /** The names of the tools the conversation offers. */
 export type ConversationToolName =
+	| RequestToolName
 	| "propose_plan"
-	| "fetch_reference"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
+	| "unregister_user"
 	| "link_channel"
+	| "unlink_channel"
 	| "connect_google"
 	| "create_notion_page"
 	| "create_google_doc"
 	| "create_google_sheet"
 	| "create_google_slides";
+
+/** The tools offered to a registered user or not depending on the thread's requests. */
+export type RequestToolName =
+	| "fetch_reference"
+	| "list_references"
+	| "remove_reference"
+	| "replan"
+	| "cancel_request"
+	| "read_tree"
+	| "retry"
+	| "pause_reminders"
+	| "hand_over_request";
+
+const NO_REQUEST = "このスレッドにはまだ依頼がありません";
+const CANCELLED =
+	"このスレッドの依頼は取り消されています。新しく依頼してください";
+const CREATING_ISSUE =
+	"親 Issue を作っている途中です。少し待ってからやり直してください";
+const NOT_FILED_YET =
+	"このスレッドには起票した依頼がありません。依頼をしてから頼んでください";
+const FILED_REFERENCES =
+	"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません";
+const FILED_CANCEL =
+	"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください";
+const UNFILED_RETRY =
+	"依頼はまだ計画中か回答待ちで、worker が動く Issue が起票されていません";
+
+/**
+ * Decides which of the request tools a registered user is offered in a turn, and why the others are not.
+ *
+ * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which the tools that
+ *   change a request act on; `tracked` the newest one that has a parent issue and is not cancelled
+ *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` and `retry` act on.
+ * @returns For each tool, `null` if it is offered, or else the reason the model posts when the user asks for
+ *   it (shown in `<thread_state>` as `unavailable_tools`).
+ */
+export function requestToolReasons(input: {
+	request: RequestRecord | null;
+	tracked: RequestRecord | null;
+}): Record<RequestToolName, string | null> {
+	const { request, tracked } = input;
+	let blocked: string | null = null;
+	if (request === null) {
+		blocked = NO_REQUEST;
+	} else if (request.status === "cancelled") {
+		blocked = CANCELLED;
+	}
+	const hasIssue = request !== null && request.issueNumber !== null;
+	const withIssue = blocked ?? (hasIssue ? null : CREATING_ISSUE);
+	const status = request?.status;
+	const unfiled = status === "planning" || status === "waiting";
+	let retry: string | null = null;
+	if (tracked === null) {
+		retry = NOT_FILED_YET;
+	} else if (tracked.status !== "filed") {
+		retry = UNFILED_RETRY;
+	}
+	return {
+		fetch_reference: withIssue ?? (unfiled ? null : FILED_REFERENCES),
+		remove_reference: withIssue ?? (unfiled ? null : FILED_REFERENCES),
+		list_references: hasIssue ? null : withIssue,
+		replan: withIssue,
+		cancel_request: withIssue ?? (status === "filed" ? FILED_CANCEL : null),
+		read_tree: tracked === null ? NOT_FILED_YET : null,
+		retry,
+		pause_reminders: blocked,
+		hand_over_request: blocked,
+	};
+}
 
 /** Posted when the model refuses to answer. */
 export const REFUSED_REPLY = "答えられませんでした";
@@ -160,6 +245,15 @@ export interface ConversationDeps {
 	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
+	/** Forgets the manual issues `replan` withdraws (D1's `issue_links`). */
+	links: IssueUnlinker;
+	/** The planner and issue-worker runs in flight, for `read_tree` and `retry` (D1's `runs`). */
+	runs: IssueRunLookup;
+	/**
+	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
+	 * a postponement by `pause_reminders`.
+	 */
+	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
 	 * Creates documents from what the posts say: Notion pages with the integration's token
 	 * (`create_notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive
@@ -176,13 +270,14 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
- * tools that file a request, record an answer, register a user, bind the channel, link a Google account, or
- * create a Notion page or a Google Docs, Sheets or Slides file.
+ * tools that file a request, record an answer, re-plan, cancel or hand over a request, read its progress, retry
+ * a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
+ * the channel, link a Google account, or create a Notion page or a Google Docs, Sheets or Slides file.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets none, `propose_plan` needs the channel to be bound, `fetch_reference` a request with a parent issue
- * that is being planned or waits for answers, `answer_question` needs the request to be waiting for answers
- * and `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
+ * gets none, `propose_plan` needs the channel to be bound, the tools on the thread's request follow its status
+ * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
+ * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
  * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` is kept
@@ -221,13 +316,32 @@ export class Conversation {
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
 		const request = deps.store.latestRequest();
+		const tracked = deps.store.latestRequestWithIssue();
 		const questions = request === null ? [] : deps.store.list(request.id);
 		const decisions = deps.decisions.open();
+		const reasons = requestToolReasons({ request, tracked });
+		const unavailable: Partial<Record<RequestToolName, string>> = {};
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
 			const model = deps.toolModels?.[tool.name as ConversationToolName];
 			registry.register(model === undefined ? tool : { ...tool, model });
+		};
+		const parent =
+			request === null || request.issueNumber === null
+				? null
+				: { repo: request.repo, issueNumber: request.issueNumber };
+		const offerFor = <Input, Output>(
+			name: RequestToolName,
+			build: () => ConversationTool<Input, Output> | null,
+		) => {
+			const reason = reasons[name];
+			const tool = reason === null ? build() : null;
+			if (tool === null) {
+				unavailable[name] = reason ?? CREATING_ISSUE;
+				return;
+			}
+			offer(tool);
 		};
 		if (registered.ok) {
 			if (bound.ok) {
@@ -246,35 +360,65 @@ export class Conversation {
 					}),
 				);
 			}
-			if (
-				request !== null &&
-				request.issueNumber !== null &&
-				(request.status === "planning" || request.status === "waiting")
-			) {
-				offer(
-					fetchReferenceTool({
-						reader: deps.references.reader,
-						ledger: deps.references.ledger,
-						users: deps.users,
-						issue: { repo: request.repo, issueNumber: request.issueNumber },
-					}),
-				);
-			}
+			const { reader, ledger } = deps.references;
+			offerFor("fetch_reference", () =>
+				parent === null
+					? null
+					: fetchReferenceTool({
+							reader,
+							ledger,
+							users: deps.users,
+							issue: parent,
+						}),
+			);
+			offerFor("list_references", () =>
+				parent === null ? null : listReferencesTool({ ledger, issue: parent }),
+			);
+			offerFor("remove_reference", () =>
+				parent === null
+					? null
+					: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
+			);
 			if (request?.status === "waiting" && questions.length > 0) {
 				offer(answerQuestionTool(deps.answer));
 			}
 			if (decisions.length > 0) {
 				offer(answerDecisionTool((input) => deps.decisions.answer(input)));
 			}
-			offer(registerUserTool({ users: deps.users }));
-			offer(
-				linkChannelTool({
+			const onRequest = {
+				store: deps.store,
+				github: deps.github,
+				users: deps.users,
+			};
+			offerFor("replan", () => replanTool({ ...onRequest, links: deps.links }));
+			offerFor("cancel_request", () => cancelRequestTool(onRequest));
+			offerFor("read_tree", () =>
+				readTreeTool({
+					store: deps.store,
 					github: deps.github,
+					runs: deps.runs,
+				}),
+			);
+			offerFor("retry", () => retryTool({ ...onRequest, runs: deps.runs }));
+			offerFor("pause_reminders", () =>
+				pauseRemindersTool({
+					store: deps.store,
 					users: deps.users,
-					channel: turn.channel,
+					schedule: deps.schedule,
 					now: deps.now,
 				}),
 			);
+			offerFor("hand_over_request", () => handOverRequestTool(onRequest));
+			offer(registerUserTool({ users: deps.users }));
+			offer(unregisterUserTool({ users: deps.users }));
+			const binding = {
+				github: deps.github,
+				users: deps.users,
+				channel: turn.channel,
+				now: deps.now,
+			};
+			offer(linkChannelTool(binding));
+			offer(unlinkChannelTool(binding));
 			if (turn.origin !== undefined) {
 				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
 			}
@@ -305,6 +449,7 @@ export class Conversation {
 					request,
 					questions,
 					decisions,
+					unavailable,
 					posts,
 				}),
 			},

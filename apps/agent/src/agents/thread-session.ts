@@ -17,6 +17,7 @@ import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { gitHubClientFor } from "../github/client";
 import { googleFileWriterFor } from "../google/writer";
 import { D1IssueThreadLookup } from "../notify/issue-links";
+import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
@@ -44,8 +45,10 @@ import type {
 	Env,
 	GitHubOperations,
 	HandoverRecord,
+	IssueRunLookup,
 	IssueThreadLink,
 	IssueThreadLookup,
+	IssueUnlinker,
 	QuestionRecord,
 	RequestRecord,
 	ThreadGitHubEvent,
@@ -86,20 +89,30 @@ export interface ThreadReply extends ConversationReply {
 	card: CardRedraw | null;
 }
 
-/** What {@link ThreadSession} works with. Every dependency but `env` and `run` defaults to the real one. */
+/**
+ * What {@link ThreadSession} works with. Every dependency but `env`, `run`, `threadId` and `schedule` defaults
+ * to the real one.
+ */
 export interface ThreadSessionDeps {
 	env: Env;
 	/** The thread's SQLite, already migrated (see `migrateThreadSchema`). */
 	run: SqlRun;
 	/** The Chat SDK thread ID: the thread Agent's name. Reminders link to cards in it. */
 	threadId: string;
+	/**
+	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`); the
+	 * conversation's `pause_reminders` uses it for the end of a postponement.
+	 */
+	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	github?: GitHubOperations;
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
 	directory?: ThreadDirectory;
-	/** Defaults to D1's `issue_links` and `threads`. */
-	links?: IssueThreadLookup;
+	/** Defaults to D1's `issue_links` and `threads`; `replan` also forgets withdrawn manual issues with it. */
+	links?: IssueThreadLookup & IssueUnlinker;
+	/** The runs in flight on an issue, for `read_tree` and `retry`; defaults to D1's `runs`. */
+	runs?: IssueRunLookup;
 	/** Defaults to reading Slack, Notion and Google with the Worker's secrets (`referenceReaderFor`). */
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
@@ -193,6 +206,10 @@ export class ThreadSession {
 					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
 				google: this.#deps.googleWriter ?? googleFileWriterFor(this.#deps.env),
 			},
+			links: this.#links(),
+			runs:
+				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
+			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 		}).reply(turn);
 		return { ...reply, card: this.#redraw(answered) };
@@ -446,10 +463,14 @@ export class ThreadSession {
 		return new ProgressDesk({
 			store: this.#handovers,
 			reports: this.#reports,
-			links: this.#deps.links ?? new D1IssueThreadLookup(this.#deps.env.DB),
+			links: this.#links(),
 			users: this.#registry(),
 			github: this.#gitHub(),
 		});
+	}
+
+	#links(): IssueThreadLookup & IssueUnlinker {
+		return this.#deps.links ?? new D1IssueThreadLookup(this.#deps.env.DB);
 	}
 
 	#gitHub(): GitHubOperations {
