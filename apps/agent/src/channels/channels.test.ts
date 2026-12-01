@@ -81,7 +81,12 @@ describe("validateChannelsConfig", () => {
 			expect(() =>
 				validateChannelsConfig({
 					channels: [
-						{ platform: "slack", channelId: "C1", repo: "acme/app", sentry: value },
+						{
+							platform: "slack",
+							channelId: "C1",
+							repo: "acme/app",
+							sentry: value,
+						},
 					],
 				}),
 			).toThrow(/channels\[0\]\.sentry must be/);
