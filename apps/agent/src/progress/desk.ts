@@ -168,7 +168,8 @@ export class ProgressDesk {
 	 * - `run_finished`: the failure with the run's link, when the run did not succeed and its result has not told
 	 *   it already. A successful run tells nothing: its PR comes with the result.
 	 * - `pull_request_merged`: that the PR was merged, once per PR.
-	 * - `issue_closed`: the handover, when it closed the last open child (see {@link issueClosed}).
+	 * - `issue_closed`: the handover, when it closed the last open child (see {@link issueClosed}). A parent issue
+	 *   closed as `not_planned` (a cancelled request) tells nothing.
 	 * - `issue_labeled`: that a child can now be worked on, once per issue, when the label is unblock's: another
 	 *   child of the request is closed on GitHub, and the issue has had no run (a label on a fresh filing or on a
 	 *   resumed decision tells nothing).
@@ -212,6 +213,11 @@ export class ProgressDesk {
 					: [];
 			}
 			case "issue_closed":
+				// A childless parent would otherwise be reported as completed. One with children hands nothing
+				// over when it closes anyway.
+				if (issue.kind === "parent" && event.closeReason === "not_planned") {
+					return [];
+				}
 				return this.issueClosed(issue);
 			case "issue_labeled":
 				return this.#issueLabeled(issue);

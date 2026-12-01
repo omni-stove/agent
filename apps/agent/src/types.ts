@@ -707,6 +707,20 @@ export interface IssueThreadLookup {
 	}): Promise<IssueThreadLink[]>;
 }
 
+/** Forgets issues of a request that are no longer part of its plan, over D1's `issue_links`. */
+export interface IssueUnlinker {
+	/**
+	 * Removes the link of `repo`#`issueNumber` (matched case-insensitively) to parent `parentIssueNumber`, so that
+	 * its events no longer reach the thread, it is no longer among the parent's children, and the reconciliation
+	 * no longer checks it as a manual issue. An issue not linked to that parent is left as it is.
+	 */
+	unlink(input: {
+		repo: RepoName;
+		parentIssueNumber: number;
+		issueNumber: number;
+	}): Promise<void>;
+}
+
 /**
  * The manual issues the reconciliation checks for having been closed on GitHub, over D1's `issue_links`. A manual
  * issue is checked until its parent issue is found closed.
