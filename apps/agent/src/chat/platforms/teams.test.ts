@@ -212,14 +212,17 @@ describe("teamsPlatform", () => {
 			["private", { channel: { id: CHANNEL_ID, type: "private" } }],
 			["shared", { channel: { id: CHANNEL_ID, type: "Shared" } }],
 			["private", { channel: { id: CHANNEL_ID, membershipType: "private" } }],
-		])("channelData が %s チャンネルと示すものは 403 で断る", async (_, data) => {
-			await expect(
-				teamsPlatform.verifyWebhook(
-					{ headers: bearer, body: activity(data) },
-					teamsEnv,
-				),
-			).resolves.toMatchObject({ ok: false, status: 403 });
-		});
+		])(
+			"channelData が %s チャンネルと示すものは 403 で断る",
+			async (_, data) => {
+				await expect(
+					teamsPlatform.verifyWebhook(
+						{ headers: bearer, body: activity(data) },
+						teamsEnv,
+					),
+				).resolves.toMatchObject({ ok: false, status: 403 });
+			},
+		);
 
 		it("standard チャンネルと示すものや、JSON でない本文は通す", async () => {
 			for (const body of [
