@@ -6,7 +6,8 @@ import type { OpenPullRequest } from "../types";
  *
  * - `conflict`: it conflicts with its base, by GitHub or by CI Gate's comment newer than its head commit.
  * - `fix_gave_up`: CI Gate commented, after its head commit, that its autofix gave up.
- * - `refixing`: its head is the empty commit of 「修正をやり直す」, and CI Gate has not given up on it again.
+ * - `refixing`: its head is the empty commit of 「修正をやり直す」, its checks are still running or not yet reported,
+ *   and CI Gate has not given up on it again.
  * - `ci_failing` / `ci_running`: its head commit's checks failed / are running.
  * - `changes_requested`: a reviewer asked for changes.
  * - `draft`: a draft that is none of the above.
@@ -66,7 +67,10 @@ export function conditionOf(pull: OpenPullRequest): PullRequestCondition {
 	if (stall === "fix_gave_up") {
 		return "fix_gave_up";
 	}
-	if (pull.headMessage === REFIX_COMMIT_MESSAGE) {
+	if (
+		pull.headMessage === REFIX_COMMIT_MESSAGE &&
+		(pull.checks === "pending" || pull.checks === null)
+	) {
 		return "refixing";
 	}
 	if (pull.mergeable === "conflicting") {
