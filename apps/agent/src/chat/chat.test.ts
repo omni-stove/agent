@@ -14,6 +14,7 @@ import {
 	ChatIngress,
 	type ChatMessage,
 	type ChatThread,
+	MENTION_REACTION,
 	PRIVATE_DELIVERY_FAILED_REPLY,
 	parseThreadId,
 	SCREENSHOTS_UNAVAILABLE_NOTICE,
@@ -157,7 +158,8 @@ describe("ChatIngress", () => {
 	/**
 	 * An ingress over one thread answering with `converse`. What is posted to the thread, shown ephemerally and
 	 * sent by DM is kept in order in `sent`; `options` set the origin given to turns (defaults to
-	 * `https://agent.example.com`) and how the ephemeral and the DM fare.
+	 * `https://agent.example.com`) and how the ephemeral, the DM and reactions fare. Reactions put on posts are
+	 * kept in `reactions`.
 	 */
 	function setup(
 		converse: (turn: ConversationTurn) => Promise<ConversationReply>,
@@ -165,9 +167,11 @@ describe("ChatIngress", () => {
 			origin?: string | null;
 			ephemeral?: "shown" | "unsupported" | "fails";
 			dm?: "works" | "fails";
+			reaction?: "works" | "fails";
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
+		const reactions: { to: string; messageId: string; emoji: string }[] = [];
 		const posted: string[] = [];
 		const sent: { to: string; markdown: string }[] = [];
 		const handle: ThreadHandle = {
@@ -219,6 +223,14 @@ describe("ChatIngress", () => {
 			subscribe: async () => {
 				subscribed = true;
 			},
+			adapter: {
+				addReaction: async (to, messageId, emoji) => {
+					if (options.reaction === "fails") {
+						throw new Error("missing_scope");
+					}
+					reactions.push({ to, messageId, emoji });
+				},
+			},
 		};
 		return {
 			ingress,
@@ -226,6 +238,7 @@ describe("ChatIngress", () => {
 			turns,
 			posted,
 			sent,
+			reactions,
 			subscribed: () => subscribed,
 		};
 	}
@@ -241,8 +254,16 @@ describe("ChatIngress", () => {
 		usage: [],
 	});
 
-	const post = (userId: string, text: string, isMe = false): ChatMessage => ({
+	let postSequence = 0;
+	const post = (
+		userId: string,
+		text: string,
+		isMe = false,
+		isMention = false,
+	): ChatMessage => ({
+		id: `1700000000.${String(++postSequence).padStart(6, "0")}`,
 		text,
+		isMention,
 		author: { userId, isMe },
 	});
 
@@ -261,6 +282,37 @@ describe("ChatIngress", () => {
 			},
 		]);
 		expect(t.posted).toEqual(["了解です"]);
+	});
+
+	it("メンションされた投稿には、答える前に MENTION_REACTION を付ける", async () => {
+		const t = setup(async () => {
+			expect(t.reactions).toHaveLength(1);
+			return reply("了解です");
+		});
+		const mention = post("U1", "<@U0AGENT> 直して", false, true);
+		await t.ingress.mention(t.thread, mention);
+		expect(t.reactions).toEqual([
+			{ to: threadId, messageId: mention.id, emoji: MENTION_REACTION },
+		]);
+	});
+
+	it("購読中のスレッドでは、メンションのある投稿にだけリアクションを付ける", async () => {
+		const t = setup(async () => reply("了解です"));
+		const plain = post("U1", "一つ目");
+		const mention = post("U2", "<@U0AGENT> 二つ目", false, true);
+		await t.ingress.message(t.thread, mention, { skipped: [plain] });
+		await t.ingress.message(t.thread, post("U1", "三つ目"));
+		expect(t.reactions).toEqual([
+			{ to: threadId, messageId: mention.id, emoji: MENTION_REACTION },
+		]);
+	});
+
+	it("リアクションを付けられなくても、ターンには答える", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const t = setup(async () => reply("了解です"), { reaction: "fails" });
+		await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+		expect(t.posted).toEqual(["了解です"]);
+		expect(console.warn).toHaveBeenCalled();
 	});
 
 	it("Worker の origin がまだ分からなければ、ターンに origin を付けない", async () => {
@@ -410,6 +462,7 @@ describe("ChatIngress", () => {
 			},
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
+			adapter: { addReaction: async () => undefined },
 		};
 		await ingress.message(thread, post("U1", "予約して"));
 		expect(sent.map((entry) => entry.to)).toEqual([
@@ -456,6 +509,7 @@ describe("ChatIngress", () => {
 			},
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
+			adapter: { addReaction: async () => undefined },
 		};
 		await ingress.message(thread, post("U1", "古い画面は残して"));
 		expect(posted).toEqual(["記録しました"]);

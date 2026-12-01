@@ -289,7 +289,10 @@ export interface ToolCallRecord {
 
 /** The outcome of a turn. */
 export interface ConversationReply {
-	/** The text to post to the thread; `null` if the model had nothing to say. */
+	/**
+	 * The text to post to the thread; `null` if the model had nothing to say, or if the turn only listed the pull
+	 * requests, whose card is the whole answer (see {@link answeredByCard}).
+	 */
 	text: string | null;
 	/**
 	 * Text to show to the author of the posts alone (e.g. the link of `connect_google`), or `null`. It is what
@@ -722,7 +725,7 @@ export class Conversation {
 					block.type === "tool_use",
 			);
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
-				return done(replyText(response));
+				return done(answeredByCard(toolCalls) ? null : replyText(response));
 			}
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
@@ -900,6 +903,19 @@ function addUsage(
 	total.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
 	total.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
 	totals.set(model, total);
+}
+
+/**
+ * Returns whether the turn's only tool was `list_pull_requests` and it posted its card. The card already shows
+ * every pull request, where it stands and the 「修正をやり直す」 buttons, so the model's reply could only say the
+ * same again; the turn then posts the card alone.
+ */
+function answeredByCard(calls: readonly ToolCallRecord[]): boolean {
+	return (
+		calls.length > 0 &&
+		calls.every((call) => call.name === "list_pull_requests") &&
+		calls.some((call) => call.error === null && call.repeated !== true)
+	);
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {

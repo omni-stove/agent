@@ -12,6 +12,7 @@ Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
+- Bot scope `reactions:write` on top of the others, so that the agent puts 👀 on each post that mentions it. Without it the reaction is skipped with a warning in the log and the post is still answered.
 - Bot scope `files:read` on top of the others, so that a tool can download a file posted in the thread (a receipt for an expense). Without it Slack answers its sign-in page and the tool says so.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
