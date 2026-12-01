@@ -111,8 +111,14 @@ describe("conditionOf", () => {
 		const refixing = pull({
 			mergeable: "conflicting",
 			headMessage: REFIX_COMMIT_MESSAGE,
+			checks: "pending",
 		});
 		expect(conditionOf(refixing)).toBe("refixing");
+		for (const checks of ["success", "failure"] as const) {
+			const finished = { ...refixing, checks };
+			expect(conditionOf(finished)).toBe("conflict");
+			expect(canRefix(finished)).toBe(true);
+		}
 		expect(canRefix(refixing)).toBe(false);
 		expect(
 			conditionOf({
@@ -279,6 +285,7 @@ describe("refixPullRequest", () => {
 				number: 13,
 				mergeable: "conflicting",
 				headMessage: REFIX_COMMIT_MESSAGE,
+				checks: "pending",
 			}),
 		]);
 		const press = (n: number) =>
