@@ -1,5 +1,10 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { MessagesClient } from "../../src/conversation/conversation";
+import {
+	costAtPrice,
+	type ModelPrice,
+	priceOf,
+} from "../../src/metrics/pricing";
 
 /** Token counts summed over Messages API responses. */
 export interface TokenUsage {
@@ -74,29 +79,12 @@ export function meteredMessages(inner: MessagesClient): MeteredTurn {
 	return turn;
 }
 
-/** US dollars per million tokens. */
-export interface ModelPrice {
-	input: number;
-	output: number;
-}
-
-// The list prices per million tokens at the time of writing; update them when the price list changes. Cache
-// writes (5-minute TTL) cost 1.25 times the input price and cache reads 0.1 times.
-const PRICES: Readonly<Record<string, ModelPrice>> = {
-	"claude-haiku-5-5": { input: 1, output: 5 },
-	"claude-sonnet-5-5": { input: 3, output: 15 },
-	"claude-opus-5-5": { input: 5, output: 25 },
-};
-const CACHE_WRITE_RATE = 1.25;
-const CACHE_READ_RATE = 0.1;
-
-/** Returns the price of `model`, or `null` if the eval does not know it. */
-export function modelPrice(model: string): ModelPrice | null {
-	return PRICES[model] ?? null;
-}
+export type { ModelPrice };
+export { priceOf as modelPrice };
 
 /**
  * Returns the approximate cost of `usage` in US dollars at `price`, or `null` when the price is unknown.
+ * The price comes from `src/metrics/pricing.ts` unless the caller overrides it.
  */
 export function usageCost(
 	usage: TokenUsage,
@@ -105,11 +93,14 @@ export function usageCost(
 	if (price === null) {
 		return null;
 	}
-	const perToken = (dollarsPerMillion: number) => dollarsPerMillion / 1_000_000;
-	return (
-		usage.input * perToken(price.input) +
-		usage.cacheWrite * perToken(price.input * CACHE_WRITE_RATE) +
-		usage.cacheRead * perToken(price.input * CACHE_READ_RATE) +
-		usage.output * perToken(price.output)
+	return costAtPrice(
+		{
+			model: "",
+			inputTokens: usage.input,
+			outputTokens: usage.output,
+			cacheReadTokens: usage.cacheRead,
+			cacheWriteTokens: usage.cacheWrite,
+		},
+		price,
 	);
 }
