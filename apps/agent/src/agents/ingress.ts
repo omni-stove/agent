@@ -228,6 +228,7 @@ export class IngressAgent extends Agent<Env> {
 				return slack;
 			},
 			origin: () => this.#origin,
+			snapshots: this.env.SNAPSHOTS,
 		});
 		return this.#ingress;
 	}

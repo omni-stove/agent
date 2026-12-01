@@ -5,6 +5,7 @@ import type {
 	ChannelsConfig,
 	Platform,
 	RepoName,
+	SentryProject,
 } from "../types";
 import type { Outcome } from "../users/access";
 import { isPlatformId, PLATFORMS, parsePlatform } from "../users/registry";
@@ -34,9 +35,13 @@ export function parseRepoName(value: string): RepoName | null {
 	return REPO_NAME.test(repo) ? (repo as RepoName) : null;
 }
 
+// Sentry's organization and project slugs; they go into Sentry API paths, so `.` (and with it `..`) is refused.
+const SENTRY_SLUG = /^[a-z0-9][a-z0-9_-]{0,99}$/;
+
 /**
  * Checks that `value` has the shape of apps/agent/config/channels.json: every binding names a known platform,
- * a channel ID and an `owner/name` repo, and no channel is bound twice.
+ * a channel ID and an `owner/name` repo, and optionally a Sentry project by its slugs; no channel is bound twice,
+ * and bindings of the same repo do not name different Sentry projects.
  *
  * @param value The parsed JSON.
  * @returns `value`, typed.
@@ -49,9 +54,10 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 	}
 	const problems: string[] = [];
 	const seen = new Set<string>();
+	const sentryOfRepo = new Map<string, string>();
 	for (const [index, entry] of channels.entries()) {
 		const binding = entry as Partial<Record<keyof ChannelBinding, unknown>>;
-		const { platform, channelId, repo } = binding ?? {};
+		const { platform, channelId, repo, sentry } = binding ?? {};
 		if (
 			typeof platform !== "string" ||
 			parsePlatform(platform) === null ||
@@ -70,11 +76,42 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 			problems.push(`channels[${index}] binds ${key} a second time`);
 		}
 		seen.add(key);
+		if (sentry === undefined) {
+			continue;
+		}
+		if (!isSentryProject(sentry)) {
+			problems.push(
+				`channels[${index}].sentry must be {"org": "<slug>", "project": "<slug>"} with lowercase slugs`,
+			);
+			continue;
+		}
+		const project = `${sentry.org}/${sentry.project}`;
+		const repoKey = repo.toLowerCase();
+		const earlier = sentryOfRepo.get(repoKey);
+		if (earlier !== undefined && earlier !== project) {
+			problems.push(
+				`channels[${index}] names Sentry project ${project} for ${repo}, which another binding names ${earlier} for`,
+			);
+		}
+		sentryOfRepo.set(repoKey, earlier ?? project);
 	}
 	if (problems.length > 0) {
 		throw new Error(problems.join("\n"));
 	}
 	return value as ChannelsConfig;
+}
+
+function isSentryProject(value: unknown): value is SentryProject {
+	const project = value as Partial<Record<keyof SentryProject, unknown>> | null;
+	return (
+		typeof project === "object" &&
+		project !== null &&
+		!Array.isArray(project) &&
+		typeof project.org === "string" &&
+		SENTRY_SLUG.test(project.org) &&
+		typeof project.project === "string" &&
+		SENTRY_SLUG.test(project.project)
+	);
 }
 
 /** Returns the `platform:channelId` form a channel is named by in messages and keys. */

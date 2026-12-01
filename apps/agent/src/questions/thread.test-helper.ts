@@ -105,7 +105,9 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * in `issues` or a sub-issue not attached to it. `listBlockedBy` answers from `blockedBy` (keyed by the waiting
  * issue's `owner/name#number`, holding its blockers, each of which must be in `issues`) and
  * `listOpenPullRequestsClosing` from `openPulls` (keyed by the issue's `owner/name#number`); both throw a 404 for
- * an issue not in `issues`. `closeIssue` closes the held issue, if there is one.
+ * an issue not in `issues`. `closeIssue` closes the held issue, if there is one. `pullRequestsOfCommit` answers
+ * from `commitPulls` (keyed `owner/name@sha`, holding the open pull requests whose head is that commit), and
+ * with an empty list for a commit not in it.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -116,6 +118,10 @@ export function fakeGitHubOperations() {
 	const runs = new Map<string, HeldRun>();
 	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const openPulls = new Map<
+		string,
+		Pick<PullRequestRef, "repo" | "number">[]
+	>();
+	const commitPulls = new Map<
 		string,
 		Pick<PullRequestRef, "repo" | "number">[]
 	>();
@@ -271,6 +277,13 @@ export function fakeGitHubOperations() {
 				url: `https://github.com/${ref.repo}/issues/${ref.number}`,
 			}));
 		},
+		async pullRequestsOfCommit(repo, sha) {
+			calls.push({ method: "pullRequestsOfCommit", input: { repo, sha } });
+			return (commitPulls.get(`${repo}@${sha}`) ?? []).map((ref) => ({
+				...ref,
+				url: `https://github.com/${ref.repo}/pull/${ref.number}`,
+			}));
+		},
 	};
 	return {
 		github,
@@ -282,6 +295,7 @@ export function fakeGitHubOperations() {
 		runs,
 		pulls,
 		openPulls,
+		commitPulls,
 	};
 }
 

@@ -550,6 +550,57 @@ export class GitHubClient implements GitHubOperations {
 		return issues;
 	}
 
+	async pullRequestsOfCommit(
+		repo: RepoName,
+		sha: string,
+	): Promise<PullRequestRef[]> {
+		const operation = `コミット ${sha.slice(0, 7)} を head に持つ PR の取得`;
+		const base = `/repos/${repoPath(repo)}/commits/${sha}/pulls`;
+		// The SHA comes from deployment events and goes into the path, where `..` or `/` would reach another
+		// endpoint; escaping does not help, as fetch still resolves `..`.
+		if (!/^[0-9a-f]{7,64}$/i.test(sha)) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: コミットの SHA が16進数ではありません`,
+				null,
+				`GET ${base} → not sent: SHA is not hex`,
+			);
+		}
+		const head = sha.toLowerCase();
+		const pulls: PullRequestRef[] = [];
+		for (let page = 1; ; page++) {
+			const response = await this.#send(repo, {
+				operation,
+				method: "GET",
+				path: `${base}?per_page=${COMMIT_PULLS_PAGE_SIZE}&page=${page}`,
+			});
+			const answered = (await response.json()) as {
+				number: number;
+				html_url: string;
+				state: "open" | "closed";
+				head: { sha: string };
+				base?: { repo?: { full_name?: string } | null };
+			}[];
+			// GitHub also lists the pull requests that merely contain the commit, such as merged ones whose
+			// history it is part of.
+			for (const pull of answered) {
+				if (
+					pull.state === "open" &&
+					pull.head.sha.toLowerCase().startsWith(head)
+				) {
+					pulls.push({
+						repo: (pull.base?.repo?.full_name as RepoName | undefined) ?? repo,
+						number: pull.number,
+						url: pull.html_url,
+					});
+				}
+			}
+			if (answered.length < COMMIT_PULLS_PAGE_SIZE) {
+				return pulls;
+			}
+		}
+	}
+
 	/**
 	 * Returns the login GitHub shows for what the App does as an installation (`<slug>[bot]`, the `sender` of a
 	 * webhook event the App caused), read from `GET /app` once and then kept for the client's lifetime.
@@ -706,6 +757,7 @@ function repoOf(repositoryUrl: string | undefined): RepoName | null {
 // The REST API's largest page.
 const SUB_ISSUES_PAGE_SIZE = 100;
 const BLOCKED_BY_PAGE_SIZE = 100;
+const COMMIT_PULLS_PAGE_SIZE = 100;
 
 // The REST API has no endpoint for a pull request's closing issues; only GraphQL exposes them.
 const CLOSING_ISSUES_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {

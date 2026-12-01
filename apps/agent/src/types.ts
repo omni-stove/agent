@@ -52,7 +52,29 @@ export interface Env extends CloudflareBindings {
 	 * `state`. Replacing it makes every linked user link again.
 	 */
 	GOOGLE_TOKEN_KEY?: string;
+	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
+	FIGMA_TOKEN?: string;
+	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */
+	SENTRY_TOKEN?: string;
+	/**
+	 * How to sign in to each repo's preview deployment before taking screenshots, as JSON keyed by `owner/name`
+	 * (the shape of {@link PreviewLogins}). Unset, or a repo missing from it, means its previews are shot signed out.
+	 */
+	PREVIEW_LOGINS?: string;
 }
+
+/** How to sign in to one repo's preview deployment, as an entry of the `PREVIEW_LOGINS` secret. */
+export interface PreviewLogin {
+	/** The sign-in page's path on the preview's origin, e.g. `/login`. */
+	loginPath: string;
+	/** The values to type into the sign-in form, keyed by the CSS selector of each field. */
+	fields: Record<string, string>;
+	/** The CSS selector of the button that submits the form. */
+	submit: string;
+}
+
+/** The parsed `PREVIEW_LOGINS` secret: {@link PreviewLogin}s keyed by `owner/name`. */
+export type PreviewLogins = Record<string, PreviewLogin>;
 
 /** A chat platform the agent talks on. Matches the Chat SDK adapter name and the thread ID prefix. */
 export type Platform = "slack";
@@ -185,6 +207,12 @@ export interface GitHubOperations {
 		repo: RepoName;
 		pull: number;
 	}): Promise<IssueRef[]>;
+	/**
+	 * Returns the open pull requests in `repo` whose head is commit `sha` (a hex SHA), in the order GitHub lists
+	 * them. A commit that is only somewhere in a pull request's history, or only in merged or closed ones, gives an
+	 * empty list.
+	 */
+	pullRequestsOfCommit(repo: RepoName, sha: string): Promise<PullRequestRef[]>;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
@@ -255,7 +283,10 @@ export interface LinkedIssue extends IssueRef {
 	state: "open" | "closed";
 }
 
-/** A pull request, as read by {@link GitHubOperations.listOpenPullRequestsClosing}. */
+/**
+ * A pull request, as read by {@link GitHubOperations.listOpenPullRequestsClosing} and
+ * {@link GitHubOperations.pullRequestsOfCommit}.
+ */
 export interface PullRequestRef {
 	repo: RepoName;
 	number: number;
@@ -323,6 +354,14 @@ export interface ChannelBinding {
 	channelId: string;
 	/** A {@link RepoName}. */
 	repo: string;
+	/** The Sentry project that reports the repo's errors. Omitted when the repo has none. */
+	sentry?: SentryProject;
+}
+
+/** A Sentry project, by the slugs of its organization and of itself. */
+export interface SentryProject {
+	org: string;
+	project: string;
 }
 
 /** The shape of apps/agent/config/channels.json. */
@@ -872,6 +911,8 @@ interface ThreadGitHubEventBase {
  * - `issue_labeled`: `issues.labeled` with a label the App itself set (the planner's filing, or unblock).
  * - `issue_closed`: `issues.closed`.
  * - `pull_request_merged`: `pull_request.closed` of a merged PR, once per issue the PR closes.
+ * - `preview_ready`: a preview deployment of commit `sha`, the head of open PR `prNumber`, succeeded at
+ *   `environmentUrl`; once per issue the PR closes.
  */
 export type ThreadGitHubEvent =
 	| (ThreadGitHubEventBase & {
@@ -891,6 +932,13 @@ export type ThreadGitHubEvent =
 			kind: "pull_request_merged";
 			prNumber: number;
 			prUrl: string;
+	  })
+	| (ThreadGitHubEventBase & {
+			kind: "preview_ready";
+			prNumber: number;
+			prUrl: string;
+			sha: string;
+			environmentUrl: string;
 	  });
 
 /** Hands a GitHub App event to the Agent of the thread its issue belongs to. */

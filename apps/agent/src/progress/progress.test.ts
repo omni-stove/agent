@@ -412,6 +412,22 @@ describe("ProgressDesk の merge とラベル", () => {
 		).toEqual([]);
 	});
 
+	it("プレビューの準備ができた知らせには何も出さず、GitHub にも触れない", async () => {
+		const { desk, calls } = twoChildrenAndManual();
+		const ready: ThreadGitHubEvent = {
+			kind: "preview_ready",
+			deliveryId: "preview-110",
+			repo,
+			issueNumber: 10,
+			prNumber: 110,
+			prUrl: `https://github.com/${repo}/pull/110`,
+			sha: "a".repeat(40),
+			environmentUrl: "https://pr-110.preview.example.com",
+		};
+		expect(await desk.receiveGitHubEvent(child10, ready)).toEqual([]);
+		expect(calls).toEqual([]);
+	});
+
 	it("ほかの子が閉じた後に App が付けたラベルだけを、1回だけ着手できると出す", async () => {
 		const { desk, issues } = twoChildrenAndManual();
 		const label = () => desk.receiveGitHubEvent(child11, labeled(11));

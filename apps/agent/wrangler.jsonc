@@ -36,6 +36,9 @@
 			"binding": "SNAPSHOTS"
 		}
 	],
+	"browser": {
+		"binding": "BROWSER"
+	},
 	"observability": {
 		"logs": {
 			"enabled": true

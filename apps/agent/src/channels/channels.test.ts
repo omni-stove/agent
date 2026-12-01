@@ -18,6 +18,7 @@ import {
 	repoForChannel,
 	validateChannelsConfig,
 } from "./resolver";
+import { sentryProjectFor } from "./sentry";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -55,6 +56,92 @@ describe("validateChannelsConfig", () => {
 		);
 		expect(() => validateChannelsConfig({})).toThrow(/"channels" array/);
 	});
+
+	it("sentry は org と project の slug が揃っていれば受け、形が違えば拒む", () => {
+		const sentry = { org: "acme", project: "app-web" };
+		expect(
+			validateChannelsConfig({
+				channels: [
+					{ platform: "slack", channelId: "C1", repo: "acme/app", sentry },
+				],
+			}),
+		).toEqual({
+			channels: [
+				{ platform: "slack", channelId: "C1", repo: "acme/app", sentry },
+			],
+		});
+		const invalid = [
+			{ org: "acme" },
+			{ org: "acme", project: "../x" },
+			{ org: "Acme", project: "app" },
+			"acme/app",
+			null,
+		];
+		for (const value of invalid) {
+			expect(() =>
+				validateChannelsConfig({
+					channels: [
+						{
+							platform: "slack",
+							channelId: "C1",
+							repo: "acme/app",
+							sentry: value,
+						},
+					],
+				}),
+			).toThrow(/channels\[0\]\.sentry must be/);
+		}
+	});
+
+	it("同じ repo の紐付けが別々の Sentry project を指していれば拒む", () => {
+		const config = {
+			channels: [
+				{
+					platform: "slack",
+					channelId: "C1",
+					repo: "acme/app",
+					sentry: { org: "acme", project: "app" },
+				},
+				{ platform: "slack", channelId: "C2", repo: "acme/app" },
+				{
+					platform: "slack",
+					channelId: "C3",
+					repo: "Acme/App",
+					sentry: { org: "acme", project: "other" },
+				},
+			],
+		};
+		expect(() => validateChannelsConfig(config)).toThrow(
+			/^channels\[2\] names Sentry project acme\/other for Acme\/App/,
+		);
+	});
+});
+
+describe("sentryProjectFor", () => {
+	const config: ChannelsConfig = {
+		channels: [
+			{ platform: "slack", channelId: "C1", repo: "acme/web" },
+			{ platform: "slack", channelId: "C2", repo: "acme/app" },
+			{
+				platform: "slack",
+				channelId: "C3",
+				repo: "acme/app",
+				sentry: { org: "acme", project: "app" },
+			},
+		],
+	};
+
+	it("repo のどれかの紐付けが指す Sentry project を、大文字小文字を区別せずに返す", () => {
+		expect(sentryProjectFor("Acme/App", config)).toEqual({
+			org: "acme",
+			project: "app",
+		});
+	});
+
+	it("Sentry project を指す紐付けが無い repo や、紐付いていない repo は null", () => {
+		expect(sentryProjectFor("acme/web", config)).toBeNull();
+		expect(sentryProjectFor("acme/ops", config)).toBeNull();
+	});
 });
 
 describe("repoForChannel", () => {
@@ -87,6 +174,25 @@ describe("formatChannelsConfig / bindChannel", () => {
 			'\t\t{ "platform": "slack", "channelId": "C0GENERAL", "repo": "acme/web" }',
 		]);
 		expect(JSON.parse(after)).toEqual(config);
+	});
+
+	it("ほかの紐付けの sentry は同じ行に書き残す", () => {
+		const withSentry: ChannelsConfig = {
+			channels: [
+				{
+					platform: "slack",
+					channelId: "C0DEV",
+					repo: "acme/app",
+					sentry: { org: "acme", project: "app" },
+				},
+			],
+		};
+		const { config } = bindChannel(withSentry, general, "acme/web");
+		const text = formatChannelsConfig(config);
+		expect(text.split("\n")).toContain(
+			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/app", "sentry": { "org": "acme", "project": "app" } },',
+		);
+		expect(JSON.parse(text)).toEqual(config);
 	});
 
 	it("紐付け済みのチャンネルはその行を置き換える", () => {

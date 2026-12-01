@@ -30,10 +30,20 @@ import type { HandoverStore } from "./store";
  * - `markdown`: a message in Markdown.
  * - `handover`: the handover's card (build it with `handoverCard(handover)`); remember the posted message with
  *   {@link ProgressDesk.rememberCard}.
+ * - `screenshots`: a message in Markdown with images attached; `key` is each image's key in the `SNAPSHOTS`
+ *   bucket and `path` the page it shows (its path on the site that was shot).
  */
 export type ProgressPost =
 	| { kind: "markdown"; text: string }
-	| { kind: "handover"; handover: HandoverRecord };
+	| { kind: "handover"; handover: HandoverRecord }
+	| ScreenshotsPost;
+
+/** A message with screenshots stored in the `SNAPSHOTS` bucket, as {@link ProgressPost} and `ThreadPost` carry it. */
+export interface ScreenshotsPost {
+	kind: "screenshots";
+	text: string;
+	images: { path: string; key: string }[];
+}
 
 /**
  * What came of pressing 「完了にする」.
@@ -173,6 +183,7 @@ export class ProgressDesk {
 	 * - `issue_labeled`: that a child can now be worked on, once per issue, when the label is unblock's: another
 	 *   child of the request is closed on GitHub, and the issue has had no run (a label on a fresh filing or on a
 	 *   resumed decision tells nothing).
+	 * - `preview_ready`: nothing.
 	 *
 	 * @throws If the thread's SQLite or the issue lookup fails, or GitHub fails in an unexpected way.
 	 */
@@ -221,6 +232,8 @@ export class ProgressDesk {
 				return this.issueClosed(issue);
 			case "issue_labeled":
 				return this.#issueLabeled(issue);
+			case "preview_ready":
+				return [];
 		}
 	}
 

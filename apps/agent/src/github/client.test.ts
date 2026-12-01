@@ -928,6 +928,93 @@ describe("GitHubClient", () => {
 		});
 	});
 
+	describe("pullRequestsOfCommit", () => {
+		const sha = "a".repeat(40);
+
+		it("そのコミットを head に持つ開いた PR だけを返し、履歴に含むだけの PR や閉じた PR は除く", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.pulls.set("acme/app#12", { closingIssues: [], headSha: sha });
+			github.pulls.set("acme/app#13", {
+				closingIssues: [],
+				headSha: "b".repeat(40),
+				commits: [sha],
+			});
+			github.pulls.set("acme/app#14", {
+				closingIssues: [],
+				headSha: sha,
+				state: "MERGED",
+			});
+			github.pulls.set("acme/app#15", {
+				closingIssues: [],
+				headSha: sha,
+				state: "CLOSED",
+			});
+			github.pulls.set("acme/lib#20", { closingIssues: [], headSha: sha });
+			await expect(
+				client.pullRequestsOfCommit("acme/app", sha),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 12,
+					url: "https://github.com/acme/app/pull/12",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "GET",
+					path: `/repos/acme/app/commits/${sha}/pulls?per_page=100&page=1`,
+				},
+			]);
+		});
+
+		it("PR が無いコミットなら空を返す", async () => {
+			const { client } = setup({});
+			await expect(
+				client.pullRequestsOfCommit("acme/app", sha),
+			).resolves.toEqual([]);
+		});
+
+		it("1ページに収まらなければ続きのページも読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			const numbers = Array.from({ length: 101 }, (_, i) => 1000 + i);
+			for (const number of numbers) {
+				github.pulls.set(`acme/app#${number}`, {
+					closingIssues: [],
+					headSha: sha,
+				});
+			}
+			const pulls = await client.pullRequestsOfCommit("acme/app", sha);
+			expect(pulls.map((pull) => pull.number)).toEqual(numbers);
+			expect(apiRequests()).toHaveLength(2);
+		});
+
+		it.each(["../../issues/1", "main", "abc"])(
+			"16進数の SHA でない %s は GitHub に送らずに失敗する",
+			async (value) => {
+				const { client, apiRequests } = setup({});
+				const error = await caught(
+					client.pullRequestsOfCommit("acme/app", value),
+				);
+				expect(error.reason).toMatch(/SHA が16進数ではありません$/);
+				expect(apiRequests()).toEqual([]);
+			},
+		);
+
+		it("GitHub が拒めば理由つきで失敗する", async () => {
+			const { client } = setup({
+				[`GET /repos/acme/app/commits/${sha}/pulls?per_page=100&page=1`]: {
+					status: 422,
+					body: { message: `No commit found for SHA: ${sha}` },
+				},
+			});
+			const error = await caught(client.pullRequestsOfCommit("acme/app", sha));
+			expect(error.status).toBe(422);
+			expect(error.reason).toMatch(
+				/^コミット aaaaaaa を head に持つ PR の取得に失敗しました: /,
+			);
+		});
+	});
+
 	describe("listClosingIssues", () => {
 		it("PR が閉じる Issue を、別の repo のものも含めて GraphQL で読む", async () => {
 			const { github, client, apiRequests, authorizations } = setup({});
