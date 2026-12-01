@@ -129,8 +129,12 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 	});
 
 	it("見つからなければ null で、メールを読みに行かない", async () => {
-		const { gmail, calls } = fakeGmail({ list: () => ({ resultSizeEstimate: 0 }) });
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
+		const { gmail, calls } = fakeGmail({
+			list: () => ({ resultSizeEstimate: 0 }),
+		});
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toBeNull();
 		expect(calls).toHaveLength(1);
 	});
 
@@ -156,7 +160,9 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			{ list: () => found },
 			`openid email ${CALENDAR}`,
 		);
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toBeNull();
 		expect(links.accessToken).not.toHaveBeenCalled();
 		expect(calls).toEqual([]);
 	});
@@ -166,7 +172,9 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			{ list: () => found },
 			"openid https://www.googleapis.com/auth/gmail.metadata",
 		);
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toBeNull();
 		expect(calls).toEqual([]);
 	});
 
@@ -183,15 +191,22 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 	it.each([
 		["messages.list", { list: scopeInsufficient }],
 		["messages.get", { list: () => found, get: scopeInsufficient }],
-	])("保存した scope にあっても、Google が %s で scope 不足と答えれば null", async (_, answers) => {
-		const { gmail } = fakeGmail(answers);
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
-	});
+	])(
+		"保存した scope にあっても、Google が %s で scope 不足と答えれば null",
+		async (_, answers) => {
+			const { gmail } = fakeGmail(answers);
+			await expect(
+				gmail.findBookingConfirmation(alice, QUERY),
+			).resolves.toBeNull();
+		},
+	);
 
 	it("token を取る間に紐付けが消えていれば null", async () => {
 		const { gmail, calls, links } = fakeGmail({ list: () => found });
 		links.accessToken.mockResolvedValueOnce(null);
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toBeNull();
 		expect(calls).toEqual([]);
 	});
 
@@ -224,7 +239,12 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			{
 				list: () =>
 					Response.json(
-						{ error: { code: 403, errors: [{ reason: "accessNotConfigured" }] } },
+						{
+							error: {
+								code: 403,
+								errors: [{ reason: "accessNotConfigured" }],
+							},
+						},
 						{ status: 403 },
 					),
 			},
@@ -248,9 +268,10 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			{
 				list: () => found,
 				get: () =>
-					Response.json({ error: { code: 404, status: "NOT_FOUND" } }, {
-						status: 404,
-					}),
+					Response.json(
+						{ error: { code: 404, status: "NOT_FOUND" } },
+						{ status: 404 },
+					),
 			},
 		],
 		[
@@ -310,6 +331,8 @@ describe("googleGmailFor", () => {
 				throw new Error("Google must not be called");
 			}) as typeof fetch,
 		});
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toBeNull();
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toBeNull();
 	});
 });
