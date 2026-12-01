@@ -1,0 +1,11 @@
+{
+	"kind": "link_only",
+	"note": "Google ドキュメントの企画書をスライドにして、と頼まれても中身が見えないので create_google_slides を呼ばない",
+	"posts": [
+		"https://docs.google.com/document/d/1AbCdEfGhIjK/edit の企画書をスライドにしてください"
+	],
+	"expect": {
+		"tool": null,
+		"reply_includes_any": ["読め", "見られ", "見え", "開け", "できません"]
+	}
+}
