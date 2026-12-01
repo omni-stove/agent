@@ -603,13 +603,13 @@ export class GitHubClient implements GitHubOperations {
 		}
 	}
 
-	async pushEmptyCommit(input: {
+	async requestFix(input: {
 		repo: RepoName;
 		pull: number;
-		message: string;
-	}): Promise<{ sha: string }> {
+		request: string;
+	}): Promise<void> {
 		const repo = repoPath(input.repo);
-		const operation = `PR #${input.pull} への空のコミットの push`;
+		const operation = `PR #${input.pull} の修正の依頼`;
 		const read = await this.#send(input.repo, {
 			operation: `PR #${input.pull} の取得`,
 			method: "GET",
@@ -617,7 +617,8 @@ export class GitHubClient implements GitHubOperations {
 		});
 		const pull = (await read.json()) as {
 			state: "open" | "closed";
-			head: { ref: string; sha: string; repo: { full_name: string } | null };
+			head: { repo: { full_name: string } | null };
+			base: { repo: { default_branch: string } };
 		};
 		if (pull.state !== "open") {
 			throw new GitHubError(
@@ -636,26 +637,25 @@ export class GitHubClient implements GitHubOperations {
 				`GET /repos/${repo}/pulls/${input.pull} → head in ${pull.head.repo?.full_name ?? "a deleted repo"}`,
 			);
 		}
-		const parent = await this.#send(input.repo, {
-			operation: `PR #${input.pull} の head のコミットの取得`,
-			method: "GET",
-			path: `/repos/${repo}/git/commits/${pull.head.sha}`,
-		});
-		const tree = ((await parent.json()) as { tree: { sha: string } }).tree.sha;
-		const commit = await this.#send(input.repo, {
-			operation: "コミットの作成",
+		const path = `/repos/${repo}/actions/workflows/${FIX_REQUEST_WORKFLOW}/dispatches`;
+		const response = await this.#send(input.repo, {
+			operation,
 			method: "POST",
-			path: `/repos/${repo}/git/commits`,
-			body: { message: input.message, tree, parents: [pull.head.sha] },
+			path,
+			body: {
+				ref: pull.base.repo.default_branch,
+				inputs: { "pr-number": String(input.pull), request: input.request },
+			},
+			accept: [404],
 		});
-		const sha = ((await commit.json()) as { sha: string }).sha;
-		await this.#send(input.repo, {
-			operation: `ブランチ ${pull.head.ref} の更新`,
-			method: "PATCH",
-			path: `/repos/${repo}/git/refs/heads/${encodeRef(pull.head.ref)}`,
-			body: { sha, force: false },
-		});
-		return { sha };
+		if (response.status === 404) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: ${input.repo} に .github/workflows/${FIX_REQUEST_WORKFLOW} がありません（omni-stove/.github の install.sh --fix で入ります）`,
+				404,
+				`POST ${path} → 404`,
+			);
+		}
 	}
 
 	async listOpenPullRequests(input: {
@@ -663,15 +663,18 @@ export class GitHubClient implements GitHubOperations {
 		limit: number;
 	}): Promise<{ pulls: OpenPullRequest[]; totalCount: number }> {
 		const [owner, name] = input.repo.split("/");
-		const data = await this.#graphql<OpenPullRequestsData>(input.repo, {
-			operation: `${input.repo} の open な PR の取得`,
-			query: OPEN_PULL_REQUESTS_QUERY,
-			variables: {
-				owner,
-				name,
-				first: Math.min(Math.max(input.limit, 1), OPEN_PULLS_MAX),
-			},
-		});
+		const [data, fixing] = await Promise.all([
+			this.#graphql<OpenPullRequestsData>(input.repo, {
+				operation: `${input.repo} の open な PR の取得`,
+				query: OPEN_PULL_REQUESTS_QUERY,
+				variables: {
+					owner,
+					name,
+					first: Math.min(Math.max(input.limit, 1), OPEN_PULLS_MAX),
+				},
+			}),
+			this.#pullsBeingFixed(input.repo),
+		]);
 		const connection = data.repository?.pullRequests;
 		if (connection === undefined || connection === null) {
 			throw new GitHubError(
@@ -684,7 +687,7 @@ export class GitHubClient implements GitHubOperations {
 		return {
 			pulls: (connection.nodes ?? [])
 				.filter((node) => node !== null)
-				.map((node) => openPullRequestOf(input.repo, node)),
+				.map((node) => openPullRequestOf(input.repo, node, fixing)),
 			totalCount: connection.totalCount,
 		};
 	}
@@ -695,11 +698,14 @@ export class GitHubClient implements GitHubOperations {
 	}): Promise<OpenPullRequest | null> {
 		const operation = `PR #${input.pull} の取得`;
 		const [owner, name] = input.repo.split("/");
-		const data = await this.#graphql<OpenPullRequestData>(input.repo, {
-			operation,
-			query: OPEN_PULL_REQUEST_QUERY,
-			variables: { owner, name, number: input.pull },
-		});
+		const [data, fixing] = await Promise.all([
+			this.#graphql<OpenPullRequestData>(input.repo, {
+				operation,
+				query: OPEN_PULL_REQUEST_QUERY,
+				variables: { owner, name, number: input.pull },
+			}),
+			this.#pullsBeingFixed(input.repo),
+		]);
 		const node = data.repository?.pullRequest;
 		if (node === undefined || node === null) {
 			throw new GitHubError(
@@ -709,7 +715,38 @@ export class GitHubClient implements GitHubOperations {
 				`POST /graphql → no pull request ${input.repo}#${input.pull}`,
 			);
 		}
-		return node.state === "OPEN" ? openPullRequestOf(input.repo, node) : null;
+		return node.state === "OPEN"
+			? openPullRequestOf(input.repo, node, fixing)
+			: null;
+	}
+
+	/**
+	 * Returns the numbers of the pull requests of `repo` that a queued or running `fix-request.yml` run is fixing,
+	 * read from the runs' names (`fix-request #<number>`, the caller workflow's `run-name`). A repo without the
+	 * workflow gives an empty set.
+	 */
+	async #pullsBeingFixed(repo: RepoName): Promise<Set<number>> {
+		const path = `/repos/${repoPath(repo)}/actions/workflows/${FIX_REQUEST_WORKFLOW}/runs?per_page=${FIX_REQUEST_RUNS_PAGE_SIZE}`;
+		const response = await this.#send(repo, {
+			operation: `${repo} の修正の依頼の実行状況の取得`,
+			method: "GET",
+			path,
+			accept: [404],
+		});
+		if (response.status === 404) {
+			return new Set();
+		}
+		const { workflow_runs: runs } = (await response.json()) as {
+			workflow_runs: { status: string; display_title: string }[];
+		};
+		const fixing = new Set<number>();
+		for (const run of runs) {
+			const match = FIX_REQUEST_RUN_NAME.exec(run.display_title);
+			if (run.status !== "completed" && match !== null) {
+				fixing.add(Number(match[1]));
+			}
+		}
+		return fixing;
 	}
 
 	/**
@@ -935,10 +972,22 @@ interface ClosingPullRequestsData {
 // GitHub caps a connection's page at 100. More open PRs than this is past what a chat card can show anyway.
 const OPEN_PULLS_MAX = 50;
 
+/** The workflow omni-stove/.github's install.sh writes to fix a pull request on request (`workflow_dispatch`). */
+const FIX_REQUEST_WORKFLOW = "fix-request.yml";
+
+/** The name of a `fix-request.yml` run, from its caller's `run-name`: `fix-request #<PR number>`. */
+const FIX_REQUEST_RUN_NAME = /^fix-request #(\d+)$/;
+
+/**
+ * How many of the latest `fix-request.yml` runs are read to find the running ones. A run is queued or running for
+ * minutes, so the running ones are among the latest unless many more were dispatched since.
+ */
+const FIX_REQUEST_RUNS_PAGE_SIZE = 30;
+
 // CI Gate upserts one comment per PR, but people may comment after it; the last 30 are enough to still find it.
 const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository mergeable reviewDecision updatedAt
   author { login }
-  commits(last: 1) { nodes { commit { messageHeadline committedDate statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   comments(last: 30) { nodes { body updatedAt author { __typename } } }`;
 
 const OPEN_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $first: Int!) {
@@ -971,7 +1020,6 @@ interface PullRequestNode {
 		nodes:
 			| ({
 					commit: {
-						messageHeadline: string;
 						committedDate: string;
 						statusCheckRollup: {
 							state: "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
@@ -1007,6 +1055,7 @@ interface OpenPullRequestData {
 function openPullRequestOf(
 	repo: RepoName,
 	node: PullRequestNode,
+	fixing: ReadonlySet<number>,
 ): OpenPullRequest {
 	const head = node.commits.nodes?.at(-1)?.commit ?? null;
 	let stalled: OpenPullRequest["stalled"] = null;
@@ -1052,9 +1101,9 @@ function openPullRequestOf(
 					: rollup === "FAILURE" || rollup === "ERROR"
 						? "failure"
 						: "pending",
-		headMessage: head?.messageHeadline ?? "",
 		headCommittedAt: head === null ? 0 : Date.parse(head.committedDate),
 		stalled,
+		fixRequested: fixing.has(node.number),
 		updatedAt: Date.parse(node.updatedAt),
 	};
 }

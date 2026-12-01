@@ -13,10 +13,16 @@ export const CLOSE_OPTION = "close";
 export const REFIX_OPTION = "refix";
 
 /**
- * The subject of the empty commit that runs CI Gate's autofix again. CI Gate stops its autofix after a run of
- * consecutive `[agent-fix]` commits; any other commit on top starts the count over.
+ * Returns the request `fix-request.yml` is given when 「修正をやり直す」 runs a stuck PR's fix again
+ * (`GitHubOperations.requestFix`): resolve the conflicts with the base, and fix CI and the review comments.
+ *
+ * @param note What the person wrote on how to fix it, put after the standing request; `null` when there is none.
  */
-export const REFIX_COMMIT_MESSAGE = "[agent-refix] 自動修正をやり直す";
+export function refixRequest(note: string | null): string {
+	const standing =
+		"base とのコンフリクトがあれば解消し、CI の失敗と未解決のレビュー指摘が残っていれば直す。";
+	return note === null ? standing : `${standing}\n\n直し方の指示:\n${note}`;
+}
 
 /**
  * What handing a decided decision back to GitHub does, after the answer is commented on the PR (or issue).
@@ -24,8 +30,8 @@ export const REFIX_COMMIT_MESSAGE = "[agent-refix] 自動修正をやり直す";
  * - `relabel`: takes the worker's label off the issue and puts it back on, which resumes the worker.
  * - `unlabel`: takes the worker's label off and leaves it off; the PR is taken over by hand.
  * - `close`: closes the issue as completed.
- * - `refix`: pushes {@link REFIX_COMMIT_MESSAGE} as an empty commit onto the PR, which runs its CI and CI Gate's
- *   autofix (or conflict resolution) again, reading the comment as part of the PR's conversation.
+ * - `refix`: has `fix-request.yml` fix the PR again ({@link refixRequest}, with a free-text answer as the note),
+ *   which resolves the conflicts with the base and fixes CI and the review comments.
  */
 export type ResumeAction = "relabel" | "unlabel" | "close" | "refix";
 
@@ -78,8 +84,8 @@ export function noChangeDecision(input: {
 
 /**
  * Builds the decision the agent asks when CI Gate left PR `pr` for a person: run its autofix again, or take the
- * PR over by hand. A reply in the thread is commented on the PR for the autofix to read, and runs it again. There
- * is no recommendation, so the card has no 「任せる」.
+ * PR over by hand. A reply in the thread is commented on the PR and runs the fix again with the reply as its
+ * instructions. There is no recommendation, so the card has no 「任せる」.
  *
  * @param resumeLabel The label that started issue-worker on the PR's issue; 「手元で引き取る」 takes it off.
  */
@@ -97,7 +103,7 @@ export function stuckPullRequestDecision(input: {
 			id: REFIX_OPTION,
 			label: "修正をやり直す",
 			description:
-				"PR に空のコミットを積んで CI を走らせ直し、自動修正とコンフリクトの解消をもう一度試させる",
+				"自動修正をもう一度走らせ、コンフリクトの解消と CI・レビュー指摘の修正を試させる",
 		},
 		{
 			id: TAKE_OVER_OPTION,

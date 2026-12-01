@@ -214,18 +214,19 @@ export interface GitHubOperations {
 	 */
 	pullRequestsOfCommit(repo: RepoName, sha: string): Promise<PullRequestRef[]>;
 	/**
-	 * Pushes a commit with no changes, and `message`, onto the head branch of pull request `pull`, which starts
-	 * its CI again as a push of any commit would. The branch only moves forward: if it moved since it was read,
-	 * GitHub refuses the update.
+	 * Asks the repo's `fix-request.yml` (omni-stove/.github's workflow, `workflow_dispatch`) to have an agent fix
+	 * pull request `pull` as `request` says: it merges the base into the PR, resolving the conflicts, fixes, and
+	 * pushes, which runs CI and CI Gate again. Returns once GitHub took the dispatch; the run, named
+	 * `fix-request #<pull>`, starts shortly after.
 	 *
-	 * @returns The new commit's SHA.
-	 * @throws {GitHubError} Also when the PR is closed or its head branch is in another repo (a fork).
+	 * @throws {GitHubError} Also when the PR is closed, its head branch is in another repo (a fork), or the repo
+	 *   has no `fix-request.yml`.
 	 */
-	pushEmptyCommit(input: {
+	requestFix(input: {
 		repo: RepoName;
 		pull: number;
-		message: string;
-	}): Promise<{ sha: string }>;
+		request: string;
+	}): Promise<void>;
 	/**
 	 * Returns up to `limit` open pull requests of `repo`, most recently updated first, with what tells whether
 	 * each is moving or stuck, and how many are open in all.
@@ -339,8 +340,6 @@ export interface OpenPullRequest {
 	reviewDecision: "approved" | "changes_requested" | "review_required" | null;
 	/** The combined state of the head commit's checks and statuses; `null` when it has none. */
 	checks: "success" | "failure" | "pending" | null;
-	/** The first line of the head commit's message. */
-	headMessage: string;
 	/** When the head commit was committed, Unix epoch milliseconds. */
 	headCommittedAt: number;
 	/**
@@ -348,6 +347,8 @@ export interface OpenPullRequest {
 	 * milliseconds); `null` when it wrote none among the PR's recent comments.
 	 */
 	stalled: { stall: PullRequestStall; at: number } | null;
+	/** A `fix-request.yml` run for this PR is queued or running ({@link GitHubOperations.requestFix}). */
+	fixRequested: boolean;
 	/** Unix epoch milliseconds. */
 	updatedAt: number;
 }
