@@ -59,6 +59,8 @@ export interface BookingRecord {
 	 * while it is `confirming` from there). `expiresAt` is in epoch milliseconds.
 	 */
 	session: { id: string; expiresAt: number } | null;
+	/** The booking's page on the site, from the `booked` result, for cancelling it. `null` until booked. */
+	reservationUrl: string | null;
 }
 
 /** Where {@link BookingFlow} keeps its record and schedules its alarm. The Durable Object's storage, or a fake. */
@@ -143,6 +145,7 @@ export class BookingFlow {
 			},
 			slot: null,
 			session: null,
+			reservationUrl: null,
 		};
 		this.#busy = true;
 		let session: BrowserSession | null = null;
@@ -422,7 +425,11 @@ export class BookingFlow {
 				console.error(`errand: no browser to cancel ${id}`, error);
 				return failed(launchReason(error), record.booking);
 			}
-			const outcome = await adapter.cancel(session.page, record.booking);
+			const outcome = await adapter.cancel(
+				session.page,
+				record.booking,
+				record.reservationUrl,
+			);
 			if (outcome.kind === "handoff") {
 				// The booking stays on the site, so it stays `booked` rather than being handed off.
 				return {
@@ -465,6 +472,7 @@ export class BookingFlow {
 					...record.booking,
 					confirmationNumber: outcome.confirmationNumber,
 				};
+				record.reservationUrl = outcome.reservationUrl;
 				record.session = null;
 				await this.#moveTo(record, "booked");
 				return {

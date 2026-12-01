@@ -89,6 +89,9 @@ export class FakeBrowsers implements BrowserLauncher {
 /** The store page the fake adapter matches. */
 export const STORE_URL = "https://shop.example/stores/sushi";
 
+/** The booking's page the fake adapter reports once it books. */
+export const RESERVATION_URL = `${STORE_URL}/reservations/R-1`;
+
 /** The details of a booking for 19:30 at {@link STORE_URL}. */
 export const DETAILS: BookingDetails = {
 	storeUrl: STORE_URL,
@@ -114,7 +117,7 @@ export function slotAt(
 
 /**
  * An adapter for {@link STORE_URL} whose open slots are `open`, and whose steps are `vi.fn`s that succeed unless a
- * test replaces them: `submit` books as `R-1`, and `enterCode` books for `1234` and asks again for any other code.
+ * test replaces them: `submit` books as `R-1` at {@link RESERVATION_URL}, and `enterCode` books for `1234` and asks again for any other code.
  */
 export function fakeAdapter(open: Slot[] = [slotAt("19:30")]) {
 	const adapter = {
@@ -141,13 +144,19 @@ export function fakeAdapter(open: Slot[] = [slotAt("19:30")]) {
 			async (): Promise<SiteSubmitResult> => ({
 				kind: "booked",
 				confirmationNumber: "R-1",
+				reservationUrl: RESERVATION_URL,
 				screenshot: PNG,
 			}),
 		),
 		enterCode: vi.fn(
 			async (_page: SitePage, code: string): Promise<SiteSubmitResult> =>
 				code === "1234"
-					? { kind: "booked", confirmationNumber: "R-1", screenshot: PNG }
+					? {
+							kind: "booked",
+							confirmationNumber: "R-1",
+							reservationUrl: RESERVATION_URL,
+							screenshot: PNG,
+						}
 					: {
 							kind: "needs_code",
 							channel: "sms",

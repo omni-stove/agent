@@ -1,0 +1,777 @@
+import type {
+	Booking,
+	BookingDetails,
+	Slot,
+	SlotQuery,
+} from "@agent/errand-contract";
+import { capture, captureQuietly } from "../capture";
+import { localParts } from "../local-parts";
+import type {
+	SiteAdapter,
+	SiteCancelResult,
+	SiteFillResult,
+	SiteHandoff,
+	SitePage,
+	SiteSearchResult,
+	SiteSubmitResult,
+} from "./types";
+
+/**
+ * Every selector the TableCheck adapter uses. When TableCheck changes its pages, this is the one place to update.
+ *
+ * Each `blockers` entry is a sign that the page needs a person, keyed by the `HandoffReason` it hands off with.
+ * They are looked for first on each page, so that nothing is pressed past them.
+ */
+export const SELECTORS = {
+	blockers: {
+		captcha: [
+			'iframe[src*="recaptcha"]',
+			'iframe[src*="hcaptcha"]',
+			'iframe[src*="challenges.cloudflare.com"]',
+			".g-recaptcha",
+			".h-captcha",
+			".cf-turnstile",
+		].join(", "),
+		payment: [
+			'iframe[src*="js.stripe.com"]',
+			'iframe[name^="__privateStripeFrame"]',
+			'input[autocomplete="cc-number"]',
+			'input[name*="card_number"]',
+		].join(", "),
+		login: 'input[type="password"]',
+	},
+	reserve: {
+		partySize: 'select[name="reservation[num_people_adult]"]',
+		date: 'input[name="reservation[start_date]"]',
+		time: 'select[name="reservation[start_at_epoch]"]',
+		timeOptions: 'select[name="reservation[start_at_epoch]"] option',
+		noSlots: '.no-availability, [data-testid="no-availability"]',
+		next: 'form#new_reservation button[type="submit"]',
+	},
+	guest: {
+		lastName: 'input[name="reservation[customer][last_name]"]',
+		firstName: 'input[name="reservation[customer][first_name]"]',
+		phone: 'input[name="reservation[customer][phone]"]',
+		email: 'input[name="reservation[customer][email]"]',
+		requests: 'textarea[name="reservation[memo]"]',
+		agreements: 'form#new_reservation input[type="checkbox"][required]',
+		toConfirm: 'form#new_reservation button[name="confirm"]',
+		error: ".alert-danger, .field_with_errors",
+	},
+	confirm: {
+		submit: 'form[action*="/confirm"] button[type="submit"]',
+		error: ".alert-danger",
+	},
+	code: {
+		input: 'input[autocomplete="one-time-code"]',
+		destination: '[data-testid="verification-destination"]',
+		submit:
+			'form:has(input[autocomplete="one-time-code"]) button[type="submit"]',
+		error: ".alert-danger",
+	},
+	done: {
+		number: '[data-testid="reservation-code"]',
+		reservationLink: 'a[href*="/reservations/"]',
+	},
+	cancel: {
+		number: '[data-testid="reservation-code"]',
+		open: 'a[href*="/cancel"], button[data-action="cancel"]',
+		confirm: 'form[action*="/cancel"] button[type="submit"]',
+		done: '[data-status="cancelled"]',
+	},
+} as const;
+
+/**
+ * Thrown when a page lacks what a step needs, i.e. TableCheck changed the page. Its message names the step and
+ * becomes the `reason` of the `failed` result.
+ */
+export class SiteChangedError extends Error {
+	/**
+	 * @param step The step, as a person reads it (e.g. 「空き枠の取得」).
+	 * @param missing What was not found on the page.
+	 */
+	constructor(step: string, missing: string) {
+		super(`サイトの画面が変わった（手順: ${step}、見つからない: ${missing}）`);
+		this.name = "SiteChangedError";
+	}
+}
+
+const ORIGIN = "https://www.tablecheck.com";
+const HOSTS = new Set(["tablecheck.com", "www.tablecheck.com"]);
+const SHOP_PATH = /^\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?shops\/([^/?#]+)/i;
+const TIME_LABEL = /(\d{1,2}):(\d{2})/;
+const EPOCH_SECONDS = /^\d{9,11}$/;
+const CONFIRMATION_NUMBER = /[A-Za-z0-9][A-Za-z0-9-]{3,}/;
+const MINUTES_PER_DAY = 24 * 60;
+
+type Blocker = keyof typeof SELECTORS.blockers;
+
+/**
+ * Reads the shop's slug from a TableCheck URL such as `https://www.tablecheck.com/ja/shops/sushi-sato/reserve`.
+ *
+ * @returns The slug as it appears in the path, or `null` when `url` is not a TableCheck shop page.
+ */
+export function shopSlug(url: URL): string | null {
+	if (url.protocol !== "https:" || !HOSTS.has(url.hostname)) {
+		return null;
+	}
+	return SHOP_PATH.exec(url.pathname)?.[1] ?? null;
+}
+
+/**
+ * The URL of the shop's booking page with the party size, date and (if given) time chosen.
+ *
+ * @param slug From {@link shopSlug}.
+ */
+export function reservePageUrl(
+	slug: string,
+	at: { date: string; partySize: number; time?: string },
+): string {
+	const url = new URL(`/ja/shops/${slug}/reserve`, ORIGIN);
+	url.searchParams.set("num_people", String(at.partySize));
+	url.searchParams.set("start_date", at.date);
+	if (at.time !== undefined) {
+		url.searchParams.set("start_time", at.time);
+	}
+	return url.toString();
+}
+
+/** One `<option>` of the booking form's time select, as read from the page. */
+export interface TimeOption {
+	value: string | null;
+	label: string;
+	disabled: boolean;
+}
+
+/**
+ * Works out the start of a time option as a `LocalDateTime` in the shop's time zone. The option's value is the
+ * start in epoch seconds and its label the shop's local time, so their difference gives the shop's offset.
+ *
+ * @returns The start, or `null` when the option is not of that shape.
+ */
+export function startsAtOf(option: TimeOption): string | null {
+	const time = TIME_LABEL.exec(option.label);
+	if (
+		option.value === null ||
+		!EPOCH_SECONDS.test(option.value) ||
+		time === null
+	) {
+		return null;
+	}
+	const instant = Number(option.value) * 1000;
+	const at = new Date(instant);
+	const local = Number(time[1]) * 60 + Number(time[2]);
+	const utc = at.getUTCHours() * 60 + at.getUTCMinutes();
+	const ahead =
+		(((local - utc) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+	// A label gives the time of day only, so −10:00 and +14:00 look alike; this keeps −11:00 to +13:00.
+	const offset = ahead > 13 * 60 ? ahead - MINUTES_PER_DAY : ahead;
+	if (offset % 15 !== 0) {
+		return null;
+	}
+	const wall = new Date(instant + offset * 60_000).toISOString().slice(0, 16);
+	const sign = offset < 0 ? "-" : "+";
+	const hours = String(Math.floor(Math.abs(offset) / 60)).padStart(2, "0");
+	const minutes = String(Math.abs(offset) % 60).padStart(2, "0");
+	return `${wall}:00${sign}${hours}:${minutes}`;
+}
+
+/**
+ * The seat type a time option's label names after its time (「19:30（カウンター）」 gives 「カウンター」).
+ *
+ * @returns The seat type, or `null` when the label names none.
+ */
+export function seatTypeOf(label: string): string | null {
+	const rest = label
+		.replace(TIME_LABEL, "")
+		.trim()
+		.replace(/^[-–—~〜・:：]\s*/, "")
+		.replace(/^[（(]\s*(.*?)\s*[）)]$/, "$1")
+		.trim();
+	return rest === "" ? null : rest;
+}
+
+/**
+ * Turns the time options of the booking form into its open slots, leaving out disabled options and the
+ * placeholder (no value).
+ *
+ * @param step The step reading them, for the error.
+ * @throws {SiteChangedError} When an open option is not a time with an epoch value.
+ */
+export function slotsFromOptions(
+	options: readonly TimeOption[],
+	slug: string,
+	partySize: number,
+	step: string,
+): Slot[] {
+	const slots: Slot[] = [];
+	for (const option of options) {
+		if (option.disabled || !option.value) {
+			continue;
+		}
+		const startsAt = startsAtOf(option);
+		const parts = startsAt === null ? null : localParts(startsAt);
+		if (startsAt === null || parts === null) {
+			const label = option.label.trim();
+			throw new SiteChangedError(step, `時間の選択肢の時刻（「${label}」）`);
+		}
+		slots.push({
+			startsAt,
+			seatType: seatTypeOf(option.label),
+			bookingUrl: reservePageUrl(slug, { partySize, ...parts }),
+		});
+	}
+	return slots;
+}
+
+/**
+ * Splits 氏名 into family and given name at the first run of spaces (half- or full-width).
+ *
+ * @returns `first` is `""` when `name` has no space.
+ */
+export function splitName(name: string): { last: string; first: string } {
+	const [last = "", ...rest] = name.trim().split(/[\s　]+/);
+	return { last, first: rest.join(" ") };
+}
+
+/** The selector of the party-size option for `partySize`. */
+export function partyOption(partySize: number): string {
+	return `${SELECTORS.reserve.partySize} option[value="${partySize}"]`;
+}
+
+/** How long the TableCheck adapter waits for a page. Tests shorten it. */
+export interface TableCheckTiming {
+	/** How long a step waits for the page it expects before taking the page as changed. */
+	timeoutMs: number;
+	/** How often it looks while waiting. */
+	pollMs: number;
+}
+
+const DEFAULT_TIMING: TableCheckTiming = { timeoutMs: 15_000, pollMs: 250 };
+
+/**
+ * The {@link SiteAdapter} for TableCheck's guest booking (no login) from a shop's page on `www.tablecheck.com`.
+ *
+ * `fill` picks the party size, date and time on the shop's booking page, enters the guest's details and stops on
+ * the confirmation page; `submit` presses the button that books and reads the reservation number. A CAPTCHA, a
+ * card field or a login form on any page hands off before anything more is pressed. Selectors are in
+ * {@link SELECTORS}; a page without the one a step needs throws a {@link SiteChangedError}.
+ */
+export class TableCheckAdapter implements SiteAdapter {
+	readonly site = "tablecheck" as const;
+	readonly #timing: TableCheckTiming;
+
+	/** @param timing Defaults to waiting 15 seconds for each page. */
+	constructor(timing: TableCheckTiming = DEFAULT_TIMING) {
+		this.#timing = timing;
+	}
+
+	matches(url: URL): boolean {
+		return shopSlug(url) !== null;
+	}
+
+	bookingPageUrl(details: BookingDetails): string {
+		const slug = slugOf(details.storeUrl);
+		const parts = localParts(details.startsAt);
+		if (slug === null || parts === null) {
+			return details.storeUrl;
+		}
+		return reservePageUrl(slug, { partySize: details.partySize, ...parts });
+	}
+
+	async searchSlots(
+		page: SitePage,
+		query: SlotQuery,
+	): Promise<SiteSearchResult> {
+		const slug = requireSlug(query.storeUrl);
+		const { date, partySize, timeRange } = query;
+		const opened = await this.#openForm(page, slug, date, partySize);
+		if (opened.kind === "handoff") {
+			return opened;
+		}
+		if (opened.kind !== "open") {
+			return { kind: "slots", slots: [] };
+		}
+		const options = await readTimeOptions(page);
+		const slots = slotsFromOptions(options, slug, partySize, "空き枠の取得");
+		return {
+			kind: "slots",
+			slots: slots.filter((slot) => {
+				const parts = localParts(slot.startsAt);
+				return (
+					parts !== null &&
+					parts.date === date &&
+					parts.time >= timeRange.from &&
+					parts.time <= timeRange.to
+				);
+			}),
+		};
+	}
+
+	async fill(page: SitePage, details: BookingDetails): Promise<SiteFillResult> {
+		const slug = requireSlug(details.storeUrl);
+		const parts = localParts(details.startsAt);
+		if (parts === null) {
+			throw new Error(`来店日時 ${details.startsAt} を読めない`);
+		}
+		const { date, time } = parts;
+		const missingSlot = `${date} ${time} の ${details.partySize} 名の枠が予約ページに無い`;
+		const opened = await this.#openForm(page, slug, date, details.partySize);
+		if (opened.kind === "handoff") {
+			return opened;
+		}
+		if (opened.kind !== "open") {
+			throw new Error(missingSlot);
+		}
+		const wanted = Date.parse(details.startsAt);
+		const option = (await readTimeOptions(page)).find((candidate) => {
+			const startsAt = candidate.disabled ? null : startsAtOf(candidate);
+			return startsAt !== null && Date.parse(startsAt) === wanted;
+		});
+		const value = option?.value;
+		if (value === undefined || value === null) {
+			throw new Error(missingSlot);
+		}
+
+		let step = "時間の選択";
+		const timeSelect = await this.#required(
+			page,
+			SELECTORS.reserve.time,
+			step,
+			"時間の選択欄",
+		);
+		await timeSelect.selectOption(value);
+		await this.#click(page, SELECTORS.reserve.next, step, "次へのボタン");
+
+		step = "予約者情報の入力";
+		const form = await this.#waitFor(
+			page,
+			{ ...SELECTORS.blockers, form: SELECTORS.guest.email },
+			step,
+			"予約者情報の入力欄",
+		);
+		if (form !== "form") {
+			return await handoff(page, form);
+		}
+		const { guest } = SELECTORS;
+		const { last, first } = splitName(details.name);
+		await this.#fill(page, guest.lastName, last, step, "姓の入力欄");
+		if (first !== "") {
+			await this.#fill(page, guest.firstName, first, step, "名の入力欄");
+		}
+		await this.#fill(
+			page,
+			guest.phone,
+			details.phone,
+			step,
+			"電話番号の入力欄",
+		);
+		await this.#fill(page, guest.email, details.email, step, "メールの入力欄");
+		const requests = details.requests?.trim() ?? "";
+		if (requests !== "") {
+			// Booking without the requests (an allergy, say) would book something else, so a missing field fails.
+			await this.#fill(page, guest.requests, requests, step, "要望の入力欄");
+		}
+		for (const box of await page.locator(guest.agreements).all()) {
+			if (!(await box.isChecked())) {
+				await box.check();
+			}
+		}
+		await this.#click(page, guest.toConfirm, step, "確認へのボタン");
+
+		step = "確認画面";
+		const shown = await this.#waitFor(
+			page,
+			{
+				...SELECTORS.blockers,
+				invalid: guest.error,
+				confirm: SELECTORS.confirm.submit,
+			},
+			step,
+			"予約を確定するボタン",
+		);
+		if (shown === "invalid") {
+			const message = await textOf(page, guest.error);
+			throw new Error(`予約者情報が受け付けられなかった: ${message}`);
+		}
+		if (shown !== "confirm") {
+			return await handoff(page, shown);
+		}
+		return { kind: "filled", screenshot: await capture(page) };
+	}
+
+	async submit(page: SitePage): Promise<SiteSubmitResult> {
+		const step = "予約の送信";
+		const blocker = await findBlocker(page);
+		if (blocker !== null) {
+			return await handoff(page, blocker);
+		}
+		const { confirm, done, code } = SELECTORS;
+		await this.#click(page, confirm.submit, step, "予約を確定するボタン");
+		await page.waitForLoadState("networkidle");
+		const shown = await this.#waitFor(
+			page,
+			{
+				...SELECTORS.blockers,
+				done: done.number,
+				code: code.input,
+				rejected: confirm.error,
+			},
+			step,
+			"予約番号か確認コードの入力欄",
+		);
+		switch (shown) {
+			case "done":
+				return await booked(page, step);
+			case "code":
+				return await codePage(page);
+			case "rejected": {
+				const message = await textOf(page, confirm.error);
+				throw new Error(`サイトが予約を受け付けなかった: ${message}`);
+			}
+			default:
+				return await handoff(page, shown);
+		}
+	}
+
+	async enterCode(page: SitePage, code: string): Promise<SiteSubmitResult> {
+		const step = "確認コードの入力";
+		const selectors = SELECTORS.code;
+		// An error left by an earlier wrong code would read as this code's result before the submit lands.
+		const staleError = await visible(page, selectors.error);
+		await this.#fill(page, selectors.input, code, step, "確認コードの入力欄");
+		await this.#click(page, selectors.submit, step, "確認コードの送信ボタン");
+		await page.waitForLoadState("networkidle");
+		const outcomes = { ...SELECTORS.blockers, done: SELECTORS.done.number };
+		const shown: keyof typeof outcomes | "wrong" | null = staleError
+			? await this.#poll(page, outcomes)
+			: await this.#poll(page, { ...outcomes, wrong: selectors.error });
+		if (shown === "done") {
+			return await booked(page, step);
+		}
+		if (shown === null) {
+			// A wrong code may leave the code page as it was, with no message.
+			if (await visible(page, selectors.input)) {
+				return await codePage(page);
+			}
+			throw new SiteChangedError(step, "予約番号か確認コードの入力欄");
+		}
+		if (shown === "wrong") {
+			return await codePage(page);
+		}
+		return await handoff(page, shown);
+	}
+
+	async cancel(
+		page: SitePage,
+		booking: Booking,
+		reservationUrl: string | null,
+	): Promise<SiteCancelResult> {
+		const step = "予約の取り消し";
+		if (reservationUrl === null) {
+			throw new Error(
+				"予約のページの URL が残っていない。確認メールのリンクから取り消す必要がある",
+			);
+		}
+		const selectors = SELECTORS.cancel;
+		await page.goto(reservationUrl, { waitUntil: "domcontentloaded" });
+		const shown = await this.#waitFor(
+			page,
+			{
+				...SELECTORS.blockers,
+				cancelled: selectors.done,
+				open: selectors.open,
+			},
+			step,
+			"取り消しのボタン",
+		);
+		if (shown === "cancelled") {
+			return { kind: "cancelled", screenshot: await capture(page) };
+		}
+		if (shown !== "open") {
+			return await handoff(page, shown);
+		}
+		const expected = booking.confirmationNumber;
+		const shownNumber = await textOf(page, selectors.number);
+		if (expected === null || !shownNumber.includes(expected)) {
+			throw new Error(
+				`開いた予約ページの予約番号（${shownNumber || "表示なし"}）が予約の番号（${expected ?? "無し"}）と違う`,
+			);
+		}
+		// The site may ask with window.confirm, which Playwright dismisses (keeping the booking) unless accepted.
+		page.once("dialog", (dialog) => {
+			void dialog.accept();
+		});
+		await this.#click(page, selectors.open, step, "取り消しのボタン");
+		const next = await this.#waitFor(
+			page,
+			{
+				...SELECTORS.blockers,
+				cancelled: selectors.done,
+				confirm: selectors.confirm,
+			},
+			step,
+			"取り消しの確認",
+		);
+		if (next === "confirm") {
+			await this.#click(page, selectors.confirm, step, "取り消しの確定ボタン");
+			await this.#required(page, selectors.done, step, "取り消し済みの表示");
+		} else if (next !== "cancelled") {
+			return await handoff(page, next);
+		}
+		return { kind: "cancelled", screenshot: await capture(page) };
+	}
+
+	/**
+	 * Opens the shop's booking page for `date` and `partySize` and waits for its times.
+	 *
+	 * @returns `open` once the time select shows; `full` when the page says nothing is open; `too_many` when the
+	 *   form does not offer `partySize`; or a handoff.
+	 */
+	async #openForm(
+		page: SitePage,
+		slug: string,
+		date: string,
+		partySize: number,
+	): Promise<{ kind: "open" | "full" | "too_many" } | SiteHandoff> {
+		const step = "店の予約ページを開く";
+		const { reserve } = SELECTORS;
+		await page.goto(reservePageUrl(slug, { date, partySize }), {
+			waitUntil: "domcontentloaded",
+		});
+		const shown = await this.#waitFor(
+			page,
+			{ ...SELECTORS.blockers, form: reserve.partySize },
+			step,
+			"人数の選択欄",
+		);
+		if (shown !== "form") {
+			return await handoff(page, shown);
+		}
+		if ((await page.locator(partyOption(partySize)).count()) === 0) {
+			return { kind: "too_many" };
+		}
+		const party = page.locator(reserve.partySize).first();
+		// Each change is waited for on its own: a redraw from the party size would otherwise end the
+		// wait before the date's redraw, leaving the times of the old date.
+		const awaitRedraw = async (before: string): Promise<void> => {
+			await page.waitForLoadState("networkidle");
+			// The time select drawn for the old conditions stays in the DOM until the page redraws, and
+			// networkidle returns at once when the page was idle before. The new times may equal the old
+			// ones, so a timeout here is not an error.
+			const deadline = Date.now() + this.#timing.timeoutMs;
+			while ((await timeSignature(page)) === before && Date.now() < deadline) {
+				await new Promise((resolve) =>
+					setTimeout(resolve, this.#timing.pollMs),
+				);
+			}
+		};
+		if ((await party.inputValue()) !== String(partySize)) {
+			const before = await timeSignature(page);
+			await party.selectOption(String(partySize));
+			await awaitRedraw(before);
+		}
+		const dateField = await this.#required(
+			page,
+			reserve.date,
+			step,
+			"日付の入力欄",
+		);
+		if ((await dateField.inputValue()) !== date) {
+			const before = await timeSignature(page);
+			await dateField.fill(date);
+			await dateField.dispatchEvent("change");
+			await awaitRedraw(before);
+		}
+		const times = await this.#waitFor(
+			page,
+			{ open: reserve.time, full: reserve.noSlots },
+			"空き枠の取得",
+			"時間の選択欄",
+		);
+		return { kind: times };
+	}
+
+	/**
+	 * Waits for the first of `selectors`, looked at in their order, to show.
+	 *
+	 * @returns Its key, or `null` when none shows within the timeout.
+	 */
+	async #poll<K extends string>(
+		page: SitePage,
+		selectors: Record<K, string>,
+	): Promise<K | null> {
+		const deadline = Date.now() + this.#timing.timeoutMs;
+		const entries = Object.entries(selectors) as [K, string][];
+		for (;;) {
+			for (const [key, selector] of entries) {
+				if (await visible(page, selector)) {
+					return key;
+				}
+			}
+			if (Date.now() >= deadline) {
+				return null;
+			}
+			await new Promise((resolve) => setTimeout(resolve, this.#timing.pollMs));
+		}
+	}
+
+	/**
+	 * {@link #poll}, taking a page where none shows as changed.
+	 *
+	 * @param expected What the step was waiting for, for the error.
+	 * @throws {SiteChangedError}
+	 */
+	async #waitFor<K extends string>(
+		page: SitePage,
+		selectors: Record<K, string>,
+		step: string,
+		expected: string,
+	): Promise<K> {
+		const shown = await this.#poll(page, selectors);
+		if (shown === null) {
+			throw new SiteChangedError(step, expected);
+		}
+		return shown;
+	}
+
+	/**
+	 * The first element `selector` finds, once it shows.
+	 *
+	 * @param what The element, as a person reads it, for the error.
+	 * @throws {SiteChangedError} When it does not show within the timeout.
+	 */
+	async #required(
+		page: SitePage,
+		selector: string,
+		step: string,
+		what: string,
+	) {
+		const target = page.locator(selector).first();
+		try {
+			await target.waitFor({
+				state: "visible",
+				timeout: this.#timing.timeoutMs,
+			});
+		} catch {
+			throw new SiteChangedError(step, what);
+		}
+		return target;
+	}
+
+	/** Clicks the element {@link #required} finds. */
+	async #click(page: SitePage, selector: string, step: string, what: string) {
+		await (await this.#required(page, selector, step, what)).click();
+	}
+
+	/** Types `value` into the field {@link #required} finds. */
+	async #fill(
+		page: SitePage,
+		selector: string,
+		value: string,
+		step: string,
+		what: string,
+	) {
+		await (await this.#required(page, selector, step, what)).fill(value);
+	}
+}
+
+function slugOf(storeUrl: string): string | null {
+	try {
+		return shopSlug(new URL(storeUrl));
+	} catch {
+		return null;
+	}
+}
+
+function requireSlug(storeUrl: string): string {
+	const slug = slugOf(storeUrl);
+	if (slug === null) {
+		throw new Error(`${storeUrl} は TableCheck の店のページではない`);
+	}
+	return slug;
+}
+
+async function visible(page: SitePage, selector: string): Promise<boolean> {
+	return await page.locator(selector).first().isVisible();
+}
+
+async function findBlocker(page: SitePage): Promise<Blocker | null> {
+	for (const [key, selector] of Object.entries(SELECTORS.blockers)) {
+		if (await visible(page, selector)) {
+			return key as Blocker;
+		}
+	}
+	return null;
+}
+
+async function handoff(page: SitePage, reason: Blocker): Promise<SiteHandoff> {
+	return { kind: "handoff", reason, screenshot: await captureQuietly(page) };
+}
+
+/** The text of the first element `selector` finds, with spaces collapsed; `""` when there is none. */
+async function textOf(page: SitePage, selector: string): Promise<string> {
+	const target = page.locator(selector).first();
+	if ((await target.count()) === 0) {
+		return "";
+	}
+	const text = (await target.textContent()) ?? "";
+	return text.replace(/\s+/g, " ").trim();
+}
+
+/** A string that changes when the time select's options change; used to notice the page redrawing. */
+async function timeSignature(page: SitePage): Promise<string> {
+	return JSON.stringify(await readTimeOptions(page));
+}
+
+async function readTimeOptions(page: SitePage): Promise<TimeOption[]> {
+	const options: TimeOption[] = [];
+	const found = await page.locator(SELECTORS.reserve.timeOptions).all();
+	for (const option of found) {
+		options.push({
+			value: await option.getAttribute("value"),
+			label: (await option.textContent()) ?? "",
+			disabled: (await option.getAttribute("disabled")) !== null,
+		});
+	}
+	return options;
+}
+
+async function booked(page: SitePage, step: string): Promise<SiteSubmitResult> {
+	const text = await textOf(page, SELECTORS.done.number);
+	const number = CONFIRMATION_NUMBER.exec(text)?.[0];
+	if (number === undefined) {
+		throw new SiteChangedError(step, "予約番号");
+	}
+	return {
+		kind: "booked",
+		confirmationNumber: number,
+		reservationUrl: await reservationUrlOf(page),
+		screenshot: await capture(page),
+	};
+}
+
+/** The booking's own page: where the completion page links to it, or the completion page if it is that page. */
+async function reservationUrlOf(page: SitePage): Promise<string | null> {
+	const link = page.locator(SELECTORS.done.reservationLink).first();
+	const href =
+		(await link.count()) === 0 ? null : await link.getAttribute("href");
+	if (href !== null) {
+		try {
+			return new URL(href, page.url()).toString();
+		} catch {
+			return null;
+		}
+	}
+	return /\/reservations\//.test(page.url()) ? page.url() : null;
+}
+
+async function codePage(page: SitePage): Promise<SiteSubmitResult> {
+	const destination = await textOf(page, SELECTORS.code.destination);
+	return {
+		kind: "needs_code",
+		channel: destination.includes("@") ? "email" : "sms",
+		destination,
+		screenshot: await capture(page),
+	};
+}

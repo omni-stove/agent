@@ -42,6 +42,11 @@ export type SiteSubmitResult =
 			kind: "booked";
 			/** The reservation number the site issued. */
 			confirmationNumber: string;
+			/**
+			 * The booking's own page on the site, the one the site's confirmation mail links to, which
+			 * {@link SiteAdapter.cancel} opens. `null` when the site shows no link to it.
+			 */
+			reservationUrl: string | null;
 			/** The page that shows the booking as done. */
 			screenshot: PngBytes;
 	  }
@@ -100,8 +105,16 @@ export interface SiteAdapter {
 	 */
 	enterCode(page: SitePage, code: string): Promise<SiteSubmitResult>;
 
-	/** Cancels `booking`, a booking this site confirmed, with its `confirmationNumber` and guest details. */
-	cancel(page: SitePage, booking: Booking): Promise<SiteCancelResult>;
+	/**
+	 * Cancels `booking`, a booking this site confirmed, with its `confirmationNumber` and guest details.
+	 *
+	 * @param reservationUrl The `reservationUrl` the booking's `booked` result carried.
+	 */
+	cancel(
+		page: SitePage,
+		booking: Booking,
+		reservationUrl: string | null,
+	): Promise<SiteCancelResult>;
 
 	/**
 	 * The URL of the site's booking page with as much of `details` filled in as the site takes in a URL, for a
