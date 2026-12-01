@@ -71,13 +71,23 @@ export interface ChatPlatform {
 	 * name other users, e.g. one to register.
 	 */
 	stripLeadingMention(text: string): string;
-	/** Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread. */
-	channelThreadId(channelId: string): string;
+	/**
+	 * Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread.
+	 *
+	 * @param env The settings the platform addresses its channels with (Teams: `TEAMS_SERVICE_URL`); one left out
+	 *   takes its default.
+	 */
+	channelThreadId(channelId: string, env: Readonly<Partial<Env>>): string;
 	/**
 	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
 	 * download them on this platform.
 	 */
 	fileDownloader(env: Env): ThreadFileDownloader | null;
+	/**
+	 * Why the files of the platform's posts cannot be read, in Japanese, for the user, when {@link fileDownloader}
+	 * returns `null`. Without it, the user is told only that the file cannot be read from this chat.
+	 */
+	readonly unreadableFileReason?: string;
 }
 
 /** Returns the names of `platform`'s secrets that are unset or blank in `env`, in the order it lists them. */

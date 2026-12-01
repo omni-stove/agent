@@ -76,14 +76,20 @@ export function threadFileDownloader(
 	threadId: string,
 	env: Env,
 ): ThreadFileDownloader {
-	return platformOfThread(threadId)?.fileDownloader(env) ?? REFUSING_DOWNLOADER;
+	const platform = platformOfThread(threadId);
+	return (
+		platform?.fileDownloader(env) ??
+		refusingDownloader(platform?.unreadableFileReason)
+	);
 }
 
-const REFUSING_DOWNLOADER: ThreadFileDownloader = {
-	async download(file) {
-		throw new ThreadFileError(
-			"unsupported_url",
-			`「${file.name}」はこのチャットからは読めません`,
-		);
-	},
-};
+function refusingDownloader(reason: string | undefined): ThreadFileDownloader {
+	return {
+		async download(file) {
+			throw new ThreadFileError(
+				"unsupported_url",
+				reason ?? `「${file.name}」はこのチャットからは読めません`,
+			);
+		},
+	};
+}
