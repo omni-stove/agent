@@ -26,7 +26,14 @@ describe("プラットフォームの表", () => {
 		expect(parsePlatform("slack")).toBe("slack");
 	});
 
-	it.each(["teams", "discord", "unknown", "", "toString", "__proto__"])("表に無い %j は未知として扱う", (name) => {
+	it.each([
+		"teams",
+		"discord",
+		"unknown",
+		"",
+		"toString",
+		"__proto__",
+	])("表に無い %j は未知として扱う", (name) => {
 		expect(chatPlatform(name)).toBeNull();
 		expect(parsePlatform(name)).toBeNull();
 	});

@@ -226,5 +226,5 @@ export function createApp(
 }
 
 function defaultSlackTeam(env: Env): Promise<string> {
-	return botTeamId(env.SLACK_BOT_TOKEN);
+	return botTeamId(env.SLACK_BOT_TOKEN ?? "");
 }

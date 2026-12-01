@@ -2066,7 +2066,11 @@ describe("Slack の受け口", () => {
 });
 
 describe("POST /webhooks/:platform の振り分け", () => {
-	it.each(["unknown", "teams", "discord"])("表に無い %s は 404 を返し、Agent に渡さない", async (name) => {
+	it.each([
+		"unknown",
+		"teams",
+		"discord",
+	])("表に無い %s は 404 を返し、Agent に渡さない", async (name) => {
 		const t = setup([], {
 			TEAMS_APP_ID: "app",
 			TEAMS_APP_PASSWORD: "password",
