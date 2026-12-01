@@ -88,6 +88,11 @@ export interface Env extends CloudflareBindings {
 	RAKUTEN_APPLICATION_ID?: string;
 	/** Access key of the Rakuten app in `RAKUTEN_APPLICATION_ID`. */
 	RAKUTEN_ACCESS_KEY?: string;
+	/**
+	 * API key of ホットペッパーグルメ Webサービス, with which `search_restaurants` looks up restaurants. Unset means
+	 * `search_restaurants` answers that Hot Pepper is not set up.
+	 */
+	HOTPEPPER_API_KEY?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */

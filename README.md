@@ -146,6 +146,22 @@ sequenceDiagram
 
 予約サイトの操作は `apps/errand` の Worker が受け持ち、agent は Service Binding（`ERRAND`）越しに呼ぶ。手元では `make dev` と `make dev-errand` を並べて起動する。確認メールの照合と予定の登録には、Google の連携に `gmail.readonly` と `calendar.events` が要る。無い人の予約はその2つを飛ばし、「Google と連携して」と頼み直すよう伝える。
 
+## 店探し
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant H as ホットペッパーグルメ
+
+    U->>A: @agent 新宿で個室のある焼き鳥屋を探して
+    A->>H: 地名・ジャンル・条件で店を調べる
+    H-->>A: 合う店
+    A-->>U: 店名・ジャンル・予算・アクセスと店のページのリンク + ホットペッパーのクレジット表記
+```
+
+agent は店を探すだけで、空席は分からず予約もしない。予約したい店は、予約サイト（TableCheck など）の店のページを送ると「店の予約」の流れになる。ホットペッパーグルメ Webサービスの API キー（`HOTPEPPER_API_KEY`）が要る。
+
 ## 宿の空室検索
 
 ```mermaid

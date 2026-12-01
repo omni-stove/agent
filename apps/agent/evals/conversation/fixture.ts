@@ -11,10 +11,13 @@ import {
 } from "../../src/conversation/conversation";
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
+import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
 import { fakeD1 } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
+import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
+import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -63,7 +66,8 @@ export interface FakeEffect {
 		| "schedule"
 		| "issue_links"
 		| "errand"
-		| "rakuten";
+		| "rakuten"
+		| "hotpepper";
 	call: string;
 	input: unknown;
 }
@@ -342,6 +346,7 @@ export async function caseFixture(
 		},
 		bookings: fakeBookings(bookingStore, effects),
 		hotels: fakeHotels(effects, now),
+		restaurants: fakeRestaurants(effects),
 		defaultModel: model,
 		now,
 	};
@@ -678,4 +683,21 @@ async function setUpRequest(
 /** The `url_private` a case's file is given, unique per name. */
 function fileUrl(name: string): string {
 	return `https://files.slack.com/files-pri/T0EVAL-F0EVAL/${encodeURIComponent(name)}`;
+}
+
+/**
+ * A ホットペッパーグルメ client over the fake グルメサーチ, which finds the same shops for any search. Each search is
+ * recorded in `effects`.
+ */
+function fakeRestaurants(effects: FakeEffect[]): RestaurantSearch {
+	const gourmet = new HotPepperGourmet({
+		apiKey: "eval",
+		fetch: fakeHotPepper().fetch,
+	});
+	return {
+		searchShops: (query) => {
+			effects.push({ target: "hotpepper", call: "searchShops", input: query });
+			return gourmet.searchShops(query);
+		},
+	};
 }

@@ -91,6 +91,10 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 	prepare_booking: { sameLineAs: "search_booking_slots" },
 	submit_booking_code: { sameLineAs: "search_booking_slots" },
 	cancel_booking: { sameLineAs: "search_booking_slots" },
+	search_restaurants: {
+		section: "errands",
+		line: "ホットペッパーグルメで飲食店を探す（「新宿で個室のある焼き鳥屋」）",
+	},
 	search_hotels: {
 		section: "errands",
 		line: "楽天トラベルで空室のある宿を探す（予約は予約ページでご自身で）",
