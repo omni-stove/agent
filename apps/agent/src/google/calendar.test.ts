@@ -33,17 +33,19 @@ function fakeCalendar(
 	scopes = `openid email ${DRIVE} ${CALENDAR_FREEBUSY_SCOPE}`,
 ) {
 	const calls: Call[] = [];
-	const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-		const call: Call = {
-			url: String(input),
-			method: init?.method ?? "GET",
-			authorization: new Headers(init?.headers).get("Authorization"),
-			body: JSON.parse(String(init?.body ?? "null")),
-		};
-		calls.push(call);
-		const body = answer(call);
-		return body instanceof Response ? body : Response.json(body);
-	}) as unknown as typeof fetch;
+	const fetcher = vi.fn(
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const call: Call = {
+				url: String(input),
+				method: init?.method ?? "GET",
+				authorization: new Headers(init?.headers).get("Authorization"),
+				body: JSON.parse(String(init?.body ?? "null")),
+			};
+			calls.push(call);
+			const body = answer(call);
+			return body instanceof Response ? body : Response.json(body);
+		},
+	) as unknown as typeof fetch;
 	const links = {
 		find: vi.fn(async (user: ChatUser) =>
 			user.userId === alice.userId ? { scopes } : null,
