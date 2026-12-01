@@ -28,7 +28,7 @@ export function connectGoogleTool(deps: {
 		name: "connect_google",
 		description: [
 			"Send the user who wrote the last post a link, shown only to them, with which they link their own Google",
-			"account so that Google Docs, Sheets and Drive links can be read with their permissions. Call it when they",
+			"account so that Google Docs, Sheets, Slides and Drive links can be read with their permissions. Call it when they",
 			"ask to connect or link Google (「Google と連携して」), or to link again after being told the link was lost.",
 			"After it succeeds, post `reply` as it is. Never post the link itself.",
 		].join(" "),

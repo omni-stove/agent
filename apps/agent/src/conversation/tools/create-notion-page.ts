@@ -36,7 +36,7 @@ export function createNotionPageTool(deps: {
 			"Create a new Notion page under a Notion page or database, when the user asks for one.",
 			"It needs the link to the parent page or database: if no post in the thread has one, do not call it;",
 			"ask the user for the link to the page or database to create it under. Write the content only from",
-			"what the posts say, without adding facts of your own. It cannot edit or add to an existing page;",
+			"what was written in the thread, without adding facts of your own. It cannot edit or add to an existing page;",
 			"say so if the user asks for that. After it succeeds, post `reply` as it is.",
 		].join(" "),
 		inputSchema: {

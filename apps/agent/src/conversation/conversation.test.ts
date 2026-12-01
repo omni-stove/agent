@@ -370,8 +370,8 @@ describe("Conversation: tool が返す posts", () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = postingTool();
 		api.respond(
-			toolUse("register_user", {}),
-			toolUse("register_user", {}, "toolu_2"),
+			toolUse("register_user", { step: 1 }),
+			toolUse("register_user", { step: 2 }, "toolu_2"),
 			text("カードを出しました"),
 		);
 		const reply = await conversation().reply(turn(["予約して"]));
@@ -402,6 +402,97 @@ describe("Conversation: tool が返す posts", () => {
 
 		expect(reply.text).toContain("準備しました 1");
 		expect(reply.posts).toEqual([card]);
+	});
+});
+
+describe("Conversation: 同じ tool の呼び直し", () => {
+	const countingTool = (): ConversationTool & { runs: () => number } => {
+		let calls = 0;
+		return {
+			name: "register_user",
+			description: "呼ばれた回数を返す fake",
+			inputSchema: { type: "object", properties: {} },
+			async run() {
+				calls++;
+				return { reply: `登録しました ${calls}` };
+			},
+			runs: () => calls,
+		};
+	};
+
+	it("同じターンで同じ入力の呼び直しは実行せず、前の結果を返して repeated を付ける", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const tool = countingTool();
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "bob" }, "toolu_2"),
+			text("登録しました"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(tool.runs()).toBe(1);
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "register_user",
+				input: { login: "bob" },
+				output: { reply: "登録しました 1" },
+				error: null,
+			},
+			{
+				name: "register_user",
+				input: { login: "bob" },
+				output: { reply: "登録しました 1" },
+				error: null,
+				repeated: true,
+			},
+		]);
+		expect(toolResult(api.requests[2])?.content).toBe(
+			JSON.stringify({ reply: "登録しました 1" }),
+		);
+	});
+
+	it("入力が違えば呼び直しても実行する", async () => {
+		const { api, conversation, turn } = setup();
+		const tool = countingTool();
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "carol" }, "toolu_2"),
+			text("登録しました"),
+		);
+		await conversation().reply(turn(["bob と carol を登録して"]));
+
+		expect(tool.runs()).toBe(2);
+	});
+
+	it("返答の生成が失敗したとき、呼び直しの分の reply は重ねない", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		fakeTool.registerUser = countingTool();
+		api.respond(
+			toolUse("register_user", { login: "bob" }),
+			toolUse("register_user", { login: "bob" }, "toolu_2"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(reply.text?.match(/登録しました 1/g)).toHaveLength(1);
+	});
+});
+
+describe("Conversation: プロンプトキャッシュ", () => {
+	it("system prompt と会話の末尾にキャッシュの区切りを置く", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("はい"));
+		await conversation().reply(turn(["こんにちは"]));
+
+		const [request] = api.requests;
+		expect(request?.system).toEqual([
+			expect.objectContaining({ cache_control: { type: "ephemeral" } }),
+		]);
+		expect(request?.cache_control).toEqual({ type: "ephemeral" });
 	});
 });
 
@@ -1729,7 +1820,9 @@ describe("Conversation: Google との連携", () => {
 		]);
 		const sent = JSON.stringify(api.requests);
 		expect(sent).not.toContain("/oauth/google/start");
-		expect(sent).not.toContain("ephemeral");
+		expect(
+			JSON.stringify(api.requests.map((request) => request.messages)),
+		).not.toContain("ephemeral");
 	});
 
 	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {

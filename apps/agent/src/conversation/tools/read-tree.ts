@@ -54,7 +54,7 @@ export function readTreeTool(deps: {
 		description: [
 			"Read how this thread's request is going on GitHub: its parent issue and child issues, each with its",
 			"state, labels, the planner or issue worker running on it, and the issues it waits for. Call it when the",
-			"user asks about progress (e.g. 「今どうなってる？」「どこまで進んだ？」) or before retrying a worker, to",
+			"user asks how this request is going (e.g. 「今どうなってる？」「どこまで進んだ？」) or before retrying a worker, to",
 			"see which issue to name. After it succeeds, post `reply` as it is; use `issues` to answer follow-up",
 			"questions.",
 		].join(" "),
