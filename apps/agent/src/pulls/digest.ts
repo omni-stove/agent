@@ -7,7 +7,6 @@ import type {
 	OpenPullRequest,
 	RepoName,
 } from "../types";
-import { parsePlatform } from "../users/registry";
 import { pullRequestsCard } from "./card";
 
 /** What {@link postOpenPullRequests} did, for the log. */
@@ -41,10 +40,6 @@ export async function postOpenPullRequests(deps: {
 		Promise<{ pulls: OpenPullRequest[]; totalCount: number }>
 	>();
 	for (const binding of deps.channels) {
-		const platform = parsePlatform(binding.platform);
-		if (platform === null) {
-			continue;
-		}
 		const repo = binding.repo as RepoName;
 		try {
 			let read = reads.get(repo);
@@ -58,7 +53,7 @@ export async function postOpenPullRequests(deps: {
 				continue;
 			}
 			await deps.post(
-				{ platform, channelId: binding.channelId },
+				{ platform: binding.platform, channelId: binding.channelId },
 				pullRequestsCard({ kind: "pull_requests", repo, pulls, totalCount }),
 			);
 			report.posted++;

@@ -1,5 +1,5 @@
 import { channelsConfig } from "../config";
-import type { ChannelsConfig, SentryProject } from "../types";
+import type { ChannelsFile, SentryProject } from "../types";
 
 /**
  * Finds the Sentry project that reports `repo`'s errors, from the `sentry` of the channel bindings of the repo.
@@ -11,7 +11,7 @@ import type { ChannelsConfig, SentryProject } from "../types";
  */
 export function sentryProjectFor(
 	repo: string,
-	config: ChannelsConfig = channelsConfig,
+	config: ChannelsFile = channelsConfig,
 ): SentryProject | null {
 	const wanted = repo.toLowerCase();
 	for (const binding of config.channels) {

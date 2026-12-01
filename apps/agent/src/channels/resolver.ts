@@ -1,9 +1,10 @@
 import { channelsConfig } from "../config";
 import { SENTRY_SLUG } from "../sentry/api";
 import type {
-	ChannelBinding,
+	ChannelBindingEntry,
 	ChannelResolver,
 	ChannelsConfig,
+	ChannelsFile,
 	Platform,
 	RepoName,
 	SentryProject,
@@ -54,7 +55,9 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 	const seen = new Set<string>();
 	const sentryOfRepo = new Map<string, string>();
 	for (const [index, entry] of channels.entries()) {
-		const binding = entry as Partial<Record<keyof ChannelBinding, unknown>>;
+		const binding = entry as Partial<
+			Record<keyof ChannelBindingEntry, unknown>
+		>;
 		const { platform, channelId, repo, sentry } = binding ?? {};
 		if (
 			typeof platform !== "string" ||
@@ -120,12 +123,12 @@ export function channelKey(channel: {
 	return `${channel.platform}:${channel.channelId}`;
 }
 
-/** {@link ChannelResolver} over a {@link ChannelsConfig}. */
+/** {@link ChannelResolver} over the bindings of channels.json. */
 export class ConfigChannelResolver implements ChannelResolver {
 	readonly #repos = new Map<string, RepoName>();
 
 	/** @throws If `config` is not valid (see {@link validateChannelsConfig}). */
-	constructor(config: ChannelsConfig) {
+	constructor(config: ChannelsFile) {
 		for (const binding of validateChannelsConfig(config).channels) {
 			this.#repos.set(channelKey(binding), binding.repo as RepoName);
 		}

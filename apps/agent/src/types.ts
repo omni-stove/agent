@@ -403,12 +403,12 @@ export interface UserRegistry {
 }
 
 /**
- * One entry of apps/agent/config/channels.json: requests in this channel go to this repo.
+ * One entry of apps/agent/config/channels.json as read, before `validateChannelsConfig` checks it.
  *
- * The fields are plain strings because the file is JSON; the channel resolver validates them.
+ * `platform` is a plain string because the file is JSON.
  */
-export interface ChannelBinding {
-	/** A {@link Platform}. */
+export interface ChannelBindingEntry {
+	/** Should be a {@link Platform}. */
 	platform: string;
 	/** The platform's channel ID (Slack: `C…`). */
 	channelId: string;
@@ -418,13 +418,23 @@ export interface ChannelBinding {
 	sentry?: SentryProject;
 }
 
+/** A {@link ChannelBindingEntry} that `validateChannelsConfig` accepted: requests in this channel go to this repo. */
+export interface ChannelBinding extends ChannelBindingEntry {
+	platform: Platform;
+}
+
 /** A Sentry project, by the slugs of its organization and of itself. */
 export interface SentryProject {
 	org: string;
 	project: string;
 }
 
-/** The shape of apps/agent/config/channels.json. */
+/** The shape of apps/agent/config/channels.json, before `validateChannelsConfig` checks it. */
+export interface ChannelsFile {
+	channels: ChannelBindingEntry[];
+}
+
+/** apps/agent/config/channels.json once `validateChannelsConfig` accepted it. */
 export interface ChannelsConfig {
 	channels: ChannelBinding[];
 }
