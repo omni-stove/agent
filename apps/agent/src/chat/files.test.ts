@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThreadFile } from "../types";
-import { SlackFileDownloader, ThreadFileError } from "./files";
+import {
+	DiscordFileDownloader,
+	SlackFileDownloader,
+	ThreadFileError,
+} from "./files";
 
 const FILE: ThreadFile = {
 	name: "receipt.jpg",
@@ -203,5 +207,84 @@ describe("SlackFileDownloader", () => {
 				)
 			).kind,
 		).toBe("too_large");
+	});
+});
+
+describe("DiscordFileDownloader", () => {
+	const ATTACHMENT: ThreadFile = {
+		name: "receipt.png",
+		mimeType: "image/png",
+		size: 4,
+		url: "https://cdn.discordapp.com/attachments/1/2/receipt.png?ex=1&is=2&hm=3",
+	};
+
+	function fakeDiscord(answer: () => Response) {
+		const requests: { url: string; init: RequestInit | undefined }[] = [];
+		const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			requests.push({ url: String(input), init });
+			return answer();
+		}) as typeof fetch;
+		return {
+			requests,
+			downloader: new DiscordFileDownloader({ fetch: fetcher }),
+		};
+	}
+
+	it.each([
+		ATTACHMENT.url,
+		"https://media.discordapp.net/attachments/1/2/receipt.png?width=100",
+	])("Discord の CDN (%s) からは token を付けずに取得する", async (url) => {
+		const discord = fakeDiscord(
+			() =>
+				new Response(new Uint8Array([1, 2, 3, 4]), {
+					headers: { "Content-Type": "image/png" },
+				}),
+		);
+
+		const file = await discord.downloader.download(
+			{ ...ATTACHMENT, url },
+			IMAGES,
+		);
+
+		expect(file).toEqual({
+			bytes: new Uint8Array([1, 2, 3, 4]),
+			name: "receipt.png",
+			mimeType: "image/png",
+		});
+		expect(discord.requests).toHaveLength(1);
+		expect(discord.requests[0].url).toBe(url);
+		expect(
+			new Headers(discord.requests[0].init?.headers).get("Authorization"),
+		).toBeNull();
+		expect(discord.requests[0].init?.redirect).toBe("manual");
+	});
+
+	it.each([
+		"http://cdn.discordapp.com/attachments/1/2/x.png",
+		"https://example.com/attachments/1/2/x.png",
+		"https://cdn.discordapp.com.evil.example/x.png",
+		"https://discordapp.com/attachments/1/2/x.png",
+		"https://cdn.discordapp.com:8443/attachments/1/2/x.png",
+		"https://files.slack.com/files-pri/T1-F1/x.png",
+		"not a url",
+	])("Discord の CDN でない URL (%s) は取りに行かない", async (url) => {
+		const discord = fakeDiscord(() => new Response("x"));
+
+		const error = await failure(
+			discord.downloader.download({ ...ATTACHMENT, url }, IMAGES),
+		);
+
+		expect(error.kind).toBe("unsupported_url");
+		expect(error.message).toContain("Discord");
+		expect(discord.requests).toHaveLength(0);
+	});
+
+	it("期限切れなどで断られれば、上げ直すよう伝える", async () => {
+		const discord = fakeDiscord(() => new Response(null, { status: 404 }));
+
+		const error = await failure(discord.downloader.download(ATTACHMENT, IMAGES));
+
+		expect(error.kind).toBe("forbidden");
+		expect(error.message).toContain("もう一度上げて");
 	});
 });

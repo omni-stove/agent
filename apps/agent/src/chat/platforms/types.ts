@@ -71,8 +71,13 @@ export interface ChatPlatform {
 	 * name other users, e.g. one to register.
 	 */
 	stripLeadingMention(text: string): string;
-	/** Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread. */
-	channelThreadId(channelId: string): string;
+	/**
+	 * Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread.
+	 *
+	 * @param env Where the platform reads what the ID needs besides the channel (Discord: `DISCORD_GUILD_ID`).
+	 * @throws If `env` lacks what the ID needs.
+	 */
+	channelThreadId(channelId: string, env: Env): string;
 	/**
 	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
 	 * download them on this platform.
