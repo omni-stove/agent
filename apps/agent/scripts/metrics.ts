@@ -191,7 +191,8 @@ const issueKey = (repo: string, issue: number) =>
  *
  * A request is a parent issue: a workflow run on a child issue counts toward its parent through `issue_links`, and
  * a run without a thread is given the thread that links to its issue. A thread's records made before its request
- * had an issue (conversation turns, a cancellation) go to the thread's next request; those up to a cancellation
+ * had an issue (conversation turns, a cancellation) go to the thread's next request, as do conversation turns
+ * recorded after their request completed or was cancelled; those up to a cancellation
  * without an issue make a request of their own, and conversation turns after the thread's last request belong to
  * no request. Only requests whose first record falls in `period` are reported; a request's records from before the
  * period still count toward it.
@@ -241,9 +242,33 @@ export function aggregateMetrics(
 		}
 	}
 
+	// The recorder tags a conversation turn with the thread's latest request even after it ended, so a turn after
+	// that request's end is about the next request, not this one.
+	const endedAt = new Map<string, number>();
+	for (const event of rows.events) {
+		if (
+			event.issue_number !== null &&
+			(event.kind === "completed" || event.kind === "cancelled")
+		) {
+			const key = issueKey(event.repo, event.issue_number);
+			endedAt.set(
+				key,
+				Math.min(endedAt.get(key) ?? event.recorded_at, event.recorded_at),
+			);
+		}
+	}
+
 	const entries: Entry[] = [];
 	for (const usage of rows.usage) {
 		let parent = usage.issue_number;
+		if (
+			usage.source === "conversation" &&
+			usage.repo !== null &&
+			parent !== null &&
+			usage.recorded_at > (endedAt.get(issueKey(usage.repo, parent)) ?? Infinity)
+		) {
+			parent = null;
+		}
 		if (
 			usage.source !== "conversation" &&
 			usage.repo !== null &&
