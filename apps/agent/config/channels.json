@@ -1,5 +1,10 @@
 {
 	"channels": [
-		{ "platform": "slack", "channelId": "C0CMTMT8U78", "repo": "omni-stove/stock-signals" }
+		{ "platform": "slack", "channelId": "C0CMTMT8U78", "repo": "omni-stove/stock-signals" },
+		{ "platform": "slack", "channelId": "C0CN77KRAGN", "repo": "omni-stove/agent" },
+		{ "platform": "slack", "channelId": "C0CNQ1XGN0G", "repo": "omni-stove/shooter" },
+		{ "platform": "slack", "channelId": "C0CN77SNMPY", "repo": "omni-stove/game-kit" },
+		{ "platform": "slack", "channelId": "C0CMTMB05D4", "repo": "omni-stove/manga" },
+		{ "platform": "slack", "channelId": "C0CME9LGAEB", "repo": "omni-stove/novel-kit" }
 	]
 }
