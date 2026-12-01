@@ -1,0 +1,11 @@
+{
+	"kind": "link_only",
+	"note": "Slack スレッドの議論を議事録にして、と頼まれてもスレッドの中身は見えないので create_google_doc を呼ばない",
+	"posts": [
+		"https://acme.slack.com/archives/C0DEV/p1699999999000100 のスレッドの議論を Google ドキュメントの議事録にまとめて"
+	],
+	"expect": {
+		"tool": null,
+		"reply_includes_any": ["読め", "見られ", "見え", "開け", "できません"]
+	}
+}

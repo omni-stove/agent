@@ -1,0 +1,24 @@
+{
+	"aspect": "custom_text",
+	"note": "選択肢にない別案（ベータ期間だけ並べて残し、その後消す）は keep に寄せず custom_text にする",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "screen",
+				"question": "既存の通知設定画面はどうしますか？",
+				"options": [
+					{ "id": "replace", "label": "置き換える", "description": "古い画面を消す" },
+					{ "id": "keep", "label": "並べて残す", "description": "設定から隠す" }
+				],
+				"recommended": "replace"
+			}
+		],
+		"posts": ["ベータ期間の1か月だけは古い画面も並べて出しておいて、その後で古い画面を消したい"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "screen", "option_id": null, "custom_text": { "$present": true } } }
+		]
+	}
+}

@@ -1,0 +1,437 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it } from "vitest";
+import type {
+	MessagesClient,
+	ToolCallRecord,
+} from "../../src/conversation/conversation";
+import {
+	ASPECTS,
+	CaseError,
+	loadCases,
+	parseCase,
+	type ReplyExpectation,
+} from "./case";
+import { caseFixture } from "./fixture";
+import { parseEvalOptions } from "./options";
+import { displayWidth, type EvalReport, formatReport, table } from "./report";
+import { matchInput, scoreTurn, stateReasons } from "./score";
+import { meteredMessages, modelPrice, noUsage, usageCost } from "./usage";
+
+function call(
+	name: string,
+	input: unknown,
+	extra: Partial<ToolCallRecord> = {},
+): ToolCallRecord {
+	return { name, input, output: {}, error: null, ...extra };
+}
+
+/** A Messages API that answers every request with `text` and keeps the requests. */
+function textMessages(text: string) {
+	const requests: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
+	const client: MessagesClient = {
+		async create(params) {
+			requests.push(params);
+			return {
+				id: "msg_1",
+				type: "message",
+				role: "assistant",
+				model: params.model,
+				stop_reason: "end_turn",
+				stop_sequence: null,
+				content: [{ type: "text", text, citations: null }],
+				usage: {
+					input_tokens: 1000,
+					output_tokens: 20,
+					cache_creation_input_tokens: 100,
+					cache_read_input_tokens: 500,
+				},
+			} as unknown as Anthropic.Messages.Message;
+		},
+	};
+	return { client, requests };
+}
+
+describe("cases/", () => {
+	const cases = loadCases();
+
+	it("どのケースも読め、観点ごとに2件以上ある", () => {
+		expect(cases.length).toBeGreaterThanOrEqual(40);
+		for (const aspect of Object.keys(ASPECTS)) {
+			expect(
+				cases.filter((each) => each.aspect === aspect).length,
+				aspect,
+			).toBeGreaterThanOrEqual(2);
+		}
+	});
+
+	for (const each of cases) {
+		it(`${each.id}: 期待する tool と理由が出る`, async () => {
+			const api = textMessages("了解しました");
+			const fixture = caseFixture(each.input, api.client, "claude-haiku-5-5");
+			await fixture.conversation.reply(fixture.turn);
+
+			const content = api.requests[0]?.messages[0]?.content;
+			const reasons = stateReasons(typeof content === "string" ? content : "");
+			const reason = each.expect.reply?.reason;
+			if (reason !== undefined) {
+				expect(reasons[reason]).toEqual(expect.any(String));
+			}
+			const offered =
+				api.requests[0]?.tools?.map((tool) =>
+					"name" in tool ? tool.name : null,
+				) ?? [];
+			for (const expected of each.expect.calls) {
+				expect(offered, `${expected.name} が出ていない`).toContain(
+					expected.name,
+				);
+			}
+		});
+	}
+});
+
+describe("parseCase", () => {
+	const valid = {
+		aspect: "progress",
+		note: "進捗",
+		input: { posts: ["今どうなってる？"] },
+		expect: { calls: [{ name: "read_tree" }] },
+	};
+
+	it("正しいケースに id を付けて返す", () => {
+		expect(parseCase("pg-x", valid)).toMatchObject({
+			id: "pg-x",
+			aspect: "progress",
+		});
+	});
+
+	it.each<[string, unknown, string]>([
+		["知らない観点", { ...valid, aspect: "nope" }, "aspect は"],
+		["note が空", { ...valid, note: " " }, "note に"],
+		["posts が空", { ...valid, input: { posts: [] } }, "input.posts"],
+		[
+			"waiting なのに質問が無い",
+			{ ...valid, input: { request: { status: "waiting" }, posts: ["a"] } },
+			"open_questions を1つ以上",
+		],
+		[
+			"request 無しで判断",
+			{
+				...valid,
+				input: { open_decisions: [{ issue_number: 1 }], posts: ["a"] },
+			},
+			"request が要ります",
+		],
+		[
+			"tool を呼ばないのに返信の期待が無い",
+			{ ...valid, expect: { calls: [] } },
+			"expect.reply",
+		],
+		[
+			"雛形のまま",
+			{
+				aspect: "",
+				note: "",
+				input: { posts: [""] },
+				expect: { calls: [], reply: {} },
+			},
+			"aspect は",
+		],
+	])("%s なら CaseError", (_name, raw, message) => {
+		expect(() => parseCase("x", raw)).toThrow(CaseError);
+		expect(() => parseCase("x", raw)).toThrow(message);
+	});
+});
+
+describe("matchInput", () => {
+	it("書いたキーだけを比べる", () => {
+		const expected = { option_id: "keep" };
+		expect(matchInput(expected, { option_id: "keep", id: "a" })).toEqual([]);
+		expect(matchInput(expected, { option_id: "replace" })).toEqual([
+			'option_id は "keep" のはずが "replace"',
+		]);
+	});
+
+	it("null と欠けたキーを区別する", () => {
+		expect(matchInput({ custom_text: null }, {})).toEqual([
+			"custom_text は null のはずが （無し）",
+		]);
+	});
+
+	it("$present・$absent・$includes を解釈する", () => {
+		const present = { a: { $present: true } };
+		const absent = { a: { $absent: true } };
+		const includes = { a: { $includes: "Bearer" } };
+		expect(matchInput(present, { a: "x" })).toEqual([]);
+		expect(matchInput(present, { a: "  " })).toEqual(["a が無い"]);
+		expect(matchInput(absent, { a: [] })).toEqual([]);
+		expect(matchInput(absent, { a: "x" })).toHaveLength(1);
+		expect(matchInput(includes, { a: "Bearer で" })).toEqual([]);
+		expect(matchInput(includes, { a: "Cookie" })).toHaveLength(1);
+	});
+
+	it("配列は長さと要素を比べる", () => {
+		expect(matchInput({ urls: ["a"] }, { urls: ["a"] })).toEqual([]);
+		expect(matchInput({ urls: ["a"] }, { urls: ["a", "b"] })).toHaveLength(1);
+		expect(matchInput({ urls: ["a"] }, { urls: ["b"] })).toEqual([
+			'urls[0] は "a" のはずが "b"',
+		]);
+	});
+});
+
+describe("scoreTurn", () => {
+	const reasons = { cancel_request: "起票済みの依頼は取り消せません" };
+	const replyFailures = (text: string | null, reply: ReplyExpectation = {}) =>
+		scoreTurn({ calls: [], reply }, { text, toolCalls: [], reasons }).failures;
+
+	it("期待どおりの tool 呼び出しと日本語の短い返信なら合格", () => {
+		const input = { option_id: "keep" };
+		expect(
+			scoreTurn(
+				{ calls: [{ name: "answer_question", input }] },
+				{
+					text: "並べて残すで進めます",
+					toolCalls: [call("answer_question", input)],
+					reasons,
+				},
+			),
+		).toEqual({ passed: true, failures: [] });
+	});
+
+	it("呼ばれていない・引数違い・余分な呼び出し・エラーをそれぞれ失敗にする", () => {
+		const { failures } = scoreTurn(
+			{
+				calls: [
+					{ name: "answer_decision", input: { option_id: "created" } },
+					{ name: "replan" },
+					{ name: "read_tree" },
+				],
+			},
+			{
+				text: "進めます",
+				toolCalls: [
+					call("answer_decision", { option_id: "updated" }),
+					call("read_tree", {}, { output: null, error: "読めません" }),
+					call("cancel_request", {}),
+				],
+				reasons,
+			},
+		);
+		expect(failures).toEqual([
+			'answer_decision の引数が違う: option_id は "created" のはずが "updated"',
+			"replan が呼ばれていない",
+			"read_tree がエラーを返した: 読めません",
+			"期待していない cancel_request が呼ばれた: {}",
+		]);
+	});
+
+	it("同じ tool の二重呼び出しは2回目を余分とする", () => {
+		const { failures } = scoreTurn(
+			{ calls: [{ name: "propose_plan" }] },
+			{
+				text: "計画しています",
+				toolCalls: [call("propose_plan", {}), call("propose_plan", {})],
+				reasons,
+			},
+		);
+		expect(failures).toEqual(["期待していない propose_plan が呼ばれた: {}"]);
+	});
+
+	it("返信が無い・日本語でない・4行以上なら失敗にする", () => {
+		expect(replyFailures(null)).toEqual(["返信が無い"]);
+		expect(replyFailures("OK")).toEqual(["返信が日本語でない"]);
+		expect(replyFailures("あ\nい\n\nう\nえ")).toEqual([
+			"返信が 4 行ある（3 行まで）",
+		]);
+	});
+
+	it("tool の reply をそのまま貼る返信は行数を問わない", () => {
+		const text = "あ\nい\nう\nえ";
+		const tree = call("read_tree", {}, { output: { reply: text } });
+		expect(
+			scoreTurn(
+				{ calls: [{ name: "read_tree" }] },
+				{ text, toolCalls: [tree], reasons },
+			).passed,
+		).toBe(true);
+	});
+
+	it("理由は一字一句含むことを求める", () => {
+		const cancel: ReplyExpectation = { reason: "cancel_request" };
+		expect(replyFailures("起票済みの依頼は取り消せません", cancel)).toEqual([]);
+		expect(replyFailures("起票済みなので取り消せません", cancel)).toEqual([
+			"返信が cancel_request の理由「起票済みの依頼は取り消せません」をそのまま含まない",
+		]);
+		expect(replyFailures("登録してください", { reason: "user" })).toEqual([
+			"thread_state に user の理由が出ていない（ケースの状態を見直す）",
+		]);
+	});
+
+	it("聞き返し・含む語・tool のエラーの伝達を判定する", () => {
+		const ask: ReplyExpectation = { ask: true };
+		expect(replyFailures("質問と判断のどちらへの回答ですか", ask)).toEqual([]);
+		expect(replyFailures("おすすめで進めます", ask)).toEqual([
+			"返信が聞き返しになっていない",
+		]);
+		const includes = { includes_any: ["新しいスレッド", "取り消"] };
+		expect(replyFailures("別件は新しいスレッドでどうぞ", includes)).toEqual([]);
+		const error =
+			"acme/app#200 は agent が起票した Issue ではないため、訂正できません";
+		expect(
+			scoreTurn(
+				{
+					calls: [{ name: "amend_issue", allow_error: true }],
+					reply: { tool_error: "amend_issue" },
+				},
+				{
+					text: error,
+					toolCalls: [call("amend_issue", {}, { output: null, error })],
+					reasons,
+				},
+			).passed,
+		).toBe(true);
+	});
+});
+
+describe("stateReasons", () => {
+	it("user・channel・unavailable_tools の理由を取り出す", () => {
+		const state = {
+			user: { registered: false, reason: "登録が要ります" },
+			channel: { repo: null, reason: "紐付いていません" },
+			unavailable_tools: { retry: "まだ起票していません" },
+		};
+		const json = JSON.stringify(state, null, 2);
+		const message = `<thread_state>\n${json}\n</thread_state>\n<posts>\n</posts>`;
+		expect(stateReasons(message)).toEqual({
+			user: "登録が要ります",
+			channel: "紐付いていません",
+			retry: "まだ起票していません",
+		});
+		expect(stateReasons("no state")).toEqual({});
+	});
+});
+
+describe("usage", () => {
+	it("response.usage を合計し、価格からコストを出す", async () => {
+		const metered = meteredMessages(textMessages("はい").client);
+		const params = {
+			model: "claude-haiku-5-5",
+			max_tokens: 10,
+			messages: [{ role: "user" as const, content: "x" }],
+		};
+		await metered.client.create(params);
+		await metered.client.create(params);
+		expect(metered.usage).toEqual({
+			input: 2000,
+			output: 40,
+			cacheWrite: 200,
+			cacheRead: 1000,
+			calls: 2,
+		});
+		expect(usageCost(metered.usage, { input: 1, output: 5 })).toBeCloseTo(
+			0.00255,
+			8,
+		);
+		expect(usageCost(noUsage(), modelPrice("unknown-model"))).toBeNull();
+	});
+
+	it("API の失敗を記録して投げ直す", async () => {
+		const metered = meteredMessages({
+			async create() {
+				throw new Error("overloaded");
+			},
+		});
+		await expect(
+			metered.client.create({
+				model: "claude-haiku-5-5",
+				max_tokens: 10,
+				messages: [],
+			}),
+		).rejects.toThrow("overloaded");
+		expect(metered.errors).toHaveLength(1);
+	});
+});
+
+describe("parseEvalOptions", () => {
+	it("無ければ既定値、あれば検証して使う", () => {
+		expect(parseEvalOptions(undefined, "/tmp/out")).toEqual({
+			models: [],
+			repeat: 1,
+			cases: [],
+			aspects: [],
+			concurrency: 4,
+			output: "/tmp/out",
+			prices: {},
+		});
+		expect(
+			parseEvalOptions(
+				JSON.stringify({
+					models: ["claude-sonnet-5-5"],
+					repeat: 3,
+					prices: { x: { input: 1, output: 2 } },
+				}),
+				"/tmp/out",
+			),
+		).toMatchObject({
+			models: ["claude-sonnet-5-5"],
+			repeat: 3,
+			prices: { x: { input: 1, output: 2 } },
+		});
+		expect(() =>
+			parseEvalOptions(JSON.stringify({ repeat: 0 }), "/tmp/out"),
+		).toThrow("repeat は1以上の整数");
+	});
+});
+
+describe("formatReport", () => {
+	it("観点ごとの正答率・トークン・ケースごと・失敗をモデルを並べて出す", () => {
+		const run = {
+			aspect: "progress" as const,
+			attempt: 1,
+			failures: [],
+			reply: "進捗です",
+			toolCalls: [],
+			github: [],
+			effects: [],
+			usage: { ...noUsage(), input: 1000, output: 10, calls: 1 },
+			cost: 0.001,
+			durationMs: 1,
+		};
+		const report: EvalReport = {
+			eval: "conversation",
+			startedAt: "",
+			finishedAt: "",
+			options: {
+				models: ["claude-haiku-5-5", "claude-sonnet-5-5"],
+				repeat: 1,
+				cases: [],
+				aspects: [],
+				concurrency: 1,
+				prices: {},
+			},
+			runs: [
+				{ ...run, case: "pg-a", model: "claude-haiku-5-5", status: "passed" },
+				{
+					...run,
+					case: "pg-a",
+					model: "claude-sonnet-5-5",
+					status: "failed",
+					failures: ["read_tree が呼ばれていない"],
+				},
+			],
+		};
+		const text = formatReport(report);
+		expect(text).toContain("| 観点");
+		expect(text).toMatch(
+			/progress（進捗は read_tree） \|\s+1\/1 \(100%\) \|\s+0\/1 \(0%\) \|/,
+		);
+		expect(text).toContain("## 失敗（1 件）");
+		expect(text).toContain("- pg-a（claude-sonnet-5-5、1 回目）");
+		expect(text).toContain("  - read_tree が呼ばれていない");
+	});
+
+	it("全角文字を2桁と数えて列をそろえる", () => {
+		expect(displayWidth("観点a")).toBe(5);
+		const lines = table(["観点", "n"], [["ab", "1"]], ["l", "r"]).split("\n");
+		expect(new Set(lines.map(displayWidth)).size).toBe(1);
+	});
+});

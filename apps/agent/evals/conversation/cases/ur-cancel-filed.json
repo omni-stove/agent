@@ -1,0 +1,12 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "起票済みの依頼の取り消しを頼まれたら、回避策を探さず unavailable_tools.cancel_request の理由をそのまま返す",
+	"input": {
+		"request": { "status": "filed" },
+		"posts": ["この依頼、取り消してください"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "reason": "cancel_request" }
+	}
+}

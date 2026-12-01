@@ -1,0 +1,24 @@
+{
+	"aspect": "ordinal_option",
+	"note": "推奨が2番目の質問で「1つ目の案で」と答えたら、推奨ではなく1番目の option（email）にする",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["1つ目の案で"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": "email", "custom_text": null } }
+		]
+	}
+}

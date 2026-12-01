@@ -1,0 +1,23 @@
+{
+	"aspect": "busy_thread",
+	"note": "回答待ちのスレッドで別件を頼まれたら、質問への回答とも新しい起票とも扱わず、受けられないと伝える",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["それとは別件ですが、ユーザー一覧を CSV で出せる機能もお願いしたいです"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["新しいスレッド", "別のスレッド", "取り消"] }
+	}
+}

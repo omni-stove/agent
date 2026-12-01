@@ -229,7 +229,7 @@ describe("ChatIngress", () => {
 	const reply = (
 		text: string | null,
 		ephemeral: string | null = null,
-	): ConversationReply => ({ text, ephemeral, toolCalls: [] });
+	): ConversationReply => ({ text, ephemeral, toolCalls: [], usage: [] });
 
 	const post = (userId: string, text: string, isMe = false): ChatMessage => ({
 		text,

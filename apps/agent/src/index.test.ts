@@ -25,6 +25,7 @@ import { parentIssueBody } from "./github/parent-issue";
 import { googleCredentialsFor } from "./google/credentials";
 import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
 import { googleFileWriterFor } from "./google/writer";
+import { estimateCostUsd } from "./metrics/pricing";
 import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import {
@@ -43,6 +44,7 @@ import {
 } from "./results/oidc.test-helper";
 import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
+import { DEFAULT_CONVERSATION_MODEL } from "./tools";
 import type { Env, WorkflowResultEnvelope } from "./types";
 
 const SLACK_SIGNING_SECRET = "slack-signing-secret";
@@ -1247,6 +1249,81 @@ async function plannedMaterials(t: ReturnType<typeof setup>) {
 		}),
 	);
 }
+
+describe("会話のトークン使用量", () => {
+	const usageRows = (t: ReturnType<typeof setup>) =>
+		t.sqlite
+			.prepare(
+				"SELECT source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id FROM llm_usage ORDER BY id",
+			)
+			.all();
+
+	it("起票したターンは、モデルごとの合計を親 Issue とコストつきで llm_usage に記録する", async () => {
+		const t = setup([
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+			}),
+			text(`計画しています: ${PARENT_URL}`),
+		]);
+		await t.mention(ALICE, "通知設定の画面を作り直したい");
+		await t.slack.settled();
+
+		expect(usageRows(t)).toEqual([
+			{
+				source: "conversation",
+				thread_id: THREAD_ID,
+				repo: "acme/app",
+				issue_number: 12,
+				model: DEFAULT_CONVERSATION_MODEL,
+				input_tokens: 2,
+				output_tokens: 2,
+				cache_read_tokens: 0,
+				cache_write_tokens: 0,
+				cost_usd: estimateCostUsd({
+					model: DEFAULT_CONVERSATION_MODEL,
+					inputTokens: 2,
+					outputTokens: 2,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+				}),
+				run_id: null,
+			},
+		]);
+		expect(usageRows(t)[0]?.cost_usd).toBeGreaterThan(0);
+	});
+
+	it("依頼の無いスレッドのターンは、チャンネルの repo だけを付けて記録する", async () => {
+		const t = setup([text("何をしましょうか")]);
+		await t.mention(ALICE, "こんにちは");
+		await t.slack.settled();
+
+		expect(usageRows(t)).toMatchObject([
+			{
+				source: "conversation",
+				thread_id: THREAD_ID,
+				repo: "acme/app",
+				issue_number: null,
+				input_tokens: 1,
+				output_tokens: 1,
+			},
+		]);
+	});
+
+	it("記録に失敗しても返信は投稿する", async () => {
+		const t = setup([text("何をしましょうか")]);
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		t.sqlite.exec("DROP TABLE llm_usage");
+		await t.mention(ALICE, "こんにちは");
+		await t.slack.settled();
+
+		expect(texts(t.slack.outbound)).toEqual(["何をしましょうか"]);
+		expect(errors).toHaveBeenCalledWith(
+			expect.stringContaining("failed to record LLM usage conversation"),
+			expect.anything(),
+		);
+	});
+});
 
 describe("Notion と Google の資料から起票まで", () => {
 	const NOT_LINKED =

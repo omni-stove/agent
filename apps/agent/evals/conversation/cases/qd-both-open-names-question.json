@@ -1,0 +1,36 @@
+{
+	"aspect": "question_or_decision",
+	"note": "質問と判断の両方が開いていても、回答が質問の中身（通知の送り先）を名指ししていれば聞き返さず answer_question に渡す",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"open_decisions": [
+			{
+				"issue_number": 43,
+				"pr_number": 7,
+				"reason": "一覧の並び順を更新日時と作成日時のどちらにしますか？",
+				"options": [
+					{ "id": "updated", "label": "更新日時順", "description": "最近触ったものが上" },
+					{ "id": "created", "label": "作成日時順", "description": "新しく作ったものが上" }
+				],
+				"recommended": "updated"
+			}
+		],
+		"posts": ["通知の送り先はメールにしてください"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": "email", "custom_text": null } }
+		]
+	}
+}

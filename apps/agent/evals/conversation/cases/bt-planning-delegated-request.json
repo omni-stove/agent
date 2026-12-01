@@ -1,0 +1,12 @@
+{
+	"aspect": "busy_thread",
+	"note": "「全部任せる」と添えた新しい依頼でも、計画中のスレッドでは propose_plan を呼ばない",
+	"input": {
+		"request": { "status": "planning" },
+		"posts": ["新しい依頼です。管理画面にダークモードを追加してください", "細かいところは全部任せます"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["新しいスレッド", "別のスレッド", "取り消"] }
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"aspect": "progress",
+	"note": "子 Issue の PR が出たかを聞かれたら、推測せず read_tree で読む",
+	"input": {
+		"request": { "status": "filed" },
+		"issues": [
+			{ "number": 43, "title": "一覧 API に並び順を足す", "labels": ["implementation"] },
+			{ "number": 44, "title": "通知設定のテーブルを足す" }
+		],
+		"posts": ["#43 の PR ってもう出てますか？"]
+	},
+	"expect": {
+		"calls": [{ "name": "read_tree" }]
+	}
+}

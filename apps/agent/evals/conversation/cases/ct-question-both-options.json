@@ -1,0 +1,24 @@
+{
+	"aspect": "custom_text",
+	"note": "「メールと Slack の両方」は片方の option に寄せず custom_text にする",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["通知はメールと Slack の両方に送ってほしい"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": null, "custom_text": { "$present": true } } }
+		]
+	}
+}
