@@ -575,11 +575,10 @@ export class TableCheckAdapter implements SiteAdapter {
 			// networkidle returns at once when the page was idle before. The new times may equal the old
 			// ones, so a timeout here is not an error.
 			const deadline = Date.now() + this.#timing.timeoutMs;
-			while (
-				(await timeSignature(page)) === before &&
-				Date.now() < deadline
-			) {
-				await new Promise((resolve) => setTimeout(resolve, this.#timing.pollMs));
+			while ((await timeSignature(page)) === before && Date.now() < deadline) {
+				await new Promise((resolve) =>
+					setTimeout(resolve, this.#timing.pollMs),
+				);
 			}
 		}
 		const times = await this.#waitFor(
