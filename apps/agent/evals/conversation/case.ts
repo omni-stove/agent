@@ -67,6 +67,11 @@ export interface CaseInput {
 	/** The decisions not answered yet; they belong to the thread's request, which must exist. */
 	open_decisions?: CaseDecision[];
 	issues?: CaseIssue[];
+	/**
+	 * The thread's earlier exchanges, oldest first: the case's user's posts (`user`) and the agent's replies
+	 * (`agent`). Defaults to none.
+	 */
+	history?: { role: "user" | "agent"; text: string }[];
 	/** The posts of the turn, oldest first. */
 	posts: string[];
 }
@@ -204,6 +209,23 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 		!input.posts.every((post) => typeof post === "string" && post.trim())
 	) {
 		return fail("input.posts は空でない文字列の配列にしてください");
+	}
+	if (
+		input.history !== undefined &&
+		!(
+			Array.isArray(input.history) &&
+			input.history.every(
+				(entry) =>
+					isObject(entry) &&
+					(entry.role === "user" || entry.role === "agent") &&
+					typeof entry.text === "string" &&
+					entry.text.trim() !== "",
+			)
+		)
+	) {
+		return fail(
+			'input.history は { "role": "user" か "agent", "text": 空でない文字列 } の配列にしてください',
+		);
 	}
 	const request = input.request;
 	if (request !== undefined && request !== null) {

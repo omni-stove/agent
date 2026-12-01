@@ -219,13 +219,19 @@ export async function caseFixture(
 		defaultModel: model,
 		now,
 	};
+	const author = input.registered === false ? outsider : requester;
 	return {
 		conversation: new Conversation(deps),
 		turn: {
 			threadId,
 			threadUrl,
 			channel,
-			user: input.registered === false ? outsider : requester,
+			user: author,
+			history: (input.history ?? []).map((entry) =>
+				entry.role === "agent"
+					? { role: "agent", text: entry.text, at: now() }
+					: { role: "user", user: author, text: entry.text, at: now() },
+			),
 			posts: input.posts,
 		},
 		github: fake.calls,

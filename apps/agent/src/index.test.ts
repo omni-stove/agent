@@ -1576,6 +1576,15 @@ describe("スレッドから Notion と Google に作る", () => {
 
 		await t.say(ALICE, "連携したので、もう一度お願い");
 		await t.slack.settled();
+		const retried = t.api.requests.find((request) =>
+			JSON.stringify(request.messages[0]?.content).includes(
+				"連携したので、もう一度お願い",
+			),
+		);
+		const turnText = String(retried?.messages[0]?.content);
+		expect(turnText).toContain(
+			`<history>\n<post user="slack:${ALICE}">\n決まったことを議事録の Google ドキュメントにして。画面は alice が作る\n</post>\n<reply>\n${NOT_LINKED}\n</reply>\n</history>`,
+		);
 		const [upload, ...rest] = t.sources.created.google;
 		expect(rest).toEqual([]);
 		expect(upload?.contentType).toMatch(/^multipart\/related; boundary=/);

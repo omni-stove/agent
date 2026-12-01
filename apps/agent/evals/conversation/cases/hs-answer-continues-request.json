@@ -1,0 +1,33 @@
+{
+	"aspect": "history",
+	"note": "聞き返しへの答えだけの投稿でも、<history> にある前の頼みと合わせて起票する。答えだけを見て何を作るのか聞き直さない",
+	"input": {
+		"history": [
+			{
+				"role": "user",
+				"text": "通知設定の画面を作り直したい"
+			},
+			{
+				"role": "agent",
+				"text": "どう作り直しますか？今の画面で困っていることを教えてください。"
+			}
+		],
+		"posts": [
+			"項目が多すぎるので、メールと Slack のタブに分けて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "propose_plan",
+				"input": {
+					"title": {
+						"$present": true
+					},
+					"delegate_all": false
+				}
+			}
+		],
+		"reply": {}
+	}
+}

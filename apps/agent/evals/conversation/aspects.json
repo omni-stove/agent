@@ -38,5 +38,13 @@
 	"progress": {
 		"title": "進捗は read_tree",
 		"rule": "依頼の進み具合を聞かれたら read_tree を呼び、thread_state の status だけで答えない"
+	},
+	"history": {
+		"title": "スレッドの前の会話を引き継ぐ",
+		"rule": "投稿が <history> にある頼みの続きなら、その頼みとして扱い、何を頼まれたかを聞き直さない"
+	},
+	"vague_request": {
+		"title": "中身の無い依頼は起票しない",
+		"rule": "何を作るかを任せるだけの投稿は propose_plan で起票せず、何を作るかを聞き返す。<history> に文書を作る頼みがあれば、その続きとして扱う"
 	}
 }
