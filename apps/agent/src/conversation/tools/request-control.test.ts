@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PLANNER_PLAN_MARKER } from "../../github/parent-issue";
+import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../../questions/store";
 import {
 	alice,
@@ -42,14 +43,18 @@ function setup(initial: RequestStatus) {
 		},
 	};
 	const users = fakeUsers();
+	const metrics = fakeMetrics();
+	const deps = { store, github: fake.github, users, events: metrics.eventLog };
 	const requestId = insertRequest(run, initial);
 	return {
 		...fake,
 		store,
 		users,
 		unlinked,
-		replan: replanTool({ store, github: fake.github, users, links }),
-		cancel: cancelRequestTool({ store, github: fake.github, users }),
+		metrics,
+		events: metrics.events,
+		replan: replanTool({ ...deps, links }),
+		cancel: cancelRequestTool(deps),
 		context: (user = alice) => ({ threadId, user }) as unknown as ToolContext,
 		methods: () => fake.calls.map((call) => call.method),
 		status: () => store.request(requestId)?.status,
@@ -98,11 +103,21 @@ describe("replan", () => {
 	});
 
 	it("計画中なら note をコメントして planning を付け直し、計画中のままにする", async () => {
-		const { replan, context, calls, methods, status } = setup("planning");
+		const { replan, context, calls, methods, status, events } =
+			setup("planning");
 		const output = await replan.run(
 			{ note: "planner が失敗したのでもう一度。通知先は #ops にする" },
 			context(),
 		);
+		expect(events).toEqual([
+			{
+				threadId,
+				repo,
+				issueNumber: 42,
+				kind: "replanned",
+				detail: { from: "planning", withdrawn: 0 },
+			},
+		]);
 		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
 		expect(calls[0]?.input).toMatchObject({ repo, issue: 42 });
 		const comment = bodyOf(calls[0]?.input);
@@ -136,7 +151,8 @@ describe("replan", () => {
 	});
 
 	it("回答待ちでコメントに失敗したら回答待ちに戻し、何も済んでいないと返す", async () => {
-		const { replan, context, failComment, methods, status } = setup("waiting");
+		const { replan, context, failComment, methods, status, events } =
+			setup("waiting");
 		failComment.push(forbidden());
 		const run = replan.run({ note: "やり直し" }, context());
 		await expect(run).rejects.toThrow(ToolError);
@@ -145,6 +161,15 @@ describe("replan", () => {
 		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
 		expect(methods()).toEqual(["commentOnIssue"]);
 		expect(status()).toBe("waiting");
+		expect(events).toEqual([]);
+	});
+
+	it("記録に失敗しても計画し直す", async () => {
+		const { replan, context, metrics, status } = setup("waiting");
+		metrics.failing = true;
+		const output = await replan.run({ note: "やり直し" }, context());
+		expect(output.previous_status).toBe("waiting");
+		expect(status()).toBe("planning");
 	});
 
 	it("起票済みで子が manual だけなら、閉じて外し、計画の節を消してから最初から計画させる", async () => {
@@ -193,6 +218,9 @@ describe("replan", () => {
 			previous_status: "filed",
 			withdrawn_issues: ["#50", "#51"],
 		});
+		expect(fixture.events.map((event) => event.detail)).toEqual([
+			{ from: "filed", withdrawn: 2 },
+		]);
 	});
 
 	it("起票済みで manual 以外の子があれば断り、GitHub に何も書かない", async () => {
@@ -283,8 +311,18 @@ describe("cancel_request", () => {
 	}
 
 	it("計画中の依頼は planning を外して親 Issue を not_planned で閉じ、取り消す", async () => {
-		const { cancel, context, calls, methods, status } = setup("planning");
+		const { cancel, context, calls, methods, status, events } =
+			setup("planning");
 		const output = await cancel.run({}, context());
+		expect(events).toEqual([
+			{
+				threadId,
+				repo,
+				issueNumber: 42,
+				kind: "cancelled",
+				detail: { from: "planning" },
+			},
+		]);
 		expect(methods()).toEqual(["removeLabel", "closeIssue"]);
 		expect(calls[0]?.input).toEqual({ repo, issue: 42, label: "planning" });
 		expect(calls[1]?.input).toEqual({
@@ -333,7 +371,7 @@ describe("cancel_request", () => {
 	});
 
 	it("親 Issue を閉じられなければ依頼をそのままにし、済んだ操作を返す", async () => {
-		const { cancel, context, github, status } = setup("waiting");
+		const { cancel, context, github, status, events } = setup("waiting");
 		github.closeIssue = async () => {
 			throw forbidden();
 		};
@@ -341,6 +379,31 @@ describe("cancel_request", () => {
 		await expect(run).rejects.toThrow("済んだ操作: planning を外した。");
 		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
 		expect(status()).toBe("waiting");
+		expect(events).toEqual([]);
+	});
+
+	it("取り消し済みの依頼をもう一度取り消しても、二重に記録しない", async () => {
+		const { cancel, context, store, github, events } = setup("waiting");
+		const request = store.latestRequest();
+		if (request === null) {
+			throw new Error("no request");
+		}
+		const closeIssue = github.closeIssue.bind(github);
+		github.closeIssue = async (input) => {
+			// Another turn cancels the request while this call waits on GitHub.
+			store.transition(request.id, "waiting", "cancelled");
+			await closeIssue(input);
+		};
+		const output = await cancel.run({}, context());
+		expect(output.reply).toBe(`依頼を取り消しました: ${parentUrl}`);
+		expect(events).toEqual([]);
+	});
+
+	it("記録に失敗しても取り消す", async () => {
+		const { cancel, context, metrics, status } = setup("waiting");
+		metrics.failing = true;
+		await cancel.run({}, context());
+		expect(status()).toBe("cancelled");
 	});
 
 	it("未登録の人の取り消しは受け付けない", async () => {

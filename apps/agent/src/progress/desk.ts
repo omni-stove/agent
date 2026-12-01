@@ -7,6 +7,9 @@ import type {
 	IssueThreadLink,
 	IssueThreadLookup,
 	RepoName,
+	RequestEvent,
+	RequestEventKind,
+	RequestEventLog,
 	ThreadGitHubEvent,
 	UserRegistry,
 	WorkflowResultEnvelope,
@@ -85,19 +88,29 @@ export class ProgressDesk {
 	readonly #links: IssueThreadLookup;
 	readonly #users: UserRegistry;
 	readonly #github: GitHubOperations;
+	readonly #events: RequestEventLog;
+	readonly #threadId: string;
 
+	/**
+	 * @param deps `events` records under `threadId` (the Chat SDK thread ID) each child's PR merged
+	 *   (`implemented`) and each request handed over as done (`completed`).
+	 */
 	constructor(deps: {
 		store: HandoverStore;
 		reports: ProgressReports;
 		links: IssueThreadLookup;
 		users: UserRegistry;
 		github: GitHubOperations;
+		events: RequestEventLog;
+		threadId: string;
 	}) {
 		this.#store = deps.store;
 		this.#reports = deps.reports;
 		this.#links = deps.links;
 		this.#users = deps.users;
 		this.#github = deps.github;
+		this.#events = deps.events;
+		this.#threadId = deps.threadId;
 	}
 
 	/**
@@ -225,9 +238,14 @@ export class ProgressDesk {
 			}
 			case "pull_request_merged": {
 				const pr = event.prNumber;
-				return this.#reports.mergeArrived(repo, pr)
-					? markdown(mergedMessage(repo, issue.issueNumber, pr))
-					: [];
+				if (!this.#reports.mergeArrived(repo, pr)) {
+					return [];
+				}
+				await this.#record(repo, issue.parentIssueNumber, "implemented", {
+					issue: issue.issueNumber,
+					pr,
+				});
+				return markdown(mergedMessage(repo, issue.issueNumber, pr));
 			}
 			case "issue_closed":
 				// A childless parent would otherwise be reported as completed. One with children hands nothing
@@ -362,6 +380,12 @@ export class ProgressDesk {
 				`handover ${handover.id} left closing while its issues were being closed`,
 			);
 		}
+		await this.#record(
+			completed.repo,
+			completed.parentIssueNumber,
+			"completed",
+			{ via: "handover", manualIssue: completed.manualIssueNumber },
+		);
 		return { kind: "completed", handover: completed };
 	}
 
@@ -413,14 +437,38 @@ export class ProgressDesk {
 			: [];
 	}
 
-	#offer(input: {
+	async #offer(input: {
 		repo: RepoName;
 		parentIssueNumber: number;
 		manualIssueNumber: number | null;
 		completed: boolean;
-	}): ProgressPost[] {
+	}): Promise<ProgressPost[]> {
 		const handover = this.#store.offer(input);
-		return handover === null ? [] : [{ kind: "handover", handover }];
+		if (handover === null) {
+			return [];
+		}
+		if (input.completed) {
+			await this.#record(input.repo, input.parentIssueNumber, "completed", {
+				via: "parent_closed",
+				manualIssue: null,
+			});
+		}
+		return [{ kind: "handover", handover }];
+	}
+
+	#record(
+		repo: RepoName,
+		parentIssueNumber: number,
+		kind: RequestEventKind,
+		detail: RequestEvent["detail"],
+	): Promise<void> {
+		return this.#events.record({
+			threadId: this.#threadId,
+			repo,
+			issueNumber: parentIssueNumber,
+			kind,
+			detail,
+		});
 	}
 
 	async #closeIfOpen(repo: RepoName, issue: number): Promise<void> {

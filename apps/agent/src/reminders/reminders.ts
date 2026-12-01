@@ -4,7 +4,9 @@ import type { ThreadStore } from "../questions/store";
 import type {
 	DecisionLog,
 	DecisionRecord,
+	JsonValue,
 	ReminderPause,
+	RequestEventLog,
 	RequestRecord,
 } from "../types";
 import { messageLink } from "./link";
@@ -70,6 +72,10 @@ export type ReminderDecisions = Pick<
 
 interface DueCard {
 	card: ReminderCard;
+	/** The request the card belongs to, whose `reminder_sent` is recorded. */
+	request: RequestRecord;
+	/** The `detail` of the `reminder_sent` event. */
+	detail: { readonly [key: string]: JsonValue };
 	markdown: string;
 }
 
@@ -130,29 +136,34 @@ export class Reminders {
 	readonly #store: ThreadStore;
 	readonly #decisions: ReminderDecisions;
 	readonly #threadId: string;
+	readonly #events: RequestEventLog;
 	readonly #now: () => number;
 
 	/**
 	 * @param deps `run` is the thread's SQLite (already migrated), `store` the requests over it, `decisions`
-	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, and `now`
-	 *   Unix epoch milliseconds (defaults to `Date.now`).
+	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, `events`
+	 *   where each reminder sent is recorded (`reminder_sent`), and `now` Unix epoch milliseconds (defaults to
+	 *   `Date.now`).
 	 */
 	constructor(deps: {
 		run: SqlRun;
 		store: ThreadStore;
 		decisions: ReminderDecisions;
 		threadId: string;
+		events: RequestEventLog;
 		now?: () => number;
 	}) {
 		this.#run = deps.run;
 		this.#store = deps.store;
 		this.#decisions = deps.decisions;
 		this.#threadId = deps.threadId;
+		this.#events = deps.events;
 		this.#now = deps.now ?? Date.now;
 	}
 
 	/**
-	 * Sends the reminder for `target` if one is due, and counts it once `post` has succeeded.
+	 * Sends the reminder for `target` if one is due, counts it once `post` has succeeded, and records a
+	 * `reminder_sent` event for its request with the card in `detail`.
 	 *
 	 * @param post Posts Markdown to the thread.
 	 * @throws What `post` throws; the reminder is then not counted (and a postponement's pause is kept), so the
@@ -171,6 +182,7 @@ export class Reminders {
 		}
 		await post(due.markdown);
 		this.#noteSent(target);
+		await this.#recordSent(due.request, due.detail);
 		return { kind: "sent", markdown: due.markdown };
 	}
 
@@ -216,7 +228,28 @@ export class Reminders {
 			this.#noteSent(one.card);
 		}
 		this.#store.liftReminderPause(target.requestId, target.until);
+		const [first] = due;
+		if (first !== undefined) {
+			await this.#recordSent(first.request, {
+				card: "postponed",
+				cards: due.map((one) => one.detail),
+			});
+		}
 		return { kind: "sent", markdown };
+	}
+
+	/** One message is one reminder to the requester, however many cards it covers. */
+	#recordSent(
+		request: RequestRecord,
+		detail: { readonly [key: string]: JsonValue },
+	): Promise<void> {
+		return this.#events.record({
+			threadId: this.#threadId,
+			repo: request.repo,
+			issueNumber: request.issueNumber,
+			kind: "reminder_sent",
+			detail,
+		});
 	}
 
 	/**
@@ -288,6 +321,8 @@ export class Reminders {
 		}
 		return {
 			card,
+			request,
+			detail: { card: "questions", questions: counts.length },
 			markdown: `${mention(request.requestedBy)} 未回答の質問が ${counts.length} 件あります。[質問カード](${link})のボタンか、このスレッドへの返信で答えてください`,
 		};
 	}
@@ -323,6 +358,12 @@ export class Reminders {
 		const waiting = this.#decisions.open().length;
 		return {
 			card,
+			request,
+			detail: {
+				card: "decision",
+				issue: decision.issueNumber,
+				pr: decision.prNumber,
+			},
 			markdown: decisionText(request, decision, waiting, link),
 		};
 	}

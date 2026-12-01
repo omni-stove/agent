@@ -3,6 +3,7 @@ import type { ThreadStore } from "../../questions/store";
 import type {
 	ConversationTool,
 	GitHubOperations,
+	RequestEventLog,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
@@ -30,11 +31,15 @@ export interface CancelRequestOutput {
  * The request is moved only after GitHub is done, so that the thread cannot open another request while the
  * parent issue may still be planned; if a step fails, the request is left as it was and the error names the
  * steps done. Calling the tool again repeats them, which GitHub takes as no change.
+ *
+ * The call that moves the request to `cancelled` records a `cancelled` event in `deps.events`, with the status it
+ * left as `detail`.
  */
 export function cancelRequestTool(deps: {
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
+	events: RequestEventLog;
 }): ConversationTool<CancelRequestInput, CancelRequestOutput> {
 	return {
 		name: "cancel_request",
@@ -86,14 +91,23 @@ export function cancelRequestTool(deps: {
 					`依頼は${request.status === "waiting" ? "回答待ち" : "計画中"}のままです。もう一度取り消しを頼んでください`,
 				);
 			}
-			const cancelled =
+			const moved =
 				deps.store.transition(request.id, "planning", "cancelled") ||
-				deps.store.transition(request.id, "waiting", "cancelled") ||
-				deps.store.request(request.id)?.status === "cancelled";
-			if (!cancelled) {
+				deps.store.transition(request.id, "waiting", "cancelled");
+			if (!moved && deps.store.request(request.id)?.status !== "cancelled") {
 				throw new ToolError(
 					`親 Issue ${url} は閉じましたが、その間に planner が子 Issue を起票したため、依頼は起票済みになりました。子 Issue を閉じるのは GitHub で行ってください`,
 				);
+			}
+			// A call that found the request already cancelled by another turn adds nothing to count.
+			if (moved) {
+				await deps.events.record({
+					threadId: context.threadId,
+					repo,
+					issueNumber: issue,
+					kind: "cancelled",
+					detail: { from: request.status },
+				});
 			}
 			return { reply: `依頼を取り消しました: ${url}`, issue_url: url };
 		},

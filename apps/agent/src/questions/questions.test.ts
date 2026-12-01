@@ -10,6 +10,8 @@ import {
 	deskWithQuestions,
 	forbidden,
 	mallory,
+	THREAD_ID,
+	twoQuestions,
 } from "./thread.test-helper";
 
 interface CardButton {
@@ -98,8 +100,8 @@ function methods(calls: { method: string }[]) {
 }
 
 describe("質問カード", () => {
-	it("質問2つの計画から、選択肢・任せる・残りは全部任せるのボタン付きのカードができる", () => {
-		const { asked } = deskWithQuestions();
+	it("質問2つの計画から、選択肢・任せる・残りは全部任せるのボタン付きのカードができる", async () => {
+		const { asked } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"置き換える（推奨）",
@@ -115,8 +117,8 @@ describe("質問カード", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
-	it("ボタンの値に質問 ID と選択肢 ID が入る", () => {
-		const { asked, requestId } = deskWithQuestions();
+	it("ボタンの値に質問 ID と選択肢 ID が入る", async () => {
+		const { asked, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		const keep = buttonLabelled(card, "並べて残す");
 		expect(parseQuestionAction(keep.id, keep.value)).toEqual({
@@ -148,7 +150,7 @@ describe("質問カード", () => {
 
 describe("ボタンでの回答", () => {
 	it("2回押すと、親 Issue へのコメントと planning の付け直しが1回ずつ要求される", async () => {
-		const { desk, asked, calls, store, requestId } = deskWithQuestions();
+		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
 		const first = await press(
 			desk,
 			buttonLabelled(
@@ -200,7 +202,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("「任せる」は推奨案を選んだ扱いにし、agent に任せたと残す", async () => {
-		const { desk, asked, store, requestId } = deskWithQuestions();
+		const { desk, asked, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		const { card: redrawn } = await press(
 			desk,
@@ -220,7 +222,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("「残りは全部任せる」で残りが推奨案になり、コメントは1回だけ", async () => {
-		const { desk, asked, calls, store, requestId } = deskWithQuestions();
+		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
 		const { card } = await press(
 			desk,
 			buttonLabelled(
@@ -250,7 +252,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("最初に「残りは全部任せる」を押すと、全部が推奨案になる", async () => {
-		const { desk, asked, calls, store, requestId } = deskWithQuestions();
+		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		await press(desk, buttonLabelled(card, "残りは全部任せる"), alice);
 		const chosen = store
@@ -263,7 +265,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("未登録の人のボタンは記録されず、本人にだけ伝える", async () => {
-		const { desk, asked, calls, store, requestId } = deskWithQuestions();
+		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		const result = await press(
 			desk,
@@ -279,7 +281,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("同時に押された最後の回答でも、コメントは1回だけ", async () => {
-		const { desk, asked, calls } = deskWithQuestions();
+		const { desk, asked, calls } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		await press(desk, buttonLabelled(card, "並べて残す"), alice);
 		await Promise.all([
@@ -292,7 +294,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("計画し直しの後に古いカードのボタンを押しても記録しない", async () => {
-		const { desk, asked, calls, store, requestId } = deskWithQuestions();
+		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		await press(desk, buttonLabelled(card, "残りは全部任せる"), alice);
 		const before = store.list(requestId);
@@ -308,7 +310,7 @@ describe("ボタンでの回答", () => {
 
 	it("親 Issue に書けなければ理由をスレッドに出し、「送り直す」でやり直せる", async () => {
 		const { desk, asked, calls, failComment, store, requestId } =
-			deskWithQuestions();
+			await deskWithQuestions();
 		failComment.push(forbidden());
 		const card = questionCard(asked.request, asked.questions);
 		const failed = await press(
@@ -338,7 +340,7 @@ describe("ボタンでの回答", () => {
 	});
 
 	it("無くなった質問のボタンは本人にだけ理由を伝える", async () => {
-		const { desk, asked, store, requestId } = deskWithQuestions();
+		const { desk, asked, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions);
 		store.record(requestId, []);
 		const result = await press(desk, buttonLabelled(card, "並べて残す"), alice);
@@ -350,8 +352,8 @@ describe("ボタンでの回答", () => {
 });
 
 describe("QuestionDesk.ask", () => {
-	it("質問を記録して依頼を回答待ちにする", () => {
-		const { asked } = deskWithQuestions();
+	it("質問を記録して依頼を回答待ちにする", async () => {
+		const { asked } = await deskWithQuestions();
 		expect(asked.request.status).toBe("waiting");
 		expect(asked.questions.map((question) => question.questionId)).toEqual([
 			"screen",
@@ -359,15 +361,74 @@ describe("QuestionDesk.ask", () => {
 		]);
 	});
 
-	it("質問の無い結果は拒む", () => {
-		const { desk, requestId } = deskWithQuestions();
-		expect(() => desk.ask(requestId, [])).toThrow(/未決の点がありません/);
+	it("質問の無い結果は拒む", async () => {
+		const { desk, requestId } = await deskWithQuestions();
+		await expect(desk.ask(requestId, [])).rejects.toThrow(
+			/未決の点がありません/,
+		);
+	});
+
+	it("回答待ちにしたとき、未回答の質問の件数を question_asked として記録する", async () => {
+		const { metrics } = await deskWithQuestions();
+		expect(metrics.events).toEqual([
+			{
+				threadId: THREAD_ID,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "question_asked",
+				detail: { questions: 2 },
+			},
+		]);
+	});
+
+	it("同じ結果が届き直しても、回答待ちのままなら二重に記録しない", async () => {
+		const { desk, requestId, metrics } = await deskWithQuestions();
+		await desk.ask(requestId, twoQuestions);
+		expect(metrics.events.map((event) => event.kind)).toEqual([
+			"question_asked",
+		]);
+	});
+
+	it("計画し直しの後に答えた質問が残れば、新しい質問の件数だけを記録する", async () => {
+		const { desk, store, requestId, metrics } = await deskWithQuestions();
+		await desk.answerWaiting({
+			questionId: "screen",
+			answer: { kind: "delegated" },
+			user: alice,
+		});
+		await desk.answerWaiting({
+			questionId: "channel",
+			answer: { kind: "delegated" },
+			user: alice,
+		});
+		expect(store.request(requestId)?.status).toBe("planning");
+		await desk.ask(requestId, [
+			...twoQuestions,
+			{
+				id: "timing",
+				question: "いつ送りますか？",
+				options: [{ id: "now", label: "すぐ", description: "" }],
+				recommended: "now",
+			},
+		]);
+		expect(metrics.events.map((event) => event.detail)).toEqual([
+			{ questions: 2 },
+			{ questions: 1 },
+		]);
+	});
+
+	it("記録に失敗しても質問は回答待ちになる", async () => {
+		const { desk, store, requestId, metrics } = await deskWithQuestions();
+		store.transition(requestId, "waiting", "planning");
+		metrics.failing = true;
+		const asked = await desk.ask(requestId, twoQuestions);
+		expect(asked.request.status).toBe("waiting");
 	});
 });
 
 describe("自由入力の回答", () => {
 	it("回答待ちの依頼に、選択肢か自由な文で記録する", async () => {
-		const { desk, store, requestId, calls } = deskWithQuestions();
+		const { desk, store, requestId, calls } = await deskWithQuestions();
 		const first = await desk.answerWaiting({
 			questionId: "screen",
 			answer: { kind: "text", text: "  古い画面は\n設定から隠す  " },
@@ -390,7 +451,7 @@ describe("自由入力の回答", () => {
 	});
 
 	it("回答待ちの依頼が無ければ拒む", async () => {
-		const { desk } = deskWithQuestions();
+		const { desk } = await deskWithQuestions();
 		await desk.answerWaiting({
 			questionId: "screen",
 			answer: { kind: "delegated" },
@@ -414,7 +475,7 @@ describe("自由入力の回答", () => {
 	});
 
 	it("無い質問・無い選択肢・空の文は記録しない", async () => {
-		const { desk, store, requestId } = deskWithQuestions();
+		const { desk, store, requestId } = await deskWithQuestions();
 		const answers: [string, QuestionAnswer, RegExp][] = [
 			["screen", { kind: "option", optionId: "remove" }, /選択肢 remove/],
 			["screen", { kind: "text", text: "  " }, /空です/],

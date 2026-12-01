@@ -914,6 +914,21 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(t.request()?.status).toBe("filed");
 		expect(t.gitHubOperations()).toHaveLength(4);
 		expect(t.api.requests).toHaveLength(2);
+		expect(
+			t.sqlite
+				.prepare(
+					"SELECT thread_id, repo, issue_number, kind, detail FROM request_events ORDER BY id",
+				)
+				.all(),
+		).toEqual([
+			{
+				thread_id: THREAD_ID,
+				repo: "acme/app",
+				issue_number: 12,
+				kind: "question_asked",
+				detail: '{"questions":2}',
+			},
+		]);
 	});
 
 	it("依頼で全部任されていれば、質問は推奨案で答えてすぐ計画し直す", async () => {

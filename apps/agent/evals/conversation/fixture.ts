@@ -27,6 +27,7 @@ import type {
 	IssueThreadLink,
 	ModelId,
 	RepoName,
+	RequestEventLog,
 } from "../../src/types";
 import { D1UserRegistry, parseInitialUsers } from "../../src/users/registry";
 import type { CaseInput } from "./case";
@@ -72,11 +73,11 @@ export interface CaseFixture {
  * @param model The conversation's model.
  * @throws If the case's state cannot be stored (e.g. malformed questions or decisions).
  */
-export function caseFixture(
+export async function caseFixture(
 	input: CaseInput,
 	messages: MessagesClient,
 	model: ModelId,
-): CaseFixture {
+): Promise<CaseFixture> {
 	const { db } = fakeD1();
 	let time = Date.UTC(2026, 11, 1, 1, 0, 0);
 	const now = () => time++;
@@ -90,13 +91,22 @@ export function caseFixture(
 	const fake = fakeGitHubOperations();
 	const effects: FakeEffect[] = [];
 	const { github } = fake;
-	const questionDesk = new QuestionDesk({ store, users, github });
+	const events: RequestEventLog = { record: async () => {} };
+	const questionDesk = new QuestionDesk({
+		store,
+		users,
+		github,
+		events,
+		threadId,
+	});
 	const decisionStore = new DecisionStore(run, now);
 	const decisionDesk = new DecisionDesk({
 		decisions: decisionStore,
 		requests: store,
 		users,
 		github,
+		events,
+		threadId,
 	});
 	const binding = { ...channel, repo: CASE_REPO };
 	const channels = new ConfigChannelResolver({
@@ -104,7 +114,7 @@ export function caseFixture(
 	});
 
 	const links = new Map<string, IssueThreadLink>();
-	const parentNumber = setUpRequest(input, {
+	const parentNumber = await setUpRequest(input, {
 		store,
 		questionDesk,
 		decisionStore,
@@ -176,6 +186,7 @@ export function caseFixture(
 		channels,
 		github,
 		store,
+		events,
 		answer: (answer) => questionDesk.answerWaiting(answer),
 		decisions: {
 			open: () => decisionDesk.open(),
@@ -227,7 +238,7 @@ export function caseFixture(
  *
  * @returns The parent issue's number, or `null` when there is no request or it has none yet.
  */
-function setUpRequest(
+async function setUpRequest(
 	input: CaseInput,
 	deps: {
 		store: ThreadStore;
@@ -236,7 +247,7 @@ function setUpRequest(
 		fake: ReturnType<typeof fakeGitHubOperations>;
 		links: Map<string, IssueThreadLink>;
 	},
-): number | null {
+): Promise<number | null> {
 	const { request } = input;
 	if (request === undefined || request === null) {
 		return null;
@@ -268,7 +279,7 @@ function setUpRequest(
 		});
 	}
 	if (request.status === "waiting") {
-		deps.questionDesk.ask(opened.id, input.open_questions ?? []);
+		await deps.questionDesk.ask(opened.id, input.open_questions ?? []);
 	} else if (request.status !== "planning") {
 		deps.store.transition(opened.id, "planning", request.status);
 	}

@@ -10,6 +10,7 @@ import type {
 	GitHubOperations,
 	IssueThreadLink,
 	NeedsDecision,
+	RequestEventLog,
 	ThreadGitHubEvent,
 	UserRegistry,
 	WorkflowResultEnvelope,
@@ -75,23 +76,30 @@ export type DecisionOutcome =
  */
 export class DecisionDesk {
 	readonly #decisions: DecisionLog;
-	readonly #requests: Pick<ThreadStore, "requestForIssue">;
+	readonly #requests: Pick<ThreadStore, "requestForIssue" | "request">;
 	readonly #users: UserRegistry;
 	readonly #github: GitHubOperations;
+	readonly #events: RequestEventLog;
+	readonly #threadId: string;
 
 	/**
-	 * @param deps `decisions` holds the asks; `requests` finds the thread's request an ask belongs to.
+	 * @param deps `decisions` holds the asks; `requests` finds the thread's request an ask belongs to; `events`
+	 *   records each decision card posted (`decision_asked`) under `threadId`, the Chat SDK thread ID.
 	 */
 	constructor(deps: {
 		decisions: DecisionLog;
-		requests: Pick<ThreadStore, "requestForIssue">;
+		requests: Pick<ThreadStore, "requestForIssue" | "request">;
 		users: UserRegistry;
 		github: GitHubOperations;
+		events: RequestEventLog;
+		threadId: string;
 	}) {
 		this.#decisions = deps.decisions;
 		this.#requests = deps.requests;
 		this.#users = deps.users;
 		this.#github = deps.github;
+		this.#events = deps.events;
+		this.#threadId = deps.threadId;
 	}
 
 	/**
@@ -348,9 +356,30 @@ export class DecisionDesk {
 		};
 	}
 
-	/** Remembers `messageId` as the card of decision `decisionId`, so that an answer in words can redraw it. */
-	rememberCard(decisionId: number, messageId: string): void {
+	/**
+	 * Remembers `messageId` as the card of decision `decisionId`, so that an answer in words can redraw it.
+	 *
+	 * The decision's first card records a `decision_asked` event with the decision's issue, PR and origin as
+	 * `detail`. A card posted again for a result delivered before the first was remembered is not counted.
+	 */
+	async rememberCard(decisionId: number, messageId: string): Promise<void> {
+		const decision = this.#decisions.find(decisionId);
 		this.#decisions.rememberCard(decisionId, messageId);
+		if (decision === null || decision.cardMessageId !== null) {
+			return;
+		}
+		const request = this.#requests.request(decision.requestId);
+		await this.#events.record({
+			threadId: this.#threadId,
+			repo: request?.repo ?? decision.repo,
+			issueNumber: request?.issueNumber ?? null,
+			kind: "decision_asked",
+			detail: {
+				issue: decision.issueNumber,
+				pr: decision.prNumber,
+				origin: decision.origin,
+			},
+		});
 	}
 
 	/** Records `answer` by `user` on the decision, then writes it to GitHub and resumes the worker. */

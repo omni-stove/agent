@@ -5,6 +5,7 @@ import {
 	type SqlValue,
 } from "../agents/thread-schema";
 import { GitHubError } from "../github/errors";
+import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import type {
 	ChatUser,
 	GitHubOperations,
@@ -334,20 +335,29 @@ export const twoQuestions: PlannerQuestion[] = [
 	},
 ];
 
-/** A desk over a fresh thread database with the fake users and GitHub, and a request asked {@link twoQuestions}. */
-export function deskWithQuestions() {
+/** The thread ID the desks of these tests record their events under. */
+export const THREAD_ID = "slack:C1:1.0";
+
+/**
+ * A desk over a fresh thread database with the fake users and GitHub, and a request asked {@link twoQuestions}.
+ * `metrics.events` holds the request events the desk recorded (see `fakeMetrics`).
+ */
+export async function deskWithQuestions() {
 	const run = threadDatabase();
 	let now = 1000;
 	const store = new ThreadStore(run, () => now++);
 	const fake = fakeGitHubOperations();
+	const metrics = fakeMetrics();
 	const desk = new QuestionDesk({
 		store,
 		users: fakeUsers(),
 		github: fake.github,
+		events: metrics.eventLog,
+		threadId: THREAD_ID,
 	});
 	const requestId = insertRequest(run);
-	const asked = desk.ask(requestId, twoQuestions);
-	return { run, store, desk, requestId, asked, ...fake };
+	const asked = await desk.ask(requestId, twoQuestions);
+	return { run, store, desk, requestId, asked, metrics, ...fake };
 }
 
 /** A {@link GitHubError} as `GitHubClient` throws for a 403. */

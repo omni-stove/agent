@@ -109,7 +109,7 @@ describe("cases/", () => {
 	for (const each of cases) {
 		it(`${each.id}: 文書を作る tool がどれも出ている`, async () => {
 			const api = scripted([text("了解しました")]);
-			const fixture = caseFixture(
+			const fixture = await caseFixture(
 				{ posts: each.posts },
 				api.client,
 				"claude-haiku-5-5",
@@ -192,7 +192,7 @@ describe("writtenDocuments", () => {
 			}),
 			text("作りました"),
 		]);
-		const fixture = caseFixture(
+		const fixture = await caseFixture(
 			{ posts: ["表にして: CSV 出力 / 田中"] },
 			api.client,
 			"claude-haiku-5-5",
