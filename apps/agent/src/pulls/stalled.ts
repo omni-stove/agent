@@ -8,14 +8,13 @@ import type {
 } from "../types";
 import { stalledPullRequestCard } from "./card";
 import { mentionsOf } from "./digest";
-import { conditionOf, isStuck } from "./status";
 
 /**
  * What {@link notifyStalledPullRequest} did, for the log.
  *
  * - `unbound`: no channel is bound to the repo.
  * - `closed`: the PR is merged or closed.
- * - `moving`: the PR is no longer stuck (pushed since, or a fix is under way).
+ * - `moving`: the PR is no longer stuck (pushed since the CI Gate comment).
  * - `posted`: the card was posted to `channels` channels; `failures` more failed and were logged.
  */
 export type StalledNoticeOutcome =
@@ -59,7 +58,8 @@ export async function notifyStalledPullRequest(
 	if (pull === null) {
 		return { kind: "closed" };
 	}
-	if (!isStuck(conditionOf(pull))) {
+	// Not conditionOf: a 「修正をやり直す」 run in progress reads as refixing, yet its own give-up comment must be told.
+	if (pull.stalled === null || pull.stalled.at < pull.headCommittedAt) {
 		return { kind: "moving" };
 	}
 	const logins = [
