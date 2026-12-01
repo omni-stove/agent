@@ -118,6 +118,9 @@ importers:
 
   apps/agent:
     dependencies:
+      '@agent/errand-contract':
+        specifier: workspace:*
+        version: link:../../packages/errand-contract
       '@anthropic-ai/sdk':
         specifier: ^1.14.0
         version: 1.14.0(zod@4.6.7)
