@@ -372,9 +372,7 @@ export class Conversation {
 						}),
 			);
 			offerFor("list_references", () =>
-				parent === null
-					? null
-					: listReferencesTool({ ledger, issue: parent }),
+				parent === null ? null : listReferencesTool({ ledger, issue: parent }),
 			);
 			offerFor("remove_reference", () =>
 				parent === null
