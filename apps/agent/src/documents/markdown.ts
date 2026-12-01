@@ -67,10 +67,7 @@ export type MarkdownBlock =
  * @returns The top-level blocks in document order; empty for blank input.
  */
 export function parseMarkdown(text: string): MarkdownBlock[] {
-	const lines = text
-		.replace(/\r\n?/g, "\n")
-		.split("\n")
-		.map(expandLeadingTabs);
+	const lines = text.replace(/\r\n?/g, "\n").split("\n").map(expandLeadingTabs);
 	return parseBlocks(lines);
 }
 

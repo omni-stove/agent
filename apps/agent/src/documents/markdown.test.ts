@@ -37,9 +37,7 @@ describe("parseMarkdown", () => {
 	});
 
 	it("parses ATX headings and folds levels 4 to 6 into 3", () => {
-		expect(
-			parseMarkdown("# 一\n## 二 ##\n### 三\n#### 四\n###### 六"),
-		).toEqual([
+		expect(parseMarkdown("# 一\n## 二 ##\n### 三\n#### 四\n###### 六")).toEqual([
 			{ type: "heading", level: 1, content: [text("一")] },
 			{ type: "heading", level: 2, content: [text("二")] },
 			{ type: "heading", level: 3, content: [text("三")] },
@@ -104,9 +102,7 @@ describe("parseMarkdown", () => {
 
 	it("nests an ordered list under a checkbox item", () => {
 		expect(parseMarkdown("- [ ] 親\n   1. 子\n   2. 子2")).toEqual([
-			bullets(
-				item("親", [numbered(1, item("子"), item("子2"))], false),
-			),
+			bullets(item("親", [numbered(1, item("子"), item("子2"))], false)),
 		]);
 	});
 
