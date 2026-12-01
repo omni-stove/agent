@@ -100,9 +100,7 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			get: () => message,
 		});
 
-		await expect(
-			gmail.findBookingConfirmation(alice, QUERY),
-		).resolves.toEqual({
+		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toEqual({
 			messageId: "18c0ffee",
 			subject: "【予約確定】鮨 さとう 12/5 19:00",
 			excerpt:
