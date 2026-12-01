@@ -22,6 +22,7 @@ import type {
 	Env,
 	GitHubOperations,
 	IssueRunLookup,
+	IssueThreadLookup,
 	IssueUnlinker,
 	ModelId,
 	RequestRecord,
@@ -37,6 +38,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
+import { amendIssueTool } from "./tools/amend-issue";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { connectGoogleTool } from "./tools/connect-google";
 import {
@@ -79,6 +81,7 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 export type ConversationToolName =
 	| RequestToolName
 	| "propose_plan"
+	| "amend_issue"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
@@ -245,9 +248,12 @@ export interface ConversationDeps {
 	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
-	/** Forgets the manual issues `replan` withdraws (D1's `issue_links`). */
-	links: IssueUnlinker;
-	/** The planner and issue-worker runs in flight, for `read_tree` and `retry` (D1's `runs`). */
+	/**
+	 * D1's `issue_links`: finds the request an issue belongs to, for `amend_issue`, and forgets the manual issues
+	 * `replan` withdraws.
+	 */
+	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
+	/** The planner and issue-worker runs in flight, for `read_tree`, `retry` and `amend_issue` (D1's `runs`). */
 	runs: IssueRunLookup;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
@@ -270,7 +276,7 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
- * tools that file a request, record an answer, re-plan, cancel or hand over a request, read its progress, retry
+ * tools that file a request, correct a filed issue, record an answer, re-plan, cancel or hand over a request, read its progress, retry
  * a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google account, or create a Notion page or a Google Docs, Sheets or Slides file.
  *
@@ -360,6 +366,15 @@ export class Conversation {
 					}),
 				);
 			}
+			offer(
+				amendIssueTool({
+					github: deps.github,
+					users: deps.users,
+					links: deps.links,
+					runs: deps.runs,
+					repo: bound.ok ? bound.repo : null,
+				}),
+			);
 			const { reader, ledger } = deps.references;
 			offerFor("fetch_reference", () =>
 				parent === null
