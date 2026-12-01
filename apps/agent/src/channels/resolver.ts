@@ -55,7 +55,9 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 	const seen = new Set<string>();
 	const sentryOfRepo = new Map<string, string>();
 	for (const [index, entry] of channels.entries()) {
-		const binding = entry as Partial<Record<keyof ChannelBindingEntry, unknown>>;
+		const binding = entry as Partial<
+			Record<keyof ChannelBindingEntry, unknown>
+		>;
 		const { platform, channelId, repo, sentry } = binding ?? {};
 		if (
 			typeof platform !== "string" ||
