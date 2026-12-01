@@ -2,6 +2,7 @@ import { getAgentByName } from "agents";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
 import type { PlannerWebhook } from "./planner/types";
+import { runScheduled } from "./scheduled";
 import type { AgentStatus } from "./status";
 import type { Env } from "./types";
 
@@ -29,9 +30,12 @@ const app = createApp(ingressFor);
 
 export default {
 	fetch: app.fetch,
-	// wrangler.jsonc has a single cron, the weekday-morning list of open pull requests, so the cron is not checked.
-	async scheduled(_controller, env, ctx) {
-		const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
-		ctx.waitUntil(agent.postOpenPullRequests());
+	async scheduled(controller, env, ctx) {
+		ctx.waitUntil(
+			runScheduled(controller, async () => {
+				const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
+				return agent.postOpenPullRequests();
+			}),
+		);
 	},
 } satisfies ExportedHandler<Env>;

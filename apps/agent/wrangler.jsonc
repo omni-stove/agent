@@ -36,7 +36,8 @@
 			"binding": "SNAPSHOTS"
 		}
 	],
-	// Cron runs in UTC: 23:00 Sunday to Thursday is 8:00 JST Monday to Friday.
+	// Cron runs in UTC: 23:00 Sunday to Thursday is 8:00 JST Monday to Friday. The Worker dispatches on this exact
+	// string, which must equal OPEN_PULL_REQUESTS_CRON in src/scheduled.ts; scheduled.test.ts checks it.
 	"triggers": {
 		"crons": ["0 23 * * SUN-THU"]
 	},
