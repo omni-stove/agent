@@ -83,7 +83,8 @@ interface HeldRun extends Pick<WorkflowRunState, "status" | "conclusion"> {
 }
 
 /** An issue held by {@link fakeGitHubOperations}; `body` defaults to `""`. */
-interface HeldIssue extends Pick<IssueState, "state" | "closeReason" | "labels"> {
+interface HeldIssue
+	extends Pick<IssueState, "state" | "closeReason" | "labels"> {
 	body?: string;
 }
 
@@ -203,8 +204,7 @@ export function fakeGitHubOperations() {
 			const children = subIssues.get(parent) ?? [];
 			const index = children.findIndex(
 				(ref) =>
-					ref.repo === input.subIssue.repo &&
-					ref.number === input.subIssue.id,
+					ref.repo === input.subIssue.repo && ref.number === input.subIssue.id,
 			);
 			if (!issues.has(parent) || index === -1) {
 				throw notFound(
