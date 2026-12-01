@@ -37,9 +37,31 @@ interface SlackChannel {
 	is_mpim?: boolean;
 }
 
-interface SlackMessage {
+export interface SlackMessage {
 	text?: string;
 	[key: string]: unknown;
+}
+
+/** A thread as {@link SlackReferenceReader.readThread} returns it. */
+export interface SlackThread {
+	channel: { id: string; name: string | null };
+	/** The `ts` of the thread's first message. */
+	threadTs: string;
+	/** The `ts` of the message the permalink names: `threadTs` itself, or one of its replies. */
+	linkedTs: string;
+	/** Slack's messages of the thread, oldest first, at most {@link MAX_MESSAGES}. */
+	messages: SlackMessage[];
+	/** `true` when the thread has more messages than `messages` holds. */
+	truncated: boolean;
+}
+
+/** Reads a Slack thread from a message permalink with the requester's permissions. */
+export interface SlackThreadReader {
+	/**
+	 * @throws {ReferenceReadError} When the thread cannot be read, with a reason for the thread: see
+	 *   {@link SlackReferenceReader.readThread}.
+	 */
+	readThread(url: string, requester: ChatUser): Promise<SlackThread>;
 }
 
 interface SlackPage {
@@ -61,7 +83,7 @@ interface SlackPage {
  * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) on
  * top of `channels:history` and `groups:history`.
  */
-export class SlackReferenceReader implements SourceReader {
+export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly sourceName = "Slack のスレッド";
 	readonly #botToken: string;
 	readonly #fetch: typeof fetch;
@@ -78,13 +100,36 @@ export class SlackReferenceReader implements SourceReader {
 	}
 
 	/**
-	 * Reads the thread the permalink points into, from its first message.
+	 * Reads the thread the permalink points into, from its first message, as a snapshot for the planner.
+	 *
+	 * @throws {ReferenceReadError} See {@link readThread}.
+	 */
+	async read(url: string, requester: ChatUser): Promise<ReferenceSnapshot> {
+		const thread = await this.readThread(url, requester);
+		const name = thread.channel.name ?? thread.channel.id;
+		const excerpt = firstLine(thread.messages[0]?.text ?? "");
+		return {
+			title: `Slack #${name} のスレッド${excerpt === "" ? "" : `: ${excerpt}`}`,
+			url: url.trim(),
+			contentType: "application/json",
+			body: JSON.stringify({
+				channel: thread.channel,
+				thread_ts: thread.threadTs,
+				truncated: thread.truncated,
+				messages: thread.messages,
+			}),
+		};
+	}
+
+	/**
+	 * Reads the thread the permalink points into, from its first message, as Slack's messages; used by
+	 * {@link read} and by the conversation's `read_slack_thread`.
 	 *
 	 * @throws {ReferenceReadError} When the URL is not a message permalink, `requester` is not a Slack user or
 	 *   cannot read the channel, the channel is a direct message, or Slack refuses or fails.
 	 */
-	async read(url: string, requester: ChatUser): Promise<ReferenceSnapshot> {
-		const { channelId, threadTs } = parsePermalink(url);
+	async readThread(url: string, requester: ChatUser): Promise<SlackThread> {
+		const { channelId, threadTs, linkedTs } = parsePermalink(url);
 		if (requester.platform !== "slack") {
 			throw new ReferenceReadError(
 				"Slack のスレッドは Slack のユーザーの依頼でだけ読めます",
@@ -108,18 +153,12 @@ export class SlackReferenceReader implements SourceReader {
 			);
 		}
 		const messages = await this.#replies(channelId, threadTs);
-		const name = channel.name ?? channelId;
-		const excerpt = firstLine(messages[0]?.text ?? "");
 		return {
-			title: `Slack #${name} のスレッド${excerpt === "" ? "" : `: ${excerpt}`}`,
-			url: url.trim(),
-			contentType: "application/json",
-			body: JSON.stringify({
-				channel: { id: channelId, name: channel.name ?? null },
-				thread_ts: threadTs,
-				truncated: messages.length >= MAX_MESSAGES,
-				messages,
-			}),
+			channel: { id: channelId, name: channel.name ?? null },
+			threadTs,
+			linkedTs,
+			messages,
+			truncated: messages.length >= MAX_MESSAGES,
 		};
 	}
 
@@ -194,14 +233,16 @@ export class SlackReferenceReader implements SourceReader {
 }
 
 /**
- * Returns the channel and the thread's first message of a permalink. A reply's permalink names the reply,
- * and the thread it belongs to only in `thread_ts`, which is preferred so the whole thread is read.
+ * Returns the channel, the thread's first message and the message named by a permalink. A reply's permalink
+ * names the reply, and the thread it belongs to only in `thread_ts`, which is preferred so the whole thread is
+ * read.
  *
  * @throws {ReferenceReadError} If `url` is not a message permalink.
  */
 export function parsePermalink(url: string): {
 	channelId: string;
 	threadTs: string;
+	linkedTs: string;
 } {
 	let parsed: URL;
 	try {
@@ -218,12 +259,12 @@ export function parsePermalink(url: string): {
 		);
 	}
 	const threadTs = parsed.searchParams.get("thread_ts");
+	const linkedTs = `${match[2]}.${match[3]}`;
 	return {
 		channelId: match[1],
 		threadTs:
-			threadTs !== null && THREAD_TS.test(threadTs)
-				? threadTs
-				: `${match[2]}.${match[3]}`,
+			threadTs !== null && THREAD_TS.test(threadTs) ? threadTs : linkedTs,
+		linkedTs,
 	};
 }
 
