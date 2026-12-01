@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatChannelsConfig } from "../channels/binding";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { fakeD1 } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
@@ -21,8 +22,16 @@ import {
 	type ReferenceReader,
 	type ReferenceSnapshot,
 } from "../references/types";
+import type { ReminderTarget } from "../reminders/reminders";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
-import type { ChatUser, Env, NeedsDecision } from "../types";
+import type {
+	ChatUser,
+	Env,
+	IssueUnlinker,
+	NeedsDecision,
+	RequestStatus,
+	RunRecord,
+} from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry, parseInitialUsers } from "../users/registry";
 import {
@@ -31,6 +40,7 @@ import {
 	type MessagesClient,
 	MODEL_UNAVAILABLE_REPLY,
 	REFUSED_REPLY,
+	type RequestToolName,
 	TOO_MANY_ROUNDS_REPLY,
 } from "./conversation";
 import { D1ThreadDirectory } from "./thread-directory";
@@ -48,6 +58,13 @@ const NEW_GOOGLE_SHEET_URL =
 	"https://docs.google.com/spreadsheets/d/NEWSHEET/edit";
 const NEW_GOOGLE_SLIDES_URL =
 	"https://docs.google.com/presentation/d/NEWSLIDES/edit";
+/** The tools on users and the channel binding, offered to every registered user. */
+const ACCOUNT_TOOLS = [
+	"register_user",
+	"unregister_user",
+	"link_channel",
+	"unlink_channel",
+];
 /** The tools every registered user is offered, after the ones that depend on the thread. */
 const DOCUMENT_TOOLS = [
 	"create_notion_page",
@@ -187,6 +204,9 @@ function setup(options: { bound?: boolean } = {}) {
 			},
 		},
 	};
+	const unlinked: Parameters<IssueUnlinker["unlink"]>[0][] = [];
+	const active: RunRecord[] = [];
+	const scheduled: { at: Date; target: ReminderTarget }[] = [];
 	const conversation = (extra: Partial<ConversationDeps> = {}) =>
 		new Conversation({
 			env: {} as Env,
@@ -203,6 +223,23 @@ function setup(options: { bound?: boolean } = {}) {
 			directory: new D1ThreadDirectory(db, now),
 			references: { reader, ledger },
 			documents,
+			links: {
+				async unlink(input) {
+					unlinked.push(input);
+				},
+			},
+			runs: {
+				async activeOn(input) {
+					return active.filter(
+						(run) =>
+							run.repo.toLowerCase() === input.repo.toLowerCase() &&
+							run.issueNumber === input.issueNumber,
+					);
+				},
+			},
+			schedule: async (at, target) => {
+				scheduled.push({ at, target });
+			},
 			now,
 			...extra,
 		});
@@ -225,6 +262,10 @@ function setup(options: { bound?: boolean } = {}) {
 		reads,
 		created,
 		documents,
+		ledger,
+		unlinked,
+		active,
+		scheduled,
 		api,
 		conversation,
 		turn,
@@ -311,8 +352,7 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
-			"register_user",
-			"link_channel",
+			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
@@ -388,8 +428,7 @@ describe("Conversation: 依頼", () => {
 		await conversation().reply(turn(["通知設定を作り直したい"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
-			"register_user",
-			"link_channel",
+			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 		]);
 		expect(userText(api.requests[0])).toContain(
@@ -868,6 +907,460 @@ describe("Conversation: needs_decision への回答", () => {
 	});
 });
 
+describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
+	const REQUEST_TOOLS: RequestToolName[] = [
+		"fetch_reference",
+		"list_references",
+		"remove_reference",
+		"replan",
+		"cancel_request",
+		"read_tree",
+		"retry",
+		"pause_reminders",
+		"hand_over_request",
+	];
+	const parentUrl = "https://github.com/omni-stove/agent/issues/42";
+
+	/** The offered tools that depend on the thread's request, in the order offered. */
+	function requestTools(
+		request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+	) {
+		return toolNames(request)?.filter(
+			(name) =>
+				name === "answer_question" ||
+				REQUEST_TOOLS.includes(name as RequestToolName),
+		);
+	}
+
+	function unavailableTools(
+		request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+	): Record<string, string> {
+		const state = threadState(request) as {
+			unavailable_tools: Record<string, string>;
+		};
+		return state.unavailable_tools;
+	}
+
+	type Fixture = ReturnType<typeof setup>;
+
+	const states: {
+		state: string;
+		prepare: (fixture: Fixture) => void;
+		offered: string[];
+	}[] = [
+		{ state: "依頼なし", prepare: () => {}, offered: [] },
+		{
+			state: "親 Issue を作っている途中",
+			prepare: ({ run }) => {
+				run(
+					"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
+				);
+			},
+			offered: ["pause_reminders", "hand_over_request"],
+		},
+		{
+			state: "計画中",
+			prepare: ({ run }) => {
+				insertRequest(run, "planning");
+			},
+			offered: [
+				"fetch_reference",
+				"list_references",
+				"remove_reference",
+				"replan",
+				"cancel_request",
+				"read_tree",
+				"pause_reminders",
+				"hand_over_request",
+			],
+		},
+		{
+			state: "回答待ち",
+			prepare: ({ run, desk }) => {
+				desk.ask(insertRequest(run), twoQuestions);
+			},
+			offered: [
+				"fetch_reference",
+				"list_references",
+				"remove_reference",
+				"answer_question",
+				"replan",
+				"cancel_request",
+				"read_tree",
+				"pause_reminders",
+				"hand_over_request",
+			],
+		},
+		{
+			state: "起票済み",
+			prepare: ({ run }) => {
+				insertRequest(run, "filed");
+			},
+			offered: [
+				"list_references",
+				"replan",
+				"read_tree",
+				"retry",
+				"pause_reminders",
+				"hand_over_request",
+			],
+		},
+		{
+			state: "取り消し済み",
+			prepare: ({ run }) => {
+				insertRequest(run, "cancelled");
+			},
+			offered: ["list_references"],
+		},
+	];
+
+	for (const { state, prepare, offered } of states) {
+		it(`${state}: 状態に合う tool だけを出し、出さない tool の理由を状態に入れる`, async () => {
+			const fixture = setup();
+			prepare(fixture);
+			fixture.api.respond(text("…"));
+			await fixture.conversation().reply(fixture.turn(["どうなってる？"]));
+
+			const [request] = fixture.api.requests;
+			expect(requestTools(request)).toEqual(offered);
+			const unavailable = unavailableTools(request);
+			expect(Object.keys(unavailable).sort()).toEqual(
+				REQUEST_TOOLS.filter((name) => !offered.includes(name)).sort(),
+			);
+			for (const reason of Object.values(unavailable)) {
+				expect(reason).not.toBe("");
+			}
+		});
+	}
+
+	it("出さない tool の理由は状態に合わせて変える", async () => {
+		const reasonsIn = async (prepare: (fixture: Fixture) => void) => {
+			const fixture = setup();
+			prepare(fixture);
+			fixture.api.respond(text("…"));
+			await fixture.conversation().reply(fixture.turn(["取り消して"]));
+			return unavailableTools(fixture.api.requests[0]);
+		};
+		const noRequest = "このスレッドにはまだ依頼がありません";
+		const cancelled =
+			"このスレッドの依頼は取り消されています。新しく依頼してください";
+
+		function inStatus(status: RequestStatus): (fixture: Fixture) => void {
+			return ({ run }) => {
+				insertRequest(run, status);
+			};
+		}
+
+		const none = await reasonsIn(() => {});
+		expect(none.cancel_request).toBe(noRequest);
+		expect(none.read_tree).toContain("起票した依頼がありません");
+		const filed = await reasonsIn(inStatus("filed"));
+		expect(filed.cancel_request).toContain("起票済みの依頼は取り消せません");
+		expect(filed.fetch_reference).toContain("起票済み");
+		const planning = await reasonsIn(inStatus("planning"));
+		expect(planning.retry).toContain("起票されていません");
+		const gone = await reasonsIn(inStatus("cancelled"));
+		expect(gone.replan).toBe(cancelled);
+		expect(gone.hand_over_request).toBe(cancelled);
+	});
+
+	it("未登録の人には依頼の tool を出さず、出さない理由も user.reason だけにする", async () => {
+		const { api, conversation, turn, run } = setup();
+		insertRequest(run, "filed");
+		api.respond(text(NOT_REGISTERED_REASON));
+		await conversation().reply(turn(["今どうなってる？"], mallory));
+
+		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(unavailableTools(api.requests[0])).toEqual({});
+	});
+
+	it("依頼 → 取り消し → 依頼 → やり直し → 進捗の確認 が1つのスレッドで通る", async () => {
+		const { api, conversation, turn, github, calls, store, issues, active } =
+			setup();
+		let nextIssue = 1;
+		github.createIssue = async (input) => {
+			calls.push({ method: "createIssue", input });
+			const number = nextIssue++;
+			return {
+				repo: input.repo,
+				number,
+				url: `https://github.com/${input.repo}/issues/${number}`,
+			};
+		};
+		const methods = () => calls.map((call) => call.method);
+
+		api.respond(
+			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			text("計画しています"),
+		);
+		await conversation().reply(turn(["通知設定を作り直したい"]));
+		expect(store.latestRequest()).toMatchObject({
+			issueNumber: 1,
+			status: "planning",
+		});
+
+		api.respond(toolUse("cancel_request", {}), text("取り消しました"));
+		const cancelled = await conversation().reply(turn(["やっぱりやめる"]));
+		expect(toolNames(api.requests[2])).toContain("cancel_request");
+		expect(cancelled.toolCalls).toEqual([
+			{
+				name: "cancel_request",
+				input: {},
+				output: {
+					reply: "依頼を取り消しました: https://github.com/acme/app/issues/1",
+					issue_url: "https://github.com/acme/app/issues/1",
+				},
+				error: null,
+			},
+		]);
+		expect(calls.slice(1)).toEqual([
+			{
+				method: "removeLabel",
+				input: { repo: "acme/app", issue: 1, label: "planning" },
+			},
+			{
+				method: "closeIssue",
+				input: { repo: "acme/app", issue: 1, reason: "not_planned" },
+			},
+		]);
+		expect(store.latestRequest()?.status).toBe("cancelled");
+
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知をメールで送る",
+				delegate_all: false,
+			}),
+			text("計画しています"),
+		);
+		await conversation().reply(turn(["代わりに通知をメールで送りたい"]));
+		expect(toolNames(api.requests[4])).toContain("propose_plan");
+		expect(toolNames(api.requests[4])).not.toContain("cancel_request");
+		expect(store.latestRequest()).toMatchObject({
+			issueNumber: 2,
+			status: "planning",
+		});
+
+		const note = "宛先は登録済みのメールアドレスだけにする";
+		api.respond(toolUse("replan", { note }), text("計画し直しています"));
+		const replanned = await conversation().reply(
+			turn(["宛先は登録済みのメールアドレスだけにして、計画し直して"]),
+		);
+		expect(replanned.toolCalls).toMatchObject([
+			{
+				name: "replan",
+				error: null,
+				output: {
+					reply: "計画し直しています: https://github.com/acme/app/issues/2",
+					previous_status: "planning",
+				},
+			},
+		]);
+		expect(methods().slice(-3)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		expect(calls.at(-3)?.input).toMatchObject({
+			repo: "acme/app",
+			issue: 2,
+			body: expect.stringContaining(`> ${note}`),
+		});
+
+		issues.set("acme/app#2", {
+			state: "open",
+			closeReason: null,
+			labels: ["planning"],
+		});
+		active.push({
+			id: 1,
+			repo: "acme/app",
+			issueNumber: 2,
+			workflow: "planner",
+			runId: null,
+			status: "expected",
+			labeledAt: 0,
+			startedAt: null,
+			finishedAt: null,
+			displayTitle: null,
+			runAttempt: null,
+			conclusion: null,
+			stalledAt: null,
+		});
+		api.respond(toolUse("read_tree", {}), text("…"));
+		const progress = await conversation().reply(turn(["今どうなってる？"]));
+		expect(progress.toolCalls).toMatchObject([
+			{
+				name: "read_tree",
+				error: null,
+				output: {
+					reply:
+						"依頼 acme/app#2（計画中）\n- 親 #2: open / ラベル planning / planner 起動待ち",
+					parent_issue_url: "https://github.com/acme/app/issues/2",
+				},
+			},
+		]);
+	});
+
+	it("回答待ちでは answer_question と replan の両方を出し、replan は依頼を計画中に戻す", async () => {
+		const { api, conversation, turn, run, desk, store, calls } = setup();
+		const requestId = insertRequest(run);
+		desk.ask(requestId, twoQuestions);
+		const note = "通知の対象に管理者も含める";
+		api.respond(toolUse("replan", { note }), text("計画し直しています"));
+		const reply = await conversation().reply(
+			turn(["質問とは別に、通知の対象に管理者も含めて計画し直して"]),
+		);
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining(["answer_question", "replan"]),
+		);
+		expect(reply.toolCalls[0]?.output).toMatchObject({
+			reply: `計画し直しています: ${parentUrl}`,
+			previous_status: "waiting",
+		});
+		expect(store.request(requestId)?.status).toBe("planning");
+		expect(calls.map((call) => call.method)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+	});
+
+	it("起票済みの依頼で retry を呼び、worker のラベルを付け直す", async () => {
+		const { api, conversation, turn, run, issues, calls } = setup();
+		insertRequest(run, "filed");
+		issues.set("omni-stove/agent#42", {
+			state: "open",
+			closeReason: null,
+			labels: ["implementation"],
+		});
+		api.respond(
+			toolUse("retry", { issue_number: 42, instruction: null }),
+			text("やり直します"),
+		);
+		const reply = await conversation().reply(turn(["#42 をもう一度動かして"]));
+
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "retry",
+				input: { issue_number: 42, instruction: null },
+				output: {
+					reply: `#42 の worker をやり直します（implementation）: ${parentUrl}`,
+					issue_url: parentUrl,
+					label: "implementation",
+					comment_urls: [],
+				},
+				error: null,
+			},
+		]);
+		expect(calls.filter((call) => call.method !== "getIssue")).toEqual([
+			{
+				method: "listSubIssues",
+				input: { repo: "omni-stove/agent", issue: 42 },
+			},
+			{
+				method: "removeLabel",
+				input: {
+					repo: "omni-stove/agent",
+					issue: 42,
+					label: "implementation",
+				},
+			},
+			{
+				method: "addLabels",
+				input: {
+					repo: "omni-stove/agent",
+					issue: 42,
+					labels: ["implementation"],
+				},
+			},
+		]);
+	});
+
+	it("list_references で判断材料を一覧し、remove_reference で外す", async () => {
+		const { api, conversation, turn, run, ledger } = setup();
+		insertRequest(run, "planning");
+		const url = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
+		const parent = { repo: "omni-stove/agent", issueNumber: 42 } as const;
+		await ledger.add(parent, {
+			title: "Slack #spec のスレッド",
+			url,
+			contentType: "application/json",
+			body: "{}",
+		});
+
+		api.respond(toolUse("list_references", {}), text("…"));
+		const listed = await conversation().reply(turn(["判断材料は何がある？"]));
+		expect(listed.toolCalls[0]?.output).toEqual({
+			reply: `この依頼の判断材料（planner が読む順）:\n1. Slack #spec のスレッド ${url}`,
+			references: [{ title: "Slack #spec のスレッド", url }],
+		});
+
+		api.respond(toolUse("remove_reference", { url }), text("…"));
+		const removed = await conversation().reply(turn([`${url} は外して`]));
+		expect(removed.toolCalls[0]).toMatchObject({
+			name: "remove_reference",
+			error: null,
+			output: { title: "Slack #spec のスレッド", url },
+		});
+		expect(await ledger.list(parent)).toEqual([]);
+	});
+
+	it("pause_reminders で期限までリマインダーを止め、期限に1回届くよう予約する", async () => {
+		const { api, conversation, turn, run, store, scheduled } = setup();
+		const requestId = insertRequest(run, "waiting");
+		api.respond(
+			toolUse("pause_reminders", { action: "pause", until: "2030-01-07" }),
+			text("…"),
+		);
+		const reply = await conversation().reply(turn(["来週まで待って"]));
+
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "pause_reminders",
+			error: null,
+			output: { state: "postponed", request: "omni-stove/agent#42" },
+		});
+		expect(scheduled).toHaveLength(1);
+		expect(scheduled[0]?.target).toMatchObject({
+			kind: "postponed",
+			requestId,
+		});
+		expect(store.reminderPause(requestId)?.until).toBe(
+			scheduled[0]?.at.getTime(),
+		);
+	});
+
+	it("hand_over_request で依頼者を替え、親 Issue にコメントする", async () => {
+		const { api, conversation, turn, run, store, users, calls } = setup();
+		insertRequest(run, "filed");
+		await users.register({
+			user: bob,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+		api.respond(
+			toolUse("hand_over_request", { user_id: "<@U0BOB>" }),
+			text("…"),
+		);
+		const reply = await conversation().reply(
+			turn(["この依頼は <@U0BOB> に引き継いで"]),
+		);
+
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "hand_over_request",
+			error: null,
+			output: {
+				request: "omni-stove/agent#42",
+				user_id: "U0BOB",
+				github_login: "bob-gh",
+				comment_url: `${parentUrl}#issuecomment-1`,
+			},
+		});
+		expect(calls.map((call) => call.method)).toEqual(["commentOnIssue"]);
+		expect(store.latestRequest()?.requestedBy).toEqual(bob);
+	});
+});
+
 describe("Conversation: 登録と紐付け", () => {
 	it("登録の依頼で register_user を呼び、メンションの相手を GitHub login とともに登録する", async () => {
 		const { api, conversation, turn, users } = setup();
@@ -941,6 +1434,66 @@ describe("Conversation: 登録と紐付け", () => {
 					content: expect.stringContaining(
 						'"channelId": "C0DEV", "repo": "acme/app"',
 					),
+				},
+			],
+		});
+	});
+
+	it("登録の解除の依頼で unregister_user を呼び、メンションの相手の登録を外す", async () => {
+		const { api, conversation, turn, users } = setup();
+		await users.register({
+			user: bob,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+		api.respond(
+			toolUse("unregister_user", { user_id: "<@U0BOB>" }),
+			text("<@U0BOB>（bob-gh）の登録を外しました"),
+		);
+		const reply = await conversation().reply(turn(["<@U0BOB> の登録を外して"]));
+
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "unregister_user",
+				input: { user_id: "<@U0BOB>" },
+				output: { user_id: "U0BOB", github_login: "bob-gh" },
+				error: null,
+			},
+		]);
+		expect(await users.find(bob)).toBe(null);
+	});
+
+	it("紐付けの解除の依頼で unlink_channel を呼び、channels.json から外す PR を出す", async () => {
+		const { api, conversation, turn, github, calls } = setup();
+		const file = formatChannelsConfig({
+			channels: [{ ...channel, repo: "acme/app" }],
+		});
+		github.readFile = async () => file;
+		api.respond(
+			toolUse("unlink_channel", {}),
+			text("PR を出しました: https://github.com/x/y/pull/1"),
+		);
+		const reply = await conversation().reply(
+			turn(["このチャンネルの紐付けを外して"]),
+		);
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "unlink_channel",
+				error: null,
+				output: {
+					pull_request_url: "https://github.com/x/y/pull/1",
+					previous_repo: "acme/app",
+				},
+			},
+		]);
+		expect(calls.map((call) => call.method)).toEqual(["openPullRequest"]);
+		expect(calls[0]?.input).toMatchObject({
+			repo: "omni-stove/agent",
+			files: [
+				{
+					path: "apps/agent/config/channels.json",
+					content: expect.not.stringContaining("C0DEV"),
 				},
 			],
 		});

@@ -304,12 +304,22 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 ## コンポーネント（案）
 
 - **会話 agent**: Cloudflare Agent。チャット（Chat SDK 経由）のイベントと GitHub / CI の webhook で起き、DB とスレッドから状況を組み立て直して tool を呼ぶ
-  - tool: `fetch_reference` / `propose_plan`（親 Issue を作り、`planning` ラベルで planner を起動）/
-    `answer_question`（自由入力の回答を記録し、親 Issue にコメントして `planning` を付け直す。そろっていれば planner がそのまま起票する）/
-    `replan`（理由を親 Issue にコメントして planner を走らせ直す。起票済みは子が manual だけのときに限り、manual を取り下げて最初から計画させる）/
-    `cancel_request`（計画中・回答待ちの依頼を取り消し、親 Issue を not_planned で閉じる）/
-    `read_tree`（親子ツリーと PR / CI の状態）/ `label` / `comment` / `retry` /
-    `create_file` / `propose_edit` / `apply_edit` / `revert_edit` / `list_files`
+  - tool: 登録者にだけ、スレッドの状態（チャンネルの紐付け・依頼の有無と状態・開いている質問と決定）に合うものを出す。
+    出さない tool は、ユーザーに頼まれたときに返す理由を `thread_state` の `unavailable_tools` に入れる
+    - 依頼と回答: `propose_plan`（親 Issue を作り、`planning` ラベルで planner を起動）/
+      `answer_question`（自由入力の回答を記録し、親 Issue にコメントして `planning` を付け直す。そろっていれば planner がそのまま起票する）/
+      `answer_decision`（`needs_decision` に文で答え、worker を再開する）
+    - 直す・やり直す: `replan`（理由を親 Issue にコメントして planner を走らせ直す。起票済みは子が manual だけのときに限り、manual を取り下げて最初から計画させる）/
+      `retry`（起票済みの依頼の Issue の worker ラベルを付け直す。指示があれば Issue と開いている PR にコメントする）
+    - 止める: `cancel_request`（計画中・回答待ちの依頼を取り消し、親 Issue を not_planned で閉じる）/
+      `pause_reminders`（依頼のリマインダーを止める・日時まで延ばす・再開する）
+    - 確かめる: `read_tree`（親と子 Issue の状態・ラベル・実行中の planner / issue-worker・待っている Issue）
+    - 判断材料: `fetch_reference`（計画中・回答待ちの依頼に足す・読み直す）/ `list_references`（親 Issue があれば状態を問わず一覧）/
+      `remove_reference`（計画中・回答待ちの依頼から外す）
+    - 人とチャンネル: `register_user`（登録と GitHub login の訂正）/ `unregister_user` / `hand_over_request`（依頼者の変更）/
+      `link_channel` / `unlink_channel`（channels.json を変える PR を出す）/ `connect_google`
+    - 資料の作成: `create_notion_page` / `create_google_doc` / `create_google_sheet` / `create_google_slides`
+    - まだ無い: Issue への任意のラベル・コメント（`label` / `comment`）、既存の資料の編集（`propose_edit` / `apply_edit` / `revert_edit` / `list_files`）
 - **planner**: `.github` に置く workflow（`actions/agent-run` の上）。親 Issue の `planning` ラベルで起動し、
   分割案と未決の点（選択肢 + 推奨案）を親 Issue のコメントと webhook で返す。未決の点が無ければ子 Issue の起票まで行う
 - **planner 用の API**: `GET /planner/references`（判断材料の一覧と原文の取得先）と、planner の結果を受ける webhook（署名を検証する）
@@ -359,8 +369,19 @@ Slack 以外（Teams など）にも広げられるよう、チャットの入�
 
 ### 途中での中止・方針変更
 
-- 中止: 未着手の子 Issue を閉じ、作業中の PR を draft に戻す
-- 方針変更: 残りの子 Issue だけ計画し直す
+- 中止: 計画中・回答待ちの依頼は `cancel_request` で取り消す。`planning` を外して親 Issue を not_planned で閉じ、
+  依頼を cancelled にするので、同じスレッドで新しい依頼を受けられる。
+  起票済みの依頼は取り消さない（子 Issue を閉じる・作業中の PR を draft に戻すのは GitHub で人が行う）
+- 方針変更: `replan` で、理由と変えたい点を親 Issue にコメントして planner を走らせ直す。
+  回答待ちの質問への答え（答え直しを含む）は `answer_question`、それ以外のやり直し・依頼の追記・planner に送った後の回答の訂正は `replan`
+  - 計画中（planner の失敗の後を含む）・回答待ち: そのまま計画し直す。回答待ちは計画中に戻る
+  - 起票済み: 子 Issue がすべて manual で、親 Issue が開いていて worker のラベルが無いときだけ。
+    manual を閉じて sub-issue から外し、親 Issue の本文から計画の節を消して、最初から計画させる。
+    作業が始まっている（manual 以外の子がある）依頼は計画し直さず、新しいスレッドで依頼し直してもらう。
+    残りの子 Issue だけを計画し直すことはしない
+- worker のやり直し: 起票済みの依頼の Issue は `retry` で worker のラベルを付け直す。実行中・起動待ちの run がある Issue、閉じた Issue、
+  worker のラベルが無い Issue（blocked by を待っている、manual）は断る
+- 依頼の引き継ぎ: `hand_over_request` で依頼者を替える。リマインダーと完了の受け渡しは新しい依頼者に届く
 
 ### 取りこぼしの回復: 実行中の登録 + 実行中があるときだけ定期照合
 

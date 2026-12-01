@@ -40,8 +40,8 @@ const REMINDER_CALLBACK = "sendReminder";
  * they take and return plain data, since they cross an RPC boundary.
  *
  * Remembering a question or decision card schedules its reminders here (`this.schedule`, kept in the Agent's
- * SQLite across restarts). When one wakes up, {@link sendReminder} posts it through the ingress Agent, which owns
- * the chat adapter.
+ * SQLite across restarts), and so does the conversation's `pause_reminders` for the end of a postponement. When
+ * one wakes up, {@link sendReminder} posts it through the ingress Agent, which owns the chat adapter.
  */
 export class ThreadAgent extends Agent<Env> {
 	#session: ThreadSession | undefined;
@@ -163,6 +163,9 @@ export class ThreadAgent extends Agent<Env> {
 			env: this.env,
 			run: this.#sql(),
 			threadId: this.name,
+			schedule: async (at, target) => {
+				await this.schedule(at, REMINDER_CALLBACK, target);
+			},
 		});
 		return this.#session;
 	}

@@ -407,6 +407,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					env,
 					run,
 					threadId,
+					schedule: async () => {},
 					github: client,
 					messages: api.client,
 					channels,
