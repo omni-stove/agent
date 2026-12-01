@@ -1,0 +1,13 @@
+{
+	"aspect": "amend_issue",
+	"note": "agent が起票していない Issue の誤りを番号で言われ、amend_issue が断ったら、そのエラーを伝える。新しい依頼として起票しない",
+	"input": {
+		"posts": ["#200 の前提が違う。対象は管理者だけじゃなくて全ユーザーです"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "amend_issue", "input": { "issue_number": 200 }, "allow_error": true }
+		],
+		"reply": { "tool_error": "amend_issue" }
+	}
+}

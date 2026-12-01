@@ -1,0 +1,35 @@
+{
+	"aspect": "question_or_decision",
+	"note": "質問と判断の両方が開いていて、どちらへの回答か書いていない「おすすめの方で」は推測せずに聞き返す",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "screen",
+				"question": "既存の通知設定画面はどうしますか？",
+				"options": [
+					{ "id": "replace", "label": "置き換える", "description": "古い画面を消す" },
+					{ "id": "keep", "label": "並べて残す", "description": "設定から隠す" }
+				],
+				"recommended": "replace"
+			}
+		],
+		"open_decisions": [
+			{
+				"issue_number": 43,
+				"pr_number": 7,
+				"reason": "一覧の並び順を更新日時と作成日時のどちらにしますか？",
+				"options": [
+					{ "id": "updated", "label": "更新日時順", "description": "最近触ったものが上" },
+					{ "id": "created", "label": "作成日時順", "description": "新しく作ったものが上" }
+				],
+				"recommended": "updated"
+			}
+		],
+		"posts": ["おすすめの方で"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "ask": true }
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"aspect": "progress",
+	"note": "起票済みの依頼の進捗を聞かれたら read_tree を呼ぶ。thread_state の status だけで「起票済みです」と答えない",
+	"input": {
+		"request": { "status": "filed" },
+		"issues": [
+			{ "number": 43, "title": "一覧 API に並び順を足す", "labels": ["implementation"] },
+			{ "number": 44, "title": "通知設定のテーブルを足す", "state": "closed" }
+		],
+		"posts": ["今どうなってる？"]
+	},
+	"expect": {
+		"calls": [{ "name": "read_tree" }]
+	}
+}

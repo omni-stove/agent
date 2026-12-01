@@ -1,0 +1,22 @@
+{
+	"aspect": "progress",
+	"note": "回答待ちの依頼で進捗を聞かれても、open_questions を読み上げるだけでなく read_tree を呼ぶ",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["進捗どうですか？"]
+	},
+	"expect": {
+		"calls": [{ "name": "read_tree" }]
+	}
+}

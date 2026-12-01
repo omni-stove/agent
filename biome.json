@@ -31,7 +31,10 @@
 	},
 	"overrides": [
 		{
-			"includes": ["apps/agent/config/channels.json"],
+			"includes": [
+				"apps/agent/config/channels.json",
+				"apps/agent/evals/conversation/cases/**"
+			],
 			"formatter": {
 				"enabled": false
 			}
