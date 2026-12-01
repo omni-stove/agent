@@ -10,6 +10,7 @@ import type {
 	RequestEvent,
 	RequestEventKind,
 	RequestEventLog,
+	ScreenshotsPost,
 	ThreadGitHubEvent,
 	UserRegistry,
 	WorkflowResultEnvelope,
@@ -33,20 +34,12 @@ import type { HandoverStore } from "./store";
  * - `markdown`: a message in Markdown.
  * - `handover`: the handover's card (build it with `handoverCard(handover)`); remember the posted message with
  *   {@link ProgressDesk.rememberCard}.
- * - `screenshots`: a message in Markdown with images attached; `key` is each image's key in the `SNAPSHOTS`
- *   bucket and `path` the page it shows (its path on the site that was shot).
+ * - `screenshots`: a message in Markdown with images attached (see {@link ScreenshotsPost}).
  */
 export type ProgressPost =
 	| { kind: "markdown"; text: string }
 	| { kind: "handover"; handover: HandoverRecord }
 	| ScreenshotsPost;
-
-/** A message with screenshots stored in the `SNAPSHOTS` bucket, as {@link ProgressPost} and `ThreadPost` carry it. */
-export interface ScreenshotsPost {
-	kind: "screenshots";
-	text: string;
-	images: { path: string; key: string }[];
-}
 
 /** The GitHub App events that tell progress; the others ask for a decision (see `DecisionDesk.askFromEvent`). */
 export type ProgressGitHubEvent = Exclude<

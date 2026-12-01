@@ -27,11 +27,13 @@ import type { ReminderTarget } from "../reminders/reminders";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type {
 	ChatUser,
+	ConversationTool,
 	Env,
 	IssueUnlinker,
 	NeedsDecision,
 	RequestStatus,
 	RunRecord,
+	ThreadPost,
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry, parseInitialUsers } from "../users/registry";
@@ -45,6 +47,22 @@ import {
 	TOO_MANY_ROUNDS_REPLY,
 } from "./conversation";
 import { D1ThreadDirectory } from "./thread-directory";
+
+// No tool returns `posts` yet, so a test that needs one puts a fake in place of `register_user`, which every
+// registered user is offered; the other tests get the real one.
+const fakeTool = vi.hoisted(() => ({
+	registerUser: null as ConversationTool | null,
+}));
+vi.mock("./tools/register-user", async (importOriginal) => {
+	type RegisterUser = typeof import("./tools/register-user");
+	type Deps = Parameters<RegisterUser["registerUserTool"]>[0];
+	const actual = await importOriginal<RegisterUser>();
+	return {
+		...actual,
+		registerUserTool: (deps: Deps) =>
+			fakeTool.registerUser ?? actual.registerUserTool(deps),
+	};
+});
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -321,6 +339,70 @@ function toolResult(
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	fakeTool.registerUser = null;
+});
+
+describe("Conversation: tool が返す posts", () => {
+	const CARD_TEXT = "予約の内容を確かめてください";
+	const card: ThreadPost = { kind: "markdown", text: CARD_TEXT };
+	const screenshots: ThreadPost = {
+		kind: "screenshots",
+		text: "画面です",
+		images: [{ path: "/", key: "previews/1.png" }],
+	};
+	const postingTool = (): ConversationTool => {
+		let calls = 0;
+		return {
+			name: "register_user",
+			description: "posts を返す fake",
+			inputSchema: { type: "object", properties: {} },
+			async run() {
+				calls++;
+				return {
+					reply: `準備しました ${calls}`,
+					posts: calls === 1 ? [card] : [screenshots],
+				};
+			},
+		};
+	};
+
+	it("posts はモデルに渡さず、turn の順に返す", async () => {
+		const { api, conversation, turn } = setup();
+		fakeTool.registerUser = postingTool();
+		api.respond(
+			toolUse("register_user", {}),
+			toolUse("register_user", {}, "toolu_2"),
+			text("カードを出しました"),
+		);
+		const reply = await conversation().reply(turn(["予約して"]));
+
+		expect(reply.text).toBe("カードを出しました");
+		expect(reply.posts).toEqual([card, screenshots]);
+		expect(reply.toolCalls.map((call) => call.output)).toEqual([
+			{ reply: "準備しました 1" },
+			{ reply: "準備しました 2" },
+		]);
+		expect(
+			[api.requests[1], api.requests[2]].map(
+				(request) => toolResult(request)?.content,
+			),
+		).toEqual([
+			JSON.stringify({ reply: "準備しました 1" }),
+			JSON.stringify({ reply: "準備しました 2" }),
+		]);
+		expect(JSON.stringify(api.requests)).not.toContain(CARD_TEXT);
+	});
+
+	it("返答の生成が失敗しても、実行済みの tool の posts は返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		fakeTool.registerUser = postingTool();
+		api.respond(toolUse("register_user", {}));
+		const reply = await conversation().reply(turn(["予約して"]));
+
+		expect(reply.text).toContain("準備しました 1");
+		expect(reply.posts).toEqual([card]);
+	});
 });
 
 describe("Conversation: 依頼", () => {
@@ -648,6 +730,7 @@ describe("Conversation: 未登録の人", () => {
 		expect(reply).toEqual({
 			text: NOT_REGISTERED_REASON,
 			ephemeral: null,
+			posts: [],
 			toolCalls: [],
 			usage: [
 				{
@@ -1939,6 +2022,7 @@ describe("Conversation: モデル", () => {
 		expect(reply).toEqual({
 			text: MODEL_UNAVAILABLE_REPLY,
 			ephemeral: null,
+			posts: [],
 			toolCalls: [],
 			usage: [],
 		});
@@ -1960,6 +2044,7 @@ describe("Conversation: モデル", () => {
 		expect(reply).toEqual({
 			text: null,
 			ephemeral: null,
+			posts: [],
 			toolCalls: [],
 			usage: [],
 		});

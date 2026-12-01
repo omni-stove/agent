@@ -17,15 +17,12 @@ import type {
 	Env,
 	IssueThreadLink,
 	ThreadGitHubEvent,
+	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
 import { INGRESS_NAME } from "./ingress-name";
 import { migrateThreadSchema, type SqlRun } from "./thread-schema";
-import {
-	type ThreadPost,
-	type ThreadReply,
-	ThreadSession,
-} from "./thread-session";
+import { type ThreadReply, ThreadSession } from "./thread-session";
 
 /** The method the reminders' schedules call. */
 const REMINDER_CALLBACK = "sendReminder";
