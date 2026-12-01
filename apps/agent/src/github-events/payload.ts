@@ -244,7 +244,7 @@ export function parseRunName(
 		: null;
 }
 
-/** The labels that start a tracked workflow, as in NOTES.md, and the workflow each one starts. */
+/** The labels that start a tracked workflow, and the workflow each one starts. */
 const WORKFLOW_LABELS: Record<string, RunWorkflow> = {
 	planning: "planner",
 	bug: "issue-worker",
