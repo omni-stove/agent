@@ -28,6 +28,7 @@ import type {
 	ModelTokens,
 	RequestEventLog,
 	RequestRecord,
+	ThreadPost,
 	ToolContext,
 	UserRegistry,
 } from "../types";
@@ -205,8 +206,8 @@ export interface ToolCallRecord {
 	name: string;
 	input: unknown;
 	/**
-	 * What the tool returned, without its `ephemeral` (see {@link ConversationReply.ephemeral}); `null` if it
-	 * failed.
+	 * What the tool returned, without its `ephemeral` and `posts` (see {@link ConversationReply.ephemeral} and
+	 * {@link ConversationReply.posts}); `null` if it failed.
 	 */
 	output: unknown;
 	/** What the model was told about the failure; `null` if it succeeded. */
@@ -222,6 +223,12 @@ export interface ConversationReply {
 	 * the turn's tools returned as `ephemeral`, joined, and is never given to the model nor posted to the thread.
 	 */
 	ephemeral: string | null;
+	/**
+	 * What to post to the thread after `text` (e.g. a card to press), in the order the turn's tools returned them
+	 * as `posts`; empty if none did. They are never given to the model, and are kept even when the turn ends in a
+	 * fixed reply, since the tools that returned them already ran.
+	 */
+	posts: ThreadPost[];
 	toolCalls: ToolCallRecord[];
 	/**
 	 * The tokens of every Messages API response of the turn, summed per model in the order the models were
@@ -295,9 +302,9 @@ export interface ConversationDeps {
  * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` is kept
- * from the model and returned apart
- * ({@link ConversationReply.ephemeral}).
+ * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` or
+ * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
+ * {@link ConversationReply.posts}).
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -308,8 +315,8 @@ export class Conversation {
 	}
 
 	/**
-	 * Answers one turn. Post `text` to the thread when it is not `null`, and show `ephemeral` to the author of
-	 * the posts alone when it is not `null`.
+	 * Answers one turn. Post `text` to the thread when it is not `null` and then `posts`, and show `ephemeral` to
+	 * the author of the posts alone when it is not `null`.
 	 *
 	 * A refusal by the model, a failure of the Messages API, and a model that does not stop calling tools are
 	 * all turned into a fixed reply rather than thrown, so the thread always hears back.
@@ -319,7 +326,13 @@ export class Conversation {
 	async reply(turn: ConversationTurn): Promise<ConversationReply> {
 		const posts = turn.posts.filter((post) => post.trim() !== "");
 		if (posts.length === 0) {
-			return { text: null, ephemeral: null, toolCalls: [], usage: [] };
+			return {
+				text: null,
+				ephemeral: null,
+				posts: [],
+				toolCalls: [],
+				usage: [],
+			};
 		}
 		const deps = this.#deps;
 		const registered = await checkRegistered(deps.users, turn.user);
@@ -487,10 +500,12 @@ export class Conversation {
 		];
 		const toolCalls: ToolCallRecord[] = [];
 		const ephemerals: string[] = [];
+		const threadPosts: ThreadPost[] = [];
 		const usage = new Map<string, ModelTokens>();
 		const done = (text: string | null): ConversationReply => ({
 			text,
 			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),
+			posts: threadPosts,
 			toolCalls,
 			usage: [...usage.values()],
 		});
@@ -523,11 +538,16 @@ export class Conversation {
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
 			for (const use of uses) {
-				const { call, ephemeral } = await callTool(registry, use, context);
+				const { call, ephemeral, posts } = await callTool(
+					registry,
+					use,
+					context,
+				);
 				toolCalls.push(call);
 				if (ephemeral !== null) {
 					ephemerals.push(ephemeral);
 				}
+				threadPosts.push(...posts);
 				results.push({
 					type: "tool_result",
 					tool_use_id: use.id,
@@ -547,14 +567,19 @@ export class Conversation {
 }
 
 /**
- * Runs the tool `use` calls, and splits a string `ephemeral` off its output: what is shown to the caller alone
- * must not reach the model, which writes to the thread.
+ * Runs the tool `use` calls, and splits a string `ephemeral` and an array `posts` off its output: what is shown
+ * to the caller alone must not reach the model, which writes to the thread, and what the tool posts itself
+ * (e.g. a card) is not the model's to repeat.
  */
 async function callTool(
 	registry: ToolRegistry,
 	use: Anthropic.Messages.ToolUseBlock,
 	context: ToolContext,
-): Promise<{ call: ToolCallRecord; ephemeral: string | null }> {
+): Promise<{
+	call: ToolCallRecord;
+	ephemeral: string | null;
+	posts: ThreadPost[];
+}> {
 	const tool = registry.get(use.name);
 	if (tool === undefined) {
 		return {
@@ -565,15 +590,17 @@ async function callTool(
 				error: `${use.name} はこのターンでは使えません`,
 			},
 			ephemeral: null,
+			posts: [],
 		};
 	}
 	try {
-		const { output, ephemeral } = splitEphemeral(
+		const { output, ephemeral, posts } = splitOutput(
 			await tool.run(use.input, context),
 		);
 		return {
 			call: { name: use.name, input: use.input, output, error: null },
 			ephemeral,
+			posts,
 		};
 	} catch (error) {
 		const { message, expected } = toolErrorMessage(error);
@@ -585,28 +612,35 @@ async function callTool(
 		return {
 			call: { name: use.name, input: use.input, output: null, error: message },
 			ephemeral: null,
+			posts: [],
 		};
 	}
 }
 
-function splitEphemeral(output: unknown): {
+function splitOutput(output: unknown): {
 	output: unknown;
 	ephemeral: string | null;
+	posts: ThreadPost[];
 } {
 	if (
 		typeof output !== "object" ||
 		output === null ||
-		!("ephemeral" in output)
+		Array.isArray(output) ||
+		(!("ephemeral" in output) && !("posts" in output))
 	) {
-		return { output, ephemeral: null };
+		return { output, ephemeral: null, posts: [] };
 	}
-	const { ephemeral, ...rest } = output as { ephemeral: unknown };
+	const { ephemeral, posts, ...rest } = output as {
+		ephemeral?: unknown;
+		posts?: unknown;
+	};
 	return {
 		output: rest,
 		ephemeral:
 			typeof ephemeral === "string" && ephemeral.trim() !== ""
 				? ephemeral
 				: null,
+		posts: Array.isArray(posts) ? (posts as ThreadPost[]) : [],
 	};
 }
 

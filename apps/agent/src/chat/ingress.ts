@@ -1,9 +1,5 @@
 import type { CardElement } from "chat";
-import type {
-	CardRedraw,
-	ThreadPost,
-	ThreadReply,
-} from "../agents/thread-session";
+import type { CardRedraw, ThreadReply } from "../agents/thread-session";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
@@ -12,7 +8,7 @@ import type { DecisionOutcome } from "../decisions/desk";
 import type { PlannerWebhook } from "../planner/types";
 import { handleHandoverAction } from "../progress/actions";
 import { type HandoverActionPayload, handoverCard } from "../progress/card";
-import type { HandoverOutcome, ScreenshotsPost } from "../progress/desk";
+import type { HandoverOutcome } from "../progress/desk";
 import {
 	handleQuestionAction,
 	type QuestionActionEvent,
@@ -24,7 +20,9 @@ import type {
 	ChatUser,
 	IssueThreadLink,
 	Platform,
+	ScreenshotsPost,
 	ThreadGitHubEvent,
+	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -136,7 +134,8 @@ export interface ThreadPoster {
  *
  * - A mention subscribes the thread and is answered as a turn; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
- *   When a turn answered a question in words, the question card is redrawn with the answer. What a turn has for
+ *   When a turn answered a question in words, the question card is redrawn with the answer. What the turn's tools
+ *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton` or `pressHandoverButton` by the
@@ -425,6 +424,7 @@ export class ChatIngress {
 				reply = {
 					text: TURN_FAILED_REPLY,
 					ephemeral: null,
+					posts: [],
 					toolCalls: [],
 					card: null,
 				};
@@ -442,6 +442,8 @@ export class ChatIngress {
 			if (reply.card !== null) {
 				await this.#redraw(thread.id, reply.card);
 			}
+			// Last, so that a chat platform failing on a post does not also leave the question card stale.
+			await this.#publish(thread.id, handle, reply.posts);
 		}
 	}
 

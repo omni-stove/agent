@@ -123,6 +123,7 @@ const idleThread: ThreadHandle = {
 	converse: async () => ({
 		text: null,
 		ephemeral: null,
+		posts: [],
 		toolCalls: [],
 		card: null,
 	}),
@@ -229,7 +230,13 @@ describe("ChatIngress", () => {
 	const reply = (
 		text: string | null,
 		ephemeral: string | null = null,
-	): ConversationReply => ({ text, ephemeral, toolCalls: [], usage: [] });
+	): ConversationReply => ({
+		text,
+		ephemeral,
+		posts: [],
+		toolCalls: [],
+		usage: [],
+	});
 
 	const post = (userId: string, text: string, isMe = false): ChatMessage => ({
 		text,
@@ -319,6 +326,59 @@ describe("ChatIngress", () => {
 		expect(t.posted).toEqual([]);
 	});
 
+	it("tool が返した posts は、返事のあとに順にスレッドへ投稿し、カードはスレッドに覚えさせる", async () => {
+		const sent: { to: string; message: unknown }[] = [];
+		const remembered: { requestId: number; messageId: string }[] = [];
+		const ingress = new ChatIngress({
+			threads: async () => ({
+				...idleThread,
+				converse: async () => ({
+					text: "準備しました",
+					ephemeral: null,
+					posts: [
+						{ kind: "markdown", text: "内容はこちらです" },
+						{ kind: "questions", request, questions: [] },
+					],
+					toolCalls: [],
+					card: null,
+				}),
+				rememberCard: (requestId, messageId) => {
+					remembered.push({ requestId, messageId });
+				},
+			}),
+			poster: () => ({
+				postMessage: async (to, message) => {
+					sent.push({ to, message });
+					return { id: `1700000100.00000${sent.length}` };
+				},
+				editMessage: async () => undefined,
+				openDM: async (userId) => `slack:D${userId}:`,
+			}),
+		});
+		const thread: ChatThread = {
+			id: threadId,
+			post: async (message) => {
+				sent.push({ to: threadId, message });
+			},
+			postEphemeral: async () => null,
+			subscribe: async () => undefined,
+		};
+		await ingress.message(thread, post("U1", "予約して"));
+		expect(sent.map((entry) => entry.to)).toEqual([
+			threadId,
+			threadId,
+			threadId,
+		]);
+		expect(sent.slice(0, 2).map((entry) => entry.message)).toEqual([
+			{ markdown: "準備しました" },
+			{ markdown: "内容はこちらです" },
+		]);
+		expect(sent[2]?.message).not.toHaveProperty("markdown");
+		expect(remembered).toEqual([
+			{ requestId: request.id, messageId: "1700000100.000003" },
+		]);
+	});
+
 	it("カードを書き換えられなくても、返事は投稿してターンを終える", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => undefined);
 		const posted: string[] = [];
@@ -328,6 +388,7 @@ describe("ChatIngress", () => {
 				converse: async () => ({
 					text: "記録しました",
 					ephemeral: null,
+					posts: [],
 					toolCalls: [],
 					card: { messageId: "1700000100.000001", request, questions: [] },
 				}),

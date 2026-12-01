@@ -21,10 +21,11 @@ import type {
 	Env,
 	IssueThreadLink,
 	ThreadGitHubEvent,
+	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
 import { ThreadAgent } from "./thread";
-import type { ThreadPost, ThreadReply } from "./thread-session";
+import type { ThreadReply } from "./thread-session";
 
 /** How long the Chat SDK waits for a pause in a user's posts before answering them together. */
 const BURST_DEBOUNCE_MS = 1500;

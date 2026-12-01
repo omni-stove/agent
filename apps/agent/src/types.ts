@@ -884,6 +884,35 @@ export interface HandoverRecord {
 	completedAt: number | null;
 }
 
+/** A message with screenshots stored in the `SNAPSHOTS` bucket, as `ProgressPost` and {@link ThreadPost} carry it. */
+export interface ScreenshotsPost {
+	kind: "screenshots";
+	text: string;
+	/** `key` is each image's key in the `SNAPSHOTS` bucket, and `path` the page it shows on the site that was shot. */
+	images: { path: string; key: string }[];
+}
+
+/**
+ * Something to post to the thread, as plain data so that it can cross the sub-agent RPC boundary. The thread's
+ * notifications return these, and so may a conversation's tools (as `posts` in their output).
+ *
+ * - `markdown`: a message in Markdown.
+ * - `questions`: the question card of `request` (build it with `questionCard(request, questions)`); remember the
+ *   posted message with `ThreadSession.rememberCard`.
+ * - `decision`: the card of a `needs_decision` (build it with `decisionCard(decision)`); remember the posted
+ *   message with `ThreadSession.rememberDecisionCard`.
+ * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover)`); remember
+ *   the posted message with `ThreadSession.rememberHandoverCard`.
+ * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
+ *   attached (see {@link ScreenshotsPost}).
+ */
+export type ThreadPost =
+	| { kind: "markdown"; text: string }
+	| { kind: "questions"; request: RequestRecord; questions: QuestionRecord[] }
+	| { kind: "decision"; decision: DecisionRecord }
+	| { kind: "handover"; handover: HandoverRecord }
+	| ScreenshotsPost;
+
 /** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */
 export type IssueWorkerDecision = NonNullable<
 	IssueWorkerResult["needs_decision"]

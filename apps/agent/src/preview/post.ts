@@ -1,4 +1,4 @@
-import type { ScreenshotsPost } from "../progress/desk";
+import type { ScreenshotsPost } from "../types";
 import {
 	MAX_PREVIEW_SHOTS,
 	type PreviewBrowser,
