@@ -15,7 +15,6 @@ import {
 import { ChatIngress } from "./chat/ingress";
 import type { MessagesClient } from "./conversation/conversation";
 import { fakeD1 } from "./d1.test-helper";
-import { estimateCostUsd } from "./metrics/pricing";
 import { GitHubClient } from "./github/client";
 import {
 	API_URL,
@@ -26,6 +25,7 @@ import { parentIssueBody } from "./github/parent-issue";
 import { googleCredentialsFor } from "./google/credentials";
 import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
 import { googleFileWriterFor } from "./google/writer";
+import { estimateCostUsd } from "./metrics/pricing";
 import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import {

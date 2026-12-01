@@ -264,8 +264,7 @@ export class ThreadSession {
 		}
 		try {
 			const { repo, issueNumber } = target();
-			const ledger =
-				this.#deps.usageLedger ?? usageLedgerFor(this.#deps.env);
+			const ledger = this.#deps.usageLedger ?? usageLedgerFor(this.#deps.env);
 			await Promise.all(
 				usage.map((tokens) =>
 					ledger.record({
