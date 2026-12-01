@@ -117,6 +117,10 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 		section: "settings",
 		line: "freee のアカウントとの連携（「freee と連携して」）",
 	},
+	read_slack_thread: {
+		section: "documents",
+		line: "Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
+	},
 	show_help: null,
 };
 

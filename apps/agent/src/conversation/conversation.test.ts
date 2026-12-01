@@ -21,6 +21,7 @@ import {
 	twoQuestions,
 } from "../questions/thread.test-helper";
 import { D1ReferenceLedger, type SnapshotBucket } from "../references/ledger";
+import type { SlackThreadReader } from "../references/slack";
 import {
 	ReferenceReadError,
 	type ReferenceReader,
@@ -2535,5 +2536,54 @@ describe("Conversation: 店探し", () => {
 					"ホットペッパーの設定がないため、店を探せません。管理者にホットペッパーグルメ Webサービスの API キーの設定を頼んでください",
 			},
 		]);
+	});
+});
+
+describe("Conversation: Slack のスレッドを読む", () => {
+	const link = "https://acme.slack.com/archives/C0OPS/p1796097828668539";
+	const slackThreads: SlackThreadReader = {
+		async readThread() {
+			return {
+				channel: { id: "C0OPS", name: "ops" },
+				threadTs: "1796097828.668539",
+				linkedTs: "1796097828.668539",
+				messages: [
+					{ ts: "1796097828.668539", user: "U0BOB", text: "ログインが落ちる" },
+				],
+				truncated: false,
+			};
+		},
+	};
+
+	it("Slack のユーザーには read_slack_thread を渡し、読んだ投稿を model に返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("read_slack_thread", { url: link }), text("…"));
+		const reply = await conversation({ slackThreads }).reply(
+			turn([`${link} これ対応済み？`]),
+		);
+		expect(toolNames(api.requests[0])).toContain("read_slack_thread");
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "read_slack_thread",
+			error: null,
+			output: {
+				channel: { id: "C0OPS", name: "ops" },
+				messages: [
+					{
+						ts: "1796097828.668539",
+						user: "U0BOB",
+						text: "ログインが落ちる",
+						linked: true,
+					},
+				],
+				truncated: false,
+			},
+		});
+	});
+
+	it("reader が無ければ read_slack_thread を渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation().reply(turn([`${link} これ対応済み？`]));
+		expect(toolNames(api.requests[0])).not.toContain("read_slack_thread");
 	});
 });

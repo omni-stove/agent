@@ -14,6 +14,7 @@ import {
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
 import type { ThreadStore } from "../questions/store";
+import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
 import { ToolRegistry } from "../tools";
@@ -74,6 +75,7 @@ import {
 	prepareBookingTool,
 } from "./tools/prepare-booking";
 import { proposePlanTool } from "./tools/propose-plan";
+import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { registerUserTool } from "./tools/register-user";
 import { removeReferenceTool } from "./tools/remove-reference";
@@ -134,6 +136,7 @@ export type ConversationToolName =
 	| "cancel_booking"
 	| "search_hotels"
 	| "search_restaurants"
+	| "read_slack_thread"
 	| "show_help";
 
 /**
@@ -364,6 +367,11 @@ export interface ConversationDeps {
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
+	 * Reads a Slack thread from a message link for the model itself (`read_slack_thread`). Without it, or when the
+	 * turn's user is not on Slack, the tool is not offered.
+	 */
+	slackThreads?: SlackThreadReader;
+	/**
 	 * D1's `issue_links`: finds the request an issue belongs to, for `amend_issue`, and forgets the manual issues
 	 * `replan` withdraws.
 	 */
@@ -426,7 +434,7 @@ export interface ConversationDeps {
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
- * 楽天トラベル, or post what it can do.
+ * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
  *
  * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
  * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
@@ -484,6 +492,9 @@ export class Conversation {
 		const hidden = new Set<ConversationToolName>([
 			...(deps.bookings === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
+			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
+				? (["read_slack_thread"] as const)
+				: []),
 		]);
 		// Anyone who can post in the workspace, Slack Connect guests included, reaches here; answering an
 		// unregistered user with the model would hand them a free chatbot on this deployment's API key.
@@ -671,6 +682,9 @@ export class Conversation {
 				gourmet: deps.restaurants,
 			}),
 		);
+		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
+			offer(readSlackThreadTool({ reader: deps.slackThreads }));
+		}
 		offer(showHelpTool({ user, channel, hidden }));
 		const bookings: BookingRecord[] =
 			deps.bookings !== undefined

@@ -87,6 +87,10 @@ import { ThreadStore } from "../questions/store";
 import { rakutenTravelFrom } from "../rakuten/travel";
 import { D1ReferenceLedger } from "../references/ledger";
 import { referenceReaderFor } from "../references/reader";
+import {
+	SlackReferenceReader,
+	type SlackThreadReader,
+} from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
 	type ReminderCard,
@@ -167,6 +171,8 @@ export interface ThreadSessionDeps {
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
+	/** Reads Slack threads for `read_slack_thread`; defaults to the bot's `SLACK_BOT_TOKEN`. */
+	slackThreads?: SlackThreadReader;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
 	notionWriter?: NotionPageWriter;
 	/**
@@ -324,6 +330,11 @@ export class ThreadSession {
 						now: this.#deps.now,
 					}),
 			},
+			slackThreads:
+				this.#deps.slackThreads ??
+				new SlackReferenceReader({
+					botToken: this.#deps.env.SLACK_BOT_TOKEN ?? "",
+				}),
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
