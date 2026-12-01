@@ -287,7 +287,9 @@ describe("formatMetrics", () => {
 		expect(text).toMatch(
 			/\| omni-stove\/agent#10 +\| 0 +\| 完了 +\| +\$0\.6300\+ \| +\$0\.0300 \| +\$0\.1000 \| +\$0\.5000 \| +1 \| +2 \| +1 \| +1 \| +1 \| +1h 0m \|/,
 		);
-		expect(text).toMatch(/\| omni-stove\/agent（Issue 無し） +\| 100 +\| 取り消し +\|/);
+		expect(text).toMatch(
+			/\| omni-stove\/agent（Issue 無し） +\| 100 +\| 取り消し +\|/,
+		);
 		expect(text).toMatch(/\| 完了までの時間 +\| +1h 0m \| +1h 0m \|/);
 		expect(text).toContain("依頼: 3 件（完了 1・取り消し 1・進行中 1）");
 		expect(text).toContain("1依頼あたりの平均コスト: $0.2500");
@@ -329,7 +331,14 @@ describe("parseMetricsArgs", () => {
 	it("reads the target, the days of the period inclusively and --json", () => {
 		expect(
 			parseMetricsArgs(
-				["--remote", "--since", "2026-11-01", "--until", "2026-11-30", "--json"],
+				[
+					"--remote",
+					"--since",
+					"2026-11-01",
+					"--until",
+					"2026-11-30",
+					"--json",
+				],
 				now,
 			),
 		).toEqual({

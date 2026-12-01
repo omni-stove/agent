@@ -46,6 +46,8 @@ export interface EventRow {
 	repo: string;
 	issue_number: number | null;
 	kind: string;
+	/** The child issue the event was about (`detail.child_issue_number`), if it names one. */
+	child_issue_number?: number | null;
 	recorded_at: number;
 }
 
@@ -163,7 +165,7 @@ export function metricsQueries(
 	}
 	return {
 		usage: `SELECT source, thread_id, repo, issue_number, cost_usd, recorded_at FROM llm_usage WHERE recorded_at < ${until} ORDER BY recorded_at, id`,
-		events: `SELECT thread_id, repo, issue_number, kind, recorded_at FROM request_events WHERE recorded_at < ${until} ORDER BY recorded_at, id`,
+		events: `SELECT thread_id, repo, issue_number, kind, json_extract(detail, '$.child_issue_number') AS child_issue_number, recorded_at FROM request_events WHERE recorded_at < ${until} ORDER BY recorded_at, id`,
 		links:
 			"SELECT repo, issue_number, parent_issue_number, thread_id FROM issue_links",
 		threads:
@@ -202,16 +204,25 @@ export function aggregateMetrics(
 ): { requests: RequestMetrics[]; summary: MetricsSummary } {
 	const parentOf = new Map<string, number>();
 	const threadOf = new Map<string, string>();
+	// `issue_links` rows are deleted by a replan, so the events that name a child issue keep the mapping.
+	for (const event of rows.events) {
+		if (
+			event.issue_number !== null &&
+			typeof event.child_issue_number === "number"
+		) {
+			parentOf.set(
+				issueKey(event.repo, event.child_issue_number),
+				event.issue_number,
+			);
+		}
+	}
 	for (const link of rows.links) {
 		parentOf.set(
 			issueKey(link.repo, link.issue_number),
 			link.parent_issue_number,
 		);
 		threadOf.set(issueKey(link.repo, link.issue_number), link.thread_id);
-		threadOf.set(
-			issueKey(link.repo, link.parent_issue_number),
-			link.thread_id,
-		);
+		threadOf.set(issueKey(link.repo, link.parent_issue_number), link.thread_id);
 	}
 	// `threads` keeps only a thread's latest request, so the events and turns that name an issue fill in the rest.
 	for (const thread of rows.threads) {
@@ -843,6 +854,10 @@ export function checkRows(
 			repo: text(row, "repo", false) as string,
 			issue_number: number(row, "issue_number", true),
 			kind: text(row, "kind", false) as string,
+			child_issue_number:
+				row.child_issue_number === undefined
+					? null
+					: number(row, "child_issue_number", true),
 			recorded_at: number(row, "recorded_at", false) as number,
 		})),
 		links: raw.links.map((row) => ({
