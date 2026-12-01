@@ -265,6 +265,11 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			)
 		)`,
 	],
+	[
+		// The request still open when the post was made, which the post belongs to (an answer to its question, a
+		// word about it); NULL for a post made while no request was open.
+		"ALTER TABLE exchanges ADD COLUMN request_id INTEGER",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -301,7 +306,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   paths) and its latest preview deployment (`sha` and `environment_url`); either is NULL until it arrives.
  * - `preview_shots`: the commits of each pull request whose preview has been shot, one per commit.
  * - `exchanges`: the thread's posts answered by the conversation and the agent's replies to them, in order —
- *   who wrote each (`role` `user` with the author, or `agent`), its text and when.
+ *   who wrote each (`role` `user` with the author, or `agent`), its text and when, and the request open at the time
+ *   (`request_id`) if any.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

@@ -726,7 +726,8 @@ function replyText(response: Anthropic.Messages.Message): string | null {
 
 /**
  * Returns the posts of `turn`'s author in its history made after `request` (all of them when there is none),
- * oldest first: what led up to a request filed in this turn, such as the ask a 「それで作って」 continues.
+ * oldest first, except those tied to a request that was open when they were made (answers to it, words about it):
+ * what led up to a request filed in this turn, such as the ask a 「それで作って」 continues.
  */
 function earlierPosts(
 	turn: ConversationTurn,
@@ -736,6 +737,7 @@ function earlierPosts(
 	return (turn.history ?? []).flatMap((entry) =>
 		entry.role === "user" &&
 		entry.at > since &&
+		(entry.requestId ?? null) === null &&
 		entry.user.platform === turn.user.platform &&
 		entry.user.userId === turn.user.userId
 			? [entry.text]

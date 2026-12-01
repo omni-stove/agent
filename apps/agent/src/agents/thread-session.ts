@@ -176,6 +176,13 @@ export class ThreadSession {
 		// The turn's exchanges are stamped with its start, so that a request filed during the turn is newer than
 		// the posts that led to it.
 		const startedAt = (this.#deps.now ?? Date.now)();
+		// Read before the turn: a request filed by this turn must not claim the posts that led to it.
+		const before = this.#store.latestRequest();
+		const openRequestId =
+			before !== null &&
+			(before.status === "planning" || before.status === "waiting")
+				? before.id
+				: null;
 		const desk = this.#desk();
 		const decisionDesk = this.#decisionDesk();
 		const channels = this.#deps.channels ?? bundledChannelResolver();
@@ -227,7 +234,10 @@ export class ThreadSession {
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 		}).reply({ ...turn, history: this.#history.recent(HISTORY_LENGTH) });
-		this.#history.record(turn.user, turn.posts, reply.text, startedAt);
+		this.#history.record(turn.user, turn.posts, reply.text,
+			startedAt,
+			openRequestId,
+		);
 		await this.#recordUsage(usage, () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
 			const request = this.#store.latestRequest();

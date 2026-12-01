@@ -3,7 +3,14 @@ import type { ChatUser, Platform } from "../types";
 
 /** One earlier exchange of a thread: a user's post, or the agent's reply posted to the thread. */
 export type HistoryEntry =
-	| { role: "user"; user: ChatUser; text: string; at: number }
+	| {
+			role: "user";
+			user: ChatUser;
+			text: string;
+			at: number;
+			/** The request that was open when the post was made, or `null`/absent when none was. */
+			requestId?: number | null;
+	  }
 	| { role: "agent"; text: string; at: number };
 
 // A long post (a pasted log) would otherwise be resent in full on every later turn.
@@ -41,18 +48,20 @@ export class ThreadHistory {
 	/**
 	 * Appends a turn: `posts` by `user`, oldest first, then the agent's `reply` when it is not `null`. Blank texts
 	 * are skipped and long ones cut to {@link MAX_TEXT_LENGTH} characters. `at` stamps them; it defaults to now.
+	 * `requestId` is the request open during the turn, which the posts are tied to; `null` when none was.
 	 */
 	record(
 		user: ChatUser,
 		posts: readonly string[],
 		reply: string | null,
 		at: number = this.#now(),
+		requestId: number | null = null,
 	): void {
 		for (const post of posts) {
-			this.#insert("user", user, post, at);
+			this.#insert("user", user, post, at, requestId);
 		}
 		if (reply !== null) {
-			this.#insert("agent", null, reply, at);
+			this.#insert("agent", null, reply, at, null);
 		}
 	}
 
@@ -61,13 +70,14 @@ export class ThreadHistory {
 		user: ChatUser | null,
 		text: string,
 		at: number,
+		requestId: number | null,
 	): void {
 		const trimmed = text.trim();
 		if (trimmed === "") {
 			return;
 		}
 		this.#run(
-			"INSERT INTO exchanges (role, platform, user_id, text, at) VALUES (?, ?, ?, ?, ?)",
+			"INSERT INTO exchanges (role, platform, user_id, text, at, request_id) VALUES (?, ?, ?, ?, ?, ?)",
 			role,
 			user?.platform ?? null,
 			user?.userId ?? null,
@@ -75,6 +85,7 @@ export class ThreadHistory {
 				? `${trimmed.slice(0, MAX_TEXT_LENGTH)}…`
 				: trimmed,
 			at,
+			requestId,
 		);
 	}
 }
@@ -90,5 +101,6 @@ function toEntry(row: Record<string, SqlValue>): HistoryEntry {
 		user: { platform: row.platform as Platform, userId: String(row.user_id) },
 		text,
 		at,
+		requestId: row.request_id === null ? null : Number(row.request_id),
 	};
 }
