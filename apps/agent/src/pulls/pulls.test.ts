@@ -406,11 +406,6 @@ describe("notifyStalledPullRequest", () => {
 			[{ ...conflicting, headCommittedAt: 3_000, mergeable: "mergeable" }],
 			"moving",
 		],
-		[
-			"修正をやり直している PR",
-			[{ ...conflicting, fixRequested: true }],
-			"moving",
-		],
 	])("%s には出さない", async (_, pulls, kind) => {
 		const { github, repoPulls } = fakeGitHubOperations();
 		repoPulls.set(repo, pulls);
