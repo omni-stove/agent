@@ -473,6 +473,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			githubFor: () => client,
 			keys: localKeys(ACTIONS_KEY),
 			google: { fetch: sources.fetch },
+			slackTeam: async () => "T0ACME",
 		},
 	);
 
@@ -540,6 +541,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			new URLSearchParams({
 				payload: JSON.stringify({
 					type: "block_actions",
+					team: { id: "T0ACME" },
 					user: { id: user },
 					channel: { id: CHANNEL },
 					message: { ts: messageId, thread_ts: THREAD_TS },
@@ -1998,6 +2000,49 @@ describe("Slack の受け口", () => {
 		expect(res.status).toBe(401);
 		expect(forwarded).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		[
+			"別のワークスペースのイベント",
+			JSON.stringify({
+				type: "event_callback",
+				team_id: "T0OTHER",
+				event_id: "Ev9999",
+				event: {
+					type: "app_mention",
+					user: "U0X",
+					text: "hi",
+					channel: "C0X",
+					ts: "1.1",
+				},
+			}),
+			"application/json",
+		],
+		[
+			"ワークスペースの無いイベント",
+			JSON.stringify({ type: "event_callback", event_id: "Ev9998", event: {} }),
+			"application/json",
+		],
+		[
+			"別のワークスペースのボタン",
+			new URLSearchParams({
+				payload: JSON.stringify({
+					type: "block_actions",
+					team: { id: "T0OTHER" },
+				}),
+			}).toString(),
+			"application/x-www-form-urlencoded",
+		],
+	])(
+		"署名が正しくても%sは 403 を返し、Agent に渡さない",
+		async (_, body, type) => {
+			const t = setup([]);
+			const forwarded = vi.spyOn(t.slack, "fetch");
+			const res = await t.slackRequest(body, type);
+			expect(res.status).toBe(403);
+			expect(forwarded).not.toHaveBeenCalled();
+		},
+	);
 
 	it("署名の無い要求は 401 を返す", async () => {
 		const t = setup([]);

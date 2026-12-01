@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import { verifySlackSignature } from "./chat/slack-signature";
+import { botTeamId, slackRequestTeam } from "./chat/slack-team";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
@@ -59,6 +60,8 @@ export interface AppDeps {
 	google?: GoogleOAuthDeps;
 	/** What the freee linking routes reach. Defaults to freee's token endpoint and API, and the clock. */
 	freee?: FreeeOAuthDeps;
+	/** Returns the workspace ID `SLACK_BOT_TOKEN` belongs to. Defaults to Slack's `auth.test` ({@link botTeamId}). */
+	slackTeam?: (env: Env) => Promise<string>;
 }
 
 /**
@@ -66,7 +69,8 @@ export interface AppDeps {
  *
  * - `GET /`: the ingress Agent's {@link AgentStatus}; 200 when ready, 503 when a secret is missing or the
  *   Agent does not answer.
- * - `POST /webhooks/slack`: Slack's Events API and Interactivity, passed to the ingress Agent.
+ * - `POST /webhooks/slack`: Slack's Events API and Interactivity, passed to the ingress Agent when signed with
+ *   `SLACK_SIGNING_SECRET` and sent from the workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise).
  * - `GET /api/planner/references[/{id}]` ({@link plannerApi}) and `POST /webhooks/planner`
  *   ({@link plannerWebhook}), whose results go to the ingress Agent.
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
@@ -117,6 +121,30 @@ export function createApp(
 		});
 		if (!verified) {
 			return c.json({ error: "missing or invalid X-Slack-Signature" }, 401);
+		}
+		// The signature only proves the request came through this Slack app: were the app ever distributed to
+		// another workspace, that workspace's members would get answers built from this one's data.
+		const team = slackRequestTeam(body, c.req.header("Content-Type"));
+		if (team.kind !== "verification") {
+			let expected: string;
+			try {
+				expected = await (deps.slackTeam ?? defaultSlackTeam)(c.env);
+			} catch (error) {
+				console.error(
+					"the bot token's workspace could not be looked up",
+					error,
+				);
+				return c.json(
+					{ error: "the Slack workspace could not be checked" },
+					500,
+				);
+			}
+			if (team.kind !== "team" || team.teamId !== expected) {
+				console.warn(
+					`refused a Slack request from workspace ${team.kind === "team" ? team.teamId : "(none)"}`,
+				);
+				return c.json({ error: "this workspace is not served" }, 403);
+			}
 		}
 		// The body was consumed above, so the adapter gets a copy with the same bytes and headers.
 		const forwarded = new Request(c.req.url, {
@@ -176,4 +204,8 @@ export function createApp(
 	app.route("/", bookingScreenshotRoutes());
 
 	return app;
+}
+
+function defaultSlackTeam(env: Env): Promise<string> {
+	return botTeamId(env.SLACK_BOT_TOKEN);
 }
