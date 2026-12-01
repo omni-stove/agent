@@ -42,6 +42,10 @@ describe("issue-worker-result.schema.json", () => {
 				needs_decision: { ...decision, recommended: undefined },
 			},
 		],
+		[
+			"preview で撮る画面を挙げた",
+			{ ...worked, preview_paths: ["/settings", "/orders?status=open"] },
+		],
 	])("%s結果を通す", (_, result) => {
 		expect(errorsOf(issueWorkerSchema, result)).toEqual([]);
 	});
@@ -71,6 +75,14 @@ describe("issue-worker-result.schema.json", () => {
 				...worked,
 				needs_decision: { ...decision, resume_label: "implementation" },
 			},
+		],
+		[
+			"/ で始まらない画面の path を持つ",
+			{ ...worked, preview_paths: ["settings"] },
+		],
+		[
+			"撮る画面を6つ以上挙げた",
+			{ ...worked, preview_paths: ["/1", "/2", "/3", "/4", "/5", "/6"] },
 		],
 	])("%s結果は拒む", (_, result) => {
 		expect(errorsOf(issueWorkerSchema, result).length).toBeGreaterThan(0);

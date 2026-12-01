@@ -13,6 +13,7 @@ import type {
 	GitHubEventReceiver,
 	IssueRef,
 	IssueThreadLink,
+	PullRequestRef,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
 } from "../types";
@@ -31,6 +32,8 @@ let events: { issue: IssueThreadLink; event: ThreadGitHubEvent }[];
 let results: { issue: IssueThreadLink; envelope: WorkflowResultEnvelope }[];
 let receiver: GitHubEventReceiver;
 let closing: Record<number, IssueRef[]>;
+/** The open PRs whose head is each commit, keyed by its SHA. */
+let commitPulls: Record<string, PullRequestRef[]>;
 let github: AppGitHub;
 let deliveries: number;
 
@@ -66,8 +69,10 @@ beforeEach(() => {
 		},
 	};
 	closing = {};
+	commitPulls = {};
 	github = {
 		listClosingIssues: async ({ pull }) => closing[pull] ?? [],
+		pullRequestsOfCommit: async (_repo, sha) => commitPulls[sha] ?? [],
 		appBotLogin: async () => BOT,
 	};
 });
@@ -153,6 +158,20 @@ function comment(input: {
 			body: input.body,
 			user: { login: "github-actions[bot]", type: input.userType ?? "Bot" },
 		},
+		repository: REPO,
+	};
+}
+
+/** A `deployment_status` payload of a successful preview deployment of commit `sha`. */
+function deploymentStatus(sha: string) {
+	return {
+		action: "created",
+		deployment_status: {
+			state: "success",
+			environment: "Preview",
+			environment_url: "https://pr-7.preview.example.com",
+		},
+		deployment: { sha, environment: "Preview" },
 		repository: REPO,
 	};
 }
@@ -477,6 +496,74 @@ describe("POST /webhooks/github", () => {
 		expect(await (await post("pull_request", pull(true))).json()).toEqual({
 			status: "ignored",
 		});
+		expect(events).toEqual([]);
+	});
+
+	it("preview の deployment_status は、その commit を head に持つ PR が閉じる Issue ごとに preview_ready として渡す", async () => {
+		const sha = "a".repeat(40);
+		commitPulls[sha] = [
+			{
+				repo: "omni-stove/agent",
+				number: 7,
+				url: "https://github.com/omni-stove/agent/pull/7",
+			},
+		];
+		closing[7] = [
+			{
+				repo: "omni-stove/agent",
+				number: 4,
+				url: "https://github.com/omni-stove/agent/issues/4",
+			},
+			{
+				repo: "omni-stove/agent",
+				number: 99,
+				url: "https://github.com/omni-stove/agent/issues/99",
+			},
+		];
+		const res = await post("deployment_status", deploymentStatus(sha), {
+			delivery: "d-preview",
+		});
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events).toEqual([
+			{
+				issue: child,
+				event: {
+					kind: "preview_ready",
+					deliveryId: "d-preview",
+					repo: "omni-stove/agent",
+					issueNumber: 4,
+					prNumber: 7,
+					prUrl: "https://github.com/omni-stove/agent/pull/7",
+					sha,
+					environmentUrl: "https://pr-7.preview.example.com/",
+				},
+			},
+		]);
+	});
+
+	it("本番や失敗の deployment_status、スレッドのある Issue を閉じる PR が無い commit は無視する", async () => {
+		const sha = "b".repeat(40);
+		const production = deploymentStatus(sha);
+		production.deployment.environment = "Production";
+		const failed = deploymentStatus(sha);
+		failed.deployment_status.state = "failure";
+		for (const payload of [production, failed, deploymentStatus(sha)]) {
+			expect(await (await post("deployment_status", payload)).json()).toEqual({
+				status: "ignored",
+			});
+		}
+		expect(events).toEqual([]);
+	});
+
+	it("deployment の PR を GitHub で引けなければ 500 を返す", async () => {
+		github.pullRequestsOfCommit = async () => {
+			throw new Error("GitHub is down");
+		};
+		const res = await post(
+			"deployment_status",
+			deploymentStatus("c".repeat(40)),
+		);
+		expect(res.status).toBe(500);
 		expect(events).toEqual([]);
 	});
 
