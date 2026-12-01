@@ -1,3 +1,11 @@
+import {
+	isNotionUrl,
+	NotionApi,
+	NotionApiError,
+	NotionInvalidResponseError,
+	NotionUnreachableError,
+	notionIdFromUrl,
+} from "../notion/api";
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
@@ -5,19 +13,11 @@ import {
 	type SourceReader,
 } from "./types";
 
-const NOTION_API = "https://api.notion.com/v1/";
-// `POST /v1/databases/{id}/query` and the schema in `GET /v1/databases/{id}` only exist up to this version;
-// later versions move both to data sources.
-const NOTION_VERSION = "2022-06-28";
 // A page or database larger than this is cut off rather than read in full: the planner reads the whole
 // original, and a wiki-sized page would crowd out the code it has to read.
 const MAX_BLOCKS = 2000;
 const MAX_ROWS = 500;
 const PAGE_SIZE = 100;
-const ID_AT_END =
-	/([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
-const ID_ONLY =
-	/^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 // These blocks' children are another page or database, which is a material of its own and is read from its
 // own link; following them would read a whole page tree.
 const SEPARATE_BLOCK_TYPES = new Set(["child_page", "child_database"]);
@@ -49,26 +49,6 @@ interface NotionList<T> {
 	next_cursor: string | null;
 }
 
-interface NotionError {
-	object: "error";
-	status: number;
-	code: string;
-	message?: string;
-}
-
-/** A Notion API call that failed with Notion's error object, kept so the caller can choose what to try next. */
-class NotionApiError extends Error {
-	override readonly name = "NotionApiError";
-	readonly status: number;
-	readonly code: string;
-
-	constructor(status: number, code: string, message: string) {
-		super(message);
-		this.status = status;
-		this.code = code;
-	}
-}
-
 /**
  * Reads a Notion page or database from its link (`https://www.notion.so/...` or
  * `https://<workspace>.notion.site/...`) with the internal integration's token.
@@ -81,7 +61,7 @@ class NotionApiError extends Error {
 export class NotionReferenceReader implements SourceReader {
 	readonly sourceName = "Notion のページ";
 	readonly #token: string;
-	readonly #fetch: typeof fetch;
+	readonly #api: NotionApi;
 
 	/**
 	 * @param deps `token` is `NOTION_TOKEN`; empty or unset, links are still taken and refused as not set up.
@@ -89,7 +69,7 @@ export class NotionReferenceReader implements SourceReader {
 	 */
 	constructor(deps: { token: string | undefined; fetch?: typeof fetch }) {
 		this.#token = deps.token?.trim() ?? "";
-		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#api = new NotionApi({ token: this.#token, fetch: deps.fetch });
 	}
 
 	/** Returns whether `url` is on Notion's hosts, so that a link without an ID is refused with a reason. */
@@ -110,7 +90,7 @@ export class NotionReferenceReader implements SourceReader {
 		}
 		let page: NotionObject;
 		try {
-			page = await this.#call<NotionObject>("GET", `pages/${id}`);
+			page = await this.#api.call<NotionObject>("GET", `pages/${id}`);
 		} catch (error) {
 			if (isMissing(error)) {
 				return this.#readDatabase(url.trim(), id);
@@ -134,7 +114,7 @@ export class NotionReferenceReader implements SourceReader {
 	async #readDatabase(url: string, id: string): Promise<ReferenceSnapshot> {
 		let database: NotionObject;
 		try {
-			database = await this.#call<NotionObject>("GET", `databases/${id}`);
+			database = await this.#api.call<NotionObject>("GET", `databases/${id}`);
 		} catch (error) {
 			if (isMissing(error)) {
 				throw new ReferenceReadError(NOT_SHARED);
@@ -149,7 +129,7 @@ export class NotionReferenceReader implements SourceReader {
 				if (cursor !== null) {
 					query.start_cursor = cursor;
 				}
-				const list = await this.#call<NotionList<NotionObject>>(
+				const list = await this.#api.call<NotionList<NotionObject>>(
 					"POST",
 					`databases/${database.id}/query`,
 					query,
@@ -189,7 +169,7 @@ export class NotionReferenceReader implements SourceReader {
 			}
 			let list: NotionList<NotionBlock>;
 			try {
-				list = await this.#call<NotionList<NotionBlock>>(
+				list = await this.#api.call<NotionList<NotionBlock>>(
 					"GET",
 					`blocks/${blockId}/children?${query}`,
 				);
@@ -224,65 +204,11 @@ export class NotionReferenceReader implements SourceReader {
 		return blocks;
 	}
 
-	/**
-	 * @throws {NotionApiError} When Notion answers with its error object.
-	 * @throws {ReferenceReadError} When Notion cannot be reached or does not answer with JSON.
-	 */
-	async #call<T>(
-		method: "GET" | "POST",
-		path: string,
-		body?: unknown,
-	): Promise<T> {
-		const endpoint = path.split("?", 1)[0];
-		const init: RequestInit = {
-			method,
-			headers: {
-				Authorization: `Bearer ${this.#token}`,
-				"Notion-Version": NOTION_VERSION,
-				"Content-Type": "application/json",
-			},
-		};
-		if (body !== undefined) {
-			init.body = JSON.stringify(body);
-		}
-		let response: Response;
-		try {
-			response = await this.#fetch(`${NOTION_API}${path}`, init);
-		} catch (error) {
-			console.error(`Notion ${method} ${endpoint} could not be called`, error);
-			throw new ReferenceReadError(
-				"Notion に接続できませんでした。しばらくしてからやり直してください",
-			);
-		}
-		if (response.status === 429) {
-			throw new NotionApiError(429, "rate_limited", RATE_LIMITED);
-		}
-		let json: T | NotionError;
-		try {
-			json = (await response.json()) as T | NotionError;
-		} catch {
-			console.error(
-				`Notion ${method} ${endpoint} answered ${response.status} without JSON`,
-			);
-			throw new ReferenceReadError(
-				`Notion の API が応答しませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
-		}
-		if (!response.ok) {
-			const error = json as Partial<NotionError>;
-			const code = error.code ?? "unknown_error";
-			console.warn(
-				`Notion ${method} ${endpoint} failed: ${response.status} ${code} ${error.message ?? ""}`,
-			);
-			throw new NotionApiError(response.status, code, error.message ?? code);
-		}
-		return json as T;
-	}
 }
 
 /**
- * Returns the ID of the page or database a Notion link points to, as a hyphenated lowercase UUID: the 32 hex
- * digits (or UUID) at the end of the path, or those in `?p=`, which names the page opened over another one.
+ * Returns the ID of the page or database a Notion link points to, as a hyphenated lowercase UUID (see
+ * {@link notionIdFromUrl}).
  *
  * @throws {ReferenceReadError} If `url` is not a Notion link with an ID.
  */
@@ -293,27 +219,13 @@ export function parseNotionUrl(url: string): string {
 	} catch {
 		throw new ReferenceReadError(`${url} は URL として読めません`);
 	}
-	const peeked = parsed.searchParams.get("p");
-	const match =
-		peeked !== null && ID_ONLY.test(peeked)
-			? ID_ONLY.exec(peeked)
-			: ID_AT_END.exec(parsed.pathname);
-	if (!isNotionUrl(parsed) || match === null) {
+	const id = notionIdFromUrl(parsed);
+	if (id === null) {
 		throw new ReferenceReadError(
 			"Notion のページのリンク（ページの「リンクをコピー」で取れるもの）を渡してください",
 		);
 	}
-	const hex = match[1].replaceAll("-", "").toLowerCase();
-	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-function isNotionUrl(url: URL): boolean {
-	return (
-		url.protocol === "https:" &&
-		(url.hostname === "www.notion.so" ||
-			url.hostname === "notion.so" ||
-			url.hostname.endsWith(".notion.site"))
-	);
+	return id;
 }
 
 function isMissing(error: unknown): boolean {
@@ -330,6 +242,16 @@ function hasOwnChildren(block: NotionBlock): boolean {
 }
 
 function toReadError(error: unknown): unknown {
+	if (error instanceof NotionUnreachableError) {
+		return new ReferenceReadError(
+			"Notion に接続できませんでした。しばらくしてからやり直してください",
+		);
+	}
+	if (error instanceof NotionInvalidResponseError) {
+		return new ReferenceReadError(
+			`Notion の API が応答しませんでした（${error.status}）。しばらくしてからやり直してください`,
+		);
+	}
 	if (!(error instanceof NotionApiError)) {
 		return error;
 	}
