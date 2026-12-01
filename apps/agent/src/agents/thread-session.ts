@@ -1,4 +1,4 @@
-import { bundledChannelResolver } from "../channels/resolver";
+import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
 import {
 	anthropicMessages,
 	Conversation,
@@ -20,6 +20,8 @@ import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { gitHubClientFor } from "../github/client";
 import { googleFileWriterFor } from "../google/writer";
+import { usageLedgerFor } from "../metrics/ledger";
+import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
@@ -57,9 +59,12 @@ import type {
 	IssueThreadLink,
 	IssueThreadLookup,
 	IssueUnlinker,
+	ModelTokens,
 	QuestionRecord,
+	RepoName,
 	RequestRecord,
 	ThreadGitHubEvent,
+	UsageLedger,
 	UserRegistry,
 	WorkflowResultEnvelope,
 } from "../types";
@@ -94,8 +99,11 @@ export interface CardRedraw {
 	questions: QuestionRecord[];
 }
 
-/** What {@link ThreadSession.converse} returns: the conversation's reply, and the card to redraw if any. */
-export interface ThreadReply extends ConversationReply {
+/**
+ * What {@link ThreadSession.converse} returns: the conversation's reply, and the card to redraw if any. The
+ * turn's token usage is recorded by the session rather than returned.
+ */
+export interface ThreadReply extends Omit<ConversationReply, "usage"> {
 	/** Set when the turn recorded an answer in words and the request's card is known; `null` otherwise. */
 	card: CardRedraw | null;
 }
@@ -135,6 +143,8 @@ export interface ThreadSessionDeps {
 	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
 	 */
 	googleWriter?: GoogleFileWriter;
+	/** Where the conversation's token usage is recorded; defaults to D1's `llm_usage` (`usageLedgerFor`). */
+	usageLedger?: UsageLedger;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -169,6 +179,9 @@ export class ThreadSession {
 	/**
 	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
 	 *
+	 * The turn's token usage is recorded per model in the usage ledger with the thread's parent issue (or else the
+	 * channel's repo) before returning; a failure to record it is logged and does not stop the reply.
+	 *
 	 * @returns What to post to the thread: post `text` when it is not `null`, show `ephemeral` to the turn's user
 	 *   alone when it is not `null`, and edit `card` when it is set so that the card shows the answers given in
 	 *   words.
@@ -176,12 +189,13 @@ export class ThreadSession {
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
 		const desk = this.#desk();
 		const decisionDesk = this.#decisionDesk();
+		const channels = this.#deps.channels ?? bundledChannelResolver();
 		let answered: AnswerOutcome | null = null;
-		const reply = await new Conversation({
+		const { usage, ...reply } = await new Conversation({
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
 			users: this.#registry(),
-			channels: this.#deps.channels ?? bundledChannelResolver(),
+			channels,
 			github: this.#gitHub(),
 			store: this.#store,
 			answer: async (input) => {
@@ -223,7 +237,52 @@ export class ThreadSession {
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 		}).reply(turn);
+		await this.#recordUsage(usage, () => {
+			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
+			const request = this.#store.latestRequest();
+			if (request !== null && request.issueNumber !== null) {
+				return { repo: request.repo, issueNumber: request.issueNumber };
+			}
+			const bound = repoForChannel(channels, turn.channel);
+			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
+		});
 		return { ...reply, card: this.#redraw(answered) };
+	}
+
+	/**
+	 * Records `usage`, one row per model, as the conversation's in the usage ledger, with the cost estimated from
+	 * the model's list price. Never rejects: whatever fails is logged and the usage dropped.
+	 *
+	 * @param target The repo and parent issue to record the usage under; called only when there is usage.
+	 */
+	async #recordUsage(
+		usage: readonly ModelTokens[],
+		target: () => { repo: RepoName | null; issueNumber: number | null },
+	): Promise<void> {
+		if (usage.length === 0) {
+			return;
+		}
+		try {
+			const { repo, issueNumber } = target();
+			const ledger = this.#deps.usageLedger ?? usageLedgerFor(this.#deps.env);
+			await Promise.all(
+				usage.map((tokens) =>
+					ledger.record({
+						...tokens,
+						source: "conversation",
+						threadId: this.#deps.threadId,
+						repo,
+						issueNumber,
+						costUsd: estimateCostUsd(tokens),
+					}),
+				),
+			);
+		} catch (error) {
+			console.error(
+				`failed to record the conversation's usage in ${this.#deps.threadId}`,
+				error,
+			);
+		}
 	}
 
 	/**

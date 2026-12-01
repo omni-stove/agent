@@ -637,6 +637,15 @@ describe("Conversation: 未登録の人", () => {
 			text: NOT_REGISTERED_REASON,
 			ephemeral: null,
 			toolCalls: [],
+			usage: [
+				{
+					model: DEFAULT_CONVERSATION_MODEL,
+					inputTokens: 1,
+					outputTokens: 1,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+				},
+			],
 		});
 		expect(api.requests[0]?.tools).toBeUndefined();
 		expect(userText(api.requests[0])).toContain(NOT_REGISTERED_REASON);
@@ -1806,6 +1815,84 @@ describe("Conversation: モデル", () => {
 		]);
 	});
 
+	it("ターンで呼んだ応答の usage をモデルごとに合計して返す", async () => {
+		const { api, conversation, turn } = setup();
+		const withUsage = (
+			scripted: Scripted,
+			model: string,
+			usage: Partial<Anthropic.Messages.Usage>,
+		) =>
+			({
+				...scripted,
+				model,
+				usage: {
+					input_tokens: 0,
+					output_tokens: 0,
+					cache_creation_input_tokens: null,
+					cache_read_input_tokens: null,
+					...usage,
+				},
+			}) as unknown as Scripted;
+		api.respond(
+			withUsage(
+				toolUse("fetch_reference", { url: "https://example.com" }),
+				"claude-haiku-5-5",
+				{
+					input_tokens: 100,
+					output_tokens: 20,
+					cache_read_input_tokens: 300,
+					cache_creation_input_tokens: 40,
+				},
+			),
+			withUsage(
+				toolUse("fetch_reference", { url: "https://example.com" }, "toolu_2"),
+				"claude-sonnet-5-5",
+				{ input_tokens: 7, output_tokens: 3 },
+			),
+			withUsage(text("読めませんでした"), "claude-haiku-5-5", {
+				input_tokens: 50,
+				output_tokens: 10,
+				cache_read_input_tokens: 5,
+			}),
+		);
+		const reply = await conversation().reply(turn(["この資料を読んで"]));
+
+		expect(reply.usage).toEqual([
+			{
+				model: "claude-haiku-5-5",
+				inputTokens: 150,
+				outputTokens: 30,
+				cacheReadTokens: 305,
+				cacheWriteTokens: 40,
+			},
+			{
+				model: "claude-sonnet-5-5",
+				inputTokens: 7,
+				outputTokens: 3,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+			},
+		]);
+	});
+
+	it("途中で API が失敗しても、それまでの応答の usage は返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		api.respond(toolUse("fetch_reference", { url: "https://example.com" }));
+		const reply = await conversation().reply(turn(["この資料を読んで"]));
+
+		expect(reply.text).toBe(MODEL_UNAVAILABLE_REPLY);
+		expect(reply.usage).toEqual([
+			{
+				model: DEFAULT_CONVERSATION_MODEL,
+				inputTokens: 1,
+				outputTokens: 1,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+			},
+		]);
+	});
+
 	it("モデルが拒否したら「答えられませんでした」と返す", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond({
@@ -1824,6 +1911,7 @@ describe("Conversation: モデル", () => {
 			text: MODEL_UNAVAILABLE_REPLY,
 			ephemeral: null,
 			toolCalls: [],
+			usage: [],
 		});
 	});
 
@@ -1840,7 +1928,12 @@ describe("Conversation: モデル", () => {
 	it("空の投稿だけなら API を呼ばない", async () => {
 		const { api, conversation, turn } = setup();
 		const reply = await conversation().reply(turn([" ", ""]));
-		expect(reply).toEqual({ text: null, ephemeral: null, toolCalls: [] });
+		expect(reply).toEqual({
+			text: null,
+			ephemeral: null,
+			toolCalls: [],
+			usage: [],
+		});
 		expect(api.requests).toEqual([]);
 	});
 });
