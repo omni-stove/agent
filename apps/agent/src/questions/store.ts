@@ -59,6 +59,17 @@ export class ThreadStore implements QuestionLog {
 	}
 
 	/**
+	 * Returns the thread's newest request that has a parent issue and is not cancelled, or `null` if there is
+	 * none: the request whose issues the thread's progress is about.
+	 */
+	latestRequestWithIssue(): RequestRecord | null {
+		const [row] = this.#run(
+			"SELECT * FROM requests WHERE issue_number IS NOT NULL AND status <> 'cancelled' ORDER BY id DESC LIMIT 1",
+		);
+		return row === undefined ? null : toRequest(row);
+	}
+
+	/**
 	 * Returns the thread's newest request filed as `repo`#`issueNumber`, or `null` if none is.
 	 *
 	 * `repo` is matched case-insensitively, as GitHub does: the planner sends the canonical name, while the

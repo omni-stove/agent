@@ -1,4 +1,5 @@
 import type {
+	IssueRunLookup,
 	RepoName,
 	RunLedger,
 	RunProgress,
@@ -49,7 +50,7 @@ const MOVABLE = `(
  * `in_progress` arriving together), so every statement is guarded to be a no-op when another one got there
  * first, and the row is then read back by its run ID.
  */
-export class D1RunLedger implements RunLedger {
+export class D1RunLedger implements RunLedger, IssueRunLookup {
 	readonly #db: D1Database;
 	readonly #now: () => number;
 
@@ -156,6 +157,19 @@ export class D1RunLedger implements RunLedger {
 	async active(): Promise<RunRecord[]> {
 		const { results } = await this.#db
 			.prepare(`SELECT ${COLUMNS} FROM runs WHERE ${ACTIVE} ORDER BY id`)
+			.all<RunRow>();
+		return results.map(toRecord);
+	}
+
+	async activeOn(input: {
+		repo: string;
+		issueNumber: number;
+	}): Promise<RunRecord[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${COLUMNS} FROM runs WHERE repo = ?1 AND issue_number = ?2 AND ${ACTIVE} ORDER BY id`,
+			)
+			.bind(input.repo, input.issueNumber)
 			.all<RunRow>();
 		return results.map(toRecord);
 	}

@@ -192,6 +192,34 @@ describe("D1RunLedger", () => {
 		expect(await ledger.activeCount()).toBe(1);
 	});
 
+	it("Issue ごとの実行中は、その Issue の終わっていない run だけを repo の大文字小文字を問わず引く", async () => {
+		await ledger.start({ ...issue, workflow: "planner", runId: "9" });
+		await ledger.finish({ ...issue, workflow: "planner", runId: "9" });
+		await ledger.start({ ...issue, runId: "10" });
+		await ledger.expect({ ...issue, issueNumber: 5 });
+		const stalled = await ledger.expect({ ...issue, issueNumber: 6 });
+		await ledger.markStalled({ id: stalled.id, labeledAt: 1_000 });
+
+		const onFour = await ledger.activeOn({
+			repo: "Omni-Stove/Agent",
+			issueNumber: 4,
+		});
+		expect(onFour.map((run) => [run.runId, run.status])).toEqual([
+			["10", "running"],
+		]);
+		expect(
+			(await ledger.activeOn({ repo: issue.repo, issueNumber: 5 })).map(
+				(run) => run.status,
+			),
+		).toEqual(["expected"]);
+		expect(await ledger.activeOn({ repo: issue.repo, issueNumber: 6 })).toEqual(
+			[],
+		);
+		expect(
+			await ledger.activeOn({ repo: "omni-stove/other", issueNumber: 4 }),
+		).toEqual([]);
+	});
+
 	it("何も無ければ照合の対象は空で 0 件", async () => {
 		expect(await ledger.active()).toEqual([]);
 		expect(await ledger.activeCount()).toBe(0);

@@ -27,6 +27,8 @@ export interface FakeIssue {
 	body?: string;
 	/** GitHub's ID for the issue; answered as the issue number when omitted. */
 	id?: number;
+	/** Answered as `Issue <number>` when omitted. */
+	title?: string;
 }
 
 /** A workflow run the fake GitHub holds, in the shape of GitHub's REST API. */
@@ -37,9 +39,13 @@ export interface FakeRun {
 	run_attempt?: number;
 }
 
-/** A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order. */
+/**
+ * A pull request the fake GitHub holds: the issues it closes, each as `owner/name#number`, in link order, and
+ * its state (`OPEN` when omitted).
+ */
 export interface FakePull {
 	closingIssues: string[];
+	state?: "OPEN" | "CLOSED" | "MERGED";
 }
 
 export const API_URL = "https://github.test";
@@ -54,11 +60,15 @@ export const API_URL = "https://github.test";
  * Requests no route matches are also answered from `issues` (keyed `owner/name#number`; `GET` and `PATCH` of
  * an issue), `subIssues` (keyed by the parent's `owner/name#number`, holding its sub-issues as
  * `owner/name#number` in order, each of which must be in `issues`; `GET …/sub_issues` paged by `per_page` and
- * `page`, and `DELETE …/sub_issue` by `sub_issue_id`), `runs` (keyed `owner/name/runId`; `GET` of a run) and
- * `pulls` (keyed `owner/name#number`; the GraphQL query for a pull request's closing issues, paged by its
- * `first` and `after` variables), which tests fill and inspect. A `PATCH` or `DELETE` changes what is held as
- * GitHub would. A parent issue not in `issues`, and a `sub_issue_id` not among its sub-issues, are answered 404.
- * A pull request not in `pulls` is answered as GitHub does: status 200 with a `NOT_FOUND` error.
+ * `page`, and `DELETE …/sub_issue` by `sub_issue_id`), `blockedBy` (keyed by the waiting issue's
+ * `owner/name#number`, holding its blockers in the same way; `GET …/dependencies/blocked_by` paged likewise),
+ * `runs` (keyed `owner/name/runId`; `GET` of a run) and `pulls` (keyed `owner/name#number`; the GraphQL queries
+ * for a pull request's closing issues and for an issue's closing pull requests, which lists every pull request
+ * in `pulls` naming the issue, in key order, paged by their `first` and `after` variables), which tests fill and
+ * inspect. A `PATCH` or `DELETE` changes what is held as GitHub would. A parent or waiting issue not in
+ * `issues`, and a `sub_issue_id` not among its sub-issues, are answered 404. A pull request not in `pulls`, and
+ * an issue not in `issues` asked for its pull requests, are answered as GitHub does: status 200 with a
+ * `NOT_FOUND` error.
  */
 export function fakeGitHub(
 	routes: Record<string, FakeResponse | FakeResponse[]>,
@@ -70,6 +80,7 @@ export function fakeGitHub(
 	const runs = new Map<string, FakeRun>();
 	const pulls = new Map<string, FakePull>();
 	const subIssues = new Map<string, string[]>();
+	const blockedBy = new Map<string, string[]>();
 	let tokens = 0;
 	const fetch: Fetch = async (input, init) => {
 		const path = input.slice(API_URL.length);
@@ -156,6 +167,27 @@ export function fakeGitHub(
 				body: children.map((child) => heldIssueAnswer(issues, child)),
 			});
 		}
+		const blockedByPath =
+			/^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/dependencies\/blocked_by(?:\?(.*))?$/.exec(
+				path,
+			);
+		if (blockedByPath !== null && method === "GET") {
+			const waiting = `${blockedByPath[1]}#${blockedByPath[2]}`;
+			if (!issues.has(waiting)) {
+				return respond({ status: 404, body: { message: "Not Found" } });
+			}
+			const query = new URLSearchParams(blockedByPath[3] ?? "");
+			const perPage = Number(query.get("per_page") ?? 30);
+			const page = Number(query.get("page") ?? 1);
+			const blockers = (blockedBy.get(waiting) ?? []).slice(
+				(page - 1) * perPage,
+				page * perPage,
+			);
+			return respond({
+				status: 200,
+				body: blockers.map((blocker) => heldIssueAnswer(issues, blocker)),
+			});
+		}
 		const subIssuePath =
 			/^\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/sub_issue$/.exec(path);
 		if (subIssuePath !== null && method === "DELETE") {
@@ -205,10 +237,16 @@ export function fakeGitHub(
 					body: closingIssuesAnswer(pulls, variables),
 				});
 			}
+			if (query.includes("closedByPullRequestsReferences")) {
+				return respond({
+					status: 200,
+					body: closingPullRequestsAnswer(issues, pulls, variables),
+				});
+			}
 		}
 		return respond({ status: 404, body: { message: "Not Found" } });
 	};
-	return { fetch, requests, issues, subIssues, runs, pulls };
+	return { fetch, requests, issues, subIssues, blockedBy, runs, pulls };
 }
 
 /** Returns `issue` in the shape of GitHub's REST issue object, with the fields GitHubClient reads. */
@@ -216,6 +254,7 @@ function issueAnswer(repo: string, number: number, issue: FakeIssue) {
 	return {
 		id: issue.id ?? number,
 		number,
+		title: issue.title ?? `Issue ${number}`,
 		html_url: `https://github.com/${repo}/issues/${number}`,
 		repository_url: `${API_URL}/repos/${repo}`,
 		state: issue.state,
@@ -280,6 +319,56 @@ function closingIssuesAnswer(
 						nodes,
 						pageInfo: {
 							hasNextPage,
+							endCursor: nodes.length === 0 ? null : String(end),
+						},
+					},
+				},
+			},
+		},
+	};
+}
+
+// Cursors are the index of the next pull request, as a string.
+function closingPullRequestsAnswer(
+	issues: Map<string, FakeIssue>,
+	pulls: Map<string, FakePull>,
+	variables: ClosingIssuesVariables,
+) {
+	const ref = `${variables.owner}/${variables.name}#${variables.number}`;
+	if (!issues.has(ref)) {
+		return {
+			data: { repository: { issue: null } },
+			errors: [
+				{
+					type: "NOT_FOUND",
+					path: ["repository", "issue"],
+					message: `Could not resolve to an Issue with the number of ${variables.number}.`,
+				},
+			],
+		};
+	}
+	const closing = [...pulls.entries()]
+		.filter(([, pull]) => pull.closingIssues.includes(ref))
+		.sort(([a], [b]) => a.localeCompare(b));
+	const start = variables.after === null ? 0 : Number(variables.after);
+	const end = start + variables.first;
+	const nodes = closing.slice(start, end).map(([key, pull]) => {
+		const [pullRepo, number] = key.split("#");
+		return {
+			number: Number(number),
+			url: `https://github.com/${pullRepo}/pull/${number}`,
+			state: pull.state ?? "OPEN",
+			repository: { nameWithOwner: pullRepo },
+		};
+	});
+	return {
+		data: {
+			repository: {
+				issue: {
+					closedByPullRequestsReferences: {
+						nodes,
+						pageInfo: {
+							hasNextPage: end < closing.length,
 							endCursor: nodes.length === 0 ? null : String(end),
 						},
 					},
