@@ -12,7 +12,5 @@ export function messageLink(
 	threadId: string,
 	messageId: string,
 ): string | null {
-	return (
-		platformOfThread(threadId)?.messageLink(threadId, messageId) ?? null
-	);
+	return platformOfThread(threadId)?.messageLink(threadId, messageId) ?? null;
 }

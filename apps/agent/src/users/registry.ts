@@ -39,9 +39,7 @@ export function parseGitHubLogin(value: string): string | null {
  */
 export function mentionedUserId(platform: Platform, value: unknown): string {
 	const raw = typeof value === "string" ? value.trim() : "";
-	return (
-		chatPlatform(platform)?.mentionedUserId(raw) ?? raw.replace(/^@/, "")
-	);
+	return chatPlatform(platform)?.mentionedUserId(raw) ?? raw.replace(/^@/, "");
 }
 
 /** Returns whether `value` can be a platform's user or channel ID. */

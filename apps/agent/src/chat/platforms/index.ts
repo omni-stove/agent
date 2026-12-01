@@ -76,9 +76,7 @@ export function threadFileDownloader(
 	threadId: string,
 	env: Env,
 ): ThreadFileDownloader {
-	return (
-		platformOfThread(threadId)?.fileDownloader(env) ?? REFUSING_DOWNLOADER
-	);
+	return platformOfThread(threadId)?.fileDownloader(env) ?? REFUSING_DOWNLOADER;
 }
 
 const REFUSING_DOWNLOADER: ThreadFileDownloader = {

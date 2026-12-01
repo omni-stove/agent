@@ -370,10 +370,7 @@ export class ChatIngress {
 			);
 		}
 		const poster = await this.#poster(platform.name);
-		await poster.postMessage(
-			platform.channelThreadId(channel.channelId),
-			card,
-		);
+		await poster.postMessage(platform.channelThreadId(channel.channelId), card);
 	}
 
 	/**
@@ -695,10 +692,7 @@ export function parseThreadId(threadId: string): ThreadLocation | null {
  * Removes the mention a post on `platform` starts with (Slack: `<@U0123>`, or `@name`), which addresses the agent.
  * Mentions later in the post are kept: they name other users, e.g. one to register.
  */
-export function stripLeadingMention(
-	platform: Platform,
-	text: string,
-): string {
+export function stripLeadingMention(platform: Platform, text: string): string {
 	return chatPlatform(platform)?.stripLeadingMention(text) ?? text;
 }
 
