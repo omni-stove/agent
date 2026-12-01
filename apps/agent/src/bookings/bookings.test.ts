@@ -622,26 +622,42 @@ describe("BookingDesk.press", () => {
 		});
 	});
 
-	it("errand を呼べず、errand 上で手つかずなら承認待ちに戻し、押し直せる", async () => {
+	it("errand を呼べず、errand 上で手つかずなら取りやめて準備し直し、承認を取り直す", async () => {
 		const errand = fakeErrand();
 		errand.confirmBooking.mockRejectedValueOnce(new Error("binding down"));
 		errand.getBooking.mockResolvedValueOnce(booking());
 		const { desk } = setup(errand);
-		const outcome = await desk.press(
-			{ kind: "confirm", bookingId: "bk-1" },
-			alice,
-		);
-		expect(outcome).toMatchObject({
-			kind: "updated",
-			booking: { status: "awaiting_approval", pressedAt: null },
-		});
-		expect(outcome.kind === "updated" && outcome.notice).toContain(
-			"まだ確定していません",
-		);
 		await expect(
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
-		).resolves.toMatchObject({ booking: { status: "booked" } });
-		expect(errand.confirmBooking).toHaveBeenCalledTimes(2);
+		).resolves.toMatchObject({
+			kind: "updated",
+			booking: { bookingId: "bk-2", status: "awaiting_approval" },
+		});
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(details);
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			kind: "closed",
+			booking: { bookingId: "bk-2", status: "awaiting_approval" },
+		});
+		expect(errand.confirmBooking).toHaveBeenCalledOnce();
+	});
+
+	it("errand の応答が失われ、errand 上でコード待ちならコード待ちにする", async () => {
+		const errand = fakeErrand();
+		errand.confirmBooking.mockRejectedValueOnce(new Error("connection reset"));
+		errand.getBooking.mockResolvedValueOnce(
+			booking({ status: "awaiting_code" }),
+		);
+		const { desk } = setup(errand);
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			kind: "updated",
+			booking: { bookingId: "bk-1", status: "awaiting_code" },
+		});
+		expect(errand.prepareBooking).not.toHaveBeenCalled();
 	});
 
 	it("errand の応答が失われても確定していれば確定として扱う", async () => {

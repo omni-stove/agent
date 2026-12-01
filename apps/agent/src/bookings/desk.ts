@@ -313,7 +313,11 @@ export class BookingDesk {
 		);
 	}
 
-	// Prepares `details` in place of the dropped booking and puts the result on its card.
+	/**
+	 * Prepares `details` with errand in place of the dropped `booking` and redraws the same card with the new
+	 * booking awaiting approval; `seatType` and `change` go into the card's notice. Settles the dropped booking as
+	 * failed when errand cannot prepare it again. Used by #rebook and #afterLostConfirm.
+	 */
 	async #prepareAgain(
 		booking: BookingRecord,
 		details: BookingRecord["details"],
