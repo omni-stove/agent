@@ -129,8 +129,28 @@ export interface GitHubOperations {
 		repo: RepoName;
 		runId: string;
 	}): Promise<WorkflowRunState>;
-	/** Returns whether an issue is open or closed, why it was closed, and its labels. */
+	/** Returns whether an issue is open or closed, why it was closed, its labels and its body. */
 	getIssue(input: { repo: RepoName; issue: number }): Promise<IssueState>;
+	/** Replaces an issue's body with `body`, leaving its title, state and labels as they are. */
+	updateIssueBody(input: {
+		repo: RepoName;
+		issue: number;
+		body: string;
+	}): Promise<void>;
+	/**
+	 * Returns the sub-issues of issue `issue`, in the order GitHub shows them. They may be in other repos.
+	 * An issue without sub-issues gives an empty list.
+	 */
+	listSubIssues(input: { repo: RepoName; issue: number }): Promise<SubIssue[]>;
+	/**
+	 * Detaches `subIssue` from issue `issue`, leaving the sub-issue itself (its state, labels and body) as it
+	 * is. Pass a {@link SubIssue} from {@link listSubIssues}: GitHub identifies it by its `id`, not its number.
+	 */
+	removeSubIssue(input: {
+		repo: RepoName;
+		issue: number;
+		subIssue: Pick<SubIssue, "id" | "repo" | "number">;
+	}): Promise<void>;
 	/**
 	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
 	 * error; its close reason is then replaced.
@@ -196,7 +216,18 @@ export interface IssueState {
 	closeReason: IssueCloseReason | null;
 	/** Label names. */
 	labels: string[];
+	/** The body as Markdown; `""` for an issue without one. */
+	body: string;
 	url: string;
+}
+
+/** A sub-issue of an issue, as read by {@link GitHubOperations.listSubIssues}. */
+export interface SubIssue extends IssueRef {
+	/** GitHub's ID for the issue (not its number), which {@link GitHubOperations.removeSubIssue} needs. */
+	id: number;
+	state: "open" | "closed";
+	/** Label names. */
+	labels: string[];
 }
 
 /** A user seeded from the `INITIAL_USERS` secret. */
