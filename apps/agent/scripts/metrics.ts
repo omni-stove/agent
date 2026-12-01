@@ -265,7 +265,8 @@ export function aggregateMetrics(
 			usage.source === "conversation" &&
 			usage.repo !== null &&
 			parent !== null &&
-			usage.recorded_at > (endedAt.get(issueKey(usage.repo, parent)) ?? Infinity)
+			usage.recorded_at >
+				(endedAt.get(issueKey(usage.repo, parent)) ?? Infinity)
 		) {
 			parent = null;
 		}
