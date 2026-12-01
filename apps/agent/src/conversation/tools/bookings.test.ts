@@ -632,9 +632,9 @@ describe("submit_booking_code", () => {
 		awaitingCode(env, "bk-2");
 		const submit = submitBookingCodeTool(env.deskDeps);
 
-		await expect(
-			submit.run({ code: "123456" }, env.context()),
-		).rejects.toThrow("2 件あります");
+		await expect(submit.run({ code: "123456" }, env.context())).rejects.toThrow(
+			"2 件あります",
+		);
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 	});
 
