@@ -84,6 +84,7 @@ import {
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
+import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
@@ -127,7 +128,8 @@ export type ConversationToolName =
 	| "prepare_booking"
 	| "submit_booking_code"
 	| "cancel_booking"
-	| "search_hotels";
+	| "search_hotels"
+	| "show_help";
 
 /**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -149,6 +151,20 @@ const OPEN_BOOKING_STATUSES: readonly BookingStatus[] = [
 	"cancelling",
 	"awaiting_code",
 	"booked",
+];
+
+/** The tools offered only when {@link ConversationDeps.bookings} is given; left out of the help otherwise. */
+const BOOKING_TOOLS: readonly ConversationToolName[] = [
+	"search_booking_slots",
+	"prepare_booking",
+	"submit_booking_code",
+	"cancel_booking",
+];
+
+/** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
+const LINKING_TOOLS: readonly ConversationToolName[] = [
+	"connect_google",
+	"connect_freee",
 ];
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
@@ -396,10 +412,10 @@ export interface ConversationDeps {
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
- * code or cancel a restaurant booking, or look up hotels with a vacancy on 楽天トラベル.
+ * code or cancel a restaurant booking, look up hotels with a vacancy on 楽天トラベル, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
- * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
+ * gets only `show_help`; `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
  * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
@@ -617,6 +633,16 @@ export class Conversation {
 				}),
 			);
 		}
+		offer(
+			showHelpTool({
+				user,
+				channel,
+				hidden: new Set([
+					...(deps.bookings === undefined ? BOOKING_TOOLS : []),
+					...(turn.origin === undefined ? LINKING_TOOLS : []),
+				]),
+			}),
+		);
 		const bookings: BookingRecord[] =
 			registered.ok && deps.bookings !== undefined
 				? deps.bookings.store.inStatus(OPEN_BOOKING_STATUSES)
@@ -629,7 +655,7 @@ export class Conversation {
 			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
-		// Only a registered user's files are downloaded: the others get no tools, only the reason to register.
+		// Only a registered user's files are downloaded: the others get no tool that takes a file, only the reason to register.
 		const attachments =
 			registered.ok && context.files.length > 0
 				? await readAttachments(deps.files, context.files)
