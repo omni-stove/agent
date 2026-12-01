@@ -58,7 +58,8 @@ export function previewLoginFor(
 	if (
 		!isObject(fields) ||
 		Object.entries(fields).some(
-			([selector, value]) => selector.trim() === "" || typeof value !== "string",
+			([selector, value]) =>
+				selector.trim() === "" || typeof value !== "string",
 		)
 	) {
 		throw new PreviewLoginsError(

@@ -521,7 +521,9 @@ describe("preview へのログイン", () => {
 	it("repo の設定が無ければログインせずに撮る", async () => {
 		const browser = fakeBrowser();
 		const { bucket } = fakeBucket();
-		const other = { "omni-stove/other": JSON.parse(LOGINS)["Omni-Stove/Agent"] };
+		const other = {
+			"omni-stove/other": JSON.parse(LOGINS)["Omni-Stove/Agent"],
+		};
 		const shots = await shootPreview(
 			{ launch: browser.launch, bucket, logins: JSON.stringify(other) },
 			target(["/"]),

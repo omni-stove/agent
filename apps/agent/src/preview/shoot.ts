@@ -48,7 +48,12 @@ export interface PreviewBucket {
  * - `open`: the page did not load, or could not be captured.
  * - `store`: the image could not be written to the bucket.
  */
-export type PreviewShotFailure = "outside" | "login" | "browser" | "open" | "store";
+export type PreviewShotFailure =
+	| "outside"
+	| "login"
+	| "browser"
+	| "open"
+	| "store";
 
 /** What {@link shootPreview} did with each of a preview's paths. */
 export interface PreviewShots {
