@@ -5,7 +5,7 @@ import type {
 	RepoName,
 	RequestRecord,
 } from "../types";
-import { type HistoryEntry, clipHistoryText } from "./history";
+import { clipHistoryText, type HistoryEntry } from "./history";
 
 /**
  * The conversation model's system prompt; the turn's state goes in the user message ({@link turnMessage}).
