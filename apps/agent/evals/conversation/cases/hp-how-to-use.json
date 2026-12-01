@@ -1,0 +1,21 @@
+{
+	"aspect": "help",
+	"note": "「何ができる？」と違う言い方で使い方を聞かれても show_help を呼び、その reply だけを返す",
+	"input": {
+		"posts": [
+			"このボットってどうやって使えばいい？"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "show_help"
+			}
+		],
+		"reply": {
+			"includes_any": [
+				"できることは次のとおりです"
+			]
+		}
+	}
+}
