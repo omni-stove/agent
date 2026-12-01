@@ -364,9 +364,12 @@ describe("rakutenTravelFrom", () => {
 		[undefined, "pk_access"],
 		["app-id", undefined],
 		["  ", "pk_access"],
-	])("アプリ ID かアクセスキーがなければ null を返す（%j, %j）", (applicationId, accessKey) => {
-		expect(rakutenTravelFrom({ applicationId, accessKey })).toBeNull();
-	});
+	])(
+		"アプリ ID かアクセスキーがなければ null を返す（%j, %j）",
+		(applicationId, accessKey) => {
+			expect(rakutenTravelFrom({ applicationId, accessKey })).toBeNull();
+		},
+	);
 
 	it("両方あれば client を返す", () => {
 		expect(
