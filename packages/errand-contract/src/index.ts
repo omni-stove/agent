@@ -11,7 +11,7 @@
  * errand が操作できる予約サイト。
  * 今は TableCheck のゲスト予約だけで、ログインや ID・cookie の保存は扱わない。
  */
-export type ErrandSite = "tablecheck";
+export   type ErrandSite = "tablecheck";
 
 /** 時刻。24 時間制の `HH:MM`（例: `"19:30"`）。店の現地時刻として扱う。 */
 export type TimeOfDay = string;
