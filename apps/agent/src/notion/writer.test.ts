@@ -463,7 +463,10 @@ describe("NotionApiPageWriter", () => {
 
 		it("親がゴミ箱にあれば作らない", async () => {
 			const { writer, calls } = fakeNotion({
-				[`GET pages/${parentUuid}`]: () => ({ ...parentPage(), archived: true }),
+				[`GET pages/${parentUuid}`]: () => ({
+					...parentPage(),
+					archived: true,
+				}),
 			});
 			expect((await failure(create(writer, "本文"))).message).toBe(
 				"親の Notion のページかデータベースがゴミ箱にあるため、その下にページを作れません。Notion で元に戻すか、別の親を指定してください",

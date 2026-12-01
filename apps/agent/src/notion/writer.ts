@@ -691,10 +691,7 @@ function richText(content: MarkdownInline[]): NotionRichTextItem[] {
 					break;
 				case "link": {
 					const url = linkUrl(inline.url);
-					walk(
-						inline.children,
-						url === null ? style : { ...style, link: url },
-					);
+					walk(inline.children, url === null ? style : { ...style, link: url });
 					break;
 				}
 			}
