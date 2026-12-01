@@ -168,10 +168,7 @@ describe("search_hotels", () => {
 	it("複数の地区に当たる地名は、候補を返して聞き直させる", async () => {
 		const env = setup();
 
-		const output = await env.tool.run(
-			input({ place: "府中" }),
-			env.context(),
-		);
+		const output = await env.tool.run(input({ place: "府中" }), env.context());
 
 		expect(output).toEqual({
 			status: "ask_place",
@@ -404,12 +401,15 @@ describe("search_hotels", () => {
 			{ place: undefined, latitude: 35.6, longitude: 139.7, radius_km: 5 },
 			"半径は 0.1 から 3 km の間で指定してください",
 		],
-	])("入力の誤り（%s）は楽天を呼ばずに断る", async (_label, overrides, message) => {
-		const env = setup();
+	])(
+		"入力の誤り（%s）は楽天を呼ばずに断る",
+		async (_label, overrides, message) => {
+			const env = setup();
 
-		await expect(
-			env.tool.run(input(overrides), env.context()),
-		).rejects.toThrow(message);
-		expect(env.rakuten.urls).toHaveLength(0);
-	});
+			await expect(
+				env.tool.run(input(overrides), env.context()),
+			).rejects.toThrow(message);
+			expect(env.rakuten.urls).toHaveLength(0);
+		},
+	);
 });

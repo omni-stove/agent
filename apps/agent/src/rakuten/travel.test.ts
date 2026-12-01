@@ -264,7 +264,8 @@ describe("RakutenTravel.searchVacantHotels", () => {
 	it("該当なし（404 not_found）は空の結果にする", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const fake = fakeRakuten({
-			vacant: () => rakutenError(404, "not_found", "データが見つかりませんでした"),
+			vacant: () =>
+				rakutenError(404, "not_found", "データが見つかりませんでした"),
 		});
 
 		await expect(client(fake).searchVacantHotels(query())).resolves.toEqual({
@@ -286,8 +287,7 @@ describe("RakutenTravel.searchVacantHotels", () => {
 		],
 		[
 			"知らないアプリ ID",
-			() =>
-				rakutenError(400, "wrong_parameter", "specify valid applicationId"),
+			() => rakutenError(400, "wrong_parameter", "specify valid applicationId"),
 			"unauthorized",
 		],
 		[
@@ -301,8 +301,7 @@ describe("RakutenTravel.searchVacantHotels", () => {
 		],
 		[
 			"条件の誤り",
-			() =>
-				rakutenError(400, "wrong_parameter", "checkinDate is invalid"),
+			() => rakutenError(400, "wrong_parameter", "checkinDate is invalid"),
 			"bad_request",
 		],
 		[
@@ -325,19 +324,22 @@ describe("RakutenTravel.searchVacantHotels", () => {
 			() => Response.json({ pagingInfo: {} }),
 			"invalid_response",
 		],
-	])("%s は投げ直さずに RakutenTravelError にする", async (_label, answer, kind) => {
-		vi.spyOn(console, "warn").mockImplementation(() => {});
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		const fake = fakeRakuten({ vacant: answer });
+	])(
+		"%s は投げ直さずに RakutenTravelError にする",
+		async (_label, answer, kind) => {
+			vi.spyOn(console, "warn").mockImplementation(() => {});
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const fake = fakeRakuten({ vacant: answer });
 
-		const error = await client(fake)
-			.searchVacantHotels(query())
-			.catch((thrown: unknown) => thrown);
+			const error = await client(fake)
+				.searchVacantHotels(query())
+				.catch((thrown: unknown) => thrown);
 
-		expect(error).toBeInstanceOf(RakutenTravelError);
-		expect((error as RakutenTravelError).kind).toBe(kind);
-		expect(fake.urls).toHaveLength(1);
-	});
+			expect(error).toBeInstanceOf(RakutenTravelError);
+			expect((error as RakutenTravelError).kind).toBe(kind);
+			expect(fake.urls).toHaveLength(1);
+		},
+	);
 
 	it("つながらなければ unreachable にし、アクセスキーをログに出さない", async () => {
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
