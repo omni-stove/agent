@@ -75,7 +75,8 @@ export async function notifyStalledPullRequest(
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
 				stalledPullRequestCard(
-					pull,
+					// fixRequested is dropped so the card follows the CI Gate comment, not the run that left it.
+					{ ...pull, fixRequested: false },
 					await mentionsOf(deps.users, binding.platform, logins),
 				),
 			);
