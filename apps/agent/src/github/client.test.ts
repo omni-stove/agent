@@ -1407,3 +1407,109 @@ describe("GitHubClient.appBotLogin", () => {
 		expect(error.reason).toContain("slug");
 	});
 });
+
+describe("listOpenPullRequests / getOpenPullRequest", () => {
+	const node = (overrides: Record<string, unknown> = {}) => ({
+		number: 7,
+		title: "通知設定をまとめる",
+		url: "https://github.com/acme/app/pull/7",
+		state: "OPEN",
+		isDraft: false,
+		isCrossRepository: false,
+		mergeable: "CONFLICTING",
+		reviewDecision: null,
+		updatedAt: "2026-11-30T03:00:00Z",
+		author: { login: "omni-stove-agent" },
+		commits: {
+			nodes: [
+				{
+					commit: {
+						messageHeadline: "[agent-fix] lint を直した",
+						committedDate: "2026-11-30T01:00:00Z",
+						statusCheckRollup: { state: "ERROR" },
+					},
+				},
+			],
+		},
+		comments: {
+			nodes: [
+				{
+					body: "<!-- agent-fix-conflict -->\r\n解消できませんでした",
+					updatedAt: "2026-11-30T00:00:00Z",
+					author: { __typename: "Bot" },
+				},
+				{
+					body: "<!-- agent-fix-giveup -->\n引用",
+					updatedAt: "2026-11-30T05:00:00Z",
+					author: { __typename: "User" },
+				},
+				{
+					body: "<!-- agent-fix-giveup -->\n諦めました",
+					updatedAt: "2026-11-30T02:00:00Z",
+					author: { __typename: "Bot" },
+				},
+			],
+		},
+		...overrides,
+	});
+
+	it("GitHub の値を読み替え、bot の最新の停止コメントを拾う", async () => {
+		const { client, apiRequests } = setup({
+			"POST /graphql": {
+				status: 200,
+				body: {
+					data: {
+						repository: {
+							pullRequests: { totalCount: 31, nodes: [node(), null] },
+						},
+					},
+				},
+			},
+		});
+		await expect(
+			client.listOpenPullRequests({ repo: "acme/app", limit: 200 }),
+		).resolves.toEqual({
+			totalCount: 31,
+			pulls: [
+				{
+					repo: "acme/app",
+					number: 7,
+					title: "通知設定をまとめる",
+					url: "https://github.com/acme/app/pull/7",
+					author: "omni-stove-agent",
+					draft: false,
+					crossRepository: false,
+					mergeable: "conflicting",
+					reviewDecision: null,
+					checks: "failure",
+					headMessage: "[agent-fix] lint を直した",
+					headCommittedAt: Date.parse("2026-11-30T01:00:00Z"),
+					stalled: {
+						stall: "fix_gave_up",
+						at: Date.parse("2026-11-30T02:00:00Z"),
+					},
+					updatedAt: Date.parse("2026-11-30T03:00:00Z"),
+				},
+			],
+		});
+		const body = apiRequests()[0].body as { variables: { first: number } };
+		expect(body.variables.first).toBe(50);
+	});
+
+	it("merge 済みの PR は null、見つからない PR は 404 の理由つきで失敗する", async () => {
+		const answer = (pullRequest: unknown) => ({
+			status: 200,
+			body: { data: { repository: { pullRequest } } },
+		});
+		const { client } = setup({
+			"POST /graphql": [answer(node({ state: "MERGED" })), answer(null)],
+		});
+		await expect(
+			client.getOpenPullRequest({ repo: "acme/app", pull: 7 }),
+		).resolves.toBeNull();
+		const error = await caught(
+			client.getOpenPullRequest({ repo: "acme/app", pull: 99 }),
+		);
+		expect(error.status).toBe(404);
+	});
+});

@@ -1,5 +1,6 @@
 import type {
 	Booking,
+	CancelBookingResult,
 	CompleteBookingResult,
 	ErrandService,
 	ErrandSlotChanged,
@@ -9,7 +10,7 @@ import type {
 } from "@agent/errand-contract";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
-import type { BookingActionPayload } from "./card";
+import { type BookingActionPayload, HANDOFF_REASON_TEXT } from "./card";
 import type {
 	BookingCalendarEntry,
 	BookingMailCheck,
@@ -38,8 +39,45 @@ export type BookingOutcome =
 /** The part of errand's RPC that {@link BookingDesk} calls. The Service Binding satisfies it. */
 export type BookingErrand = Pick<
 	ErrandService,
-	"confirmBooking" | "cancelBooking" | "prepareBooking" | "getBooking"
+	| "confirmBooking"
+	| "submitCode"
+	| "cancelBooking"
+	| "prepareBooking"
+	| "getBooking"
 >;
+
+/** What came of deleting a cancelled booking's calendar event; see {@link BookingCancelOutcome}. */
+export type BookingCalendarRemoval =
+	| "removed"
+	| "absent"
+	| "unavailable"
+	| "failed";
+
+/**
+ * What came of {@link BookingDesk.cancel}.
+ *
+ * - `rejected`: nothing was done: the caller is not the requester, or there is no such booking.
+ * - `closed`: the booking is in no status that can be cancelled; nothing was done.
+ * - `cancelled`: the booking was dropped (or cancelled on the site, when it was booked). `calendar` tells what
+ *   came of its calendar event: `removed`, `absent` (already gone), `unavailable` (no Google link that can write
+ *   events), `failed`, or `null` when none had been added.
+ * - `kept`: the booked booking could not be cancelled and is still booked. `reason` is for a person to read;
+ *   `url`, when set, is the page to cancel it on by hand.
+ */
+export type BookingCancelOutcome =
+	| { kind: "rejected"; reason: string }
+	| { kind: "closed"; booking: BookingRecord }
+	| {
+			kind: "cancelled";
+			booking: BookingRecord;
+			calendar: BookingCalendarRemoval | null;
+	  }
+	| {
+			kind: "kept";
+			booking: BookingRecord;
+			reason: string;
+			url: string | null;
+	  };
 
 /** Keeps errand's screenshots where a card can show them. */
 export interface BookingScreenshots {
@@ -78,6 +116,25 @@ export interface BookingCalendar {
 			description?: string;
 		},
 	): Promise<{ id: string; htmlLink?: string } | null>;
+	/**
+	 * Deletes the event `eventId` from `user`'s primary calendar: `true` when deleted, `false` when it was already
+	 * gone, `null` when `user` has no Google link that can write events.
+	 */
+	deleteEvent(user: ChatUser, eventId: string): Promise<boolean | null>;
+}
+
+/** What {@link BookingDesk} is built from; the booking tools take the same. */
+export interface BookingDeskDeps {
+	/** The thread's bookings. */
+	store: BookingStore;
+	/** The errand Worker's Service Binding. */
+	errand: BookingErrand;
+	/** Keeps errand's screenshots for the card. */
+	screenshots: BookingScreenshots;
+	/** The requester's Gmail (`googleGmailFor`). */
+	mailbox: BookingMailbox;
+	/** The requester's Google Calendar (`googleCalendarEventsFor`). */
+	calendar: BookingCalendar;
 }
 
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
@@ -101,6 +158,9 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  * again and the same card asks for approval of that. Once booked, the requester's Gmail is searched for the
  * site's confirmation mail and the booking is put on their Google Calendar; neither undoes the booking when it
  * fails.
+ *
+ * It also hands errand the confirmation code the requester replied in the thread ({@link submitCode}) and
+ * cancels a booking on the requester's word ({@link cancel}), claiming the booking the same way first.
  */
 export class BookingDesk {
 	readonly #store: BookingStore;
@@ -109,18 +169,8 @@ export class BookingDesk {
 	readonly #mailbox: BookingMailbox;
 	readonly #calendar: BookingCalendar;
 
-	/**
-	 * @param deps `store` holds the thread's bookings; `errand` is the errand Worker's Service Binding;
-	 *   `screenshots` keeps errand's screenshots for the card; `mailbox` and `calendar` are the requester's Gmail
-	 *   and Google Calendar (`googleGmailFor` and `googleCalendarEventsFor`).
-	 */
-	constructor(deps: {
-		store: BookingStore;
-		errand: BookingErrand;
-		screenshots: BookingScreenshots;
-		mailbox: BookingMailbox;
-		calendar: BookingCalendar;
-	}) {
+	/** @param deps See {@link BookingDeskDeps}. */
+	constructor(deps: BookingDeskDeps) {
 		this.#store = deps.store;
 		this.#errand = deps.errand;
 		this.#screenshots = deps.screenshots;
@@ -146,10 +196,7 @@ export class BookingDesk {
 		if (booking === null) {
 			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
 		}
-		if (
-			booking.requestedBy.platform !== user.platform ||
-			booking.requestedBy.userId !== user.userId
-		) {
+		if (!isRequester(booking, user)) {
 			return {
 				kind: "rejected",
 				reason: `この予約を決められるのは、依頼した ${mention(booking.requestedBy)} だけです`,
@@ -170,14 +217,184 @@ export class BookingDesk {
 			: this.#abort(claimed);
 	}
 
-	async #confirm(booking: BookingRecord): Promise<BookingOutcome> {
-		const id = booking.bookingId;
+	/**
+	 * Hands errand the confirmation code `code` that `user` replied for booking `bookingId`, and records how the
+	 * booking went on, as a press of 「予約する」 does. errand is not called unless the booking is awaiting a code.
+	 *
+	 * @returns `rejected` when `user` is not the requester or there is no such booking; `closed` when the booking
+	 *   is not awaiting a code; otherwise `updated`, whose `notice` says the code was not accepted when the site
+	 *   asks for one again.
+	 * @throws Only for a fault of the thread's storage.
+	 */
+	async submitCode(
+		bookingId: string,
+		code: string,
+		user: ChatUser,
+	): Promise<BookingOutcome> {
+		const booking = this.#store.find(bookingId);
+		if (booking === null) {
+			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
+		}
+		if (!isRequester(booking, user)) {
+			return {
+				kind: "rejected",
+				reason: `この予約の確認コードを送れるのは、依頼した ${mention(booking.requestedBy)} だけです`,
+			};
+		}
+		const claimed = this.#store.claimCode(bookingId);
+		if (claimed === null) {
+			return { kind: "closed", booking };
+		}
 		let result: CompleteBookingResult;
 		try {
-			result = await this.#errand.confirmBooking(id);
+			result = await this.#errand.submitCode(bookingId, code);
+		} catch (error) {
+			return this.#afterLostConfirm(claimed, error);
+		}
+		const outcome = await this.#complete(claimed, result);
+		return result.kind === "needs_code" && outcome.kind === "updated"
+			? {
+					...outcome,
+					notice:
+						"予約サイトがコードを受け付けませんでした。届いたコードをもう一度確かめて返信してください",
+				}
+			: outcome;
+	}
+
+	/**
+	 * Cancels booking `bookingId` on behalf of `user`. A booking not yet booked is dropped as 「やめる」 drops it;
+	 * a booked one is cancelled on the site, and once that went through, its event is deleted from the
+	 * requester's calendar. A booked booking stays booked when the site did not cancel it.
+	 *
+	 * @throws Only for a fault of the thread's storage; errand's and Google's failures are in the outcome.
+	 */
+	async cancel(
+		bookingId: string,
+		user: ChatUser,
+	): Promise<BookingCancelOutcome> {
+		const booking = this.#store.find(bookingId);
+		if (booking === null) {
+			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
+		}
+		if (!isRequester(booking, user)) {
+			return {
+				kind: "rejected",
+				reason: `この予約を取り消せるのは、依頼した ${mention(booking.requestedBy)} だけです`,
+			};
+		}
+		const claimed = this.#store.claimCancel(bookingId);
+		if (claimed === null) {
+			return { kind: "closed", booking };
+		}
+		if (claimed.from !== "booked") {
+			return {
+				kind: "cancelled",
+				booking: await this.#drop(claimed.booking),
+				calendar: null,
+			};
+		}
+		return this.#cancelBooked(claimed.booking);
+	}
+
+	async #cancelBooked(booking: BookingRecord): Promise<BookingCancelOutcome> {
+		const id = booking.bookingId;
+		let result: CancelBookingResult;
+		try {
+			result = await this.#errand.cancelBooking(id);
+		} catch (error) {
+			// The call may have failed after the site cancelled it, so errand is asked where the booking stands
+			// rather than telling the requester it is still booked.
+			console.error(`cancelling booked booking ${id} failed`, error);
+			let known: Booking | null = null;
+			try {
+				known = await this.#errand.getBooking(id);
+			} catch (lookup) {
+				console.error(
+					`reading booking ${id} after a failed cancel failed`,
+					lookup,
+				);
+			}
+			if (known?.status !== "cancelled") {
+				return {
+					kind: "kept",
+					booking: this.#store.restoreBooked(id),
+					reason:
+						"予約サイトとのやり取りが途中で切れ、取り消せたかどうか分かりません。予約サイトか確認メールで確かめてください",
+					url: null,
+				};
+			}
+			result = { kind: "ok", booking: known, screenshot: null };
+		}
+		switch (result.kind) {
+			case "ok": {
+				const cancelled = this.#store.settle(id, {
+					status: "cancelled",
+					screenshotUrl: await this.#screenshot(id, result.screenshot),
+				});
+				return {
+					kind: "cancelled",
+					booking: cancelled,
+					calendar: await this.#removeFromCalendar(cancelled),
+				};
+			}
+			case "handoff":
+				return {
+					kind: "kept",
+					booking: this.#store.restoreBooked(id),
+					reason: `予約サイトでの取り消しは手で続ける必要があります（${HANDOFF_REASON_TEXT[result.reason]}）`,
+					url: result.url,
+				};
+			case "failed":
+				return {
+					kind: "kept",
+					booking: this.#store.restoreBooked(id),
+					reason: result.reason,
+					url: null,
+				};
+		}
+	}
+
+	async #removeFromCalendar(
+		booking: BookingRecord,
+	): Promise<BookingCalendarRemoval | null> {
+		const { calendar } = booking;
+		if (calendar?.state !== "added") {
+			return null;
+		}
+		try {
+			const deleted = await this.#calendar.deleteEvent(
+				booking.requestedBy,
+				calendar.eventId,
+			);
+			if (deleted === null) {
+				return "unavailable";
+			}
+			return deleted ? "removed" : "absent";
+		} catch (error) {
+			console.error(
+				`deleting the calendar event of booking ${booking.bookingId} failed`,
+				error,
+			);
+			return "failed";
+		}
+	}
+
+	async #confirm(booking: BookingRecord): Promise<BookingOutcome> {
+		let result: CompleteBookingResult;
+		try {
+			result = await this.#errand.confirmBooking(booking.bookingId);
 		} catch (error) {
 			return this.#afterLostConfirm(booking, error);
 		}
+		return this.#complete(booking, result);
+	}
+
+	/** Records what errand answered to `confirmBooking` or `submitCode` for the `confirming` `booking`. */
+	async #complete(
+		booking: BookingRecord,
+		result: CompleteBookingResult,
+	): Promise<BookingOutcome> {
+		const id = booking.bookingId;
 		switch (result.kind) {
 			case "ok":
 				return this.#booked(
@@ -392,13 +609,15 @@ export class BookingDesk {
 		}
 	}
 
-	// A booking not confirmed is never confirmed later, since only a press confirms it; so 「やめる」 ends it in the
-	// thread even when errand could not drop it.
 	async #abort(booking: BookingRecord): Promise<BookingOutcome> {
+		return updated(await this.#drop(booking));
+	}
+
+	// A booking not booked is confirmed only through a press or a code, both of which need it awaiting in the
+	// thread; so it is ended in the thread even when errand could not drop it.
+	async #drop(booking: BookingRecord): Promise<BookingRecord> {
 		await this.#cancelQuietly(booking.bookingId);
-		return updated(
-			this.#store.settle(booking.bookingId, { status: "cancelled" }),
-		);
+		return this.#store.settle(booking.bookingId, { status: "cancelled" });
 	}
 
 	async #cancelQuietly(bookingId: string): Promise<void> {
@@ -520,6 +739,14 @@ export function mailSender(storeUrl: string): string {
 	return (
 		MAIL_SENDERS.find((sender) => sender.host.test(host))?.from ??
 		host.replace(/^www\./, "")
+	);
+}
+
+/** Whether `user` is the one who asked for `booking`. */
+export function isRequester(booking: BookingRecord, user: ChatUser): boolean {
+	return (
+		booking.requestedBy.platform === user.platform &&
+		booking.requestedBy.userId === user.userId
 	);
 }
 

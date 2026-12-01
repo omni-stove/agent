@@ -11,6 +11,7 @@ import type {
 	GitHubOperations,
 	IssueRef,
 	IssueState,
+	OpenPullRequest,
 	PlannerQuestion,
 	PullRequestRef,
 	RegisteredUser,
@@ -109,6 +110,8 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * an issue not in `issues`. `closeIssue` closes the held issue, if there is one. `pullRequestsOfCommit` answers
  * from `commitPulls` (keyed `owner/name@sha`, holding the open pull requests whose head is that commit), and
  * with an empty list for a commit not in it. `pushEmptyCommit` answers `empty-<pull>` as the commit's SHA.
+ * `listOpenPullRequests` and `getOpenPullRequest` answer from `repoPulls` (keyed by `owner/name`, in GitHub's
+ * order), and `getOpenPullRequest` with `null` for a PR not in it.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -126,6 +129,7 @@ export function fakeGitHubOperations() {
 		string,
 		Pick<PullRequestRef, "repo" | "number">[]
 	>();
+	const repoPulls = new Map<string, OpenPullRequest[]>();
 	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
 		const issue = issues.get(`${ref.repo}#${ref.number}`);
 		if (issue === undefined) {
@@ -289,6 +293,19 @@ export function fakeGitHubOperations() {
 			calls.push({ method: "pushEmptyCommit", input });
 			return { sha: `empty-${input.pull}` };
 		},
+		async listOpenPullRequests(input) {
+			calls.push({ method: "listOpenPullRequests", input });
+			const all = repoPulls.get(input.repo) ?? [];
+			return { pulls: all.slice(0, input.limit), totalCount: all.length };
+		},
+		async getOpenPullRequest(input) {
+			calls.push({ method: "getOpenPullRequest", input });
+			return (
+				(repoPulls.get(input.repo) ?? []).find(
+					(pull) => pull.number === input.pull,
+				) ?? null
+			);
+		},
 	};
 	return {
 		github,
@@ -301,6 +318,7 @@ export function fakeGitHubOperations() {
 		pulls,
 		openPulls,
 		commitPulls,
+		repoPulls,
 	};
 }
 

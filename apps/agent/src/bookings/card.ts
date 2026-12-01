@@ -58,8 +58,26 @@ export function bookingCard(booking: BookingRecord): CardElement {
 		);
 	}
 	children.push(Divider(), ...statusParts(booking));
+	const title =
+		booking.status === "cancelled" && wasBooked(booking)
+			? "予約を取り消しました"
+			: TITLES[booking.status];
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
-	return Card({ title: TITLES[booking.status], children }) as CardElement;
+	return Card({ title, children }) as CardElement;
+}
+
+/**
+ * A booking's card to post to the thread, as a conversation's booking tools return it in `posts`. Build the card
+ * with {@link bookingCard}, and remember the posted message as the booking's card.
+ */
+export interface BookingPost {
+	kind: "booking";
+	booking: BookingRecord;
+}
+
+// The follow-up (mail and calendar) is recorded right after a booking is booked, and only then.
+function wasBooked(booking: BookingRecord): boolean {
+	return booking.mail !== null || booking.confirmationNumber !== null;
 }
 
 /**
@@ -128,7 +146,8 @@ const TITLES: Record<BookingStatus, string> = {
 	replaced: "条件が変わりました",
 };
 
-const HANDOFF_REASONS: Record<HandoffReason, string> = {
+/** Why errand handed a booking over, as a sentence for the requester. */
+export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
 	captcha: "予約サイトが画像認証（CAPTCHA）を求めています",
 	payment: "予約にカード情報の入力か事前決済が要ります",
 	login: "この店はゲスト予約ができず、予約サイトへのログインが要ります",
@@ -172,7 +191,7 @@ function statusParts(booking: BookingRecord): CardPart[] {
 		case "failed":
 			return [CardText(`❌ ${booking.reason ?? "理由は分かりません"}`)];
 		case "cancelled":
-			return [CardText(`予約はしていません（${requester} がやめました）`)];
+			return [CardText(cancelledText(booking, requester))];
 		case "replaced":
 			return [
 				CardText(
@@ -188,6 +207,15 @@ function codeText(booking: BookingRecord, requester: string): string {
 			? "予約サイトから届いた"
 			: `${booking.code.channel === "sms" ? "SMS" : "メール"}（${booking.code.destination}）に届いた`;
 	return `🔑 ${requester} ${where}確認コードを、このスレッドに返信してください。20分ほどで予約ページが閉じます`;
+}
+
+function cancelledText(booking: BookingRecord, requester: string): string {
+	if (!wasBooked(booking)) {
+		return `予約はしていません（${requester} がやめました）`;
+	}
+	return booking.confirmationNumber === null
+		? `予約を取り消しました（${requester} が取り消しました）`
+		: `予約を取り消しました（${requester} が取り消しました。予約番号: ${booking.confirmationNumber}）`;
 }
 
 function bookedLines(booking: BookingRecord): string[] {
@@ -241,7 +269,7 @@ function handoffLines(booking: BookingRecord): string[] {
 	if (handoff === null) {
 		return [`🙋 ${booking.reason ?? "予約ページで続きを操作してください"}`];
 	}
-	const lines = [`🙋 ${HANDOFF_REASONS[handoff.reason]}`];
+	const lines = [`🙋 ${HANDOFF_REASON_TEXT[handoff.reason]}`];
 	if (booking.reason !== null && booking.reason.trim() !== "") {
 		lines.push(booking.reason);
 	}
