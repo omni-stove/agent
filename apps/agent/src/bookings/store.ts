@@ -126,7 +126,17 @@ export type BookingSettlement =
 			screenshotUrl: string | null;
 	  }
 	| { status: "failed"; reason: string; screenshotUrl: string | null }
-	| { status: "cancelled" };
+	| { status: "cancelled"; screenshotUrl?: string | null };
+
+/** The statuses from which a booking can be cancelled with {@link BookingStore.claimCancel}. */
+export const CANCELLABLE_STATUSES = [
+	"awaiting_approval",
+	"awaiting_code",
+	"booked",
+] as const satisfies readonly BookingStatus[];
+
+/** A status in {@link CANCELLABLE_STATUSES}. */
+export type CancellableStatus = (typeof CANCELLABLE_STATUSES)[number];
 
 /**
  * The statements that create the thread's `bookings` table. They are to be appended as one version to the thread
@@ -300,7 +310,90 @@ export class BookingStore {
 	}
 
 	/**
-	 * Records how a claimed booking ended up.
+	 * Moves a booking awaiting a confirmation code to `confirming`, before the code is handed to errand.
+	 *
+	 * @returns The claimed booking, or `null` if it is not awaiting a code (a code was sent before, or no such
+	 *   booking).
+	 */
+	claimCode(bookingId: string): BookingRecord | null {
+		const [row] = this.#run(
+			`UPDATE bookings SET status = 'confirming', updated_at = ?
+			WHERE booking_id = ? AND status = 'awaiting_code'
+			RETURNING *`,
+			this.#now(),
+			bookingId,
+		);
+		return row === undefined ? null : toBooking(row);
+	}
+
+	/**
+	 * Moves a booking in one of {@link CANCELLABLE_STATUSES} to `cancelling`, before errand is asked to drop it.
+	 * `pressedAt` is left as it is, since a booked booking's confirmation mail is searched from it.
+	 *
+	 * @returns The claimed booking and the status it had, or `null` if it is in no such status (or there is no
+	 *   such booking).
+	 */
+	claimCancel(
+		bookingId: string,
+	): { booking: BookingRecord; from: CancellableStatus } | null {
+		const before = this.find(bookingId);
+		if (
+			before === null ||
+			!(CANCELLABLE_STATUSES as readonly BookingStatus[]).includes(
+				before.status,
+			)
+		) {
+			return null;
+		}
+		const [row] = this.#run(
+			`UPDATE bookings SET status = 'cancelling', updated_at = ?
+			WHERE booking_id = ? AND status = ?
+			RETURNING *`,
+			this.#now(),
+			bookingId,
+			before.status,
+		);
+		return row === undefined
+			? null
+			: {
+					booking: toBooking(row),
+					from: before.status as CancellableStatus,
+				};
+	}
+
+	/**
+	 * Puts a booked booking whose cancellation did not go through back to `booked`.
+	 *
+	 * @throws If the booking is not `cancelling`.
+	 */
+	restoreBooked(bookingId: string): BookingRecord {
+		const [row] = this.#run(
+			`UPDATE bookings SET status = 'booked', updated_at = ?
+			WHERE booking_id = ? AND status = 'cancelling'
+			RETURNING *`,
+			this.#now(),
+			bookingId,
+		);
+		if (row === undefined) {
+			throw new Error(`booking ${bookingId} is not being cancelled`);
+		}
+		return toBooking(row);
+	}
+
+	/** Returns the thread's bookings whose status is one of `statuses`, the newest first. */
+	inStatus(statuses: readonly BookingStatus[]): BookingRecord[] {
+		if (statuses.length === 0) {
+			return [];
+		}
+		return this.#run(
+			`SELECT * FROM bookings WHERE status IN (${statuses.map(() => "?").join(", ")})
+			ORDER BY created_at DESC, booking_id`,
+			...statuses,
+		).map(toBooking);
+	}
+
+	/**
+	 * Records how a claimed booking ended up. A cancelled booking keeps the booking number it had once booked.
 	 *
 	 * @throws If the booking is not `confirming` or `cancelling`.
 	 */
@@ -308,7 +401,7 @@ export class BookingStore {
 		const [row] = this.#run(
 			`UPDATE bookings SET
 				status = ?,
-				confirmation_number = ?,
+				confirmation_number = CASE ? WHEN 'booked' THEN ? WHEN 'cancelled' THEN confirmation_number END,
 				reason = ?,
 				handoff_reason = ?,
 				handoff_url = ?,
@@ -319,6 +412,7 @@ export class BookingStore {
 			WHERE booking_id = ? AND status IN ('confirming', 'cancelling')
 			RETURNING *`,
 			settlement.status,
+			settlement.status,
 			settlement.status === "booked" ? settlement.confirmationNumber : null,
 			settlement.status === "failed" || settlement.status === "handed_off"
 				? settlement.reason
@@ -327,7 +421,7 @@ export class BookingStore {
 			settlement.status === "handed_off" ? settlement.url : null,
 			settlement.status === "awaiting_code" ? settlement.channel : null,
 			settlement.status === "awaiting_code" ? settlement.destination : null,
-			settlement.status === "cancelled" ? null : settlement.screenshotUrl,
+			settlement.screenshotUrl ?? null,
 			this.#now(),
 			bookingId,
 		);
