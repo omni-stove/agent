@@ -201,7 +201,7 @@ export class GoogleGmail {
  * quotes are dropped from the keywords and `from`, since Gmail's search has no escape for them, and whitespace
  * from `from`, which is an address or a domain.
  *
- * @throws {RangeError} When `from` is empty or `after` is not a finite time.
+ * @throws {RangeError} When `from` is empty, `after` is not a finite time, or no keyword is left to search for.
  */
 export function bookingSearchQuery(query: BookingConfirmationQuery): string {
 	const from = query.from.replace(/["\s]/g, "");
@@ -216,11 +216,16 @@ export function bookingSearchQuery(query: BookingConfirmationQuery): string {
 		// Gmail reads a bare number after `after:` as epoch seconds, which avoids its date's time zone.
 		`after:${Math.floor(query.after / 1000)}`,
 	];
+	let keywords = 0;
 	for (const keyword of query.keywords) {
 		const phrase = keyword.replaceAll('"', "").replace(/\s+/g, " ").trim();
 		if (phrase !== "") {
 			terms.push(`"${phrase}"`);
+			keywords += 1;
 		}
+	}
+	if (keywords === 0) {
+		throw new RangeError("no keyword to search the mail for");
 	}
 	return terms.join(" ");
 }

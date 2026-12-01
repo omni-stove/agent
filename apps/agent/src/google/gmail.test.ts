@@ -100,15 +100,15 @@ describe("GoogleGmail.findBookingConfirmation", () => {
 			get: () => message,
 		});
 
-		await expect(gmail.findBookingConfirmation(alice, QUERY)).resolves.toEqual(
-			{
-				messageId: "18c0ffee",
-				subject: "【予約確定】鮨 さとう 12/5 19:00",
-				excerpt:
-					"ご予約ありがとうございます。予約番号 R-123456 & 鮨 さとう 12月5日(土) 19:00 2名様 'カウンター'",
-				receivedAt: Date.parse("2026-12-01T10:15:00+09:00"),
-			},
-		);
+		await expect(
+			gmail.findBookingConfirmation(alice, QUERY),
+		).resolves.toEqual({
+			messageId: "18c0ffee",
+			subject: "【予約確定】鮨 さとう 12/5 19:00",
+			excerpt:
+				"ご予約ありがとうございます。予約番号 R-123456 & 鮨 さとう 12月5日(土) 19:00 2名様 'カウンター'",
+			receivedAt: Date.parse("2026-12-01T10:15:00+09:00"),
+		});
 
 		expect(calls).toHaveLength(2);
 		const [list, get] = calls;
