@@ -70,6 +70,30 @@ export interface ReferenceLedger {
 		issue: { repo: string; issueNumber: number },
 		snapshot: ReferenceSnapshot,
 	): Promise<StoredReference>;
+	/** Returns the materials of `repo`#`issueNumber` in the order the planner reads them (the order registered). */
+	list(issue: {
+		repo: string;
+		issueNumber: number;
+	}): Promise<ListedReference[]>;
+	/**
+	 * Removes the material registered on `repo`#`issueNumber` under `url` (compared as registered), with its
+	 * original, so the planner no longer reads it from its next run.
+	 *
+	 * @returns The removed material, or `null` when no material of the issue has that URL.
+	 */
+	remove(
+		issue: { repo: string; issueNumber: number },
+		url: string,
+	): Promise<ListedReference | null>;
+}
+
+/** A material of a parent issue, as returned by {@link ReferenceLedger.list} and {@link ReferenceLedger.remove}. */
+export interface ListedReference {
+	/** The ID in `issue_references`. */
+	id: string;
+	title: string;
+	/** The URL the material was read from, as registered. */
+	url: string;
 }
 
 /**

@@ -637,6 +637,28 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		expect(fake.calls).toEqual([]);
 	});
 
+	it("does not complete a request whose parent issue was closed as not planned", async () => {
+		const fake = fakeGitHubOperations();
+		const run = threadDatabase();
+		const store = new HandoverStore(run);
+		const desk = new ProgressDesk({
+			store,
+			reports: new ProgressReports(run),
+			links: fakeLinks([]),
+			users: fakeUsers(),
+			github: fake.github,
+		});
+		const posts = await desk.receiveGitHubEvent(link(3, "parent"), {
+			kind: "issue_closed",
+			deliveryId: "close-3",
+			repo,
+			issueNumber: 3,
+			closeReason: "not_planned",
+		});
+		expect(posts).toEqual([]);
+		expect(store.forParent(repo, 3)).toBeNull();
+	});
+
 	it("hands nothing over for a manual issue or a parent issue that has children", async () => {
 		const { desk } = twoChildrenAndManual();
 		expect(await desk.issueClosed(link(12, "manual"))).toEqual([]);

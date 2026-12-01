@@ -1,0 +1,354 @@
+import { describe, expect, it } from "vitest";
+import { PLANNER_PLAN_MARKER } from "../../github/parent-issue";
+import { ThreadStore } from "../../questions/store";
+import {
+	alice,
+	fakeGitHubOperations,
+	fakeUsers,
+	forbidden,
+	insertRequest,
+	mallory,
+	threadDatabase,
+} from "../../questions/thread.test-helper";
+import type { ReferenceLedger, ReferenceReader } from "../../references/types";
+import { ToolRegistry } from "../../tools";
+import type {
+	IssueUnlinker,
+	RepoName,
+	RequestStatus,
+	ToolContext,
+} from "../../types";
+import { ToolError } from "../errors";
+import { cancelRequestTool } from "./cancel-request";
+import { proposePlanTool } from "./propose-plan";
+import { REPLAN_HEADING, replanTool } from "./replan";
+
+const repo: RepoName = "omni-stove/agent";
+const threadId = "slack:C1:1.0";
+const threadUrl = "https://example.slack.com/archives/C1/p1";
+const parentUrl = `https://github.com/${repo}/issues/42`;
+const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
+
+/** A thread whose request on parent #42 is in `initial`, with both tools over the fake GitHub. */
+function setup(initial: RequestStatus) {
+	const run = threadDatabase();
+	let now = 1000;
+	const store = new ThreadStore(run, () => now++);
+	const fake = fakeGitHubOperations();
+	const unlinked: Parameters<IssueUnlinker["unlink"]>[0][] = [];
+	const links: IssueUnlinker = {
+		async unlink(input) {
+			unlinked.push(input);
+		},
+	};
+	const users = fakeUsers();
+	const requestId = insertRequest(run, initial);
+	return {
+		...fake,
+		store,
+		users,
+		unlinked,
+		replan: replanTool({ store, github: fake.github, users, links }),
+		cancel: cancelRequestTool({ store, github: fake.github, users }),
+		context: (user = alice) => ({ threadId, user }) as unknown as ToolContext,
+		methods: () => fake.calls.map((call) => call.method),
+		status: () => store.request(requestId)?.status,
+	};
+}
+
+/** A filed request whose parent #42 has the planner's plan in its body and the given sub-issues. */
+function filed(
+	children: { number: number; labels: string[]; state?: "open" | "closed" }[],
+	parentLabels: string[] = [],
+) {
+	const fixture = setup("filed");
+	fixture.issues.set(`${repo}#42`, {
+		state: "open",
+		closeReason: null,
+		labels: parentLabels,
+		body: `${requestBody}\n${PLANNER_PLAN_MARKER}\n\n## 計画\n\n- #50 を手で確かめる\n`,
+	});
+	for (const child of children) {
+		const state = child.state ?? "open";
+		fixture.issues.set(`${repo}#${child.number}`, {
+			state,
+			closeReason: state === "closed" ? "completed" : null,
+			labels: child.labels,
+		});
+	}
+	fixture.subIssues.set(
+		`${repo}#42`,
+		children.map((child) => ({ repo, number: child.number })),
+	);
+	return fixture;
+}
+
+function bodyOf(input: unknown): string {
+	return (input as { body: string }).body;
+}
+
+describe("replan", () => {
+	it("note だけを受け取る tool として登録できる", () => {
+		const { replan } = setup("planning");
+		const [definition] = new ToolRegistry().register(replan).definitions();
+		expect(definition).toMatchObject({
+			name: "replan",
+			input_schema: { required: ["note"], additionalProperties: false },
+		});
+	});
+
+	it("計画中なら note をコメントして planning を付け直し、計画中のままにする", async () => {
+		const { replan, context, calls, methods, status } = setup("planning");
+		const output = await replan.run(
+			{ note: "planner が失敗したのでもう一度。通知先は #ops にする" },
+			context(),
+		);
+		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
+		expect(calls[0]?.input).toMatchObject({ repo, issue: 42 });
+		const comment = bodyOf(calls[0]?.input);
+		expect(comment).toContain(REPLAN_HEADING);
+		expect(comment).toContain(
+			"> planner が失敗したのでもう一度。通知先は #ops にする",
+		);
+		expect(comment).toContain("- 求めた人: alice-gh");
+		expect(comment).not.toContain("最初から調べ直して");
+		expect(calls[1]?.input).toEqual({ repo, issue: 42, label: "planning" });
+		expect(calls[2]?.input).toEqual({ repo, issue: 42, labels: ["planning"] });
+		expect(status()).toBe("planning");
+		expect(output).toEqual({
+			reply: `計画し直しています: ${parentUrl}`,
+			issue_url: parentUrl,
+			comment_url: `${parentUrl}#issuecomment-1`,
+			previous_status: "planning",
+			withdrawn_issues: [],
+		});
+	});
+
+	it("回答待ちなら同じ順で書き、依頼を計画中に戻す", async () => {
+		const { replan, context, methods, status } = setup("waiting");
+		const output = await replan.run(
+			{ note: "「置き換える」と答えたが、古い画面は残す方に訂正する" },
+			context(),
+		);
+		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
+		expect(status()).toBe("planning");
+		expect(output.previous_status).toBe("waiting");
+	});
+
+	it("回答待ちでコメントに失敗したら回答待ちに戻し、何も済んでいないと返す", async () => {
+		const { replan, context, failComment, methods, status } = setup("waiting");
+		failComment.push(forbidden());
+		const run = replan.run({ note: "やり直し" }, context());
+		await expect(run).rejects.toThrow(ToolError);
+		await expect(run).rejects.toThrow("済んだ操作はありません");
+		await expect(run).rejects.toThrow(forbidden().reason);
+		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
+		expect(methods()).toEqual(["commentOnIssue"]);
+		expect(status()).toBe("waiting");
+	});
+
+	it("起票済みで子が manual だけなら、閉じて外し、計画の節を消してから最初から計画させる", async () => {
+		const fixture = filed([
+			{ number: 50, labels: ["manual"] },
+			{ number: 51, labels: ["Manual"], state: "closed" },
+		]);
+		const { replan, context, calls, methods, status, issues } = fixture;
+		const output = await replan.run(
+			{ note: "前提が違った。CSV ではなく JSON で出力する" },
+			context(),
+		);
+		expect(methods()).toEqual([
+			"getIssue",
+			"listSubIssues",
+			"closeIssue",
+			"removeSubIssue",
+			"removeSubIssue",
+			"updateIssueBody",
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		expect(calls[2]?.input).toEqual({
+			repo,
+			issue: 50,
+			reason: "not_planned",
+		});
+		expect(fixture.unlinked).toEqual([
+			{ repo, parentIssueNumber: 42, issueNumber: 50 },
+			{ repo, parentIssueNumber: 42, issueNumber: 51 },
+		]);
+		expect(issues.get(`${repo}#50`)).toMatchObject({
+			state: "closed",
+			closeReason: "not_planned",
+		});
+		expect(issues.get(`${repo}#51`)?.closeReason).toBe("completed");
+		expect(fixture.subIssues.get(`${repo}#42`)).toEqual([]);
+		expect(issues.get(`${repo}#42`)?.body).toBe(requestBody);
+		const comment = bodyOf(calls[6]?.input);
+		expect(comment).toContain("最初から調べ直して");
+		expect(comment).toContain("> 前提が違った。CSV ではなく JSON で出力する");
+		expect(status()).toBe("planning");
+		expect(output).toMatchObject({
+			reply: `計画し直しています: ${parentUrl}\n取り下げた manual の Issue: #50、#51`,
+			previous_status: "filed",
+			withdrawn_issues: ["#50", "#51"],
+		});
+	});
+
+	it("起票済みで manual 以外の子があれば断り、GitHub に何も書かない", async () => {
+		const fixture = filed([
+			{ number: 50, labels: ["manual"] },
+			{ number: 51, labels: ["implementation"] },
+		]);
+		const run = fixture.replan.run({ note: "やり直し" }, fixture.context());
+		await expect(run).rejects.toThrow(ToolError);
+		await expect(run).rejects.toThrow("manual 以外のもの（#51）");
+		await expect(run).rejects.toThrow("新しいスレッドで依頼し直して");
+		expect(fixture.methods()).toEqual(["getIssue", "listSubIssues"]);
+		expect(fixture.unlinked).toEqual([]);
+		expect(fixture.status()).toBe("filed");
+	});
+
+	it("起票済みで親に issue-worker のラベルがあれば断り、GitHub に何も書かない", async () => {
+		const fixture = filed([], ["planning", "implementation"]);
+		await expect(
+			fixture.replan.run({ note: "やり直し" }, fixture.context()),
+		).rejects.toThrow("issue-worker のラベル（implementation）");
+		expect(fixture.methods()).toEqual(["getIssue", "listSubIssues"]);
+		expect(fixture.status()).toBe("filed");
+	});
+
+	it("起票済みで途中で失敗したら起票済みに戻し、済んだ操作を返す", async () => {
+		const fixture = filed([{ number: 50, labels: ["manual"] }]);
+		fixture.failComment.push(forbidden());
+		const run = fixture.replan.run({ note: "やり直し" }, fixture.context());
+		await expect(run).rejects.toThrow(
+			"済んだ操作: manual の #50 を閉じた、#50 を sub-issue から外した、親 Issue の本文から計画の節を消した。",
+		);
+		await expect(run).rejects.toThrow("依頼は起票済みのままです");
+		expect(fixture.status()).toBe("filed");
+	});
+
+	it("note が空か、未登録の人なら何もしない", async () => {
+		const { replan, context, methods, status } = setup("planning");
+		await expect(replan.run({ note: "  " }, context())).rejects.toThrow(
+			"理由が空",
+		);
+		await expect(
+			replan.run({ note: "やり直し" }, context(mallory)),
+		).rejects.toThrow("登録済みのユーザーだけ");
+		expect(methods()).toEqual([]);
+		expect(status()).toBe("planning");
+	});
+
+	it("取り消し済みの依頼は計画し直さない", async () => {
+		const { replan, context, methods } = setup("cancelled");
+		await expect(replan.run({ note: "やり直し" }, context())).rejects.toThrow(
+			"計画し直せる依頼がありません",
+		);
+		expect(methods()).toEqual([]);
+	});
+});
+
+describe("cancel_request", () => {
+	function proposePlan(fixture: ReturnType<typeof setup>) {
+		const reader: ReferenceReader = {
+			async read() {
+				throw new Error("not used in these tests");
+			},
+		};
+		const ledger: ReferenceLedger = {
+			async add() {
+				throw new Error("not used in these tests");
+			},
+			async list() {
+				throw new Error("not used in these tests");
+			},
+			async remove() {
+				throw new Error("not used in these tests");
+			},
+		};
+		return proposePlanTool({
+			store: fixture.store,
+			github: fixture.github,
+			users: fixture.users,
+			directory: { async link() {} },
+			reader,
+			ledger,
+			repo,
+			threadId,
+			threadUrl,
+			posts: ["CSV 出力を足して"],
+		});
+	}
+
+	it("計画中の依頼は planning を外して親 Issue を not_planned で閉じ、取り消す", async () => {
+		const { cancel, context, calls, methods, status } = setup("planning");
+		const output = await cancel.run({}, context());
+		expect(methods()).toEqual(["removeLabel", "closeIssue"]);
+		expect(calls[0]?.input).toEqual({ repo, issue: 42, label: "planning" });
+		expect(calls[1]?.input).toEqual({
+			repo,
+			issue: 42,
+			reason: "not_planned",
+		});
+		expect(status()).toBe("cancelled");
+		expect(output).toEqual({
+			reply: `依頼を取り消しました: ${parentUrl}`,
+			issue_url: parentUrl,
+		});
+	});
+
+	it("回答待ちの依頼も同じ順で取り消す", async () => {
+		const { cancel, context, methods, status } = setup("waiting");
+		await cancel.run({}, context());
+		expect(methods()).toEqual(["removeLabel", "closeIssue"]);
+		expect(status()).toBe("cancelled");
+	});
+
+	it("取り消した後は同じスレッドで propose_plan が通る", async () => {
+		const fixture = setup("planning");
+		const input = { title: "CSV 出力", delegate_all: false };
+		await expect(
+			proposePlan(fixture).run(input, fixture.context()),
+		).rejects.toThrow("まだ計画中か回答待ち");
+		await fixture.cancel.run({}, fixture.context());
+		const output = await proposePlan(fixture).run(input, fixture.context());
+		expect(output.issue_url).toBe("https://github.com/x/y/1");
+		expect(fixture.methods().at(-1)).toBe("createIssue");
+		expect(fixture.store.latestRequest()).toMatchObject({
+			status: "planning",
+			issueNumber: 1,
+		});
+		expect(fixture.status()).toBe("cancelled");
+	});
+
+	it("起票済みの依頼は断り、GitHub に何も書かない", async () => {
+		const { cancel, context, methods, status } = setup("filed");
+		await expect(cancel.run({}, context())).rejects.toThrow(
+			"起票済みの依頼は取り消せません",
+		);
+		expect(methods()).toEqual([]);
+		expect(status()).toBe("filed");
+	});
+
+	it("親 Issue を閉じられなければ依頼をそのままにし、済んだ操作を返す", async () => {
+		const { cancel, context, github, status } = setup("waiting");
+		github.closeIssue = async () => {
+			throw forbidden();
+		};
+		const run = cancel.run({}, context());
+		await expect(run).rejects.toThrow("済んだ操作: planning を外した。");
+		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
+		expect(status()).toBe("waiting");
+	});
+
+	it("未登録の人の取り消しは受け付けない", async () => {
+		const { cancel, context, methods, status } = setup("planning");
+		await expect(cancel.run({}, context(mallory))).rejects.toThrow(
+			"登録済みのユーザーだけ",
+		);
+		expect(methods()).toEqual([]);
+		expect(status()).toBe("planning");
+	});
+});

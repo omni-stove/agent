@@ -1,0 +1,515 @@
+import { describe, expect, it, vi } from "vitest";
+import { DocumentWriteError } from "../documents/types";
+import { ReferenceReadError } from "../references/types";
+import type { ChatUser } from "../types";
+import { GoogleDriveFileWriter, markdownToHtml } from "./writer";
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+
+interface Call {
+	url: URL;
+	method: string;
+	authorization: string | null;
+	contentType: string | null;
+	body: string;
+}
+
+type Handler = (call: Call) => unknown;
+
+/**
+ * Drive, Sheets and Slides APIs that answer each `<host><path>` with its handler and record the requests.
+ * Alice has linked a Google account with the token `ya29.alice`; Bob has not.
+ */
+function fakeGoogle(handlers: Record<string, Handler>) {
+	const calls: Call[] = [];
+	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const headers = new Headers(init?.headers);
+		const call: Call = {
+			url: new URL(String(input)),
+			method: init?.method ?? "GET",
+			authorization: headers.get("Authorization"),
+			contentType: headers.get("Content-Type"),
+			body: String(init?.body ?? ""),
+		};
+		calls.push(call);
+		const handler = handlers[`${call.url.hostname}${call.url.pathname}`];
+		if (handler === undefined) {
+			const error = { code: 404, errors: [{ reason: "notFound" }] };
+			return Response.json({ error }, { status: 404 });
+		}
+		const body = handler(call);
+		return body instanceof Response ? body : Response.json(body);
+	}) as typeof fetch;
+	const tokens = {
+		accessToken: vi.fn(async (user: ChatUser) =>
+			user.userId === alice.userId ? "ya29.alice" : null,
+		),
+	};
+	return {
+		calls,
+		tokens,
+		writer: new GoogleDriveFileWriter({ tokens, fetch: fetcher }),
+	};
+}
+
+const DRIVE_UPLOAD = "www.googleapis.com/upload/drive/v3/files";
+const SHEETS = "sheets.googleapis.com/v4/spreadsheets";
+const SLIDES = "slides.googleapis.com/v1/presentations";
+
+/** A Google error in Drive's style, with the reason in `errors`. */
+const googleError = (status: number, reason: string) => () => {
+	const error = { code: status, errors: [{ reason }] };
+	return Response.json({ error }, { status });
+};
+
+/** A Google error in the `ErrorInfo` style, with the reason in `details`. */
+const errorInfo = (status: number, reason: string) => () => {
+	const error = { code: status, details: [{ reason }] };
+	return Response.json({ error }, { status });
+};
+
+const disabledMessage = (api: string) =>
+	`Google Cloud のプロジェクトで ${api} が有効になっていないため、ファイルを作れません。管理者に ${api} を有効にしてもらってください`;
+
+/** Splits a `multipart/related` body into its parts' headers and content. */
+function multipartParts(call: Call): { headers: string; content: string }[] {
+	const boundary = /boundary=(.+)$/.exec(call.contentType ?? "")?.[1];
+	expect(boundary).toBeDefined();
+	const [, ...parts] = call.body.split(`--${boundary}`);
+	expect(parts.pop()).toBe("--\r\n");
+	return parts.map((part) => {
+		const [headers, ...content] = part.replace(/^\r\n/, "").split("\r\n\r\n");
+		return { headers, content: content.join("\r\n\r\n").replace(/\r\n$/, "") };
+	});
+}
+
+describe("markdownToHtml", () => {
+	const body = (markdown: string) =>
+		/<body>(.*)<\/body>/s.exec(markdownToHtml(markdown, "t"))?.[1];
+
+	it("見出し・段落・強調・リンクを HTML にする", () => {
+		const markdown =
+			"# 目的\n\n**太字**と*斜体*と~~取り消し~~、`code` と [仕様](https://example.com/a?b=1&c=2)\n次の行";
+
+		expect(body(markdown)).toBe(
+			'<h1>目的</h1><p><b>太字</b>と<i>斜体</i>と<s>取り消し</s>、<code>code</code> と <a href="https://example.com/a?b=1&amp;c=2">仕様</a><br>次の行</p>',
+		);
+	});
+
+	it("番号・入れ子・チェックボックスのリストを HTML にする", () => {
+		expect(body("3. 一\n4. 二\n   - [x] 済み\n   - [ ] 未")).toBe(
+			'<ol start="3"><li>一</li><li>二<ul><li>☑ 済み</li><li>☐ 未</li></ul></li></ol>',
+		);
+	});
+
+	it("表・コード・引用・区切り線を HTML にする", () => {
+		const markdown = [
+			"| 名前 | 数 |",
+			"| :-- | --: |",
+			"| a | 1 |",
+			"",
+			"```ts",
+			"if (a < b) {}",
+			"```",
+			"",
+			"> 引用",
+			"",
+			"---",
+		].join("\n");
+		const cell = "border:1px solid #000;padding:4px";
+
+		expect(body(markdown)).toBe(
+			[
+				'<table style="border-collapse:collapse"><thead><tr>',
+				`<th style="${cell};text-align:left">名前</th>`,
+				`<th style="${cell};text-align:right">数</th>`,
+				"</tr></thead><tbody><tr>",
+				`<td style="${cell};text-align:left">a</td>`,
+				`<td style="${cell};text-align:right">1</td>`,
+				"</tr></tbody></table>",
+				"<pre><code>if (a &lt; b) {}</code></pre>",
+				"<blockquote><p>引用</p></blockquote>",
+				"<hr>",
+			].join(""),
+		);
+	});
+
+	it("HTML は文字としてエスケープし、http・https・mailto 以外のリンクは文字だけにする", () => {
+		const markdown = '<script>alert("x")</script> [押す](javascript:alert(1))';
+
+		expect(body(markdown)).toBe(
+			"<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; 押す</p>",
+		);
+	});
+
+	it("タイトルを head に入れて HTML 文書にする", () => {
+		expect(markdownToHtml("本文", "A & B")).toBe(
+			'<!DOCTYPE html><html><head><meta charset="utf-8"><title>A &amp; B</title></head><body><p>本文</p></body></html>',
+		);
+	});
+});
+
+describe("GoogleDriveFileWriter.createDocument", () => {
+	it("Markdown を HTML にして Drive の multipart upload で Docs に変換して作る", async () => {
+		const { writer, calls, tokens } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => ({
+				id: "DOC1",
+				name: "議事録",
+				webViewLink:
+					"https://docs.google.com/document/d/DOC1/edit?usp=drivesdk",
+			}),
+		});
+		const markdown = "# 決めたこと\n\n- 来週出す";
+
+		const created = await writer.createDocument(
+			{ title: "議事録", markdown },
+			alice,
+		);
+
+		expect(created).toEqual({
+			title: "議事録",
+			url: "https://docs.google.com/document/d/DOC1/edit?usp=drivesdk",
+		});
+		expect(tokens.accessToken).toHaveBeenCalledWith(alice);
+		expect(calls).toHaveLength(1);
+		const [call] = calls;
+		expect(call.method).toBe("POST");
+		expect(call.authorization).toBe("Bearer ya29.alice");
+		expect(call.contentType).toMatch(/^multipart\/related; boundary=/);
+		expect(Object.fromEntries(call.url.searchParams)).toEqual({
+			uploadType: "multipart",
+			fields: "id,name,webViewLink",
+		});
+		const [metadata, media] = multipartParts(call);
+		expect(metadata.headers).toBe(
+			"Content-Type: application/json; charset=UTF-8",
+		);
+		expect(JSON.parse(metadata.content)).toEqual({
+			name: "議事録",
+			mimeType: "application/vnd.google-apps.document",
+		});
+		expect(media.headers).toBe("Content-Type: text/html; charset=UTF-8");
+		expect(media.content).toBe(markdownToHtml(markdown, "議事録"));
+		expect(media.content).toContain(
+			"<h1>決めたこと</h1><ul><li>来週出す</li></ul>",
+		);
+	});
+
+	it("webViewLink が無ければ ID から URL を作る", async () => {
+		const { writer } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => ({ id: "DOC2", name: "メモ" }),
+		});
+
+		const created = await writer.createDocument(
+			{ title: "メモ", markdown: "x" },
+			alice,
+		);
+
+		expect(created).toEqual({
+			title: "メモ",
+			url: "https://docs.google.com/document/d/DOC2/edit",
+		});
+	});
+});
+
+describe("GoogleDriveFileWriter.createSpreadsheet", () => {
+	it("シートを作ってから各シートの行を USER_ENTERED で書く", async () => {
+		const { writer, calls } = fakeGoogle({
+			[SHEETS]: () => ({
+				spreadsheetId: "SHEET1",
+				spreadsheetUrl: "https://docs.google.com/spreadsheets/d/SHEET1/edit",
+				properties: { title: "売上" },
+				sheets: [
+					{ properties: { title: "2026" } },
+					{ properties: { title: "空" } },
+					{ properties: { title: "Bob's" } },
+				],
+			}),
+			[`${SHEETS}/SHEET1/values:batchUpdate`]: () => ({
+				spreadsheetId: "SHEET1",
+			}),
+		});
+		const wide = Array.from({ length: 30 }, (_, i) => String(i));
+		const header = ["月", "金額"];
+		const january = ["1月", "=SUM(1,2)"];
+
+		const created = await writer.createSpreadsheet(
+			{
+				title: "売上",
+				sheets: [
+					{ title: "2026", rows: [header, january] },
+					{ title: "空", rows: [] },
+					{ title: "Bob's", rows: [wide] },
+				],
+			},
+			alice,
+		);
+
+		expect(created).toEqual({
+			title: "売上",
+			url: "https://docs.google.com/spreadsheets/d/SHEET1/edit",
+		});
+		expect(calls.map((call) => call.url.href)).toEqual([
+			"https://sheets.googleapis.com/v4/spreadsheets",
+			"https://sheets.googleapis.com/v4/spreadsheets/SHEET1/values:batchUpdate",
+		]);
+		for (const call of calls) {
+			expect(call.method).toBe("POST");
+			expect(call.authorization).toBe("Bearer ya29.alice");
+			expect(call.contentType).toBe("application/json; charset=UTF-8");
+		}
+		const sheet = (title: string, index: number, columnCount: number) => ({
+			properties: {
+				title,
+				index,
+				gridProperties: { rowCount: 1000, columnCount },
+			},
+		});
+		expect(JSON.parse(calls[0].body)).toEqual({
+			properties: { title: "売上" },
+			sheets: [sheet("2026", 0, 26), sheet("空", 1, 26), sheet("Bob's", 2, 30)],
+		});
+		expect(JSON.parse(calls[1].body)).toEqual({
+			valueInputOption: "USER_ENTERED",
+			data: [
+				{
+					range: "'2026'!A1",
+					majorDimension: "ROWS",
+					values: [header, january],
+				},
+				{ range: "'Bob''s'!A1", majorDimension: "ROWS", values: [wide] },
+			],
+		});
+	});
+
+	it("書く行が無ければシートを作るだけにする", async () => {
+		const { writer, calls } = fakeGoogle({
+			[SHEETS]: () => ({
+				spreadsheetId: "SHEET2",
+				properties: { title: "空" },
+			}),
+		});
+
+		const created = await writer.createSpreadsheet(
+			{ title: "空", sheets: [{ title: "Sheet1", rows: [] }] },
+			alice,
+		);
+
+		expect(created.url).toBe(
+			"https://docs.google.com/spreadsheets/d/SHEET2/edit",
+		);
+		expect(calls).toHaveLength(1);
+	});
+
+	it("行を書けなければ、残ったファイルの URL も添えて理由を返す", async () => {
+		const { writer } = fakeGoogle({
+			[SHEETS]: () => ({
+				spreadsheetId: "SHEET3",
+				spreadsheetUrl: "https://docs.google.com/spreadsheets/d/SHEET3/edit",
+				properties: { title: "売上" },
+				sheets: [{ properties: { title: "a" } }],
+			}),
+			[`${SHEETS}/SHEET3/values:batchUpdate`]: googleError(503, "backendError"),
+		});
+
+		const creating = writer.createSpreadsheet(
+			{ title: "売上", sheets: [{ title: "a", rows: [["1"]] }] },
+			alice,
+		);
+
+		await expect(creating).rejects.toThrow(DocumentWriteError);
+		await expect(creating).rejects.toThrow(
+			[
+				"ファイルは作りましたが、中身を書き込めませんでした。",
+				"Google でエラーが起きたため、ファイルを作れませんでした（503: backendError）。しばらくしてからやり直してください",
+				"\n中身の無いファイルがあなたのドライブに残っています: 売上",
+				"\nhttps://docs.google.com/spreadsheets/d/SHEET3/edit",
+			].join(""),
+		);
+	});
+});
+
+describe("GoogleDriveFileWriter.createPresentation", () => {
+	it("最初の空のスライドを消し、TITLE_AND_BODY のスライドを足して文字を入れる", async () => {
+		const { writer, calls } = fakeGoogle({
+			[SLIDES]: () => ({
+				presentationId: "PRES1",
+				title: "ロードマップ",
+				slides: [{ objectId: "p" }],
+			}),
+			[`${SLIDES}/PRES1:batchUpdate`]: () => ({ presentationId: "PRES1" }),
+		});
+
+		const created = await writer.createPresentation(
+			{
+				title: "ロードマップ",
+				slides: [
+					{ title: "Q1", body: "通知\n検索" },
+					{ title: "Q2", body: "" },
+				],
+			},
+			alice,
+		);
+
+		expect(created).toEqual({
+			title: "ロードマップ",
+			url: "https://docs.google.com/presentation/d/PRES1/edit",
+		});
+		expect(calls.map((call) => call.url.href)).toEqual([
+			"https://slides.googleapis.com/v1/presentations",
+			"https://slides.googleapis.com/v1/presentations/PRES1:batchUpdate",
+		]);
+		for (const call of calls) {
+			expect(call.method).toBe("POST");
+			expect(call.authorization).toBe("Bearer ya29.alice");
+			expect(call.contentType).toBe("application/json; charset=UTF-8");
+		}
+		expect(JSON.parse(calls[0].body)).toEqual({ title: "ロードマップ" });
+		const slide = (index: number) => ({
+			createSlide: {
+				objectId: `agent_slide_${index}`,
+				insertionIndex: index,
+				slideLayoutReference: { predefinedLayout: "TITLE_AND_BODY" },
+				placeholderIdMappings: [
+					{
+						layoutPlaceholder: { type: "TITLE", index: 0 },
+						objectId: `agent_slide_${index}_title`,
+					},
+					{
+						layoutPlaceholder: { type: "BODY", index: 0 },
+						objectId: `agent_slide_${index}_body`,
+					},
+				],
+			},
+		});
+		const text = (objectId: string, value: string) => ({
+			insertText: { objectId, insertionIndex: 0, text: value },
+		});
+		expect(JSON.parse(calls[1].body)).toEqual({
+			requests: [
+				{ deleteObject: { objectId: "p" } },
+				slide(0),
+				text("agent_slide_0_title", "Q1"),
+				text("agent_slide_0_body", "通知\n検索"),
+				slide(1),
+				text("agent_slide_1_title", "Q2"),
+			],
+		});
+	});
+});
+
+describe("GoogleDriveFileWriter の失敗", () => {
+	it("紐付けていない利用者には連携を促し、API を呼ばない", async () => {
+		const { writer, calls } = fakeGoogle({});
+
+		const creating = writer.createDocument({ title: "a", markdown: "b" }, bob);
+
+		await expect(creating).rejects.toThrow(DocumentWriteError);
+		await expect(creating).rejects.toThrow(
+			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
+		);
+		expect(calls).toHaveLength(0);
+	});
+
+	it("token を得られなければ ReferenceReadError をそのまま投げる", async () => {
+		const failure = new ReferenceReadError("紐付けが切れました");
+		const writer = new GoogleDriveFileWriter({
+			tokens: { accessToken: async () => Promise.reject(failure) },
+			fetch: (async () => {
+				throw new Error("must not be called");
+			}) as typeof fetch,
+		});
+
+		const creating = writer.createSpreadsheet(
+			{ title: "a", sheets: [] },
+			alice,
+		);
+
+		await expect(creating).rejects.toBe(failure);
+	});
+
+	const SCOPE_MESSAGE =
+		"Google にファイルを作る権限がありません。もう一度「Google と連携して」と頼み、ファイルの作成も許可してください";
+
+	it.each([
+		[
+			"scope 不足（403 insufficientPermissions）",
+			googleError(403, "insufficientPermissions"),
+			SCOPE_MESSAGE,
+		],
+		[
+			"scope 不足（ACCESS_TOKEN_SCOPE_INSUFFICIENT）",
+			errorInfo(403, "ACCESS_TOKEN_SCOPE_INSUFFICIENT"),
+			SCOPE_MESSAGE,
+		],
+		[
+			"API 無効",
+			googleError(403, "accessNotConfigured"),
+			disabledMessage("Drive API"),
+		],
+		[
+			"401",
+			googleError(401, "authError"),
+			"Google の認証が通りませんでした。もう一度「Google と連携して」と頼んで Google アカウントを紐付け直してください",
+		],
+		[
+			"レート制限",
+			googleError(403, "userRateLimitExceeded"),
+			"Google の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
+		],
+		[
+			"容量不足",
+			googleError(403, "storageQuotaExceeded"),
+			"Google ドライブの保存容量が足りないため、ファイルを作れません。ドライブの空きを作ってからやり直してください",
+		],
+		[
+			"5xx",
+			googleError(500, "backendError"),
+			"Google でエラーが起きたため、ファイルを作れませんでした（500: backendError）。しばらくしてからやり直してください",
+		],
+		[
+			"400",
+			googleError(400, "badRequest"),
+			"Google がファイルの作成を受け付けませんでした（400: badRequest）",
+		],
+	])("ドキュメントの作成で %s", async (_, answer, message) => {
+		const { writer } = fakeGoogle({ [DRIVE_UPLOAD]: answer });
+
+		const creating = writer.createDocument(
+			{ title: "a", markdown: "b" },
+			alice,
+		);
+
+		await expect(creating).rejects.toThrow(DocumentWriteError);
+		await expect(creating).rejects.toThrow(message);
+	});
+
+	it("Sheets API・Slides API が無効なら、その API を有効にしてもらう", async () => {
+		const disabled = errorInfo(403, "SERVICE_DISABLED");
+		const { writer } = fakeGoogle({ [SHEETS]: disabled, [SLIDES]: disabled });
+
+		const sheet = writer.createSpreadsheet({ title: "a", sheets: [] }, alice);
+		await expect(sheet).rejects.toThrow(disabledMessage("Sheets API"));
+		const slides = writer.createPresentation({ title: "a", slides: [] }, alice);
+		await expect(slides).rejects.toThrow(disabledMessage("Slides API"));
+	});
+
+	it("接続できなければそう返す", async () => {
+		const writer = new GoogleDriveFileWriter({
+			tokens: { accessToken: async () => "ya29.alice" },
+			fetch: (async () => {
+				throw new TypeError("network down");
+			}) as typeof fetch,
+		});
+
+		const creating = writer.createPresentation(
+			{ title: "a", slides: [] },
+			alice,
+		);
+
+		await expect(creating).rejects.toThrow(
+			"Google に接続できませんでした。しばらくしてからやり直してください",
+		);
+	});
+});

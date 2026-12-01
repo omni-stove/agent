@@ -7,7 +7,14 @@ import {
 	fakeGitHub,
 	generateAppKey,
 } from "./fake-github.test-helper";
-import { openParentIssue, PLANNING_LABEL, replan } from "./parent-issue";
+import {
+	openParentIssue,
+	PLANNER_PLAN_MARKER,
+	PLANNING_LABEL,
+	parentIssueBody,
+	replan,
+	withoutPlannerPlan,
+} from "./parent-issue";
 
 const { privateKey } = generateAppKey();
 
@@ -456,6 +463,7 @@ describe("GitHubClient", () => {
 				state: "open",
 				state_reason: "reopened",
 				labels: ["implementation", "needs review"],
+				body: "通知を減らしたい",
 			});
 			await expect(
 				client.getIssue({ repo: "acme/app", issue: 3 }),
@@ -465,11 +473,24 @@ describe("GitHubClient", () => {
 				state: "open",
 				closeReason: null,
 				labels: ["implementation", "needs review"],
+				body: "通知を減らしたい",
 				url: "https://github.com/acme/app/issues/3",
 			});
 			expect(apiRequests()).toEqual([
 				{ method: "GET", path: "/repos/acme/app/issues/3" },
 			]);
+		});
+
+		it("本文の無い Issue は、GitHub が null を返しても空の本文にする", async () => {
+			const { github, client } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			await expect(
+				client.getIssue({ repo: "acme/app", issue: 3 }),
+			).resolves.toMatchObject({ body: "" });
 		});
 
 		it("閉じた Issue は閉じた理由を返し、GitHub が理由を持たなければ null にする", async () => {
@@ -555,6 +576,355 @@ describe("GitHubClient", () => {
 			expect(error.reason).toBe(
 				"#3 のクローズに失敗しました: agent の GitHub App にこの操作の権限がありません（GitHub: Resource not accessible by integration）",
 			);
+		});
+	});
+
+	describe("updateIssueBody", () => {
+		it("本文だけを書き換える", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: ["planning"],
+				body: "古い本文",
+			});
+			await client.updateIssueBody({
+				repo: "acme/app",
+				issue: 3,
+				body: "新しい本文",
+			});
+			expect(apiRequests()).toEqual([
+				{
+					method: "PATCH",
+					path: "/repos/acme/app/issues/3",
+					body: { body: "新しい本文" },
+				},
+			]);
+			expect(github.issues.get("acme/app#3")).toEqual({
+				state: "open",
+				state_reason: null,
+				labels: ["planning"],
+				body: "新しい本文",
+			});
+		});
+
+		it("書き換えられなければ GitHub の理由を付けて失敗する", async () => {
+			const { client } = setup({
+				"PATCH /repos/acme/app/issues/3": {
+					status: 403,
+					body: { message: "Resource not accessible by integration" },
+				},
+			});
+			const error = await caught(
+				client.updateIssueBody({ repo: "acme/app", issue: 3, body: "b" }),
+			);
+			expect(error.status).toBe(403);
+			expect(error.reason).toBe(
+				"#3 の本文の更新に失敗しました: agent の GitHub App にこの操作の権限がありません（GitHub: Resource not accessible by integration）",
+			);
+		});
+	});
+
+	describe("listSubIssues", () => {
+		it("sub-issue の ID・番号・状態・ラベルを、別の repo のものも含めて並び順に返す", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.issues.set("acme/app#4", {
+				state: "closed",
+				state_reason: "completed",
+				labels: ["implementation"],
+				id: 9004,
+				title: "通知の設定を足す",
+			});
+			github.issues.set("acme/lib#8", {
+				state: "open",
+				state_reason: "reopened",
+				labels: ["manual", "needs review"],
+				id: 9008,
+				title: "本番で確かめる",
+			});
+			github.subIssues.set("acme/app#3", ["acme/app#4", "acme/lib#8"]);
+			await expect(
+				client.listSubIssues({ repo: "acme/app", issue: 3 }),
+			).resolves.toEqual([
+				{
+					id: 9004,
+					repo: "acme/app",
+					number: 4,
+					title: "通知の設定を足す",
+					state: "closed",
+					closeReason: "completed",
+					labels: ["implementation"],
+					url: "https://github.com/acme/app/issues/4",
+				},
+				{
+					id: 9008,
+					repo: "acme/lib",
+					number: 8,
+					title: "本番で確かめる",
+					state: "open",
+					closeReason: null,
+					labels: ["manual", "needs review"],
+					url: "https://github.com/acme/lib/issues/8",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "GET",
+					path: "/repos/acme/app/issues/3/sub_issues?per_page=100&page=1",
+				},
+			]);
+		});
+
+		it("sub-issue が無ければ空の一覧を返す", async () => {
+			const { github, client } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			await expect(
+				client.listSubIssues({ repo: "acme/app", issue: 3 }),
+			).resolves.toEqual([]);
+		});
+
+		it("1ページに収まらなければ続きのページも読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#1", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			const children = Array.from({ length: 101 }, (_, i) => i + 2);
+			for (const number of children) {
+				github.issues.set(`acme/app#${number}`, {
+					state: "open",
+					state_reason: null,
+					labels: [],
+				});
+			}
+			github.subIssues.set(
+				"acme/app#1",
+				children.map((number) => `acme/app#${number}`),
+			);
+			const subIssues = await client.listSubIssues({
+				repo: "acme/app",
+				issue: 1,
+			});
+			expect(subIssues.map((issue) => issue.number)).toEqual(children);
+			expect(apiRequests().map((r) => r.path)).toEqual([
+				"/repos/acme/app/issues/1/sub_issues?per_page=100&page=1",
+				"/repos/acme/app/issues/1/sub_issues?per_page=100&page=2",
+			]);
+		});
+
+		it("Issue が無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listSubIssues({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toBe(
+				"#99 の sub-issue の取得に失敗しました: repo・Issue・ブランチのいずれかが見つからないか、agent の GitHub App がその repo にインストールされていません（GitHub: Not Found）",
+			);
+		});
+	});
+
+	describe("removeSubIssue", () => {
+		function withSubIssues() {
+			const ctx = setup({});
+			for (const [ref, id] of [
+				["acme/app#3", 9003],
+				["acme/app#4", 9004],
+				["acme/lib#8", 9008],
+			] as const) {
+				ctx.github.issues.set(ref, {
+					state: "open",
+					state_reason: null,
+					labels: [],
+					id,
+				});
+			}
+			ctx.github.subIssues.set("acme/app#3", ["acme/app#4", "acme/lib#8"]);
+			return ctx;
+		}
+
+		it("sub-issue をその ID で親から取り外し、sub-issue 自体は残す", async () => {
+			const { github, client, apiRequests } = withSubIssues();
+			await client.removeSubIssue({
+				repo: "acme/app",
+				issue: 3,
+				subIssue: { id: 9008, repo: "acme/lib", number: 8 },
+			});
+			expect(apiRequests()).toEqual([
+				{
+					method: "DELETE",
+					path: "/repos/acme/app/issues/3/sub_issue",
+					body: { sub_issue_id: 9008 },
+				},
+			]);
+			expect(github.subIssues.get("acme/app#3")).toEqual(["acme/app#4"]);
+			expect(github.issues.get("acme/lib#8")?.state).toBe("open");
+		});
+
+		it("取り外せなければ、どの sub-issue かを付けて理由つきで失敗する", async () => {
+			const { client } = withSubIssues();
+			const sameRepo = await caught(
+				client.removeSubIssue({
+					repo: "acme/app",
+					issue: 3,
+					subIssue: { id: 9005, repo: "acme/app", number: 5 },
+				}),
+			);
+			expect(sameRepo.status).toBe(404);
+			expect(sameRepo.reason).toBe(
+				"#3 からの sub-issue #5 の取り外しに失敗しました: repo・Issue・ブランチのいずれかが見つからないか、agent の GitHub App がその repo にインストールされていません（GitHub: Not Found）",
+			);
+			const otherRepo = await caught(
+				client.removeSubIssue({
+					repo: "acme/app",
+					issue: 3,
+					subIssue: { id: 9009, repo: "acme/lib", number: 9 },
+				}),
+			);
+			expect(otherRepo.reason).toMatch(
+				/^#3 からの sub-issue acme\/lib#9 の取り外しに失敗しました: /,
+			);
+		});
+	});
+
+	describe("listBlockedBy", () => {
+		it("待っている Issue を、閉じたものや別の repo のものも含めて並び順に返す", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#5", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.issues.set("acme/app#4", {
+				state: "closed",
+				state_reason: "completed",
+				labels: [],
+			});
+			github.issues.set("acme/lib#8", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.blockedBy.set("acme/app#5", ["acme/app#4", "acme/lib#8"]);
+			await expect(
+				client.listBlockedBy({ repo: "acme/app", issue: 5 }),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 4,
+					state: "closed",
+					url: "https://github.com/acme/app/issues/4",
+				},
+				{
+					repo: "acme/lib",
+					number: 8,
+					state: "open",
+					url: "https://github.com/acme/lib/issues/8",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "GET",
+					path: "/repos/acme/app/issues/5/dependencies/blocked_by?per_page=100&page=1",
+				},
+			]);
+		});
+
+		it("1ページに収まらなければ続きのページも読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			const blockers = Array.from({ length: 101 }, (_, i) => i + 2);
+			for (const number of [1, ...blockers]) {
+				github.issues.set(`acme/app#${number}`, {
+					state: "open",
+					state_reason: null,
+					labels: [],
+				});
+			}
+			github.blockedBy.set(
+				"acme/app#1",
+				blockers.map((number) => `acme/app#${number}`),
+			);
+			const issues = await client.listBlockedBy({ repo: "acme/app", issue: 1 });
+			expect(issues.map((issue) => issue.number)).toEqual(blockers);
+			expect(apiRequests()).toHaveLength(2);
+		});
+
+		it("Issue が無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listBlockedBy({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(
+				/^#99 が待っている Issue の取得に失敗しました: /,
+			);
+		});
+	});
+
+	describe("listOpenPullRequestsClosing", () => {
+		it("Issue を閉じる PR のうち開いているものだけを GraphQL で読む", async () => {
+			const { github, client, apiRequests } = setup({});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			github.pulls.set("acme/app#12", { closingIssues: ["acme/app#3"] });
+			github.pulls.set("acme/app#13", {
+				closingIssues: ["acme/app#3"],
+				state: "MERGED",
+			});
+			github.pulls.set("acme/lib#20", { closingIssues: ["acme/app#3"] });
+			github.pulls.set("acme/app#14", { closingIssues: ["acme/app#4"] });
+			await expect(
+				client.listOpenPullRequestsClosing({ repo: "acme/app", issue: 3 }),
+			).resolves.toEqual([
+				{
+					repo: "acme/app",
+					number: 12,
+					url: "https://github.com/acme/app/pull/12",
+				},
+				{
+					repo: "acme/lib",
+					number: 20,
+					url: "https://github.com/acme/lib/pull/20",
+				},
+			]);
+			expect(apiRequests()).toEqual([
+				{
+					method: "POST",
+					path: "/graphql",
+					body: {
+						query: expect.stringContaining("closedByPullRequestsReferences"),
+						variables: {
+							owner: "acme",
+							name: "app",
+							number: 3,
+							first: 100,
+							after: null,
+						},
+					},
+				},
+			]);
+		});
+
+		it("Issue が無ければ、GitHub が 200 で返しても 404 の理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.listOpenPullRequestsClosing({ repo: "acme/app", issue: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^#99 を閉じる PR の取得に失敗しました: /);
 		});
 	});
 
@@ -808,6 +1178,32 @@ describe("openParentIssue / replan", () => {
 			method: "POST",
 			path: "/repos/acme/app/issues/12/labels",
 		});
+	});
+});
+
+describe("withoutPlannerPlan", () => {
+	const request = parentIssueBody(
+		"通知が多すぎるので減らしたい",
+		"https://example.slack.com/archives/C1/p1",
+	);
+
+	it("目印から下の計画を消し、依頼の部分を親 Issue を作ったときの形で返す", () => {
+		const body = `${request}\n${PLANNER_PLAN_MARKER}\n\n## 計画\n\n- #13 通知設定の画面\n`;
+		expect(withoutPlannerPlan(body)).toBe(request);
+	});
+
+	it("目印が無ければ本文をそのまま返す", () => {
+		expect(withoutPlannerPlan(request)).toBe(request);
+		expect(withoutPlannerPlan("")).toBe("");
+	});
+
+	it("目印が2つあれば、最初の目印から下をすべて消す", () => {
+		const body = `${request}\n${PLANNER_PLAN_MARKER}\n## 計画 1\n\n${PLANNER_PLAN_MARKER}\n## 計画 2\n`;
+		expect(withoutPlannerPlan(body)).toBe(request);
+	});
+
+	it("目印より上に何も無ければ空の本文を返す", () => {
+		expect(withoutPlannerPlan(`\n${PLANNER_PLAN_MARKER}\n## 計画\n`)).toBe("");
 	});
 });
 

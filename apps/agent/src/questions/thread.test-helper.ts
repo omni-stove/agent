@@ -11,6 +11,7 @@ import type {
 	IssueRef,
 	IssueState,
 	PlannerQuestion,
+	PullRequestRef,
 	RegisteredUser,
 	UserRegistry,
 	WorkflowRunState,
@@ -82,6 +83,13 @@ interface HeldRun extends Pick<WorkflowRunState, "status" | "conclusion"> {
 	runAttempt?: number;
 }
 
+/** An issue held by {@link fakeGitHubOperations}; `body` defaults to `""` and `title` to `Issue <number>`. */
+interface HeldIssue
+	extends Pick<IssueState, "state" | "closeReason" | "labels"> {
+	body?: string;
+	title?: string;
+}
+
 /** One call the fake GitHub received: the method name and its input. */
 export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
 
@@ -89,19 +97,37 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * {@link GitHubOperations} that records every call. `failComment` makes the next `commentOnIssue` calls throw
  * a {@link GitHubError} (one per entry, popped in order).
  *
- * `getIssue`, `getWorkflowRun` and `listClosingIssues` answer from `issues` (keyed `owner/name#number`),
- * `runs` (keyed `owner/name/runId`) and `pulls` (keyed `owner/name#number`, holding the closing issues), which
- * tests fill; others throw a 404 {@link GitHubError}. `closeIssue` closes the held issue, if there is one.
+ * `getIssue`, `updateIssueBody`, `getWorkflowRun` and `listClosingIssues` answer from `issues` (keyed
+ * `owner/name#number`), `runs` (keyed `owner/name/runId`) and `pulls` (keyed `owner/name#number`, holding the
+ * closing issues), which tests fill; others throw a 404 {@link GitHubError}. `listSubIssues` and
+ * `removeSubIssue` work on `subIssues` (keyed by the parent's `owner/name#number`, holding its sub-issues in
+ * order, each of which must be in `issues`; a sub-issue's `id` is its number), and throw a 404 for a parent not
+ * in `issues` or a sub-issue not attached to it. `listBlockedBy` answers from `blockedBy` (keyed by the waiting
+ * issue's `owner/name#number`, holding its blockers, each of which must be in `issues`) and
+ * `listOpenPullRequestsClosing` from `openPulls` (keyed by the issue's `owner/name#number`); both throw a 404 for
+ * an issue not in `issues`. `closeIssue` closes the held issue, if there is one.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
 	const failComment: GitHubError[] = [];
-	const issues = new Map<
-		string,
-		Pick<IssueState, "state" | "closeReason" | "labels">
-	>();
+	const issues = new Map<string, HeldIssue>();
+	const subIssues = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
+	const blockedBy = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
 	const runs = new Map<string, HeldRun>();
 	const pulls = new Map<string, Pick<IssueRef, "repo" | "number">[]>();
+	const openPulls = new Map<
+		string,
+		Pick<PullRequestRef, "repo" | "number">[]
+	>();
+	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
+		const issue = issues.get(`${ref.repo}#${ref.number}`);
+		if (issue === undefined) {
+			throw new Error(
+				`fakeGitHubOperations: ${ref.repo}#${ref.number} is not in issues`,
+			);
+		}
+		return issue;
+	};
 	const github: GitHubOperations = {
 		async createIssue(input) {
 			calls.push({ method: "createIssue", input });
@@ -154,10 +180,77 @@ export function fakeGitHubOperations() {
 			return {
 				repo: input.repo,
 				number: input.issue,
-				...issue,
+				state: issue.state,
+				closeReason: issue.closeReason,
 				labels: [...issue.labels],
+				body: issue.body ?? "",
 				url: `https://github.com/${input.repo}/issues/${input.issue}`,
 			};
+		},
+		async updateIssueBody(input) {
+			calls.push({ method: "updateIssueBody", input });
+			const issue = issues.get(`${input.repo}#${input.issue}`);
+			if (issue === undefined) {
+				throw notFound(`#${input.issue} の本文の更新`);
+			}
+			issue.body = input.body;
+		},
+		async listSubIssues(input) {
+			calls.push({ method: "listSubIssues", input });
+			const parent = `${input.repo}#${input.issue}`;
+			if (!issues.has(parent)) {
+				throw notFound(`#${input.issue} の sub-issue の取得`);
+			}
+			return (subIssues.get(parent) ?? []).map((ref) => {
+				const issue = held(ref);
+				return {
+					...ref,
+					id: ref.number,
+					title: issue.title ?? `Issue ${ref.number}`,
+					state: issue.state,
+					closeReason: issue.state === "closed" ? issue.closeReason : null,
+					labels: [...issue.labels],
+					url: `https://github.com/${ref.repo}/issues/${ref.number}`,
+				};
+			});
+		},
+		async listBlockedBy(input) {
+			calls.push({ method: "listBlockedBy", input });
+			const waiting = `${input.repo}#${input.issue}`;
+			if (!issues.has(waiting)) {
+				throw notFound(`#${input.issue} が待っている Issue の取得`);
+			}
+			return (blockedBy.get(waiting) ?? []).map((ref) => ({
+				...ref,
+				state: held(ref).state,
+				url: `https://github.com/${ref.repo}/issues/${ref.number}`,
+			}));
+		},
+		async listOpenPullRequestsClosing(input) {
+			calls.push({ method: "listOpenPullRequestsClosing", input });
+			const issue = `${input.repo}#${input.issue}`;
+			if (!issues.has(issue)) {
+				throw notFound(`#${input.issue} を閉じる PR の取得`);
+			}
+			return (openPulls.get(issue) ?? []).map((ref) => ({
+				...ref,
+				url: `https://github.com/${ref.repo}/pull/${ref.number}`,
+			}));
+		},
+		async removeSubIssue(input) {
+			calls.push({ method: "removeSubIssue", input });
+			const parent = `${input.repo}#${input.issue}`;
+			const children = subIssues.get(parent) ?? [];
+			const index = children.findIndex(
+				(ref) =>
+					ref.repo === input.subIssue.repo && ref.number === input.subIssue.id,
+			);
+			if (!issues.has(parent) || index === -1) {
+				throw notFound(
+					`#${input.issue} からの sub-issue #${input.subIssue.number} の取り外し`,
+				);
+			}
+			children.splice(index, 1);
 		},
 		async closeIssue(input) {
 			calls.push({ method: "closeIssue", input });
@@ -179,7 +272,17 @@ export function fakeGitHubOperations() {
 			}));
 		},
 	};
-	return { github, calls, failComment, issues, runs, pulls };
+	return {
+		github,
+		calls,
+		failComment,
+		issues,
+		subIssues,
+		blockedBy,
+		runs,
+		pulls,
+		openPulls,
+	};
 }
 
 function notFound(operation: string): GitHubError {

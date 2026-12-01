@@ -4,6 +4,7 @@ import { ConfigChannelResolver } from "../channels/resolver";
 import { fakeD1 } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
+import { DocumentWriteError } from "../documents/types";
 import { parentIssueBody } from "../github/parent-issue";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
@@ -14,7 +15,7 @@ import {
 	threadDatabase,
 	twoQuestions,
 } from "../questions/thread.test-helper";
-import { D1ReferenceLedger } from "../references/ledger";
+import { D1ReferenceLedger, type SnapshotBucket } from "../references/ledger";
 import {
 	ReferenceReadError,
 	type ReferenceReader,
@@ -40,6 +41,20 @@ const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 const channel = { platform: "slack", channelId: "C0DEV" } as const;
 const threadId = "slack:C0DEV:1700000000.000100";
 const threadUrl = "https://acme.slack.com/archives/C0DEV/p1700000000000100";
+const NEW_NOTION_PAGE_URL =
+	"https://www.notion.so/acme/New-0123456789abcdef0123456789abcdef";
+const NEW_GOOGLE_DOC_URL = "https://docs.google.com/document/d/NEWDOC/edit";
+const NEW_GOOGLE_SHEET_URL =
+	"https://docs.google.com/spreadsheets/d/NEWSHEET/edit";
+const NEW_GOOGLE_SLIDES_URL =
+	"https://docs.google.com/presentation/d/NEWSLIDES/edit";
+/** The tools every registered user is offered, after the ones that depend on the thread. */
+const DOCUMENT_TOOLS = [
+	"create_notion_page",
+	"create_google_doc",
+	"create_google_sheet",
+	"create_google_slides",
+];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
 
@@ -136,10 +151,42 @@ function setup(options: { bound?: boolean } = {}) {
 				snapshots.set(key, String(value));
 				return null;
 			},
-		} as unknown as Pick<R2Bucket, "put">,
+			delete: async (keys: string | string[]) => {
+				for (const key of [keys].flat()) {
+					snapshots.delete(key);
+				}
+			},
+		} as unknown as SnapshotBucket,
 		now,
 		newId: () => `ref${++nextId}`,
 	});
+	const created: {
+		writer: "notion" | "doc" | "sheet" | "slides";
+		input: unknown;
+		user: ChatUser;
+	}[] = [];
+	const documents: ConversationDeps["documents"] = {
+		notion: {
+			async create(input, user) {
+				created.push({ writer: "notion", input, user });
+				return { title: input.title, url: NEW_NOTION_PAGE_URL };
+			},
+		},
+		google: {
+			async createDocument(input, user) {
+				created.push({ writer: "doc", input, user });
+				return { title: input.title, url: NEW_GOOGLE_DOC_URL };
+			},
+			async createSpreadsheet(input, user) {
+				created.push({ writer: "sheet", input, user });
+				return { title: input.title, url: NEW_GOOGLE_SHEET_URL };
+			},
+			async createPresentation(input, user) {
+				created.push({ writer: "slides", input, user });
+				return { title: input.title, url: NEW_GOOGLE_SLIDES_URL };
+			},
+		},
+	};
 	const conversation = (extra: Partial<ConversationDeps> = {}) =>
 		new Conversation({
 			env: {} as Env,
@@ -155,6 +202,7 @@ function setup(options: { bound?: boolean } = {}) {
 			},
 			directory: new D1ThreadDirectory(db, now),
 			references: { reader, ledger },
+			documents,
 			now,
 			...extra,
 		});
@@ -175,6 +223,8 @@ function setup(options: { bound?: boolean } = {}) {
 		snapshots,
 		readable,
 		reads,
+		created,
+		documents,
 		api,
 		conversation,
 		turn,
@@ -263,6 +313,7 @@ describe("Conversation: 依頼", () => {
 			"propose_plan",
 			"register_user",
 			"link_channel",
+			...DOCUMENT_TOOLS,
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
 		expect(toolResult(second)).toMatchObject({
@@ -339,6 +390,7 @@ describe("Conversation: 依頼", () => {
 		expect(toolNames(api.requests[0])).toEqual([
 			"register_user",
 			"link_channel",
+			...DOCUMENT_TOOLS,
 		]);
 		expect(userText(api.requests[0])).toContain(
 			"このチャンネルはまだ repo に紐付いていません",
@@ -456,6 +508,8 @@ describe("Conversation: 判断材料", () => {
 			add: async () => {
 				throw new Error("D1 is down");
 			},
+			list: async () => [],
+			remove: async () => null,
 		};
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const reply = await conversation({
@@ -963,6 +1017,217 @@ describe("Conversation: Google との連携", () => {
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
 		expect(api.requests[1]?.tools).toBeUndefined();
+	});
+});
+
+describe("Conversation: Notion と Google の作成", () => {
+	const parentUrl =
+		"https://www.notion.so/acme/Specs-fedcba9876543210fedcba9876543210";
+	const notionReply = `Notion にページを作りました: 通知の仕様\n${NEW_NOTION_PAGE_URL}`;
+	const sheetReply = `Google スプレッドシートを作りました（あなたのドライブにあり、まだ誰にも共有していません）: 担当表\n${NEW_GOOGLE_SHEET_URL}`;
+
+	it("登録済みの人には依頼の状態に関わらず 4 つの作成 tool を渡し、本文が切れないだけの出力を許す", async () => {
+		const { api, conversation, turn, run } = setup({ bound: false });
+		insertRequest(run, "planning");
+		api.respond(text("…"));
+		await conversation().reply(turn(["議事録を Google ドキュメントにして"]));
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining(DOCUMENT_TOOLS),
+		);
+		expect(api.requests[0]?.max_tokens).toBe(8192);
+	});
+
+	it("未登録の人には作成 tool を渡さず、呼ばれても writer に届かない", async () => {
+		const { api, conversation, turn, created } = setup();
+		api.respond(
+			toolUse("create_notion_page", {
+				parent_url: parentUrl,
+				title: "x",
+				markdown: "x",
+			}),
+			text(NOT_REGISTERED_REASON),
+		);
+		const reply = await conversation().reply(
+			turn([`${parentUrl} の下にページを作って`], mallory),
+		);
+
+		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(reply.toolCalls[0]?.error).toBe(
+			"create_notion_page はこのターンでは使えません",
+		);
+		expect(created).toEqual([]);
+	});
+
+	it("create_notion_page で投稿の主の名前でページを作り、reply をそのまま返す", async () => {
+		const { api, conversation, turn, created } = setup();
+		const input = {
+			parent_url: parentUrl,
+			title: "通知の仕様",
+			markdown: "- 1 日 1 回まで\n- 夜間は送らない",
+		};
+		api.respond(toolUse("create_notion_page", input), text(notionReply));
+		const reply = await conversation().reply(
+			turn([
+				`${parentUrl} の下に通知の仕様のページを作って。1 日 1 回まで、夜間は送らない`,
+			]),
+		);
+
+		expect(created).toEqual([
+			{
+				writer: "notion",
+				input: {
+					parentUrl,
+					title: "通知の仕様",
+					markdown: input.markdown,
+				},
+				user: alice,
+			},
+		]);
+		expect(JSON.parse(String(toolResult(api.requests[1])?.content))).toEqual({
+			reply: notionReply,
+			title: "通知の仕様",
+			url: NEW_NOTION_PAGE_URL,
+		});
+		expect(reply.text).toBe(notionReply);
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "create_notion_page", error: null },
+		]);
+	});
+
+	it("create_google_sheet・create_google_doc・create_google_slides はそれぞれの形で writer に渡す", async () => {
+		const { api, conversation, turn, created } = setup();
+		api.respond(
+			{
+				content: [
+					{
+						type: "tool_use",
+						id: "toolu_sheet",
+						name: "create_google_sheet",
+						input: {
+							title: "担当表",
+							sheets: [
+								{
+									title: "担当",
+									rows: [
+										["名前", "担当"],
+										["alice", "画面"],
+									],
+								},
+							],
+						},
+					},
+					{
+						type: "tool_use",
+						id: "toolu_doc",
+						name: "create_google_doc",
+						input: {
+							title: "議事録",
+							markdown: "# 決まったこと\n\n画面は alice",
+						},
+					},
+					{
+						type: "tool_use",
+						id: "toolu_slides",
+						name: "create_google_slides",
+						input: {
+							title: "報告",
+							slides: [{ title: "担当", body: "画面は alice" }],
+						},
+					},
+				],
+				stop_reason: "tool_use",
+			} as unknown as Scripted,
+			text("作りました"),
+		);
+		await conversation().reply(
+			turn(["担当表と議事録と報告のスライドを作って。画面は alice"]),
+		);
+
+		expect(created).toEqual([
+			{
+				writer: "sheet",
+				input: {
+					title: "担当表",
+					sheets: [
+						{
+							title: "担当",
+							rows: [
+								["名前", "担当"],
+								["alice", "画面"],
+							],
+						},
+					],
+				},
+				user: alice,
+			},
+			{
+				writer: "doc",
+				input: { title: "議事録", markdown: "# 決まったこと\n\n画面は alice" },
+				user: alice,
+			},
+			{
+				writer: "slides",
+				input: {
+					title: "報告",
+					slides: [{ title: "担当", body: "画面は alice" }],
+				},
+				user: alice,
+			},
+		]);
+		const results = api.requests[1]?.messages.at(-1)?.content;
+		expect(
+			(Array.isArray(results) ? results : []).map((block) =>
+				block.type === "tool_result"
+					? JSON.parse(String(block.content)).url
+					: null,
+			),
+		).toEqual([
+			NEW_GOOGLE_SHEET_URL,
+			NEW_GOOGLE_DOC_URL,
+			NEW_GOOGLE_SLIDES_URL,
+		]);
+	});
+
+	it("writer が作れなければ理由を model に返す", async () => {
+		const { api, conversation, turn, documents } = setup();
+		const reason =
+			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
+		api.respond(
+			toolUse("create_google_doc", { title: "議事録", markdown: "x" }),
+			text(reason),
+		);
+		const reply = await conversation({
+			documents: {
+				...documents,
+				google: {
+					...documents.google,
+					async createDocument() {
+						throw new DocumentWriteError(reason);
+					},
+				},
+			},
+		}).reply(turn(["議事録を Google ドキュメントにして"]));
+
+		expect(toolResult(api.requests[1])).toMatchObject({
+			is_error: true,
+			content: reason,
+		});
+		expect(reply.toolCalls[0]?.error).toBe(reason);
+	});
+
+	it("返答の生成に失敗しても、作ったファイルのリンクはスレッドに返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		api.respond(
+			toolUse("create_google_sheet", {
+				title: "担当表",
+				sheets: [{ title: "担当", rows: [["alice"]] }],
+			}),
+		);
+		const reply = await conversation().reply(turn(["担当表を作って"]));
+
+		expect(reply.text?.startsWith(`${sheetReply}\n`)).toBe(true);
 	});
 });
 

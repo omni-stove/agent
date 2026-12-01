@@ -129,8 +129,45 @@ export interface GitHubOperations {
 		repo: RepoName;
 		runId: string;
 	}): Promise<WorkflowRunState>;
-	/** Returns whether an issue is open or closed, why it was closed, and its labels. */
+	/** Returns whether an issue is open or closed, why it was closed, its labels and its body. */
 	getIssue(input: { repo: RepoName; issue: number }): Promise<IssueState>;
+	/** Replaces an issue's body with `body`, leaving its title, state and labels as they are. */
+	updateIssueBody(input: {
+		repo: RepoName;
+		issue: number;
+		body: string;
+	}): Promise<void>;
+	/**
+	 * Returns the sub-issues of issue `issue`, in the order GitHub shows them. They may be in other repos.
+	 * An issue without sub-issues gives an empty list.
+	 */
+	listSubIssues(input: { repo: RepoName; issue: number }): Promise<SubIssue[]>;
+	/**
+	 * Detaches `subIssue` from issue `issue`, leaving the sub-issue itself (its state, labels and body) as it
+	 * is. Pass a {@link SubIssue} from {@link listSubIssues}: GitHub identifies it by its `id`, not its number.
+	 */
+	removeSubIssue(input: {
+		repo: RepoName;
+		issue: number;
+		subIssue: Pick<SubIssue, "id" | "repo" | "number">;
+	}): Promise<void>;
+	/**
+	 * Returns the issues that issue `issue` is marked "blocked by" (GitHub's issue dependencies), open and closed,
+	 * in the order GitHub shows them. They may be in other repos. An issue blocked by nothing gives an empty list.
+	 */
+	listBlockedBy(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<LinkedIssue[]>;
+	/**
+	 * Returns the open pull requests that will close issue `issue` when merged (GitHub's "Development" links:
+	 * closing keywords in their body and pull requests linked by hand), oldest link first. They may be in other
+	 * repos.
+	 */
+	listOpenPullRequestsClosing(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<PullRequestRef[]>;
 	/**
 	 * Closes an issue as `reason` (`completed` if omitted). Closing an issue that is already closed is not an
 	 * error; its close reason is then replaced.
@@ -196,6 +233,32 @@ export interface IssueState {
 	closeReason: IssueCloseReason | null;
 	/** Label names. */
 	labels: string[];
+	/** The body as Markdown; `""` for an issue without one. */
+	body: string;
+	url: string;
+}
+
+/** A sub-issue of an issue, as read by {@link GitHubOperations.listSubIssues}. */
+export interface SubIssue extends IssueRef {
+	/** GitHub's ID for the issue (not its number), which {@link GitHubOperations.removeSubIssue} needs. */
+	id: number;
+	title: string;
+	state: "open" | "closed";
+	/** `null` while open, and for issues closed before GitHub recorded reasons. */
+	closeReason: IssueCloseReason | null;
+	/** Label names. */
+	labels: string[];
+}
+
+/** An issue linked to another one, as read by {@link GitHubOperations.listBlockedBy}. */
+export interface LinkedIssue extends IssueRef {
+	state: "open" | "closed";
+}
+
+/** A pull request, as read by {@link GitHubOperations.listOpenPullRequestsClosing}. */
+export interface PullRequestRef {
+	repo: RepoName;
+	number: number;
 	url: string;
 }
 
@@ -234,8 +297,18 @@ export interface UserRegistry {
 		githubLogin: string;
 		registeredBy: ChatUser;
 	}): Promise<RegisteredUser>;
-	/** Removes the user's registration. Returns `false` if they were not registered. */
-	unregister(user: ChatUser): Promise<boolean>;
+	/**
+	 * Removes `user`'s registration on behalf of `unregisteredBy`, only if `unregisteredBy` is a different user
+	 * who is registered at the time of the write. So the last registered user is never removed, even when two
+	 * users unregister each other at once.
+	 *
+	 * @returns `false`, removing nothing, if `user` is not registered, `unregisteredBy` is not registered or is
+	 *   `user`.
+	 */
+	unregister(input: {
+		user: ChatUser;
+		unregisteredBy: ChatUser;
+	}): Promise<boolean>;
 }
 
 /**
@@ -631,6 +704,15 @@ export interface RunLedger {
 	}): Promise<RunRecord | null>;
 }
 
+/** Finds the runs in flight on an issue, for the tools that look at or restart its worker. */
+export interface IssueRunLookup {
+	/**
+	 * Returns the runs on `repo`#`issueNumber` that {@link RunLedger.active} would list (`running` ones, and
+	 * `expected` ones not yet told as not started), oldest first. `repo` is matched case-insensitively.
+	 */
+	activeOn(input: { repo: string; issueNumber: number }): Promise<RunRecord[]>;
+}
+
 /** Which issue of a request an issue is. */
 export type IssueKind =
 	/** The request's parent issue, labelled itself when the plan has no children. */
@@ -675,6 +757,20 @@ export interface IssueThreadLookup {
 		repo: string;
 		parentIssueNumber: number;
 	}): Promise<IssueThreadLink[]>;
+}
+
+/** Forgets issues of a request that are no longer part of its plan, over D1's `issue_links`. */
+export interface IssueUnlinker {
+	/**
+	 * Removes the link of `repo`#`issueNumber` (matched case-insensitively) to parent `parentIssueNumber`, so that
+	 * its events no longer reach the thread, it is no longer among the parent's children, and the reconciliation
+	 * no longer checks it as a manual issue. An issue not linked to that parent is left as it is.
+	 */
+	unlink(input: {
+		repo: RepoName;
+		parentIssueNumber: number;
+		issueNumber: number;
+	}): Promise<void>;
 }
 
 /**

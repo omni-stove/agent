@@ -26,6 +26,7 @@ const TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
 const OTHER_KEY = Buffer.alloc(32, 9).toString("base64");
 const DRIVE = "https://www.googleapis.com/auth/drive.readonly";
 const SHEETS = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
 const GRANTED = `openid https://www.googleapis.com/auth/userinfo.email ${DRIVE} ${SHEETS}`;
 const START = 1_800_000_000_000;
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -239,7 +240,7 @@ describe("GET /oauth/google/start", () => {
 			client_id: CLIENT_ID,
 			redirect_uri: `${ORIGIN}/oauth/google/callback`,
 			response_type: "code",
-			scope: `openid email ${DRIVE} ${SHEETS}`,
+			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE}`,
 			access_type: "offline",
 			prompt: "consent",
 			code_challenge_method: "S256",
@@ -601,8 +602,10 @@ describe("D1GoogleCredentials", () => {
 
 	it("登録を外すと紐付けも消える", async () => {
 		await link(alice, "1//refresh-alice");
+		register(bob);
 		const users = new D1UserRegistry({ db: env.DB, initialUsers: [] });
-		expect(await users.unregister(alice)).toBe(true);
+		const input = { user: alice, unregisteredBy: bob };
+		expect(await users.unregister(input)).toBe(true);
 		expect(storedLinks()).toEqual([]);
 	});
 

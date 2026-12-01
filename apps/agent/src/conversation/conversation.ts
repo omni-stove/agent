@@ -4,6 +4,7 @@ import {
 	type AnswerDecision,
 	answerDecisionTool,
 } from "../decisions/answer-decision-tool";
+import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import {
 	type AnswerQuestion,
@@ -33,6 +34,12 @@ import {
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
 import { connectGoogleTool } from "./tools/connect-google";
+import {
+	createGoogleDocTool,
+	createGoogleSheetTool,
+	createGoogleSlidesTool,
+} from "./tools/create-google-file";
+import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
 import { linkChannelTool } from "./tools/link-channel";
 import { proposePlanTool } from "./tools/propose-plan";
@@ -62,7 +69,11 @@ export type ConversationToolName =
 	| "answer_decision"
 	| "register_user"
 	| "link_channel"
-	| "connect_google";
+	| "connect_google"
+	| "create_notion_page"
+	| "create_google_doc"
+	| "create_google_sheet"
+	| "create_google_slides";
 
 /** Posted when the model refuses to answer. */
 export const REFUSED_REPLY = "答えられませんでした";
@@ -77,7 +88,8 @@ export const TOO_MANY_ROUNDS_REPLY =
 
 // Each turn needs one round to call the tools and one to reply; the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
-const MAX_TOKENS = 1024;
+// The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
+const MAX_TOKENS = 8192;
 
 /** One turn of the thread: consecutive posts by one user, answered together. */
 export interface ConversationTurn {
@@ -148,6 +160,12 @@ export interface ConversationDeps {
 	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
+	/**
+	 * Creates documents from what the posts say: Notion pages with the integration's token
+	 * (`create_notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive
+	 * (`create_google_doc`, `create_google_sheet` and `create_google_slides`).
+	 */
+	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -158,13 +176,17 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
- * tools that file a request, record an answer, register a user, bind the channel or link a Google account.
+ * tools that file a request, record an answer, register a user, bind the channel, link a Google account, or
+ * create a Notion page or a Google Docs, Sheets or Slides file.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` needs the channel to be bound, `fetch_reference` a request with a parent issue
  * that is being planned or waits for answers, `answer_question` needs the request to be waiting for answers
  * and `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
- * is then told the reason to give. What a tool returns as `ephemeral` is kept from the model and returned apart
+ * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
+ * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
+ * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` is kept
+ * from the model and returned apart
  * ({@link ConversationReply.ephemeral}).
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
@@ -256,6 +278,16 @@ export class Conversation {
 			if (turn.origin !== undefined) {
 				offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
 			}
+			offer(
+				createNotionPageTool({
+					writer: deps.documents.notion,
+					users: deps.users,
+				}),
+			);
+			const google = { writer: deps.documents.google, users: deps.users };
+			offer(createGoogleDocTool(google));
+			offer(createGoogleSheetTool(google));
+			offer(createGoogleSlidesTool(google));
 		}
 
 		const context: ToolContext = {
