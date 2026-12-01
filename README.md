@@ -75,3 +75,13 @@ make setup
 ```
 
 `env` skill を実行する。
+
+## 運用指標
+
+```sh
+make metrics                                   # ローカルの D1（make dev）の直近 30 日
+make metrics ARGS="--remote --since 2026-11-01 --until 2026-11-30"
+make metrics ARGS="--remote --days 7 --json"   # 表の代わりに JSON
+```
+
+D1 の `llm_usage` と `request_events` から、期間内に始まった依頼ごとのコスト（会話・planner・issue-worker 別）、質問カード・リマインダー・判断カードの件数、replan・retry の回数、完了までの時間を表にし、全体の合計・中央値・replan 率・retry 率・1依頼あたりの平均コストを出す。依頼は親 Issue ごとに数え、子 Issue の worker のコストは親に寄せる。期間の終わりより後の記録は数えないので、その時点でまだ終わっていない依頼は「進行中」になる。

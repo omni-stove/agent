@@ -64,6 +64,10 @@ run = "node apps/agent/evals/conversation/new-case.ts"
 description = "Score whether the documents the conversation writes keep to the posts, with the real Anthropic API and an LLM judge (needs ANTHROPIC_API_KEY; pass options as ARGS)"
 run = "node apps/agent/evals/documents/run.ts"
 
+[metrics]
+description = "Summarize each request's cost and how often it needed the user from D1 (pass --remote, --since, --until, --days, --json as ARGS)"
+run = "node apps/agent/scripts/metrics.ts"
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"
