@@ -30,16 +30,12 @@ export class ErrandService
 		});
 	}
 
-	async prepareBooking(
-		details: BookingDetails,
-	): Promise<PrepareBookingResult> {
+	async prepareBooking(details: BookingDetails): Promise<PrepareBookingResult> {
 		const id = crypto.randomUUID();
 		return await this.#booking(id).prepare(id, details);
 	}
 
-	async confirmBooking(
-		bookingId: string,
-	): Promise<CompleteBookingResult> {
+	async confirmBooking(bookingId: string): Promise<CompleteBookingResult> {
 		return await this.#booking(bookingId).confirm();
 	}
 

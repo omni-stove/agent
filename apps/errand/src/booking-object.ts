@@ -38,10 +38,7 @@ export class BookingObject extends DurableObject<CloudflareBindings> {
 	}
 
 	/** Makes this object's booking as `id`. See {@link BookingFlow.prepare}. */
-	prepare(
-		id: string,
-		details: BookingDetails,
-	): Promise<PrepareBookingResult> {
+	prepare(id: string, details: BookingDetails): Promise<PrepareBookingResult> {
 		return this.#flow.prepare(id, details);
 	}
 

@@ -25,9 +25,7 @@ export interface SiteHandoff {
 }
 
 /** What {@link SiteAdapter.searchSlots} found. */
-export type SiteSearchResult =
-	| { kind: "slots"; slots: Slot[] }
-	| SiteHandoff;
+export type SiteSearchResult = { kind: "slots"; slots: Slot[] } | SiteHandoff;
 
 /** What {@link SiteAdapter.fill} left on screen. */
 export type SiteFillResult =

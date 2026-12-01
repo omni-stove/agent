@@ -19,11 +19,7 @@ import {
 	describeError,
 } from "./capture";
 import { adapterFor } from "./sites/index";
-import type {
-	SiteAdapter,
-	SiteHandoff,
-	SiteSubmitResult,
-} from "./sites/types";
+import type { SiteAdapter, SiteHandoff, SiteSubmitResult } from "./sites/types";
 import {
 	checkSlot,
 	HANDOFF_REASON_TEXT,
@@ -362,11 +358,16 @@ export class BookingFlow {
 				await this.#moveTo(record, "cancelled");
 				return { kind: "ok", booking: record.booking, screenshot: null };
 			case "awaiting_code":
-				if (record.session !== null) {
-					await closeRemoteQuietly(this.#deps.browsers, record.session.id);
+				this.#busy = true;
+				try {
+					if (record.session !== null) {
+						await closeRemoteQuietly(this.#deps.browsers, record.session.id);
+					}
+					record.session = null;
+					await this.#moveTo(record, "cancelled");
+				} finally {
+					this.#busy = false;
 				}
-				record.session = null;
-				await this.#moveTo(record, "cancelled");
 				return { kind: "ok", booking: record.booking, screenshot: null };
 			case "booked":
 				return await this.#cancelBooked(record);

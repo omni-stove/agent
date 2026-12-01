@@ -146,15 +146,17 @@ export async function checkSlot(
 		return found;
 	}
 	const wanted = Date.parse(details.startsAt);
-	const slot = slotsWithin(found.slots, query).find(
+	const sameTime = slotsWithin(found.slots, query).filter(
 		(candidate) => Date.parse(candidate.startsAt) === wanted,
 	);
-	if (
-		slot !== undefined &&
-		(expected === null || expected.seatType === slot.seatType)
-	) {
-		return { kind: "available", slot };
+	const exact = sameTime.find(
+		(candidate) =>
+			expected === null || candidate.seatType === expected.seatType,
+	);
+	if (exact !== undefined) {
+		return { kind: "available", slot: exact };
 	}
+	const slot = sameTime[0];
 
 	const dayQuery: SlotQuery = {
 		...query,

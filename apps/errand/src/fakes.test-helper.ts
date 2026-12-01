@@ -1,8 +1,4 @@
-import type {
-	BookingDetails,
-	Slot,
-	SlotQuery,
-} from "@agent/errand-contract";
+import type { BookingDetails, Slot, SlotQuery } from "@agent/errand-contract";
 import { vi } from "vitest";
 import type { BookingRecord, BookingStore } from "./booking-flow";
 import type { BrowserLauncher, BrowserSession } from "./browser";
@@ -10,9 +6,9 @@ import type {
 	SiteAdapter,
 	SiteCancelResult,
 	SiteFillResult,
+	SitePage,
 	SiteSearchResult,
 	SiteSubmitResult,
-	SitePage,
 } from "./sites/types";
 
 /** The PNG every fake page and fake step returns. */
