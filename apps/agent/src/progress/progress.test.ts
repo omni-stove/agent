@@ -22,7 +22,11 @@ import type {
 } from "../types";
 import { handleHandoverAction } from "./actions";
 import { handoverCard, parseHandoverAction } from "./card";
-import { ProgressDesk, type ProgressPost } from "./desk";
+import {
+	ProgressDesk,
+	type ProgressGitHubEvent,
+	type ProgressPost,
+} from "./desk";
 import { ProgressReports } from "./reports";
 import { HandoverStore } from "./store";
 
@@ -210,7 +214,7 @@ function completed(
 	};
 }
 
-function labeled(issue: number): ThreadGitHubEvent {
+function labeled(issue: number): ProgressGitHubEvent {
 	return {
 		kind: "issue_labeled",
 		deliveryId: `labeled-${issue}`,
@@ -393,7 +397,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 describe("ProgressDesk の merge とラベル", () => {
 	it("merge は PR ごとに1回だけ出し、完了の受け渡しは出さない", async () => {
 		const { desk } = twoChildrenAndManual();
-		const merged: ThreadGitHubEvent = {
+		const merged: ProgressGitHubEvent = {
 			kind: "pull_request_merged",
 			deliveryId: "merged-110",
 			repo,

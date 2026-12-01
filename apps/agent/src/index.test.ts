@@ -365,6 +365,12 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			status: 201,
 			body: { html_url: "https://github.com/acme/app/pull/21#issuecomment-2" },
 		},
+		"POST /repos/acme/app/issues/13/comments": {
+			status: 201,
+			body: {
+				html_url: "https://github.com/acme/app/issues/13#issuecomment-3",
+			},
+		},
 		"DELETE /repos/acme/app/issues/13/labels/implementation": {
 			status: 200,
 			body: [],
@@ -1676,6 +1682,55 @@ describe("起票から完了の受け渡しまで", () => {
 			"決めたことを PR #21 に書き、worker を再開しました",
 		);
 		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
+	});
+
+	it("worker が何も変更しなかったコメントでカードを出し、「Issue を閉じる」で Issue に書いて閉じる", async () => {
+		const t = await filedThread();
+		await t.gitHubEvent("issues", labeled(13));
+		const issue = t.github.issues.get("acme/app#13");
+		if (issue === undefined) {
+			throw new Error("#13 was not filed");
+		}
+		issue.labels = ["implementation"];
+		const res = await t.gitHubEvent("issue_comment", {
+			action: "created",
+			issue: { number: 13 },
+			comment: {
+				id: 900,
+				html_url: "https://github.com/acme/app/issues/13#issuecomment-900",
+				body: "エージェントはコードを変更せずに終了したため、PR は作成していない。\n\n> 通知設定は既に1画面にまとまっている\n\n実行ログ: https://github.com/acme/app/actions/runs/501",
+				user: { login: APP_BOT_LOGIN, type: "Bot" },
+			},
+			repository: REPOSITORY,
+			sender: { login: APP_BOT_LOGIN, type: "Bot" },
+		});
+		expect(await res.json()).toEqual({ status: "delivered" });
+		await t.slack.settled();
+		const posted = currentCard(t.slack.outbound);
+		expect(cardTexts(posted.card).join("\n")).toContain(
+			"worker の説明: 通知設定は既に1画面にまとまっている",
+		);
+
+		const before = t.gitHubOperations().length;
+		await t.press(
+			ALICE,
+			posted.messageId,
+			buttonLabelled(posted.card, "Issue を閉じる"),
+		);
+		await t.slack.settled();
+		expect(
+			t
+				.gitHubOperations()
+				.slice(before)
+				.map(({ method, path }) => `${method} ${path}`),
+		).toEqual([
+			"POST /repos/acme/app/issues/13/comments",
+			"PATCH /repos/acme/app/issues/13",
+		]);
+		expect(t.github.issues.get("acme/app#13")?.state).toBe("closed");
+		expect(cardTexts(currentCard(t.slack.outbound).card)).toContain(
+			"決めたことを Issue #13 に書き、Issue #13 を閉じました",
+		);
 	});
 
 	it("質問カードを覚えると、回答待ちの間だけリマインダーの対象を返す", async () => {

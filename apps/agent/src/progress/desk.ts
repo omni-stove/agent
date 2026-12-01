@@ -45,6 +45,12 @@ export interface ScreenshotsPost {
 	images: { path: string; key: string }[];
 }
 
+/** The GitHub App events that tell progress; the others ask for a decision (see `DecisionDesk.askFromEvent`). */
+export type ProgressGitHubEvent = Exclude<
+	ThreadGitHubEvent,
+	{ kind: "worker_no_change" | "pull_request_stalled" }
+>;
+
 /**
  * What came of pressing 「完了にする」.
  *
@@ -189,7 +195,7 @@ export class ProgressDesk {
 	 */
 	async receiveGitHubEvent(
 		issue: IssueThreadLink,
-		event: ThreadGitHubEvent,
+		event: ProgressGitHubEvent,
 	): Promise<ProgressPost[]> {
 		const repo = issue.repo;
 		switch (event.kind) {

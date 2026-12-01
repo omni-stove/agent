@@ -19,6 +19,8 @@ import type {
 	GitHubOperations,
 	IssueThreadLink,
 	IssueWorkerDecision,
+	PullRequestStall,
+	ThreadGitHubEvent,
 	ToolContext,
 	WorkflowResultEnvelope,
 } from "../types";
@@ -515,6 +517,287 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 	});
 });
 
+/** issue-worker's comment on #43 that run `runId` changed nothing, as the GitHub webhook passes it on. */
+function noChange(
+	message = "依頼の画面はすでに実装済みだった",
+	runId = "300",
+): Extract<ThreadGitHubEvent, { kind: "worker_no_change" }> {
+	return {
+		kind: "worker_no_change",
+		deliveryId: `delivery-${runId}`,
+		repo: "omni-stove/agent",
+		issueNumber: 43,
+		runId,
+		runUrl: `https://github.com/omni-stove/agent/actions/runs/${runId}`,
+		message,
+	};
+}
+
+/** CI Gate's comment on PR #7 that run `runId` left it for a person, passed on for #43. */
+function stalled(
+	stall: PullRequestStall = "fix_gave_up",
+	runId = "400",
+): Extract<ThreadGitHubEvent, { kind: "pull_request_stalled" }> {
+	return {
+		kind: "pull_request_stalled",
+		deliveryId: `delivery-${runId}`,
+		repo: "omni-stove/agent",
+		issueNumber: 43,
+		prNumber: 7,
+		stall,
+		runId,
+		runUrl: `https://github.com/omni-stove/agent/actions/runs/${runId}`,
+	};
+}
+
+async function askedFromEvent(
+	desk: DecisionDesk,
+	event: Parameters<DecisionDesk["askFromEvent"]>[1],
+) {
+	const outcome = await desk.askFromEvent(child, event);
+	if (outcome.kind !== "asked") {
+		throw new Error(`expected the ask to be recorded, got ${outcome.kind}`);
+	}
+	return outcome.decision;
+}
+
+describe("worker が何も変更せずに終わった Issue", () => {
+	it("worker の説明と「Issue を閉じる」のカードを返し、再開には Issue に付いている worker のラベルを使う", async () => {
+		const { desk, issues } = setup();
+		issues.set("omni-stove/agent#43", {
+			state: "open",
+			closeReason: null,
+			labels: ["implementation"],
+		});
+		const recorded = await askedFromEvent(desk, noChange());
+		expect(recorded).toMatchObject({
+			issueNumber: 43,
+			prNumber: null,
+			runId: "300",
+			origin: "no-change",
+			recommended: null,
+			resumeLabel: "implementation",
+		});
+		const card = decisionCard(recorded);
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"Issue を閉じる",
+		]);
+		expect(texts(card).join("\n")).toContain(
+			"worker の説明: 依頼の画面はすでに実装済みだった",
+		);
+		expect(texts(card)).toContain(
+			"対象: Issue #43 https://github.com/omni-stove/agent/issues/43",
+		);
+	});
+
+	it("「Issue を閉じる」を押すと、Issue に決めたことを書いて閉じ、worker は動かさない", async () => {
+		const { desk, calls, issues, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, noChange());
+		issues.set("omni-stove/agent#43", {
+			state: "open",
+			closeReason: null,
+			labels: ["implementation"],
+		});
+		const result = await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "Issue を閉じる"),
+			alice,
+		);
+		expect(methods(calls)).toEqual(["commentOnIssue", "closeIssue"]);
+		expect(calls[0]?.input).toMatchObject({ issue: 43 });
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("worker の run 300 が何も変更せずに終わった");
+		expect(body).toContain("この Issue を閉じます。");
+		expect(calls[1]?.input).toEqual({
+			repo: "omni-stove/agent",
+			issue: 43,
+			reason: "completed",
+		});
+		expect(store.find(recorded.id)?.resume).toBe("resumed");
+		expect(texts(result.card as CardElement)).toContain(
+			"決めたことを Issue #43 に書き、Issue #43 を閉じました",
+		);
+	});
+
+	it("自由入力の指示は Issue に書き、worker のラベルを付け直して再開する", async () => {
+		const { desk, calls } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, noChange());
+		const outcome = await desk.answer({
+			decisionId: recorded.id,
+			answer: { kind: "text", text: "設定画面のほうに足して" },
+			user: alice,
+		});
+		expect(outcome.kind).toBe("resumed");
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("- 回答（自由入力）: 設定画面のほうに足して");
+		expect(body).toContain("これを前提に続けてください。");
+	});
+
+	it("worker のラベルが分からなければ、説明を添えて知らせるだけにする", async () => {
+		const { desk, issues, store } = setup();
+		issues.set("omni-stove/agent#43", {
+			state: "open",
+			closeReason: null,
+			labels: [],
+		});
+		const outcome = await desk.askFromEvent(child, noChange());
+		expect(outcome.kind).toBe("rejected");
+		expect(outcome.kind === "rejected" && outcome.reason).toContain(
+			"worker の説明: 依頼の画面はすでに実装済みだった",
+		);
+		expect(store.open()).toEqual([]);
+	});
+
+	it("同じ run のコメントが2度届いても、1つしか記録しない", async () => {
+		const { desk, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, noChange());
+		store.rememberCard(recorded.id, "1.5");
+		expect((await desk.askFromEvent(child, noChange())).kind).toBe("duplicate");
+		expect(store.open()).toHaveLength(1);
+	});
+});
+
+describe("CI Gate が止めた PR", () => {
+	it.each([
+		[
+			"fix_gave_up",
+			"PR #7 の自動修正を続けても、CI かレビューの指摘が直りませんでした。",
+		],
+		[
+			"conflict",
+			"PR #7 が base とコンフリクトし、自動では解消できませんでした。",
+		],
+	] as const)(
+		"%s なら、やり直すか引き取るかのカードを返す",
+		async (stall, why) => {
+			const { desk } = setup();
+			await desk.ask(child, workerResult({ needs_decision: undefined }));
+			const recorded = await askedFromEvent(desk, stalled(stall));
+			expect(recorded).toMatchObject({
+				prNumber: 7,
+				origin: "stuck-pr",
+				runId: "400",
+				recommended: null,
+			});
+			const card = decisionCard(recorded);
+			expect(buttons(card).map((button) => button.label)).toEqual([
+				"修正をやり直す",
+				"手元で引き取る",
+			]);
+			expect(texts(card).join("\n")).toContain(why);
+		},
+	);
+
+	it("「修正をやり直す」を押すと、PR に決めたことを書いて空のコミットを積み、ラベルは触らない", async () => {
+		const { desk, calls, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, stalled("conflict"));
+		const result = await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "修正をやり直す"),
+			alice,
+		);
+		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+		expect(calls[0]?.input).toMatchObject({ issue: 7 });
+		expect(calls[1]?.input).toEqual({
+			repo: "omni-stove/agent",
+			pull: 7,
+			message: "[agent-refix] 自動修正をやり直す",
+		});
+		expect(store.find(recorded.id)?.resume).toBe("resumed");
+		expect(texts(result.card as CardElement)).toContain(
+			"決めたことを PR #7 に書き、空のコミットを積んで自動修正をやり直させました",
+		);
+	});
+
+	it("自由入力の指示も PR に書いて、自動修正をやり直させる", async () => {
+		const { desk, calls } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, stalled());
+		await desk.answer({
+			decisionId: recorded.id,
+			answer: { kind: "text", text: "lint の設定は変えずに直して" },
+			user: alice,
+		});
+		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain(
+			"自動修正とコンフリクトの解消をやり直してください。",
+		);
+	});
+
+	it("「手元で引き取る」を押すと、worker のラベルを外すだけにする", async () => {
+		const { desk, calls } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, stalled());
+		await press(
+			desk,
+			buttonLabelled(decisionCard(recorded), "手元で引き取る"),
+			alice,
+		);
+		expect(methods(calls)).toEqual(["commentOnIssue", "removeLabel"]);
+	});
+
+	it("同じ PR の判断が決まるまでは、次の run のコメントで聞き直さない。決まった後なら聞く", async () => {
+		const { desk, store } = setup();
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const first = await askedFromEvent(desk, stalled("fix_gave_up", "400"));
+		expect(
+			(await desk.askFromEvent(child, stalled("conflict", "401"))).kind,
+		).toBe("ignored");
+		await desk.answer({
+			decisionId: first.id,
+			answer: { kind: "option", optionId: "refix" },
+			user: alice,
+		});
+		expect(
+			(await desk.askFromEvent(child, stalled("fix_gave_up", "402"))).kind,
+		).toBe("asked");
+		expect(store.open()).toHaveLength(1);
+	});
+
+	it("空のコミットを積めなければ「送り直す」を出し、送り直すとコメントを重ねずに積み直す", async () => {
+		const { desk, calls, store, github, run } = setup();
+		let failures = 1;
+		const flaky = new DecisionDesk({
+			decisions: store,
+			requests: new ThreadStore(run),
+			users: fakeUsers(),
+			github: {
+				...github,
+				async pushEmptyCommit(input) {
+					if (failures-- > 0) {
+						throw forbidden();
+					}
+					return github.pushEmptyCommit(input);
+				},
+			},
+		});
+		await desk.ask(child, workerResult({ needs_decision: undefined }));
+		const recorded = await askedFromEvent(desk, stalled());
+		const failed = await flaky.answer({
+			decisionId: recorded.id,
+			answer: { kind: "option", optionId: "refix" },
+			user: alice,
+		});
+		expect(failed.kind).toBe("resume_failed");
+		expect(texts(decisionCard(store.find(recorded.id) ?? recorded))).toContain(
+			"決めたことを GitHub に書けなかったか、自動修正をやり直させられませんでした。送り直してください",
+		);
+		const resent = await flaky.resend({ decisionId: recorded.id, user: alice });
+		expect(resent.kind).toBe("resumed");
+		expect(methods(calls)).toEqual(["commentOnIssue", "pushEmptyCommit"]);
+	});
+});
+
 describe("カードのボタン", () => {
 	it("登録者が選択肢を押すと、PR に決めたことをコメントし、Issue のラベルを外して付け直す", async () => {
 		const { desk, calls, store } = setup();
@@ -803,7 +1086,7 @@ describe("answer_decision", () => {
 		);
 		expect(output).toEqual({
 			recorded: "両方残して、古い方は来月消す",
-			resumed: true,
+			done: "relabel",
 			error: null,
 		});
 		expect(store.find(recorded.id)?.answer).toMatchObject({
@@ -835,7 +1118,7 @@ describe("answer_decision", () => {
 		);
 		expect(output).toEqual({
 			recorded: "並べて残す（設定から隠す）",
-			resumed: false,
+			done: null,
 			error: forbidden().reason,
 		});
 	});

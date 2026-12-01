@@ -12,6 +12,8 @@ import type {
  * - `issue_labeled`: `issues.labeled`; `sender` is the login of who added the label.
  * - `issue_closed`: `issues.closed`.
  * - `pull_request_merged`: `pull_request.closed` of a merged PR.
+ * - `bot_comment`: `issue_comment.created` or `.edited` by a bot (GitHub's `user.type` `Bot`), on an issue or a PR
+ *   (`onPullRequest`). Comments by people are ignored: anyone can write the wording the agent reads.
  * - `ignored`: any other event or action, with the reason for the log.
  */
 export type AppEvent =
@@ -44,6 +46,16 @@ export type AppEvent =
 			repo: string;
 			prNumber: number;
 			prUrl: string;
+	  }
+	| {
+			kind: "bot_comment";
+			repo: string;
+			/** The issue's or the PR's number. */
+			issueNumber: number;
+			onPullRequest: boolean;
+			commentId: number;
+			commentUrl: string;
+			body: string;
 	  }
 	| { kind: "ignored"; reason: string };
 
@@ -204,6 +216,50 @@ export function readAppEvent(
 				repo,
 				prNumber: pull.number,
 				prUrl: pull.html_url,
+			},
+		};
+	}
+	if (
+		event === "issue_comment" &&
+		(action === "created" || action === "edited")
+	) {
+		const repo = repoOf(payload);
+		const issue = payload.issue;
+		const comment = payload.comment;
+		if (repo === null) {
+			return missing("repository.full_name");
+		}
+		if (!isObject(issue) || !isPositiveInteger(issue.number)) {
+			return missing("issue.number");
+		}
+		if (
+			!isObject(comment) ||
+			!isPositiveInteger(comment.id) ||
+			typeof comment.html_url !== "string" ||
+			!isObject(comment.user)
+		) {
+			return missing("comment");
+		}
+		if (comment.user.type !== "Bot") {
+			return {
+				ok: true,
+				event: {
+					kind: "ignored",
+					reason: `issue_comment.${action} on ${repo}#${issue.number} not by a bot`,
+				},
+			};
+		}
+		return {
+			ok: true,
+			event: {
+				kind: "bot_comment",
+				repo,
+				issueNumber: issue.number,
+				onPullRequest: isObject(issue.pull_request),
+				commentId: comment.id,
+				commentUrl: comment.html_url,
+				// GitHub answers null for a comment whose body was left empty.
+				body: typeof comment.body === "string" ? comment.body : "",
 			},
 		};
 	}

@@ -790,7 +790,7 @@ describe("Conversation: needs_decision への回答", () => {
 		]);
 		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
 			recorded: "並べて残す（設定から隠す）",
-			resumed: true,
+			done: "relabel",
 			error: null,
 		});
 		expect(decisionStore.find(decision.id)).toMatchObject({
@@ -824,7 +824,7 @@ describe("Conversation: needs_decision への回答", () => {
 
 		expect(reply.toolCalls[0]?.output).toEqual({
 			recorded: "両方残して、古い画面は来月消す",
-			resumed: true,
+			done: "relabel",
 			error: null,
 		});
 		expect(decisionStore.find(decision.id)?.answer).toMatchObject({
@@ -850,7 +850,7 @@ describe("Conversation: needs_decision への回答", () => {
 
 		expect(reply.toolCalls[0]?.output).toEqual({
 			recorded: "置き換える（古い画面を消す）",
-			resumed: false,
+			done: null,
 			error: forbidden().reason,
 		});
 		expect(decisionStore.find(decision.id)?.resume).toBe("failed");

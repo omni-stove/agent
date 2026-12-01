@@ -37,6 +37,10 @@ beforeEach(() => {
 	run = runner(new DatabaseSync(":memory:"));
 });
 
+// The versions just before a migration a test starts from; see MIGRATIONS in thread-schema.ts.
+const BEFORE_REMINDER_PAUSE = 9;
+const BEFORE_DECISION_ORIGINS = 10;
+
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
 		expect(migrateThreadSchema(run)).toBe(0);
@@ -46,7 +50,7 @@ describe("migrateThreadSchema", () => {
 	});
 
 	it("リマインダーの停止を足す前の版の依頼と質問は、最新の版にしても止まっていないまま残る", () => {
-		migrateThreadSchema(run, THREAD_SCHEMA_VERSION - 1);
+		migrateThreadSchema(run, BEFORE_REMINDER_PAUSE);
 		const [request] = run(
 			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at, card_message_id) VALUES ('omni-stove/agent', 42, 'waiting', 'slack', 'U1', 0, 0, '1700000000.000200') RETURNING *",
 		);
@@ -59,7 +63,7 @@ describe("migrateThreadSchema", () => {
 			"SELECT reminders_paused_at, reminders_paused_until FROM requests";
 		expect(() => run(pause)).toThrow();
 
-		expect(migrateThreadSchema(run)).toBe(THREAD_SCHEMA_VERSION - 1);
+		expect(migrateThreadSchema(run)).toBe(BEFORE_REMINDER_PAUSE);
 
 		expect(run("SELECT * FROM requests")).toEqual([
 			{
@@ -76,6 +80,35 @@ describe("migrateThreadSchema", () => {
 		expect(run(pause)).toEqual([
 			{ reminders_paused_at: 1, reminders_paused_until: null },
 		]);
+	});
+
+	it("判断の種類を広げる前の版の判断は、最新の版にしても種類を保ち、新しい種類も入る", () => {
+		migrateThreadSchema(run, BEFORE_DECISION_ORIGINS);
+		const [request] = run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 42, 'filed', 'slack', 'U1', 0, 0) RETURNING id",
+		);
+		const insert = (runId: string, origin: string) =>
+			run(
+				"INSERT INTO decisions (request_id, repo, issue_number, run_id, origin, reason, options, resume_label, asked_at) VALUES (?, 'omni-stove/agent', 43, ?, ?, '理由', '[]', 'implementation', 0)",
+				request?.id ?? null,
+				runId,
+				origin,
+			);
+		insert("1", "ci-gate");
+		expect(() => insert("2", "stuck-pr")).toThrow(/CHECK/);
+
+		migrateThreadSchema(run);
+
+		insert("2", "stuck-pr");
+		insert("3", "no-change");
+		expect(() => insert("4", "other")).toThrow(/CHECK/);
+		expect(run("SELECT run_id, origin FROM decisions ORDER BY run_id")).toEqual(
+			[
+				{ run_id: "1", origin: "ci-gate" },
+				{ run_id: "2", origin: "stuck-pr" },
+				{ run_id: "3", origin: "no-change" },
+			],
+		);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {

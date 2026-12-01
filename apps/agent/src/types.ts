@@ -213,6 +213,19 @@ export interface GitHubOperations {
 	 * empty list.
 	 */
 	pullRequestsOfCommit(repo: RepoName, sha: string): Promise<PullRequestRef[]>;
+	/**
+	 * Pushes a commit with no changes, and `message`, onto the head branch of pull request `pull`, which starts
+	 * its CI again as a push of any commit would. The branch only moves forward: if it moved since it was read,
+	 * GitHub refuses the update.
+	 *
+	 * @returns The new commit's SHA.
+	 * @throws {GitHubError} Also when the PR is closed or its head branch is in another repo (a fork).
+	 */
+	pushEmptyCommit(input: {
+		repo: RepoName;
+		pull: number;
+		message: string;
+	}): Promise<{ sha: string }>;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
@@ -504,12 +517,28 @@ export type NeedsDecision = Omit<IssueWorkerDecision, "options"> & {
 export type DecisionOption = IssueWorkerDecision["options"][number];
 
 /**
- * Which workflow's result a decision was asked from.
+ * What a decision was asked from.
  *
  * - `issue-worker`: the worker's own `needs_decision`.
  * - `ci-gate`: CI Gate gave up its autofix (`autofix_given_up`); the agent asks with fixed choices.
+ * - `no-change`: the worker ended without changing anything and commented why on the issue; the agent asks
+ *   whether to close the issue, or what to do instead (src/decisions/github-asks.ts).
+ * - `stuck-pr`: CI Gate commented on the PR that its autofix gave up or that it could not resolve a conflict;
+ *   the agent asks whether to run the autofix again or take the PR over by hand.
  */
-export type DecisionOrigin = "issue-worker" | "ci-gate";
+export type DecisionOrigin =
+	| "issue-worker"
+	| "ci-gate"
+	| "no-change"
+	| "stuck-pr";
+
+/**
+ * Why CI Gate left a PR for a person, read from its comment on the PR.
+ *
+ * - `fix_gave_up`: its autofix kept failing to fix CI or the review comments, and stopped.
+ * - `conflict`: the PR conflicts with its base, and CI Gate could not resolve it.
+ */
+export type PullRequestStall = "fix_gave_up" | "conflict";
 
 /**
  * An answer to a {@link NeedsDecision}, in the same forms as a {@link QuestionAnswer}. `delegated` is only
@@ -913,6 +942,10 @@ interface ThreadGitHubEventBase {
  * - `pull_request_merged`: `pull_request.closed` of a merged PR, once per issue the PR closes.
  * - `preview_ready`: a preview deployment of commit `sha`, the head of open PR `prNumber`, succeeded at
  *   `environmentUrl`; once per issue the PR closes.
+ * - `worker_no_change`: issue-worker commented on the issue that run `runId` changed nothing, with the
+ *   agent's `message` saying why.
+ * - `pull_request_stalled`: CI Gate commented on PR `prNumber` that run `runId` left it for a person, once per
+ *   issue the PR closes.
  */
 export type ThreadGitHubEvent =
 	| (ThreadGitHubEventBase & {
@@ -939,6 +972,19 @@ export type ThreadGitHubEvent =
 			prUrl: string;
 			sha: string;
 			environmentUrl: string;
+	  })
+	| (ThreadGitHubEventBase & {
+			kind: "worker_no_change";
+			runId: string;
+			runUrl: string;
+			message: string;
+	  })
+	| (ThreadGitHubEventBase & {
+			kind: "pull_request_stalled";
+			prNumber: number;
+			stall: PullRequestStall;
+			runId: string;
+			runUrl: string;
 	  });
 
 /** Hands a GitHub App event to the Agent of the thread its issue belongs to. */

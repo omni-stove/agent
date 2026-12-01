@@ -218,6 +218,14 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE requests ADD COLUMN reminders_paused_at INTEGER",
 		"ALTER TABLE requests ADD COLUMN reminders_paused_until INTEGER CHECK (reminders_paused_until IS NULL OR reminders_paused_at IS NOT NULL)",
 	],
+	[
+		// SQLite cannot change a CHECK constraint in place, and rebuilding the table would have to restate every
+		// constraint of it; a column whose constraint is its own can be dropped, so the column is swapped instead.
+		"ALTER TABLE decisions ADD COLUMN origin_next TEXT NOT NULL DEFAULT 'issue-worker' CHECK (origin_next IN ('issue-worker', 'ci-gate', 'no-change', 'stuck-pr'))",
+		"UPDATE decisions SET origin_next = origin",
+		"ALTER TABLE decisions DROP COLUMN origin",
+		"ALTER TABLE decisions RENAME COLUMN origin_next TO origin",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -234,8 +242,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
  *   planner's latest result, the answer: the chosen option or free text, who answered, and whether they
  *   left it to the agent; and how many reminders were sent for it.
- * - `decisions`: the `needs_decision` asks of issue-worker runs and the agent's asks for CI Gate runs that gave
- *   up their autofix, one per run — which of the two (`origin`), the issue and PR, reason, options (JSON),
+ * - `decisions`: the `needs_decision` asks of issue-worker runs, and the agent's asks for CI Gate runs that gave
+ *   up their autofix, for worker runs that changed nothing and for PRs CI Gate left for a person, one per run —
+ *   which of these (`origin`), the issue and PR, reason, options (JSON),
  *   recommendation if any, the label that resumes the worker, the answer in the same form as a question's
  *   (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent; once
  *   decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
