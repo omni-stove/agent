@@ -75,7 +75,7 @@ export function searchRestaurantsTool(deps: {
 			"Look up restaurants in Japan on Hot Pepper Gourmet (ホットペッパーグルメ) by words and/or a point with a",
 			"radius, when the user asks for somewhere to eat. It does not know which slots are free. Each shop's `url`",
 			"is its Hot Pepper page, where the user books it themselves; never pass it to search_booking_slots.",
-				"It cannot filter by budget: choose the shops by each shop's budget yourself, and end the list with `credit`.",
+			"It cannot filter by budget: choose the shops by each shop's budget yourself, and end the list with `credit`.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
