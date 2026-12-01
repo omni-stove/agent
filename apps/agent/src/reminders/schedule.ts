@@ -35,6 +35,25 @@ export function withinBusinessHours(at: number): number {
 	return nextWeekdayOpening(at);
 }
 
+/** A business day's hours, in Unix epoch milliseconds: 9:00 JST up to (not including) 18:00 JST. */
+export interface BusinessDay {
+	opens: number;
+	closes: number;
+}
+
+/**
+ * Returns the business day of the JST day that contains `at`, or of the first weekday after it when that day is
+ * a Saturday or Sunday. Holidays are not considered. Walk business days with `businessDay(day.opens + DAY)`.
+ *
+ * @param at Unix epoch milliseconds; the time of day does not matter.
+ */
+export function businessDay(at: number): BusinessDay {
+	const local = at + JST_OFFSET_MS;
+	const midnight = local - mod(local, DAY_MS) - JST_OFFSET_MS;
+	const opens = withinBusinessHours(midnight);
+	return { opens, closes: opens + (CLOSE_HOUR - OPEN_HOUR) * HOUR_MS };
+}
+
 /**
  * Returns when to send a card's reminders: {@link REMINDER_DELAYS_MS} after it was posted, each moved by
  * {@link withinBusinessHours}.
@@ -110,7 +129,13 @@ export function parseJstTime(text: string): number | null {
 export function jstLabel(at: number): string {
 	const local = new Date(at + JST_OFFSET_MS);
 	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
-	return `${local.getUTCFullYear()}年${local.getUTCMonth() + 1}月${local.getUTCDate()}日(${WEEKDAYS[local.getUTCDay()]}) ${local.getUTCHours()}:${minutes}`;
+	return `${jstDateLabel(at)} ${local.getUTCHours()}:${minutes}`;
+}
+
+/** Writes the JST day of `at` (Unix epoch milliseconds) for the thread, e.g. 「2026年12月8日(火)」. */
+export function jstDateLabel(at: number): string {
+	const local = new Date(at + JST_OFFSET_MS);
+	return `${local.getUTCFullYear()}年${local.getUTCMonth() + 1}月${local.getUTCDate()}日(${WEEKDAYS[local.getUTCDay()]})`;
 }
 
 /** Returns 9:00 JST of the first weekday after the JST day that contains `at`. */
