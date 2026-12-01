@@ -37,10 +37,8 @@ interface Deps {
 }
 
 const COMMON_DESCRIPTION = [
-	"The file is created with the Google account the user who wrote the last post linked, at the top of their",
-	"My Drive, and is shared with no one. Write its content only from what was written in the thread's posts;",
-	"do not invent facts. Existing files cannot be edited: this always creates a new file. If the user has not",
-	"linked Google, the error says to ask 「Google と連携して」. After it succeeds, post `reply` as it is.",
+	"The file is created at the top of the My Drive of the Google account that the user who wrote the last",
+	"post linked, and is shared with no one.",
 ].join(" ");
 
 const TITLE_SCHEMA = {
@@ -101,8 +99,8 @@ export function createGoogleSheetTool(
 	return {
 		name: "create_google_sheet",
 		description: [
-			"Create a new Google Sheets file with one or more sheets of rows when the user asks for a spreadsheet.",
-			"Cells are read as if typed, so numbers, dates and formulas starting with `=` work.",
+			"Create a new Google Sheets file of one or more sheets of rows when the user asks for a spreadsheet.",
+			"Cells are read as if typed.",
 			COMMON_DESCRIPTION,
 		].join(" "),
 		inputSchema: {
@@ -122,8 +120,7 @@ export function createGoogleSheetTool(
 							},
 							rows: {
 								type: "array",
-								description:
-									"The rows from the top-left cell, the first usually being the header.",
+								description: "The rows from the top-left cell.",
 								items: { type: "array", items: { type: "string" } },
 							},
 						},
@@ -158,8 +155,8 @@ export function createGoogleSlidesTool(
 	return {
 		name: "create_google_slides",
 		description: [
-			"Create a new Google Slides file of slides with a title and a body text each when the user asks for",
-			"slides or a presentation. The body is plain text, one paragraph per line; Markdown is not rendered.",
+			"Create a new Google Slides file of slides with a title and a plain-text body each when the user asks",
+			"for slides or a presentation.",
 			COMMON_DESCRIPTION,
 		].join(" "),
 		inputSchema: {

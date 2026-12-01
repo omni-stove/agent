@@ -34,7 +34,7 @@ export const MAX_REPLY_LINES = 3;
  * - Tool calls: each expected call must be matched by a distinct call of the same name whose input matches
  *   (see {@link matchInput}) and that succeeded (unless `allow_error`), and no other call may be made.
  * - The reply: it must be there and contain kana (Japanese), and have at most {@link MAX_REPLY_LINES} non-empty
- *   lines unless a tool returned a `reply` to post as it is or `search_hotels` found hotels to list. Then
+ *   lines unless a tool returned a `reply`, which is posted as it is. Then
  *   `expect.reply` is checked ({@link ReplyExpectation}).
  */
 export function scoreTurn(
@@ -217,18 +217,11 @@ function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 	return failures;
 }
 
-// SYSTEM_PROMPT has the model post a tool's `reply` as it is, "however many lines it has", and list the hotels
-// search_hotels found in a post "as long as the list needs".
+// A tool's `reply` is posted as the tool wrote it, however many lines it has.
 function mayBeLong(calls: readonly ToolCallRecord[]): boolean {
 	return calls.some((call) => {
-		const output = call.output as { reply?: unknown; status?: unknown } | null;
-		if (call.error !== null) {
-			return false;
-		}
-		return (
-			typeof output?.reply === "string" ||
-			(call.name === "search_hotels" && output?.status === "found")
-		);
+		const output = call.output as { reply?: unknown } | null;
+		return call.error === null && typeof output?.reply === "string";
 	});
 }
 

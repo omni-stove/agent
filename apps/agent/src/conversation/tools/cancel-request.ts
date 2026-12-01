@@ -45,9 +45,8 @@ export function cancelRequestTool(deps: {
 		name: "cancel_request",
 		description: [
 			"Cancel this thread's request while it is being planned or waits for answers: the planner is stopped and",
-			"the parent issue is closed as not planned, so that a new request can be made in the thread. Call it only",
-			"when the user clearly asks to drop the request. A request whose issues are filed cannot be cancelled",
-			"with it. After it succeeds, post `reply` as it is.",
+			"the parent issue is closed as not planned. A request whose",
+			"issues are filed cannot be cancelled with it.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

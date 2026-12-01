@@ -36,11 +36,11 @@ describe("register_user", () => {
 		const tool = registerUserTool({ users });
 		const input = { user_id: "<@U0BOB>", github_login: "bob-new" };
 		await expect(tool.run(input, context(alice))).resolves.toEqual({
+			reply: "<@U0BOB> の GitHub のログインを bob-gh から bob-new に直しました",
 			user_id: "U0BOB",
 			github_login: "bob-new",
 			previous_login: "bob-gh",
 		});
-		expect(tool.description).toMatch(/correct the GitHub login/);
 	});
 });
 
@@ -55,6 +55,7 @@ describe("unregister_user", () => {
 		});
 		const run = tool.run({ user_id: "<@U0BOB|bob>" }, context(alice));
 		await expect(run).resolves.toEqual({
+			reply: "<@U0BOB>（GitHub の bob-gh）の登録を外しました",
 			user_id: "U0BOB",
 			github_login: "bob-gh",
 		});
@@ -105,8 +106,8 @@ describe("unlink_channel", () => {
 		const tool = unlinkChannelTool({ github, users, channel: dev });
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({ name: "unlink_channel" });
-		expect(tool.description).toMatch(/once merged and deployed/);
 		await expect(tool.run({}, context(alice))).resolves.toEqual({
+			reply: `このチャンネルと acme/app の紐付けを外す PR を開きました。merge してデプロイされると有効になります: ${url}`,
 			pull_request_url: url,
 			previous_repo: "acme/app",
 		});

@@ -23,7 +23,7 @@ export interface CreateFreeeExpenseInput {
 	/** `YYYY-MM-DD`, the day of the expense as the receipt shows it. */
 	transaction_date: string;
 	amount_yen: number;
-	/** What was paid for, e.g. 「取引先との会食 4名」. */
+	/** What was paid for. */
 	description: string;
 	/** A 経費科目 name, or one of the `candidates` a previous call returned. */
 	category?: string;
@@ -105,14 +105,12 @@ export function createFreeeExpenseTool(
 	return {
 		name: "create_freee_expense",
 		description: [
-			"Make a draft expense application (経費申請) on freee from a receipt the user uploaded with their posts, as",
-			"the user, to the company they linked. It does not submit it: the user checks the draft in freee and",
-			"applies there. Call it when the user asks to put a receipt into expenses (「この領収書を経費にして」).",
-			"Pick the receipt by its number in <files>; if there is no file, ask the user to post the receipt with",
-			"the request. Take the date, the amount and the shop from what the user wrote; when the user did not say",
-			"the amount or the date, ask instead of guessing, since you cannot see the file. Give `category` only when",
-			"the user names a 経費科目; otherwise omit it and the user chooses it in freee. If `status` is",
-			"`ask_category`, show the user `candidates` and call again with the chosen one.",
+			"Make a draft expense application (経費申請) on freee, as the user and to the company they linked, from a",
+			"receipt in <files>; the user checks the draft and applies in freee. Call it when the user asks to put a",
+			"receipt into expenses; without a receipt in <files>, ask them to post it. Take the date, the amount and",
+			"the shop from the posts or the receipt shown below, and ask for any you cannot find. Give `category`",
+			"only when the user names a 経費科目. When `status` is `ask_category`, show the user `candidates` and call",
+			"again with the one chosen.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -125,8 +123,7 @@ export function createFreeeExpenseTool(
 				title: {
 					type: "string",
 					maxLength: MAX_TEXT,
-					description:
-						"The application's title in Japanese, e.g. 「12/24 取引先との会食」.",
+					description: "The application's title in Japanese.",
 				},
 				transaction_date: {
 					type: "string",
@@ -141,13 +138,12 @@ export function createFreeeExpenseTool(
 				description: {
 					type: "string",
 					maxLength: MAX_TEXT,
-					description:
-						"What was paid for, in Japanese, e.g. 「取引先との会食 4名」.",
+					description: "What was paid for, in Japanese.",
 				},
 				category: {
 					type: "string",
 					description:
-						"The 経費科目 the user named (e.g. 会議費, 接待交際費), or one of the `candidates` a previous call returned.",
+						"The 経費科目 the user named, or one of the `candidates` a previous call returned.",
 				},
 				partner_name: {
 					type: "string",

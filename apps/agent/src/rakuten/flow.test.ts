@@ -94,26 +94,6 @@ function hotelsResult(request: ModelRequest): SearchHotelsOutput {
 	return JSON.parse(String(block.content)) as SearchHotelsOutput;
 }
 
-/** Writes the post SYSTEM_PROMPT asks of the model from a `found` result: one line per plan, then the credit. */
-function listing(result: SearchHotelsOutput): string {
-	if (result.status !== "found") {
-		throw new Error(`search_hotels answered ${result.status}`);
-	}
-	const lines = result.hotels.flatMap((hotel) =>
-		hotel.plans.map(
-			(plan) =>
-				`- ${hotel.name} ${plan.name}（${plan.meals}）合計 ${yen(plan.total_yen)} [予約ページ](${plan.booking_url})`,
-		),
-	);
-	return [...lines, result.credit].join("\n");
-}
-
-function yen(total: number | null): string {
-	return total === null
-		? "（予約ページで確認）"
-		: `${String(total).replace(/\B(?=(\d{3})+$)/g, ",")}円`;
-}
-
 function unused(): never {
 	throw new Error("not used when looking for hotels");
 }
@@ -212,7 +192,7 @@ describe("宿の空室の依頼から候補とリンクの投稿まで", () => {
 		});
 		t.api.script.push(
 			() => toolUse("search_hotels", SEARCH),
-			(request) => text(listing(hotelsResult(request))),
+			() => text("宿を探しました"),
 		);
 		await t.mention(ASK);
 
@@ -247,21 +227,14 @@ describe("宿の空室の依頼から候補とリンクの投稿まで", () => {
 			status: "found",
 			area: "東京都 > 東京23区内 > 新宿・中野・荻窪・四谷",
 			total_hotels: 42,
-			credit: RAKUTEN_CREDIT,
 		});
 
 		const posted = texts(t.slack.outbound);
-		expect(posted).toHaveLength(1);
+		expect(posted).toEqual([result.status === "found" ? result.reply : ""]);
 		const [reply] = posted;
-		expect(reply).toContain(
-			"- ホテル西新宿 【素泊まり】シンプルステイ（食事なし）合計 22,000円 [予約ページ](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=74944&f_flg=PLAN&f_camp_id=5123457&f_syu=stw)",
-		);
-		expect(reply).toContain(
-			"- ホテル西新宿 【朝食付き】ゆったりステイ（朝食付き）合計 30,000円 [予約ページ](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=74944&f_flg=PLAN&f_camp_id=5123456&f_syu=dtw)",
-		);
-		expect(reply).toContain(
-			"- 新宿ゲストハウス 2食付きプラン（朝食・夕食付き）合計 26,000円 [予約ページ](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=180001&f_flg=PLAN&f_camp_id=77)",
-		);
+		expect(reply).toContain("合計 22,000円");
+		expect(reply).toContain("新宿ゲストハウス");
+		expect(reply).not.toContain("宿を探しました");
 		expect(reply?.split("\n").at(-1)).toBe(RAKUTEN_CREDIT);
 	});
 

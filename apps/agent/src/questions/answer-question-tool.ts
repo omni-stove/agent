@@ -16,7 +16,9 @@ export interface AnswerQuestionInput {
 
 /** What `answer_question` returns to the model. */
 export interface AnswerQuestionOutput {
-	/** The answer as recorded, e.g. 「B（古い画面は設定から隠す）」, for the model's one-line reply. */
+	/** The line to post to the thread: the answer as recorded, and what happens next or what failed. */
+	reply: string;
+	/** The answer as recorded, e.g. 「B（古い画面は設定から隠す）」. */
 	recorded: string;
 	/** How many of the request's questions are still unanswered. */
 	remaining: number;
@@ -48,13 +50,9 @@ export function answerQuestionTool(
 	return {
 		name: "answer_question",
 		description: [
-			"Record the user's reply as the answer to one of the planner's open questions in this thread",
-			"(one of open_questions). Use it only for replies that answer a question in words instead of pressing",
-			"a button; never for an issue worker's open_decisions, which go to answer_decision.",
-			"Set option_id when the reply amounts to one of the question's options, otherwise set custom_text",
-			"to a concise, self-contained statement of what the user wants (in the user's language); set the",
-			"other field to null. After it succeeds, reply in one line such as 「B（古い画面は設定から隠す）で進めます」",
-			"using `recorded`. If `error` is set, tell the user the answers could not be posted and why.",
+			"Record the user's reply in words as the answer to one of open_questions. Set option_id when the reply",
+			"amounts to one of the question's options, otherwise custom_text, a self-contained statement of what the",
+			"user wants in the user's language; set the other to null.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -109,14 +107,37 @@ export function answerQuestionTool(
 			const question = outcome.questions.find(
 				(candidate) => candidate.questionId === input.question_id,
 			);
+			const recorded = question === undefined ? "" : recordedAs(question);
+			const remaining = outcome.questions.filter(
+				(q) => q.answer === null,
+			).length;
+			const error = outcome.kind === "replan_failed" ? outcome.reason : null;
 			return {
-				recorded: question === undefined ? "" : recordedAs(question),
-				remaining: outcome.questions.filter((q) => q.answer === null).length,
+				reply: answeredReply(recorded, remaining, outcome.kind, error),
+				recorded,
+				remaining,
 				replanned: outcome.kind === "replanned",
-				error: outcome.kind === "replan_failed" ? outcome.reason : null,
+				error,
 			};
 		},
 	};
+}
+
+function answeredReply(
+	recorded: string,
+	remaining: number,
+	kind: AnswerOutcome["kind"],
+	error: string | null,
+): string {
+	if (error !== null) {
+		return `「${recorded}」と記録しましたが、回答を親 Issue に書けませんでした: ${error}`;
+	}
+	if (kind === "replanned") {
+		return `「${recorded}」と記録しました。回答がそろったので計画し直します`;
+	}
+	return remaining > 0
+		? `「${recorded}」と記録しました（残りの質問 ${remaining} 件）`
+		: `「${recorded}」と記録しました`;
 }
 
 function recordedAs(question: QuestionRecord): string {

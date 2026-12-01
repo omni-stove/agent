@@ -17,7 +17,9 @@ export interface AnswerDecisionInput {
 
 /** What `answer_decision` returns to the model. */
 export interface AnswerDecisionOutput {
-	/** The answer as recorded, e.g. 「並べて残す（設定から隠す）」, for the model's one-line reply. */
+	/** The line to post to the thread: the answer as recorded, and what was done or what failed. */
+	reply: string;
+	/** The answer as recorded, e.g. 「並べて残す（設定から隠す）」. */
 	recorded: string;
 	/**
 	 * What was done once the decision was written to GitHub (see `ResumeAction`): `relabel` resumed the worker,
@@ -52,16 +54,9 @@ export function answerDecisionTool(
 	return {
 		name: "answer_decision",
 		description: [
-			"Record the user's reply as the answer to a decision asked in this thread (one of open_decisions),",
-			"which is then handed back to GitHub. Use it only for replies that answer an open",
-			"decision in words instead of pressing a button; never for the planner's open_questions, which go to",
-			"answer_question. Set option_id when the reply amounts to one of the decision's options, otherwise",
-			"set custom_text to a concise, self-contained statement of what the user wants (in the user's",
-			"language); set the other field to null. After it succeeds, reply in one line such as",
-			"「並べて残す（設定から隠す）で再開します」 using `recorded`, worded by `done`: `relabel` the worker resumes,",
-			"`unlabel` the worker was stopped as the pull request is taken over by hand, `close` the issue was",
-			"closed, `refix` the autofix runs on the pull request again. If `error` is set, tell the user the",
-			"decision could not be written to GitHub and why.",
+			"Record the user's reply in words as the answer to one of open_decisions, which is then handed back to",
+			"GitHub. Set option_id when the reply amounts to one of the decision's options, otherwise custom_text, a",
+			"self-contained statement of what the user wants in the user's language; set the other to null.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -111,22 +106,36 @@ export function answerDecisionTool(
 					throw new ToolError(
 						`この判断はもう決まっています（${recordedAs(outcome.decision)}）`,
 					);
-				case "resumed":
+				case "resumed": {
+					const recorded = recordedAs(outcome.decision);
+					const done = resumeAction(outcome.decision);
 					return {
-						recorded: recordedAs(outcome.decision),
-						done: resumeAction(outcome.decision),
+						reply: `「${recorded}」と記録し、${DONE_TEXT[done]}`,
+						recorded,
+						done,
 						error: null,
 					};
-				case "resume_failed":
+				}
+				case "resume_failed": {
+					const recorded = recordedAs(outcome.decision);
 					return {
-						recorded: recordedAs(outcome.decision),
+						reply: `「${recorded}」と記録しましたが、GitHub に書けませんでした: ${outcome.reason}`,
+						recorded,
 						done: null,
 						error: outcome.reason,
 					};
+				}
 			}
 		},
 	};
 }
+
+const DONE_TEXT: Record<ResumeAction, string> = {
+	relabel: "worker を再開しました",
+	unlabel: "PR を手で引き取るので worker を止めました",
+	close: "Issue を閉じました",
+	refix: "PR の自動修正をもう一度動かしました",
+};
 
 function recordedAs(decision: DecisionRecord): string {
 	const { answer } = decision;

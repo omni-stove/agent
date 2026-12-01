@@ -1122,6 +1122,7 @@ describe("answer_decision", () => {
 			context(),
 		);
 		expect(output).toEqual({
+			reply: "「両方残して、古い方は来月消す」と記録し、worker を再開しました",
 			recorded: "両方残して、古い方は来月消す",
 			done: "relabel",
 			error: null,
@@ -1154,6 +1155,7 @@ describe("answer_decision", () => {
 			context(),
 		);
 		expect(output).toEqual({
+			reply: `「並べて残す（設定から隠す）」と記録しましたが、GitHub に書けませんでした: ${forbidden().reason}`,
 			recorded: "並べて残す（設定から隠す）",
 			done: null,
 			error: forbidden().reason,

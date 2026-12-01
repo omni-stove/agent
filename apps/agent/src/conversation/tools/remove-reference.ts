@@ -36,9 +36,8 @@ export function removeReferenceTool(deps: {
 	return {
 		name: "remove_reference",
 		description: [
-			"Remove a material from the thread's request, so the planner no longer reads it from the next time it",
-			"plans. It does not plan again. Call it when the user asks to drop a material; pass its link exactly as",
-			"list_references shows it. After it succeeds, post `reply` as it is.",
+			"Remove a material from the thread's request for the planner's next runs, without planning again. Call",
+			"it when the user asks to drop a material.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

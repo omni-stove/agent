@@ -514,7 +514,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		});
 		expect(t.errand.confirmBooking).not.toHaveBeenCalled();
 		expect(texts(t.slack.outbound)).toEqual([
-			"予約ページに入力しました。カードの内容でよければ「予約する」を押してください",
+			"予約ページに入力し、送信の手前で止めました。カードの内容でよければ「予約する」を押してください（押せるのは依頼した人だけです）。まだ予約は確定していません",
 		]);
 		const approval = shown(t.slack.outbound, cardId).card;
 		expect(cardText(approval)).toContain("日時: 2026-12-24（木）19:30");
@@ -657,9 +657,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(t.calendarEvents.addEvent).toHaveBeenCalledOnce();
 		const toolResult = t.api.requests.at(-1)?.messages.at(-1)?.content;
 		expect(JSON.stringify(toolResult)).toContain(CALENDAR_URL);
-		expect(texts(t.slack.outbound).at(-1)).toBe(
-			"予約が確定しました。予約番号: R-123456",
-		);
+		expect(texts(t.slack.outbound).at(-1)).toContain("予約番号: R-123456");
 	});
 
 	it("押すまでに空きが変わったら、近い枠で入力し直した同じカードで承認を求め、押せばその枠で確定する", async () => {

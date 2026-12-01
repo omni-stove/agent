@@ -51,10 +51,10 @@ export function cancelBookingTool(
 	return {
 		name: "cancel_booking",
 		description: [
-			"Cancel a booking made in this thread, when the user who asked for it clearly asks to cancel it. One",
-			"waiting for approval or a code is dropped; a booked one is cancelled on the booking site and its event",
-			"removed from their Google Calendar. Omit `booking_id` unless they have more than one booking that can",
-			"be cancelled. After it returns, post `reply` as it is.",
+			"Cancel one of this thread's bookings: one waiting for approval or a code is dropped; a booked one is",
+			"cancelled on the booking site and its event removed from the user's Google Calendar. Call it only when the",
+			"user who asked for the booking clearly asks to cancel it. Omit `booking_id` unless they have more than one",
+			"booking that can be cancelled.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

@@ -99,14 +99,11 @@ export function prepareBookingTool(deps: {
 	return {
 		name: "prepare_booking",
 		description: [
-			"Fill in a restaurant's booking page with the details the user gave and stop before the site's final",
-			"button, then post a card that shows the page for the user to approve. It does NOT book: the booking is",
-			"made only when the user who asked presses 「予約する」 on the card. Never say it is booked, and never take",
-			"a written yes as approval; tell them to press the button. Call it once the venue's page, the date and",
-			"time, the party size, the name and the phone number are known (ask for what is missing, and prefer a",
-			"slot from search_booking_slots). Omit `email` to use the address of the Google account the user linked.",
-			"After it succeeds, post `reply` as it is. If `status` is `slot_changed`, offer `alternatives` and call",
-			"it again with the one chosen. If `status` is `handed_off`, post `reply` as it is.",
+			"Fill in a restaurant's booking page and stop before the site's final button, then post a card that shows",
+			"the page for the user who asked to approve with 「予約する」. It does NOT book. Call it once the venue's",
+			"page, the date and time, the party size, the name and the phone number are known, preferring a slot from",
+			"search_booking_slots. When `status` is `slot_changed`, offer `alternatives` and call again with the one",
+			"chosen.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -123,7 +120,7 @@ export function prepareBookingTool(deps: {
 				starts_at: {
 					type: "string",
 					description:
-						"When the visit starts, ISO 8601 with the venue's UTC offset, e.g. 2026-12-24T19:30:00+09:00. Use a slot's `starts_at` from search_booking_slots when there is one.",
+						"When the visit starts, ISO 8601 with the venue's UTC offset. Use a slot's `starts_at` from search_booking_slots when there is one.",
 				},
 				party_size: {
 					type: "integer",
@@ -146,7 +143,7 @@ export function prepareBookingTool(deps: {
 				requests: {
 					type: ["string", "null"],
 					description:
-						"Requests to the venue (allergies, an anniversary, seating), only as the user wrote them; null when none.",
+						"Requests to the venue, only as the user wrote them; null when none.",
 				},
 			},
 			required: [

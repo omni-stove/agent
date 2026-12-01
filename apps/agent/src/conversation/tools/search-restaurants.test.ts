@@ -69,7 +69,13 @@ describe("search_restaurants", () => {
 
 		expect(output.status).toBe("found");
 		expect(output.total_shops).toBe(42);
-		expect(output.credit).toBe(HOTPEPPER_CREDIT);
+		expect(output.reply).toBe(
+			[
+				"- **炭火焼鳥 とりまる 新宿東口店**（居酒屋） 予算 3500円 [ホットペッパー](https://www.hotpepper.jp/strJ001234567/)",
+				"- **ビストロ ルミエール**（イタリアン・フレンチ） 予算 4001～5000円 [ホットペッパー](https://www.hotpepper.jp/strJ007654321/)",
+				HOTPEPPER_CREDIT,
+			].join("\n"),
+		);
 		expect(output.shops[0]).toEqual({
 			name: "炭火焼鳥 とりまる 新宿東口店",
 			genre: "居酒屋",

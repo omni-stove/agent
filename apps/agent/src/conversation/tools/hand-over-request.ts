@@ -25,6 +25,8 @@ export interface HandOverRequestInput {
 
 /** What `hand_over_request` returns to the model. */
 export interface HandOverRequestOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	/** The request as `owner/name#number`, or `null` while its parent issue is being created. */
 	request: string | null;
 	previous_user_id: string;
@@ -50,10 +52,8 @@ export function handOverRequestTool(deps: {
 	return {
 		name: "hand_over_request",
 		description: [
-			"Make another registered user the requester of a request in this thread, so that the reminders about its",
-			"questions and decisions and the card handing its completion over go to them. Call it only when the posts",
-			"ask to hand the request over to someone and name them with a mention; if nobody is named, ask who.",
-			"After it succeeds, say in one line who the request was handed over to.",
+			"Make another registered user the requester of a request in this thread. Call it only when the posts ask",
+			"to hand the request over and name the person with a mention.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -61,7 +61,7 @@ export function handOverRequestTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the new requester, from their mention (Slack: U012AB3CD).",
+						"The chat user ID of the new requester, from their mention.",
 				},
 				issue_number: ISSUE_NUMBER_PROPERTY,
 			},
@@ -122,6 +122,7 @@ export function handOverRequestTool(deps: {
 				);
 			}
 			return {
+				reply: `${requestLabel(request)}を ${mention(to)} に引き継ぎました`,
 				request:
 					request.issueNumber === null
 						? null
