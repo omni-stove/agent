@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { Card, type CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	ConversationReply,
@@ -412,6 +413,26 @@ describe("ChatIngress", () => {
 		await ingress.message(thread, post("U1", "古い画面は残して"));
 		expect(posted).toEqual(["記録しました"]);
 		expect(console.warn).toHaveBeenCalled();
+	});
+
+	it("チャンネルへの投稿はスレッドの外、チャンネル直下に出す", async () => {
+		const sent: string[] = [];
+		const ingress = new ChatIngress({
+			threads: async () => idleThread,
+			poster: () => ({
+				postMessage: async (to) => {
+					sent.push(to);
+					return { id: "1700000100.000001" };
+				},
+				editMessage: async () => undefined,
+				openDM: async (userId) => `slack:D${userId}:`,
+			}),
+		});
+		await ingress.postToChannel(
+			{ platform: "slack", channelId: "C0DEV" },
+			Card({ title: "t", children: [] }) as CardElement,
+		);
+		expect(sent).toEqual(["slack:C0DEV:"]);
 	});
 
 	it("定期照合で見つかった run の終わりはスレッドに渡して返った文を出し、文の知らせはそのまま出す", async () => {
