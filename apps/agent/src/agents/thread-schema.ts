@@ -251,6 +251,20 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			PRIMARY KEY (repo, pr_number, sha)
 		)`,
 	],
+	[
+		`CREATE TABLE exchanges (
+			id INTEGER PRIMARY KEY,
+			role TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+			platform TEXT,
+			user_id TEXT,
+			text TEXT NOT NULL CHECK (text <> ''),
+			at INTEGER NOT NULL,
+			CHECK (
+				(role = 'user' AND platform <> '' AND user_id <> '')
+				OR (role = 'agent' AND platform IS NULL AND user_id IS NULL)
+			)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -286,6 +300,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `previews`: per pull request, the pages its issue-worker result asked to shoot (`paths`, a JSON array of
  *   paths) and its latest preview deployment (`sha` and `environment_url`); either is NULL until it arrives.
  * - `preview_shots`: the commits of each pull request whose preview has been shot, one per commit.
+ * - `exchanges`: the thread's posts answered by the conversation and the agent's replies to them, in order —
+ *   who wrote each (`role` `user` with the author, or `agent`), its text and when.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

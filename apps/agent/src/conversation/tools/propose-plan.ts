@@ -45,7 +45,7 @@ const MAX_REFERENCES = 5;
  * Builds the conversation tool `propose_plan`, which files the user's request as a parent issue labelled
  * `planning` on the channel's repo, so the planner starts on it.
  *
- * The issue body is the posts of the turn as the user wrote them (the planner reads it as the request); the
+ * The issue body is the user's posts as written (the planner reads it as the request); the
  * model only writes the title and says whether everything is left to the agent. The request is stored in the
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
@@ -55,7 +55,8 @@ const MAX_REFERENCES = 5;
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
- * @param deps `repo` is the channel's repo; `posts` the turn's posts; `threadUrl` the thread's permalink for
+ * @param deps `repo` is the channel's repo; `posts` the user's posts that make the request (the turn's, after
+ *   their earlier ones in the thread since its latest request); `threadUrl` the thread's permalink for
  *   the issue body.
  */
 export function proposePlanTool(deps: {
@@ -74,8 +75,8 @@ export function proposePlanTool(deps: {
 		name: "propose_plan",
 		description: [
 			"File the user's request to change the channel's repository as a parent issue and start the planner on it.",
-			"Call it when the posts ask for something to be built, changed or fixed. The issue body is the user's posts",
-			"as written, so pass only a short title. Set delegate_all to true only when the user explicitly leaves every",
+			"Call it when the posts say what to build, change or fix; when they leave that to you, ask what to build",
+			"instead. The issue body is the user's posts as written, so pass only a short title. Set delegate_all to true only when the user explicitly leaves every",
 			"decision to the agent (e.g. 「全部任せて」「判断はお任せ」). Put every link the user gives as material for",
 			"the request (a Slack thread, a Notion page or database, or a Google Docs, Sheets, Slides or Drive file) in",
 			"reference_urls; they are read before the issue is filed. After it",

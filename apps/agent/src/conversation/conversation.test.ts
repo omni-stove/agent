@@ -538,6 +538,77 @@ describe("Conversation: 依頼", () => {
 	});
 });
 
+describe("Conversation: スレッドの履歴", () => {
+	it("履歴を <history> として投稿の前に見せ、履歴が無ければ出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("どんな列にしますか？"), text("はい"));
+		await conversation().reply({
+			...turn(["できた"]),
+			history: [
+				{ role: "user", user: alice, text: "スプレッドシートを作って", at: 1 },
+				{ role: "agent", text: "Google と連携してください", at: 2 },
+			],
+		});
+		await conversation().reply(turn(["こんにちは"]));
+
+		const [withHistory, without] = api.requests;
+		expect(userText(withHistory)).toContain(
+			'</thread_state>\n<history>\n<post user="slack:U0ALICE">\nスプレッドシートを作って\n</post>\n<reply>\nGoogle と連携してください\n</reply>\n</history>\n<posts>\n<post>\nできた\n</post>',
+		);
+		expect(userText(without)).not.toContain("<history>");
+	});
+
+	it("propose_plan の本文には、最新の依頼より後の同じ人の投稿を今回の投稿の前に入れる", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		const old = store.openRequest({
+			repo: "acme/app",
+			delegateAll: false,
+			requestedBy: alice,
+		});
+		if (old === null) {
+			throw new Error("request not opened");
+		}
+		store.transition(old.id, "planning", "cancelled");
+		api.respond(
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+			}),
+			text("計画しています"),
+		);
+		await conversation().reply({
+			...turn(["acme/app で"]),
+			history: [
+				{ role: "user", user: alice, text: "前の依頼", at: old.createdAt - 1 },
+				{
+					role: "user",
+					user: alice,
+					text: "通知設定の画面を作り直したい",
+					at: old.createdAt + 10,
+				},
+				{
+					role: "agent",
+					text: "どのリポジトリですか？",
+					at: old.createdAt + 10,
+				},
+				{ role: "user", user: bob, text: "横から失礼", at: old.createdAt + 11 },
+			],
+		});
+
+		expect(calls).toMatchObject([
+			{
+				method: "createIssue",
+				input: {
+					body: parentIssueBody(
+						"通知設定の画面を作り直したい\n\nacme/app で",
+						threadUrl,
+					),
+				},
+			},
+		]);
+	});
+});
+
 describe("Conversation: 判断材料", () => {
 	const slackUrl = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
 	const snapshot: ReferenceSnapshot = {

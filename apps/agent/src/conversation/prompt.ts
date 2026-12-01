@@ -1,9 +1,11 @@
 import type {
+	ChatUser,
 	DecisionRecord,
 	QuestionRecord,
 	RepoName,
 	RequestRecord,
 } from "../types";
+import type { HistoryEntry } from "./history";
 
 /**
  * The conversation model's system prompt; the turn's state goes in the user message ({@link turnMessage}).
@@ -13,7 +15,7 @@ import type {
  */
 export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers. Afterwards they may ask you to correct an issue already filed (from any thread), re-plan, cancel or hand over the request, report its progress, or re-run a worker. They may also ask how development of the repository is going as a whole, or ask you to write what they said into a new Notion page or Google Docs, Sheets or Slides file.
 
-Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, and the tools held back in this state with the reason for each) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole.
+Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, and the tools held back in this state with the reason for each), <history> (the thread's earlier posts and your replies to them, oldest first, already answered) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole. When they continue an ask in <history>, act on that ask.
 
 There are two kinds of things waiting for an answer, and they are not interchangeable:
 - open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
@@ -74,12 +76,14 @@ export type UserAccess =
 export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
 
 /**
- * Builds the user message of a turn: the thread's state as JSON, then the posts.
+ * Builds the user message of a turn: the thread's state as JSON, then the thread's earlier exchanges, then the
+ * posts.
  *
  * @param input `request` is the thread's newest request (any status) and `questions` its questions; the
  *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
  *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `unavailable`
  *   maps the tools held back for the thread's state to the reason to give, shown as `unavailable_tools`.
+ *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  */
 export function turnMessage(input: {
 	user: UserAccess;
@@ -88,6 +92,7 @@ export function turnMessage(input: {
 	questions: readonly QuestionRecord[];
 	decisions: readonly DecisionRecord[];
 	unavailable: Readonly<Partial<Record<string, string>>>;
+	history?: readonly HistoryEntry[];
 	posts: readonly string[];
 }): string {
 	const { request } = input;
@@ -113,7 +118,22 @@ export function turnMessage(input: {
 		unavailable_tools: input.unavailable,
 	};
 	const posts = input.posts.map((post) => `<post>\n${post}\n</post>`);
-	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n<posts>\n${posts.join("\n")}\n</posts>`;
+	const history = input.history ?? [];
+	const earlier =
+		history.length === 0
+			? ""
+			: `<history>\n${history.map(historyItem).join("\n")}\n</history>\n`;
+	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>`;
+}
+
+function historyItem(entry: HistoryEntry): string {
+	return entry.role === "agent"
+		? `<reply>\n${entry.text}\n</reply>`
+		: `<post user="${author(entry.user)}">\n${entry.text}\n</post>`;
+}
+
+function author(user: ChatUser): string {
+	return `${user.platform}:${user.userId}`;
 }
 
 /** Returns the URL of the request's parent issue, or `null` if it has none yet. */

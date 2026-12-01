@@ -6,6 +6,7 @@ import {
 	type ConversationTurn,
 	type MessagesClient,
 } from "../conversation/conversation";
+import { ThreadHistory } from "../conversation/history";
 import {
 	D1ThreadDirectory,
 	type ThreadDirectory,
@@ -66,6 +67,9 @@ import type {
 } from "../types";
 import { userRegistryFor } from "../users/registry";
 import type { SqlRun } from "./thread-schema";
+
+// Enough for the ask that a short follow-up continues, without resending a long thread on every turn.
+const HISTORY_LENGTH = 20;
 
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {
@@ -142,6 +146,7 @@ export class ThreadSession {
 	readonly #decisions: DecisionStore;
 	readonly #handovers: HandoverStore;
 	readonly #reports: ProgressReports;
+	readonly #history: ThreadHistory;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -153,10 +158,12 @@ export class ThreadSession {
 		this.#decisions = new DecisionStore(deps.run, deps.now);
 		this.#handovers = new HandoverStore(deps.run, deps.now);
 		this.#reports = new ProgressReports(deps.run, deps.now);
+		this.#history = new ThreadHistory(deps.run, deps.now);
 	}
 
 	/**
-	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}).
+	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}), showing it the
+	 * thread's latest exchanges, and then records the turn's posts and reply among them.
 	 *
 	 * The turn's token usage is recorded per model in the usage ledger with the thread's parent issue (or else the
 	 * channel's repo) before returning; a failure to record it is logged and does not stop the reply.
@@ -216,7 +223,8 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
-		}).reply(turn);
+		}).reply({ ...turn, history: this.#history.recent(HISTORY_LENGTH) });
+		this.#history.record(turn.user, turn.posts, reply.text);
 		await this.#recordUsage(usage, () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
 			const request = this.#store.latestRequest();

@@ -34,6 +34,7 @@ import type {
 } from "../types";
 import { checkRegistered } from "../users/access";
 import { toolErrorMessage } from "./errors";
+import type { HistoryEntry } from "./history";
 import {
 	type ChannelAccess,
 	SYSTEM_PROMPT,
@@ -196,6 +197,11 @@ export interface ConversationTurn {
 	user: ChatUser;
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
+	/**
+	 * The thread's earlier posts and replies, oldest first, shown to the model before `posts`. The author's posts
+	 * in it since the thread's latest request was made also go into the body of an issue `propose_plan` files.
+	 */
+	history?: readonly HistoryEntry[];
 	/**
 	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
 	 * the chat platform's request came to. Without it `connect_google` is not offered.
@@ -386,7 +392,7 @@ export class Conversation {
 						repo: bound.repo,
 						threadId: turn.threadId,
 						threadUrl: turn.threadUrl,
-						posts,
+						posts: [...earlierPosts(turn, request), ...posts],
 					}),
 				);
 				offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
@@ -497,6 +503,7 @@ export class Conversation {
 					questions,
 					decisions,
 					unavailable,
+					history: turn.history ?? [],
 					posts,
 				}),
 			},
@@ -715,4 +722,23 @@ function replyText(response: Anthropic.Messages.Message): string | null {
 		.join("")
 		.trim();
 	return text === "" ? null : text;
+}
+
+/**
+ * Returns the posts of `turn`'s author in its history made after `request` (all of them when there is none),
+ * oldest first: what led up to a request filed in this turn, such as the ask a 「それで作って」 continues.
+ */
+function earlierPosts(
+	turn: ConversationTurn,
+	request: RequestRecord | null,
+): string[] {
+	const since = request?.createdAt ?? Number.NEGATIVE_INFINITY;
+	return (turn.history ?? []).flatMap((entry) =>
+		entry.role === "user" &&
+		entry.at > since &&
+		entry.user.platform === turn.user.platform &&
+		entry.user.userId === turn.user.userId
+			? [entry.text]
+			: [],
+	);
 }

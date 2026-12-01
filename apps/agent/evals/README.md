@@ -59,7 +59,7 @@ make eval-conversation ARGS="--case qd- --aspect progress"
 
 ### ケースの書き方
 
-1件1ファイルで `conversation/cases/<name>.json` に置く。ファイル名がケースの ID になる。名前は観点の略号から始める（`qd-` 質問と判断、`ord-` 序数、`ct-` custom_text、`rp-` replan、`am-` amend_issue、`bt-` 計画中の新規依頼、`ur-` 出していない tool の理由、`lc-` リンクの中身、`ec-` 取り消し、`pg-` 進捗）。
+1件1ファイルで `conversation/cases/<name>.json` に置く。ファイル名がケースの ID になる。名前は観点の略号から始める（`qd-` 質問と判断、`ord-` 序数、`ct-` custom_text、`rp-` replan、`am-` amend_issue、`bt-` 計画中の新規依頼、`ur-` 出していない tool の理由、`lc-` リンクの中身、`ec-` 取り消し、`pg-` 進捗、`hs-` 前の会話の引き継ぎ、`vr-` 中身の無い依頼）。
 
 ```jsonc
 {
@@ -79,6 +79,10 @@ make eval-conversation ARGS="--case qd- --aspect progress"
       }
     ],
     "issues": [],                        // agent が起票した Issue（下を参照）
+    "history": [                         // スレッドの前のやり取り。古い順。user はこのケースの投稿者、agent は agent の返信（既定なし）
+      { "role": "user", "text": "スプレッドシートを作って" },
+      { "role": "agent", "text": "Google と連携してください" }
+    ],
     "posts": ["2つ目の案で"]             // このターンの投稿。古い順
   },
   "expect": {
