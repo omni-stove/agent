@@ -543,3 +543,160 @@ describe("issue_references", () => {
 		}
 	});
 });
+
+describe("llm_usage", () => {
+	function insert(values: {
+		source?: string;
+		threadId?: string | null;
+		repo?: string | null;
+		issue?: number | null;
+		runId?: string | null;
+		input?: number;
+		cost?: number | null;
+		model?: string;
+	}) {
+		const row = {
+			source: "issue-worker",
+			threadId: null,
+			repo: "omni-stove/agent",
+			issue: 4,
+			runId: "501",
+			input: 10,
+			cost: 0.5,
+			model: "claude-sonnet-5-5",
+			...values,
+		};
+		return run(
+			"INSERT INTO llm_usage (source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, recorded_at) VALUES (?, ?, ?, ?, ?, ?, 1, 2, 3, ?, ?, 0)",
+			row.source,
+			row.threadId,
+			row.repo,
+			row.issue,
+			row.model,
+			row.input,
+			row.cost,
+			row.runId,
+		);
+	}
+
+	it("会話とワークフローの使用量を並べられ、費用が不明なら NULL で持てる", () => {
+		insert({});
+		insert({ source: "planner", threadId: "slack:C1:1.0", cost: null });
+		insert({
+			source: "conversation",
+			threadId: "slack:C1:1.0",
+			repo: null,
+			issue: null,
+			runId: null,
+		});
+		const rows = all("SELECT source, cost_usd FROM llm_usage ORDER BY id");
+		expect(rows).toEqual([
+			{ source: "issue-worker", cost_usd: 0.5 },
+			{ source: "planner", cost_usd: null },
+			{ source: "conversation", cost_usd: 0.5 },
+		]);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["知らない発生元", { source: "ci-gate" }],
+		["owner/name でない repo", { repo: "agent" }],
+		["repo のない Issue", { repo: null }],
+		["Issue のないワークフロー", { issue: null }],
+		["スレッドのない会話", { source: "conversation", runId: null }],
+		["run のある会話", { source: "conversation", threadId: "slack:C1:1.0" }],
+		["数字でない run_id", { runId: "abc" }],
+		["負のトークン数", { input: -1 }],
+		["負の費用", { cost: -1 }],
+		["空のモデル名", { model: "" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
+describe("request_events", () => {
+	function insert(values: {
+		repo?: string;
+		issue?: number | null;
+		kind?: string;
+		detail?: string;
+	}) {
+		const row = {
+			repo: "omni-stove/agent",
+			issue: 3,
+			kind: "question_asked",
+			detail: '{"questions":2}',
+			...values,
+		};
+		return run(
+			"INSERT INTO request_events (thread_id, repo, issue_number, kind, detail, recorded_at) VALUES ('slack:C1:1.0', ?, ?, ?, ?, 0)",
+			row.repo,
+			row.issue,
+			row.kind,
+			row.detail,
+		);
+	}
+
+	it("どの kind も親 Issue の前の出来事も持て、detail を JSON として引ける", () => {
+		for (const kind of [
+			"question_asked",
+			"reminder_sent",
+			"decision_asked",
+			"replanned",
+			"retried",
+			"implemented",
+			"completed",
+			"cancelled",
+		]) {
+			insert({ kind });
+		}
+		insert({ kind: "cancelled", issue: null, detail: "{}" });
+		expect(all("SELECT * FROM request_events")).toHaveLength(9);
+		expect(
+			all(
+				"SELECT SUM(json_extract(detail, '$.questions')) AS questions FROM request_events WHERE kind = 'question_asked'",
+			),
+		).toEqual([{ questions: 2 }]);
+	});
+
+	it("detail を省くと空のオブジェクトになる", () => {
+		run(
+			"INSERT INTO request_events (thread_id, repo, kind, recorded_at) VALUES ('slack:C1:1.0', 'omni-stove/agent', 'cancelled', 0)",
+		);
+		expect(all("SELECT detail FROM request_events")).toEqual([
+			{ detail: "{}" },
+		]);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["知らない kind", { kind: "asked" }],
+		["owner/name でない repo", { repo: "omni-stove/agent/x" }],
+		["0 番の Issue", { issue: 0 }],
+		["JSON でない detail", { detail: "questions=2" }],
+		["オブジェクトでない detail", { detail: "[1]" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
+it("運用指標の表を足しても、既存の表の行は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0007")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO threads (thread_id, repo, issue_number, created_at, updated_at) VALUES ('slack:C1:1.0', 'omni-stove/agent', 3, 0, 0);
+		INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0);`,
+	);
+	for (const file of files.filter((file) => file >= "0007")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT thread_id FROM threads").all()).toEqual([
+		{ thread_id: "slack:C1:1.0" },
+	]);
+	expect(old.prepare("SELECT user_id FROM user_links").all()).toEqual([
+		{ user_id: "U1" },
+	]);
+	expect(old.prepare("SELECT * FROM llm_usage").all()).toEqual([]);
+	expect(old.prepare("SELECT * FROM request_events").all()).toEqual([]);
+});

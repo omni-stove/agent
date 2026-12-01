@@ -1000,6 +1000,108 @@ export interface GitHubEventReceiver {
 	): Promise<void>;
 }
 
+/** Where LLM tokens were spent: the agent's own conversation, or a workflow run on an issue. */
+export type UsageSource = "conversation" | RunWorkflow;
+
+/** Fields every {@link LlmUsage} carries. */
+interface LlmUsageBase {
+	/** The model ID as the API reported it. */
+	model: string;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+	/** What the call cost in US dollars; `null` when the model's price is not known. */
+	costUsd: number | null;
+}
+
+/** The tokens of a turn of a thread's conversation. */
+export interface ConversationUsage extends LlmUsageBase {
+	source: "conversation";
+	/** The Chat SDK thread ID. */
+	threadId: string;
+	/** The channel's repo; `null` when the channel is bound to none. */
+	repo: RepoName | null;
+	/** The request's parent issue; `null` when there is none yet. */
+	issueNumber: number | null;
+}
+
+/** The tokens of a planner or issue-worker run on `repo`#`issueNumber`. */
+export interface WorkflowUsage extends LlmUsageBase {
+	source: RunWorkflow;
+	/** The Chat SDK thread ID of the issue; `null` when it is not known. */
+	threadId: string | null;
+	repo: RepoName;
+	issueNumber: number;
+	/** GitHub Actions' run ID. */
+	runId: string;
+}
+
+/** The tokens of one LLM call or one workflow run, as recorded by {@link UsageLedger}. */
+export type LlmUsage = ConversationUsage | WorkflowUsage;
+
+/**
+ * Appends LLM usage to D1's `llm_usage`.
+ *
+ * Recording is a side matter for its callers, so {@link record} never rejects: a failure is logged and the usage
+ * dropped.
+ */
+export interface UsageLedger {
+	record(usage: LlmUsage): Promise<void>;
+}
+
+/**
+ * Something that happened to a request, as recorded by {@link RequestEventLog}.
+ *
+ * - `question_asked`: the planner's questions were posted to the thread.
+ * - `reminder_sent`: the requester was reminded of unanswered questions or decisions.
+ * - `decision_asked`: a decision card was posted.
+ * - `replanned`: the planner was started again on the parent issue.
+ * - `retried`: a worker run was started again.
+ * - `implemented`: a child issue's pull request was merged.
+ * - `completed`: the request's parent issue was closed as completed.
+ * - `cancelled`: the request was cancelled.
+ */
+export type RequestEventKind =
+	| "question_asked"
+	| "reminder_sent"
+	| "decision_asked"
+	| "replanned"
+	| "retried"
+	| "implemented"
+	| "completed"
+	| "cancelled";
+
+/** A value that survives `JSON.stringify` and `JSON.parse` unchanged. */
+export type JsonValue =
+	| string
+	| number
+	| boolean
+	| null
+	| readonly JsonValue[]
+	| { readonly [key: string]: JsonValue };
+
+/** One occurrence of a {@link RequestEventKind}. */
+export interface RequestEvent {
+	/** The Chat SDK thread ID of the request. */
+	threadId: string;
+	repo: RepoName;
+	/** The request's parent issue; `null` before it was created. */
+	issueNumber: number | null;
+	kind: RequestEventKind;
+	/** Counts and targets of the event, such as `{ questions: 3 }` or `{ issue: 12 }`. Omit for none. */
+	detail?: { readonly [key: string]: JsonValue };
+}
+
+/**
+ * Appends request events to D1's `request_events`.
+ *
+ * Like {@link UsageLedger}, {@link record} never rejects: a failure is logged and the event dropped.
+ */
+export interface RequestEventLog {
+	record(event: RequestEvent): Promise<void>;
+}
+
 /** A Claude model ID such as `claude-haiku-5-5`. */
 export type ModelId = Anthropic.Messages.Model;
 
