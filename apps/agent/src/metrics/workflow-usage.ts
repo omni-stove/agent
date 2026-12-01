@@ -35,9 +35,7 @@ export function workflowUsage(
 	}
 	const tokens: ModelTokens = {
 		model:
-			usage.model === null || usage.model === ""
-				? UNKNOWN_MODEL
-				: usage.model,
+			usage.model === null || usage.model === "" ? UNKNOWN_MODEL : usage.model,
 		inputTokens: usage.input_tokens ?? 0,
 		outputTokens: usage.output_tokens ?? 0,
 		cacheReadTokens: usage.cache_read_input_tokens ?? 0,
