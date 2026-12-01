@@ -989,6 +989,8 @@ const FIX_REQUEST_RUNS_PAGE_SIZE = 30;
 // CI Gate upserts one comment per PR, but people may comment after it; the last 30 are enough to still find it.
 const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository mergeable reviewDecision updatedAt
   author { login }
+  assignees(first: 10) { nodes { login } }
+  reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   comments(last: 30) { nodes { body updatedAt author { __typename } } }`;
 
@@ -1018,6 +1020,17 @@ interface PullRequestNode {
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
 	updatedAt: string;
 	author: { login: string } | null;
+	assignees: { nodes: ({ login: string } | null)[] | null };
+	reviewRequests: {
+		nodes:
+			| ({
+					requestedReviewer:
+						| { __typename: "User"; login: string }
+						| { __typename: "Team" | "Bot" | "Mannequin" }
+						| null;
+			  } | null)[]
+			| null;
+	} | null;
 	commits: {
 		nodes:
 			| ({
@@ -1079,6 +1092,14 @@ function openPullRequestOf(
 		title: node.title,
 		url: node.url,
 		author: node.author?.login ?? null,
+		assignees: (node.assignees.nodes ?? []).flatMap((assignee) =>
+			assignee === null ? [] : [assignee.login],
+		),
+		reviewers: (node.reviewRequests?.nodes ?? []).flatMap((request) =>
+			request?.requestedReviewer?.__typename === "User"
+				? [request.requestedReviewer.login]
+				: [],
+		),
 		draft: node.isDraft,
 		crossRepository: node.isCrossRepository,
 		mergeable:

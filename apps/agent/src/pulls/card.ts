@@ -1,5 +1,6 @@
 import { Actions, Button, Card, type CardElement, CardText } from "chat";
-import type { PullRequestsPost, RepoName } from "../types";
+import { mention } from "../questions/card";
+import type { ChatUser, PullRequestsPost, RepoName } from "../types";
 import { byUrgency, CONDITION_LABELS, canRefix, conditionOf } from "./status";
 
 /**
@@ -21,7 +22,8 @@ const MAX_BUTTONS = 5;
 
 /**
  * Builds the card that lists a repo's open pull requests, most urgent first: one line each with where it stands,
- * its number, title, author and link, then 「#12 の修正をやり直す」 for each stuck one the App can push to (up to
+ * its number, title, author and link, and who is assigned to it and asked to review it (mentioned when `mentions`
+ * has them), then 「#12 の修正をやり直す」 for each stuck one the App can push to (up to
  * five). The card is a snapshot and is not redrawn; a press is answered in the thread.
  *
  * Links are bare URLs, which Slack turns into links inside a card's text.
@@ -37,7 +39,19 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 	const sorted = byUrgency(post.pulls);
 	const lines = sorted.map((pull) => {
 		const author = pull.author === null ? "" : `（${pull.author}）`;
-		return `${CONDITION_LABELS[conditionOf(pull)]}\n#${pull.number} ${pull.title}${author} ${pull.url}`;
+		const roles = [
+			...(pull.assignees.length === 0
+				? []
+				: [`担当: ${people(pull.assignees, post.mentions)}`]),
+			...(pull.reviewers.length === 0
+				? []
+				: [`レビュー: ${people(pull.reviewers, post.mentions)}`]),
+		];
+		return [
+			CONDITION_LABELS[conditionOf(pull)],
+			`#${pull.number} ${pull.title}${author} ${pull.url}`,
+			...(roles.length === 0 ? [] : [roles.join("　")]),
+		].join("\n");
 	});
 	const children: CardPart[] = lines.map((line) => CardText(line));
 	const left = post.totalCount - post.pulls.length;
@@ -67,6 +81,19 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 		);
 	}
 	return Card({ title, children }) as CardElement;
+}
+
+// `@login` rather than the bare login, so that a reader can tell it is a GitHub account and not a chat user.
+function people(
+	logins: readonly string[],
+	mentions: PullRequestsPost["mentions"],
+): string {
+	return logins
+		.map((login) => {
+			const users: ChatUser[] = mentions?.[login.toLowerCase()] ?? [];
+			return users.length === 0 ? `@${login}` : users.map(mention).join(" ");
+		})
+		.join(" ");
 }
 
 /**

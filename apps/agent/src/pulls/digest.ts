@@ -3,9 +3,12 @@ import type { ChatChannel } from "../channels/resolver";
 import { LISTED_PULLS } from "../conversation/tools/list-pull-requests";
 import type {
 	ChannelBinding,
+	ChatUser,
 	GitHubOperations,
 	OpenPullRequest,
+	Platform,
 	RepoName,
+	UserRegistry,
 } from "../types";
 import { pullRequestsCard } from "./card";
 
@@ -21,16 +24,19 @@ export interface DigestReport {
 
 /**
  * Posts each bound channel's open pull requests as the card `list_pull_requests` posts (see `pullRequestsCard`),
- * at the top level of the channel. A channel whose repo has none is skipped. No model is involved.
+ * at the top level of the channel, mentioning each PR's assignees and requested reviewers who are registered on the
+ * channel's platform. A channel whose repo has none is skipped. No model is involved.
  *
  * Run by the Worker's Cron Trigger through the ingress Agent. A repo bound to several channels is read once. A
- * channel that fails is logged and the others are still posted to.
+ * channel that fails is logged and the others are still posted to. If the registered users cannot be read, the
+ * card is posted with every login as plain `@login`, as there is no later run to post it again.
  *
  * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
  * @returns How many channels were posted to, skipped and failed.
  */
 export async function postOpenPullRequests(deps: {
 	github: Pick<GitHubOperations, "listOpenPullRequests">;
+	users: Pick<UserRegistry, "findByGitHubLogins">;
 	channels: readonly ChannelBinding[];
 	post: (channel: ChatChannel, card: CardElement) => Promise<unknown>;
 }): Promise<DigestReport> {
@@ -54,7 +60,13 @@ export async function postOpenPullRequests(deps: {
 			}
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
-				pullRequestsCard({ kind: "pull_requests", repo, pulls, totalCount }),
+				pullRequestsCard({
+					kind: "pull_requests",
+					repo,
+					pulls,
+					totalCount,
+					mentions: await mentionsOf(deps.users, binding.platform, pulls),
+				}),
 			);
 			report.posted++;
 		} catch (error) {
@@ -66,4 +78,35 @@ export async function postOpenPullRequests(deps: {
 		}
 	}
 	return report;
+}
+
+async function mentionsOf(
+	users: Pick<UserRegistry, "findByGitHubLogins">,
+	platform: Platform,
+	pulls: readonly OpenPullRequest[],
+): Promise<Record<string, ChatUser[]>> {
+	const githubLogins = pulls.flatMap((pull) => [
+		...pull.assignees,
+		...pull.reviewers,
+	]);
+	if (githubLogins.length === 0) {
+		return {};
+	}
+	let registered: Awaited<ReturnType<UserRegistry["findByGitHubLogins"]>>;
+	try {
+		registered = await users.findByGitHubLogins({ platform, githubLogins });
+	} catch (error) {
+		console.error(
+			`reading the chat users of the pull requests' assignees and reviewers on ${platform} failed; posting without mentions`,
+			error,
+		);
+		return {};
+	}
+	const mentions: Record<string, ChatUser[]> = {};
+	for (const user of registered) {
+		const key = user.githubLogin.toLowerCase();
+		mentions[key] ??= [];
+		mentions[key].push({ platform: user.platform, userId: user.userId });
+	}
+	return mentions;
 }

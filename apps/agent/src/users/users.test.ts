@@ -166,6 +166,47 @@ describe("D1UserRegistry", () => {
 		expect(count()).toBe(1);
 	});
 
+	it("GitHub の login から、その platform の登録済みユーザーを大文字小文字を区別せずに引く", async () => {
+		const { users, sqlite } = setup();
+		await users.register({
+			user: bob,
+			githubLogin: "Bob-GH",
+			registeredBy: alice,
+		});
+		await users.register({
+			user: carol,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+		sqlite.exec(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('other', 'U0BOB', 'alice-gh', 0)",
+		);
+		const found = await users.findByGitHubLogins({
+			platform: "slack",
+			githubLogins: ["ALICE-gh", "bob-gh", "alice-gh", "nobody"],
+		});
+		expect(found.map((user) => [user.userId, user.githubLogin]).sort()).toEqual(
+			[
+				["U0ALICE", "alice-gh"],
+				["U0BOB", "Bob-GH"],
+				["U0CAROL", "bob-gh"],
+			],
+		);
+		await expect(
+			users.findByGitHubLogins({ platform: "slack", githubLogins: [] }),
+		).resolves.toEqual([]);
+	});
+
+	it("1文で引ける数を超える login も分けて引く", async () => {
+		const { users } = setup();
+		const logins = Array.from({ length: 150 }, (_, index) => `user-${index}`);
+		const found = await users.findByGitHubLogins({
+			platform: "slack",
+			githubLogins: [...logins, "alice-gh"],
+		});
+		expect(found.map((user) => user.userId)).toEqual(["U0ALICE"]);
+	});
+
 	it("ユーザー ID はプラットフォームの中でだけ区別する", async () => {
 		const { users } = setup();
 		const other = { platform: "teams", userId: alice.userId } as never;
@@ -296,6 +337,7 @@ describe("登録の可否", () => {
 		await registerUser(users, { actor: alice, user: bob, githubLogin: "bob" });
 		const raced: UserRegistry = {
 			find: (user) => users.find(user),
+			findByGitHubLogins: (input) => users.findByGitHubLogins(input),
 			register: (input) => users.register(input),
 			unregister: async (input) => {
 				await users.unregister({ user: alice, unregisteredBy: bob });

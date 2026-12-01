@@ -41,6 +41,8 @@ function pull(overrides: Partial<OpenPullRequest> = {}): OpenPullRequest {
 		title: `PR ${number}`,
 		url: `https://github.com/${repo}/pull/${number}`,
 		author: "omni-stove-agent[bot]",
+		assignees: [],
+		reviewers: [],
 		draft: false,
 		crossRepository: false,
 		mergeable: "mergeable",
@@ -233,6 +235,7 @@ describe("postOpenPullRequests", () => {
 		const posted: [ChatChannel, CardElement][] = [];
 		const report = await postOpenPullRequests({
 			github,
+			users: fakeUsers(),
 			channels: [
 				{ platform: "slack", channelId: "C1", repo },
 				{ platform: "slack", channelId: "C2", repo },
@@ -250,6 +253,7 @@ describe("postOpenPullRequests", () => {
 				repo,
 				pulls: [pull({ number: 1 })],
 				totalCount: 1,
+				mentions: {},
 			}),
 		);
 		expect(
@@ -264,6 +268,7 @@ describe("postOpenPullRequests", () => {
 		const posted: string[] = [];
 		const report = await postOpenPullRequests({
 			github,
+			users: fakeUsers(),
 			channels: [
 				{ platform: "slack", channelId: "C1", repo },
 				{ platform: "slack", channelId: "C3", repo: other },
@@ -277,6 +282,50 @@ describe("postOpenPullRequests", () => {
 		});
 		expect(report).toEqual({ posted: 1, empty: 0, failures: 1 });
 		expect(posted).toEqual(["C3"]);
+	});
+
+	it("PR ごとに担当とレビュー依頼中の人を、登録済みならメンションし、未登録なら @login で出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [
+			pull({
+				number: 1,
+				assignees: ["Alice-GH"],
+				reviewers: ["bob-gh", "carol"],
+			}),
+			pull({ number: 2 }),
+		]);
+		const posted: CardElement[] = [];
+		await postOpenPullRequests({
+			github,
+			users: fakeUsers(),
+			channels: [{ platform: "slack", channelId: "C1", repo }],
+			post: async (_, card) => {
+				posted.push(card);
+			},
+		});
+		const text = JSON.stringify(posted[0]);
+		expect(text).toContain("担当: <@U1>　レビュー: <@U2> @carol");
+		expect(text).not.toMatch(/#2 PR 2[^"]*担当/);
+	});
+
+	it("登録済みユーザーを読めなくても、メンションなしでカードを出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [pull({ number: 1, assignees: ["alice-gh"] })]);
+		const posted: CardElement[] = [];
+		const report = await postOpenPullRequests({
+			github,
+			users: {
+				findByGitHubLogins: async () => {
+					throw new Error("D1_ERROR");
+				},
+			},
+			channels: [{ platform: "slack", channelId: "C1", repo }],
+			post: async (_, card) => {
+				posted.push(card);
+			},
+		});
+		expect(report.posted).toBe(1);
+		expect(JSON.stringify(posted[0])).toContain("担当: @alice-gh");
 	});
 });
 
