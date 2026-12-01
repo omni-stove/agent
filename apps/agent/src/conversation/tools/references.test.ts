@@ -16,7 +16,7 @@ import { removeReferenceTool } from "./remove-reference";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
-const issue = { repo: "acme/app", issueNumber: 3 };
+const issue = { repo: "acme/app" as const, issueNumber: 3 };
 const TOKEN = "planner-token";
 
 const snapshot = (url: string, title: string): ReferenceSnapshot => ({
@@ -127,7 +127,10 @@ describe("remove_reference", () => {
 			"https://b.example/2",
 		]);
 
-		const output = await remove.run({ url: " https://a.example/1 " }, context());
+		const output = await remove.run(
+			{ url: " https://a.example/1 " },
+			context(),
+		);
 
 		expect(output).toEqual({
 			reply: [
