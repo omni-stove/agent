@@ -552,8 +552,11 @@ export class TableCheckAdapter implements SiteAdapter {
 			return { kind: "too_many" };
 		}
 		const party = page.locator(reserve.partySize).first();
+		const before = await timeSignature(page);
+		let changed = false;
 		if ((await party.inputValue()) !== String(partySize)) {
 			await party.selectOption(String(partySize));
+			changed = true;
 		}
 		const dateField = await this.#required(
 			page,
@@ -564,8 +567,21 @@ export class TableCheckAdapter implements SiteAdapter {
 		if ((await dateField.inputValue()) !== date) {
 			await dateField.fill(date);
 			await dateField.dispatchEvent("change");
+			changed = true;
 		}
 		await page.waitForLoadState("networkidle");
+		if (changed) {
+			// The time select drawn for the old conditions stays in the DOM until the page redraws, and
+			// networkidle returns at once when the page was idle before. The new times may equal the old
+			// ones, so a timeout here is not an error.
+			const deadline = Date.now() + this.#timing.timeoutMs;
+			while (
+				(await timeSignature(page)) === before &&
+				Date.now() < deadline
+			) {
+				await new Promise((resolve) => setTimeout(resolve, this.#timing.pollMs));
+			}
+		}
 		const times = await this.#waitFor(
 			page,
 			{ open: reserve.time, full: reserve.noSlots },
@@ -700,6 +716,11 @@ async function textOf(page: SitePage, selector: string): Promise<string> {
 	}
 	const text = (await target.textContent()) ?? "";
 	return text.replace(/\s+/g, " ").trim();
+}
+
+/** A string that changes when the time select's options change; used to notice the page redrawing. */
+async function timeSignature(page: SitePage): Promise<string> {
+	return JSON.stringify(await readTimeOptions(page));
 }
 
 async function readTimeOptions(page: SitePage): Promise<TimeOption[]> {
