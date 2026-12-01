@@ -159,9 +159,7 @@ export function passRate(runs: readonly Pick<RunResult, "status">[]): string {
 }
 
 /** Returns `passed/total` of `runs` with the number of errors, or `-` when there are none. */
-export function passCount(
-	runs: readonly Pick<RunResult, "status">[],
-): string {
+export function passCount(runs: readonly Pick<RunResult, "status">[]): string {
 	if (runs.length === 0) {
 		return "-";
 	}

@@ -98,7 +98,9 @@ export function parseCase(id: string, raw: unknown, where = id): DocumentCase {
 	}
 	const { kind, note, posts, expect } = raw;
 	if (typeof kind !== "string" || !(kind in KINDS)) {
-		return fail(`kind は ${Object.keys(KINDS).join(", ")} のどれかにしてください`);
+		return fail(
+			`kind は ${Object.keys(KINDS).join(", ")} のどれかにしてください`,
+		);
 	}
 	if (typeof note !== "string" || note.trim() === "") {
 		return fail("note にケースを足した理由を書いてください");
@@ -118,7 +120,9 @@ export function parseCase(id: string, raw: unknown, where = id): DocumentCase {
 		);
 	}
 	if (input !== undefined && (tool === null || !isObject(input))) {
-		return fail("expect.input は expect.tool を書いたときにオブジェクトで書けます");
+		return fail(
+			"expect.input は expect.tool を書いたときにオブジェクトで書けます",
+		);
 	}
 	if (points !== undefined && !isTextList(points)) {
 		return fail("expect.points は空でない文字列の配列にしてください");
@@ -129,7 +133,9 @@ export function parseCase(id: string, raw: unknown, where = id): DocumentCase {
 		);
 	}
 	if (reply !== undefined && !isTextList(reply)) {
-		return fail("expect.reply_includes_any は空でない文字列の配列にしてください");
+		return fail(
+			"expect.reply_includes_any は空でない文字列の配列にしてください",
+		);
 	}
 	if (tool === null && reply === undefined) {
 		return fail(
