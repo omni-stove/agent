@@ -351,10 +351,7 @@ export function aggregateMetrics(
 	const requests: RequestMetrics[] = [];
 	for (const [key, group] of groups) {
 		const metrics = summarizeRequest(key, group);
-		if (
-			metrics.startedAt >= period.since &&
-			metrics.startedAt < period.until
-		) {
+		if (metrics.startedAt >= period.since && metrics.startedAt < period.until) {
 			requests.push(metrics);
 		}
 	}
@@ -894,7 +891,9 @@ function queryD1(target: MetricsOptions["target"], sql: string) {
 		{ cwd: appDir, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 },
 	);
 	if (wrangler.error !== undefined) {
-		throw new Error(`wrangler を起動できませんでした: ${wrangler.error.message}`);
+		throw new Error(
+			`wrangler を起動できませんでした: ${wrangler.error.message}`,
+		);
 	}
 	if (wrangler.status !== 0) {
 		let message = wrangler.stderr.trim();
