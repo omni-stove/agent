@@ -1,3 +1,4 @@
+import { stallOfComment } from "../github-events/bot-comments";
 import type {
 	Env,
 	GitHubOperations,
@@ -5,6 +6,7 @@ import type {
 	IssueRef,
 	IssueState,
 	LinkedIssue,
+	OpenPullRequest,
 	PullRequestRef,
 	RepoName,
 	SubIssue,
@@ -656,6 +658,60 @@ export class GitHubClient implements GitHubOperations {
 		return { sha };
 	}
 
+	async listOpenPullRequests(input: {
+		repo: RepoName;
+		limit: number;
+	}): Promise<{ pulls: OpenPullRequest[]; totalCount: number }> {
+		const [owner, name] = input.repo.split("/");
+		const data = await this.#graphql<OpenPullRequestsData>(input.repo, {
+			operation: `${input.repo} の open な PR の取得`,
+			query: OPEN_PULL_REQUESTS_QUERY,
+			variables: {
+				owner,
+				name,
+				first: Math.min(Math.max(input.limit, 1), OPEN_PULLS_MAX),
+			},
+		});
+		const connection = data.repository?.pullRequests;
+		if (connection === undefined || connection === null) {
+			throw new GitHubError(
+				`${input.repo} の open な PR の取得`,
+				`${input.repo} の open な PR の取得に失敗しました: repo が見つかりません`,
+				404,
+				`POST /graphql → no repository ${input.repo}`,
+			);
+		}
+		return {
+			pulls: (connection.nodes ?? [])
+				.filter((node) => node !== null)
+				.map((node) => openPullRequestOf(input.repo, node)),
+			totalCount: connection.totalCount,
+		};
+	}
+
+	async getOpenPullRequest(input: {
+		repo: RepoName;
+		pull: number;
+	}): Promise<OpenPullRequest | null> {
+		const operation = `PR #${input.pull} の取得`;
+		const [owner, name] = input.repo.split("/");
+		const data = await this.#graphql<OpenPullRequestData>(input.repo, {
+			operation,
+			query: OPEN_PULL_REQUEST_QUERY,
+			variables: { owner, name, number: input.pull },
+		});
+		const node = data.repository?.pullRequest;
+		if (node === undefined || node === null) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: PR が見つかりません`,
+				404,
+				`POST /graphql → no pull request ${input.repo}#${input.pull}`,
+			);
+		}
+		return node.state === "OPEN" ? openPullRequestOf(input.repo, node) : null;
+	}
+
 	/**
 	 * Returns the login GitHub shows for what the App does as an installation (`<slug>[bot]`, the `sender` of a
 	 * webhook event the App caused), read from `GET /app` once and then kept for the client's lifetime.
@@ -874,6 +930,133 @@ interface ClosingPullRequestsData {
 			} | null;
 		} | null;
 	} | null;
+}
+
+// GitHub caps a connection's page at 100. More open PRs than this is past what a chat card can show anyway.
+const OPEN_PULLS_MAX = 50;
+
+// CI Gate upserts one comment per PR, but people may comment after it; the last 30 are enough to still find it.
+const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository mergeable reviewDecision updatedAt
+  author { login }
+  commits(last: 1) { nodes { commit { messageHeadline committedDate statusCheckRollup { state } } } }
+  comments(last: 30) { nodes { body updatedAt author { __typename } } }`;
+
+const OPEN_PULL_REQUESTS_QUERY = `query ($owner: String!, $name: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: $first, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      totalCount
+      nodes { ${PULL_REQUEST_FIELDS} }
+    }
+  }
+}`;
+
+const OPEN_PULL_REQUEST_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { ${PULL_REQUEST_FIELDS} }
+  }
+}`;
+
+interface PullRequestNode {
+	number: number;
+	title: string;
+	url: string;
+	state: "OPEN" | "CLOSED" | "MERGED";
+	isDraft: boolean;
+	isCrossRepository: boolean;
+	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
+	updatedAt: string;
+	author: { login: string } | null;
+	commits: {
+		nodes:
+			| ({
+					commit: {
+						messageHeadline: string;
+						committedDate: string;
+						statusCheckRollup: {
+							state: "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
+						} | null;
+					};
+			  } | null)[]
+			| null;
+	};
+	comments: {
+		nodes:
+			| ({
+					body: string;
+					updatedAt: string;
+					author: { __typename: string } | null;
+			  } | null)[]
+			| null;
+	};
+}
+
+interface OpenPullRequestsData {
+	repository: {
+		pullRequests: {
+			totalCount: number;
+			nodes: (PullRequestNode | null)[] | null;
+		} | null;
+	} | null;
+}
+
+interface OpenPullRequestData {
+	repository: { pullRequest: PullRequestNode | null } | null;
+}
+
+function openPullRequestOf(
+	repo: RepoName,
+	node: PullRequestNode,
+): OpenPullRequest {
+	const head = node.commits.nodes?.at(-1)?.commit ?? null;
+	let stalled: OpenPullRequest["stalled"] = null;
+	for (const comment of node.comments.nodes ?? []) {
+		// Only CI Gate's own comment counts; a person quoting it starts with the marker too.
+		if (comment === null || comment.author?.__typename !== "Bot") {
+			continue;
+		}
+		const stall = stallOfComment(comment.body.replace(/\r\n/g, "\n"));
+		const at = Date.parse(comment.updatedAt);
+		if (stall !== null && (stalled === null || at >= stalled.at)) {
+			stalled = { stall, at };
+		}
+	}
+	const rollup = head?.statusCheckRollup?.state ?? null;
+	return {
+		repo,
+		number: node.number,
+		title: node.title,
+		url: node.url,
+		author: node.author?.login ?? null,
+		draft: node.isDraft,
+		crossRepository: node.isCrossRepository,
+		mergeable:
+			node.mergeable === "MERGEABLE"
+				? "mergeable"
+				: node.mergeable === "CONFLICTING"
+					? "conflicting"
+					: "unknown",
+		reviewDecision:
+			node.reviewDecision === null
+				? null
+				: node.reviewDecision === "APPROVED"
+					? "approved"
+					: node.reviewDecision === "CHANGES_REQUESTED"
+						? "changes_requested"
+						: "review_required",
+		checks:
+			rollup === null
+				? null
+				: rollup === "SUCCESS"
+					? "success"
+					: rollup === "FAILURE" || rollup === "ERROR"
+						? "failure"
+						: "pending",
+		headMessage: head?.messageHeadline ?? "",
+		headCommittedAt: head === null ? 0 : Date.parse(head.committedDate),
+		stalled,
+		updatedAt: Date.parse(node.updatedAt),
+	};
 }
 
 // A branch name keeps its slashes in the ref path (`heads/agent/x`), but each segment is escaped.

@@ -30,6 +30,18 @@ const STALL_MARKERS: readonly [string, PullRequestStall][] = [
 	["<!-- agent-fix-conflict -->", "conflict"],
 ];
 
+/**
+ * Reads which of CI Gate's markers a PR comment starts with, used by {@link readBotComment} and by the GitHub
+ * client when it lists open PRs.
+ *
+ * @param body The comment's Markdown as GitHub returns it.
+ * @returns The stall the marker stands for, or `null` for any other comment.
+ */
+export function stallOfComment(body: string): PullRequestStall | null {
+	const marked = STALL_MARKERS.find(([marker]) => body.startsWith(marker));
+	return marked === undefined ? null : marked[1];
+}
+
 const RUN_LINE = /^実行ログ: (https:\/\/\S+\/actions\/runs\/([0-9]+))\s*$/m;
 
 /**
@@ -54,10 +66,8 @@ export function readBotComment(comment: {
 	const runId = run === null ? `comment-${comment.id}` : run[2];
 	const runUrl = run === null ? comment.url : run[1];
 	if (comment.onPullRequest) {
-		const marked = STALL_MARKERS.find(([marker]) => body.startsWith(marker));
-		return marked === undefined
-			? null
-			: { kind: "stalled", stall: marked[1], runId, runUrl };
+		const stall = stallOfComment(body);
+		return stall === null ? null : { kind: "stalled", stall, runId, runUrl };
 	}
 	if (!body.startsWith(NO_CHANGE_OPENING)) {
 		return null;
