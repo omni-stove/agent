@@ -1,6 +1,7 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
 import { GitHubError } from "../github/errors";
+import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -10,6 +11,7 @@ import {
 	forbidden,
 	insertRequest,
 	mallory,
+	THREAD_ID,
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { CiGateResult, IssueWorkerResult } from "../results/types";
@@ -154,14 +156,17 @@ function setup() {
 			}
 		},
 	};
+	const metrics = fakeMetrics();
 	const desk = new DecisionDesk({
 		decisions: store,
 		requests: new ThreadStore(run, clock),
 		users: fakeUsers(),
 		github,
+		events: metrics.eventLog,
+		threadId: THREAD_ID,
 	});
 	const requestId = insertRequest(run, "filed");
-	return { run, store, desk, requestId, failLabels, ...fake };
+	return { run, store, desk, requestId, failLabels, metrics, ...fake };
 }
 
 async function asked(
@@ -303,11 +308,37 @@ describe("issue-worker の result の needs_decision を受ける", () => {
 			kind: "asked",
 			decision: first,
 		});
-		desk.rememberCard(first.id, "1.1");
+		await desk.rememberCard(first.id, "1.1");
 		expect(await desk.ask(child, workerResult())).toMatchObject({
 			kind: "duplicate",
 			decision: { id: first.id, cardMessageId: "1.1" },
 		});
+	});
+
+	it("カードを出したら、親 Issue の依頼に decision_asked を1回だけ記録する", async () => {
+		const { desk, metrics } = setup();
+		const recorded = await asked(desk);
+		const again = await asked(desk);
+		expect(metrics.events).toEqual([]);
+		await desk.rememberCard(recorded.id, "1.1");
+		await desk.rememberCard(again.id, "1.2");
+		expect(metrics.events).toEqual([
+			{
+				threadId: THREAD_ID,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "decision_asked",
+				detail: { issue: 43, pr: 7, origin: "issue-worker" },
+			},
+		]);
+	});
+
+	it("記録に失敗してもカードは覚える", async () => {
+		const { desk, store, metrics } = setup();
+		const recorded = await asked(desk);
+		metrics.failing = true;
+		await desk.rememberCard(recorded.id, "1.1");
+		expect(store.find(recorded.id)?.cardMessageId).toBe("1.1");
 	});
 
 	it("needs_decision の無い result、result の無い封筒、スレッドに無い依頼の result は記録しない", async () => {
@@ -771,6 +802,8 @@ describe("CI Gate が止めた PR", () => {
 			decisions: store,
 			requests: new ThreadStore(run),
 			users: fakeUsers(),
+			events: fakeMetrics().eventLog,
+			threadId: THREAD_ID,
 			github: {
 				...github,
 				async pushEmptyCommit(input) {

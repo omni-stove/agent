@@ -6,6 +6,7 @@ import type {
 	PlannerQuestion,
 	QuestionAnswer,
 	QuestionRecord,
+	RequestEventLog,
 	RequestRecord,
 	UserRegistry,
 } from "../types";
@@ -72,39 +73,64 @@ export class QuestionDesk {
 	readonly #store: ThreadStore;
 	readonly #users: UserRegistry;
 	readonly #github: GitHubOperations;
+	readonly #events: RequestEventLog;
+	readonly #threadId: string;
 
+	/**
+	 * @param deps `events` records each round of questions asked (`question_asked`) under `threadId`, the Chat
+	 *   SDK thread ID of the thread whose SQLite `store` is.
+	 */
 	constructor(deps: {
 		store: ThreadStore;
 		users: UserRegistry;
 		github: GitHubOperations;
+		events: RequestEventLog;
+		threadId: string;
 	}) {
 		this.#store = deps.store;
 		this.#users = deps.users;
 		this.#github = deps.github;
+		this.#events = deps.events;
+		this.#threadId = deps.threadId;
 	}
 
 	/**
 	 * Stores the planner's questions for a request and moves it to `waiting`, so the card can be posted.
 	 *
+	 * When the request moves to `waiting`, a `question_asked` event is recorded with the number of unanswered
+	 * questions as `detail.questions`. A result delivered again finds the request already `waiting` and records
+	 * nothing, so a card posted again for it is not counted twice.
+	 *
 	 * @returns The request and its questions, for `questionCard`.
 	 * @throws {QuestionError} If the request does not exist, there are no questions, or they are malformed
 	 *   (see {@link ThreadStore.record}).
 	 */
-	ask(
+	async ask(
 		requestId: number,
 		questions: readonly PlannerQuestion[],
-	): { request: RequestRecord; questions: QuestionRecord[] } {
+	): Promise<{ request: RequestRecord; questions: QuestionRecord[] }> {
 		if (questions.length === 0) {
 			throw new QuestionError("planner の結果に未決の点がありません");
 		}
 		this.#requireRequest(requestId);
 		const recorded = this.#store.record(requestId, questions);
+		const unanswered = recorded.filter((question) => question.answer === null);
 		// Nothing to wait for when the planner returns only questions already answered; `waiting` would
 		// strand the request with no button to press.
-		if (recorded.some((question) => question.answer === null)) {
+		const asked =
+			unanswered.length > 0 &&
 			this.#store.transition(requestId, "planning", "waiting");
+		const request = this.#requireRequest(requestId);
+		if (asked) {
+			await this.#events.record({
+				threadId: this.#threadId,
+				repo: request.repo,
+				issueNumber: request.issueNumber,
+				kind: "question_asked",
+				detail: { questions: unanswered.length },
+			});
 		}
-		return { request: this.#requireRequest(requestId), questions: recorded };
+		return { request, questions: recorded };
 	}
 
 	/** Records `choice` by `user` on the request, and re-plans if it was the last answer. */

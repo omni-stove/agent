@@ -152,7 +152,7 @@ async function runCase(
 		durationMs: 0,
 	};
 	try {
-		const fixture = caseFixture(each.input, metered.client, model);
+		const fixture = await caseFixture(each.input, metered.client, model);
 		result.github = fixture.github;
 		result.effects = fixture.effects;
 		const reply = await fixture.conversation.reply(fixture.turn);

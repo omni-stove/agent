@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -41,14 +42,17 @@ function fakeDecisions(records: DecisionRecord[]): ReminderDecisions {
 	};
 }
 
-function questionSetup() {
-	const setup = deskWithQuestions();
+/** `events` holds the request events the reminders recorded, without the desk's `question_asked`. */
+async function questionSetup() {
+	const setup = await deskWithQuestions();
 	setup.store.rememberCard(setup.requestId, CARD_ID);
+	const metrics = fakeMetrics();
 	const reminders = new Reminders({
 		run: setup.run,
 		store: setup.store,
 		decisions: fakeDecisions([]),
 		threadId: THREAD_ID,
+		events: metrics.eventLog,
 	});
 	const target: ReminderCard = {
 		kind: "questions",
@@ -59,12 +63,21 @@ function questionSetup() {
 	const post = async (markdown: string) => {
 		posted.push(markdown);
 	};
-	return { ...setup, reminders, target, posted, post };
+	return {
+		...setup,
+		metrics,
+		events: metrics.events,
+		reminders,
+		target,
+		posted,
+		post,
+	};
 }
 
 describe("Reminders: 質問カード", () => {
 	it("回答待ちなら、依頼者にメンションして未回答の件数とカードのリンクを送り、回数を数える", async () => {
-		const { reminders, target, posted, post, run } = questionSetup();
+		const { reminders, target, posted, post, run, events } =
+			await questionSetup();
 		const outcome = await reminders.remind(target, post);
 		expect(outcome.kind).toBe("sent");
 		expect(posted).toEqual([
@@ -75,11 +88,44 @@ describe("Reminders: 質問カード", () => {
 				(row) => row.reminders_sent,
 			),
 		).toEqual([1, 1]);
+		expect(events).toEqual([
+			{
+				threadId: THREAD_ID,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "reminder_sent",
+				detail: { card: "questions", questions: 2 },
+			},
+		]);
+	});
+
+	it("送らなかった予約は reminder_sent を記録しない", async () => {
+		const { reminders, target, post, events } = await questionSetup();
+		await reminders.remind(target, post);
+		await reminders.remind(target, post);
+		await reminders.remind(target, post);
+		expect(events.map((event) => event.kind)).toEqual([
+			"reminder_sent",
+			"reminder_sent",
+		]);
+	});
+
+	it("記録に失敗しても送ったリマインダーは数える", async () => {
+		const { reminders, target, posted, post, run, metrics } =
+			await questionSetup();
+		metrics.failing = true;
+		expect((await reminders.remind(target, post)).kind).toBe("sent");
+		expect(posted).toHaveLength(1);
+		expect(
+			run("SELECT reminders_sent FROM questions").map(
+				(row) => row.reminders_sent,
+			),
+		).toEqual([1, 1]);
 	});
 
 	it("一部だけ答えてあれば、残りの件数を出す", async () => {
 		const { desk, requestId, reminders, target, posted, post } =
-			questionSetup();
+			await questionSetup();
 		await desk.answer({
 			requestId,
 			choice: {
@@ -94,7 +140,7 @@ describe("Reminders: 質問カード", () => {
 
 	it("回答した後に起きた予約は何も送らない", async () => {
 		const { desk, requestId, reminders, target, posted, post } =
-			questionSetup();
+			await questionSetup();
 		const outcome = await desk.answer({
 			requestId,
 			choice: { rest: "delegated" },
@@ -109,7 +155,7 @@ describe("Reminders: 質問カード", () => {
 	});
 
 	it("2回送った後に起きた予約は何も送らない", async () => {
-		const { reminders, target, posted, post } = questionSetup();
+		const { reminders, target, posted, post } = await questionSetup();
 		await reminders.remind(target, post);
 		await reminders.remind(target, post);
 		expect(await reminders.remind(target, post)).toEqual({
@@ -120,7 +166,8 @@ describe("Reminders: 質問カード", () => {
 	});
 
 	it("計画し直しで足された質問は、前のカードで2回送った質問があっても送る", async () => {
-		const { reminders, target, post, run, requestId, store } = questionSetup();
+		const { reminders, target, post, run, requestId, store } =
+			await questionSetup();
 		await reminders.remind(target, post);
 		await reminders.remind(target, post);
 		store.record(requestId, [
@@ -159,7 +206,7 @@ describe("Reminders: 質問カード", () => {
 
 	it("カードが新しいものに置き換わっていれば、前のカードの予約は何も送らない", async () => {
 		const { reminders, target, posted, post, store, requestId } =
-			questionSetup();
+			await questionSetup();
 		store.rememberCard(requestId, "1700000000.000300");
 		expect(await reminders.remind(target, post)).toEqual({
 			kind: "skipped",
@@ -170,7 +217,7 @@ describe("Reminders: 質問カード", () => {
 
 	it("依頼が取り消されていれば何も送らない", async () => {
 		const { reminders, target, posted, post, store, requestId } =
-			questionSetup();
+			await questionSetup();
 		store.transition(requestId, "waiting", "cancelled");
 		expect(await reminders.remind(target, post)).toEqual({
 			kind: "skipped",
@@ -180,7 +227,7 @@ describe("Reminders: 質問カード", () => {
 	});
 
 	it("送るのに失敗したら数えず、次の予約で送り直せる", async () => {
-		const { reminders, target, run } = questionSetup();
+		const { reminders, target, run, events } = await questionSetup();
 		await expect(
 			reminders.remind(target, async () => {
 				throw new Error("slack is down");
@@ -191,6 +238,7 @@ describe("Reminders: 質問カード", () => {
 				(row) => row.reminders_sent,
 			),
 		).toEqual([0, 0]);
+		expect(events).toEqual([]);
 	});
 });
 
@@ -223,24 +271,26 @@ function decisionSetup(records: DecisionRecord[]) {
 	const decisions = fakeDecisions(
 		records.map((record) => ({ ...record, requestId })),
 	);
+	const metrics = fakeMetrics();
 	const reminders = new Reminders({
 		run,
 		store: new ThreadStore(run),
 		decisions,
 		threadId: THREAD_ID,
+		events: metrics.eventLog,
 	});
 	const posted: string[] = [];
 	const post = async (markdown: string) => {
 		posted.push(markdown);
 	};
-	return { reminders, decisions, posted, post };
+	return { reminders, decisions, posted, post, events: metrics.events };
 }
 
 describe("Reminders: needs_decision のカード", () => {
 	const target: ReminderTarget = { kind: "decision", decisionId: 7 };
 
 	it("未回答なら、依頼者にメンションして未回答の判断の件数とカードのリンクを送り、回数を数える", async () => {
-		const { reminders, decisions, posted, post } = decisionSetup([
+		const { reminders, decisions, posted, post, events } = decisionSetup([
 			decision(),
 			decision({ id: 8, runId: "124" }),
 		]);
@@ -250,6 +300,15 @@ describe("Reminders: needs_decision のカード", () => {
 		]);
 		expect(decisions.find(7)?.remindersSent).toBe(1);
 		expect(decisions.find(8)?.remindersSent).toBe(0);
+		expect(events).toEqual([
+			{
+				threadId: THREAD_ID,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "reminder_sent",
+				detail: { card: "decision", issue: 43, pr: 51 },
+			},
+		]);
 	});
 
 	it("PR が無ければ Issue を示す", async () => {
@@ -330,8 +389,8 @@ describe("Reminders: 停止・延期", () => {
 	const AFTER = Date.parse("2026-12-08T10:00+09:00");
 
 	/** A request waiting on {@link twoQuestions}'s card and an open decision with a card, with clock `now`. */
-	function pausedSetup() {
-		const setup = questionSetup();
+	async function pausedSetup() {
+		const setup = await questionSetup();
 		const decisions = fakeDecisions([decision({ requestId: setup.requestId })]);
 		let now = BEFORE;
 		const reminders = new Reminders({
@@ -339,6 +398,7 @@ describe("Reminders: 停止・延期", () => {
 			store: setup.store,
 			decisions,
 			threadId: THREAD_ID,
+			events: setup.metrics.eventLog,
 			now: () => now,
 		});
 		const card = (dueAt: number): ReminderCard => ({
@@ -363,7 +423,7 @@ describe("Reminders: 停止・延期", () => {
 
 	it("期限なしで止めている間は、質問カードも判断のカードも送らず、回数も数えない", async () => {
 		const { store, requestId, reminders, card, posted, post, sentCounts } =
-			pausedSetup();
+			await pausedSetup();
 		store.pauseReminders(requestId, null);
 		expect(await reminders.remind(card(AFTER), post)).toEqual({
 			kind: "skipped",
@@ -387,7 +447,8 @@ describe("Reminders: 停止・延期", () => {
 			post,
 			sentCounts,
 			setNow,
-		} = pausedSetup();
+			events,
+		} = await pausedSetup();
 		store.pauseReminders(requestId, UNTIL);
 
 		expect(await reminders.remind(card(BEFORE), post)).toEqual({
@@ -413,6 +474,21 @@ describe("Reminders: 停止・延期", () => {
 		expect(sentCounts()).toEqual([1, 1]);
 		expect(decisions.find(7)?.remindersSent).toBe(1);
 		expect(store.reminderPause(requestId)).toBe(null);
+		expect(events).toEqual([
+			{
+				threadId: THREAD_ID,
+				repo: "omni-stove/agent",
+				issueNumber: 42,
+				kind: "reminder_sent",
+				detail: {
+					card: "postponed",
+					cards: [
+						{ card: "questions", questions: 2 },
+						{ card: "decision", issue: 43, pr: 51 },
+					],
+				},
+			},
+		]);
 
 		expect(await reminders.remind(postponed.target, post)).toEqual({
 			kind: "skipped",
@@ -426,7 +502,7 @@ describe("Reminders: 停止・延期", () => {
 
 	it("延期の期限の送り直しも上限の回数を超えない", async () => {
 		const { store, requestId, reminders, run, posted, post, setNow } =
-			pausedSetup();
+			await pausedSetup();
 		run("UPDATE questions SET reminders_sent = 2");
 		store.pauseReminders(requestId, UNTIL);
 		setNow(UNTIL);
@@ -441,7 +517,8 @@ describe("Reminders: 停止・延期", () => {
 	});
 
 	it("延期を止め直したり解除したりすると、前の延期の予約は何も送らない", async () => {
-		const { store, requestId, reminders, posted, post, setNow } = pausedSetup();
+		const { store, requestId, reminders, posted, post, setNow } =
+			await pausedSetup();
 		store.pauseReminders(requestId, UNTIL);
 		store.pauseReminders(requestId, AFTER);
 		setNow(UNTIL);
@@ -460,7 +537,7 @@ describe("Reminders: 停止・延期", () => {
 
 	it("延期の期限に送れなかったら止めたままにし、送り直しで送れる", async () => {
 		const { store, requestId, reminders, posted, post, sentCounts, setNow } =
-			pausedSetup();
+			await pausedSetup();
 		store.pauseReminders(requestId, UNTIL);
 		setNow(UNTIL);
 		const target = postponedReminder(requestId, UNTIL).target;
@@ -476,7 +553,8 @@ describe("Reminders: 停止・延期", () => {
 	});
 
 	it("解除すると次の予定から送る", async () => {
-		const { store, requestId, reminders, card, posted, post } = pausedSetup();
+		const { store, requestId, reminders, card, posted, post } =
+			await pausedSetup();
 		store.pauseReminders(requestId, null);
 		expect((await reminders.remind(card(BEFORE), post)).kind).toBe("skipped");
 		expect(store.liftReminderPause(requestId)).toMatchObject({ until: null });
@@ -486,7 +564,7 @@ describe("Reminders: 停止・延期", () => {
 
 	it("予定時刻を持たない前からの予約は、起きた時刻で止まっているかを決める", async () => {
 		const { store, requestId, reminders, target, posted, post, setNow } =
-			pausedSetup();
+			await pausedSetup();
 		store.pauseReminders(requestId, UNTIL);
 		expect((await reminders.remind(target, post)).kind).toBe("skipped");
 		setNow(AFTER);
@@ -498,7 +576,7 @@ describe("Reminders: 停止・延期", () => {
 describe("Reminders: 依頼の引き継ぎ", () => {
 	it("依頼者を替えた後のリマインダーは新しい依頼者をメンションする", async () => {
 		const { store, requestId, reminders, target, posted, post } =
-			questionSetup();
+			await questionSetup();
 		expect(store.changeRequester(requestId, alice, bob)).toMatchObject({
 			requestedBy: bob,
 		});

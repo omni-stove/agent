@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GitHubError } from "../../github/errors";
+import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../../questions/store";
 import {
 	alice,
@@ -135,7 +136,14 @@ function setup(options: { children: boolean }) {
 			labels: ["implementation"],
 		});
 	}
-	const deps = { store, github, runs, users: fakeUsers() };
+	const metrics = fakeMetrics();
+	const deps = {
+		store,
+		github,
+		runs,
+		users: fakeUsers(),
+		events: metrics.eventLog,
+	};
 	const context = (user = alice) =>
 		({ threadId: "slack:C1:1.0", user }) as unknown as ToolContext;
 	const writes = () => fake.calls.filter((call) => WRITES.has(call.method));
@@ -145,6 +153,8 @@ function setup(options: { children: boolean }) {
 		store,
 		active,
 		failAddLabels,
+		metrics,
+		events: metrics.events,
 		readTree: readTreeTool(deps),
 		retry: retryTool(deps),
 		context,
@@ -255,7 +265,7 @@ describe("retry", () => {
 	});
 
 	it("指示があれば Issue と開いている PR にコメントしてから、ラベルを外して付け直す", async () => {
-		const { retry, context, writes, active, openPulls } = setup({
+		const { retry, context, writes, active, openPulls, events } = setup({
 			children: true,
 		});
 		active.length = 0;
@@ -305,6 +315,29 @@ describe("retry", () => {
 				"https://github.com/omni-stove/agent/issues/50#issuecomment-1",
 			],
 		});
+		expect(events).toEqual([
+			{
+				threadId: "slack:C1:1.0",
+				repo: REPO,
+				issueNumber: 42,
+				kind: "retried",
+				detail: { issue: 43, label: "implementation", instructed: true },
+			},
+		]);
+	});
+
+	it("記録に失敗してもやり直す", async () => {
+		const { retry, context, writes, metrics } = setup({ children: false });
+		metrics.failing = true;
+		const output = await retry.run(
+			{ issue_number: 42, instruction: null },
+			context(),
+		);
+		expect(output.label).toBe("implementation");
+		expect(writes().map((call) => call.method)).toEqual([
+			"removeLabel",
+			"addLabels",
+		]);
 	});
 
 	it("子の無い依頼は親 Issue のラベルを付け直し、指示が無ければコメントしない", async () => {
@@ -447,7 +480,9 @@ describe("retry", () => {
 	});
 
 	it("ラベルを外した後で付け直せなければ、手で付けるよう理由に書く", async () => {
-		const { retry, context, failAddLabels } = setup({ children: false });
+		const { retry, context, failAddLabels, events } = setup({
+			children: false,
+		});
 		failAddLabels.push(
 			new GitHubError(
 				"#42 へのラベル implementation の付与",
@@ -462,5 +497,6 @@ describe("retry", () => {
 		expect(error.message).toBe(
 			"#42 からラベル implementation を外しましたが、付け直せなかったため worker は動いていません。GitHub で #42 に implementation を付けてください（#42 へのラベル implementation の付与に失敗しました: GitHub 側でエラーが起きました（502））",
 		);
+		expect(events).toEqual([]);
 	});
 });

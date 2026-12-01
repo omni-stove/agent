@@ -9,8 +9,8 @@ import {
 	mallory,
 } from "./thread.test-helper";
 
-function setup() {
-	const fixture = deskWithQuestions();
+async function setup() {
+	const fixture = await deskWithQuestions();
 	const tool = answerQuestionTool((input) => fixture.desk.answerWaiting(input));
 	const context = (user = alice) =>
 		({ threadId: "slack:C1:1.0", user }) as unknown as ToolContext;
@@ -18,8 +18,8 @@ function setup() {
 }
 
 describe("answer_question", () => {
-	it("strict な tool として登録できる", () => {
-		const { tool } = setup();
+	it("strict な tool として登録できる", async () => {
+		const { tool } = await setup();
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "answer_question",
@@ -32,7 +32,7 @@ describe("answer_question", () => {
 	});
 
 	it("選択肢を選んだ回答を記録し、選んだものと残りの数を返す", async () => {
-		const { tool, context, store, requestId } = setup();
+		const { tool, context, store, requestId } = await setup();
 		const output = await tool.run(
 			{ question_id: "screen", option_id: "keep", custom_text: null },
 			context(),
@@ -47,7 +47,7 @@ describe("answer_question", () => {
 	});
 
 	it("自由な文の回答で全部そろえば計画し直す", async () => {
-		const { tool, context, calls } = setup();
+		const { tool, context, calls } = await setup();
 		await tool.run(
 			{ question_id: "screen", option_id: null, custom_text: "両方残す" },
 			context(),
@@ -70,7 +70,7 @@ describe("answer_question", () => {
 	});
 
 	it("親 Issue に書けなければ理由を返す", async () => {
-		const { tool, context, failComment } = setup();
+		const { tool, context, failComment } = await setup();
 		failComment.push(forbidden());
 		await tool.run(
 			{ question_id: "screen", option_id: "keep", custom_text: null },
@@ -87,7 +87,7 @@ describe("answer_question", () => {
 	});
 
 	it("選択肢と文の両方、またはどちらも無い入力は拒む", async () => {
-		const { tool, context } = setup();
+		const { tool, context } = await setup();
 		await expect(
 			tool.run(
 				{ question_id: "screen", option_id: "keep", custom_text: "x" },
@@ -103,7 +103,7 @@ describe("answer_question", () => {
 	});
 
 	it("未登録の人の回答は記録しない", async () => {
-		const { tool, context, store, requestId } = setup();
+		const { tool, context, store, requestId } = await setup();
 		await expect(
 			tool.run(
 				{ question_id: "screen", option_id: "keep", custom_text: null },
