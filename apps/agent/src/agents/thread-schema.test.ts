@@ -46,7 +46,8 @@ describe("migrateThreadSchema", () => {
 	});
 
 	it("リマインダーの停止を足す前の版の依頼と質問は、最新の版にしても止まっていないまま残る", () => {
-		migrateThreadSchema(run, THREAD_SCHEMA_VERSION - 1);
+		const beforePause = THREAD_SCHEMA_VERSION - 2;
+		migrateThreadSchema(run, beforePause);
 		const [request] = run(
 			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at, card_message_id) VALUES ('omni-stove/agent', 42, 'waiting', 'slack', 'U1', 0, 0, '1700000000.000200') RETURNING *",
 		);
@@ -59,7 +60,7 @@ describe("migrateThreadSchema", () => {
 			"SELECT reminders_paused_at, reminders_paused_until FROM requests";
 		expect(() => run(pause)).toThrow();
 
-		expect(migrateThreadSchema(run)).toBe(THREAD_SCHEMA_VERSION - 1);
+		expect(migrateThreadSchema(run)).toBe(beforePause);
 
 		expect(run("SELECT * FROM requests")).toEqual([
 			{
@@ -492,5 +493,60 @@ describe("merge_reports と ready_reports", () => {
 		expect(() => ready(2)).toThrow(/CHECK/);
 		ready(1);
 		expect(() => ready(0)).toThrow(/UNIQUE/);
+	});
+});
+
+describe("previews と preview_shots", () => {
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(
+		paths: string | null,
+		sha: string | null,
+		url: string | null,
+		repo = "omni-stove/agent",
+	) {
+		return run(
+			"INSERT INTO previews (repo, pr_number, paths, sha, environment_url, updated_at) VALUES (?, 110, ?, ?, ?, 0)",
+			repo,
+			paths,
+			sha,
+			url,
+		);
+	}
+
+	it.each<[string, string | null, string | null, string | null]>([
+		["result だけ", '["/"]', null, null],
+		["deployment だけ", null, "abc123", "https://pr-110.example.com"],
+		["両方", "[]", "abc123", "https://pr-110.example.com"],
+	])("%s の PR を持てる", (_, paths, sha, url) => {
+		insert(paths, sha, url);
+		expect(run("SELECT paths, sha FROM previews")).toEqual([{ paths, sha }]);
+	});
+
+	it.each<[string, string | null, string | null, string | null]>([
+		["中身の無い行", null, null, null],
+		["配列でない paths", '"/"', null, null],
+		["URL の無い deployment", null, "abc123", null],
+		["16進数でない sha", null, "ABC123", "https://pr-110.example.com"],
+	])("%s は拒む", (_, paths, sha, url) => {
+		expect(() => insert(paths, sha, url)).toThrow(/CHECK/);
+	});
+
+	it("同じ PR と同じ commit の撮影を repo の大文字小文字を問わず重ねない", () => {
+		insert("[]", null, null);
+		expect(() => insert("[]", null, null, "Omni-Stove/Agent")).toThrow(
+			/UNIQUE/,
+		);
+		const shot = (repo: string, sha: string) =>
+			run(
+				"INSERT INTO preview_shots (repo, pr_number, sha, shot_at) VALUES (?, 110, ?, 0)",
+				repo,
+				sha,
+			);
+		shot("omni-stove/agent", "abc123");
+		shot("omni-stove/agent", "def456");
+		expect(() => shot("Omni-Stove/Agent", "abc123")).toThrow(/UNIQUE/);
 	});
 });

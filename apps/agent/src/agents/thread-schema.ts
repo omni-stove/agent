@@ -218,6 +218,31 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE requests ADD COLUMN reminders_paused_at INTEGER",
 		"ALTER TABLE requests ADD COLUMN reminders_paused_until INTEGER CHECK (reminders_paused_until IS NULL OR reminders_paused_at IS NOT NULL)",
 	],
+	[
+		// The issue-worker result that names the pages to shoot and the PR's preview deployment arrive in either
+		// order, so the row is created by whichever comes first: `paths` is NULL until the result has arrived, and
+		// `sha` until a deployment has.
+		`CREATE TABLE previews (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			pr_number INTEGER NOT NULL CHECK (pr_number > 0),
+			paths TEXT CHECK (paths IS NULL OR (json_valid(paths) AND json_type(paths) = 'array')),
+			sha TEXT CHECK (sha IS NULL OR (sha <> '' AND sha NOT GLOB '*[^0-9a-f]*')),
+			environment_url TEXT CHECK (environment_url IS NULL OR environment_url <> ''),
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, pr_number),
+			CHECK ((sha IS NULL) = (environment_url IS NULL)),
+			CHECK (paths IS NOT NULL OR sha IS NOT NULL)
+		)`,
+		// Kept apart from `previews`, which holds only the latest deployment, so that a commit shot once is never
+		// shot again, even after another commit's deployment came in between.
+		`CREATE TABLE preview_shots (
+			repo TEXT NOT NULL COLLATE NOCASE CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			pr_number INTEGER NOT NULL CHECK (pr_number > 0),
+			sha TEXT NOT NULL CHECK (sha <> '' AND sha NOT GLOB '*[^0-9a-f]*'),
+			shot_at INTEGER NOT NULL,
+			PRIMARY KEY (repo, pr_number, sha)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -249,6 +274,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `ready_reports`: the issues whose readiness to be worked on is no longer to be told, and whether it was told.
  * - `ci_gate_reports`: the first issue each CI Gate run's failure was told for, one per run.
  * - `worker_labels`: per issue, the label that started issue-worker in its latest run, and that run's ID.
+ * - `previews`: per pull request, the pages its issue-worker result asked to shoot (`paths`, a JSON array of
+ *   paths) and its latest preview deployment (`sha` and `environment_url`); either is NULL until it arrives.
+ * - `preview_shots`: the commits of each pull request whose preview has been shot, one per commit.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.
