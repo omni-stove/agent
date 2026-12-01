@@ -170,7 +170,11 @@ async function runCase(
 		return result;
 	};
 	try {
-		const fixture = caseFixture({ posts: each.posts }, turn.client, model);
+		const fixture = await caseFixture(
+			{ posts: each.posts },
+			turn.client,
+			model,
+		);
 		const reply = await fixture.conversation.reply(fixture.turn);
 		result.reply = reply.text;
 		result.toolCalls = reply.toolCalls;

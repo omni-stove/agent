@@ -67,7 +67,11 @@ describe("cases/", () => {
 	for (const each of cases) {
 		it(`${each.id}: 期待する tool と理由が出る`, async () => {
 			const api = textMessages("了解しました");
-			const fixture = caseFixture(each.input, api.client, "claude-haiku-5-5");
+			const fixture = await caseFixture(
+				each.input,
+				api.client,
+				"claude-haiku-5-5",
+			);
 			await fixture.conversation.reply(fixture.turn);
 
 			const content = api.requests[0]?.messages[0]?.content;
