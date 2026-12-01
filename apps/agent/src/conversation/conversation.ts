@@ -25,6 +25,7 @@ import type {
 	IssueThreadLookup,
 	IssueUnlinker,
 	ModelId,
+	ModelTokens,
 	RequestRecord,
 	ToolContext,
 	UserRegistry,
@@ -221,6 +222,11 @@ export interface ConversationReply {
 	 */
 	ephemeral: string | null;
 	toolCalls: ToolCallRecord[];
+	/**
+	 * The tokens of every Messages API response of the turn, summed per model in the order the models were
+	 * first used; empty when the API was not called or never answered.
+	 */
+	usage: ModelTokens[];
 }
 
 /** What {@link Conversation} works with. */
@@ -310,7 +316,7 @@ export class Conversation {
 	async reply(turn: ConversationTurn): Promise<ConversationReply> {
 		const posts = turn.posts.filter((post) => post.trim() !== "");
 		if (posts.length === 0) {
-			return { text: null, ephemeral: null, toolCalls: [] };
+			return { text: null, ephemeral: null, toolCalls: [], usage: [] };
 		}
 		const deps = this.#deps;
 		const registered = await checkRegistered(deps.users, turn.user);
@@ -471,10 +477,12 @@ export class Conversation {
 		];
 		const toolCalls: ToolCallRecord[] = [];
 		const ephemerals: string[] = [];
+		const usage = new Map<string, ModelTokens>();
 		const done = (text: string | null): ConversationReply => ({
 			text,
 			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),
 			toolCalls,
+			usage: [...usage.values()],
 		});
 		let model = registry.defaultModel;
 		for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -491,6 +499,7 @@ export class Conversation {
 				console.error("the Messages API call failed", error);
 				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
 			}
+			addUsage(usage, response);
 			if (response.stop_reason === "refusal") {
 				return done(REFUSED_REPLY);
 			}
@@ -628,6 +637,26 @@ function replyAfterTools(
 		(call) => `${call.name} は途中で失敗しました: ${partialError(call)}`,
 	);
 	return [...replies, ...notes, ...failures].join("\n");
+}
+
+/** Adds the tokens of `response` to the turn's running totals in `totals`, keyed by the model it reports. */
+function addUsage(
+	totals: Map<string, ModelTokens>,
+	response: Anthropic.Messages.Message,
+): void {
+	const { usage, model } = response;
+	const total = totals.get(model) ?? {
+		model,
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+	};
+	total.inputTokens += usage.input_tokens;
+	total.outputTokens += usage.output_tokens;
+	total.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
+	total.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
+	totals.set(model, total);
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {

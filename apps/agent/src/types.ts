@@ -1003,14 +1003,19 @@ export interface GitHubEventReceiver {
 /** Where LLM tokens were spent: the agent's own conversation, or a workflow run on an issue. */
 export type UsageSource = "conversation" | RunWorkflow;
 
-/** Fields every {@link LlmUsage} carries. */
-interface LlmUsageBase {
+/** The tokens spent on one model, as the Messages API's `usage` counts them. */
+export interface ModelTokens {
 	/** The model ID as the API reported it. */
 	model: string;
+	/** Input tokens neither read from nor written to the prompt cache. */
 	inputTokens: number;
 	outputTokens: number;
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
+}
+
+/** Fields every {@link LlmUsage} carries. */
+interface LlmUsageBase extends ModelTokens {
 	/** What the call cost in US dollars; `null` when the model's price is not known. */
 	costUsd: number | null;
 }
