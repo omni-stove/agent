@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import type { Env } from "../types";
-import type { PlannerResult, PlannerWebhook } from "./types";
+import type { AgentUsage, PlannerResult, PlannerWebhook } from "./types";
 import { type PlannerResultReceiver, plannerWebhook } from "./webhook";
 
 const SECRET = "webhook-secret";
@@ -265,5 +265,129 @@ describe("POST /webhooks/planner", () => {
 		const body = JSON.stringify(succeeded);
 		const res = await post(body, sign(body));
 		expect(res.status).toBe(500);
+	});
+});
+
+describe("POST /webhooks/planner の usage", () => {
+	const usage: AgentUsage = {
+		provider: "claude",
+		model: "claude-opus-5-5",
+		input_tokens: 1_000,
+		output_tokens: 2_000,
+		cache_read_input_tokens: 30_000,
+		cache_creation_input_tokens: 4_000,
+		cost_usd: 0.42,
+		duration_ms: 60_000,
+	};
+
+	function usageRows() {
+		return sqlite
+			.prepare(
+				"SELECT source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id FROM llm_usage ORDER BY id",
+			)
+			.all();
+	}
+
+	it("usage があれば planner の行をスレッド・repo・Issue・run ID とともに llm_usage に記録する", async () => {
+		const webhook: PlannerWebhook = { ...succeeded, usage };
+		const body = JSON.stringify(webhook);
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(200);
+		expect(received).toEqual([{ threadId: THREAD, webhook }]);
+		expect(usageRows()).toEqual([
+			{
+				source: "planner",
+				thread_id: THREAD,
+				repo: "omni-stove/agent",
+				issue_number: 3,
+				model: "claude-opus-5-5",
+				input_tokens: 1_000,
+				output_tokens: 2_000,
+				cache_read_tokens: 30_000,
+				cache_write_tokens: 4_000,
+				cost_usd: 0.42,
+				run_id: "123",
+			},
+		]);
+	});
+
+	it("コストが無ければ単価表で概算する", async () => {
+		const body = JSON.stringify({
+			...failed,
+			usage: { ...usage, cost_usd: null },
+		});
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(200);
+		const [row] = usageRows() as { cost_usd: number }[];
+		// opus-5-5 is $5 / $25 per million: 0.005 + 0.05 + 0.015 (cache read) + 0.025 (cache write)
+		expect(row.cost_usd).toBeCloseTo(0.095, 10);
+	});
+
+	it("スレッドの無い Issue の usage も、スレッド無しで記録してから無視する", async () => {
+		const body = JSON.stringify({ ...succeeded, issue: 99, usage });
+		const res = await post(body, sign(body));
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(usageRows()).toMatchObject([
+			{ source: "planner", thread_id: null, issue_number: 99 },
+		]);
+	});
+
+	it.each([
+		["usage が無い", succeeded],
+		["usage が null", { ...succeeded, usage: null }],
+		[
+			"トークン数もコストも取れなかった",
+			{
+				...succeeded,
+				usage: {
+					...usage,
+					input_tokens: null,
+					output_tokens: null,
+					cache_read_input_tokens: null,
+					cache_creation_input_tokens: null,
+					cost_usd: null,
+				},
+			},
+		],
+	])("%s封筒もこれまでどおり渡し、usage は記録しない", async (_, webhook) => {
+		const body = JSON.stringify(webhook);
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(received).toHaveLength(1);
+		expect(usageRows()).toEqual([]);
+	});
+
+	it("渡せずに 500 を返したときは記録せず、送り直しで二重に数えない", async () => {
+		receiver = {
+			receive: async () => {
+				throw new Error("agent is down");
+			},
+		};
+		const body = JSON.stringify({ ...succeeded, usage });
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(500);
+		expect(usageRows()).toEqual([]);
+	});
+
+	it("記録に失敗しても結果は渡して 200 を返す", async () => {
+		sqlite.exec("DROP TABLE llm_usage");
+		const body = JSON.stringify({ ...succeeded, usage });
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(200);
+		expect(received).toHaveLength(1);
+	});
+
+	it.each([
+		["provider が enum にない", { ...usage, provider: "gemini" }],
+		["トークン数が整数でない", { ...usage, input_tokens: 1.5 }],
+		["知らない項目がある", { ...usage, extra: 1 }],
+		["必須の項目が無い", { ...usage, duration_ms: undefined }],
+	])("usage の%s本文は 400 を返し、渡さない", async (_, bad) => {
+		const body = JSON.stringify({ ...succeeded, usage: bad });
+		const res = await post(body, sign(body));
+		expect(res.status).toBe(400);
+		expect(received).toEqual([]);
+		expect(usageRows()).toEqual([]);
 	});
 });

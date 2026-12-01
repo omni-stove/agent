@@ -2,7 +2,7 @@
  * Generates src/planner/types.ts from the planner schemas copied from omni-stove/.github (src/planner/schemas/).
  *
  * Input: the JSON Schema files in src/planner/schemas/. Output: one TypeScript module that exports
- * PlannerReferences, PlannerWebhook and PlannerResult. Run it through `make planner-types`, which also applies
+ * PlannerReferences, PlannerWebhook, PlannerResult and AgentUsage. Run it through `make planner-types`, which also applies
  * the repo's Biome formatting so that a second run leaves no diff.
  */
 import { writeFile } from "node:fs/promises";
@@ -12,8 +12,8 @@ import { compileFromFile } from "json-schema-to-typescript";
 const schemas = join(import.meta.dirname, "../src/planner/schemas");
 const output = join(import.meta.dirname, "../src/planner/types.ts");
 
-// planner-result.schema.json is not compiled on its own: planner-webhook declares PlannerResult through its
-// $ref, and compiling both would declare it twice in the one module.
+// planner-result.schema.json and agent-usage.schema.json are not compiled on their own: planner-webhook declares
+// PlannerResult and AgentUsage through its $refs, and compiling them too would declare them twice in the one module.
 const sources = [
 	"planner-references.schema.json",
 	"planner-webhook.schema.json",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import usageSchema from "./schemas/agent-usage.schema.json";
 import referencesSchema from "./schemas/planner-references.schema.json";
 import resultSchema from "./schemas/planner-result.schema.json";
 import webhookSchema from "./schemas/planner-webhook.schema.json";
@@ -74,7 +75,7 @@ describe("src/planner/schemas", () => {
 		];
 	}
 
-	it.each([referencesSchema, resultSchema, webhookSchema])(
+	it.each([referencesSchema, resultSchema, webhookSchema, usageSchema])(
 		"$title は検証器が対応する keyword だけを使う",
 		(schema) => {
 			const unsupported = keywords(schema).filter((key) => !supported.has(key));
