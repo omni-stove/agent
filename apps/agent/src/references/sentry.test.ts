@@ -188,11 +188,11 @@ describe("SentryReferenceReader.read", () => {
 		expect(snapshot.title).toBe(
 			"Sentry WEB-1A: TypeError: Cannot read properties of undefined (reading 'total')",
 		);
-		expect(snapshot.url).toBe(
-			"https://acme.sentry.io/issues/4321/?project=7",
-		);
+		expect(snapshot.url).toBe("https://acme.sentry.io/issues/4321/?project=7");
 		expect(snapshot.contentType).toBe("text/markdown");
-		expect(snapshot.body).toBe(`# TypeError: Cannot read properties of undefined (reading 'total')
+		expect(
+			snapshot.body,
+		).toBe(`# TypeError: Cannot read properties of undefined (reading 'total')
 
 - リンク: https://acme.sentry.io/issues/4321/
 - ID: WEB-1A
