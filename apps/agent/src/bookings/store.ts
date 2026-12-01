@@ -113,8 +113,9 @@ export type BookingSettlement =
 	  }
 	| {
 			status: "awaiting_code";
-			channel: CodeChannel;
-			destination: string;
+			/** `null` with `destination` when errand is known to wait for the code but not where it was sent. */
+			channel: CodeChannel | null;
+			destination: string | null;
 			screenshotUrl: string | null;
 	  }
 	| {
@@ -161,7 +162,7 @@ export const BOOKINGS_SCHEMA: readonly string[] = [
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL,
 		CHECK (status <> 'handed_off' OR (handoff_reason IS NOT NULL AND handoff_url IS NOT NULL)),
-		CHECK (status <> 'awaiting_code' OR (code_channel IS NOT NULL AND code_destination IS NOT NULL)),
+		CHECK ((code_channel IS NULL) = (code_destination IS NULL)),
 		CHECK (status <> 'failed' OR reason IS NOT NULL),
 		CHECK ((status = 'replaced') = (replaced_by IS NOT NULL)),
 		CHECK ((calendar_state = 'added') = (calendar_event_id IS NOT NULL))
@@ -445,7 +446,7 @@ function toBooking(row: Row): BookingRecord {
 						url: String(row.handoff_url),
 					},
 		code:
-			codeChannel === null
+			codeChannel === null || row.code_destination === null
 				? null
 				: {
 						channel: codeChannel as CodeChannel,

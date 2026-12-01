@@ -218,7 +218,7 @@ export class BookingDesk {
 	}
 
 	// The call may have failed after errand pressed the site's button, so pressing again could book twice. errand
-	// is asked where the booking stands, and only a booking it never touched is offered for approval again.
+	// is asked where the booking stands.
 	async #afterLostConfirm(
 		booking: BookingRecord,
 		error: unknown,
@@ -233,14 +233,30 @@ export class BookingDesk {
 				lookup,
 			);
 		}
+		// A booking errand stopped on `slot_changed` stays `prepared` and must not be confirmed again, so it is
+		// dropped and prepared anew like in #rebook.
 		if (known?.status === "prepared") {
-			return updated(
-				this.#store.release(booking.bookingId),
-				"予約サイトとのやり取りに失敗しました。予約はまだ確定していません。もう一度押してください",
+			await this.#cancelQuietly(booking.bookingId);
+			return this.#prepareAgain(
+				booking,
+				booking.details,
+				null,
+				"予約サイトとのやり取りが途中で切れました",
+				null,
 			);
 		}
 		if (known?.status === "booked") {
 			return this.#booked(booking, known, null);
+		}
+		if (known?.status === "awaiting_code") {
+			return updated(
+				this.#store.settle(booking.bookingId, {
+					status: "awaiting_code",
+					channel: null,
+					destination: null,
+					screenshotUrl: null,
+				}),
+			);
 		}
 		return updated(
 			this.#store.settle(booking.bookingId, {
@@ -288,12 +304,29 @@ export class BookingDesk {
 				}),
 			);
 		}
+		return this.#prepareAgain(
+			booking,
+			{ ...booking.details, startsAt: slot.startsAt },
+			slot.seatType,
+			changed.change,
+			screenshotUrl,
+		);
+	}
+
+	// Prepares `details` in place of the dropped booking and puts the result on its card.
+	async #prepareAgain(
+		booking: BookingRecord,
+		details: BookingRecord["details"],
+		seatType: string | null,
+		change: string,
+		screenshotUrl: string | null,
+	): Promise<BookingOutcome> {
+		const id = booking.bookingId;
+		const changed = { change };
+		const slot = { seatType };
 		let prepared: PrepareBookingResult;
 		try {
-			prepared = await this.#errand.prepareBooking({
-				...booking.details,
-				startsAt: slot.startsAt,
-			});
+			prepared = await this.#errand.prepareBooking(details);
 		} catch (error) {
 			console.error(`preparing booking ${id} again failed`, error);
 			return updated(
