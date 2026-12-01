@@ -1,0 +1,58 @@
+import { grantsCalendarEvents } from "../google/calendar-events";
+import { googleCredentialsFor } from "../google/credentials";
+import { grantsMailSearch } from "../google/gmail";
+import type { ChatUser, Env } from "../types";
+import type { BookingGoogleGrants } from "./desk";
+
+/**
+ * The users' linked Google accounts as the booking tools and desk read them: the address `prepare_booking` books
+ * with, and the scopes that decide whether a booking's mail is checked and its event added.
+ */
+export interface BookingGoogleLinks {
+	/**
+	 * Returns `user`'s linked account and its granted scopes (space-separated), or `null` if they have not linked.
+	 *
+	 * @throws When the link cannot be read.
+	 */
+	find(user: ChatUser): Promise<{ googleEmail: string; scopes: string } | null>;
+}
+
+/**
+ * Returns the {@link BookingGoogleLinks} over D1's `google_links` (`D1GoogleCredentials`), built on the first
+ * read. While the Worker's Google secrets are not all set no one can have linked, so every user has none.
+ *
+ * @param deps As for `googleCredentialsFor`.
+ */
+export function bookingGoogleLinksFor(
+	env: Env,
+	deps: { fetch?: typeof fetch; now?: () => number } = {},
+): BookingGoogleLinks {
+	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
+	return {
+		async find(user) {
+			credentials ??= googleCredentialsFor(env, deps);
+			const links = await credentials;
+			return links === null ? null : links.find(user);
+		},
+	};
+}
+
+/**
+ * Returns the {@link BookingGoogleGrants} that read the scopes of the users' Google links from `links`: a user
+ * without a link is granted neither.
+ */
+export function bookingGoogleGrants(
+	links: BookingGoogleLinks,
+): BookingGoogleGrants {
+	return {
+		async grants(user) {
+			const link = await links.find(user);
+			return link === null
+				? { mail: false, calendar: false }
+				: {
+						mail: grantsMailSearch(link.scopes),
+						calendar: grantsCalendarEvents(link.scopes),
+					};
+		},
+	};
+}

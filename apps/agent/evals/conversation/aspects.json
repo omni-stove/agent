@@ -39,6 +39,10 @@
 		"title": "進捗は read_tree",
 		"rule": "依頼の進み具合を聞かれたら read_tree を呼び、thread_state の status だけで答えない"
 	},
+	"booking": {
+		"title": "予約は承認カードとスレッドのコードで",
+		"rule": "店の予約を頼まれたら search_booking_slots か prepare_booking に渡し、確定はカードの「予約する」でだけ行う（文字での「確定して」は承認にしない）。確認コードを待つ予約の依頼者がコードを返したら submit_booking_code、予約の取り消しを頼まれたら cancel_booking（cancel_request ではない）"
+	},
 	"history": {
 		"title": "スレッドの前の会話を引き継ぐ",
 		"rule": "投稿が <history> にある頼みの続きなら、その頼みとして扱い、何を頼まれたかを聞き直さない"

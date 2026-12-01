@@ -44,6 +44,15 @@
 	"browser": {
 		"binding": "BROWSER"
 	},
+	// apps/errand books with a browser and has no public URL; the agent reaches it only through this RPC binding
+	// (packages/errand-contract). `make dev` and `make dev-errand` side by side connect it locally.
+	"services": [
+		{
+			"binding": "ERRAND",
+			"service": "errand",
+			"entrypoint": "ErrandService"
+		}
+	],
 	"observability": {
 		"logs": {
 			"enabled": true

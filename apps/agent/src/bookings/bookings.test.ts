@@ -6,10 +6,10 @@ import type {
 	PrepareBookingResult,
 } from "@agent/errand-contract";
 import type { CardElement } from "chat";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
-import type { ChatUser } from "../types";
+import type { ChatUser, Env } from "../types";
 import {
 	type BookingActionEvent,
 	handleBookingAction,
@@ -20,6 +20,7 @@ import {
 	bookingCard,
 	formatStartsAt,
 	parseBookingAction,
+	RELINK_GOOGLE_TEXT,
 } from "./card";
 import {
 	BOOKING_EVENT_DURATION_MS,
@@ -29,11 +30,15 @@ import {
 	nearestSlot,
 } from "./desk";
 import {
-	BOOKINGS_SCHEMA,
-	type BookingRecord,
-	BookingStore,
-	type NewBooking,
-} from "./store";
+	BOOKING_SCREENSHOT_PATH,
+	bookingScreenshotRoutes,
+	R2BookingScreenshots,
+} from "./screenshots";
+import { type BookingRecord, BookingStore, type NewBooking } from "./store";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 interface CardButton {
 	id: string;
@@ -108,11 +113,7 @@ function booking(overrides: Partial<Booking> = {}): Booking {
 }
 
 function bookingsDatabase(): SqlRun {
-	const run = threadDatabase();
-	for (const statement of BOOKINGS_SCHEMA) {
-		run(statement);
-	}
-	return run;
+	return threadDatabase();
 }
 
 const firstBooking: NewBooking = {
@@ -746,6 +747,78 @@ describe("BookingDesk.press", () => {
 		});
 	});
 
+	it("Google の連携に権限が無ければ、メールも予定も呼ばずに unavailable にする", async () => {
+		const run = bookingsDatabase();
+		const store = new BookingStore(run);
+		const mailbox = { findBookingConfirmation: vi.fn(async () => null) };
+		const calendar = {
+			addEvent: vi.fn(async () => null),
+			deleteEvent: vi.fn(async () => null),
+		};
+		const grants = vi.fn(async (_user: ChatUser) => ({
+			mail: false,
+			calendar: true,
+		}));
+		const desk = new BookingDesk({
+			store,
+			errand: fakeErrand(),
+			screenshots: { put: async (id) => `https://snapshots.example.com/${id}` },
+			mailbox,
+			calendar,
+			grants: { grants },
+		});
+		store.create(firstBooking);
+
+		const outcome = await desk.press(
+			{ kind: "confirm", bookingId: "bk-1" },
+			alice,
+		);
+
+		expect(grants).toHaveBeenCalledWith(alice);
+		expect(mailbox.findBookingConfirmation).not.toHaveBeenCalled();
+		expect(calendar.addEvent).toHaveBeenCalledOnce();
+		expect(outcome).toMatchObject({
+			booking: { mail: "unavailable", calendar: { state: "unavailable" } },
+		});
+		const card = cardText(
+			bookingCard((outcome as { booking: BookingRecord }).booking),
+		);
+		expect(card).toContain("Gmail を読める Google 連携が無いため");
+		expect(card).toContain(RELINK_GOOGLE_TEXT);
+	});
+
+	it("権限を読めなければ、メールと予定はそれぞれに任せる", async () => {
+		const run = bookingsDatabase();
+		const store = new BookingStore(run);
+		const mailbox = {
+			findBookingConfirmation: vi.fn(async () => ({ messageId: "m1" })),
+		};
+		const calendar = {
+			addEvent: vi.fn(async () => ({ id: "evt1" })),
+			deleteEvent: vi.fn(async () => true),
+		};
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const desk = new BookingDesk({
+			store,
+			errand: fakeErrand(),
+			screenshots: { put: async (id) => `https://snapshots.example.com/${id}` },
+			mailbox,
+			calendar,
+			grants: {
+				grants: async () => {
+					throw new Error("D1 down");
+				},
+			},
+		});
+		store.create(firstBooking);
+
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			booking: { mail: "matched", calendar: { state: "added" } },
+		});
+	});
+
 	it("abort は cancelBooking で終わらせる", async () => {
 		const { desk, errand } = setup();
 		await expect(
@@ -792,6 +865,104 @@ describe("BookingStore", () => {
 		expect(store.claim("bk-1", "confirming")).not.toBeNull();
 		expect(store.claim("bk-1", "confirming")).toBeNull();
 		expect(store.claim("bk-1", "cancelling")).toBeNull();
+	});
+
+	it("引き継いだ予約は handed_off で記録し、押しても取り消しても何もしない", () => {
+		const { store } = setup();
+		const handedOff = store.recordHandoff({
+			...firstBooking,
+			bookingId: "handoff-1",
+			handoffReason: "unsupported_site",
+			url: "https://reserve.example.jp/shops/x",
+			reason: null,
+		});
+		expect(handedOff).toMatchObject({
+			status: "handed_off",
+			handoff: {
+				reason: "unsupported_site",
+				url: "https://reserve.example.jp/shops/x",
+			},
+		});
+		expect(cardText(bookingCard(handedOff))).toContain(
+			"https://reserve.example.jp/shops/x",
+		);
+		expect(store.claim("handoff-1", "confirming")).toBeNull();
+		expect(store.claimCancel("handoff-1")).toBeNull();
+		expect(
+			store.recordHandoff({
+				...firstBooking,
+				bookingId: "handoff-1",
+				venue: "別の店",
+				handoffReason: "captcha",
+				url: "https://example.com",
+				reason: null,
+			}).venue,
+		).toBe("鮨 さとう");
+	});
+});
+
+describe("R2BookingScreenshots と画像の route", () => {
+	function bucket() {
+		const objects = new Map<string, Uint8Array>();
+		return {
+			objects,
+			async put(key: string, value: Uint8Array) {
+				objects.set(key, value);
+				return null;
+			},
+			async get(key: string) {
+				const bytes = objects.get(key);
+				return bytes === undefined
+					? null
+					: { body: new Blob([bytes]).stream() };
+			},
+		};
+	}
+	const NAME = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+	it("推測できない名前で置き、Worker の URL から PNG として読める", async () => {
+		const snapshots = bucket();
+		const screenshots = new R2BookingScreenshots({
+			bucket: snapshots,
+			origin: "https://agent.example.com",
+			newId: () => NAME,
+		});
+
+		const url = await screenshots.put("bk-1", PNG);
+
+		expect(url).toBe(
+			`https://agent.example.com${BOOKING_SCREENSHOT_PATH}/bk-1/${NAME}.png`,
+		);
+		expect(snapshots.objects.get(`bookings/bk-1/${NAME}.png`)).toEqual(PNG);
+		const env = { SNAPSHOTS: snapshots } as unknown as Env;
+		const routes = bookingScreenshotRoutes();
+		const served = await routes.request(url, {}, env);
+		expect(served.status).toBe(200);
+		expect(served.headers.get("Content-Type")).toBe("image/png");
+		expect(new Uint8Array(await served.arrayBuffer())).toEqual(PNG);
+
+		for (const missing of [
+			`${BOOKING_SCREENSHOT_PATH}/bk-1/${NAME.replace("0f", "1f")}.png`,
+			`${BOOKING_SCREENSHOT_PATH}/bk-1/prepared.png`,
+			`${BOOKING_SCREENSHOT_PATH}/..%2Fsecrets/${NAME}.png`,
+		]) {
+			const res = await routes.request(
+				`https://agent.example.com${missing}`,
+				{},
+				env,
+			);
+			expect(res.status, missing).toBe(404);
+		}
+	});
+
+	it("Worker の origin が分からなければ置かずに失敗する", async () => {
+		const snapshots = bucket();
+		const screenshots = new R2BookingScreenshots({
+			bucket: snapshots,
+			origin: null,
+		});
+		await expect(screenshots.put("bk-1", PNG)).rejects.toThrow("origin");
+		expect(snapshots.objects.size).toBe(0);
 	});
 });
 
@@ -896,6 +1067,49 @@ describe("handleBookingAction", () => {
 		await handleBookingAction(second.actionEvent, press);
 		expect(second.edits).toHaveLength(1);
 		expect(second.ephemerals).toEqual(["この予約はもう承認を待っていません"]);
+		expect(second.posts).toEqual([]);
 		expect(errand.confirmBooking).toHaveBeenCalledOnce();
+	});
+
+	it("確定したらスレッドに予約番号とカレンダーのリンクを報告する", async () => {
+		const { desk } = setup();
+		const { actionEvent, posts } = event("booking:confirm", confirmValue);
+		await handleBookingAction(actionEvent, (payload, user) =>
+			desk.press(payload, user),
+		);
+		expect(posts).toHaveLength(1);
+		expect(posts[0]).toContain(
+			"<@U1> 鮨 さとう 2026-12-24（木）19:30 2名の予約が確定しました",
+		);
+		expect(posts[0]).toContain("予約番号: R-123456");
+		expect(posts[0]).toContain("https://calendar.google.com/event?eid=1");
+	});
+
+	it("カードを描き直せなくても、確定の報告はスレッドに出す", async () => {
+		const { desk } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { actionEvent, posts } = event("booking:confirm", confirmValue);
+		actionEvent.adapter.editMessage = async () => {
+			throw new Error("message_not_found");
+		};
+		await expect(
+			handleBookingAction(actionEvent, (payload, user) =>
+				desk.press(payload, user),
+			),
+		).resolves.toBe(true);
+		expect(posts[0]).toContain("予約番号: R-123456");
+	});
+
+	it("やめたときは報告しない", async () => {
+		const { desk } = setup();
+		const { actionEvent, posts, edits } = event(
+			"booking:abort",
+			JSON.stringify({ kind: "abort", bookingId: "bk-1" }),
+		);
+		await handleBookingAction(actionEvent, (payload, user) =>
+			desk.press(payload, user),
+		);
+		expect(cardText(edits[0])).toContain("予約はしていません");
+		expect(posts).toEqual([]);
 	});
 });

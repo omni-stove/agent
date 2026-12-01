@@ -2,6 +2,8 @@ import { createSlackAdapter } from "@chat-adapter/slack";
 import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
+import type { BookingActionPayload } from "../bookings/card";
+import type { BookingOutcome } from "../bookings/desk";
 import {
 	bundledChannelResolver,
 	validateChannelsConfig,
@@ -283,12 +285,24 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberDecisionCard(decisionId, messageId) as Promise<void>,
 			rememberHandoverCard: (handoverId: number, messageId: string) =>
 				thread.rememberHandoverCard(handoverId, messageId) as Promise<void>,
+			rememberBookingCard: (bookingId: string, messageId: string) =>
+				thread.rememberBookingCard(bookingId, messageId) as Promise<void>,
 			pressQuestionButton: (payload: QuestionActionPayload, user: ChatUser) =>
 				thread.pressQuestionButton(payload, user) as Promise<AnswerOutcome>,
 			pressDecisionButton: (payload: DecisionActionPayload, user: ChatUser) =>
 				thread.pressDecisionButton(payload, user) as Promise<DecisionOutcome>,
 			pressHandoverButton: (payload: HandoverActionPayload, user: ChatUser) =>
 				thread.pressHandoverButton(payload, user) as Promise<HandoverOutcome>,
+			pressBookingButton: (
+				payload: BookingActionPayload,
+				user: ChatUser,
+				origin: string | null,
+			) =>
+				thread.pressBookingButton(
+					payload,
+					user,
+					origin,
+				) as Promise<BookingOutcome>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
 				thread.receivePlannerResult(webhook) as Promise<ThreadPost[]>,
 			receiveResult: (issue, envelope) =>

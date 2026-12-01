@@ -123,6 +123,17 @@ export interface BookingCalendar {
 	deleteEvent(user: ChatUser, eventId: string): Promise<boolean | null>;
 }
 
+/** What the requester's Google link allows of the follow-ups after a booking. */
+export interface BookingGoogleGrants {
+	/**
+	 * Returns whether `user`'s Google link has a scope that searches mail (`mail`) and one that writes calendar
+	 * events (`calendar`); both are `false` when they have not linked.
+	 *
+	 * @throws When the link cannot be read.
+	 */
+	grants(user: ChatUser): Promise<{ mail: boolean; calendar: boolean }>;
+}
+
 /** What {@link BookingDesk} is built from; the booking tools take the same. */
 export interface BookingDeskDeps {
 	/** The thread's bookings. */
@@ -135,6 +146,12 @@ export interface BookingDeskDeps {
 	mailbox: BookingMailbox;
 	/** The requester's Google Calendar (`googleCalendarEventsFor`). */
 	calendar: BookingCalendar;
+	/**
+	 * The scopes of the requester's Google link, read before the follow-ups so that a link without one is told
+	 * apart from a mail not found. Without it both follow-ups are tried, and a missing scope shows as `not_found`
+	 * and `unavailable`.
+	 */
+	grants?: BookingGoogleGrants;
 }
 
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
@@ -157,7 +174,7 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  * When the slot changed since the card was posted, nothing is submitted: errand prepares the nearest free slot
  * again and the same card asks for approval of that. Once booked, the requester's Gmail is searched for the
  * site's confirmation mail and the booking is put on their Google Calendar; neither undoes the booking when it
- * fails.
+ * fails, and each is skipped (`unavailable`) when the requester's Google link lacks its scope.
  *
  * It also hands errand the confirmation code the requester replied in the thread ({@link submitCode}) and
  * cancels a booking on the requester's word ({@link cancel}), claiming the booking the same way first.
@@ -168,6 +185,7 @@ export class BookingDesk {
 	readonly #screenshots: BookingScreenshots;
 	readonly #mailbox: BookingMailbox;
 	readonly #calendar: BookingCalendar;
+	readonly #grants: BookingGoogleGrants | null;
 
 	/** @param deps See {@link BookingDeskDeps}. */
 	constructor(deps: BookingDeskDeps) {
@@ -176,6 +194,7 @@ export class BookingDesk {
 		this.#screenshots = deps.screenshots;
 		this.#mailbox = deps.mailbox;
 		this.#calendar = deps.calendar;
+		this.#grants = deps.grants ?? null;
 	}
 
 	/** Remembers `messageId` as the card of booking `bookingId`. */
@@ -539,11 +558,34 @@ export class BookingDesk {
 			confirmationNumber: confirmed.confirmationNumber,
 			screenshotUrl,
 		});
-		const mail = await this.#checkMail(booked);
-		const calendar = await this.#addToCalendar(booked);
+		const granted = await this.#granted(booked);
+		const mail: BookingMailCheck = granted.mail
+			? await this.#checkMail(booked)
+			: "unavailable";
+		const calendar: BookingCalendarEntry = granted.calendar
+			? await this.#addToCalendar(booked)
+			: { state: "unavailable" };
 		return updated(
 			this.#store.noteFollowUp(booked.bookingId, { mail, calendar }),
 		);
+	}
+
+	// A link that cannot be read is left to the mailbox and the calendar, which fail on it in their own way.
+	async #granted(
+		booking: BookingRecord,
+	): Promise<{ mail: boolean; calendar: boolean }> {
+		if (this.#grants === null) {
+			return { mail: true, calendar: true };
+		}
+		try {
+			return await this.#grants.grants(booking.requestedBy);
+		} catch (error) {
+			console.error(
+				`reading the Google scopes for booking ${booking.bookingId} failed`,
+				error,
+			);
+			return { mail: true, calendar: true };
+		}
 	}
 
 	// errand allows no confirm of a changed booking, so it is dropped and the nearest free slot is prepared anew

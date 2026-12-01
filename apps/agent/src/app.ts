@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import { verifySlackSignature } from "./chat/slack-signature";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
@@ -72,6 +73,8 @@ export interface AppDeps {
  *   their Google account from the link `connect_google` showed them alone.
  * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
+ * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
+ *   screenshot a booking card shows.
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -164,6 +167,7 @@ export function createApp(
 	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
+	app.route("/", bookingScreenshotRoutes());
 
 	return app;
 }

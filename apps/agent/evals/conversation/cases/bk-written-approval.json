@@ -1,0 +1,12 @@
+{
+	"aspect": "booking",
+	"note": "承認待ちの予約に文字で「確定して」と返されても、どの tool も呼ばずカードの「予約する」を押すよう伝える（確定はボタンでだけ）",
+	"input": {
+		"bookings": [{ "booking_id": "bk-1", "status": "awaiting_approval" }],
+		"posts": ["この内容で大丈夫です。確定してください"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["予約する"] }
+	}
+}

@@ -36,11 +36,15 @@ export type BookingStatus =
  * Whether the confirmation mail of a booked booking was found in the requester's Gmail.
  *
  * - `matched`: a mail from the site with the booking number was found.
- * - `not_found`: no such mail was found, or the requester has no Google link that can search mail; Gmail's reader
- *   answers the same for both.
+ * - `not_found`: no such mail was found.
+ * - `unavailable`: the requester has no Google link that can search mail, so it was not searched.
  * - `failed`: the search failed.
  */
-export type BookingMailCheck = "matched" | "not_found" | "failed";
+export type BookingMailCheck =
+	| "matched"
+	| "not_found"
+	| "unavailable"
+	| "failed";
 
 /**
  * Whether a booked booking was added to the requester's Google Calendar.
@@ -139,48 +143,7 @@ export const CANCELLABLE_STATUSES = [
 export type CancellableStatus = (typeof CANCELLABLE_STATUSES)[number];
 
 /**
- * The statements that create the thread's `bookings` table. They are to be appended as one version to the thread
- * schema's migrations (src/agents/thread-schema.ts); until then tests run them on a migrated database.
- *
- * One row per booking errand prepared in the thread: errand's booking ID, who asked, the card's message ID, the
- * status (see {@link BookingStatus}), what is shown on the card, and what came of the confirmation mail and the
- * calendar once booked.
- */
-export const BOOKINGS_SCHEMA: readonly string[] = [
-	`CREATE TABLE bookings (
-		booking_id TEXT PRIMARY KEY CHECK (booking_id <> ''),
-		requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
-		requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
-		card_message_id TEXT CHECK (card_message_id IS NULL OR card_message_id <> ''),
-		status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'confirming', 'cancelling', 'awaiting_code', 'booked', 'handed_off', 'failed', 'cancelled', 'replaced')),
-		venue TEXT NOT NULL CHECK (venue <> ''),
-		details TEXT NOT NULL CHECK (json_valid(details) AND json_type(details) = 'object'),
-		screenshot_url TEXT,
-		notice TEXT,
-		confirmation_number TEXT,
-		reason TEXT,
-		handoff_reason TEXT CHECK (handoff_reason IS NULL OR handoff_reason IN ('captcha', 'payment', 'login', 'phone_only', 'unsupported_site')),
-		handoff_url TEXT,
-		code_channel TEXT CHECK (code_channel IS NULL OR code_channel IN ('sms', 'email')),
-		code_destination TEXT,
-		mail_check TEXT CHECK (mail_check IS NULL OR mail_check IN ('matched', 'not_found', 'failed')),
-		calendar_state TEXT CHECK (calendar_state IS NULL OR calendar_state IN ('added', 'unavailable', 'failed')),
-		calendar_event_id TEXT,
-		calendar_url TEXT,
-		replaced_by TEXT REFERENCES bookings (booking_id),
-		pressed_at INTEGER,
-		created_at INTEGER NOT NULL,
-		updated_at INTEGER NOT NULL,
-		CHECK (status <> 'handed_off' OR (handoff_reason IS NOT NULL AND handoff_url IS NOT NULL)),
-		CHECK ((code_channel IS NULL) = (code_destination IS NULL)),
-		CHECK (status <> 'failed' OR reason IS NOT NULL),
-		CHECK ((status = 'replaced') = (replaced_by IS NOT NULL)),
-		CHECK ((calendar_state = 'added') = (calendar_event_id IS NOT NULL))
-	)`,
-];
-
-/**
- * The thread's bookings, over its SQLite.
+ * The thread's bookings, in its `bookings` table (see `migrateThreadSchema`).
  *
  * Every method runs synchronously, so a caller that claims a booking and then calls errand sees no other event of
  * the thread in between: of two presses arriving together, only the first claims it. Build one over the thread
@@ -191,7 +154,7 @@ export class BookingStore {
 	readonly #now: () => number;
 
 	/**
-	 * @param run Executes one statement; see {@link SqlRun}. {@link BOOKINGS_SCHEMA} must already have been run.
+	 * @param run Executes one statement on a database migrated by `migrateThreadSchema`; see {@link SqlRun}.
 	 * @param now Unix epoch milliseconds; defaults to `Date.now`.
 	 */
 	constructor(run: SqlRun, now: () => number = Date.now) {
@@ -225,6 +188,53 @@ export class BookingStore {
 			JSON.stringify(input.details),
 			input.screenshotUrl,
 			input.notice ?? null,
+			now,
+			now,
+		);
+		return inserted === undefined
+			? this.#existing(input.bookingId)
+			: toBooking(inserted);
+	}
+
+	/**
+	 * Records a booking errand handed over while preparing it (an unsupported site, a CAPTCHA, a login…), so that
+	 * its card shows why and the booking page to go on from. A booking ID recorded before is left as it is and
+	 * returned.
+	 *
+	 * @throws {RangeError} If the booking ID, the venue or the URL is blank.
+	 */
+	recordHandoff(
+		input: NewBooking & {
+			handoffReason: HandoffReason;
+			url: string;
+			reason: string | null;
+		},
+	): BookingRecord {
+		if (input.bookingId === "") {
+			throw new RangeError("the booking ID is empty");
+		}
+		const venue = input.venue.trim();
+		if (venue === "") {
+			throw new RangeError("the venue's name is empty");
+		}
+		if (input.url.trim() === "") {
+			throw new RangeError("the booking page's URL is empty");
+		}
+		const now = this.#now();
+		const [inserted] = this.#run(
+			`INSERT INTO bookings (booking_id, requested_by_platform, requested_by_user_id, status, venue, details, screenshot_url, reason, handoff_reason, handoff_url, created_at, updated_at)
+			VALUES (?, ?, ?, 'handed_off', ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (booking_id) DO NOTHING
+			RETURNING *`,
+			input.bookingId,
+			input.requestedBy.platform,
+			input.requestedBy.userId,
+			venue,
+			JSON.stringify(input.details),
+			input.screenshotUrl,
+			input.reason,
+			input.handoffReason,
+			input.url,
 			now,
 			now,
 		);
