@@ -18,7 +18,7 @@ Slack app
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 
 - Install it on this repo and on every repo a channel is bound to.
-- Repository permissions: Issues, Contents and Pull requests read and write; Actions and Deployments read.
+- Repository permissions: Issues, Contents, Pull requests and Actions read and write; Deployments read. Without Actions write, 「修正をやり直す」 cannot dispatch `fix-request.yml`.
 - Webhook URL `<origin>/webhooks/github`, secret `GITHUB_WEBHOOK_SECRET`, events Issues, Issue comment, Pull request, Workflow run and Deployment status. Without Deployments read and Deployment status, no preview of a PR is shot.
 
 A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` passes `<origin>/api` as `agent-api-url` and `<origin>/webhooks/planner` as `webhook-url`; the callers' post-json action posts to `<origin>/webhooks/results`.

@@ -1,0 +1,29 @@
+name: Fix Request
+run-name: fix-request #${{ inputs.pr-number }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 直す PR の番号
+        type: string
+        required: true
+      request:
+        description: 何を直すか
+        type: string
+        required: true
+
+jobs:
+  fix:
+    uses: omni-stove/.github/.github/workflows/fix-request.yml@main
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    with:
+      pr-number: ${{ inputs.pr-number }}
+      request: ${{ inputs.request }}
+      provider: "claude"
+    secrets: inherit
