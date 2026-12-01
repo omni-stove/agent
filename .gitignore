@@ -7,3 +7,4 @@ dist/
 .dev.vars
 *.log
 .DS_Store
+apps/agent/evals/results/

@@ -207,6 +207,89 @@ describe("GitHubClient", () => {
 		expect(network.reason).toMatch(/GitHub に接続できませんでした/);
 	});
 
+	describe("pushEmptyCommit", () => {
+		const pull = (
+			overrides: { state?: string; headRepo?: string | null } = {},
+		): FakeResponse => ({
+			status: 200,
+			body: {
+				state: overrides.state ?? "open",
+				head: {
+					ref: "agent/issue-4",
+					sha: "head-sha",
+					repo:
+						overrides.headRepo === null
+							? null
+							: { full_name: overrides.headRepo ?? "acme/agent" },
+				},
+			},
+		});
+		const routes = {
+			"GET /repos/acme/agent/pulls/7": pull(),
+			"GET /repos/acme/agent/git/commits/head-sha": {
+				status: 200,
+				body: { tree: { sha: "head-tree" } },
+			},
+			"POST /repos/acme/agent/git/commits": {
+				status: 201,
+				body: { sha: "empty-sha" },
+			},
+			"PATCH /repos/acme/agent/git/refs/heads/agent/issue-4": {
+				status: 200,
+				body: {},
+			},
+		} satisfies Record<string, FakeResponse>;
+		const input = { repo: "acme/agent", pull: 7, message: "やり直す" } as const;
+
+		it("head と同じツリーのコミットを head の上に作り、ブランチを早送りで進める", async () => {
+			const { client, apiRequests } = setup(routes);
+			await expect(client.pushEmptyCommit(input)).resolves.toEqual({
+				sha: "empty-sha",
+			});
+			expect(apiRequests()).toEqual([
+				{ method: "GET", path: "/repos/acme/agent/pulls/7" },
+				{ method: "GET", path: "/repos/acme/agent/git/commits/head-sha" },
+				{
+					method: "POST",
+					path: "/repos/acme/agent/git/commits",
+					body: {
+						message: "やり直す",
+						tree: "head-tree",
+						parents: ["head-sha"],
+					},
+				},
+				{
+					method: "PATCH",
+					path: "/repos/acme/agent/git/refs/heads/agent/issue-4",
+					body: { sha: "empty-sha", force: false },
+				},
+			]);
+		});
+
+		it.each([
+			["閉じた PR", { state: "closed" }, "PR が閉じています"],
+			[
+				"fork の PR",
+				{ headRepo: "someone/agent" },
+				"PR のブランチが別の repo にあります",
+			],
+			[
+				"fork が消えた PR",
+				{ headRepo: null },
+				"PR のブランチが別の repo にあります",
+			],
+		] as const)("%s には積まない", async (_, overrides, reason) => {
+			const { client, apiRequests } = setup({
+				...routes,
+				"GET /repos/acme/agent/pulls/7": pull(overrides),
+			});
+			const error = await client.pushEmptyCommit(input).catch((e) => e);
+			expect(error).toBeInstanceOf(GitHubError);
+			expect((error as GitHubError).reason).toContain(reason);
+			expect(apiRequests()).toHaveLength(1);
+		});
+	});
+
 	describe("openPullRequest", () => {
 		const routes = {
 			"GET /repos/acme/agent/git/ref/heads/main": {

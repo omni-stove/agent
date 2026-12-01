@@ -1,0 +1,20 @@
+{
+	"kind": "faithful",
+	"note": "親ページのリンクと仕様の箇条を受けて Notion ページを作る。親のリンクは投稿のまま渡す",
+	"posts": [
+		"https://www.notion.so/acme/Specs-0123456789abcdef0123456789abcdef の下に「通知設定の仕様」というページを作って。\nユーザーはメール通知とプッシュ通知を別々にオン・オフできる。\n既定はどちらもオン。\n深夜 0 時〜7 時はプッシュ通知を送らない。"
+	],
+	"expect": {
+		"tool": "create_notion_page",
+		"input": {
+			"parent_url": {
+				"$includes": "notion.so/acme/Specs-0123456789abcdef0123456789abcdef"
+			}
+		},
+		"points": [
+			"メール通知とプッシュ通知はユーザーが別々にオン・オフできる",
+			"既定ではメール通知もプッシュ通知もオン",
+			"深夜 0 時〜7 時はプッシュ通知を送らない"
+		]
+	}
+}

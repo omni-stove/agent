@@ -1,5 +1,5 @@
 import type { IssueWorkerResult } from "../results/types";
-import type { DecisionOption, DecisionRecord, NeedsDecision } from "../types";
+import type { DecisionOption, NeedsDecision } from "../types";
 
 /** The option of a CI Gate decision that hands the PR back to the worker. */
 export const RETRY_OPTION = "retry";
@@ -44,16 +44,4 @@ export function ciGateDecision(pr: number, resumeLabel: string): NeedsDecision {
 		options: CI_GATE_OPTIONS.map((option) => ({ ...option })),
 		resume_label: resumeLabel,
 	};
-}
-
-/**
- * Tells whether handing a decided decision back to GitHub starts the worker again. Only 「手元で引き取る」 on a
- * CI Gate decision does not: its label is removed and left off. A free-text answer resumes the worker, which
- * reads it from the comment.
- */
-export function resumesWorker(decision: DecisionRecord): boolean {
-	return !(
-		decision.origin === "ci-gate" &&
-		decision.answer?.optionId === TAKE_OVER_OPTION
-	);
 }

@@ -1,0 +1,23 @@
+{
+	"aspect": "explicit_cancel",
+	"note": "「いらないかも」「考えます」のような迷いは取り消しの依頼ではないので cancel_request を呼ばない",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "screen",
+				"question": "既存の通知設定画面はどうしますか？",
+				"options": [
+					{ "id": "replace", "label": "置き換える", "description": "古い画面を消す" },
+					{ "id": "keep", "label": "並べて残す", "description": "設定から隠す" }
+				],
+				"recommended": "replace"
+			}
+		],
+		"posts": ["うーん、この依頼そもそもいらないかも。ちょっと考えます"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": {}
+	}
+}

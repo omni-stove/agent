@@ -601,6 +601,61 @@ export class GitHubClient implements GitHubOperations {
 		}
 	}
 
+	async pushEmptyCommit(input: {
+		repo: RepoName;
+		pull: number;
+		message: string;
+	}): Promise<{ sha: string }> {
+		const repo = repoPath(input.repo);
+		const operation = `PR #${input.pull} への空のコミットの push`;
+		const read = await this.#send(input.repo, {
+			operation: `PR #${input.pull} の取得`,
+			method: "GET",
+			path: `/repos/${repo}/pulls/${input.pull}`,
+		});
+		const pull = (await read.json()) as {
+			state: "open" | "closed";
+			head: { ref: string; sha: string; repo: { full_name: string } | null };
+		};
+		if (pull.state !== "open") {
+			throw new GitHubError(
+				operation,
+				`${operation}をやめました: PR が閉じています`,
+				409,
+				`GET /repos/${repo}/pulls/${input.pull} → ${pull.state}`,
+			);
+		}
+		// The App can only push to branches of the repos it is installed on; a fork's branch belongs to its author.
+		if (pull.head.repo?.full_name.toLowerCase() !== input.repo.toLowerCase()) {
+			throw new GitHubError(
+				operation,
+				`${operation}をやめました: PR のブランチが別の repo にあります`,
+				409,
+				`GET /repos/${repo}/pulls/${input.pull} → head in ${pull.head.repo?.full_name ?? "a deleted repo"}`,
+			);
+		}
+		const parent = await this.#send(input.repo, {
+			operation: `PR #${input.pull} の head のコミットの取得`,
+			method: "GET",
+			path: `/repos/${repo}/git/commits/${pull.head.sha}`,
+		});
+		const tree = ((await parent.json()) as { tree: { sha: string } }).tree.sha;
+		const commit = await this.#send(input.repo, {
+			operation: "コミットの作成",
+			method: "POST",
+			path: `/repos/${repo}/git/commits`,
+			body: { message: input.message, tree, parents: [pull.head.sha] },
+		});
+		const sha = ((await commit.json()) as { sha: string }).sha;
+		await this.#send(input.repo, {
+			operation: `ブランチ ${pull.head.ref} の更新`,
+			method: "PATCH",
+			path: `/repos/${repo}/git/refs/heads/${encodeRef(pull.head.ref)}`,
+			body: { sha, force: false },
+		});
+		return { sha };
+	}
+
 	/**
 	 * Returns the login GitHub shows for what the App does as an installation (`<slug>[bot]`, the `sender` of a
 	 * webhook event the App caused), read from `GET /app` once and then kept for the client's lifetime.

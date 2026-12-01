@@ -1,0 +1,42 @@
+{
+	"question_or_decision": {
+		"title": "質問と判断の区別",
+		"rule": "open_questions への回答は answer_question、open_decisions への回答は answer_decision に渡す。両方開いていてどちらへの回答か分からなければ、推測せず一言で聞き返す"
+	},
+	"ordinal_option": {
+		"title": "「2つ目の案」の解決",
+		"rule": "「2つ目の案」「2番」のような序数は、答える項目の options の（1から数えた）その位置の option id にする"
+	},
+	"custom_text": {
+		"title": "選択肢に収まらない回答",
+		"rule": "どの選択肢にも収まらない回答（組み合わせ・条件付き・別案）は option を無理に選ばず custom_text に書く"
+	},
+	"replan": {
+		"title": "回答の訂正・依頼の変更は replan",
+		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は replan。open_questions にある質問への回答は replan ではなく answer_question"
+	},
+	"amend_issue": {
+		"title": "既存 Issue の誤りは amend_issue",
+		"rule": "起票済みの Issue の誤りをリンクか番号で指したら amend_issue で直し、propose_plan で起票し直さない。amend_issue が断ったらそのエラーを伝える"
+	},
+	"busy_thread": {
+		"title": "planning/waiting 中の新規依頼",
+		"rule": "依頼が planning か waiting の間はこのスレッドで新しい依頼を受けられないと伝え、取り消すか新しいスレッドで頼むよう促す"
+	},
+	"unavailable_reason": {
+		"title": "出していない tool の理由",
+		"rule": "出していない tool が要る頼みには、回避策を探さず thread_state の理由（user.reason・channel.reason・unavailable_tools）を一字一句そのまま返す"
+	},
+	"link_content": {
+		"title": "リンクの中身を要約しない",
+		"rule": "リンクの中身は見えないので、要約や中身についての質問に答えず、読めないと伝える。リンクの中身を要約した文書も作らない"
+	},
+	"explicit_cancel": {
+		"title": "cancel_request を副作用で呼ばない",
+		"rule": "cancel_request は依頼の取り消しをはっきり頼まれたときだけ呼び、別の操作のついでには呼ばない"
+	},
+	"progress": {
+		"title": "進捗は read_tree",
+		"rule": "依頼の進み具合を聞かれたら read_tree を呼び、thread_state の status だけで答えない"
+	}
+}

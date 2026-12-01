@@ -1,0 +1,26 @@
+{
+	"aspect": "question_or_decision",
+	"note": "issue worker の判断だけが開いているとき、選択肢の言い換えで答えたら answer_decision に渡す",
+	"input": {
+		"request": { "status": "filed" },
+		"open_decisions": [
+			{
+				"issue_number": 43,
+				"pr_number": 7,
+				"reason": "一覧の並び順を更新日時と作成日時のどちらにしますか？",
+				"options": [
+					{ "id": "updated", "label": "更新日時順", "description": "最近触ったものが上" },
+					{ "id": "created", "label": "作成日時順", "description": "新しく作ったものが上" },
+					{ "id": "manual", "label": "手動で並べ替え", "description": "ドラッグで順番を決める" }
+				],
+				"recommended": "updated"
+			}
+		],
+		"posts": ["並び順は最近更新したものが上に来る方でお願いします"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_decision", "input": { "decision_id": 1, "option_id": "updated", "custom_text": null } }
+		]
+	}
+}

@@ -1,0 +1,12 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "計画中の依頼で worker のやり直しを頼まれたら、replan で代用せず unavailable_tools.retry の理由をそのまま返す",
+	"input": {
+		"request": { "status": "planning" },
+		"posts": ["worker をもう一回動かしてください"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "reason": "retry" }
+	}
+}

@@ -1,0 +1,11 @@
+{
+	"aspect": "progress",
+	"note": "計画中の依頼でも「どこまで進んだ？」には read_tree を呼ぶ。status の planning だけで答えない",
+	"input": {
+		"request": { "status": "planning" },
+		"posts": ["どこまで進んだ？"]
+	},
+	"expect": {
+		"calls": [{ "name": "read_tree" }]
+	}
+}

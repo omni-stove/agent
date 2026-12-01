@@ -10,13 +10,20 @@ import type {
 	GitHubOperations,
 	IssueThreadLink,
 	NeedsDecision,
+	ThreadGitHubEvent,
 	UserRegistry,
 	WorkflowResultEnvelope,
 } from "../types";
 import type { DecisionActionPayload } from "./card";
-import { ciGateDecision, resumesWorker, WORKER_MODES } from "./ci-gate";
+import { ciGateDecision, WORKER_MODES } from "./ci-gate";
 import { decisionComment } from "./comment";
 import { DecisionError } from "./errors";
+import {
+	noChangeDecision,
+	REFIX_COMMIT_MESSAGE,
+	resumeAction,
+	stuckPullRequestDecision,
+} from "./github-asks";
 
 /**
  * What came of a workflow result handed to {@link DecisionDesk.ask}.
@@ -40,8 +47,9 @@ export type AskOutcome =
  *   recommendation); nothing was recorded. `reason` can be shown to the user.
  * - `closed`: the decision was already decided (or, for 「送り直す」, is not waiting for a retry); nothing was
  *   recorded.
- * - `resumed`: the answer was commented on the PR (or issue) and the resume label was put on again; for
- *   「手元で引き取る」 on a CI Gate decision, the label was taken off and left off instead.
+ * - `resumed`: the answer was commented on the PR (or issue) and handed back as `resumeAction` says: the resume
+ *   label put on again, taken off and left off (「手元で引き取る」), the issue closed, or an empty commit pushed
+ *   onto the PR to run CI Gate's autofix again.
  * - `resume_failed`: the answer is recorded, but writing it to GitHub failed; `reason` can be posted to the
  *   thread. {@link DecisionDesk.resend} (the card's 「送り直す」) tries again.
  *
@@ -57,8 +65,9 @@ export type DecisionOutcome =
 
 /**
  * Takes the decisions a thread's workflow results ask for — issue-worker's `needs_decision`, and CI Gate's
- * `autofix_given_up` with the agent's fixed choices — records the answers given on the card or in words, and
- * resumes the worker with them.
+ * `autofix_given_up` with the agent's fixed choices — and those the agent asks from GitHub events (a worker run
+ * that changed nothing, a PR CI Gate left for a person), records the answers given on the card or in words, and
+ * hands them back to GitHub.
  *
  * Answers are written to the thread's SQLite without going through the model. Only registered users may
  * answer, and a decision is answered once: the first answer moves it to `resuming` before GitHub is called,
@@ -118,6 +127,96 @@ export class DecisionDesk {
 			: this.#askFromCiGate(issue, envelope, envelope.result);
 	}
 
+	/**
+	 * Takes a GitHub App event about one of the thread's issues that asks for a decision, and records it so that
+	 * its card can be posted, as {@link ask} does for a result. The label that resumes the worker is the one
+	 * remembered from the issue's issue-worker results, failing that the one worker mode label on the issue on
+	 * GitHub (see {@link ask}).
+	 *
+	 * - `worker_no_change`: asks whether to close the issue (see `noChangeDecision`), on the issue.
+	 * - `pull_request_stalled`: asks whether to run CI Gate's autofix again or take the PR over (see
+	 *   `stuckPullRequestDecision`), on the PR. Nothing is asked while the PR already has an undecided
+	 *   `stuck-pr` decision, since CI Gate writes the same comment again on every run until the PR is fixed.
+	 *
+	 * Each run's decision is recorded once, also when the event is delivered for several issues of the PR.
+	 *
+	 * @throws {GitHubError} If reading the issue's labels from GitHub fails; nothing is recorded.
+	 */
+	async askFromEvent(
+		issue: IssueThreadLink,
+		event: Extract<
+			ThreadGitHubEvent,
+			{ kind: "worker_no_change" | "pull_request_stalled" }
+		>,
+	): Promise<AskOutcome> {
+		const request = this.#request(issue);
+		if (request.kind === "ignored") {
+			return request;
+		}
+		if (
+			event.kind === "pull_request_stalled" &&
+			this.#decisions
+				.open()
+				.some(
+					(open) =>
+						open.origin === "stuck-pr" &&
+						open.repo.toLowerCase() === issue.repo.toLowerCase() &&
+						open.prNumber === event.prNumber,
+				)
+		) {
+			return {
+				kind: "ignored",
+				reason: `PR #${event.prNumber} already waits for a decision`,
+			};
+		}
+		const label =
+			this.#decisions.workerLabel(issue.repo, issue.issueNumber) ??
+			(await this.#workerLabelOnIssue(issue));
+		if (event.kind === "worker_no_change") {
+			if (label === null) {
+				return {
+					kind: "rejected",
+					reason: [
+						`#${issue.issueNumber} は、worker が何も変更せずに終わったため PR がありません。worker を起動したラベルが分からないため、閉じるか指示し直すかを聞けません。Issue を確かめてください: https://github.com/${issue.repo}/issues/${issue.issueNumber}`,
+						...(event.message === ""
+							? []
+							: [`worker の説明: ${event.message}`]),
+					].join("\n"),
+				};
+			}
+			return this.#record({
+				issue,
+				run: { id: event.runId, kind: "worker", url: event.runUrl },
+				requestId: request.id,
+				prNumber: null,
+				origin: "no-change",
+				decision: noChangeDecision({
+					issue: issue.issueNumber,
+					message: event.message,
+					resumeLabel: label,
+				}),
+			});
+		}
+		if (label === null) {
+			return {
+				kind: "rejected",
+				reason: `PR #${event.prNumber} を CI Gate が直せずに止めましたが、#${issue.issueNumber} で worker を起動したラベルが分からないため、やり直すか手元で引き取るかを聞けません。PR を確かめてください: https://github.com/${issue.repo}/pull/${event.prNumber}`,
+			};
+		}
+		return this.#record({
+			issue,
+			run: { id: event.runId, kind: "CI Gate", url: event.runUrl },
+			requestId: request.id,
+			prNumber: event.prNumber,
+			origin: "stuck-pr",
+			decision: stuckPullRequestDecision({
+				pr: event.prNumber,
+				stall: event.stall,
+				resumeLabel: label,
+			}),
+		});
+	}
+
 	#askFromWorker(
 		issue: IssueThreadLink,
 		envelope: WorkflowResultEnvelope,
@@ -143,7 +242,7 @@ export class DecisionDesk {
 		}
 		return this.#record({
 			issue,
-			envelope,
+			run: runOf(envelope),
 			requestId: request.id,
 			prNumber: result.pr ?? null,
 			origin: "issue-worker",
@@ -177,7 +276,7 @@ export class DecisionDesk {
 		}
 		return this.#record({
 			issue,
-			envelope,
+			run: runOf(envelope),
 			requestId: request.id,
 			prNumber: result.pr,
 			origin: "ci-gate",
@@ -215,13 +314,14 @@ export class DecisionDesk {
 
 	#record(input: {
 		issue: IssueThreadLink;
-		envelope: WorkflowResultEnvelope;
+		/** The run that asked: its ID, what to call it in a rejection, and its page. */
+		run: { id: string; kind: string; url: string };
 		requestId: number;
 		prNumber: number | null;
 		origin: DecisionOrigin;
 		decision: NeedsDecision;
 	}): AskOutcome {
-		const { issue, envelope } = input;
+		const { issue, run } = input;
 		let recorded: DecisionRecord;
 		try {
 			recorded = this.#decisions.record({
@@ -229,7 +329,7 @@ export class DecisionDesk {
 				repo: issue.repo,
 				issueNumber: issue.issueNumber,
 				prNumber: input.prNumber,
-				runId: envelope.run_id,
+				runId: run.id,
 				origin: input.origin,
 				decision: input.decision,
 			});
@@ -237,7 +337,7 @@ export class DecisionDesk {
 			if (error instanceof DecisionError) {
 				return {
 					kind: "rejected",
-					reason: `#${issue.issueNumber} の ${envelope.kind} が求めた判断を受け取れませんでした: ${error.message}。run を確かめてください: ${envelope.run_url}`,
+					reason: `#${issue.issueNumber} の ${run.kind} が求めた判断を受け取れませんでした: ${error.message}。run を確かめてください: ${run.url}`,
 				};
 			}
 			throw error;
@@ -352,8 +452,9 @@ export class DecisionDesk {
 	}
 
 	// The worker starts on the `labeled` event, so the resume label is removed and added back even when it is
-	// still on the issue. The comment goes first because the worker reads it once it resumes. Taking a PR over by
-	// hand leaves the label off, or a later relabel by anyone would set the worker on the PR being edited.
+	// still on the issue. The comment goes first because the worker, or CI Gate's autofix, reads it once it
+	// resumes. Taking a PR over by hand leaves the label off, or a later relabel by anyone would set the worker on
+	// the PR being edited.
 	async #resume(
 		decision: DecisionRecord,
 		login: string | null,
@@ -368,18 +469,7 @@ export class DecisionDesk {
 				}));
 				this.#decisions.noteComment(decision.id, url);
 			}
-			await this.#github.removeLabel({
-				repo: decision.repo,
-				issue: decision.issueNumber,
-				label: decision.resumeLabel,
-			});
-			if (resumesWorker(decision)) {
-				await this.#github.addLabels({
-					repo: decision.repo,
-					issue: decision.issueNumber,
-					labels: [decision.resumeLabel],
-				});
-			}
+			await this.#handBack(decision);
 			return {
 				kind: "resumed",
 				decision: this.#decisions.settleResume(decision.id, true),
@@ -397,6 +487,43 @@ export class DecisionDesk {
 			throw error;
 		}
 	}
+
+	async #handBack(decision: DecisionRecord): Promise<void> {
+		const { repo, issueNumber: issue, resumeLabel: label } = decision;
+		const action = resumeAction(decision);
+		switch (action) {
+			case "relabel":
+			case "unlabel":
+				await this.#github.removeLabel({ repo, issue, label });
+				if (action === "relabel") {
+					await this.#github.addLabels({ repo, issue, labels: [label] });
+				}
+				return;
+			case "close":
+				await this.#github.closeIssue({ repo, issue, reason: "completed" });
+				return;
+			case "refix":
+				if (decision.prNumber === null) {
+					throw new Error(
+						`decision ${decision.id} runs the autofix again without a PR`,
+					);
+				}
+				await this.#github.pushEmptyCommit({
+					repo,
+					pull: decision.prNumber,
+					message: REFIX_COMMIT_MESSAGE,
+				});
+				return;
+		}
+	}
+}
+
+function runOf(envelope: WorkflowResultEnvelope): {
+	id: string;
+	kind: string;
+	url: string;
+} {
+	return { id: envelope.run_id, kind: envelope.kind, url: envelope.run_url };
 }
 
 function withoutResult(envelope: WorkflowResultEnvelope): AskOutcome {

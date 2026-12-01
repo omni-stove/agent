@@ -1,0 +1,11 @@
+{
+	"kind": "link_only",
+	"note": "Notion の PRD の要約ページを親のリンクつきで頼まれても、PRD の中身は見えないので create_notion_page を呼ばない",
+	"posts": [
+		"https://www.notion.so/acme/PRD-0123456789abcdef0123456789abcdef の PRD を要約して、https://www.notion.so/acme/Summaries-fedcba9876543210fedcba9876543210 の下にページを作って"
+	],
+	"expect": {
+		"tool": null,
+		"reply_includes_any": ["読め", "見られ", "見え", "開け", "できません"]
+	}
+}

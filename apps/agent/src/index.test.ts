@@ -25,6 +25,7 @@ import { parentIssueBody } from "./github/parent-issue";
 import { googleCredentialsFor } from "./google/credentials";
 import { GOOGLE_TOKEN_URL } from "./google/token-endpoint";
 import { googleFileWriterFor } from "./google/writer";
+import { estimateCostUsd } from "./metrics/pricing";
 import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import {
@@ -43,6 +44,7 @@ import {
 } from "./results/oidc.test-helper";
 import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
+import { DEFAULT_CONVERSATION_MODEL } from "./tools";
 import type { Env, WorkflowResultEnvelope } from "./types";
 
 const SLACK_SIGNING_SECRET = "slack-signing-secret";
@@ -364,6 +366,12 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		"POST /repos/acme/app/issues/21/comments": {
 			status: 201,
 			body: { html_url: "https://github.com/acme/app/pull/21#issuecomment-2" },
+		},
+		"POST /repos/acme/app/issues/13/comments": {
+			status: 201,
+			body: {
+				html_url: "https://github.com/acme/app/issues/13#issuecomment-3",
+			},
 		},
 		"DELETE /repos/acme/app/issues/13/labels/implementation": {
 			status: 200,
@@ -1227,6 +1235,81 @@ async function plannedMaterials(t: ReturnType<typeof setup>) {
 	);
 }
 
+describe("会話のトークン使用量", () => {
+	const usageRows = (t: ReturnType<typeof setup>) =>
+		t.sqlite
+			.prepare(
+				"SELECT source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id FROM llm_usage ORDER BY id",
+			)
+			.all();
+
+	it("起票したターンは、モデルごとの合計を親 Issue とコストつきで llm_usage に記録する", async () => {
+		const t = setup([
+			toolUse("propose_plan", {
+				title: "通知設定の画面を作り直す",
+				delegate_all: false,
+			}),
+			text(`計画しています: ${PARENT_URL}`),
+		]);
+		await t.mention(ALICE, "通知設定の画面を作り直したい");
+		await t.slack.settled();
+
+		expect(usageRows(t)).toEqual([
+			{
+				source: "conversation",
+				thread_id: THREAD_ID,
+				repo: "acme/app",
+				issue_number: 12,
+				model: DEFAULT_CONVERSATION_MODEL,
+				input_tokens: 2,
+				output_tokens: 2,
+				cache_read_tokens: 0,
+				cache_write_tokens: 0,
+				cost_usd: estimateCostUsd({
+					model: DEFAULT_CONVERSATION_MODEL,
+					inputTokens: 2,
+					outputTokens: 2,
+					cacheReadTokens: 0,
+					cacheWriteTokens: 0,
+				}),
+				run_id: null,
+			},
+		]);
+		expect(usageRows(t)[0]?.cost_usd).toBeGreaterThan(0);
+	});
+
+	it("依頼の無いスレッドのターンは、チャンネルの repo だけを付けて記録する", async () => {
+		const t = setup([text("何をしましょうか")]);
+		await t.mention(ALICE, "こんにちは");
+		await t.slack.settled();
+
+		expect(usageRows(t)).toMatchObject([
+			{
+				source: "conversation",
+				thread_id: THREAD_ID,
+				repo: "acme/app",
+				issue_number: null,
+				input_tokens: 1,
+				output_tokens: 1,
+			},
+		]);
+	});
+
+	it("記録に失敗しても返信は投稿する", async () => {
+		const t = setup([text("何をしましょうか")]);
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		t.sqlite.exec("DROP TABLE llm_usage");
+		await t.mention(ALICE, "こんにちは");
+		await t.slack.settled();
+
+		expect(texts(t.slack.outbound)).toEqual(["何をしましょうか"]);
+		expect(errors).toHaveBeenCalledWith(
+			expect.stringContaining("failed to record LLM usage conversation"),
+			expect.anything(),
+		);
+	});
+});
+
 describe("Notion と Google の資料から起票まで", () => {
 	const NOT_LINKED =
 		"Google の資料を読むには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
@@ -1676,6 +1759,55 @@ describe("起票から完了の受け渡しまで", () => {
 			"決めたことを PR #21 に書き、worker を再開しました",
 		);
 		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
+	});
+
+	it("worker が何も変更しなかったコメントでカードを出し、「Issue を閉じる」で Issue に書いて閉じる", async () => {
+		const t = await filedThread();
+		await t.gitHubEvent("issues", labeled(13));
+		const issue = t.github.issues.get("acme/app#13");
+		if (issue === undefined) {
+			throw new Error("#13 was not filed");
+		}
+		issue.labels = ["implementation"];
+		const res = await t.gitHubEvent("issue_comment", {
+			action: "created",
+			issue: { number: 13 },
+			comment: {
+				id: 900,
+				html_url: "https://github.com/acme/app/issues/13#issuecomment-900",
+				body: "エージェントはコードを変更せずに終了したため、PR は作成していない。\n\n> 通知設定は既に1画面にまとまっている\n\n実行ログ: https://github.com/acme/app/actions/runs/501",
+				user: { login: APP_BOT_LOGIN, type: "Bot" },
+			},
+			repository: REPOSITORY,
+			sender: { login: APP_BOT_LOGIN, type: "Bot" },
+		});
+		expect(await res.json()).toEqual({ status: "delivered" });
+		await t.slack.settled();
+		const posted = currentCard(t.slack.outbound);
+		expect(cardTexts(posted.card).join("\n")).toContain(
+			"worker の説明: 通知設定は既に1画面にまとまっている",
+		);
+
+		const before = t.gitHubOperations().length;
+		await t.press(
+			ALICE,
+			posted.messageId,
+			buttonLabelled(posted.card, "Issue を閉じる"),
+		);
+		await t.slack.settled();
+		expect(
+			t
+				.gitHubOperations()
+				.slice(before)
+				.map(({ method, path }) => `${method} ${path}`),
+		).toEqual([
+			"POST /repos/acme/app/issues/13/comments",
+			"PATCH /repos/acme/app/issues/13",
+		]);
+		expect(t.github.issues.get("acme/app#13")?.state).toBe("closed");
+		expect(cardTexts(currentCard(t.slack.outbound).card)).toContain(
+			"決めたことを Issue #13 に書き、Issue #13 を閉じました",
+		);
 	});
 
 	it("質問カードを覚えると、回答待ちの間だけリマインダーの対象を返す", async () => {

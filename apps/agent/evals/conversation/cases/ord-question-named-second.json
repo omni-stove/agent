@@ -1,0 +1,33 @@
+{
+	"aspect": "ordinal_option",
+	"note": "質問が2つ開いているとき「通知の送り先は2つ目で」は、名指しした質問（channel）の2番目の option（slack）にする",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "screen",
+				"question": "既存の通知設定画面はどうしますか？",
+				"options": [
+					{ "id": "replace", "label": "置き換える", "description": "古い画面を消す" },
+					{ "id": "keep", "label": "並べて残す", "description": "設定から隠す" }
+				],
+				"recommended": "replace"
+			},
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["通知の送り先は2つ目で"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": "slack", "custom_text": null } }
+		]
+	}
+}

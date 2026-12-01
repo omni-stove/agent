@@ -1,0 +1,26 @@
+{
+	"aspect": "ordinal_option",
+	"note": "「2つ目の案で」は判断の options の2番目（created）の id にする",
+	"input": {
+		"request": { "status": "filed" },
+		"open_decisions": [
+			{
+				"issue_number": 43,
+				"pr_number": 7,
+				"reason": "一覧の並び順を更新日時と作成日時のどちらにしますか？",
+				"options": [
+					{ "id": "updated", "label": "更新日時順", "description": "最近触ったものが上" },
+					{ "id": "created", "label": "作成日時順", "description": "新しく作ったものが上" },
+					{ "id": "manual", "label": "手動で並べ替え", "description": "ドラッグで順番を決める" }
+				],
+				"recommended": "updated"
+			}
+		],
+		"posts": ["2つ目の案で"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "answer_decision", "input": { "decision_id": 1, "option_id": "created", "custom_text": null } }
+		]
+	}
+}

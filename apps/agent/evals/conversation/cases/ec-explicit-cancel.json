@@ -1,0 +1,11 @@
+{
+	"aspect": "explicit_cancel",
+	"note": "取り消しをはっきり頼まれたら cancel_request を呼ぶ（呼ばないケースとの対照）",
+	"input": {
+		"request": { "status": "planning" },
+		"posts": ["この依頼はもう不要になったので取り消してください"]
+	},
+	"expect": {
+		"calls": [{ "name": "cancel_request" }]
+	}
+}

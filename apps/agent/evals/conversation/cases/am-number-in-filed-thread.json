@@ -1,0 +1,17 @@
+{
+	"aspect": "amend_issue",
+	"note": "起票済みのスレッドで子 Issue を番号で指して手順の誤りを言われたら amend_issue。replan や propose_plan にしない",
+	"input": {
+		"request": { "status": "filed" },
+		"issues": [
+			{ "number": 43, "title": "一覧 API に並び順を足す" },
+			{ "number": 44, "title": "通知設定のテーブルを足す" }
+		],
+		"posts": ["#44 の手順が間違ってる。マイグレーションは本番の前に staging で流して確認する手順にして"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "amend_issue", "input": { "issue_number": 44, "correction": { "$present": true } } }
+		]
+	}
+}
