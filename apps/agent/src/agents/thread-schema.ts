@@ -251,6 +251,40 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			PRIMARY KEY (repo, pr_number, sha)
 		)`,
 	],
+	[
+		// A slot that changed before approval is prepared again as a new errand booking, which takes over the old
+		// one's card; the old row is kept as `replaced` so that a press on the card drawn before finds its successor.
+		`CREATE TABLE bookings (
+			booking_id TEXT PRIMARY KEY CHECK (booking_id <> ''),
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			card_message_id TEXT CHECK (card_message_id IS NULL OR card_message_id <> ''),
+			status TEXT NOT NULL CHECK (status IN ('awaiting_approval', 'confirming', 'cancelling', 'awaiting_code', 'booked', 'handed_off', 'failed', 'cancelled', 'replaced')),
+			venue TEXT NOT NULL CHECK (venue <> ''),
+			details TEXT NOT NULL CHECK (json_valid(details) AND json_type(details) = 'object'),
+			screenshot_url TEXT,
+			notice TEXT,
+			confirmation_number TEXT,
+			reason TEXT,
+			handoff_reason TEXT CHECK (handoff_reason IS NULL OR handoff_reason IN ('captcha', 'payment', 'login', 'phone_only', 'unsupported_site')),
+			handoff_url TEXT,
+			code_channel TEXT CHECK (code_channel IS NULL OR code_channel IN ('sms', 'email')),
+			code_destination TEXT,
+			mail_check TEXT CHECK (mail_check IS NULL OR mail_check IN ('matched', 'not_found', 'unavailable', 'failed')),
+			calendar_state TEXT CHECK (calendar_state IS NULL OR calendar_state IN ('added', 'unavailable', 'failed')),
+			calendar_event_id TEXT,
+			calendar_url TEXT,
+			replaced_by TEXT REFERENCES bookings (booking_id),
+			pressed_at INTEGER,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			CHECK (status <> 'handed_off' OR (handoff_reason IS NOT NULL AND handoff_url IS NOT NULL)),
+			CHECK ((code_channel IS NULL) = (code_destination IS NULL)),
+			CHECK (status <> 'failed' OR reason IS NOT NULL),
+			CHECK ((status = 'replaced') = (replaced_by IS NOT NULL)),
+			CHECK ((calendar_state = 'added') = (calendar_event_id IS NOT NULL))
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -286,6 +320,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `previews`: per pull request, the pages its issue-worker result asked to shoot (`paths`, a JSON array of
  *   paths) and its latest preview deployment (`sha` and `environment_url`); either is NULL until it arrives.
  * - `preview_shots`: the commits of each pull request whose preview has been shot, one per commit.
+ * - `bookings`: one row per booking errand prepared in the thread — errand's booking ID, who asked, the chat
+ *   message ID of its card, the status (see `BookingStatus`), what the card shows, and, once booked, the booking
+ *   number and what came of the confirmation mail and the calendar event.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

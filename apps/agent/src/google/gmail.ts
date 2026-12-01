@@ -97,7 +97,7 @@ export class GoogleGmail {
 		let token: string | null;
 		try {
 			const link = await this.#links.find(user);
-			if (link === null || !grantsSearch(link.scopes)) {
+			if (link === null || !grantsMailSearch(link.scopes)) {
 				return null;
 			}
 			token = await this.#links.accessToken(user);
@@ -261,7 +261,8 @@ export function googleGmailFor(
 	});
 }
 
-function grantsSearch(scopes: string): boolean {
+/** Whether the space-separated `scopes` of a Google link include one that searches mail. */
+export function grantsMailSearch(scopes: string): boolean {
 	return scopes.split(/\s+/).some((scope) => SEARCH_SCOPES.has(scope));
 }
 

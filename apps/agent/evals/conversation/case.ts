@@ -48,6 +48,27 @@ export interface CaseIssue {
 	title?: string;
 }
 
+/** The statuses a booking of a case can be in. */
+export const CASE_BOOKING_STATUSES = [
+	"awaiting_approval",
+	"awaiting_code",
+	"booked",
+] as const;
+
+/** A booking the thread already has, asked for by `alice` at 鮨 さとう on TableCheck. */
+export interface CaseBooking {
+	booking_id: string;
+	/**
+	 * `awaiting_approval` (its card waits for 「予約する」), `awaiting_code` (the site sent a code by SMS), or
+	 * `booked` (as R-123456, with its calendar event).
+	 */
+	status: (typeof CASE_BOOKING_STATUSES)[number];
+	/** Defaults to `2026-12-24T19:30:00+09:00`. */
+	starts_at?: string;
+	/** Defaults to 2. */
+	party_size?: number;
+}
+
 /** The thread's state and the user's posts of a case. */
 export interface CaseInput {
 	/** Whether the author of the posts is registered. Defaults to `true`. */
@@ -67,6 +88,8 @@ export interface CaseInput {
 	/** The decisions not answered yet; they belong to the thread's request, which must exist. */
 	open_decisions?: CaseDecision[];
 	issues?: CaseIssue[];
+	/** The thread's bookings; none by default. */
+	bookings?: CaseBooking[];
 	/** The posts of the turn, oldest first. */
 	posts: string[];
 }
@@ -266,6 +289,31 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 			if (!other && (status === null || parent === null)) {
 				return fail(
 					`#${issue.number}: このスレッドの Issue を置くには親 Issue のある request が要ります`,
+				);
+			}
+		}
+	}
+	const bookings = input.bookings;
+	if (bookings !== undefined) {
+		if (!Array.isArray(bookings) || !bookings.every(isObject)) {
+			return fail("input.bookings はオブジェクトの配列にしてください");
+		}
+		const ids = new Set<unknown>();
+		const statuses: readonly unknown[] = CASE_BOOKING_STATUSES;
+		for (const booking of bookings) {
+			const id = booking.booking_id;
+			if (typeof id !== "string" || id === "") {
+				return fail(
+					"input.bookings[].booking_id は空でない文字列にしてください",
+				);
+			}
+			if (ids.has(id)) {
+				return fail(`予約 ${id} が2回あります`);
+			}
+			ids.add(id);
+			if (!statuses.includes(booking.status)) {
+				return fail(
+					`input.bookings[].status は ${CASE_BOOKING_STATUSES.join(", ")} のどれかです`,
 				);
 			}
 		}

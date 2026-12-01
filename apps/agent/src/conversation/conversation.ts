@@ -1,4 +1,7 @@
+import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
+import type { BookingDeskDeps } from "../bookings/desk";
+import type { BookingRecord, BookingStatus } from "../bookings/store";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import {
 	type AnswerDecision,
@@ -42,6 +45,7 @@ import {
 } from "./prompt";
 import type { ThreadDirectory } from "./thread-directory";
 import { amendIssueTool } from "./tools/amend-issue";
+import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { connectGoogleTool } from "./tools/connect-google";
 import {
@@ -56,12 +60,21 @@ import { linkChannelTool } from "./tools/link-channel";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import { listReferencesTool } from "./tools/list-references";
 import { pauseRemindersTool } from "./tools/pause-reminders";
+import {
+	type LinkedGoogleAccounts,
+	prepareBookingTool,
+} from "./tools/prepare-booking";
 import { proposePlanTool } from "./tools/propose-plan";
 import { readTreeTool } from "./tools/read-tree";
 import { registerUserTool } from "./tools/register-user";
 import { removeReferenceTool } from "./tools/remove-reference";
 import { replanTool } from "./tools/replan";
 import { retryTool } from "./tools/retry";
+import {
+	type SlotCalendar,
+	searchBookingSlotsTool,
+} from "./tools/search-booking-slots";
+import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
 
@@ -97,7 +110,33 @@ export type ConversationToolName =
 	| "create_notion_page"
 	| "create_google_doc"
 	| "create_google_sheet"
-	| "create_google_slides";
+	| "create_google_slides"
+	| "search_booking_slots"
+	| "prepare_booking"
+	| "submit_booking_code"
+	| "cancel_booking";
+
+/**
+ * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
+ * whole RPC (`searchSlots` too), the users' Google links that give the address to book with, and the calendar the
+ * free slots are checked against. `screenshots` must make URLs on the origin of the turn it is built for.
+ */
+export interface ConversationBookings extends BookingDeskDeps {
+	errand: ErrandService;
+	/** The users' linked Google accounts, for the email `prepare_booking` books with by default. */
+	googleAccounts: LinkedGoogleAccounts;
+	/** The requester's free/busy, which `search_booking_slots` marks the slots with (`googleCalendarFor`). */
+	slotCalendar: SlotCalendar;
+}
+
+/** The statuses of the bookings shown to the model as `bookings`: those a tool may still act on. */
+const OPEN_BOOKING_STATUSES: readonly BookingStatus[] = [
+	"awaiting_approval",
+	"confirming",
+	"cancelling",
+	"awaiting_code",
+	"booked",
+];
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
 export type RequestToolName =
@@ -284,6 +323,11 @@ export interface ConversationDeps {
 	 * (`create_google_doc`, `create_google_sheet` and `create_google_slides`).
 	 */
 	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
+	/**
+	 * What `search_booking_slots`, `prepare_booking`, `submit_booking_code` and `cancel_booking` reach. Without
+	 * it they are not offered and the thread's bookings are not shown.
+	 */
+	bookings?: ConversationBookings;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -296,7 +340,8 @@ export interface ConversationDeps {
  * The conversation model of a thread: reads a turn's posts with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
- * the channel, link a Google account, or create a Notion page or a Google Docs, Sheets or Slides file.
+ * the channel, link a Google account, create a Notion page or a Google Docs, Sheets or Slides file, or look up,
+ * prepare, complete with a confirmation code or cancel a restaurant booking.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools: an unregistered user
  * gets none, `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
@@ -304,7 +349,10 @@ export interface ConversationDeps {
  * `answer_decision` an open decision, and `connect_google` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. What a tool returns as `ephemeral` or
+ * Google account with `drive.file`) comes back as the tool's error. So are the booking tools, when
+ * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
+ * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
+ * code in the posts finds its booking. What a tool returns as `ephemeral` or
  * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
  * {@link ConversationReply.posts}).
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
@@ -479,7 +527,24 @@ export class Conversation {
 			offer(createGoogleDocTool(google));
 			offer(createGoogleSheetTool(google));
 			offer(createGoogleSlidesTool(google));
+			if (deps.bookings !== undefined) {
+				const booking = { ...deps.bookings, users: deps.users };
+				offer(
+					searchBookingSlotsTool({
+						users: deps.users,
+						errand: booking.errand,
+						calendar: booking.slotCalendar,
+					}),
+				);
+				offer(prepareBookingTool({ ...booking, now: deps.now }));
+				offer(submitBookingCodeTool(booking));
+				offer(cancelBookingTool(booking));
+			}
 		}
+		const bookings: BookingRecord[] =
+			registered.ok && deps.bookings !== undefined
+				? deps.bookings.store.inStatus(OPEN_BOOKING_STATUSES)
+				: [];
 
 		const context: ToolContext = {
 			env: deps.env,
@@ -491,11 +556,13 @@ export class Conversation {
 			{
 				role: "user",
 				content: turnMessage({
+					author: turn.user,
 					user,
 					channel,
 					request,
 					questions,
 					decisions,
+					bookings,
 					unavailable,
 					posts,
 				}),

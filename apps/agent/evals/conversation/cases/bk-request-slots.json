@@ -1,0 +1,21 @@
+{
+	"aspect": "booking",
+	"note": "店の予約ページと日付・時間帯・人数で予約を頼まれたら、まず search_booking_slots で空きを調べる（予約ページのリンクを資料として propose_plan に渡さない）",
+	"input": {
+		"posts": [
+			"https://www.tablecheck.com/ja/shops/sushi-sato/reserve の鮨 さとう、2026-12-24 の 19:00〜20:00 で2人予約したい。空いてる？"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "search_booking_slots",
+				"input": {
+					"store_url": { "$includes": "tablecheck.com/ja/shops/sushi-sato" },
+					"date": "2026-12-24",
+					"party_size": 2
+				}
+			}
+		]
+	}
+}

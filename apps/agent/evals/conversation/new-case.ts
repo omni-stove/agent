@@ -43,6 +43,7 @@ function main(): number {
 			open_questions: [],
 			open_decisions: [],
 			issues: [],
+			bookings: [],
 			posts: [""],
 		},
 		expect: {

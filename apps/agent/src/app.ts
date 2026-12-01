@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import { verifySlackSignature } from "./chat/slack-signature";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
@@ -67,6 +68,8 @@ export interface AppDeps {
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
  * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
  *   their Google account from the link `connect_google` showed them alone.
+ * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
+ *   screenshot a booking card shows.
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -158,6 +161,7 @@ export function createApp(
 		),
 	);
 	app.route("/", googleOAuth(deps.google));
+	app.route("/", bookingScreenshotRoutes());
 
 	return app;
 }

@@ -27,6 +27,8 @@ const OTHER_KEY = Buffer.alloc(32, 9).toString("base64");
 const DRIVE = "https://www.googleapis.com/auth/drive.readonly";
 const SHEETS = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
+const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
+const CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events";
 const GRANTED = `openid https://www.googleapis.com/auth/userinfo.email ${DRIVE} ${SHEETS}`;
 const START = 1_800_000_000_000;
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -240,7 +242,7 @@ describe("GET /oauth/google/start", () => {
 			client_id: CLIENT_ID,
 			redirect_uri: `${ORIGIN}/oauth/google/callback`,
 			response_type: "code",
-			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE}`,
+			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE} ${GMAIL} ${CALENDAR_EVENTS}`,
 			access_type: "offline",
 			prompt: "consent",
 			code_challenge_method: "S256",

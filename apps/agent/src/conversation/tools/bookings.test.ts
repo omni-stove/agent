@@ -9,7 +9,8 @@ import type {
 	SlotQuery,
 } from "@agent/errand-contract";
 import { describe, expect, it, vi } from "vitest";
-import { BOOKINGS_SCHEMA, BookingStore } from "../../bookings/store";
+import { bookedReport } from "../../bookings/card";
+import { BookingStore } from "../../bookings/store";
 import {
 	alice,
 	bob,
@@ -108,9 +109,6 @@ function fakeErrand() {
 
 function setup() {
 	const run = threadDatabase();
-	for (const statement of BOOKINGS_SCHEMA) {
-		run(statement);
-	}
 	let clock = NOW;
 	const store = new BookingStore(run, () => clock++);
 	const errand = fakeErrand();
@@ -522,11 +520,11 @@ describe("prepare_booking", () => {
 		expect(env.store.find("bk-1")).toBeNull();
 	});
 
-	it("handoff なら記録せず、予約ページのリンクを返す", async () => {
+	it("handoff なら引き継いだ予約として記録し、予約ページのリンクつきのカードを posts で返す", async () => {
 		const env = setup();
 		env.errand.prepareBooking.mockResolvedValueOnce({
 			kind: "handoff",
-			reason: "phone_only",
+			reason: "unsupported_site",
 			url: STORE_URL,
 			booking: null,
 			screenshot: null,
@@ -536,9 +534,20 @@ describe("prepare_booking", () => {
 
 		expect(output).toMatchObject({ status: "handed_off", url: STORE_URL });
 		expect(output.status === "handed_off" && output.reply).toContain(
-			"電話でだけ",
+			"まだ対応していません",
 		);
 		expect(env.store.inStatus(["awaiting_approval"])).toEqual([]);
+		const [handedOff] = env.store.inStatus(["handed_off"]);
+		expect(handedOff).toMatchObject({
+			requestedBy: alice,
+			venue: "鮨 さとう",
+			handoff: { reason: "unsupported_site", url: STORE_URL },
+			details: { partySize: 2 },
+		});
+		expect(handedOff?.bookingId).toMatch(/^handoff-/);
+		expect(output.status === "handed_off" && output.posts).toEqual([
+			{ kind: "booking", booking: handedOff },
+		]);
 	});
 
 	it("errand に届かなければ、言い直せる理由で断る", async () => {
@@ -571,8 +580,33 @@ describe("submit_booking_code", () => {
 		expect(output).toEqual({
 			status: "booked",
 			booking_id: "bk-1",
-			reply: "予約が確定しました。予約番号: R-123456",
+			reply: recorded === null ? "" : bookedReport(recorded),
 			posts: [{ kind: "booking", booking: recorded }],
+		});
+		expect(output.reply).toContain("予約番号: R-123456");
+		expect(output.reply).toContain(
+			"📅 カレンダーに予定を入れました https://calendar.google.com/event?eid=1",
+		);
+	});
+
+	it("Google の連携に Gmail と Calendar の権限が無ければ、照合と予定を飛ばして連携のやり直しを伝える", async () => {
+		const env = setup();
+		awaitingCode(env);
+		const submit = submitBookingCodeTool({
+			...env.deskDeps,
+			grants: { grants: async () => ({ mail: false, calendar: false }) },
+		});
+
+		const output = await submit.run({ code: "123456" }, env.context());
+
+		expect(env.mailbox.findBookingConfirmation).not.toHaveBeenCalled();
+		expect(env.calendar.addEvent).not.toHaveBeenCalled();
+		expect(env.store.find("bk-1")).toMatchObject({
+			status: "booked",
+			mail: "unavailable",
+			calendar: { state: "unavailable" },
+		});
+		expect(output.reply).toContain("「Google と連携して」");
 		});
 	});
 

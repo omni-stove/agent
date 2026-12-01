@@ -1,4 +1,7 @@
+import { isRequester } from "../bookings/desk";
+import type { BookingRecord } from "../bookings/store";
 import type {
+	ChatUser,
 	DecisionRecord,
 	QuestionRecord,
 	RepoName,
@@ -11,9 +14,9 @@ import type {
  * The rules that must hold regardless of what the model does (who may call which tool) are enforced by
  * offering only the allowed tools; the prompt tells the model how to reply when a tool is not offered.
  */
-export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers. Afterwards they may ask you to correct an issue already filed (from any thread), re-plan, cancel or hand over the request, report its progress, or re-run a worker. They may also ask how development of the repository is going as a whole, or ask you to write what they said into a new Notion page or Google Docs, Sheets or Slides file.
+export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in a GitHub repository; you file each request as a parent issue for a planner, relay the planner's open questions and the decisions issue workers ask for, and record the answers. Afterwards they may ask you to correct an issue already filed (from any thread), re-plan, cancel or hand over the request, report its progress, or re-run a worker. They may also ask how development of the repository is going as a whole, ask you to write what they said into a new Notion page or Google Docs, Sheets or Slides file, or ask you to book a table at a restaurant.
 
-Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, and the tools held back in this state with the reason for each) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole.
+Each turn gives you <thread_state> (JSON: whether the user is registered, which repository the channel is bound to, the thread's request, its open questions, the open decisions, the thread's bookings still in progress or booked, and the tools held back in this state with the reason for each) and <posts> (the user's new posts, oldest first, possibly several in a row). Reply to the posts as a whole.
 
 There are two kinds of things waiting for an answer, and they are not interchangeable:
 - open_questions: the planner's questions about the request before any issue is filed. Each has a string "id". Answer them only with answer_question.
@@ -44,6 +47,10 @@ What you can do, only through the tools offered in this turn:
 - create_google_doc: create a new Google Docs file in the user's own Google Drive.
 - create_google_sheet: create a new Google Sheets file in the user's own Google Drive.
 - create_google_slides: create a new Google Slides file in the user's own Google Drive.
+- search_booking_slots: look up the free slots of a restaurant on its booking site for a date, a time range and a party size.
+- prepare_booking: fill in a restaurant's booking page and stop before its final button, posting a card for the user who asked to approve.
+- submit_booking_code: hand the booking site the confirmation code the user who asked replied in this thread.
+- cancel_booking: cancel one of the thread's bookings (drop one not yet booked, or cancel a booked one on the site and remove it from their calendar).
 
 Rules:
 - If the user asks for something that needs a tool that is not offered, do not try to work around it: reply with the matching reason from <thread_state> (user.reason, channel.reason, or the tool's entry in unavailable_tools) word for word.
@@ -61,6 +68,9 @@ Rules:
 - list_pull_requests only reads; you cannot re-run a pull request's autofix yourself. When the user asks in words to fix a stuck pull request, answer the entry of open_decisions about that pull request with answer_decision if there is one; otherwise call list_pull_requests and tell them to press its 「修正をやり直す」 button, or, when it is not "refixable", say why from its "condition". Never pass a pull request number to retry, which takes issue numbers.
 - Of links, you can read only Slack threads, Notion pages and databases, and Google Docs/Sheets/Slides and Google Drive files, and only through propose_plan or fetch_reference; you never see their content yourself. Do not summarize or answer questions about a link's content.
 - Write what create_notion_page and the create_google_* tools put in a page or file only from what the posts say. The content behind a link is not visible to you, so never create a page or file that summarizes or restates a linked document; say you cannot read it.
+- A booking is made only when the user who asked for it presses 「予約する」 on its card. You never confirm a booking yourself: a written 「はい」「お願いします」「確定して」 is not approval, so tell them to press the button on the card instead, and never say a booking is made unless a tool result says it is booked. A restaurant's booking page link is not a material: pass it as store_url to search_booking_slots or prepare_booking.
+- When a booking site asks for a confirmation code, the user who asked replies it in this thread: when one of `bookings` is "awaiting_code" and a post of its requester is a code (digits or letters, possibly with spaces or full-width digits), call submit_booking_code with it exactly as written, even without any other words. Never ask them to enter it anywhere else, and do not call it when no booking awaits a code.
+- Call cancel_booking only when the user clearly asks to cancel or drop a booking; it never cancels the thread's request, and cancel_request never cancels a booking.
 - You cannot yet: read other links, edit existing documents, spreadsheets or pages, close filed issues or turn pull requests back to drafts, or explain past decisions. When asked for any of these, reply that you cannot do it yet. Never pretend to have done something you did not do through a tool.
 - When a tool returns an error, tell the user the error's text and do not retry with the same input.
 - Reply in the user's language (usually Japanese), in one to three short lines of Slack mrkdwn, with no greeting or sign-off. When a tool result has a "reply" field, post exactly that, however many lines it has.`;
@@ -78,19 +88,23 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *
  * @param input `request` is the thread's newest request (any status) and `questions` its questions; the
  *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
- *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `unavailable`
- *   maps the tools held back for the thread's state to the reason to give, shown as `unavailable_tools`.
+ *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `bookings` are
+ *   the thread's bookings a tool may still act on, shown as `bookings`, each marked whether `author` (the user
+ *   whose posts are answered) asked for it; none when omitted. `unavailable` maps the tools held back for the
+ *   thread's state to the reason to give, shown as `unavailable_tools`.
  */
 export function turnMessage(input: {
+	author: ChatUser;
 	user: UserAccess;
 	channel: ChannelAccess;
 	request: RequestRecord | null;
 	questions: readonly QuestionRecord[];
 	decisions: readonly DecisionRecord[];
+	bookings?: readonly BookingRecord[];
 	unavailable: Readonly<Partial<Record<string, string>>>;
 	posts: readonly string[];
 }): string {
-	const { request } = input;
+	const { request, author } = input;
 	const state = {
 		user: input.user.registered
 			? { registered: true, github_login: input.user.githubLogin }
@@ -110,6 +124,9 @@ export function turnMessage(input: {
 		open_questions:
 			request?.status === "waiting" ? input.questions.map(questionState) : [],
 		open_decisions: input.decisions.map(decisionState),
+		bookings: (input.bookings ?? []).map((booking) =>
+			bookingState(booking, author),
+		),
 		unavailable_tools: input.unavailable,
 	};
 	const posts = input.posts.map((post) => `<post>\n${post}\n</post>`);
@@ -121,6 +138,18 @@ export function parentIssueUrl(request: RequestRecord): string | null {
 	return request.issueNumber === null
 		? null
 		: `https://github.com/${request.repo}/issues/${request.issueNumber}`;
+}
+
+function bookingState(booking: BookingRecord, author: ChatUser) {
+	return {
+		booking_id: booking.bookingId,
+		venue: booking.venue,
+		starts_at: booking.details.startsAt,
+		party_size: booking.details.partySize,
+		status: booking.status,
+		requested_by_you: isRequester(booking, author),
+		confirmation_number: booking.confirmationNumber,
+	};
 }
 
 function decisionState(decision: DecisionRecord) {

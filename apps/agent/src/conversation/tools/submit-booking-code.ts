@@ -1,4 +1,4 @@
-import type { BookingPost } from "../../bookings/card";
+import { type BookingPost, bookedReport } from "../../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../../bookings/store";
 import type { ConversationTool, UserRegistry } from "../../types";
@@ -129,9 +129,7 @@ function notAwaiting(booking: BookingRecord): ToolError {
 function completedReply(booking: BookingRecord): string {
 	switch (booking.status) {
 		case "booked":
-			return booking.confirmationNumber === null
-				? "予約が確定しました"
-				: `予約が確定しました。予約番号: ${booking.confirmationNumber}`;
+			return bookedReport(booking);
 		case "awaiting_approval":
 			return "空きが変わったため予約していません。新しい条件のカードで確かめて「予約する」を押してください";
 		case "handed_off":

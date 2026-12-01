@@ -93,7 +93,9 @@ export function searchBookingSlotsTool(deps: {
 		description: [
 			"Look up the free slots of a restaurant on its booking site for a date, a time range and a party size,",
 			"when the user asks to book a table or asks what is free. It books nothing. Only TableCheck",
-			"(tablecheck.com) pages can be searched. Slots marked `overlaps_calendar: true` clash with an event in",
+			"(tablecheck.com) pages can be searched; for a venue on another site, do not call it: ask for what",
+			"prepare_booking needs and call that, which hands the booking over with a card linking the page.",
+			"Slots marked `overlaps_calendar: true` clash with an event in",
 			"the user's Google Calendar; say so when offering them. Ask for what is missing (the venue's page, the",
 			"date, the party size) instead of guessing. If `status` is `handed_off`, post `reply` as it is.",
 		].join(" "),

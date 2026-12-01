@@ -29,6 +29,6 @@ Notion (`NOTION_TOKEN`)
 Google (`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_TOKEN_KEY`)
 
 - A web application OAuth client with the authorized redirect URI `<origin>/oauth/google/callback`.
-- Enable the Drive, Sheets and Slides APIs.
-- The consent screen lists `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`, `https://www.googleapis.com/auth/spreadsheets.readonly` and `https://www.googleapis.com/auth/drive.file`.
+- Enable the Drive, Sheets, Slides, Gmail and Calendar APIs.
+- The consent screen lists `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`, `https://www.googleapis.com/auth/spreadsheets.readonly`, `https://www.googleapis.com/auth/drive.file`, `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/calendar.events`. `gmail.readonly` is a restricted scope: until the app passes Google's verification, add the users as test users.
 - `GOOGLE_TOKEN_KEY` is `openssl rand -base64 32`.

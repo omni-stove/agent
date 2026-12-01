@@ -1,6 +1,9 @@
+import type { Booking, ErrandService } from "@agent/errand-contract";
+import { BookingStore } from "../../src/bookings/store";
 import { ConfigChannelResolver } from "../../src/channels/resolver";
 import {
 	Conversation,
+	type ConversationBookings,
 	type ConversationDeps,
 	type ConversationTurn,
 	type MessagesClient,
@@ -30,7 +33,7 @@ import type {
 	RequestEventLog,
 } from "../../src/types";
 import { D1UserRegistry, parseInitialUsers } from "../../src/users/registry";
-import type { CaseInput } from "./case";
+import type { CaseBooking, CaseInput } from "./case";
 
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
@@ -45,10 +48,22 @@ const otherThreadId = "slack:C0DEV:1690000000.000100";
 
 /** A call a fake other than GitHub recorded instead of reaching an outside service. */
 export interface FakeEffect {
-	target: "reference" | "notion" | "google" | "schedule" | "issue_links";
+	target:
+		| "reference"
+		| "notion"
+		| "google"
+		| "schedule"
+		| "issue_links"
+		| "errand";
 	call: string;
 	input: unknown;
 }
+
+/** The TableCheck page of the venue the case's bookings are at. */
+export const CASE_STORE_URL =
+	"https://www.tablecheck.com/ja/shops/sushi-sato/reserve";
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
 /** A thread set up from a case: the conversation to run and the turn to give it. */
 export interface CaseFixture {
@@ -61,8 +76,8 @@ export interface CaseFixture {
 }
 
 /**
- * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google
- * and the reminder schedule, so that no tool reaches anything outside the process.
+ * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
+ * the reminder schedule and errand, so that no tool reaches anything outside the process.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
@@ -149,6 +164,9 @@ export async function caseFixture(
 		}
 	}
 
+	const bookingStore = new BookingStore(run, now);
+	setUpBookings(input.bookings ?? [], bookingStore);
+
 	const reader: ReferenceReader = {
 		async read(url) {
 			effects.push({ target: "reference", call: "read", input: { url } });
@@ -216,6 +234,7 @@ export async function caseFixture(
 			const reminder = { at, target };
 			effects.push({ target: "schedule", call: "schedule", input: reminder });
 		},
+		bookings: fakeBookings(bookingStore, effects),
 		defaultModel: model,
 		now,
 	};
@@ -230,6 +249,156 @@ export async function caseFixture(
 		},
 		github: fake.calls,
 		effects,
+	};
+}
+
+/**
+ * Stores the case's bookings for `alice`, each brought to its status as errand and the requester would have:
+ * a code sent by SMS for `awaiting_code`, and R-123456 with its calendar event for `booked`.
+ */
+function setUpBookings(
+	bookings: readonly CaseBooking[],
+	store: BookingStore,
+): void {
+	for (const booking of bookings) {
+		const id = booking.booking_id;
+		store.create({
+			bookingId: id,
+			requestedBy: requester,
+			venue: "鮨 さとう",
+			details: {
+				storeUrl: CASE_STORE_URL,
+				startsAt: booking.starts_at ?? "2026-12-24T19:30:00+09:00",
+				partySize: booking.party_size ?? 2,
+				name: "山田 花子",
+				phone: "090-1234-5678",
+				email: "alice@example.com",
+				requests: null,
+			},
+			screenshotUrl: null,
+		});
+		if (booking.status === "awaiting_approval") {
+			continue;
+		}
+		store.claim(id, "confirming");
+		if (booking.status === "awaiting_code") {
+			store.settle(id, {
+				status: "awaiting_code",
+				channel: "sms",
+				destination: "090-****-5678",
+				screenshotUrl: null,
+			});
+			continue;
+		}
+		store.settle(id, {
+			status: "booked",
+			confirmationNumber: "R-123456",
+			screenshotUrl: null,
+		});
+		store.noteFollowUp(id, {
+			mail: "matched",
+			calendar: { state: "added", eventId: `evt-${id}`, url: null },
+		});
+	}
+}
+
+/**
+ * The booking tools' dependencies over `store`, with a fake errand that finds three slots, prepares and books
+ * whatever it is asked to and cancels anything; alice's Google link grants mail and calendar, and her calendar is
+ * free. errand's calls are recorded in `effects`.
+ */
+function fakeBookings(
+	store: BookingStore,
+	effects: FakeEffect[],
+): ConversationBookings {
+	const record = (call: string, input: unknown) => {
+		effects.push({ target: "errand", call, input });
+	};
+	const known = (id: string, status: Booking["status"]): Booking => {
+		const details = store.find(id)?.details;
+		if (details === undefined) {
+			throw new Error(`the fake errand has no booking ${id}`);
+		}
+		return {
+			id,
+			status,
+			details,
+			confirmationNumber: status === "booked" ? "R-654321" : null,
+			reason: null,
+		};
+	};
+	let prepared = 0;
+	const errand: ErrandService = {
+		async searchSlots(query) {
+			record("searchSlots", query);
+			return {
+				kind: "ok",
+				slots: ["19:00", "19:30", "20:00"].map((time) => ({
+					startsAt: `${query.date}T${time}:00+09:00`,
+					seatType: "カウンター",
+					bookingUrl: query.storeUrl,
+				})),
+			};
+		},
+		async prepareBooking(details) {
+			record("prepareBooking", details);
+			prepared += 1;
+			return {
+				kind: "ok",
+				booking: {
+					id: `bk-new-${prepared}`,
+					status: "prepared",
+					details,
+					confirmationNumber: null,
+					reason: null,
+				},
+				screenshot: PNG,
+			};
+		},
+		async confirmBooking(bookingId) {
+			record("confirmBooking", { bookingId });
+			return {
+				kind: "ok",
+				booking: known(bookingId, "booked"),
+				screenshot: PNG,
+			};
+		},
+		async submitCode(bookingId, code) {
+			record("submitCode", { bookingId, code });
+			return {
+				kind: "ok",
+				booking: known(bookingId, "booked"),
+				screenshot: PNG,
+			};
+		},
+		async cancelBooking(bookingId) {
+			record("cancelBooking", { bookingId });
+			return {
+				kind: "ok",
+				booking: known(bookingId, "cancelled"),
+				screenshot: null,
+			};
+		},
+		async getBooking() {
+			return null;
+		},
+	};
+	return {
+		store,
+		errand,
+		screenshots: {
+			put: async (id) => `https://example.invalid/screenshots/${id}.png`,
+		},
+		mailbox: { findBookingConfirmation: async () => ({ messageId: "m1" }) },
+		calendar: {
+			addEvent: async () => ({ id: "evt-new" }),
+			deleteEvent: async () => true,
+		},
+		grants: { grants: async () => ({ mail: true, calendar: true }) },
+		googleAccounts: {
+			find: async () => ({ googleEmail: "alice@example.com" }),
+		},
+		slotCalendar: { busyIntervals: async () => [] },
 	};
 }
 

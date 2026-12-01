@@ -1,7 +1,9 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { ChatUser, Env } from "../types";
+import { CALENDAR_EVENTS_SCOPE } from "./calendar-events";
 import { D1GoogleCredentials } from "./credentials";
+import { GMAIL_READONLY_SCOPE } from "./gmail";
 import {
 	encodeBase64Url,
 	type GoogleConfig,
@@ -28,8 +30,10 @@ const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
 /**
- * The scopes asked for: the account's address, reading Drive files and spreadsheets, and creating Docs, Sheets
- * and Slides files in the account's Drive (`drive.file`, which reaches only the files the agent created).
+ * The scopes asked for: the account's address, reading Drive files and spreadsheets, creating Docs, Sheets and
+ * Slides files in the account's Drive (`drive.file`, which reaches only the files the agent created), and, for a
+ * booking, searching Gmail for the site's confirmation mail (`gmail.readonly`) and adding the booking to and
+ * removing it from the primary calendar (`calendar.events`).
  */
 export const GOOGLE_SCOPES = [
 	"openid",
@@ -37,11 +41,13 @@ export const GOOGLE_SCOPES = [
 	DRIVE_SCOPE,
 	SHEETS_SCOPE,
 	DRIVE_FILE_SCOPE,
+	GMAIL_READONLY_SCOPE,
+	CALENDAR_EVENTS_SCOPE,
 ];
 
 // Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
-// `drive.file` is not among them so that a user who unchecks it keeps reading; creating a file then fails
-// with a reason that asks them to link again.
+// The others are not among them so that a user who unchecks one keeps reading: creating a file then fails with a
+// reason that asks them to link again, and a booking skips its mail check and calendar event and says the same.
 const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 
 // The PKCE verifier must not travel with the code through the redirect, or whoever intercepts the redirect

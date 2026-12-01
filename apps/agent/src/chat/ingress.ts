@@ -1,5 +1,9 @@
 import type { CardElement } from "chat";
 import type { CardRedraw, ThreadReply } from "../agents/thread-session";
+import { handleBookingAction } from "../bookings/actions";
+import { type BookingActionPayload, bookingCard } from "../bookings/card";
+import type { BookingOutcome } from "../bookings/desk";
+import type { BookingRecord } from "../bookings/store";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
@@ -66,6 +70,7 @@ export interface ThreadHandle {
 	rememberCard(requestId: number, messageId: string): unknown;
 	rememberDecisionCard(decisionId: number, messageId: string): unknown;
 	rememberHandoverCard(handoverId: number, messageId: string): unknown;
+	rememberBookingCard(bookingId: string, messageId: string): unknown;
 	pressQuestionButton(
 		payload: QuestionActionPayload,
 		user: ChatUser,
@@ -78,6 +83,11 @@ export interface ThreadHandle {
 		payload: HandoverActionPayload,
 		user: ChatUser,
 	): Promise<HandoverOutcome>;
+	pressBookingButton(
+		payload: BookingActionPayload,
+		user: ChatUser,
+		origin: string | null,
+	): Promise<BookingOutcome>;
 	receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]>;
 	receiveResult(
 		issue: IssueThreadLink,
@@ -148,12 +158,14 @@ export interface ThreadPoster {
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content.
- * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton` or `pressHandoverButton` by the
- *   card it is on (no model involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel
- *   of its thread; other buttons are ignored.
+ * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton` or
+ *   `pressBookingButton` (with the Worker's origin, for the card's screenshots) by the card it is on (no model
+ *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; other
+ *   buttons are ignored.
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
- *   remembered by the thread, so that later answers can redraw it and its reminders can link to it. A
+ *   remembered by the thread, so that later answers can redraw it and its reminders can link to it; a booking
+ *   card the thread already shows is redrawn in place rather than posted again. A
  *   `screenshots` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
  *   is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
  *
@@ -220,6 +232,9 @@ export class ChatIngress {
 			)) ||
 			(await handleHandoverAction(event, async (payload, user) =>
 				(await thread()).pressHandoverButton(payload, user),
+			)) ||
+			(await handleBookingAction(event, async (payload, user) =>
+				(await thread()).pressBookingButton(payload, user, this.#origin()),
 			)) ||
 			(await this.#handleRefix(event));
 		if (!handled) {
@@ -358,6 +373,9 @@ export class ChatIngress {
 				case "pull_requests":
 					await poster.postMessage(threadId, pullRequestsCard(post));
 					break;
+				case "booking":
+					await this.#publishBooking(threadId, thread, poster, post.booking);
+					break;
 				case "screenshots":
 					await poster.postMessage(
 						threadId,
@@ -366,6 +384,33 @@ export class ChatIngress {
 					break;
 			}
 		}
+	}
+
+	/**
+	 * Shows `booking`'s card: redraws the card the thread already has for it, or posts it and has the thread
+	 * remember it. A card that can no longer be edited (deleted, or too old for the platform) is posted anew, so
+	 * that how the booking went is not lost.
+	 */
+	async #publishBooking(
+		threadId: string,
+		thread: ThreadHandle,
+		poster: ThreadPoster,
+		booking: BookingRecord,
+	): Promise<void> {
+		const card = bookingCard(booking);
+		if (booking.cardMessageId !== null) {
+			try {
+				await poster.editMessage(threadId, booking.cardMessageId, card);
+				return;
+			} catch (error) {
+				console.warn(
+					`could not redraw the booking card ${booking.cardMessageId} in ${threadId}; posting it again`,
+					error,
+				);
+			}
+		}
+		const sent = await poster.postMessage(threadId, card);
+		await thread.rememberBookingCard(booking.bookingId, sent.id);
 	}
 
 	/**

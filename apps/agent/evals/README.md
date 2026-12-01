@@ -6,7 +6,7 @@
 
 `Conversation`（src/conversation/conversation.ts）に1ターン分の投稿を渡し、どの tool をどの引数で呼んだか・返信が何だったかを採点する。観点は `SYSTEM_PROMPT`（src/conversation/prompt.ts）の Rules で、一覧は [conversation/aspects.json](conversation/aspects.json) にある。
 
-GitHub・D1・Thread の SQLite・資料・Notion・Google・リマインダーはすべて fake とインメモリの SQLite に差し替えてあり、外への書き込みは起きない。fetch も Anthropic API 以外には繋がらないようにしてある。
+GitHub・D1・Thread の SQLite・資料・Notion・Google・リマインダー・errand（予約）はすべて fake とインメモリの SQLite に差し替えてあり、外への書き込みは起きない。fetch も Anthropic API 以外には繋がらないようにしてある。
 
 ### 回す
 
@@ -59,7 +59,7 @@ make eval-conversation ARGS="--case qd- --aspect progress"
 
 ### ケースの書き方
 
-1件1ファイルで `conversation/cases/<name>.json` に置く。ファイル名がケースの ID になる。名前は観点の略号から始める（`qd-` 質問と判断、`ord-` 序数、`ct-` custom_text、`rp-` replan、`am-` amend_issue、`bt-` 計画中の新規依頼、`ur-` 出していない tool の理由、`lc-` リンクの中身、`ec-` 取り消し、`pg-` 進捗）。
+1件1ファイルで `conversation/cases/<name>.json` に置く。ファイル名がケースの ID になる。名前は観点の略号から始める（`qd-` 質問と判断、`ord-` 序数、`ct-` custom_text、`rp-` replan、`am-` amend_issue、`bt-` 計画中の新規依頼、`ur-` 出していない tool の理由、`lc-` リンクの中身、`ec-` 取り消し、`pg-` 進捗、`bk-` 予約）。
 
 ```jsonc
 {
@@ -79,6 +79,7 @@ make eval-conversation ARGS="--case qd- --aspect progress"
       }
     ],
     "issues": [],                        // agent が起票した Issue（下を参照）
+    "bookings": [],                      // スレッドの予約（下を参照）
     "posts": ["2つ目の案で"]             // このターンの投稿。古い順
   },
   "expect": {
@@ -91,6 +92,8 @@ make eval-conversation ARGS="--case qd- --aspect progress"
 ```
 
 `issues` の1件は `{ "number": 44, "kind": "child", "thread": "this", "state": "open", "labels": [], "title": "…" }`。`thread` が `this`（既定）なら依頼の親 Issue の子として read_tree に出て、`other` なら別スレッドの依頼の Issue として amend_issue が見つける（子なら `parent_issue_number` が要る）。ここに無い番号は agent が起票していない Issue として扱われる。
+
+`bookings` の1件は `{ "booking_id": "bk-1", "status": "awaiting_code", "starts_at": "2026-12-24T19:30:00+09:00", "party_size": 2 }`（`starts_at`・`party_size` は省ける）。どれも alice が TableCheck の「鮨 さとう」に頼んだ予約で、`status` は `awaiting_approval`（カードの承認待ち）・`awaiting_code`（SMS で確認コードが送られた）・`booked`（R-123456 で確定し、カレンダーに入れた）のどれか。errand は fake で、空きを3枠返し、頼まれた予約を準備・確定・取り消す。
 
 `expect.calls[].input` には確かめたい引数だけを書く。値は深く比べ、次の形は照合の指定として読む。
 
