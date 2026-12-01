@@ -1,3 +1,4 @@
+import { classifyGoogleFailure, errorReason } from "../google/api";
 import type { ChatUser } from "../types";
 import {
 	type GoogleAccessTokens,
@@ -52,15 +53,6 @@ interface DriveFile {
 	mimeType: string;
 	/** Bytes as a decimal string; absent for Google Docs, Sheets and Slides, which have no stored bytes. */
 	size?: string;
-}
-
-/** Google's JSON error body, as far as it is read here. */
-interface GoogleErrorBody {
-	error?: {
-		status?: string;
-		errors?: { reason?: string }[];
-		details?: { reason?: string }[];
-	};
 }
 
 /**
@@ -311,42 +303,24 @@ function quoteSheetTitle(title: string): string {
 	return `'${title.replaceAll("'", "''")}'`;
 }
 
-async function errorReason(response: Response): Promise<string | undefined> {
-	try {
-		const body = (await response.json()) as GoogleErrorBody;
-		return (
-			body.error?.errors?.[0]?.reason ??
-			body.error?.details?.[0]?.reason ??
-			body.error?.status
-		);
-	} catch {
-		return undefined;
-	}
-}
-
 function messageFor(status: number, reason: string | undefined): string {
-	// Drive reports its rate limits and the export size limit as 403, not as 429 or 413.
-	if (
-		status === 429 ||
-		reason === "rateLimitExceeded" ||
-		reason === "userRateLimitExceeded" ||
-		reason === "RATE_LIMIT_EXCEEDED"
-	) {
-		return MESSAGES.rateLimited;
+	switch (classifyGoogleFailure(status, reason)) {
+		case "rateLimited":
+			return MESSAGES.rateLimited;
+		case "tooLarge":
+			return MESSAGES.tooLarge;
+		case "apiDisabled":
+			return "Google Cloud のプロジェクトで Drive API か Sheets API が有効になっていないため読めません。管理者に有効にしてもらってください";
+		case "unauthorized":
+			return MESSAGES.unauthorized;
+		// The read scopes are granted at linking, so a token without them is refused like a file the user
+		// cannot open rather than with a separate message.
+		case "insufficientScope":
+		case "forbiddenOrMissing":
+			return MESSAGES.notReadable;
+		case "other":
+			return `Google から読めませんでした（${status}${reason === undefined ? "" : `: ${reason}`}）。しばらくしてからやり直してください`;
 	}
-	if (reason === "exportSizeLimitExceeded") {
-		return MESSAGES.tooLarge;
-	}
-	if (reason === "accessNotConfigured" || reason === "SERVICE_DISABLED") {
-		return "Google Cloud のプロジェクトで Drive API か Sheets API が有効になっていないため読めません。管理者に有効にしてもらってください";
-	}
-	if (status === 401) {
-		return MESSAGES.unauthorized;
-	}
-	if (status === 403 || status === 404) {
-		return MESSAGES.notReadable;
-	}
-	return `Google から読めませんでした（${status}${reason === undefined ? "" : `: ${reason}`}）。しばらくしてからやり直してください`;
 }
 
 /** Names the Google API method `url` calls, for the logs. */
