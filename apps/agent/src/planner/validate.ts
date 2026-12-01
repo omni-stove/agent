@@ -1,3 +1,4 @@
+import agentUsageSchema from "./schemas/agent-usage.schema.json";
 import plannerResultSchema from "./schemas/planner-result.schema.json";
 import plannerWebhookSchema from "./schemas/planner-webhook.schema.json";
 import type { PlannerWebhook } from "./types";
@@ -21,6 +22,7 @@ const ASSERTIONS = new Set([
 
 // $ref in the copied schemas names a sibling file, as in omni-stove/.github's schemas/.
 const SCHEMAS_BY_FILE: Record<string, Schema> = {
+	"agent-usage.schema.json": agentUsageSchema,
 	"planner-result.schema.json": plannerResultSchema,
 	"planner-webhook.schema.json": plannerWebhookSchema,
 };

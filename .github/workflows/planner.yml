@@ -13,5 +13,6 @@ jobs:
     with:
       agent-api-url: https://agent.wispy-shadow-4248.workers.dev/api
       webhook-url: https://agent.wispy-shadow-4248.workers.dev/webhooks/planner
+      webhook-usage: true
       allowed-bots: "omni-stove-agent" # 公開リポジトリでは外部 App が付けたラベルでも起動してしまうため、agent がラベルを付ける自前の App だけにする
     secrets: inherit

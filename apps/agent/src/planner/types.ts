@@ -81,6 +81,10 @@ export interface PlannerWebhook {
 	 * status が failed のときの理由。succeeded なら空文字。
 	 */
 	error: string;
+	/**
+	 * planner のエージェントの usage。planner.yml の webhook-usage が true のときだけ入れる (現行の agent は本文に知らないキーがあると拒むため)。取れなければ null。
+	 */
+	usage?: AgentUsage | null;
 }
 /**
  * planner が1つの依頼について返す計画。
@@ -230,4 +234,29 @@ export interface PlannerResult {
 		 */
 		notes: string;
 	};
+}
+/**
+ * actions/agent-run の 1 回の実行で使ったトークン数・コスト・実行時間。実行 JSONL から集計し、取れない項目は null。
+ */
+export interface AgentUsage {
+	provider: "claude" | "codex";
+	/**
+	 * 実際に渡したモデル。
+	 */
+	model: string | null;
+	/**
+	 * キャッシュから読んだ分を含めない入力トークン数。
+	 */
+	input_tokens: number | null;
+	output_tokens: number | null;
+	cache_read_input_tokens: number | null;
+	/**
+	 * キャッシュに書いた入力トークン数。Codex は返さないので null。
+	 */
+	cache_creation_input_tokens: number | null;
+	/**
+	 * provider が返したコスト。Codex は返さないので null。
+	 */
+	cost_usd: number | null;
+	duration_ms: number | null;
 }

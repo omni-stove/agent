@@ -144,6 +144,17 @@
     "error": {
       "type": "string",
       "description": "status が failed のときの理由。succeeded なら空文字。"
+    },
+    "usage": {
+      "description": "planner のエージェントの usage。planner.yml の webhook-usage が true のときだけ入れる (現行の agent は本文に知らないキーがあると拒むため)。取れなければ null。",
+      "anyOf": [
+        {
+          "$ref": "agent-usage.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }
