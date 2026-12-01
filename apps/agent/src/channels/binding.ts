@@ -1,5 +1,6 @@
 import type {
 	ChannelsConfig,
+	ChannelsFile,
 	ChatUser,
 	GitHubOperations,
 	RepoName,
@@ -27,7 +28,7 @@ export const CHANNELS_FILE = {
  *
  * biome.json leaves channels.json out of the formatter, so Biome does not rewrite this output.
  */
-export function formatChannelsConfig(config: ChannelsConfig): string {
+export function formatChannelsConfig(config: ChannelsFile): string {
 	const lines = config.channels.map(
 		({ platform, channelId, repo, sentry }) =>
 			`\t\t{ "platform": ${JSON.stringify(platform)}, "channelId": ${JSON.stringify(channelId)}, "repo": ${JSON.stringify(repo)}${
