@@ -332,9 +332,7 @@ describe("Reminders: 停止・延期", () => {
 	/** A request waiting on {@link twoQuestions}'s card and an open decision with a card, with clock `now`. */
 	function pausedSetup() {
 		const setup = questionSetup();
-		const decisions = fakeDecisions([
-			decision({ requestId: setup.requestId }),
-		]);
+		const decisions = fakeDecisions([decision({ requestId: setup.requestId })]);
 		let now = BEFORE;
 		const reminders = new Reminders({
 			run: setup.run,
@@ -348,9 +346,9 @@ describe("Reminders: 停止・延期", () => {
 			dueAt,
 		});
 		const sentCounts = () =>
-			setup.run("SELECT reminders_sent FROM questions").map((row) =>
-				Number(row.reminders_sent),
-			);
+			setup
+				.run("SELECT reminders_sent FROM questions")
+				.map((row) => Number(row.reminders_sent));
 		return {
 			...setup,
 			decisions,
@@ -443,8 +441,7 @@ describe("Reminders: 停止・延期", () => {
 	});
 
 	it("延期を止め直したり解除したりすると、前の延期の予約は何も送らない", async () => {
-		const { store, requestId, reminders, posted, post, setNow } =
-			pausedSetup();
+		const { store, requestId, reminders, posted, post, setNow } = pausedSetup();
 		store.pauseReminders(requestId, UNTIL);
 		store.pauseReminders(requestId, AFTER);
 		setNow(UNTIL);

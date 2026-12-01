@@ -73,15 +73,12 @@ describe("parseJstTime", () => {
 		expect(parseJstTime(text)).toBe(expected);
 	});
 
-	it.each([
-		"来週",
-		"2026-02-30",
-		"2026-12-08T24:00",
-		"12/8",
-		"",
-	])("%s は読めない", (text) => {
-		expect(parseJstTime(text)).toBe(null);
-	});
+	it.each(["来週", "2026-02-30", "2026-12-08T24:00", "12/8", ""])(
+		"%s は読めない",
+		(text) => {
+			expect(parseJstTime(text)).toBe(null);
+		},
+	);
 });
 
 describe("jstLabel", () => {
