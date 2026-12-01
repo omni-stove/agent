@@ -26,6 +26,7 @@ import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
+import { planGist } from "../planner/gist";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
@@ -427,6 +428,9 @@ export class ThreadSession {
 	 * Takes the planner's result for one of the thread's requests and returns what to post to the thread, in
 	 * order.
 	 *
+	 * The summary of a succeeded result carries the plan summarized for the requester by the conversation model
+	 * (`planGist`), whose tokens are recorded under the parent issue; if that call fails, the goal and done_when.
+	 *
 	 * - failed: the summary with the planner's reason. The request stays `planning`, so putting `planning` on the
 	 *   parent issue again re-runs the planner and its result still lands here.
 	 * - filed: the request moves to `filed`; the summary lists the filed issues.
@@ -451,8 +455,18 @@ export class ThreadSession {
 			);
 			return [];
 		}
-		const summary = (): ThreadPost => markdown(plannerSummary(webhook));
 		const { result, filed } = webhook;
+		let gist: string | null = null;
+		if (webhook.status === "succeeded" && result !== null) {
+			const made = await planGist(this.#messagesClient(), result);
+			gist = made.text;
+			await this.#recordUsage(made.usage, () => ({
+				repo: request.repo,
+				issueNumber: webhook.issue,
+			}));
+		}
+		const summary = (): ThreadPost =>
+			markdown(plannerSummary(webhook, { gist }));
 		if (webhook.status === "failed" || result === null) {
 			return [summary()];
 		}
@@ -490,7 +504,9 @@ export class ThreadSession {
 				choice: { rest: "delegated" },
 				user: request.requestedBy,
 			});
-			const delegated = markdown(plannerSummary(webhook, { delegated: true }));
+			const delegated = markdown(
+				plannerSummary(webhook, { delegated: true, gist }),
+			);
 			if (outcome.kind === "replanned") {
 				return [delegated, card(outcome)];
 			}
