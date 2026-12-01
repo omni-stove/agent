@@ -148,7 +148,8 @@ function failedRun(run: RunResult): string {
 	].join("\n");
 }
 
-function passRate(runs: readonly RunResult[]): string {
+/** Returns `passed/total (percent%)` of `runs`, or `-` when there are none. */
+export function passRate(runs: readonly Pick<RunResult, "status">[]): string {
 	if (runs.length === 0) {
 		return "-";
 	}
@@ -157,7 +158,10 @@ function passRate(runs: readonly RunResult[]): string {
 	return `${passed}/${runs.length} (${percent}%)`;
 }
 
-function passCount(runs: readonly RunResult[]): string {
+/** Returns `passed/total` of `runs` with the number of errors, or `-` when there are none. */
+export function passCount(
+	runs: readonly Pick<RunResult, "status">[],
+): string {
 	if (runs.length === 0) {
 		return "-";
 	}
@@ -167,7 +171,10 @@ function passCount(runs: readonly RunResult[]): string {
 	return `${passed}/${runs.length}${note}`;
 }
 
-function sumCost(runs: readonly RunResult[]): number | null {
+/** Returns the total cost of `runs`, or `null` when one of them has no price. */
+export function sumCost(
+	runs: readonly Pick<RunResult, "cost">[],
+): number | null {
 	let total = 0;
 	for (const run of runs) {
 		if (run.cost === null) {
@@ -178,11 +185,13 @@ function sumCost(runs: readonly RunResult[]): number | null {
 	return total;
 }
 
-function count(tokens: number): string {
+/** Formats a token count with thousands separators. */
+export function count(tokens: number): string {
 	return tokens.toLocaleString("en-US");
 }
 
-function dollars(cost: number | null): string {
+/** Formats a cost in US dollars, or `-` when it is unknown. */
+export function dollars(cost: number | null): string {
 	return cost === null ? "-" : `$${cost.toFixed(4)}`;
 }
 

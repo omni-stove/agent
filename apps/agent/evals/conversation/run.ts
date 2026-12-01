@@ -45,7 +45,15 @@ function main(): number {
 	}
 	const vitest = spawnSync(
 		"pnpm",
-		["exec", "vitest", "run", "--config", "evals/vitest.config.ts"],
+		[
+			"exec",
+			"vitest",
+			"run",
+			"--config",
+			"evals/vitest.config.ts",
+			// The config includes every eval; the other evals would spend API calls on cases nobody asked for.
+			"evals/conversation/conversation.eval.ts",
+		],
 		{
 			cwd: appDir,
 			stdio: "inherit",

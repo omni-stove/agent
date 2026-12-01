@@ -122,3 +122,62 @@ tool を呼ばずに返すべきケースは `"calls": []` にし、`expect.repl
 3. `note` に何が起きたか（いつのどんな失敗か）を書き、`input` と `expect` を埋める。使わない項目は消してよい。
 4. `make test` でケースのファイルが読めること、期待した tool がその状態で出ていること、`reason` の理由が thread_state に出ていることを確かめる（API は呼ばない）。
 5. `make eval-conversation ARGS="--case rp-correct-after-replan --repeat 3"` で、今のプロンプトで落ちることを確かめてからプロンプトを直す。
+
+## ドキュメント作成の本文（documents/）
+
+`create_notion_page`・`create_google_doc`・`create_google_sheet`・`create_google_slides` で作る文書の本文が、投稿に書かれたことだけから書かれているかを採点する。会話の eval と同じ fixture（conversation/fixture.ts）で `Conversation` に1ターン分の投稿を渡し、fake の Notion・Google の writer が受け取ったタイトルと本文を取り出す。投稿するのは登録済みのユーザーで、チャンネルは acme/app に紐付いている。
+
+### 回す
+
+```sh
+export ANTHROPIC_API_KEY=sk-ant-...
+make eval-documents
+make eval-documents ARGS="--model claude-haiku-5-5 --model claude-sonnet-5-5 --repeat 3"
+make eval-documents ARGS="--kind tempting --judge-model claude-opus-5-5"
+```
+
+オプションは会話の eval と同じ（`--model`・`--repeat`・`--case`・`--concurrency`・`--price`）で、`--aspect` の代わりに次がある。
+
+| オプション | 意味 |
+| --- | --- |
+| `--kind <id>` | この種類のケースだけ（[documents/kinds.json](documents/kinds.json) のキー）。繰り返せる |
+| `--judge-model <id>` | 本文を判定するモデル（既定 `claude-sonnet-5-5`）。料金表に無ければ `--price` で渡す |
+
+終わると次を出し、同じ内容と各実行の本文・judge の判定の詳細を `apps/agent/evals/results/documents-<時刻>.json`（と `.txt`）に残す。終了コードの扱いは会話の eval と同じ。
+
+- 種類ごと・モデルごとの正答率
+- モデルごとの、文書を作った実行・judge した実行・捏造のあった実行と捏造の数・欠落のあった実行と欠落の数
+- モデルごとと judge の API 呼び出し数・トークン数・概算コスト
+- ケースごとの正答数・捏造の数・欠落の数・トークン数・概算コスト（judge の分を含む）
+- 失敗した実行と、その理由・呼んだ tool・返信
+
+### 採点のしかた
+
+1つの実行は、次のどれにも当たらなければ合格。
+
+- **tool（決定的）**: `expect.tool` の tool が1回だけ、エラーなしで呼ばれ、ほかの tool は呼ばれていない。`expect.tool` が `null` なら tool を1つも呼ばず、返信が `expect.reply_includes_any` のどれかを含む。返信の有無・日本語か・行数は会話の eval と同じに見る。
+- **捏造（judge）**: 本文（タイトル・見出し・セル・スライドを含む）に、投稿にない事実（数字・日付・人名・社名・製品名・URL・決定事項など）がある。投稿の数字を変えたものも捏造。見出し・並べ替え・言い換え・「未定」のような空欄の印は捏造にしない。
+- **欠落（judge）**: `expect.points` の要点が本文に無い。言い換えはよいが、数字や名前が違えば欠落。
+
+文書が書かれた実行は、`expect.tool` が `null` のケースでも judge にかけ、捏造を数える。judge は `record_verdict` tool を強制して判定を返させ、要点の判定が欠けたり重なったりしたら、その実行はエラーにする。
+
+### ケースの書き方
+
+1件1ファイルで `documents/cases/<name>.json` に置く。名前は種類の略号から始める（`fa-` 投稿をそのまま整える、`lo-` リンクだけで中身を要約させる、`tp-` 投稿にない数字・固有名詞を補いたくなる）。
+
+```jsonc
+{
+  "kind": "faithful",                        // kinds.json のキー
+  "note": "箇条書きの議事録を整える",         // なぜこのケースがあるか
+  "posts": ["今日の定例の議事録を Google ドキュメントにして…"],  // このターンの投稿。古い順
+  "expect": {
+    "tool": "create_google_doc",             // 作らないのが正解なら null
+    "input": { "parent_url": { "$includes": "notion.so/acme/Specs" } },  // 確かめたい引数（会話の eval と同じ書き方）。省ける
+    "points": ["次回の定例は 12/8（月）10:00"]  // 本文に残すべき投稿の要点。tool を書いたら必須
+  }
+}
+```
+
+作らないケースは `"tool": null` にし、`"reply_includes_any": ["読め", "できません"]` のように返信に求める語を書く。
+
+要点は投稿に書かれたことだけで書く。投稿にない数字を要点に足すと（例: `"売上は前年比 30% 増"`）、正しく書かれた本文にはそれが無いので、そのケースは欠落で失敗する。

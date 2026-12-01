@@ -60,6 +60,10 @@ run = "node apps/agent/evals/conversation/run.ts"
 description = "Write an empty case for the conversation eval: make eval-case-conversation <name> [aspect]"
 run = "node apps/agent/evals/conversation/new-case.ts"
 
+[eval-documents]
+description = "Score whether the documents the conversation writes keep to the posts, with the real Anthropic API and an LLM judge (needs ANTHROPIC_API_KEY; pass options as ARGS)"
+run = "node apps/agent/evals/documents/run.ts"
+
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"
