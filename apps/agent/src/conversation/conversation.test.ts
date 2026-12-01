@@ -224,6 +224,9 @@ function setup(options: { bound?: boolean } = {}) {
 			references: { reader, ledger },
 			documents,
 			links: {
+				async find() {
+					return null;
+				},
 				async unlink(input) {
 					unlinked.push(input);
 				},
@@ -352,6 +355,7 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
+			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 		]);
@@ -428,6 +432,7 @@ describe("Conversation: 依頼", () => {
 		await conversation().reply(turn(["通知設定を作り直したい"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
+			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 		]);
