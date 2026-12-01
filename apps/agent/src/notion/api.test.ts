@@ -24,31 +24,32 @@ function fakeFetch(answer: () => Response | Promise<Response>) {
 }
 
 describe("NotionApi.call", () => {
-	it.each([
-		"GET",
-		"POST",
-		"PATCH",
-	] as const)("%s を token と Notion-Version を付けて送り、JSON を返す", async (method) => {
-		const { api, calls } = fakeFetch(() =>
-			Response.json({ object: "page", id: pageUuid }),
-		);
-		const body = method === "GET" ? undefined : { archived: false };
+	it.each(["GET", "POST", "PATCH"] as const)(
+		"%s を token と Notion-Version を付けて送り、JSON を返す",
+		async (method) => {
+			const { api, calls } = fakeFetch(() =>
+				Response.json({ object: "page", id: pageUuid }),
+			);
+			const body = method === "GET" ? undefined : { archived: false };
 
-		await expect(api.call(method, `pages/${pageUuid}`, body)).resolves.toEqual({
-			object: "page",
-			id: pageUuid,
-		});
-		expect(calls).toHaveLength(1);
-		expect(calls[0].url).toBe(`${NOTION_API}pages/${pageUuid}`);
-		expect(calls[0].init?.method).toBe(method);
-		const headers = new Headers(calls[0].init?.headers);
-		expect(headers.get("Authorization")).toBe("Bearer ntn_test");
-		expect(headers.get("Notion-Version")).toBe(NOTION_VERSION);
-		expect(headers.get("Content-Type")).toBe("application/json");
-		expect(calls[0].init?.body).toBe(
-			body === undefined ? undefined : JSON.stringify(body),
-		);
-	});
+			await expect(
+				api.call(method, `pages/${pageUuid}`, body),
+			).resolves.toEqual({
+				object: "page",
+				id: pageUuid,
+			});
+			expect(calls).toHaveLength(1);
+			expect(calls[0].url).toBe(`${NOTION_API}pages/${pageUuid}`);
+			expect(calls[0].init?.method).toBe(method);
+			const headers = new Headers(calls[0].init?.headers);
+			expect(headers.get("Authorization")).toBe("Bearer ntn_test");
+			expect(headers.get("Notion-Version")).toBe(NOTION_VERSION);
+			expect(headers.get("Content-Type")).toBe("application/json");
+			expect(calls[0].init?.body).toBe(
+				body === undefined ? undefined : JSON.stringify(body),
+			);
+		},
+	);
 
 	it("Notion のエラーオブジェクトは status と code を持つ NotionApiError にする", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});

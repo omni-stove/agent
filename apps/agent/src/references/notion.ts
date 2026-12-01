@@ -203,7 +203,6 @@ export class NotionReferenceReader implements SourceReader {
 		} while (cursor !== null);
 		return blocks;
 	}
-
 }
 
 /**
