@@ -570,7 +570,10 @@ function blockNodes(block: MarkdownBlock): NotionBlockNode[] {
 	}
 }
 
-function listItemNode(item: MarkdownListItem, ordered: boolean): NotionBlockNode {
+function listItemNode(
+	item: MarkdownListItem,
+	ordered: boolean,
+): NotionBlockNode {
 	if (item.checked !== null) {
 		return textWithChildren(
 			"to_do",

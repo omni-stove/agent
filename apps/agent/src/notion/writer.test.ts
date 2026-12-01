@@ -64,7 +64,7 @@ function appended(parent: string) {
 	let n = 0;
 	return (body: Record<string, unknown> | undefined) => ({
 		object: "list",
-		results: (body?.children as unknown[]).map(() => ({
+		results: ((body?.children ?? []) as unknown[]).map(() => ({
 			object: "block",
 			id: `${parent}-${++n}`,
 		})),
@@ -317,7 +317,7 @@ describe("NotionApiPageWriter", () => {
 			`${long}\n\n**${"い".repeat(2001)}**\n\n\`\`\`\n${emoji}\n\`\`\``,
 		);
 
-		const [plain, bold, code] = calls[1].body?.children as {
+		const [plain, bold, code] = (calls[1].body?.children ?? []) as {
 			type: string;
 			[key: string]: unknown;
 		}[];
@@ -358,9 +358,9 @@ describe("NotionApiPageWriter", () => {
 		const children = calls[1].body?.children as {
 			paragraph: { rich_text: unknown[] };
 		}[];
-		expect(children.map((block) => block.paragraph.rich_text.length)).toEqual(
-			[100, 19],
-		);
+		expect(children.map((block) => block.paragraph.rich_text.length)).toEqual([
+			100, 19,
+		]);
 	});
 
 	describe("エラー", () => {

@@ -72,8 +72,7 @@ export function createNotionPageTool(deps: {
 			if (title === "") {
 				throw new ToolError("ページのタイトルが空です");
 			}
-			const markdown =
-				typeof input.markdown === "string" ? input.markdown : "";
+			const markdown = typeof input.markdown === "string" ? input.markdown : "";
 			const actor = await checkRegistered(deps.users, context.user);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);

@@ -72,7 +72,11 @@ describe("create_notion_page", () => {
 		const { tool, routes, context } = setup();
 
 		const output = await tool.run(
-			{ parent_url: ` ${parentUrl} `, title: " 議事録 ", markdown: "# 決定事項" },
+			{
+				parent_url: ` ${parentUrl} `,
+				title: " 議事録 ",
+				markdown: "# 決定事項",
+			},
 			context(),
 		);
 
