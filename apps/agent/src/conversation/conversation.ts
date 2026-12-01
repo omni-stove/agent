@@ -306,8 +306,8 @@ export interface ToolCallRecord {
 /** The outcome of a turn. */
 export interface ConversationReply {
 	/**
-	 * The text to post to the thread; `null` if the model had nothing to say, or if the turn only listed the pull
-	 * requests, whose card is the whole answer (see {@link answeredByCard}).
+	 * The text to post to the thread: each tool's `reply`, then the model's own text (see {@link turnText});
+	 * `null` when neither has anything to say.
 	 */
 	text: string | null;
 	/**
@@ -704,6 +704,7 @@ export class Conversation {
 		let withFiles = attachments !== null && attachments.blocks.length > 0;
 		const toolCalls: ToolCallRecord[] = [];
 		const earlierCalls = new Map<string, ToolCallRecord>();
+		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
 		const usage = new Map<string, ModelTokens>();
@@ -759,7 +760,7 @@ export class Conversation {
 					block.type === "tool_use",
 			);
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
-				return done(answeredByCard(toolCalls) ? null : replyText(response));
+				return done(turnText(replyText(response), toolCalls, answered));
 			}
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
@@ -773,6 +774,9 @@ export class Conversation {
 					const ran = await callTool(registry, use, context);
 					call = ran.call;
 					earlierCalls.set(key, call);
+					if (ran.posts.length > 0 || replyOf(call) !== null) {
+						answered.add(call);
+					}
 					if (ran.ephemeral !== null) {
 						ephemerals.push(ran.ephemeral);
 					}
@@ -780,6 +784,9 @@ export class Conversation {
 				} else {
 					console.warn(`tool ${use.name} was called again with the same input`);
 					call = { ...earlier, repeated: true };
+					if (answered.has(earlier)) {
+						answered.add(call);
+					}
 				}
 				toolCalls.push(call);
 				results.push({
@@ -903,10 +910,7 @@ function replyAfterTools(
 	if (ran.length === 0) {
 		return fallback;
 	}
-	const replies = done.flatMap((call) => {
-		const output = call.output as { reply?: unknown } | null;
-		return typeof output?.reply === "string" ? [output.reply] : [];
-	});
+	const replies = done.flatMap((call) => replyOf(call) ?? []);
 	const notes =
 		done.length === 0
 			? [fallback]
@@ -940,16 +944,36 @@ function addUsage(
 }
 
 /**
- * Returns whether the turn's only tool was `list_pull_requests` and it posted its card. The card already shows
- * every pull request, where it stands and the 「修正をやり直す」 buttons, so the model's reply could only say the
- * same again; the turn then posts the card alone.
+ * Builds the text a turn posts once the model stops: each tool's `reply`, in the order the tools ran, then
+ * `modelText`. The model's text is dropped when every call answered with a `reply` or `posts`, since they
+ * already say what the turn did.
+ *
+ * @param answered The calls whose output carried a `reply` or `posts`.
+ * @returns `null` when there is nothing to post.
  */
-function answeredByCard(calls: readonly ToolCallRecord[]): boolean {
-	return (
-		calls.length > 0 &&
-		calls.every((call) => call.name === "list_pull_requests") &&
-		calls.some((call) => call.error === null && call.repeated !== true)
+function turnText(
+	modelText: string | null,
+	calls: readonly ToolCallRecord[],
+	answered: WeakSet<ToolCallRecord>,
+): string | null {
+	const replies = calls.flatMap((call) =>
+		call.repeated === true ? [] : (replyOf(call) ?? []),
 	);
+	const byTools = calls.length > 0 && calls.every((call) => answered.has(call));
+	const parts =
+		byTools || modelText === null ? replies : [...replies, modelText];
+	return parts.length === 0 ? null : parts.join("\n\n");
+}
+
+/** Returns the `reply` of a call that succeeded, or `null` when it has none. */
+function replyOf(call: ToolCallRecord): string | null {
+	if (call.error !== null) {
+		return null;
+	}
+	const output = call.output as { reply?: unknown } | null;
+	return typeof output?.reply === "string" && output.reply.trim() !== ""
+		? output.reply
+		: null;
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {

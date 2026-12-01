@@ -42,7 +42,7 @@ const JUDGE_SYSTEM = `You review documents that an assistant wrote from a user's
 
 2. Points: for each numbered point, whether the documents carry it. Paraphrase is fine; the numbers and names in the point must be the same. A point carried with a different number or name is missing. Give, in Japanese, the words of the documents that carry it, or why it is missing.
 
-Judge only from the posts and the documents; you know nothing else about the user's work. Be strict about facts and lenient about wording.`;
+Judge only from the posts and the documents.`;
 
 const VERDICT_SCHEMA = {
 	type: "object",

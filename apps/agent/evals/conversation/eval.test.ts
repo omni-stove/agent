@@ -387,17 +387,15 @@ describe("scoreTurn", () => {
 		).toBe(true);
 	});
 
-	it("search_hotels が見つけた宿の一覧は行数を問わず、見つからなければ 3 行までにする", () => {
+	it("search_hotels が候補の場所を返しただけの返信は 3 行までにする", () => {
 		const text = "あ\nい\nう\nえ";
-		const score = (output: unknown) =>
+		const output = { status: "ask_place", candidates: [] };
+		expect(
 			scoreTurn(
 				{ calls: [{ name: "search_hotels" }] },
 				{ text, toolCalls: [call("search_hotels", {}, { output })], reasons },
-			).failures;
-		expect(score({ status: "found", hotels: [] })).toEqual([]);
-		expect(score({ status: "ask_place", candidates: [] })).toEqual([
-			"返信が 4 行ある（3 行まで）",
-		]);
+			).failures,
+		).toEqual(["返信が 4 行ある（3 行まで）"]);
 	});
 
 	it("理由は一字一句含むことを求める", () => {

@@ -61,8 +61,9 @@ export interface FoundHotel {
 /**
  * What `search_hotels` returns to the model.
  *
- * - `found`: the hotels with a vacancy (possibly none). `total_hotels` counts every hotel Rakuten found, beyond
- *   those listed. `credit` is to be posted with the results, as Rakuten's terms require.
+ * - `found`: the hotels with a vacancy (possibly none). `reply` lists the first {@link LISTED_HOTELS} with their
+ *   cheapest plan and ends with Rakuten's credit, as its terms require. `total_hotels` counts every hotel Rakuten
+ *   found, beyond those in `hotels`.
  * - `ask_place`: `place` did not name one searchable area. `reason` is `no_match` (no area has that name),
  *   `ambiguous` (several do) or `too_broad` (the area is split further); `candidates` are paths to send back as
  *   `place` once the user has chosen.
@@ -70,10 +71,10 @@ export interface FoundHotel {
 export type SearchHotelsOutput =
 	| {
 			status: "found";
+			reply: string;
 			area: string | null;
 			hotels: FoundHotel[];
 			total_hotels: number;
-			credit: string;
 	  }
 	| {
 			status: "ask_place";
@@ -86,6 +87,7 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOTELS = 10;
+const LISTED_HOTELS = 5;
 const PLANS_PER_HOTEL = 5;
 const MAX_CANDIDATES = 20;
 const MAX_ROOMS = 10;
@@ -111,12 +113,10 @@ export function searchHotelsTool(deps: {
 		name: "search_hotels",
 		description: [
 			"Look up hotels in Japan with a vacancy on Rakuten Travel (楽天トラベル) for check-in and check-out dates,",
-			"a number of adults and rooms, and a place, when the user asks for somewhere to stay. It books nothing:",
-			"give the user each plan's `booking_url` to book it themselves. Give the place either as `place` (a place",
-			"name) or as `latitude` and `longitude` with `radius_km`, never both. Ask for what is missing (the dates, the",
-			"number of people, the place) instead of guessing. If `status` is `ask_place`, show the user `candidates`",
-			"and ask which one they mean, then call again with the chosen one as `place` exactly as written. When you",
-			"post the results, end the post with `credit` as it is.",
+			"a number of adults and rooms, and a place. It books nothing: the user books on the plan's `booking_url`.",
+			"Give the place either as `place` or as `latitude` and `longitude` with `radius_km`. When `status` is",
+			"`ask_place`, show the user `candidates`, ask which one they mean, and call again with it as `place`",
+			"exactly as written.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -144,7 +144,7 @@ export function searchHotelsTool(deps: {
 				place: {
 					type: "string",
 					description:
-						"A place name in Japanese (a prefecture, a city, a district, a station area such as 新宿), or one of the `candidates` a previous call returned.",
+						"A place name in Japanese (a prefecture, a city, a district, a station area), or one of the `candidates` a previous call returned.",
 				},
 				latitude: {
 					type: "number",
@@ -265,13 +265,36 @@ function found(
 	result: VacantHotelResult,
 	area: string | null,
 ): SearchHotelsOutput {
+	const hotels = result.hotels.map(foundHotel);
 	return {
 		status: "found",
+		reply: hotelsReply(hotels),
 		area,
-		hotels: result.hotels.map(foundHotel),
+		hotels,
 		total_hotels: Math.max(result.recordCount, result.hotels.length),
-		credit: RAKUTEN_CREDIT,
 	};
+}
+
+/** Lists the first {@link LISTED_HOTELS} of `hotels`, each with its cheapest plan, and Rakuten's credit. */
+function hotelsReply(hotels: readonly FoundHotel[]): string {
+	const lines = hotels.slice(0, LISTED_HOTELS).flatMap((hotel) => {
+		const plan = hotel.plans[0];
+		if (plan === undefined) {
+			return [];
+		}
+		const price =
+			plan.total_yen === null
+				? "料金は予約ページで"
+				: `合計 ${plan.total_yen.toLocaleString("ja-JP")}円`;
+		return [
+			`- **${hotel.name}** ${plan.name}（${plan.meals}）${price} [予約ページ](${plan.booking_url})`,
+		];
+	});
+	const body =
+		lines.length === 0
+			? "空室のある宿は見つかりませんでした。日程・場所・予算を変えて探せます"
+			: lines.join("\n");
+	return `${body}\n${RAKUTEN_CREDIT}`;
 }
 
 function foundHotel(hotel: VacantHotel): FoundHotel {

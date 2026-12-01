@@ -38,6 +38,7 @@ describe("answer_question", () => {
 			context(),
 		);
 		expect(output).toEqual({
+			reply: "「並べて残す（設定から隠す）」と記録しました（残りの質問 1 件）",
 			recorded: "並べて残す（設定から隠す）",
 			remaining: 1,
 			replanned: false,
@@ -57,6 +58,7 @@ describe("answer_question", () => {
 			context(),
 		);
 		expect(output).toEqual({
+			reply: "「Teams に送る」と記録しました。回答がそろったので計画し直します",
 			recorded: "Teams に送る",
 			remaining: 0,
 			replanned: true,

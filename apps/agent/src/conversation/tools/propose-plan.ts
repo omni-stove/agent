@@ -117,14 +117,10 @@ export function proposePlanTool(deps: {
 		name: "propose_plan",
 		description: [
 			"File the user's request to change the channel's repository as a parent issue and start the planner on it.",
-			"Call it when the posts say what to build, change or fix; when they leave that to you, ask what to build",
-			"instead. The issue body is the user's posts as written, so pass only a short title. Set delegate_all to",
-			"true only when the user explicitly leaves every decision to the agent (e.g. 「全部任せて」「判断はお任せ」).",
-			"Put every link the user gives as material for the request (a Slack thread, a Notion page or database, a",
-			"Google Docs, Sheets, Slides or Drive file, a Figma frame, or a Sentry issue) in reference_urls, and the numbers of the files in <files>",
-			"that bear on it in reference_files; they are read before the issue is filed.",
-			"While other threads have recent requests on the repository, it files nothing and returns them as",
-			"`related` (filed: false), with where each stands. Once filed (filed: true), post `reply` as it is.",
+			"Call it when the posts say what to build, change or fix; when they leave that to you, ask what to build.",
+			"Set delegate_all to true only when the user explicitly leaves every decision to the agent. Pass every link",
+			"and file the user gives as material for the request. While other threads have recent requests on the",
+			"repository, it files nothing and returns them as `related` (filed: false), with where each stands.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -154,7 +150,7 @@ export function proposePlanTool(deps: {
 				related_checked: {
 					type: "boolean",
 					description:
-						"Whether the requests an earlier call returned in `related` were already weighed, so the request is filed without looking for them again.",
+						"Whether the requests an earlier call returned in `related` were already weighed.",
 				},
 				related_issue_urls: {
 					type: "array",

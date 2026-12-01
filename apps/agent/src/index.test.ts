@@ -1024,7 +1024,7 @@ describe("Slack のスレッドから起票まで", () => {
 		await t.say(ALICE, "古い画面はひと月くらい残してから消してほしい");
 		await t.slack.settled();
 		expect(texts(t.slack.outbound).at(-1)).toBe(
-			"古い画面は1か月残してから消す、で進めます",
+			"「古い画面は1か月残してから消す」と記録しました（残りの質問 1 件）",
 		);
 		const redrawn = currentCard(t.slack.outbound);
 		expect(redrawn.messageId).toBe(posted.messageId);

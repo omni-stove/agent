@@ -61,6 +61,7 @@ describe("pause_reminders", () => {
 		const { pause, store, requestId, scheduled } = setup();
 		const output = await pause.run({ action: "pause" }, context());
 		expect(output).toEqual({
+			reply: "依頼 omni-stove/agent#42 のリマインダーを止めました",
 			state: "stopped",
 			request: "omni-stove/agent#42",
 			until: null,
@@ -75,6 +76,8 @@ describe("pause_reminders", () => {
 		const input = { action: "pause", until: "2026-12-05" } as const;
 		const output = await pause.run(input, context());
 		expect(output).toEqual({
+			reply:
+				"依頼 omni-stove/agent#42 のリマインダーを 2026年12月7日(月) 9:00 まで止めました",
 			state: "postponed",
 			request: "omni-stove/agent#42",
 			until: "2026年12月7日(月) 9:00",
@@ -143,6 +146,7 @@ describe("hand_over_request", () => {
 		const { handOver, store, requestId, calls } = setup("filed");
 		const output = await handOver.run({ user_id: "<@U2|bob>" }, context());
 		expect(output).toEqual({
+			reply: "依頼 omni-stove/agent#42 を <@U2> に引き継ぎました",
 			request: "omni-stove/agent#42",
 			previous_user_id: "U1",
 			user_id: "U2",

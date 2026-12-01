@@ -57,11 +57,9 @@ export function amendIssueTool(deps: {
 	return {
 		name: "amend_issue",
 		description: [
-			"Correct an issue the agent already filed, of this thread's request or of any other thread's, by appending",
-			"the correction to its body. Call it when the user says an existing issue is wrong (its premise, steps or",
-			"scope) and points at it by link or number (e.g. 「#136 の前提が違う」), instead of filing a new request.",
-			"Put what is wrong and what is right in correction, as a concise, self-contained statement in the user's",
-			"language. After it succeeds, post `reply` as it is.",
+			"Correct an issue already filed, of this thread's request or of another thread's, by appending the",
+			"correction to its body. Write in correction what is wrong and what is right, self-contained, in the user's",
+			"language.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -74,7 +72,7 @@ export function amendIssueTool(deps: {
 				},
 				issue_number: {
 					type: "integer",
-					description: "The issue's number, e.g. 136 for #136.",
+					description: "The issue's number.",
 				},
 				correction: {
 					type: "string",

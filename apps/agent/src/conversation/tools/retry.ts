@@ -66,12 +66,9 @@ export function retryTool(deps: {
 		name: "retry",
 		description: [
 			"Start the issue worker again on one issue of this thread's request: a child issue, or the parent issue",
-			"when the request has no children. Call it when the user asks to redo or re-run an issue (e.g.",
-			"「#12 をやり直して」「権限を直したのでもう一度動かして」). Put what the user wants done differently in",
-			"instruction, as a concise, self-contained statement in the user's language; it is commented on the issue",
-			"and its open pull request for the worker to read. Set instruction to null when the user only asks to run",
-			"it again. If you do not know which issue is meant, call read_tree first. After it succeeds, post `reply`",
-			"as it is.",
+			"when the request has no children. Write in instruction what the user wants done differently,",
+			"self-contained, in the user's language; it is commented on the issue and its open pull request for the",
+			"worker. Set it to null when the user only asks to run it again.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -80,7 +77,7 @@ export function retryTool(deps: {
 				issue_number: {
 					type: "integer",
 					description:
-						"The number of the issue to retry, e.g. 12 for #12, as listed by read_tree.",
+						"The number of the issue to retry, as listed by read_tree.",
 				},
 				instruction: {
 					type: ["string", "null"],

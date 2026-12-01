@@ -220,7 +220,6 @@ describe("予約の tool の定義", () => {
 		]);
 		const prepare = definitions[1];
 		expect(prepare?.description).toContain("It does NOT book");
-		expect(prepare?.description).toContain("never take");
 	});
 });
 

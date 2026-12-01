@@ -32,6 +32,8 @@ export interface PauseRemindersInput {
 
 /** What `pause_reminders` returns to the model. */
 export interface PauseRemindersOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	/**
 	 * - `stopped`: no reminders until the pause is lifted.
 	 * - `postponed`: none until `until`, then one reminder, then the planned ones again.
@@ -66,11 +68,9 @@ export function pauseRemindersTool(deps: {
 	return {
 		name: "pause_reminders",
 		description: [
-			"Stop, postpone or restart the reminders the agent posts about a request's unanswered questions and",
-			"decisions. Call it with action `pause` and no `until` when the posts ask to stop the reminders",
-			"(「リマインダーを止めて」), with action `pause` and `until` when they ask to hold them until a date",
-			"(「来週まで待って」: the date the reminders should come back), and with action `resume` when they ask to",
-			"restart them. After it succeeds, say in one line what was done, with `until` when it is set.",
+			"Stop, postpone or restart the reminders about a request's unanswered questions and decisions. Use action",
+			"`pause` without `until` to stop them, `pause` with `until` to hold them until the date they should come",
+			"back, and `resume` to restart them.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -79,7 +79,7 @@ export function pauseRemindersTool(deps: {
 				until: {
 					type: "string",
 					description:
-						"Only with `pause`, when the posts give an end: YYYY-MM-DD (the reminder comes at 9:00 JST) or YYYY-MM-DDTHH:MM in JST.",
+						"Only with `pause`, when the posts give an end: YYYY-MM-DD or YYYY-MM-DDTHH:MM in JST.",
 				},
 				issue_number: ISSUE_NUMBER_PROPERTY,
 			},
@@ -102,7 +102,12 @@ export function pauseRemindersTool(deps: {
 						`${requestLabel(request)}のリマインダーは止まっていません`,
 					);
 				}
-				return { state: "resumed", request: name, until: null };
+				return {
+					reply: `${requestLabel(request)}のリマインダーを再開しました`,
+					state: "resumed",
+					request: name,
+					until: null,
+				};
 			}
 			if (input.action !== "pause") {
 				throw new ToolError(
@@ -116,7 +121,12 @@ export function pauseRemindersTool(deps: {
 				(typeof text === "string" && text.trim() === "")
 			) {
 				paused(deps.store.pauseReminders(request.id, null), request.id);
-				return { state: "stopped", request: name, until: null };
+				return {
+					reply: `${requestLabel(request)}のリマインダーを止めました`,
+					state: "stopped",
+					request: name,
+					until: null,
+				};
 			}
 			const given = typeof text === "string" ? parseJstTime(text) : null;
 			if (given === null) {
@@ -133,7 +143,12 @@ export function pauseRemindersTool(deps: {
 			const reminder = postponedReminder(request.id, until);
 			await deps.schedule(reminder.at, reminder.target);
 			paused(deps.store.pauseReminders(request.id, until), request.id);
-			return { state: "postponed", request: name, until: jstLabel(until) };
+			return {
+				reply: `${requestLabel(request)}のリマインダーを ${jstLabel(until)} まで止めました`,
+				state: "postponed",
+				request: name,
+				until: jstLabel(until),
+			};
 		},
 	};
 }

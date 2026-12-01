@@ -64,8 +64,7 @@ describe("create_notion_page", () => {
 				required: ["parent_url", "title", "markdown"],
 			},
 		});
-		expect(definition.description).toContain("do not call it");
-		expect(definition.description).toContain("cannot edit");
+		expect(definition.description).toContain("without one, ask for it");
 	});
 
 	it("ページを作り、タイトルとリンクを返信にする", async () => {

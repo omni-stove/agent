@@ -48,10 +48,9 @@ export function submitBookingCodeTool(
 	return {
 		name: "submit_booking_code",
 		description: [
-			"Send the booking site the confirmation code (SMS or email) that the user who asked for a booking replied",
-			"in the thread, when a booking card asks for one. Pass the code exactly as they wrote it. Omit",
-			"`booking_id` unless they have more than one booking waiting for a code. After it returns, post `reply`",
-			"as it is.",
+			"Send the booking site the confirmation code that the user who asked for a booking replied",
+			"in the thread. Pass the code exactly as they wrote it. Omit `booking_id` unless they have more than one",
+			"booking waiting for a code.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

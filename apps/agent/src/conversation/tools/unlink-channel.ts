@@ -13,6 +13,8 @@ export type UnlinkChannelInput = Record<string, never>;
 
 /** What `unlink_channel` returns to the model. */
 export interface UnlinkChannelOutput {
+	/** The line to post to the thread. */
+	reply: string;
 	pull_request_url: string;
 	/** The repo the channel is bound to until the pull request is merged and deployed. */
 	previous_repo: RepoName;
@@ -34,10 +36,8 @@ export function unlinkChannelTool(deps: {
 	return {
 		name: "unlink_channel",
 		description: [
-			"Open a pull request that removes this channel's binding to its GitHub repository, so that requests in",
-			"this channel are no longer filed. Call it only when the posts ask to unbind this channel; to bind it to",
-			"another repository, use link_channel instead. After it succeeds, say in one line that the pull request",
-			"was opened, with its link, and that it takes effect once merged and deployed.",
+			"Open a pull request that removes this channel's binding to its GitHub repository. Call it only when the",
+			"posts ask to unbind this channel.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -52,7 +52,11 @@ export function unlinkChannelTool(deps: {
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}
-			return { pull_request_url: outcome.url, previous_repo: outcome.previous };
+			return {
+				reply: `このチャンネルと ${outcome.previous} の紐付けを外す PR を開きました。merge してデプロイされると有効になります: ${outcome.url}`,
+				pull_request_url: outcome.url,
+				previous_repo: outcome.previous,
+			};
 		},
 	};
 }

@@ -318,6 +318,7 @@ describe("requestChannelBinding", () => {
 			ok: true,
 			url: "https://github.com/omni-stove/agent/pull/42",
 			number: 42,
+			repo: "acme/web",
 			previous: null,
 		});
 		expect(reads).toEqual([

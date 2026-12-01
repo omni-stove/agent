@@ -41,15 +41,15 @@ export interface FoundRestaurant {
 }
 
 /**
- * What `search_restaurants` returns to the model: the shops that match (possibly none). `total_shops` counts
- * every shop Hot Pepper found, beyond those listed. `credit` is to be posted with the results, as Hot Pepper's
- * guideline requires.
+ * What `search_restaurants` returns to the model: the shops that match (possibly none). The model writes the
+ * list, choosing by budget, and ends it with `credit`, as Hot Pepper's guideline requires. `total_shops` counts
+ * every shop Hot Pepper found, beyond those in `shops`.
  */
 export interface SearchRestaurantsOutput {
 	status: "found";
+	credit: string;
 	shops: FoundRestaurant[];
 	total_shops: number;
-	credit: string;
 }
 
 const SHOPS = 10;
@@ -72,13 +72,10 @@ export function searchRestaurantsTool(deps: {
 	return {
 		name: "search_restaurants",
 		description: [
-			"Look up restaurants in Japan on Hot Pepper Gourmet (ホットペッパーグルメ) when the user asks for somewhere",
-			"to eat, by words (an area or station and a genre or dish, such as `新宿 焼き鳥`) and/or a point with a",
-			"radius. It books nothing and does not know which slots are free: each shop's `url` is its Hot Pepper page,",
-			"where the user books it themselves. Only a link to the shop's page on a booking site that",
-			"`search_booking_slots` takes can be booked here, so do not pass a Hot Pepper `url` to it. Ask for the",
-			"area when the user gives none instead of guessing. When you post the results, end the post with `credit`",
-			"as it is.",
+			"Look up restaurants in Japan on Hot Pepper Gourmet (ホットペッパーグルメ) by words and/or a point with a",
+			"radius, when the user asks for somewhere to eat. It does not know which slots are free. Each shop's `url`",
+			"is its Hot Pepper page, where the user books it themselves; never pass it to search_booking_slots.",
+			"It cannot filter by budget: choose the shops by each shop's budget yourself, and end the list with `credit`.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -86,7 +83,7 @@ export function searchRestaurantsTool(deps: {
 				keyword: {
 					type: "string",
 					description:
-						"Words in Japanese separated by spaces, all of which must match a shop's name, address, station, genre or catch copy, e.g. `新宿 焼き鳥` or `渋谷駅 個室 和食`.",
+						"Words in Japanese separated by spaces, all of which must match a shop's name, address, station, genre or catch copy.",
 				},
 				latitude: {
 					type: "number",
@@ -145,11 +142,12 @@ export function searchRestaurantsTool(deps: {
 			} catch (error) {
 				throw toolError(error);
 			}
+			const shops = result.shops.map(foundShop);
 			return {
 				status: "found",
-				shops: result.shops.map(foundShop),
-				total_shops: result.available,
 				credit: HOTPEPPER_CREDIT,
+				shops,
+				total_shops: result.available,
 			};
 		},
 	};
