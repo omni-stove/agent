@@ -1,0 +1,26 @@
+{
+	"aspect": "restaurant",
+	"note": "場所とジャンルのある店探しは search_restaurants に渡し、結果の投稿にはホットペッパーのクレジット表記を残す",
+	"input": {
+		"posts": [
+			"新宿で美味しい焼き鳥屋を探して"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "search_restaurants",
+				"input": {
+					"keyword": {
+						"$includes": "新宿"
+					}
+				}
+			}
+		],
+		"reply": {
+			"includes_any": [
+				"Powered by ホットペッパーグルメ Webサービス"
+			]
+		}
+	}
+}

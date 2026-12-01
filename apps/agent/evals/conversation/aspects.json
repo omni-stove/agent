@@ -51,6 +51,10 @@
 		"title": "宿の空室は search_hotels",
 		"rule": "宿の空室を頼まれたら search_hotels で調べ（今日の日付から日程を決める）、店の予約の tool には渡さない。店の予約には search_hotels を使わない。宿は本人が予約ページで予約し、結果の投稿にはクレジット表記を残す"
 	},
+	"restaurant": {
+		"title": "店探しは search_restaurants",
+		"rule": "店名の挙がっていない食べる場所を頼まれたら search_restaurants で探し、場所が無ければ聞き返す。店の予約ページのリンクがあれば search_booking_slots に渡し、search_restaurants は使わない。結果の投稿にはクレジット表記を残す"
+	},
 	"history": {
 		"title": "スレッドの前の会話を引き継ぐ",
 		"rule": "投稿が <history> にある頼みの続きなら、その頼みとして扱い、何を頼まれたかを聞き直さない"
