@@ -325,6 +325,9 @@ export class BookingDesk {
 			}
 			result = { kind: "ok", booking: known, screenshot: null };
 		}
+		if (result.kind === "unchanged" && result.booking.status === "cancelled") {
+			result = { kind: "ok", booking: result.booking, screenshot: null };
+		}
 		switch (result.kind) {
 			case "ok": {
 				const cancelled = this.#store.settle(id, {
@@ -343,6 +346,14 @@ export class BookingDesk {
 					booking: this.#store.restoreBooked(id),
 					reason: `予約サイトでの取り消しは手で続ける必要があります（${HANDOFF_REASON_TEXT[result.reason]}）`,
 					url: result.url,
+				};
+			case "unchanged":
+				return {
+					kind: "kept",
+					booking: this.#store.restoreBooked(id),
+					reason:
+						"予約サイトで別の操作が進んでいるため取り消せませんでした。少し待ってからもう一度取り消してください",
+					url: null,
 				};
 			case "failed":
 				return {

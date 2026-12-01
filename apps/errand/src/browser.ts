@@ -1,8 +1,8 @@
-import { connect, launch } from "@cloudflare/playwright";
+import { type BrowserWorker, connect, launch } from "@cloudflare/playwright";
 import type { SitePage } from "./sites/types";
 
 /** The `BROWSER` (Browser Run) binding, as `@cloudflare/playwright` takes it. */
-export type BrowserRunBinding = Parameters<typeof launch>[0];
+export type BrowserRunBinding = BrowserWorker;
 
 /**
  * A Browser Run session with the one tab errand works in. `playwrightBrowsers` gives one; tests give a fake.
