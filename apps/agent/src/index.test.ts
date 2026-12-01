@@ -2065,6 +2065,56 @@ describe("Slack の受け口", () => {
 	});
 });
 
+describe("POST /webhooks/:platform の振り分け", () => {
+	it.each(["unknown", "teams", "discord"])(
+		"表に無い %s は 404 を返し、Agent に渡さない",
+		async (name) => {
+			const t = setup([], {
+				TEAMS_APP_ID: "app",
+				TEAMS_APP_PASSWORD: "password",
+				TEAMS_APP_TENANT_ID: "tenant",
+				TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
+				DISCORD_BOT_TOKEN: "token",
+				DISCORD_PUBLIC_KEY: "key",
+				DISCORD_APPLICATION_ID: "app",
+				DISCORD_GUILD_ID: "guild",
+			});
+			const forwarded = vi.spyOn(t.slack, "fetch");
+			const res = await t.app.request(
+				`https://agent.example.com/webhooks/${name}`,
+				{ method: "POST", body: "{}" },
+				t.env,
+			);
+			expect(res.status).toBe(404);
+			expect(forwarded).not.toHaveBeenCalled();
+		},
+	);
+
+	it("SLACK_BOT_TOKEN が無ければ、署名が正しくても 500 を返して Agent に渡さない", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup([], { SLACK_BOT_TOKEN: undefined });
+		const forwarded = vi.spyOn(t.slack, "fetch");
+		const res = await t.slackRequest(
+			JSON.stringify({ type: "url_verification", challenge: "abc123" }),
+			"application/json",
+		);
+		expect(res.status).toBe(500);
+		expect(forwarded).not.toHaveBeenCalled();
+	});
+
+	it("事前検証を通った要求は、/webhooks/slack のパスのまま Agent に渡す", async () => {
+		const t = setup([]);
+		const forwarded = vi.spyOn(t.slack, "fetch");
+		const res = await t.slackRequest(
+			JSON.stringify({ type: "url_verification", challenge: "abc123" }),
+			"application/json",
+		);
+		expect(res.status).toBe(200);
+		const request = forwarded.mock.calls[0]?.[0];
+		expect(new URL(request?.url ?? "").pathname).toBe("/webhooks/slack");
+	});
+});
+
 describe("GET /", () => {
 	it("secret がそろっていれば agent の状態を 200 で返す", async () => {
 		const t = setup([]);
@@ -2085,6 +2135,31 @@ describe("GET /", () => {
 		expect(await res.json()).toMatchObject({
 			ready: false,
 			missing_secrets: ["ANTHROPIC_API_KEY", "GITHUB_WEBHOOK_SECRET"],
+		});
+	});
+
+	it("secret のそろったプラットフォームが無ければ 503 を返す", async () => {
+		const t = setup([], {
+			SLACK_BOT_TOKEN: undefined,
+			SLACK_SIGNING_SECRET: undefined,
+		});
+		const res = await t.app.request("/", {}, t.env);
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({
+			ready: false,
+			platforms: [],
+			missing_secrets: [],
+		});
+	});
+
+	it("一部の secret だけが設定されたプラットフォームがあれば、足りない名前を挙げて 503 を返す", async () => {
+		const t = setup([], { SLACK_SIGNING_SECRET: " " });
+		const res = await t.app.request("/", {}, t.env);
+		expect(res.status).toBe(503);
+		expect(await res.json()).toMatchObject({
+			ready: false,
+			platforms: [],
+			missing_secrets: ["SLACK_SIGNING_SECRET"],
 		});
 	});
 

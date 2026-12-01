@@ -1,14 +1,12 @@
+import { platformSetup } from "./chat/platforms";
 import type { Env, Platform } from "./types";
-import { PLATFORMS } from "./users/registry";
 
 /**
  * The secrets without which some route cannot work. `INITIAL_USERS` is left out: it is legitimately empty
  * once users have been registered from chat. The Notion and Google secrets are left out too: without them only
- * those sources cannot be read.
+ * those sources cannot be read. The chat platforms' secrets are checked per platform (see {@link agentStatus}).
  */
 const REQUIRED_SECRETS = [
-	"SLACK_BOT_TOKEN",
-	"SLACK_SIGNING_SECRET",
 	"ANTHROPIC_API_KEY",
 	"AGENT_GH_APP_ID",
 	"AGENT_GH_APP_PRIVATE_KEY",
@@ -21,10 +19,17 @@ const REQUIRED_SECRETS = [
 export interface AgentStatus {
 	/** The ingress Agent's instance name. */
 	agent: string;
-	/** Every required secret is set. */
+	/**
+	 * Every required secret is set, at least one chat platform has all of its secrets set, and none has only some
+	 * of them.
+	 */
 	ready: boolean;
+	/** The chat platforms whose secrets are all set: those the agent talks on. */
 	platforms: Platform[];
-	/** The names (never the values) of the required secrets that are unset. */
+	/**
+	 * The names (never the values) of the secrets that keep the agent from being ready: the required ones that are
+	 * unset, and those left unset of a platform that has some of its secrets set.
+	 */
 	missing_secrets: string[];
 }
 
@@ -34,14 +39,18 @@ export interface AgentStatus {
  * @param agent The Agent's instance name.
  */
 export function agentStatus(agent: string, env: Env): AgentStatus {
-	const missing = REQUIRED_SECRETS.filter((name) => {
+	const missing: string[] = REQUIRED_SECRETS.filter((name) => {
 		const value: unknown = env[name];
 		return typeof value !== "string" || value.trim() === "";
 	});
+	const { configured, partial } = platformSetup(env);
+	for (const platform of partial) {
+		missing.push(...platform.missing);
+	}
 	return {
 		agent,
-		ready: missing.length === 0,
-		platforms: [...PLATFORMS],
+		ready: missing.length === 0 && configured.length > 0,
+		platforms: configured,
 		missing_secrets: missing,
 	};
 }

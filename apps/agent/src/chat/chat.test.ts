@@ -101,8 +101,11 @@ describe("parseThreadId", () => {
 	});
 
 	const unreadable = [
-		"teams:C0DEV:1",
+		"teams:19:abc@thread.tacv2:1",
+		"unknown:C0DEV:1",
+		"C0DEV:1700000000.000100",
 		"slack:C0DEV",
+		"slack:C0DEV:",
 		"slack::1700000000.000100",
 	];
 	it.each(unreadable)("%s は読めない", (threadId) => {
@@ -112,11 +115,17 @@ describe("parseThreadId", () => {
 
 describe("stripLeadingMention", () => {
 	it("先頭のメンションだけを外し、後のメンションは残す", () => {
-		expect(stripLeadingMention("<@U0AGENT> <@U0TARO> を登録して")).toBe(
-			"<@U0TARO> を登録して",
+		expect(
+			stripLeadingMention("slack", "<@U0AGENT> <@U0TARO> を登録して"),
+		).toBe("<@U0TARO> を登録して");
+		expect(stripLeadingMention("slack", "@agent 直して")).toBe("直して");
+		expect(stripLeadingMention("slack", "直して")).toBe("直して");
+	});
+
+	it("表に無いプラットフォームの投稿はそのまま返す", () => {
+		expect(stripLeadingMention("teams", "<at>agent</at> 直して")).toBe(
+			"<at>agent</at> 直して",
 		);
-		expect(stripLeadingMention("@agent 直して")).toBe("直して");
-		expect(stripLeadingMention("直して")).toBe("直して");
 	});
 });
 
@@ -534,6 +543,33 @@ describe("ChatIngress", () => {
 			Card({ title: "t", children: [] }) as CardElement,
 		);
 		expect(sent).toEqual(["slack:C0DEV:"]);
+	});
+
+	it("スレッド外からの投稿は、スレッド ID のプラットフォームのアダプタに頼み、表に無いものは断る", async () => {
+		const asked: string[] = [];
+		const ingress = new ChatIngress({
+			threads: async () => idleThread,
+			poster: (platform) => {
+				asked.push(platform);
+				return {
+					postMessage: async () => ({ id: "1700000100.000001" }),
+					editMessage: async () => undefined,
+					openDM: async (userId) => `slack:D${userId}:`,
+				};
+			},
+		});
+		await ingress.post(threadId, "リマインダーです");
+		expect(asked).toEqual(["slack"]);
+		await expect(
+			ingress.post("teams:19:abc@thread.tacv2;messageid=1", "届かない"),
+		).rejects.toThrow(/not on a platform the agent talks on/);
+		await expect(
+			ingress.postToChannel(
+				{ platform: "discord", channelId: "123" },
+				Card({ title: "t", children: [] }) as CardElement,
+			),
+		).rejects.toThrow(/not a platform the agent talks on/);
+		expect(asked).toEqual(["slack"]);
 	});
 
 	it("定期照合で見つかった run の終わりはスレッドに渡して返った文を出し、文の知らせはそのまま出す", async () => {

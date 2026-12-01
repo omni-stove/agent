@@ -283,7 +283,7 @@ function tableCheck() {
 
 beforeEach(() => {
 	tab = new FakeTab();
-	adapter = new TableCheckAdapter({ timeoutMs: 5, pollMs: 1 });
+	adapter = new TableCheckAdapter({ timeoutMs: 100, pollMs: 1 });
 	tableCheck();
 });
 

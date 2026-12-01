@@ -1,3 +1,4 @@
+import { chatPlatform, PLATFORMS, parsePlatform } from "../chat/platforms";
 import type {
 	ChatUser,
 	Env,
@@ -7,23 +8,18 @@ import type {
 	UserRegistry,
 } from "../types";
 
-/** The platforms the agent talks on, for validating user input and configuration. */
-export const PLATFORMS: readonly Platform[] = ["slack"];
+export { PLATFORMS, parsePlatform };
 
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-// `:` `=` `,` separate the fields of INITIAL_USERS, so an ID containing them could not be written there.
-const PLATFORM_ID = /^[^\s:=,]+$/;
-const INITIAL_USER_ENTRY = /^([^:=]+):([^:=]+)=([^:=]+)$/;
+// `=` `,` separate the entries of INITIAL_USERS and their login, so an ID containing them could not be written
+// there. Colons are allowed: Teams' IDs have them (`29:…`), and the entry's platform ends at its first colon.
+const PLATFORM_ID = /^[^\s=,]+$/;
+const INITIAL_USER_ENTRY = /^([^:=]+):([^=]+)=([^:=]+)$/;
 // D1 binds at most 100 parameters per statement, and the initial users are seeded by one statement with three
 // parameters each (plus the time), so that seeding stays a single atomic "only if empty" write.
 const MAX_INITIAL_USERS = 33;
 // The same limit of 100 parameters, less the one for the platform.
 const LOGINS_PER_LOOKUP = 99;
-
-/** Returns `value` as a {@link Platform}, or `null` if the agent does not talk on it. */
-export function parsePlatform(value: string): Platform | null {
-	return PLATFORMS.find((platform) => platform === value) ?? null;
-}
 
 /**
  * Normalizes a GitHub login as a user typed it (a leading `@` and surrounding spaces are dropped).
@@ -35,18 +31,15 @@ export function parseGitHubLogin(value: string): string | null {
 	return GITHUB_LOGIN.test(login) ? login : null;
 }
 
-// Slack sends a mention as <@U012AB3CD> or <@U012AB3CD|name>; the model may pass it on as is.
-const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
-
 /**
- * Reads the user ID out of a user as the conversation model passed it to a tool: a mention, an ID with a
- * leading `@`, or the bare ID. Check the result with {@link isPlatformId}.
+ * Reads the user ID out of a user of `platform` as the conversation model passed it to a tool: a mention as the
+ * platform writes it, an ID with a leading `@`, or the bare ID. Check the result with {@link isPlatformId}.
  *
  * @returns The ID, or `""` if `value` is not a string.
  */
-export function mentionedUserId(value: unknown): string {
+export function mentionedUserId(platform: Platform, value: unknown): string {
 	const raw = typeof value === "string" ? value.trim() : "";
-	return MENTION.exec(raw)?.[1] ?? raw.replace(/^@/, "");
+	return chatPlatform(platform)?.mentionedUserId(raw) ?? raw.replace(/^@/, "");
 }
 
 /** Returns whether `value` can be a platform's user or channel ID. */

@@ -74,7 +74,7 @@ export function handOverRequestTool(deps: {
 				throw new ToolError(actor.reason);
 			}
 			const request = requestToActOn(deps.store, input.issue_number);
-			const userId = mentionedUserId(input.user_id);
+			const userId = mentionedUserId(context.user.platform, input.user_id);
 			if (!isPlatformId(userId)) {
 				throw new ToolError(
 					"引き継ぐ相手が分かりませんでした。メンションで指定してください",

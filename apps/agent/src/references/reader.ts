@@ -61,7 +61,7 @@ export function referenceReaderFor(
 ): ReferenceReader {
 	return new SourceReferenceReader([
 		new SlackReferenceReader({
-			botToken: env.SLACK_BOT_TOKEN,
+			botToken: env.SLACK_BOT_TOKEN ?? "",
 			fetch: deps.fetch,
 		}),
 		new NotionReferenceReader({ token: env.NOTION_TOKEN, fetch: deps.fetch }),

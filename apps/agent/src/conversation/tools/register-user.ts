@@ -58,7 +58,7 @@ export function registerUserTool(deps: {
 				actor: context.user,
 				user: {
 					platform: context.user.platform,
-					userId: mentionedUserId(input.user_id),
+					userId: mentionedUserId(context.user.platform, input.user_id),
 				},
 				githubLogin:
 					typeof input.github_login === "string" ? input.github_login : "",
