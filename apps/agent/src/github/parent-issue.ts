@@ -50,6 +50,25 @@ export function parentIssueBody(request: string, threadUrl: string): string {
 	return `${request.trim()}\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 }
 
+/** The line the planner writes into a parent issue's body, above the plan it appends. */
+export const PLANNER_PLAN_MARKER = "<!-- planner-plan -->";
+
+/**
+ * Returns the request part of a parent issue's body: everything above the first {@link PLANNER_PLAN_MARKER},
+ * with the whitespace before the marker reduced to one trailing newline (as {@link parentIssueBody} ends), or
+ * `""` if nothing is above it. A body without the marker is returned as is.
+ *
+ * Use it to rewrite the body without the planner's plan, e.g. before the planner writes a new one.
+ */
+export function withoutPlannerPlan(body: string): string {
+	const marker = body.indexOf(PLANNER_PLAN_MARKER);
+	if (marker === -1) {
+		return body;
+	}
+	const request = body.slice(0, marker).trimEnd();
+	return request === "" ? "" : `${request}\n`;
+}
+
 /**
  * Posts `comment` (the answers, or a follow-up request) on the parent issue and starts the planner again.
  *

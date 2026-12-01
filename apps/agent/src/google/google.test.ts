@@ -601,8 +601,10 @@ describe("D1GoogleCredentials", () => {
 
 	it("登録を外すと紐付けも消える", async () => {
 		await link(alice, "1//refresh-alice");
+		register(bob);
 		const users = new D1UserRegistry({ db: env.DB, initialUsers: [] });
-		expect(await users.unregister(alice)).toBe(true);
+		const input = { user: alice, unregisteredBy: bob };
+		expect(await users.unregister(input)).toBe(true);
 		expect(storedLinks()).toEqual([]);
 	});
 
