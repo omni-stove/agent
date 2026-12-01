@@ -261,6 +261,12 @@ describe("cancel_request", () => {
 			async add() {
 				throw new Error("not used in these tests");
 			},
+			async list() {
+				throw new Error("not used in these tests");
+			},
+			async remove() {
+				throw new Error("not used in these tests");
+			},
 		};
 		return proposePlanTool({
 			store: fixture.store,
