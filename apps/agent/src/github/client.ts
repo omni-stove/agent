@@ -5,6 +5,7 @@ import type {
 	IssueRef,
 	IssueState,
 	RepoName,
+	SubIssue,
 	WorkflowRunConclusion,
 	WorkflowRunState,
 	WorkflowRunStatus,
@@ -322,6 +323,7 @@ export class GitHubClient implements GitHubOperations {
 			state: "open" | "closed";
 			state_reason?: string | null;
 			labels: (string | { name?: string })[];
+			body?: string | null;
 		};
 		return {
 			repo: input.repo,
@@ -329,11 +331,77 @@ export class GitHubClient implements GitHubOperations {
 			state: issue.state,
 			closeReason:
 				issue.state === "closed" ? closeReasonOf(issue.state_reason) : null,
-			labels: issue.labels
-				.map((label) => (typeof label === "string" ? label : label.name))
-				.filter((name): name is string => typeof name === "string"),
+			labels: labelNames(issue.labels),
+			// GitHub answers null for an issue whose body was left empty.
+			body: issue.body ?? "",
 			url: issue.html_url,
 		};
+	}
+
+	async updateIssueBody(input: {
+		repo: RepoName;
+		issue: number;
+		body: string;
+	}): Promise<void> {
+		await this.#send(input.repo, {
+			operation: `#${input.issue} の本文の更新`,
+			method: "PATCH",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
+			body: { body: input.body },
+		});
+	}
+
+	async listSubIssues(input: {
+		repo: RepoName;
+		issue: number;
+	}): Promise<SubIssue[]> {
+		const subIssues: SubIssue[] = [];
+		for (let page = 1; ; page++) {
+			const response = await this.#send(input.repo, {
+				operation: `#${input.issue} の sub-issue の取得`,
+				method: "GET",
+				path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/sub_issues?per_page=${SUB_ISSUES_PAGE_SIZE}&page=${page}`,
+			});
+			const issues = (await response.json()) as {
+				id: number;
+				number: number;
+				html_url: string;
+				repository_url?: string;
+				state: "open" | "closed";
+				labels: (string | { name?: string })[];
+			}[];
+			for (const issue of issues) {
+				subIssues.push({
+					id: issue.id,
+					repo: repoOf(issue.repository_url) ?? input.repo,
+					number: issue.number,
+					state: issue.state,
+					labels: labelNames(issue.labels),
+					url: issue.html_url,
+				});
+			}
+			// The REST API pages by number; a short page is the last one.
+			if (issues.length < SUB_ISSUES_PAGE_SIZE) {
+				return subIssues;
+			}
+		}
+	}
+
+	async removeSubIssue(input: {
+		repo: RepoName;
+		issue: number;
+		subIssue: Pick<SubIssue, "id" | "repo" | "number">;
+	}): Promise<void> {
+		const sub =
+			input.subIssue.repo === input.repo
+				? `#${input.subIssue.number}`
+				: `${input.subIssue.repo}#${input.subIssue.number}`;
+		await this.#send(input.repo, {
+			operation: `#${input.issue} からの sub-issue ${sub} の取り外し`,
+			method: "DELETE",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/sub_issue`,
+			body: { sub_issue_id: input.subIssue.id },
+		});
 	}
 
 	async closeIssue(input: {
@@ -537,6 +605,21 @@ function closeReasonOf(
 		? reason
 		: null;
 }
+
+function labelNames(labels: readonly (string | { name?: string })[]): string[] {
+	return labels
+		.map((label) => (typeof label === "string" ? label : label.name))
+		.filter((name): name is string => typeof name === "string");
+}
+
+// An issue names its repo only through `repository_url` (`<api>/repos/owner/name`).
+function repoOf(repositoryUrl: string | undefined): RepoName | null {
+	const match = /\/repos\/([^/]+)\/([^/]+)$/.exec(repositoryUrl ?? "");
+	return match === null ? null : `${match[1]}/${match[2]}`;
+}
+
+// The REST API's largest page.
+const SUB_ISSUES_PAGE_SIZE = 100;
 
 // The REST API has no endpoint for a pull request's closing issues; only GraphQL exposes them.
 const CLOSING_ISSUES_QUERY = `query ($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
