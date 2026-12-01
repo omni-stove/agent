@@ -155,11 +155,13 @@ export interface ErrandNeedsCode {
 
 /**
  * 承認を受けたときから枠や条件が変わっていた結果。errand は確定せずに止まる。
- * 予約は `prepared` のまま残るので、変わった内容で人の承認を取り直してから `confirmBooking` を呼び直す。
+ * 予約は `prepared` のまま残るが、その予約の内容は差し替えられない。
+ * `cancelBooking` で取りやめ、`alternatives` から選んだ枠の `BookingDetails` で `prepareBooking` をやり直し、
+ * 新しい予約について人の承認を取ってから `confirmBooking` を呼ぶ。同じ ID で `confirmBooking` を呼び直してはいけない。
  */
 export interface ErrandSlotChanged {
 	kind: "slot_changed";
-	/** `prepared` のままの予約。 */
+	/** `prepared` のままの予約。内容は差し替えられないので、取り消してから作り直す。 */
 	booking: Booking;
 	/** 何が変わったかを人が読める文で書いたもの（例: 「19:30 の枠が埋まり 20:00 のみ空いている」）。 */
 	change: string;
