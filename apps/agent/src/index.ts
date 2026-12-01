@@ -25,4 +25,13 @@ async function ingressFor(env: Env): Promise<Ingress> {
 	};
 }
 
-export default createApp(ingressFor);
+const app = createApp(ingressFor);
+
+export default {
+	fetch: app.fetch,
+	// wrangler.jsonc has a single cron, the weekday-morning list of open pull requests, so the cron is not checked.
+	async scheduled(_controller, env, ctx) {
+		const agent = await getAgentByName(env.INGRESS, INGRESS_NAME);
+		ctx.waitUntil(agent.postOpenPullRequests());
+	},
+} satisfies ExportedHandler<Env>;
