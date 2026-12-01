@@ -39,6 +39,7 @@ import type {
 } from "../conversation/tools/create-freee-expense";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
+import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -58,6 +59,7 @@ import { googleCalendarFor } from "../google/calendar";
 import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
+import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
@@ -181,6 +183,11 @@ export interface ThreadSessionDeps {
 	 * with `RAKUTEN_APPLICATION_ID` and `RAKUTEN_ACCESS_KEY`, sending the turn's origin as `Referer`.
 	 */
 	hotels?: HotelSearch | null;
+	/**
+	 * Looks up ホットペッパーグルメ's restaurants for `search_restaurants` (`null` for Hot Pepper not set up); defaults
+	 * to Hot Pepper's API with `HOTPEPPER_API_KEY`.
+	 */
+	restaurants?: RestaurantSearch | null;
 	/**
 	 * Downloads files uploaded to the thread; defaults to the downloader of the thread's platform
 	 * (`threadFileDownloader`; Slack's with `SLACK_BOT_TOKEN`).
@@ -328,6 +335,12 @@ export class ThreadSession {
 				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
 			},
 			hotels: this.#hotels(turn.origin ?? null),
+			restaurants:
+				this.#deps.restaurants !== undefined
+					? this.#deps.restaurants
+					: hotPepperGourmetFrom({
+							apiKey: this.#deps.env.HOTPEPPER_API_KEY,
+						}),
 			files:
 				this.#deps.threadFiles ??
 				threadFileDownloader(this.#deps.threadId, this.#deps.env),

@@ -52,6 +52,9 @@ export interface SearchRestaurantsOutput {
 	total_shops: number;
 }
 
+/** What `search_restaurants` looks restaurants up with: ホットペッパーグルメ's グルメサーチ. */
+export type RestaurantSearch = Pick<HotPepperGourmet, "searchShops">;
+
 const SHOPS = 10;
 const DEFAULT_RADIUS_M: SearchRadius = 1000;
 
@@ -67,7 +70,7 @@ const DEFAULT_RADIUS_M: SearchRadius = 1000;
  */
 export function searchRestaurantsTool(deps: {
 	users: UserRegistry;
-	gourmet: Pick<HotPepperGourmet, "searchShops"> | null;
+	gourmet: RestaurantSearch | null;
 }): ConversationTool<SearchRestaurantsInput, SearchRestaurantsOutput> {
 	return {
 		name: "search_restaurants",

@@ -91,7 +91,7 @@ const ACCOUNT_TOOLS = [
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
- * document tools, `create_freee_expense` and `search_hotels`.
+ * document tools, `create_freee_expense`, `search_hotels` and `search_restaurants`.
  */
 const DOCUMENT_TOOLS = [
 	"create_notion_page",
@@ -100,6 +100,7 @@ const DOCUMENT_TOOLS = [
 	"create_google_slides",
 	"create_freee_expense",
 	"search_hotels",
+	"search_restaurants",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -278,6 +279,7 @@ function setup(options: { bound?: boolean } = {}) {
 				},
 			},
 			hotels: null,
+			restaurants: null,
 			links: {
 				async find() {
 					return null;
@@ -2508,6 +2510,29 @@ describe("Conversation: 宿の空室", () => {
 				output: null,
 				error:
 					"楽天の設定がないため、宿を探せません。管理者に楽天ウェブサービスのアプリ ID とアクセスキーの設定を頼んでください",
+			},
+		]);
+	});
+});
+
+describe("Conversation: 店探し", () => {
+	it("ホットペッパーの設定が無くても search_restaurants を渡し、呼ばれたら設定を頼むよう model に返す", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(
+			toolUse("search_restaurants", { keyword: "新宿 焼き鳥" }),
+			text("…"),
+		);
+		const reply = await conversation().reply(
+			turn(["新宿で美味しい焼き鳥屋を探して"]),
+		);
+		expect(toolNames(api.requests[0])).toContain("search_restaurants");
+		expect(reply.toolCalls).toEqual([
+			{
+				name: "search_restaurants",
+				input: expect.anything(),
+				output: null,
+				error:
+					"ホットペッパーの設定がないため、店を探せません。管理者にホットペッパーグルメ Webサービスの API キーの設定を頼んでください",
 			},
 		]);
 	});

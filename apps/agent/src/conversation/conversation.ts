@@ -84,6 +84,10 @@ import {
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
+import {
+	type RestaurantSearch,
+	searchRestaurantsTool,
+} from "./tools/search-restaurants";
 import { HELP_LEAD, helpText, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
@@ -129,6 +133,7 @@ export type ConversationToolName =
 	| "submit_booking_code"
 	| "cancel_booking"
 	| "search_hotels"
+	| "search_restaurants"
 	| "show_help";
 
 /**
@@ -401,6 +406,11 @@ export interface ConversationDeps {
 	 * application ID or access key is not set, which the tool, still offered, answers with.
 	 */
 	hotels: HotelSearch | null;
+	/**
+	 * Looks up ホットペッパーグルメ's restaurants for `search_restaurants` (`hotPepperGourmetFrom`); `null` when the
+	 * Hot Pepper API key is not set, which the tool, still offered, answers with.
+	 */
+	restaurants: RestaurantSearch | null;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -415,7 +425,8 @@ export interface ConversationDeps {
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
- * code or cancel a restaurant booking, look up hotels with a vacancy on 楽天トラベル, or post what it can do.
+ * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
+ * 楽天トラベル, or post what it can do.
  *
  * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
  * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
@@ -425,7 +436,7 @@ export interface ConversationDeps {
  * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
  * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
  * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. So is `search_hotels`, which books nothing,
+ * Google account with `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book nothing,
  * and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
@@ -652,6 +663,12 @@ export class Conversation {
 				users: deps.users,
 				travel: deps.hotels,
 				now: deps.now,
+			}),
+		);
+		offer(
+			searchRestaurantsTool({
+				users: deps.users,
+				gourmet: deps.restaurants,
 			}),
 		);
 		offer(showHelpTool({ user, channel, hidden }));
