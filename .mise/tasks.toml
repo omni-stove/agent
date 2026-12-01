@@ -38,6 +38,18 @@ run = "pnpm --filter @agent/agent deploy"
 description = "Generate the CloudflareBindings type from wrangler.jsonc"
 run = "pnpm --filter @agent/agent cf-typegen"
 
+[dev-errand]
+description = "Start the errand Worker (bookings over Browser Run) locally with wrangler dev"
+run = "pnpm --filter @agent/errand dev"
+
+[deploy-errand]
+description = "Deploy the errand Worker to Cloudflare with wrangler deploy"
+run = "pnpm --filter @agent/errand deploy"
+
+[cf-typegen-errand]
+description = "Generate the errand Worker's CloudflareBindings type from its wrangler.jsonc"
+run = "pnpm --filter @agent/errand cf-typegen"
+
 [planner-types]
 description = "Generate the planner types from the schemas copied from omni-stove/.github"
 run = [

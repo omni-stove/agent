@@ -124,8 +124,14 @@ export interface Booking {
  * - `payment`: カード情報の入力や事前決済が要る。
  * - `login`: ゲスト予約ができず、サイトへのログインが要る。
  * - `phone_only`: Web では予約できず、電話でしか受け付けていない。
+ * - `unsupported_site`: errand がそのサイトの手順を持っていない。`url` は渡された店のページの URL のまま。
  */
-export type HandoffReason = "captcha" | "payment" | "login" | "phone_only";
+export type HandoffReason =
+	| "captcha"
+	| "payment"
+	| "login"
+	| "phone_only"
+	| "unsupported_site";
 
 /**
  * 確認コードの送り先の種類。
@@ -189,15 +195,29 @@ export interface ErrandHandoff {
 
 /**
  * 操作が失敗して終わった結果。予約がある操作では、その予約は `failed` になる。
+ * ただし確定済みの予約の取り消しに失敗したときは、予約はサイトに残っているので `booked` のままにする。
  */
 export interface ErrandFailed {
 	kind: "failed";
 	/** 失敗の理由を人が読める文で書いたもの。 */
 	reason: string;
-	/** `failed` になった予約。予約を作る前に止まったときや、対象の予約が無いときは `null`。 */
+	/** `failed` になった予約（取り消しに失敗したときは `booked` のまま）。予約を作る前に止まったときや、対象の予約が無いときは `null`。 */
 	booking: Booking | null;
 	/** 失敗したときの画面。撮れなかったときは `null`。 */
 	screenshot: PngBytes | null;
+}
+
+/**
+ * 予約の今の状態ではその操作を受け付けず、何もしなかった結果。
+ * 確定・確認コードの入力・取り消しの最中に同じ予約へ操作が重なったときや、
+ * `confirmBooking` を `prepared` 以外の予約に、`submitCode` を `awaiting_code` 以外の予約に、
+ * `cancelBooking` を確定の最中か既に終わった（`failed`・`handed_off`・`cancelled`）予約に呼んだときに返す。
+ * 重なった操作で二重に確定しないためのもので、呼んだ側は `booking.status` を見て先の操作の結果を待つ。
+ */
+export interface ErrandUnchanged {
+	kind: "unchanged";
+	/** 今の状態の予約。 */
+	booking: Booking;
 }
 
 /** `searchSlots` の結果。成功なら条件に合う空き枠を開始日時の順に返す（空のこともある）。 */
@@ -224,6 +244,7 @@ export type CompleteBookingResult =
 	| ErrandOk<{ booking: Booking; screenshot: PngBytes }>
 	| ErrandNeedsCode
 	| ErrandSlotChanged
+	| ErrandUnchanged
 	| ErrandHandoff
 	| ErrandFailed;
 
@@ -234,6 +255,7 @@ export type CompleteBookingResult =
  */
 export type CancelBookingResult =
 	| ErrandOk<{ booking: Booking; screenshot: PngBytes | null }>
+	| ErrandUnchanged
 	| ErrandHandoff
 	| ErrandFailed;
 
