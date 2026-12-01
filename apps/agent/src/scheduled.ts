@@ -2,17 +2,11 @@ import { isJapaneseDayOff } from "./calendar/holidays";
 import type { MergeWindow } from "./pulls/digest";
 
 /**
- * The Cron Trigger for the weekday-morning posts: what was merged since the previous one, and the open pull
- * requests. 23:00 UTC Sunday to Thursday, which is 8:00 JST Monday to Friday. It must equal a cron in
- * wrangler.jsonc, which cannot import it.
+ * The one Cron Trigger: 23:00 and 9:00 UTC every day. The Workers Free plan allows 5 cron triggers per account,
+ * so the weekday-morning and Friday-evening runs share this one and {@link runScheduled} tells them apart by
+ * `scheduledTime`. It must equal the cron in wrangler.jsonc, which cannot import it.
  */
-export const OPEN_PULL_REQUESTS_CRON = "0 23 * * SUN-THU";
-
-/**
- * The Cron Trigger for the weekly summary of what was merged: 9:00 UTC Friday, which is 18:00 JST Friday. It must
- * equal a cron in wrangler.jsonc, which cannot import it.
- */
-export const WEEKLY_MERGED_CRON = "0 9 * * FRI";
+export const SCHEDULED_CRON = "0 9,23 * * *";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -24,27 +18,30 @@ export interface ScheduledJobs {
 }
 
 /**
- * Runs what a Cron Trigger fired for.
+ * Runs what {@link SCHEDULED_CRON} fired for, chosen by the UTC weekday and hour of `scheduledTime`.
  *
- * - {@link OPEN_PULL_REQUESTS_CRON}: unless the JST day of `scheduledTime` is a day off in Japan (see
+ * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
  *   then the open pull requests.
- * - {@link WEEKLY_MERGED_CRON}: posts what was merged in the 7 days before `scheduledTime`, on a day off too, as
- *   that week would otherwise have no summary.
+ * - 9:00 UTC Friday (18:00 JST Friday): posts what was merged in the 7 days before `scheduledTime`, on a day off
+ *   too, as that week would otherwise have no summary.
  *
- * Any other cron is logged as an error and does nothing. A failure is logged rather than thrown, since nothing
- * awaits the Worker's `waitUntil`; one post failing does not keep the other from being made.
+ * Any other time does nothing. A failure is logged rather than thrown, since nothing awaits the Worker's
+ * `waitUntil`; one post failing does not keep the other from being made.
  *
  * Called from the Worker's `scheduled` handler.
  *
- * @param event `cron` and `scheduledTime` (Unix epoch milliseconds) of the `ScheduledController`.
+ * @param event `scheduledTime` (Unix epoch milliseconds) of the `ScheduledController`.
  */
 export async function runScheduled(
-	event: { cron: string; scheduledTime: number },
+	event: { scheduledTime: number },
 	jobs: ScheduledJobs,
 ): Promise<void> {
 	const until = event.scheduledTime;
-	if (event.cron === WEEKLY_MERGED_CRON) {
+	const at = new Date(until);
+	const weekday = at.getUTCDay();
+	const hour = at.getUTCHours();
+	if (hour === 9 && weekday === 5) {
 		await attempt("weekly merged pull requests", () =>
 			jobs.postMergedPullRequests({
 				period: "weekly",
@@ -54,13 +51,12 @@ export async function runScheduled(
 		);
 		return;
 	}
-	if (event.cron !== OPEN_PULL_REQUESTS_CRON) {
-		console.error(`scheduled: unknown cron "${event.cron}"; nothing is run`);
+	if (hour !== 23 || weekday === 5 || weekday === 6) {
 		return;
 	}
-	if (isJapaneseDayOff(new Date(until))) {
+	if (isJapaneseDayOff(at)) {
 		console.log(
-			`open pull requests: ${new Date(until).toISOString()} is a day off in Japan; nothing is posted`,
+			`open pull requests: ${at.toISOString()} is a day off in Japan; nothing is posted`,
 		);
 		return;
 	}

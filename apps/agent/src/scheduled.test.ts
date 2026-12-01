@@ -3,11 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isJapaneseDayOff } from "./calendar/holidays";
 import type { MergeWindow } from "./pulls/digest";
-import {
-	OPEN_PULL_REQUESTS_CRON,
-	runScheduled,
-	WEEKLY_MERGED_CRON,
-} from "./scheduled";
+import { runScheduled, SCHEDULED_CRON } from "./scheduled";
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -62,7 +58,7 @@ describe("runScheduled", () => {
 		};
 	}
 
-	it("is the crons wrangler.jsonc triggers", () => {
+	it("is the cron wrangler.jsonc triggers", () => {
 		const text = readFileSync(
 			join(import.meta.dirname, "../wrangler.jsonc"),
 			"utf8",
@@ -70,17 +66,13 @@ describe("runScheduled", () => {
 		const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, "")) as {
 			triggers: { crons: string[] };
 		};
-		expect(config.triggers.crons).toEqual([
-			OPEN_PULL_REQUESTS_CRON,
-			WEEKLY_MERGED_CRON,
-		]);
+		expect(config.triggers.crons).toEqual([SCHEDULED_CRON]);
 	});
 
 	it("posts the merges since the previous morning and the open PRs on a weekday morning", async () => {
 		const { jobs: run, open, windows } = jobs();
 		await runScheduled(
 			{
-				cron: OPEN_PULL_REQUESTS_CRON,
 				scheduledTime: Date.parse("2026-11-30T23:00:00Z"),
 			},
 			run,
@@ -100,7 +92,6 @@ describe("runScheduled", () => {
 		// Tuesday 2026-11-24 8:00 JST, after the weekend and the Monday holiday of 11/23.
 		await runScheduled(
 			{
-				cron: OPEN_PULL_REQUESTS_CRON,
 				scheduledTime: Date.parse("2026-11-23T23:00:00Z"),
 			},
 			run,
@@ -113,7 +104,6 @@ describe("runScheduled", () => {
 		const { jobs: run, open, merged } = jobs();
 		await runScheduled(
 			{
-				cron: OPEN_PULL_REQUESTS_CRON,
 				scheduledTime: Date.parse("2026-11-22T23:00:00Z"),
 			},
 			run,
@@ -126,7 +116,6 @@ describe("runScheduled", () => {
 		const { jobs: run, open, windows } = jobs();
 		await runScheduled(
 			{
-				cron: WEEKLY_MERGED_CRON,
 				scheduledTime: Date.parse("2026-12-04T09:00:00Z"),
 			},
 			run,
@@ -141,16 +130,16 @@ describe("runScheduled", () => {
 		]);
 	});
 
-	it("logs an unknown cron and does not post", async () => {
-		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+	it.each([
+		["9:00 UTC on a weekday other than Friday", "2026-12-03T09:00:00Z"],
+		["23:00 UTC Friday", "2026-12-04T23:00:00Z"],
+		["23:00 UTC Saturday", "2026-12-05T23:00:00Z"],
+		["another hour", "2026-11-30T00:00:00Z"],
+	])("does not post at %s", async (_, at) => {
 		const { jobs: run, open, merged } = jobs();
-		await runScheduled(
-			{ cron: "0 0 * * *", scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
-			run,
-		);
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
 		expect(open).not.toHaveBeenCalled();
 		expect(merged).not.toHaveBeenCalled();
-		expect(error).toHaveBeenCalledWith(expect.stringContaining("0 0 * * *"));
 	});
 
 	it("logs a failed post instead of rejecting, and still makes the other", async () => {
@@ -160,7 +149,6 @@ describe("runScheduled", () => {
 		await expect(
 			runScheduled(
 				{
-					cron: OPEN_PULL_REQUESTS_CRON,
 					scheduledTime: Date.parse("2026-11-30T23:00:00Z"),
 				},
 				run,
