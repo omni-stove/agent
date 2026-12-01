@@ -1,4 +1,5 @@
 import { channelsConfig } from "../config";
+import { SENTRY_SLUG } from "../sentry/api";
 import type {
 	ChannelBinding,
 	ChannelResolver,
@@ -34,9 +35,6 @@ export function parseRepoName(value: string): RepoName | null {
 		.replace(/\/$/, "");
 	return REPO_NAME.test(repo) ? (repo as RepoName) : null;
 }
-
-// Sentry's organization and project slugs; they go into Sentry API paths, so `.` (and with it `..`) is refused.
-const SENTRY_SLUG = /^[a-z0-9][a-z0-9_-]{0,99}$/;
 
 /**
  * Checks that `value` has the shape of apps/agent/config/channels.json: every binding names a known platform,
