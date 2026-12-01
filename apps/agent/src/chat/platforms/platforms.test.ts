@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../../types";
 import { ThreadFileError } from "../files";
+import { discordPlatform } from "./discord";
 import {
 	chatPlatform,
 	configuredPlatforms,
@@ -11,7 +12,6 @@ import {
 	platformSetup,
 	threadFileDownloader,
 } from "./index";
-import { discordPlatform } from "./discord";
 import { slackPlatform } from "./slack";
 import { teamsPlatform } from "./teams";
 import { missingSecrets } from "./types";

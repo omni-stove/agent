@@ -2490,9 +2490,7 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 	});
 	chat.connect(ingress);
 	const gateway = {
-		ensureRunning: vi.fn<DiscordGatewayHandle["ensureRunning"]>(
-			async () => {},
-		),
+		ensureRunning: vi.fn<DiscordGatewayHandle["ensureRunning"]>(async () => {}),
 	};
 	const app = createApp(
 		() => ({

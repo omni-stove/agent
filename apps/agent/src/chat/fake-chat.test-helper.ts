@@ -225,8 +225,7 @@ export function fakeTeamsChat(serviceUrl: string) {
 				text: activity.text ?? "",
 				isMention: (activity.entities ?? []).some(
 					(entity) =>
-						entity.type === "mention" &&
-						entity.mentioned?.id === TEAMS_BOT_ID,
+						entity.type === "mention" && entity.mentioned?.id === TEAMS_BOT_ID,
 				),
 				author: {
 					userId: activity.from.id,
