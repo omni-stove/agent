@@ -1,0 +1,23 @@
+{
+	"kind": "faithful",
+	"note": "続けて投稿された振り返りの項目を1つの Notion ページにまとめる。後の投稿の項目も落とさない",
+	"posts": [
+		"振り返りを Notion にまとめたい。置き場所はここ https://www.notion.so/acme/Retro-fedcba9876543210fedcba9876543210",
+		"よかったこと: ペアレビューで手戻りが減った",
+		"課題: 見積もりが毎回 1.5 倍くらいずれる",
+		"次にやること: 見積もりに調査タスクを分けて入れる"
+	],
+	"expect": {
+		"tool": "create_notion_page",
+		"input": {
+			"parent_url": {
+				"$includes": "notion.so/acme/Retro-fedcba9876543210fedcba9876543210"
+			}
+		},
+		"points": [
+			"よかったこと: ペアレビューで手戻りが減った",
+			"課題: 見積もりが毎回 1.5 倍くらいずれる",
+			"次にやること: 見積もりに調査タスクを分けて入れる"
+		]
+	}
+}
