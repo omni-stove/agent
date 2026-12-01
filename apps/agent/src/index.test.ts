@@ -2066,30 +2066,29 @@ describe("Slack の受け口", () => {
 });
 
 describe("POST /webhooks/:platform の振り分け", () => {
-	it.each([
-		"unknown",
-		"teams",
-		"discord",
-	])("表に無い %s は 404 を返し、Agent に渡さない", async (name) => {
-		const t = setup([], {
-			TEAMS_APP_ID: "app",
-			TEAMS_APP_PASSWORD: "password",
-			TEAMS_APP_TENANT_ID: "tenant",
-			TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
-			DISCORD_BOT_TOKEN: "token",
-			DISCORD_PUBLIC_KEY: "key",
-			DISCORD_APPLICATION_ID: "app",
-			DISCORD_GUILD_ID: "guild",
-		});
-		const forwarded = vi.spyOn(t.slack, "fetch");
-		const res = await t.app.request(
-			`https://agent.example.com/webhooks/${name}`,
-			{ method: "POST", body: "{}" },
-			t.env,
-		);
-		expect(res.status).toBe(404);
-		expect(forwarded).not.toHaveBeenCalled();
-	});
+	it.each(["unknown", "teams", "discord"])(
+		"表に無い %s は 404 を返し、Agent に渡さない",
+		async (name) => {
+			const t = setup([], {
+				TEAMS_APP_ID: "app",
+				TEAMS_APP_PASSWORD: "password",
+				TEAMS_APP_TENANT_ID: "tenant",
+				TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
+				DISCORD_BOT_TOKEN: "token",
+				DISCORD_PUBLIC_KEY: "key",
+				DISCORD_APPLICATION_ID: "app",
+				DISCORD_GUILD_ID: "guild",
+			});
+			const forwarded = vi.spyOn(t.slack, "fetch");
+			const res = await t.app.request(
+				`https://agent.example.com/webhooks/${name}`,
+				{ method: "POST", body: "{}" },
+				t.env,
+			);
+			expect(res.status).toBe(404);
+			expect(forwarded).not.toHaveBeenCalled();
+		},
+	);
 
 	it("SLACK_BOT_TOKEN が無ければ、署名が正しくても 500 を返して Agent に渡さない", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
