@@ -16,6 +16,7 @@ jobs:
       contents: read
       checks: read
       pull-requests: read
+      actions: read
 
   checks:
     needs: precheck
@@ -48,10 +49,14 @@ jobs:
           node-version: "26"
           frozen-lockfile: false
 
-      - name: Hand the regenerated lockfile to CI Gate
+      - name: Format
+        run: "pnpm exec biome check --write ."
+        continue-on-error: true # 直せない違反は lint ジョブの Lint が報告する。ここで落とすと test や typecheck が走らない
+
+      - name: Record the regenerated lockfile and formatting
         uses: omni-stove/.github/actions/regen-diff@main
         with:
-          pathspec: pnpm-lock.yaml
+          pathspec: "." # biome はリポジトリ全体を整形する。lint と test は同じ仕上げを掛けるので範囲も同じにする
 
       - name: Lint
         run: "pnpm lint"
@@ -73,6 +78,16 @@ jobs:
         uses: omni-stove/.github/actions/setup-pnpm-node@main
         with:
           node-version: "26"
+          frozen-lockfile: false
+
+      - name: Format
+        run: "pnpm exec biome check --write ."
+        continue-on-error: true # 直せない違反は lint ジョブの Lint が報告する。ここで落とすと test や typecheck が走らない
+
+      - name: Record the regenerated lockfile and formatting
+        uses: omni-stove/.github/actions/regen-diff@main
+        with:
+          pathspec: "." # biome はリポジトリ全体を整形する。lint と test は同じ仕上げを掛けるので範囲も同じにする
 
       - name: Test
         run: "pnpm test"
