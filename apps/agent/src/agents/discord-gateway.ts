@@ -14,8 +14,10 @@ import {
  * package over Node's `http` upgrade, which Workers do not provide. The connection is opened here with the
  * Workers' own WebSocket instead; see {@link DiscordGatewaySession} for what it does.
  *
- * Use one instance (one name) only: each instance holds a connection, and Discord sends every message to each.
- * Call {@link ensureRunning} to start it; its alarm keeps the connection up from then on.
+ * Use one instance (one name) only: each instance holds a connection, and Discord sends every message to each;
+ * reach it with `discordGatewayFor` (src/agents/discord-gateway-handle.ts). Call {@link ensureRunning} to start it;
+ * its alarm keeps the connection up from then on. The Worker calls it with its URL on `GET /` and on Discord's
+ * interactions, and without one from the Cron Trigger.
  */
 export class DiscordGateway extends DurableObject<Env> {
 	readonly #session: DiscordGatewaySession;
@@ -35,9 +37,9 @@ export class DiscordGateway extends DurableObject<Env> {
 	 * schedules the alarm that keeps it up. See {@link DiscordGatewaySession.ensureRunning}.
 	 *
 	 * @param webhookUrl The Worker's `/webhooks/discord` on its public origin, which the ingress Agent also takes
-	 *   as the origin of the links it gives.
+	 *   as the origin of the links it gives. Omit it to keep the one given last.
 	 */
-	async ensureRunning(webhookUrl: string): Promise<void> {
+	async ensureRunning(webhookUrl?: string): Promise<void> {
 		await this.#session.ensureRunning(webhookUrl);
 	}
 

@@ -690,6 +690,6 @@ describe("messageLink", () => {
 	});
 
 	it("知らないプラットフォームのスレッドには作らない", () => {
-		expect(messageLink("teams:C1:1", CARD_ID)).toBe(null);
+		expect(messageLink("unknown:C1:1", CARD_ID)).toBe(null);
 	});
 });

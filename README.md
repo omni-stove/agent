@@ -1,6 +1,6 @@
 # agent
 
-Slack や Teams などのチャットで頼まれた仕事を、そのまま会話で進める agent。
+Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま会話で進める agent。
 
 ## 開発
 

@@ -1,7 +1,9 @@
 import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
 import type { Env, Platform } from "../../types";
 import { ThreadFileError } from "../files";
+import { discordPlatform } from "./discord";
 import { slackPlatform } from "./slack";
+import { teamsPlatform } from "./teams";
 import { type ChatPlatform, missingSecrets } from "./types";
 
 /**
@@ -9,7 +11,10 @@ import { type ChatPlatform, missingSecrets } from "./types";
  * configuration, in stored IDs and on `POST /webhooks/:platform`.
  */
 const REGISTRY: ReadonlyMap<string, ChatPlatform> = new Map(
-	[slackPlatform].map((platform) => [platform.name, platform]),
+	[slackPlatform, teamsPlatform, discordPlatform].map((platform) => [
+		platform.name,
+		platform,
+	]),
 );
 
 /** The platforms the agent talks on, for validating user input and configuration. */

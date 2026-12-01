@@ -1,5 +1,11 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import {
+	DISCORD_WEBHOOK_PATH,
+	type DiscordGatewayHandle,
+	discordGatewayFor,
+} from "./agents/discord-gateway-handle";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
+import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
 import { chatPlatform } from "./chat/platforms";
 import { missingSecrets } from "./chat/platforms/types";
 import { botTeamId, slackRequestTeam } from "./chat/slack-team";
@@ -66,6 +72,11 @@ export interface AppDeps {
 	freee?: FreeeOAuthDeps;
 	/** Returns the workspace ID `SLACK_BOT_TOKEN` belongs to. Defaults to Slack's `auth.test` ({@link botTeamId}). */
 	slackTeam?: (env: Env) => Promise<string>;
+	/**
+	 * Returns the Durable Object holding the Discord Gateway's connection, or `null` while Discord is off. Defaults
+	 * to the `DISCORD_GATEWAY` binding's ({@link discordGatewayFor}).
+	 */
+	discordGateway?: (env: Env) => DiscordGatewayHandle | null;
 }
 
 /**
@@ -73,10 +84,14 @@ export interface AppDeps {
  *
  * - `GET /`: the ingress Agent's {@link AgentStatus}; 200 when ready, 503 when a secret is missing or the
  *   Agent does not answer.
- * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API and Interactivity), passed to the
- *   ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a platform the
- *   agent does not talk on, 500 for one whose secrets are not all set. Slack's must also be sent from the
- *   workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise).
+ * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API and Interactivity; Teams: the Bot
+ *   Framework's activities; Discord: interactions, and the Gateway's events forwarded by `DiscordGateway`), passed
+ *   to the ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a
+ *   platform the agent does not talk on, 500 for one whose secrets are not all set. Slack's must also be sent from
+ *   the workspace `SLACK_BOT_TOKEN` is installed in (403 otherwise).
+ * - While Discord is on, `GET /` and each verified Discord interaction also start the Discord Gateway's connection
+ *   in the background, with the request's origin as where it forwards to: the Cron Trigger that keeps it up has no
+ *   request to learn the Worker's URL from.
  * - `GET /api/planner/references[/{id}]` ({@link plannerApi}) and `POST /webhooks/planner`
  *   ({@link plannerWebhook}), whose results go to the ingress Agent.
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
@@ -99,8 +114,33 @@ export function createApp(
 	deps: AppDeps = {},
 ): Hono<{ Bindings: Env }> {
 	const app = new Hono<{ Bindings: Env }>();
+	const gatewayFor = deps.discordGateway ?? discordGatewayFor;
+
+	const startDiscordGateway = (c: Context<{ Bindings: Env }>): void => {
+		let started: Promise<void>;
+		try {
+			const gateway = gatewayFor(c.env);
+			if (gateway === null) {
+				return;
+			}
+			started = gateway
+				.ensureRunning(new URL(DISCORD_WEBHOOK_PATH, c.req.url).href)
+				.catch((error: unknown) => {
+					console.error("the Discord Gateway could not be started", error);
+				});
+		} catch (error) {
+			console.error("the Discord Gateway could not be reached", error);
+			return;
+		}
+		try {
+			c.executionCtx.waitUntil(started);
+		} catch {
+			// Hono throws when the request has no ExecutionContext, as under Node in tests; the promise still runs.
+		}
+	};
 
 	app.get("/", async (c) => {
+		startDiscordGateway(c);
 		try {
 			const status = await (await ingressFor(c.env)).status();
 			return c.json(status, status.ready ? 200 : 503);
@@ -204,6 +244,14 @@ export function createApp(
 					return c.json({ error: "this workspace is not served" }, 403);
 				}
 			}
+		}
+		// Events the Gateway forwarded mean it is already up; calling back into its Durable Object for each would only
+		// add a round trip per message.
+		if (
+			platform.name === "discord" &&
+			!c.req.raw.headers.has(GATEWAY_TOKEN_HEADER)
+		) {
+			startDiscordGateway(c);
 		}
 		// The body was consumed above, so the adapter gets a copy with the same bytes and headers.
 		const forwarded = new Request(c.req.url, {

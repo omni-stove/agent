@@ -1,18 +1,40 @@
-import { createHmac } from "node:crypto";
+import {
+	createHmac,
+	generateKeyPairSync,
+	sign as signBytes,
+} from "node:crypto";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	DISCORD_GATEWAY_NAME,
+	type DiscordGatewayHandle,
+	discordGatewayFor,
+} from "./agents/discord-gateway-handle";
 import type { SqlRun } from "./agents/thread-schema";
 import { ThreadSession } from "./agents/thread-session";
 import { createApp } from "./app";
 import { ConfigChannelResolver } from "./channels/resolver";
+import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
+import {
+	DISCORD_BOT_ID,
+	type DiscordForwarded,
+	type DiscordInteraction,
+	fakeDiscordChat,
+	fakeTeamsChat,
+	TEAMS_BOT_ID,
+	type TeamsActivity,
+	teamsPart,
+} from "./chat/fake-chat.test-helper";
 import {
 	BOT_USER_ID,
 	fakeSlackChat,
 	isCard,
 	type SlackOutbound,
+	type SlackReaction,
 } from "./chat/fake-slack.test-helper";
-import { ChatIngress } from "./chat/ingress";
+import { ChatIngress, type ThreadPoster } from "./chat/ingress";
+import { chatPlatform } from "./chat/platforms";
 import type { MessagesClient } from "./conversation/conversation";
 import { fakeD1 } from "./d1.test-helper";
 import { GitHubClient } from "./github/client";
@@ -35,6 +57,7 @@ import {
 	pullRequestMessage,
 	readyMessage,
 } from "./progress/messages";
+import { postMergedPullRequests } from "./pulls/digest";
 import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
 import { threadDatabase, twoQuestions } from "./questions/thread.test-helper";
@@ -48,7 +71,7 @@ import {
 import type { IssueWorkerResult } from "./results/types";
 import { agentStatus } from "./status";
 import { DEFAULT_CONVERSATION_MODEL } from "./tools";
-import type { Env, WorkflowResultEnvelope } from "./types";
+import type { Env, Platform, WorkflowResultEnvelope } from "./types";
 
 const SLACK_SIGNING_SECRET = "slack-signing-secret";
 /** Stands in for GitHub Actions' OIDC key: the fixtures' `acme/app` is not omni-stove's, so tokens override `repository_owner`. */
@@ -2066,19 +2089,10 @@ describe("Slack の受け口", () => {
 });
 
 describe("POST /webhooks/:platform の振り分け", () => {
-	it.each(["unknown", "teams", "discord"])(
+	it.each(["unknown", "Slack"])(
 		"表に無い %s は 404 を返し、Agent に渡さない",
 		async (name) => {
-			const t = setup([], {
-				TEAMS_APP_ID: "app",
-				TEAMS_APP_PASSWORD: "password",
-				TEAMS_APP_TENANT_ID: "tenant",
-				TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
-				DISCORD_BOT_TOKEN: "token",
-				DISCORD_PUBLIC_KEY: "key",
-				DISCORD_APPLICATION_ID: "app",
-				DISCORD_GUILD_ID: "guild",
-			});
+			const t = setup([]);
 			const forwarded = vi.spyOn(t.slack, "fetch");
 			const res = await t.app.request(
 				`https://agent.example.com/webhooks/${name}`,
@@ -2086,6 +2100,22 @@ describe("POST /webhooks/:platform の振り分け", () => {
 				t.env,
 			);
 			expect(res.status).toBe(404);
+			expect(forwarded).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(["teams", "discord"])(
+		"secret の無い %s は 500 を返し、Agent に渡さない",
+		async (name) => {
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			const t = setup([]);
+			const forwarded = vi.spyOn(t.slack, "fetch");
+			const res = await t.app.request(
+				`https://agent.example.com/webhooks/${name}`,
+				{ method: "POST", body: "{}" },
+				t.env,
+			);
+			expect(res.status).toBe(500);
 			expect(forwarded).not.toHaveBeenCalled();
 		},
 	);
@@ -2170,5 +2200,568 @@ describe("GET /", () => {
 		});
 		const res = await app.request("/", {}, {} as Env);
 		expect(res.status).toBe(503);
+	});
+});
+
+const DISCORD_KEYS = generateKeyPairSync("ed25519");
+const DISCORD_PUBLIC_KEY = Buffer.from(
+	DISCORD_KEYS.publicKey.export({ format: "jwk" }).x ?? "",
+	"base64url",
+).toString("hex");
+const DISCORD_BOT_TOKEN = "discord-bot-token";
+const DISCORD_GUILD = "1200000000000000000";
+const DISCORD_CHANNEL = "1300000000000000000";
+const DISCORD_POST = "1400000000000000000";
+const DISCORD_ALICE = "1700000000000000000";
+const TEAMS_SERVICE_URL = "https://smba.trafficmanager.net/jp/";
+const TEAMS_CHANNEL = "19:general@thread.tacv2";
+const TEAMS_ROOT = "1700000000001";
+const TEAMS_CONVERSATION = `${TEAMS_CHANNEL};messageid=${TEAMS_ROOT}`;
+const TEAMS_ALICE = "29:alice";
+
+/** Every secret and setting of Teams and Discord, so that all three platforms are on. */
+const TEAMS_AND_DISCORD: Partial<Env> = {
+	TEAMS_APP_ID: "teams-app",
+	TEAMS_APP_PASSWORD: "teams-password",
+	TEAMS_SERVICE_URL,
+	DISCORD_BOT_TOKEN,
+	DISCORD_PUBLIC_KEY,
+	DISCORD_APPLICATION_ID: "1000000000000000000",
+	DISCORD_GUILD_ID: DISCORD_GUILD,
+};
+
+/** What the end-to-end cases use of a fake chat: {@link fakeSlackChat}, {@link fakeTeamsChat} or {@link fakeDiscordChat}. */
+interface FakeChat {
+	fetch(request: Request): Promise<Response>;
+	settled(): Promise<void>;
+	poster: ThreadPoster;
+	outbound: SlackOutbound[];
+	reactions: SlackReaction[];
+	connect(target: ChatIngress): void;
+}
+
+/** One chat platform as the end-to-end cases drive it: its fake, its IDs, and the requests it sends the Worker. */
+interface PlatformCase {
+	platform: Platform;
+	channelId: string;
+	/** alice's user ID on the platform. */
+	alice: string;
+	/** The ID of alice's post that mentions the agent. */
+	postId: string;
+	/** The thread that post starts, as the platform's adapter names it. */
+	threadId: string;
+	/** The link to the thread, which the parent issue carries. */
+	threadUrl: string;
+	/** Where a post at the top level of `channelId` goes. */
+	channelThreadId: string;
+	chat: () => FakeChat;
+	/** The request of alice's post `said`, which mentions the agent. */
+	mention: (said: string) => RequestInit;
+	/** The request of alice pressing `button` on the card `messageId` in the thread. */
+	press: (messageId: string, button: CardButton) => RequestInit;
+}
+
+function slackSigned(body: string, contentType: string): RequestInit {
+	const timestamp = String(Math.floor(Date.now() / 1000));
+	const signature = createHmac("sha256", SLACK_SIGNING_SECRET)
+		.update(`v0:${timestamp}:${body}`)
+		.digest("hex");
+	return {
+		method: "POST",
+		headers: {
+			"Content-Type": contentType,
+			"X-Slack-Request-Timestamp": timestamp,
+			"X-Slack-Signature": `v0=${signature}`,
+		},
+		body,
+	};
+}
+
+function teamsActivity(activity: TeamsActivity): RequestInit {
+	return {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: "Bearer bot-framework-jwt",
+		},
+		body: JSON.stringify(activity),
+	};
+}
+
+function discordSigned(body: string): RequestInit {
+	const timestamp = String(Math.floor(Date.now() / 1000));
+	const signature = signBytes(
+		null,
+		Buffer.from(timestamp + body),
+		DISCORD_KEYS.privateKey,
+	).toString("hex");
+	return {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			"X-Signature-Ed25519": signature,
+			"X-Signature-Timestamp": timestamp,
+		},
+		body,
+	};
+}
+
+function discordForwarded(data: DiscordForwarded["data"]): RequestInit {
+	return {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			[GATEWAY_TOKEN_HEADER]: DISCORD_BOT_TOKEN,
+		},
+		body: JSON.stringify({
+			type: "GATEWAY_MESSAGE_CREATE",
+			timestamp: Date.now(),
+			data,
+		}),
+	};
+}
+
+const slackCase: PlatformCase = {
+	platform: "slack",
+	channelId: CHANNEL,
+	alice: ALICE,
+	postId: THREAD_TS,
+	threadId: THREAD_ID,
+	threadUrl: THREAD_URL,
+	channelThreadId: `slack:${CHANNEL}:`,
+	chat: fakeSlackChat,
+	mention: (said) =>
+		slackSigned(
+			JSON.stringify({
+				type: "event_callback",
+				team_id: "T0ACME",
+				event_id: "Ev0001",
+				event: {
+					type: "app_mention",
+					user: ALICE,
+					text: `<@${BOT_USER_ID}> ${said}`,
+					channel: CHANNEL,
+					ts: THREAD_TS,
+				},
+			}),
+			"application/json",
+		),
+	press: (messageId, button) =>
+		slackSigned(
+			new URLSearchParams({
+				payload: JSON.stringify({
+					type: "block_actions",
+					team: { id: "T0ACME" },
+					user: { id: ALICE },
+					channel: { id: CHANNEL },
+					message: { ts: messageId, thread_ts: THREAD_TS },
+					actions: [{ action_id: button.id, value: button.value }],
+				}),
+			}).toString(),
+			"application/x-www-form-urlencoded",
+		),
+};
+
+const teamsCase: PlatformCase = {
+	platform: "teams",
+	channelId: TEAMS_CHANNEL,
+	alice: TEAMS_ALICE,
+	postId: TEAMS_ROOT,
+	threadId: `teams:${teamsPart(TEAMS_CONVERSATION)}:${teamsPart(TEAMS_SERVICE_URL)}`,
+	threadUrl: `https://teams.microsoft.com/l/message/${TEAMS_CHANNEL}/${TEAMS_ROOT}`,
+	channelThreadId: `teams:${teamsPart(TEAMS_CHANNEL)}:${teamsPart(TEAMS_SERVICE_URL)}`,
+	chat: () => fakeTeamsChat(TEAMS_SERVICE_URL),
+	mention: (said) =>
+		teamsActivity({
+			type: "message",
+			id: TEAMS_ROOT,
+			conversation: { id: TEAMS_CONVERSATION },
+			serviceUrl: TEAMS_SERVICE_URL,
+			from: { id: TEAMS_ALICE },
+			text: `<at>agent</at> ${said}`,
+			entities: [{ type: "mention", mentioned: { id: TEAMS_BOT_ID } }],
+		}),
+	press: (messageId, button) =>
+		teamsActivity({
+			type: "message",
+			id: "1700000000999",
+			conversation: { id: TEAMS_CONVERSATION },
+			serviceUrl: TEAMS_SERVICE_URL,
+			from: { id: TEAMS_ALICE },
+			replyToId: messageId,
+			value: { actionId: button.id, value: button.value },
+		}),
+};
+
+const discordCase: PlatformCase = {
+	platform: "discord",
+	channelId: DISCORD_CHANNEL,
+	alice: DISCORD_ALICE,
+	postId: DISCORD_POST,
+	threadId: `discord:${DISCORD_GUILD}:${DISCORD_CHANNEL}:${DISCORD_POST}`,
+	threadUrl: `https://discord.com/channels/${DISCORD_GUILD}/${DISCORD_CHANNEL}/${DISCORD_POST}`,
+	channelThreadId: `discord:${DISCORD_GUILD}:${DISCORD_CHANNEL}`,
+	chat: fakeDiscordChat,
+	mention: (said) =>
+		discordForwarded({
+			id: DISCORD_POST,
+			channel_id: DISCORD_CHANNEL,
+			guild_id: DISCORD_GUILD,
+			author: { id: DISCORD_ALICE },
+			content: `<@${DISCORD_BOT_ID}> ${said}`,
+			is_mention: true,
+		}),
+	press: (messageId, button) =>
+		discordSigned(
+			JSON.stringify({
+				type: 3,
+				guild_id: DISCORD_GUILD,
+				channel: { id: DISCORD_POST, parent_id: DISCORD_CHANNEL },
+				member: { user: { id: DISCORD_ALICE } },
+				message: { id: messageId },
+				data: {
+					custom_id: JSON.stringify({ a: button.id, v: button.value }),
+				},
+			} satisfies DiscordInteraction),
+		),
+};
+
+/**
+ * The Worker's routes in front of one platform's fake chat, with Slack, Teams and Discord all set up and the
+ * channel `c.channelId` bound to `acme/app`. GitHub is {@link fakeGitHub} under the real {@link GitHubClient}, the
+ * Messages API answers with `script`, and the Durable Object of the Discord Gateway is `gateway`.
+ */
+function platformFlow(c: PlatformCase, script: Scripted[]) {
+	const { db } = fakeD1();
+	const env = {
+		DB: db,
+		SLACK_BOT_TOKEN: "xoxb-test",
+		SLACK_SIGNING_SECRET,
+		...TEAMS_AND_DISCORD,
+		ANTHROPIC_API_KEY: "sk-ant-test",
+		AGENT_GH_APP_ID: "12345",
+		AGENT_GH_APP_PRIVATE_KEY: privateKey,
+		AGENT_API_TOKEN: PLANNER_API_TOKEN,
+		AGENT_WEBHOOK_SECRET,
+		GITHUB_WEBHOOK_SECRET,
+		INITIAL_USERS: `${c.platform}:${c.alice}=alice-gh`,
+	} as unknown as Env;
+	const github = fakeGitHub({
+		"GET /app": { status: 200, body: { slug: "omni-stove-agent" } },
+		"POST /repos/acme/app/issues": {
+			status: 201,
+			body: { number: 12, html_url: PARENT_URL },
+		},
+	});
+	const client = new GitHubClient({
+		appId: env.AGENT_GH_APP_ID,
+		privateKey,
+		fetch: github.fetch,
+		apiUrl: API_URL,
+	});
+	const api = scriptedMessages(script);
+	const channels = new ConfigChannelResolver({
+		channels: [
+			{ platform: c.platform, channelId: c.channelId, repo: "acme/app" },
+		],
+	});
+	const sessions = new Map<string, ThreadSession>();
+	const chat = c.chat();
+	const ingress = new ChatIngress({
+		threads: async (threadId) => {
+			let session = sessions.get(threadId);
+			if (session === undefined) {
+				session = new ThreadSession({
+					env,
+					run: threadDatabase(),
+					threadId,
+					schedule: async () => {},
+					github: client,
+					messages: api.client,
+					channels,
+				});
+				sessions.set(threadId, session);
+			}
+			return session;
+		},
+		poster: () => chat.poster,
+		origin: () => ORIGIN,
+		env,
+	});
+	chat.connect(ingress);
+	const gateway = {
+		ensureRunning: vi.fn<DiscordGatewayHandle["ensureRunning"]>(
+			async () => {},
+		),
+	};
+	const app = createApp(
+		() => ({
+			fetch: (request) => chat.fetch(request),
+			receivePlannerResult: (threadId, webhook) =>
+				ingress.deliverPlannerResult(threadId, webhook),
+			receiveResult: (issue, envelope) =>
+				ingress.deliverResult(issue, envelope),
+			receiveGitHubEvent: (issue, event) =>
+				ingress.deliverGitHubEvent(issue, event),
+			notifyStalledPullRequest: async () => {},
+			watchRuns: async () => {},
+			status: async () => agentStatus("default", env),
+		}),
+		{
+			githubFor: () => client,
+			keys: localKeys(ACTIONS_KEY),
+			slackTeam: async () => "T0ACME",
+			discordGateway: () => gateway,
+		},
+	);
+	const webhook = (init: RequestInit) =>
+		app.request(`${ORIGIN}/webhooks/${c.platform}`, init, env);
+	const planner = (body: PlannerWebhook) => {
+		const raw = JSON.stringify(body);
+		return app.request(
+			`${ORIGIN}/webhooks/planner`,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Planner-Signature": sign(raw, AGENT_WEBHOOK_SECRET),
+				},
+				body: raw,
+			},
+			env,
+		);
+	};
+	/** What the agent did in the thread `c.threadId`, in order. */
+	const inThread = () =>
+		chat.outbound.filter((entry) => entry.threadId === c.threadId);
+	return {
+		env,
+		app,
+		api,
+		github,
+		chat,
+		ingress,
+		gateway,
+		webhook,
+		planner,
+		inThread,
+	};
+}
+
+describe.each([slackCase, teamsCase, discordCase])(
+	"$platform のチャンネルで",
+	(c) => {
+		it("メンションに返事して起票し、質問カードのボタンで回答を記録し、チャンネル直下にも投稿する", async () => {
+			const t = platformFlow(c, [
+				toolUse("propose_plan", {
+					title: "通知設定の画面を作り直す",
+					delegate_all: false,
+				}),
+				text(`計画しています: ${PARENT_URL}`),
+				text("通知の設定を新しい1つの画面にまとめます。"),
+			]);
+
+			const mentioned = await t.webhook(
+				c.mention("通知設定の画面を作り直したい"),
+			);
+			expect(mentioned.status).toBe(200);
+			await t.chat.settled();
+			expect(t.chat.reactions).toEqual([
+				{ threadId: c.threadId, messageId: c.postId, emoji: "eyes" },
+			]);
+			expect(
+				t.github.requests
+					.filter((request) => request.path === "/repos/acme/app/issues")
+					.map((request) => request.body),
+			).toEqual([
+				{
+					title: "通知設定の画面を作り直す",
+					body: parentIssueBody("通知設定の画面を作り直したい", c.threadUrl),
+					labels: ["planning"],
+				},
+			]);
+			expect(t.inThread()).toMatchObject([
+				{
+					kind: "post",
+					message: { markdown: `計画しています: ${PARENT_URL}` },
+				},
+			]);
+
+			const asked = await t.planner(withQuestions);
+			expect(await asked.json()).toEqual({ status: "delivered" });
+			const card = t
+				.inThread()
+				.filter((entry) => entry.kind === "post" && isCard(entry.message))
+				.at(-1);
+			if (card === undefined) {
+				throw new Error("no question card was posted to the thread");
+			}
+
+			const pressed = await t.webhook(
+				c.press(
+					card.messageId,
+					buttonLabelled(card.message as CardElement, "並べて残す"),
+				),
+			);
+			expect(pressed.status).toBe(200);
+			await t.chat.settled();
+			const redrawn = t
+				.inThread()
+				.filter(
+					(entry) =>
+						entry.kind === "edit" && entry.messageId === card.messageId,
+				)
+				.at(-1);
+			expect(cardTexts(redrawn?.message as CardElement)).toContain(
+				`✅ 並べて残す（${chatPlatform(c.platform)?.mention(c.alice)}）`,
+			);
+
+			const report = await postMergedPullRequests({
+				github: {
+					listMergedPullRequests: async () => ({
+						pulls: [
+							{
+								repo: "acme/app",
+								number: 21,
+								title: "通知設定の画面を作る",
+								url: "https://github.com/acme/app/pull/21",
+								author: "alice-gh",
+								mergedAt: Date.parse("2026-11-30T10:00:00Z"),
+							},
+						],
+						totalCount: 1,
+					}),
+				},
+				channels: [
+					{
+						platform: c.platform,
+						channelId: c.channelId,
+						repo: "acme/app",
+					},
+				],
+				window: {
+					period: "daily",
+					since: Date.parse("2026-11-29T23:00:00Z"),
+					until: Date.parse("2026-11-30T23:00:00Z"),
+				},
+				post: (channel, digest) => t.ingress.postToChannel(channel, digest),
+			});
+			expect(report).toEqual({ posted: 1, empty: 0, failures: 0 });
+			const topLevel = t.chat.outbound.at(-1);
+			expect(topLevel).toMatchObject({
+				kind: "post",
+				threadId: c.channelThreadId,
+			});
+			expect(isCard(topLevel?.message ?? "")).toBe(true);
+		});
+	},
+);
+
+describe("Teams と Discord の組み込み", () => {
+	it("3つとも secret がそろえば GET / は3つを挙げ、Discord の Gateway をこの Worker の URL で起こす", async () => {
+		const t = platformFlow(discordCase, []);
+		const res = await t.app.request(`${ORIGIN}/`, {}, t.env);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			ready: true,
+			platforms: ["slack", "teams", "discord"],
+		});
+		expect(t.gateway.ensureRunning).toHaveBeenCalledWith(
+			`${ORIGIN}/webhooks/discord`,
+		);
+	});
+
+	it("Discord の interaction でも Gateway を起こし、Gateway が転送した投稿では起こさない", async () => {
+		const t = platformFlow(discordCase, [text("何をしましょうか")]);
+
+		const ping = await t.webhook(discordSigned(JSON.stringify({ type: 1 })));
+		expect(await ping.json()).toEqual({ type: 1 });
+		expect(t.gateway.ensureRunning).toHaveBeenCalledOnce();
+		expect(t.gateway.ensureRunning).toHaveBeenCalledWith(
+			`${ORIGIN}/webhooks/discord`,
+		);
+
+		await t.webhook(discordCase.mention("こんにちは"));
+		await t.chat.settled();
+		expect(t.inThread()).toMatchObject([
+			{ kind: "post", message: { markdown: "何をしましょうか" } },
+		]);
+		expect(t.gateway.ensureRunning).toHaveBeenCalledOnce();
+	});
+
+	it("Gateway を起こせなくても、Discord の interaction には答える", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const t = platformFlow(discordCase, []);
+		const failure = new Error("the Durable Object is down");
+		t.gateway.ensureRunning.mockRejectedValueOnce(failure);
+
+		const ping = await t.webhook(discordSigned(JSON.stringify({ type: 1 })));
+		expect(await ping.json()).toEqual({ type: 1 });
+		await vi.waitFor(() =>
+			expect(errors).toHaveBeenCalledWith(
+				"the Discord Gateway could not be started",
+				failure,
+			),
+		);
+	});
+
+	it.each([
+		["署名の無い interaction", { method: "POST", body: '{"type":1}' }],
+		[
+			"署名の後で本文を書き換えた interaction",
+			{ ...discordSigned('{"type":1}'), body: '{"type":2}' },
+		],
+		[
+			"bot token の違う転送",
+			{
+				method: "POST",
+				headers: { [GATEWAY_TOKEN_HEADER]: "other-token" },
+				body: "{}",
+			},
+		],
+	])(
+		"Discord の%sは 401 を返し、Agent にも Gateway にも渡さない",
+		async (_, init) => {
+			const t = platformFlow(discordCase, []);
+			const forwarded = vi.spyOn(t.chat, "fetch");
+			const res = await t.webhook(init);
+			expect(res.status).toBe(401);
+			expect(forwarded).not.toHaveBeenCalled();
+			expect(t.gateway.ensureRunning).not.toHaveBeenCalled();
+		},
+	);
+
+	it("Bearer の無い Teams の activity は 401 を返し、Agent に渡さない", async () => {
+		const t = platformFlow(teamsCase, []);
+		const forwarded = vi.spyOn(t.chat, "fetch");
+		const res = await t.webhook({
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ type: "message" }),
+		});
+		expect(res.status).toBe(401);
+		expect(forwarded).not.toHaveBeenCalled();
+	});
+
+	it("Discord の secret がそろわなければ、Gateway の Durable Object に触れない", () => {
+		const namespace = {
+			idFromName: vi.fn((name: string) => ({ name })),
+			get: vi.fn(() => ({ ensureRunning: async () => {} })),
+		};
+		const base = {
+			DISCORD_GATEWAY: namespace,
+			DISCORD_BOT_TOKEN,
+			DISCORD_PUBLIC_KEY,
+		} as unknown as Env;
+		expect(discordGatewayFor(base)).toBeNull();
+		expect(namespace.get).not.toHaveBeenCalled();
+
+		expect(
+			discordGatewayFor({
+				...base,
+				DISCORD_APPLICATION_ID: "1000000000000000000",
+			}),
+		).not.toBeNull();
+		expect(namespace.idFromName).toHaveBeenCalledWith(DISCORD_GATEWAY_NAME);
 	});
 });

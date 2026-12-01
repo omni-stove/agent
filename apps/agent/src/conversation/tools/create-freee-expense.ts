@@ -78,7 +78,10 @@ export interface FreeeExpenseDeps {
 	files: ThreadFileDownloader;
 }
 
-/** Downloads a file uploaded to the thread; see `SlackFileDownloader.download`. */
+/**
+ * Downloads a file uploaded to the thread from its chat platform; get one with `threadFileDownloader`, and see
+ * `SlackFileDownloader.download` or `DiscordFileDownloader.download` for how each platform's works.
+ */
 export interface ThreadFileDownloader {
 	download(file: ThreadFile, options: DownloadOptions): Promise<DownloadedFile>;
 }

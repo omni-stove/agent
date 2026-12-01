@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
-import type { ChatUser, Env, UserRegistry } from "../types";
+import type { ChatUser, Env, Platform, UserRegistry } from "../types";
 import {
 	checkRegistered,
 	NOT_FOUND_REASON,
@@ -48,7 +48,7 @@ describe("parseInitialUsers", () => {
 	const invalid = [
 		"U012AB3CD=octocat",
 		"slack:U012AB3CD",
-		"teams:U012AB3CD=octocat",
+		"unknown:U012AB3CD=octocat",
 		"slack:U01 2=octocat",
 		"slack:U012AB3CD=-octocat",
 		"slack:U012AB3CD=octo--cat",
@@ -61,14 +61,23 @@ describe("parseInitialUsers", () => {
 	});
 
 	it("最初のコロンで platform と userId を分け、userId のコロンは残す", () => {
-		expect(parseInitialUsers("slack:29:1abc-DEF=octocat")).toEqual([
-			{ platform: "slack", userId: "29:1abc-DEF", githubLogin: "octocat" },
+		expect(
+			parseInitialUsers(
+				"teams:29:1abc-DEF=octocat,discord:1700000000000000000=hubot",
+			),
+		).toEqual([
+			{ platform: "teams", userId: "29:1abc-DEF", githubLogin: "octocat" },
+			{
+				platform: "discord",
+				userId: "1700000000000000000",
+				githubLogin: "hubot",
+			},
 		]);
 	});
 
 	it("コロンを含む ID でも、表に無いプラットフォームなら拒む", () => {
-		expect(() => parseInitialUsers("teams:29:1abc-DEF=octocat")).toThrow(
-			JSON.stringify("teams:29:1abc-DEF=octocat"),
+		expect(() => parseInitialUsers("unknown:29:1abc-DEF=octocat")).toThrow(
+			JSON.stringify("unknown:29:1abc-DEF=octocat"),
 		);
 	});
 
@@ -108,8 +117,17 @@ describe("mentionedUserId", () => {
 		expect(mentionedUserId("slack", 42)).toBe("");
 	});
 
+	it("Teams と Discord のメンションの書き方からも ID を取り出す", () => {
+		expect(mentionedUserId("teams", "@29:1abc-DEF")).toBe("29:1abc-DEF");
+		expect(mentionedUserId("discord", "<@!1700000000000000000>")).toBe(
+			"1700000000000000000",
+		);
+	});
+
 	it("表に無いプラットフォームでは、メンションとして読まずに返す", () => {
-		expect(mentionedUserId("teams", "29:1abc-DEF")).toBe("29:1abc-DEF");
+		expect(mentionedUserId("unknown" as Platform, "<@U0TARO>")).toBe(
+			"<@U0TARO>",
+		);
 	});
 });
 

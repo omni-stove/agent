@@ -24,6 +24,9 @@
 - **Slack の API を直接叩かない。** Chat SDK で書き、Teams などはアダプタを足して広げる
 - **repo とチャンネルを命名規則で紐付けない。** Teams では命名規則が使いにくいため、設定ファイルで明示する
 - **公開チャンネルの外では操作を受け付けず、その外のスレッドを判断材料にも取らない。** 依頼・回答・判断材料は Issue と PR に出るので、非公開チャンネルや DM の中身が、そこに入っていない人にも見えてしまう
+- **Discord の Gateway を Chat SDK のリスナーで受けない。** リスナーは discord.js の `ws` で Node の http upgrade を使い、Workers では動かない。Durable Object が Workers の WebSocket で Gateway につなぎ、届いた投稿を `/webhooks/discord` に転送する。Cron は公開 URL を知らないので、転送先は `GET /` か Discord の interaction を受けたときの URL を覚えて使い、5分ごとの Cron はつながっているかを確かめるだけにする
+- **Teams のチャンネル直下への投稿に、受け取った activity の service URL を覚えておかない。** 定時の投稿には元になる activity が無い。チャンネル ID と service URL（`TEAMS_SERVICE_URL`、無ければ既定の URL）からスレッド ID を組み立てる
+- **Teams のチャンネルに添付されたファイルは読まない。** bot には中身が渡らず、チームの SharePoint から読むにはテナント全体の `Files.ReadWrite.All` が要る。読めない理由を返して、ほかの投稿には答える
 
 ## 判断材料と顧客情報
 

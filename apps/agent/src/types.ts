@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
 import type { PlannerResult } from "./planner/types";
 import type {
@@ -14,27 +15,41 @@ import type {
  */
 export interface Env extends CloudflareBindings {
 	/**
+	 * The `DiscordGateway` Durable Object, which holds the connection to Discord's Gateway; reach it with
+	 * `discordGatewayFor` (src/agents/discord-gateway-handle.ts), which leaves it alone while Discord is off.
+	 */
+	DISCORD_GATEWAY: DurableObjectNamespace<DiscordGateway>;
+	/**
 	 * Bot token (`xoxb-…`) of the Slack app. Slack is on when both Slack secrets are set (see
 	 * src/chat/platforms/slack.ts); the agent needs at least one platform on.
 	 */
 	SLACK_BOT_TOKEN?: string;
 	/** Signing secret of the Slack app, used to verify Events API and Interactivity requests. */
 	SLACK_SIGNING_SECRET?: string;
-	/** Microsoft App ID of the Teams bot (Azure Bot registration). */
+	/**
+	 * Microsoft App ID of the Teams bot (Azure Bot registration). Teams is on when it and `TEAMS_APP_PASSWORD` are
+	 * set (see src/chat/platforms/teams.ts).
+	 */
 	TEAMS_APP_ID?: string;
 	/** Client secret of the app in `TEAMS_APP_ID`. */
 	TEAMS_APP_PASSWORD?: string;
-	/** Tenant ID of the single-tenant app in `TEAMS_APP_ID`. */
+	/** Tenant ID of the app in `TEAMS_APP_ID` when it is single-tenant; unset means a multi-tenant app. */
 	TEAMS_APP_TENANT_ID?: string;
-	/** The Bot Framework service URL the bot posts to outside of an incoming activity. */
+	/**
+	 * The Bot Framework service URL the bot posts to at the top level of a channel, where no incoming activity names
+	 * one; unset means `DEFAULT_TEAMS_SERVICE_URL`.
+	 */
 	TEAMS_SERVICE_URL?: string;
-	/** Bot token of the Discord application. */
+	/** Bot token of the Discord application. Discord is on when the three Discord secrets are set (see src/chat/platforms/discord.ts). */
 	DISCORD_BOT_TOKEN?: string;
 	/** Public key of the Discord application, used to verify interaction requests (Ed25519). */
 	DISCORD_PUBLIC_KEY?: string;
 	/** ID of the Discord application. */
 	DISCORD_APPLICATION_ID?: string;
-	/** ID of the Discord server (guild) the agent talks in. */
+	/**
+	 * ID of the Discord server (guild) the agent talks in. Not one of Discord's secrets: without it the agent still
+	 * answers in threads, but cannot post at the top level of a channel (the daily pull request digests).
+	 */
 	DISCORD_GUILD_ID?: string;
 	ANTHROPIC_API_KEY: string;
 	/** ID of the `omni-stove-agent` GitHub App. Labels only start the planner and issue-worker if this App sets them. */
@@ -1344,7 +1359,7 @@ export interface ThreadFile {
 	mimeType: string | null;
 	/** In bytes; `null` when the platform gave none. */
 	size: number | null;
-	/** Where the bytes are, behind the platform's auth: Slack's `url_private`. */
+	/** Where the bytes are: Slack's `url_private` (behind the bot token), Discord's CDN URL of the attachment. */
 	url: string;
 }
 

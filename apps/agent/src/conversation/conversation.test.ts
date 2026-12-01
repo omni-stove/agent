@@ -1132,14 +1132,14 @@ describe("Conversation: 添付ファイル", () => {
 			{
 				name: "propose_plan",
 				error: null,
-				output: { references: ["Slack に添付されたファイル: error.png"] },
+				output: { references: ["チャットに添付されたファイル: error.png"] },
 			},
 		]);
 		expect(calls[0]).toMatchObject({
 			method: "createIssue",
 			input: {
 				body: expect.stringContaining(
-					"依頼の内容は、判断材料に足した Slack の添付ファイルにあります。",
+					"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。",
 				),
 			},
 		});
@@ -1149,7 +1149,7 @@ describe("Conversation: 添付ファイル", () => {
 				.all(),
 		).toEqual([
 			{
-				title: "Slack に添付されたファイル: error.png",
+				title: "チャットに添付されたファイル: error.png",
 				url: shot.url,
 				content_type: "image/png",
 			},

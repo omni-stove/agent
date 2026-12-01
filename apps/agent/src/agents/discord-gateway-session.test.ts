@@ -183,6 +183,23 @@ describe("DiscordGatewaySession.ensureRunning", () => {
 		);
 		expect(fake.sockets).toHaveLength(0);
 	});
+
+	it("転送先を渡さなければ前に渡されたものを使い、一度も渡されていなければつながずに断る", async () => {
+		const fake = fakeGateway();
+		await expect(fake.session.ensureRunning()).rejects.toThrow(
+			/URL is not known yet/,
+		);
+		expect(fake.sockets).toHaveLength(0);
+		expect(fake.alarms).toHaveLength(0);
+
+		const first = await started(fake);
+		first.handlers.onClose(1006, "the socket failed");
+		await settle();
+		await fake.session.ensureRunning();
+
+		expect(fake.values.get("webhookUrl")).toBe(WEBHOOK);
+		expect(fake.sockets).toHaveLength(2);
+	});
 });
 
 describe("DiscordGatewaySession.alarm", () => {
@@ -356,7 +373,7 @@ describe("DiscordGatewaySession の切断", () => {
 		expect(fake.sockets).toHaveLength(1);
 		expect(fake.alarms).toHaveLength(alarms);
 
-		await fake.session.ensureRunning(WEBHOOK);
+		await fake.session.ensureRunning();
 		expect(fake.sockets).toHaveLength(2);
 		expect(fake.values.has("halted")).toBe(false);
 	});

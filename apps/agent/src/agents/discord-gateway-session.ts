@@ -230,26 +230,37 @@ export class DiscordGatewaySession {
 	 * it up. Calling it again, also concurrently, leaves the one connection as it is. It also lifts a stop after a
 	 * fatal close, so that it is the way to start again once the credentials are fixed.
 	 *
-	 * @param webhookUrl The Worker's `/webhooks/discord`, which messages are forwarded to from now on.
-	 * @throws If the bot token is empty, `webhookUrl` is not an http(s) URL, or the Gateway cannot be reached.
+	 * @param webhookUrl The Worker's `/webhooks/discord`, which messages are forwarded to from now on. Omitted, the
+	 *   one given last is kept: the Cron Trigger calls it so, as it has no request to take the Worker's origin from.
+	 * @throws If the bot token is empty, `webhookUrl` is not an http(s) URL, it is omitted and none was ever given,
+	 *   or the Gateway cannot be reached.
 	 */
-	async ensureRunning(webhookUrl: string): Promise<void> {
+	async ensureRunning(webhookUrl?: string): Promise<void> {
 		if (this.#token.trim() === "") {
 			throw new Error(
 				"DISCORD_BOT_TOKEN is not set; cannot connect to the Gateway",
 			);
 		}
-		const url = URL.parse(webhookUrl);
-		if (
-			url === null ||
-			(url.protocol !== "https:" && url.protocol !== "http:")
-		) {
-			throw new Error(
-				`${webhookUrl} is not a URL messages can be forwarded to`,
-			);
-		}
-		if ((await this.#storage.get<string>(WEBHOOK_URL_KEY)) !== webhookUrl) {
-			await this.#storage.put(WEBHOOK_URL_KEY, webhookUrl);
+		const stored = await this.#storage.get<string>(WEBHOOK_URL_KEY);
+		if (webhookUrl === undefined) {
+			if (stored === undefined) {
+				throw new Error(
+					"the Worker's URL is not known yet; the Gateway is first started by GET / or a Discord interaction",
+				);
+			}
+		} else {
+			const url = URL.parse(webhookUrl);
+			if (
+				url === null ||
+				(url.protocol !== "https:" && url.protocol !== "http:")
+			) {
+				throw new Error(
+					`${webhookUrl} is not a URL messages can be forwarded to`,
+				);
+			}
+			if (stored !== webhookUrl) {
+				await this.#storage.put(WEBHOOK_URL_KEY, webhookUrl);
+			}
 		}
 		await this.#storage.delete(HALTED_KEY);
 		try {

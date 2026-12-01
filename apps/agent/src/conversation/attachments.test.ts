@@ -158,7 +158,7 @@ describe("attachmentSnapshot", () => {
 		const snapshot = await attachmentSnapshot(files, [file("spec.pdf")], 1);
 
 		expect(snapshot).toEqual({
-			title: "Slack に添付されたファイル: spec.pdf",
+			title: "チャットに添付されたファイル: spec.pdf",
 			url: "https://files.slack.com/files-pri/T1-F1/spec.pdf",
 			contentType: "application/pdf",
 			body: bytes("pdf"),
