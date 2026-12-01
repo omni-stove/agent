@@ -726,9 +726,7 @@ describe("cancel_booking", () => {
 		const env = setup();
 		booked(env);
 		env.errand.cancelBooking.mockRejectedValueOnce(new Error("RPC failed"));
-		env.errand.getBooking.mockResolvedValueOnce(
-			booking({ status: "booked" }),
-		);
+		env.errand.getBooking.mockResolvedValueOnce(booking({ status: "booked" }));
 		const cancel = cancelBookingTool(env.deskDeps);
 
 		const output = await cancel.run({}, env.context());
