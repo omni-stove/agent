@@ -36,10 +36,10 @@ describe("workflowUsage", () => {
 	});
 
 	it("コストが無ければ単価表で概算する", () => {
-		// sonnet-5-5 is $3 / $15 per million.
+		// sonnet-5-5 is $2 / $10 per million.
 		expect(
 			workflowUsage({ ...claude, cost_usd: null }, run)?.costUsd,
-		).toBeCloseTo(4.5, 10);
+		).toBeCloseTo(3, 10);
 	});
 
 	it("Codex が返さないキャッシュ書き込みは 0 と数え、単価の無いモデルはコスト無しにする", () => {

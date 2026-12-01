@@ -220,6 +220,11 @@ export interface ToolCallRecord {
 	output: unknown;
 	/** What the model was told about the failure; `null` if it succeeded. */
 	error: string | null;
+	/**
+	 * `true` when the same tool had already been called with the same input in the turn: the tool was not run
+	 * again, and the model was given the earlier call's `output` and `error`, copied here.
+	 */
+	repeated?: true;
 }
 
 /** The outcome of a turn. */
@@ -509,6 +514,7 @@ export class Conversation {
 			},
 		];
 		const toolCalls: ToolCallRecord[] = [];
+		const earlierCalls = new Map<string, ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
 		const usage = new Map<string, ModelTokens>();
@@ -526,7 +532,16 @@ export class Conversation {
 				response = await deps.messages.create({
 					model,
 					max_tokens: MAX_TOKENS,
-					system: SYSTEM_PROMPT,
+					// The tools and the system prompt are the same for every turn in the same thread state, and
+					// each round of a turn resends the whole turn so far, so both are cached.
+					system: [
+						{
+							type: "text",
+							text: SYSTEM_PROMPT,
+							cache_control: { type: "ephemeral" },
+						},
+					],
+					cache_control: { type: "ephemeral" },
 					messages,
 					...(tools.length > 0 ? { tools } : {}),
 				});
@@ -548,16 +563,24 @@ export class Conversation {
 			messages.push({ role: "assistant", content: response.content });
 			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
 			for (const use of uses) {
-				const { call, ephemeral, posts } = await callTool(
-					registry,
-					use,
-					context,
-				);
-				toolCalls.push(call);
-				if (ephemeral !== null) {
-					ephemerals.push(ephemeral);
+				// The model sometimes calls a tool again to check what it just did; running it twice would file,
+				// post or write twice, so a repeat gets the first call's result instead.
+				const key = `${use.name}\n${JSON.stringify(use.input)}`;
+				const earlier = earlierCalls.get(key);
+				let call: ToolCallRecord;
+				if (earlier === undefined) {
+					const ran = await callTool(registry, use, context);
+					call = ran.call;
+					earlierCalls.set(key, call);
+					if (ran.ephemeral !== null) {
+						ephemerals.push(ran.ephemeral);
+					}
+					threadPosts.push(...ran.posts);
+				} else {
+					console.warn(`tool ${use.name} was called again with the same input`);
+					call = { ...earlier, repeated: true };
 				}
-				threadPosts.push(...posts);
+				toolCalls.push(call);
 				results.push({
 					type: "tool_result",
 					tool_use_id: use.id,
@@ -659,13 +682,15 @@ function splitOutput(output: unknown): {
  * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
  * to redo what took effect. A call whose output carries a non-null `error` (e.g. answer_question recorded the
  * answer but could not restart the planner) is not counted as done; its reason is put in the reply instead.
- * Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
+ * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 ): string {
-	const ran = toolCalls.filter((call) => call.error === null);
+	const ran = toolCalls.filter(
+		(call) => call.error === null && call.repeated !== true,
+	);
 	const partialError = (call: ToolCallRecord): string | null => {
 		const output = call.output as { error?: unknown } | null;
 		return typeof output?.error === "string" && output.error !== ""

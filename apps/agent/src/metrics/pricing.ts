@@ -4,16 +4,22 @@ import type { ModelTokens } from "../types";
 export interface ModelPrice {
 	input: number;
 	output: number;
+	/** The price of a cache read as a fraction of `input`; 0.1 when omitted. */
+	cacheReadRate?: number;
 }
 
 /**
- * The list prices of the models the agent calls, by model ID without the date suffix. A model missing here is
- * recorded with a `null` cost, so add a model here before switching to it.
+ * The list prices of the models the agent calls, by model ID without the date suffix, from
+ * https://platform.claude.com/docs/en/about-claude/pricing. A model missing here is recorded with a `null` cost,
+ * so add a model here before switching to it.
  */
 export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
-	"claude-opus-5-5": { input: 5, output: 25 },
-	"claude-sonnet-5-5": { input: 3, output: 15 },
-	"claude-haiku-5-5": { input: 1, output: 5 },
+	"claude-opus-5-5": { input: 4, output: 20, cacheReadRate: 0.05 },
+	"claude-sonnet-5-5": { input: 2, output: 10, cacheReadRate: 0.05 },
+	// Haiku 5.5 costs 5 times as much for a request whose prompt is over 100,000 tokens. Only the price up to
+	// that is used: the tokens are summed per model before pricing, so the size of each prompt is lost, and the
+	// agent's prompts stay far below it.
+	"claude-haiku-5-5": { input: 0.1, output: 0.5 },
 	"claude-opus-4-5": { input: 5, output: 25 },
 	"claude-opus-4-1": { input: 15, output: 75 },
 	"claude-opus-4-0": { input: 15, output: 75 },
@@ -22,7 +28,7 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 	"claude-haiku-4-5": { input: 1, output: 5 },
 };
 
-const CACHE_READ_RATE = 0.1;
+const DEFAULT_CACHE_READ_RATE = 0.1;
 // The conversation sets no `cache_control` with a 1-hour TTL, so every cache write is priced as a 5-minute one.
 const CACHE_WRITE_RATE = 1.25;
 
@@ -37,8 +43,8 @@ export function priceOf(model: string): ModelPrice | null {
 }
 
 /**
- * Estimates what `tokens` cost in US dollars from the model's list price, with cache reads at a tenth of the
- * input price and cache writes at 1.25 times it.
+ * Estimates what `tokens` cost in US dollars from the model's list price, with cache reads at the model's
+ * `cacheReadRate` of the input price (a tenth unless set) and cache writes at 1.25 times it.
  *
  * @returns The cost, or `null` when the model's price is not known (the usage is then recorded without one).
  */
@@ -57,7 +63,9 @@ export function estimateCostUsd(tokens: ModelTokens): number | null {
 export function costAtPrice(tokens: ModelTokens, price: ModelPrice): number {
 	return (
 		(tokens.inputTokens * price.input +
-			tokens.cacheReadTokens * price.input * CACHE_READ_RATE +
+			tokens.cacheReadTokens *
+				price.input *
+				(price.cacheReadRate ?? DEFAULT_CACHE_READ_RATE) +
 			tokens.cacheWriteTokens * price.input * CACHE_WRITE_RATE +
 			tokens.outputTokens * price.output) /
 		1_000_000

@@ -319,8 +319,8 @@ describe("POST /webhooks/planner の usage", () => {
 		const res = await post(body, sign(body));
 		expect(res.status).toBe(200);
 		const [row] = usageRows() as { cost_usd: number }[];
-		// opus-5-5 is $5 / $25 per million: 0.005 + 0.05 + 0.015 (cache read) + 0.025 (cache write)
-		expect(row.cost_usd).toBeCloseTo(0.095, 10);
+		// opus-5-5 is $4 / $20 per million, cache reads at 0.05x: 0.004 + 0.04 + 0.006 (cache read) + 0.02 (cache write)
+		expect(row.cost_usd).toBeCloseTo(0.07, 10);
 	});
 
 	it("スレッドの無い Issue の usage も、スレッド無しで記録してから無視する", async () => {

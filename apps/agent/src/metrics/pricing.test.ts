@@ -31,6 +31,18 @@ describe("estimateCostUsd", () => {
 		expect(cost).toBeCloseTo(8.55, 10);
 	});
 
+	it("cache read はモデルごとの倍率で数える", () => {
+		const cost = estimateCostUsd({
+			model: "claude-sonnet-5-5",
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheReadTokens: 1_000_000,
+			cacheWriteTokens: 0,
+		});
+		// 2 × 0.05
+		expect(cost).toBeCloseTo(0.1, 10);
+	});
+
 	it("トークンが無ければ 0", () => {
 		expect(
 			estimateCostUsd({
