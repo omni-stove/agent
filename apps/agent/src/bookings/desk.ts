@@ -325,6 +325,9 @@ export class BookingDesk {
 			}
 			result = { kind: "ok", booking: known, screenshot: null };
 		}
+		if (result.kind === "unchanged" && result.booking.status === "cancelled") {
+			result = { kind: "ok", booking: result.booking, screenshot: null };
+		}
 		switch (result.kind) {
 			case "ok": {
 				const cancelled = this.#store.settle(id, {
@@ -343,6 +346,14 @@ export class BookingDesk {
 					booking: this.#store.restoreBooked(id),
 					reason: `予約サイトでの取り消しは手で続ける必要があります（${HANDOFF_REASON_TEXT[result.reason]}）`,
 					url: result.url,
+				};
+			case "unchanged":
+				return {
+					kind: "kept",
+					booking: this.#store.restoreBooked(id),
+					reason:
+						"予約サイトで別の操作が進んでいるため取り消せませんでした。少し待ってからもう一度取り消してください",
+					url: null,
 				};
 			case "failed":
 				return {
@@ -413,6 +424,31 @@ export class BookingDesk {
 				);
 			case "slot_changed":
 				return this.#rebook(booking, result);
+			case "unchanged":
+				// errand is still confirming only while another operation runs; any other state is settled here, or the
+				// card would stay `confirming` for good.
+				if (result.booking.status === "confirming") {
+					return updated(this.#store.current(id) ?? booking);
+				}
+				if (result.booking.status === "cancelled") {
+					return updated(this.#store.settle(id, { status: "cancelled" }));
+				}
+				// Booking carries no handoff reason, so a handed-off booking is settled as failed with errand's own reason.
+				if (
+					result.booking.status === "failed" ||
+					result.booking.status === "handed_off"
+				) {
+					return updated(
+						this.#store.settle(id, {
+							status: "failed",
+							reason:
+								result.booking.reason ??
+								"予約サイトでの操作が完了しなかったため、予約していません",
+							screenshotUrl: null,
+						}),
+					);
+				}
+				return this.#settleKnown(booking, result.booking);
 			case "handoff":
 				return updated(
 					this.#store.settle(id, {
@@ -450,6 +486,14 @@ export class BookingDesk {
 				lookup,
 			);
 		}
+		return this.#settleKnown(booking, known);
+	}
+
+	/** Moves the `confirming` `booking` to where errand says it stands; `known` is null when that is unknown. */
+	async #settleKnown(
+		booking: BookingRecord,
+		known: Booking | null,
+	): Promise<BookingOutcome> {
 		// A booking errand stopped on `slot_changed` stays `prepared` and must not be confirmed again, so it is
 		// dropped and prepared anew like in #rebook.
 		if (known?.status === "prepared") {

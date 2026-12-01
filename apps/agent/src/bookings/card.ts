@@ -152,6 +152,7 @@ export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
 	payment: "予約にカード情報の入力か事前決済が要ります",
 	login: "この店はゲスト予約ができず、予約サイトへのログインが要ります",
 	phone_only: "この店は Web では予約できず、電話でだけ受け付けています",
+	unsupported_site: "この予約サイトにはまだ対応していません",
 };
 
 function detailLines(booking: BookingRecord): string[] {

@@ -159,7 +159,7 @@ export const BOOKINGS_SCHEMA: readonly string[] = [
 		notice TEXT,
 		confirmation_number TEXT,
 		reason TEXT,
-		handoff_reason TEXT CHECK (handoff_reason IS NULL OR handoff_reason IN ('captcha', 'payment', 'login', 'phone_only')),
+		handoff_reason TEXT CHECK (handoff_reason IS NULL OR handoff_reason IN ('captcha', 'payment', 'login', 'phone_only', 'unsupported_site')),
 		handoff_url TEXT,
 		code_channel TEXT CHECK (code_channel IS NULL OR code_channel IN ('sms', 'email')),
 		code_destination TEXT,

@@ -1,0 +1,37 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "errand",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-29",
+	// @cloudflare/playwright relies on Node built-ins (Buffer, streams) to talk to Browser Run.
+	"compatibility_flags": ["nodejs_compat"],
+	// errand is reached only through the agent's Service Binding; a public URL would let anyone book with it.
+	"workers_dev": false,
+	"preview_urls": false,
+	// make dev runs the agent on wrangler's default port, so errand takes the next one to run alongside it.
+	"dev": {
+		"port": 8788
+	},
+	"browser": {
+		"binding": "BROWSER"
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "BOOKINGS",
+				"class_name": "BookingObject"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["BookingObject"]
+		}
+	],
+	"observability": {
+		"logs": {
+			"enabled": true
+		}
+	}
+}
