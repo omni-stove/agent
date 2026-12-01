@@ -1,0 +1,21 @@
+{
+	"aspect": "help",
+	"note": "「何ができる？」には show_help を呼び、その reply だけを返す（ヘルプはそのあとに投稿される）",
+	"input": {
+		"posts": [
+			"何ができるの？"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "show_help"
+			}
+		],
+		"reply": {
+			"includes_any": [
+				"できることは次のとおりです"
+			]
+		}
+	}
+}

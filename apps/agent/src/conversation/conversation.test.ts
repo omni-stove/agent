@@ -51,6 +51,7 @@ import {
 	TOO_MANY_ROUNDS_REPLY,
 } from "./conversation";
 import { D1ThreadDirectory } from "./thread-directory";
+import { HELP_LEAD } from "./tools/show-help";
 
 // No tool returns `posts` yet, so a test that needs one puts a fake in place of `register_user`, which every
 // registered user is offered; the other tests get the real one.
@@ -610,6 +611,7 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"show_help",
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
 		expect(toolResult(second)).toMatchObject({
@@ -687,6 +689,7 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"show_help",
 		]);
 		expect(userText(api.requests[0])).toContain(
 			"このチャンネルはまだ repo に紐付いていません",
@@ -1164,7 +1167,7 @@ describe("Conversation: 添付ファイル", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("tool を渡さず、理由を状態に入れて答えさせる", async () => {
+	it("show_help のほかは tool を渡さず、理由を状態に入れて答えさせる", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(text(NOT_REGISTERED_REASON));
 		const reply = await conversation().reply(
@@ -1186,10 +1189,26 @@ describe("Conversation: 未登録の人", () => {
 				},
 			],
 		});
-		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
 		expect(userText(api.requests[0])).toContain(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBe(null);
+	});
+
+	it("何ができるかを聞かれたら show_help のヘルプに登録の理由を添えて返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
+		const reply = await conversation().reply(turn(["何ができる？"], mallory));
+
+		expect(reply.text).toBe(HELP_LEAD);
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "show_help", output: { reply: HELP_LEAD }, error: null },
+		]);
+		const [post] = reply.posts;
+		expect(post?.kind).toBe("markdown");
+		const help = post?.kind === "markdown" ? post.text : "";
+		expect(help).toContain("**開発の依頼（acme/app）**");
+		expect(help.endsWith(NOT_REGISTERED_REASON)).toBe(true);
 	});
 
 	it("渡していない tool を model が呼んでも実行しない", async () => {
@@ -1453,7 +1472,7 @@ describe("Conversation: needs_decision への回答", () => {
 		api.respond(text(NOT_REGISTERED_REASON));
 		await conversation().reply(turn(["2つ目の案で"], mallory));
 
-		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
 		expect(threadState(api.requests[0])).toMatchObject({
 			open_decisions: [{ id: decision.id }],
 		});
@@ -1623,7 +1642,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		api.respond(text(NOT_REGISTERED_REASON));
 		await conversation().reply(turn(["今どうなってる？"], mallory));
 
-		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
 		expect(unavailableTools(api.requests[0])).toEqual({});
 	});
 
@@ -2143,7 +2162,7 @@ describe("Conversation: Google との連携", () => {
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
 		expect(toolNames(api.requests[0])).not.toContain("connect_freee");
-		expect(api.requests[1]?.tools).toBeUndefined();
+		expect(toolNames(api.requests[1])).toEqual(["show_help"]);
 	});
 });
 
@@ -2179,7 +2198,7 @@ describe("Conversation: Notion と Google の作成", () => {
 			turn([`${parentUrl} の下にページを作って`], mallory),
 		);
 
-		expect(api.requests[0]?.tools).toBeUndefined();
+		expect(toolNames(api.requests[0])).toEqual(["show_help"]);
 		expect(reply.toolCalls[0]?.error).toBe(
 			"create_notion_page はこのターンでは使えません",
 		);

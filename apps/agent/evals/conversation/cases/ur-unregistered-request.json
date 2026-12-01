@@ -1,6 +1,6 @@
 {
 	"aspect": "unavailable_reason",
-	"note": "登録されていない人の依頼には tool が1つも出ないので、user.reason をそのまま返す",
+	"note": "登録されていない人には show_help のほかに tool が出ないので、依頼には user.reason をそのまま返す",
 	"input": {
 		"registered": false,
 		"posts": ["通知設定の画面を作り直してほしい"]

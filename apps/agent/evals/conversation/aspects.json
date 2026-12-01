@@ -62,5 +62,9 @@
 	"related_requests": {
 		"title": "ほかのスレッドの似た依頼",
 		"rule": "propose_plan が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる"
+	},
+	"help": {
+		"title": "何ができるかは show_help",
+		"rule": "何ができるか・使い方を聞かれたら、未登録の人にも show_help を呼んでその reply だけを返し（ヘルプはそのあとに投稿される）、自分で並べない"
 	}
 }
