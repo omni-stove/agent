@@ -2,7 +2,6 @@ import { Actions, Button, Card, type CardElement, CardText } from "chat";
 import { mention } from "../questions/card";
 import type {
 	ChatUser,
-	MergedPullRequest,
 	OpenPullRequest,
 	PullRequestsPost,
 	RepoName,
@@ -55,45 +54,46 @@ export function pullRequestsCard(post: PullRequestsPost): CardElement {
 }
 
 /**
- * What {@link mergedPullRequestsCard} shows: the pull requests of `repo` merged from `since` until `until` (Unix
- * epoch milliseconds), and how many were merged in all.
+ * What {@link mergedPullRequestsCard} shows: how many pull requests `repo` merged from `since` until `until` (Unix
+ * epoch milliseconds), and `gist`, what they changed (`null` when it could not be made).
  */
 export interface MergedPullRequestsPost {
 	repo: RepoName;
 	period: "daily" | "weekly";
 	since: number;
 	until: number;
-	pulls: MergedPullRequest[];
 	totalCount: number;
+	gist: string | null;
 }
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 /**
- * Builds the card summing up what was merged into a repo in a window: the window in JST, then one line per pull
- * request in the order merged, with its number, title, author and link. The titles are the summary; no model reads
- * the pull requests. Posted by `postMergedPullRequests`.
+ * Builds the card summing up what was merged into a repo in a window: the window in JST, the gist, and a link to
+ * GitHub's list of the pull requests merged in it. Posted by `postMergedPullRequests`.
  */
 export function mergedPullRequestsCard(
 	post: MergedPullRequestsPost,
 ): CardElement {
 	const label = post.period === "weekly" ? "今週の merge" : "前回からの merge";
-	const children = [
-		CardText(`${jstLabel(post.since)} 〜 ${jstLabel(post.until)}`),
-		...post.pulls.map((pull) => {
-			const author = pull.author === null ? "" : `（${pull.author}）`;
-			return CardText(`#${pull.number} ${pull.title}${author} ${pull.url}`);
-		}),
-	];
-	const left = post.totalCount - post.pulls.length;
-	if (left > 0) {
-		children.push(CardText(`ほか ${left} 件は省きました`));
-	}
+	// Each pull request is not listed: a day's worth already buries the channel, and the list is one link away.
+	const query = `is:pr is:merged merged:${searchTime(post.since)}..${searchTime(post.until - 1000)}`;
+	const list = `https://github.com/${post.repo}/pulls?q=${encodeURIComponent(query)}`;
 	return Card({
 		title: `${post.repo} の${label}（${post.totalCount} 件）`,
-		children,
+		children: [
+			CardText(`${jstLabel(post.since)} 〜 ${jstLabel(post.until)}`),
+			CardText(post.gist ?? "内容の要約は作れませんでした"),
+			CardText(`一覧: ${list}`),
+		],
 	}) as CardElement;
+}
+
+// GitHub's search takes ISO 8601 without milliseconds, and its range includes both ends; `until` starts the next
+// window, so the link ends a second before it.
+function searchTime(at: number): string {
+	return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 // Workers run in UTC, so the JST fields are read from a shifted instant's UTC fields.

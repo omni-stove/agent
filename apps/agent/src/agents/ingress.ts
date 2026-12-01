@@ -11,7 +11,10 @@ import { ChatIngress, type ThreadHandle } from "../chat/ingress";
 import { chatPlatform, configuredPlatforms } from "../chat/platforms";
 import type { PlatformAdapter } from "../chat/platforms/types";
 import { channelsConfig } from "../config";
-import type { ConversationTurn } from "../conversation/conversation";
+import {
+	anthropicMessages,
+	type ConversationTurn,
+} from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
@@ -287,6 +290,7 @@ export class IngressAgent extends Agent<Env> {
 		const ingress = this.#chatIngress();
 		const report = await postMergedPullRequests({
 			github: gitHubClientFor(this.env),
+			messages: anthropicMessages(this.env.ANTHROPIC_API_KEY),
 			channels: validateChannelsConfig(channelsConfig).channels,
 			window,
 			post: (channel, card) => ingress.postToChannel(channel, card),
