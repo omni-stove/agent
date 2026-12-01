@@ -16,13 +16,13 @@ import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
-import { AreaClassCache, RakutenTravel } from "../../src/rakuten/travel";
-import { fakeRakuten } from "../../src/rakuten/travel.test-helper";
 import {
 	fakeGitHubOperations,
 	type GitHubCall,
 	threadDatabase,
 } from "../../src/questions/thread.test-helper";
+import { AreaClassCache, RakutenTravel } from "../../src/rakuten/travel";
+import { fakeRakuten } from "../../src/rakuten/travel.test-helper";
 import {
 	D1ReferenceLedger,
 	type SnapshotBucket,
