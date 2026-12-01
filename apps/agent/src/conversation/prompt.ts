@@ -5,7 +5,7 @@ import type {
 	RepoName,
 	RequestRecord,
 } from "../types";
-import type { HistoryEntry } from "./history";
+import { type HistoryEntry, clipHistoryText } from "./history";
 
 /**
  * The conversation model's system prompt; the turn's state goes in the user message ({@link turnMessage}).
@@ -127,9 +127,10 @@ export function turnMessage(input: {
 }
 
 function historyItem(entry: HistoryEntry): string {
+	const text = clipHistoryText(entry.text);
 	return entry.role === "agent"
-		? `<reply>\n${entry.text}\n</reply>`
-		: `<post user="${author(entry.user)}">\n${entry.text}\n</post>`;
+		? `<reply>\n${text}\n</reply>`
+		: `<post user="${author(entry.user)}">\n${text}\n</post>`;
 }
 
 function author(user: ChatUser): string {

@@ -233,8 +233,14 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			now: this.#deps.now,
-		}).reply({ ...turn, history: this.#history.recent(HISTORY_LENGTH) });
-		this.#history.record(turn.user, turn.posts, reply.text,
+		}).reply({
+			...turn,
+			history: this.#history.recent(HISTORY_LENGTH, false),
+		});
+		this.#history.record(
+			turn.user,
+			turn.posts,
+			reply.text,
 			startedAt,
 			openRequestId,
 		);
