@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
-import { verifySlackSignature } from "./chat/slack-signature";
+import { chatPlatform } from "./chat/platforms";
+import { missingSecrets } from "./chat/platforms/types";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
@@ -19,12 +20,15 @@ import type {
 	WorkflowResultEnvelope,
 } from "./types";
 
-/** Slack's Events API and Interactivity both post here (one Request URL for both). */
-export const SLACK_WEBHOOK_PATH = "/webhooks/slack";
+/**
+ * Each chat platform's webhooks post here, under its name (Slack's Events API and Interactivity both post to
+ * `/webhooks/slack`, one Request URL for both).
+ */
+export const CHAT_WEBHOOK_PATH = "/webhooks/:platform";
 
 /** What the Worker's routes need of the ingress Agent (`IngressAgent`, instance `default`). */
 export interface Ingress {
-	/** Hands a Slack request, already verified, to the Chat SDK and returns its response. */
+	/** Hands a chat platform's webhook request, already verified, to the Chat SDK and returns its response. */
 	fetch(request: Request): Promise<Response>;
 	/** Hands a planner result to the thread `threadId` and posts what comes of it there. */
 	receivePlannerResult(
@@ -63,7 +67,9 @@ export interface AppDeps {
  *
  * - `GET /`: the ingress Agent's {@link AgentStatus}; 200 when ready, 503 when a secret is missing or the
  *   Agent does not answer.
- * - `POST /webhooks/slack`: Slack's Events API and Interactivity, passed to the ingress Agent.
+ * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API and Interactivity), passed to the
+ *   ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a platform the
+ *   agent does not talk on, 500 for one whose secrets are not all set.
  * - `GET /api/planner/references[/{id}]` ({@link plannerApi}) and `POST /webhooks/planner`
  *   ({@link plannerWebhook}), whose results go to the ingress Agent.
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
@@ -94,38 +100,6 @@ export function createApp(
 		} catch (error) {
 			console.error("the ingress Agent did not answer its status", error);
 			return c.json({ ready: false, error: "the agent did not answer" }, 503);
-		}
-	});
-
-	app.post(SLACK_WEBHOOK_PATH, async (c) => {
-		const secret = c.env.SLACK_SIGNING_SECRET ?? "";
-		if (secret === "") {
-			console.error("SLACK_SIGNING_SECRET is not set; refusing Slack requests");
-			return c.json({ error: "the Slack webhook is not configured" }, 500);
-		}
-		// The Chat SDK's Slack adapter checks the signature too, but every Slack request lands on the single
-		// `default` Agent; checking here keeps forged traffic from waking it.
-		const body = new Uint8Array(await c.req.arrayBuffer());
-		const verified = await verifySlackSignature({
-			secret,
-			timestamp: c.req.header("X-Slack-Request-Timestamp"),
-			signature: c.req.header("X-Slack-Signature"),
-			body,
-		});
-		if (!verified) {
-			return c.json({ error: "missing or invalid X-Slack-Signature" }, 401);
-		}
-		// The body was consumed above, so the adapter gets a copy with the same bytes and headers.
-		const forwarded = new Request(c.req.url, {
-			method: "POST",
-			headers: c.req.raw.headers,
-			body,
-		});
-		try {
-			return await (await ingressFor(c.env)).fetch(forwarded);
-		} catch (error) {
-			console.error("the ingress Agent failed on a Slack request", error);
-			return c.json({ error: "the agent could not take the request" }, 500);
 		}
 	});
 
@@ -168,6 +142,48 @@ export function createApp(
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
+
+	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results and
+	// github; added last, it only takes what they leave.
+	app.post(CHAT_WEBHOOK_PATH, async (c) => {
+		const platform = chatPlatform(c.req.param("platform"));
+		if (platform === null) {
+			return c.json({ error: "unknown chat platform" }, 404);
+		}
+		const missing = missingSecrets(platform, c.env);
+		if (missing.length > 0) {
+			console.error(
+				`${missing.join(", ")} not set; refusing ${platform.name} requests`,
+			);
+			return c.json(
+				{ error: `the ${platform.name} webhook is not configured` },
+				500,
+			);
+		}
+		const body = new Uint8Array(await c.req.arrayBuffer());
+		const verdict = await platform.verifyWebhook(
+			{ headers: c.req.raw.headers, body },
+			c.env,
+		);
+		if (!verdict.ok) {
+			return c.json({ error: verdict.error }, verdict.status);
+		}
+		// The body was consumed above, so the adapter gets a copy with the same bytes and headers.
+		const forwarded = new Request(c.req.url, {
+			method: "POST",
+			headers: c.req.raw.headers,
+			body,
+		});
+		try {
+			return await (await ingressFor(c.env)).fetch(forwarded);
+		} catch (error) {
+			console.error(
+				`the ingress Agent failed on a ${platform.name} request`,
+				error,
+			);
+			return c.json({ error: "the agent could not take the request" }, 500);
+		}
+	});
 
 	return app;
 }

@@ -13,10 +13,29 @@ import type {
  * apps/agent/.env (see .env.example); in production from `wrangler secret put`.
  */
 export interface Env extends CloudflareBindings {
-	/** Bot token (`xoxb-…`) of the Slack app. */
-	SLACK_BOT_TOKEN: string;
+	/**
+	 * Bot token (`xoxb-…`) of the Slack app. Slack is on when both Slack secrets are set (see
+	 * src/chat/platforms/slack.ts); the agent needs at least one platform on.
+	 */
+	SLACK_BOT_TOKEN?: string;
 	/** Signing secret of the Slack app, used to verify Events API and Interactivity requests. */
-	SLACK_SIGNING_SECRET: string;
+	SLACK_SIGNING_SECRET?: string;
+	/** Microsoft App ID of the Teams bot (Azure Bot registration). */
+	TEAMS_APP_ID?: string;
+	/** Client secret of the app in `TEAMS_APP_ID`. */
+	TEAMS_APP_PASSWORD?: string;
+	/** Tenant ID of the single-tenant app in `TEAMS_APP_ID`. */
+	TEAMS_APP_TENANT_ID?: string;
+	/** The Bot Framework service URL the bot posts to outside of an incoming activity. */
+	TEAMS_SERVICE_URL?: string;
+	/** Bot token of the Discord application. */
+	DISCORD_BOT_TOKEN?: string;
+	/** Public key of the Discord application, used to verify interaction requests (Ed25519). */
+	DISCORD_PUBLIC_KEY?: string;
+	/** ID of the Discord application. */
+	DISCORD_APPLICATION_ID?: string;
+	/** ID of the Discord server (guild) the agent talks in. */
+	DISCORD_GUILD_ID?: string;
 	ANTHROPIC_API_KEY: string;
 	/** ID of the `omni-stove-agent` GitHub App. Labels only start the planner and issue-worker if this App sets them. */
 	AGENT_GH_APP_ID: string;
@@ -93,8 +112,11 @@ export interface PreviewLogin {
 /** The parsed `PREVIEW_LOGINS` secret: {@link PreviewLogin}s keyed by `owner/name`. */
 export type PreviewLogins = Record<string, PreviewLogin>;
 
-/** A chat platform the agent talks on. Matches the Chat SDK adapter name and the thread ID prefix. */
-export type Platform = "slack";
+/**
+ * A chat platform the agent may talk on. Matches the Chat SDK adapter name and the thread ID prefix. Only those
+ * registered in src/chat/platforms/index.ts are known; `parsePlatform` refuses the others.
+ */
+export type Platform = "slack" | "teams" | "discord";
 
 /** A user on a chat platform. User IDs are only unique within their platform, so both are always kept. */
 export interface ChatUser {
@@ -443,7 +465,7 @@ export interface UserRegistry {
 export interface ChannelBindingEntry {
 	/** Should be a {@link Platform}. */
 	platform: string;
-	/** The platform's channel ID (Slack: `C…`). */
+	/** The platform's channel ID (Slack: `C…`; Teams: `19:…@thread.tacv2`, colons included). */
 	channelId: string;
 	/** A {@link RepoName}. */
 	repo: string;
@@ -1254,7 +1276,7 @@ export type ModelId = Anthropic.Messages.Model;
 
 /**
  * A file the user attached to a post of the turn, as the chat platform describes it. Only the description crosses
- * into the thread's Agent; the conversation downloads the bytes from `url` (`SlackFileDownloader`) for the model
+ * into the thread's Agent; the conversation downloads the bytes from `url` (the platform's `fileDownloader`) for the model
  * to read and for the tools that take files.
  */
 export interface ThreadFile {

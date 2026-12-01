@@ -6,6 +6,7 @@ import {
 	CardText,
 	Divider,
 } from "chat";
+import { chatPlatform } from "../chat/platforms";
 import type { ChatUser, QuestionRecord, RequestRecord } from "../types";
 
 type CardPart =
@@ -153,12 +154,12 @@ export function parseQuestionAction(
 	}
 }
 
-/** Returns how a chat message mentions `user`. */
+/**
+ * Returns how a chat message mentions `user`, as their platform writes it. A user of a platform the agent no
+ * longer talks on is written as their bare ID, which names them without notifying anyone.
+ */
 export function mention(user: ChatUser): string {
-	switch (user.platform) {
-		case "slack":
-			return `<@${user.userId}>`;
-	}
+	return chatPlatform(user.platform)?.mention(user.userId) ?? user.userId;
 }
 
 /**

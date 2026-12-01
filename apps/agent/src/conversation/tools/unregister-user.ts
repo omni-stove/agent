@@ -48,7 +48,7 @@ export function unregisterUserTool(deps: {
 				actor: context.user,
 				user: {
 					platform: context.user.platform,
-					userId: mentionedUserId(input.user_id),
+					userId: mentionedUserId(context.user.platform, input.user_id),
 				},
 			});
 			if (!outcome.ok) {

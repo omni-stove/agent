@@ -1,4 +1,3 @@
-import { createSlackAdapter } from "@chat-adapter/slack";
 import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
@@ -9,6 +8,8 @@ import {
 	validateChannelsConfig,
 } from "../channels/resolver";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
+import { chatPlatform, configuredPlatforms } from "../chat/platforms";
+import type { PlatformAdapter } from "../chat/platforms/types";
 import { channelsConfig } from "../config";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
@@ -29,6 +30,7 @@ import type {
 	ChatUser,
 	Env,
 	IssueThreadLink,
+	Platform,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
@@ -43,25 +45,30 @@ const BURST_DEBOUNCE_MS = 1500;
 /** The name the bot goes by in the Chat SDK. */
 const BOT_USER_NAME = "agent";
 
+/** The Worker's route for chat webhooks (see `createApp`), whose last segment names the platform. */
+const WEBHOOK_PATH = /^\/webhooks\/([^/]+)$/;
+
 /** The method `scheduleEvery` calls; also how the reconciliation's schedule is found to cancel it. */
 const RECONCILE_CALLBACK = "reconcileRuns";
 
 /**
- * Builds the Chat SDK `Chat` with the Slack adapter, its state in `ChatSdkStateAgent` sub-agents, and the
- * handlers that route events to `ingress`.
+ * Builds the Chat SDK `Chat` with the adapter of each platform whose secrets are all set, its state in
+ * `ChatSdkStateAgent` sub-agents, and the handlers that route events to `ingress`.
  *
  * Call it inside a request or RPC call of the ingress Agent, where `createChatSdkState()` finds the Agent.
  *
- * @returns The `Chat`, and the adapter that posts outside of a webhook.
+ * @returns The `Chat`, and the registered adapters by platform, which post outside of a webhook.
  */
 function createBot(env: Env, ingress: ChatIngress) {
-	const slack = createSlackAdapter({
-		botToken: env.SLACK_BOT_TOKEN,
-		signingSecret: env.SLACK_SIGNING_SECRET,
-	});
+	const adapters = new Map<Platform, PlatformAdapter>(
+		configuredPlatforms(env).map((platform) => [
+			platform.name,
+			platform.createAdapter(env),
+		]),
+	);
 	const chat = new Chat({
 		userName: BOT_USER_NAME,
-		adapters: { slack },
+		adapters: Object.fromEntries(adapters),
 		state: createChatSdkState(),
 		concurrency: { strategy: "burst", debounceMs: BURST_DEBOUNCE_MS },
 	});
@@ -79,7 +86,7 @@ function createBot(env: Env, ingress: ChatIngress) {
 		}
 		await ingress.action({ ...event, thread });
 	});
-	return { chat, slack };
+	return { chat, adapters };
 }
 
 type Bot = ReturnType<typeof createBot>;
@@ -88,11 +95,11 @@ type Bot = ReturnType<typeof createBot>;
  * The single Agent (instance name `default`, binding `INGRESS`) that receives chat webhooks, planner and workflow
  * results and the GitHub App's events, and reconciles runs with GitHub.
  *
- * It owns the Chat SDK `Chat` with the Slack adapter; the SDK keeps its subscriptions, locks and deduplication in
+ * It owns the Chat SDK `Chat` with the adapters of the platforms that are set up; the SDK keeps its subscriptions, locks and deduplication in
  * `ChatSdkStateAgent` sub-agents (`createChatSdkState()`). Each thread's state lives in a `ThreadAgent` sub-agent
  * named by the thread ID. What is done with events is in {@link ChatIngress}.
  *
- * Reached from the Worker entry: `fetch` with a Slack request already verified there, `receivePlannerResult`,
+ * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
  * `status` for `GET /`, `postOpenPullRequests` from the Cron Trigger; and from a `ThreadAgent`, `postToThread` for
  * its reminders.
@@ -103,8 +110,8 @@ type Bot = ReturnType<typeof createBot>;
 export class IngressAgent extends Agent<Env> {
 	#bot: Bot | undefined;
 	#ingress: ChatIngress | undefined;
-	// Taken from Slack's requests rather than configured, like the OAuth callback's redirect URI. Every turn is
-	// answered while handling the Slack request that brought it, so it is known by then.
+	// Taken from the chat platforms' requests rather than configured, like the OAuth callback's redirect URI. Every
+	// turn is answered while handling the request that brought it, so it is known by then.
 	#origin: string | null = null;
 
 	/**
@@ -122,14 +129,26 @@ export class IngressAgent extends Agent<Env> {
 	}
 
 	/**
-	 * Passes a Slack request (Events API or Interactivity) to the Chat SDK. The SDK answers at once and runs the
-	 * handlers in the background, as Slack expects an answer within 3 seconds. The request's origin is the
-	 * Worker's public origin, given to the turns for the Google linking link.
+	 * Passes a chat platform's webhook request, already verified by the Worker's routes, to the Chat SDK adapter of
+	 * the platform its path names (`/webhooks/<platform>`). The SDK answers at once and runs the handlers in the
+	 * background, as the platforms expect an answer within seconds (Slack: 3). The request's origin is the Worker's
+	 * public origin, given to the turns for the Google linking link.
+	 *
+	 * @returns The SDK's answer, or 404 when the path names no platform whose adapter is registered.
 	 */
 	async onRequest(request: Request): Promise<Response> {
-		this.#origin = new URL(request.url).origin;
-		const { chat } = this.#chatBot();
-		return chat.webhooks.slack(request, {
+		const url = new URL(request.url);
+		const name = WEBHOOK_PATH.exec(url.pathname)?.[1];
+		const platform = name === undefined ? null : chatPlatform(name);
+		const { chat, adapters } = this.#chatBot();
+		if (platform === null || !adapters.has(platform.name)) {
+			return Response.json(
+				{ error: "no chat platform is set up at this path" },
+				{ status: 404 },
+			);
+		}
+		this.#origin = url.origin;
+		return chat.webhooks[platform.name](request, {
 			waitUntil: (task: Promise<unknown>) => this.ctx.waitUntil(task),
 		});
 	}
@@ -253,11 +272,17 @@ export class IngressAgent extends Agent<Env> {
 	#chatIngress(): ChatIngress {
 		this.#ingress ??= new ChatIngress({
 			threads: (threadId) => this.#thread(threadId),
-			poster: async () => {
-				const { chat, slack } = this.#chatBot();
+			poster: async (platform) => {
+				const { chat, adapters } = this.#chatBot();
+				const adapter = adapters.get(platform);
+				if (adapter === undefined) {
+					throw new Error(
+						`${platform} is not set up (its secrets are not all set); cannot post there`,
+					);
+				}
 				// Webhooks set the adapter up on their own, but results, events and reminders are posted outside of one.
 				await chat.initialize();
-				return slack;
+				return adapter;
 			},
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,

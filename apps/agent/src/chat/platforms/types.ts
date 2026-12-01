@@ -1,0 +1,89 @@
+import type { Adapter } from "chat";
+import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
+import type { Env, Platform } from "../../types";
+import type { ThreadPoster } from "../ingress";
+
+/** The Chat SDK adapter a platform registers, which also posts outside of a webhook. */
+export type PlatformAdapter = Adapter & ThreadPoster;
+
+/** Where a Chat SDK thread is: its channel and a link to it. */
+export interface ThreadLocation {
+	channel: { platform: Platform; channelId: string };
+	/** A permalink to the thread's first post. */
+	url: string;
+}
+
+/** A webhook request as the Worker received it, its body already read. */
+export interface WebhookRequest {
+	headers: Headers;
+	body: Uint8Array;
+}
+
+/**
+ * Whether a webhook request may go on to the ingress Agent. A refused one is answered with `status` and `error`
+ * without waking the Agent.
+ */
+export type WebhookVerdict =
+	| { ok: true }
+	| { ok: false; status: 401 | 403; error: string };
+
+/**
+ * What the agent needs to know of one chat platform, so that the rest of the code does not branch on it.
+ * Register an implementation in the table of src/chat/platforms/index.ts.
+ */
+export interface ChatPlatform {
+	/** The Chat SDK adapter name, which is also the thread ID's prefix (`<name>:…`). */
+	readonly name: Platform;
+	/**
+	 * The secrets the platform needs, all of them. The platform is on when every one is set, and a misconfiguration
+	 * when only some are.
+	 */
+	readonly secrets: readonly (keyof Env)[];
+	/** Builds the Chat SDK adapter from the secrets. Called only when every one of {@link secrets} is set. */
+	createAdapter(env: Env): PlatformAdapter;
+	/**
+	 * Checks that a webhook request comes from the platform before it reaches the ingress Agent, which every
+	 * request of every platform wakes. Called only when every one of {@link secrets} is set.
+	 */
+	verifyWebhook(request: WebhookRequest, env: Env): Promise<WebhookVerdict>;
+	/**
+	 * Reads one of the platform's Chat SDK thread IDs, prefix included.
+	 *
+	 * @returns The thread's channel and link, or `null` if the ID is not one of this platform's threads.
+	 */
+	parseThreadId(threadId: string): ThreadLocation | null;
+	/**
+	 * Builds a link to `messageId`, a message the Chat SDK posted in the thread `threadId`.
+	 *
+	 * @returns The link, or `null` if the IDs are not this platform's.
+	 */
+	messageLink(threadId: string, messageId: string): string | null;
+	/** Returns how a chat message mentions the user `userId`. */
+	mention(userId: string): string;
+	/**
+	 * Reads the user ID out of a mention as the platform writes it in a message's text.
+	 *
+	 * @returns The ID, or `null` if `text` (already trimmed) is not one of the platform's mentions.
+	 */
+	mentionedUserId(text: string): string | null;
+	/**
+	 * Removes the mention a post starts with, which addresses the agent. Mentions later in the post are kept: they
+	 * name other users, e.g. one to register.
+	 */
+	stripLeadingMention(text: string): string;
+	/** Returns the thread ID that posts at the top level of the channel `channelId`, outside of any thread. */
+	channelThreadId(channelId: string): string;
+	/**
+	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
+	 * download them on this platform.
+	 */
+	fileDownloader(env: Env): ThreadFileDownloader | null;
+}
+
+/** Returns the names of `platform`'s secrets that are unset or blank in `env`, in the order it lists them. */
+export function missingSecrets(platform: ChatPlatform, env: Env): string[] {
+	return platform.secrets.filter((name) => {
+		const value: unknown = env[name];
+		return typeof value !== "string" || value.trim() === "";
+	});
+}

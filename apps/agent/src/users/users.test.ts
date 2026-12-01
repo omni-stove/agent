@@ -10,6 +10,8 @@ import {
 } from "./access";
 import {
 	D1UserRegistry,
+	isPlatformId,
+	mentionedUserId,
 	parseGitHubLogin,
 	parseInitialUsers,
 	userRegistryFor,
@@ -58,6 +60,18 @@ describe("parseInitialUsers", () => {
 		);
 	});
 
+	it("最初のコロンで platform と userId を分け、userId のコロンは残す", () => {
+		expect(parseInitialUsers("slack:29:1abc-DEF=octocat")).toEqual([
+			{ platform: "slack", userId: "29:1abc-DEF", githubLogin: "octocat" },
+		]);
+	});
+
+	it("コロンを含む ID でも、表に無いプラットフォームなら拒む", () => {
+		expect(() => parseInitialUsers("teams:29:1abc-DEF=octocat")).toThrow(
+			JSON.stringify("teams:29:1abc-DEF=octocat"),
+		);
+	});
+
 	it("同じユーザーを2回挙げたら拒む", () => {
 		expect(() => parseInitialUsers("slack:U1=a,slack:U1=b")).toThrow(
 			/slack:U1 more than once/,
@@ -69,6 +83,33 @@ describe("parseInitialUsers", () => {
 			Array.from({ length: n }, (_, i) => `slack:U${i}=user${i}`).join(",");
 		expect(parseInitialUsers(entries(33))).toHaveLength(33);
 		expect(() => parseInitialUsers(entries(34))).toThrow(/at most 33/);
+	});
+});
+
+describe("isPlatformId", () => {
+	it("Teams のチャンネル ID・ユーザー ID のようにコロンを含む ID を許す", () => {
+		expect(isPlatformId("19:abc123@thread.tacv2")).toBe(true);
+		expect(isPlatformId("29:1abc-DEF")).toBe(true);
+		expect(isPlatformId("U012AB3CD")).toBe(true);
+	});
+
+	it("INITIAL_USERS を区切る = と , や空白を含む ID は拒む", () => {
+		for (const bad of ["", "U1=a", "U1,U2", "U 1"]) {
+			expect(isPlatformId(bad)).toBe(false);
+		}
+	});
+});
+
+describe("mentionedUserId", () => {
+	it("プラットフォームのメンションの書き方から ID を取り出し、それ以外は @ を外して返す", () => {
+		expect(mentionedUserId("slack", " <@U0TARO|taro> ")).toBe("U0TARO");
+		expect(mentionedUserId("slack", "@U0TARO")).toBe("U0TARO");
+		expect(mentionedUserId("slack", "U0TARO")).toBe("U0TARO");
+		expect(mentionedUserId("slack", 42)).toBe("");
+	});
+
+	it("表に無いプラットフォームでは、メンションとして読まずに返す", () => {
+		expect(mentionedUserId("teams", "29:1abc-DEF")).toBe("29:1abc-DEF");
 	});
 });
 

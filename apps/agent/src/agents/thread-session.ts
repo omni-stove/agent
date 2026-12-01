@@ -16,7 +16,7 @@ import {
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
-import { SlackFileDownloader } from "../chat/files";
+import { threadFileDownloader } from "../chat/platforms";
 import {
 	anthropicMessages,
 	Conversation,
@@ -170,7 +170,10 @@ export interface ThreadSessionDeps {
 	 * with `RAKUTEN_APPLICATION_ID` and `RAKUTEN_ACCESS_KEY`, sending the turn's origin as `Referer`.
 	 */
 	hotels?: HotelSearch | null;
-	/** Downloads files uploaded to the thread; defaults to Slack's with `SLACK_BOT_TOKEN`. */
+	/**
+	 * Downloads files uploaded to the thread; defaults to the downloader of the thread's platform
+	 * (`threadFileDownloader`; Slack's with `SLACK_BOT_TOKEN`).
+	 */
 	threadFiles?: ThreadFileDownloader;
 	/** Where the request's milestones are recorded; defaults to D1's `request_events`. */
 	events?: RequestEventLog;
@@ -301,7 +304,7 @@ export class ThreadSession {
 			hotels: this.#hotels(turn.origin ?? null),
 			files:
 				this.#deps.threadFiles ??
-				new SlackFileDownloader({ token: this.#deps.env.SLACK_BOT_TOKEN }),
+				threadFileDownloader(this.#deps.threadId, this.#deps.env),
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),

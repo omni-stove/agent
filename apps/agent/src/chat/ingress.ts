@@ -4,7 +4,7 @@ import { handleBookingAction } from "../bookings/actions";
 import { type BookingActionPayload, bookingCard } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
-import { type ChatChannel, channelKey } from "../channels/resolver";
+import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
 import { type DecisionActionPayload, decisionCard } from "../decisions/card";
@@ -33,7 +33,10 @@ import type {
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
-import { parsePlatform } from "../users/registry";
+import { chatPlatform, platformOfThread } from "./platforms";
+import type { ThreadLocation } from "./platforms/types";
+
+export type { ThreadLocation };
 
 /** Posted when a turn could not be handled at all (the thread's state or the user registry failed). */
 export const TURN_FAILED_REPLY =
@@ -199,22 +202,24 @@ export interface ThreadPoster {
  *   `screenshots` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
  *   is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
  *
- * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter that
- *   posts outside of a chat event, redraws cards and opens DMs (called only when needed, so the Chat SDK is set
- *   up lazily); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
+ * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter of a
+ *   platform, which posts to its threads outside of a chat event, redraws cards and opens DMs (called only when
+ *   needed, so the Chat SDK is set up lazily; it may throw for a platform that is not set up); `origin` the Worker's public origin for the turns (`ConversationTurn.origin`), `null` while
  *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be);
  *   `refix` carries out 「修正をやり直す」 (`refixPullRequest`; without it, the button is ignored).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
-	readonly #poster: () => ThreadPoster | Promise<ThreadPoster>;
+	readonly #poster: (
+		platform: Platform,
+	) => ThreadPoster | Promise<ThreadPoster>;
 	readonly #origin: () => string | null;
 	readonly #snapshots: SnapshotBucket | null;
 	readonly #refix: RefixPullRequest | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
-		poster: () => ThreadPoster | Promise<ThreadPoster>;
+		poster: (platform: Platform) => ThreadPoster | Promise<ThreadPoster>;
 		origin?: () => string | null;
 		snapshots?: SnapshotBucket;
 		refix?: RefixPullRequest;
@@ -347,7 +352,7 @@ export class ChatIngress {
 	 * @throws If the chat platform fails.
 	 */
 	async post(threadId: string, markdown: string): Promise<void> {
-		const poster = await this.#poster();
+		const poster = await this.#posterOf(threadId);
 		await poster.postMessage(threadId, { markdown });
 	}
 
@@ -355,12 +360,35 @@ export class ChatIngress {
 	 * Posts `card` at the top level of `channel`, outside of any thread, such as the daily list of open pull
 	 * requests. Pressing a button on it is handled in the thread of that post.
 	 *
-	 * @throws If the chat platform fails.
+	 * @throws If the channel's platform is not one the agent talks on, or the chat platform fails.
 	 */
 	async postToChannel(channel: ChatChannel, card: CardElement): Promise<void> {
-		const poster = await this.#poster();
-		// The Slack adapter posts a thread ID whose thread part is empty at the top level of the channel.
-		await poster.postMessage(`${channelKey(channel)}:`, card);
+		const platform = chatPlatform(channel.platform);
+		if (platform === null) {
+			throw new Error(
+				`${channel.platform} is not a platform the agent talks on`,
+			);
+		}
+		const poster = await this.#poster(platform.name);
+		await poster.postMessage(
+			platform.channelThreadId(channel.channelId),
+			card,
+		);
+	}
+
+	/**
+	 * Returns the poster of the platform the thread `threadId` is on.
+	 *
+	 * @throws If the thread is not on a platform the agent talks on.
+	 */
+	async #posterOf(threadId: string): Promise<ThreadPoster> {
+		const platform = platformOfThread(threadId);
+		if (platform === null) {
+			throw new Error(
+				`thread ${threadId} is not on a platform the agent talks on`,
+			);
+		}
+		return this.#poster(platform.name);
 	}
 
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
@@ -382,7 +410,7 @@ export class ChatIngress {
 		if (posts.length === 0) {
 			return;
 		}
-		const poster = await this.#poster();
+		const poster = await this.#posterOf(threadId);
 		for (const post of posts) {
 			switch (post.kind) {
 				case "markdown":
@@ -535,8 +563,9 @@ export class ChatIngress {
 		context: unknown,
 		mentioned: boolean,
 	): Promise<void> {
-		const location = parseThreadId(thread.id);
-		if (location === null) {
+		const platform = platformOfThread(thread.id);
+		const location = platform?.parseThreadId(thread.id) ?? null;
+		if (platform === null || location === null) {
 			console.warn(`thread ${thread.id} is not on a known platform; ignored`);
 			return;
 		}
@@ -558,7 +587,7 @@ export class ChatIngress {
 				channel: location.channel,
 				user: { platform: location.channel.platform, userId: run.userId },
 				posts: run.texts.map((text) =>
-					mentioned ? stripLeadingMention(text) : text,
+					mentioned ? platform.stripLeadingMention(text) : text,
 				),
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
@@ -622,7 +651,8 @@ export class ChatIngress {
 			);
 		}
 		try {
-			const poster = await this.#poster();
+			// The DM is opened on the thread's platform, where `userId` is that user's ID.
+			const poster = await this.#posterOf(thread.id);
 			const dm = await poster.openDM(userId);
 			await poster.postMessage(dm, { markdown });
 			return true;
@@ -636,7 +666,7 @@ export class ChatIngress {
 	// for the platform) only leaves it stale; failing the turn would hide that the answer went through.
 	async #redraw(threadId: string, card: CardRedraw): Promise<void> {
 		try {
-			const poster = await this.#poster();
+			const poster = await this.#posterOf(threadId);
 			await poster.editMessage(
 				threadId,
 				card.messageId,
@@ -651,43 +681,25 @@ export class ChatIngress {
 	}
 }
 
-/** Where a Chat SDK thread is: its channel and a link to it. */
-export interface ThreadLocation {
-	channel: ChatChannel;
-	/** A permalink to the thread's first post. */
-	url: string;
-}
-
 /**
- * Reads a Chat SDK thread ID (`<platform>:<channel>:<thread>`; Slack: `slack:C0123:1700000000.000100`).
- *
- * The Slack link goes through slack.com/archives, which opens the thread in the viewer's own workspace, because
- * the workspace's domain is not part of the ID.
+ * Reads a Chat SDK thread ID (`<platform>:…`; Slack: `slack:C0123:1700000000.000100`) with the module of the
+ * platform its prefix names (`ChatPlatform.parseThreadId`).
  *
  * @returns The thread's channel and link, or `null` if the ID is not on a known platform.
  */
 export function parseThreadId(threadId: string): ThreadLocation | null {
-	const [platformName, channelId, threadTs] = threadId.split(":");
-	const platform: Platform | null =
-		platformName === undefined ? null : parsePlatform(platformName);
-	if (platform === null || !channelId || !threadTs) {
-		return null;
-	}
-	switch (platform) {
-		case "slack":
-			return {
-				channel: { platform, channelId },
-				url: `https://slack.com/archives/${encodeURIComponent(channelId)}/p${threadTs.replace(".", "")}`,
-			};
-	}
+	return platformOfThread(threadId)?.parseThreadId(threadId) ?? null;
 }
 
 /**
- * Removes the mention a post starts with (`<@U0123>` as Slack sends it, or `@name`), which addresses the agent.
+ * Removes the mention a post on `platform` starts with (Slack: `<@U0123>`, or `@name`), which addresses the agent.
  * Mentions later in the post are kept: they name other users, e.g. one to register.
  */
-export function stripLeadingMention(text: string): string {
-	return text.replace(/^\s*(?:<@[^>\s]+>|@[^\s]+)\s*/, "");
+export function stripLeadingMention(
+	platform: Platform,
+	text: string,
+): string {
+	return chatPlatform(platform)?.stripLeadingMention(text) ?? text;
 }
 
 /**
