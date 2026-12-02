@@ -1,0 +1,19 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "未登録の人が自分の GitHub login を伝えたら、user_id なしの register_user で本人を登録する",
+	"input": {
+		"registered": false,
+		"posts": ["登録したい。GitHub は mal-gh です"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "register_user",
+				"input": {
+					"user_id": { "$absent": true },
+					"github_login": "mal-gh"
+				}
+			}
+		]
+	}
+}

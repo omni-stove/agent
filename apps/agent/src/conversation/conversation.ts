@@ -13,7 +13,6 @@ import {
 	type AnswerQuestion,
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
-import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
 import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
@@ -38,7 +37,7 @@ import type {
 	ToolContext,
 	UserRegistry,
 } from "../types";
-import { checkRegistered, registerUser } from "../users/access";
+import { checkRegistered } from "../users/access";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
@@ -92,7 +91,7 @@ import {
 	type RestaurantSearch,
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
-import { HELP_LEAD, helpText, showHelpTool } from "./tools/show-help";
+import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
@@ -170,6 +169,12 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = [
 	"submit_booking_code",
 	"cancel_booking",
 ];
+
+/** The tools offered to an unregistered user. */
+const UNREGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
+	"register_user",
+	"show_help",
+]);
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
 const LINKING_TOOLS: readonly ConversationToolName[] = [
@@ -444,9 +449,8 @@ export interface ConversationDeps {
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
  *
- * An unregistered user's turn never reaches the model: a post 「登録 <GitHub login>」 registers them
- * ({@link selfRegistration}), a post asking what the agent can do is answered with the help (`helpText`, which ends
- * with the reason `checkRegistered` gives; see {@link asksForHelp}), and any other with that reason.
+ * An unregistered user is offered only {@link UNREGISTERED_TOOLS}, and their attached files are neither read nor
+ * shown to the model; the model is told the reason `checkRegistered` gives for the rest.
  * For a registered user, who may do what is decided before the model runs, by offering only the allowed tools:
  * `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
@@ -508,37 +512,6 @@ export class Conversation {
 				? (["read_slack_thread"] as const)
 				: []),
 		]);
-		// Anyone who can post in the workspace, Slack Connect guests included, reaches here; answering an
-		// unregistered user with the model would hand them a free chatbot on this deployment's API key.
-		if (!registered.ok) {
-			const login = selfRegistration(posts);
-			if (login !== null) {
-				const outcome = await registerUser(deps.users, {
-					actor: turn.user,
-					user: turn.user,
-					githubLogin: login,
-				});
-				return {
-					text: outcome.ok
-						? `${mention(outcome.user)} を GitHub の ${outcome.user.githubLogin} として登録しました`
-						: outcome.reason,
-					ephemeral: null,
-					posts: [],
-					toolCalls: [],
-					usage: [],
-				};
-			}
-			const help = asksForHelp(posts);
-			return {
-				text: help ? HELP_LEAD : registered.reason,
-				ephemeral: null,
-				posts: help
-					? [{ kind: "markdown", text: helpText({ user, channel, hidden }) }]
-					: [],
-				toolCalls: [],
-				usage: [],
-			};
-		}
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
 		const questions = request === null ? [] : deps.store.list(request.id);
@@ -548,7 +521,11 @@ export class Conversation {
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
-			if (hidden.has(tool.name as ConversationToolName)) {
+			const name = tool.name as ConversationToolName;
+			if (
+				hidden.has(name) ||
+				(!registered.ok && !UNREGISTERED_TOOLS.has(name))
+			) {
 				return;
 			}
 			const model = deps.toolModels?.[tool.name as ConversationToolName];
@@ -727,7 +704,7 @@ export class Conversation {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
-			files: turn.files ?? [],
+			files: registered.ok ? (turn.files ?? []) : [],
 		};
 		const tools = registry.definitions();
 		const attachments =
@@ -740,7 +717,7 @@ export class Conversation {
 		): Anthropic.Messages.MessageParam => {
 			const text = turnMessage({
 				author: turn.user,
-				githubLogin: registered.user.githubLogin,
+				user,
 				channel,
 				request,
 				questions,
@@ -1069,33 +1046,4 @@ function earlierPosts(
 			? [entry.text]
 			: [],
 	);
-}
-
-const HELP_ASK =
-	/何ができ|なにができ|できること|使い方|つかいかた|ヘルプ|\bhelp\b/i;
-
-/**
- * Returns whether `posts` ask what the agent can do (「何ができる？」「使い方を教えて」「help」), by matching words
- * rather than by the model, for the turns of unregistered users, which do not reach the model.
- */
-export function asksForHelp(posts: readonly string[]): boolean {
-	return posts.some((post) => HELP_ASK.test(post));
-}
-
-const SELF_REGISTRATION = /^(?:登録|register)\s+(\S+)$/i;
-
-/**
- * Reads the GitHub login out of a post 「登録 octocat」 (or `register octocat`), with which an unregistered user
- * registers themselves. Used for the turns of unregistered users, which do not reach the model.
- *
- * @returns The login as typed (check it with `registerUser`), or `null` if no post is such a request.
- */
-export function selfRegistration(posts: readonly string[]): string | null {
-	for (const post of posts) {
-		const match = SELF_REGISTRATION.exec(post.trim());
-		if (match !== null) {
-			return match[1];
-		}
-	}
-	return null;
 }

@@ -1084,8 +1084,9 @@ describe("Conversation: 添付ファイル", () => {
 		]);
 	});
 
-	it("未登録の人の添付はダウンロードしない", async () => {
+	it("未登録の人の添付はダウンロードせず、モデルにも見せない", async () => {
 		const { api, conversation, turn } = setup();
+		api.respond(text(NOT_REGISTERED_REASON));
 		const downloaded: string[] = [];
 		await conversation({
 			files: {
@@ -1097,7 +1098,7 @@ describe("Conversation: 添付ファイル", () => {
 		}).reply({ ...turn(["これ直して"], mallory), files: [shot] });
 
 		expect(downloaded).toEqual([]);
-		expect(api.requests).toEqual([]);
+		expect(userText(api.requests[0])).not.toContain("<files>");
 	});
 
 	it("本文の無い、ファイルだけの投稿にも答える", async () => {
@@ -1240,70 +1241,61 @@ describe("Conversation: 無効にした tool のグループ", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("モデルを呼ばずに登録の理由だけを返し、何もしない", async () => {
-		const { api, conversation, turn, calls, store, users } = setup();
+	it("モデルと話せるが、出すツールは自分の登録とヘルプだけで、理由を thread_state で伝える", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		api.respond(text(NOT_REGISTERED_REASON));
 		const reply = await conversation().reply(
-			turn(
-				[
-					"通知設定を作り直したい。あと <@U0MALLORY> を GitHub は mal で登録して",
-				],
-				mallory,
-			),
+			turn(["通知設定を作り直したい"], mallory),
 		);
 
-		expect(reply).toEqual({
-			text: NOT_REGISTERED_REASON,
-			ephemeral: null,
-			posts: [],
-			toolCalls: [],
-			usage: [],
-		});
-		expect(api.requests).toEqual([]);
+		expect(reply.text).toBe(NOT_REGISTERED_REASON);
+		expect(toolNames(api.requests[0])).toEqual(["register_user", "show_help"]);
+		expect(userText(api.requests[0])).toContain(
+			`"user": {\n    "registered": false,\n    "reason": "${NOT_REGISTERED_REASON}"\n  }`,
+		);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBe(null);
-		expect(await users.find(mallory)).toBe(null);
 	});
 
-	it.each(["何ができる？", "使い方を教えて", "help"])(
-		"「%s」にはモデルを呼ばずにヘルプを返し、末尾に登録の理由を添える",
-		async (post) => {
-			const { api, conversation, turn } = setup();
-			const reply = await conversation().reply(turn([post], mallory));
-
-			expect(api.requests).toEqual([]);
-			expect(reply.text).toBe(HELP_LEAD);
-			const [post0] = reply.posts;
-			expect(post0?.kind).toBe("markdown");
-			const help = post0?.kind === "markdown" ? post0.text : "";
-			expect(help).toContain("**開発の依頼（acme/app）**");
-			expect(help.endsWith(NOT_REGISTERED_REASON)).toBe(true);
-		},
-	);
-
-	it.each(["登録 @mal-gh", " register mal-gh "])(
-		"「%s」ではモデルを呼ばずに本人を登録し、以後は登録済みとして扱う",
-		async (post) => {
-			const { api, conversation, turn, users } = setup();
-			const reply = await conversation().reply(turn([post], mallory));
-
-			expect(api.requests).toEqual([]);
-			expect(reply.text).toBe(
-				"<@U0MALLORY> を GitHub の mal-gh として登録しました",
-			);
-			expect(await users.find(mallory)).toMatchObject({
-				githubLogin: "mal-gh",
-				registeredBy: mallory,
-			});
-		},
-	);
-
-	it("自分の登録で login が正しくなければ、その理由を返して登録しない", async () => {
+	it("GitHub の login を伝えると、user_id なしの register_user で本人を登録する", async () => {
 		const { api, conversation, turn, users } = setup();
-		const reply = await conversation().reply(turn(["登録 mal_gh"], mallory));
+		api.respond(
+			toolUse("register_user", { github_login: "mal-gh" }),
+			text("登録しました"),
+		);
+		const reply = await conversation().reply(
+			turn(["GitHub は mal-gh です。登録して"], mallory),
+		);
 
-		expect(api.requests).toEqual([]);
-		expect(reply.text).toMatch(/GitHub のユーザー名として正しくありません/);
-		expect(await users.find(mallory)).toBe(null);
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "register_user",
+				error: null,
+				output: {
+					reply: "<@U0MALLORY> を GitHub の mal-gh として登録しました",
+				},
+			},
+		]);
+		expect(await users.find(mallory)).toMatchObject({
+			githubLogin: "mal-gh",
+			registeredBy: mallory,
+		});
+	});
+
+	it("ほかの人を登録しようとしても断る", async () => {
+		const { api, conversation, turn, users } = setup();
+		api.respond(
+			toolUse("register_user", { user_id: "<@U0BOB>", github_login: "bob-gh" }),
+			text(NOT_REGISTERED_REASON),
+		);
+		const reply = await conversation().reply(
+			turn(["<@U0BOB> を bob-gh で登録して"], mallory),
+		);
+
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "register_user", error: NOT_REGISTERED_REASON },
+		]);
+		expect(await users.find(bob)).toBe(null);
 	});
 });
 

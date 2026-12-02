@@ -459,15 +459,16 @@ describe("scoreTurn", () => {
 });
 
 describe("stateReasons", () => {
-	it("channel・unavailable_tools の理由を取り出す", () => {
+	it("user・channel・unavailable_tools の理由を取り出す", () => {
 		const state = {
-			user: { github_login: "alice-gh" },
+			user: { registered: false, reason: "登録が要ります" },
 			channel: { repo: null, reason: "紐付いていません" },
 			unavailable_tools: { retry: "まだ起票していません" },
 		};
 		const json = JSON.stringify(state, null, 2);
 		const message = `<thread_state>\n${json}\n</thread_state>\n<posts>\n</posts>`;
 		expect(stateReasons(message)).toEqual({
+			user: "登録が要ります",
 			channel: "紐付いていません",
 			retry: "まだ起票していません",
 		});

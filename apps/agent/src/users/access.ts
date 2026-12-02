@@ -9,7 +9,7 @@ export type Outcome<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
 /** The reason given to a user who is not registered; it tells them how to register themselves. */
 export const NOT_REGISTERED_REASON =
-	"依頼・質問への回答・ほかの人の登録は、登録済みのユーザーだけができます。「登録 GitHubのユーザー名」と送ると自分を登録できます";
+	"依頼・質問への回答・ほかの人の登録は、登録済みのユーザーだけができます。GitHub のユーザー名を教えてもらえれば登録します";
 
 /**
  * Checks that `user` is registered, before they make a request, answer a question or register someone.

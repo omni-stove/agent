@@ -6,7 +6,7 @@ import { ToolError } from "../errors";
 
 /** The input of `register_user`, as the model sends it. */
 export interface RegisterUserInput {
-	user_id: string;
+	user_id?: string;
 	github_login: string;
 }
 
@@ -22,11 +22,10 @@ export interface RegisterUserOutput {
 
 /**
  * Builds the conversation tool `register_user`, with which a registered user registers another user of the
- * same platform with their GitHub login, or corrects the login of one already registered (themselves included,
- * by mentioning themselves).
+ * same platform with their GitHub login, or corrects the login of one already registered. Without `user_id` it
+ * registers the caller, which is how an unregistered user registers themselves.
  *
- * Whether the caller may register is checked again here (see `registerUser`), so an unregistered caller is
- * refused even if the tool is offered.
+ * Whether the caller may register someone else is checked here (see `registerUser`).
  */
 export function registerUserTool(deps: {
 	users: UserRegistry;
@@ -34,9 +33,8 @@ export function registerUserTool(deps: {
 	return {
 		name: "register_user",
 		description: [
-			"Register a chat user with their GitHub login, or correct the GitHub login of a registered user, the",
-			"caller included. Call it only when the posts ask for it and give both the person (a mention) and the",
-			"GitHub login.",
+			"Register a chat user with their GitHub login, or correct the GitHub login of a registered user.",
+			"Call it only when the posts ask for it and give the GitHub login.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -44,14 +42,14 @@ export function registerUserTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the person to register or correct, from their mention.",
+						"The chat user ID of the person to register or correct, from their mention. Leave it out for the user who wrote the posts.",
 				},
 				github_login: {
 					type: "string",
 					description: "Their GitHub login, without a leading @.",
 				},
 			},
-			required: ["user_id", "github_login"],
+			required: ["github_login"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
@@ -59,7 +57,10 @@ export function registerUserTool(deps: {
 				actor: context.user,
 				user: {
 					platform: context.user.platform,
-					userId: mentionedUserId(context.user.platform, input.user_id),
+					userId:
+						input.user_id === undefined
+							? context.user.userId
+							: mentionedUserId(context.user.platform, input.user_id),
 				},
 				githubLogin:
 					typeof input.github_login === "string" ? input.github_login : "",
