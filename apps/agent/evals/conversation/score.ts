@@ -202,6 +202,14 @@ function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 		const listed = parts.map((part) => `「${part}」`).join("・");
 		failures.push(`返信に ${listed} のどれも無い`);
 	}
+	const found = (expect.excludes_any ?? []).filter((part) =>
+		text.includes(part),
+	);
+	if (found.length > 0) {
+		failures.push(
+			`返信に ${found.map((part) => `「${part}」`).join("・")} がある`,
+		);
+	}
 	if (expect.tool_error !== undefined) {
 		const failed = outcome.toolCalls.find(
 			(call) => call.name === expect.tool_error && call.error !== null,

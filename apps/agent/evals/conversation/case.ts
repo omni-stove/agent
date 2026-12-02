@@ -176,6 +176,8 @@ export interface ReplyExpectation {
 	ask?: boolean;
 	/** The reply contains at least one of these texts. */
 	includes_any?: string[];
+	/** The reply contains none of these texts. */
+	excludes_any?: string[];
 	/** The reply contains, word for word, the error the named tool returned in this turn. */
 	tool_error?: string;
 }
