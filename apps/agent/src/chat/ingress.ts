@@ -9,6 +9,18 @@ import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
 import { type DecisionActionPayload, decisionCard } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
+import {
+	imageRequestCard,
+	PURPOSE_FIELD,
+	parseImageAction,
+	parsePurposeModalMetadata,
+	purposeModal,
+} from "../images/card";
+import {
+	type ChoosePurposeOutcome,
+	type ImageRequestRecord,
+	purposeRefusal,
+} from "../images/store";
 import type { PlannerWebhook } from "../planner/types";
 import { handleHandoverAction } from "../progress/actions";
 import { type HandoverActionPayload, handoverCard } from "../progress/card";
@@ -28,12 +40,12 @@ import type {
 	Env,
 	IssueThreadLink,
 	Platform,
-	ScreenshotsPost,
 	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
+import { parsePlatform } from "../users/registry";
 import { chatPlatform, platformOfThread } from "./platforms";
 import type { ThreadLocation } from "./platforms/types";
 
@@ -82,6 +94,18 @@ export interface ThreadHandle {
 	rememberDecisionCard(decisionId: number, messageId: string): unknown;
 	rememberHandoverCard(handoverId: number, messageId: string): unknown;
 	rememberBookingCard(bookingId: string, messageId: string): unknown;
+	rememberImageCard(requestId: number, messageId: string): unknown;
+	imageRequest(
+		requestId: number,
+	): ImageRequestRecord | null | Promise<ImageRequestRecord | null>;
+	chooseImagePurpose(
+		requestId: number,
+		purpose: string,
+		user: ChatUser,
+	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
+	drawImageRequest(
+		requestId: number,
+	): Promise<{ request: ImageRequestRecord | null; posts: ThreadPost[] }>;
 	pressQuestionButton(
 		payload: QuestionActionPayload,
 		user: ChatUser,
@@ -213,7 +237,7 @@ export interface ThreadPoster {
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it; a booking
  *   card the thread already shows is redrawn in place rather than posted again. A
- *   `screenshots` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
+ *   `screenshots` or `images` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
  *   is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter of a
@@ -236,6 +260,7 @@ export class ChatIngress {
 	readonly #refix: RefixPullRequest | null;
 	readonly #env: Readonly<Partial<Env>>;
 	readonly #membership: MembershipCheck | null;
+	readonly #background: ((task: Promise<unknown>) => void) | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -245,6 +270,7 @@ export class ChatIngress {
 		refix?: RefixPullRequest;
 		env?: Readonly<Partial<Env>>;
 		membership?: MembershipCheck;
+		background?: (task: Promise<unknown>) => void;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -253,6 +279,7 @@ export class ChatIngress {
 		this.#refix = deps.refix ?? null;
 		this.#env = deps.env ?? {};
 		this.#membership = deps.membership ?? null;
+		this.#background = deps.background ?? null;
 	}
 
 	/**
@@ -283,7 +310,7 @@ export class ChatIngress {
 	 * Handles a button press (`onAction`): routes it by the card the button is on, unless `membership` refuses
 	 * the user who pressed it.
 	 */
-	async action(event: QuestionActionEvent): Promise<void> {
+	async action(event: ImageActionEvent): Promise<void> {
 		if (this.#membership !== null) {
 			const location = parseThreadId(event.threadId);
 			if (location === null) {
@@ -313,6 +340,7 @@ export class ChatIngress {
 			(await handleBookingAction(event, async (payload, user) =>
 				(await thread()).pressBookingButton(payload, user, this.#origin()),
 			)) ||
+			(await this.#handleImage(event)) ||
 			(await this.#handleRefix(event));
 		if (!handled) {
 			console.info(`action ${event.actionId} is not on an agent card; ignored`);
@@ -434,6 +462,141 @@ export class ChatIngress {
 		return this.#poster(platform.name);
 	}
 
+	/**
+	 * Handles a button press on an image request's card: 「目的を選ぶ」 opens the modal of purposes, and a purpose's
+	 * button (where the platform has no modal) takes that purpose and draws the image. A press the requester may
+	 * not make is told only to the presser.
+	 *
+	 * @returns `false` if the action is not an image card's button.
+	 */
+	async #handleImage(event: ImageActionEvent): Promise<boolean> {
+		const payload = parseImageAction(event.actionId, event.value);
+		const platform = parsePlatform(event.adapter.name);
+		if (payload === null || platform === null) {
+			return false;
+		}
+		const user = { platform, userId: event.user.userId };
+		const tell = (message: string) =>
+			event.thread.postEphemeral(user.userId, message, {
+				fallbackToDM: false,
+			});
+		const thread = await this.#threads(event.threadId);
+		if (payload.kind === "open") {
+			const request = await thread.imageRequest(payload.requestId);
+			const refusal = purposeRefusal(request, user);
+			if (refusal !== null || request === null) {
+				await tell(refusal ?? "この画像の依頼は見つかりません");
+				return true;
+			}
+			if (event.openModal === undefined) {
+				await tell("このチャットでは目的を選ぶ画面を開けません");
+				return true;
+			}
+			await event.openModal(purposeModal(request, event.threadId));
+			return true;
+		}
+		const outcome = await thread.chooseImagePurpose(
+			payload.requestId,
+			payload.purpose,
+			user,
+		);
+		if (outcome.kind === "rejected") {
+			await tell(outcome.reason);
+			return true;
+		}
+		await this.#drawChosenImage(event.threadId, thread, outcome.request);
+		return true;
+	}
+
+	/**
+	 * Handles the submit of the modal in which the requester picks an image's purpose (`onModalSubmit` of
+	 * `IMAGE_PURPOSE_MODAL`): takes the purpose and draws the image after the modal closes, as drawing outlasts the
+	 * platform's wait for the submit's answer.
+	 *
+	 * @returns The error to show in the modal when the pick is not taken; nothing closes it.
+	 */
+	async submitImagePurpose(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+	}): Promise<
+		{ action: "errors"; errors: Record<string, string> } | undefined
+	> {
+		const metadata = parsePurposeModalMetadata(event.privateMetadata);
+		const location =
+			metadata === null ? null : parseThreadId(metadata.threadId);
+		if (metadata === null || location === null) {
+			console.info(
+				"an image purpose modal without its thread was submitted; ignored",
+			);
+			return undefined;
+		}
+		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
+			return undefined;
+		}
+		const thread = await this.#threads(metadata.threadId);
+		const outcome = await thread.chooseImagePurpose(
+			metadata.requestId,
+			event.values[PURPOSE_FIELD] ?? "",
+			{ platform: location.channel.platform, userId: event.user.userId },
+		);
+		if (outcome.kind === "rejected") {
+			return { action: "errors", errors: { [PURPOSE_FIELD]: outcome.reason } };
+		}
+		const task = this.#drawChosenImage(
+			metadata.threadId,
+			thread,
+			outcome.request,
+		).catch((error: unknown) => {
+			console.error(
+				`drawing image request ${metadata.requestId} in ${metadata.threadId} failed`,
+				error,
+			);
+		});
+		if (this.#background === null) {
+			await task;
+		} else {
+			this.#background(task);
+		}
+		return undefined;
+	}
+
+	/** Redraws the card of `request`, whose purpose was just picked, draws it, and posts what came of it. */
+	async #drawChosenImage(
+		threadId: string,
+		thread: ThreadHandle,
+		request: ImageRequestRecord,
+	): Promise<void> {
+		await this.#redrawImageCard(threadId, request);
+		const drawn = await thread.drawImageRequest(request.id);
+		await this.#publish(threadId, thread, drawn.posts);
+		if (drawn.request !== null) {
+			await this.#redrawImageCard(threadId, drawn.request);
+		}
+	}
+
+	async #redrawImageCard(
+		threadId: string,
+		request: ImageRequestRecord,
+	): Promise<void> {
+		if (request.cardMessageId === null) {
+			return;
+		}
+		try {
+			const poster = await this.#posterOf(threadId);
+			await poster.editMessage(
+				threadId,
+				request.cardMessageId,
+				imageRequestCard(request, { modal: opensModals(threadId) }),
+			);
+		} catch (error) {
+			console.warn(
+				`could not redraw the image card ${request.cardMessageId} in ${threadId}`,
+				error,
+			);
+		}
+	}
+
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
 		const refix = this.#refix;
 		const location = parseThreadId(event.threadId);
@@ -492,7 +655,28 @@ export class ChatIngress {
 				case "screenshots":
 					await poster.postMessage(
 						threadId,
-						await this.#screenshotsMessage(threadId, post),
+						await this.#imagesMessage(
+							threadId,
+							post.text,
+							post.images.map((image, index) => ({
+								key: image.key,
+								filename: screenshotFilename(index, image),
+							})),
+						),
+					);
+					break;
+				case "image_request": {
+					const sent = await poster.postMessage(
+						threadId,
+						imageRequestCard(post.request, { modal: opensModals(threadId) }),
+					);
+					await thread.rememberImageCard(post.request.id, sent.id);
+					break;
+				}
+				case "images":
+					await poster.postMessage(
+						threadId,
+						await this.#imagesMessage(threadId, post.text, post.images),
 					);
 					break;
 			}
@@ -527,30 +711,29 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Reads a screenshots post's images from the bucket. All of them or none are attached, so that the thread never
-	 * shows a partial set as if it were the whole.
+	 * Reads a screenshots or images post's images from the bucket and attaches them to its text under `filename`.
+	 * All of them or none are attached, so that the thread never shows a partial set as if it were the whole.
 	 */
-	async #screenshotsMessage(
+	async #imagesMessage(
 		threadId: string,
-		post: ScreenshotsPost,
+		text: string,
+		images: readonly { key: string; filename: string }[],
 	): Promise<{ markdown: string; files?: FileAttachment[] }> {
 		const files: FileAttachment[] = [];
-		for (const [index, image] of post.images.entries()) {
+		for (const image of images) {
 			const file = await this.#readScreenshot(threadId, image.key);
 			if (file === null) {
 				return {
-					markdown: `${post.text}\n\n${SCREENSHOTS_UNAVAILABLE_NOTICE}`,
+					markdown: `${text}\n\n${SCREENSHOTS_UNAVAILABLE_NOTICE}`,
 				};
 			}
 			files.push({
 				data: file.data,
-				filename: screenshotFilename(index, image),
+				filename: image.filename,
 				mimeType: file.mimeType,
 			});
 		}
-		return files.length === 0
-			? { markdown: post.text }
-			: { markdown: post.text, files };
+		return files.length === 0 ? { markdown: text } : { markdown: text, files };
 	}
 
 	async #readScreenshot(
@@ -810,6 +993,23 @@ function isChatMessage(value: unknown): value is ChatMessage {
 		typeof message.text === "string" &&
 		typeof message.author?.userId === "string"
 	);
+}
+
+/**
+ * The part of the Chat SDK's `ActionEvent` that an image card's buttons use: a question card's, and `openModal`,
+ * which the SDK gives where the platform opens modals.
+ */
+type ImageActionEvent = QuestionActionEvent & {
+	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
+};
+
+/**
+ * Whether the platform of `threadId` opens modals, so that an image card asks for the purpose in one rather than
+ * with a button per purpose. The Chat SDK's Discord adapter has none.
+ */
+function opensModals(threadId: string): boolean {
+	const platform = parseThreadId(threadId)?.channel.platform;
+	return platform !== undefined && platform !== "discord";
 }
 
 /**

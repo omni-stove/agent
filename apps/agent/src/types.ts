@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
+import type { ImageRequestRecord } from "./images/store";
 import type { PlannerResult } from "./planner/types";
 import type {
 	CiGateResult,
@@ -111,8 +112,22 @@ export interface Env extends CloudflareBindings {
 	 */
 	HOTPEPPER_API_KEY?: string;
 	/**
+	 * Which service and model draws each use of `generate_image`: `<use>=<provider>:<model>` separated by
+	 * commas, with `default` for every use not named (read by `parseImageModels` in src/images/models.ts).
+	 * Unset means `generate_image` answers that image generation is not set up.
+	 */
+	IMAGE_MODELS?: string;
+	/** API key of OpenAI, for the `openai` models of `IMAGE_MODELS`. */
+	OPENAI_API_KEY?: string;
+	/** API key of the Gemini API, for the `gemini` models of `IMAGE_MODELS`. */
+	GEMINI_API_KEY?: string;
+	/** API key of fal.ai, for the `fal` models of `IMAGE_MODELS`. */
+	FAL_KEY?: string;
+	/** API key of ModelsLab, for the `modelslab` models of `IMAGE_MODELS`. */
+	MODELSLAB_API_KEY?: string;
+	/**
 	 * Tool groups to turn off, separated by commas (the keys of `TOOL_GROUPS` in
-	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`). A bare group
+	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`, `images`, …). A bare group
 	 * is turned off on every platform; `<platform>:<group>` (e.g. `discord:bookings`) on that platform alone, and on
 	 * every platform when the platform is not one the agent knows. Unset means every tool is offered; an entry that
 	 * names no group is logged and ignored.
@@ -1088,6 +1103,23 @@ export interface ScreenshotsPost {
 }
 
 /**
+ * The card of an image request that waits for its purpose (build it with `imageRequestCard(request, …)`); remember
+ * the posted message with `ThreadSession.rememberImageCard`.
+ */
+export interface ImageRequestPost {
+	kind: "image_request";
+	request: ImageRequestRecord;
+}
+
+/** A message with the images `generate_image` made, stored in the `SNAPSHOTS` bucket, as {@link ThreadPost} carries it. */
+export interface GeneratedImagesPost {
+	kind: "images";
+	text: string;
+	/** `key` is each image's key in the `SNAPSHOTS` bucket, and `filename` the name it is uploaded as. */
+	images: { key: string; filename: string }[];
+}
+
+/**
  * Something to post to the thread, as plain data so that it can cross the sub-agent RPC boundary. The thread's
  * notifications return these, and so may a conversation's tools (as `posts` in their output).
  *
@@ -1101,6 +1133,9 @@ export interface ScreenshotsPost {
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
+ * - `images`: a message in Markdown with the generated images stored under `images[].key` in the `SNAPSHOTS`
+ *   bucket attached (see {@link GeneratedImagesPost}).
+ * - `image_request`: the card asking for an image request's purpose (see {@link ImageRequestPost}).
  * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
  *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with
  *   `ThreadSession.rememberBookingCard`.
@@ -1112,6 +1147,8 @@ export type ThreadPost =
 	| { kind: "handover"; handover: HandoverRecord }
 	| PullRequestsPost
 	| ScreenshotsPost
+	| GeneratedImagesPost
+	| ImageRequestPost
 	| BookingPost;
 
 /**

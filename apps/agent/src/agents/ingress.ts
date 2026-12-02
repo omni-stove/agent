@@ -18,6 +18,8 @@ import {
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
+import { IMAGE_PURPOSE_MODAL } from "../images/card";
+import type { ChoosePurposeOutcome, ImageRequestRecord } from "../images/store";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
@@ -97,6 +99,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 		}
 		await ingress.action({ ...event, thread });
 	});
+	chat.onModalSubmit(IMAGE_PURPOSE_MODAL, (event) =>
+		ingress.submitImagePurpose(event),
+	);
 	return { chat, adapters };
 }
 
@@ -346,6 +351,7 @@ export class IngressAgent extends Agent<Env> {
 			snapshots: this.env.SNAPSHOTS,
 			env: this.env,
 			membership: membershipFor(this.env),
+			background: (task) => this.ctx.waitUntil(task),
 			refix: (input) =>
 				refixPullRequest(
 					{
@@ -373,6 +379,25 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberHandoverCard(handoverId, messageId) as Promise<void>,
 			rememberBookingCard: (bookingId: string, messageId: string) =>
 				thread.rememberBookingCard(bookingId, messageId) as Promise<void>,
+			rememberImageCard: (requestId: number, messageId: string) =>
+				thread.rememberImageCard(requestId, messageId) as Promise<void>,
+			imageRequest: (requestId: number) =>
+				thread.imageRequest(requestId) as Promise<ImageRequestRecord | null>,
+			chooseImagePurpose: (
+				requestId: number,
+				purpose: string,
+				user: ChatUser,
+			) =>
+				thread.chooseImagePurpose(
+					requestId,
+					purpose,
+					user,
+				) as Promise<ChoosePurposeOutcome>,
+			drawImageRequest: (requestId: number) =>
+				thread.drawImageRequest(requestId) as Promise<{
+					request: ImageRequestRecord | null;
+					posts: ThreadPost[];
+				}>,
 			pressQuestionButton: (payload: QuestionActionPayload, user: ChatUser) =>
 				thread.pressQuestionButton(payload, user) as Promise<AnswerOutcome>,
 			pressDecisionButton: (payload: DecisionActionPayload, user: ChatUser) =>

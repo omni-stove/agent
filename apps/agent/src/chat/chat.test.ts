@@ -12,6 +12,7 @@ import type {
 	Platform,
 	RequestRecord,
 	ThreadGitHubEvent,
+	ThreadPost,
 } from "../types";
 import {
 	ChatIngress,
@@ -156,6 +157,10 @@ const idleThread: ThreadHandle = {
 	rememberDecisionCard: () => undefined,
 	rememberHandoverCard: () => undefined,
 	rememberBookingCard: () => undefined,
+	rememberImageCard: () => undefined,
+	imageRequest: () => null,
+	chooseImagePurpose: () => ({ kind: "rejected", reason: "not used" }),
+	drawImageRequest: async () => ({ request: null, posts: [] }),
 	pressQuestionButton: async () => ({ kind: "unregistered" }),
 	pressDecisionButton: async () => ({ kind: "unregistered" }),
 	pressHandoverButton: async () => ({ kind: "unregistered" }),
@@ -839,20 +844,21 @@ describe("ChatIngress", () => {
 		];
 
 		/**
-		 * An ingress whose thread answers `event` with a screenshots post of `images`, over a bucket holding
-		 * `stored` (key → bytes and content type). `failing` keys throw when read.
+		 * An ingress whose thread answers `event` with `post` (by default a screenshots post of `images`), over a
+		 * bucket holding `stored` (key → bytes and content type). `failing` keys throw when read.
 		 */
 		function screenshots(options: {
 			stored: Record<string, { bytes: string; contentType?: string }>;
 			failing?: string[];
 			bucket?: boolean;
+			post?: ThreadPost;
 		}) {
 			const posted: unknown[] = [];
 			const ingress = new ChatIngress({
 				threads: async () => ({
 					...idleThread,
 					receiveGitHubEvent: async () => [
-						{ kind: "screenshots", text, images },
+						options.post ?? { kind: "screenshots", text, images },
 					],
 				}),
 				poster: () => ({
@@ -914,6 +920,35 @@ describe("ChatIngress", () => {
 					filename: "2-settings-profile.jpg",
 					mimeType: "image/jpeg",
 				},
+			]);
+		});
+
+		it("生成した画像の投稿は、R2 から読んだ画像を投稿が決めたファイル名でアップロードする", async () => {
+			const t = screenshots({
+				stored: {
+					"generated-images/abc.png": {
+						bytes: "art",
+						contentType: "image/png",
+					},
+				},
+				post: {
+					kind: "images",
+					text: "立ち絵",
+					images: [
+						{ key: "generated-images/abc.png", filename: "character-abc.png" },
+					],
+				},
+			});
+			await t.ingress.deliverGitHubEvent(issue, event);
+			const message = t.posted[0] as {
+				markdown: string;
+				files: { data: ArrayBuffer; filename: string; mimeType: string }[];
+			};
+			expect(message.markdown).toBe("立ち絵");
+			expect(
+				message.files.map((file) => ({ ...file, data: decoded(file.data) })),
+			).toEqual([
+				{ data: "art", filename: "character-abc.png", mimeType: "image/png" },
 			]);
 		});
 

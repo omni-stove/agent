@@ -4,6 +4,7 @@ import type { BookingOutcome } from "../bookings/desk";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
+import type { ChoosePurposeOutcome, ImageRequestRecord } from "../images/store";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
@@ -89,6 +90,32 @@ export class ThreadAgent extends Agent<Env> {
 		origin: string | null,
 	): Promise<BookingOutcome> {
 		return this.#threadSession().pressBookingButton(payload, user, origin);
+	}
+
+	/** See {@link ThreadSession.rememberImageCard}. */
+	rememberImageCard(requestId: number, messageId: string): void {
+		this.#threadSession().rememberImageCard(requestId, messageId);
+	}
+
+	/** See {@link ThreadSession.imageRequest}. */
+	imageRequest(requestId: number): ImageRequestRecord | null {
+		return this.#threadSession().imageRequest(requestId);
+	}
+
+	/** See {@link ThreadSession.chooseImagePurpose}. */
+	chooseImagePurpose(
+		requestId: number,
+		purpose: string,
+		user: ChatUser,
+	): ChoosePurposeOutcome {
+		return this.#threadSession().chooseImagePurpose(requestId, purpose, user);
+	}
+
+	/** See {@link ThreadSession.drawImageRequest}. */
+	drawImageRequest(
+		requestId: number,
+	): Promise<{ request: ImageRequestRecord | null; posts: ThreadPost[] }> {
+		return this.#threadSession().drawImageRequest(requestId);
 	}
 
 	/** See {@link ThreadSession.pressQuestionButton}. */

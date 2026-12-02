@@ -130,6 +130,10 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 		line: "Web で調べたり、公開ページのリンクを読んだりして、出典のリンクを添えて答える（「この記事を要約して」）",
 	},
 	read_web_page: { sameLineAs: "web_search" },
+	generate_image: {
+		section: "documents",
+		line: "画像を描いてスレッドに貼る。何に使う画像か分からないときは選んでもらう（「銀髪の騎士の三面図を描いて」）",
+	},
 	show_help: null,
 };
 

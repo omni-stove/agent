@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, the image generation services, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -66,6 +66,12 @@ Rakuten (`RAKUTEN_APPLICATION_ID` / `RAKUTEN_ACCESS_KEY`)
 Hot Pepper (`HOTPEPPER_API_KEY`)
 
 - Sign up for ホットペッパーグルメ Webサービス (https://webservice.recruit.co.jp/) with an email address; the API key comes by mail.
+
+Image generation (`IMAGE_MODELS`, with `OPENAI_API_KEY` / `GEMINI_API_KEY` / `FAL_KEY` / `MODELSLAB_API_KEY`)
+
+- Ask the user which provider (`openai`, `gemini`, `fal`, `modelslab`) and model draws each image use (`character`, `background`, `item`, `general`), and set the keys of the providers chosen.
+- `IMAGE_MODELS` is `<use>=<provider>:<model>` separated by commas, with `default` for the uses not named.
+- OpenAI: an API key from platform.openai.com. Gemini: an API key from Google AI Studio. fal.ai: a key from the fal dashboard, and ask fal to let the account turn its safety checker off. ModelsLab: the API key from its dashboard.
 
 Figma (`FIGMA_TOKEN`)
 
