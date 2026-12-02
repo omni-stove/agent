@@ -61,9 +61,7 @@ export class WebPageReader implements PageReader {
 		url: string,
 		options: { blockedHosts?: string[] } = {},
 	): Promise<WebPage> {
-		const blocked = new Set(
-			(options.blockedHosts ?? []).map(normalizeHost),
-		);
+		const blocked = new Set((options.blockedHosts ?? []).map(normalizeHost));
 		let target = checkUrl(url, blocked);
 		for (let hop = 0; ; hop++) {
 			let response: Response;
