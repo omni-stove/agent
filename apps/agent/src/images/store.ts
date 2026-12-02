@@ -1,11 +1,7 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
-import {
-	DEFAULT_LOCALE,
-	defaultLocale,
-	type Locale,
-	type LocaleSource,
-} from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ChatUser, Platform } from "../types";
+import { imageWords } from "./messages";
 import {
 	findTarget,
 	type ImageAspect,
@@ -91,16 +87,16 @@ export class ImageRequestStore {
 
 	/**
 	 * @param run Executes one statement on a database migrated by `migrateThreadSchema`; see {@link SqlRun}.
-	 * @param now Unix epoch milliseconds; defaults to `Date.now`.
+	 * @param now Unix epoch milliseconds; `undefined` for `Date.now`.
 	 * @param locale The thread's language, which the reasons it returns are in.
 	 */
 	constructor(
 		run: SqlRun,
-		now: () => number = Date.now,
-		locale: LocaleSource = defaultLocale,
+		now: (() => number) | undefined,
+		locale: LocaleSource,
 	) {
 		this.#run = run;
-		this.#now = now;
+		this.#now = now ?? Date.now;
 		this.#locale = locale;
 	}
 
@@ -162,21 +158,23 @@ export class ImageRequestStore {
 		details: ImageDetails,
 		user: ChatUser,
 	): ChoosePurposeOutcome {
+		const locale = this.#locale();
+		const { refusals } = imageWords(locale);
 		const request = this.find(id);
-		const refusal = purposeRefusal(request, user, this.#locale());
+		const refusal = purposeRefusal(request, user, locale);
 		if (refusal !== null || request === null) {
-			return { kind: "rejected", reason: refusal ?? NOT_FOUND };
+			return { kind: "rejected", reason: refusal ?? refusals.notFound };
 		}
 		const target = findTarget(details.choice);
 		if (
 			target === null ||
 			(request.use !== null && request.use !== target.use)
 		) {
-			return { kind: "rejected", reason: "この用途にはない目的です" };
+			return { kind: "rejected", reason: refusals.purposeOfOtherUse };
 		}
 		const description = (details.description ?? request.description)?.trim();
 		if (!description) {
-			return { kind: "rejected", reason: "何を描くかを入力してください" };
+			return { kind: "rejected", reason: refusals.noDescription };
 		}
 		const [row] = this.#run(
 			`UPDATE image_requests SET image_use = ?, purpose = ?, description = ?, aspect = ?, status = 'drawing', updated_at = ?
@@ -190,7 +188,7 @@ export class ImageRequestStore {
 			id,
 		);
 		if (row === undefined) {
-			return { kind: "rejected", reason: ALREADY_CHOSEN };
+			return { kind: "rejected", reason: refusals.alreadyChosen };
 		}
 		return { kind: "chosen", request: toRecord(row) };
 	}
@@ -202,15 +200,13 @@ export class ImageRequestStore {
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
 	retry(id: number, user: ChatUser): ChoosePurposeOutcome {
+		const { refusals } = imageWords(this.#locale());
 		const request = this.find(id);
 		if (request === null) {
-			return { kind: "rejected", reason: NOT_FOUND };
+			return { kind: "rejected", reason: refusals.notFound };
 		}
 		if (!isRequester(request, user)) {
-			return {
-				kind: "rejected",
-				reason: "描き直せるのは画像を頼んだ人だけです",
-			};
+			return { kind: "rejected", reason: refusals.notRequesterRedraw };
 		}
 		const now = this.#now();
 		const [row] = this.#run(
@@ -228,8 +224,8 @@ export class ImageRequestStore {
 			kind: "rejected",
 			reason:
 				request.status === "drawing"
-					? "まだ描いています。10分たっても終わらなければ描き直せます"
-					: "この画像は描き直せません",
+					? refusals.stillDrawing(DRAWING_STALLED_MS / 60_000)
+					: refusals.cannotRedraw,
 		};
 	}
 
@@ -247,9 +243,6 @@ export class ImageRequestStore {
 	}
 }
 
-const NOT_FOUND = "この画像の依頼は見つかりません";
-const ALREADY_CHOSEN = "この画像の内容はもう決まっています";
-
 /**
  * Returns why `user` may not fill in the details of `request` (none such, someone else's, or already complete), or
  * `null` when they may. Checked before the modal opens, and again when the pick arrives.
@@ -259,15 +252,16 @@ const ALREADY_CHOSEN = "この画像の内容はもう決まっています";
 export function purposeRefusal(
 	request: ImageRequestRecord | null,
 	user: ChatUser,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string | null {
+	const { refusals } = imageWords(locale);
 	if (request === null) {
-		return NOT_FOUND;
+		return refusals.notFound;
 	}
 	if (!isRequester(request, user)) {
-		return "内容を決められるのは画像を頼んだ人だけです";
+		return refusals.notRequester;
 	}
-	return request.status === "awaiting_details" ? null : ALREADY_CHOSEN;
+	return request.status === "awaiting_details" ? null : refusals.alreadyChosen;
 }
 
 function isRequester(request: ImageRequestRecord, user: ChatUser): boolean {

@@ -12,11 +12,16 @@ import type { ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { generateImageTool } from "./generate-image";
 
-const context = { user: alice } as ToolContext;
+const context = { user: alice, locale: "ja" } as ToolContext;
+const english = { user: alice, locale: "en" } as ToolContext;
 
 function setup(generate: ImageGenerator["generate"]) {
 	const requests: ImageRequest[] = [];
-	const store = new ImageRequestStore(threadDatabase(), () => 1000);
+	const store = new ImageRequestStore(
+		threadDatabase(),
+		() => 1000,
+		() => "ja",
+	);
 	const generator: ImageGenerator = {
 		generate: async (request) => {
 			requests.push(request);
@@ -182,6 +187,7 @@ describe("generate_image", () => {
 		const t = setup(image());
 		const discord = {
 			user: { platform: "discord", userId: "D1" },
+			locale: "ja",
 		} as ToolContext;
 		expect(await t.tool.run({ use: "character" }, discord)).toMatchObject({
 			status: "needs_description",
@@ -259,6 +265,54 @@ describe("generate_image", () => {
 			failed.tool.run({ use: "general", description: "x" }, context),
 		).rejects.toThrow(
 			"イラストを生成できませんでした。しばらくしてからやり直してください",
+		);
+	});
+
+	it("英語のスレッドでは、画像の見出しと失敗の文を英語で返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		expect(
+			await setup(image()).tool.run(
+				{ use: "character", purpose: "turnaround", description: "x" },
+				english,
+			),
+		).toMatchObject({ posts: [{ kind: "images", text: "Turnaround sheet" }] });
+
+		await expect(
+			setup(image()).tool.run({ use: "item", description: "x" }, english),
+		).rejects.toThrow(
+			new ToolError(
+				"No model is set up to draw item images. Ask an admin to set IMAGE_MODELS",
+			),
+		);
+		const none = generateImageTool({
+			generators: {},
+			toEnglish: async (text) => text,
+			requests: { create: () => ({}) as never },
+		});
+		await expect(none.run({}, english)).rejects.toThrow(
+			new ToolError(
+				"No model is set up to draw images. Ask an admin to set IMAGE_MODELS",
+			),
+		);
+
+		const refused = setup(async () => {
+			throw new ImageGenerationError("refused", "blocked");
+		});
+		await expect(
+			refused.tool.run(
+				{ use: "character", purpose: "standing", description: "x" },
+				english,
+			),
+		).rejects.toThrow(
+			"The image service refused to generate the standing art. Change what to draw and ask again",
+		);
+		const failed = setup(async () => {
+			throw new ImageGenerationError("failed", "down");
+		});
+		await expect(
+			failed.tool.run({ use: "general", description: "x" }, english),
+		).rejects.toThrow(
+			"Could not generate the illustration. Try again in a little while",
 		);
 	});
 });

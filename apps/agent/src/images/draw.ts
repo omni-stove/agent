@@ -1,10 +1,12 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { GeneratedImagesPost } from "../types";
 import { ImageGenerationError, type ImageGenerator } from "./generators";
+import { imageWords } from "./messages";
 import {
 	findPurpose,
 	IMAGE_USES,
 	type ImageAspect,
+	type ImagePurpose,
 	type ImageUse,
 } from "./purposes";
 
@@ -36,22 +38,24 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /**
- * Returns the label of `order` as the thread shows it: the purpose's label, the use's when it has none, or
- * 「画像」 without a use, in the thread's `locale`.
+ * Returns the label of `order` as the thread shows it, in the thread's `locale`: the purpose's label, the use's
+ * when it has none, or the word for an image (「画像」) without a use.
  */
 export function orderLabel(
 	order: {
 		use: ImageUse | null;
 		purpose: string | null;
 	},
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
+	const words = imageWords(locale);
 	if (order.use === null) {
-		return "画像";
+		return words.image;
 	}
-	return (
-		findPurpose(order.use, order.purpose)?.label ?? IMAGE_USES[order.use].label
-	);
+	return order.purpose === null ||
+		findPurpose(order.use, order.purpose) === null
+		? words.uses[order.use]
+		: words.purposes[order.purpose as ImagePurpose];
 }
 
 /**
@@ -68,7 +72,7 @@ export function orderLabel(
 export async function drawImage(
 	deps: DrawImageDeps,
 	order: ImageOrder,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<GeneratedImagesPost> {
 	const purpose = findPurpose(order.use, order.purpose);
 	const description = await deps.toEnglish(order.description);

@@ -57,7 +57,7 @@ function setup(
 			{ choice, description, aspect }: ImageDetails,
 			user: ChatUser,
 		): ChoosePurposeOutcome => {
-			const refusal = purposeRefusal(current, user);
+			const refusal = purposeRefusal(current, user, "ja");
 			if (refusal !== null) {
 				return { kind: "rejected", reason: refusal };
 			}
@@ -166,15 +166,20 @@ afterEach(() => {
 describe("画像の目的を選ぶカード", () => {
 	it("Slack ではモーダルを開くボタン、Discord では目的ごとのボタンを出す", () => {
 		const slack = JSON.stringify(
-			imageRequestCard(awaiting(alice), { modal: true, uses: ["character"] }),
+			imageRequestCard(
+				awaiting(alice),
+				{ modal: true, uses: ["character"] },
+				"ja",
+			),
 		);
 		expect(slack).toContain("内容を決める");
 		expect(slack).not.toContain("三面図");
 		const discord = JSON.stringify(
-			imageRequestCard(awaiting(discordAlice), {
-				modal: false,
-				uses: ["character"],
-			}),
+			imageRequestCard(
+				awaiting(discordAlice),
+				{ modal: false, uses: ["character"] },
+				"ja",
+			),
 		);
 		for (const label of ["立ち絵", "三面図", "表情差分", "アイコン"]) {
 			expect(discord).toContain(label);
@@ -187,7 +192,7 @@ describe("画像の目的を選ぶカード", () => {
 			status: "drawing",
 		});
 		expect(
-			imageRequestCard(drawing, { modal: true, uses: ["character"] }),
+			imageRequestCard(drawing, { modal: true, uses: ["character"] }, "ja"),
 		).toMatchObject({
 			title: "三面図を描いています",
 		});
@@ -216,7 +221,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		});
 		await t.ingress.action(p.event);
 		expect(p.modals).toEqual([
-			purposeModal(awaiting(alice), slackThread, ["character"]),
+			purposeModal(awaiting(alice), slackThread, ["character"], "ja"),
 		]);
 		expect(p.told).toEqual([]);
 	});
@@ -257,7 +262,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		const failed = awaiting(alice, { purpose: "standing", status: "failed" });
 		expect(
 			JSON.stringify(
-				imageRequestCard(failed, { modal: true, uses: ["character"] }),
+				imageRequestCard(failed, { modal: true, uses: ["character"] }, "ja"),
 			),
 		).toContain("描き直す");
 		const t = setup(failed);
@@ -288,9 +293,12 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 			purpose: "turnaround",
 			description: "銀髪の騎士",
 		});
-		const [purpose, description] = purposeModal(request, slackThread, [
-			"character",
-		]).children;
+		const [purpose, description] = purposeModal(
+			request,
+			slackThread,
+			["character"],
+			"ja",
+		).children;
 		expect(purpose).toMatchObject({
 			initialOption: "turnaround",
 			options: ["立ち絵", "三面図", "表情差分", "アイコン"].map((label) => ({
@@ -305,6 +313,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 			awaiting(alice, { use: null, description: null }),
 			slackThread,
 			["background", "general"],
+			"ja",
 		).children;
 		expect(purpose).toMatchObject({
 			options: [
@@ -342,7 +351,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 
 	it("モーダルの形は、頼まれた形か、無ければおまかせを選んだ状態で開く", () => {
 		const initial = (request: ImageRequestRecord) =>
-			purposeModal(request, slackThread, ["character"]).children[2];
+			purposeModal(request, slackThread, ["character"], "ja").children[2];
 		expect(initial(awaiting(alice))).toMatchObject({
 			id: "aspect",
 			initialOption: "auto",
