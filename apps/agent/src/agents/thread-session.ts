@@ -32,6 +32,10 @@ import {
 	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
+import {
+	parseDisabledTools,
+	type ToolGroup,
+} from "../conversation/tool-groups";
 import type {
 	FreeeExpenseDeps,
 	FreeeSessions,
@@ -361,6 +365,7 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			bookings: this.#conversationBookings(turn.origin ?? null),
+			disabledTools: this.#disabledTools(),
 			now: this.#deps.now,
 		}).reply({
 			...turn,
@@ -780,6 +785,19 @@ export class ThreadSession {
 			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
 		};
+	}
+
+	/** Reads `DISABLED_TOOLS` for the turn's conversation, warning of the names that are not a tool group. */
+	#disabledTools(): ReadonlySet<ToolGroup> {
+		const { groups, unknown } = parseDisabledTools(
+			this.#deps.env.DISABLED_TOOLS,
+		);
+		if (unknown.length > 0) {
+			console.warn(
+				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group, ignored`,
+			);
+		}
+		return groups;
 	}
 
 	#hotels(origin: string | null): HotelSearch | null {

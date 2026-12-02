@@ -1188,6 +1188,28 @@ describe("Conversation: 添付ファイル", () => {
 	});
 });
 
+describe("Conversation: 無効にした tool のグループ", () => {
+	it("disabledTools のグループの tool は渡さず、ヘルプにも出さない", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
+		const reply = await conversation({
+			disabledTools: new Set(["documents", "hotels"]),
+		}).reply(turn(["何ができる？"]));
+
+		expect(toolNames(api.requests[0])).toEqual([
+			"amend_issue",
+			...ACCOUNT_TOOLS,
+			"create_freee_expense",
+			"search_restaurants",
+			"show_help",
+		]);
+		const [help] = reply.posts;
+		const markdown = help?.kind === "markdown" ? help.text : "";
+		expect(markdown).not.toContain("Notion");
+		expect(markdown).not.toContain("楽天トラベル");
+	});
+});
+
 describe("Conversation: 未登録の人", () => {
 	it("モデルを呼ばずに登録の理由だけを返し、何もしない", async () => {
 		const { api, conversation, turn, calls, store, users } = setup();
