@@ -58,3 +58,20 @@ export function fakeD1(): { db: D1Database; sqlite: DatabaseSync } {
 	};
 	return { db: db as unknown as D1Database, sqlite };
 }
+
+/**
+ * Registers `users` straight into `user_links` of a {@link fakeD1} database, registered by themselves at time 0,
+ * so that a test starts with registered users without going through `registerUser`.
+ */
+export function registerUsersIn(
+	sqlite: DatabaseSync,
+	users: readonly { platform: string; userId: string; githubLogin: string }[],
+): void {
+	const insert = sqlite.prepare(
+		`INSERT INTO user_links (platform, user_id, github_login, registered_by_platform, registered_by_user_id, created_at)
+		VALUES (?1, ?2, ?3, ?1, ?2, 0)`,
+	);
+	for (const user of users) {
+		insert.run(user.platform, user.userId, user.githubLogin);
+	}
+}

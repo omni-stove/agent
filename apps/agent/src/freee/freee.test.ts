@@ -571,7 +571,7 @@ describe("D1FreeeCredentials", () => {
 });
 
 describe("connect_freee", () => {
-	const users = () => new D1UserRegistry({ db: env.DB, initialUsers: [] });
+	const users = () => new D1UserRegistry({ db: env.DB });
 
 	function context(user: ChatUser): ToolContext {
 		return { env, threadId: "slack:C1:1.0", user, files: [] };

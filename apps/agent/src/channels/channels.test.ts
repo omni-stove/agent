@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { fakeD1 } from "../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { GitHubError } from "../github/errors";
 import type { ChannelsConfig, ChatUser, GitHubOperations } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
-import { D1UserRegistry, parseInitialUsers } from "../users/registry";
+import { D1UserRegistry } from "../users/registry";
 import {
 	bindChannel,
 	CHANNELS_FILE,
@@ -278,11 +278,11 @@ describe("unbindChannel", () => {
 });
 
 function setup(file: string = formatChannelsConfig(bound)) {
-	const { db } = fakeD1();
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-	});
+	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db });
 	const reads: unknown[] = [];
 	const pulls: Parameters<GitHubOperations["openPullRequest"]>[0][] = [];
 	const github = {

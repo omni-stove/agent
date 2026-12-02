@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fakeD1 } from "../../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import {
 	DocumentWriteError,
 	type GoogleFileWriter,
@@ -7,7 +7,7 @@ import {
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
-import { D1UserRegistry, parseInitialUsers } from "../../users/registry";
+import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import {
 	createGoogleDocTool,
@@ -19,11 +19,11 @@ const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 
 function setup() {
-	const { db } = fakeD1();
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-	});
+	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db });
 	const writer = {
 		createDocument: vi.fn(async (input: { title: string }) => ({
 			title: input.title,

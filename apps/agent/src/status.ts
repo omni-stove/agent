@@ -2,8 +2,7 @@ import { platformSetup } from "./chat/platforms";
 import type { Env, Platform } from "./types";
 
 /**
- * The secrets without which some route cannot work. `INITIAL_USERS` is left out: it is legitimately empty
- * once users have been registered from chat. The Notion and Google secrets are left out too: without them only
+ * The secrets without which some route cannot work. The Notion and Google secrets are left out: without them only
  * those sources cannot be read. The chat platforms' secrets are checked per platform (see {@link agentStatus}).
  */
 const REQUIRED_SECRETS = [

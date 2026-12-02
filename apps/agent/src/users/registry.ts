@@ -2,7 +2,6 @@ import { chatPlatform, PLATFORMS, parsePlatform } from "../chat/platforms";
 import type {
 	ChatUser,
 	Env,
-	InitialUser,
 	Platform,
 	RegisteredUser,
 	UserRegistry,
@@ -11,14 +10,8 @@ import type {
 export { PLATFORMS, parsePlatform };
 
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-// `=` `,` separate the entries of INITIAL_USERS and their login, so an ID containing them could not be written
-// there. Colons are allowed: Teams' IDs have them (`29:…`), and the entry's platform ends at its first colon.
-const PLATFORM_ID = /^[^\s=,]+$/;
-const INITIAL_USER_ENTRY = /^([^:=]+):([^=]+)=([^:=]+)$/;
-// D1 binds at most 100 parameters per statement, and the initial users are seeded by one statement with three
-// parameters each (plus the time), so that seeding stays a single atomic "only if empty" write.
-const MAX_INITIAL_USERS = 33;
-// The same limit of 100 parameters, less the one for the platform.
+const PLATFORM_ID = /^\S+$/;
+// D1 binds at most 100 parameters per statement, less the one for the platform.
 const LOGINS_PER_LOOKUP = 99;
 
 /**
@@ -47,54 +40,6 @@ export function isPlatformId(value: string): boolean {
 	return PLATFORM_ID.test(value);
 }
 
-/**
- * Parses the `INITIAL_USERS` secret: comma-separated `platform:userId=githubLogin`, spaces allowed around
- * each entry. An empty value means no initial users.
- *
- * @throws With a message naming the bad entry if an entry is malformed, a user appears twice, or there are
- *   more than 33 entries.
- */
-export function parseInitialUsers(value: string): InitialUser[] {
-	const entries = value
-		.split(",")
-		.map((entry) => entry.trim())
-		.filter((entry) => entry !== "");
-	if (entries.length > MAX_INITIAL_USERS) {
-		throw new Error(
-			`INITIAL_USERS has ${entries.length} entries; list at most ${MAX_INITIAL_USERS} and register the rest from chat`,
-		);
-	}
-	const seen = new Set<string>();
-	return entries.map((entry) => {
-		const user = parseInitialUser(entry);
-		if (user === null) {
-			throw new Error(
-				`INITIAL_USERS entry ${JSON.stringify(entry)} must be platform:userId=githubLogin with platform one of ${PLATFORMS.join(", ")}`,
-			);
-		}
-		const key = `${user.platform}:${user.userId}`;
-		if (seen.has(key)) {
-			throw new Error(`INITIAL_USERS lists ${key} more than once`);
-		}
-		seen.add(key);
-		return user;
-	});
-}
-
-function parseInitialUser(entry: string): InitialUser | null {
-	const match = INITIAL_USER_ENTRY.exec(entry);
-	if (match === null) {
-		return null;
-	}
-	const [, platformName, userId, login] = match;
-	const platform = parsePlatform(platformName);
-	const githubLogin = parseGitHubLogin(login);
-	if (platform === null || githubLogin === null || !isPlatformId(userId)) {
-		return null;
-	}
-	return { platform, userId, githubLogin };
-}
-
 interface UserLinkRow {
 	platform: string;
 	user_id: string;
@@ -108,35 +53,20 @@ const COLUMNS =
 	"platform, user_id, github_login, registered_by_platform, registered_by_user_id, created_at";
 
 /**
- * {@link UserRegistry} over D1's `user_links`.
- *
- * Before its first read or write, it stores `initialUsers` if (and only if) no user is registered yet, so the
- * first users come from `INITIAL_USERS` and come back only if `user_links` is emptied by hand (`unregister` never
- * removes the last user). Get the shared
- * instance with {@link userRegistryFor}; construct one directly only in tests.
+ * {@link UserRegistry} over D1's `user_links`. Get the shared instance with {@link userRegistryFor}; construct
+ * one directly only in tests.
  */
 export class D1UserRegistry implements UserRegistry {
 	readonly #db: D1Database;
-	readonly #initialUsers: readonly InitialUser[];
 	readonly #now: () => number;
-	#seeded: Promise<void> | null = null;
 
-	/**
-	 * @param options `initialUsers` from {@link parseInitialUsers}; `now` (Unix epoch milliseconds) defaults to
-	 *   `Date.now`.
-	 */
-	constructor(options: {
-		db: D1Database;
-		initialUsers: readonly InitialUser[];
-		now?: () => number;
-	}) {
+	/** @param options `now` (Unix epoch milliseconds) defaults to `Date.now`. */
+	constructor(options: { db: D1Database; now?: () => number }) {
 		this.#db = options.db;
-		this.#initialUsers = options.initialUsers;
 		this.#now = options.now ?? Date.now;
 	}
 
 	async find(user: ChatUser): Promise<RegisteredUser | null> {
-		await this.#seed();
 		const row = await this.#db
 			.prepare(
 				`SELECT ${COLUMNS} FROM user_links WHERE platform = ? AND user_id = ?`,
@@ -150,7 +80,6 @@ export class D1UserRegistry implements UserRegistry {
 		platform: Platform;
 		githubLogins: readonly string[];
 	}): Promise<RegisteredUser[]> {
-		await this.#seed();
 		const logins = [
 			...new Set(input.githubLogins.map((login) => login.toLowerCase())),
 		];
@@ -174,14 +103,14 @@ export class D1UserRegistry implements UserRegistry {
 		githubLogin: string;
 		registeredBy: ChatUser;
 	}): Promise<RegisteredUser> {
-		await this.#seed();
 		// The registrar is checked in the same statement, so that one unregistered in the meantime cannot
-		// still register someone.
+		// still register someone else.
 		const row = await this.#db
 			.prepare(
 				`INSERT INTO user_links (${COLUMNS})
 				SELECT ?1, ?2, ?3, ?4, ?5, ?6
-				WHERE EXISTS (SELECT 1 FROM user_links WHERE platform = ?4 AND user_id = ?5)
+				WHERE (?1 = ?4 AND ?2 = ?5)
+					OR EXISTS (SELECT 1 FROM user_links WHERE platform = ?4 AND user_id = ?5)
 				ON CONFLICT (platform, user_id) DO UPDATE SET github_login = excluded.github_login
 				RETURNING ${COLUMNS}`,
 			)
@@ -207,9 +136,8 @@ export class D1UserRegistry implements UserRegistry {
 		user: ChatUser;
 		unregisteredBy: ChatUser;
 	}): Promise<boolean> {
-		await this.#seed();
-		// The remover is checked in the same statement, so that two users unregistering each other at once cannot
-		// both succeed and leave no one to register others.
+		// The remover is checked in the same statement, so that one unregistered in the meantime cannot still
+		// unregister someone.
 		const result = await this.#db
 			.prepare(
 				`DELETE FROM user_links
@@ -225,41 +153,6 @@ export class D1UserRegistry implements UserRegistry {
 			)
 			.run();
 		return result.meta.changes > 0;
-	}
-
-	#seed(): Promise<void> {
-		if (this.#seeded === null) {
-			this.#seeded = this.#insertInitialUsers().catch((error: unknown) => {
-				this.#seeded = null;
-				throw error;
-			});
-		}
-		return this.#seeded;
-	}
-
-	async #insertInitialUsers(): Promise<void> {
-		if (this.#initialUsers.length === 0) {
-			return;
-		}
-		const rows = this.#initialUsers.map((_, index) => {
-			const first = index * 3 + 2;
-			return `(?${first}, ?${first + 1}, ?${first + 2})`;
-		});
-		const bindings = this.#initialUsers.flatMap((user) => [
-			user.platform,
-			user.userId,
-			user.githubLogin,
-		]);
-		// One statement, so that two isolates starting at once cannot both see an empty table and both seed it.
-		await this.#db
-			.prepare(
-				`INSERT INTO user_links (${COLUMNS})
-				SELECT column1, column2, column3, NULL, NULL, ?1
-				FROM (VALUES ${rows.join(", ")})
-				WHERE NOT EXISTS (SELECT 1 FROM user_links)`,
-			)
-			.bind(this.#now(), ...bindings)
-			.run();
 	}
 }
 
@@ -283,27 +176,14 @@ function toChatUser(platformName: string, userId: string): ChatUser {
 	return { platform, userId };
 }
 
-const registries = new WeakMap<D1Database, Map<string, D1UserRegistry>>();
+const registries = new WeakMap<D1Database, D1UserRegistry>();
 
-/**
- * Returns the {@link D1UserRegistry} for the Worker's D1 database and `INITIAL_USERS`, shared across requests
- * in the isolate so that the initial users are checked once per isolate rather than on every lookup.
- *
- * @throws If `INITIAL_USERS` is malformed (see {@link parseInitialUsers}).
- */
+/** Returns the {@link D1UserRegistry} for the Worker's D1 database, shared across requests in the isolate. */
 export function userRegistryFor(env: Env): D1UserRegistry {
-	let byInitialUsers = registries.get(env.DB);
-	if (byInitialUsers === undefined) {
-		byInitialUsers = new Map();
-		registries.set(env.DB, byInitialUsers);
-	}
-	let registry = byInitialUsers.get(env.INITIAL_USERS);
+	let registry = registries.get(env.DB);
 	if (registry === undefined) {
-		registry = new D1UserRegistry({
-			db: env.DB,
-			initialUsers: parseInitialUsers(env.INITIAL_USERS),
-		});
-		byInitialUsers.set(env.INITIAL_USERS, registry);
+		registry = new D1UserRegistry({ db: env.DB });
+		registries.set(env.DB, registry);
 	}
 	return registry;
 }

@@ -7,9 +7,9 @@ import { isPlatformId, parseGitHubLogin } from "./registry";
  */
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
-/** The reason given to a user who is not registered. */
+/** The reason given to a user who is not registered; it tells them how to register themselves. */
 export const NOT_REGISTERED_REASON =
-	"依頼・質問への回答・ユーザーの登録は、登録済みのユーザーだけができます。登録済みの人に登録を頼んでください";
+	"依頼・質問への回答・ほかの人の登録は、登録済みのユーザーだけができます。「登録 GitHubのユーザー名」と送ると自分を登録できます";
 
 /**
  * Checks that `user` is registered, before they make a request, answer a question or register someone.
@@ -27,20 +27,26 @@ export async function checkRegistered(
 }
 
 /**
- * Registers `user` with the GitHub login `githubLogin` on behalf of `actor`, who must be registered. Registering
- * an already registered user changes their login.
+ * Registers `user` with the GitHub login `githubLogin` on behalf of `actor`. Anyone may register themselves;
+ * registering someone else needs `actor` to be registered. Registering an already registered user changes their
+ * login.
  *
  * @param input `githubLogin` as the actor typed it; a leading `@` is allowed.
  * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
- *   not registered, or the login or user ID is not valid.
+ *   registering someone else without being registered, or the login or user ID is not valid.
  */
 export async function registerUser(
 	users: UserRegistry,
 	input: { actor: ChatUser; user: ChatUser; githubLogin: string },
 ): Promise<Outcome<{ user: RegisteredUser; previousLogin: string | null }>> {
-	const actor = await checkRegistered(users, input.actor);
-	if (!actor.ok) {
-		return actor;
+	const self =
+		input.user.platform === input.actor.platform &&
+		input.user.userId === input.actor.userId;
+	if (!self) {
+		const actor = await checkRegistered(users, input.actor);
+		if (!actor.ok) {
+			return actor;
+		}
 	}
 	const githubLogin = parseGitHubLogin(input.githubLogin);
 	if (githubLogin === null) {
@@ -69,10 +75,8 @@ export async function registerUser(
 export const NOT_FOUND_REASON = "そのユーザーは登録されていません";
 
 /**
- * Unregisters `user` on behalf of `actor`, who must be registered.
- *
- * Users cannot unregister themselves, and the actor must still be registered when the registration is removed,
- * so the last registered user is never unregistered and someone always remains to register others.
+ * Unregisters `user` on behalf of `actor`, who must be registered and must still be when the registration is
+ * removed. Users cannot unregister themselves.
  *
  * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
  *   meanwhile), is the user, the user ID is not valid, or the user is not registered.
@@ -91,8 +95,7 @@ export async function unregisterUser(
 	) {
 		return {
 			ok: false,
-			reason:
-				"自分の登録は解除できません。登録済みの人が誰もいなくならないよう、ほかの登録済みの人に頼んでください",
+			reason: "自分の登録は解除できません。ほかの登録済みの人に頼んでください",
 		};
 	}
 	if (!isPlatformId(input.user.userId)) {
@@ -116,8 +119,7 @@ export async function unregisterUser(
 	if ((await users.find(input.actor)) === null) {
 		return {
 			ok: false,
-			reason:
-				"解除する前にあなたの登録が解除されたため、解除しませんでした。登録済みの人が誰もいなくならないようにしています",
+			reason: "解除する前にあなたの登録が解除されたため、解除しませんでした",
 		};
 	}
 	return { ok: false, reason: NOT_FOUND_REASON };

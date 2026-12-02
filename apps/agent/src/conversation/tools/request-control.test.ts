@@ -363,7 +363,10 @@ describe("cancel_request", () => {
 			filed: true,
 			issue_url: "https://github.com/x/y/1",
 		});
-		expect(fixture.methods().at(-1)).toBe("createIssue");
+		expect(fixture.methods().slice(-2)).toEqual([
+			"createIssue",
+			"addAssignees",
+		]);
 		expect(fixture.store.latestRequest()).toMatchObject({
 			status: "planning",
 			issueNumber: 1,

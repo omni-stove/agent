@@ -13,6 +13,7 @@ import {
 	type AnswerQuestion,
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
+import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
 import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
@@ -37,7 +38,7 @@ import type {
 	ToolContext,
 	UserRegistry,
 } from "../types";
-import { checkRegistered } from "../users/access";
+import { checkRegistered, registerUser } from "../users/access";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
@@ -443,8 +444,9 @@ export interface ConversationDeps {
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
  *
- * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
- * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
+ * An unregistered user's turn never reaches the model: a post 「登録 <GitHub login>」 registers them
+ * ({@link selfRegistration}), a post asking what the agent can do is answered with the help (`helpText`, which ends
+ * with the reason `checkRegistered` gives; see {@link asksForHelp}), and any other with that reason.
  * For a registered user, who may do what is decided before the model runs, by offering only the allowed tools:
  * `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
  * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
@@ -509,6 +511,23 @@ export class Conversation {
 		// Anyone who can post in the workspace, Slack Connect guests included, reaches here; answering an
 		// unregistered user with the model would hand them a free chatbot on this deployment's API key.
 		if (!registered.ok) {
+			const login = selfRegistration(posts);
+			if (login !== null) {
+				const outcome = await registerUser(deps.users, {
+					actor: turn.user,
+					user: turn.user,
+					githubLogin: login,
+				});
+				return {
+					text: outcome.ok
+						? `${mention(outcome.user)} を GitHub の ${outcome.user.githubLogin} として登録しました`
+						: outcome.reason,
+					ephemeral: null,
+					posts: [],
+					toolCalls: [],
+					usage: [],
+				};
+			}
 			const help = asksForHelp(posts);
 			return {
 				text: help ? HELP_LEAD : registered.reason,
@@ -721,7 +740,7 @@ export class Conversation {
 		): Anthropic.Messages.MessageParam => {
 			const text = turnMessage({
 				author: turn.user,
-				user,
+				githubLogin: registered.user.githubLogin,
 				channel,
 				request,
 				questions,
@@ -1061,4 +1080,22 @@ const HELP_ASK =
  */
 export function asksForHelp(posts: readonly string[]): boolean {
 	return posts.some((post) => HELP_ASK.test(post));
+}
+
+const SELF_REGISTRATION = /^(?:登録|register)\s+(\S+)$/i;
+
+/**
+ * Reads the GitHub login out of a post 「登録 octocat」 (or `register octocat`), with which an unregistered user
+ * registers themselves. Used for the turns of unregistered users, which do not reach the model.
+ *
+ * @returns The login as typed (check it with `registerUser`), or `null` if no post is such a request.
+ */
+export function selfRegistration(posts: readonly string[]): string | null {
+	for (const post of posts) {
+		const match = SELF_REGISTRATION.exec(post.trim());
+		if (match !== null) {
+			return match[1];
+		}
+	}
+	return null;
 }

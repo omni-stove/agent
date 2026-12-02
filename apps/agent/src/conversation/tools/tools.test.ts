@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { formatChannelsConfig } from "../../channels/binding";
-import { fakeD1 } from "../../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, GitHubOperations, ToolContext } from "../../types";
-import { D1UserRegistry, parseInitialUsers } from "../../users/registry";
+import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { registerUserTool } from "./register-user";
 import { unlinkChannelTool } from "./unlink-channel";
@@ -13,13 +13,13 @@ const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
 const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 
-/** A registry where alice (`alice-gh`, from INITIAL_USERS) and bob (`bob-gh`, registered by alice) are. */
+/** A registry where alice (`alice-gh`) and bob (`bob-gh`, registered by alice) are. */
 async function setup() {
-	const { db } = fakeD1();
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-	});
+	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db });
 	await users.register({
 		user: bob,
 		githubLogin: "bob-gh",

@@ -102,6 +102,9 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
+ * The parent issue is assigned to the requester's registered GitHub login; GitHub skips a login that cannot be
+ * assigned in the repo, and a failure to assign does not stop the request but is reported in `warning`.
+ *
  * Before filing, it looks for the requests other threads made on the repo recently (`findRelatedRequests`).
  * If there are any, it files nothing and returns them with where each stands, so the model can tell the user
  * that the work is already planned, under way or done, instead of planning it twice; the model calls it again
@@ -325,6 +328,19 @@ export function proposePlanTool(deps: {
 					? "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、worker の結果をこのスレッドに返せないかもしれません。親 Issue を見てください"
 					: "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、計画の結果をこのスレッドに返せないかもしれません。親 Issue のコメントを見てください";
 				warning = warning === null ? unlinked : `${warning}。${unlinked}`;
+			}
+			// Not passed to createIssue: GitHub refuses to create an issue whose assignee cannot be assigned in the
+			// repo, which would lose the request over who it is assigned to.
+			try {
+				await deps.github.addAssignees({
+					repo: deps.repo,
+					issue: issue.number,
+					assignees: [actor.user.githubLogin],
+				});
+			} catch (error) {
+				console.error("failed to assign", issue.url, error);
+				const unassigned = `親 Issue を ${actor.user.githubLogin} さんに割り当てられませんでした`;
+				warning = warning === null ? unassigned : `${warning}。${unassigned}`;
 			}
 			return {
 				filed: true,

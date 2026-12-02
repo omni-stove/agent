@@ -12,7 +12,7 @@ import {
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
-import { fakeD1 } from "../../src/d1.test-helper";
+import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
@@ -41,14 +41,13 @@ import type {
 	RepoName,
 	RequestEventLog,
 } from "../../src/types";
-import { D1UserRegistry, parseInitialUsers } from "../../src/users/registry";
+import { D1UserRegistry } from "../../src/users/registry";
 import type { CaseBooking, CaseInput, CaseRelatedRequest } from "./case";
 
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
 
 const channel = { platform: "slack", channelId: "C0DEV" } as const;
-const INITIAL_USERS = "slack:U0ALICE=alice-gh,slack:U0BOB=bob-gh";
 const requester: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const outsider: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 const threadId = "slack:C0DEV:1700000000.000100";
@@ -109,11 +108,11 @@ export async function caseFixture(
 	const { db, sqlite } = fakeD1();
 	let time = Date.UTC(2026, 11, 1, 1, 0, 0);
 	const now = () => time++;
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers(INITIAL_USERS),
-		now,
-	});
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+		{ platform: "slack", userId: "U0BOB", githubLogin: "bob-gh" },
+	]);
+	const users = new D1UserRegistry({ db, now });
 	const run = threadDatabase();
 	const store = new ThreadStore(run, now);
 	const fake = fakeGitHubOperations();

@@ -36,7 +36,7 @@ import {
 import { ChatIngress, type ThreadPoster } from "./chat/ingress";
 import { chatPlatform } from "./chat/platforms";
 import type { MessagesClient } from "./conversation/conversation";
-import { fakeD1 } from "./d1.test-helper";
+import { fakeD1, registerUsersIn } from "./d1.test-helper";
 import { GitHubClient } from "./github/client";
 import {
 	API_URL,
@@ -367,6 +367,9 @@ function fakeBucket() {
  */
 function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: ALICE, githubLogin: "alice-gh" },
+	]);
 	const snapshots = fakeBucket();
 	const sources = fakeSources();
 	const env = {
@@ -380,7 +383,6 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		AGENT_API_TOKEN: PLANNER_API_TOKEN,
 		AGENT_WEBHOOK_SECRET,
 		GITHUB_WEBHOOK_SECRET,
-		INITIAL_USERS: `slack:${ALICE}=alice-gh`,
 		NOTION_TOKEN,
 		GOOGLE_OAUTH_CLIENT_ID: GOOGLE_CLIENT_ID,
 		GOOGLE_OAUTH_CLIENT_SECRET: "google-client-secret",
@@ -407,6 +409,10 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		"POST /repos/acme/app/issues": {
 			status: 201,
 			body: { number: 12, html_url: PARENT_URL },
+		},
+		"POST /repos/acme/app/issues/12/assignees": {
+			status: 201,
+			body: { number: 12 },
 		},
 		"POST /repos/acme/app/issues/12/comments": {
 			status: 201,
@@ -882,6 +888,11 @@ describe("Slack のスレッドから起票まで", () => {
 					labels: ["planning"],
 				},
 			},
+			{
+				method: "POST",
+				path: "/repos/acme/app/issues/12/assignees",
+				body: { assignees: ["alice-gh"] },
+			},
 		]);
 		const [firstCall] = t.api.requests;
 		const said = firstCall?.messages[0]?.content;
@@ -922,7 +933,7 @@ describe("Slack のスレッドから起票まで", () => {
 		await t.slack.settled();
 		const afterFirst = currentCard(t.slack.outbound).card;
 		expect(cardTexts(afterFirst)).toContain(`✅ 並べて残す（<@${ALICE}>）`);
-		expect(t.gitHubOperations()).toHaveLength(1);
+		expect(t.gitHubOperations()).toHaveLength(2);
 
 		await t.press(
 			ALICE,
@@ -930,7 +941,7 @@ describe("Slack のスレッドから起票まで", () => {
 			buttonLabelled(afterFirst, "残りは全部任せる"),
 		);
 		await t.slack.settled();
-		const replanned = t.gitHubOperations().slice(1);
+		const replanned = t.gitHubOperations().slice(2);
 		expect(replanned.map(({ method, path }) => `${method} ${path}`)).toEqual([
 			"POST /repos/acme/app/issues/12/comments",
 			"DELETE /repos/acme/app/issues/12/labels/planning",
@@ -965,7 +976,7 @@ describe("Slack のスレッドから起票まで", () => {
 			"• [#14](https://github.com/acme/app/issues/14) 本番で確かめる",
 		);
 		expect(t.request()?.status).toBe("filed");
-		expect(t.gitHubOperations()).toHaveLength(4);
+		expect(t.gitHubOperations()).toHaveLength(5);
 		expect(t.api.requests).toHaveLength(4);
 		expect(t.api.requests[3]?.messages[0]?.content).toEqual(
 			expect.stringContaining("新しい画面で通知を設定できる"),
@@ -1462,6 +1473,7 @@ describe("Notion と Google の資料から起票まで", () => {
 		expect(operationLines(t)).toEqual([
 			"POST /repos/acme/app/issues",
 			"POST /repos/acme/app/issues/12/labels",
+			"POST /repos/acme/app/issues/12/assignees",
 		]);
 		expect(t.request()).toMatchObject({ issueNumber: 12, status: "planning" });
 		const toolResult = lastToolResult(t.api.requests);
@@ -1506,6 +1518,7 @@ describe("Notion と Google の資料から起票まで", () => {
 		expect(operationLines(t)).toEqual([
 			"POST /repos/acme/app/issues",
 			"POST /repos/acme/app/issues/12/labels",
+			"POST /repos/acme/app/issues/12/assignees",
 		]);
 		expect(t.request()).toMatchObject({ issueNumber: 12, status: "planning" });
 		const [material, ...rest] = await plannedMaterials(t);
@@ -2432,7 +2445,10 @@ const discordCase: PlatformCase = {
  * Messages API answers with `script`, and the Durable Object of the Discord Gateway is `gateway`.
  */
 function platformFlow(c: PlatformCase, script: Scripted[]) {
-	const { db } = fakeD1();
+	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: c.platform, userId: c.alice, githubLogin: "alice-gh" },
+	]);
 	const env = {
 		DB: db,
 		SLACK_BOT_TOKEN: "xoxb-test",
@@ -2444,13 +2460,16 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 		AGENT_API_TOKEN: PLANNER_API_TOKEN,
 		AGENT_WEBHOOK_SECRET,
 		GITHUB_WEBHOOK_SECRET,
-		INITIAL_USERS: `${c.platform}:${c.alice}=alice-gh`,
 	} as unknown as Env;
 	const github = fakeGitHub({
 		"GET /app": { status: 200, body: { slug: "omni-stove-agent" } },
 		"POST /repos/acme/app/issues": {
 			status: 201,
 			body: { number: 12, html_url: PARENT_URL },
+		},
+		"POST /repos/acme/app/issues/12/assignees": {
+			status: 201,
+			body: { number: 12 },
 		},
 	});
 	const client = new GitHubClient({

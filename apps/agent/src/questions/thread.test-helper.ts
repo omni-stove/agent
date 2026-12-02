@@ -181,6 +181,9 @@ export function fakeGitHubOperations() {
 		async addLabels(input) {
 			calls.push({ method: "addLabels", input });
 		},
+		async addAssignees(input) {
+			calls.push({ method: "addAssignees", input });
+		},
 		async removeLabel(input) {
 			calls.push({ method: "removeLabel", input });
 		},
