@@ -117,7 +117,7 @@ describe.each(STATES)("the real booking page (%s)", (state) => {
 		const date = doc
 			.querySelector(SELECTORS.reserve.date)
 			?.getAttribute("value");
-		const slots = slotsFromOptions(options, "shop", 2, "空き枠の取得");
+		const slots = slotsFromOptions(options, "shop", 2, "searchSlots");
 
 		expect(slots.length).toBeGreaterThan(0);
 		expect(slots).toHaveLength(options.filter((option) => option.value).length);
@@ -167,7 +167,7 @@ describe("the real booking page (open)", () => {
 			[option as TimeOption],
 			"shop",
 			2,
-			"空き枠の取得",
+			"searchSlots",
 		);
 		expect(slot?.startsAt).toBe(`${date}T19:00:00+09:00`);
 	});
