@@ -1,5 +1,5 @@
 import type { TeamsAdapter } from "@chat-adapter/teams";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../../d1.test-helper";
 import type { Env } from "../../types";
 import {
@@ -26,18 +26,27 @@ const THREAD_ID = adapterThreadId(
 	SERVICE_URL,
 );
 
+const TENANT_ID = "00000000-0000-0000-0000-0000000000aa";
+
 const teamsEnv = {
 	TEAMS_APP_ID: "00000000-0000-0000-0000-000000000001",
 	TEAMS_APP_PASSWORD: "password",
+	TEAMS_APP_TENANT_ID: TENANT_ID,
 } as Env;
 
 describe("teamsPlatform", () => {
-	it("必須 secret はアプリの ID と password の2つで、テナント ID と service URL は任意", () => {
+	it("必須 secret はアプリの ID と password とテナント ID の3つで、service URL は任意", () => {
 		expect(teamsPlatform.name).toBe("teams");
 		expect(missingSecrets(teamsPlatform, teamsEnv)).toEqual([]);
 		expect(
 			missingSecrets(teamsPlatform, { TEAMS_APP_ID: "app" } as Env),
-		).toEqual(["TEAMS_APP_PASSWORD"]);
+		).toEqual(["TEAMS_APP_PASSWORD", "TEAMS_APP_TENANT_ID"]);
+		expect(
+			missingSecrets(teamsPlatform, {
+				...teamsEnv,
+				TEAMS_APP_TENANT_ID: " ",
+			}),
+		).toEqual(["TEAMS_APP_TENANT_ID"]);
 	});
 
 	describe("parseThreadId", () => {
@@ -172,7 +181,10 @@ describe("teamsPlatform", () => {
 	});
 
 	describe("verifyWebhook", () => {
-		const activity = (channelData: unknown) =>
+		const activity = (
+			channelData: unknown,
+			conversationTenantId: string | undefined = TENANT_ID,
+		) =>
 			new TextEncoder().encode(
 				JSON.stringify({
 					type: "message",
@@ -182,6 +194,7 @@ describe("teamsPlatform", () => {
 					conversation: {
 						conversationType: "channel",
 						id: `${CHANNEL_ID};messageid=${ROOT_ID}`,
+						tenantId: conversationTenantId,
 					},
 					text: "<at>agent</at> 直して",
 					channelData,
@@ -191,7 +204,7 @@ describe("teamsPlatform", () => {
 			teamsChannelId: CHANNEL_ID,
 			teamsTeamId: "19:team@thread.tacv2",
 			channel: { id: CHANNEL_ID },
-			tenant: { id: "tenant" },
+			tenant: { id: TENANT_ID },
 		});
 		const bearer = new Headers({ Authorization: "Bearer eyJhbGciOi.x.y" });
 
@@ -230,14 +243,55 @@ describe("teamsPlatform", () => {
 			},
 		);
 
-		it("standard チャンネルと示すものや、JSON でない本文は通す", async () => {
-			for (const body of [
-				activity({ channel: { id: CHANNEL_ID, type: "standard" } }),
-				new TextEncoder().encode("not json"),
-			]) {
+		it("standard チャンネルと示すものは通す", async () => {
+			await expect(
+				teamsPlatform.verifyWebhook(
+					{
+						headers: bearer,
+						body: activity({ channel: { id: CHANNEL_ID, type: "standard" } }),
+					},
+					teamsEnv,
+				),
+			).resolves.toEqual({ ok: true });
+		});
+
+		it("conversation に tenant が無ければ channelData の tenant で確かめる", async () => {
+			await expect(
+				teamsPlatform.verifyWebhook(
+					{
+						headers: bearer,
+						body: activity(
+							{ tenant: { id: TENANT_ID.toUpperCase() } },
+							undefined,
+						),
+					},
+					teamsEnv,
+				),
+			).resolves.toEqual({ ok: true });
+		});
+
+		it.each([
+			[
+				"conversation が他の tenant を示す",
+				activity({ tenant: { id: TENANT_ID } }, "other-tenant"),
+			],
+			[
+				"channelData が他の tenant を示す",
+				activity({ tenant: { id: "other-tenant" } }, undefined),
+			],
+			["tenant を示さない", activity({}, undefined)],
+			["JSON でない", new TextEncoder().encode("not json")],
+		])("%s ものは 403 で断り、tenant ID だけをログに残す", async (_, body) => {
+			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+			try {
 				await expect(
 					teamsPlatform.verifyWebhook({ headers: bearer, body }, teamsEnv),
-				).resolves.toEqual({ ok: true });
+				).resolves.toMatchObject({ ok: false, status: 403 });
+				expect(warn).toHaveBeenCalledTimes(1);
+				expect(warn.mock.calls[0]).toHaveLength(1);
+				expect(String(warn.mock.calls[0][0])).not.toContain("直して");
+			} finally {
+				warn.mockRestore();
 			}
 		});
 	});
@@ -253,12 +307,6 @@ describe("teamsPlatform", () => {
 
 	it("アダプタを作る", () => {
 		expect(teamsPlatform.createAdapter(teamsEnv).name).toBe("teams");
-		expect(
-			teamsPlatform.createAdapter({
-				...teamsEnv,
-				TEAMS_APP_TENANT_ID: "00000000-0000-0000-0000-0000000000aa",
-			}).name,
-		).toBe("teams");
 	});
 });
 

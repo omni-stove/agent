@@ -180,8 +180,8 @@ function fakeChat(options: {
 export interface TeamsActivity {
 	type: "message";
 	id: string;
-	/** `19:…@thread.tacv2;messageid=<root>` for a post in a channel thread. */
-	conversation: { id: string };
+	/** `id` is `19:…@thread.tacv2;messageid=<root>` for a post in a channel thread. */
+	conversation: { id: string; tenantId: string };
 	serviceUrl: string;
 	from: { id: string };
 	text?: string;

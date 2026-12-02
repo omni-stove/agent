@@ -14,10 +14,10 @@ Slack app
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
 - Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read` and `files:read`.
 
-Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD`, optional `TEAMS_APP_TENANT_ID` / `TEAMS_SERVICE_URL`)
+Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)
 
-- An Azure Bot, made with the Teams CLI (`teams app create`) or in the Azure Portal, with the messaging endpoint `<origin>/webhooks/teams`. Made in the Portal, add the Microsoft Teams channel to it.
-- `TEAMS_APP_ID` is its Microsoft App ID and `TEAMS_APP_PASSWORD` a client secret of that app. For a SingleTenant bot, set `TEAMS_APP_TENANT_ID` to its tenant ID; leave it unset for a MultiTenant one.
+- A SingleTenant Azure Bot, made with the Teams CLI (`teams app create`) or in the Azure Portal, with the messaging endpoint `<origin>/webhooks/teams`. Made in the Portal, add the Microsoft Teams channel to it.
+- `TEAMS_APP_ID` is its Microsoft App ID, `TEAMS_APP_PASSWORD` a client secret of that app and `TEAMS_APP_TENANT_ID` its tenant ID. Without the tenant ID Teams stays off; activities from any other tenant are refused.
 - Set `TEAMS_SERVICE_URL` only if the default `https://smba.trafficmanager.net/teams/` does not reach the tenant's Teams.
 - Install the app in each team the agent talks in. Bind each standard channel in `apps/agent/config/channels.json` by its ID, which is the `19:…@thread.tacv2` part of the channel's 「チャンネルへのリンクを取得」 link, URL-decoded: `{ "platform": "teams", "channelId": "19:…@thread.tacv2", "repo": "owner/name" }`. Private and shared channels are refused.
 - Files attached in channels cannot be read.

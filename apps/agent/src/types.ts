@@ -29,13 +29,13 @@ export interface Env extends CloudflareBindings {
 	/** `true` lets the workspace's guests (multi- and single-channel) use the agent; unset means guests cannot. */
 	SLACK_ALLOW_GUESTS?: string;
 	/**
-	 * Microsoft App ID of the Teams bot (Azure Bot registration). Teams is on when it and `TEAMS_APP_PASSWORD` are
-	 * set (see src/chat/platforms/teams.ts).
+	 * Microsoft App ID of the Teams bot (Azure Bot registration). Teams is on when it, `TEAMS_APP_PASSWORD` and
+	 * `TEAMS_APP_TENANT_ID` are set (see src/chat/platforms/teams.ts).
 	 */
 	TEAMS_APP_ID?: string;
 	/** Client secret of the app in `TEAMS_APP_ID`. */
 	TEAMS_APP_PASSWORD?: string;
-	/** Tenant ID of the app in `TEAMS_APP_ID`. Required: unset means Teams is not started. */
+	/** Tenant ID of the app in `TEAMS_APP_ID`, a SingleTenant one; activities from other tenants are refused. */
 	TEAMS_APP_TENANT_ID?: string;
 	/**
 	 * The Bot Framework service URL the bot posts to at the top level of a channel, where no incoming activity names

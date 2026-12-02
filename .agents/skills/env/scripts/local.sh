@@ -12,11 +12,11 @@ make db-migrate >/dev/null
 
 # Each entry holds the keys one optional platform needs, all of them or none.
 platform_keys=(
-  "TEAMS_APP_ID TEAMS_APP_PASSWORD"
+  "TEAMS_APP_ID TEAMS_APP_PASSWORD TEAMS_APP_TENANT_ID"
   "DISCORD_BOT_TOKEN DISCORD_PUBLIC_KEY DISCORD_APPLICATION_ID DISCORD_GUILD_ID"
 )
 # Keys of those platforms that have a default, so that leaving them unset is never a mistake.
-platform_optional_keys="TEAMS_APP_TENANT_ID TEAMS_SERVICE_URL DISCORD_ALLOWED_ROLES"
+platform_optional_keys="TEAMS_SERVICE_URL DISCORD_ALLOWED_ROLES"
 
 present_keys=$(grep -E '^[A-Z_]+=' "$env_file" | cut -d= -f1)
 # A value left as in .env.example's placeholders counts as unset.
