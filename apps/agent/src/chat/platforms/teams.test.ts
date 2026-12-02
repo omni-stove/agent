@@ -183,7 +183,7 @@ describe("teamsPlatform", () => {
 	describe("verifyWebhook", () => {
 		const activity = (
 			channelData: unknown,
-			conversationTenantId: string | undefined = TENANT_ID,
+			conversationTenantId: string | null = TENANT_ID,
 		) =>
 			new TextEncoder().encode(
 				JSON.stringify({
@@ -262,7 +262,7 @@ describe("teamsPlatform", () => {
 						headers: bearer,
 						body: activity(
 							{ tenant: { id: TENANT_ID.toUpperCase() } },
-							undefined,
+							null,
 						),
 					},
 					teamsEnv,
@@ -277,9 +277,9 @@ describe("teamsPlatform", () => {
 			],
 			[
 				"channelData が他の tenant を示す",
-				activity({ tenant: { id: "other-tenant" } }, undefined),
+				activity({ tenant: { id: "other-tenant" } }, null),
 			],
-			["tenant を示さない", activity({}, undefined)],
+			["tenant を示さない", activity({}, null)],
 			["JSON でない", new TextEncoder().encode("not json")],
 		])("%s ものは 403 で断り、tenant ID だけをログに残す", async (_, body) => {
 			const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
