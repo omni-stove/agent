@@ -35,7 +35,7 @@ GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 - Repository permissions: Issues, Contents, Pull requests and Actions read and write; Deployments read.
 - Webhook URL `<origin>/webhooks/github`, secret `GITHUB_WEBHOOK_SECRET`, events Issues, Issue comment, Pull request, Workflow run and Deployment status.
 
-A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` passes `<origin>/api` as `agent-api-url` and `<origin>/webhooks/planner` as `webhook-url`; the callers' post-json action posts to `<origin>/webhooks/results`.
+A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` reads the origin from the Actions variable `AGENT_ORIGIN`, `<origin>` without a trailing slash: set it once on the org with `gh variable set AGENT_ORIGIN --org <org> --visibility all --body <origin>` (the token needs `admin:org`; `gh auth refresh -h github.com -s admin:org`), or else on each repo with `gh variable set AGENT_ORIGIN --repo owner/name --body <origin>`. Unset, the planner calls an empty URL and fails. It passes `<origin>/api` as `agent-api-url` and `<origin>/webhooks/planner` as `webhook-url`; the callers' post-json action posts to `<origin>/webhooks/results`.
 
 Notion (`NOTION_TOKEN`)
 
