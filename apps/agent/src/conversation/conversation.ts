@@ -48,6 +48,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
+import { type ToolGroup, toolsOf } from "./tool-groups";
 import { amendIssueTool } from "./tools/amend-issue";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
@@ -419,6 +420,12 @@ export interface ConversationDeps {
 	 * Hot Pepper API key is not set, which the tool, still offered, answers with.
 	 */
 	restaurants: RestaurantSearch | null;
+	/**
+	 * The tool groups the deployment turned off (`DISABLED_TOOLS`, read by `parseDisabledTools`): their tools are
+	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
+	 * Unset turns nothing off.
+	 */
+	disabledTools?: ReadonlySet<ToolGroup>;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -489,8 +496,11 @@ export class Conversation {
 		const channel: ChannelAccess = bound.ok
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
+		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
+		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const hidden = new Set<ConversationToolName>([
-			...(deps.bookings === undefined ? BOOKING_TOOLS : []),
+			...toolsOf(disabled),
+			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
 				? (["read_slack_thread"] as const)
@@ -519,6 +529,9 @@ export class Conversation {
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
+			if (hidden.has(tool.name as ConversationToolName)) {
+				return;
+			}
 			const model = deps.toolModels?.[tool.name as ConversationToolName];
 			registry.register(model === undefined ? tool : { ...tool, model });
 		};
@@ -649,8 +662,8 @@ export class Conversation {
 		offer(createGoogleDocTool(google));
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
-		if (deps.bookings !== undefined) {
-			const booking = { ...deps.bookings, users: deps.users };
+		if (bookingDeps !== undefined) {
+			const booking = { ...bookingDeps, users: deps.users };
 			offer(
 				searchBookingSlotsTool({
 					users: deps.users,
@@ -687,8 +700,8 @@ export class Conversation {
 		}
 		offer(showHelpTool({ user, channel, hidden }));
 		const bookings: BookingRecord[] =
-			deps.bookings !== undefined
-				? deps.bookings.store.inStatus(OPEN_BOOKING_STATUSES)
+			bookingDeps !== undefined
+				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
 
 		const context: ToolContext = {
