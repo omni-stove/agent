@@ -260,10 +260,7 @@ describe("teamsPlatform", () => {
 				teamsPlatform.verifyWebhook(
 					{
 						headers: bearer,
-						body: activity(
-							{ tenant: { id: TENANT_ID.toUpperCase() } },
-							null,
-						),
+						body: activity({ tenant: { id: TENANT_ID.toUpperCase() } }, null),
 					},
 					teamsEnv,
 				),
