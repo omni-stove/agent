@@ -196,9 +196,7 @@ export class DecisionDesk {
 							issue.issueNumber,
 							`https://github.com/${issue.repo}/issues/${issue.issueNumber}`,
 						),
-						...(event.message === ""
-							? []
-							: [words.workerNote(event.message)]),
+						...(event.message === "" ? [] : [words.workerNote(event.message)]),
 					].join("\n"),
 				};
 			}

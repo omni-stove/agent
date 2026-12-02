@@ -413,7 +413,11 @@ export const THREAD_ID = "slack:C1:1.0";
 export async function deskWithQuestions(locale: Locale = "ja") {
 	const run = threadDatabase();
 	let now = 1000;
-	const store = new ThreadStore(run, () => now++, () => locale);
+	const store = new ThreadStore(
+		run,
+		() => now++,
+		() => locale,
+	);
 	const fake = fakeGitHubOperations();
 	const metrics = fakeMetrics();
 	const desk = new QuestionDesk({

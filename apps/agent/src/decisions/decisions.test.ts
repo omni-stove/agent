@@ -1225,9 +1225,7 @@ describe("answer_decision", () => {
 			option_id: "keep",
 			custom_text: null,
 		};
-		await expect(
-			tool(desk).run(input, context(mallory, "en")),
-		).rejects.toThrow(
+		await expect(tool(desk).run(input, context(mallory, "en"))).rejects.toThrow(
 			"This person isn't registered, so their answer can't be recorded",
 		);
 		expect(await tool(desk).run(input, context(alice, "en"))).toEqual({
@@ -1236,9 +1234,7 @@ describe("answer_decision", () => {
 			done: "relabel",
 			error: null,
 		});
-		await expect(
-			tool(desk).run(input, context(bob, "en")),
-		).rejects.toThrow(
+		await expect(tool(desk).run(input, context(bob, "en"))).rejects.toThrow(
 			"This decision has already been made (並べて残す (設定から隠す))",
 		);
 	});

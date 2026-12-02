@@ -1,9 +1,5 @@
 import type { Locale } from "../i18n/locale";
-import type {
-	DecisionRecord,
-	NeedsDecision,
-	PullRequestStall,
-} from "../types";
+import type { DecisionRecord, NeedsDecision, PullRequestStall } from "../types";
 import { TAKE_OVER_OPTION } from "./ci-gate";
 import { decisionWords } from "./messages";
 

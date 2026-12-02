@@ -149,9 +149,7 @@ export const decisionWords = dictionary({
 		replyOtherIdea: "Have another idea? Reply in this thread",
 		resend: "Resend",
 		decided: (chosen: string, by: string, delegated: boolean) =>
-			delegated
-				? `${chosen} (${by}, left to the agent)`
-				: `${chosen} (${by})`,
+			delegated ? `${chosen} (${by}, left to the agent)` : `${chosen} (${by})`,
 		resumeFailed: (action: ResumeAction): string => {
 			const failed: Record<ResumeAction, string> = {
 				relabel: "resume the worker",

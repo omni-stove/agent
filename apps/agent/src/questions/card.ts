@@ -173,10 +173,7 @@ export function mention(user: ChatUser): string {
  * @param locale The language of the words around the answer.
  * @throws If the question is unanswered.
  */
-export function answerLine(
-	question: QuestionRecord,
-	locale: Locale,
-): string {
+export function answerLine(question: QuestionRecord, locale: Locale): string {
 	const { answer } = question;
 	if (answer === null) {
 		throw new Error(`question ${question.questionId} is not answered`);

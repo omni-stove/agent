@@ -128,10 +128,7 @@ export function parseDecisionAction(
  * @param locale The language of the words around the answer.
  * @throws If the decision is not decided.
  */
-export function decisionLine(
-	decision: DecisionRecord,
-	locale: Locale,
-): string {
+export function decisionLine(decision: DecisionRecord, locale: Locale): string {
 	const { answer } = decision;
 	if (answer === null) {
 		throw new Error(`decision ${decision.id} is not decided`);

@@ -214,9 +214,7 @@ describe("answer_question", () => {
 					{ question_id: "screen", option_id: "replace", custom_text: null },
 					context(),
 				),
-			).rejects.toThrow(
-				"No question in this thread is waiting for an answer",
-			);
+			).rejects.toThrow("No question in this thread is waiting for an answer");
 		});
 	});
 });

@@ -84,9 +84,7 @@ export const questionWords = dictionary({
 			}
 		},
 		answered: (chosen: string, by: string, delegated: boolean) =>
-			delegated
-				? `${chosen} (${by}, left to the agent)`
-				: `${chosen} (${by})`,
+			delegated ? `${chosen} (${by}, left to the agent)` : `${chosen} (${by})`,
 		unregisteredPresser:
 			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
 		noLongerAccepting: "This request no longer takes answers",
