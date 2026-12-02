@@ -52,7 +52,8 @@ export function answerQuestionTool(
 		description: [
 			"Record the user's reply in words as the answer to one of open_questions. Set option_id when the reply",
 			"amounts to one of the question's options, otherwise custom_text, a self-contained statement of what the",
-			"user wants in the user's language; set the other to null.",
+			"user wants in the user's language; set the other to null. An ordinal in the reply is the option at that",
+			"position, counting from 1.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -60,16 +61,12 @@ export function answerQuestionTool(
 			properties: {
 				question_id: {
 					type: "string",
-					description: "The question's ID, as shown in open_questions.",
 				},
 				option_id: {
 					type: ["string", "null"],
-					description:
-						"The chosen option's ID, or null for a free-text answer.",
 				},
 				custom_text: {
 					type: ["string", "null"],
-					description: "The answer in words, or null when option_id is set.",
 				},
 			},
 			required: ["question_id", "option_id", "custom_text"],

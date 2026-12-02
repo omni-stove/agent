@@ -35,17 +35,13 @@ export function removeReferenceTool(deps: {
 }): ConversationTool<RemoveReferenceInput, RemoveReferenceOutput> {
 	return {
 		name: "remove_reference",
-		description: [
-			"Remove a material from the thread's request for the planner's next runs, without planning again. Call",
-			"it when the user asks to drop a material.",
-		].join(" "),
+		description: ["Remove a material from the thread's request."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				url: {
 					type: "string",
-					description:
-						"The link of the material to remove, as list_references shows it.",
+					description: "The link of the material to remove.",
 				},
 			},
 			required: ["url"],

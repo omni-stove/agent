@@ -76,7 +76,25 @@ export interface ProposePlanFiled {
 export interface ProposePlanHeld {
 	filed: false;
 	related: RelatedRequest[];
+	/** How the model weighs `related` and what it offers the user, always {@link RELATED_NEXT}. */
+	next: string;
 }
+
+/** The `next` of {@link ProposePlanHeld}. */
+export const RELATED_NEXT = [
+	"Judge from each entry's title and request text whether the new request is the same work as, overlaps, or",
+	"goes against any of `related`. If none does, call propose_plan again now with the same input and",
+	"related_checked: true. If one does, name it by its url and offer, as one question, the path that wastes",
+	'the least work for its stage: "planning": change it in its own thread (thread_url); "not_started":',
+	'amend_issue; "running" or "pull_request_open": a follow-up request that starts once it is merged;',
+	'"done", or "filed" with every item "done", "dropped" or "manual": a request for only what is still',
+	"missing, handed to the issue worker without the planner, or through the planner when the user wants it",
+	'planned; "dropped": ask whether to make it anyway. A request the new one goes against is for the two',
+	"requesters to settle first. In a later turn, act on the user's choice: amend_issue, or propose_plan with",
+	"related_checked: true and related_issue_urls, adding follow_up: true for a request handed to the issue",
+	"worker without the planner. Ask nothing about how to build it: you cannot read the code, and the issue",
+	"worker decides what the posts leave open.",
+].join(" ");
 
 // GitHub rejects longer issue titles.
 const MAX_TITLE_LENGTH = 256;
@@ -85,6 +103,9 @@ const MAX_REFERENCES = 5;
 /** The issue body of a request made only of attached files, which the planner reads as materials. */
 const FILES_ONLY_REQUEST =
 	"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。";
+/** The error of a request made while the thread's request is still being planned or waiting for answers. */
+const UNFINISHED_REQUEST =
+	"このスレッドの依頼はまだ計画中か回答待ちです。別の依頼は新しいスレッドでお願いします。今の依頼をやめるなら、取り消すと言ってください";
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**
@@ -142,11 +163,8 @@ export function proposePlanTool(deps: {
 	return {
 		name: "propose_plan",
 		description: [
-			"File the user's request to change the channel's repository as a parent issue and start the planner on it.",
-			"Call it when the posts say what to build, change or fix; when they leave that to you, ask what to build.",
-			"Set delegate_all to true only when the user explicitly leaves every decision to the agent. Pass every link",
-			"and file the user gives as material for the request. While other threads have recent requests on the",
-			"repository, it files nothing and returns them as `related` (filed: false), with where each stands.",
+			"Start planning the user's request to change the channel's repository. Pass every link and file the user",
+			"gives as material for the request.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -159,13 +177,13 @@ export function proposePlanTool(deps: {
 				delegate_all: {
 					type: "boolean",
 					description:
-						"Whether the user left every open question to the agent at the time of the request.",
+						"Whether the user explicitly left every decision to the agent.",
 				},
 				reference_urls: {
 					type: "array",
 					items: { type: "string" },
 					description:
-						"Links to materials for the request, exactly as they appear in the posts. Omit when there are none.",
+						"Links to materials for the request. Omit when there are none.",
 				},
 				reference_files: {
 					type: "array",
@@ -182,12 +200,12 @@ export function proposePlanTool(deps: {
 					type: "array",
 					items: { type: "string" },
 					description:
-						"The `url` of each request in `related` this one overlaps, builds on or should wait for, written into the issue for the planner. Omit when there are none.",
+						"The `url` of each request in `related` this one overlaps, builds on or should wait for. Omit when there are none.",
 				},
 				follow_up: {
 					type: "boolean",
 					description:
-						"Whether to file it without the planner, straight for the issue worker, as an addition to the requests in related_issue_urls. Only when the user chose that.",
+						"Whether to hand it to the issue worker without the planner, as an addition to the requests in related_issue_urls. Only when the user chose that.",
 				},
 			},
 			required: ["title", "delegate_all"],
@@ -211,6 +229,12 @@ export function proposePlanTool(deps: {
 			const actor = await checkRegistered(deps.users, context.user);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
+			}
+			const latest = deps.store.latestRequest();
+			// Checked before the related requests are looked up, so that the model is not walked through weighing
+			// them for a request this thread cannot take.
+			if (latest?.status === "planning" || latest?.status === "waiting") {
+				throw new ToolError(UNFINISHED_REQUEST);
 			}
 			const urls = referenceUrls(input.reference_urls);
 			if (urls.length + fileNumbers.length > MAX_REFERENCES) {
@@ -245,7 +269,7 @@ export function proposePlanTool(deps: {
 						"ほかのスレッドの依頼と重なっていないかを確かめられませんでした";
 				}
 				if (found.length > 0) {
-					return { filed: false, related: found };
+					return { filed: false, related: found, next: RELATED_NEXT };
 				}
 			}
 			const snapshots: ReferenceSnapshot[] = [];
@@ -264,9 +288,7 @@ export function proposePlanTool(deps: {
 				requestedBy: context.user,
 			});
 			if (opened === null) {
-				throw new ToolError(
-					"このスレッドの依頼はまだ計画中か回答待ちです。別の依頼は新しいスレッドでお願いします",
-				);
+				throw new ToolError(UNFINISHED_REQUEST);
 			}
 			let issue: IssueRef;
 			try {

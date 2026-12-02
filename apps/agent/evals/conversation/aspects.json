@@ -21,7 +21,7 @@
 	},
 	"busy_thread": {
 		"title": "planning/waiting 中の新規依頼",
-		"rule": "依頼が planning か waiting の間はこのスレッドで新しい依頼を受けられないと伝え、取り消すか新しいスレッドで頼むよう促す"
+		"rule": "依頼が planning か waiting の間に新しい依頼が来たら、propose_plan が断るので、このスレッドでは受けられないと伝え、取り消すか新しいスレッドで頼むよう促す"
 	},
 	"unavailable_reason": {
 		"title": "出していない tool の理由",

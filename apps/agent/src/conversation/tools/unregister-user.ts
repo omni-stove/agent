@@ -28,17 +28,13 @@ export function unregisterUserTool(deps: {
 }): ConversationTool<UnregisterUserInput, UnregisterUserOutput> {
 	return {
 		name: "unregister_user",
-		description: [
-			"Remove another chat user's registration. Call it only when the posts ask to unregister someone and name",
-			"them with a mention.",
-		].join(" "),
+		description: ["Remove another chat user's registration."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				user_id: {
 					type: "string",
-					description:
-						"The chat user ID of the person to unregister, from their mention.",
+					description: "The chat user ID of the person to unregister.",
 				},
 			},
 			required: ["user_id"],

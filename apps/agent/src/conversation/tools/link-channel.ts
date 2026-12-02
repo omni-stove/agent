@@ -36,17 +36,15 @@ export function linkChannelTool(deps: {
 }): ConversationTool<LinkChannelInput, LinkChannelOutput> {
 	return {
 		name: "link_channel",
-		description: [
-			"Open a pull request that binds this channel to the given GitHub repository. Call it only when the posts",
-			"ask to bind or rebind this channel and name the repository.",
-		].join(" "),
+		description: ["Bind or rebind this channel to a GitHub repository."].join(
+			" ",
+		),
 		inputSchema: {
 			type: "object",
 			properties: {
 				repo: {
 					type: "string",
-					description:
-						"The repository as owner/name or its github.com URL, as the user wrote it.",
+					description: "The repository as owner/name or its github.com URL.",
 				},
 			},
 			required: ["repo"],

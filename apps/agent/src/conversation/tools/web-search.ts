@@ -73,18 +73,15 @@ export function webSearchTool(
 ): ConversationTool<WebSearchInput, WebSearchOutput> {
 	return {
 		name: "web_search",
-		description: [
+		description:
 			"Research a question on the web and get back an answer with the pages it relies on.",
-			"Use it for what you do not know or what changes over time, such as unfamiliar proper nouns, people, news, prices, opening hours and events.",
-			"Write the question in full, with everything in the posts and the history that narrows it down, such as a person's company, field or place.",
-		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				question: {
 					type: "string",
 					description:
-						"What to find out, as one self-contained question with the context that narrows it down.",
+						"What to find out, as one self-contained question with whatever in the thread tells apart who or what is meant.",
 				},
 			},
 			required: ["question"],

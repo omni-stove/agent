@@ -89,23 +89,20 @@ export function searchBookingSlotsTool(deps: {
 	return {
 		name: "search_booking_slots",
 		description: [
-			"Look up the free slots of a restaurant on its booking site for a date, a time range and a party size,",
-			"when the user asks to book a table or what is free.",
-			"Only TableCheck (tablecheck.com) pages can be searched; for a venue on another site, call",
-			"prepare_booking, which hands the booking over with a card linking the page. When offering a slot marked",
-			"`overlaps_calendar: true`, say it clashes with an event in the user's Google Calendar.",
+			"Look up the free slots of a restaurant on TableCheck for a date, a time range and a party size. When",
+			"offering a slot marked `overlaps_calendar: true`, say it clashes with an event in the user's Google",
+			"Calendar.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				store_url: {
 					type: "string",
-					description:
-						"The venue's page on the booking site, exactly as it appears in the posts.",
+					description: "The venue's page on the booking site.",
 				},
 				date: {
 					type: "string",
-					description: "The date of the visit, YYYY-MM-DD.",
+					description: "YYYY-MM-DD.",
 				},
 				time_from: {
 					type: "string",
@@ -115,12 +112,11 @@ export function searchBookingSlotsTool(deps: {
 				time_to: {
 					type: "string",
 					description:
-						"The latest start wanted, HH:MM in 24 hours, the venue's local time. Not before `time_from`.",
+						"The latest start wanted, HH:MM in 24 hours, the venue's local time.",
 				},
 				party_size: {
 					type: "integer",
 					minimum: 1,
-					description: "How many people.",
 				},
 			},
 			required: ["store_url", "date", "time_from", "time_to", "party_size"],

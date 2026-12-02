@@ -57,9 +57,8 @@ export function amendIssueTool(deps: {
 	return {
 		name: "amend_issue",
 		description: [
-			"Correct an issue already filed, of this thread's request or of another thread's, by appending the",
-			"correction to its body. Write in correction what is wrong and what is right, self-contained, in the user's",
-			"language.",
+			"Correct an issue already filed, of this thread's request or of another thread's. When it is refused,",
+			"never file the correction as a new request with propose_plan.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -68,11 +67,10 @@ export function amendIssueTool(deps: {
 				repo: {
 					type: ["string", "null"],
 					description:
-						"owner/name of the issue's repository, from its link; null when the user gives only a number.",
+						"owner/name of the issue's repository; null when the user gives only a number.",
 				},
 				issue_number: {
 					type: "integer",
-					description: "The issue's number.",
 				},
 				correction: {
 					type: "string",

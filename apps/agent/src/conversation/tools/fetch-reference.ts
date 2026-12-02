@@ -42,17 +42,14 @@ export function fetchReferenceTool(deps: {
 	return {
 		name: "fetch_reference",
 		description: [
-			"Read a material in full, from a link or a file in <files>, and add it to the parent issue of the thread's",
-			"request for the planner's next run. Call it when the user gives a link or a file as material for the",
-			"request, or asks to read a link again. Pass either url or file.",
+			"Add a material, a link or a file in <files>, to the thread's request, or read one again.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				url: {
 					type: "string",
-					description:
-						"The link to the material, exactly as it appears in the posts. Omit when passing file.",
+					description: "The link to the material. Omit when passing file.",
 				},
 				file: {
 					type: "integer",

@@ -37,12 +37,6 @@ interface Deps {
 	writer: GoogleFileWriter;
 }
 
-const COMMON_DESCRIPTION = [
-	"The file is created at the top of the My Drive of the Google account that the user who wrote the last",
-	"post linked, and anyone in that account's Google Workspace organization can view it through its link",
-	"(a personal Google account's file is shared with no one).",
-].join(" ");
-
 const TITLE_SCHEMA = {
 	type: "string",
 	description: "The name of the file.",
@@ -59,8 +53,7 @@ export function createGoogleDocTool(
 		name: "create_google_doc",
 		description: [
 			"Create a new Google Docs file from Markdown (headings, lists, checkboxes, tables, code blocks, quotes,",
-			"bold, italic, strikethrough and links) when the user asks for a Google document.",
-			COMMON_DESCRIPTION,
+			"bold, italic, strikethrough and links).",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -100,9 +93,7 @@ export function createGoogleSheetTool(
 	return {
 		name: "create_google_sheet",
 		description: [
-			"Create a new Google Sheets file of one or more sheets of rows when the user asks for a spreadsheet.",
-			"Cells are read as if typed.",
-			COMMON_DESCRIPTION,
+			"Create a new Google Sheets file of one or more sheets of rows. Cells are read as if typed.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -110,7 +101,6 @@ export function createGoogleSheetTool(
 				title: TITLE_SCHEMA,
 				sheets: {
 					type: "array",
-					description: "The sheets, in order.",
 					minItems: 1,
 					items: {
 						type: "object",
@@ -155,9 +145,7 @@ export function createGoogleSlidesTool(
 	return {
 		name: "create_google_slides",
 		description: [
-			"Create a new Google Slides file of slides with a title and a plain-text body each when the user asks",
-			"for slides or a presentation.",
-			COMMON_DESCRIPTION,
+			"Create a new Google Slides file of slides with a title and a plain-text body each.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -165,12 +153,11 @@ export function createGoogleSlidesTool(
 				title: TITLE_SCHEMA,
 				slides: {
 					type: "array",
-					description: "The slides, in order.",
 					minItems: 1,
 					items: {
 						type: "object",
 						properties: {
-							title: { type: "string", description: "The slide's title." },
+							title: { type: "string" },
 							body: {
 								type: "string",
 								description: "The slide's body text, one paragraph per line.",

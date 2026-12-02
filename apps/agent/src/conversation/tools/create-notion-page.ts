@@ -31,8 +31,7 @@ export function createNotionPageTool(deps: {
 	return {
 		name: "create_notion_page",
 		description: [
-			"Create a new Notion page under a Notion page or database when the user asks for one. Call it only with",
-			"the parent's link from a post in the thread; without one, ask for it.",
+			"Create a new Notion page under a Notion page or database.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -40,7 +39,7 @@ export function createNotionPageTool(deps: {
 				parent_url: {
 					type: "string",
 					description:
-						"The link to the Notion page or database to create the page under, exactly as it appears in the posts.",
+						"The link to the Notion page or database to create the page under.",
 				},
 				title: {
 					type: "string",

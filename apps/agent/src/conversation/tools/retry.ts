@@ -66,9 +66,7 @@ export function retryTool(deps: {
 		name: "retry",
 		description: [
 			"Start the issue worker again on one issue of this thread's request: a child issue, or the parent issue",
-			"when the request has no children. Write in instruction what the user wants done differently,",
-			"self-contained, in the user's language; it is commented on the issue and its open pull request for the",
-			"worker. Set it to null when the user only asks to run it again.",
+			"when the request has no children. When you do not know which issue is meant, call read_tree first.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -77,12 +75,12 @@ export function retryTool(deps: {
 				issue_number: {
 					type: "integer",
 					description:
-						"The number of the issue to retry, as listed by read_tree.",
+						"The number of the issue to retry; never a pull request's number.",
 				},
 				instruction: {
 					type: ["string", "null"],
 					description:
-						"What the worker should do differently this time, or null to just run it again.",
+						"What the user wants done differently, self-contained, in the user's language; null when they only ask to run it again.",
 				},
 			},
 			required: ["issue_number", "instruction"],

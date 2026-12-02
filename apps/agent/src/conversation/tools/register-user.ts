@@ -34,7 +34,6 @@ export function registerUserTool(deps: {
 		name: "register_user",
 		description: [
 			"Register a chat user with their GitHub login, or correct the GitHub login of a registered user.",
-			"Call it only when the posts ask for it and give the GitHub login.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -42,7 +41,7 @@ export function registerUserTool(deps: {
 				user_id: {
 					type: "string",
 					description:
-						"The chat user ID of the person to register or correct, from their mention. Leave it out for the user who wrote the posts.",
+						"The chat user ID of the person to register or correct. Leave it out for the user who wrote the posts.",
 				},
 				github_login: {
 					type: "string",

@@ -110,11 +110,10 @@ export function searchHotelsTool(deps: {
 	return {
 		name: "search_hotels",
 		description: [
-			"Look up hotels in Japan with a vacancy on Rakuten Travel (楽天トラベル) for check-in and check-out dates,",
-			"a number of adults and rooms, and a place. It books nothing: the user books on the plan's `booking_url`.",
-			"Give the place either as `place` or as `latitude` and `longitude` with `radius_km`. When `status` is",
-			"`ask_place`, show the user `candidates`, ask which one they mean, and call again with it as `place`",
-			"exactly as written.",
+			"Look up hotels in Japan with a vacancy for check-in and check-out dates, a number of adults and rooms,",
+			"and a place. It books nothing. Give the place either as `place` or as `latitude` and `longitude` with",
+			"`radius_km`. When `status` is `ask_place`, show the user `candidates`, ask which one they mean, and call",
+			"again with it as `place` exactly as written.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -125,8 +124,7 @@ export function searchHotelsTool(deps: {
 				},
 				checkout_date: {
 					type: "string",
-					description:
-						"The check-out date, YYYY-MM-DD, Japan time. After `checkin_date`.",
+					description: "The check-out date, YYYY-MM-DD, Japan time.",
 				},
 				adults: {
 					type: "integer",
@@ -142,7 +140,7 @@ export function searchHotelsTool(deps: {
 				place: {
 					type: "string",
 					description:
-						"A place name in Japanese (a prefecture, a city, a district, a station area), or one of the `candidates` a previous call returned.",
+						"A place name in Japanese (a prefecture, a city, a district, a station area).",
 				},
 				latitude: {
 					type: "number",

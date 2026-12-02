@@ -78,8 +78,7 @@ export function pauseRemindersTool(deps: {
 				action: { type: "string", enum: ["pause", "resume"] },
 				until: {
 					type: "string",
-					description:
-						"Only with `pause`, when the posts give an end: YYYY-MM-DD or YYYY-MM-DDTHH:MM in JST.",
+					description: "YYYY-MM-DD or YYYY-MM-DDTHH:MM in JST.",
 				},
 				issue_number: ISSUE_NUMBER_PROPERTY,
 			},

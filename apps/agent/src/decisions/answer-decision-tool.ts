@@ -54,9 +54,10 @@ export function answerDecisionTool(
 	return {
 		name: "answer_decision",
 		description: [
-			"Record the user's reply in words as the answer to one of open_decisions, which is then handed back to",
-			"GitHub. Set option_id when the reply amounts to one of the decision's options, otherwise custom_text, a",
-			"self-contained statement of what the user wants in the user's language; set the other to null.",
+			"Record the user's reply in words as the answer to one of open_decisions. Set option_id when the reply",
+			"amounts to one of the decision's options, otherwise custom_text, a self-contained statement of what the",
+			"user wants in the user's language; set the other to null. An ordinal in the reply is the option at that",
+			"position, counting from 1.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -64,16 +65,13 @@ export function answerDecisionTool(
 			properties: {
 				decision_id: {
 					type: "integer",
-					description: "The decision's integer ID, as shown in open_decisions.",
+					description: "The decision's integer ID.",
 				},
 				option_id: {
 					type: ["string", "null"],
-					description:
-						"The chosen option's ID, or null for a free-text answer.",
 				},
 				custom_text: {
 					type: ["string", "null"],
-					description: "The answer in words, or null when option_id is set.",
 				},
 			},
 			required: ["decision_id", "option_id", "custom_text"],

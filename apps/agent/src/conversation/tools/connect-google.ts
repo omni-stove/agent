@@ -26,8 +26,7 @@ export function connectGoogleTool(deps: {
 	return {
 		name: "connect_google",
 		description: [
-			"Send the user who wrote the last post a link, shown only to them, to link their own Google account. Call",
-			"it when they ask to link Google, or to link again after being told the link was lost.",
+			"Send the user who wrote the last post a link, shown only to them, to link their own Google account.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

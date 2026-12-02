@@ -43,11 +43,7 @@ export function cancelRequestTool(deps: {
 }): ConversationTool<CancelRequestInput, CancelRequestOutput> {
 	return {
 		name: "cancel_request",
-		description: [
-			"Cancel this thread's request while it is being planned or waits for answers: the planner is stopped and",
-			"the parent issue is closed as not planned. A request whose",
-			"issues are filed cannot be cancelled with it.",
-		].join(" "),
+		description: ["Cancel this thread's request."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {},

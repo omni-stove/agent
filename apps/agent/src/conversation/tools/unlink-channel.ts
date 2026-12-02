@@ -36,8 +36,7 @@ export function unlinkChannelTool(deps: {
 	return {
 		name: "unlink_channel",
 		description: [
-			"Open a pull request that removes this channel's binding to its GitHub repository. Call it only when the",
-			"posts ask to unbind this channel.",
+			"Remove this channel's binding to its GitHub repository.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
