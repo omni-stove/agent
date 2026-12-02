@@ -3,9 +3,10 @@ import type {
 	SearchSlotsResult,
 	Slot,
 } from "@agent/errand-contract";
-import { HANDOFF_REASON_TEXT } from "../../bookings/card";
 import { BOOKING_EVENT_DURATION_MS } from "../../bookings/desk";
+import { bookingWords } from "../../bookings/messages";
 import type { BusyInterval } from "../../google/calendar";
+import type { Locale } from "../../i18n/locale";
 import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
@@ -122,21 +123,19 @@ export function searchBookingSlotsTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const storeUrl = requireStoreUrl(input.store_url);
-			const date = requireDate(input.date);
-			const from = requireTime(input.time_from, "時間帯の始まり");
-			const to = requireTime(input.time_to, "時間帯の終わり");
+			const { locale } = context;
+			const words = bookingWords(locale);
+			const storeUrl = requireStoreUrl(input.store_url, locale);
+			const date = requireDate(input.date, locale);
+			const from = requireTime(input.time_from, words.labels.timeFrom, locale);
+			const to = requireTime(input.time_to, words.labels.timeTo, locale);
 			if (from > to) {
-				throw new ToolError(
-					`時間帯の始まり（${from}）が終わり（${to}）より後になっています`,
-				);
+				throw new ToolError(words.timeRangeReversed(from, to));
 			}
-			const partySize = requirePartySize(input.party_size);
+			const partySize = requirePartySize(input.party_size, locale);
 			const site = bookingSite(storeUrl);
 			if (site === null) {
-				throw new ToolError(
-					`${storeUrl.hostname} の空きは調べられません。今調べられる予約サイトは TableCheck だけです`,
-				);
+				throw new ToolError(words.unsupportedSite(storeUrl.hostname));
 			}
 			let result: SearchSlotsResult;
 			try {
@@ -149,9 +148,7 @@ export function searchBookingSlotsTool(deps: {
 				});
 			} catch (error) {
 				console.error(`searching the slots of ${storeUrl} failed`, error);
-				throw new ToolError(
-					"予約サイトを操作する仕組みにつながらず、空きを調べられませんでした。しばらくしてからやり直してください",
-				);
+				throw new ToolError(words.searchUnreachable);
 			}
 			switch (result.kind) {
 				case "ok":
@@ -162,11 +159,14 @@ export function searchBookingSlotsTool(deps: {
 				case "handoff":
 					return {
 						status: "handed_off",
-						reply: `空きを調べられませんでした。${HANDOFF_REASON_TEXT[result.reason]}。予約ページで続きを操作してください: ${result.url}`,
+						reply: words.searchHandedOff(
+							words.handoffReason[result.reason],
+							result.url,
+						),
 						url: result.url,
 					};
 				case "failed":
-					throw new ToolError(`空きを調べられませんでした: ${result.reason}`);
+					throw new ToolError(words.searchFailed(result.reason));
 			}
 		},
 	};
@@ -234,13 +234,12 @@ function found(slot: Slot, overlaps: boolean | null): FoundSlot {
 	};
 }
 
-function requireDate(value: unknown): string {
+function requireDate(value: unknown, locale: Locale): string {
+	const words = bookingWords(locale);
 	const text = typeof value === "string" ? value.trim() : "";
 	const match = DATE.exec(text);
 	if (match === null) {
-		throw new ToolError(
-			`日付は YYYY-MM-DD で指定してください: ${JSON.stringify(value)}`,
-		);
+		throw new ToolError(words.dateInvalid(JSON.stringify(value)));
 	}
 	const [, year, month, day] = match.map(Number);
 	const parsed = new Date(Date.UTC(year, month - 1, day));
@@ -249,16 +248,16 @@ function requireDate(value: unknown): string {
 		parsed.getUTCMonth() !== month - 1 ||
 		parsed.getUTCDate() !== day
 	) {
-		throw new ToolError(`${text} という日付はありません`);
+		throw new ToolError(words.noSuchDate(text));
 	}
 	return text;
 }
 
-function requireTime(value: unknown, label: string): string {
+function requireTime(value: unknown, label: string, locale: Locale): string {
 	const text = typeof value === "string" ? value.trim() : "";
 	if (!TIME.test(text)) {
 		throw new ToolError(
-			`${label}は 24 時間制の HH:MM で指定してください: ${JSON.stringify(value)}`,
+			bookingWords(locale).timeInvalid(label, JSON.stringify(value)),
 		);
 	}
 	return text;

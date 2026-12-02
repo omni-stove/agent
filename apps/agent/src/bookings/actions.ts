@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -9,6 +9,7 @@ import {
 	parseBookingAction,
 } from "./card";
 import type { BookingOutcome } from "./desk";
+import { bookingWords } from "./messages";
 import type { BookingStatus } from "./store";
 
 /**
@@ -37,7 +38,7 @@ export type PressBookingButton = (
 export async function handleBookingAction(
 	event: BookingActionEvent,
 	press: PressBookingButton,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<boolean> {
 	const payload = parseBookingAction(event.actionId, event.value);
 	if (payload === null) {
@@ -74,7 +75,7 @@ export async function handleBookingAction(
 		);
 	}
 	if (outcome.kind === "closed") {
-		await tell(closedNotice(outcome.booking.status));
+		await tell(closedNotice(outcome.booking.status, locale));
 		return true;
 	}
 	if (outcome.booking.status === "booked") {
@@ -86,15 +87,16 @@ export async function handleBookingAction(
 	return true;
 }
 
-function closedNotice(status: BookingStatus): string {
+function closedNotice(status: BookingStatus, locale: Locale): string {
+	const words = bookingWords(locale);
 	switch (status) {
 		case "confirming":
 		case "cancelling":
-			return "この予約は今、予約サイトで手続きしています";
+			return words.closedInProgress;
 		// A press on a card drawn before the slot changed lands on the booking that replaced it.
 		case "awaiting_approval":
-			return "空きが変わったため、新しい条件で確かめてから押してください";
+			return words.closedReplaced;
 		default:
-			return "この予約はもう承認を待っていません";
+			return words.closed;
 	}
 }

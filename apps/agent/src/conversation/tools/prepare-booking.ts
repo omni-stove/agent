@@ -3,9 +3,11 @@ import type {
 	ErrandService,
 	PrepareBookingResult,
 } from "@agent/errand-contract";
-import { type BookingPost, HANDOFF_REASON_TEXT } from "../../bookings/card";
+import type { BookingPost } from "../../bookings/card";
 import type { BookingScreenshots } from "../../bookings/desk";
+import { bookingWords } from "../../bookings/messages";
 import type { BookingStore } from "../../bookings/store";
+import type { Locale } from "../../i18n/locale";
 import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
@@ -148,12 +150,14 @@ export function prepareBookingTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const venue = requireText(input.venue, "店の名前");
-			const storeUrl = requireStoreUrl(input.store_url).toString();
-			const startsAt = requireStartsAt(input.starts_at, now());
-			const partySize = requirePartySize(input.party_size);
-			const name = requireText(input.name, "予約者の名前");
-			const phone = requirePhone(input.phone);
+			const { locale } = context;
+			const words = bookingWords(locale);
+			const venue = requireText(input.venue, words.labels.venue, locale);
+			const storeUrl = requireStoreUrl(input.store_url, locale).toString();
+			const startsAt = requireStartsAt(input.starts_at, now(), locale);
+			const partySize = requirePartySize(input.party_size, locale);
+			const name = requireText(input.name, words.labels.bookerName, locale);
+			const phone = requirePhone(input.phone, locale);
 			const requests =
 				typeof input.requests === "string" && input.requests.trim() !== ""
 					? input.requests.trim()
@@ -162,6 +166,7 @@ export function prepareBookingTool(deps: {
 				deps.googleAccounts,
 				context.user,
 				input.email,
+				locale,
 			);
 			const details: BookingDetails = {
 				storeUrl,
@@ -177,9 +182,7 @@ export function prepareBookingTool(deps: {
 				result = await deps.errand.prepareBooking(details);
 			} catch (error) {
 				console.error(`preparing a booking at ${storeUrl} failed`, error);
-				throw new ToolError(
-					"予約サイトを操作する仕組みにつながらず、予約の準備ができませんでした。しばらくしてからやり直してください",
-				);
+				throw new ToolError(words.prepareUnreachable);
 			}
 			switch (result.kind) {
 				case "ok": {
@@ -198,8 +201,7 @@ export function prepareBookingTool(deps: {
 					return {
 						status: "awaiting_approval",
 						booking_id: id,
-						reply:
-							"予約ページに入力し、送信の手前で止めました。カードの内容でよければ「予約する」を押してください（押せるのは依頼した人だけです）。まだ予約は確定していません",
+						reply: words.prepared,
 						posts: [{ kind: "booking", booking }],
 					};
 				}
@@ -232,13 +234,16 @@ export function prepareBookingTool(deps: {
 					});
 					return {
 						status: "handed_off",
-						reply: `${HANDOFF_REASON_TEXT[result.reason]}。カードのリンクから予約ページで続きを操作してください: ${result.url}`,
+						reply: words.preparedHandedOff(
+							words.handoffReason[result.reason],
+							result.url,
+						),
 						url: result.url,
 						posts: [{ kind: "booking", booking }],
 					};
 				}
 				case "failed":
-					throw new ToolError(`予約の準備ができませんでした: ${result.reason}`);
+					throw new ToolError(words.prepareFailed(result.reason));
 			}
 		},
 	};
@@ -248,11 +253,13 @@ async function bookingEmail(
 	accounts: LinkedGoogleAccounts,
 	user: ChatUser,
 	given: unknown,
+	locale: Locale,
 ): Promise<string> {
+	const words = bookingWords(locale);
 	if (typeof given === "string" && given.trim() !== "") {
 		const email = given.trim();
 		if (!EMAIL.test(email)) {
-			throw new ToolError(`メールアドレスとして読めません: ${email}`);
+			throw new ToolError(words.emailInvalid(email));
 		}
 		return email;
 	}
@@ -263,31 +270,29 @@ async function bookingEmail(
 		console.error("reading the requester's Google link failed", error);
 	}
 	if (linked === null || !EMAIL.test(linked.googleEmail)) {
-		throw new ToolError(
-			"予約に使うメールアドレスが分かりません。メールアドレスを聞くか、「Google と連携して」と頼んでもらってください",
-		);
+		throw new ToolError(words.emailUnknown);
 	}
 	return linked.googleEmail;
 }
 
-function requireStartsAt(value: unknown, now: number): string {
+function requireStartsAt(value: unknown, now: number, locale: Locale): string {
+	const words = bookingWords(locale);
 	const text = typeof value === "string" ? value.trim() : "";
 	const at = Date.parse(text);
 	if (!STARTS_AT.test(text) || !Number.isFinite(at)) {
-		throw new ToolError(
-			`来店日時は 2026-12-24T19:30:00+09:00 のように、時差つきで指定してください: ${JSON.stringify(value)}`,
-		);
+		throw new ToolError(words.startsAtInvalid(JSON.stringify(value)));
 	}
 	if (at <= now) {
-		throw new ToolError(`来店日時 ${text} は過ぎています`);
+		throw new ToolError(words.startsAtPast(text));
 	}
 	return text;
 }
 
-function requirePhone(value: unknown): string {
-	const phone = requireText(value, "電話番号");
+function requirePhone(value: unknown, locale: Locale): string {
+	const words = bookingWords(locale);
+	const phone = requireText(value, words.labels.phone, locale);
 	if (!PHONE.test(phone) || phone.replace(/\D/g, "").length < 6) {
-		throw new ToolError(`電話番号として読めません: ${phone}`);
+		throw new ToolError(words.phoneInvalid(phone));
 	}
 	return phone;
 }

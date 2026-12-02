@@ -1,4 +1,3 @@
-import type { HandoffReason } from "@agent/errand-contract";
 import {
 	Actions,
 	Button,
@@ -8,9 +7,10 @@ import {
 	Divider,
 	Image,
 } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
-import type { BookingRecord, BookingStatus } from "./store";
+import { type BookingWords, bookingWords } from "./messages";
+import type { BookingRecord } from "./store";
 
 type CardPart =
 	| ReturnType<typeof CardText>
@@ -49,25 +49,24 @@ export interface BookingActionPayload {
  */
 export function bookingCard(
 	booking: BookingRecord,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = bookingWords(locale);
 	const children: CardPart[] = [];
 	if (booking.status === "awaiting_approval" && booking.notice !== null) {
-		children.push(
-			CardText(`⚠️ ${booking.notice}。新しい条件で確かめてください`),
-		);
+		children.push(CardText(words.notice(booking.notice)));
 	}
 	children.push(CardText(detailLines(booking, locale).join("\n")));
 	if (booking.screenshotUrl !== null) {
 		children.push(
-			Image({ url: booking.screenshotUrl, alt: "予約ページの画面" }),
+			Image({ url: booking.screenshotUrl, alt: words.screenshotAlt }),
 		);
 	}
-	children.push(Divider(), ...statusParts(booking));
+	children.push(Divider(), ...statusParts(booking, words));
 	const title =
 		booking.status === "cancelled" && wasBooked(booking)
-			? "予約を取り消しました"
-			: TITLES[booking.status];
+			? words.cancelledAfterBookedTitle
+			: words.titles[booking.status];
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
 	return Card({ title, children }) as CardElement;
 }
@@ -122,13 +121,10 @@ export function parseBookingAction(
 }
 
 /**
- * Formats a `LocalDateTime` as the venue's local date and time, e.g. 「2026-12-24（木）19:30」. A value that is
- * not `YYYY-MM-DDTHH:MM…` is returned as it is. The weekday is written in `locale`.
+ * Formats a `LocalDateTime` as the venue's local date and time in `locale`, e.g. 「2026-12-24（木）19:30」 or
+ * "Thu, Dec 24, 2026 at 19:30". A value that is not `YYYY-MM-DDTHH:MM…` is returned as it is.
  */
-export function formatStartsAt(
-	startsAt: string,
-	locale: Locale = DEFAULT_LOCALE,
-): string {
+export function formatStartsAt(startsAt: string, locale: Locale): string {
 	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(startsAt);
 	if (match === null) {
 		return startsAt;
@@ -138,93 +134,76 @@ export function formatStartsAt(
 	const weekday = new Date(
 		Date.UTC(Number(year), Number(month) - 1, Number(day)),
 	).getUTCDay();
-	return `${year}-${month}-${day}（${WEEKDAYS[weekday]}）${hour}:${minute}`;
+	const words = bookingWords(locale);
+	return words.dateTime({
+		year,
+		month,
+		day,
+		hour,
+		minute,
+		weekday: words.weekdays[weekday] ?? "",
+	});
 }
-
-const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
-
-const TITLES: Record<BookingStatus, string> = {
-	awaiting_approval: "この内容で予約しますか？",
-	confirming: "予約しています",
-	cancelling: "予約をやめています",
-	awaiting_code: "確認コードが必要です",
-	booked: "予約しました",
-	handed_off: "予約ページで続きをお願いします",
-	failed: "予約できませんでした",
-	cancelled: "予約をやめました",
-	replaced: "条件が変わりました",
-};
-
-/** Why errand handed a booking over, as a sentence for the requester. */
-export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
-	captcha: "予約サイトが画像認証（CAPTCHA）を求めています",
-	payment: "予約にカード情報の入力か事前決済が要ります",
-	login: "この店はゲスト予約ができず、予約サイトへのログインが要ります",
-	phone_only: "この店は Web では予約できず、電話でだけ受け付けています",
-	unsupported_site: "この予約サイトにはまだ対応していません",
-};
 
 function detailLines(booking: BookingRecord, locale: Locale): string[] {
 	const { details } = booking;
+	const words = bookingWords(locale);
 	return [
-		`店: ${booking.venue} ${details.storeUrl}`,
-		`日時: ${formatStartsAt(details.startsAt, locale)}`,
-		`人数: ${details.partySize}名`,
-		`氏名: ${details.name}`,
-		`連絡先: ${details.phone} / ${details.email}`,
-		`要望: ${details.requests === null || details.requests.trim() === "" ? "なし" : details.requests}`,
+		words.venueLine(booking.venue, details.storeUrl),
+		words.dateTimeLine(formatStartsAt(details.startsAt, locale)),
+		words.partySizeLine(words.partySize(details.partySize)),
+		words.nameLine(details.name),
+		words.contactLine(details.phone, details.email),
+		words.requestsLine(
+			details.requests === null || details.requests.trim() === ""
+				? null
+				: details.requests,
+		),
 	];
 }
 
-function statusParts(booking: BookingRecord): CardPart[] {
+function statusParts(booking: BookingRecord, words: BookingWords): CardPart[] {
 	const requester = mention(booking.requestedBy);
 	switch (booking.status) {
 		case "awaiting_approval":
 			return [
 				Actions([
-					button("confirm", "予約する", booking.bookingId, "primary"),
-					button("abort", "やめる", booking.bookingId),
+					button(
+						"confirm",
+						words.confirmButton,
+						booking.bookingId,
+						"primary",
+					),
+					button("abort", words.abortButton, booking.bookingId),
 				]),
-				CardText(`※ 押せるのは依頼した ${requester} だけです`),
+				CardText(words.onlyRequesterPresses(requester)),
 			];
 		case "confirming":
-			return [CardText("⏳ 予約サイトで確定しています…")];
+			return [CardText(words.confirming)];
 		case "cancelling":
-			return [CardText("⏳ 予約をやめています…")];
+			return [CardText(words.cancelling)];
 		case "awaiting_code":
-			return [CardText(codeText(booking, requester))];
+			return [CardText(words.awaitingCode(requester, booking.code))];
 		case "booked":
-			return [CardText(bookedLines(booking).join("\n"))];
+			return [CardText(bookedLines(booking, words).join("\n"))];
 		case "handed_off":
-			return [CardText(handoffLines(booking).join("\n"))];
+			return [CardText(handoffLines(booking, words).join("\n"))];
 		case "failed":
-			return [CardText(`❌ ${booking.reason ?? "理由は分かりません"}`)];
+			return [CardText(words.failed(booking.reason))];
 		case "cancelled":
-			return [CardText(cancelledText(booking, requester))];
-		case "replaced":
 			return [
 				CardText(
-					"空きが変わったため、この内容では予約していません。新しい条件のカードで確かめてください",
+					wasBooked(booking)
+						? words.cancelledAfterBooked(
+								requester,
+								booking.confirmationNumber,
+							)
+						: words.droppedBeforeBooking(requester),
 				),
 			];
+		case "replaced":
+			return [CardText(words.replaced)];
 	}
-}
-
-function codeText(booking: BookingRecord, requester: string): string {
-	const where =
-		booking.code === null
-			? "予約サイトから届いた"
-			: `${booking.code.channel === "sms" ? "SMS" : "メール"}（${booking.code.destination}）に届いた`;
-	return `🔑 ${requester} ${where}確認コードを、このスレッドに返信してください。20分ほどで予約ページが閉じます`;
-}
-
-function cancelledText(booking: BookingRecord, requester: string): string {
-	if (!wasBooked(booking)) {
-		return `予約はしていません（${requester} がやめました）`;
-	}
-	return booking.confirmationNumber === null
-		? `予約を取り消しました（${requester} が取り消しました）`
-		: `予約を取り消しました（${requester} が取り消しました。予約番号: ${booking.confirmationNumber}）`;
 }
 
 /**
@@ -235,93 +214,63 @@ function cancelledText(booking: BookingRecord, requester: string): string {
  *
  * @param locale The thread's language, which the message is written in.
  */
-export function bookedReport(
-	booking: BookingRecord,
-	locale: Locale = DEFAULT_LOCALE,
-): string {
+export function bookedReport(booking: BookingRecord, locale: Locale): string {
 	const { details } = booking;
+	const words = bookingWords(locale);
 	return [
-		`✅ ${mention(booking.requestedBy)} ${booking.venue} ${formatStartsAt(details.startsAt, locale)} ${details.partySize}名の予約が確定しました`,
-		booking.confirmationNumber === null
-			? "予約番号: 予約サイトに表示されませんでした"
-			: `予約番号: ${booking.confirmationNumber}`,
-		...followUpLines(booking),
+		words.bookedReport(
+			mention(booking.requestedBy),
+			booking.venue,
+			formatStartsAt(details.startsAt, locale),
+			words.partySize(details.partySize),
+		),
+		words.bookingNumber(booking.confirmationNumber),
+		...followUpLines(booking, words),
 	].join("\n");
 }
 
-/** Asked of a requester whose Google link could not search the mail or write the calendar. */
-export const RELINK_GOOGLE_TEXT =
-	"🔗 Google の連携に Gmail を読む権限かカレンダーに書く権限がありません。「Google と連携して」と頼んで連携をやり直すと、次の予約から確認メールの照合と予定の登録もします";
-
-function bookedLines(booking: BookingRecord): string[] {
+function bookedLines(booking: BookingRecord, words: BookingWords): string[] {
 	return [
-		booking.confirmationNumber === null
-			? "✅ 予約が確定しました（予約番号は表示されませんでした）"
-			: `✅ 予約が確定しました。予約番号: ${booking.confirmationNumber}`,
-		...followUpLines(booking),
+		words.bookedLine(booking.confirmationNumber),
+		...followUpLines(booking, words),
 	];
 }
 
-function followUpLines(booking: BookingRecord): string[] {
+function followUpLines(booking: BookingRecord, words: BookingWords): string[] {
 	const lines: string[] = [];
-	switch (booking.mail) {
-		case "matched":
-			lines.push("📧 確認メールが届いていることを確かめました");
-			break;
-		case "not_found":
-			lines.push(
-				"📧 確認メールはまだ見つかりませんでした。届かなければ予約サイトで確かめてください",
-			);
-			break;
-		case "unavailable":
-			lines.push(
-				"📧 Gmail を読める Google 連携が無いため、確認メールは照合していません",
-			);
-			break;
-		case "failed":
-			lines.push("📧 確認メールを探せませんでした");
-			break;
-		case null:
-			break;
+	if (booking.mail !== null) {
+		lines.push(words.mail[booking.mail]);
 	}
 	const { calendar } = booking;
 	if (calendar !== null) {
 		switch (calendar.state) {
 			case "added":
-				lines.push(
-					calendar.url === null
-						? "📅 カレンダーに予定を入れました"
-						: `📅 カレンダーに予定を入れました ${calendar.url}`,
-				);
+				lines.push(words.calendarAdded(calendar.url));
 				break;
 			case "unavailable":
-				lines.push(
-					"📅 カレンダーに書ける Google 連携が無いため、予定は入れていません",
-				);
+				lines.push(words.calendarUnavailable);
 				break;
 			case "failed":
-				lines.push(
-					"📅 カレンダーに予定を入れられませんでした。手で入れてください",
-				);
+				lines.push(words.calendarFailed);
 				break;
 		}
 	}
 	if (booking.mail === "unavailable" || calendar?.state === "unavailable") {
-		lines.push(RELINK_GOOGLE_TEXT);
+		lines.push(words.relinkGoogle);
 	}
 	return lines;
 }
 
-function handoffLines(booking: BookingRecord): string[] {
+function handoffLines(booking: BookingRecord, words: BookingWords): string[] {
 	const { handoff } = booking;
 	if (handoff === null) {
-		return [`🙋 ${booking.reason ?? "予約ページで続きを操作してください"}`];
+		return [words.handoff(booking.reason ?? words.handoffWithoutReason)];
 	}
-	const lines = [`🙋 ${HANDOFF_REASON_TEXT[handoff.reason]}`];
+	const lines = [words.handoff(words.handoffReason[handoff.reason])];
 	if (booking.reason !== null && booking.reason.trim() !== "") {
 		lines.push(booking.reason);
 	}
-	lines.push(`入力済みの予約ページで続きを操作してください: ${handoff.url}`);
+	lines.push(words.continueOnPage(handoff.url));
 	return lines;
 }
 

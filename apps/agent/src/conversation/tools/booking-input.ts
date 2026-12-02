@@ -1,11 +1,13 @@
 import type { ErrandSite } from "@agent/errand-contract";
 import { formatStartsAt } from "../../bookings/card";
 import { isRequester } from "../../bookings/desk";
+import { bookingWords } from "../../bookings/messages";
 import type {
 	BookingRecord,
 	BookingStatus,
 	BookingStore,
 } from "../../bookings/store";
+import type { Locale } from "../../i18n/locale";
 import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 
@@ -13,15 +15,23 @@ const SITES: readonly { host: RegExp; site: ErrandSite }[] = [
 	{ host: /(^|\.)tablecheck\.com$/, site: "tablecheck" },
 ];
 
+/** What a booking tool looks for among the requester's bookings when the model named none (`pickBooking`). */
+export type BookingPickTarget = "awaiting_code" | "cancellable";
+
 /**
  * Returns `value` trimmed.
  *
+ * @param label What `value` is, in `locale` (one of `bookingWords(locale).labels`), for the refusal.
  * @throws {ToolError} Naming `label` when `value` is not a string or is blank.
  */
-export function requireText(value: unknown, label: string): string {
+export function requireText(
+	value: unknown,
+	label: string,
+	locale: Locale,
+): string {
 	const text = typeof value === "string" ? value.trim() : "";
 	if (text === "") {
-		throw new ToolError(`${label}が空です`);
+		throw new ToolError(bookingWords(locale).empty(label));
 	}
 	return text;
 }
@@ -29,11 +39,11 @@ export function requireText(value: unknown, label: string): string {
 /**
  * Returns the party size the model sent.
  *
- * @throws {ToolError} When it is not an integer of 1 or more.
+ * @throws {ToolError} In `locale`, when it is not an integer of 1 or more.
  */
-export function requirePartySize(value: unknown): number {
+export function requirePartySize(value: unknown, locale: Locale): number {
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-		throw new ToolError("人数は 1 以上の整数で指定してください");
+		throw new ToolError(bookingWords(locale).partySizeInvalid);
 	}
 	return value;
 }
@@ -41,18 +51,19 @@ export function requirePartySize(value: unknown): number {
 /**
  * Returns the venue's page on a booking site the model sent, as an `http(s)` URL.
  *
- * @throws {ToolError} When it is not one.
+ * @throws {ToolError} In `locale`, when it is not one.
  */
-export function requireStoreUrl(value: unknown): URL {
-	const text = requireText(value, "店の予約ページの URL");
+export function requireStoreUrl(value: unknown, locale: Locale): URL {
+	const words = bookingWords(locale);
+	const text = requireText(value, words.labels.storeUrl, locale);
 	let url: URL;
 	try {
 		url = new URL(text);
 	} catch {
-		throw new ToolError(`店の予約ページの URL として読めません: ${text}`);
+		throw new ToolError(words.notAStoreUrl(text));
 	}
 	if (url.protocol !== "https:" && url.protocol !== "http:") {
-		throw new ToolError(`店の予約ページの URL として読めません: ${text}`);
+		throw new ToolError(words.notAStoreUrl(text));
 	}
 	return url;
 }
@@ -63,29 +74,26 @@ export function bookingSite(url: URL): ErrandSite | null {
 	return SITES.find((entry) => entry.host.test(host))?.site ?? null;
 }
 
-/** Each booking status in words, for refusals that say where a booking stands. */
-export const BOOKING_STATUS_TEXT: Record<BookingStatus, string> = {
-	awaiting_approval: "カードの承認を待っています",
-	confirming: "予約サイトで確定している最中です",
-	cancelling: "取り消している最中です",
-	awaiting_code: "確認コードを待っています",
-	booked: "予約が確定しています",
-	handed_off: "予約ページでの手続きを人に引き継いでいます",
-	failed: "予約できずに終わっています",
-	cancelled: "取り消し済みです",
-	replaced: "条件が変わり、別の予約に置き換わっています",
-};
-
-/** Describes a booking in one line for the model and the thread, e.g. 「bk-1: 鮨 さとう 2026-12-24（木）19:30 2名」. */
-export function describeBooking(booking: BookingRecord): string {
-	return `${booking.bookingId}: ${booking.venue} ${formatStartsAt(booking.details.startsAt)} ${booking.details.partySize}名`;
+/**
+ * Describes a booking in one line for the model and the thread, in `locale`: e.g. 「bk-1: 鮨 さとう
+ * 2026-12-24（木）19:30 2名」 or "bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people".
+ */
+export function describeBooking(booking: BookingRecord, locale: Locale): string {
+	const words = bookingWords(locale);
+	return words.describeBooking(
+		booking.bookingId,
+		booking.venue,
+		formatStartsAt(booking.details.startsAt, locale),
+		words.partySize(booking.details.partySize),
+	);
 }
 
 /**
  * Picks the booking a tool acts on: `bookingId` when the model named one, otherwise `user`'s only booking in
  * one of `statuses`.
  *
- * @param what What the bookings in `statuses` are, for the refusal (e.g. 「確認コードを待っている予約」).
+ * @param what What the bookings in `statuses` are, for the refusal.
+ * @param locale The thread's language, which the refusals are in.
  * @returns The booking; a named booking is returned whatever its status and requester, for the caller to judge.
  * @throws {ToolError} When the named booking is not in the thread, `user` has no such booking, or has more than
  *   one, which the error lists for the model to ask which.
@@ -95,14 +103,14 @@ export function pickBooking(
 	user: ChatUser,
 	bookingId: unknown,
 	statuses: readonly BookingStatus[],
-	what: string,
+	what: BookingPickTarget,
+	locale: Locale,
 ): BookingRecord {
+	const words = bookingWords(locale);
 	if (typeof bookingId === "string" && bookingId.trim() !== "") {
 		const named = store.find(bookingId.trim());
 		if (named === null) {
-			throw new ToolError(
-				`予約 ${bookingId.trim()} はこのスレッドにありません`,
-			);
+			throw new ToolError(words.namedNotInThread(bookingId.trim()));
 		}
 		return named;
 	}
@@ -111,11 +119,15 @@ export function pickBooking(
 		.filter((booking) => isRequester(booking, user));
 	const [only] = mine;
 	if (only === undefined) {
-		throw new ToolError(`このスレッドにあなたの${what}はありません`);
+		throw new ToolError(words.noneOfMine(words.pickTargets[what]));
 	}
 	if (mine.length > 1) {
 		throw new ToolError(
-			`あなたの${what}が ${mine.length} 件あります。どれか確かめて booking_id を指定してください:\n${mine.map(describeBooking).join("\n")}`,
+			words.manyOfMine(
+				words.pickTargets[what],
+				mine.length,
+				mine.map((booking) => describeBooking(booking, locale)).join("\n"),
+			),
 		);
 	}
 	return only;

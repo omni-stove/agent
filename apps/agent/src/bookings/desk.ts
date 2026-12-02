@@ -8,10 +8,11 @@ import type {
 	PrepareBookingResult,
 	Slot,
 } from "@agent/errand-contract";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
-import { type BookingActionPayload, HANDOFF_REASON_TEXT } from "./card";
+import type { BookingActionPayload } from "./card";
+import { type BookingWords, bookingWords } from "./messages";
 import type {
 	BookingCalendarEntry,
 	BookingMailCheck,
@@ -153,8 +154,11 @@ export interface BookingDeskDeps {
 	 * and `unavailable`.
 	 */
 	grants?: BookingGoogleGrants;
-	/** The thread's language, which the notices and reasons it returns are in; defaults to `ja`. */
-	locale?: LocaleSource;
+	/**
+	 * The thread's language, which the notices and reasons it returns, the reasons and notices it stores, and the
+	 * calendar event it adds are written in.
+	 */
+	locale: LocaleSource;
 }
 
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
@@ -199,7 +203,12 @@ export class BookingDesk {
 		this.#mailbox = deps.mailbox;
 		this.#calendar = deps.calendar;
 		this.#grants = deps.grants ?? null;
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	// Read at each use rather than once, since a desk may be built before the thread's language is decided.
+	#words(): BookingWords {
+		return bookingWords(this.#locale());
 	}
 
 	/** Remembers `messageId` as the card of booking `bookingId`. */
@@ -216,14 +225,15 @@ export class BookingDesk {
 		payload: BookingActionPayload,
 		user: ChatUser,
 	): Promise<BookingOutcome> {
+		const words = this.#words();
 		const booking = this.#store.find(payload.bookingId);
 		if (booking === null) {
-			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
+			return { kind: "rejected", reason: words.notInThread };
 		}
 		if (!isRequester(booking, user)) {
 			return {
 				kind: "rejected",
-				reason: `この予約を決められるのは、依頼した ${mention(booking.requestedBy)} だけです`,
+				reason: words.onlyRequesterDecides(mention(booking.requestedBy)),
 			};
 		}
 		const claimed = this.#store.claim(
@@ -255,14 +265,15 @@ export class BookingDesk {
 		code: string,
 		user: ChatUser,
 	): Promise<BookingOutcome> {
+		const words = this.#words();
 		const booking = this.#store.find(bookingId);
 		if (booking === null) {
-			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
+			return { kind: "rejected", reason: words.notInThread };
 		}
 		if (!isRequester(booking, user)) {
 			return {
 				kind: "rejected",
-				reason: `この予約の確認コードを送れるのは、依頼した ${mention(booking.requestedBy)} だけです`,
+				reason: words.onlyRequesterSendsCode(mention(booking.requestedBy)),
 			};
 		}
 		const claimed = this.#store.claimCode(bookingId);
@@ -277,11 +288,7 @@ export class BookingDesk {
 		}
 		const outcome = await this.#complete(claimed, result);
 		return result.kind === "needs_code" && outcome.kind === "updated"
-			? {
-					...outcome,
-					notice:
-						"予約サイトがコードを受け付けませんでした。届いたコードをもう一度確かめて返信してください",
-				}
+			? { ...outcome, notice: this.#words().codeNotAccepted }
 			: outcome;
 	}
 
@@ -296,14 +303,15 @@ export class BookingDesk {
 		bookingId: string,
 		user: ChatUser,
 	): Promise<BookingCancelOutcome> {
+		const words = this.#words();
 		const booking = this.#store.find(bookingId);
 		if (booking === null) {
-			return { kind: "rejected", reason: "この予約はこのスレッドにありません" };
+			return { kind: "rejected", reason: words.notInThread };
 		}
 		if (!isRequester(booking, user)) {
 			return {
 				kind: "rejected",
-				reason: `この予約を取り消せるのは、依頼した ${mention(booking.requestedBy)} だけです`,
+				reason: words.onlyRequesterCancels(mention(booking.requestedBy)),
 			};
 		}
 		const claimed = this.#store.claimCancel(bookingId);
@@ -322,6 +330,7 @@ export class BookingDesk {
 
 	async #cancelBooked(booking: BookingRecord): Promise<BookingCancelOutcome> {
 		const id = booking.bookingId;
+		const words = this.#words();
 		let result: CancelBookingResult;
 		try {
 			result = await this.#errand.cancelBooking(id);
@@ -342,8 +351,7 @@ export class BookingDesk {
 				return {
 					kind: "kept",
 					booking: this.#store.restoreBooked(id),
-					reason:
-						"予約サイトとのやり取りが途中で切れ、取り消せたかどうか分かりません。予約サイトか確認メールで確かめてください",
+					reason: words.cancelLost,
 					url: null,
 				};
 			}
@@ -368,15 +376,14 @@ export class BookingDesk {
 				return {
 					kind: "kept",
 					booking: this.#store.restoreBooked(id),
-					reason: `予約サイトでの取り消しは手で続ける必要があります（${HANDOFF_REASON_TEXT[result.reason]}）`,
+					reason: words.cancelHandedOff(words.handoffReason[result.reason]),
 					url: result.url,
 				};
 			case "unchanged":
 				return {
 					kind: "kept",
 					booking: this.#store.restoreBooked(id),
-					reason:
-						"予約サイトで別の操作が進んでいるため取り消せませんでした。少し待ってからもう一度取り消してください",
+					reason: words.cancelBusy,
 					url: null,
 				};
 			case "failed":
@@ -465,9 +472,7 @@ export class BookingDesk {
 					return updated(
 						this.#store.settle(id, {
 							status: "failed",
-							reason:
-								result.booking.reason ??
-								"予約サイトでの操作が完了しなかったため、予約していません",
+							reason: result.booking.reason ?? this.#words().notCompleted,
 							screenshotUrl: null,
 						}),
 					);
@@ -526,7 +531,7 @@ export class BookingDesk {
 				booking,
 				booking.details,
 				null,
-				"予約サイトとのやり取りが途中で切れました",
+				this.#words().connectionLost,
 				null,
 			);
 		}
@@ -546,8 +551,7 @@ export class BookingDesk {
 		return updated(
 			this.#store.settle(booking.bookingId, {
 				status: "failed",
-				reason:
-					"予約サイトとのやり取りが途中で切れ、予約できたかどうか分かりません。予約サイトか確認メールで確かめてください",
+				reason: this.#words().confirmLost,
 				screenshotUrl: null,
 			}),
 		);
@@ -607,7 +611,7 @@ export class BookingDesk {
 			return updated(
 				this.#store.settle(id, {
 					status: "failed",
-					reason: `${changed.change}。同じ日に空いている枠が見つからなかったため、予約していません`,
+					reason: this.#words().noSlotSameDay(changed.change),
 					screenshotUrl,
 				}),
 			);
@@ -634,8 +638,7 @@ export class BookingDesk {
 		screenshotUrl: string | null,
 	): Promise<BookingOutcome> {
 		const id = booking.bookingId;
-		const changed = { change };
-		const slot = { seatType };
+		const words = this.#words();
 		let prepared: PrepareBookingResult;
 		try {
 			prepared = await this.#errand.prepareBooking(details);
@@ -644,7 +647,7 @@ export class BookingDesk {
 			return updated(
 				this.#store.settle(id, {
 					status: "failed",
-					reason: `${changed.change}。新しい枠で予約をやり直せませんでした`,
+					reason: words.rebookFailed(change),
 					screenshotUrl,
 				}),
 			);
@@ -659,9 +662,9 @@ export class BookingDesk {
 						prepared.screenshot,
 					),
 					notice:
-						slot.seatType === null
-							? changed.change
-							: `${changed.change}（新しい枠の席: ${slot.seatType}）`,
+						seatType === null
+							? change
+							: words.changedWithSeat(change, seatType),
 				});
 				return updated(next);
 			}
@@ -670,7 +673,7 @@ export class BookingDesk {
 				return updated(
 					this.#store.settle(id, {
 						status: "failed",
-						reason: `${changed.change}。空きが続けて変わったため、予約していません: ${prepared.change}`,
+						reason: words.changedAgain(change, prepared.change),
 						screenshotUrl,
 					}),
 				);
@@ -680,7 +683,7 @@ export class BookingDesk {
 						status: "handed_off",
 						handoffReason: prepared.reason,
 						url: prepared.url,
-						reason: changed.change,
+						reason: change,
 						screenshotUrl:
 							prepared.screenshot === null
 								? screenshotUrl
@@ -691,7 +694,7 @@ export class BookingDesk {
 				return updated(
 					this.#store.settle(id, {
 						status: "failed",
-						reason: `${changed.change}。新しい枠で予約をやり直せませんでした: ${prepared.reason}`,
+						reason: words.rebookFailedBecause(change, prepared.reason),
 						screenshotUrl,
 					}),
 				);
@@ -761,20 +764,22 @@ export class BookingDesk {
 
 	async #addToCalendar(booking: BookingRecord): Promise<BookingCalendarEntry> {
 		const { details } = booking;
+		const words = this.#words();
+		const party = words.partySize(details.partySize);
 		const start = Date.parse(details.startsAt);
 		const description = [
 			booking.confirmationNumber === null
 				? null
-				: `予約番号: ${booking.confirmationNumber}`,
-			`${details.partySize}名・${details.name}`,
+				: words.bookingNumber(booking.confirmationNumber),
+			words.eventPartyAndName(party, details.name),
 			details.requests === null || details.requests.trim() === ""
 				? null
-				: `要望: ${details.requests}`,
+				: words.eventRequests(details.requests),
 			details.storeUrl,
 		].filter((line) => line !== null);
 		try {
 			const added = await this.#calendar.addEvent(booking.requestedBy, {
-				title: `${booking.venue}（${details.partySize}名）`,
+				title: words.eventTitle(booking.venue, party),
 				start,
 				end: start + BOOKING_EVENT_DURATION_MS,
 				location: booking.venue,
