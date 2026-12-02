@@ -1,5 +1,6 @@
 import type { BusyInterval } from "../google/calendar";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
+import { remindersWords } from "./messages";
 import { type BusinessDay, businessDay, jstDateLabel } from "./schedule";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -63,7 +64,7 @@ export function judgeAbsence(
 		dueAt: number;
 		now: number;
 	},
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): AbsenceJudgement {
 	const horizon = input.dueAt + ABSENCE_HORIZON_MS;
 	const absent = (day: BusinessDay) =>
@@ -90,7 +91,7 @@ export function judgeAbsence(
 	}
 	const handover =
 		lastAway !== null && away >= HANDOVER_AFTER_DAYS
-			? `${jstDateLabel(lastAway.opens, locale)}まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください`
+			? remindersWords(locale).awayUntil(jstDateLabel(lastAway.opens, locale))
 			: null;
 
 	return { postponeTo, handover };

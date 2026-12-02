@@ -1,9 +1,10 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 import { parseRefixAction, type RefixActionPayload } from "./card";
+import { pullsWords } from "./messages";
 import type { RefixOutcome } from "./refix";
 
 /**
@@ -28,8 +29,9 @@ export type PressRefixButton = (
 export async function handleRefixAction(
 	event: QuestionActionEvent,
 	press: PressRefixButton,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<boolean> {
+	const words = pullsWords(locale);
 	const payload = parseRefixAction(event.actionId, event.value);
 	if (payload === null) {
 		return false;
@@ -46,21 +48,23 @@ export async function handleRefixAction(
 	const outcome = await press(payload, user);
 	switch (outcome.kind) {
 		case "unregistered":
-			await tell(
-				"登録されていないため修正をやり直せません。登録済みの人に、agent への登録を頼んでください",
-			);
+			await tell(words.unregistered);
 			return true;
 		case "rejected":
 			await tell(outcome.reason);
 			return true;
 		case "failed":
 			await event.thread.post(
-				`PR #${payload.pull} の修正をやり直せませんでした: ${outcome.reason}`,
+				words.refixFailed(payload.pull, outcome.reason),
 			);
 			return true;
 		case "started":
 			await event.thread.post(
-				`🔄 PR #${outcome.pull.number} の修正をやり直します（${mention(user)}）。CI と自動修正が走り直します: ${outcome.pull.url}`,
+				words.refixStarted(
+					outcome.pull.number,
+					mention(user),
+					outcome.pull.url,
+				),
 			);
 			return true;
 	}

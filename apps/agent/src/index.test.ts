@@ -1772,11 +1772,11 @@ describe("起票から完了の受け渡しまで", () => {
 		await t.gitHubEvent("pull_request", merged(22));
 
 		expect(texts(t.slack.outbound).slice(t.posted)).toEqual([
-			`<@U0ALICE> ${pullRequestMessage("acme/app", 13, 21)}`,
-			`<@U0ALICE> ${mergedMessage("acme/app", 13, 21)}`,
-			readyMessage("acme/app", 15),
-			`<@U0ALICE> ${pullRequestMessage("acme/app", 15, 22)}`,
-			`<@U0ALICE> ${mergedMessage("acme/app", 15, 22)}`,
+			`<@U0ALICE> ${pullRequestMessage("acme/app", 13, 21, "ja")}`,
+			`<@U0ALICE> ${mergedMessage("acme/app", 13, 21, "ja")}`,
+			readyMessage("acme/app", 15, "ja"),
+			`<@U0ALICE> ${pullRequestMessage("acme/app", 15, 22, "ja")}`,
+			`<@U0ALICE> ${mergedMessage("acme/app", 15, 22, "ja")}`,
 		]);
 		expect(texts(t.slack.outbound).at(-5)).toContain(
 			"https://github.com/acme/app/pull/21",

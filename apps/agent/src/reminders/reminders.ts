@@ -1,6 +1,6 @@
 import type { SqlRun } from "../agents/thread-schema";
 import type { BusyInterval } from "../google/calendar";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
 import type {
@@ -14,6 +14,7 @@ import type {
 } from "../types";
 import { type AbsenceJudgement, absenceWindow, judgeAbsence } from "./absence";
 import { messageLink } from "./link";
+import { remindersWords } from "./messages";
 import { MAX_REMINDERS, reminderTimes } from "./schedule";
 
 /**
@@ -175,7 +176,7 @@ export class Reminders {
 	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, `events`
 	 *   where each reminder sent is recorded (`reminder_sent`), `absence` how to tell the requester is away (none
 	 *   is told without it), `now` Unix epoch milliseconds (defaults to `Date.now`), and `locale` the thread's
-	 *   language, which the reminders are written in (defaults to `ja`).
+	 *   language, which the reminders are written in.
 	 */
 	constructor(deps: {
 		run: SqlRun;
@@ -185,9 +186,9 @@ export class Reminders {
 		events: RequestEventLog;
 		absence?: ReminderAbsence;
 		now?: () => number;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 		this.#run = deps.run;
 		this.#store = deps.store;
 		this.#decisions = deps.decisions;
@@ -426,7 +427,11 @@ export class Reminders {
 			card,
 			request,
 			detail: { card: "questions", questions: counts.length },
-			markdown: `${mention(request.requestedBy)} 未回答の質問が ${counts.length} 件あります。[質問カード](${link})のボタンか、このスレッドへの返信で答えてください`,
+			markdown: remindersWords(this.#locale()).unansweredQuestions(
+				mention(request.requestedBy),
+				counts.length,
+				link,
+			),
 		};
 	}
 
@@ -467,7 +472,13 @@ export class Reminders {
 				issue: decision.issueNumber,
 				pr: decision.prNumber,
 			},
-			markdown: decisionText(request, decision, waiting, link),
+			markdown: decisionText(
+				request,
+				decision,
+				waiting,
+				link,
+				this.#locale(),
+			),
 		};
 	}
 }
@@ -484,10 +495,16 @@ function decisionText(
 	decision: DecisionRecord,
 	waiting: number,
 	link: string,
+	locale: Locale,
 ): string {
 	const where =
 		decision.prNumber === null
 			? `${decision.repo}#${decision.issueNumber}`
 			: `${decision.repo}#${decision.prNumber}`;
-	return `${mention(request.requestedBy)} ${where} の作業が判断を待って止まっています（未回答の判断 ${waiting} 件）。[判断のカード](${link})で選んでください`;
+	return remindersWords(locale).waitingDecision(
+		mention(request.requestedBy),
+		where,
+		waiting,
+		link,
+	);
 }

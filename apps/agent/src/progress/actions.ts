@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -8,6 +8,7 @@ import {
 	parseHandoverAction,
 } from "./card";
 import type { HandoverOutcome } from "./desk";
+import { progressWords } from "./messages";
 
 /** Completes a handover: `ThreadAgent`'s forward to `ProgressDesk.press` of the event's thread. */
 export type PressHandoverButton = (
@@ -28,8 +29,9 @@ export type PressHandoverButton = (
 export async function handleHandoverAction(
 	event: QuestionActionEvent,
 	press: PressHandoverButton,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<boolean> {
+	const words = progressWords(locale);
 	const payload = parseHandoverAction(event.actionId, event.value);
 	if (payload === null) {
 		return false;
@@ -48,9 +50,7 @@ export async function handleHandoverAction(
 	});
 	switch (outcome.kind) {
 		case "unregistered":
-			await tell(
-				"登録されていないため完了にできません。登録済みの人に、agent への登録を頼んでください",
-			);
+			await tell(words.unregistered);
 			return true;
 		case "rejected":
 			await tell(outcome.reason);
@@ -63,8 +63,8 @@ export async function handleHandoverAction(
 			);
 			await tell(
 				outcome.handover.status === "closing"
-					? "ほかの人が完了にしているところです"
-					: "この依頼はもう完了しています",
+					? words.beingCompleted
+					: words.alreadyCompleted,
 			);
 			return true;
 		case "completed":
@@ -80,9 +80,7 @@ export async function handleHandoverAction(
 				event.messageId,
 				handoverCard(outcome.handover, locale),
 			);
-			await event.thread.post(
-				`${outcome.reason}。もう一度「完了にする」を押してください`,
-			);
+			await event.thread.post(words.pressAgain(outcome.reason));
 			return true;
 	}
 }
