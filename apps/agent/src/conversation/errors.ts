@@ -1,3 +1,4 @@
+import { ChatSearchError } from "../chat-search/types";
 import { DocumentWriteError } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import { QuestionError } from "../questions/errors";
@@ -17,7 +18,7 @@ export const INTERNAL_TOOL_ERROR =
 
 /**
  * Returns what the model is told about a tool's thrown error: the user-facing reason of a {@link ToolError},
- * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError} or {@link GitHubError}, otherwise
+ * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError}, {@link ChatSearchError} or {@link GitHubError}, otherwise
  * {@link INTERNAL_TOOL_ERROR}.
  *
  * @returns `expected` is `false` for the errors that carry no user-facing reason, which the caller logs.
@@ -33,7 +34,8 @@ export function toolErrorMessage(error: unknown): {
 		error instanceof ToolError ||
 		error instanceof QuestionError ||
 		error instanceof ReferenceReadError ||
-		error instanceof DocumentWriteError
+		error instanceof DocumentWriteError ||
+		error instanceof ChatSearchError
 	) {
 		return { message: error.message, expected: true };
 	}

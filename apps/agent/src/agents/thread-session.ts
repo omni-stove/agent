@@ -18,6 +18,8 @@ import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
+import { chatSearchFor } from "../chat-search/searchers";
+import type { MessageSearcher } from "../chat-search/types";
 import {
 	anthropicMessages,
 	Conversation,
@@ -177,6 +179,11 @@ export interface ThreadSessionDeps {
 	ledger?: ReferenceLedger;
 	/** Reads Slack threads for `read_slack_thread`; defaults to the bot's `SLACK_BOT_TOKEN`. */
 	slackThreads?: SlackThreadReader;
+	/**
+	 * Searches the Slack workspace's and Discord server's posts for `search_messages`; defaults to
+	 * {@link chatSearchFor} over the env.
+	 */
+	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
 	notionWriter?: NotionPageWriter;
 	/**
@@ -339,6 +346,7 @@ export class ThreadSession {
 				new SlackReferenceReader({
 					botToken: this.#deps.env.SLACK_BOT_TOKEN ?? "",
 				}),
+			chatSearch: this.#deps.chatSearch ?? chatSearchFor(this.#deps.env),
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
