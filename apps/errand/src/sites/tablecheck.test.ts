@@ -6,6 +6,7 @@ import type {
 import { beforeEach, describe, expect, it } from "vitest";
 import { PNG } from "../fakes.test-helper";
 import {
+	ChoiceRequiredError,
 	partyOption,
 	reservePageUrl,
 	SELECTORS,
@@ -33,14 +34,16 @@ interface FakeDialog {
 }
 
 /**
- * A tab whose page is a map from the adapter's selectors to elements. A click or a navigation runs the handler a
- * test set for it, which shows the next page with {@link show}. Only what the adapter calls is implemented.
+ * A tab whose page is a map from the adapter's selectors to elements. A click, a choice in a select or a
+ * navigation runs the handler a test set for it, which changes the page or shows the next one with {@link show}.
+ * Only what the adapter calls is implemented.
  */
 class FakeTab {
 	currentUrl = "about:blank";
 	elements = new Map<string, FakeElement[]>();
 	onGoto: (url: URL) => void = () => {};
 	onClick = new Map<string, () => void>();
+	onSelect = new Map<string, (value: string) => void>();
 	clicks: string[] = [];
 	selected = new Map<string, string>();
 	dialogAccepted = false;
@@ -145,6 +148,7 @@ class FakeLocator {
 	async selectOption(value: string) {
 		this.#one().value = value;
 		this.tab.selected.set(this.selector, value);
+		this.tab.onSelect.get(this.selector)?.(value);
 	}
 	async inputValue() {
 		return this.#one().value ?? "";
@@ -173,7 +177,8 @@ const SLUG = "sushi-sato";
 const STORE_URL = `https://www.tablecheck.com/ja/shops/${SLUG}/reserve`;
 const DATE = "2026-12-24";
 const RESERVATION_URL = "https://www.tablecheck.com/ja/reservations/abc123";
-const { blockers, reserve, guest, confirm, code, done, cancel } = SELECTORS;
+const { blockers, reserve, availability, guest, confirm, code, done, cancel } =
+	SELECTORS;
 
 const QUERY: SlotQuery = {
 	site: "tablecheck",
@@ -201,19 +206,23 @@ const BOOKING: Booking = {
 	reason: null,
 };
 
+/** The epoch value of the time option for `time` (JST) on {@link DATE}. */
+function epochOf(time: string): string {
+	return String(Date.parse(`${DATE}T${time}:00+09:00`) / 1000);
+}
+
 /** The time option for `time` (JST) on {@link DATE}. */
 function timeOption(time: string, label = time, disabled = false): FakeElement {
-	const epoch = Date.parse(`${DATE}T${time}:00+09:00`) / 1000;
 	return {
 		text: label,
 		attrs: {
-			value: String(epoch),
+			value: epochOf(time),
 			...(disabled ? { disabled: "" } : {}),
 		},
 	};
 }
 
-/** The booking form, as TableCheck shows it for {@link DATE} and 2 people. */
+/** The booking page, as TableCheck shows it for {@link DATE} and 2 people before a time is chosen. */
 function reserveForm(times: FakeElement[]): Record<string, FakeElement[]> {
 	return {
 		[reserve.partySize]: [{ value: "2" }],
@@ -222,24 +231,27 @@ function reserveForm(times: FakeElement[]): Record<string, FakeElement[]> {
 		[partyOption(3)]: [{}],
 		[partyOption(4)]: [{}],
 		[reserve.date]: [{ value: DATE }],
-		[reserve.time]: [{}],
+		[reserve.time]: [{ value: "" }],
 		[reserve.timeOptions]: [
-			{ text: "時間を選択", attrs: { value: "" } },
+			{ text: "-- Select Time --", attrs: { value: "" } },
 			...times,
 		],
-		[reserve.next]: [{}],
+		[guest.lastName]: [{}],
+		[guest.firstName]: [{}],
+		[guest.phone]: [{}],
+		[guest.email]: [{}],
+		[guest.requests]: [{}],
+		[guest.toConfirm]: [{}],
 	};
 }
 
-const GUEST_FORM: Record<string, FakeElement[]> = {
-	[guest.lastName]: [{}],
-	[guest.firstName]: [{}],
-	[guest.phone]: [{}],
-	[guest.email]: [{}],
-	[guest.requests]: [{}],
-	[guest.agreements]: [{ checked: false }],
-	[guest.toConfirm]: [{}],
-};
+/** Shows `kind` as what the page says about the time just chosen. */
+function answer(kind: keyof typeof availability) {
+	for (const selector of Object.values(availability)) {
+		tab.elements.delete(selector);
+	}
+	tab.elements.set(availability[kind], [{}]);
+}
 
 const CONFIRM_PAGE: Record<string, FakeElement[]> = {
 	[confirm.submit]: [{}],
@@ -259,21 +271,26 @@ const CODE_PAGE: Record<string, FakeElement[]> = {
 let tab: FakeTab;
 let adapter: TableCheckAdapter;
 
-/** Makes {@link tab} TableCheck for {@link SLUG}, open at 18:00, 19:30 (counter) and 21:00, full at 19:00. */
+/**
+ * Makes {@link tab} TableCheck for {@link SLUG}: its English booking page lists 6:00 PM, 7:00 PM, 7:30 PM and
+ * 9:00 PM, of which 7:00 PM is taken.
+ */
 function tableCheck() {
 	tab.onGoto = (url) => {
-		if (url.pathname === `/ja/shops/${SLUG}/reserve`) {
+		if (url.pathname === `/en/shops/${SLUG}/reserve`) {
 			tab.show(
 				reserveForm([
-					timeOption("18:00"),
-					timeOption("19:00", "19:00", true),
-					timeOption("19:30", "19:30（カウンター）"),
-					timeOption("21:00"),
+					timeOption("18:00", "6:00 PM"),
+					timeOption("19:00", "7:00 PM"),
+					timeOption("19:30", "7:30 PM"),
+					timeOption("21:00", "9:00 PM"),
 				]),
 			);
 		}
 	};
-	tab.onClick.set(reserve.next, () => tab.show(GUEST_FORM));
+	tab.onSelect.set(reserve.time, (value) =>
+		answer(value === epochOf("19:00") ? "full" : "open"),
+	);
 	tab.onClick.set(guest.toConfirm, () => tab.show(CONFIRM_PAGE));
 	tab.onClick.set(confirm.submit, () => {
 		tab.currentUrl = "https://www.tablecheck.com/ja/shops/sushi-sato/done";
@@ -340,6 +357,27 @@ describe("startsAtOf", () => {
 		).toBe("2026-12-24T19:30:00-10:00");
 	});
 
+	it("reads a 12-hour label", () => {
+		expect(
+			startsAtOf({
+				value: epochOf("19:30"),
+				label: "7:30 PM",
+				disabled: false,
+			}),
+		).toBe(`${DATE}T19:30:00+09:00`);
+		expect(
+			startsAtOf({
+				value: epochOf("12:00"),
+				label: "12:00 PM",
+				disabled: false,
+			}),
+		).toBe(`${DATE}T12:00:00+09:00`);
+		const late = Date.parse("2026-12-25T00:30:00+09:00") / 1000;
+		expect(
+			startsAtOf({ value: String(late), label: "12:30 AM", disabled: false }),
+		).toBe("2026-12-25T00:30:00+09:00");
+	});
+
 	it("puts a time past midnight on the next day", () => {
 		const late = Date.parse("2026-12-25T00:30:00+09:00") / 1000;
 		expect(
@@ -362,6 +400,7 @@ describe("seatTypeOf and splitName", () => {
 		expect(seatTypeOf("19:30（カウンター）")).toBe("カウンター");
 		expect(seatTypeOf("19:30 - 個室")).toBe("個室");
 		expect(seatTypeOf(" 19:30 ")).toBeNull();
+		expect(seatTypeOf("7:30 PM")).toBeNull();
 	});
 
 	it("splits 氏名 at a half- or full-width space", () => {
@@ -387,10 +426,11 @@ describe("slotsFromOptions", () => {
 });
 
 describe("searchSlots", () => {
-	it("opens the booking page for the date and party size and returns the open times in range", async () => {
+	it("chooses each time in range on the English booking page and returns those the site says are open", async () => {
 		const result = await adapter.searchSlots(tab.asPage(), QUERY);
 
 		const url = new URL(tab.currentUrl);
+		expect(url.pathname).toBe(`/en/shops/${SLUG}/reserve`);
 		expect(url.searchParams.get("num_people")).toBe("2");
 		expect(url.searchParams.get("start_date")).toBe(DATE);
 		expect(result).toEqual({
@@ -407,7 +447,7 @@ describe("searchSlots", () => {
 				},
 				{
 					startsAt: `${DATE}T19:30:00+09:00`,
-					seatType: "カウンター",
+					seatType: null,
 					bookingUrl: reservePageUrl(SLUG, {
 						date: DATE,
 						time: "19:30",
@@ -419,35 +459,79 @@ describe("searchSlots", () => {
 		expect(tab.clicks).toEqual([]);
 	});
 
-	it("chooses the party size and date when the page did not take them from the URL", async () => {
+	it("asks only about the times in range", async () => {
+		const asked: string[] = [];
+		tab.onSelect.set(reserve.time, (value) => {
+			asked.push(value);
+			answer("open");
+		});
+
+		await adapter.searchSlots(tab.asPage(), {
+			...QUERY,
+			timeRange: { from: "19:00", to: "19:30" },
+		});
+
+		expect(asked).toEqual([epochOf("19:00"), epochOf("19:30")]);
+	});
+
+	it("chooses the party size when the page did not take it from the URL", async () => {
 		const onGoto = tab.onGoto;
 		tab.onGoto = (url) => {
 			onGoto(url);
 			const party = tab.element(reserve.partySize);
-			const date = tab.element(reserve.date);
-			if (party !== undefined && date !== undefined) {
+			if (party !== undefined) {
 				party.value = "1";
-				date.value = "";
 			}
 		};
 
 		await adapter.searchSlots(tab.asPage(), QUERY);
 
 		expect(tab.selected.get(reserve.partySize)).toBe("2");
-		expect(tab.element(reserve.date)?.value).toBe(DATE);
 	});
 
-	it("returns no slots when the page says the day is full", async () => {
-		tab.onGoto = () =>
-			tab.show({
-				...reserveForm([]),
-				[reserve.time]: [],
-				[reserve.noSlots]: [{}],
-			});
+	it("fails as a changed page when the page did not take the date from the URL", async () => {
+		const onGoto = tab.onGoto;
+		tab.onGoto = (url) => {
+			onGoto(url);
+			const date = tab.element(reserve.date);
+			if (date !== undefined) {
+				date.value = "2026-12-25";
+			}
+		};
+
+		await expect(adapter.searchSlots(tab.asPage(), QUERY)).rejects.toThrow(
+			new SiteChangedError(
+				"店の予約ページを開く",
+				`${DATE} の日付（入力欄は「2026-12-25」）`,
+			),
+		);
+	});
+
+	it("returns no slots when the site says every time is taken", async () => {
+		tab.onSelect.set(reserve.time, () => answer("full"));
 
 		const result = await adapter.searchSlots(tab.asPage(), QUERY);
 
 		expect(result).toEqual({ kind: "slots", slots: [] });
+	});
+
+	it("fails naming the booking page when the shop wants a course or seat category chosen", async () => {
+		tab.onSelect.set(reserve.time, () => answer("choice"));
+
+		const search = adapter.searchSlots(tab.asPage(), QUERY);
+
+		await expect(search).rejects.toThrow(ChoiceRequiredError);
+		await expect(search).rejects.toThrow(
+			reservePageUrl(SLUG, { date: DATE, partySize: 2 }),
+		);
+	});
+
+	it("fails as a changed page when the site does not answer for a time", async () => {
+		tab.onSelect.set(reserve.time, () => {});
+
+		await expect(adapter.searchSlots(tab.asPage(), QUERY)).rejects.toThrow(
+			new SiteChangedError("空き枠の取得", "空き状況の表示"),
+		);
 	});
 
 	it("returns no slots for a party size the form does not offer", async () => {
@@ -473,6 +557,7 @@ describe("searchSlots", () => {
 			reason: "captcha",
 			screenshot: PNG,
 		});
+		expect(tab.selected.size).toBe(0);
 	});
 
 	it("fails as a changed page, naming the step, when the form is not there", async () => {
@@ -489,14 +574,12 @@ describe("fill", () => {
 		const result = await adapter.fill(tab.asPage(), DETAILS);
 
 		expect(result).toEqual({ kind: "filled", screenshot: PNG });
-		expect(tab.selected.get(reserve.time)).toBe(
-			String(Date.parse(DETAILS.startsAt) / 1000),
-		);
-		expect(tab.clicks).toEqual([reserve.next, guest.toConfirm]);
+		expect(tab.selected.get(reserve.time)).toBe(epochOf("19:30"));
+		expect(tab.clicks).toEqual([guest.toConfirm]);
 		expect(tab.element(confirm.submit)).toBeDefined();
 	});
 
-	it("enters the guest's details and requests, and checks the agreements", async () => {
+	it("enters the guest's details and requests", async () => {
 		tab.onClick.set(guest.toConfirm, () => {});
 
 		await expect(adapter.fill(tab.asPage(), DETAILS)).rejects.toThrow();
@@ -506,28 +589,49 @@ describe("fill", () => {
 		expect(tab.element(guest.phone)?.value).toBe(DETAILS.phone);
 		expect(tab.element(guest.email)?.value).toBe(DETAILS.email);
 		expect(tab.element(guest.requests)?.value).toBe(DETAILS.requests);
-		expect(tab.element(guest.agreements)?.checked).toBe(true);
 	});
 
 	it("fails without going on when the requests have nowhere to go", async () => {
-		const withoutRequests = Object.fromEntries(
-			Object.entries(GUEST_FORM).filter(([key]) => key !== guest.requests),
-		);
-		tab.onClick.set(reserve.next, () => tab.show(withoutRequests));
+		const onGoto = tab.onGoto;
+		tab.onGoto = (url) => {
+			onGoto(url);
+			tab.elements.delete(guest.requests);
+		};
 
 		await expect(adapter.fill(tab.asPage(), DETAILS)).rejects.toThrow(
 			new SiteChangedError("予約者情報の入力", "要望の入力欄"),
 		);
-		expect(tab.clicks).toEqual([reserve.next]);
+		expect(tab.clicks).toEqual([]);
 	});
 
-	it("fails when the time is no longer open", async () => {
+	it("fails when the site says the time is taken", async () => {
 		await expect(
 			adapter.fill(tab.asPage(), {
 				...DETAILS,
 				startsAt: `${DATE}T19:00:00+09:00`,
 			}),
 		).rejects.toThrow(`${DATE} 19:00 の 2 名の枠が予約ページに無い`);
+		expect(tab.clicks).toEqual([]);
+	});
+
+	it("fails when the page does not list the time", async () => {
+		await expect(
+			adapter.fill(tab.asPage(), {
+				...DETAILS,
+				startsAt: `${DATE}T20:00:00+09:00`,
+			}),
+		).rejects.toThrow(`${DATE} 20:00 の 2 名の枠が予約ページに無い`);
+		expect(tab.selected.has(reserve.time)).toBe(false);
+	});
+
+	it("fails naming the booking page, entering nothing, when the shop wants a course or seat category chosen", async () => {
+		tab.onSelect.set(reserve.time, () => answer("choice"));
+
+		const fill = adapter.fill(tab.asPage(), DETAILS);
+
+		await expect(fill).rejects.toThrow(ChoiceRequiredError);
+		await expect(fill).rejects.toThrow(adapter.bookingPageUrl(DETAILS));
+		expect(tab.element(guest.email)?.value).toBeUndefined();
 		expect(tab.clicks).toEqual([]);
 	});
 
@@ -545,24 +649,24 @@ describe("fill", () => {
 		});
 	});
 
-	it("hands off when the shop asks to log in", async () => {
-		tab.onClick.set(reserve.next, () => tab.show({ [blockers.login]: [{}] }));
+	it("hands off, pressing nothing, when the shop asks to log in", async () => {
+		tab.onSelect.set(reserve.time, () =>
+			tab.elements.set(blockers.login, [{}]),
+		);
 
 		const result = await adapter.fill(tab.asPage(), DETAILS);
 
 		expect(result).toMatchObject({ kind: "handoff", reason: "login" });
+		expect(tab.clicks).toEqual([]);
 	});
 
 	it("fails with the site's message when it rejects the details", async () => {
 		tab.onClick.set(guest.toConfirm, () =>
-			tab.show({
-				...GUEST_FORM,
-				[guest.error]: [{ text: "電話番号が正しくありません" }],
-			}),
+			tab.elements.set(guest.error, [{ text: "Phone is invalid" }]),
 		);
 
 		await expect(adapter.fill(tab.asPage(), DETAILS)).rejects.toThrow(
-			"予約者情報が受け付けられなかった: 電話番号が正しくありません",
+			"予約者情報が受け付けられなかった: Phone is invalid",
 		);
 	});
 });

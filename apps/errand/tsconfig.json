@@ -6,6 +6,6 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"lib": ["ESNext"],
-		"types": []
+		"types": ["node"]
 	}
 }

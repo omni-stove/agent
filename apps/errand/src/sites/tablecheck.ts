@@ -21,6 +21,12 @@ import type {
  *
  * Each `blockers` entry is a sign that the page needs a person, keyed by the `HandoffReason` it hands off with.
  * They are looked for first on each page, so that nothing is pressed past them.
+ *
+ * `reserve`, `availability` and `guest` are the English booking page (`/en/shops/<slug>/reserve`), which holds
+ * the date, time, party size, guest details and the button to the confirmation page on one page.
+ * `tablecheck.fixture.test.ts` checks them against copies of the real page in `fixtures/tablecheck`, saved with
+ * `make capture-tablecheck`. `confirm`, `code`, `done` and `cancel` have not been checked against real pages:
+ * reaching them takes a real booking.
  */
 export const SELECTORS = {
 	blockers: {
@@ -45,18 +51,30 @@ export const SELECTORS = {
 		date: 'input[name="reservation[start_date]"]',
 		time: 'select[name="reservation[start_at_epoch]"]',
 		timeOptions: 'select[name="reservation[start_at_epoch]"] option',
-		noSlots: '.no-availability, [data-testid="no-availability"]',
-		next: 'form#new_reservation button[type="submit"]',
+	},
+	/**
+	 * What the page says once a time is chosen. The time select lists the shop's hours, open or not; choosing one
+	 * asks the site and shows the answer here.
+	 */
+	availability: {
+		open: "#availability.tam-success",
+		/** The shop wants a course or a seat category chosen before it tells whether the time is open. */
+		choice: "#availability.tam-warning .vs-cutlery",
+		/** The time is taken; on a full day the site offers other days instead. */
+		full: "#availability.tam-danger, #availability.tam-warning:has(.reservation-change)",
 	},
 	guest: {
 		lastName: 'input[name="reservation[customer][last_name]"]',
 		firstName: 'input[name="reservation[customer][first_name]"]',
-		phone: 'input[name="reservation[customer][phone]"]',
+		/** The page's phone widget keeps the number with the country code in a hidden input of the same name. */
+		phone: 'input[type="tel"][name="reservation[customer][phone]"]',
 		email: 'input[name="reservation[customer][email]"]',
-		requests: 'textarea[name="reservation[memo]"]',
-		agreements: 'form#new_reservation input[type="checkbox"][required]',
-		toConfirm: 'form#new_reservation button[name="confirm"]',
-		error: ".alert-danger, .field_with_errors",
+		/** The page has a second, disabled box of the same name for waiting-list requests. */
+		requests: "textarea#reservation_customer_request",
+		toConfirm:
+			'form#new_reservation .reservation-only input[type="submit"][name="commit"]',
+		/** Leaves out the box that says the chosen time is unavailable, which `availability` reads instead. */
+		error: ".alert-danger:not(#menu-item-placeholder)",
 	},
 	confirm: {
 		submit: 'form[action*="/confirm"] button[type="submit"]',
@@ -96,10 +114,31 @@ export class SiteChangedError extends Error {
 	}
 }
 
+/**
+ * Thrown when the shop wants a course or a seat category chosen before it tells whether a time is open. errand
+ * does not choose them, since they set the price and `BookingDetails` names neither. Its message names the booking
+ * page a person can choose them on and becomes the `reason` of the `failed` result.
+ */
+export class ChoiceRequiredError extends Error {
+	/**
+	 * @param slug From {@link shopSlug}.
+	 * @param at The conditions to fill into the booking page's URL.
+	 */
+	constructor(
+		slug: string,
+		at: { date: string; partySize: number; time?: string },
+	) {
+		super(
+			`この店は予約の前にコースか席の種類を選ぶ必要があり、errand では選べない。予約ページから選んで予約する: ${reservePageUrl(slug, at)}`,
+		);
+		this.name = "ChoiceRequiredError";
+	}
+}
+
 const ORIGIN = "https://www.tablecheck.com";
 const HOSTS = new Set(["tablecheck.com", "www.tablecheck.com"]);
 const SHOP_PATH = /^\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?shops\/([^/?#]+)/i;
-const TIME_LABEL = /(\d{1,2}):(\d{2})/;
+const TIME_LABEL = /(\d{1,2}):(\d{2})(?:\s*([AP]M)\b)?/i;
 const EPOCH_SECONDS = /^\d{9,11}$/;
 const CONFIRMATION_NUMBER = /[A-Za-z0-9][A-Za-z0-9-]{3,}/;
 const MINUTES_PER_DAY = 24 * 60;
@@ -119,15 +158,20 @@ export function shopSlug(url: URL): string | null {
 }
 
 /**
- * The URL of the shop's booking page with the party size, date and (if given) time chosen.
+ * The URL of the shop's booking page with the party size, date and (if given) time chosen. Opened with a time,
+ * the page also checks whether that time is open.
  *
  * @param slug From {@link shopSlug}.
+ * @param language `ja` for a page a person opens; the adapter drives `en`, whose name fields take the name as
+ *   written (the Japanese page requires it in furigana) and whose time labels and messages {@link SELECTORS} and
+ *   {@link startsAtOf} read.
  */
 export function reservePageUrl(
 	slug: string,
 	at: { date: string; partySize: number; time?: string },
+	language: "ja" | "en" = "ja",
 ): string {
-	const url = new URL(`/ja/shops/${slug}/reserve`, ORIGIN);
+	const url = new URL(`/${language}/shops/${slug}/reserve`, ORIGIN);
 	url.searchParams.set("num_people", String(at.partySize));
 	url.searchParams.set("start_date", at.date);
 	if (at.time !== undefined) {
@@ -145,7 +189,8 @@ export interface TimeOption {
 
 /**
  * Works out the start of a time option as a `LocalDateTime` in the shop's time zone. The option's value is the
- * start in epoch seconds and its label the shop's local time, so their difference gives the shop's offset.
+ * start in epoch seconds and its label the shop's local time (「19:30」 or 「7:30 PM」), so their difference gives
+ * the shop's offset.
  *
  * @returns The start, or `null` when the option is not of that shape.
  */
@@ -160,7 +205,12 @@ export function startsAtOf(option: TimeOption): string | null {
 	}
 	const instant = Number(option.value) * 1000;
 	const at = new Date(instant);
-	const local = Number(time[1]) * 60 + Number(time[2]);
+	const meridiem = time[3]?.toUpperCase();
+	const hour =
+		meridiem === undefined
+			? Number(time[1])
+			: (Number(time[1]) % 12) + (meridiem === "PM" ? 12 : 0);
+	const local = hour * 60 + Number(time[2]);
 	const utc = at.getUTCHours() * 60 + at.getUTCMinutes();
 	const ahead =
 		(((local - utc) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY;
@@ -252,10 +302,12 @@ const DEFAULT_TIMING: TableCheckTiming = { timeoutMs: 15_000, pollMs: 250 };
 /**
  * The {@link SiteAdapter} for TableCheck's guest booking (no login) from a shop's page on `www.tablecheck.com`.
  *
- * `fill` picks the party size, date and time on the shop's booking page, enters the guest's details and stops on
- * the confirmation page; `submit` presses the button that books and reads the reservation number. A CAPTCHA, a
- * card field or a login form on any page hands off before anything more is pressed. Selectors are in
- * {@link SELECTORS}; a page without the one a step needs throws a {@link SiteChangedError}.
+ * `searchSlots` chooses each time in range on the shop's booking page and keeps those the site says are open.
+ * `fill` chooses the time, enters the guest's details and stops on the confirmation page; `submit` presses the
+ * button that books and reads the reservation number. A CAPTCHA, a card field or a login form on any page hands
+ * off before anything more is pressed. A shop that wants a course or a seat category chosen fails with
+ * {@link ChoiceRequiredError}, since `BookingDetails` names neither. Selectors are in {@link SELECTORS}; a page
+ * without the one a step needs throws a {@link SiteChangedError}.
  */
 export class TableCheckAdapter implements SiteAdapter {
 	readonly site = "tablecheck" as const;
@@ -289,23 +341,38 @@ export class TableCheckAdapter implements SiteAdapter {
 		if (opened.kind === "handoff") {
 			return opened;
 		}
-		if (opened.kind !== "open") {
+		if (opened.kind === "too_many") {
 			return { kind: "slots", slots: [] };
 		}
-		const options = await readTimeOptions(page);
-		const slots = slotsFromOptions(options, slug, partySize, "空き枠の取得");
-		return {
-			kind: "slots",
-			slots: slots.filter((slot) => {
-				const parts = localParts(slot.startsAt);
-				return (
-					parts !== null &&
-					parts.date === date &&
-					parts.time >= timeRange.from &&
-					parts.time <= timeRange.to
-				);
-			}),
-		};
+		const step = "空き枠の取得";
+		const inRange = slotsFromOptions(
+			opened.options,
+			slug,
+			partySize,
+			step,
+		).filter((slot) => {
+			const parts = localParts(slot.startsAt);
+			return (
+				parts !== null &&
+				parts.date === date &&
+				parts.time >= timeRange.from &&
+				parts.time <= timeRange.to
+			);
+		});
+		const slots: Slot[] = [];
+		for (const slot of inRange) {
+			const value = String(Date.parse(slot.startsAt) / 1000);
+			const shown = await this.#choose(page, value, step);
+			if (shown === "choice") {
+				throw new ChoiceRequiredError(slug, { date, partySize });
+			}
+			if (shown === "open") {
+				slots.push(slot);
+			} else if (shown !== "full") {
+				return await handoff(page, shown);
+			}
+		}
+		return { kind: "slots", slots };
 	}
 
 	async fill(page: SitePage, details: BookingDetails): Promise<SiteFillResult> {
@@ -315,16 +382,17 @@ export class TableCheckAdapter implements SiteAdapter {
 			throw new Error(`来店日時 ${details.startsAt} を読めない`);
 		}
 		const { date, time } = parts;
-		const missingSlot = `${date} ${time} の ${details.partySize} 名の枠が予約ページに無い`;
-		const opened = await this.#openForm(page, slug, date, details.partySize);
+		const { partySize } = details;
+		const missingSlot = `${date} ${time} の ${partySize} 名の枠が予約ページに無い`;
+		const opened = await this.#openForm(page, slug, date, partySize);
 		if (opened.kind === "handoff") {
 			return opened;
 		}
-		if (opened.kind !== "open") {
+		if (opened.kind === "too_many") {
 			throw new Error(missingSlot);
 		}
 		const wanted = Date.parse(details.startsAt);
-		const option = (await readTimeOptions(page)).find((candidate) => {
+		const option = opened.options.find((candidate) => {
 			const startsAt = candidate.disabled ? null : startsAtOf(candidate);
 			return startsAt !== null && Date.parse(startsAt) === wanted;
 		});
@@ -334,25 +402,18 @@ export class TableCheckAdapter implements SiteAdapter {
 		}
 
 		let step = "時間の選択";
-		const timeSelect = await this.#required(
-			page,
-			SELECTORS.reserve.time,
-			step,
-			"時間の選択欄",
-		);
-		await timeSelect.selectOption(value);
-		await this.#click(page, SELECTORS.reserve.next, step, "次へのボタン");
+		const shown = await this.#choose(page, value, step);
+		if (shown === "choice") {
+			throw new ChoiceRequiredError(slug, { date, partySize, time });
+		}
+		if (shown === "full") {
+			throw new Error(missingSlot);
+		}
+		if (shown !== "open") {
+			return await handoff(page, shown);
+		}
 
 		step = "予約者情報の入力";
-		const form = await this.#waitFor(
-			page,
-			{ ...SELECTORS.blockers, form: SELECTORS.guest.email },
-			step,
-			"予約者情報の入力欄",
-		);
-		if (form !== "form") {
-			return await handoff(page, form);
-		}
 		const { guest } = SELECTORS;
 		const { last, first } = splitName(details.name);
 		await this.#fill(page, guest.lastName, last, step, "姓の入力欄");
@@ -372,15 +433,10 @@ export class TableCheckAdapter implements SiteAdapter {
 			// Booking without the requests (an allergy, say) would book something else, so a missing field fails.
 			await this.#fill(page, guest.requests, requests, step, "要望の入力欄");
 		}
-		for (const box of await page.locator(guest.agreements).all()) {
-			if (!(await box.isChecked())) {
-				await box.check();
-			}
-		}
 		await this.#click(page, guest.toConfirm, step, "確認へのボタン");
 
 		step = "確認画面";
-		const shown = await this.#waitFor(
+		const confirmed = await this.#waitFor(
 			page,
 			{
 				...SELECTORS.blockers,
@@ -390,12 +446,12 @@ export class TableCheckAdapter implements SiteAdapter {
 			step,
 			"予約を確定するボタン",
 		);
-		if (shown === "invalid") {
+		if (confirmed === "invalid") {
 			const message = await textOf(page, guest.error);
 			throw new Error(`予約者情報が受け付けられなかった: ${message}`);
 		}
-		if (shown !== "confirm") {
-			return await handoff(page, shown);
+		if (confirmed !== "confirm") {
+			return await handoff(page, confirmed);
 		}
 		return { kind: "filled", screenshot: await capture(page) };
 	}
@@ -523,20 +579,24 @@ export class TableCheckAdapter implements SiteAdapter {
 	}
 
 	/**
-	 * Opens the shop's booking page for `date` and `partySize` and waits for its times.
+	 * Opens the shop's English booking page for `date` and `partySize` and reads its times.
 	 *
-	 * @returns `open` once the time select shows; `full` when the page says nothing is open; `too_many` when the
-	 *   form does not offer `partySize`; or a handoff.
+	 * @returns `open` with the time options (the shop's hours, open or not); `too_many` when the form does not
+	 *   offer `partySize`; or a handoff.
+	 * @throws {SiteChangedError} When the page did not take the date from the URL: its date field only opens a
+	 *   calendar, so the date cannot be typed in.
 	 */
 	async #openForm(
 		page: SitePage,
 		slug: string,
 		date: string,
 		partySize: number,
-	): Promise<{ kind: "open" | "full" | "too_many" } | SiteHandoff> {
+	): Promise<
+		{ kind: "open"; options: TimeOption[] } | { kind: "too_many" } | SiteHandoff
+	> {
 		const step = "店の予約ページを開く";
 		const { reserve } = SELECTORS;
-		await page.goto(reservePageUrl(slug, { date, partySize }), {
+		await page.goto(reservePageUrl(slug, { date, partySize }, "en"), {
 			waitUntil: "domcontentloaded",
 		});
 		const shown = await this.#waitFor(
@@ -552,24 +612,8 @@ export class TableCheckAdapter implements SiteAdapter {
 			return { kind: "too_many" };
 		}
 		const party = page.locator(reserve.partySize).first();
-		// Each change is waited for on its own: a redraw from the party size would otherwise end the
-		// wait before the date's redraw, leaving the times of the old date.
-		const awaitRedraw = async (before: string): Promise<void> => {
-			await page.waitForLoadState("networkidle");
-			// The time select drawn for the old conditions stays in the DOM until the page redraws, and
-			// networkidle returns at once when the page was idle before. The new times may equal the old
-			// ones, so a timeout here is not an error.
-			const deadline = Date.now() + this.#timing.timeoutMs;
-			while ((await timeSignature(page)) === before && Date.now() < deadline) {
-				await new Promise((resolve) =>
-					setTimeout(resolve, this.#timing.pollMs),
-				);
-			}
-		};
 		if ((await party.inputValue()) !== String(partySize)) {
-			const before = await timeSignature(page);
 			await party.selectOption(String(partySize));
-			await awaitRedraw(before);
 		}
 		const dateField = await this.#required(
 			page,
@@ -577,19 +621,43 @@ export class TableCheckAdapter implements SiteAdapter {
 			step,
 			"日付の入力欄",
 		);
-		if ((await dateField.inputValue()) !== date) {
-			const before = await timeSignature(page);
-			await dateField.fill(date);
-			await dateField.dispatchEvent("change");
-			await awaitRedraw(before);
+		const shownDate = await dateField.inputValue();
+		if (shownDate !== date) {
+			throw new SiteChangedError(
+				step,
+				`${date} の日付（入力欄は「${shownDate}」）`,
+			);
 		}
-		const times = await this.#waitFor(
+		return { kind: "open", options: await readTimeOptions(page) };
+	}
+
+	/**
+	 * Chooses the time option `value` and waits for the page to say whether it is open.
+	 *
+	 * The page marks its answer as loading in the same change event that the choice fires, so the answer
+	 * for the time chosen before is gone by the time this looks.
+	 *
+	 * @returns What the page shows: a key of {@link SELECTORS.availability} or of the blockers.
+	 * @throws {SiteChangedError} When the page shows neither within the timeout.
+	 */
+	async #choose(
+		page: SitePage,
+		value: string,
+		step: string,
+	): Promise<keyof typeof SELECTORS.availability | Blocker> {
+		const select = await this.#required(
 			page,
-			{ open: reserve.time, full: reserve.noSlots },
-			"空き枠の取得",
+			SELECTORS.reserve.time,
+			step,
 			"時間の選択欄",
 		);
-		return { kind: times };
+		await select.selectOption(value);
+		return await this.#waitFor(
+			page,
+			{ ...SELECTORS.blockers, ...SELECTORS.availability },
+			step,
+			"空き状況の表示",
+		);
 	}
 
 	/**
@@ -717,11 +785,6 @@ async function textOf(page: SitePage, selector: string): Promise<string> {
 	}
 	const text = (await target.textContent()) ?? "";
 	return text.replace(/\s+/g, " ").trim();
-}
-
-/** A string that changes when the time select's options change; used to notice the page redrawing. */
-async function timeSignature(page: SitePage): Promise<string> {
-	return JSON.stringify(await readTimeOptions(page));
 }
 
 async function readTimeOptions(page: SitePage): Promise<TimeOption[]> {
