@@ -484,9 +484,7 @@ describe("ChatIngress", () => {
 			expect(t.turns).toEqual([]);
 			expect(t.sent).toEqual([]);
 			expect(t.reactions).toEqual([]);
-			expect(console.info).toHaveBeenCalledWith(
-				expect.stringContaining("U9"),
-			);
+			expect(console.info).toHaveBeenCalledWith(expect.stringContaining("U9"));
 		});
 
 		it("burst では投稿者の続きごとに確かめ、通る人の投稿にだけ答える", async () => {
@@ -588,9 +586,7 @@ describe("ChatIngress", () => {
 			]);
 			expect(pressed).toEqual([]);
 			expect(told).toEqual([]);
-			expect(console.info).toHaveBeenCalledWith(
-				expect.stringContaining("U9"),
-			);
+			expect(console.info).toHaveBeenCalledWith(expect.stringContaining("U9"));
 		});
 
 		it("通る人が押したボタンは、これまでどおりスレッドに渡す", async () => {
