@@ -18,6 +18,7 @@ import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
+import { defaultLocale } from "../../src/i18n/locale";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -510,6 +511,7 @@ function fakeBookings(
 	return {
 		store,
 		errand,
+		locale: defaultLocale,
 		screenshots: {
 			put: async (id) => `https://example.invalid/screenshots/${id}.png`,
 		},

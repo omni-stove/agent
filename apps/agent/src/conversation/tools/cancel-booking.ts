@@ -1,18 +1,15 @@
 import type { BookingPost } from "../../bookings/card";
 import {
-	type BookingCalendarRemoval,
 	type BookingCancelOutcome,
 	BookingDesk,
 	type BookingDeskDeps,
 } from "../../bookings/desk";
+import { bookingWords } from "../../bookings/messages";
 import { CANCELLABLE_STATUSES } from "../../bookings/store";
+import type { Locale } from "../../i18n/locale";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import {
-	BOOKING_STATUS_TEXT,
-	describeBooking,
-	pickBooking,
-} from "./booking-input";
+import { describeBooking, pickBooking } from "./booking-input";
 
 /** The input of `cancel_booking`, as the model sends it. */
 export interface CancelBookingInput {
@@ -42,10 +39,11 @@ export type CancelBookingOutput =
  * (`BookingDesk.cancel`): a booking awaiting approval or a code is dropped, and a booked one is cancelled on the
  * site with errand's `cancelBooking`, after which its event is deleted from the requester's Google Calendar.
  *
- * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`.
+ * @param deps As for `BookingDesk`, built anew for each call over the thread's `store` and in the language of the
+ *   call's thread.
  */
 export function cancelBookingTool(
-	deps: BookingDeskDeps,
+	deps: Omit<BookingDeskDeps, "locale">,
 ): ConversationTool<CancelBookingInput, CancelBookingOutput> {
 	return {
 		name: "cancel_booking",
@@ -62,40 +60,49 @@ export function cancelBookingTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const { locale } = context;
 			const booking = pickBooking(
 				deps.store,
 				context.user,
 				input.booking_id,
 				CANCELLABLE_STATUSES,
-				"取り消せる予約",
+				"cancellable",
+				locale,
 			);
 			const outcome = await new BookingDesk({
 				...deps,
-				locale: () => context.locale,
+				locale: () => locale,
 			}).cancel(booking.bookingId, context.user);
-			return output(outcome);
+			return output(outcome, locale);
 		},
 	};
 }
 
-function output(outcome: BookingCancelOutcome): CancelBookingOutput {
+function output(
+	outcome: BookingCancelOutcome,
+	locale: Locale,
+): CancelBookingOutput {
+	const words = bookingWords(locale);
 	switch (outcome.kind) {
 		case "rejected":
 			throw new ToolError(outcome.reason);
 		case "closed":
 			throw new ToolError(
-				`予約 ${describeBooking(outcome.booking)} は取り消せません（${BOOKING_STATUS_TEXT[outcome.booking.status]}）`,
+				words.notCancellable(
+					describeBooking(outcome.booking, locale),
+					words.status[outcome.booking.status],
+				),
 			);
 		case "cancelled": {
 			const { booking } = outcome;
 			const lines = [
-				booking.confirmationNumber === null
-					? `予約を取り消しました: ${describeBooking(booking)}`
-					: `予約を取り消しました（予約番号: ${booking.confirmationNumber}）: ${describeBooking(booking)}`,
+				words.cancelled(
+					describeBooking(booking, locale),
+					booking.confirmationNumber,
+				),
 			];
-			const calendar = CALENDAR_LINES[outcome.calendar ?? "none"];
-			if (calendar !== null) {
-				lines.push(calendar);
+			if (outcome.calendar !== null) {
+				lines.push(words.calendarRemoval[outcome.calendar]);
 			}
 			return {
 				status: "cancelled",
@@ -109,22 +116,9 @@ function output(outcome: BookingCancelOutcome): CancelBookingOutput {
 				status: "kept",
 				booking_id: outcome.booking.bookingId,
 				reply: [
-					`予約を取り消せませんでした。予約はまだ有効です: ${outcome.reason}`,
-					...(outcome.url === null
-						? []
-						: [`予約ページで取り消してください: ${outcome.url}`]),
+					words.kept(outcome.reason),
+					...(outcome.url === null ? [] : [words.cancelOnPage(outcome.url)]),
 				].join("\n"),
 			};
 	}
 }
-
-type CalendarLine = BookingCalendarRemoval | "none";
-
-const CALENDAR_LINES: Record<CalendarLine, string | null> = {
-	none: null,
-	removed: "📅 カレンダーの予定も消しました",
-	absent: "📅 カレンダーの予定はもう消えていました",
-	unavailable:
-		"📅 カレンダーに書ける Google 連携が無いため、予定は消せていません。手で消してください",
-	failed: "📅 カレンダーの予定を消せませんでした。手で消してください",
-};

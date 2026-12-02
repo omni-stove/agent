@@ -1,14 +1,11 @@
 import { type BookingPost, bookedReport } from "../../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../../bookings/desk";
+import { bookingWords } from "../../bookings/messages";
 import type { BookingRecord, BookingStatus } from "../../bookings/store";
 import type { Locale } from "../../i18n/locale";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import {
-	BOOKING_STATUS_TEXT,
-	describeBooking,
-	pickBooking,
-} from "./booking-input";
+import { describeBooking, pickBooking } from "./booking-input";
 
 /** The input of `submit_booking_code`, as the model sends it. */
 export interface SubmitBookingCodeInput {
@@ -40,10 +37,11 @@ const CODE = /^[0-9A-Za-z-]{3,32}$/;
  * as a press of 「予約する」 would (`BookingDesk.submitCode`). A booking not awaiting a code is refused without
  * calling errand.
  *
- * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`.
+ * @param deps As for `BookingDesk`, built anew for each call over the thread's `store` and in the language of the
+ *   call's thread.
  */
 export function submitBookingCodeTool(
-	deps: BookingDeskDeps,
+	deps: Omit<BookingDeskDeps, "locale">,
 ): ConversationTool<SubmitBookingCodeInput, SubmitBookingCodeOutput> {
 	return {
 		name: "submit_booking_code",
@@ -67,32 +65,36 @@ export function submitBookingCodeTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const code = normalizeCode(input.code);
+			const { locale } = context;
+			const code = normalizeCode(input.code, locale);
 			const booking = pickBooking(
 				deps.store,
 				context.user,
 				input.booking_id,
 				["awaiting_code"],
-				"確認コードを待っている予約",
+				"awaiting_code",
+				locale,
 			);
 			if (booking.status !== "awaiting_code") {
-				throw notAwaiting(booking);
+				throw notAwaiting(booking, locale);
 			}
 			const outcome = await new BookingDesk({
 				...deps,
-				locale: () => context.locale,
+				locale: () => locale,
 			}).submitCode(booking.bookingId, code, context.user);
 			switch (outcome.kind) {
 				case "rejected":
 					throw new ToolError(outcome.reason);
 				case "closed":
-					throw notAwaiting(deps.store.find(booking.bookingId) ?? booking);
+					throw notAwaiting(
+						deps.store.find(booking.bookingId) ?? booking,
+						locale,
+					);
 				case "updated":
 					return {
 						status: outcome.booking.status,
 						booking_id: outcome.booking.bookingId,
-						reply:
-							outcome.notice ?? completedReply(outcome.booking, context.locale),
+						reply: outcome.notice ?? completedReply(outcome.booking, locale),
 						posts: [{ kind: "booking", booking: outcome.booking }],
 					};
 			}
@@ -100,39 +102,43 @@ export function submitBookingCodeTool(
 	};
 }
 
-function normalizeCode(value: unknown): string {
+function normalizeCode(value: unknown, locale: Locale): string {
+	const words = bookingWords(locale);
 	const code =
 		typeof value === "string"
 			? value.normalize("NFKC").replace(/\s+/g, "")
 			: "";
 	if (code === "") {
-		throw new ToolError("確認コードが空です");
+		throw new ToolError(words.codeEmpty);
 	}
 	if (!CODE.test(code)) {
-		throw new ToolError(
-			`確認コードとして読めません: ${code}。届いたコードをそのまま返信してください`,
-		);
+		throw new ToolError(words.codeInvalid(code));
 	}
 	return code;
 }
 
-function notAwaiting(booking: BookingRecord): ToolError {
+function notAwaiting(booking: BookingRecord, locale: Locale): ToolError {
+	const words = bookingWords(locale);
 	return new ToolError(
-		`予約 ${describeBooking(booking)} は確認コードを待っていません（${BOOKING_STATUS_TEXT[booking.status]}）`,
+		words.notAwaitingCode(
+			describeBooking(booking, locale),
+			words.status[booking.status],
+		),
 	);
 }
 
 function completedReply(booking: BookingRecord, locale: Locale): string {
+	const words = bookingWords(locale);
 	switch (booking.status) {
 		case "booked":
 			return bookedReport(booking, locale);
 		case "awaiting_approval":
-			return "空きが変わったため予約していません。新しい条件のカードで確かめて「予約する」を押してください";
+			return words.codeSlotChanged;
 		case "handed_off":
-			return "予約サイトでの手続きを人にお願いする必要があります。カードのリンクから続きを操作してください";
+			return words.codeHandedOff;
 		case "failed":
-			return `予約できませんでした: ${booking.reason ?? "理由は分かりません"}`;
+			return words.codeFailed(booking.reason);
 		default:
-			return BOOKING_STATUS_TEXT[booking.status];
+			return words.statusReply(words.status[booking.status]);
 	}
 }

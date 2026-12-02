@@ -28,7 +28,7 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { ChatUser, Env } from "../types";
-import { RELINK_GOOGLE_TEXT } from "./card";
+import { bookingWords } from "./messages";
 import { R2BookingScreenshots } from "./screenshots";
 import { BookingStore } from "./store";
 
@@ -562,7 +562,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(report).toContain("予約番号: R-123456");
 		expect(report).toContain(CALENDAR_URL);
 		expect(report).toContain("確認メールが届いていることを確かめました");
-		expect(report).not.toContain(RELINK_GOOGLE_TEXT);
+		expect(report).not.toContain(bookingWords("ja").relinkGoogle);
 		expect(t.store.find("bk-1")).toMatchObject({
 			status: "booked",
 			mail: "matched",
@@ -615,9 +615,9 @@ describe("予約: 依頼から確定・報告まで", () => {
 		});
 		const report = texts(t.slack.outbound).at(-1) ?? "";
 		expect(report).toContain("予約番号: R-123456");
-		expect(report).toContain(RELINK_GOOGLE_TEXT);
+		expect(report).toContain(bookingWords("ja").relinkGoogle);
 		expect(cardText(shown(t.slack.outbound, cardId).card)).toContain(
-			RELINK_GOOGLE_TEXT,
+			bookingWords("ja").relinkGoogle,
 		);
 	});
 
