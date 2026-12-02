@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { formatChannelsConfig } from "../../channels/binding";
 import { fakeD1, registerUsersIn } from "../../d1.test-helper";
+import type { Locale } from "../../i18n/locale";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, GitHubOperations, ToolContext } from "../../types";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
+import { linkChannelTool } from "./link-channel";
 import { registerUserTool } from "./register-user";
 import { unlinkChannelTool } from "./unlink-channel";
 import { unregisterUserTool } from "./unregister-user";
@@ -25,8 +27,8 @@ async function setup() {
 		githubLogin: "bob-gh",
 		registeredBy: alice,
 	});
-	const context = (user: ChatUser) =>
-		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
+	const context = (user: ChatUser, locale: Locale = "ja") =>
+		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
 	return { users, context };
 }
 
@@ -41,6 +43,25 @@ describe("register_user", () => {
 			github_login: "bob-new",
 			previous_login: "bob-gh",
 		});
+	});
+
+	it("英語のスレッドでは登録と訂正を英語で伝える", async () => {
+		const { users, context } = await setup();
+		const tool = registerUserTool({ users });
+		const registered = await tool.run(
+			{ user_id: "<@U0MALLORY>", github_login: "mallory-gh" },
+			context(alice, "en"),
+		);
+		expect(registered.reply).toBe(
+			"Registered <@U0MALLORY> as mallory-gh on GitHub.",
+		);
+		const corrected = await tool.run(
+			{ user_id: "<@U0BOB>", github_login: "bob-new" },
+			context(alice, "en"),
+		);
+		expect(corrected.reply).toBe(
+			"Changed <@U0BOB>'s GitHub login from bob-gh to bob-new.",
+		);
 	});
 });
 
@@ -62,6 +83,18 @@ describe("unregister_user", () => {
 		await expect(users.find(bob)).resolves.toBeNull();
 	});
 
+	it("英語のスレッドでは解除を英語で伝える", async () => {
+		const { users, context } = await setup();
+		const tool = unregisterUserTool({ users });
+		const output = await tool.run(
+			{ user_id: "<@U0BOB>" },
+			context(alice, "en"),
+		);
+		expect(output.reply).toBe(
+			"Removed the registration of <@U0BOB> (bob-gh on GitHub).",
+		);
+	});
+
 	it("自分自身・未登録の相手・未登録の呼び手は理由を添えて断る", async () => {
 		const { users, context } = await setup();
 		const tool = unregisterUserTool({ users });
@@ -78,9 +111,19 @@ describe("unregister_user", () => {
 		await expect(users.find(alice)).resolves.not.toBeNull();
 		await expect(users.find(bob)).resolves.not.toBeNull();
 	});
+
+	it("英語のスレッドでは断る理由を英語で添える", async () => {
+		const { users, context } = await setup();
+		const tool = unregisterUserTool({ users });
+		const run = tool.run({ user_id: "<@U0BOB>" }, context(mallory, "en"));
+		await expect(run).rejects.toBeInstanceOf(ToolError);
+		await expect(run).rejects.toThrow(
+			"This needs your GitHub account to be linked. Tell me your GitHub username and I will link it.",
+		);
+	});
 });
 
-describe("unlink_channel", () => {
+describe("link_channel / unlink_channel", () => {
 	const dev = { platform: "slack", channelId: "C0DEV" } as const;
 	const general = { platform: "slack", channelId: "C0GENERAL" } as const;
 	const url = "https://github.com/omni-stove/agent/pull/7";
@@ -123,5 +166,47 @@ describe("unlink_channel", () => {
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(/どの repo にも紐付いていない/);
 		expect(pulls).toEqual([]);
+	});
+
+	it("紐付けと付け替えの PR を開いたことを伝える", async () => {
+		const { users, context } = await setup();
+		const { github } = fakeGitHub();
+		const bind = linkChannelTool({ github, users, channel: general });
+		const rebind = linkChannelTool({ github, users, channel: dev });
+		await expect(
+			bind.run({ repo: "acme/web" }, context(alice)),
+		).resolves.toMatchObject({
+			reply: `このチャンネルの依頼の起票先を acme/web にする PR を開きました。merge してデプロイされると有効になります: ${url}`,
+			previous_repo: null,
+		});
+		await expect(
+			rebind.run({ repo: "acme/web" }, context(alice)),
+		).resolves.toMatchObject({
+			reply: `このチャンネルの依頼の起票先を acme/app から acme/web にする PR を開きました。merge してデプロイされると有効になります: ${url}`,
+			previous_repo: "acme/app",
+		});
+	});
+
+	it("英語のスレッドでは開いた PR を英語で伝え、PR は日本語のまま書く", async () => {
+		const { users, context } = await setup();
+		const { github, pulls } = fakeGitHub();
+		const bind = linkChannelTool({ github, users, channel: general });
+		const rebind = linkChannelTool({ github, users, channel: dev });
+		const unbind = unlinkChannelTool({ github, users, channel: dev });
+		const replies = [
+			(await bind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
+			(await rebind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
+			(await unbind.run({}, context(alice, "en"))).reply,
+		];
+		expect(replies).toEqual([
+			`Opened a pull request to file this channel's requests to acme/web. It takes effect once merged and deployed: ${url}`,
+			`Opened a pull request to file this channel's requests to acme/web instead of acme/app. It takes effect once merged and deployed: ${url}`,
+			`Opened a pull request to unbind this channel from acme/app. It takes effect once merged and deployed: ${url}`,
+		]);
+		expect(pulls.map((pull) => pull.title)).toEqual([
+			"チャンネル slack:C0GENERAL を acme/web に紐付ける",
+			"チャンネル slack:C0DEV の紐付けを acme/app から acme/web に変える",
+			"チャンネル slack:C0DEV の acme/app への紐付けを外す",
+		]);
 	});
 });
