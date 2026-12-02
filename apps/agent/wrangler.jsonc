@@ -5,6 +5,14 @@
 	"compatibility_date": "2026-11-29",
 	// Chat SDK and its Slack adapter rely on Node built-ins (crypto, Buffer) for signature checks and API calls.
 	"compatibility_flags": ["nodejs_compat"],
+	// Bundled, these pushed the Worker's startup CPU past Cloudflare's limit, though this Worker never runs them:
+	// discord.js is the Discord adapter's Gateway listener, express and @microsoft/signalr are the Teams App's own
+	// HTTP server and Socket Mode. Each stub's docblock says why its package is never called.
+	"alias": {
+		"discord.js": "./src/chat/platforms/discord-js-stub.ts",
+		"express": "./src/chat/platforms/express-stub.ts",
+		"@microsoft/signalr": "./src/chat/platforms/signalr-stub.ts"
+	},
 	// ThreadAgent and ChatSdkStateAgent need no binding or migration: they run as the ingress Agent's sub-agents
 	// (facets), which share its namespace and only have to be exported from the entry. DiscordGateway is a plain
 	// Durable Object rather than a sub-agent, so it has a namespace of its own.
