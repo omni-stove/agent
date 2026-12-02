@@ -6,7 +6,11 @@ import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { fakeGitHubOperations } from "../questions/thread.test-helper";
 import type { GitHubOperations, RepoName } from "../types";
-import { type ReconcileDeps, type ReconcileReport, reconcile } from "./reconcile";
+import {
+	type ReconcileDeps,
+	type ReconcileReport,
+	reconcile,
+} from "./reconcile";
 
 /** The text of the only `message` notice of `report`, written in `locale`. */
 function messageText(report: ReconcileReport, locale: Locale): string {

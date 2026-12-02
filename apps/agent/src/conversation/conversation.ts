@@ -900,9 +900,7 @@ export class Conversation {
 					continue;
 				}
 				console.error("the Messages API call failed", error);
-				return done(
-					replyAfterTools(words.modelUnavailable, toolCalls, words),
-				);
+				return done(replyAfterTools(words.modelUnavailable, toolCalls, words));
 			}
 			addUsage(usage, response);
 			if (response.stop_reason === "refusal") {

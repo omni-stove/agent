@@ -689,7 +689,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			}));
 	const request = () => {
 		const run = databases.get(THREAD_ID);
-		return run === undefined ? null : new ThreadStore(run, undefined, () => "ja").latestRequest();
+		return run === undefined
+			? null
+			: new ThreadStore(run, undefined, () => "ja").latestRequest();
 	};
 	/** The statuses of D1's `runs`, oldest first. */
 	const runStatuses = () =>

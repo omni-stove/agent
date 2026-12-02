@@ -174,7 +174,9 @@ describe("threadFileDownloader", () => {
 			{ maxBytes: 100, accept: () => true },
 		);
 		await expect(failure).rejects.toBeInstanceOf(ThreadFileError);
-		await expect(failure).rejects.toThrow("「見積.pdf」はこのチャットからは読めません");
+		await expect(failure).rejects.toThrow(
+			"「見積.pdf」はこのチャットからは読めません",
+		);
 	});
 
 	it("英語のスレッドでは、断る理由を英語で書く", async () => {

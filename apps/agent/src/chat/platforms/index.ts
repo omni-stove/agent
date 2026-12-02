@@ -88,7 +88,8 @@ export function threadFileDownloader(
 ): ThreadFileDownloader {
 	const platform = platformOfThread(threadId);
 	return (
-		platform?.fileDownloader(env, locale) ?? refusingDownloader(platform, locale)
+		platform?.fileDownloader(env, locale) ??
+		refusingDownloader(platform, locale)
 	);
 }
 

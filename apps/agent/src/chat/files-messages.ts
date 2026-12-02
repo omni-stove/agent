@@ -22,7 +22,8 @@ export const threadFileWords = dictionary({
 			`「${name}」は大きすぎます。${megabytes} MB 以下のファイルにしてください`,
 		unavailable: (name: string, platform: string) =>
 			`「${name}」を ${platform} から取得できませんでした。しばらくしてからやり直してください`,
-		notOnThisChat: (name: string) => `「${name}」はこのチャットからは読めません`,
+		notOnThisChat: (name: string) =>
+			`「${name}」はこのチャットからは読めません`,
 		teamsUnreadable: "Teams のチャンネルに添付されたファイルは読めません",
 	},
 	en: {

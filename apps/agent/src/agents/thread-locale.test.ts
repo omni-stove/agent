@@ -77,9 +77,9 @@ describe("スレッドの言語", () => {
 		);
 		expect(t.session.locale()).toBe("en");
 
-		expect(
-			(await t.converse("やっぱりダークモードは要らないです")).text,
-		).toBe(conversationWords("en").refused);
+		expect((await t.converse("やっぱりダークモードは要らないです")).text).toBe(
+			conversationWords("en").refused,
+		);
 		expect(t.session.locale()).toBe("en");
 	});
 

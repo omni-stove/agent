@@ -595,9 +595,7 @@ describe("D1GoogleCredentials", () => {
 
 	it("Google の secret が無ければ作らない", async () => {
 		env = { ...env, GOOGLE_TOKEN_KEY: undefined };
-		expect(
-			await googleCredentialsFor(env, { locale: () => "ja" }),
-		).toBeNull();
+		expect(await googleCredentialsFor(env, { locale: () => "ja" })).toBeNull();
 	});
 
 	it("連携していない人は null", async () => {
