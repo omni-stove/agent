@@ -2630,6 +2630,11 @@ describe.each([slackCase, teamsCase, discordCase])(
 						totalCount: 1,
 					}),
 				},
+				messages: {
+					create: async () => {
+						throw new Error("no summary in this test");
+					},
+				},
 				channels: [
 					{
 						platform: c.platform,
