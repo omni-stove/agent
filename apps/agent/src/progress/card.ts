@@ -1,8 +1,8 @@
 import { Actions, Button, Card, type CardElement, CardText } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { HandoverRecord } from "../types";
-import { issueUrl } from "./messages";
+import { issueUrl, progressWords } from "./messages";
 
 /** The action ID of 「完了にする」, so the action handler can tell it apart from other buttons. */
 export const HANDOVER_ACTION_ID = "handover:complete";
@@ -27,46 +27,51 @@ export interface HandoverActionPayload {
  */
 export function handoverCard(
 	handover: HandoverRecord,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = progressWords(locale);
 	const parent = `#${handover.parentIssueNumber} ${issueUrl(handover.repo, handover.parentIssueNumber)}`;
 	const manual =
 		handover.manualIssueNumber === null
 			? null
 			: `#${handover.manualIssueNumber} ${issueUrl(handover.repo, handover.manualIssueNumber)}`;
+	const to =
+		handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `;
 	if (handover.status === "completed") {
 		const text =
 			handover.completedBy === null
-				? `✅ ${handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `}親 Issue ${parent} が閉じ、この依頼は完了しました`
+				? words.parentClosedDone(to, parent)
 				: manual === null
-					? `✅ 完了にしました（${mention(handover.completedBy)}）。親 Issue ${parent} を閉じました`
-					: `✅ 完了にしました（${mention(handover.completedBy)}）。manual Issue ${manual} と親 Issue ${parent} を閉じました`;
+					? words.completedParent(mention(handover.completedBy), parent)
+					: words.completedManualAndParent(
+							mention(handover.completedBy),
+							manual,
+							parent,
+						);
 		return Card({
-			title: "依頼が完了しました",
+			title: words.completedTitle,
 			children: [CardText(text)],
 		}) as CardElement;
 	}
-	const to =
-		handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `;
 	const lead =
 		manual === null
-			? `${to}子 Issue がすべて閉じました。「完了にする」を押すと親 Issue ${parent} を閉じます`
-			: `${to}manual 以外の子 Issue がすべて閉じました。残りはあなたの作業です: ${manual}\n終わったら「完了にする」を押してください。manual Issue と親 Issue ${parent} を閉じます`;
+			? words.childrenClosed(to, parent)
+			: words.childrenClosedButManual(to, manual, parent);
 	if (handover.status === "closing") {
 		return Card({
-			title: "実装が終わりました",
-			children: [CardText(lead), CardText("Issue を閉じています…")],
+			title: words.implementedTitle,
+			children: [CardText(lead), CardText(words.closingIssues)],
 		}) as CardElement;
 	}
 	const payload: HandoverActionPayload = { handover: handover.id };
 	return Card({
-		title: "実装が終わりました",
+		title: words.implementedTitle,
 		children: [
 			CardText(lead),
 			Actions([
 				Button({
 					id: HANDOVER_ACTION_ID,
-					label: "完了にする",
+					label: words.completeButton,
 					value: JSON.stringify(payload),
 					style: "primary",
 				}),

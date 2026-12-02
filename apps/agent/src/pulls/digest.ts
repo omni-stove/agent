@@ -7,6 +7,7 @@ import type {
 	ChannelBinding,
 	ChatUser,
 	GitHubOperations,
+	MergedPullRequest,
 	OpenPullRequest,
 	Platform,
 	RepoName,
@@ -103,7 +104,7 @@ const SUMMARIZED_MERGED = 100;
  * posted without it.
  *
  * Run by the Worker's Cron Triggers through the ingress Agent: daily since the previous weekday morning, and weekly.
- * A repo bound to several channels is read and summarized once. A channel that fails is logged and the others are
+ * A repo bound to several channels is read once, and summarized once per language of those channels. A channel that fails is logged and the others are
  * still posted to.
  *
  * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel;
@@ -120,38 +121,39 @@ export async function postMergedPullRequests(deps: {
 	const report: DigestReport = { posted: 0, empty: 0, failures: 0 };
 	const reads = new Map<
 		string,
-		Promise<{ totalCount: number; gist: string | null }>
+		Promise<{ pulls: MergedPullRequest[]; totalCount: number }>
 	>();
-	const summarize = async (repo: RepoName) => {
-		const { pulls, totalCount } = await deps.github.listMergedPullRequests({
-			repo,
-			since: deps.window.since,
-			until: deps.window.until,
-			limit: SUMMARIZED_MERGED,
-		});
-		return {
-			totalCount,
-			gist: totalCount === 0 ? null : await mergedGist(deps.messages, pulls),
-		};
-	};
+	const gists = new Map<string, Promise<string | null>>();
 	for (const binding of deps.channels) {
 		const repo = binding.repo as RepoName;
+		const locale = binding.locale ?? DEFAULT_LOCALE;
 		try {
 			let read = reads.get(repo);
 			if (read === undefined) {
-				read = summarize(repo);
+				read = deps.github.listMergedPullRequests({
+					repo,
+					since: deps.window.since,
+					until: deps.window.until,
+					limit: SUMMARIZED_MERGED,
+				});
 				reads.set(repo, read);
 			}
-			const { totalCount, gist } = await read;
+			const { pulls, totalCount } = await read;
 			if (totalCount === 0) {
 				report.empty++;
 				continue;
 			}
+			const key = `${repo}\n${locale}`;
+			let gist = gists.get(key);
+			if (gist === undefined) {
+				gist = mergedGist(deps.messages, pulls, locale);
+				gists.set(key, gist);
+			}
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
 				mergedPullRequestsCard(
-					{ ...deps.window, repo, totalCount, gist },
-					binding.locale ?? DEFAULT_LOCALE,
+					{ ...deps.window, repo, totalCount, gist: await gist },
+					locale,
 				),
 			);
 			report.posted++;

@@ -64,6 +64,18 @@ describe("planGist", () => {
 		);
 	});
 
+	it("スレッドの言語で書くよう指示する", async () => {
+		const japanese = answering([{ type: "text", text: "要約" }]);
+		await planGist(japanese, result, "ja");
+		expect(japanese.params[0]?.system).toContain("plain Japanese Markdown");
+
+		const english = answering([{ type: "text", text: "A summary." }]);
+		const gist = await planGist(english, result, "en");
+		expect(english.params[0]?.system).toContain("plain English Markdown");
+		expect(english.params[0]?.system).not.toContain("Japanese");
+		expect(gist.text).toBe("A summary.");
+	});
+
 	it("文が返ってこなければ null にする", async () => {
 		const gist = await planGist(answering([]), result);
 		expect(gist.text).toBe(null);

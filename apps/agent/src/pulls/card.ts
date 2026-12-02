@@ -6,7 +6,7 @@ import {
 	CardLink,
 	CardText,
 } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type {
 	ChatUser,
@@ -14,6 +14,7 @@ import type {
 	PullRequestsPost,
 	RepoName,
 } from "../types";
+import { type JstMoment, pullsWords } from "./messages";
 import { byUrgency, canRefix } from "./status";
 
 /**
@@ -48,21 +49,24 @@ const MAX_BUTTONS = 5;
  */
 export function pullRequestsCard(
 	post: PullRequestsPost,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = pullsWords(locale);
 	if (post.pulls.length === 0) {
 		return Card({
-			children: [CardText(`${post.repo} に open な PR はありません`)],
+			children: [CardText(words.noOpen(post.repo))],
 		}) as CardElement;
 	}
 	const sorted = byUrgency(post.pulls);
 	const children: CardPart[] = sorted.map(pullLink);
 	const left = post.totalCount - post.pulls.length;
 	if (left > 0) {
-		children.push(CardText(`ほか ${left} 件は更新が古いため省きました`));
+		children.push(CardText(words.omitted(left)));
 	}
 	children.push(
-		...refixParts(sorted.filter(canRefix).slice(0, MAX_BUTTONS), refixLabel),
+		...refixParts(sorted.filter(canRefix).slice(0, MAX_BUTTONS), (pull) =>
+			refixLabel(pull, locale),
+		),
 	);
 	return Card({ children }) as CardElement;
 }
@@ -89,7 +93,6 @@ export interface MergedPullRequestsPost {
 }
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 /**
  * Builds the card summing up what was merged into a repo in a window: the window in JST (weekly only), the gist, and
@@ -99,20 +102,27 @@ const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
  */
 export function mergedPullRequestsCard(
 	post: MergedPullRequestsPost,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
-	const label = post.period === "weekly" ? "今週の merge" : "前回からの merge";
+	const words = pullsWords(locale);
 	// Each pull request is not listed: a day's worth already buries the channel, and the list is one link away.
 	const query = `is:pr is:merged merged:${searchTime(post.since)}..${searchTime(post.until - 1000)}`;
 	const list = `https://github.com/${post.repo}/pulls?q=${encodeURIComponent(query)}`;
 	return Card({
-		title: `${post.repo} の${label}（${post.totalCount} 件）`,
+		title: words.mergedTitle(post.repo, post.period, post.totalCount),
 		children: [
 			...(post.period === "weekly"
-				? [CardText(`${jstLabel(post.since)} 〜 ${jstLabel(post.until)}`)]
+				? [
+						CardText(
+							words.range(
+								words.moment(jstMoment(post.since)),
+								words.moment(jstMoment(post.until)),
+							),
+						),
+					]
 				: []),
-			CardText(post.gist ?? "内容の要約は作れませんでした"),
-			CardLink({ label: "一覧", url: list }),
+			CardText(post.gist ?? words.noGist),
+			CardLink({ label: words.list, url: list }),
 		],
 	}) as CardElement;
 }
@@ -124,10 +134,15 @@ function searchTime(at: number): string {
 }
 
 // Workers run in UTC, so the JST fields are read from a shifted instant's UTC fields.
-function jstLabel(at: number): string {
+function jstMoment(at: number): JstMoment {
 	const jst = new Date(at + JST_OFFSET_MS);
-	const minutes = String(jst.getUTCMinutes()).padStart(2, "0");
-	return `${jst.getUTCMonth() + 1}/${jst.getUTCDate()}（${WEEKDAYS[jst.getUTCDay()]}）${jst.getUTCHours()}:${minutes}`;
+	return {
+		month: jst.getUTCMonth() + 1,
+		day: jst.getUTCDate(),
+		weekday: jst.getUTCDay(),
+		hour: jst.getUTCHours(),
+		minutes: String(jst.getUTCMinutes()).padStart(2, "0"),
+	};
 }
 
 /**
@@ -142,8 +157,9 @@ function jstLabel(at: number): string {
 export function stalledPullRequestCard(
 	pull: OpenPullRequest,
 	mentions: Mentions,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = pullsWords(locale);
 	const owners: string[] = [];
 	for (const login of [
 		...(pull.author === null ? [] : [pull.author]),
@@ -154,14 +170,14 @@ export function stalledPullRequestCard(
 			owners.push(login);
 		}
 	}
-	const failed = "自動修正では直せませんでした。";
+	const failed = words.autofixFailed;
 	return Card({
 		children: [
 			CardText(
 				owners.length === 0 ? failed : `${people(owners, mentions)} ${failed}`,
 			),
 			pullLink(pull),
-			...refixParts(canRefix(pull) ? [pull] : [], () => "修正をやり直す"),
+			...refixParts(canRefix(pull) ? [pull] : [], () => words.refix),
 		],
 	}) as CardElement;
 }
@@ -194,13 +210,13 @@ function refixParts(
 // Slack refuses a button label over 75 characters.
 const MAX_BUTTON_TITLE = 30;
 
-function refixLabel(pull: OpenPullRequest): string {
+function refixLabel(pull: OpenPullRequest, locale: Locale): string {
 	const title = [...pull.title];
 	const shown =
 		title.length > MAX_BUTTON_TITLE
 			? `${title.slice(0, MAX_BUTTON_TITLE).join("")}…`
 			: pull.title;
-	return `修正をやり直す: ${shown}`;
+	return pullsWords(locale).refixTitled(shown);
 }
 
 // `@login` rather than the bare login, so that a reader can tell it is a GitHub account and not a chat user.

@@ -219,7 +219,7 @@ describe("hand_over_request", () => {
 			throw new Error("the handover is missing");
 		}
 		expect(handover.requestedBy).toEqual(bob);
-		const card = JSON.stringify(handoverCard(handover));
+		const card = JSON.stringify(handoverCard(handover, "ja"));
 		expect(card).toContain("<@U2> 子 Issue がすべて閉じました");
 	});
 });

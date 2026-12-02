@@ -221,6 +221,7 @@ describe("result と deployment から1回だけ撮る", () => {
 						{ launch: browser.launch, bucket },
 						handed,
 						PR_URL,
+						"ja",
 					);
 		return { post, browser, objects };
 	}
@@ -327,6 +328,7 @@ describe("shootPreview", () => {
 		const post = previewPost(
 			{ prNumber: 110, prUrl: PR_URL, environmentUrl: PREVIEW },
 			shots,
+			"ja",
 		);
 		expect(post).toEqual({
 			kind: "screenshots",
@@ -336,6 +338,23 @@ describe("shootPreview", () => {
 				"撮れなかった画面:",
 				"- `/broken`（開けなかった）",
 				"- `/stored-nowhere`（画像を保存できなかった）",
+			].join("\n"),
+			images: shots.images,
+		});
+		expect(
+			previewPost(
+				{ prNumber: 110, prUrl: PR_URL, environmentUrl: PREVIEW },
+				shots,
+				"en",
+			),
+		).toEqual({
+			kind: "screenshots",
+			text: [
+				`The preview of [PR #110](${PR_URL}) is ready: ${PREVIEW}`,
+				"",
+				"Pages that could not be captured:",
+				"- `/broken` (could not open it)",
+				"- `/stored-nowhere` (could not save the image)",
 			].join("\n"),
 			images: shots.images,
 		});
@@ -392,9 +411,18 @@ describe("shootPreview", () => {
 		const post = previewPost(
 			{ prNumber: 110, prUrl: PR_URL, environmentUrl: PREVIEW },
 			shots,
+			"ja",
 		);
 		expect(post.text).toContain(
 			`${MAX_PREVIEW_SHOTS} 枚を超えたので撮らなかった画面:\n- \`/p11\`\n- \`/p12\``,
+		);
+		const english = previewPost(
+			{ prNumber: 110, prUrl: PR_URL, environmentUrl: PREVIEW },
+			shots,
+			"en",
+		);
+		expect(english.text).toContain(
+			`Pages not captured because there were more than ${MAX_PREVIEW_SHOTS}:\n- \`/p11\`\n- \`/p12\``,
 		);
 	});
 
@@ -425,6 +453,7 @@ describe("preview へのログイン", () => {
 			{ launch: browser.launch, bucket, logins: LOGINS },
 			target(["/settings", "/broken"]),
 			PR_URL,
+			"ja",
 		);
 
 		expect(browser.opened).toEqual([
@@ -464,6 +493,7 @@ describe("preview へのログイン", () => {
 			{ launch: browser.launch, bucket, logins: LOGINS },
 			target(["/", "/settings"]),
 			PR_URL,
+			"ja",
 		);
 
 		expect(browser.typed).toEqual([]);
@@ -471,6 +501,27 @@ describe("preview へのログイン", () => {
 		expect(post.text).toContain("- `/`（ログインできなかった）");
 		expect(post.text).toContain("- `/settings`（ログインできなかった）");
 		expect(browser.openSessions()).toBe(0);
+	});
+
+	it("英語のスレッドには、ログインできなかった画面を英語で書く", async () => {
+		const browser = fakeBrowser({
+			redirect: { [`${PREVIEW}login`]: "https://idp.example.com/sign-in" },
+		});
+		const { bucket } = fakeBucket();
+		const post = await capturePreview(
+			{ launch: browser.launch, bucket, logins: LOGINS },
+			target(["/"]),
+			PR_URL,
+			"en",
+		);
+		expect(post.text).toBe(
+			[
+				`The preview of [PR #110](${PR_URL}) is ready: ${PREVIEW}`,
+				"",
+				"Pages that could not be captured:",
+				"- `/` (could not log in)",
+			].join("\n"),
+		);
 	});
 
 	it("PREVIEW_LOGINS が読めなければ撮らず、その中身をログに出さない", async () => {
@@ -481,6 +532,7 @@ describe("preview へのログイン", () => {
 			{ launch: browser.launch, bucket, logins: broken },
 			target(["/"]),
 			PR_URL,
+			"ja",
 		);
 
 		expect(browser.launches()).toBe(0);

@@ -1,4 +1,5 @@
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import { remindersWords } from "./messages";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -83,7 +84,6 @@ export function reminderTimes(postedAt: number): Date[] {
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DATE_TIME =
 	/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?$/;
-const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"] as const;
 
 /**
  * Reads a time a user gave, as the conversation model wrote it down.
@@ -128,23 +128,33 @@ export function parseJstTime(text: string): number | null {
 }
 
 /**
- * Writes `at` (Unix epoch milliseconds) as JST for the thread in its `locale`, e.g. 「2026年12月8日(火) 9:00」.
+ * Writes `at` (Unix epoch milliseconds) as JST in `locale`, e.g. 「2026年12月8日(火) 9:00」 or
+ * "Tue, Dec 8, 2026, 9:00 JST".
+ *
+ * @param locale The thread's language. Left out for what the conversation model reads, which is in Japanese.
  */
 export function jstLabel(at: number, locale: Locale = DEFAULT_LOCALE): string {
 	const local = new Date(at + JST_OFFSET_MS);
 	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
-	return `${jstDateLabel(at, locale)} ${local.getUTCHours()}:${minutes}`;
+	return remindersWords(locale).time(
+		jstDateLabel(at, locale),
+		local.getUTCHours(),
+		minutes,
+	);
 }
 
 /**
- * Writes the JST day of `at` (Unix epoch milliseconds) for the thread in its `locale`, e.g. 「2026年12月8日(火)」.
+ * Writes the JST day of `at` (Unix epoch milliseconds) for the thread in its `locale`, e.g. 「2026年12月8日(火)」
+ * or "Tue, Dec 8, 2026".
  */
-export function jstDateLabel(
-	at: number,
-	locale: Locale = DEFAULT_LOCALE,
-): string {
+export function jstDateLabel(at: number, locale: Locale): string {
 	const local = new Date(at + JST_OFFSET_MS);
-	return `${local.getUTCFullYear()}年${local.getUTCMonth() + 1}月${local.getUTCDate()}日(${WEEKDAYS[local.getUTCDay()]})`;
+	return remindersWords(locale).date({
+		year: local.getUTCFullYear(),
+		month: local.getUTCMonth() + 1,
+		day: local.getUTCDate(),
+		weekday: local.getUTCDay(),
+	});
 }
 
 /** Returns 9:00 JST of the first weekday after the JST day that contains `at`. */

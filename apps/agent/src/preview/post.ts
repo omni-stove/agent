@@ -1,10 +1,10 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { ScreenshotsPost } from "../types";
+import { previewWords } from "./messages";
 import {
 	MAX_PREVIEW_SHOTS,
 	type PreviewBrowser,
 	type PreviewBucket,
-	type PreviewShotFailure,
 	type PreviewShots,
 	shootPreview,
 } from "./shoot";
@@ -12,14 +12,6 @@ import type { PreviewTarget } from "./store";
 
 /** What a preview tells the thread: its screenshots, or only its URL when no page was asked to be shot. */
 export type PreviewPost = ScreenshotsPost | { kind: "markdown"; text: string };
-
-const FAILURE_REASONS: Record<PreviewShotFailure, string> = {
-	outside: "preview の外を指している",
-	login: "ログインできなかった",
-	browser: "ブラウザを起動できなかった",
-	open: "開けなかった",
-	store: "画像を保存できなかった",
-};
 
 /**
  * Builds the post telling the thread that `preview`'s deployment is ready.
@@ -35,9 +27,13 @@ const FAILURE_REASONS: Record<PreviewShotFailure, string> = {
 export function previewPost(
 	preview: { prNumber: number; prUrl: string; environmentUrl: string },
 	shots: PreviewShots | null,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): PreviewPost {
-	const headline = `[PR #${preview.prNumber}](${preview.prUrl}) の preview ができた: ${preview.environmentUrl}`;
+	const words = previewWords(locale);
+	const headline = words.ready(
+		`[PR #${preview.prNumber}](${preview.prUrl})`,
+		preview.environmentUrl,
+	);
 	if (shots === null) {
 		return { kind: "markdown", text: headline };
 	}
@@ -45,16 +41,16 @@ export function previewPost(
 	if (shots.failed.length > 0) {
 		lines.push(
 			"",
-			"撮れなかった画面:",
-			...shots.failed.map(
-				({ path, reason }) => `- ${code(path)}（${FAILURE_REASONS[reason]}）`,
+			words.failedHeading,
+			...shots.failed.map(({ path, reason }) =>
+				words.failedPage(code(path), reason),
 			),
 		);
 	}
 	if (shots.skipped.length > 0) {
 		lines.push(
 			"",
-			`${MAX_PREVIEW_SHOTS} 枚を超えたので撮らなかった画面:`,
+			words.skippedHeading(MAX_PREVIEW_SHOTS),
 			...shots.skipped.map((path) => `- ${code(path)}`),
 		);
 	}
@@ -79,7 +75,7 @@ export async function capturePreview(
 	},
 	target: PreviewTarget,
 	prUrl: string,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<PreviewPost> {
 	const preview = {
 		prNumber: target.prNumber,
