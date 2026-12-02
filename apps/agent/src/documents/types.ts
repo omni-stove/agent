@@ -8,6 +8,12 @@ export interface CreatedDocument {
 	url: string;
 }
 
+/** A Google file a writer created, with whom it was shared. */
+export interface CreatedGoogleFile extends CreatedDocument {
+	/** The Workspace domain whose members can open it through its link, or `null` when it is shared with no one. */
+	sharedDomain: string | null;
+}
+
 /** Creates Notion pages with the integration's token. */
 export interface NotionPageWriter {
 	/**
@@ -24,7 +30,7 @@ export interface NotionPageWriter {
 	): Promise<CreatedDocument>;
 }
 
-/** Creates Google Docs, Sheets and Slides files in the requester's own Drive, with their access token. */
+/** Creates Google Docs, Sheets and Slides files in the requester's own Drive with their access token, shared with their organization. */
 export interface GoogleFileWriter {
 	/**
 	 * Creates a Google Docs file titled `title` with `markdown` as its content.
@@ -35,7 +41,7 @@ export interface GoogleFileWriter {
 	createDocument(
 		input: { title: string; markdown: string },
 		requester: ChatUser,
-	): Promise<CreatedDocument>;
+	): Promise<CreatedGoogleFile>;
 
 	/**
 	 * Creates a Google Sheets file titled `title` with one sheet per `sheets` entry, in order, each holding
@@ -46,7 +52,7 @@ export interface GoogleFileWriter {
 	createSpreadsheet(
 		input: { title: string; sheets: { title: string; rows: string[][] }[] },
 		requester: ChatUser,
-	): Promise<CreatedDocument>;
+	): Promise<CreatedGoogleFile>;
 
 	/**
 	 * Creates a Google Slides file titled `title` with one slide per `slides` entry, in order, each with its
@@ -57,7 +63,7 @@ export interface GoogleFileWriter {
 	createPresentation(
 		input: { title: string; slides: { title: string; body: string }[] },
 		requester: ChatUser,
-	): Promise<CreatedDocument>;
+	): Promise<CreatedGoogleFile>;
 }
 
 /**

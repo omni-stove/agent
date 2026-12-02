@@ -19,9 +19,14 @@ type Handler = (call: Call) => unknown;
 
 /**
  * Drive, Sheets and Slides APIs that answer each `<host><path>` with its handler and record the requests.
- * Alice has linked a Google account with the token `ya29.alice`; Bob has not.
+ * Alice has linked the Google account `alice@example.com` with the token `ya29.alice`; Bob has not. Unless a
+ * handler says otherwise, Drive grants every permission asked for.
  */
-function fakeGoogle(handlers: Record<string, Handler>) {
+function fakeGoogle(overrides: Record<string, Handler>) {
+	const handlers: Record<string, Handler> = {
+		[ABOUT]: () => ({ user: { emailAddress: "alice@example.com" } }),
+		...overrides,
+	};
 	const calls: Call[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const headers = new Headers(init?.headers);
@@ -33,7 +38,10 @@ function fakeGoogle(handlers: Record<string, Handler>) {
 			body: String(init?.body ?? ""),
 		};
 		calls.push(call);
-		const handler = handlers[`${call.url.hostname}${call.url.pathname}`];
+		const path = `${call.url.hostname}${call.url.pathname}`;
+		const handler =
+			handlers[path] ??
+			(PERMISSIONS.test(path) ? () => ({ id: "P1" }) : undefined);
 		if (handler === undefined) {
 			const error = { code: 404, errors: [{ reason: "notFound" }] };
 			return Response.json({ error }, { status: 404 });
@@ -54,6 +62,15 @@ function fakeGoogle(handlers: Record<string, Handler>) {
 }
 
 const DRIVE_UPLOAD = "www.googleapis.com/upload/drive/v3/files";
+const ABOUT = "www.googleapis.com/drive/v3/about";
+const PERMISSIONS =
+	/^www\.googleapis\.com\/drive\/v3\/files\/[^/]+\/permissions$/;
+
+/** The calls that share the file `id` with example.com, after its creation. */
+const shareCalls = (id: string) => [
+	"https://www.googleapis.com/drive/v3/about?fields=user%28emailAddress%29",
+	`https://www.googleapis.com/drive/v3/files/${id}/permissions?fields=id`,
+];
 const SHEETS = "sheets.googleapis.com/v4/spreadsheets";
 const SLIDES = "slides.googleapis.com/v1/presentations";
 
@@ -170,9 +187,12 @@ describe("GoogleDriveFileWriter.createDocument", () => {
 		expect(created).toEqual({
 			title: "議事録",
 			url: "https://docs.google.com/document/d/DOC1/edit?usp=drivesdk",
+			sharedDomain: "example.com",
 		});
 		expect(tokens.accessToken).toHaveBeenCalledWith(alice);
-		expect(calls).toHaveLength(1);
+		expect(calls.slice(1).map((call) => call.url.href)).toEqual(
+			shareCalls("DOC1"),
+		);
 		const [call] = calls;
 		expect(call.method).toBe("POST");
 		expect(call.authorization).toBe("Bearer ya29.alice");
@@ -209,6 +229,7 @@ describe("GoogleDriveFileWriter.createDocument", () => {
 		expect(created).toEqual({
 			title: "メモ",
 			url: "https://docs.google.com/document/d/DOC2/edit",
+			sharedDomain: "example.com",
 		});
 	});
 });
@@ -249,12 +270,14 @@ describe("GoogleDriveFileWriter.createSpreadsheet", () => {
 		expect(created).toEqual({
 			title: "売上",
 			url: "https://docs.google.com/spreadsheets/d/SHEET1/edit",
+			sharedDomain: "example.com",
 		});
 		expect(calls.map((call) => call.url.href)).toEqual([
 			"https://sheets.googleapis.com/v4/spreadsheets",
 			"https://sheets.googleapis.com/v4/spreadsheets/SHEET1/values:batchUpdate",
+			...shareCalls("SHEET1"),
 		]);
-		for (const call of calls) {
+		for (const call of calls.slice(0, 2)) {
 			expect(call.method).toBe("POST");
 			expect(call.authorization).toBe("Bearer ya29.alice");
 			expect(call.contentType).toBe("application/json; charset=UTF-8");
@@ -299,7 +322,10 @@ describe("GoogleDriveFileWriter.createSpreadsheet", () => {
 		expect(created.url).toBe(
 			"https://docs.google.com/spreadsheets/d/SHEET2/edit",
 		);
-		expect(calls).toHaveLength(1);
+		expect(calls.map((call) => call.url.href)).toEqual([
+			"https://sheets.googleapis.com/v4/spreadsheets",
+			...shareCalls("SHEET2"),
+		]);
 	});
 
 	it("行を書けなければ、残ったファイルの URL も添えて理由を返す", async () => {
@@ -355,12 +381,14 @@ describe("GoogleDriveFileWriter.createPresentation", () => {
 		expect(created).toEqual({
 			title: "ロードマップ",
 			url: "https://docs.google.com/presentation/d/PRES1/edit",
+			sharedDomain: "example.com",
 		});
 		expect(calls.map((call) => call.url.href)).toEqual([
 			"https://slides.googleapis.com/v1/presentations",
 			"https://slides.googleapis.com/v1/presentations/PRES1:batchUpdate",
+			...shareCalls("PRES1"),
 		]);
-		for (const call of calls) {
+		for (const call of calls.slice(0, 2)) {
 			expect(call.method).toBe("POST");
 			expect(call.authorization).toBe("Bearer ya29.alice");
 			expect(call.contentType).toBe("application/json; charset=UTF-8");
@@ -395,6 +423,72 @@ describe("GoogleDriveFileWriter.createPresentation", () => {
 				slide(1),
 				text("agent_slide_1_title", "Q2"),
 			],
+		});
+	});
+});
+
+describe("GoogleDriveFileWriter の組織への共有", () => {
+	const created = { id: "DOC1", name: "a" };
+
+	it("アカウントのドメインの人がリンクで閲覧できるようにし、検索には出さない", async () => {
+		const { writer, calls } = fakeGoogle({ [DRIVE_UPLOAD]: () => created });
+
+		await writer.createDocument({ title: "a", markdown: "b" }, alice);
+
+		const [, about, permission] = calls;
+		expect(about.method).toBe("GET");
+		expect(about.authorization).toBe("Bearer ya29.alice");
+		expect(permission.method).toBe("POST");
+		expect(permission.authorization).toBe("Bearer ya29.alice");
+		expect(JSON.parse(permission.body)).toEqual({
+			type: "domain",
+			role: "reader",
+			domain: "example.com",
+			allowFileDiscovery: false,
+		});
+	});
+
+	it("個人の Google アカウントなら共有しない", async () => {
+		const { writer, calls } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => created,
+			[ABOUT]: () => ({ user: { emailAddress: "Alice@Gmail.com" } }),
+		});
+
+		const file = await writer.createDocument(
+			{ title: "a", markdown: "b" },
+			alice,
+		);
+
+		expect(file.sharedDomain).toBeNull();
+		expect(calls).toHaveLength(2);
+	});
+
+	it.each([
+		["アカウントを読めない", { [ABOUT]: googleError(500, "backendError") }],
+		[
+			"組織が共有を禁じている",
+			{
+				"www.googleapis.com/drive/v3/files/DOC1/permissions": googleError(
+					403,
+					"publishOutNotPermitted",
+				),
+			},
+		],
+	])("%s なら共有せずにファイルを返す", async (_, overrides) => {
+		const { writer } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => created,
+			...overrides,
+		});
+
+		const file = await writer.createDocument(
+			{ title: "a", markdown: "b" },
+			alice,
+		);
+
+		expect(file).toEqual({
+			title: "a",
+			url: "https://docs.google.com/document/d/DOC1/edit",
+			sharedDomain: null,
 		});
 	});
 });

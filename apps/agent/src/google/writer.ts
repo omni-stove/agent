@@ -6,7 +6,7 @@ import {
 	parseMarkdown,
 } from "../documents/markdown";
 import {
-	type CreatedDocument,
+	type CreatedGoogleFile,
 	DocumentWriteError,
 	type GoogleFileWriter,
 } from "../documents/types";
@@ -16,6 +16,7 @@ import { classifyGoogleFailure, errorReason } from "./api";
 import { googleAccessTokensFor } from "./credentials";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets";
 const SLIDES_API = "https://slides.googleapis.com/v1/presentations";
 
@@ -25,6 +26,9 @@ const DOCUMENT_MIME = "application/vnd.google-apps.document";
 // growing it, so the grid is sized to the rows when the sheet is created.
 const DEFAULT_ROWS = 1000;
 const DEFAULT_COLUMNS = 26;
+
+// Personal Google accounts have no organization to share with, and Drive refuses a domain permission for these.
+const CONSUMER_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 
 const LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const CELL_STYLE = "border:1px solid #000;padding:4px";
@@ -54,6 +58,11 @@ interface CreatedDriveFile {
 	webViewLink?: string;
 }
 
+/** Drive's `about.get` with `fields=user(emailAddress)`. */
+interface DriveAbout {
+	user?: { emailAddress?: string };
+}
+
 /** Sheets' `spreadsheets.create`, as far as it is read here. */
 interface CreatedSpreadsheet {
 	spreadsheetId?: string;
@@ -71,7 +80,7 @@ interface CreatedPresentation {
 
 /**
  * Creates Google Docs, Sheets and Slides files at the top of the requester's My Drive, with the access token of
- * the Google account they linked, and shares them with no one.
+ * the Google account they linked.
  *
  * - Docs: the Markdown is turned into HTML ({@link markdownToHtml}) and uploaded to Drive's `files.create`, which
  *   converts it to a Google Docs file.
@@ -79,6 +88,9 @@ interface CreatedPresentation {
  *   numbers, dates and formulas are read as if typed) with each sheet's rows.
  * - Slides: `presentations.create`, then one `batchUpdate` that removes the blank first slide and adds a
  *   `TITLE_AND_BODY` slide per entry with its title and body.
+ *
+ * Each file is then shared as reader with anyone in the linked account's Google Workspace domain who has the
+ * link, without being listed in their search, because the thread the link is posted to is already open to them.
  *
  * Needs the OAuth scope `drive.file` on the linked account, and the Drive, Sheets and Slides APIs enabled on
  * the Google Cloud project.
@@ -103,7 +115,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async createDocument(
 		input: { title: string; markdown: string },
 		requester: ChatUser,
-	): Promise<CreatedDocument> {
+	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
 		const boundary = multipartBoundary();
 		const metadata = JSON.stringify({
@@ -140,6 +152,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			url:
 				file.webViewLink ??
 				`https://docs.google.com/document/d/${encodeURIComponent(id)}/edit`,
+			sharedDomain: await this.#shareWithOrganization(id, token),
 		};
 	}
 
@@ -154,7 +167,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async createSpreadsheet(
 		input: { title: string; sheets: { title: string; rows: string[][] }[] },
 		requester: ChatUser,
-	): Promise<CreatedDocument> {
+	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
 		const sheets = input.sheets.map((sheet, index) => ({
 			properties: {
@@ -208,7 +221,10 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				),
 			);
 		}
-		return document;
+		return {
+			...document,
+			sharedDomain: await this.#shareWithOrganization(id, token),
+		};
 	}
 
 	/**
@@ -221,7 +237,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async createPresentation(
 		input: { title: string; slides: { title: string; body: string }[] },
 		requester: ChatUser,
-	): Promise<CreatedDocument> {
+	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
 		const created = await this.#call<CreatedPresentation>(
 			"Slides API",
@@ -253,7 +269,55 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				),
 			);
 		}
-		return document;
+		return {
+			...document,
+			sharedDomain: await this.#shareWithOrganization(id, token),
+		};
+	}
+
+	/**
+	 * Lets anyone in the token's account's Workspace domain read the file `fileId` through its link.
+	 *
+	 * @returns The domain shared with, or `null` when the account is a personal one, or Drive refuses or fails
+	 *   (the domain's admin may forbid sharing outside named people); the file is kept unshared then.
+	 */
+	async #shareWithOrganization(
+		fileId: string,
+		token: string,
+	): Promise<string | null> {
+		try {
+			const about = await this.#call<DriveAbout>(
+				"Drive API",
+				`${DRIVE_API}/about?${new URLSearchParams({ fields: "user(emailAddress)" })}`,
+				token,
+			);
+			const domain = about.user?.emailAddress?.split("@")[1]?.toLowerCase();
+			if (
+				domain === undefined ||
+				domain === "" ||
+				CONSUMER_DOMAINS.has(domain)
+			) {
+				return null;
+			}
+			await this.#call(
+				"Drive API",
+				`${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?${new URLSearchParams({ fields: "id" })}`,
+				token,
+				JSON.stringify({
+					type: "domain",
+					role: "reader",
+					domain,
+					allowFileDiscovery: false,
+				}),
+			);
+			return domain;
+		} catch (error) {
+			// The file is made and its link is what the user asked for, so a failed share leaves it private.
+			if (error instanceof DocumentWriteError) {
+				return null;
+			}
+			throw error;
+		}
 	}
 
 	async #token(requester: ChatUser): Promise<string> {
@@ -266,7 +330,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 
 	/** Runs `write` on a file already created, telling the user where the half-made file is if it fails. */
 	async #fill(
-		document: CreatedDocument,
+		document: { title: string; url: string },
 		write: () => Promise<unknown>,
 	): Promise<void> {
 		try {
@@ -285,19 +349,24 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 		api: GoogleApi,
 		url: string,
 		token: string,
-		body: string,
+		body?: string,
 		contentType = "application/json; charset=UTF-8",
 	): Promise<T> {
 		let response: Response;
 		try {
-			response = await this.#fetch(url, {
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${token}`,
-					"Content-Type": contentType,
-				},
-				body,
-			});
+			response = await this.#fetch(
+				url,
+				body === undefined
+					? { method: "GET", headers: { Authorization: `Bearer ${token}` } }
+					: {
+							method: "POST",
+							headers: {
+								Authorization: `Bearer ${token}`,
+								"Content-Type": contentType,
+							},
+							body,
+						},
+			);
 		} catch (error) {
 			console.error(`Google ${api} could not be called`, error);
 			throw new DocumentWriteError(MESSAGES.unreachable);
