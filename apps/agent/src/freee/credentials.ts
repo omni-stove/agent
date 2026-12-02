@@ -59,7 +59,11 @@ export interface FreeeSession {
  */
 export async function freeeCredentialsFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number; locale?: LocaleSource } = {},
+	deps: {
+		fetch?: typeof fetch;
+		now?: () => number;
+		locale?: LocaleSource;
+	} = {},
 ): Promise<D1FreeeCredentials | null> {
 	const config = freeeConfig(env);
 	if (config === null) {

@@ -68,11 +68,7 @@ import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
-import {
-	DEFAULT_LOCALE,
-	type Locale,
-	type LocaleSource,
-} from "../i18n/locale";
+import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
 import { ThreadLocaleStore } from "../i18n/thread-locale";
 import { drawImage, orderLabel } from "../images/draw";
 import {
@@ -426,11 +422,7 @@ export class ThreadSession {
 						}),
 			files:
 				this.#deps.threadFiles ??
-				threadFileDownloader(
-					this.#deps.threadId,
-					this.#deps.env,
-					this.#locale,
-				),
+				threadFileDownloader(this.#deps.threadId, this.#deps.env, this.#locale),
 			images: {
 				generators: this.#imageGenerators(),
 				requests: this.#imageRequests,
@@ -963,11 +955,7 @@ export class ThreadSession {
 		});
 	}
 
-	#capturePreview = (
-		target: PreviewTarget,
-		prUrl: string,
-		locale: Locale,
-	) => {
+	#capturePreview = (target: PreviewTarget, prUrl: string, locale: Locale) => {
 		const { env } = this.#deps;
 		return capturePreview(
 			{

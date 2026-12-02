@@ -1,9 +1,5 @@
 import { GitHubError } from "../github/errors";
-import {
-	defaultLocale,
-	type Locale,
-	type LocaleSource,
-} from "../i18n/locale";
+import { defaultLocale, type Locale, type LocaleSource } from "../i18n/locale";
 import type { PreviewStore, PreviewTarget } from "../preview/store";
 import { mention } from "../questions/card";
 import type { PostJsonEnvelope } from "../results/types";
@@ -392,13 +388,7 @@ export class ProgressDesk {
 				);
 				return target === null
 					? []
-					: [
-							await this.#previews.capture(
-								target,
-								event.prUrl,
-								this.#locale(),
-							),
-						];
+					: [await this.#previews.capture(target, event.prUrl, this.#locale())];
 			}
 		}
 	}

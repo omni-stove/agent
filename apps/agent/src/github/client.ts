@@ -1071,10 +1071,7 @@ const clients = new Map<string, GitHubClient>();
  *
  * @param locale The language of the reasons it throws: a thread's (`ThreadSession`), or none for `ja`.
  */
-export function gitHubClientFor(
-	env: Env,
-	locale?: LocaleSource,
-): GitHubClient {
+export function gitHubClientFor(env: Env, locale?: LocaleSource): GitHubClient {
 	const key = `${env.AGENT_GH_APP_ID}\n${env.AGENT_GH_APP_PRIVATE_KEY}`;
 	let client = clients.get(key);
 	if (client === undefined) {

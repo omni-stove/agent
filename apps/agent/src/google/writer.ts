@@ -14,7 +14,10 @@ import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { GoogleAccessTokens } from "../references/types";
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
-import { type GoogleCredentialsDeps, googleAccessTokensFor } from "./credentials";
+import {
+	type GoogleCredentialsDeps,
+	googleAccessTokensFor,
+} from "./credentials";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";

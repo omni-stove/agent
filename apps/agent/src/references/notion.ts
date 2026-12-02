@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import {
 	isNotionUrl,
 	NotionApi,
@@ -6,7 +7,6 @@ import {
 	NotionUnreachableError,
 	notionIdFromUrl,
 } from "../notion/api";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,

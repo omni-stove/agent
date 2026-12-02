@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type {
 	ChannelsConfig,
 	ChannelsFile,
@@ -6,7 +7,6 @@ import type {
 	RepoName,
 	UserRegistry,
 } from "../types";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { checkRegistered, type Outcome } from "../users/access";
 import { isPlatformId } from "../users/registry";
 import {

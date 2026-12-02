@@ -81,11 +81,7 @@ export function submitBookingCodeTool(
 			const outcome = await new BookingDesk({
 				...deps,
 				locale: () => context.locale,
-			}).submitCode(
-				booking.bookingId,
-				code,
-				context.user,
-			);
+			}).submitCode(booking.bookingId, code, context.user);
 			switch (outcome.kind) {
 				case "rejected":
 					throw new ToolError(outcome.reason);
@@ -96,8 +92,7 @@ export function submitBookingCodeTool(
 						status: outcome.booking.status,
 						booking_id: outcome.booking.bookingId,
 						reply:
-							outcome.notice ??
-							completedReply(outcome.booking, context.locale),
+							outcome.notice ?? completedReply(outcome.booking, context.locale),
 						posts: [{ kind: "booking", booking: outcome.booking }],
 					};
 			}

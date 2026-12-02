@@ -67,7 +67,11 @@ export class SourceReferenceReader implements ReferenceReader {
  */
 export function referenceReaderFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number; locale?: LocaleSource } = {},
+	deps: {
+		fetch?: typeof fetch;
+		now?: () => number;
+		locale?: LocaleSource;
+	} = {},
 ): ReferenceReader {
 	const { fetch, locale } = deps;
 	return new SourceReferenceReader(

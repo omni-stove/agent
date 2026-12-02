@@ -1,8 +1,8 @@
 import { channelsConfig } from "../config";
 import {
 	DEFAULT_LOCALE,
-	type Locale,
 	LOCALES,
+	type Locale,
 	parseLocale,
 } from "../i18n/locale";
 import { SENTRY_SLUG } from "../sentry/api";

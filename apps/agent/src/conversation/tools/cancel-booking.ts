@@ -72,10 +72,7 @@ export function cancelBookingTool(
 			const outcome = await new BookingDesk({
 				...deps,
 				locale: () => context.locale,
-			}).cancel(
-				booking.bookingId,
-				context.user,
-			);
+			}).cancel(booking.bookingId, context.user);
 			return output(outcome);
 		},
 	};

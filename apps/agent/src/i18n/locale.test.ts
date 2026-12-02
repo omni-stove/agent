@@ -1,5 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { DEFAULT_LOCALE, detectLocale, dictionary, parseLocale } from "./locale";
+import {
+	DEFAULT_LOCALE,
+	detectLocale,
+	dictionary,
+	parseLocale,
+} from "./locale";
 
 describe("detectLocale", () => {
 	it("ひらがな・カタカナ・漢字のある投稿は日本語", () => {

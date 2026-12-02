@@ -12,13 +12,13 @@ import {
 	requestChannelUnbinding,
 	unbindChannel,
 } from "./binding";
+import { channelLocale } from "./locale";
 import {
 	ConfigChannelResolver,
 	parseRepoName,
 	repoForChannel,
 	validateChannelsConfig,
 } from "./resolver";
-import { channelLocale } from "./locale";
 import { sentryProjectFor } from "./sentry";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
