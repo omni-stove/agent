@@ -50,7 +50,7 @@ const NOT_PROSE: readonly RegExp[] = [
 	/\bwww\.\S+/gi,
 	/(?<![\p{L}\p{N}])@[\w.-]+/gu,
 	/:[a-z0-9_+-]+:/gi,
-	/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\u{FE0F}\u{200D}\u{20E3}]/gu,
+	/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u{FE0F}|\u{200D}|\u{20E3}/gu,
 ];
 
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
