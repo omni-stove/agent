@@ -1,4 +1,5 @@
-import { errorFromNetwork, errorFromResponse } from "./errors";
+import type { Locale } from "../i18n/locale";
+import { errorFromNetwork, errorFromResponse, type Operation } from "./errors";
 
 /** The `fetch` the GitHub code calls; tests pass a fake. */
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
@@ -9,16 +10,17 @@ export const GITHUB_API_URL = "https://api.github.com";
  * Sends one GitHub REST API request and returns the response if its status is 2xx or in `accept`.
  *
  * @param fetcher Sends the request.
- * @param request `operation` is the Japanese name used in the error's reason; `authorization` is the whole
- *   header value (`Bearer <JWT>` or `token <installation token>`); `body` is sent as JSON; `redirect` is
- *   fetch's, `follow` when omitted.
+ * @param request `operation` names what is done in the error's reason, which is written in `locale`;
+ *   `authorization` is the whole header value (`Bearer <JWT>` or `token <installation token>`); `body` is sent
+ *   as JSON; `redirect` is fetch's, `follow` when omitted.
  * @throws {GitHubError} If GitHub cannot be reached or answers with any other status.
  */
 export async function sendGitHubRequest(
 	fetcher: Fetch,
 	request: {
 		apiUrl: string;
-		operation: string;
+		operation: Operation;
+		locale: Locale;
 		method: string;
 		path: string;
 		authorization: string;
@@ -48,10 +50,15 @@ export async function sendGitHubRequest(
 			...(request.redirect === undefined ? {} : { redirect: request.redirect }),
 		});
 	} catch (cause) {
-		throw errorFromNetwork(request.operation, label, cause);
+		throw errorFromNetwork(request.operation, label, cause, request.locale);
 	}
 	if (response.ok || request.accept?.includes(response.status)) {
 		return response;
 	}
-	throw await errorFromResponse(request.operation, label, response);
+	throw await errorFromResponse(
+		request.operation,
+		label,
+		response,
+		request.locale,
+	);
 }

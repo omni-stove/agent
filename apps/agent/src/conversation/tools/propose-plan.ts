@@ -28,6 +28,7 @@ import {
 	type RelatedRequest,
 	workSettled,
 } from "./related-requests";
+import { type RequestWords, requestWords } from "./request-messages";
 
 /** The input of `propose_plan`, as the model sends it. */
 export interface ProposePlanInput {
@@ -103,9 +104,6 @@ const MAX_REFERENCES = 5;
 /** The issue body of a request made only of attached files, which the planner reads as materials. */
 const FILES_ONLY_REQUEST =
 	"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。";
-/** The error of a request made while the thread's request is still being planned or waiting for answers. */
-const UNFINISHED_REQUEST =
-	"このスレッドの依頼はまだ計画中か回答待ちです。別の依頼は新しいスレッドでお願いします。今の依頼をやめるなら、取り消すと言ってください";
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**
@@ -138,6 +136,9 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * `related_checked` is set, at least one request is followed, no material is given (the worker does not read
  * the registered materials), and every followed request has no work waiting or under way (`workSettled`), read
  * again from GitHub so that the user's choice in an earlier turn is not acted on when the work has moved since.
+ *
+ * In an English thread the parent issue also asks the planner and the issue worker to write what the user reads
+ * in English (`openParentIssue`).
  *
  * @param deps `repo` is the channel's repo; `posts` the user's posts that make the request (the turn's, after
  *   their earlier ones in the thread since its latest request); `threadUrl` the thread's permalink for
@@ -211,9 +212,11 @@ export function proposePlanTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const { locale } = context;
+			const words = requestWords(locale);
 			const title = typeof input.title === "string" ? input.title.trim() : "";
 			if (title === "") {
-				throw new ToolError("Issue のタイトルが空です");
+				throw new ToolError(words.emptyTitle);
 			}
 			const fileNumbers = referenceFiles(input.reference_files);
 			const written = deps.posts
@@ -223,13 +226,9 @@ export function proposePlanTool(deps: {
 			const request =
 				written === "" && fileNumbers.length > 0 ? FILES_ONLY_REQUEST : written;
 			if (request === "") {
-				throw new ToolError("依頼の文が空です");
+				throw new ToolError(words.emptyRequest);
 			}
-			const actor = await checkRegistered(
-				deps.users,
-				context.user,
-				context.locale,
-			);
+			const actor = await checkRegistered(deps.users, context.user, locale);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
@@ -237,18 +236,20 @@ export function proposePlanTool(deps: {
 			// Checked before the related requests are looked up, so that the model is not walked through weighing
 			// them for a request this thread cannot take.
 			if (latest?.status === "planning" || latest?.status === "waiting") {
-				throw new ToolError(UNFINISHED_REQUEST);
+				throw new ToolError(words.unfinishedRequest);
 			}
 			const urls = referenceUrls(input.reference_urls);
 			if (urls.length + fileNumbers.length > MAX_REFERENCES) {
-				throw new ToolError(
-					`一度に渡せる資料は ${MAX_REFERENCES} 件までです。残りは依頼の後に送ってください`,
-				);
+				throw new ToolError(words.tooManyReferences(MAX_REFERENCES));
 			}
-			const related = relatedIssueUrls(input.related_issue_urls, deps.repo);
+			const related = relatedIssueUrls(
+				words,
+				input.related_issue_urls,
+				deps.repo,
+			);
 			const followUp = input.follow_up === true;
 			if (followUp) {
-				await checkFollowUp(deps, {
+				await checkFollowUp(deps, words, {
 					relatedChecked: input.related_checked === true,
 					related,
 					references: urls.length + fileNumbers.length,
@@ -268,8 +269,7 @@ export function proposePlanTool(deps: {
 					);
 				} catch (error) {
 					console.error("failed to look for related requests", error);
-					warning =
-						"ほかのスレッドの依頼と重なっていないかを確かめられませんでした";
+					warning = words.relatedUnchecked;
 				}
 				if (found.length > 0) {
 					return { filed: false, related: found, next: RELATED_NEXT };
@@ -281,12 +281,7 @@ export function proposePlanTool(deps: {
 			}
 			for (const number of fileNumbers) {
 				snapshots.push(
-					await attachmentSnapshot(
-						deps.files,
-						context.files,
-						number,
-						context.locale,
-					),
+					await attachmentSnapshot(deps.files, context.files, number, locale),
 				);
 			}
 			const delegateAll = input.delegate_all === true;
@@ -296,7 +291,7 @@ export function proposePlanTool(deps: {
 				requestedBy: context.user,
 			});
 			if (opened === null) {
-				throw new ToolError(UNFINISHED_REQUEST);
+				throw new ToolError(words.unfinishedRequest);
 			}
 			let issue: IssueRef;
 			try {
@@ -307,6 +302,7 @@ export function proposePlanTool(deps: {
 							request,
 							threadUrl: deps.threadUrl,
 							followed: related,
+							locale,
 						})
 					: await openParentIssue(deps.github, {
 							repo: deps.repo,
@@ -315,6 +311,7 @@ export function proposePlanTool(deps: {
 							threadUrl: deps.threadUrl,
 							related,
 							startPlanner: snapshots.length === 0,
+							locale,
 						});
 			} catch (error) {
 				deps.store.transition(opened.id, "planning", "cancelled");
@@ -341,9 +338,7 @@ export function proposePlanTool(deps: {
 				} catch (error) {
 					console.error("failed to start the planner on", issue.url, error);
 					deps.store.transition(opened.id, "planning", "cancelled");
-					throw new ToolError(
-						`親 Issue ${issue.url} は作りましたが、資料の登録か planner の起動に失敗したため計画を始めていません。その Issue を閉じて、もう一度依頼してください`,
-					);
+					throw new ToolError(words.plannerNotStarted(issue.url));
 				}
 			}
 			try {
@@ -354,10 +349,9 @@ export function proposePlanTool(deps: {
 				});
 			} catch (error) {
 				console.error("failed to record the thread of", issue.url, error);
-				const unlinked = followUp
-					? "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、worker の結果をこのスレッドに返せないかもしれません。親 Issue を見てください"
-					: "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、計画の結果をこのスレッドに返せないかもしれません。親 Issue のコメントを見てください";
-				warning = warning === null ? unlinked : `${warning}。${unlinked}`;
+				const unlinked = followUp ? words.unlinkedFollowUp : words.unlinkedPlan;
+				warning =
+					warning === null ? unlinked : words.joinWarnings(warning, unlinked);
 			}
 			// Not passed to createIssue: GitHub refuses to create an issue whose assignee cannot be assigned in the
 			// repo, which would lose the request over who it is assigned to.
@@ -369,16 +363,17 @@ export function proposePlanTool(deps: {
 				});
 			} catch (error) {
 				console.error("failed to assign", issue.url, error);
-				const unassigned = `親 Issue を ${actor.user.githubLogin} さんに割り当てられませんでした`;
-				warning = warning === null ? unassigned : `${warning}。${unassigned}`;
+				const unassigned = words.unassigned(actor.user.githubLogin);
+				warning =
+					warning === null
+						? unassigned
+						: words.joinWarnings(warning, unassigned);
 			}
 			return {
 				filed: true,
 				reply: followUp
-					? `planner を通さず worker に渡しました: ${issue.url}`
-					: titles.length === 0
-						? `計画しています: ${issue.url}`
-						: `計画しています: ${issue.url}\n判断材料: ${titles.join("、")}`,
+					? words.handedToWorker(issue.url)
+					: words.planning(issue.url, titles),
 				issue_url: issue.url,
 				delegate_all: delegateAll,
 				references: titles,
@@ -392,10 +387,12 @@ export function proposePlanTool(deps: {
  * Refuses a follow-up (see `proposePlanTool`) unless the related requests were weighed, at least one is
  * followed, no material is given, and every followed request's work is settled on GitHub now.
  *
- * @throws {ToolError} Naming what stops it; a followed request that cannot be read stops it too.
+ * @throws {ToolError} Naming, in `words`' language, what stops it; a followed request that cannot be read stops
+ *   it too.
  */
 async function checkFollowUp(
 	deps: Pick<Parameters<typeof proposePlanTool>[0], "github" | "runs" | "repo">,
+	words: RequestWords,
 	input: {
 		relatedChecked: boolean;
 		related: readonly string[];
@@ -403,14 +400,10 @@ async function checkFollowUp(
 	},
 ): Promise<void> {
 	if (!input.relatedChecked || input.related.length === 0) {
-		throw new ToolError(
-			"planner を通さずに渡せるのは、既存の依頼の続きだけです。続きにする依頼を related_issue_urls で指定してください",
-		);
+		throw new ToolError(words.followUpWithoutRelated);
 	}
 	if (input.references > 0) {
-		throw new ToolError(
-			"資料つきの依頼は planner を通します。planner を通さずに渡すなら資料を外してください",
-		);
+		throw new ToolError(words.followUpWithMaterials);
 	}
 	for (const url of input.related) {
 		const issueNumber = Number(ISSUE_URL.exec(url)?.[2]);
@@ -419,14 +412,10 @@ async function checkFollowUp(
 			followed = await describeRequest(deps, deps.repo, issueNumber);
 		} catch (error) {
 			console.error("failed to read the followed request", url, error);
-			throw new ToolError(
-				`続きにする依頼 ${url} の状態を読めなかったため、起票していません`,
-			);
+			throw new ToolError(words.followedUnreadable(url));
 		}
 		if (!workSettled(followed)) {
-			throw new ToolError(
-				`続きにする依頼 ${url} にはまだ終わっていない作業があります。planner を通さずに渡せるのは、作業が終わった依頼の続きだけです`,
-			);
+			throw new ToolError(words.followedUnsettled(url));
 		}
 	}
 }
@@ -458,16 +447,18 @@ function referenceUrls(value: unknown): string[] {
  * Reads `related_issue_urls` as the model sent it (`value`) and returns the issue URLs without duplicates, for the
  * parent issue's 「関連する依頼」. Only `repo`'s issues are taken, since `related` lists only requests on it.
  *
- * @throws {ToolError} If one is not an issue of `repo`.
+ * @throws {ToolError} If one is not an issue of `repo`, written in `words`' language.
  */
-function relatedIssueUrls(value: unknown, repo: RepoName): string[] {
+function relatedIssueUrls(
+	words: RequestWords,
+	value: unknown,
+	repo: RepoName,
+): string[] {
 	const urls = referenceUrls(value);
 	for (const url of urls) {
 		const match = ISSUE_URL.exec(url);
 		if (match === null || match[1].toLowerCase() !== repo.toLowerCase()) {
-			throw new ToolError(
-				`関連する依頼に渡せるのは ${repo} の Issue の URL だけです: ${url}`,
-			);
+			throw new ToolError(words.relatedOutsideRepo(repo, url));
 		}
 	}
 	return urls;

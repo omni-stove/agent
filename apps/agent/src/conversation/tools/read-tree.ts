@@ -7,6 +7,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 import {
 	formatRequestTree,
 	issueName,
@@ -75,12 +76,12 @@ export function readTreeTool(deps: {
 			}
 			const request = deps.store.latestRequestWithIssue();
 			if (request === null) {
-				throw new ToolError("このスレッドには起票した依頼がありません");
+				throw new ToolError(requestWords(context.locale).noFiledRequest);
 			}
 			const tree = await readRequestTree(deps, request);
 			const all = [tree.parent, ...tree.children];
 			return {
-				reply: formatRequestTree(tree),
+				reply: formatRequestTree(tree, context.locale),
 				parent_issue_url: tree.parent.url,
 				issues: all.map((issue) => ({
 					issue: issueName(request.repo, issue),

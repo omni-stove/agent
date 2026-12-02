@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1 } from "../../d1.test-helper";
-import { FOLLOW_UP_HEADING, parentIssueBody } from "../../github/parent-issue";
+import {
+	ENGLISH_THREAD_INSTRUCTION,
+	FOLLOW_UP_HEADING,
+	parentIssueBody,
+} from "../../github/parent-issue";
 import { ThreadStore } from "../../questions/store";
 import {
 	alice,
@@ -533,6 +537,79 @@ describe("propose_plan と似た依頼", () => {
 				),
 			).rejects.toThrow("資料つきの依頼は planner を通します");
 			expect(created()).toEqual([]);
+		});
+
+		it("英語のスレッドでは、英語で書くよう求める一文を本文に足し、返事も英語で書く", async () => {
+			const { tool, context, created } = setup({
+				related: [],
+				prepare: filedWithChild("closed"),
+			});
+			const output = await tool.run(
+				{
+					title: "Warn about volume gaps",
+					delegate_all: false,
+					related_checked: true,
+					related_issue_urls: [url],
+					follow_up: true,
+				},
+				{ ...context, locale: "en" },
+			);
+			expect(output).toMatchObject({
+				filed: true,
+				reply: expect.stringMatching(
+					/^Handed it to the worker without the planner: /,
+				),
+			});
+			expect(created()[0]?.input).toMatchObject({
+				body: `${parentIssueBody("通知を減らしたい", THREAD_URL, [url], FOLLOW_UP_HEADING)}\n${ENGLISH_THREAD_INSTRUCTION}\n`,
+			});
+		});
+
+		it("英語のスレッドでは断る理由を英語で書く", async () => {
+			const { tool, context } = setup({
+				related: [],
+				prepare: filedWithChild("open"),
+			});
+			const english = { ...context, locale: "en" as const };
+			await expect(
+				tool.run(
+					{
+						title: "Warn about volume gaps",
+						delegate_all: false,
+						related_checked: true,
+						related_issue_urls: [url],
+						follow_up: true,
+					},
+					english,
+				),
+			).rejects.toThrow(
+				`The request ${url} still has work that is not finished. Only a follow-up of a request whose work is finished can skip the planner`,
+			);
+			await expect(
+				tool.run(
+					{
+						title: "Warn about volume gaps",
+						delegate_all: false,
+						related_checked: true,
+						follow_up: true,
+					},
+					english,
+				),
+			).rejects.toThrow(
+				"Only a follow-up of an existing request can skip the planner. Name the requests it follows in related_issue_urls",
+			);
+		});
+	});
+
+	it("英語のスレッドで似た依頼を探せなければ、warning を英語で書く", async () => {
+		const { tool, context } = setup({ related: [], failLookup: true });
+		const output = await tool.run(
+			{ title: "Fewer notices", delegate_all: false },
+			{ ...context, locale: "en" },
+		);
+		expect(output).toMatchObject({
+			filed: true,
+			warning: "Could not check whether this overlaps requests in other threads",
 		});
 	});
 });

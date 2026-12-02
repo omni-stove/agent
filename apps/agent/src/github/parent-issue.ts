@@ -1,3 +1,4 @@
+import type { Locale } from "../i18n/locale";
 import type { GitHubOperations, IssueRef, RepoName } from "../types";
 
 /** The label that starts the planner on a parent issue. */
@@ -7,12 +8,13 @@ export const PLANNING_LABEL = "planning";
  * Files a request as a parent issue labelled {@link PLANNING_LABEL}, which starts the planner on it.
  *
  * The planner reads the issue body as the request, so the body is the request's text as the user wrote it,
- * followed by a link back to the thread.
+ * followed by a link back to the thread, and for an English thread by {@link ENGLISH_THREAD_INSTRUCTION}.
  *
  * @param input `title` is the issue title; `request` the request's text; `threadUrl` the permalink of the
  *   chat thread it came from; `related` the URLs of other requests' issues it overlaps or follows, listed under
- *   the request for the planner. With `startPlanner: false` the issue is created without the label, so that
- *   materials can be registered on it before the planner reads them; then call {@link startPlanner}.
+ *   the request for the planner; `locale` the thread's language. With `startPlanner: false` the issue is created
+ *   without the label, so that materials can be registered on it before the planner reads them; then call
+ *   {@link startPlanner}.
  * @returns The created issue; store its number on the thread's request.
  * @throws {GitHubError} With a reason that can be posted to the thread.
  */
@@ -25,12 +27,16 @@ export function openParentIssue(
 		threadUrl: string;
 		related?: readonly string[];
 		startPlanner?: boolean;
+		locale: Locale;
 	},
 ): Promise<IssueRef> {
 	return github.createIssue({
 		repo: input.repo,
 		title: input.title,
-		body: parentIssueBody(input.request, input.threadUrl, input.related),
+		body: withLanguageInstruction(
+			parentIssueBody(input.request, input.threadUrl, input.related),
+			input.locale,
+		),
 		labels: input.startPlanner === false ? [] : [PLANNING_LABEL],
 	});
 }
@@ -44,7 +50,8 @@ export const FOLLOW_UP_LABEL = "implementation";
  * worker label is what the planner files when it does not split, so the rest of the agent treats it the same.
  *
  * @param input As {@link openParentIssue}; `followed` the URLs of the requests it builds on, listed under the
- *   request with a line telling the worker to build on their plan and work.
+ *   request with a line telling the worker to build on their plan and work. For an English thread the body ends
+ *   with {@link ENGLISH_THREAD_INSTRUCTION}.
  * @returns The created issue; store its number on the thread's request.
  * @throws {GitHubError} With a reason that can be posted to the thread.
  */
@@ -56,19 +63,44 @@ export function openFollowUpIssue(
 		request: string;
 		threadUrl: string;
 		followed: readonly string[];
+		locale: Locale;
 	},
 ): Promise<IssueRef> {
 	return github.createIssue({
 		repo: input.repo,
 		title: input.title,
-		body: parentIssueBody(
-			input.request,
-			input.threadUrl,
-			input.followed,
-			FOLLOW_UP_HEADING,
+		body: withLanguageInstruction(
+			parentIssueBody(
+				input.request,
+				input.threadUrl,
+				input.followed,
+				FOLLOW_UP_HEADING,
+			),
+			input.locale,
 		),
 		labels: [FOLLOW_UP_LABEL],
 	});
+}
+
+/**
+ * The line put into a parent issue, and into a comment that plans it again, for a request made in English: the
+ * planner and the issue worker write everything else on GitHub in Japanese.
+ */
+export const ENGLISH_THREAD_INSTRUCTION =
+	"依頼者は英語で話しているので、利用者に見せる質問・選択肢・計画と、worker が求める判断は英語で書いてください。";
+
+/**
+ * Returns the lines to add to what the planner reads for a thread in `locale`: {@link ENGLISH_THREAD_INSTRUCTION}
+ * for English, none for Japanese.
+ */
+export function languageInstruction(locale: Locale): string[] {
+	return locale === "en" ? [ENGLISH_THREAD_INSTRUCTION] : [];
+}
+
+// Put after the thread's link, so that `findRelatedRequests` does not take it for part of the request.
+function withLanguageInstruction(body: string, locale: Locale): string {
+	const lines = languageInstruction(locale);
+	return lines.length === 0 ? body : `${body}\n${lines.join("\n")}\n`;
 }
 
 /** The heading {@link openFollowUpIssue} puts over the requests a follow-up builds on. */

@@ -8,6 +8,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 import { Steps } from "./steps";
 
 /** The input of `cancel_request`: nothing, as it cancels the thread's latest request. */
@@ -58,45 +59,41 @@ export function cancelRequestTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
+			const words = requestWords(context.locale);
 			const request = deps.store.latestRequest();
 			if (request === null || request.status === "cancelled") {
-				throw new ToolError("このスレッドには取り消せる依頼がありません");
+				throw new ToolError(words.nothingToCancel);
 			}
 			if (request.status === "filed") {
-				throw new ToolError(
-					"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
-				);
+				throw new ToolError(words.filedCannotCancel);
 			}
 			if (request.issueNumber === null) {
-				throw new ToolError(
-					"親 Issue を作っている途中です。少し待ってからやり直してください",
-				);
+				throw new ToolError(words.parentBeingCreated);
 			}
 			const { repo } = request;
+			const status = request.status;
 			const issue = request.issueNumber;
 			const url = `https://github.com/${repo}/issues/${issue}`;
-			const steps = new Steps();
+			const steps = new Steps(context.locale);
 			try {
-				await steps.run(`${PLANNING_LABEL} を外した`, () =>
+				await steps.run(words.removedLabel(PLANNING_LABEL), () =>
 					deps.github.removeLabel({ repo, issue, label: PLANNING_LABEL }),
 				);
-				await steps.run("親 Issue を not_planned で閉じた", () =>
+				await steps.run(words.closedNotPlanned, () =>
 					deps.github.closeIssue({ repo, issue, reason: "not_planned" }),
 				);
 			} catch (error) {
 				throw steps.failed(
 					error,
-					`依頼（${url}）の取り消しは途中で止まりました`,
-					`依頼は${request.status === "waiting" ? "回答待ち" : "計画中"}のままです。もう一度取り消しを頼んでください`,
+					words.cancelStopped(url),
+					words.cancelStillOpen(status),
 				);
 			}
 			const moved =
 				deps.store.transition(request.id, "planning", "cancelled") ||
 				deps.store.transition(request.id, "waiting", "cancelled");
 			if (!moved && deps.store.request(request.id)?.status !== "cancelled") {
-				throw new ToolError(
-					`親 Issue ${url} は閉じましたが、その間に planner が子 Issue を起票したため、依頼は起票済みになりました。子 Issue を閉じるのは GitHub で行ってください`,
-				);
+				throw new ToolError(words.filedWhileCancelling(url));
 			}
 			// A call that found the request already cancelled by another turn adds nothing to count.
 			if (moved) {
@@ -108,7 +105,7 @@ export function cancelRequestTool(deps: {
 					detail: { from: request.status },
 				});
 			}
-			return { reply: `依頼を取り消しました: ${url}`, issue_url: url };
+			return { reply: words.cancelled(url), issue_url: url };
 		},
 	};
 }

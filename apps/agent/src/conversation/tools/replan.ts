@@ -1,5 +1,10 @@
 import { WORKER_MODES } from "../../decisions/ci-gate";
-import { PLANNING_LABEL, withoutPlannerPlan } from "../../github/parent-issue";
+import {
+	languageInstruction,
+	PLANNING_LABEL,
+	withoutPlannerPlan,
+} from "../../github/parent-issue";
+import type { Locale } from "../../i18n/locale";
 import type { ThreadStore } from "../../questions/store";
 import type {
 	ConversationTool,
@@ -14,6 +19,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { type RequestWords, requestWords } from "./request-messages";
 import { Steps } from "./steps";
 
 /** The input of `replan`, as the model sends it. */
@@ -60,7 +66,8 @@ const MANUAL_LABEL = "manual";
  * failure names the steps done. Calling the tool again then picks up where it stopped (the note is posted again).
  *
  * A re-plan that went through records a `replanned` event for the request, with the status it left and the number
- * of withdrawn manual issues as `detail`.
+ * of withdrawn manual issues as `detail`. In an English thread the comment also asks the planner to write what
+ * the user reads in English (`languageInstruction`).
  *
  * @param deps `links` forgets the withdrawn manual issues (D1's `issue_links`); `events` is where the event is
  *   recorded.
@@ -91,9 +98,10 @@ export function replanTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = requestWords(context.locale);
 			const note = typeof input.note === "string" ? input.note.trim() : "";
 			if (note === "") {
-				throw new ToolError("計画をやり直す理由が空です");
+				throw new ToolError(words.emptyReplanNote);
 			}
 			const actor = await checkRegistered(
 				deps.users,
@@ -105,14 +113,10 @@ export function replanTool(deps: {
 			}
 			const request = deps.store.latestRequest();
 			if (request === null || request.status === "cancelled") {
-				throw new ToolError(
-					"このスレッドには計画し直せる依頼がありません。新しく依頼してください",
-				);
+				throw new ToolError(words.nothingToReplan);
 			}
 			if (request.issueNumber === null) {
-				throw new ToolError(
-					"親 Issue を作っている途中です。少し待ってからやり直してください",
-				);
+				throw new ToolError(words.parentBeingCreated);
 			}
 			const target: Target = {
 				request,
@@ -121,6 +125,7 @@ export function replanTool(deps: {
 				url: issueUrl(request.repo, request.issueNumber),
 				note,
 				login: actor.user.githubLogin,
+				locale: context.locale,
 			};
 			const output =
 				request.status === "filed"
@@ -149,6 +154,8 @@ interface Target {
 	note: string;
 	/** The GitHub login of who asked for it. */
 	login: string;
+	/** The thread's language. */
+	locale: Locale;
 }
 
 type Deps = Parameters<typeof replanTool>[0];
@@ -159,17 +166,18 @@ async function replanUnfiled(
 	status: "planning" | "waiting",
 ): Promise<ReplanOutput> {
 	const { request } = target;
+	const words = requestWords(target.locale);
 	if (
 		status === "waiting" &&
 		!deps.store.transition(request.id, "waiting", "planning")
 	) {
-		throw changedMeanwhile();
+		throw new ToolError(words.changedMeanwhile);
 	}
-	const steps = new Steps();
+	const steps = new Steps(target.locale);
 	try {
 		const comment = await postAndRestart(deps.github, steps, target, false);
 		return {
-			reply: `計画し直しています: ${target.url}`,
+			reply: words.replanning(target.url, []),
 			issue_url: target.url,
 			comment_url: comment.url,
 			previous_status: status,
@@ -181,20 +189,21 @@ async function replanUnfiled(
 		}
 		throw steps.failed(
 			error,
-			`親 Issue ${target.url} の計画のやり直しは途中で止まりました`,
+			words.replanStopped(target.url),
 			status === "waiting"
-				? "依頼は回答待ちのままです。もう一度やり直しを頼んでください"
-				: "依頼は計画中のままです。もう一度やり直しを頼んでください",
+				? words.replanStillWaiting
+				: words.replanStillPlanning,
 		);
 	}
 }
 
 async function replanFiled(deps: Deps, target: Target): Promise<ReplanOutput> {
 	const { request, repo, issue } = target;
+	const words = requestWords(target.locale);
 	if (!deps.store.transition(request.id, "filed", "planning")) {
-		throw changedMeanwhile();
+		throw new ToolError(words.changedMeanwhile);
 	}
-	const steps = new Steps();
+	const steps = new Steps(target.locale);
 	const restore = () => deps.store.transition(request.id, "planning", "filed");
 	let parent: IssueState;
 	let children: SubIssue[];
@@ -205,11 +214,11 @@ async function replanFiled(deps: Deps, target: Target): Promise<ReplanOutput> {
 		restore();
 		throw steps.failed(
 			error,
-			`親 Issue ${target.url} の状態を読めなかったため、計画をやり直していません`,
-			"依頼は起票済みのままです",
+			words.replanParentUnread(target.url),
+			words.stillFiled,
 		);
 	}
-	const refusal = filedRefusal(parent, children, repo);
+	const refusal = filedRefusal(words, parent, children, repo);
 	if (refusal !== null) {
 		restore();
 		throw new ToolError(refusal);
@@ -224,7 +233,7 @@ async function replanFiled(deps: Deps, target: Target): Promise<ReplanOutput> {
 				issueNumber: child.number,
 			});
 			if (child.state === "open") {
-				await steps.run(`manual の ${name} を閉じた`, () =>
+				await steps.run(words.closedManual(name), () =>
 					deps.github.closeIssue({
 						repo: child.repo,
 						issue: child.number,
@@ -232,23 +241,20 @@ async function replanFiled(deps: Deps, target: Target): Promise<ReplanOutput> {
 					}),
 				);
 			}
-			await steps.run(`${name} を sub-issue から外した`, () =>
+			await steps.run(words.detachedSubIssue(name), () =>
 				deps.github.removeSubIssue({ repo, issue, subIssue: child }),
 			);
 			detached.push(name);
 		}
 		const body = withoutPlannerPlan(parent.body);
 		if (body !== parent.body) {
-			await steps.run("親 Issue の本文から計画の節を消した", () =>
+			await steps.run(words.removedPlan, () =>
 				deps.github.updateIssueBody({ repo, issue, body }),
 			);
 		}
 		const comment = await postAndRestart(deps.github, steps, target, true);
 		return {
-			reply:
-				detached.length === 0
-					? `計画し直しています: ${target.url}`
-					: `計画し直しています: ${target.url}\n取り下げた manual の Issue: ${detached.join("、")}`,
+			reply: words.replanning(target.url, detached),
 			issue_url: target.url,
 			comment_url: comment.url,
 			previous_status: "filed",
@@ -258,41 +264,39 @@ async function replanFiled(deps: Deps, target: Target): Promise<ReplanOutput> {
 		restore();
 		throw steps.failed(
 			error,
-			`親 Issue ${target.url} の計画のやり直しは途中で止まりました`,
-			"依頼は起票済みのままです。もう一度やり直しを頼むと、残りの操作から続けます",
+			words.replanStopped(target.url),
+			words.stillFiledResume,
 		);
 	}
 }
 
 /**
- * Returns why a filed request cannot be planned again, or `null` if it can: the parent is closed, carries an
- * issue-worker label, or has a sub-issue that is not manual. Work on those may be under way, which the agent
- * does not undo.
+ * Returns why a filed request cannot be planned again, in `words`' language, or `null` if it can: the parent is
+ * closed, carries an issue-worker label, or has a sub-issue that is not manual. Work on those may be under way,
+ * which the agent does not undo.
  */
 function filedRefusal(
+	words: RequestWords,
 	parent: IssueState,
 	children: readonly SubIssue[],
 	repo: RepoName,
 ): string | null {
-	const next =
-		"この依頼の計画はやり直せません。やり直したい内容は、新しいスレッドで依頼し直してください";
 	if (parent.state === "closed") {
-		return `親 Issue ${parent.url} は閉じています。${next}`;
+		return words.replanParentClosed(parent.url);
 	}
 	const workerLabels = parent.labels.filter((label) =>
 		WORKER_MODES.some((mode) => sameName(mode, label)),
 	);
 	if (workerLabels.length > 0) {
-		return `親 Issue に issue-worker のラベル（${workerLabels.join("、")}）が付いていて、作業が始まっている可能性があります。${next}`;
+		return words.replanWorkerLabels(workerLabels);
 	}
 	const others = children.filter(
 		(child) => !child.labels.some((label) => sameName(label, MANUAL_LABEL)),
 	);
 	if (others.length > 0) {
-		const names = others.map((child) =>
-			issueName(child.repo, child.number, repo),
+		return words.replanNonManualChildren(
+			others.map((child) => issueName(child.repo, child.number, repo)),
 		);
-		return `起票済みの子 Issue に manual 以外のもの（${names.join("、")}）があり、作業が始まっている可能性があります。${next}`;
 	}
 	return null;
 }
@@ -304,7 +308,8 @@ async function postAndRestart(
 	fromScratch: boolean,
 ): Promise<{ url: string }> {
 	const { repo, issue } = target;
-	const comment = await steps.run("親 Issue にコメントした", () =>
+	const words = requestWords(target.locale);
+	const comment = await steps.run(words.commentedOnParent, () =>
 		github.commentOnIssue({
 			repo,
 			issue,
@@ -312,14 +317,15 @@ async function postAndRestart(
 				note: target.note,
 				requestedBy: target.login,
 				fromScratch,
+				locale: target.locale,
 			}),
 		}),
 	);
 	// The planner starts on the `labeled` event, so the label is put on again even when it is still there.
-	await steps.run(`${PLANNING_LABEL} を外した`, () =>
+	await steps.run(words.removedLabel(PLANNING_LABEL), () =>
 		github.removeLabel({ repo, issue, label: PLANNING_LABEL }),
 	);
-	await steps.run(`${PLANNING_LABEL} を付け直した`, () =>
+	await steps.run(words.putLabelBack(PLANNING_LABEL), () =>
 		github.addLabels({ repo, issue, labels: [PLANNING_LABEL] }),
 	);
 	return comment;
@@ -333,12 +339,14 @@ export const REPLAN_HEADING = "## 計画のやり直し";
  *
  * @param input `note` is the reason and what to change, quoted as written; `requestedBy` the GitHub login of
  *   who asked, written without `@` so that they are not notified; `fromScratch` adds that the filed plan was
- *   withdrawn and must not be reused.
+ *   withdrawn and must not be reused; `locale` the thread's language, which adds `languageInstruction` for
+ *   English.
  */
 export function replanComment(input: {
 	note: string;
 	requestedBy: string;
 	fromScratch: boolean;
+	locale: Locale;
 }): string {
 	const lines = [
 		REPLAN_HEADING,
@@ -350,6 +358,7 @@ export function replanComment(input: {
 			"起票済みの計画（manual の Issue と、本文に書かれていた計画）は取り消しました。前回の計画は使わず、最初から調べ直してください。",
 		);
 	}
+	lines.push(...languageInstruction(input.locale));
 	lines.push(
 		"",
 		input.note
@@ -362,12 +371,6 @@ export function replanComment(input: {
 		"",
 	);
 	return lines.join("\n");
-}
-
-function changedMeanwhile(): ToolError {
-	return new ToolError(
-		"依頼の状態が変わったところでした。スレッドの状態を確かめて、もう一度お願いします",
-	);
 }
 
 // GitHub treats label and repo names case-insensitively.

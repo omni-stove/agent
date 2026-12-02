@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GitHubError } from "../../github/errors";
+import type { Locale } from "../../i18n/locale";
 import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../../questions/store";
 import {
@@ -145,8 +146,8 @@ function setup(options: { children: boolean }) {
 		users: fakeUsers(),
 		events: metrics.eventLog,
 	};
-	const context = (user = alice) =>
-		({ threadId: "slack:C1:1.0", user }) as unknown as ToolContext;
+	const context = (user = alice, locale: Locale = "ja") =>
+		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
 	const writes = () => fake.calls.filter((call) => WRITES.has(call.method));
 	return {
 		...fake,
@@ -245,7 +246,7 @@ describe("read_tree", () => {
 			runs: { activeOn: async () => [] },
 		});
 		const error = await refused(
-			tool.run({}, { user: alice } as unknown as ToolContext),
+			tool.run({}, { user: alice, locale: "ja" } as unknown as ToolContext),
 		);
 		expect(error.message).toBe("このスレッドには起票した依頼がありません");
 		expect(fake.calls).toEqual([]);
@@ -256,6 +257,53 @@ describe("read_tree", () => {
 		const error = await refused(readTree.run({}, context(mallory)));
 		expect(error.message).toBe(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
+	});
+
+	it("英語のスレッドでは一覧を英語で書く", async () => {
+		const { readTree, context, issues } = setup({ children: true });
+		const titles: [number, string][] = [
+			[43, "Build the settings page"],
+			[44, "Send the notices"],
+			[45, "Check it in production"],
+			[46, "Delete old notices"],
+		];
+		for (const [number, title] of titles) {
+			const issue = issues.get(`${REPO}#${number}`);
+			if (issue !== undefined) {
+				issue.title = title;
+			}
+		}
+		const output = await readTree.run({}, context(alice, "en"));
+		expect(output.reply).toBe(
+			[
+				"Request omni-stove/agent#42 (filed)",
+				"- parent #42: open",
+				"- #43 Build the settings page: open / label implementation / issue-worker running (https://github.com/omni-stove/agent/actions/runs/900)",
+				"- #44 Send the notices: open / waiting for #43",
+				"- #46 Delete old notices: closed (completed) / label bug",
+				"",
+				"Your turn:",
+				"- #45 Check it in production: open / label manual / waiting for #43, #44",
+			].join("\n"),
+		);
+	});
+
+	it("英語のスレッドでは起動待ちと「あなたの番: なし」も英語で書く", async () => {
+		const empty = setup({ children: true });
+		empty.subIssues.set(`${REPO}#42`, [{ repo: REPO, number: 43 }]);
+		const output = await empty.readTree.run({}, empty.context(alice, "en"));
+		expect(output.reply.split("\n").slice(-2)).toEqual(["", "Your turn: none"]);
+
+		const single = setup({ children: false });
+		single.active.push(runOn(42, "expected"));
+		expect(
+			(await single.readTree.run({}, single.context(alice, "en"))).reply,
+		).toBe(
+			[
+				"Request omni-stove/agent#42 (filed)",
+				"- parent #42: open / label implementation / issue-worker waiting to start",
+			].join("\n"),
+		);
 	});
 });
 
@@ -485,6 +533,78 @@ describe("retry", () => {
 			);
 			expect(error.message).toBe("このスレッドには起票した依頼がありません");
 			expect(writes()).toEqual([]);
+		});
+	});
+
+	describe("英語のスレッド", () => {
+		it("返事を英語で書き、GitHub に書く指示のコメントは日本語のまま", async () => {
+			const { retry, context, writes, active } = setup({ children: true });
+			active.length = 0;
+			const output = await retry.run(
+				{ issue_number: 43, instruction: "Read the settings again" },
+				context(alice, "en"),
+			);
+			expect(output.reply).toBe(
+				"Running the worker on #43 again with the instruction (implementation): https://github.com/omni-stove/agent/issues/43",
+			);
+			expect(writes()[0]?.input).toMatchObject({
+				body: expect.stringContaining("次の指示を前提に続けてください。"),
+			});
+		});
+
+		it.each([
+			[
+				43,
+				"issue-worker is running on #43 (https://github.com/omni-stove/agent/actions/runs/900). Retry once it finishes",
+			],
+			[
+				46,
+				"#46 is closed, so it cannot be retried. To retry it, reopen the issue on GitHub first, then ask",
+			],
+			[
+				44,
+				"#44 is waiting for #43, so it has no worker label yet. It starts on its own once those close",
+			],
+			[
+				45,
+				"#45 is a manual issue for you to do, which the worker cannot run on",
+			],
+			[
+				42,
+				"#42 is the parent issue, and the worker runs on its child issues. Say which child issue to retry",
+			],
+			[
+				99,
+				"#99 is not an issue of this thread's request (#42), so it cannot be retried",
+			],
+		])("#%i は英語の理由で断る", async (issueNumber, reason) => {
+			const { retry, context, writes } = setup({ children: true });
+			const error = await refused(
+				retry.run(
+					{ issue_number: issueNumber, instruction: null },
+					context(alice, "en"),
+				),
+			);
+			expect(error.message).toBe(reason);
+			expect(writes()).toEqual([]);
+		});
+
+		it("ラベルを付け直せなければ、手で付けるよう英語で書く", async () => {
+			const { retry, context, failAddLabels } = setup({ children: false });
+			failAddLabels.push(
+				new GitHubError(
+					"add the label implementation to #42",
+					"Failed to add the label implementation to #42: GitHub had an error on its side (502). Try again later",
+					502,
+					"POST → 502",
+				),
+			);
+			const error = await refused(
+				retry.run({ issue_number: 42, instruction: null }, context(alice, "en")),
+			);
+			expect(error.message).toBe(
+				"Removed the label implementation from #42 but could not put it back, so the worker is not running. Add implementation to #42 on GitHub (Failed to add the label implementation to #42: GitHub had an error on its side (502). Try again later)",
+			);
 		});
 	});
 

@@ -8,6 +8,7 @@ import {
 	generateAppKey,
 } from "./fake-github.test-helper";
 import {
+	ENGLISH_THREAD_INSTRUCTION,
 	openParentIssue,
 	PLANNER_PLAN_MARKER,
 	PLANNING_LABEL,
@@ -205,6 +206,126 @@ describe("GitHubClient", () => {
 		const network = await caught(offline.createIssue(input));
 		expect(network.status).toBeNull();
 		expect(network.reason).toMatch(/GitHub に接続できませんでした/);
+	});
+
+	describe("英語のスレッドの client", () => {
+		const input = {
+			repo: "acme/app",
+			title: "t",
+			body: "b",
+			labels: [],
+		} as const;
+
+		it("操作の名前も含めて理由を英語で書く", async () => {
+			const { client } = setup({
+				"POST /repos/acme/app/issues": [
+					{
+						status: 403,
+						body: { message: "API rate limit exceeded" },
+						headers: { "retry-after": "90" },
+					},
+					{ status: 502, body: null },
+				],
+				"POST /repos/acme/app/issues/3/labels": {
+					status: 401,
+					body: { message: "Bad credentials" },
+				},
+			});
+			const english = client.withLocale(() => "en");
+			expect((await caught(english.createIssue(input))).reason).toBe(
+				"Failed to create the issue: GitHub's API rate limit was reached. Try again in about 2 minutes (GitHub: API rate limit exceeded)",
+			);
+			const outage = await caught(english.createIssue(input));
+			expect(outage.operation).toBe("create the issue");
+			expect(outage.reason).toBe(
+				"Failed to create the issue: GitHub had an error on its side (502). Try again later",
+			);
+			expect(
+				(
+					await caught(
+						english.addLabels({ repo: "acme/app", issue: 3, labels: ["a"] }),
+					)
+				).reason,
+			).toBe(
+				"Failed to add the label a to #3: GitHub did not accept the agent's GitHub App. Check the App ID and private key settings (GitHub: Bad credentials)",
+			);
+		});
+
+		it("理由の時刻は ISO 8601 のまま書き、接続できなければそう書く", async () => {
+			const { client } = setup({
+				"POST /repos/acme/app/issues": {
+					status: 429,
+					body: {},
+					headers: {
+						"x-ratelimit-reset": String(
+							Date.parse("2026-11-30T01:00:00Z") / 1000,
+						),
+					},
+				},
+			});
+			expect(
+				(await caught(client.withLocale(() => "en").createIssue(input))).reason,
+			).toBe(
+				"Failed to create the issue: GitHub's API rate limit was reached. Try again after 2026-11-30T01:00:00.000Z",
+			);
+			const offline = new GitHubClient({
+				appId: "12345",
+				privateKey,
+				apiUrl: API_URL,
+				fetch: async () => {
+					throw new TypeError("fetch failed");
+				},
+				locale: () => "en",
+			});
+			expect((await caught(offline.createIssue(input))).reason).toBe(
+				"Failed to create the issue: Could not reach GitHub. Try again later",
+			);
+		});
+
+		it("client が見つけた失敗とやめた理由も英語で書く", async () => {
+			const { client } = setup({
+				"GET /repos/acme/agent/pulls/7": {
+					status: 200,
+					body: {
+						state: "closed",
+						head: { repo: { full_name: "acme/agent" } },
+						base: { repo: { default_branch: "trunk" } },
+					},
+				},
+			});
+			const english = client.withLocale(() => "en");
+			expect(
+				(
+					await caught(
+						english.requestFix({ repo: "acme/agent", pull: 7, request: "x" }),
+					)
+				).reason,
+			).toBe("Did not request a fix of PR #7: The PR is closed");
+			expect(
+				(
+					await caught(
+						english.getWorkflowRun({ repo: "acme/agent", runId: "../x" }),
+					)
+				).reason,
+			).toBe("Failed to read the state of run ../x: The run ID is not a number");
+		});
+
+		it("同じ失敗を、別の言語でも作り直せる", async () => {
+			const { client } = setup({
+				"POST /repos/acme/app/issues": { status: 502, body: null },
+			});
+			const error = await caught(client.createIssue(input));
+			expect(error.inLocale("ja")).toBe(error);
+			const english = error.inLocale("en");
+			expect(english).toBeInstanceOf(GitHubError);
+			expect(english).toMatchObject({
+				operation: "create the issue",
+				reason:
+					"Failed to create the issue: GitHub had an error on its side (502). Try again later",
+				status: 502,
+				message: error.message,
+			});
+		});
 	});
 
 	describe("requestFix", () => {
@@ -1379,6 +1500,7 @@ describe("openParentIssue / replan", () => {
 				title: "通知を減らす",
 				request: "  通知が多すぎるので減らしたい\n",
 				threadUrl: "https://example.slack.com/archives/C1/p1",
+				locale: "ja",
 			}),
 		).resolves.toMatchObject({ number: 12 });
 		expect(apiRequests()[0].body).toEqual({
@@ -1386,6 +1508,29 @@ describe("openParentIssue / replan", () => {
 			body: "通知が多すぎるので減らしたい\n\n---\n\n依頼のスレッド: https://example.slack.com/archives/C1/p1\n",
 			labels: [PLANNING_LABEL],
 		});
+	});
+
+	it("英語のスレッドの依頼では、英語で書くよう求める一文をスレッドへのリンクの後に足す", async () => {
+		const { client, apiRequests } = setup({
+			"POST /repos/acme/app/issues": {
+				status: 201,
+				body: { number: 12, html_url: "https://github.com/acme/app/issues/12" },
+			},
+		});
+		await openParentIssue(client, {
+			repo: "acme/app",
+			title: "Fewer notices",
+			request: "There are too many notices",
+			threadUrl: "https://example.slack.com/archives/C1/p1",
+			locale: "en",
+		});
+		const { body } = apiRequests()[0].body as { body: string };
+		expect(body).toBe(
+			`There are too many notices\n\n---\n\n依頼のスレッド: https://example.slack.com/archives/C1/p1\n\n${ENGLISH_THREAD_INSTRUCTION}\n`,
+		);
+		expect(withoutPlannerPlan(`${body}\n${PLANNER_PLAN_MARKER}\n## 計画\n`)).toBe(
+			body,
+		);
 	});
 
 	it("回答をコメントしてから planning を外して付け直す", async () => {

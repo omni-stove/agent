@@ -1,5 +1,6 @@
+import type { Locale } from "../i18n/locale";
 import type { RepoName } from "../types";
-import { GitHubError } from "./errors";
+import { GitHubError, gitHubError, inLocale } from "./errors";
 import { type Fetch, sendGitHubRequest } from "./http";
 
 /**
@@ -116,10 +117,20 @@ export class InstallationTokens {
 	/**
 	 * Returns a token that can act on `repo`.
 	 *
+	 * @param locale The language of the reason of a failure.
 	 * @throws {GitHubError} If the App is not installed on the repo or GitHub refuses the token.
 	 */
-	async tokenFor(repo: RepoName): Promise<string> {
-		const installation = await this.#installationFor(repo);
+	async tokenFor(repo: RepoName, locale: Locale): Promise<string> {
+		try {
+			return await this.#tokenFor(repo, locale);
+		} catch (error) {
+			// The request may have been started by a caller of another language and shared with this one.
+			throw inLocale(error, locale);
+		}
+	}
+
+	async #tokenFor(repo: RepoName, locale: Locale): Promise<string> {
+		const installation = await this.#installationFor(repo, locale);
 		const cached = this.#tokens.get(installation);
 		if (cached !== undefined) {
 			// A failed request is dropped from the cache as it fails, so its error goes to the callers that shared
@@ -133,10 +144,10 @@ export class InstallationTokens {
 			}
 			// Another caller may already have replaced the expired entry while this one was waiting.
 			if (this.#tokens.get(installation) !== cached) {
-				return this.tokenFor(repo);
+				return this.#tokenFor(repo, locale);
 			}
 		}
-		const fresh = this.#createToken(installation);
+		const fresh = this.#createToken(installation, locale);
 		this.#tokens.set(installation, fresh);
 		fresh.catch((error) => {
 			if (this.#tokens.get(installation) === fresh) {
@@ -176,13 +187,14 @@ export class InstallationTokens {
 	 * Returns a JWT of the App itself, for the endpoints that act as the App rather than an installation
 	 * (`GET /app`). It lives 9 minutes; ask again rather than keeping it.
 	 *
+	 * @param locale The language of the reason of a failure.
 	 * @throws {GitHubError} If `AGENT_GH_APP_PRIVATE_KEY` is not a usable key.
 	 */
-	appJwt(): Promise<string> {
-		return this.#jwt();
+	appJwt(locale: Locale): Promise<string> {
+		return this.#jwt(locale);
 	}
 
-	#installationFor(repo: RepoName): Promise<number> {
+	#installationFor(repo: RepoName, locale: Locale): Promise<number> {
 		const key = ownerKey(repo);
 		const cached = this.#installations.get(key);
 		if (cached !== undefined) {
@@ -191,10 +203,11 @@ export class InstallationTokens {
 		const lookup = (async () => {
 			const response = await sendGitHubRequest(this.#fetch, {
 				apiUrl: this.#apiUrl,
-				operation: `${repo} の GitHub App のインストールの確認`,
+				operation: (words) => words.checkInstallation(repo),
+				locale,
 				method: "GET",
 				path: `/repos/${repoPath(repo)}/installation`,
-				authorization: `Bearer ${await this.#jwt()}`,
+				authorization: `Bearer ${await this.#jwt(locale)}`,
 			});
 			const { id } = (await response.json()) as { id: number };
 			return id;
@@ -208,13 +221,17 @@ export class InstallationTokens {
 		return lookup;
 	}
 
-	async #createToken(installation: number): Promise<CachedToken> {
+	async #createToken(
+		installation: number,
+		locale: Locale,
+	): Promise<CachedToken> {
 		const response = await sendGitHubRequest(this.#fetch, {
 			apiUrl: this.#apiUrl,
-			operation: "GitHub App のトークンの取得",
+			operation: (words) => words.createToken,
+			locale,
 			method: "POST",
 			path: `/app/installations/${installation}/access_tokens`,
-			authorization: `Bearer ${await this.#jwt()}`,
+			authorization: `Bearer ${await this.#jwt(locale)}`,
 		});
 		const body = (await response.json()) as {
 			token: string;
@@ -222,17 +239,21 @@ export class InstallationTokens {
 		};
 		const expiresAt = Date.parse(body.expires_at);
 		if (typeof body.token !== "string" || Number.isNaN(expiresAt)) {
-			throw new GitHubError(
-				"GitHub App のトークンの取得",
-				"GitHub App のトークンの取得に失敗しました: GitHub の応答の形が想定と違いました",
-				response.status,
-				`POST /app/installations/${installation}/access_tokens returned no token or expires_at`,
+			throw gitHubError(
+				{
+					operation: (words) => words.createToken,
+					reason: (words, operation) =>
+						words.failed(operation, words.unexpectedTokenAnswer),
+					status: response.status,
+					message: `POST /app/installations/${installation}/access_tokens returned no token or expires_at`,
+				},
+				locale,
 			);
 		}
 		return { token: body.token, expiresAt };
 	}
 
-	async #jwt(): Promise<string> {
+	async #jwt(locale: Locale): Promise<string> {
 		if (this.#key === undefined) {
 			this.#key = importAppPrivateKey(this.#privateKey);
 			this.#key.catch(() => {
@@ -243,12 +264,16 @@ export class InstallationTokens {
 		try {
 			key = await this.#key;
 		} catch (cause) {
-			throw new GitHubError(
-				"GitHub App の認証",
-				"GitHub App の認証に失敗しました: AGENT_GH_APP_PRIVATE_KEY を秘密鍵として読めませんでした",
-				null,
-				cause instanceof Error ? cause.message : String(cause),
-				{ cause },
+			throw gitHubError(
+				{
+					operation: (words) => words.authenticate,
+					reason: (words, operation) =>
+						words.failed(operation, words.unreadableKey),
+					status: null,
+					message: cause instanceof Error ? cause.message : String(cause),
+					cause,
+				},
+				locale,
 			);
 		}
 		return createAppJwt(this.#appId, key, Math.floor(this.#now() / 1000));

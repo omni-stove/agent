@@ -1,3 +1,6 @@
+import type { Locale } from "../i18n/locale";
+import { type GitHubWords, githubWords, type RateLimitWait } from "./messages";
+
 /**
  * A failed GitHub operation, carrying a reason that can be posted to the chat thread as is.
  *
@@ -8,24 +11,87 @@
 export class GitHubError extends Error {
 	override readonly name = "GitHubError";
 
+	readonly #inLocale: ((locale: Locale) => GitHubError) | undefined;
+
 	/**
-	 * @param operation What was being done, in Japanese (`Issue の作成`), as it appears in {@link reason}.
-	 * @param reason The Japanese sentence for the thread: what failed and, where known, why.
+	 * @param operation What was being done, as it appears in {@link reason} (`Issue の作成`).
+	 * @param reason The sentence for the thread, in its language: what failed and, where known, why.
 	 * @param status GitHub's HTTP status, or `null` if no response came back (network error, or the request was
 	 *   not sent because its input could not be put into a URL). For a GraphQL error, which GitHub answers with
 	 *   200, it is the status of the matching REST error (404 for `NOT_FOUND`, 403 for `FORBIDDEN`, 429 for
 	 *   `RATE_LIMITED`), and otherwise the status GitHub answered with.
 	 * @param message The endpoint and GitHub's response, for logs.
+	 * @param options `inLocale` builds the same error in another language, for {@link GitHubError.inLocale}; an
+	 *   error built with {@link gitHubError} has it.
 	 */
 	constructor(
 		readonly operation: string,
 		readonly reason: string,
 		readonly status: number | null,
 		message: string,
-		options?: { cause?: unknown },
+		options?: {
+			cause?: unknown;
+			inLocale?: (locale: Locale) => GitHubError;
+		},
 	) {
-		super(message, options);
+		super(
+			message,
+			options !== undefined && "cause" in options
+				? { cause: options.cause }
+				: undefined,
+		);
+		this.#inLocale = options?.inLocale;
 	}
+
+	/**
+	 * Returns this error with its operation and reason in `locale`. Use it where one failure is handed to callers
+	 * of several languages (a request shared by concurrent callers); an error that cannot be rebuilt is returned
+	 * as is.
+	 */
+	inLocale(locale: Locale): GitHubError {
+		return this.#inLocale?.(locale) ?? this;
+	}
+}
+
+/** What a GitHub request was doing, as one of the phrases of {@link GitHubWords}. */
+export type Operation = (words: GitHubWords) => string;
+
+/**
+ * Builds a {@link GitHubError} whose operation and reason are written in `locale`, and that can be rebuilt in
+ * another language with {@link GitHubError.inLocale}.
+ *
+ * @param input `reason` writes the reason from the language's words and the operation already written in it,
+ *   usually `words.failed(operation, why)`.
+ */
+export function gitHubError(
+	input: {
+		operation: Operation;
+		reason: (words: GitHubWords, operation: string) => string;
+		status: number | null;
+		message: string;
+		cause?: unknown;
+	},
+	locale: Locale,
+): GitHubError {
+	const words = githubWords(locale);
+	const operation = input.operation(words);
+	const error: GitHubError = new GitHubError(
+		operation,
+		input.reason(words, operation),
+		input.status,
+		input.message,
+		{
+			...("cause" in input ? { cause: input.cause } : {}),
+			inLocale: (other) =>
+				other === locale ? error : gitHubError(input, other),
+		},
+	);
+	return error;
+}
+
+/** Re-throws `error` in `locale` if it is a {@link GitHubError}, and as is otherwise. */
+export function inLocale(error: unknown, locale: Locale): unknown {
+	return error instanceof GitHubError ? error.inLocale(locale) : error;
 }
 
 /** The body GitHub's REST API returns with an error status. */
@@ -37,14 +103,16 @@ interface GitHubErrorBody {
 /**
  * Builds the {@link GitHubError} for an error response.
  *
- * @param operation What was being done, in Japanese.
+ * @param operation What was being done.
  * @param request The method and path, for the log message.
  * @param response GitHub's response; its body is read here.
+ * @param locale The language of the reason.
  */
 export async function errorFromResponse(
-	operation: string,
+	operation: Operation,
 	request: string,
 	response: Response,
+	locale: Locale,
 ): Promise<GitHubError> {
 	const text = await response.text().catch(() => "");
 	let body: GitHubErrorBody = {};
@@ -60,11 +128,16 @@ export async function errorFromResponse(
 			: text !== ""
 				? `: ${text.slice(0, 500)}`
 				: "";
-	return new GitHubError(
-		operation,
-		`${operation}に失敗しました: ${describe(response.status, response.headers, detail)}`,
-		response.status,
-		`${request} → ${response.status}${logged}`,
+	const { status, headers } = response;
+	return gitHubError(
+		{
+			operation,
+			reason: (words, name) =>
+				words.failed(name, describe(words, status, headers, detail)),
+			status,
+			message: `${request} → ${status}${logged}`,
+		},
+		locale,
 	);
 }
 
@@ -77,16 +150,18 @@ export interface GraphQLError {
 /**
  * Builds the {@link GitHubError} for a GraphQL response that carries `errors`.
  *
- * @param operation What was being done, in Japanese.
+ * @param operation What was being done.
  * @param request The method and path, for the log message.
  * @param response GitHub's response; only its status and headers are read.
  * @param errors The response's `errors`.
+ * @param locale The language of the reason.
  */
 export function errorFromGraphQL(
-	operation: string,
+	operation: Operation,
 	request: string,
 	response: Response,
 	errors: readonly GraphQLError[],
+	locale: Locale,
 ): GitHubError {
 	const types = new Set(errors.map((error) => error.type));
 	const status = types.has("RATE_LIMITED")
@@ -100,26 +175,35 @@ export function errorFromGraphQL(
 		.map((error) => error.message ?? error.type ?? "")
 		.filter((message) => message !== "")
 		.join(" / ");
-	return new GitHubError(
-		operation,
-		`${operation}に失敗しました: ${describe(status, response.headers, detail)}`,
-		status,
-		`${request} → ${response.status}: ${detail}`,
+	const { headers } = response;
+	return gitHubError(
+		{
+			operation,
+			reason: (words, name) =>
+				words.failed(name, describe(words, status, headers, detail)),
+			status,
+			message: `${request} → ${response.status}: ${detail}`,
+		},
+		locale,
 	);
 }
 
-/** Builds the {@link GitHubError} for a request that got no response. */
+/** Builds the {@link GitHubError} for a request that got no response, with its reason in `locale`. */
 export function errorFromNetwork(
-	operation: string,
+	operation: Operation,
 	request: string,
 	cause: unknown,
+	locale: Locale,
 ): GitHubError {
-	return new GitHubError(
-		operation,
-		`${operation}に失敗しました: GitHub に接続できませんでした。しばらくしてからやり直してください`,
-		null,
-		`${request} → ${cause instanceof Error ? cause.message : String(cause)}`,
-		{ cause },
+	return gitHubError(
+		{
+			operation,
+			reason: (words, name) => words.failed(name, words.unreachable),
+			status: null,
+			message: `${request} → ${cause instanceof Error ? cause.message : String(cause)}`,
+			cause,
+		},
+		locale,
 	);
 }
 
@@ -135,44 +219,49 @@ function githubMessage(body: GitHubErrorBody): string {
 	return [body.message, ...details].filter(Boolean).join(" / ");
 }
 
-function describe(status: number, headers: Headers, detail: string): string {
-	const suffix = detail === "" ? "" : `（GitHub: ${detail}）`;
+function describe(
+	words: GitHubWords,
+	status: number,
+	headers: Headers,
+	detail: string,
+): string {
+	const suffix = detail === "" ? "" : words.githubSays(detail);
 	if (
 		status === 429 ||
 		(status === 403 &&
 			(headers.get("x-ratelimit-remaining") === "0" ||
 				headers.has("retry-after")))
 	) {
-		return `GitHub の API の利用上限に達しました。${resetHint(headers)}やり直してください${suffix}`;
+		return `${words.rateLimited(rateLimitWait(headers))}${suffix}`;
 	}
 	switch (status) {
 		case 401:
-			return `agent の GitHub App の認証が通りませんでした。App ID と秘密鍵の設定を確かめてください${suffix}`;
+			return `${words.unauthorized}${suffix}`;
 		case 403:
-			return `agent の GitHub App にこの操作の権限がありません${suffix}`;
+			return `${words.forbidden}${suffix}`;
 		case 404:
-			return `repo・Issue・ブランチのいずれかが見つからないか、agent の GitHub App がその repo にインストールされていません${suffix}`;
+			return `${words.notFound}${suffix}`;
 		case 409:
-			return `repo の状態と食い違いました（空の repo や、同時に行われた変更など）${suffix}`;
+			return `${words.conflict}${suffix}`;
 		case 410:
-			return `repo で Issue が無効になっています${suffix}`;
+			return `${words.issuesDisabled}${suffix}`;
 		case 422:
-			return `GitHub が内容を受け付けませんでした${suffix}`;
+			return `${words.unprocessable}${suffix}`;
 		default:
 			return status >= 500
-				? `GitHub 側でエラーが起きました（${status}）。しばらくしてからやり直してください${suffix}`
-				: `GitHub がエラーを返しました（${status}）${suffix}`;
+				? `${words.serverError(status)}${suffix}`
+				: `${words.otherError(status)}${suffix}`;
 	}
 }
 
-function resetHint(headers: Headers): string {
+function rateLimitWait(headers: Headers): RateLimitWait {
 	const retryAfter = Number(headers.get("retry-after"));
 	if (Number.isFinite(retryAfter) && retryAfter > 0) {
-		return `${Math.ceil(retryAfter / 60)} 分ほど待ってから`;
+		return { minutes: Math.ceil(retryAfter / 60) };
 	}
 	const reset = Number(headers.get("x-ratelimit-reset"));
 	if (Number.isFinite(reset) && reset > 0) {
-		return `${new Date(reset * 1000).toISOString()} 以降に`;
+		return { after: new Date(reset * 1000).toISOString() };
 	}
-	return "しばらくしてから";
+	return null;
 }

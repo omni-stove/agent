@@ -4,6 +4,7 @@ import { checkRegistered } from "../../users/access";
 import { attachmentSnapshot } from "../attachments";
 import { ToolError } from "../errors";
 import type { ThreadFileDownloader } from "./create-freee-expense";
+import { requestWords } from "./request-messages";
 
 /** The input of `fetch_reference`, as the model sends it. */
 export interface FetchReferenceInput {
@@ -63,8 +64,9 @@ export function fetchReferenceTool(deps: {
 		async run(input, context) {
 			const url = typeof input.url === "string" ? input.url.trim() : "";
 			const file = Number.isInteger(input.file) ? input.file : undefined;
+			const words = requestWords(context.locale);
 			if (url === "" && file === undefined) {
-				throw new ToolError("資料のリンクが空です");
+				throw new ToolError(words.emptyReferenceLink);
 			}
 			const actor = await checkRegistered(
 				deps.users,
@@ -84,9 +86,8 @@ export function fetchReferenceTool(deps: {
 							context.locale,
 						);
 			const stored = await deps.ledger.add(deps.issue, snapshot);
-			const verb = stored.refreshed ? "読み直しました" : "判断材料に足しました";
 			return {
-				reply: `${verb}: ${stored.title}\nplanner は次に計画するときにこの資料を読みます`,
+				reply: words.referenceAdded(stored.title, stored.refreshed),
 				title: stored.title,
 				refreshed: stored.refreshed,
 			};
