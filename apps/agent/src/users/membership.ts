@@ -117,6 +117,7 @@ async function slackMayUse(
 		{ headers: { Authorization: `Bearer ${token}` } },
 	);
 	if (!response.ok) {
+		await response.body?.cancel();
 		throw new MembershipLookupError(
 			`Slack users.info answered HTTP ${response.status}`,
 		);
@@ -160,9 +161,11 @@ async function discordMayUse(
 		{ headers: { Authorization: `Bot ${token}` } },
 	);
 	if (response.status === 404) {
+		await response.body?.cancel();
 		return false;
 	}
 	if (!response.ok) {
+		await response.body?.cancel();
 		throw new MembershipLookupError(
 			`Discord guild member lookup answered HTTP ${response.status}`,
 		);
