@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { SentryProject } from "../types";
 import { type SentryApi, SentryApiError, sentryFailureReason } from "./api";
 
@@ -28,10 +29,12 @@ interface SentryIssueSummary {
  *   (most events first) as links. 「まだ比べられるほど時間がたっていません」 when less than an hour has passed since the merge. When
  *   Sentry is not set up or fails, one sentence saying why the counts could not be compared. Never throws for
  *   Sentry's failures.
+ * @param locale The thread's language, which the Markdown is written in.
  */
 export async function compareErrorsSinceMerge(
 	deps: { api: SentryApi },
 	input: { project: SentryProject; mergedAt: Date; now: Date },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<string> {
 	const { project, mergedAt, now } = input;
 	const length = now.getTime() - mergedAt.getTime();
@@ -76,7 +79,7 @@ export async function compareErrorsSinceMerge(
 		const reason =
 			error.failure === "notFound"
 				? `Sentry に project ${project.org}/${project.project} が見つかりませんでした`
-				: sentryFailureReason(error);
+				: sentryFailureReason(error, locale);
 		return `${UNCOMPARED}（${reason}）。`;
 	}
 }

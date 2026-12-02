@@ -41,6 +41,7 @@ beforeEach(() => {
 const BEFORE_REMINDER_PAUSE = 9;
 const BEFORE_DECISION_ORIGINS = 10;
 const BEFORE_IMAGE_DETAILS = 18;
+const BEFORE_THREAD_LOCALE = 19;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -142,6 +143,38 @@ describe("migrateThreadSchema", () => {
 			{ id: 3, purpose: null, status: "awaiting_details" },
 			{ id: 4, purpose: null, status: "drawing" },
 		]);
+	});
+
+	it("言語を持つ前の版で依頼かやり取りのあるスレッドは日本語になり、空のスレッドは言語が決まっていないまま", () => {
+		const locales = (target: SqlRun) =>
+			target("SELECT locale FROM thread_locale");
+		const withRequest = run;
+		migrateThreadSchema(withRequest, BEFORE_THREAD_LOCALE);
+		withRequest(
+			"INSERT INTO requests (repo, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 'planning', 'slack', 'U1', 0, 0)",
+		);
+		const withExchange = runner(new DatabaseSync(":memory:"));
+		migrateThreadSchema(withExchange, BEFORE_THREAD_LOCALE);
+		withExchange(
+			"INSERT INTO exchanges (role, platform, user_id, text, at) VALUES ('user', 'slack', 'U1', 'hello', 0)",
+		);
+		const empty = runner(new DatabaseSync(":memory:"));
+		migrateThreadSchema(empty, BEFORE_THREAD_LOCALE);
+
+		for (const target of [withRequest, withExchange, empty]) {
+			expect(migrateThreadSchema(target)).toBe(BEFORE_THREAD_LOCALE);
+		}
+
+		expect(locales(withRequest)).toEqual([{ locale: "ja" }]);
+		expect(locales(withExchange)).toEqual([{ locale: "ja" }]);
+		expect(locales(empty)).toEqual([]);
+		expect(() =>
+			empty("INSERT INTO thread_locale (id, locale) VALUES (1, 'fr')"),
+		).toThrow(/CHECK/);
+		empty("INSERT INTO thread_locale (id, locale) VALUES (1, 'en')");
+		expect(() =>
+			empty("INSERT INTO thread_locale (id, locale) VALUES (2, 'ja')"),
+		).toThrow(/CHECK/);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {

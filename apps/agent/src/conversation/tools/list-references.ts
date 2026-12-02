@@ -40,7 +40,11 @@ export function listReferencesTool(deps: {
 			additionalProperties: false,
 		},
 		async run(_input, context) {
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}

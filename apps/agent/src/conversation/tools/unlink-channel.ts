@@ -47,6 +47,7 @@ export function unlinkChannelTool(deps: {
 			const outcome = await requestChannelUnbinding(
 				{ github: deps.github, users: deps.users, now: deps.now },
 				{ actor: context.user, channel: deps.channel },
+				context.locale,
 			);
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);

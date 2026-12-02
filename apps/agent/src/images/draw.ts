@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { GeneratedImagesPost } from "../types";
 import { ImageGenerationError, type ImageGenerator } from "./generators";
 import {
@@ -36,12 +37,15 @@ const EXTENSIONS: Record<string, string> = {
 
 /**
  * Returns the label of `order` as the thread shows it: the purpose's label, the use's when it has none, or
- * 「画像」 without a use.
+ * 「画像」 without a use, in the thread's `locale`.
  */
-export function orderLabel(order: {
-	use: ImageUse | null;
-	purpose: string | null;
-}): string {
+export function orderLabel(
+	order: {
+		use: ImageUse | null;
+		purpose: string | null;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	if (order.use === null) {
 		return "画像";
 	}
@@ -56,6 +60,7 @@ export function orderLabel(order: {
  *
  * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
+ * @param locale The thread's language, which the caption is in.
  * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
  * @throws {ImageGenerationError} When the service refuses or fails, the description cannot be translated, or the
  *   image is over {@link MAX_IMAGE_BYTES}.
@@ -63,6 +68,7 @@ export function orderLabel(order: {
 export async function drawImage(
 	deps: DrawImageDeps,
 	order: ImageOrder,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<GeneratedImagesPost> {
 	const purpose = findPurpose(order.use, order.purpose);
 	const description = await deps.toEnglish(order.description);
@@ -81,7 +87,7 @@ export async function drawImage(
 	const id = (deps.newId ?? (() => crypto.randomUUID()))();
 	return {
 		kind: "images",
-		text: orderLabel(order),
+		text: orderLabel(order, locale),
 		images: [
 			{
 				data: image.data,

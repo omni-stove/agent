@@ -10,6 +10,7 @@ import {
 	SelectOption,
 	TextInput,
 } from "chat";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { Platform } from "../types";
 import { orderLabel } from "./draw";
@@ -71,14 +72,17 @@ export type ImageActionPayload =
  *
  * Button action IDs start with {@link IMAGE_ACTION_PREFIX}; the value is an {@link ImageActionPayload} (read it
  * with {@link parseImageAction}).
+ *
+ * @param locale The thread's language, which the card's own words are in.
  */
 export function imageRequestCard(
 	request: ImageRequestRecord,
 	options: { modal: boolean; uses: readonly ImageUse[] },
+	locale: Locale = DEFAULT_LOCALE,
 ): CardElement {
 	const use = request.use === null ? null : IMAGE_USES[request.use].label;
 	if (request.status !== "awaiting_details") {
-		const label = orderLabel(request);
+		const label = orderLabel(request, locale);
 		const title = {
 			drawing: `${label}を描いています`,
 			drawn: `${label}を描きました`,
@@ -171,11 +175,13 @@ export function opensModals(platform: Platform): boolean {
  * thread and the request, for the submit handler to find them.
  *
  * @param uses The uses to choose from: the request's own, or every use that can be drawn while it has none.
+ * @param locale The thread's language, which the modal's own words are in.
  */
 export function purposeModal(
 	request: ImageRequestRecord,
 	threadId: string,
 	uses: readonly ImageUse[],
+	locale: Locale = DEFAULT_LOCALE,
 ): ModalElement {
 	const options = choices(uses, request.use === null);
 	const initial =

@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale, parseLocale } from "../i18n/locale";
 import type { ChatUser, Env, Platform } from "../types";
 import { parsePlatform } from "../users/registry";
 
@@ -166,11 +167,16 @@ function associatedData(user: ChatUser): Uint8Array {
 	return new TextEncoder().encode(JSON.stringify([user.platform, user.userId]));
 }
 
-/** Who is linking an account (Google or freee), and until when (Unix epoch milliseconds) the flow may finish. */
+/**
+ * Who is linking an account (Google or freee), until when (Unix epoch milliseconds) the flow may finish, and the
+ * language of the thread the link was sent to, which the callback's page is written in.
+ */
 export interface OAuthState {
 	platform: Platform;
 	userId: string;
 	exp: number;
+	/** {@link DEFAULT_LOCALE} for a state signed before states carried it. */
+	locale: Locale;
 }
 
 /** What {@link verifyState} found: the state, or why it is refused. */
@@ -178,16 +184,22 @@ export type VerifiedState =
 	| { ok: true; state: OAuthState }
 	| { ok: false; reason: "invalid" | "expired" };
 
-/** Returns the OAuth `state` for `user`, valid for {@link STATE_LIFETIME_MS} from `now`, as `<payload>.<HMAC>`. */
+/**
+ * Returns the OAuth `state` for `user`, valid for {@link STATE_LIFETIME_MS} from `now`, as `<payload>.<HMAC>`.
+ *
+ * @param locale The language of the thread the link goes to, carried to the callback's page.
+ */
 export async function signState(
 	keys: GoogleKeys,
 	user: ChatUser,
 	now: number,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<string> {
 	const state: OAuthState = {
 		platform: user.platform,
 		userId: user.userId,
 		exp: now + STATE_LIFETIME_MS,
+		locale,
 	};
 	const payload = encodeBase64Url(
 		new TextEncoder().encode(JSON.stringify(state)),
@@ -247,7 +259,7 @@ function parseState(bytes: Uint8Array | null): OAuthState | null {
 	if (typeof value !== "object" || value === null) {
 		return null;
 	}
-	const { platform, userId, exp } = value as Record<string, unknown>;
+	const { platform, userId, exp, locale } = value as Record<string, unknown>;
 	const parsedPlatform =
 		typeof platform === "string" ? parsePlatform(platform) : null;
 	if (
@@ -259,7 +271,12 @@ function parseState(bytes: Uint8Array | null): OAuthState | null {
 	) {
 		return null;
 	}
-	return { platform: parsedPlatform, userId, exp };
+	return {
+		platform: parsedPlatform,
+		userId,
+		exp,
+		locale: parseLocale(locale) ?? DEFAULT_LOCALE,
+	};
 }
 
 /** Encodes bytes as base64url without padding, as used in JWTs and PKCE. */

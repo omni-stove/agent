@@ -1,4 +1,5 @@
 import { classifyGoogleFailure, errorReason } from "../google/api";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	type GoogleAccessTokens,
@@ -72,11 +73,20 @@ export class GoogleReferenceReader implements SourceReader {
 		"Google ドキュメント・スプレッドシート・スライド・ドライブのファイル";
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param deps `fetch` defaults to the global one; tests pass a fake Google API. */
-	constructor(deps: { tokens: GoogleAccessTokens; fetch?: typeof fetch }) {
+	/**
+	 * @param deps `fetch` defaults to the global one; tests pass a fake Google API. `locale` is the language of the
+	 *   reasons it throws; defaults to `ja`.
+	 */
+	constructor(deps: {
+		tokens: GoogleAccessTokens;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#tokens = deps.tokens;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

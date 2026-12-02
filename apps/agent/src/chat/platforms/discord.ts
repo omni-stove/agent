@@ -123,7 +123,7 @@ export const discordPlatform: ChatPlatform = {
 		return `discord:${guildId}:${channelId}`;
 	},
 
-	fileDownloader() {
-		return new DiscordFileDownloader();
+	fileDownloader(_env, locale) {
+		return new DiscordFileDownloader({ locale });
 	},
 };

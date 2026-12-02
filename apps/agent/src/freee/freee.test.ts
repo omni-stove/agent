@@ -555,7 +555,7 @@ describe("D1FreeeCredentials", () => {
 
 describe("connect_freee", () => {
 	function context(user: ChatUser): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [] };
+		return { env, threadId: "slack:C1:1.0", user, files: [], locale: "ja" };
 	}
 
 	it.each([

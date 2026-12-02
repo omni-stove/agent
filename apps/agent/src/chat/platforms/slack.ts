@@ -87,7 +87,10 @@ export const slackPlatform: ChatPlatform = {
 		return `slack:${channelId}:`;
 	},
 
-	fileDownloader(env) {
-		return new SlackFileDownloader({ token: env.SLACK_BOT_TOKEN ?? "" });
+	fileDownloader(env, locale) {
+		return new SlackFileDownloader({
+			token: env.SLACK_BOT_TOKEN ?? "",
+			locale,
+		});
 	},
 };

@@ -9,6 +9,7 @@ import {
 	DocumentWriteError,
 	type NotionPageWriter,
 } from "../documents/types";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	NotionApi,
@@ -204,14 +205,21 @@ interface Serialized {
 export class NotionApiPageWriter implements NotionPageWriter {
 	readonly #token: string;
 	readonly #api: NotionApi;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is `NOTION_TOKEN`; empty or unset, every page is refused as not set up. `fetch`
-	 *   defaults to the global one; tests pass a fake Notion API.
+	 *   defaults to the global one; tests pass a fake Notion API. `locale` is the language of the reasons it
+	 *   throws; defaults to `ja`.
 	 */
-	constructor(deps: { token: string | undefined; fetch?: typeof fetch }) {
+	constructor(deps: {
+		token: string | undefined;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#api = new NotionApi({ token: this.#token, fetch: deps.fetch });
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

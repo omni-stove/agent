@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, RegisteredUser, UserRegistry } from "../types";
 import { isPlatformId, parseGitHubLogin } from "./registry";
 
@@ -19,11 +20,13 @@ export const NOT_REGISTERED_REASON =
  * the repository, its requests or the registrations does anything for them. Whether they may use the agent at all
  * is decided by their membership, checked on receipt.
  *
+ * @param locale The language of the reason.
  * @returns Their registration, or {@link NOT_REGISTERED_REASON}.
  */
 export async function checkRegistered(
 	users: UserRegistry,
 	user: ChatUser,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<Outcome<{ user: RegisteredUser }>> {
 	const registered = await users.find(user);
 	return registered === null
@@ -37,18 +40,20 @@ export async function checkRegistered(
  * login.
  *
  * @param input `githubLogin` as the actor typed it; a leading `@` is allowed.
+ * @param locale The language of the reason.
  * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
  *   registering someone else without being registered, or the login or user ID is not valid.
  */
 export async function registerUser(
 	users: UserRegistry,
 	input: { actor: ChatUser; user: ChatUser; githubLogin: string },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<Outcome<{ user: RegisteredUser; previousLogin: string | null }>> {
 	const self =
 		input.user.platform === input.actor.platform &&
 		input.user.userId === input.actor.userId;
 	if (!self) {
-		const actor = await checkRegistered(users, input.actor);
+		const actor = await checkRegistered(users, input.actor, locale);
 		if (!actor.ok) {
 			return actor;
 		}
@@ -83,14 +88,16 @@ export const NOT_FOUND_REASON = "そのユーザーは登録されていませ�
  * Unregisters `user` on behalf of `actor`, who must be registered and must still be when the registration is
  * removed. Users cannot unregister themselves.
  *
+ * @param locale The language of the reason.
  * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
  *   meanwhile), is the user, the user ID is not valid, or the user is not registered.
  */
 export async function unregisterUser(
 	users: UserRegistry,
 	input: { actor: ChatUser; user: ChatUser },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<Outcome<{ user: RegisteredUser }>> {
-	const actor = await checkRegistered(users, input.actor);
+	const actor = await checkRegistered(users, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}

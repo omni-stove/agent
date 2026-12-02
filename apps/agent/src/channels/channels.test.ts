@@ -12,6 +12,7 @@ import {
 	requestChannelUnbinding,
 	unbindChannel,
 } from "./binding";
+import { channelLocale } from "./locale";
 import {
 	ConfigChannelResolver,
 	parseRepoName,
@@ -115,6 +116,36 @@ describe("validateChannelsConfig", () => {
 			/^channels\[2\] names Sentry project acme\/other for Acme\/App/,
 		);
 	});
+
+	it("locale は対応する言語なら受け、そうでなければ拒む", () => {
+		const binding = { platform: "slack", channelId: "C1", repo: "acme/app" };
+		expect(
+			validateChannelsConfig({ channels: [{ ...binding, locale: "en" }] }),
+		).toEqual({ channels: [{ ...binding, locale: "en" }] });
+		for (const locale of ["fr", "", 1, null]) {
+			expect(() =>
+				validateChannelsConfig({ channels: [{ ...binding, locale }] }),
+			).toThrow(/channels\[0\]\.locale must be one of ja, en/);
+		}
+	});
+});
+
+describe("channelLocale", () => {
+	it("紐付けの locale を返し、無い・紐付いていない・対応しない言語なら null", () => {
+		const config = {
+			channels: [
+				{ platform: "slack", channelId: "C1", repo: "acme/app", locale: "en" },
+				{ platform: "slack", channelId: "C2", repo: "acme/app" },
+				{ platform: "slack", channelId: "C3", repo: "acme/app", locale: "fr" },
+			],
+		};
+		const channel = (channelId: string) =>
+			({ platform: "slack", channelId }) as const;
+		expect(channelLocale(channel("C1"), config)).toBe("en");
+		expect(channelLocale(channel("C2"), config)).toBeNull();
+		expect(channelLocale(channel("C3"), config)).toBeNull();
+		expect(channelLocale(channel("C4"), config)).toBeNull();
+	});
 });
 
 describe("sentryProjectFor", () => {
@@ -200,6 +231,22 @@ describe("formatChannelsConfig / bindChannel", () => {
 		const { config, previous } = bindChannel(bound, dev, "acme/web");
 		expect(previous).toBe("acme/app");
 		expect(config.channels).toEqual([{ ...dev, repo: "acme/web" }]);
+	});
+
+	it("locale は同じ行に書き、付け替えても残す", () => {
+		const dev = { platform: "slack", channelId: "C0DEV" } as const;
+		const english: ChannelsConfig = {
+			channels: [{ ...dev, repo: "acme/app", locale: "en" }],
+		};
+		const { config } = bindChannel(english, dev, "acme/web");
+		expect(config.channels).toEqual([
+			{ ...dev, repo: "acme/web", locale: "en" },
+		]);
+		const text = formatChannelsConfig(config);
+		expect(text.split("\n")).toContain(
+			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/web", "locale": "en" }',
+		);
+		expect(validateChannelsConfig(JSON.parse(text))).toEqual(config);
 	});
 
 	it("空の設定も括弧を別の行に置き、最初の紐付けが1行の追加になる", () => {

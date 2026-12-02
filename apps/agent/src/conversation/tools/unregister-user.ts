@@ -41,13 +41,17 @@ export function unregisterUserTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const outcome = await unregisterUser(deps.users, {
-				actor: context.user,
-				user: {
-					platform: context.user.platform,
-					userId: mentionedUserId(context.user.platform, input.user_id),
+			const outcome = await unregisterUser(
+				deps.users,
+				{
+					actor: context.user,
+					user: {
+						platform: context.user.platform,
+						userId: mentionedUserId(context.user.platform, input.user_id),
+					},
 				},
-			});
+				context.locale,
+			);
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}

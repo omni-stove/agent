@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { STATE_LIFETIME_MS, signState, verifyState } from "../google/keys";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { FreeeAccounting, FreeeApiError, type FreeeUser } from "./accounting";
 import { D1FreeeCredentials } from "./credentials";
@@ -69,7 +70,12 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			return checked.response;
 		}
 		// The link may have been opened late in its 10 minutes; the consent screen gets its own 10 from here.
-		const state = await signState(setup.keys, checked.user, now());
+		const state = await signState(
+			setup.keys,
+			checked.user,
+			now(),
+			checked.locale,
+		);
 		setCookie(c, STATE_COOKIE, state, {
 			path: FREEE_OAUTH_CALLBACK_PATH,
 			httpOnly: true,
@@ -99,7 +105,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 		if (!checked.ok) {
 			return checked.response;
 		}
-		const user = checked.user;
+		const { user, locale } = checked;
 		const started = getCookie(c, STATE_COOKIE);
 		deleteCookie(c, STATE_COOKIE, {
 			path: FREEE_OAUTH_CALLBACK_PATH,
@@ -113,6 +119,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				denied === "access_denied"
 					? `freee との連携を取りやめました。連携するときは${ASK_AGAIN}`
 					: `freee との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		const code = c.req.query("code") ?? "";
@@ -121,6 +128,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				c,
 				400,
 				`freee から認可コードが届きませんでした。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		if (started === undefined || started !== c.req.query("state")) {
@@ -128,6 +136,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				c,
 				400,
 				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		const endpoint = new FreeeTokenEndpoint(setup.config, {
@@ -144,7 +153,12 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				throw error;
 			}
 			if (error.kind === "invalid_grant") {
-				return page(c, 400, `連携の手続きが期限切れになりました。${ASK_AGAIN}`);
+				return page(
+					c,
+					400,
+					`連携の手続きが期限切れになりました。${ASK_AGAIN}`,
+					locale,
+				);
 			}
 			console.error("exchanging a freee authorization code failed", error);
 			return page(
@@ -153,6 +167,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				error.kind === "unavailable"
 					? "freee に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
 					: "freee との連携に失敗しました。管理者に freee アプリの設定を確かめてもらってください",
+				locale,
 			);
 		}
 		let me: FreeeUser;
@@ -169,14 +184,16 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				c,
 				502,
 				"freee からアカウントの情報を読めませんでした。しばらくしてからスレッドでもう一度頼んでください",
+				locale,
 			);
 		}
-		const company = chosenCompany(tokens.companyId, me);
+		const company = chosenCompany(tokens.companyId, me, locale);
 		if (company === null) {
 			return page(
 				c,
 				400,
 				`連携する事業所が選ばれませんでした。${ASK_AGAIN}。同意画面では経費を申請する事業所を1つ選んでください`,
+				locale,
 			);
 		}
 		const credentials = new D1FreeeCredentials({
@@ -197,6 +214,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			c,
 			200,
 			`freee の「${company.displayName}」と連携しました。スレッドに戻ってください`,
+			locale,
 		);
 	});
 
@@ -205,11 +223,12 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 
 /**
  * The company the token is bound to: the one picked on the consent screen, or the user's only company when freee
- * named none. Its name comes from `users/me`, or stands as its ID when the user's list lacks it.
+ * named none. Its name comes from `users/me`, or stands as its ID, in `locale`, when the user's list lacks it.
  */
 function chosenCompany(
 	companyId: number | null,
 	me: FreeeUser,
+	locale: Locale,
 ): { id: number; displayName: string } | null {
 	if (companyId === null) {
 		return me.companies.length === 1 ? (me.companies[0] ?? null) : null;
@@ -254,11 +273,14 @@ async function checkState(
 	c: AppContext,
 	keys: FreeeKeys,
 	now: number,
-): Promise<{ ok: true; user: ChatUser } | { ok: false; response: Response }> {
+): Promise<
+	| { ok: true; user: ChatUser; locale: Locale }
+	| { ok: false; response: Response }
+> {
 	const verified = await verifyState(keys, c.req.query("state") ?? "", now);
 	if (verified.ok) {
-		const { platform, userId } = verified.state;
-		return { ok: true, user: { platform, userId } };
+		const { platform, userId, locale } = verified.state;
+		return { ok: true, user: { platform, userId }, locale };
 	}
 	return {
 		ok: false,
@@ -277,10 +299,12 @@ function callbackUrl(c: AppContext): string {
 	return new URL(FREEE_OAUTH_CALLBACK_PATH, c.req.url).href;
 }
 
+/** Answers `message` as an HTML page in `locale`: the language of the thread the link was sent to, when known. */
 function page(
 	c: AppContext,
 	status: 200 | 400 | 500 | 502,
 	message: string,
+	locale: Locale = DEFAULT_LOCALE,
 ): Response {
 	c.header("Cache-Control", "no-store");
 	// The callback's URL carries the code and state, which must not leak to anything the page could load.
@@ -288,7 +312,7 @@ function page(
 	c.header("Content-Security-Policy", "default-src 'none'");
 	return c.html(
 		`<!doctype html>
-<html lang="ja">
+<html lang="${locale}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>freee との連携</title></head>
 <body><p>${escapeHtml(message)}</p></body>
 </html>`,

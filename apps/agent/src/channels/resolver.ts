@@ -1,4 +1,10 @@
 import { channelsConfig } from "../config";
+import {
+	DEFAULT_LOCALE,
+	LOCALES,
+	type Locale,
+	parseLocale,
+} from "../i18n/locale";
 import { SENTRY_SLUG } from "../sentry/api";
 import type {
 	ChannelBindingEntry,
@@ -39,7 +45,7 @@ export function parseRepoName(value: string): RepoName | null {
 
 /**
  * Checks that `value` has the shape of apps/agent/config/channels.json: every binding names a known platform,
- * a channel ID and an `owner/name` repo, and optionally a Sentry project by its slugs; no channel is bound twice,
+ * a channel ID and an `owner/name` repo, and optionally a Sentry project by its slugs and a `locale`; no channel is bound twice,
  * and bindings of the same repo do not name different Sentry projects.
  *
  * @param value The parsed JSON.
@@ -58,7 +64,7 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 		const binding = entry as Partial<
 			Record<keyof ChannelBindingEntry, unknown>
 		>;
-		const { platform, channelId, repo, sentry } = binding ?? {};
+		const { platform, channelId, repo, sentry, locale } = binding ?? {};
 		if (
 			typeof platform !== "string" ||
 			parsePlatform(platform) === null ||
@@ -77,6 +83,11 @@ export function validateChannelsConfig(value: unknown): ChannelsConfig {
 			problems.push(`channels[${index}] binds ${key} a second time`);
 		}
 		seen.add(key);
+		if (locale !== undefined && parseLocale(locale) === null) {
+			problems.push(
+				`channels[${index}].locale must be one of ${LOCALES.join(", ")}`,
+			);
+		}
 		if (sentry === undefined) {
 			continue;
 		}
@@ -155,11 +166,13 @@ export function bundledChannelResolver(): ConfigChannelResolver {
 /**
  * Finds the repo that requests in `channel` are filed in.
  *
+ * @param locale The language of the reason.
  * @returns The repo, or a reason asking the user to have the channel bound.
  */
 export function repoForChannel(
 	resolver: ChannelResolver,
 	channel: ChatChannel,
+	locale: Locale = DEFAULT_LOCALE,
 ): Outcome<{ repo: RepoName }> {
 	const repo = resolver.resolve(channel);
 	if (repo === null) {

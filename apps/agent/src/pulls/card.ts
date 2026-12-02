@@ -6,6 +6,7 @@ import {
 	CardLink,
 	CardText,
 } from "chat";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type {
 	ChatUser,
@@ -42,8 +43,13 @@ const MAX_BUTTONS = 5;
  * Builds the card that lists a repo's open pull requests, most urgent first: each one's title as a link to it, then
  * 「修正をやり直す: <title>」 for each stuck one the App can push to (up to five). The card is a snapshot and is not
  * redrawn; a press is answered in the thread. Posted for `list_pull_requests` and by `postOpenPullRequests`.
+ *
+ * @param locale The language of the card's own words: the thread's, or the channel's for a channel post.
  */
-export function pullRequestsCard(post: PullRequestsPost): CardElement {
+export function pullRequestsCard(
+	post: PullRequestsPost,
+	locale: Locale = DEFAULT_LOCALE,
+): CardElement {
 	if (post.pulls.length === 0) {
 		return Card({
 			children: [CardText(`${post.repo} に open な PR はありません`)],
@@ -88,9 +94,12 @@ const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 /**
  * Builds the card summing up what was merged into a repo in a window: the window in JST (weekly only), the gist, and
  * a link to GitHub's list of the pull requests merged in it. Posted by `postMergedPullRequests`.
+ *
+ * @param locale The channel's language, which the card's own words are in.
  */
 export function mergedPullRequestsCard(
 	post: MergedPullRequestsPost,
+	locale: Locale = DEFAULT_LOCALE,
 ): CardElement {
 	const label = post.period === "weekly" ? "今週の merge" : "前回からの merge";
 	// Each pull request is not listed: a day's worth already buries the channel, and the list is one link away.
@@ -128,10 +137,12 @@ function jstLabel(at: number): string {
  * Posted by `notifyStalledPullRequest`; a press is handled as on {@link pullRequestsCard}.
  *
  * @param mentions The registered chat users of each GitHub login, keyed by the lowercased login.
+ * @param locale The channel's language, which the card's own words are in.
  */
 export function stalledPullRequestCard(
 	pull: OpenPullRequest,
 	mentions: Mentions,
+	locale: Locale = DEFAULT_LOCALE,
 ): CardElement {
 	const owners: string[] = [];
 	for (const login of [

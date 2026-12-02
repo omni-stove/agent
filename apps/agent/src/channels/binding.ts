@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type {
 	ChannelsConfig,
 	ChannelsFile,
@@ -30,12 +31,12 @@ export const CHANNELS_FILE = {
  */
 export function formatChannelsConfig(config: ChannelsFile): string {
 	const lines = config.channels.map(
-		({ platform, channelId, repo, sentry }) =>
+		({ platform, channelId, repo, sentry, locale }) =>
 			`\t\t{ "platform": ${JSON.stringify(platform)}, "channelId": ${JSON.stringify(channelId)}, "repo": ${JSON.stringify(repo)}${
 				sentry === undefined
 					? ""
 					: `, "sentry": { "org": ${JSON.stringify(sentry.org)}, "project": ${JSON.stringify(sentry.project)} }`
-			} }`,
+			}${locale === undefined ? "" : `, "locale": ${JSON.stringify(locale)}`} }`,
 	);
 	// An empty list keeps its brackets on separate lines, so that the first binding and the last unbinding are
 	// also one-line changes.
@@ -45,7 +46,7 @@ export function formatChannelsConfig(config: ChannelsFile): string {
 
 /**
  * Returns `config` with `channel` bound to `repo`: an existing binding of the channel is replaced in place,
- * otherwise the binding is appended.
+ * keeping its `locale` (its `sentry` belongs to the old repo and is dropped), otherwise the binding is appended.
  *
  * @returns The new config and the repo the channel was bound to before (`null` if it was not).
  */
@@ -55,14 +56,20 @@ export function bindChannel(
 	repo: RepoName,
 ): { config: ChannelsConfig; previous: RepoName | null } {
 	const key = channelKey(channel);
-	const binding = { ...channel, repo };
 	const index = config.channels.findIndex((b) => channelKey(b) === key);
 	if (index === -1) {
+		const binding = { ...channel, repo };
 		return {
 			config: { ...config, channels: [...config.channels, binding] },
 			previous: null,
 		};
 	}
+	const { locale } = config.channels[index];
+	const binding = {
+		...channel,
+		repo,
+		...(locale === undefined ? {} : { locale }),
+	};
 	const channels = config.channels.with(index, binding);
 	return {
 		config: { ...config, channels },
@@ -79,6 +86,7 @@ export function bindChannel(
  *
  * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
  * @param input `actor` is the user asking; `repo` as they typed it (`owner/name` or its github.com URL).
+ * @param locale The language of the reason; the pull request itself is written in Japanese.
  * @returns The pull request and the repo as read, or a reason: the actor is not registered, the repo is not valid, or the channel is
  *   already bound to it on `main`.
  * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
@@ -87,6 +95,7 @@ export function bindChannel(
 export async function requestChannelBinding(
 	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
 	input: { actor: ChatUser; channel: ChatChannel; repo: string },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<
 	Outcome<{
 		url: string;
@@ -95,7 +104,7 @@ export async function requestChannelBinding(
 		previous: RepoName | null;
 	}>
 > {
-	const actor = await checkRegistered(deps.users, input.actor);
+	const actor = await checkRegistered(deps.users, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}
@@ -152,6 +161,7 @@ export async function requestChannelBinding(
  *
  * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
  * @param input `actor` is the user asking.
+ * @param locale The language of the reason; the pull request itself is written in Japanese.
  * @returns The pull request and the repo the channel was bound to, or a reason: the actor is not registered, or
  *   the channel is not bound on `main`.
  * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
@@ -160,8 +170,9 @@ export async function requestChannelBinding(
 export async function requestChannelUnbinding(
 	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
 	input: { actor: ChatUser; channel: ChatChannel },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<Outcome<{ url: string; number: number; previous: RepoName }>> {
-	const actor = await checkRegistered(deps.users, input.actor);
+	const actor = await checkRegistered(deps.users, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}

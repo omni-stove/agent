@@ -4,6 +4,7 @@ import type { BookingOutcome } from "../bookings/desk";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
+import type { Locale } from "../i18n/locale";
 import type {
 	ChoosePurposeOutcome,
 	ImageDetails,
@@ -54,6 +55,11 @@ export class ThreadAgent extends Agent<Env> {
 	onStart(): void {
 		const run = this.#sql();
 		this.ctx.storage.transactionSync(() => migrateThreadSchema(run));
+	}
+
+	/** See {@link ThreadSession.locale}. */
+	locale(): Locale {
+		return this.#threadSession().locale();
 	}
 
 	/** See {@link ThreadSession.converse}. */

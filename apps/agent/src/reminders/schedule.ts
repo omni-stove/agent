@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -125,15 +127,22 @@ export function parseJstTime(text: string): number | null {
 	return local - sign * (hours * HOUR_MS + minutes * MINUTE_MS);
 }
 
-/** Writes `at` (Unix epoch milliseconds) as JST for the thread, e.g. 「2026年12月8日(火) 9:00」. */
-export function jstLabel(at: number): string {
+/**
+ * Writes `at` (Unix epoch milliseconds) as JST for the thread in its `locale`, e.g. 「2026年12月8日(火) 9:00」.
+ */
+export function jstLabel(at: number, locale: Locale = DEFAULT_LOCALE): string {
 	const local = new Date(at + JST_OFFSET_MS);
 	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
-	return `${jstDateLabel(at)} ${local.getUTCHours()}:${minutes}`;
+	return `${jstDateLabel(at, locale)} ${local.getUTCHours()}:${minutes}`;
 }
 
-/** Writes the JST day of `at` (Unix epoch milliseconds) for the thread, e.g. 「2026年12月8日(火)」. */
-export function jstDateLabel(at: number): string {
+/**
+ * Writes the JST day of `at` (Unix epoch milliseconds) for the thread in its `locale`, e.g. 「2026年12月8日(火)」.
+ */
+export function jstDateLabel(
+	at: number,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const local = new Date(at + JST_OFFSET_MS);
 	return `${local.getUTCFullYear()}年${local.getUTCMonth() + 1}月${local.getUTCDate()}日(${WEEKDAYS[local.getUTCDay()]})`;
 }

@@ -86,7 +86,11 @@ export function pauseRemindersTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
@@ -136,14 +140,14 @@ export function pauseRemindersTool(deps: {
 			const until = withinBusinessHours(given);
 			if (until <= now()) {
 				throw new ToolError(
-					`期限 ${jstLabel(given)} はもう過ぎています。これから先の日時を指定してください`,
+					`期限 ${jstLabel(given, context.locale)} はもう過ぎています。これから先の日時を指定してください`,
 				);
 			}
 			const reminder = postponedReminder(request.id, until);
 			await deps.schedule(reminder.at, reminder.target);
 			paused(deps.store.pauseReminders(request.id, until), request.id);
 			return {
-				reply: `${requestLabel(request)}のリマインダーを ${jstLabel(until)} まで止めました`,
+				reply: `${requestLabel(request)}のリマインダーを ${jstLabel(until, context.locale)} まで止めました`,
 				state: "postponed",
 				request: name,
 				until: jstLabel(until),

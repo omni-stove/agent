@@ -66,14 +66,23 @@ export function fetchReferenceTool(deps: {
 			if (url === "" && file === undefined) {
 				throw new ToolError("資料のリンクが空です");
 			}
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
 			const snapshot =
 				file === undefined
 					? await deps.reader.read(url, context.user)
-					: await attachmentSnapshot(deps.files, context.files, file);
+					: await attachmentSnapshot(
+							deps.files,
+							context.files,
+							file,
+							context.locale,
+						);
 			const stored = await deps.ledger.add(deps.issue, snapshot);
 			const verb = stored.refreshed ? "読み直しました" : "判断材料に足しました";
 			return {

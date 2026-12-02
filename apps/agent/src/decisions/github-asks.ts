@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type {
 	DecisionOption,
 	DecisionRecord,
@@ -62,12 +63,16 @@ export function resumeAction(decision: DecisionRecord): ResumeAction {
  *
  * @param message The agent's reason, quoted from the worker's comment; `""` when it gave none.
  * @param resumeLabel The label that starts issue-worker on the issue.
+ * @param locale The thread's language, which the reason and options are written and kept in.
  */
-export function noChangeDecision(input: {
-	issue: number;
-	message: string;
-	resumeLabel: string;
-}): NeedsDecision {
+export function noChangeDecision(
+	input: {
+		issue: number;
+		message: string;
+		resumeLabel: string;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): NeedsDecision {
 	const reason = [
 		`#${input.issue} は、worker が何も変更せずに終わったため PR がありません。閉じますか？ 別のやり方で進めるなら、スレッドに指示を返信してください。`,
 		...(input.message === "" ? [] : ["", `worker の説明: ${input.message}`]),
@@ -88,12 +93,16 @@ export function noChangeDecision(input: {
  * instructions. There is no recommendation, so the card has no 「任せる」.
  *
  * @param resumeLabel The label that started issue-worker on the PR's issue; 「手元で引き取る」 takes it off.
+ * @param locale The thread's language, which the reason and options are written and kept in.
  */
-export function stuckPullRequestDecision(input: {
-	pr: number;
-	stall: PullRequestStall;
-	resumeLabel: string;
-}): NeedsDecision {
+export function stuckPullRequestDecision(
+	input: {
+		pr: number;
+		stall: PullRequestStall;
+		resumeLabel: string;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): NeedsDecision {
 	const why =
 		input.stall === "conflict"
 			? `PR #${input.pr} が base とコンフリクトし、自動では解消できませんでした。`

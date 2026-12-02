@@ -7,6 +7,7 @@ import {
 	CardText,
 	Divider,
 } from "chat";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { DecisionRecord } from "../types";
 import { type ResumeAction, resumeAction } from "./github-asks";
@@ -46,8 +47,13 @@ export type DecisionActionPayload =
  *
  * Button action IDs start with {@link DECISION_ACTION_PREFIX} and are unique within the card, as Slack
  * requires; the button's value is a {@link DecisionActionPayload} (read it with {@link parseDecisionAction}).
+ *
+ * @param locale The thread's language, which the card's own words are in.
  */
-export function decisionCard(decision: DecisionRecord): CardElement {
+export function decisionCard(
+	decision: DecisionRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): CardElement {
 	const children: CardPart[] = [
 		CardText(`🤔 ${decision.reason}`),
 		CardLink({ label: targetName(decision), url: targetUrl(decision) }),
@@ -65,7 +71,7 @@ export function decisionCard(decision: DecisionRecord): CardElement {
 			CardText("※ 別の案があればスレッドに返信してください"),
 		);
 	} else {
-		children.push(CardText(`✅ ${decisionLine(decision)}`), Divider());
+		children.push(CardText(`✅ ${decisionLine(decision, locale)}`), Divider());
 		children.push(...resumeFooter(decision));
 	}
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
@@ -117,9 +123,13 @@ export function parseDecisionAction(
 /**
  * Describes a decided decision's answer in one line, e.g. 「並べて残す（<@U1>・agent に任せた）」.
  *
+ * @param locale The language of the words around the answer.
  * @throws If the decision is not decided.
  */
-export function decisionLine(decision: DecisionRecord): string {
+export function decisionLine(
+	decision: DecisionRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const { answer } = decision;
 	if (answer === null) {
 		throw new Error(`decision ${decision.id} is not decided`);

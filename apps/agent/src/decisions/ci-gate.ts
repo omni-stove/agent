@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { IssueWorkerResult } from "../results/types";
 import type { DecisionOption, NeedsDecision } from "../types";
 
@@ -37,8 +38,13 @@ export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
  *
  * @param pr The PR CI Gate gave up on.
  * @param resumeLabel The label that starts issue-worker on the PR's issue.
+ * @param locale The thread's language, which the reason and options are written and kept in.
  */
-export function ciGateDecision(pr: number, resumeLabel: string): NeedsDecision {
+export function ciGateDecision(
+	pr: number,
+	resumeLabel: string,
+	locale: Locale = DEFAULT_LOCALE,
+): NeedsDecision {
 	return {
 		reason: `PR #${pr} の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？`,
 		options: CI_GATE_OPTIONS.map((option) => ({ ...option })),

@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { ThreadFileError } from "../chat/files";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ReferenceSnapshot } from "../references/types";
 import type { ThreadFile } from "../types";
 import { ToolError } from "./errors";
@@ -51,11 +52,13 @@ export interface TurnAttachments {
  *
  * @param downloader Downloads from the thread's platform (`threadFileDownloader`).
  * @param files The turn's files, numbered from 1 in this order in the turn message.
+ * @param locale The thread's language, which the reasons a file was not read are in.
  * @returns Per file whether it was read or why not, and the content blocks of those read.
  */
 export async function readAttachments(
 	downloader: ThreadFileDownloader,
 	files: readonly ThreadFile[],
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<TurnAttachments> {
 	const unread: (string | null)[] = [];
 	const blocks: Anthropic.Messages.ContentBlockParam[] = [];
@@ -125,6 +128,7 @@ export async function readAttachments(
  * @param downloader Downloads from the thread's platform (`threadFileDownloader`).
  * @param files The turn's files (`ToolContext.files`).
  * @param number The file's number in `<files>`, as the model passed it.
+ * @param locale The thread's language, which the error's reason is in.
  * @returns The material to register with `ReferenceLedger.add`.
  * @throws {ToolError} When no file has that number, or the file cannot be downloaded or is over the limit.
  */
@@ -132,6 +136,7 @@ export async function attachmentSnapshot(
 	downloader: ThreadFileDownloader,
 	files: readonly ThreadFile[],
 	number: number,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<ReferenceSnapshot> {
 	const file = Number.isInteger(number) ? files[number - 1] : undefined;
 	if (file === undefined) {

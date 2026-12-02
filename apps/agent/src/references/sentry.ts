@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import {
 	SENTRY_SLUG,
 	SentryApi,
@@ -83,13 +84,20 @@ interface SentryEvent {
 export class SentryReferenceReader implements SourceReader {
 	readonly sourceName = "Sentry の issue";
 	readonly #api: SentryApi;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is `SENTRY_TOKEN`; empty or unset, links are still taken and refused as not set up.
-	 *   `fetch` defaults to the global one; tests pass a fake Sentry API.
+	 *   `fetch` defaults to the global one; tests pass a fake Sentry API. `locale` is the language of the reasons
+	 *   it throws; defaults to `ja`.
 	 */
-	constructor(deps: { token: string | undefined; fetch?: typeof fetch }) {
-		this.#api = new SentryApi(deps);
+	constructor(deps: {
+		token: string | undefined;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
+		this.#api = new SentryApi({ token: deps.token, fetch: deps.fetch });
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/** Returns whether `url` is on sentry.io, so that a link that is not an issue's is refused with a reason. */

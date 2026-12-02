@@ -347,6 +347,7 @@ describe("propose_plan と似た依頼", () => {
 			threadId: THIS_THREAD,
 			user: alice,
 			files: [],
+			locale: "ja",
 		};
 		const created = () =>
 			fake.calls.filter((call) => call.method === "createIssue");

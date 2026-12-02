@@ -1,4 +1,5 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type {
 	ChatUser,
 	PlannerOption,
@@ -28,14 +29,21 @@ const QUESTION_COLUMNS =
 export class ThreadStore implements QuestionLog {
 	readonly #run: SqlRun;
 	readonly #now: () => number;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param run Executes one statement; see {@link SqlRun}. The schema must already be migrated.
 	 * @param now Unix epoch milliseconds; defaults to `Date.now`.
+	 * @param locale The thread's language, which the reasons of the errors it throws are in.
 	 */
-	constructor(run: SqlRun, now: () => number = Date.now) {
+	constructor(
+		run: SqlRun,
+		now: () => number = Date.now,
+		locale: LocaleSource = defaultLocale,
+	) {
 		this.#run = run;
 		this.#now = now;
+		this.#locale = locale;
 	}
 
 	/** Returns the request, or `null` if the thread has none with this ID. */

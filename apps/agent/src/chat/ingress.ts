@@ -1,14 +1,24 @@
 import type { CardElement } from "chat";
 import type { CardRedraw, ThreadReply } from "../agents/thread-session";
 import { handleBookingAction } from "../bookings/actions";
-import { type BookingActionPayload, bookingCard } from "../bookings/card";
+import {
+	type BookingActionPayload,
+	bookingCard,
+	parseBookingAction,
+} from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
+import { channelLocale } from "../channels/locale";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
-import { type DecisionActionPayload, decisionCard } from "../decisions/card";
+import {
+	type DecisionActionPayload,
+	decisionCard,
+	parseDecisionAction,
+} from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import {
 	ASPECT_FIELD,
 	DESCRIPTION_FIELD,
@@ -29,7 +39,11 @@ import {
 } from "../images/store";
 import type { PlannerWebhook } from "../planner/types";
 import { handleHandoverAction } from "../progress/actions";
-import { type HandoverActionPayload, handoverCard } from "../progress/card";
+import {
+	type HandoverActionPayload,
+	handoverCard,
+	parseHandoverAction,
+} from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
 import { handleRefixAction, type PressRefixButton } from "../pulls/actions";
 import { pullRequestsCard, type RefixActionPayload } from "../pulls/card";
@@ -38,7 +52,11 @@ import {
 	handleQuestionAction,
 	type QuestionActionEvent,
 } from "../questions/actions";
-import { type QuestionActionPayload, questionCard } from "../questions/card";
+import {
+	parseQuestionAction,
+	type QuestionActionPayload,
+	questionCard,
+} from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
 import type { ThreadNotices } from "../runs/reconcile";
 import type {
@@ -95,6 +113,8 @@ export interface FileAttachment {
  * (the thread Agent schedules its reminders from it).
  */
 export interface ThreadHandle {
+	/** The language the thread's cards and modals are drawn in. */
+	locale(): Locale | Promise<Locale>;
 	converse(turn: ConversationTurn): Promise<ThreadReply>;
 	rememberCard(requestId: number, messageId: string): unknown;
 	rememberDecisionCard(decisionId: number, messageId: string): unknown;
@@ -142,12 +162,18 @@ export interface ThreadHandle {
 	): Promise<ThreadPost[]>;
 }
 
-/** Carries out 「修正をやり直す」 in `channel`, the channel of the pressed card's thread: `refixPullRequest`. */
-export type RefixPullRequest = (input: {
-	payload: RefixActionPayload;
-	user: ChatUser;
-	channel: ChatChannel;
-}) => Promise<RefixOutcome>;
+/**
+ * Carries out 「修正をやり直す」 in `channel`, the channel of the pressed card's thread: `refixPullRequest`, with
+ * its reasons in `locale`, the channel's language.
+ */
+export type RefixPullRequest = (
+	input: {
+		payload: RefixActionPayload;
+		user: ChatUser;
+		channel: ChatChannel;
+	},
+	locale: Locale,
+) => Promise<RefixOutcome>;
 
 /**
  * Tells whether `user` may use the agent in the thread at `location`, e.g. whether they are a member of the
@@ -241,6 +267,8 @@ export interface ThreadPoster {
  *   `pressBookingButton` (with the Worker's origin, for the card's screenshots) by the card it is on (no model
  *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; other
  *   buttons are ignored.
+ * - Cards and modals are drawn in the thread's language (`ThreadHandle.locale`); a pull request card's
+ *   「修正をやり直す」 is answered in the channel's (`channelLocale`).
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it; a booking
@@ -334,22 +362,39 @@ export class ChatIngress {
 				return;
 			}
 		}
-		const thread = () => this.#threads(event.threadId);
+		if (await this.#handleRefix(event)) {
+			return;
+		}
+		// The thread's Agent is reached only for a thread card's button, so that a stray button does not create one.
+		if (!isThreadCardAction(event)) {
+			console.info(`action ${event.actionId} is not on an agent card; ignored`);
+			return;
+		}
+		const thread = await this.#threads(event.threadId);
+		const locale = await thread.locale();
 		const handled =
-			(await handleQuestionAction(event, async (payload, user) =>
-				(await thread()).pressQuestionButton(payload, user),
+			(await handleQuestionAction(
+				event,
+				(payload, user) => thread.pressQuestionButton(payload, user),
+				locale,
 			)) ||
-			(await handleDecisionAction(event, async (payload, user) =>
-				(await thread()).pressDecisionButton(payload, user),
+			(await handleDecisionAction(
+				event,
+				(payload, user) => thread.pressDecisionButton(payload, user),
+				locale,
 			)) ||
-			(await handleHandoverAction(event, async (payload, user) =>
-				(await thread()).pressHandoverButton(payload, user),
+			(await handleHandoverAction(
+				event,
+				(payload, user) => thread.pressHandoverButton(payload, user),
+				locale,
 			)) ||
-			(await handleBookingAction(event, async (payload, user) =>
-				(await thread()).pressBookingButton(payload, user, this.#origin()),
+			(await handleBookingAction(
+				event,
+				(payload, user) =>
+					thread.pressBookingButton(payload, user, this.#origin()),
+				locale,
 			)) ||
-			(await this.#handleImage(event)) ||
-			(await this.#handleRefix(event));
+			(await this.#handleImage(event, thread, locale));
 		if (!handled) {
 			console.info(`action ${event.actionId} is not on an agent card; ignored`);
 		}
@@ -477,7 +522,11 @@ export class ChatIngress {
 	 *
 	 * @returns `false` if the action is not an image card's button.
 	 */
-	async #handleImage(event: ImageActionEvent): Promise<boolean> {
+	async #handleImage(
+		event: ImageActionEvent,
+		thread: ThreadHandle,
+		locale: Locale,
+	): Promise<boolean> {
 		const payload = parseImageAction(event.actionId, event.value);
 		const platform = parsePlatform(event.adapter.name);
 		if (payload === null || platform === null) {
@@ -488,10 +537,9 @@ export class ChatIngress {
 			event.thread.postEphemeral(user.userId, message, {
 				fallbackToDM: false,
 			});
-		const thread = await this.#threads(event.threadId);
 		if (payload.kind === "open") {
 			const form = await thread.imageRequest(payload.requestId);
-			const refusal = purposeRefusal(form?.request ?? null, user);
+			const refusal = purposeRefusal(form?.request ?? null, user, locale);
 			if (refusal !== null || form === null) {
 				await tell(refusal ?? "この画像の依頼は見つかりません");
 				return true;
@@ -501,7 +549,7 @@ export class ChatIngress {
 				return true;
 			}
 			await event.openModal(
-				purposeModal(form.request, event.threadId, form.uses),
+				purposeModal(form.request, event.threadId, form.uses, locale),
 			);
 			return true;
 		}
@@ -517,7 +565,12 @@ export class ChatIngress {
 			await tell(outcome.reason);
 			return true;
 		}
-		await this.#drawChosenImage(event.threadId, thread, outcome.request);
+		await this.#drawChosenImage(
+			event.threadId,
+			thread,
+			outcome.request,
+			locale,
+		);
 		return true;
 	}
 
@@ -579,6 +632,7 @@ export class ChatIngress {
 			metadata.threadId,
 			thread,
 			outcome.request,
+			await thread.locale(),
 		).catch((error: unknown) => {
 			console.error(
 				`drawing image request ${metadata.requestId} in ${metadata.threadId} failed`,
@@ -598,18 +652,20 @@ export class ChatIngress {
 		threadId: string,
 		thread: ThreadHandle,
 		request: ImageRequestRecord,
+		locale: Locale,
 	): Promise<void> {
-		await this.#redrawImageCard(threadId, request);
+		await this.#redrawImageCard(threadId, request, locale);
 		const drawn = await thread.drawImageRequest(request.id);
 		await this.#publish(threadId, thread, drawn.posts);
 		if (drawn.request !== null) {
-			await this.#redrawImageCard(threadId, drawn.request);
+			await this.#redrawImageCard(threadId, drawn.request, locale);
 		}
 	}
 
 	async #redrawImageCard(
 		threadId: string,
 		request: ImageRequestRecord,
+		locale: Locale,
 	): Promise<void> {
 		if (request.cardMessageId === null) {
 			return;
@@ -619,10 +675,14 @@ export class ChatIngress {
 			await poster.editMessage(
 				threadId,
 				request.cardMessageId,
-				imageRequestCard(request, {
-					modal: threadOpensModals(threadId),
-					uses: request.use === null ? [] : [request.use],
-				}),
+				imageRequestCard(
+					request,
+					{
+						modal: threadOpensModals(threadId),
+						uses: request.use === null ? [] : [request.use],
+					},
+					locale,
+				),
 			);
 		} catch (error) {
 			console.warn(
@@ -638,9 +698,12 @@ export class ChatIngress {
 		if (refix === null || location === null) {
 			return false;
 		}
+		// The scheduled posts put the card at the channel's top level, which has no thread Agent to ask, so the
+		// channel's language is used wherever the card is.
+		const locale = channelLocale(location.channel) ?? DEFAULT_LOCALE;
 		const press: PressRefixButton = (payload, user) =>
-			refix({ payload, user, channel: location.channel });
-		return handleRefixAction(event, press);
+			refix({ payload, user, channel: location.channel }, locale);
+		return handleRefixAction(event, press, locale);
 	}
 
 	async #publish(
@@ -652,6 +715,7 @@ export class ChatIngress {
 			return;
 		}
 		const poster = await this.#posterOf(threadId);
+		const locale = await thread.locale();
 		for (const post of posts) {
 			switch (post.kind) {
 				case "markdown":
@@ -660,7 +724,7 @@ export class ChatIngress {
 				case "questions": {
 					const sent = await poster.postMessage(
 						threadId,
-						questionCard(post.request, post.questions),
+						questionCard(post.request, post.questions, locale),
 					);
 					await thread.rememberCard(post.request.id, sent.id);
 					break;
@@ -668,7 +732,7 @@ export class ChatIngress {
 				case "decision": {
 					const sent = await poster.postMessage(
 						threadId,
-						decisionCard(post.decision),
+						decisionCard(post.decision, locale),
 					);
 					await thread.rememberDecisionCard(post.decision.id, sent.id);
 					break;
@@ -676,16 +740,22 @@ export class ChatIngress {
 				case "handover": {
 					const sent = await poster.postMessage(
 						threadId,
-						handoverCard(post.handover),
+						handoverCard(post.handover, locale),
 					);
 					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
 				}
 				case "pull_requests":
-					await poster.postMessage(threadId, pullRequestsCard(post));
+					await poster.postMessage(threadId, pullRequestsCard(post, locale));
 					break;
 				case "booking":
-					await this.#publishBooking(threadId, thread, poster, post.booking);
+					await this.#publishBooking(
+						threadId,
+						thread,
+						poster,
+						post.booking,
+						locale,
+					);
 					break;
 				case "screenshots":
 					await poster.postMessage(
@@ -703,10 +773,11 @@ export class ChatIngress {
 				case "image_request": {
 					const sent = await poster.postMessage(
 						threadId,
-						imageRequestCard(post.request, {
-							modal: threadOpensModals(threadId),
-							uses: post.uses,
-						}),
+						imageRequestCard(
+							post.request,
+							{ modal: threadOpensModals(threadId), uses: post.uses },
+							locale,
+						),
 					);
 					await thread.rememberImageCard(post.request.id, sent.id);
 					break;
@@ -734,8 +805,9 @@ export class ChatIngress {
 		thread: ThreadHandle,
 		poster: ThreadPoster,
 		booking: BookingRecord,
+		locale: Locale,
 	): Promise<void> {
-		const card = bookingCard(booking);
+		const card = bookingCard(booking, locale);
 		if (booking.cardMessageId !== null) {
 			try {
 				await poster.editMessage(threadId, booking.cardMessageId, card);
@@ -905,7 +977,7 @@ export class ChatIngress {
 				await thread.post({ markdown: PRIVATE_DELIVERY_FAILED_REPLY });
 			}
 			if (reply.card !== null) {
-				await this.#redraw(thread.id, reply.card);
+				await this.#redraw(thread.id, handle, reply.card);
 			}
 			// Last, so that a chat platform failing on a post does not also leave the question card stale.
 			await this.#publish(thread.id, handle, reply.posts);
@@ -982,13 +1054,17 @@ export class ChatIngress {
 
 	// The answer is already recorded and the reply posted, so a card that cannot be edited (deleted, or too old
 	// for the platform) only leaves it stale; failing the turn would hide that the answer went through.
-	async #redraw(threadId: string, card: CardRedraw): Promise<void> {
+	async #redraw(
+		threadId: string,
+		thread: ThreadHandle,
+		card: CardRedraw,
+	): Promise<void> {
 		try {
 			const poster = await this.#posterOf(threadId);
 			await poster.editMessage(
 				threadId,
 				card.messageId,
-				questionCard(card.request, card.questions),
+				questionCard(card.request, card.questions, await thread.locale()),
 			);
 		} catch (error) {
 			console.warn(
@@ -1043,6 +1119,18 @@ function isChatMessage(value: unknown): value is ChatMessage {
 type ImageActionEvent = QuestionActionEvent & {
 	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
 };
+
+/** Whether `event` is a button of a question, decision, handover, booking or image card, which its thread answers. */
+function isThreadCardAction(event: QuestionActionEvent): boolean {
+	const { actionId, value } = event;
+	return (
+		parseQuestionAction(actionId, value) !== null ||
+		parseDecisionAction(actionId, value) !== null ||
+		parseHandoverAction(actionId, value) !== null ||
+		parseBookingAction(actionId, value) !== null ||
+		parseImageAction(actionId, value) !== null
+	);
+}
 
 /**
  * Whether the platform of `threadId` opens modals, so that an image card asks for the details in one rather

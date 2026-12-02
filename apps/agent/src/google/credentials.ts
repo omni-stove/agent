@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import {
 	type GoogleAccessTokens,
 	ReferenceReadError,
@@ -34,13 +35,14 @@ export interface GoogleLink extends ChatUser {
 /**
  * Returns the {@link D1GoogleCredentials} over the Worker's D1 and Google secrets.
  *
- * @param deps `fetch` for the token endpoint, defaulting to the global one; `now` defaults to `Date.now`.
+ * @param deps `fetch` for the token endpoint, defaulting to the global one; `now` defaults to `Date.now`;
+ *   `locale` is the language of the reasons it throws, defaulting to `ja`.
  * @returns `null` when the Google secrets are not all set (see `googleConfig`).
  * @throws If `GOOGLE_TOKEN_KEY` is not 32 bytes in base64.
  */
 export async function googleCredentialsFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps = {},
 ): Promise<D1GoogleCredentials | null> {
 	const config = googleConfig(env);
 	if (config === null) {
@@ -51,7 +53,15 @@ export async function googleCredentialsFor(
 		keys: await importGoogleKeys(config.tokenKey),
 		endpoint: new GoogleTokenEndpoint(config, { fetch: deps.fetch }),
 		now: deps.now,
+		locale: deps.locale,
 	});
+}
+
+/** What {@link googleCredentialsFor} and {@link googleAccessTokensFor} take besides the env. */
+export interface GoogleCredentialsDeps {
+	fetch?: typeof fetch;
+	now?: () => number;
+	locale?: LocaleSource;
 }
 
 /** The reason given for a Google link while the Worker's Google secrets are not all set. */
@@ -69,7 +79,7 @@ export const GOOGLE_NOT_CONFIGURED_REASON =
  */
 export function googleAccessTokensFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps = {},
 ): GoogleAccessTokens {
 	let credentials: Promise<D1GoogleCredentials | null> | undefined;
 	return {
@@ -114,21 +124,25 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 	readonly #keys: GoogleKeys;
 	readonly #endpoint: GoogleTokenEndpoint;
 	readonly #now: () => number;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `keys` from `importGoogleKeys(GOOGLE_TOKEN_KEY)`; `endpoint` with the OAuth client; `now` (Unix
-	 *   epoch milliseconds) defaults to `Date.now`.
+	 *   epoch milliseconds) defaults to `Date.now`; `locale` is the language of the reasons it throws, defaulting
+	 *   to `ja`.
 	 */
 	constructor(deps: {
 		db: D1Database;
 		keys: GoogleKeys;
 		endpoint: GoogleTokenEndpoint;
 		now?: () => number;
+		locale?: LocaleSource;
 	}) {
 		this.#db = deps.db;
 		this.#keys = deps.keys;
 		this.#endpoint = deps.endpoint;
 		this.#now = deps.now ?? Date.now;
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

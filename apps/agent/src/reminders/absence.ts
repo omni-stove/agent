@@ -1,4 +1,5 @@
 import type { BusyInterval } from "../google/calendar";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { type BusinessDay, businessDay, jstDateLabel } from "./schedule";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -54,12 +55,16 @@ export function absenceWindow(
  *
  * @param input `busy` over at least {@link absenceWindow}, in any order; `dueAt` and `now` in Unix epoch
  *   milliseconds.
+ * @param locale The thread's language, which `handover` is written in.
  */
-export function judgeAbsence(input: {
-	busy: readonly BusyInterval[];
-	dueAt: number;
-	now: number;
-}): AbsenceJudgement {
+export function judgeAbsence(
+	input: {
+		busy: readonly BusyInterval[];
+		dueAt: number;
+		now: number;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): AbsenceJudgement {
 	const horizon = input.dueAt + ABSENCE_HORIZON_MS;
 	const absent = (day: BusinessDay) =>
 		day.closes <= horizon &&
@@ -85,7 +90,7 @@ export function judgeAbsence(input: {
 	}
 	const handover =
 		lastAway !== null && away >= HANDOVER_AFTER_DAYS
-			? `${jstDateLabel(lastAway.opens)}まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください`
+			? `${jstDateLabel(lastAway.opens, locale)}まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください`
 			: null;
 
 	return { postponeTo, handover };

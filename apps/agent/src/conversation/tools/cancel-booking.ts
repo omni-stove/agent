@@ -69,10 +69,10 @@ export function cancelBookingTool(
 				CANCELLABLE_STATUSES,
 				"取り消せる予約",
 			);
-			const outcome = await new BookingDesk(deps).cancel(
-				booking.bookingId,
-				context.user,
-			);
+			const outcome = await new BookingDesk({
+				...deps,
+				locale: () => context.locale,
+			}).cancel(booking.bookingId, context.user);
 			return output(outcome);
 		},
 	};

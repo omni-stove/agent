@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { CALENDAR_FREEBUSY_SCOPE } from "./calendar";
 import { CALENDAR_EVENTS_SCOPE } from "./calendar-events";
@@ -78,7 +79,7 @@ type AppContext = Context<{ Bindings: Env }>;
  *   is returned even to a user who linked before), with PKCE (S256).
  * - `GET /oauth/google/callback` exchanges the code, and stores the account's address and the encrypted refresh
  *   token for the user in `state` (`D1GoogleCredentials.save`), replacing an earlier link. It answers an HTML
- *   page telling the user to go back to the thread.
+ *   page telling the user to go back to the thread, in the thread's language that `state` carries.
  *
  * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
  * the user declined, missing scopes, a code Google no longer accepts, and a callback opened in another browser
@@ -102,7 +103,12 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			return checked.response;
 		}
 		// The link may have been opened late in its 10 minutes; the consent screen gets its own 10 from here.
-		const state = await signState(setup.keys, checked.user, now());
+		const state = await signState(
+			setup.keys,
+			checked.user,
+			now(),
+			checked.locale,
+		);
 		const verifier = encodeBase64Url(
 			crypto.getRandomValues(new Uint8Array(32)),
 		);
@@ -147,7 +153,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 		if (!checked.ok) {
 			return checked.response;
 		}
-		const user = checked.user;
+		const { user, locale } = checked;
 		const verifier = getCookie(c, VERIFIER_COOKIE);
 		deleteCookie(c, VERIFIER_COOKIE, {
 			path: GOOGLE_OAUTH_CALLBACK_PATH,
@@ -161,6 +167,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				denied === "access_denied"
 					? `Google との連携を取りやめました。連携するときは${ASK_AGAIN}`
 					: `Google との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		const code = c.req.query("code") ?? "";
@@ -169,6 +176,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				c,
 				400,
 				`Google から認可コードが届きませんでした。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		if (verifier === undefined || verifier === "") {
@@ -176,6 +184,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				c,
 				400,
 				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
+				locale,
 			);
 		}
 		const endpoint = new GoogleTokenEndpoint(setup.config, {
@@ -193,7 +202,12 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				throw error;
 			}
 			if (error.kind === "invalid_grant") {
-				return page(c, 400, `連携の手続きが期限切れになりました。${ASK_AGAIN}`);
+				return page(
+					c,
+					400,
+					`連携の手続きが期限切れになりました。${ASK_AGAIN}`,
+					locale,
+				);
 			}
 			console.error("exchanging a Google authorization code failed", error);
 			return page(
@@ -202,6 +216,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				error.kind === "unavailable"
 					? "Google に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
 					: "Google との連携に失敗しました。管理者に Google の OAuth クライアントの設定を確かめてもらってください",
+				locale,
 			);
 		}
 		const granted = new Set(exchanged.scopes.split(" "));
@@ -210,6 +225,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				c,
 				400,
 				`Google ドライブとスプレッドシートを読む権限が許可されませんでした。${ASK_AGAIN}。同意画面ではすべての項目を許可してください`,
+				locale,
 			);
 		}
 		const credentials = new D1GoogleCredentials({
@@ -224,7 +240,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			refreshToken: exchanged.refreshToken,
 			scopes: exchanged.scopes,
 		});
-		return page(c, 200, "連携しました。スレッドに戻ってください");
+		return page(c, 200, "連携しました。スレッドに戻ってください", locale);
 	});
 
 	return app;
@@ -260,11 +276,14 @@ async function checkState(
 	c: AppContext,
 	keys: GoogleKeys,
 	now: number,
-): Promise<{ ok: true; user: ChatUser } | { ok: false; response: Response }> {
+): Promise<
+	| { ok: true; user: ChatUser; locale: Locale }
+	| { ok: false; response: Response }
+> {
 	const verified = await verifyState(keys, c.req.query("state") ?? "", now);
 	if (verified.ok) {
-		const { platform, userId } = verified.state;
-		return { ok: true, user: { platform, userId } };
+		const { platform, userId, locale } = verified.state;
+		return { ok: true, user: { platform, userId }, locale };
 	}
 	return {
 		ok: false,
@@ -283,10 +302,12 @@ function callbackUrl(c: AppContext): string {
 	return new URL(GOOGLE_OAUTH_CALLBACK_PATH, c.req.url).href;
 }
 
+/** Answers `message` as an HTML page in `locale`: the language of the thread the link was sent to, when known. */
 function page(
 	c: AppContext,
 	status: 200 | 400 | 500 | 502,
 	message: string,
+	locale: Locale = DEFAULT_LOCALE,
 ): Response {
 	c.header("Cache-Control", "no-store");
 	// The callback's URL carries the code and state, which must not leak to anything the page could load.
@@ -294,7 +315,7 @@ function page(
 	c.header("Content-Security-Policy", "default-src 'none'");
 	return c.html(
 		`<!doctype html>
-<html lang="ja">
+<html lang="${locale}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Google との連携</title></head>
 <body><p>${escapeHtml(message)}</p></body>
 </html>`,
