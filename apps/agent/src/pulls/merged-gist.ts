@@ -3,7 +3,7 @@ import type { MessagesClient } from "../conversation/conversation";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { MergedPullRequest } from "../types";
 
-const INSTRUCTIONS = `The user message lists the titles of the pull requests merged into a repository in a period. Summarize for the members of the team's chat channel what changed in that period, so that they can tell at a glance without reading the list. Group related pull requests into one point and say what each group changed for users of the product, not which pull requests did it. Leave out pull request numbers, authors, and names the implementation uses (functions, files, environment variables) unless a point is about that very thing. Use only what the titles say.
+const INSTRUCTIONS = `Summarize what changed from the titles of merged pull requests. Group related pull requests into one point and say what each group changed for users of the product. Leave out pull request numbers, authors, and names the implementation uses (functions, files, environment variables) unless a point is about that very thing. Use only what the titles say.
 
 Write at most 5 points in Japanese, one per line, each starting with "• ". Plain text, no Markdown. Reply with the points alone, without a preface.`;
 

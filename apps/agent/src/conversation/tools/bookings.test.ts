@@ -209,7 +209,7 @@ describe("予約の tool の定義", () => {
 			"cancel_booking",
 		]);
 		const prepare = definitions[1];
-		expect(prepare?.description).toContain("It does NOT book");
+		expect(prepare?.description).toContain("Only pressing 「予約する」");
 	});
 });
 

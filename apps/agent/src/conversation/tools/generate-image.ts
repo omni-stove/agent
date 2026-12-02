@@ -75,7 +75,7 @@ export function generateImageTool(
 	return {
 		name: "generate_image",
 		description:
-			"Draw one image, which is posted to the thread after your reply. Call it as soon as the posts ask for an image, however little they say about it: give only what the thread says, and the requester fills in the rest on a card. Do not ask for any of it yourself unless a result says so.",
+			"Draw one image. Call it as soon as the posts ask for an image, however little they say about it: give only what the thread says, and the requester fills in the rest on a card. Do not ask for any of it yourself unless a result says so.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -88,7 +88,7 @@ export function generateImageTool(
 				purpose: {
 					type: "string",
 					enum: IMAGE_PURPOSE_IDS,
-					description: "The purpose the thread names.",
+					description: "Only a purpose the thread names.",
 				},
 				description: {
 					type: "string",

@@ -110,8 +110,7 @@ export function searchHotelsTool(deps: {
 	return {
 		name: "search_hotels",
 		description: [
-			"Look up hotels in Japan with a vacancy for check-in and check-out dates, a number of adults and rooms,",
-			"and a place. It books nothing. Give the place either as `place` or as `latitude` and `longitude` with",
+			"Look up hotels in Japan with a vacancy. Give the place either as `place` or as `latitude` and `longitude` with",
 			"`radius_km`. When `status` is `ask_place`, show the user `candidates`, ask which one they mean, and call",
 			"again with it as `place` exactly as written.",
 		].join(" "),
@@ -135,12 +134,11 @@ export function searchHotelsTool(deps: {
 					type: "integer",
 					minimum: 1,
 					maximum: MAX_ROOMS,
-					description: "How many rooms. 1 when the user does not say.",
+					description: "1 when omitted.",
 				},
 				place: {
 					type: "string",
-					description:
-						"A place name in Japanese (a prefecture, a city, a district, a station area).",
+					description: "A place name in Japanese.",
 				},
 				latitude: {
 					type: "number",
@@ -154,7 +152,7 @@ export function searchHotelsTool(deps: {
 					type: "number",
 					minimum: MIN_RADIUS_KM,
 					maximum: MAX_RADIUS_KM,
-					description: `The radius around the centre in km, ${MIN_RADIUS_KM} to ${MAX_RADIUS_KM}. ${DEFAULT_RADIUS_KM} when omitted.`,
+					description: `The radius around the centre in km. ${DEFAULT_RADIUS_KM} when omitted.`,
 				},
 				max_charge_yen: {
 					type: "integer",

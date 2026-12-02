@@ -1,18 +1,18 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, the image generation services, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the chat platforms, the GitHub App, the connected services and the secrets — for local development or the deployed Worker.
 ---
 
-For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
+For local development, run `.agents/skills/env/scripts/local.sh`. With the user, fill in `apps/agent/.env` the keys it prints, which `apps/agent/.env.example` describes, then run `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
 
-Walk the user through only the services whose keys are unset. `<origin>` is the Worker's origin. Teams and Discord are optional: set up only the platforms the user talks on, each with all of its keys; `local.sh` prints their keys only for a platform that has some of them set.
+Walk the user through only the services whose keys are unset. `<origin>` is the Worker's origin. Teams and Discord are optional: set up only the platforms the user talks on, each with all of its keys. `local.sh` leaves out a platform with none of its keys set.
 
 Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read` and `search:read.public` (for `search_messages`; without it the search answers that the scope is missing, or turn it off with `DISABLED_TOOLS=slack:chat_search`).
+- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read` and `search:read.public` (or leave `search:read.public` out and set `DISABLED_TOOLS=slack:chat_search`).
 - Guests cannot use the agent; set `SLACK_ALLOW_GUESTS` to `true` only if the user wants them to.
 
 Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)
@@ -26,7 +26,7 @@ Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, option
 Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID`)
 
 - An application with a bot, made in the Discord Developer Portal. On its Bot page, turn on Message Content Intent and reset the token for `DISCORD_BOT_TOKEN`; its General Information page shows `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`.
-- Interactions Endpoint URL `<origin>/webhooks/discord`. Discord checks it with a signed request on saving, so the Worker must already have the Discord secrets.
+- Interactions Endpoint URL `<origin>/webhooks/discord`. Save it once the Worker has the Discord secrets.
 - Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
 - With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID` and 「チャンネルIDをコピー」 the ID to bind each channel by in `apps/agent/config/channels.json`: `{ "platform": "discord", "channelId": "<channel ID>", "repo": "owner/name" }`.
 - Only members of that guild can use the agent, in DMs too. To narrow it to some roles, set `DISCORD_ALLOWED_ROLES` to their IDs (「ロールIDをコピー」), separated by commas.
@@ -37,7 +37,7 @@ GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 - Repository permissions: Issues, Contents, Pull requests and Actions read and write; Deployments read.
 - Webhook URL `<origin>/webhooks/github`, secret `GITHUB_WEBHOOK_SECRET`, events Issues, Issue comment, Pull request, Workflow run and Deployment status.
 
-A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` reads the origin from the Actions variable `AGENT_ORIGIN`, `<origin>` without a trailing slash: set it once on the org with `gh variable set AGENT_ORIGIN --org <org> --visibility all --body <origin>` (the token needs `admin:org`; `gh auth refresh -h github.com -s admin:org`), or else on each repo with `gh variable set AGENT_ORIGIN --repo owner/name --body <origin>`. Unset, the planner calls an empty URL and fails. It passes `<origin>/api` as `agent-api-url` and `<origin>/webhooks/planner` as `webhook-url`; the callers' post-json action posts to `<origin>/webhooks/results`.
+A repo a channel is bound to also needs the workflows in this repo's `.github/workflows` (`planner.yml`, `issue-worker.yml`, `unblock.yml`, `ci.yml`). `planner.yml` reads the origin from the Actions variable `AGENT_ORIGIN`, `<origin>` without a trailing slash: set it once on the org with `gh variable set AGENT_ORIGIN --org <org> --visibility all --body <origin>` (the token needs `admin:org`; `gh auth refresh -h github.com -s admin:org`), or else on each repo with `gh variable set AGENT_ORIGIN --repo owner/name --body <origin>`.
 
 Notion (`NOTION_TOKEN`)
 
@@ -61,7 +61,7 @@ freee (`FREEE_OAUTH_CLIENT_ID` / `FREEE_OAUTH_CLIENT_SECRET` / `FREEE_TOKEN_KEY`
 Rakuten (`RAKUTEN_APPLICATION_ID` / `RAKUTEN_ACCESS_KEY`)
 
 - An app registered on Rakuten Developers (https://webservice.rakuten.co.jp/), whose アプリ情報 shows both keys.
-- If the app lists allowed websites, add `<origin>`: the agent sends `<origin>/` as `Referer` when it knows the origin.
+- If the app lists allowed websites, add `<origin>`.
 
 Hot Pepper (`HOTPEPPER_API_KEY`)
 

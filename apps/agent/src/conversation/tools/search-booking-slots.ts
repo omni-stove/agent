@@ -89,9 +89,8 @@ export function searchBookingSlotsTool(deps: {
 	return {
 		name: "search_booking_slots",
 		description: [
-			"Look up the free slots of a restaurant on TableCheck for a date, a time range and a party size. When",
-			"offering a slot marked `overlaps_calendar: true`, say it clashes with an event in the user's Google",
-			"Calendar.",
+			"Look up the free slots of a restaurant on TableCheck. When",
+			"offering a slot marked `overlaps_calendar: true`, say it clashes with an event in the user's calendar.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

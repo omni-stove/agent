@@ -268,7 +268,7 @@ export function showHelpTool(
 	return {
 		name: "show_help",
 		description: [
-			"Post the help that lists what you can do in this chat, with a sample ask for each, after your reply.",
+			"Post the help that lists what you can do in this chat.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

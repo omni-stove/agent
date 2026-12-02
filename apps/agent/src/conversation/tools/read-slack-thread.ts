@@ -43,9 +43,9 @@ export function readSlackThreadTool(deps: {
 }): ConversationTool<ReadSlackThreadInput, ReadSlackThreadOutput> {
 	return {
 		name: "read_slack_thread",
-		description: [
-			"Read the Slack thread a message link points into. The message the link names is marked linked.",
-		].join(" "),
+		description: ["Read the Slack thread a message link points into."].join(
+			" ",
+		),
 		inputSchema: {
 			type: "object",
 			properties: {

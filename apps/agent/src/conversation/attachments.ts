@@ -147,7 +147,7 @@ export async function attachmentSnapshot(
 			accept: () => true,
 		});
 		return {
-			title: `チャットに添付されたファイル: ${file.name}`,
+			title: file.name,
 			url: file.url,
 			contentType: downloaded.mimeType,
 			body: downloaded.bytes,

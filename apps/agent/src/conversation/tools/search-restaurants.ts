@@ -73,9 +73,8 @@ export function searchRestaurantsTool(deps: {
 	return {
 		name: "search_restaurants",
 		description: [
-			"Look up restaurants in Japan by words and/or a point with a radius. It does not know which slots are",
-			"free; never pass a shop's `url` to search_booking_slots. It cannot filter by budget: choose the shops by",
-			"each shop's budget yourself, and end the list with `credit`. When the posts give no area, ask for it",
+			"Look up restaurants in Japan. Never pass a shop's `url` to search_booking_slots. Choose the shops by each",
+			"shop's budget yourself, and end the list with `credit`. When the posts give no area, ask for it",
 			"first. The list of shops may run past three lines.",
 		].join(" "),
 		inputSchema: {
