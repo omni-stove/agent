@@ -191,6 +191,7 @@ export function forwardedMessage(
 export class DiscordGatewaySession {
 	readonly #storage: GatewayStorage;
 	readonly #token: string;
+	readonly #guildId: string;
 	readonly #connect: ConnectGateway;
 	readonly #forward: (request: Request) => Promise<Response>;
 	readonly #fetch: typeof fetch;
@@ -203,13 +204,15 @@ export class DiscordGatewaySession {
 	#forwarding: Promise<void> = Promise.resolve();
 
 	/**
-	 * @param deps `storage` is the Durable Object's; `token` the bot token (`DISCORD_BOT_TOKEN`); `connect` opens
-	 *   the WebSocket; `forward` sends a request to the Worker; `fetch` reaches Discord's REST API (defaults to the
+	 * @param deps `storage` is the Durable Object's; `token` the bot token (`DISCORD_BOT_TOKEN`); `guildId` the one
+	 *   guild whose messages are forwarded (`DISCORD_GUILD_ID`; empty, no guild's are), DMs being forwarded whatever
+	 *   it is; `connect` opens the WebSocket; `forward` sends a request to the Worker; `fetch` reaches Discord's REST API (defaults to the
 	 *   global one); `now` and `random` default to `Date.now` and `Math.random`.
 	 */
 	constructor(deps: {
 		storage: GatewayStorage;
 		token: string;
+		guildId: string;
 		connect: ConnectGateway;
 		forward: (request: Request) => Promise<Response>;
 		fetch?: typeof fetch;
@@ -218,6 +221,7 @@ export class DiscordGatewaySession {
 	}) {
 		this.#storage = deps.storage;
 		this.#token = deps.token;
+		this.#guildId = deps.guildId.trim();
 		this.#connect = deps.connect;
 		this.#forward = deps.forward;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
@@ -521,6 +525,14 @@ export class DiscordGatewaySession {
 		}
 		const botUserId = this.#session?.botUserId ?? null;
 		if (botUserId !== null && message.author?.id === botUserId) {
+			return;
+		}
+		// Anyone can invite the bot to their own server, whose posts would otherwise reach the Worker like the
+		// configured guild's. DMs pass: the Worker checks that their author is a member.
+		if (message.guild_id !== undefined && message.guild_id !== this.#guildId) {
+			console.warn(
+				`ignored a Discord message from the guild ${message.guild_id}, which is not DISCORD_GUILD_ID`,
+			);
 			return;
 		}
 		this.#forwarding = this.#forwarding

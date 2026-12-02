@@ -27,6 +27,7 @@ export class DiscordGateway extends DurableObject<Env> {
 		this.#session = new DiscordGatewaySession({
 			storage: ctx.storage,
 			token: env.DISCORD_BOT_TOKEN ?? "",
+			guildId: env.DISCORD_GUILD_ID ?? "",
 			connect: connectWebSocket,
 			forward: (request) => this.#toWorker(request),
 		});
