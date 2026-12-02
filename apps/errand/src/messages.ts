@@ -157,8 +157,7 @@ export const errandWords = dictionary<ErrandWords>({
 		notFound: "The booking was not found",
 		launchFailed: (detail) => `Could not start a browser: ${detail}`,
 		fillFailed: (detail) => `Could not fill in the booking page: ${detail}`,
-		operateFailed: (detail) =>
-			`Could not operate the booking page: ${detail}`,
+		operateFailed: (detail) => `Could not operate the booking page: ${detail}`,
 		unsure: (detail) =>
 			`Failed partway through confirming. Check the site or the confirmation email to see whether the booking went through: ${detail}`,
 		cancelFailed: (detail) =>

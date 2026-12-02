@@ -444,11 +444,7 @@ export class BookingFlow {
 			if (record.session !== null) {
 				await closeRemoteQuietly(this.#deps.browsers, record.session.id);
 			}
-			await this.#fail(
-				record,
-				errandWords(localeOf(record)).interrupted,
-				null,
-			);
+			await this.#fail(record, errandWords(localeOf(record)).interrupted, null);
 		}
 	}
 

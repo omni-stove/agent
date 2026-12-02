@@ -283,11 +283,7 @@ export class BookingDesk {
 		}
 		let result: CompleteBookingResult;
 		try {
-			result = await this.#errand.submitCode(
-				bookingId,
-				code,
-				this.#locale(),
-			);
+			result = await this.#errand.submitCode(bookingId, code, this.#locale());
 		} catch (error) {
 			return this.#afterLostConfirm(claimed, error);
 		}
@@ -649,10 +645,7 @@ export class BookingDesk {
 		const words = this.#words();
 		let prepared: PrepareBookingResult;
 		try {
-			prepared = await this.#errand.prepareBooking(
-				details,
-				this.#locale(),
-			);
+			prepared = await this.#errand.prepareBooking(details, this.#locale());
 		} catch (error) {
 			console.error(`preparing booking ${id} again failed`, error);
 			return updated(

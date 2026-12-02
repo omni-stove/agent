@@ -103,8 +103,7 @@ export const tableCheckWords = dictionary<TableCheckWords>({
 			`${date} ${time} の ${partySize} 名の枠が予約ページに無い`,
 		detailsRejected: (message) =>
 			`予約者情報が受け付けられなかった: ${message}`,
-		bookingRejected: (message) =>
-			`サイトが予約を受け付けなかった: ${message}`,
+		bookingRejected: (message) => `サイトが予約を受け付けなかった: ${message}`,
 		noReservationUrl:
 			"予約のページの URL が残っていない。確認メールのリンクから取り消す必要がある",
 		numberMismatch: (shown, expected) =>

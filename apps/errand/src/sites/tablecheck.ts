@@ -569,9 +569,7 @@ export class TableCheckAdapter implements SiteAdapter {
 		const expected = booking.confirmationNumber;
 		const shownNumber = await textOf(page, selectors.number);
 		if (expected === null || !shownNumber.includes(expected)) {
-			throw siteError((words) =>
-				words.numberMismatch(shownNumber, expected),
-			);
+			throw siteError((words) => words.numberMismatch(shownNumber, expected));
 		}
 		// The site may ask with window.confirm, which Playwright dismisses (keeping the booking) unless accepted.
 		page.once("dialog", (dialog) => {

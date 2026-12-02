@@ -532,10 +532,7 @@ describe("prepare_booking", () => {
 			screenshot: PNG,
 		});
 
-		const output = await tool(env).prepare.run(
-			input,
-			env.context(alice, "en"),
-		);
+		const output = await tool(env).prepare.run(input, env.context(alice, "en"));
 
 		expect(env.errand.prepareBooking).toHaveBeenCalledWith(
 			expect.objectContaining({ storeUrl: STORE_URL }),
