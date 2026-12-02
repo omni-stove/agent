@@ -6,14 +6,8 @@ import {
 	MAX_LINE_AMOUNT,
 } from "../../freee/accounting";
 import { type FreeeSession, FreeeSessionError } from "../../freee/credentials";
-import type {
-	ChatUser,
-	ConversationTool,
-	ThreadFile,
-	UserRegistry,
-} from "../../types";
+import type { ChatUser, ConversationTool, ThreadFile } from "../../types";
 import { ToolError } from "../errors";
-import { requireRegistered } from "./booking-input";
 
 /** The input of `create_freee_expense`, as the model sends it. */
 export interface CreateFreeeExpenseInput {
@@ -95,7 +89,7 @@ const NOT_LINKED =
 	"freee と連携していないため、経費を申請できません。先に「freee と連携して」と頼んでください";
 
 /**
- * Builds the conversation tool `create_freee_expense`, with which a registered user who linked freee
+ * Builds the conversation tool `create_freee_expense`, with which a user who linked freee
  * (`connect_freee`) turns a receipt they uploaded to the thread into a draft expense application on freee 会計,
  * filed as them to the company they linked. The receipt goes to freee's file box and is attached to the draft;
  * nothing is submitted for approval.
@@ -103,7 +97,7 @@ const NOT_LINKED =
  * @param deps See {@link FreeeExpenseDeps}.
  */
 export function createFreeeExpenseTool(
-	deps: FreeeExpenseDeps & { users: UserRegistry },
+	deps: FreeeExpenseDeps,
 ): ConversationTool<CreateFreeeExpenseInput, CreateFreeeExpenseOutput> {
 	return {
 		name: "create_freee_expense",
@@ -163,7 +157,6 @@ export function createFreeeExpenseTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			await requireRegistered(deps.users, context.user);
 			const file = requireFile(context.files, input.file_number);
 			const title = requireText(input.title, "件名");
 			const description = requireText(input.description, "内容");

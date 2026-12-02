@@ -11,16 +11,9 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { bookedReport } from "../../bookings/card";
 import { BookingStore } from "../../bookings/store";
-import {
-	alice,
-	bob,
-	fakeUsers,
-	mallory,
-	threadDatabase,
-} from "../../questions/thread.test-helper";
+import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
 import { cancelBookingTool } from "./cancel-booking";
 import { prepareBookingTool } from "./prepare-booking";
 import { searchBookingSlotsTool } from "./search-booking-slots";
@@ -136,8 +129,7 @@ function setup() {
 			async (_user: ChatUser, _eventId: string) => true as boolean | null,
 		),
 	};
-	const users = fakeUsers();
-	const deskDeps = { store, errand, screenshots, mailbox, calendar, users };
+	const deskDeps = { store, errand, screenshots, mailbox, calendar };
 	return {
 		store,
 		errand,
@@ -145,7 +137,6 @@ function setup() {
 		mailbox,
 		calendar,
 		deskDeps,
-		users,
 		context: (user: ChatUser = alice) =>
 			({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext,
 	};
@@ -197,7 +188,6 @@ describe("予約の tool の定義", () => {
 		const definitions = new ToolRegistry()
 			.register(
 				searchBookingSlotsTool({
-					users: env.users,
 					errand: env.errand,
 					calendar: { busyIntervals: async () => null },
 				}),
@@ -235,7 +225,6 @@ describe("search_booking_slots", () => {
 		return {
 			calendar,
 			search: searchBookingSlotsTool({
-				users: env.users,
 				errand: env.errand,
 				calendar,
 			}),
@@ -347,14 +336,6 @@ describe("search_booking_slots", () => {
 		expect(env.errand.searchSlots).not.toHaveBeenCalled();
 	});
 
-	it("登録していない人には使わせない", async () => {
-		const env = setup();
-		await expect(
-			tool(env).search.run(input, env.context(mallory)),
-		).rejects.toThrow(NOT_REGISTERED_REASON);
-		expect(env.errand.searchSlots).not.toHaveBeenCalled();
-	});
-
 	it("handoff なら予約ページのリンクを返し、failed なら理由で断る", async () => {
 		const env = setup();
 		const { search } = tool(env);
@@ -396,7 +377,6 @@ describe("prepare_booking", () => {
 		return {
 			googleAccounts,
 			prepare: prepareBookingTool({
-				users: env.users,
 				errand: env.errand,
 				store: env.store,
 				screenshots: env.screenshots,

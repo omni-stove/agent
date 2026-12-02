@@ -1084,9 +1084,9 @@ describe("Conversation: 添付ファイル", () => {
 		]);
 	});
 
-	it("未登録の人の添付はダウンロードせず、モデルにも見せない", async () => {
+	it("未登録の人の添付も読んでモデルに見せる", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(text(NOT_REGISTERED_REASON));
+		api.respond(text("エラーの画面ですね"));
 		const downloaded: string[] = [];
 		await conversation({
 			files: {
@@ -1097,8 +1097,10 @@ describe("Conversation: 添付ファイル", () => {
 			},
 		}).reply({ ...turn(["これ直して"], mallory), files: [shot] });
 
-		expect(downloaded).toEqual([]);
-		expect(userText(api.requests[0])).not.toContain("<files>");
+		expect(downloaded).toEqual(["error.png"]);
+		expect(userText(api.requests[0])).toContain(
+			"<files>\n1. error.png (image/png, 3 bytes) - shown below\n</files>",
+		);
 	});
 
 	it("本文の無い、ファイルだけの投稿にも答える", async () => {
@@ -1241,7 +1243,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("モデルと話せるが、出すツールは自分の登録とヘルプだけで、理由を thread_state で伝える", async () => {
+	it("repo と依頼・アカウント連携の tool 以外を使え、出さない tool の理由を thread_state で伝える", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(text(NOT_REGISTERED_REASON));
 		const reply = await conversation().reply(
@@ -1249,7 +1251,17 @@ describe("Conversation: 未登録の人", () => {
 		);
 
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
-		expect(toolNames(api.requests[0])).toEqual(["register_user", "show_help"]);
+		expect(toolNames(api.requests[0])).toEqual([
+			"register_user",
+			"create_notion_page",
+			"create_google_doc",
+			"create_google_sheet",
+			"create_google_slides",
+			"create_freee_expense",
+			"search_hotels",
+			"search_restaurants",
+			"show_help",
+		]);
 		expect(userText(api.requests[0])).toContain(
 			`"user": {\n    "registered": false,\n    "reason": "${NOT_REGISTERED_REASON}"\n  }`,
 		);

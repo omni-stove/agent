@@ -1,6 +1,5 @@
 import type { NotionPageWriter } from "../../documents/types";
-import type { ConversationTool, UserRegistry } from "../../types";
-import { checkRegistered } from "../../users/access";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
 /** The input of `create_notion_page`, as the model sends it. */
@@ -20,15 +19,14 @@ export interface CreateNotionPageOutput {
 
 /**
  * Builds the conversation tool `create_notion_page`, which creates a Notion page under a page or database
- * linked in the thread, with content the model writes in Markdown from the posts. Only registered users can
- * use it; the page is created by the integration, not as the user.
+ * linked in the thread, with content the model writes in Markdown from the posts. The page is
+ * created by the integration, not as the user.
  *
- * @throws {ToolError} From `run`, when the caller is not registered or the link or title is empty.
+ * @throws {ToolError} From `run`, when the link or title is empty.
  * @throws {DocumentWriteError} From `run`, when the writer cannot create the page.
  */
 export function createNotionPageTool(deps: {
 	writer: NotionPageWriter;
-	users: UserRegistry;
 }): ConversationTool<CreateNotionPageInput, CreateNotionPageOutput> {
 	return {
 		name: "create_notion_page",
@@ -70,10 +68,6 @@ export function createNotionPageTool(deps: {
 				throw new ToolError("ページのタイトルが空です");
 			}
 			const markdown = typeof input.markdown === "string" ? input.markdown : "";
-			const actor = await checkRegistered(deps.users, context.user);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason);
-			}
 			const created = await deps.writer.create(
 				{ parentUrl, title, markdown },
 				context.user,

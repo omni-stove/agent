@@ -6,13 +6,12 @@ import {
 	type BookingDeskDeps,
 } from "../../bookings/desk";
 import { CANCELLABLE_STATUSES } from "../../bookings/store";
-import type { ConversationTool, UserRegistry } from "../../types";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
 	BOOKING_STATUS_TEXT,
 	describeBooking,
 	pickBooking,
-	requireRegistered,
 } from "./booking-input";
 
 /** The input of `cancel_booking`, as the model sends it. */
@@ -43,10 +42,10 @@ export type CancelBookingOutput =
  * (`BookingDesk.cancel`): a booking awaiting approval or a code is dropped, and a booked one is cancelled on the
  * site with errand's `cancelBooking`, after which its event is deleted from the requester's Google Calendar.
  *
- * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`; `users` the registry.
+ * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`.
  */
 export function cancelBookingTool(
-	deps: BookingDeskDeps & { users: UserRegistry },
+	deps: BookingDeskDeps,
 ): ConversationTool<CancelBookingInput, CancelBookingOutput> {
 	return {
 		name: "cancel_booking",
@@ -68,7 +67,6 @@ export function cancelBookingTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			await requireRegistered(deps.users, context.user);
 			const booking = pickBooking(
 				deps.store,
 				context.user,

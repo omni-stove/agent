@@ -6,12 +6,11 @@ import type {
 import { HANDOFF_REASON_TEXT } from "../../bookings/card";
 import { BOOKING_EVENT_DURATION_MS } from "../../bookings/desk";
 import type { BusyInterval } from "../../google/calendar";
-import type { ChatUser, ConversationTool, UserRegistry } from "../../types";
+import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
 	bookingSite,
 	requirePartySize,
-	requireRegistered,
 	requireStoreUrl,
 } from "./booking-input";
 
@@ -75,7 +74,7 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 /**
- * Builds the conversation tool `search_booking_slots`, with which a registered user has errand look up the free
+ * Builds the conversation tool `search_booking_slots`, with which a user has errand look up the free
  * slots of a venue on a booking site for a date, a time range and a party size. Nothing is booked.
  *
  * When the requester linked Google with a scope that reads free/busy, each slot is marked when their calendar is
@@ -84,7 +83,6 @@ const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
  * @param deps `errand` is the errand Worker's Service Binding; `calendar` is `googleCalendarFor(env)`.
  */
 export function searchBookingSlotsTool(deps: {
-	users: UserRegistry;
 	errand: Pick<ErrandService, "searchSlots">;
 	calendar: SlotCalendar;
 }): ConversationTool<SearchBookingSlotsInput, SearchBookingSlotsOutput> {
@@ -145,7 +143,6 @@ export function searchBookingSlotsTool(deps: {
 					`${storeUrl.hostname} の空きは調べられません。今調べられる予約サイトは TableCheck だけです`,
 				);
 			}
-			await requireRegistered(deps.users, context.user);
 			let result: SearchSlotsResult;
 			try {
 				result = await deps.errand.searchSlots({

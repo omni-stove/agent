@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import { DocumentWriteError } from "../../documents/types";
 import { NotionApiPageWriter } from "../../notion/writer";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
-import { D1UserRegistry } from "../../users/registry";
-import { ToolError } from "../errors";
 import { createNotionPageTool } from "./create-notion-page";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
-const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 const parentUuid = "01234567-89ab-cdef-0123-456789abcdef";
 const parentUrl =
 	"https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef";
@@ -39,14 +34,8 @@ function setup(answers: Record<string, () => unknown> = {}) {
 				: 200;
 		return Response.json(answer, { status });
 	}) as typeof fetch;
-	const { db, sqlite } = fakeD1();
-	registerUsersIn(sqlite, [
-		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
-	]);
-	const users = new D1UserRegistry({ db });
 	const tool = createNotionPageTool({
 		writer: new NotionApiPageWriter({ token: "ntn_test", fetch: fetcher }),
-		users,
 	});
 	const context = (user = alice) =>
 		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
@@ -85,19 +74,6 @@ describe("create_notion_page", () => {
 			url: newUrl,
 		});
 		expect(routes).toEqual([`GET pages/${parentUuid}`, "POST pages"]);
-	});
-
-	it("未登録のユーザーは Notion を呼ばずに断る", async () => {
-		const { tool, routes, context } = setup();
-
-		const running = tool.run(
-			{ parent_url: parentUrl, title: "議事録", markdown: "本文" },
-			context(mallory),
-		);
-
-		await expect(running).rejects.toThrow(ToolError);
-		await expect(running).rejects.toThrow(NOT_REGISTERED_REASON);
-		expect(routes).toEqual([]);
 	});
 
 	it("空のリンクとタイトルは断る", async () => {

@@ -6,9 +6,8 @@ import {
 	SEARCH_RADII,
 	type SearchRadius,
 } from "../../hotpepper/gourmet";
-import type { ConversationTool, UserRegistry } from "../../types";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import { requireRegistered } from "./booking-input";
 
 /** The input of `search_restaurants`, as the model sends it. */
 export interface SearchRestaurantsInput {
@@ -59,7 +58,7 @@ const SHOPS = 10;
 const DEFAULT_RADIUS_M: SearchRadius = 1000;
 
 /**
- * Builds the conversation tool `search_restaurants`, with which a registered user looks up restaurants on
+ * Builds the conversation tool `search_restaurants`, with which a user looks up restaurants on
  * ホットペッパーグルメ by words and a place, with each shop's budget, hours and page. Nothing is booked.
  *
  * It takes no budget limit: グルメサーチ's `budget` takes at most two budget-band codes, which cannot express
@@ -69,7 +68,6 @@ const DEFAULT_RADIUS_M: SearchRadius = 1000;
  *   call reports.
  */
 export function searchRestaurantsTool(deps: {
-	users: UserRegistry;
 	gourmet: RestaurantSearch | null;
 }): ConversationTool<SearchRestaurantsInput, SearchRestaurantsOutput> {
 	return {
@@ -116,8 +114,7 @@ export function searchRestaurantsTool(deps: {
 			},
 			additionalProperties: false,
 		},
-		async run(input, context) {
-			await requireRegistered(deps.users, context.user);
+		async run(input) {
 			const gourmet = deps.gourmet;
 			if (gourmet === null) {
 				throw new ToolError(

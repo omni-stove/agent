@@ -4,10 +4,9 @@ import {
 	fakeHotPepper,
 	hotPepperError,
 } from "../../hotpepper/gourmet.test-helper";
-import { alice, fakeUsers, mallory } from "../../questions/thread.test-helper";
+import { alice, mallory } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
 import {
 	type SearchRestaurantsInput,
@@ -17,7 +16,6 @@ import {
 function setup(answer?: Parameters<typeof fakeHotPepper>[0]) {
 	const hotpepper = fakeHotPepper(answer);
 	const tool = searchRestaurantsTool({
-		users: fakeUsers(),
 		gourmet: new HotPepperGourmet({ apiKey: "hp-key", fetch: hotpepper.fetch }),
 	});
 	return {
@@ -41,7 +39,7 @@ afterEach(() => {
 describe("search_restaurants の定義", () => {
 	it("登録でき、条件はどれも省略できる", () => {
 		const [definition] = new ToolRegistry()
-			.register(searchRestaurantsTool({ users: fakeUsers(), gourmet: null }))
+			.register(searchRestaurantsTool({ gourmet: null }))
 			.definitions();
 
 		expect(definition.name).toBe("search_restaurants");
@@ -145,19 +143,17 @@ describe("search_restaurants", () => {
 	});
 
 	it("ホットペッパーの設定がなければ、そう返す", async () => {
-		const tool = searchRestaurantsTool({ users: fakeUsers(), gourmet: null });
+		const tool = searchRestaurantsTool({ gourmet: null });
 
 		await expect(tool.run(input(), setup().context())).rejects.toThrow(
 			"ホットペッパーの設定がないため、店を探せません",
 		);
 	});
 
-	it("登録していない人は使えない", async () => {
+	it("登録していない人も探せる", async () => {
 		const env = setup();
 
-		await expect(env.tool.run(input(), env.context(mallory))).rejects.toThrow(
-			NOT_REGISTERED_REASON,
-		);
-		expect(env.hotpepper.urls).toHaveLength(0);
+		await env.tool.run(input(), env.context(mallory));
+		expect(env.hotpepper.urls).toHaveLength(1);
 	});
 });

@@ -1,13 +1,12 @@
 import { type BookingPost, bookedReport } from "../../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../../bookings/store";
-import type { ConversationTool, UserRegistry } from "../../types";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
 	BOOKING_STATUS_TEXT,
 	describeBooking,
 	pickBooking,
-	requireRegistered,
 } from "./booking-input";
 
 /** The input of `submit_booking_code`, as the model sends it. */
@@ -40,10 +39,10 @@ const CODE = /^[0-9A-Za-z-]{3,32}$/;
  * as a press of 「予約する」 would (`BookingDesk.submitCode`). A booking not awaiting a code is refused without
  * calling errand.
  *
- * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`; `users` the registry.
+ * @param deps As for `BookingDesk`, built anew for each call over the thread's `store`.
  */
 export function submitBookingCodeTool(
-	deps: BookingDeskDeps & { users: UserRegistry },
+	deps: BookingDeskDeps,
 ): ConversationTool<SubmitBookingCodeInput, SubmitBookingCodeOutput> {
 	return {
 		name: "submit_booking_code",
@@ -70,7 +69,6 @@ export function submitBookingCodeTool(
 		},
 		async run(input, context) {
 			const code = normalizeCode(input.code);
-			await requireRegistered(deps.users, context.user);
 			const booking = pickBooking(
 				deps.store,
 				context.user,

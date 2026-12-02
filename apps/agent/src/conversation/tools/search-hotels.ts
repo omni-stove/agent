@@ -7,9 +7,8 @@ import {
 	type VacantHotel,
 	type VacantHotelResult,
 } from "../../rakuten/travel";
-import type { ConversationTool, UserRegistry } from "../../types";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import { requireRegistered } from "./booking-input";
 
 /** The part of {@link RakutenTravel} that `search_hotels` calls. */
 export type HotelSearch = Pick<RakutenTravel, "areas" | "searchVacantHotels">;
@@ -97,14 +96,13 @@ const DEFAULT_RADIUS_KM = 1;
 const PATH_SEPARATOR = " > ";
 
 /**
- * Builds the conversation tool `search_hotels`, with which a registered user looks up 楽天トラベル's hotels with
+ * Builds the conversation tool `search_hotels`, with which a user looks up 楽天トラベル's hotels with
  * a vacancy for dates, a party and a place, with each plan's total and booking page. Nothing is booked.
  *
  * @param deps `travel` is `null` when Rakuten's application ID or access key is not set (`rakutenTravelFrom`),
  *   which every call reports. `now` defaults to `Date.now`, to refuse a check-in already past.
  */
 export function searchHotelsTool(deps: {
-	users: UserRegistry;
 	travel: HotelSearch | null;
 	now?: () => number;
 }): ConversationTool<SearchHotelsInput, SearchHotelsOutput> {
@@ -170,8 +168,7 @@ export function searchHotelsTool(deps: {
 			required: ["checkin_date", "checkout_date", "adults"],
 			additionalProperties: false,
 		},
-		async run(input, context) {
-			await requireRegistered(deps.users, context.user);
+		async run(input) {
 			const travel = deps.travel;
 			if (travel === null) {
 				throw new ToolError(

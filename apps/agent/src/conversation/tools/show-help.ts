@@ -154,8 +154,8 @@ export interface HelpScope {
 /**
  * Builds the help the agent posts when asked what it can do: a line per tool (or group of tools) of
  * {@link HELP_ENTRIES} not hidden, grouped by section with a sample ask where it helps, what it cannot do yet, and,
- * when the user is not registered or the channel is not bound, the reason given for that, since most of the list
- * then waits on it.
+ * when the user is not registered or the channel is not bound, the reason given for that, for the part of the list
+ * that waits on it.
  *
  * @returns Markdown in the chat's subset (**bold** and `-` lists, no headings).
  */
