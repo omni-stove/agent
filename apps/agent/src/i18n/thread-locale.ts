@@ -1,5 +1,24 @@
 import type { SqlRun } from "../agents/thread-schema";
-import { type Locale, parseLocale } from "./locale";
+import {
+	DEFAULT_LOCALE,
+	detectLocale,
+	type Locale,
+	parseLocale,
+} from "./locale";
+
+/**
+ * Tells the language of a thread from its first turn: that of the turn's posts (see {@link detectLocale}), or,
+ * when they tell none (only a link, a mention or code), the channel's, or else {@link DEFAULT_LOCALE}.
+ *
+ * @param posts The turn's posts, as the user wrote them.
+ * @param channel The language the thread's channel names (`channelLocale`), or `null` when it names none.
+ */
+export function firstTurnLocale(
+	posts: readonly string[],
+	channel: Locale | null,
+): Locale {
+	return detectLocale(posts.join("\n")) ?? channel ?? DEFAULT_LOCALE;
+}
 
 /**
  * The language of one thread, over the thread Agent's SQLite table `thread_locale` (schema in

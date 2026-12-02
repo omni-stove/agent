@@ -1,4 +1,4 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import { htmlText } from "./html-text";
 import { type WebPageWords, webPageWords } from "./messages";
 
@@ -53,14 +53,13 @@ export class WebPageReader implements PageReader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
-	// `locale` stays optional: `Conversation` builds the reader from its own optional `ConversationDeps.locale`.
 	/**
-	 * @param options `fetch` defaults to the global one; tests pass a fake. `locale` is the language of the reasons
-	 *   it throws; defaults to `ja`.
+	 * @param options `fetch` defaults to the global one; tests pass a fake. `locale` is the thread's language,
+	 *   which the reasons it throws are in.
 	 */
-	constructor(options: { fetch?: typeof fetch; locale?: LocaleSource } = {}) {
+	constructor(options: { fetch?: typeof fetch; locale: LocaleSource }) {
 		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = options.locale ?? defaultLocale;
+		this.#locale = options.locale;
 	}
 
 	async read(

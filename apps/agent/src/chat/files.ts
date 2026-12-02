@@ -1,4 +1,4 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ThreadFile } from "../types";
 import { type ThreadFileWords, threadFileWords } from "./files-messages";
 
@@ -73,19 +73,18 @@ export class SlackFileDownloader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
-	// `locale` stays optional: `ChatPlatform.fileDownloader` hands on a locale that may be absent.
 	/**
 	 * @param deps `token` is the bot token (`SLACK_BOT_TOKEN`); `fetch` defaults to the global one, tests pass a
-	 *   fake. `locale` is the language of the reasons it throws; defaults to `ja`.
+	 *   fake. `locale` is the thread's language, which the reasons it throws are in.
 	 */
 	constructor(deps: {
 		token: string;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#token = deps.token;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**
@@ -125,14 +124,13 @@ export class DiscordFileDownloader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
-	// `locale` stays optional: `ChatPlatform.fileDownloader` hands on a locale that may be absent.
 	/**
-	 * @param deps `fetch` defaults to the global one, tests pass a fake. `locale` is the language of the reasons it
-	 *   throws; defaults to `ja`.
+	 * @param deps `fetch` defaults to the global one, tests pass a fake. `locale` is the thread's language, which
+	 *   the reasons it throws are in.
 	 */
-	constructor(deps: { fetch?: typeof fetch; locale?: LocaleSource } = {}) {
+	constructor(deps: { fetch?: typeof fetch; locale: LocaleSource }) {
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**

@@ -228,7 +228,7 @@ describe("discordPlatform.fileDownloader", () => {
 	])("Discord の CDN 以外の URL (%s) は取りに行かずに断る", async (url) => {
 		const fetcher = vi.spyOn(globalThis, "fetch");
 		const failure = discordPlatform
-			.fileDownloader(env)
+			.fileDownloader(env, () => "ja")
 			?.download(
 				{ name: "receipt.png", mimeType: "image/png", size: 4, url },
 				{ maxBytes: 100, accept: () => true },

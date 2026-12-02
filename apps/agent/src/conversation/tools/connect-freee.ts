@@ -37,7 +37,6 @@ export function connectFreeeTool(deps: {
 				context.env,
 				deps.origin,
 				context.user,
-				Date.now(),
 				context.locale,
 			);
 			const words = freeeWords(context.locale);

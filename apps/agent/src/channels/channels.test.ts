@@ -179,12 +179,16 @@ describe("repoForChannel", () => {
 	it("紐付いたチャンネルの repo を返す", () => {
 		const resolver = new ConfigChannelResolver(bound);
 		expect(
-			repoForChannel(resolver, { platform: "slack", channelId: "C0DEV" }),
+			repoForChannel(resolver, { platform: "slack", channelId: "C0DEV" }, "ja"),
 		).toEqual({ ok: true, repo: "acme/app" });
 	});
 
 	it("紐付いていなければ、紐付けを頼むよう理由を返す", () => {
-		const result = repoForChannel(new ConfigChannelResolver(bound), general);
+		const result = repoForChannel(
+			new ConfigChannelResolver(bound),
+			general,
+			"ja",
+		);
 		expect(result).toMatchObject({ ok: false });
 		expect(!result.ok && result.reason).toMatch(/まだ repo に紐付いていません/);
 		expect(!result.ok && result.reason).toMatch(/owner\/name/);

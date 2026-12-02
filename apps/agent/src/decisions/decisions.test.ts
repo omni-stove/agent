@@ -823,10 +823,11 @@ describe("CI Gate が止めた PR", () => {
 		let failures = 1;
 		const flaky = new DecisionDesk({
 			decisions: store,
-			requests: new ThreadStore(run),
+			requests: new ThreadStore(run, undefined, () => "ja"),
 			users: fakeUsers(),
 			events: fakeMetrics().eventLog,
 			threadId: THREAD_ID,
+			locale: () => "ja",
 			github: {
 				...github,
 				async requestFix(input) {
@@ -1465,7 +1466,7 @@ describe("英語のスレッド", () => {
 		const { desk, store, calls, github, run } = setup("en");
 		const flaky = new DecisionDesk({
 			decisions: store,
-			requests: new ThreadStore(run),
+			requests: new ThreadStore(run, undefined, () => "ja"),
 			users: fakeUsers(),
 			events: fakeMetrics().eventLog,
 			threadId: THREAD_ID,

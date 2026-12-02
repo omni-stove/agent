@@ -38,7 +38,11 @@ const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のス�
 function setup(initial: RequestStatus) {
 	const run = threadDatabase();
 	let now = 1000;
-	const store = new ThreadStore(run, () => now++);
+	const store = new ThreadStore(
+		run,
+		() => now++,
+		() => "ja",
+	);
 	const fake = fakeGitHubOperations();
 	const unlinked: Parameters<IssueUnlinker["unlink"]>[0][] = [];
 	const links: IssueUnlinker = {

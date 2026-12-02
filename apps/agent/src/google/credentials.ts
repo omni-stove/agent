@@ -1,8 +1,4 @@
-import {
-	DEFAULT_LOCALE,
-	defaultLocale,
-	type LocaleSource,
-} from "../i18n/locale";
+import { DEFAULT_LOCALE, type LocaleSource } from "../i18n/locale";
 import {
 	type GoogleAccessTokens,
 	ReferenceReadError,
@@ -40,13 +36,13 @@ export interface GoogleLink extends ChatUser {
  * Returns the {@link D1GoogleCredentials} over the Worker's D1 and Google secrets.
  *
  * @param deps `fetch` for the token endpoint, defaulting to the global one; `now` defaults to `Date.now`;
- *   `locale` is the language of the reasons it throws, defaulting to `ja`.
+ *   `locale` is the language of the reasons it throws.
  * @returns `null` when the Google secrets are not all set (see `googleConfig`).
  * @throws If `GOOGLE_TOKEN_KEY` is not 32 bytes in base64.
  */
 export async function googleCredentialsFor(
 	env: Env,
-	deps: GoogleCredentialsDeps = {},
+	deps: GoogleCredentialsDeps,
 ): Promise<D1GoogleCredentials | null> {
 	const config = googleConfig(env);
 	if (config === null) {
@@ -65,7 +61,7 @@ export async function googleCredentialsFor(
 export interface GoogleCredentialsDeps {
 	fetch?: typeof fetch;
 	now?: () => number;
-	locale?: LocaleSource;
+	locale: LocaleSource;
 }
 
 /** The reason, in Japanese, given for a Google link while the Worker's Google secrets are not all set. */
@@ -84,10 +80,10 @@ export const GOOGLE_NOT_CONFIGURED_REASON =
  */
 export function googleAccessTokensFor(
 	env: Env,
-	deps: GoogleCredentialsDeps = {},
+	deps: GoogleCredentialsDeps,
 ): GoogleAccessTokens {
 	let credentials: Promise<D1GoogleCredentials | null> | undefined;
-	const words = () => googleWords((deps.locale ?? defaultLocale)());
+	const words = () => googleWords(deps.locale());
 	return {
 		async accessToken(user) {
 			credentials ??= googleCredentialsFor(env, deps);
@@ -132,21 +128,20 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 
 	/**
 	 * @param deps `keys` from `importGoogleKeys(GOOGLE_TOKEN_KEY)`; `endpoint` with the OAuth client; `now` (Unix
-	 *   epoch milliseconds) defaults to `Date.now`; `locale` is the language of the reasons it throws, defaulting
-	 *   to `ja`.
+	 *   epoch milliseconds) defaults to `Date.now`; `locale` is the language of the reasons it throws.
 	 */
 	constructor(deps: {
 		db: D1Database;
 		keys: GoogleKeys;
 		endpoint: GoogleTokenEndpoint;
 		now?: () => number;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#db = deps.db;
 		this.#keys = deps.keys;
 		this.#endpoint = deps.endpoint;
 		this.#now = deps.now ?? Date.now;
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**

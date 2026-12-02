@@ -31,7 +31,11 @@ const NOT_REGISTERED = /GitHub との連携が要ります/;
 
 function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	const run = threadDatabase();
-	const store = new ThreadStore(run, () => NOW);
+	const store = new ThreadStore(
+		run,
+		() => NOW,
+		() => "ja",
+	);
 	const requestId = insertRequest(run, status);
 	const scheduled: { at: Date; target: ReminderTarget }[] = [];
 	const pause = pauseRemindersTool({
@@ -133,7 +137,7 @@ describe("pause_reminders", () => {
 
 	it("依頼の無いスレッドでは断る", async () => {
 		const tool = pauseRemindersTool({
-			store: new ThreadStore(threadDatabase()),
+			store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
 			users: fakeUsers(),
 			schedule: async () => {},
 		});

@@ -1,10 +1,5 @@
 import { channelsConfig } from "../config";
-import {
-	DEFAULT_LOCALE,
-	LOCALES,
-	type Locale,
-	parseLocale,
-} from "../i18n/locale";
+import { LOCALES, type Locale, parseLocale } from "../i18n/locale";
 import { SENTRY_SLUG } from "../sentry/api";
 import type {
 	ChannelBindingEntry,
@@ -173,8 +168,7 @@ export function bundledChannelResolver(): ConfigChannelResolver {
 export function repoForChannel(
 	resolver: ChannelResolver,
 	channel: ChatChannel,
-	// Still defaulted: a card action in agents/thread-session.ts reads only the repo and passes no language.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Outcome<{ repo: RepoName }> {
 	const repo = resolver.resolve(channel);
 	if (repo === null) {

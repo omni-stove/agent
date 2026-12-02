@@ -26,6 +26,7 @@ function setup(routes: Record<string, FakeResponse | FakeResponse[]>) {
 		privateKey,
 		fetch: github.fetch,
 		apiUrl: API_URL,
+		locale: () => "ja",
 	});
 	// The App's own authentication requests are covered by auth.test.ts.
 	const operations = () =>
@@ -202,6 +203,7 @@ describe("GitHubClient", () => {
 			fetch: async () => {
 				throw new TypeError("fetch failed");
 			},
+			locale: () => "ja",
 		});
 		const network = await caught(offline.createIssue(input));
 		expect(network.status).toBeNull();
@@ -674,6 +676,7 @@ describe("GitHubClient", () => {
 					}
 					return github.fetch(input, init);
 				},
+				locale: () => "ja",
 			});
 			return { github, client, storageRequests, ...rest };
 		}

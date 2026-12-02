@@ -1,7 +1,8 @@
 import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
-import { defaultLocale, type LocaleSource } from "../../i18n/locale";
+import type { LocaleSource } from "../../i18n/locale";
 import type { Env, Platform } from "../../types";
 import { ThreadFileError } from "../files";
+import { threadFileWords } from "../files-messages";
 import { discordPlatform } from "./discord";
 import { slackPlatform } from "./slack";
 import { teamsPlatform } from "./teams";
@@ -78,29 +79,31 @@ export function configuredPlatforms(env: Env): ChatPlatform[] {
  * on a platform without one, or on none the agent knows, gets a downloader that refuses every file with a reason
  * for the user, so that the conversation still answers the posts.
  *
- * @param locale The thread's language, which the reasons for a file that cannot be read are in; defaults to `ja`.
+ * @param locale The thread's language, which the reasons for a file that cannot be read are in.
  */
 export function threadFileDownloader(
 	threadId: string,
 	env: Env,
-	locale: LocaleSource = defaultLocale,
+	locale: LocaleSource,
 ): ThreadFileDownloader {
 	const platform = platformOfThread(threadId);
 	return (
 		platform?.fileDownloader(env, locale) ??
-		refusingDownloader(platform?.unreadableFileReason, locale)
+		refusingDownloader(platform, locale)
 	);
 }
 
 function refusingDownloader(
-	reason: string | undefined,
-	_locale: LocaleSource,
+	platform: ChatPlatform | null,
+	locale: LocaleSource,
 ): ThreadFileDownloader {
 	return {
 		async download(file) {
+			const current = locale();
 			throw new ThreadFileError(
 				"unsupported_url",
-				reason ?? `「${file.name}」はこのチャットからは読めません`,
+				platform?.unreadableFileReason?.(current) ??
+					threadFileWords(current).notOnThisChat(file.name),
 			);
 		},
 	};

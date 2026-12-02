@@ -37,7 +37,6 @@ export function connectGoogleTool(deps: {
 				context.env,
 				deps.origin,
 				context.user,
-				Date.now(),
 				context.locale,
 			);
 			const words = googleWords(context.locale);

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { gitHubClientFor } from "../github/client";
+import { DEFAULT_LOCALE } from "../i18n/locale";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import type {
@@ -82,7 +83,9 @@ export function resultsWebhook(
 	const ledgerFor = deps.ledgerFor ?? ((env) => new D1RunLedger(env.DB));
 	const lookupFor =
 		deps.lookupFor ?? ((env) => new D1IssueThreadLookup(env.DB));
-	const githubFor = deps.githubFor ?? gitHubClientFor;
+	// What GitHub refuses here fails the delivery with a 500 and is logged; no thread reads the reason.
+	const githubFor =
+		deps.githubFor ?? ((env) => gitHubClientFor(env, () => DEFAULT_LOCALE));
 	const deliveriesFor =
 		deps.deliveriesFor ?? ((env) => new D1ResultDeliveryLog(env.DB));
 	const webhook = new Hono<{ Bindings: Env }>();

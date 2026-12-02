@@ -11,7 +11,11 @@ import {
 
 function setup() {
 	const run = threadDatabase();
-	const store = new ThreadStore(run, () => 5);
+	const store = new ThreadStore(
+		run,
+		() => 5,
+		() => "ja",
+	);
 	const requestId = insertRequest(run);
 	return { run, store, requestId };
 }
@@ -136,7 +140,11 @@ describe("ThreadStore.openRequest", () => {
 	} as const;
 
 	it("親 Issue の無い planning の依頼を作り、Issue は1回だけ付けられる", () => {
-		const store = new ThreadStore(threadDatabase(), () => 7);
+		const store = new ThreadStore(
+			threadDatabase(),
+			() => 7,
+			() => "ja",
+		);
 		const opened = store.openRequest(input);
 		expect(opened).toEqual({
 			id: opened?.id,
@@ -156,7 +164,11 @@ describe("ThreadStore.openRequest", () => {
 
 	it("計画中か回答待ちの依頼があれば作らず、終わった依頼だけなら作る", () => {
 		const run = threadDatabase();
-		const store = new ThreadStore(run, () => 7);
+		const store = new ThreadStore(
+			run,
+			() => 7,
+			() => "ja",
+		);
 		const first = insertRequest(run, "waiting");
 		expect(store.openRequest(input)).toBe(null);
 		store.transition(first, "waiting", "filed");

@@ -242,7 +242,10 @@ describe("list_pull_requests", () => {
 		]);
 		const tool = listPullRequestsTool({ github, users: fakeUsers(), repo });
 		new ToolRegistry().register(tool);
-		const output = await tool.run({}, { user: alice } as ToolContext);
+		const output = await tool.run({}, {
+			user: alice,
+			locale: "ja",
+		} as ToolContext);
 		expect(output.total_count).toBe(2);
 		expect(output.pulls.map((p) => [p.number, p.refixable])).toEqual([
 			[2, true],
@@ -263,7 +266,10 @@ describe("list_pull_requests", () => {
 		const { github, repoPulls, calls } = fakeGitHubOperations();
 		repoPulls.set(repo, [pull({ number: 1 })]);
 		const tool = listPullRequestsTool({ github, users: fakeUsers(), repo });
-		const listing = tool.run({}, { user: mallory } as ToolContext);
+		const listing = tool.run({}, {
+			user: mallory,
+			locale: "ja",
+		} as ToolContext);
 		await expect(listing).rejects.toThrow(ToolError);
 		await expect(listing).rejects.toThrow(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);

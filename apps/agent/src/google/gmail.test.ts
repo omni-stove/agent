@@ -328,6 +328,7 @@ describe("googleGmailFor", () => {
 			fetch: (async () => {
 				throw new Error("Google must not be called");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 		await expect(
 			gmail.findBookingConfirmation(alice, QUERY),

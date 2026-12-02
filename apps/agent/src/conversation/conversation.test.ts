@@ -11,6 +11,7 @@ import { DocumentWriteError } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
+import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
@@ -47,11 +48,9 @@ import {
 	Conversation,
 	type ConversationDeps,
 	type MessagesClient,
-	MODEL_UNAVAILABLE_REPLY,
-	REFUSED_REPLY,
 	type RequestToolName,
-	TOO_MANY_ROUNDS_REPLY,
 } from "./conversation";
+import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
 import { HELP_LEAD } from "./tools/show-help";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
@@ -71,6 +70,12 @@ vi.mock("./tools/register-user", async (importOriginal) => {
 			fakeTool.registerUser ?? actual.registerUserTool(deps),
 	};
 });
+
+const {
+	modelUnavailable: MODEL_UNAVAILABLE_REPLY,
+	refused: REFUSED_REPLY,
+	tooManyRounds: TOO_MANY_ROUNDS_REPLY,
+} = conversationWords("ja");
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -164,16 +169,18 @@ function scriptedMessages() {
 	};
 }
 
-function setup(options: { bound?: boolean } = {}) {
+function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 	const { db, sqlite } = fakeD1();
 	let time = 1_000;
 	const now = () => time++;
+	const threadLocale = options.locale ?? "ja";
+	const locale = () => threadLocale;
 	registerUsersIn(sqlite, [
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
 	]);
 	const users = new D1UserRegistry({ db, now });
 	const run = threadDatabase();
-	const store = new ThreadStore(run, now);
+	const store = new ThreadStore(run, now, locale);
 	const fake = fakeGitHubOperations();
 	const metrics = fakeMetrics();
 	const desk = new QuestionDesk({
@@ -182,8 +189,9 @@ function setup(options: { bound?: boolean } = {}) {
 		github: fake.github,
 		events: metrics.eventLog,
 		threadId,
+		locale,
 	});
-	const decisionStore = new DecisionStore(run, now);
+	const decisionStore = new DecisionStore(run, now, locale);
 	const decisionDesk = new DecisionDesk({
 		decisions: decisionStore,
 		requests: store,
@@ -191,6 +199,7 @@ function setup(options: { bound?: boolean } = {}) {
 		github: fake.github,
 		events: metrics.eventLog,
 		threadId,
+		locale,
 	});
 	const channels = new ConfigChannelResolver({
 		channels:
@@ -329,6 +338,7 @@ function setup(options: { bound?: boolean } = {}) {
 				scheduled.push({ at, target });
 			},
 			now,
+			locale,
 			...extra,
 		});
 	const turn = (posts: string[], user = alice) => ({
@@ -2846,6 +2856,25 @@ describe("Conversation: モデル", () => {
 			toolCalls: [],
 			usage: [],
 		});
+	});
+
+	it("英語のスレッドでは、決まった返事と使えない tool の理由を英語で書く", async () => {
+		const { api, conversation, turn } = setup({ locale: "en" });
+		api.respond({
+			content: [],
+			stop_reason: "refusal",
+		} as unknown as Scripted);
+		const refused = await conversation().reply(turn(["Can you do this?"]));
+		expect(refused.text).toBe("I couldn't answer that");
+		expect(JSON.stringify(api.requests[0].messages)).toContain(
+			"This thread has no request yet",
+		);
+
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const unavailable = await conversation().reply(turn(["Build x"]));
+		expect(unavailable.text).toBe(
+			"Couldn't reach the conversation model. Try again in a while",
+		);
 	});
 
 	it("tool を呼び続けるモデルは決まった回数で止める", async () => {

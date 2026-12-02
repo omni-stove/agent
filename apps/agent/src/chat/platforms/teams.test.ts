@@ -295,9 +295,12 @@ describe("teamsPlatform", () => {
 
 	describe("添付ファイル", () => {
 		it("ダウンローダを持たず、読めない理由を返す", () => {
-			expect(teamsPlatform.fileDownloader(teamsEnv)).toBeNull();
-			expect(teamsPlatform.unreadableFileReason).toBe(
+			expect(teamsPlatform.fileDownloader(teamsEnv, () => "ja")).toBeNull();
+			expect(teamsPlatform.unreadableFileReason?.("ja")).toBe(
 				"Teams のチャンネルに添付されたファイルは読めません",
+			);
+			expect(teamsPlatform.unreadableFileReason?.("en")).toBe(
+				"Files attached in a Teams channel can't be read",
 			);
 		});
 	});

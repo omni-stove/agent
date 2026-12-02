@@ -1,6 +1,6 @@
 import { GitHubError } from "../github/errors";
 import { replan } from "../github/parent-issue";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type {
 	ChatUser,
 	GitHubOperations,
@@ -82,7 +82,7 @@ export class QuestionDesk {
 	/**
 	 * @param deps `events` records each round of questions asked (`question_asked`) under `threadId`, the Chat
 	 *   SDK thread ID of the thread whose SQLite `store` is. `locale` is the thread's language, which the reasons
-	 *   it returns and throws are in; defaults to `ja`.
+	 *   it returns and throws are in.
 	 */
 	constructor(deps: {
 		store: ThreadStore;
@@ -90,14 +90,14 @@ export class QuestionDesk {
 		github: GitHubOperations;
 		events: RequestEventLog;
 		threadId: string;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#store = deps.store;
 		this.#users = deps.users;
 		this.#github = deps.github;
 		this.#events = deps.events;
 		this.#threadId = deps.threadId;
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**

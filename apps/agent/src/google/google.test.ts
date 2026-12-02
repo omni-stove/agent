@@ -124,7 +124,7 @@ function get(path: string, cookie?: string) {
 
 /** Opens `user`'s link and returns the consent screen URL and the verifier cookie it set. */
 async function startFlow(user: ChatUser = alice, locale: Locale = "ja") {
-	const link = await googleConnectUrl(env, ORIGIN, user, clock, locale);
+	const link = await googleConnectUrl(env, ORIGIN, user, locale, clock);
 	if (link === null) {
 		throw new Error("Google is not configured");
 	}
@@ -183,7 +183,7 @@ describe("GOOGLE_TOKEN_KEY", () => {
 describe("state", () => {
 	it("署名した state は10分間だけ通る", async () => {
 		const keys = await importGoogleKeys(TOKEN_KEY);
-		const state = await signState(keys, alice, START);
+		const state = await signState(keys, alice, START, "ja");
 		expect(await verifyState(keys, state, START + TEN_MINUTES - 1)).toEqual({
 			ok: true,
 			state: { ...alice, exp: START + TEN_MINUTES, locale: "ja" },
@@ -218,7 +218,7 @@ describe("state", () => {
 
 	it("書き換えた state と別の鍵の state は通さない", async () => {
 		const keys = await importGoogleKeys(TOKEN_KEY);
-		const state = await signState(keys, alice, START);
+		const state = await signState(keys, alice, START, "ja");
 		const [, signature] = state.split(".");
 		const forged = `${Buffer.from(
 			JSON.stringify({ ...bob, exp: START + TEN_MINUTES }),
@@ -228,7 +228,7 @@ describe("state", () => {
 			reason: "invalid",
 		});
 		const other = await importGoogleKeys(OTHER_KEY);
-		const foreign = await signState(other, alice, START);
+		const foreign = await signState(other, alice, START, "ja");
 		expect(await verifyState(keys, foreign, START)).toMatchObject({
 			ok: false,
 		});
@@ -241,7 +241,13 @@ describe("state", () => {
 
 describe("googleConnectUrl", () => {
 	it("start に署名した state を付けたリンクを作る", async () => {
-		const link = await googleConnectUrl(env, `${ORIGIN}/ignored`, alice, START);
+		const link = await googleConnectUrl(
+			env,
+			`${ORIGIN}/ignored`,
+			alice,
+			"ja",
+			START,
+		);
 		const url = new URL(link ?? "");
 		expect(url.origin + url.pathname).toBe(`${ORIGIN}/oauth/google/start`);
 		const keys = await importGoogleKeys(TOKEN_KEY);
@@ -256,7 +262,7 @@ describe("googleConnectUrl", () => {
 		"GOOGLE_TOKEN_KEY",
 	] as const)("%s が無ければ null", async (name) => {
 		env = { ...env, [name]: "" };
-		expect(await googleConnectUrl(env, ORIGIN, alice)).toBeNull();
+		expect(await googleConnectUrl(env, ORIGIN, alice, "ja")).toBeNull();
 	});
 });
 
@@ -286,7 +292,7 @@ describe("GET /oauth/google/start", () => {
 	});
 
 	it("期限の切れたリンクは 400", async () => {
-		const link = await googleConnectUrl(env, ORIGIN, alice, START);
+		const link = await googleConnectUrl(env, ORIGIN, alice, "ja", START);
 		clock = START + TEN_MINUTES;
 		const response = await get(link ?? "");
 		expect(response.status).toBe(400);
@@ -295,7 +301,7 @@ describe("GET /oauth/google/start", () => {
 
 	it("改ざんした state と state の無いリンクは 400", async () => {
 		const link = new URL(
-			(await googleConnectUrl(env, ORIGIN, alice, START)) ?? "",
+			(await googleConnectUrl(env, ORIGIN, alice, "ja", START)) ?? "",
 		);
 		link.searchParams.set(
 			"state",
@@ -306,7 +312,7 @@ describe("GET /oauth/google/start", () => {
 	});
 
 	it("Google の secret が無ければ 500", async () => {
-		const link = await googleConnectUrl(env, ORIGIN, alice, START);
+		const link = await googleConnectUrl(env, ORIGIN, alice, "ja", START);
 		env = { ...env, GOOGLE_OAUTH_CLIENT_SECRET: undefined };
 		expect((await get(link ?? "")).status).toBe(500);
 	});
@@ -567,7 +573,11 @@ describe("GET /oauth/google/callback", () => {
 
 describe("D1GoogleCredentials", () => {
 	async function credentials() {
-		const result = await googleCredentialsFor(env, { fetch: fakeFetch, now });
+		const result = await googleCredentialsFor(env, {
+			fetch: fakeFetch,
+			now,
+			locale: () => "ja",
+		});
 		if (result === null) {
 			throw new Error("Google is not configured");
 		}
@@ -585,7 +595,7 @@ describe("D1GoogleCredentials", () => {
 
 	it("Google の secret が無ければ作らない", async () => {
 		env = { ...env, GOOGLE_TOKEN_KEY: undefined };
-		expect(await googleCredentialsFor(env)).toBeNull();
+		expect(await googleCredentialsFor(env, { locale: () => "ja" })).toBeNull();
 	});
 
 	it("連携していない人は null", async () => {

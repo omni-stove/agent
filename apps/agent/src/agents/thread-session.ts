@@ -15,7 +15,12 @@ import {
 } from "../bookings/google";
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
-import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
+import { channelLocale } from "../channels/locale";
+import {
+	bundledChannelResolver,
+	type ChatChannel,
+	repoForChannel,
+} from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { SlackActionTokens } from "../chat-search/action-tokens";
@@ -57,11 +62,8 @@ import {
 import { DecisionStore } from "../decisions/store";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
-import {
-	FREEE_NOT_CONFIGURED_REASON,
-	FreeeSessionError,
-	freeeCredentialsFor,
-} from "../freee/credentials";
+import { FreeeSessionError, freeeCredentialsFor } from "../freee/credentials";
+import { freeeWords } from "../freee/messages";
 import { gitHubClientFor } from "../github/client";
 import { googleCalendarFor } from "../google/calendar";
 import { googleCalendarEventsFor } from "../google/calendar-events";
@@ -69,12 +71,13 @@ import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
-import { ThreadLocaleStore } from "../i18n/thread-locale";
+import { firstTurnLocale, ThreadLocaleStore } from "../i18n/thread-locale";
 import { drawImage, orderLabel } from "../images/draw";
 import {
 	ImageGenerationError,
 	type ImageGenerator,
 } from "../images/generators";
+import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
 import type { ImageUse } from "../images/purposes";
 import {
@@ -91,6 +94,7 @@ import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
 import { planGist } from "../planner/gist";
+import { plannerWords } from "../planner/messages";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import { launchPreviewBrowser } from "../preview/browser";
@@ -187,6 +191,11 @@ export interface ThreadSessionDeps {
 	messages?: MessagesClient;
 	users?: UserRegistry;
 	channels?: ChannelResolver;
+	/**
+	 * The language a channel's binding names, which a thread whose first turn tells none is shown in; defaults to
+	 * the bundled bindings' (`channelLocale`).
+	 */
+	channelLocale?: (channel: ChatChannel) => Locale | null;
 	directory?: ThreadDirectory & RequestDirectory;
 	/** Defaults to D1's `issue_links` and `threads`; `replan` also forgets withdrawn manual issues with it. */
 	links?: IssueThreadLookup & IssueUnlinker;
@@ -326,8 +335,19 @@ export class ThreadSession {
 	}
 
 	/**
+	 * Keeps the thread at {@link DEFAULT_LOCALE} when a webhook reaches it before any turn decided its language, so
+	 * that a later turn in another language does not switch what it has already been shown.
+	 */
+	#settleLocale(): void {
+		this.#locales.decide(DEFAULT_LOCALE);
+	}
+
+	/**
 	 * Answers a turn of the thread with the conversation model (see {@link Conversation.reply}), showing it the
 	 * thread's latest exchanges, and then records the turn's posts and reply among them.
+	 *
+	 * The thread's first turn decides the thread's language (`firstTurnLocale`, from its posts or else its
+	 * channel's); a later turn leaves it as it is, whatever language its posts are in.
 	 *
 	 * The turn's token usage is recorded per model in the usage ledger with the thread's parent issue (or else the
 	 * channel's repo) before returning; a failure to record it is logged and does not stop the reply.
@@ -337,6 +357,12 @@ export class ThreadSession {
 	 *   `null`, and edit `card` when it is set so that the card shows the answers given in words.
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
+		if (this.#locales.get() === null) {
+			const ofChannel = this.#deps.channelLocale ?? channelLocale;
+			this.#locales.decide(
+				firstTurnLocale(turn.posts, ofChannel(turn.channel)),
+			);
+		}
 		// The turn's exchanges are stamped with its start, so that a request filed during the turn is newer than
 		// the posts that led to it.
 		const startedAt = (this.#deps.now ?? Date.now)();
@@ -455,7 +481,7 @@ export class ThreadSession {
 			if (target.issueNumber !== null) {
 				return target;
 			}
-			const bound = repoForChannel(channels, turn.channel);
+			const bound = repoForChannel(channels, turn.channel, this.locale());
 			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
 		});
 		return { ...reply, card: this.#redraw(answered) };
@@ -635,10 +661,7 @@ export class ThreadSession {
 			return {
 				request: this.#imageRequests.settle(requestId, "failed"),
 				posts: [
-					{
-						kind: "markdown",
-						text: `${label}を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
-					},
+					{ kind: "markdown", text: imageWords(locale).noModelFor(label) },
 				],
 			};
 		}
@@ -711,7 +734,9 @@ export class ThreadSession {
 			threadId: this.#deps.threadId,
 			events: this.#eventLog(),
 			absence: {
-				calendar: this.#deps.freeBusy ?? googleCalendarFor(this.#deps.env),
+				calendar:
+					this.#deps.freeBusy ??
+					googleCalendarFor(this.#deps.env, { locale: this.#locale }),
 				schedule: this.#deps.schedule,
 			},
 			now: this.#deps.now,
@@ -734,6 +759,7 @@ export class ThreadSession {
 		issue: IssueThreadLink,
 		envelope: WorkflowResultEnvelope,
 	): Promise<ThreadPost[]> {
+		this.#settleLocale();
 		const asked = await this.#decisionDesk().ask(issue, envelope);
 		const progress = this.#progressDesk();
 		const posts: ThreadPost[] = progress.receiveResult(issue, envelope);
@@ -759,6 +785,7 @@ export class ThreadSession {
 		issue: IssueThreadLink,
 		event: ThreadGitHubEvent,
 	): Promise<ThreadPost[]> {
+		this.#settleLocale();
 		if (
 			event.kind === "worker_no_change" ||
 			event.kind === "pull_request_stalled"
@@ -798,7 +825,8 @@ export class ThreadSession {
 
 	/**
 	 * Takes the planner's result for one of the thread's requests and returns what to post to the thread, in
-	 * order.
+	 * order. A thread whose language is not decided yet is kept in `ja` from here, as are those reached by
+	 * {@link receiveResult} and {@link receiveGitHubEvent}.
 	 *
 	 * The summary of a succeeded result carries the plan summarized for the requester by the conversation model
 	 * (`planGist`), whose tokens are recorded under the parent issue; if that call fails, the goal and done_when.
@@ -819,6 +847,7 @@ export class ThreadSession {
 	 * @throws If the thread's SQLite or the user registry fails, or GitHub fails in an unexpected way.
 	 */
 	async receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]> {
+		this.#settleLocale();
 		const store = this.#store;
 		const request = store.requestForIssue(webhook.repo, webhook.issue);
 		if (request === null) {
@@ -828,16 +857,16 @@ export class ThreadSession {
 			return [];
 		}
 		const { result, filed } = webhook;
+		const locale = this.locale();
 		let gist: string | null = null;
 		if (webhook.status === "succeeded" && result !== null) {
-			const made = await planGist(this.#messagesClient(), result);
+			const made = await planGist(this.#messagesClient(), result, locale);
 			gist = made.text;
 			await this.#recordUsage(made.usage, () => ({
 				repo: request.repo,
 				issueNumber: webhook.issue,
 			}));
 		}
-		const locale = this.locale();
 		const summary = (): ThreadPost =>
 			markdown(plannerSummary(webhook, { gist }, locale));
 		if (webhook.status === "failed" || result === null) {
@@ -864,9 +893,7 @@ export class ThreadSession {
 			if (error instanceof QuestionError) {
 				return [
 					summary(),
-					markdown(
-						`planner の質問を受け取れませんでした: ${error.message}。親 Issue に planning を付け直して計画し直してください`,
-					),
+					markdown(plannerWords(locale).questionsUnreadable(error.message)),
 				];
 			}
 			throw error;
@@ -985,7 +1012,8 @@ export class ThreadSession {
 			...this.#bookingDeskDeps(origin),
 			errand: this.#errand(),
 			googleAccounts: this.#googleLinksOf(),
-			slotCalendar: this.#deps.freeBusy ?? googleCalendarFor(env),
+			slotCalendar:
+				this.#deps.freeBusy ?? googleCalendarFor(env, { locale: this.#locale }),
 		};
 	}
 
@@ -997,8 +1025,11 @@ export class ThreadSession {
 			screenshots:
 				this.#deps.bookingScreenshots?.(origin) ??
 				new R2BookingScreenshots({ bucket: env.SNAPSHOTS, origin }),
-			mailbox: this.#deps.mailbox ?? googleGmailFor(env),
-			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
+			mailbox:
+				this.#deps.mailbox ?? googleGmailFor(env, { locale: this.#locale }),
+			calendar:
+				this.#deps.calendarEvents ??
+				googleCalendarEventsFor(env, { locale: this.#locale }),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
 			locale: this.#locale,
 		};
@@ -1054,7 +1085,8 @@ export class ThreadSession {
 
 	#googleLinksOf(): BookingGoogleLinks {
 		this.#googleLinks ??=
-			this.#deps.googleLinks ?? bookingGoogleLinksFor(this.#deps.env);
+			this.#deps.googleLinks ??
+			bookingGoogleLinksFor(this.#deps.env, { locale: this.#locale });
 		return this.#googleLinks;
 	}
 
@@ -1129,15 +1161,17 @@ type FreeeExpenseAccounting = FreeeExpenseDeps["accounting"];
 function freeeSessionsFor(env: Env, locale: LocaleSource): FreeeSessions {
 	return {
 		async session(user) {
+			const notConfigured = () =>
+				new FreeeSessionError(freeeWords(locale()).notConfigured);
 			let credentials: Awaited<ReturnType<typeof freeeCredentialsFor>>;
 			try {
 				credentials = await freeeCredentialsFor(env, { locale });
 			} catch (error) {
 				console.error("FREEE_TOKEN_KEY is malformed", error);
-				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+				throw notConfigured();
 			}
 			if (credentials === null) {
-				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);
+				throw notConfigured();
 			}
 			return credentials.session(user);
 		},

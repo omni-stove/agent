@@ -18,7 +18,7 @@ import {
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
-import type { Locale } from "../i18n/locale";
+import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
 import { IMAGE_PURPOSE_MODAL } from "../images/card";
 import type {
 	ChoosePurposeOutcome,
@@ -69,6 +69,10 @@ const WEBHOOK_PATH = /^\/webhooks\/([^/]+)$/;
 
 /** The method `scheduleEvery` calls; also how the reconciliation's schedule is found to cancel it. */
 const RECONCILE_CALLBACK = "reconcileRuns";
+
+// The reconciliation, the channel digests and the stalled-PR notice only log what GitHub refused; nobody reads
+// those reasons in a thread, so they have no reader's language to follow.
+const LOGGED_REASONS_LOCALE: LocaleSource = () => DEFAULT_LOCALE;
 
 /**
  * Builds the Chat SDK `Chat` with the adapter of each platform whose secrets are all set, its state in
@@ -213,7 +217,7 @@ export class IngressAgent extends Agent<Env> {
 		const ingress = this.#chatIngress();
 		const outcome = await notifyStalledPullRequest(
 			{
-				github: gitHubClientFor(this.env),
+				github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 				users: userRegistryFor(this.env),
 				channels: validateChannelsConfig(channelsConfig).channels,
 				post: (channel, card) => ingress.postToChannel(channel, card),
@@ -251,7 +255,7 @@ export class IngressAgent extends Agent<Env> {
 			ledger,
 			links: new D1IssueThreadLookup(this.env.DB),
 			manuals: new D1ManualIssueWatch(this.env.DB),
-			github: gitHubClientFor(this.env),
+			github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 		});
 		const ingress = this.#chatIngress();
 		for (const found of report.threads) {
@@ -283,7 +287,7 @@ export class IngressAgent extends Agent<Env> {
 	async postOpenPullRequests(): Promise<DigestReport> {
 		const ingress = this.#chatIngress();
 		const report = await postOpenPullRequests({
-			github: gitHubClientFor(this.env),
+			github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 			channels: validateChannelsConfig(channelsConfig).channels,
 			post: (channel, card) => ingress.postToChannel(channel, card),
 		});
@@ -302,7 +306,7 @@ export class IngressAgent extends Agent<Env> {
 	async postMergedPullRequests(window: MergeWindow): Promise<DigestReport> {
 		const ingress = this.#chatIngress();
 		const report = await postMergedPullRequests({
-			github: gitHubClientFor(this.env),
+			github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 			messages: anthropicMessages(this.env.ANTHROPIC_API_KEY),
 			channels: validateChannelsConfig(channelsConfig).channels,
 			window,

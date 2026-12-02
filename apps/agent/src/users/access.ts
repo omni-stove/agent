@@ -26,9 +26,7 @@ export const NOT_REGISTERED_REASON = userWords(DEFAULT_LOCALE).notRegistered;
 export async function checkRegistered(
 	users: UserRegistry,
 	user: ChatUser,
-	// Still defaulted: the tests of the many tools outside users/ that call it pass a context without a language,
-	// which would otherwise leave the reason undefined.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<Outcome<{ user: RegisteredUser }>> {
 	const registered = await users.find(user);
 	return registered === null

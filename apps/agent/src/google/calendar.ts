@@ -1,6 +1,9 @@
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
-import { googleCredentialsFor } from "./credentials";
+import {
+	type GoogleCredentialsDeps,
+	googleCredentialsFor,
+} from "./credentials";
 
 /** Calendar's `freeBusy.query`. */
 export const GOOGLE_FREEBUSY_URL =
@@ -184,7 +187,7 @@ export class GoogleCalendar {
  */
 export function googleCalendarFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps,
 ): GoogleCalendar {
 	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
 	// Built lazily so that a malformed GOOGLE_TOKEN_KEY fails only the read, as a GoogleCalendarError, rather

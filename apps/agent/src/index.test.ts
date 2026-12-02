@@ -443,6 +443,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		privateKey,
 		fetch: github.fetch,
 		apiUrl: API_URL,
+		locale: () => "ja",
 	});
 	const api = scriptedMessages(script);
 	const channels = new ConfigChannelResolver({
@@ -688,7 +689,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			}));
 	const request = () => {
 		const run = databases.get(THREAD_ID);
-		return run === undefined ? null : new ThreadStore(run).latestRequest();
+		return run === undefined
+			? null
+			: new ThreadStore(run, undefined, () => "ja").latestRequest();
 	};
 	/** The statuses of D1's `runs`, oldest first. */
 	const runStatuses = () =>
@@ -1687,6 +1690,7 @@ describe("スレッドから Notion と Google に作る", () => {
 		// The OAuth round trip itself is covered by the materials test above; here alice links directly.
 		const credentials = await googleCredentialsFor(t.env, {
 			fetch: t.sources.fetch,
+			locale: () => "ja",
 		});
 		await credentials?.save({
 			user: { platform: "slack", userId: ALICE },
@@ -2544,6 +2548,7 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 		privateKey,
 		fetch: github.fetch,
 		apiUrl: API_URL,
+		locale: () => "ja",
 	});
 	const api = scriptedMessages(script);
 	const channels = new ConfigChannelResolver({

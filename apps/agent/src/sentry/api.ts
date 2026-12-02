@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { sentryWords } from "./messages";
 
 /** The base URL of Sentry's REST API on sentry.io; paths given to {@link SentryApi.get} are relative to it. */
@@ -95,8 +95,7 @@ export function classifySentryFailure(status: number): SentryFailure {
  */
 export function sentryFailureReason(
 	error: SentryApiError,
-	// Optional because references/sentry.ts, outside this module, does not pass one yet.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
 	const words = sentryWords(locale);
 	switch (error.failure) {

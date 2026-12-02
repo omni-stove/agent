@@ -48,7 +48,7 @@ describe("planGist", () => {
 		const messages = answering([
 			{ type: "text", text: " ルートの README に eval の節を足します。\n" },
 		]);
-		const gist = await planGist(messages, result);
+		const gist = await planGist(messages, result, "ja");
 		expect(gist.text).toBe("ルートの README に eval の節を足します。");
 		expect(gist.usage).toEqual([
 			{
@@ -77,7 +77,7 @@ describe("planGist", () => {
 	});
 
 	it("文が返ってこなければ null にする", async () => {
-		const gist = await planGist(answering([]), result);
+		const gist = await planGist(answering([]), result, "ja");
 		expect(gist.text).toBe(null);
 	});
 
@@ -90,6 +90,7 @@ describe("planGist", () => {
 				},
 			},
 			result,
+			"ja",
 		);
 		expect(gist).toEqual({ text: null, usage: [] });
 	});

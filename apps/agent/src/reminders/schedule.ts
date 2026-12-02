@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { remindersWords } from "./messages";
 
 const MINUTE_MS = 60 * 1000;
@@ -131,9 +131,9 @@ export function parseJstTime(text: string): number | null {
  * Writes `at` (Unix epoch milliseconds) as JST in `locale`, e.g. 「2026年12月8日(火) 9:00」 or
  * "Tue, Dec 8, 2026, 9:00 JST".
  *
- * @param locale The thread's language. Left out for what the conversation model reads, which is in Japanese.
+ * @param locale The thread's language.
  */
-export function jstLabel(at: number, locale: Locale = DEFAULT_LOCALE): string {
+export function jstLabel(at: number, locale: Locale): string {
 	const local = new Date(at + JST_OFFSET_MS);
 	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
 	return remindersWords(locale).time(

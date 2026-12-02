@@ -36,7 +36,7 @@ export class Steps {
 	 * internal error.
 	 */
 	failed(error: unknown, heading: string, next: string): ToolError {
-		const { message, expected } = toolErrorMessage(error);
+		const { message, expected } = toolErrorMessage(error, this.#locale);
 		if (!expected) {
 			console.error(heading, error);
 		}

@@ -316,6 +316,7 @@ describe("googleCalendarEventsFor", () => {
 			fetch: (async () => {
 				throw new Error("Google must not be called");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 		await expect(events.addEvent(alice, EVENT)).resolves.toBeNull();
 		await expect(events.deleteEvent(alice, "evt0123")).resolves.toBeNull();

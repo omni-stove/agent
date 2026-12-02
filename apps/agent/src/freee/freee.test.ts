@@ -123,7 +123,7 @@ function get(path: string, cookie?: string) {
 
 /** Opens `user`'s link and returns the consent screen URL and the state cookie it set. */
 async function startFlow(user: ChatUser = alice, locale: Locale = "ja") {
-	const link = await freeeConnectUrl(env, ORIGIN, user, clock, locale);
+	const link = await freeeConnectUrl(env, ORIGIN, user, locale, clock);
 	if (link === null) {
 		throw new Error("freee is not configured");
 	}
@@ -203,7 +203,7 @@ describe("GET /oauth/freee/start", () => {
 	});
 
 	it("期限の切れたリンクと Google の鍵で署名した state は 400", async () => {
-		const link = await freeeConnectUrl(env, ORIGIN, alice, START);
+		const link = await freeeConnectUrl(env, ORIGIN, alice, "ja", START);
 		clock = START + 10 * MINUTE;
 		const expired = await get(link ?? "");
 		expect(expired.status).toBe(400);
@@ -211,12 +211,18 @@ describe("GET /oauth/freee/start", () => {
 
 		clock = START;
 		const googleEnv = { ...env, FREEE_TOKEN_KEY: OTHER_KEY };
-		const foreign = await freeeConnectUrl(googleEnv, ORIGIN, alice, START);
+		const foreign = await freeeConnectUrl(
+			googleEnv,
+			ORIGIN,
+			alice,
+			"ja",
+			START,
+		);
 		expect((await get(foreign ?? "")).status).toBe(400);
 	});
 
 	it("freee の secret が無ければ 500", async () => {
-		const link = await freeeConnectUrl(env, ORIGIN, alice, START);
+		const link = await freeeConnectUrl(env, ORIGIN, alice, "ja", START);
 		env = { ...env, FREEE_OAUTH_CLIENT_SECRET: undefined };
 		expect((await get(link ?? "")).status).toBe(500);
 	});
@@ -396,7 +402,11 @@ describe("GET /oauth/freee/callback", () => {
 
 describe("D1FreeeCredentials", () => {
 	async function credentials() {
-		const result = await freeeCredentialsFor(env, { fetch: fakeFetch, now });
+		const result = await freeeCredentialsFor(env, {
+			fetch: fakeFetch,
+			now,
+			locale: () => "ja",
+		});
 		if (result === null) {
 			throw new Error("freee is not configured");
 		}
@@ -421,7 +431,7 @@ describe("D1FreeeCredentials", () => {
 
 	it("freee の secret が無ければ作らない", async () => {
 		env = { ...env, FREEE_TOKEN_KEY: undefined };
-		expect(await freeeCredentialsFor(env)).toBeNull();
+		expect(await freeeCredentialsFor(env, { locale: () => "ja" })).toBeNull();
 	});
 
 	it("連携していない人は null", async () => {

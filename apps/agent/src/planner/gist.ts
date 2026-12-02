@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { MessagesClient } from "../conversation/conversation";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { ModelTokens } from "../types";
 import type { PlannerResult } from "./types";
@@ -36,8 +36,7 @@ export interface PlanGist {
 export async function planGist(
 	messages: MessagesClient,
 	result: PlannerResult,
-	// Optional because its caller, agents/thread-session.ts, is outside this module and does not pass one yet.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<PlanGist> {
 	const plan = {
 		title: result.title,
