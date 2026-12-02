@@ -278,7 +278,7 @@ describe("GitHubClient", () => {
 				locale: () => "en",
 			});
 			expect((await caught(offline.createIssue(input))).reason).toBe(
-				"Failed to create the issue: Could not reach GitHub. Try again later",
+				"Failed to check the GitHub App's installation on acme/app: Could not reach GitHub. Try again later",
 			);
 		});
 
