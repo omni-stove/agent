@@ -29,6 +29,7 @@ function fakeSlack(answer: () => Response) {
 		downloader: new SlackFileDownloader({
 			token: "xoxb-secret",
 			fetch: fetcher,
+			locale: () => "ja",
 		}),
 	};
 }
@@ -133,6 +134,7 @@ describe("SlackFileDownloader", () => {
 			fetch: (async () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 		expect((await failure(unreachable.download(FILE, IMAGES))).kind).toBe(
 			"unavailable",
@@ -226,7 +228,10 @@ describe("DiscordFileDownloader", () => {
 		}) as typeof fetch;
 		return {
 			requests,
-			downloader: new DiscordFileDownloader({ fetch: fetcher }),
+			downloader: new DiscordFileDownloader({
+				fetch: fetcher,
+				locale: () => "ja",
+			}),
 		};
 	}
 

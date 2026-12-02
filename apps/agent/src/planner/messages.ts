@@ -1,8 +1,9 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The words of the message posted to a thread when the planner's result arrives (`plannerSummary`). Issues are
- * passed in as Markdown links and sizes already written out.
+ * The words of the message posted to a thread when the planner's result arrives (`plannerSummary`), and of the
+ * notice that its questions could not be taken. Issues are passed in as Markdown links and sizes already written
+ * out.
  *
  * @example
  *   plannerWords(locale).parent("[#12](https://github.com/acme/app/issues/12)");
@@ -26,6 +27,8 @@ export const plannerWords = dictionary({
 		questions: (count: number) =>
 			`決めてほしい点が ${count} 件あります。下のカードで答えてください。回答がそろうまで起票しません。`,
 		notFiled: "まだ起票していません。",
+		questionsUnreadable: (reason: string) =>
+			`planner の質問を受け取れませんでした: ${reason}。親 Issue に planning を付け直して計画し直してください`,
 	},
 	en: {
 		parent: (link: string) => `Parent issue: ${link}`,
@@ -47,5 +50,7 @@ export const plannerWords = dictionary({
 		questions: (count: number) =>
 			`${count === 1 ? "1 point needs" : `${count} points need`} your decision. Answer on the card below. No issues are filed until every answer is in.`,
 		notFiled: "No issues have been filed yet.",
+		questionsUnreadable: (reason: string) =>
+			`Couldn't take the planner's questions: ${reason}. Put the planning label on the parent issue again to plan again`,
 	},
 });

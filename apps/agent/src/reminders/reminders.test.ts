@@ -279,7 +279,7 @@ function decisionSetup(records: DecisionRecord[], locale: Locale = "ja") {
 	const metrics = fakeMetrics();
 	const reminders = new Reminders({
 		run,
-		store: new ThreadStore(run),
+		store: new ThreadStore(run, undefined, () => "ja"),
 		decisions,
 		threadId: THREAD_ID,
 		events: metrics.eventLog,

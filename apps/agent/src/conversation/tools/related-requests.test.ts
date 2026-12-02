@@ -310,7 +310,7 @@ describe("propose_plan と似た依頼", () => {
 			});
 		}
 		options.prepare?.(fake);
-		const store = new ThreadStore(threadDatabase());
+		const store = new ThreadStore(threadDatabase(), undefined, () => "ja");
 		const unused = async (): Promise<never> => {
 			throw new Error("not used in these tests");
 		};

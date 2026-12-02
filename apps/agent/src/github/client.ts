@@ -1,5 +1,5 @@
 import { stallOfComment } from "../github-events/bot-comments";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type {
 	Env,
 	GitHubOperations,
@@ -38,7 +38,7 @@ export interface GitHubClientOptions {
 	fetch?: Fetch;
 	apiUrl?: string;
 	now?: () => number;
-	locale?: LocaleSource;
+	locale: LocaleSource;
 }
 
 /**
@@ -60,11 +60,11 @@ export class GitHubClient implements GitHubOperations {
 	/**
 	 * @param options `appId` / `privateKey` are `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`. `fetch`,
 	 *   `apiUrl` and `now` (Unix epoch milliseconds) default to the global `fetch`, api.github.com and
-	 *   `Date.now`. `locale` is the language of the `GitHubError` reasons it throws; defaults to `ja`.
+	 *   `Date.now`. `locale` is the language of the `GitHubError` reasons it throws.
 	 */
 	constructor(options: GitHubClientOptions) {
 		this.#options = options;
-		this.#locale = options.locale ?? defaultLocale;
+		this.#locale = options.locale;
 		// Workers throws "Illegal invocation" when the global fetch is called detached from globalThis.
 		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
 		this.#apiUrl = options.apiUrl ?? GITHUB_API_URL;
@@ -1146,19 +1146,20 @@ const clients = new Map<string, GitHubClient>();
  * Returns the {@link GitHubClient} for the Worker's App credentials, shared across requests in the isolate so
  * that installation tokens are reused until they expire.
  *
- * @param locale The language of the reasons it throws: a thread's (`ThreadSession`), or none for `ja`.
+ * @param locale The language of the reasons it throws: a thread's (`ThreadSession`), or a channel's.
  */
-export function gitHubClientFor(env: Env, locale?: LocaleSource): GitHubClient {
+export function gitHubClientFor(env: Env, locale: LocaleSource): GitHubClient {
 	const key = `${env.AGENT_GH_APP_ID}\n${env.AGENT_GH_APP_PRIVATE_KEY}`;
 	let client = clients.get(key);
 	if (client === undefined) {
 		client = new GitHubClient({
 			appId: env.AGENT_GH_APP_ID,
 			privateKey: env.AGENT_GH_APP_PRIVATE_KEY,
+			locale,
 		});
 		clients.set(key, client);
 	}
-	return locale === undefined ? client : client.withLocale(locale);
+	return client.withLocale(locale);
 }
 
 function closeReasonOf(

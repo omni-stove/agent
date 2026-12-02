@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, dictionary, type Locale } from "../i18n/locale";
+import { dictionary, type Locale } from "../i18n/locale";
 import type { RepoName, RunWorkflow, WorkflowRunConclusion } from "../types";
 
 /** The page of `repo`#`issue` on github.com. GitHub redirects it to the pull request when it is one. */
@@ -263,8 +263,7 @@ export function notStartedMessage(
 		workflow: RunWorkflow;
 		minutes: number;
 	},
-	// Optional because its caller, runs/reconcile.ts, is outside this module and does not pass one yet.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
 	const words = progressWords(locale);
 	return [
@@ -288,8 +287,7 @@ export function runMissingMessage(
 		workflow: RunWorkflow;
 		runUrl: string;
 	},
-	// Optional because its caller, runs/reconcile.ts, is outside this module and does not pass one yet.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
 	const words = progressWords(locale);
 	return [
@@ -306,8 +304,7 @@ export function parentClosedMessage(
 	repo: RepoName,
 	manual: number,
 	parent: number,
-	// Optional because its caller, runs/reconcile.ts, is outside this module and does not pass one yet.
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
 	return progressWords(locale).parentClosed(
 		issueLink(repo, manual),

@@ -5,7 +5,7 @@ import {
 	type SqlRun,
 	type SqlValue,
 } from "../agents/thread-schema";
-import { ThreadLocaleStore } from "./thread-locale";
+import { firstTurnLocale, ThreadLocaleStore } from "./thread-locale";
 
 let store: ThreadLocaleStore;
 
@@ -29,5 +29,20 @@ describe("ThreadLocaleStore", () => {
 		expect(store.decide("en")).toBe("en");
 		expect(store.decide("ja")).toBe("en");
 		expect(store.get()).toBe("en");
+	});
+});
+
+describe("firstTurnLocale", () => {
+	it("投稿から言語が分かればそれにする", () => {
+		expect(firstTurnLocale(["<@U1> Please fix the login page"], "ja")).toBe(
+			"en",
+		);
+		expect(firstTurnLocale(["Login page", "直して"], "en")).toBe("ja");
+	});
+
+	it("投稿から分からなければチャンネルの言語、それも無ければ ja にする", () => {
+		expect(firstTurnLocale(["https://example.com/spec"], "en")).toBe("en");
+		expect(firstTurnLocale(["https://example.com/spec"], null)).toBe("ja");
+		expect(firstTurnLocale([], null)).toBe("ja");
 	});
 });

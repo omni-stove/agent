@@ -42,9 +42,15 @@ interface ImageWords {
 		noDescription: string;
 		stillDrawing: (minutes: number) => string;
 		cannotRedraw: string;
+		/** The platform has no modal to fill in the details in. */
+		noModal: string;
+		/** The modal's shape is not one of {@link ImageAspect}. */
+		unknownAspect: string;
 	};
 	/** `use` is `null` when no use can be drawn at all. */
 	noModel: (use: string | null) => string;
+	/** Why the order `label` (`orderLabel`), whose details are complete, cannot be drawn. */
+	noModelFor: (label: string) => string;
 	refused: (label: string) => string;
 	failed: (label: string) => string;
 }
@@ -117,9 +123,13 @@ export const imageWords = dictionary<ImageWords>({
 			stillDrawing: (minutes) =>
 				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
 			cannotRedraw: "この画像は描き直せません",
+			noModal: "このチャットでは内容を決める画面を開けません",
+			unknownAspect: "選べない形です",
 		},
 		noModel: (use) =>
 			`${use === null ? "" : `${use}の`}画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+		noModelFor: (label) =>
+			`${label}を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
 		refused: (label) =>
 			`${label}の生成を画像生成サービスに断られました。内容を変えて頼んでください`,
 		failed: (label) =>
@@ -181,9 +191,13 @@ export const imageWords = dictionary<ImageWords>({
 			stillDrawing: (minutes) =>
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
 			cannotRedraw: "This image cannot be redrawn",
+			noModal: "This chat can't open the form to fill in the details",
+			unknownAspect: "That shape can't be chosen",
 		},
 		noModel: (use) =>
 			`No model is set up to draw ${use === null ? "images" : `${noun(use)} images`}. Ask an admin to set IMAGE_MODELS`,
+		noModelFor: (label) =>
+			`No model is set up to draw the ${noun(label)}. Ask an admin to set IMAGE_MODELS`,
 		refused: (label) =>
 			`The image service refused to generate the ${noun(label)}. Change what to draw and ask again`,
 		failed: (label) =>

@@ -234,7 +234,10 @@ describe("googleCalendarFor", () => {
 	}) as typeof fetch;
 
 	it("Google の secret が無ければ誰も紐付けていないので null", async () => {
-		const calendar = googleCalendarFor({} as Env, { fetch: unexpectedFetch });
+		const calendar = googleCalendarFor({} as Env, {
+			fetch: unexpectedFetch,
+			locale: () => "ja",
+		});
 		await expect(calendar.busyIntervals(alice, RANGE)).resolves.toBeNull();
 	});
 
@@ -263,7 +266,10 @@ describe("googleCalendarFor", () => {
 			GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
 		} as unknown as Env;
 
-		const calendar = googleCalendarFor(env, { fetch: unexpectedFetch });
+		const calendar = googleCalendarFor(env, {
+			fetch: unexpectedFetch,
+			locale: () => "ja",
+		});
 
 		await expect(calendar.busyIntervals(alice, RANGE)).resolves.toBeNull();
 		await expect(calendar.busyIntervals(bob, RANGE)).resolves.toBeNull();

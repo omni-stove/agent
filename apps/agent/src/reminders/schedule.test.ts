@@ -85,8 +85,10 @@ describe("parseJstTime", () => {
 
 describe("jstLabel", () => {
 	it("JST の日付・曜日・時刻で書く", () => {
-		expect(jstLabel(jst("2026-12-07T09:00"))).toBe("2026年12月7日(月) 9:00");
-		expect(jstLabel(Date.parse("2026-12-07T15:05Z"))).toBe(
+		expect(jstLabel(jst("2026-12-07T09:00"), "ja")).toBe(
+			"2026年12月7日(月) 9:00",
+		);
+		expect(jstLabel(Date.parse("2026-12-07T15:05Z"), "ja")).toBe(
 			"2026年12月8日(火) 0:05",
 		);
 	});

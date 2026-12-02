@@ -1,4 +1,5 @@
 import { GitHubError } from "../github/errors";
+import type { Locale } from "../i18n/locale";
 import {
 	notStartedMessage,
 	parentClosedMessage,
@@ -36,7 +37,7 @@ export type ReconciledRunFinished = Extract<
  * - `run_finished`: a `running` run is completed on GitHub and is now `finished` in `runs`. Hand `event` to the
  *   thread as a GitHub App event (`receiveGitHubEvent`): the thread words the failure, and drops it when
  *   `workflow_run.completed` told the same attempt already.
- * - `message`: Markdown to post to the thread as it is.
+ * - `message`: Markdown to post to the thread, written by `text` in the thread's language.
  *   - `not_started`: `workflow` did not start within {@link START_DEADLINE_MS} of the agent's label. Told once per
  *     label.
  *   - `run_missing`: a `running` run is gone from GitHub (deleted, or the App lost the repo), so it was taken as
@@ -53,7 +54,7 @@ export type ReconcileNotice =
 			kind: "message";
 			reason: "not_started" | "run_missing" | "parent_closed";
 			issue: IssueThreadLink;
-			text: string;
+			text: (locale: Locale) => string;
 	  };
 
 /** The notices for one thread, in the order they were found. */
@@ -190,12 +191,16 @@ async function reconcileRun(
 			kind: "message",
 			reason: "run_missing",
 			issue: link,
-			text: runMissingMessage({
-				repo: link.repo,
-				issue: link.issueNumber,
-				workflow: run.workflow,
-				runUrl,
-			}),
+			text: (locale) =>
+				runMissingMessage(
+					{
+						repo: link.repo,
+						issue: link.issueNumber,
+						workflow: run.workflow,
+						runUrl,
+					},
+					locale,
+				),
 		};
 	}
 	if (state.status !== "completed" || state.conclusion === null) {
@@ -258,12 +263,16 @@ async function reconcileExpected(
 		kind: "message",
 		reason: "not_started",
 		issue: link,
-		text: notStartedMessage({
-			repo: link.repo,
-			issue: link.issueNumber,
-			workflow: run.workflow,
-			minutes: Math.floor((now - labeledAt) / 60_000),
-		}),
+		text: (locale) =>
+			notStartedMessage(
+				{
+					repo: link.repo,
+					issue: link.issueNumber,
+					workflow: run.workflow,
+					minutes: Math.floor((now - labeledAt) / 60_000),
+				},
+				locale,
+			),
 	};
 }
 
@@ -326,7 +335,8 @@ async function reconcileManual(
 		kind: "message",
 		reason: "parent_closed",
 		issue: manual,
-		text: parentClosedMessage(repo, issueNumber, parentIssueNumber),
+		text: (locale) =>
+			parentClosedMessage(repo, issueNumber, parentIssueNumber, locale),
 	};
 }
 

@@ -18,7 +18,6 @@ import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
-import { defaultLocale } from "../../src/i18n/locale";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -115,7 +114,9 @@ export async function caseFixture(
 	]);
 	const users = new D1UserRegistry({ db, now });
 	const run = threadDatabase();
-	const store = new ThreadStore(run, now);
+	// The cases are written in Japanese, as the threads they stand for.
+	const locale = () => "ja" as const;
+	const store = new ThreadStore(run, now, locale);
 	const fake = fakeGitHubOperations();
 	const effects: FakeEffect[] = [];
 	const { github } = fake;
@@ -126,8 +127,9 @@ export async function caseFixture(
 		github,
 		events,
 		threadId,
+		locale,
 	});
-	const decisionStore = new DecisionStore(run, now);
+	const decisionStore = new DecisionStore(run, now, locale);
 	const decisionDesk = new DecisionDesk({
 		decisions: decisionStore,
 		requests: store,
@@ -135,6 +137,7 @@ export async function caseFixture(
 		github,
 		events,
 		threadId,
+		locale,
 	});
 	const binding = { ...channel, repo: CASE_REPO };
 	const channels = new ConfigChannelResolver({
@@ -350,6 +353,7 @@ export async function caseFixture(
 		restaurants: fakeRestaurants(effects),
 		defaultModel: model,
 		now,
+		locale,
 	};
 	const author = input.registered === false ? outsider : requester;
 	return {
@@ -511,7 +515,7 @@ function fakeBookings(
 	return {
 		store,
 		errand,
-		locale: defaultLocale,
+		locale: () => "ja" as const,
 		screenshots: {
 			put: async (id) => `https://example.invalid/screenshots/${id}.png`,
 		},

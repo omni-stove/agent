@@ -19,6 +19,7 @@ import {
 } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import { firstTurnLocale } from "../i18n/thread-locale";
 import {
 	ASPECT_FIELD,
 	DESCRIPTION_FIELD,
@@ -30,6 +31,7 @@ import {
 	parsePurposeModalMetadata,
 	purposeModal,
 } from "../images/card";
+import { imageWords } from "../images/messages";
 import {
 	type ChoosePurposeOutcome,
 	type ImageDetails,
@@ -70,27 +72,17 @@ import type {
 	WorkflowResultEnvelope,
 } from "../types";
 import { parsePlatform } from "../users/registry";
+import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
 import type { ThreadLocation } from "./platforms/types";
 
 export type { ThreadLocation };
-
-/** Posted when a turn could not be handled at all (the thread's state or the user registry failed). */
-export const TURN_FAILED_REPLY =
-	"処理中にエラーが起きました。しばらくしてからもう一度お願いします";
-
-/** Posted when what a turn had for its user alone reached them neither ephemerally nor by DM. */
-export const PRIVATE_DELIVERY_FAILED_REPLY =
-	"あなたにだけ見せる内容を送れませんでした。しばらくしてからもう一度頼んでください";
 
 /**
  * The reaction (a Chat SDK emoji name) put on each post that mentions the agent, so that its author sees the post
  * was taken before the reply, which may take a while, is posted.
  */
 export const MENTION_REACTION = "eyes";
-
-/** Added to a screenshots post's text, in place of its images, when they cannot be read from the bucket. */
-export const SCREENSHOTS_UNAVAILABLE_NOTICE = "画像を出せませんでした";
 
 /** The part of the `SNAPSHOTS` R2 bucket that {@link ChatIngress} reads screenshots from. R2's bucket satisfies it. */
 export interface SnapshotBucket {
@@ -262,19 +254,22 @@ export interface ThreadPoster {
  *   When a turn answered a question in words, the question card is redrawn with the answer. What the turn's tools
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
- *   thread, or sent by DM when that fails; if neither works the thread is told, without the content.
+ *   thread, or sent by DM when that fails; if neither works the thread is told, without the content. A turn the
+ *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton` or
  *   `pressBookingButton` (with the Worker's origin, for the card's screenshots) by the card it is on (no model
  *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; other
  *   buttons are ignored.
- * - Cards and modals are drawn in the thread's language (`ThreadHandle.locale`); a pull request card's
- *   「修正をやり直す」 is answered in the channel's (`channelLocale`).
+ * - Cards, modals and what is posted here are written in the thread's language (`ThreadHandle.locale`), which the
+ *   thread's first turn decides; a pull request card's 「修正をやり直す」 is answered in the channel's
+ *   (`channelLocale`).
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it; a booking
  *   card the thread already shows is redrawn in place rather than posted again. An
  *   `images` post uploads the images it carries with its text. A `screenshots` post uploads its images from
- *   `snapshots` with its text; if any of them cannot be read, the text is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
+ *   `snapshots` with its text; if any of them cannot be read, the text is posted with
+ *   `chatWords(locale).screenshotsUnavailable` and no image.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter of a
  *   platform, which posts to its threads outside of a chat event, redraws cards and opens DMs (called only when
@@ -453,7 +448,7 @@ export class ChatIngress {
 
 	/**
 	 * Tells one thread what the reconciliation found for it, in order: a run found completed goes to the thread as
-	 * the GitHub App event it stands for, and a message is posted as it is.
+	 * the GitHub App event it stands for, and a message is posted written in the thread's language.
 	 *
 	 * @throws If the thread or the chat platform fails. The reconciliation has already recorded what it found, so
 	 *   the rest of this thread's notices are lost; other threads are delivered separately.
@@ -464,7 +459,7 @@ export class ChatIngress {
 			const posts: ThreadPost[] =
 				notice.kind === "run_finished"
 					? await thread.receiveGitHubEvent(notice.issue, notice.event)
-					: [{ kind: "markdown", text: notice.text }];
+					: [markdownPost(notice.text(await thread.locale()))];
 			await this.#publish(found.threadId, thread, posts);
 		}
 	}
@@ -538,14 +533,15 @@ export class ChatIngress {
 				fallbackToDM: false,
 			});
 		if (payload.kind === "open") {
+			const { refusals } = imageWords(locale);
 			const form = await thread.imageRequest(payload.requestId);
 			const refusal = purposeRefusal(form?.request ?? null, user, locale);
 			if (refusal !== null || form === null) {
-				await tell(refusal ?? "この画像の依頼は見つかりません");
+				await tell(refusal ?? refusals.notFound);
 				return true;
 			}
 			if (event.openModal === undefined) {
-				await tell("このチャットでは内容を決める画面を開けません");
+				await tell(refusals.noModal);
 				return true;
 			}
 			await event.openModal(
@@ -600,22 +596,24 @@ export class ChatIngress {
 		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
 			return undefined;
 		}
+		const thread = await this.#threads(metadata.threadId);
+		const locale = await thread.locale();
+		const { refusals } = imageWords(locale);
 		const picked = event.values[ASPECT_FIELD];
 		const aspect = picked === undefined ? undefined : parseAspectField(picked);
 		if (picked !== undefined && aspect === undefined) {
 			return {
 				action: "errors",
-				errors: { [ASPECT_FIELD]: "選べない形です" },
+				errors: { [ASPECT_FIELD]: refusals.unknownAspect },
 			};
 		}
 		const description = event.values[DESCRIPTION_FIELD];
 		if (description !== undefined && description.trim() === "") {
 			return {
 				action: "errors",
-				errors: { [DESCRIPTION_FIELD]: "何を描くかを入力してください" },
+				errors: { [DESCRIPTION_FIELD]: refusals.noDescription },
 			};
 		}
-		const thread = await this.#threads(metadata.threadId);
 		const outcome = await thread.chooseImagePurpose(
 			metadata.requestId,
 			{
@@ -632,7 +630,7 @@ export class ChatIngress {
 			metadata.threadId,
 			thread,
 			outcome.request,
-			await thread.locale(),
+			locale,
 		).catch((error: unknown) => {
 			console.error(
 				`drawing image request ${metadata.requestId} in ${metadata.threadId} failed`,
@@ -767,6 +765,7 @@ export class ChatIngress {
 								key: image.key,
 								filename: screenshotFilename(index, image),
 							})),
+							locale,
 						),
 					);
 					break;
@@ -825,19 +824,21 @@ export class ChatIngress {
 
 	/**
 	 * Reads a screenshots post's images from the bucket and attaches them to its text under `filename`.
-	 * All of them or none are attached, so that the thread never shows a partial set as if it were the whole.
+	 * All of them or none are attached, so that the thread never shows a partial set as if it were the whole; with
+	 * none, the text says so in `locale`.
 	 */
 	async #screenshotsMessage(
 		threadId: string,
 		text: string,
 		images: readonly { key: string; filename: string }[],
+		locale: Locale,
 	): Promise<{ markdown: string; files?: FileAttachment[] }> {
 		const files: FileAttachment[] = [];
 		for (const image of images) {
 			const file = await this.#readScreenshot(threadId, image.key);
 			if (file === null) {
 				return {
-					markdown: `${text}\n\n${SCREENSHOTS_UNAVAILABLE_NOTICE}`,
+					markdown: `${text}\n\n${chatWords(locale).screenshotsUnavailable}`,
 				};
 			}
 			files.push({
@@ -958,8 +959,9 @@ export class ChatIngress {
 				reply = await handle.converse(turn);
 			} catch (error) {
 				console.error(`turn in ${thread.id} failed`, error);
+				const locale = await this.#turnLocale(handle, turn);
 				reply = {
-					text: TURN_FAILED_REPLY,
+					text: chatWords(locale).turnFailed,
 					ephemeral: null,
 					posts: [],
 					toolCalls: [],
@@ -974,13 +976,32 @@ export class ChatIngress {
 				await thread.post({ markdown: reply.text });
 			}
 			if (!delivered) {
-				await thread.post({ markdown: PRIVATE_DELIVERY_FAILED_REPLY });
+				const locale = await this.#turnLocale(handle, turn);
+				await thread.post({
+					markdown: chatWords(locale).privateDeliveryFailed,
+				});
 			}
 			if (reply.card !== null) {
 				await this.#redraw(thread.id, handle, reply.card);
 			}
 			// Last, so that a chat platform failing on a post does not also leave the question card stale.
 			await this.#publish(thread.id, handle, reply.posts);
+		}
+	}
+
+	/**
+	 * Returns the language to tell `turn`'s author what came of it in: the thread's, or, when the thread's Agent
+	 * cannot be asked (the failure the turn is told of may be its own), the one `turn` would have decided.
+	 */
+	async #turnLocale(
+		thread: ThreadHandle,
+		turn: ConversationTurn,
+	): Promise<Locale> {
+		try {
+			return await thread.locale();
+		} catch (error) {
+			console.warn(`could not read the language of ${turn.threadId}`, error);
+			return firstTurnLocale(turn.posts, channelLocale(turn.channel));
 		}
 	}
 
@@ -1091,6 +1112,10 @@ export function parseThreadId(threadId: string): ThreadLocation | null {
  */
 export function stripLeadingMention(platform: Platform, text: string): string {
 	return chatPlatform(platform)?.stripLeadingMention(text) ?? text;
+}
+
+function markdownPost(text: string): ThreadPost {
+	return { kind: "markdown", text };
 }
 
 /**

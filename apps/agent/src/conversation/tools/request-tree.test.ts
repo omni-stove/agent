@@ -66,7 +66,7 @@ function runOn(
  */
 function setup(options: { children: boolean }) {
 	const run = threadDatabase();
-	const store = new ThreadStore(run);
+	const store = new ThreadStore(run, undefined, () => "ja");
 	insertRequest(run, "filed");
 	const fake = fakeGitHubOperations();
 	const failAddLabels: GitHubError[] = [];
@@ -240,7 +240,7 @@ describe("read_tree", () => {
 		const run = threadDatabase();
 		const fake = fakeGitHubOperations();
 		const tool = readTreeTool({
-			store: new ThreadStore(run),
+			store: new ThreadStore(run, undefined, () => "ja"),
 			github: fake.github,
 			users: fakeUsers(),
 			runs: { activeOn: async () => [] },

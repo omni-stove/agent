@@ -1,5 +1,5 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type {
 	ChatUser,
 	DecisionAnswer,
@@ -30,16 +30,16 @@ export class DecisionStore implements DecisionLog {
 
 	/**
 	 * @param run Executes one statement; see {@link SqlRun}. The schema must already be migrated.
-	 * @param now Unix epoch milliseconds; defaults to `Date.now`.
+	 * @param now Unix epoch milliseconds; `undefined` for `Date.now`.
 	 * @param locale The thread's language, which the reasons of the errors it throws are in.
 	 */
 	constructor(
 		run: SqlRun,
-		now: () => number = Date.now,
-		locale: LocaleSource = defaultLocale,
+		now: (() => number) | undefined,
+		locale: LocaleSource,
 	) {
 		this.#run = run;
-		this.#now = now;
+		this.#now = now ?? Date.now;
 		this.#locale = locale;
 	}
 

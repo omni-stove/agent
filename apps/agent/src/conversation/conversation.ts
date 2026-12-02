@@ -10,12 +10,7 @@ import {
 } from "../decisions/answer-decision-tool";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
-import {
-	DEFAULT_LOCALE,
-	defaultLocale,
-	type Locale,
-	type LocaleSource,
-} from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import {
 	type AnswerQuestion,
 	answerQuestionTool,
@@ -47,6 +42,10 @@ import type {
 import { checkRegistered } from "../users/access";
 import { type PageReader, WebPageReader } from "../web/page-reader";
 import { readAttachments, type TurnAttachments } from "./attachments";
+import {
+	type ConversationWords,
+	conversationWords,
+} from "./conversation-messages";
 import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
 import {
@@ -233,20 +232,6 @@ export type RequestToolName =
 	| "pause_reminders"
 	| "hand_over_request";
 
-const NO_REQUEST = "このスレッドにはまだ依頼がありません";
-const CANCELLED =
-	"このスレッドの依頼は取り消されています。新しく依頼してください";
-const CREATING_ISSUE =
-	"親 Issue を作っている途中です。少し待ってからやり直してください";
-const NOT_FILED_YET =
-	"このスレッドには起票した依頼がありません。依頼をしてから頼んでください";
-const FILED_REFERENCES =
-	"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません";
-const FILED_CANCEL =
-	"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください";
-const UNFILED_RETRY =
-	"依頼はまだ計画中か回答待ちで、worker が動く Issue が起票されていません";
-
 /**
  * Decides which of the request tools a registered user is offered in a turn, and why the others are not.
  *
@@ -262,41 +247,39 @@ export function requestToolReasons(
 		request: RequestRecord | null;
 		tracked: RequestRecord | null;
 	},
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Record<RequestToolName, string | null> {
+	const words = conversationWords(locale);
 	const { request, tracked } = input;
 	let blocked: string | null = null;
 	if (request === null) {
-		blocked = NO_REQUEST;
+		blocked = words.noRequest;
 	} else if (request.status === "cancelled") {
-		blocked = CANCELLED;
+		blocked = words.cancelled;
 	}
 	const hasIssue = request !== null && request.issueNumber !== null;
-	const withIssue = blocked ?? (hasIssue ? null : CREATING_ISSUE);
+	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
 	const unfiled = status === "planning" || status === "waiting";
 	let retry: string | null = null;
 	if (tracked === null) {
-		retry = NOT_FILED_YET;
+		retry = words.notFiledYet;
 	} else if (tracked.status !== "filed") {
-		retry = UNFILED_RETRY;
+		retry = words.unfiledRetry;
 	}
 	return {
-		fetch_reference: withIssue ?? (unfiled ? null : FILED_REFERENCES),
-		remove_reference: withIssue ?? (unfiled ? null : FILED_REFERENCES),
+		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
+		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		list_references: hasIssue ? null : withIssue,
 		replan: withIssue,
-		cancel_request: withIssue ?? (status === "filed" ? FILED_CANCEL : null),
-		read_tree: tracked === null ? NOT_FILED_YET : null,
+		cancel_request:
+			withIssue ?? (status === "filed" ? words.filedCancel : null),
+		read_tree: tracked === null ? words.notFiledYet : null,
 		retry,
 		pause_reminders: blocked,
 		hand_over_request: blocked,
 	};
 }
-
-/** Why `search_messages` is not offered to a Slack user who has not mentioned the agent in the thread. */
-const SLACK_SEARCH_NEEDS_MENTION =
-	"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください";
 
 /**
  * Returns the searcher `search_messages` uses for a turn on `platform`, or `null` when the platform has none.
@@ -311,20 +294,6 @@ function searcherFor(
 	const searcher = deps.chatSearch?.[platform];
 	return searcher === undefined ? null : { platform, searcher };
 }
-
-/** Posted when the model refuses to answer. */
-export const REFUSED_REPLY = "答えられませんでした";
-
-/** Posted when the Messages API cannot be called (it is down, rate limited, or the key is wrong). */
-export const MODEL_UNAVAILABLE_REPLY =
-	"会話のモデルを呼び出せませんでした。しばらくしてからやり直してください";
-
-/** Posted when the model keeps calling tools past {@link MAX_ROUNDS}. */
-export const TOO_MANY_ROUNDS_REPLY =
-	"やり取りが長くなりすぎたため、途中で止めました。もう一度お願いします";
-
-/** Shown in <files> for every file when the Messages API refused the turn with them. */
-const UNREADABLE_FILE = "このファイルは会話のモデルに渡せませんでした";
 
 // Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
 // the rest leaves room for a retry after an error.
@@ -519,9 +488,10 @@ export interface ConversationDeps {
 	now?: () => number;
 	/**
 	 * The thread's language (`ThreadSession.locale`), which the tools write what they show people in
-	 * (`ToolContext.locale`); defaults to `ja`. The model's own reply follows the language of the posts.
+	 * (`ToolContext.locale`), and the turn's fixed replies (`conversationWords`) in. The model's own reply follows
+	 * the language of the posts.
 	 */
-	locale?: LocaleSource;
+	locale: LocaleSource;
 }
 
 /**
@@ -579,7 +549,8 @@ export class Conversation {
 			};
 		}
 		const deps = this.#deps;
-		const locale = (deps.locale ?? defaultLocale)();
+		const locale = deps.locale();
+		const words = conversationWords(locale);
 		const registered = await checkRegistered(deps.users, turn.user, locale);
 		const user: UserAccess = registered.ok
 			? { registered: true, githubLogin: registered.user.githubLogin }
@@ -629,7 +600,7 @@ export class Conversation {
 			const reason = reasons[name];
 			const tool = reason === null ? build() : null;
 			if (tool === null) {
-				unavailable[name] = reason ?? CREATING_ISSUE;
+				unavailable[name] = reason ?? words.creatingIssue;
 				return;
 			}
 			offer(tool);
@@ -782,7 +753,7 @@ export class Conversation {
 				searcher.platform === "slack" &&
 				turn.slackActionToken === undefined
 			) {
-				unavailable.search_messages = SLACK_SEARCH_NEEDS_MENTION;
+				unavailable.search_messages = words.slackSearchNeedsMention;
 			} else {
 				offer(
 					searchMessagesTool({
@@ -922,18 +893,20 @@ export class Conversation {
 					console.warn("the Messages API refused the turn's files", error);
 					withFiles = false;
 					messages[0] = firstMessage({
-						unread: context.files.map(() => UNREADABLE_FILE),
+						unread: context.files.map(() => words.unreadableFile),
 						blocks: [],
 					});
 					round--;
 					continue;
 				}
 				console.error("the Messages API call failed", error);
-				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
+				return done(
+					replyAfterTools(words.modelUnavailable, toolCalls, words),
+				);
 			}
 			addUsage(usage, response);
 			if (response.stop_reason === "refusal") {
-				return done(REFUSED_REPLY);
+				return done(words.refused);
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
@@ -953,7 +926,7 @@ export class Conversation {
 				if (earlier !== undefined) {
 					return { use, earlier };
 				}
-				const ran = callTool(registry, use, context);
+				const ran = callTool(registry, use, context, words);
 				earlierCalls.set(
 					key,
 					ran.then((result) => result.call),
@@ -1001,7 +974,7 @@ export class Conversation {
 					.filter((name) => registry.get(name) !== undefined),
 			);
 		}
-		return done(replyAfterTools(TOO_MANY_ROUNDS_REPLY, toolCalls));
+		return done(replyAfterTools(words.tooManyRounds, toolCalls, words));
 	}
 }
 
@@ -1014,6 +987,7 @@ async function callTool(
 	registry: ToolRegistry,
 	use: Anthropic.Messages.ToolUseBlock,
 	context: ToolContext,
+	words: ConversationWords,
 ): Promise<{
 	call: ToolCallRecord;
 	ephemeral: string | null;
@@ -1026,7 +1000,7 @@ async function callTool(
 				name: use.name,
 				input: use.input,
 				output: null,
-				error: `${use.name} はこのターンでは使えません`,
+				error: words.toolUnavailable(use.name),
 			},
 			ephemeral: null,
 			posts: [],
@@ -1042,7 +1016,7 @@ async function callTool(
 			posts,
 		};
 	} catch (error) {
-		const { message, expected } = toolErrorMessage(error);
+		const { message, expected } = toolErrorMessage(error, context.locale);
 		if (!expected) {
 			console.error(`tool ${use.name} failed`, error);
 		} else if (error instanceof GitHubError) {
@@ -1093,6 +1067,7 @@ function splitOutput(output: unknown): {
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
+	words: ConversationWords,
 ): string {
 	const ran = toolCalls.filter(
 		(call) => call.error === null && call.repeated !== true,
@@ -1112,11 +1087,9 @@ function replyAfterTools(
 	const notes =
 		done.length === 0
 			? [fallback]
-			: [
-					`${done.map((call) => call.name).join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`,
-				];
-	const failures = failed.map(
-		(call) => `${call.name} は途中で失敗しました: ${partialError(call)}`,
+			: [words.toolsDone(done.map((call) => call.name))];
+	const failures = failed.map((call) =>
+		words.toolPartlyFailed(call.name, partialError(call) ?? ""),
 	);
 	return [...replies, ...notes, ...failures].join("\n");
 }

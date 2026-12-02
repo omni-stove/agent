@@ -1,9 +1,5 @@
 import { decryptRefreshToken, encryptRefreshToken } from "../google/keys";
-import {
-	DEFAULT_LOCALE,
-	defaultLocale,
-	type LocaleSource,
-} from "../i18n/locale";
+import { DEFAULT_LOCALE, type LocaleSource } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { type FreeeKeys, freeeConfig, importFreeeKeys } from "./keys";
 import { freeeWords } from "./messages";
@@ -15,10 +11,6 @@ import {
 
 /** The reason, in Japanese, given when a user's link has to be made again; the link is deleted before it is given. */
 export const FREEE_LINK_LOST_REASON = freeeWords(DEFAULT_LOCALE).linkLost;
-
-/** The reason, in Japanese, given for a freee link while the Worker's freee secrets are not all set. */
-export const FREEE_NOT_CONFIGURED_REASON =
-	freeeWords(DEFAULT_LOCALE).notConfigured;
 
 /** An access token is refreshed this long before it expires, so that it does not run out during a call. */
 const ACCESS_MARGIN_MS = 5 * 60 * 1000;
@@ -58,7 +50,7 @@ export interface FreeeSession {
  * Returns the {@link D1FreeeCredentials} over the Worker's D1 and freee secrets.
  *
  * @param deps `fetch` for the token endpoint, defaulting to the global one; `now` defaults to `Date.now`;
- *   `locale` is the language of the reasons it throws, defaulting to `ja`.
+ *   `locale` is the language of the reasons it throws.
  * @returns `null` when the freee secrets are not all set (see `freeeConfig`).
  * @throws If `FREEE_TOKEN_KEY` is not 32 bytes in base64.
  */
@@ -67,8 +59,8 @@ export async function freeeCredentialsFor(
 	deps: {
 		fetch?: typeof fetch;
 		now?: () => number;
-		locale?: LocaleSource;
-	} = {},
+		locale: LocaleSource;
+	},
 ): Promise<D1FreeeCredentials | null> {
 	const config = freeeConfig(env);
 	if (config === null) {
@@ -113,20 +105,20 @@ export class D1FreeeCredentials {
 
 	/**
 	 * @param deps `keys` from `importFreeeKeys(FREEE_TOKEN_KEY)`; `endpoint` with the freee app; `now` (Unix epoch
-	 *   milliseconds) defaults to `Date.now`; `locale` is the language of the reasons it throws, defaulting to `ja`.
+	 *   milliseconds) defaults to `Date.now`; `locale` is the language of the reasons it throws.
 	 */
 	constructor(deps: {
 		db: D1Database;
 		keys: FreeeKeys;
 		endpoint: FreeeTokenEndpoint;
 		now?: () => number;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#db = deps.db;
 		this.#keys = deps.keys;
 		this.#endpoint = deps.endpoint;
 		this.#now = deps.now ?? Date.now;
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**

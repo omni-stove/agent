@@ -1,7 +1,10 @@
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
 import type { CalendarLinks } from "./calendar";
-import { googleCredentialsFor } from "./credentials";
+import {
+	type GoogleCredentialsDeps,
+	googleCredentialsFor,
+} from "./credentials";
 
 /** Gmail's `users.messages` collection of the linked account; `list` is this URL, `get` is `/{id}` under it. */
 export const GMAIL_MESSAGES_URL =
@@ -238,7 +241,7 @@ export function bookingSearchQuery(query: BookingConfirmationQuery): string {
  */
 export function googleGmailFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps,
 ): GoogleGmail {
 	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
 	// Built lazily so that a malformed GOOGLE_TOKEN_KEY fails only the search, as a GoogleGmailError.

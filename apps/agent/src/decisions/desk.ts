@@ -1,5 +1,5 @@
 import { GitHubError } from "../github/errors";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ThreadStore } from "../questions/store";
 import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import type {
@@ -88,7 +88,7 @@ export class DecisionDesk {
 	/**
 	 * @param deps `decisions` holds the asks; `requests` finds the thread's request an ask belongs to; `events`
 	 *   records each decision card posted (`decision_asked`) under `threadId`, the Chat SDK thread ID; `locale` is
-	 *   the thread's language, which the asks it writes and the reasons it returns are in (defaults to `ja`).
+	 *   the thread's language, which the asks it writes and the reasons it returns are in.
 	 */
 	constructor(deps: {
 		decisions: DecisionLog;
@@ -97,7 +97,7 @@ export class DecisionDesk {
 		github: GitHubOperations;
 		events: RequestEventLog;
 		threadId: string;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#decisions = deps.decisions;
 		this.#requests = deps.requests;
@@ -105,7 +105,7 @@ export class DecisionDesk {
 		this.#github = deps.github;
 		this.#events = deps.events;
 		this.#threadId = deps.threadId;
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**

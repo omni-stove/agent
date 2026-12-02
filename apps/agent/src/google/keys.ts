@@ -193,7 +193,7 @@ export async function signState(
 	keys: GoogleKeys,
 	user: ChatUser,
 	now: number,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<string> {
 	const state: OAuthState = {
 		platform: user.platform,

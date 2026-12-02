@@ -13,9 +13,6 @@ export const DEFAULT_LOCALE: Locale = "ja";
  */
 export type LocaleSource = () => Locale;
 
-/** The {@link LocaleSource} of code that is given none: always {@link DEFAULT_LOCALE}. */
-export const defaultLocale: LocaleSource = () => DEFAULT_LOCALE;
-
 /** Returns `value` as a {@link Locale}, or `null` if it is not one (e.g. a value read from JSON or a URL). */
 export function parseLocale(value: unknown): Locale | null {
 	return LOCALES.find((locale) => locale === value) ?? null;

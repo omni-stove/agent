@@ -1,5 +1,8 @@
 import { grantsCalendarEvents } from "../google/calendar-events";
-import { googleCredentialsFor } from "../google/credentials";
+import {
+	type GoogleCredentialsDeps,
+	googleCredentialsFor,
+} from "../google/credentials";
 import { grantsMailSearch } from "../google/gmail";
 import type { ChatUser, Env } from "../types";
 import type { BookingGoogleGrants } from "./desk";
@@ -25,7 +28,7 @@ export interface BookingGoogleLinks {
  */
 export function bookingGoogleLinksFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps,
 ): BookingGoogleLinks {
 	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
 	return {

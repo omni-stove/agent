@@ -1,7 +1,10 @@
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
 import type { CalendarLinks } from "./calendar";
-import { googleCredentialsFor } from "./credentials";
+import {
+	type GoogleCredentialsDeps,
+	googleCredentialsFor,
+} from "./credentials";
 
 /** Calendar's `events` collection of the linked account's primary calendar; `delete` is `/{eventId}` under it. */
 export const GOOGLE_PRIMARY_EVENTS_URL =
@@ -232,7 +235,7 @@ export class GoogleCalendarEvents {
  */
 export function googleCalendarEventsFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps,
 ): GoogleCalendarEvents {
 	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
 	// Built lazily so that a malformed GOOGLE_TOKEN_KEY fails only the call, as a GoogleCalendarEventsError.

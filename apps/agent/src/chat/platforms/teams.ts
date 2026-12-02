@@ -4,6 +4,7 @@ import {
 	displayNames,
 	recordDisplayNames,
 } from "../../users/display-names";
+import { threadFileWords } from "../files-messages";
 import type { ChatPlatform, PlatformAdapter } from "./types";
 
 /** Where the Bot Framework takes the bot's posts when no incoming activity has named another service URL. */
@@ -155,7 +156,9 @@ export const teamsPlatform: ChatPlatform = {
 		return null;
 	},
 
-	unreadableFileReason: "Teams のチャンネルに添付されたファイルは読めません",
+	unreadableFileReason(locale) {
+		return threadFileWords(locale).teamsUnreadable;
+	},
 };
 
 /**

@@ -162,6 +162,7 @@ describe("threadFileDownloader", () => {
 		const downloader = threadFileDownloader(
 			"unknown:19:abc@thread.tacv2:1",
 			slackEnv,
+			() => "ja",
 		);
 		const failure = downloader.download(
 			{
@@ -173,13 +174,33 @@ describe("threadFileDownloader", () => {
 			{ maxBytes: 100, accept: () => true },
 		);
 		await expect(failure).rejects.toBeInstanceOf(ThreadFileError);
-		await expect(failure).rejects.toThrow("「見積.pdf」");
+		await expect(failure).rejects.toThrow("「見積.pdf」はこのチャットからは読めません");
+	});
+
+	it("英語のスレッドでは、断る理由を英語で書く", async () => {
+		const failure = threadFileDownloader(
+			"unknown:19:abc@thread.tacv2:1",
+			slackEnv,
+			() => "en",
+		).download(
+			{
+				name: "quote.pdf",
+				mimeType: "application/pdf",
+				size: 10,
+				url: "https://example.com/a",
+			},
+			{ maxBytes: 100, accept: () => true },
+		);
+		await expect(failure).rejects.toThrow(
+			`"quote.pdf" can't be read from this chat`,
+		);
 	});
 
 	it("Teams のスレッドでは、チャンネルの添付は読めないと理由を添えて断る", async () => {
 		const failure = threadFileDownloader(
 			teamsPlatform.channelThreadId("19:abc@thread.tacv2", {}),
 			slackEnv,
+			() => "ja",
 		).download(
 			{
 				name: "見積.pdf",
@@ -190,7 +211,7 @@ describe("threadFileDownloader", () => {
 			{ maxBytes: 100, accept: () => true },
 		);
 		await expect(failure).rejects.toThrow(
-			teamsPlatform.unreadableFileReason ?? "",
+			"Teams のチャンネルに添付されたファイルは読めません",
 		);
 	});
 });
@@ -263,6 +284,6 @@ describe("slackPlatform", () => {
 	});
 
 	it("ファイルのダウンローダを持つ", () => {
-		expect(slackPlatform.fileDownloader(slackEnv)).not.toBeNull();
+		expect(slackPlatform.fileDownloader(slackEnv, () => "ja")).not.toBeNull();
 	});
 });

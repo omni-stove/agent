@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { gitHubClientFor } from "../github/client";
+import { DEFAULT_LOCALE } from "../i18n/locale";
 import { usageLedgerFor } from "../metrics/ledger";
 import { type RunArtifacts, readRunUsage } from "../metrics/run-usage";
 import { workflowUsage } from "../metrics/workflow-usage";
@@ -106,7 +107,9 @@ export function githubWebhook(
 	const ledgerFor = deps.ledgerFor ?? ((env) => new D1RunLedger(env.DB));
 	const lookupFor =
 		deps.lookupFor ?? ((env) => new D1IssueThreadLookup(env.DB));
-	const githubFor = deps.githubFor ?? gitHubClientFor;
+	// What GitHub refuses here fails the delivery with a 500 and is logged; no thread reads the reason.
+	const githubFor =
+		deps.githubFor ?? ((env) => gitHubClientFor(env, () => DEFAULT_LOCALE));
 	const stallNoticesFor =
 		deps.stallNoticesFor ?? ((env) => new D1StallNoticeLog(env.DB));
 	const usageFor = deps.usageFor ?? usageLedgerFor;

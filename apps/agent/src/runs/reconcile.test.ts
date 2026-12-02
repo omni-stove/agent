@@ -1,11 +1,23 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import { GitHubError } from "../github/errors";
+import type { Locale } from "../i18n/locale";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { fakeGitHubOperations } from "../questions/thread.test-helper";
 import type { GitHubOperations, RepoName } from "../types";
-import { type ReconcileDeps, reconcile } from "./reconcile";
+import { type ReconcileDeps, type ReconcileReport, reconcile } from "./reconcile";
+
+/** The text of the only `message` notice of `report`, written in `locale`. */
+function messageText(report: ReconcileReport, locale: Locale): string {
+	const notice = report.threads
+		.flatMap((thread) => thread.notices)
+		.find((found) => found.kind === "message");
+	if (notice?.kind !== "message") {
+		throw new Error("no message notice");
+	}
+	return notice.text(locale);
+}
 
 const REPO: RepoName = "omni-stove/agent";
 const THREAD = "slack:C1:1.0";
@@ -186,13 +198,13 @@ describe("reconcile: 終わりの通知が来ない run", () => {
 					expect.objectContaining({
 						kind: "message",
 						reason: "run_missing",
-						text: expect.stringContaining(
-							`https://github.com/${REPO}/actions/runs/10`,
-						),
 					}),
 				],
 			},
 		]);
+		expect(messageText(report, "ja")).toContain(
+			`https://github.com/${REPO}/actions/runs/10`,
+		);
 	});
 
 	it("1件の GitHub の失敗で他の照合を止めず、失敗した run は次に回す", async () => {
@@ -254,11 +266,12 @@ describe("reconcile: 起動しない workflow", () => {
 						kind: "message",
 						reason: "not_started",
 						issue: expect.objectContaining({ issueNumber: 4 }),
-						text: expect.stringContaining("workflow が起動していません"),
 					}),
 				],
 			},
 		]);
+		expect(messageText(report, "ja")).toContain("workflow が起動していません");
+		expect(messageText(report, "en")).not.toMatch(/[ぁ-ん]/);
 		expect(report.idle).toBe(true);
 	});
 

@@ -20,14 +20,18 @@ import {
 	type ChatThread,
 	MENTION_REACTION,
 	type MembershipCheck,
-	PRIVATE_DELIVERY_FAILED_REPLY,
 	parseThreadId,
-	SCREENSHOTS_UNAVAILABLE_NOTICE,
 	stripLeadingMention,
 	type ThreadHandle,
-	TURN_FAILED_REPLY,
 } from "./ingress";
+import { chatWords } from "./messages";
 import { verifySlackSignature } from "./slack-signature";
+
+const {
+	turnFailed: TURN_FAILED_REPLY,
+	privateDeliveryFailed: PRIVATE_DELIVERY_FAILED_REPLY,
+	screenshotsUnavailable: SCREENSHOTS_UNAVAILABLE_NOTICE,
+} = chatWords("ja");
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -199,6 +203,8 @@ describe("ChatIngress", () => {
 			dm?: "works" | "fails";
 			reaction?: "works" | "fails";
 			membership?: MembershipCheck;
+			/** The thread's language, as its Agent tells it. */
+			locale?: ThreadHandle["locale"];
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
@@ -207,6 +213,7 @@ describe("ChatIngress", () => {
 		const sent: { to: string; markdown: string }[] = [];
 		const handle: ThreadHandle = {
 			...idleThread,
+			locale: options.locale ?? idleThread.locale,
 			async converse(turn) {
 				turns.push(turn);
 				return { ...(await converse(turn)), card: null };
@@ -764,7 +771,7 @@ describe("ChatIngress", () => {
 		expect(asked).toEqual(["slack"]);
 	});
 
-	it("定期照合で見つかった run の終わりはスレッドに渡して返った文を出し、文の知らせはそのまま出す", async () => {
+	it("定期照合で見つかった run の終わりはスレッドに渡して返った文を出し、文の知らせはスレッドの言語で書いて出す", async () => {
 		const issue: IssueThreadLink = {
 			repo: "acme/app",
 			issueNumber: 13,
@@ -788,9 +795,10 @@ describe("ChatIngress", () => {
 		const ingress = new ChatIngress({
 			threads: async () => ({
 				...idleThread,
+				locale: () => "en",
 				receiveGitHubEvent: async (_, sent) => {
 					received.push(sent);
-					return [{ kind: "markdown", text: "#13 の実装が止まりました" }];
+					return [{ kind: "markdown", text: "#13 stopped" }];
 				},
 			}),
 			poster: () => ({
@@ -810,14 +818,17 @@ describe("ChatIngress", () => {
 					kind: "message",
 					reason: "not_started",
 					issue,
-					text: "workflow が起動していません",
+					text: (locale) =>
+						locale === "en"
+							? "The workflow has not started"
+							: "workflow が起動していません",
 				},
 			],
 		});
 		expect(received).toEqual([event]);
 		expect(posted).toEqual([
-			{ markdown: "#13 の実装が止まりました" },
-			{ markdown: "workflow が起動していません" },
+			{ markdown: "#13 stopped" },
+			{ markdown: "The workflow has not started" },
 		]);
 	});
 
@@ -1000,5 +1011,34 @@ describe("ChatIngress", () => {
 		});
 		await t.ingress.message(t.thread, post("U1", "直して"));
 		expect(t.posted).toEqual([TURN_FAILED_REPLY]);
+	});
+
+	it("英語のスレッドでターンが失敗したら、決まった文を英語で返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup(
+			async () => {
+				throw new Error("D1 is down");
+			},
+			{ locale: () => "en" },
+		);
+		await t.ingress.message(t.thread, post("U1", "直して"));
+		expect(t.posted).toEqual([chatWords("en").turnFailed]);
+	});
+
+	it("スレッドの言語を読めないままターンが失敗したら、ターンの投稿の言語で返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const t = setup(
+			async () => {
+				throw new Error("D1 is down");
+			},
+			{
+				locale: () => {
+					throw new Error("D1 is down");
+				},
+			},
+		);
+		await t.ingress.message(t.thread, post("U1", "Fix it, please"));
+		expect(t.posted).toEqual([chatWords("en").turnFailed]);
 	});
 });
