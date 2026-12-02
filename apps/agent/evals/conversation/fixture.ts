@@ -16,6 +16,7 @@ import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
+import { defaultLocale } from "../../src/i18n/locale";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
 import { QuestionDesk } from "../../src/questions/desk";
@@ -510,6 +511,7 @@ function fakeBookings(
 	return {
 		store,
 		errand,
+		locale: defaultLocale,
 		screenshots: {
 			put: async (id) => `https://example.invalid/screenshots/${id}.png`,
 		},
