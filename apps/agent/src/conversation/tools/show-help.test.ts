@@ -7,13 +7,37 @@ import {
 	HELP_LEAD,
 	type HelpScope,
 	helpText,
+	NEEDS_GITHUB,
 	showHelpTool,
 } from "./show-help";
+
+const DEV_TOOLS: ConversationToolName[] = [
+	"propose_plan",
+	"answer_question",
+	"answer_decision",
+	"replan",
+	"cancel_request",
+	"hand_over_request",
+	"fetch_reference",
+	"list_references",
+	"remove_reference",
+	"read_tree",
+	"list_pull_requests",
+	"amend_issue",
+	"retry",
+	"pause_reminders",
+];
 
 const full: HelpScope = {
 	user: { registered: true, githubLogin: "alice-gh" },
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
+	needsGitHub: new Set<ConversationToolName>([
+		...DEV_TOOLS,
+		"unregister_user",
+		"link_channel",
+		"unlink_channel",
+	]),
 };
 
 describe("show_help", () => {
@@ -32,7 +56,7 @@ describe("show_help", () => {
 
 	it("紐付いた repo と、できること・まだできないことを種類ごとに並べる", () => {
 		const text = helpText(full);
-		expect(text).toContain("**開発の依頼（acme/app）**");
+		expect(text).toContain(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`);
 		expect(text).toMatch(/\*\*資料づくり\*\*\n- /);
 		expect(text).toContain("予約ページを埋めて承認カード");
 		expect(text).toContain("Google のアカウントとの連携");
@@ -48,7 +72,10 @@ describe("show_help", () => {
 				continue;
 			}
 			if ("line" in entry) {
-				expect(lines).toContain(`- ${entry.line}`);
+				expect(
+					lines.some((line) => line.startsWith(`- ${entry.line}`)),
+					name,
+				).toBe(true);
 			} else {
 				expect(HELP_ENTRIES[entry.sameLineAs], name).toHaveProperty("line");
 			}
@@ -71,6 +98,29 @@ describe("show_help", () => {
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
+	it("GitHub の連携が要る行に印を付け、節の行がすべてそうなら節の見出しに付ける", () => {
+		const marked = helpText(full)
+			.split("\n")
+			.filter((line) => line.includes(NEEDS_GITHUB));
+		expect(marked).toEqual([
+			`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`,
+			expect.stringMatching(
+				new RegExp(`^- このチャンネルと repo の紐付け.*（${NEEDS_GITHUB}）$`),
+			),
+		]);
+	});
+
+	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
+		const settings = (needsGitHub: ConversationToolName[]) =>
+			helpText({ ...full, needsGitHub: new Set(needsGitHub) })
+				.split("\n")
+				.find((line) => line.startsWith("- GitHub との連携"));
+		expect(settings(["unregister_user"])).not.toContain(NEEDS_GITHUB);
+		expect(settings(["register_user", "unregister_user"])).toContain(
+			NEEDS_GITHUB,
+		);
+	});
+
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {
 		const unregistered = helpText({
 			...full,
@@ -84,7 +134,7 @@ describe("show_help", () => {
 			...full,
 			channel: { repo: null, reason: "紐付けてください" },
 		});
-		expect(unbound).toContain("**開発の依頼**\n");
+		expect(unbound).toContain(`**開発の依頼（${NEEDS_GITHUB}）**\n`);
 		expect(unbound.endsWith("\n\n紐付けてください")).toBe(true);
 		expect(helpText(full)).not.toMatch(/ください$/);
 	});

@@ -25,7 +25,7 @@ const context = (user: ChatUser = alice) =>
 const NOW = Date.parse("2026-12-04T10:00+09:00");
 const MONDAY = Date.parse("2026-12-07T09:00+09:00");
 const REQUEST = "依頼 omni-stove/agent#42 ";
-const NOT_REGISTERED = /登録済みのユーザーだけ/;
+const NOT_REGISTERED = /GitHub との連携が要ります/;
 
 function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	const run = threadDatabase();

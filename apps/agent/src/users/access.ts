@@ -7,13 +7,17 @@ import { isPlatformId, parseGitHubLogin } from "./registry";
  */
 export type Outcome<T> = ({ ok: true } & T) | { ok: false; reason: string };
 
-/** The reason given to a user who is not registered; it tells them how to register themselves. */
+/**
+ * The reason given to a user who has not registered a GitHub login, for an operation that needs one; it tells them
+ * that the operation needs the GitHub link and how to make it.
+ */
 export const NOT_REGISTERED_REASON =
-	"この操作は登録済みのユーザーだけができます。登録には GitHub のユーザー名を使うので、教えてもらえれば登録します";
+	"この操作には GitHub との連携が要ります。あなたの GitHub のユーザー名を教えてもらえれば連携します";
 
 /**
- * Checks that `user` is registered, before a tool, card action or link flow does anything for them other than
- * registering themselves or showing the help.
+ * Checks that `user` has registered a GitHub login (their GitHub link), before a tool or card action that acts on
+ * the repository, its requests or the registrations does anything for them. Whether they may use the agent at all
+ * is decided by their membership, checked on receipt.
  *
  * @returns Their registration, or {@link NOT_REGISTERED_REASON}.
  */

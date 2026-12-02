@@ -264,7 +264,7 @@ describe("replan", () => {
 		);
 		await expect(
 			replan.run({ note: "やり直し" }, context(mallory)),
-		).rejects.toThrow("登録済みのユーザーだけ");
+		).rejects.toThrow("GitHub との連携が要ります");
 		expect(methods()).toEqual([]);
 		expect(status()).toBe("planning");
 	});
@@ -422,7 +422,7 @@ describe("cancel_request", () => {
 	it("未登録の人の取り消しは受け付けない", async () => {
 		const { cancel, context, methods, status } = setup("planning");
 		await expect(cancel.run({}, context(mallory))).rejects.toThrow(
-			"登録済みのユーザーだけ",
+			"GitHub との連携が要ります",
 		);
 		expect(methods()).toEqual([]);
 		expect(status()).toBe("planning");

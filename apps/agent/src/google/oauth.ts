@@ -70,8 +70,8 @@ export interface GoogleOAuthDeps {
 type AppContext = Context<{ Bindings: Env }>;
 
 /**
- * The routes with which a registered user links their Google account, opened from the link of
- * `googleConnectUrl`:
+ * The routes with which a user links their Google account, opened from the link of `googleConnectUrl`. They need
+ * no GitHub registration; the link is sent only to a user whose membership was checked:
  *
  * - `GET /oauth/google/start?state=…` checks the signed `state` and redirects to Google's consent screen for
  *   {@link GOOGLE_SCOPES}, offline (to get a refresh token), always asking for consent (so that a refresh token
@@ -82,7 +82,7 @@ type AppContext = Context<{ Bindings: Env }>;
  *
  * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
  * the user declined, missing scopes, a code Google no longer accepts, and a callback opened in another browser
- * than the start. A user unregistered meanwhile is 403, Google failing 502, and unset Google secrets 500. Mount
+ * than the start. Google failing is 502, and unset Google secrets 500. Mount
  * it with `app.route("/", googleOAuth())`; register `<origin>/oauth/google/callback` as the OAuth client's
  * redirect URI.
  */
@@ -218,19 +218,12 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			endpoint,
 			now,
 		});
-		const saved = await credentials.save({
+		await credentials.save({
 			user,
 			googleEmail: exchanged.email,
 			refreshToken: exchanged.refreshToken,
 			scopes: exchanged.scopes,
 		});
-		if (!saved) {
-			return page(
-				c,
-				403,
-				"登録済みのユーザーだけが Google と連携できます。登録済みの人に登録を頼んでください",
-			);
-		}
 		return page(c, 200, "連携しました。スレッドに戻ってください");
 	});
 
@@ -292,7 +285,7 @@ function callbackUrl(c: AppContext): string {
 
 function page(
 	c: AppContext,
-	status: 200 | 400 | 403 | 500 | 502,
+	status: 200 | 400 | 500 | 502,
 	message: string,
 ): Response {
 	c.header("Cache-Control", "no-store");

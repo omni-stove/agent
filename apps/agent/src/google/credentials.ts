@@ -133,35 +133,30 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 
 	/**
 	 * Stores `user`'s Google account, replacing the account and refresh token of an earlier link but keeping when
-	 * they first linked.
-	 *
-	 * @returns `false`, storing nothing, if `user` is not registered (unregistered since the link was made).
+	 * they first linked. The user need not have registered a GitHub login: the OAuth routes are reached only through
+	 * a signed `state`, which is issued only to a user whose membership was checked.
 	 */
 	async save(input: {
 		user: ChatUser;
 		googleEmail: string;
 		refreshToken: string;
 		scopes: string;
-	}): Promise<boolean> {
+	}): Promise<void> {
 		const ciphertext = await encryptRefreshToken(
 			this.#keys,
 			input.user,
 			input.refreshToken,
 		);
 		const now = this.#now();
-		// The registration is checked in the same statement, so that an unregistration in between cannot leave
-		// a foreign key failure, or a link for someone no longer allowed to read.
-		const row = await this.#db
+		await this.#db
 			.prepare(
 				`INSERT INTO google_links (platform, user_id, google_email, refresh_token, scopes, created_at, updated_at)
-				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6
-				WHERE EXISTS (SELECT 1 FROM user_links WHERE platform = ?1 AND user_id = ?2)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
 				ON CONFLICT (platform, user_id) DO UPDATE SET
 					google_email = excluded.google_email,
 					refresh_token = excluded.refresh_token,
 					scopes = excluded.scopes,
-					updated_at = excluded.updated_at
-				RETURNING platform`,
+					updated_at = excluded.updated_at`,
 			)
 			.bind(
 				input.user.platform,
@@ -171,8 +166,7 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 				input.scopes,
 				now,
 			)
-			.first<{ platform: string }>();
-		return row !== null;
+			.run();
 	}
 
 	/** Returns `user`'s linked account, or `null` if they have not linked one. */

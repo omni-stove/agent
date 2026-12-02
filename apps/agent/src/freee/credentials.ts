@@ -116,9 +116,8 @@ export class D1FreeeCredentials {
 
 	/**
 	 * Stores `user`'s freee account, company and tokens, replacing an earlier link but keeping when they first
-	 * linked.
-	 *
-	 * @returns `false`, storing nothing, if `user` is not registered (unregistered since the link was made).
+	 * linked. The user need not have registered a GitHub login: the OAuth routes are reached only through a signed
+	 * `state`, which is issued only to a user whose membership was checked.
 	 */
 	async save(input: {
 		user: ChatUser;
@@ -127,19 +126,16 @@ export class D1FreeeCredentials {
 		companyId: number;
 		companyName: string;
 		tokens: FreeeTokens;
-	}): Promise<boolean> {
+	}): Promise<void> {
 		const now = this.#now();
 		const [refreshToken, accessToken] = await Promise.all([
 			encryptRefreshToken(this.#keys, input.user, input.tokens.refreshToken),
 			encryptRefreshToken(this.#keys, input.user, input.tokens.accessToken),
 		]);
-		// The registration is checked in the same statement, so that an unregistration in between cannot leave
-		// a foreign key failure, or a link for someone no longer allowed to file.
-		const row = await this.#db
+		await this.#db
 			.prepare(
 				`INSERT INTO freee_links (platform, user_id, freee_user_id, freee_email, company_id, company_name, refresh_token, access_token, access_expires_at, refresh_issued_at, created_at, updated_at)
-				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10
-				WHERE EXISTS (SELECT 1 FROM user_links WHERE platform = ?1 AND user_id = ?2)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)
 				ON CONFLICT (platform, user_id) DO UPDATE SET
 					freee_user_id = excluded.freee_user_id,
 					freee_email = excluded.freee_email,
@@ -149,8 +145,7 @@ export class D1FreeeCredentials {
 					access_token = excluded.access_token,
 					access_expires_at = excluded.access_expires_at,
 					refresh_issued_at = excluded.refresh_issued_at,
-					updated_at = excluded.updated_at
-				RETURNING platform`,
+					updated_at = excluded.updated_at`,
 			)
 			.bind(
 				input.user.platform,
@@ -164,8 +159,7 @@ export class D1FreeeCredentials {
 				now + input.tokens.expiresIn * 1000,
 				now,
 			)
-			.first<{ platform: string }>();
-		return row !== null;
+			.run();
 	}
 
 	/** Returns `user`'s linked account, or `null` if they have not linked one. */

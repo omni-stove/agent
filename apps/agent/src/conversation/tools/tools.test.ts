@@ -68,7 +68,7 @@ describe("unregister_user", () => {
 		const refusals: [ChatUser, string, RegExp][] = [
 			[alice, "<@U0ALICE>", /自分の登録は解除できません/],
 			[alice, "<@U0MALLORY>", /そのユーザーは登録されていません/],
-			[mallory, "<@U0BOB>", /登録済みのユーザーだけ/],
+			[mallory, "<@U0BOB>", /GitHub との連携が要ります/],
 		];
 		for (const [caller, userId, reason] of refusals) {
 			const run = tool.run({ user_id: userId }, context(caller));

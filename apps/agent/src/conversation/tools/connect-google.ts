@@ -1,6 +1,5 @@
 import { googleConnectUrl } from "../../google/link";
-import type { ConversationTool, UserRegistry } from "../../types";
-import { checkRegistered } from "../../users/access";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
 /** What `connect_google` returns. */
@@ -15,13 +14,13 @@ export interface ConnectGoogleOutput {
 }
 
 /**
- * Builds the conversation tool `connect_google`, with which a registered user asks to link their Google account
- * (「Google と連携して」) so that Google Drive materials are read with their permissions.
+ * Builds the conversation tool `connect_google`, with which a user asks to link their Google account
+ * (「Google と連携して」) so that Google Drive materials are read with their permissions. It needs no GitHub
+ * registration: only a user whose membership was checked reaches the conversation.
  *
  * @param deps `origin` is the Worker's public origin, where the OAuth routes (`googleOAuth`) are mounted.
  */
 export function connectGoogleTool(deps: {
-	users: UserRegistry;
 	origin: string;
 }): ConversationTool<Record<string, never>, ConnectGoogleOutput> {
 	return {
@@ -36,10 +35,6 @@ export function connectGoogleTool(deps: {
 			additionalProperties: false,
 		},
 		async run(_input, context) {
-			const actor = await checkRegistered(deps.users, context.user);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason);
-			}
 			const url = await googleConnectUrl(
 				context.env,
 				deps.origin,

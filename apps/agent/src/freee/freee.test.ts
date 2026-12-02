@@ -10,7 +10,6 @@ import {
 	verifyState,
 } from "../google/keys";
 import type { ChatUser, Env, ToolContext } from "../types";
-import { D1UserRegistry } from "../users/registry";
 import { FREEE_API_ORIGIN } from "./accounting";
 import {
 	FREEE_LINK_LOST_REASON,
@@ -344,19 +343,15 @@ describe("GET /oauth/freee/callback", () => {
 		expect(storedLinks()).toEqual([]);
 	});
 
-	it("リンクを出した後に登録を外された人は 403 で保存しない", async () => {
+	it("GitHub を登録していない人も連携できる", async () => {
 		tokenAnswer = () => tokens();
-		const { location, cookie } = await startFlow();
-		sqlite.prepare("DELETE FROM user_links WHERE user_id = 'U0ALICE'").run();
 
-		const response = await callback(
-			location.searchParams.get("state") ?? "",
-			{ code: "c" },
-			`freee_oauth_state=${cookie}`,
-		);
+		const response = await linkThroughFlow(bob);
 
-		expect(response.status).toBe(403);
-		expect(storedLinks()).toEqual([]);
+		expect(response.status).toBe(200);
+		expect(storedLinks()).toMatchObject([
+			{ user_id: "U0BOB", company_id: 1001 },
+		]);
 	});
 });
 
@@ -370,7 +365,7 @@ describe("D1FreeeCredentials", () => {
 	}
 
 	async function link(user: ChatUser = alice) {
-		const saved = await (await credentials()).save({
+		await (await credentials()).save({
 			user,
 			freeeUserId: 42,
 			freeeEmail: `${user.userId}@example.com`,
@@ -383,7 +378,6 @@ describe("D1FreeeCredentials", () => {
 				companyId: 1001,
 			},
 		});
-		expect(saved).toBe(true);
 	}
 
 	it("freee の secret が無ければ作らない", async () => {
@@ -548,39 +542,29 @@ describe("D1FreeeCredentials", () => {
 		expect(storedLinks()).toEqual([]);
 	});
 
-	it("登録されていない人の紐付けは保存せず、登録を外すと紐付けも消える", async () => {
-		const saved = await (await credentials()).save({
-			user: bob,
-			freeeUserId: 1,
-			freeeEmail: "bob@example.com",
-			companyId: 1,
-			companyName: "x",
-			tokens: {
-				accessToken: "a",
-				refreshToken: "r",
-				expiresIn: 21600,
-				companyId: 1,
-			},
-		});
-		expect(saved).toBe(false);
-
-		await link();
+	it("GitHub を登録していない人の紐付けも保存し、GitHub の登録を外しても紐付けは残る", async () => {
+		await link(bob);
+		await link(alice);
 		sqlite.prepare("DELETE FROM user_links WHERE user_id = 'U0ALICE'").run();
-		expect(storedLinks()).toEqual([]);
+		expect(storedLinks().map((row) => row.user_id)).toEqual([
+			"U0ALICE",
+			"U0BOB",
+		]);
 	});
 });
 
 describe("connect_freee", () => {
-	const users = () => new D1UserRegistry({ db: env.DB });
-
 	function context(user: ChatUser): ToolContext {
 		return { env, threadId: "slack:C1:1.0", user, files: [] };
 	}
 
-	it("登録済みの人に本人だけに見せるリンクを返す", async () => {
-		const tool = connectFreeeTool({ users: users(), origin: ORIGIN });
+	it.each([
+		["GitHub を登録済みの人", alice],
+		["GitHub を登録していない人", bob],
+	])("%sに本人だけに見せるリンクを返す", async (_, user) => {
+		const tool = connectFreeeTool({ origin: ORIGIN });
 
-		const output = await tool.run({}, context(alice));
+		const output = await tool.run({}, context(user));
 
 		expect(output.reply).toBe("リンクをあなたにだけ送りました");
 		expect(output.reply).not.toContain(ORIGIN);
@@ -590,20 +574,15 @@ describe("connect_freee", () => {
 		const state = new URL(url).searchParams.get("state") ?? "";
 		expect(await verifyState(keys, state, Date.now())).toMatchObject({
 			ok: true,
-			state: alice,
+			state: user,
 		});
-	});
-
-	it("登録されていない人には出さない", async () => {
-		const tool = connectFreeeTool({ users: users(), origin: ORIGIN });
-		await expect(tool.run({}, context(bob))).rejects.toThrow(ToolError);
 	});
 
 	it("freee の secret が無ければ設定されていないと返す", async () => {
 		env = { ...env, FREEE_OAUTH_CLIENT_ID: undefined };
-		const tool = connectFreeeTool({ users: users(), origin: ORIGIN });
-		await expect(tool.run({}, context(alice))).rejects.toThrow(
-			"まだ設定されていません",
-		);
+		const tool = connectFreeeTool({ origin: ORIGIN });
+		const failure = tool.run({}, context(alice));
+		await expect(failure).rejects.toThrow(ToolError);
+		await expect(failure).rejects.toThrow("まだ設定されていません");
 	});
 });
