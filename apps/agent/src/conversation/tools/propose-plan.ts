@@ -68,7 +68,7 @@ const MAX_TITLE_LENGTH = 256;
 const MAX_REFERENCES = 5;
 /** The issue body of a request made only of attached files, which the planner reads as materials. */
 const FILES_ONLY_REQUEST =
-	"依頼の内容は、判断材料に足した Slack の添付ファイルにあります。";
+	"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。";
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**

@@ -2,32 +2,38 @@ import { isJapaneseDayOff } from "./calendar/holidays";
 import type { MergeWindow } from "./pulls/digest";
 
 /**
- * The one Cron Trigger: 23:00 and 9:00 UTC every day. The Workers Free plan allows 5 cron triggers per account,
- * so the weekday-morning and Friday-evening runs share this one and {@link runScheduled} tells them apart by
- * `scheduledTime`. It must equal the cron in wrangler.jsonc, which cannot import it.
+ * The one Cron Trigger: every 5 minutes. The Workers Free plan allows 5 cron triggers per account, so the Discord
+ * Gateway's watch and the weekday-morning and Friday-evening digests share this one and {@link runScheduled} tells
+ * them apart by `scheduledTime`. It must equal the cron in wrangler.jsonc, which cannot import it.
  */
-export const SCHEDULED_CRON = "0 9,23 * * *";
+export const SCHEDULED_CRON = "*/5 * * * *";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
-/** What a Cron Trigger runs; each posts to the bound channels. */
+/** What the Cron Trigger runs. */
 export interface ScheduledJobs {
+	/** Posts the open pull requests to the bound channels. */
 	postOpenPullRequests(): Promise<unknown>;
+	/** Posts the pull requests merged in `window` to the bound channels. */
 	postMergedPullRequests(window: MergeWindow): Promise<unknown>;
+	/** Connects to Discord's Gateway again if the connection is down; does nothing while Discord is off. */
+	keepDiscordGateway(): Promise<unknown>;
 }
 
 /**
- * Runs what {@link SCHEDULED_CRON} fired for, chosen by the UTC weekday and hour of `scheduledTime`.
+ * Runs what {@link SCHEDULED_CRON} fired for, chosen by the UTC weekday, hour and minute of `scheduledTime`.
  *
+ * - Every run: keeps the Discord Gateway connected, so that a connection whose Durable Object was evicted, or that
+ *   stopped after Discord refused the bot, comes back within 5 minutes.
  * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
  *   then the open pull requests.
  * - 9:00 UTC Friday (18:00 JST Friday): posts what was merged in the 7 days before `scheduledTime`, on a day off
  *   too, as that week would otherwise have no summary.
  *
- * Any other time does nothing. A failure is logged rather than thrown, since nothing awaits the Worker's
- * `waitUntil`; one post failing does not keep the other from being made.
+ * A failure is logged rather than thrown, since nothing awaits the Worker's `waitUntil`; one job failing does not
+ * keep the others from being run.
  *
  * Called from the Worker's `scheduled` handler.
  *
@@ -37,12 +43,23 @@ export async function runScheduled(
 	event: { scheduledTime: number },
 	jobs: ScheduledJobs,
 ): Promise<void> {
-	const until = event.scheduledTime;
+	await Promise.all([
+		attempt("Discord Gateway: could not be connected", () =>
+			jobs.keepDiscordGateway(),
+		),
+		postDigests(event.scheduledTime, jobs),
+	]);
+}
+
+async function postDigests(until: number, jobs: ScheduledJobs): Promise<void> {
 	const at = new Date(until);
 	const weekday = at.getUTCDay();
 	const hour = at.getUTCHours();
+	if (at.getUTCMinutes() !== 0) {
+		return;
+	}
 	if (hour === 9 && weekday === 5) {
-		await attempt("weekly merged pull requests", () =>
+		await attempt("weekly merged pull requests: could not be posted", () =>
 			jobs.postMergedPullRequests({
 				period: "weekly",
 				since: until - 7 * DAY_MS,
@@ -60,14 +77,16 @@ export async function runScheduled(
 		);
 		return;
 	}
-	await attempt("daily merged pull requests", () =>
+	await attempt("daily merged pull requests: could not be posted", () =>
 		jobs.postMergedPullRequests({
 			period: "daily",
 			since: previousWorkday(until),
 			until,
 		}),
 	);
-	await attempt("open pull requests", () => jobs.postOpenPullRequests());
+	await attempt("open pull requests: could not be posted", () =>
+		jobs.postOpenPullRequests(),
+	);
 }
 
 /**
@@ -85,10 +104,10 @@ function previousWorkday(at: number): number {
 	}
 }
 
-async function attempt(name: string, run: () => Promise<unknown>) {
+async function attempt(failure: string, run: () => Promise<unknown>) {
 	try {
 		await run();
 	} catch (error) {
-		console.error(`${name}: could not be posted`, error);
+		console.error(failure, error);
 	}
 }

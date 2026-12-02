@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../../types";
 import { ThreadFileError } from "../files";
+import { discordPlatform } from "./discord";
 import {
 	chatPlatform,
 	configuredPlatforms,
@@ -12,6 +13,7 @@ import {
 	threadFileDownloader,
 } from "./index";
 import { slackPlatform } from "./slack";
+import { teamsPlatform } from "./teams";
 import { missingSecrets } from "./types";
 
 const slackEnv = {
@@ -20,13 +22,17 @@ const slackEnv = {
 } as Env;
 
 describe("プラットフォームの表", () => {
-	it("登録されているのは slack だけで、PLATFORMS は表から作る", () => {
-		expect(PLATFORMS).toEqual(["slack"]);
+	it("slack・teams・discord が登録されていて、PLATFORMS は表から作る", () => {
+		expect(PLATFORMS).toEqual(["slack", "teams", "discord"]);
 		expect(chatPlatform("slack")).toBe(slackPlatform);
-		expect(parsePlatform("slack")).toBe("slack");
+		expect(chatPlatform("teams")).toBe(teamsPlatform);
+		expect(chatPlatform("discord")).toBe(discordPlatform);
+		for (const name of PLATFORMS) {
+			expect(parsePlatform(name)).toBe(name);
+		}
 	});
 
-	it.each(["teams", "discord", "unknown", "", "toString", "__proto__"])(
+	it.each(["unknown", "Slack", "", "toString", "__proto__"])(
 		"表に無い %j は未知として扱う",
 		(name) => {
 			expect(chatPlatform(name)).toBeNull();
@@ -41,11 +47,14 @@ describe("platformOfThread", () => {
 			slackPlatform,
 		);
 		expect(platformOfThread("slack:D0DM:")).toBe(slackPlatform);
+		expect(platformOfThread("teams:MTk6YWJj:aHR0cHM6Ly9leGFtcGxl")).toBe(
+			teamsPlatform,
+		);
+		expect(platformOfThread("discord:123:456")).toBe(discordPlatform);
 	});
 
 	it.each([
-		"teams:19:abc@thread.tacv2:29:1",
-		"discord:123:456",
+		"unknown:19:abc@thread.tacv2:29:1",
 		"C0DEV:1700000000.000100",
 		":C0DEV:1",
 		"slack",
@@ -83,21 +92,59 @@ describe("secret の設定", () => {
 		expect(platformSetup({} as Env)).toEqual({ configured: [], partial: [] });
 	});
 
-	it("表に無いプラットフォームの secret があっても有効にはしない", () => {
+	it("Teams と Discord も secret がそろえば有効にし、任意の設定が無くても足りないとはしない", () => {
 		const env = {
+			...slackEnv,
 			TEAMS_APP_ID: "app",
 			TEAMS_APP_PASSWORD: "password",
+			DISCORD_BOT_TOKEN: "token",
+			DISCORD_PUBLIC_KEY: "key",
+			DISCORD_APPLICATION_ID: "app",
+		} as Env;
+		expect(platformSetup(env)).toEqual({
+			configured: ["slack", "teams", "discord"],
+			partial: [],
+		});
+		expect(configuredPlatforms(env)).toEqual([
+			slackPlatform,
+			teamsPlatform,
+			discordPlatform,
+		]);
+	});
+
+	it("Teams や Discord の secret が一部だけなら、Slack は有効のまま足りない名前を挙げる", () => {
+		const env = {
+			...slackEnv,
+			TEAMS_APP_ID: "app",
+			DISCORD_BOT_TOKEN: "token",
+		} as Env;
+		expect(platformSetup(env)).toEqual({
+			configured: ["slack"],
+			partial: [
+				{ platform: "teams", missing: ["TEAMS_APP_PASSWORD"] },
+				{
+					platform: "discord",
+					missing: ["DISCORD_PUBLIC_KEY", "DISCORD_APPLICATION_ID"],
+				},
+			],
+		});
+	});
+
+	it("Teams と Discord の任意の設定だけがあっても、有効にも一部にもしない", () => {
+		const env = {
+			...slackEnv,
 			TEAMS_APP_TENANT_ID: "tenant",
 			TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
+			DISCORD_GUILD_ID: "1200000000000000000",
 		} as Env;
-		expect(platformSetup(env)).toEqual({ configured: [], partial: [] });
+		expect(platformSetup(env)).toEqual({ configured: ["slack"], partial: [] });
 	});
 });
 
 describe("threadFileDownloader", () => {
 	it("表に無いプラットフォームのスレッドでは、どのファイルも理由を添えて断る", async () => {
 		const downloader = threadFileDownloader(
-			"teams:19:abc@thread.tacv2:1",
+			"unknown:19:abc@thread.tacv2:1",
 			slackEnv,
 		);
 		const failure = downloader.download(
@@ -111,6 +158,24 @@ describe("threadFileDownloader", () => {
 		);
 		await expect(failure).rejects.toBeInstanceOf(ThreadFileError);
 		await expect(failure).rejects.toThrow("「見積.pdf」");
+	});
+
+	it("Teams のスレッドでは、チャンネルの添付は読めないと理由を添えて断る", async () => {
+		const failure = threadFileDownloader(
+			teamsPlatform.channelThreadId("19:abc@thread.tacv2", {}),
+			slackEnv,
+		).download(
+			{
+				name: "見積.pdf",
+				mimeType: "application/pdf",
+				size: 10,
+				url: "https://example.sharepoint.com/a",
+			},
+			{ maxBytes: 100, accept: () => true },
+		);
+		await expect(failure).rejects.toThrow(
+			teamsPlatform.unreadableFileReason ?? "",
+		);
 	});
 });
 

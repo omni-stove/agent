@@ -8,6 +8,7 @@ import type {
 import type {
 	Env,
 	IssueThreadLink,
+	Platform,
 	RequestRecord,
 	ThreadGitHubEvent,
 } from "../types";
@@ -103,6 +104,7 @@ describe("parseThreadId", () => {
 
 	const unreadable = [
 		"teams:19:abc@thread.tacv2:1",
+		"discord:1200000000000000000",
 		"unknown:C0DEV:1",
 		"C0DEV:1700000000.000100",
 		"slack:C0DEV",
@@ -123,10 +125,19 @@ describe("stripLeadingMention", () => {
 		expect(stripLeadingMention("slack", "直して")).toBe("直して");
 	});
 
-	it("表に無いプラットフォームの投稿はそのまま返す", () => {
+	it("Teams と Discord のメンションもそれぞれの書き方で外す", () => {
 		expect(stripLeadingMention("teams", "<at>agent</at> 直して")).toBe(
-			"<at>agent</at> 直して",
+			"直して",
 		);
+		expect(
+			stripLeadingMention("discord", "<@1100000000000000000> 直して"),
+		).toBe("直して");
+	});
+
+	it("表に無いプラットフォームの投稿はそのまま返す", () => {
+		expect(
+			stripLeadingMention("unknown" as Platform, "<@U0AGENT> 直して"),
+		).toBe("<@U0AGENT> 直して");
 	});
 });
 
@@ -563,11 +574,11 @@ describe("ChatIngress", () => {
 		await ingress.post(threadId, "リマインダーです");
 		expect(asked).toEqual(["slack"]);
 		await expect(
-			ingress.post("teams:19:abc@thread.tacv2;messageid=1", "届かない"),
+			ingress.post("unknown:19:abc@thread.tacv2;messageid=1", "届かない"),
 		).rejects.toThrow(/not on a platform the agent talks on/);
 		await expect(
 			ingress.postToChannel(
-				{ platform: "discord", channelId: "123" },
+				{ platform: "unknown" as Platform, channelId: "123" },
 				Card({ title: "t", children: [] }) as CardElement,
 			),
 		).rejects.toThrow(/not a platform the agent talks on/);

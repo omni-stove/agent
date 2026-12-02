@@ -1,4 +1,5 @@
 import { getAgentByName } from "agents";
+import { discordGatewayFor } from "./agents/discord-gateway-handle";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
 import type { PlannerWebhook } from "./planner/types";
@@ -9,6 +10,7 @@ import type { Env } from "./types";
 // Durable Object classes, including sub-agents, must be exported from the entry module for the runtime to find
 // them. Nothing else is exported: the runtime takes every named export of the entry as an entrypoint.
 export { ChatSdkStateAgent } from "agents/chat-sdk";
+export { DiscordGateway } from "./agents/discord-gateway";
 export { IngressAgent } from "./agents/ingress";
 export { ThreadAgent } from "./agents/thread";
 
@@ -43,6 +45,9 @@ export default {
 					(
 						await getAgentByName(env.INGRESS, INGRESS_NAME)
 					).postMergedPullRequests(window),
+				keepDiscordGateway: async () => {
+					await discordGatewayFor(env)?.ensureRunning();
+				},
 			}),
 		);
 	},

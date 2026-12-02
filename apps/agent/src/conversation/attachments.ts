@@ -49,7 +49,7 @@ export interface TurnAttachments {
  *
  * Used by `Conversation.reply` before the first Messages API call of a turn.
  *
- * @param downloader Downloads with the bot token (`SlackFileDownloader`).
+ * @param downloader Downloads from the thread's platform (`threadFileDownloader`).
  * @param files The turn's files, numbered from 1 in this order in the turn message.
  * @returns Per file whether it was read or why not, and the content blocks of those read.
  */
@@ -119,10 +119,10 @@ export async function readAttachments(
 
 /**
  * Downloads the `number`-th (from 1) of a turn's files as a planner material, for `propose_plan`'s
- * `reference_files` and `fetch_reference`'s `file`. The original is kept as it is, under the file's
- * `url_private` as its URL.
+ * `reference_files` and `fetch_reference`'s `file`. The original is kept as it is, under the file's URL on the
+ * platform (`ThreadFile.url`) as its URL.
  *
- * @param downloader Downloads with the bot token (`SlackFileDownloader`).
+ * @param downloader Downloads from the thread's platform (`threadFileDownloader`).
  * @param files The turn's files (`ToolContext.files`).
  * @param number The file's number in `<files>`, as the model passed it.
  * @returns The material to register with `ReferenceLedger.add`.
@@ -147,7 +147,7 @@ export async function attachmentSnapshot(
 			accept: () => true,
 		});
 		return {
-			title: `Slack に添付されたファイル: ${file.name}`,
+			title: `チャットに添付されたファイル: ${file.name}`,
 			url: file.url,
 			contentType: downloaded.mimeType,
 			body: downloaded.bytes,

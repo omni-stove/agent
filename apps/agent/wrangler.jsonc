@@ -5,13 +5,18 @@
 	"compatibility_date": "2026-11-29",
 	// Chat SDK and its Slack adapter rely on Node built-ins (crypto, Buffer) for signature checks and API calls.
 	"compatibility_flags": ["nodejs_compat"],
-	// Only the ingress Agent needs a binding and a migration: ThreadAgent and ChatSdkStateAgent run as its
-	// sub-agents (facets), which share its namespace and only have to be exported from the entry.
+	// ThreadAgent and ChatSdkStateAgent need no binding or migration: they run as the ingress Agent's sub-agents
+	// (facets), which share its namespace and only have to be exported from the entry. DiscordGateway is a plain
+	// Durable Object rather than a sub-agent, so it has a namespace of its own.
 	"durable_objects": {
 		"bindings": [
 			{
 				"name": "INGRESS",
 				"class_name": "IngressAgent"
+			},
+			{
+				"name": "DISCORD_GATEWAY",
+				"class_name": "DiscordGateway"
 			}
 		]
 	},
@@ -19,6 +24,10 @@
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["IngressAgent"]
+		},
+		{
+			"tag": "v2",
+			"new_sqlite_classes": ["DiscordGateway"]
 		}
 	],
 	// database_id is left out so that wrangler provisions the database on the first deploy; local dev and
@@ -36,10 +45,11 @@
 			"binding": "SNAPSHOTS"
 		}
 	],
-	// One cron, as the Workers Free plan allows 5 per account; runScheduled in src/scheduled.ts picks the run by
-	// scheduledTime. It must equal SCHEDULED_CRON there; scheduled.test.ts checks it.
+	// One cron, as the Workers Free plan allows 5 per account: every 5 minutes for the Discord Gateway, and
+	// runScheduled in src/scheduled.ts picks the digests' runs by scheduledTime. It must equal SCHEDULED_CRON there;
+	// scheduled.test.ts checks it.
 	"triggers": {
-		"crons": ["0 9,23 * * *"]
+		"crons": ["*/5 * * * *"]
 	},
 	"browser": {
 		"binding": "BROWSER"

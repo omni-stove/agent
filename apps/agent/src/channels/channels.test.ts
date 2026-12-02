@@ -45,7 +45,7 @@ describe("validateChannelsConfig", () => {
 	it("知らないプラットフォーム・形の違う repo・同じチャンネルの重複を挙げて拒む", () => {
 		const config = {
 			channels: [
-				{ platform: "teams", channelId: "C1", repo: "acme/app" },
+				{ platform: "unknown", channelId: "C1", repo: "acme/app" },
 				{ platform: "slack", channelId: "C1", repo: "https://github.com/a/b" },
 				{ platform: "slack", channelId: "C2", repo: "acme/app" },
 				{ platform: "slack", channelId: "C2", repo: "acme/web" },

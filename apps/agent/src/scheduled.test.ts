@@ -37,7 +37,7 @@ describe("isJapaneseDayOff", () => {
 });
 
 describe("runScheduled", () => {
-	function jobs(fail: { open?: Error; merged?: Error } = {}) {
+	function jobs(fail: { open?: Error; merged?: Error; gateway?: Error } = {}) {
 		const windows: MergeWindow[] = [];
 		const open = vi.fn(async () => {
 			if (fail.open !== undefined) {
@@ -50,10 +50,20 @@ describe("runScheduled", () => {
 				throw fail.merged;
 			}
 		});
+		const gateway = vi.fn(async () => {
+			if (fail.gateway !== undefined) {
+				throw fail.gateway;
+			}
+		});
 		return {
-			jobs: { postOpenPullRequests: open, postMergedPullRequests: merged },
+			jobs: {
+				postOpenPullRequests: open,
+				postMergedPullRequests: merged,
+				keepDiscordGateway: gateway,
+			},
 			open,
 			merged,
+			gateway,
 			windows,
 		};
 	}
@@ -135,11 +145,39 @@ describe("runScheduled", () => {
 		["23:00 UTC Friday", "2026-12-04T23:00:00Z"],
 		["23:00 UTC Saturday", "2026-12-05T23:00:00Z"],
 		["another hour", "2026-11-30T00:00:00Z"],
-	])("does not post at %s", async (_, at) => {
-		const { jobs: run, open, merged } = jobs();
+		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
+		["9:55 UTC Friday", "2026-12-04T09:55:00Z"],
+	])("does not post at %s, but keeps the Discord Gateway", async (_, at) => {
+		const { jobs: run, open, merged, gateway } = jobs();
 		await runScheduled({ scheduledTime: Date.parse(at) }, run);
 		expect(open).not.toHaveBeenCalled();
 		expect(merged).not.toHaveBeenCalled();
+		expect(gateway).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the Discord Gateway on a digest's run too", async () => {
+		const { jobs: run, open, gateway } = jobs();
+		await runScheduled(
+			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
+			run,
+		);
+		expect(gateway).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
+	});
+
+	it("logs a Gateway that cannot be connected, and still posts the digests", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("the Worker's URL is not known yet");
+		const { jobs: run, open, merged } = jobs({ gateway: failure });
+		await expect(
+			runScheduled({ scheduledTime: Date.parse("2026-11-30T23:00:00Z") }, run),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("Discord Gateway"),
+			failure,
+		);
+		expect(merged).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
 	});
 
 	it("logs a failed post instead of rejecting, and still makes the other", async () => {
