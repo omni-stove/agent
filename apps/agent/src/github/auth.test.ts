@@ -150,7 +150,9 @@ describe("InstallationTokens", () => {
 			apiUrl: API_URL,
 			now: Date.now,
 		});
-		const error = await tokens.tokenFor("acme/app", "ja").catch((e: unknown) => e);
+		const error = await tokens
+			.tokenFor("acme/app", "ja")
+			.catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(GitHubError);
 		expect((error as GitHubError).status).toBe(404);
 		expect((error as GitHubError).reason).toMatch(

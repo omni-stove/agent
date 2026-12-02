@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1, registerUsersIn } from "../../d1.test-helper";
+import type { Locale } from "../../i18n/locale";
 import { plannerApi } from "../../planner/api";
 import {
 	D1ReferenceLedger,
@@ -10,7 +11,6 @@ import { ToolRegistry } from "../../tools";
 import type { ChatUser, Env, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { D1UserRegistry } from "../../users/registry";
-import type { Locale } from "../../i18n/locale";
 import { ToolError } from "../errors";
 import { fetchReferenceTool } from "./fetch-reference";
 import { listReferencesTool } from "./list-references";

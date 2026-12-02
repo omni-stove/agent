@@ -307,7 +307,9 @@ describe("GitHubClient", () => {
 						english.getWorkflowRun({ repo: "acme/agent", runId: "../x" }),
 					)
 				).reason,
-			).toBe("Failed to read the state of run ../x: The run ID is not a number");
+			).toBe(
+				"Failed to read the state of run ../x: The run ID is not a number",
+			);
 		});
 
 		it("同じ失敗を、別の言語でも作り直せる", async () => {
@@ -1528,9 +1530,9 @@ describe("openParentIssue / replan", () => {
 		expect(body).toBe(
 			`There are too many notices\n\n---\n\n依頼のスレッド: https://example.slack.com/archives/C1/p1\n\n${ENGLISH_THREAD_INSTRUCTION}\n`,
 		);
-		expect(withoutPlannerPlan(`${body}\n${PLANNER_PLAN_MARKER}\n## 計画\n`)).toBe(
-			body,
-		);
+		expect(
+			withoutPlannerPlan(`${body}\n${PLANNER_PLAN_MARKER}\n## 計画\n`),
+		).toBe(body);
 	});
 
 	it("回答をコメントしてから planning を外して付け直す", async () => {

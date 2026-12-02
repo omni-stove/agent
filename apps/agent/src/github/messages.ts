@@ -7,8 +7,10 @@ import { dictionary } from "../i18n/locale";
 export type RateLimitWait = { minutes: number } | { after: string } | null;
 
 const ja = {
-	failed: (operation: string, why: string) => `${operation}に失敗しました: ${why}`,
-	stopped: (operation: string, why: string) => `${operation}をやめました: ${why}`,
+	failed: (operation: string, why: string) =>
+		`${operation}に失敗しました: ${why}`,
+	stopped: (operation: string, why: string) =>
+		`${operation}をやめました: ${why}`,
 	githubSays: (detail: string) => `（GitHub: ${detail}）`,
 	unreachable:
 		"GitHub に接続できませんでした。しばらくしてからやり直してください",
@@ -146,7 +148,8 @@ export const githubWords = dictionary<GitHubWords>({
 		noData: "GitHub's answer had no result",
 		runIdNotNumeric: "The run ID is not a number",
 		unexpectedTokenAnswer: "GitHub's answer was not in the expected form",
-		unreadableKey: "AGENT_GH_APP_PRIVATE_KEY could not be read as a private key",
+		unreadableKey:
+			"AGENT_GH_APP_PRIVATE_KEY could not be read as a private key",
 
 		createIssue: "create the issue",
 		commentOnIssue: (issue) => `comment on #${issue}`,
@@ -164,7 +167,8 @@ export const githubWords = dictionary<GitHubWords>({
 		deleteBranch: (branch) => `delete the branch ${branch}`,
 		readFile: (ref, path) => `read ${path} at ${ref}`,
 		readRun: (runId) => `read the state of run ${runId}`,
-		listArtifacts: (runId, name) => `list the artifacts ${name} of run ${runId}`,
+		listArtifacts: (runId, name) =>
+			`list the artifacts ${name} of run ${runId}`,
 		downloadArtifact: (artifactId) => `download artifact ${artifactId}`,
 		readIssue: (issue) => `read the state of #${issue}`,
 		updateIssueBody: (issue) => `update the body of #${issue}`,

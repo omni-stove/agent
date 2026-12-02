@@ -695,8 +695,7 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		pull: number;
 	}): Promise<IssueRef[]> {
-		const operation: Operation = (words) =>
-			words.listClosingIssues(input.pull);
+		const operation: Operation = (words) => words.listClosingIssues(input.pull);
 		const [owner, name] = input.repo.split("/");
 		const issues: IssueRef[] = [];
 		let after: string | null = null;

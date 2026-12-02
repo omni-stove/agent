@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../../i18n/locale";
 import { handoverCard } from "../../progress/card";
 import { HandoverStore } from "../../progress/store";
 import { ThreadStore } from "../../questions/store";
@@ -12,7 +13,6 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
-import type { Locale } from "../../i18n/locale";
 import type { ReminderTarget } from "../../reminders/reminders";
 import { jstLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";

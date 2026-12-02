@@ -600,7 +600,10 @@ describe("retry", () => {
 				),
 			);
 			const error = await refused(
-				retry.run({ issue_number: 42, instruction: null }, context(alice, "en")),
+				retry.run(
+					{ issue_number: 42, instruction: null },
+					context(alice, "en"),
+				),
 			);
 			expect(error.message).toBe(
 				"Removed the label implementation from #42 but could not put it back, so the worker is not running. Add implementation to #42 on GitHub (Failed to add the label implementation to #42: GitHub had an error on its side (502). Try again later)",

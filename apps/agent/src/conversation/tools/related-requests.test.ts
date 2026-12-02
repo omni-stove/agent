@@ -609,7 +609,8 @@ describe("propose_plan と似た依頼", () => {
 		);
 		expect(output).toMatchObject({
 			filed: true,
-			warning: "Could not check whether this overlaps requests in other threads",
+			warning:
+				"Could not check whether this overlaps requests in other threads",
 		});
 	});
 });

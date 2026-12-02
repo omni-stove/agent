@@ -203,9 +203,7 @@ describe("amend_issue", () => {
 		expect(output.reply).toBe(
 			`Added the correction to the body of ${repo}#136: ${issueUrl}\nTo run the worker again, ask for a retry in that request's thread`,
 		);
-		expect(ran.issues.get(`${repo}#136`)?.body).toContain(
-			"- 依頼者: alice-gh",
-		);
+		expect(ran.issues.get(`${repo}#136`)?.body).toContain("- 依頼者: alice-gh");
 
 		const { tool, context, openPulls } = setup({
 			kind: "child",
@@ -223,9 +221,7 @@ describe("amend_issue", () => {
 			await refusal(
 				tool.run({ repo, issue_number: 999, correction }, context(alice, "en")),
 			),
-		).toBe(
-			`${repo}#999 was not filed by the agent, so it cannot be corrected`,
-		);
+		).toBe(`${repo}#999 was not filed by the agent, so it cannot be corrected`);
 	});
 
 	it("登録していない人は使えない", async () => {

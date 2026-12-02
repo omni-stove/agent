@@ -128,21 +128,13 @@ export function retryTool(deps: {
 			}
 			const expected = runs[0];
 			if (expected !== undefined) {
-				throw new ToolError(
-					words.retryAwaitingStart(name, expected.workflow),
-				);
+				throw new ToolError(words.retryAwaitingStart(name, expected.workflow));
 			}
 			const modes: readonly string[] = WORKER_MODES;
 			const label = issue.labels.find((l) => modes.includes(l));
 			if (label === undefined) {
 				throw new ToolError(
-					await missingLabelReason(
-						deps.github,
-						words,
-						name,
-						ref,
-						issue.labels,
-					),
+					await missingLabelReason(deps.github, words, name, ref, issue.labels),
 				);
 			}
 			const instruction = input.instruction?.trim() ?? "";

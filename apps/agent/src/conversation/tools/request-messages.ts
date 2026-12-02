@@ -36,7 +36,8 @@ const ja = {
 		"依頼の親 Issue の番号が分かりませんでした。#12 のように番号で指定してください",
 	noRequestForIssue: (issue: number) =>
 		`#${issue} を親 Issue とする依頼はこのスレッドにありません`,
-	requestCancelled: (name: RequestName) => `${jaRequest(name)}は取り消されています`,
+	requestCancelled: (name: RequestName) =>
+		`${jaRequest(name)}は取り消されています`,
 	parentBeingCreated:
 		"親 Issue を作っている途中です。少し待ってからやり直してください",
 
@@ -115,7 +116,8 @@ const ja = {
 	filedCannotCancel:
 		"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
 	closedNotPlanned: "親 Issue を not_planned で閉じた",
-	cancelStopped: (url: string) => `依頼（${url}）の取り消しは途中で止まりました`,
+	cancelStopped: (url: string) =>
+		`依頼（${url}）の取り消しは途中で止まりました`,
 	cancelStillOpen: (status: "planning" | "waiting") =>
 		`依頼は${status === "waiting" ? "回答待ち" : "計画中"}のままです。もう一度取り消しを頼んでください`,
 	filedWhileCancelling: (url: string) =>
