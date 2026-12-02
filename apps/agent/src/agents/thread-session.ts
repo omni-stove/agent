@@ -18,6 +18,7 @@ import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
+import { SlackActionTokens } from "../chat-search/action-tokens";
 import { chatSearchFor } from "../chat-search/searchers";
 import type { MessageSearcher } from "../chat-search/types";
 import {
@@ -264,6 +265,7 @@ export class ThreadSession {
 	readonly #bookings: BookingStore;
 	readonly #history: ThreadHistory;
 	readonly #previews: PreviewStore;
+	readonly #slackActionTokens: SlackActionTokens;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -279,6 +281,7 @@ export class ThreadSession {
 		this.#bookings = new BookingStore(deps.run, deps.now);
 		this.#history = new ThreadHistory(deps.run, deps.now);
 		this.#previews = new PreviewStore(deps.run, deps.now);
+		this.#slackActionTokens = new SlackActionTokens(deps.run, deps.now);
 	}
 
 	/**
@@ -377,6 +380,7 @@ export class ThreadSession {
 			now: this.#deps.now,
 		}).reply({
 			...turn,
+			...this.#slackActionTokenFor(turn),
 			history: this.#history.recent(HISTORY_LENGTH, false),
 		});
 		this.#history.record(
@@ -396,6 +400,21 @@ export class ThreadSession {
 			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
 		});
 		return { ...reply, card: this.#redraw(answered) };
+	}
+
+	/**
+	 * Returns the Slack `action_token` for `turn`'s `search_messages`: the turn's own, remembered for later turns,
+	 * or else the one of its user's last mention in the thread; nothing off Slack or when there is none.
+	 */
+	#slackActionTokenFor(turn: ConversationTurn): { slackActionToken?: string } {
+		if (turn.user.platform !== "slack") {
+			return {};
+		}
+		const token = this.#slackActionTokens.forTurn(
+			turn.user.userId,
+			turn.slackActionToken,
+		);
+		return token === undefined ? {} : { slackActionToken: token };
 	}
 
 	/**

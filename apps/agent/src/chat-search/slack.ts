@@ -71,7 +71,7 @@ export class SlackMessageSearch implements MessageSearcher {
 		}
 		if (actionToken === null) {
 			throw new ChatSearchError(
-				"Slack の検索は @agent をつけた投稿からだけ頼めます。@agent をつけてもう一度頼んでください",
+				"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください",
 			);
 		}
 		const { from, until } = dayBounds(query);

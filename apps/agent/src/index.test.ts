@@ -456,6 +456,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 	const calendar: { busy: BusyInterval[] | null } = { busy: null };
 	/** The reminders the threads scheduled again, in order. */
 	const scheduled: { at: Date; target: ReminderTarget }[] = [];
+	/** The `action_token`s the threads searched Slack with, in order. */
+	const searchTokens: (string | null)[] = [];
 	const slack = fakeSlackChat();
 	const ingress = new ChatIngress({
 		threads: async (threadId) => {
@@ -471,6 +473,14 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 						scheduled.push({ at, target });
 					},
 					freeBusy: { busyIntervals: async () => calendar.busy },
+					chatSearch: {
+						slack: {
+							search: async (_query, _requester, actionToken) => {
+								searchTokens.push(actionToken);
+								return [];
+							},
+						},
+					},
 					github: client,
 					messages: api.client,
 					channels,
@@ -546,7 +556,11 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			env,
 		);
 	};
-	const mention = (user: string, said: string) =>
+	const mention = (
+		user: string,
+		said: string,
+		event: { action_token?: string } = {},
+	) =>
 		slackRequest(
 			JSON.stringify({
 				type: "event_callback",
@@ -558,6 +572,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					text: `<@${BOT_USER_ID}> ${said}`,
 					channel: CHANNEL,
 					ts: THREAD_TS,
+					...event,
 				},
 			}),
 			"application/json",
@@ -711,6 +726,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		previews,
 		calendar,
 		scheduled,
+		searchTokens,
 		/** The session of the thread {@link THREAD_ID}; throws until the thread has been reached. */
 		session: () => {
 			const session = sessions.get(THREAD_ID);
@@ -1414,6 +1430,28 @@ describe("Notion と Google の資料から起票まで", () => {
 		"Notion の integration にこのページが共有されていません。ページの「接続」に agent を追加してください";
 	const SENT_PRIVATELY = "リンクをあなたにだけ送りました";
 	const START_PATH = "/oauth/google/start";
+
+	it("@agent をつけた投稿の action_token を覚え、同じ人のメンションなしの返信でも Slack を検索する", async () => {
+		const t = setup([
+			toolUse("search_messages", { query: "店" }),
+			text("見つかりませんでした"),
+			toolUse("search_messages", { query: "店" }),
+			text("やはり見つかりませんでした"),
+		]);
+
+		await t.mention(ALICE, "Slackで店探したか教えて", {
+			action_token: "action-1",
+		});
+		await t.slack.settled();
+		await t.say(ALICE, "もう一度");
+		await t.slack.settled();
+
+		expect(t.searchTokens).toEqual(["action-1", "action-1"]);
+		expect(texts(t.slack.outbound)).toEqual([
+			"見つかりませんでした",
+			"やはり見つかりませんでした",
+		]);
+	});
 
 	it("Google のリンク付きの依頼は、連携前は理由を返し、本人にだけ届いたリンクで連携すると親 Issue に原文が付いて planner が読める", async () => {
 		const proposed = {

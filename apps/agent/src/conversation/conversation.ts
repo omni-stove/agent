@@ -279,9 +279,9 @@ export function requestToolReasons(input: {
 	};
 }
 
-/** Why `search_messages` is not offered for Slack posts that do not mention the agent. */
+/** Why `search_messages` is not offered to a Slack user who has not mentioned the agent in the thread. */
 const SLACK_SEARCH_NEEDS_MENTION =
-	"Slack の検索は @agent をつけた投稿からだけ頼めます。@agent をつけてもう一度頼んでください";
+	"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください";
 
 /**
  * Returns the searcher `search_messages` uses for a turn on `platform`, or `null` when the platform has none.
@@ -346,7 +346,8 @@ export interface ConversationTurn {
 	origin?: string;
 	/**
 	 * Slack's `action_token` from the event of the turn's newest post that carries one (a post that mentions the
-	 * agent), which `search_messages` needs on Slack. Absent elsewhere and for posts without a mention.
+	 * agent), or else `ThreadSession`'s remembered one of the user's last mention in the thread, which
+	 * `search_messages` needs on Slack. Absent elsewhere and when the user has not mentioned the agent in the thread.
 	 */
 	slackActionToken?: string;
 }
