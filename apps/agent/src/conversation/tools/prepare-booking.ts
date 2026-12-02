@@ -97,51 +97,44 @@ export function prepareBookingTool(deps: {
 	return {
 		name: "prepare_booking",
 		description: [
-			"Fill in a restaurant's booking page and stop before the site's final button, then post a card that shows",
-			"the page for the user who asked to approve with 「予約する」. It does NOT book. Call it once the venue's",
-			"page, the date and time, the party size, the name and the phone number are known, preferring a slot from",
-			"search_booking_slots. When `status` is `slot_changed`, offer `alternatives` and call again with the one",
-			"chosen.",
+			"Prepare a restaurant booking and post a card for the user who asked to approve it with 「予約する」. It does",
+			"NOT book: only pressing 「予約する」 does, so tell the user to press it even when they approve in words.",
+			"Prefer a slot from search_booking_slots. When `status` is `slot_changed`, offer `alternatives` and call",
+			"again with the one chosen.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				venue: {
 					type: "string",
-					description: "The venue's name as the user calls it.",
 				},
 				store_url: {
 					type: "string",
-					description:
-						"The venue's page on the booking site, exactly as it appears in the posts.",
+					description: "The venue's page on the booking site.",
 				},
 				starts_at: {
 					type: "string",
 					description:
-						"When the visit starts, ISO 8601 with the venue's UTC offset. Use a slot's `starts_at` from search_booking_slots when there is one.",
+						"When the visit starts, ISO 8601 with the venue's UTC offset.",
 				},
 				party_size: {
 					type: "integer",
 					minimum: 1,
-					description: "How many people.",
 				},
 				name: {
 					type: "string",
-					description: "The name to book under, as the user gave it.",
 				},
 				phone: {
 					type: "string",
-					description: "The phone number to book with, as the user gave it.",
 				},
 				email: {
 					type: "string",
 					description:
-						"The email address to book with. Omit to use the user's linked Google account's address.",
+						"The email address to book with. Omit when the user gives none.",
 				},
 				requests: {
 					type: ["string", "null"],
-					description:
-						"Requests to the venue, only as the user wrote them; null when none.",
+					description: "The user's requests to the venue; null when none.",
 				},
 			},
 			required: [

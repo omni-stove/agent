@@ -47,16 +47,14 @@ export function submitBookingCodeTool(
 	return {
 		name: "submit_booking_code",
 		description: [
-			"Send the booking site the confirmation code that the user who asked for a booking replied",
-			"in the thread. Pass the code exactly as they wrote it. Omit `booking_id` unless they have more than one",
-			"booking waiting for a code.",
+			"Submit the confirmation code for one of this thread's bookings waiting for one, exactly as the user",
+			"wrote it.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				code: {
 					type: "string",
-					description: "The confirmation code as the user replied it.",
 				},
 				booking_id: {
 					type: "string",

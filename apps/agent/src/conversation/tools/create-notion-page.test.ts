@@ -53,7 +53,7 @@ describe("create_notion_page", () => {
 				required: ["parent_url", "title", "markdown"],
 			},
 		});
-		expect(definition.description).toContain("without one, ask for it");
+		expect(definition.description).toContain("under a Notion page or database");
 	});
 
 	it("ページを作り、タイトルとリンクを返信にする", async () => {

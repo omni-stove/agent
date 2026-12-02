@@ -75,10 +75,8 @@ export function replanTool(deps: {
 	return {
 		name: "replan",
 		description: [
-			"Start the planner over on the parent issue of this thread's request. Write in note, self-contained and",
-			"in the user's language, why the plan is redone and what to change. It works while the request is being",
-			"planned or waits for answers, and after filing only when every issue is manual, which are then closed.",
-			"When it is refused, tell the user to make the request again in a new thread.",
+			"Start the planner over on this thread's request. When it is refused, tell the user to make the request",
+			"again in a new thread.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

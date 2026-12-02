@@ -52,16 +52,14 @@ export function handOverRequestTool(deps: {
 	return {
 		name: "hand_over_request",
 		description: [
-			"Make another registered user the requester of a request in this thread. Call it only when the posts ask",
-			"to hand the request over and name the person with a mention.",
+			"Make another registered user the requester of a request in this thread.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				user_id: {
 					type: "string",
-					description:
-						"The chat user ID of the new requester, from their mention.",
+					description: "The chat user ID of the new requester.",
 				},
 				issue_number: ISSUE_NUMBER_PROPERTY,
 			},

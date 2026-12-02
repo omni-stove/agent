@@ -16,7 +16,7 @@ import type {
 	ToolContext,
 } from "../../types";
 import { D1ThreadDirectory, type RequestDirectory } from "../thread-directory";
-import { proposePlanTool } from "./propose-plan";
+import { proposePlanTool, RELATED_NEXT } from "./propose-plan";
 import { findRelatedRequests, RELATED_WINDOW_MS } from "./related-requests";
 
 const REPO = "omni-stove/agent" as const;
@@ -362,9 +362,19 @@ describe("propose_plan と似た依頼", () => {
 		expect(output).toMatchObject({
 			filed: false,
 			related: [{ issue: "#10", stage: "planning" }],
+			next: RELATED_NEXT,
 		});
 		expect(created()).toEqual([]);
 		expect(store.latestRequest()).toBeNull();
+	});
+
+	it("このスレッドの依頼が計画中なら、ほかのスレッドの依頼を探す前に断る", async () => {
+		const { tool, context, store, created } = setup({ related: [10] });
+		store.openRequest({ repo: REPO, delegateAll: false, requestedBy: alice });
+		await expect(
+			tool.run({ title: "通知を減らす", delegate_all: false }, context),
+		).rejects.toThrow("このスレッドの依頼はまだ計画中か回答待ちです");
+		expect(created()).toEqual([]);
 	});
 
 	it("related_checked なら探さずに起票し、related_issue_urls を本文に書く", async () => {

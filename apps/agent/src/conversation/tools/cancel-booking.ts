@@ -49,12 +49,7 @@ export function cancelBookingTool(
 ): ConversationTool<CancelBookingInput, CancelBookingOutput> {
 	return {
 		name: "cancel_booking",
-		description: [
-			"Cancel one of this thread's bookings: one waiting for approval or a code is dropped; a booked one is",
-			"cancelled on the booking site and its event removed from the user's Google Calendar. Call it only when the",
-			"user who asked for the booking clearly asks to cancel it. Omit `booking_id` unless they have more than one",
-			"booking that can be cancelled.",
-		].join(" "),
+		description: ["Cancel one of this thread's bookings."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {

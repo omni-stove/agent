@@ -265,8 +265,6 @@ export function showHelpTool(
 		name: "show_help",
 		description: [
 			"Post the help that lists what you can do in this chat, with a sample ask for each, after your reply.",
-			"Call it when the user asks what you can do or how to use you, even when they are not registered, and",
-			"post only its `reply`; never list what you can do yourself.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

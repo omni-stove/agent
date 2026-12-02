@@ -102,12 +102,8 @@ export function createFreeeExpenseTool(
 	return {
 		name: "create_freee_expense",
 		description: [
-			"Make a draft expense application (経費申請) on freee, as the user and to the company they linked, from a",
-			"receipt in <files>; the user checks the draft and applies in freee. Call it when the user asks to put a",
-			"receipt into expenses; without a receipt in <files>, ask them to post it. Take the date, the amount and",
-			"the shop from the posts or the receipt shown below, and ask for any you cannot find. Give `category`",
-			"only when the user names a 経費科目. When `status` is `ask_category`, show the user `candidates` and call",
-			"again with the one chosen.",
+			"Make a draft expense application (経費申請) on freee from a receipt in <files>. When `status` is",
+			"`ask_category`, show the user `candidates` and call again with the one chosen.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -139,8 +135,7 @@ export function createFreeeExpenseTool(
 				},
 				category: {
 					type: "string",
-					description:
-						"The 経費科目 the user named, or one of the `candidates` a previous call returned.",
+					description: "The 経費科目, only when the user names one.",
 				},
 				partner_name: {
 					type: "string",

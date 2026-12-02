@@ -32,8 +32,7 @@ export function listReferencesTool(deps: {
 	return {
 		name: "list_references",
 		description: [
-			"List the materials the planner reads for the thread's request, in the order they were added, with their",
-			"titles and links. Call it when the user asks what materials the request has.",
+			"List the materials of the thread's request with their titles and links.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
