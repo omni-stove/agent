@@ -1,5 +1,6 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
+import { chatSearchWords } from "./messages";
 import {
 	ChatSearchError,
 	type ChatSearchHit,
@@ -69,18 +70,18 @@ export class DiscordMessageSearch implements MessageSearcher {
 
 	/**
 	 * @param deps `fetch` defaults to the global one; tests pass a fake Discord API. `locale` is the language of the
-	 *   reasons it throws; defaults to `ja`.
+	 *   reasons it throws.
 	 */
 	constructor(deps: {
 		botToken: string;
 		guildId: string;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#botToken = deps.botToken;
 		this.#guildId = deps.guildId;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**
@@ -95,7 +96,7 @@ export class DiscordMessageSearch implements MessageSearcher {
 	): Promise<ChatSearchHit[]> {
 		if (requester.platform !== "discord") {
 			throw new ChatSearchError(
-				"Discord の検索は Discord のユーザーの依頼でだけできます",
+				chatSearchWords(this.#locale()).discord.discordUsersOnly,
 			);
 		}
 		const guild = encodeURIComponent(this.#guildId);
@@ -142,6 +143,7 @@ export class DiscordMessageSearch implements MessageSearcher {
 	}
 
 	async #get<T>(path: string): Promise<T> {
+		const words = chatSearchWords(this.#locale()).discord;
 		let response: Response;
 		try {
 			response = await this.#fetch(`${DISCORD_API}${path}`, {
@@ -149,35 +151,25 @@ export class DiscordMessageSearch implements MessageSearcher {
 			});
 		} catch (error) {
 			console.error(`Discord GET ${path} could not be called`, error);
-			throw new ChatSearchError(
-				"Discord に接続できませんでした。しばらくしてからやり直してください",
-			);
+			throw new ChatSearchError(words.unreachable);
 		}
 		if (response.status === 202) {
 			await response.body?.cancel();
-			throw new ChatSearchError(
-				"Discord がこのサーバーの投稿の索引をまだ作っています。少し待ってからやり直してください",
-			);
+			throw new ChatSearchError(words.indexing);
 		}
 		if (response.status === 429) {
 			await response.body?.cancel();
-			throw new ChatSearchError(
-				"Discord の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
-			);
+			throw new ChatSearchError(words.rateLimited);
 		}
 		if (response.status === 403) {
 			await response.body?.cancel();
 			console.warn(`Discord GET ${path} answered 403`);
-			throw new ChatSearchError(
-				"bot にサーバーの投稿を検索する権限がありません。管理者に bot の Read Message History の権限を確かめてもらってください",
-			);
+			throw new ChatSearchError(words.forbidden);
 		}
 		if (!response.ok) {
 			await response.body?.cancel();
 			console.warn(`Discord GET ${path} answered ${response.status}`);
-			throw new ChatSearchError(
-				`Discord で検索できませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
+			throw new ChatSearchError(words.failed(response.status));
 		}
 		return (await response.json()) as T;
 	}

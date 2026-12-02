@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DocumentWriteError } from "../documents/types";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { NotionApiPageWriter } from "./writer";
 
@@ -24,6 +25,7 @@ interface Call {
 function fakeNotion(
 	handlers: Record<string, Handler>,
 	{ token }: { token: string | undefined } = { token: "ntn_test" },
+	locale: Locale = "ja",
 ) {
 	const calls: Call[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -48,7 +50,11 @@ function fakeNotion(
 	}) as typeof fetch;
 	return {
 		calls,
-		writer: new NotionApiPageWriter({ token, fetch: fetcher }),
+		writer: new NotionApiPageWriter({
+			token,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -508,6 +514,57 @@ describe("NotionApiPageWriter", () => {
 			expect((await failure(create(writer, markdown))).message).toBe(
 				`本文の途中までしか書き込めませんでした。途中までのページが残っているので、Notion で削除してください: ${newUrl}\nNotion の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください`,
 			);
+		});
+
+		it("英語のスレッドでは理由を英語で返す", async () => {
+			const markdown = Array.from({ length: 101 }, (_, i) => `${i}`).join(
+				"\n\n",
+			);
+			const { writer: halfWritten } = fakeNotion(
+				{
+					...shared(),
+					"POST pages": createdPage,
+					[`PATCH blocks/${newUuid}/children`]: () =>
+						notionError(500, "internal_server_error"),
+					[`PATCH pages/${newUuid}`]: () => createdPage(),
+				},
+				undefined,
+				"en",
+			);
+			const { writer: left } = fakeNotion(
+				{
+					...shared(),
+					"POST pages": createdPage,
+					[`PATCH blocks/${newUuid}/children`]: () =>
+						notionError(429, "rate_limited"),
+					[`PATCH pages/${newUuid}`]: () => notionError(429, "rate_limited"),
+				},
+				undefined,
+				"en",
+			);
+			const { writer: trashed } = fakeNotion(
+				{
+					[`GET pages/${parentUuid}`]: () => ({
+						...parentPage(),
+						archived: true,
+					}),
+				},
+				undefined,
+				"en",
+			);
+
+			expect((await failure(create(halfWritten, markdown))).message).toBe(
+				"Writing stopped partway through the content, so the unfinished page was moved to the trash. The Notion API didn't respond (500). Try again in a while",
+			);
+			expect((await failure(create(left, markdown))).message).toBe(
+				`Only part of the content could be written. The partly written page is still there, so delete it in Notion: ${newUrl}\nThe Notion API's rate limit was reached. Try again in a while`,
+			);
+			expect((await failure(create(trashed, "Body"))).message).toBe(
+				"The parent Notion page or database is in the trash, so no page can be created under it. Restore it in Notion, or choose another parent",
+			);
+			expect(
+				(await failure(create(trashed, "Body", { title: " " }))).message,
+			).toBe("The page title is empty");
 		});
 	});
 });

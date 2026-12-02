@@ -10,6 +10,7 @@ import {
 	type FreeeSession,
 	FreeeSessionError,
 } from "../../freee/credentials";
+import type { Locale } from "../../i18n/locale";
 import { alice } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ThreadFile, ToolContext } from "../../types";
@@ -66,8 +67,17 @@ function setup(
 		api,
 		tool,
 		downloads,
-		context: (user: ChatUser = alice, files: ThreadFile[] = [RECEIPT_FILE]) =>
-			({ threadId: "slack:C0DEV:1.0", user, files }) as unknown as ToolContext,
+		context: (
+			user: ChatUser = alice,
+			files: ThreadFile[] = [RECEIPT_FILE],
+			locale: Locale = "ja",
+		) =>
+			({
+				threadId: "slack:C0DEV:1.0",
+				user,
+				files,
+				locale,
+			}) as unknown as ToolContext,
 	};
 }
 
@@ -292,6 +302,29 @@ describe("create_freee_expense", () => {
 
 		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
 			"事業所のプランで経費精算が使えるか",
+		);
+	});
+
+	it("英語のスレッドでは断る理由を英語にし、freee が返した理由はそのまま添える", async () => {
+		const env = setup({
+			answers: { expenses: () => freeeError(400, "発生日が不正です") },
+		});
+		const en = (files: ThreadFile[] = [RECEIPT_FILE]) =>
+			env.context(alice, files, "en");
+
+		await expect(env.tool.run(input({ title: " " }), en())).rejects.toThrow(
+			new ToolError("Give the title"),
+		);
+		await expect(
+			env.tool.run(input({ partner_name: "x".repeat(251) }), en()),
+		).rejects.toThrow(new ToolError("Keep the payee within 250 characters"));
+		await expect(env.tool.run(input(), en([]))).rejects.toThrow(
+			"No receipt file was found",
+		);
+		await expect(env.tool.run(input(), en())).rejects.toThrow(
+			new ToolError(
+				"freee didn't accept the details (発生日が不正です). Check the date, amount and expense category (The receipt is already in freee's file box. Trying again uploads the same receipt once more)",
+			),
 		);
 	});
 });

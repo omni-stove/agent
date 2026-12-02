@@ -4,7 +4,11 @@ import type { ChatUser, ToolContext } from "../../types";
 import { readSlackThreadTool } from "./read-slack-thread";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
-const context = { user: alice, files: [] } as unknown as ToolContext;
+const context = {
+	user: alice,
+	files: [],
+	locale: "ja",
+} as unknown as ToolContext;
 const link = "https://acme.slack.com/archives/C0OPS/p1700000000000200";
 
 function toolOver(thread: SlackThread) {
@@ -86,5 +90,8 @@ describe("read_slack_thread", () => {
 		await expect(tool.run({ url: " " }, context)).rejects.toThrow(
 			"Slack のリンクが空です",
 		);
+		await expect(
+			tool.run({ url: " " }, { ...context, locale: "en" }),
+		).rejects.toThrow("The Slack link is empty");
 	});
 });

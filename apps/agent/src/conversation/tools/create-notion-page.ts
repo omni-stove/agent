@@ -1,6 +1,7 @@
 import type { NotionPageWriter } from "../../documents/types";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import { createNotionPageWords } from "./create-document-messages";
 
 /** The input of `create_notion_page`, as the model sends it. */
 export interface CreateNotionPageInput {
@@ -55,16 +56,15 @@ export function createNotionPageTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = createNotionPageWords(context.locale);
 			const parentUrl =
 				typeof input.parent_url === "string" ? input.parent_url.trim() : "";
 			if (parentUrl === "") {
-				throw new ToolError(
-					"親にする Notion のページかデータベースのリンクが空です",
-				);
+				throw new ToolError(words.emptyParent);
 			}
 			const title = typeof input.title === "string" ? input.title.trim() : "";
 			if (title === "") {
-				throw new ToolError("ページのタイトルが空です");
+				throw new ToolError(words.emptyTitle);
 			}
 			const markdown = typeof input.markdown === "string" ? input.markdown : "";
 			const created = await deps.writer.create(
@@ -72,7 +72,7 @@ export function createNotionPageTool(deps: {
 				context.user,
 			);
 			return {
-				reply: `Notion にページを作りました: ${created.title}\n${created.url}`,
+				reply: words.created(created.title, created.url),
 				title: created.title,
 				url: created.url,
 			};

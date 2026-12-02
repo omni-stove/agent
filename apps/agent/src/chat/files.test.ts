@@ -290,3 +290,89 @@ describe("DiscordFileDownloader", () => {
 		expect(error.message).toContain("もう一度上げて");
 	});
 });
+
+describe("英語のスレッドのファイル", () => {
+	it("取得できない理由を英語で返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const fetcher = (answer: () => Response) =>
+			(async () => answer()) as typeof fetch;
+		const slack = (answer: () => Response) =>
+			new SlackFileDownloader({
+				token: "xoxb-secret",
+				fetch: fetcher(answer),
+				locale: () => "en",
+			});
+		const discord = new DiscordFileDownloader({
+			fetch: fetcher(() => new Response(null, { status: 404 })),
+			locale: () => "en",
+		});
+
+		const foreign = await failure(
+			slack(() => new Response("x")).download(
+				{ ...FILE, url: "https://example.com/x.jpg" },
+				IMAGES,
+			),
+		);
+		const signIn = await failure(
+			slack(
+				() =>
+					new Response("<!DOCTYPE html>", {
+						headers: { "Content-Type": "text/html" },
+					}),
+			).download(FILE, IMAGES),
+		);
+		const pdf = await failure(
+			slack(
+				() =>
+					new Response("%PDF", {
+						headers: { "Content-Type": "application/pdf" },
+					}),
+			).download(FILE, IMAGES),
+		);
+		const down = await failure(
+			slack(() => new Response("oops", { status: 503 })).download(FILE, IMAGES),
+		);
+		const attachment: ThreadFile = {
+			name: "receipt.png",
+			mimeType: "image/png",
+			size: 4,
+			url: "https://cdn.discordapp.com/attachments/1/2/receipt.png",
+		};
+		const expired = await failure(discord.download(attachment, IMAGES));
+
+		expect(foreign.message).toBe(
+			`"${FILE.name}" wasn't uploaded to Slack, so it can't be read`,
+		);
+		expect(signIn.message).toBe(
+			`Couldn't read "${FILE.name}" from Slack. Ask an administrator to check that the Slack app has the files:read permission`,
+		);
+		expect(pdf.message).toBe(
+			`"${FILE.name}" (application/pdf) is a kind of file that can't be used for this`,
+		);
+		expect(down.message).toBe(
+			`Couldn't get "${FILE.name}" from Slack. Try again in a while`,
+		);
+		expect(expired.message).toBe(
+			`Couldn't read "${attachment.name}" from Discord. The file's link may have expired, so upload it again`,
+		);
+	});
+
+	it("大きすぎるファイルは上限を英語で伝える", async () => {
+		const downloader = new SlackFileDownloader({
+			token: "xoxb-secret",
+			fetch: (async () => new Response("x")) as typeof fetch,
+			locale: () => "en",
+		});
+
+		const error = await failure(
+			downloader.download(
+				{ ...FILE, size: 3 * 1024 * 1024 },
+				{ ...IMAGES, maxBytes: 2 * 1024 * 1024 },
+			),
+		);
+
+		expect(error.message).toBe(
+			`"${FILE.name}" is too large. Use a file of 2 MB or less`,
+		);
+	});
+});

@@ -2,7 +2,7 @@ import type { ChatUser } from "../types";
 
 /** A material read in full, as it is stored for the planner. */
 export interface ReferenceSnapshot {
-	/** A short title for the planner's list (e.g. `Slack #dev のスレッド: 決済の…`). */
+	/** A short title for the planner's list, in the thread's language (e.g. `Slack #dev thread: Checkout…`). */
 	title: string;
 	/** The URL the material was read from, as given. */
 	url: string;
@@ -29,7 +29,7 @@ export interface ReferenceReader {
  * {@link SourceReader.handles} it.
  */
 export interface SourceReader extends ReferenceReader {
-	/** What the source can read, for the message refusing other URLs (e.g. `Slack のスレッド`). */
+	/** What the source can read, in the thread's language, for the message refusing other URLs (e.g. `Slack threads`). */
 	readonly sourceName: string;
 	/** Returns whether `url` belongs to this source. A URL it handles but cannot read is refused by `read`. */
 	handles(url: URL): boolean;
@@ -97,8 +97,8 @@ export interface ListedReference {
 }
 
 /**
- * A material that cannot be read, with a Japanese message that can be returned to the conversation model and
- * shown to the user as is.
+ * A material that cannot be read, with a message in the thread's language that can be returned to the
+ * conversation model and shown to the user as is.
  */
 export class ReferenceReadError extends Error {
 	override readonly name = "ReferenceReadError";

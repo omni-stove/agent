@@ -8,6 +8,12 @@ import {
 import { type FreeeSession, FreeeSessionError } from "../../freee/credentials";
 import type { ChatUser, ConversationTool, ThreadFile } from "../../types";
 import { ToolError } from "../errors";
+import {
+	type ExpenseField,
+	freeeExpenseWords,
+} from "./create-freee-expense-messages";
+
+type Words = ReturnType<typeof freeeExpenseWords>;
 
 /** The input of `create_freee_expense`, as the model sends it. */
 export interface CreateFreeeExpenseInput {
@@ -85,8 +91,6 @@ const MAX_TEXT = 250;
 /** freee takes up to 64 MB, but the whole file is held in the Worker's memory on its way. */
 const MAX_RECEIPT_BYTES = 20 * 1024 * 1024;
 const MAX_CANDIDATES = 20;
-const NOT_LINKED =
-	"freee と連携していないため、経費を申請できません。先に「freee と連携して」と頼んでください";
 
 /**
  * Builds the conversation tool `create_freee_expense`, with which a user who linked freee
@@ -152,22 +156,25 @@ export function createFreeeExpenseTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const file = requireFile(context.files, input.file_number);
-			const title = requireText(input.title, "件名");
-			const description = requireText(input.description, "内容");
-			const date = requireDate(input.transaction_date);
-			const amount = requireAmount(input.amount_yen);
-			const partner = optionalText(input.partner_name, "支払先");
-			const wanted = optionalText(input.category, "経費科目");
+			const words = freeeExpenseWords(context.locale);
+			const file = requireFile(context.files, input.file_number, words);
+			const title = requireText(input.title, "title", words);
+			const description = requireText(input.description, "description", words);
+			const date = requireDate(input.transaction_date, words);
+			const amount = requireAmount(input.amount_yen, words);
+			const partner = optionalText(input.partner_name, "partner", words);
+			const wanted = optionalText(input.category, "category", words);
 
-			const session = await sessionOf(deps.freee, context.user);
+			const session = await sessionOf(deps.freee, context.user, words);
 			let template: ExpenseLineTemplate | null = null;
 			if (wanted !== null) {
-				const templates = await call(() =>
-					deps.accounting.expenseLineTemplates(
-						session.accessToken,
-						session.companyId,
-					),
+				const templates = await call(
+					() =>
+						deps.accounting.expenseLineTemplates(
+							session.accessToken,
+							session.companyId,
+						),
+					words,
 				);
 				const resolved = resolveCategory(templates, wanted);
 				if (resolved.kind !== "found") {
@@ -181,36 +188,40 @@ export function createFreeeExpenseTool(
 				template = resolved.template;
 			}
 
-			const receipt = await download(deps.files, file);
-			const uploaded = await call(() =>
-				deps.accounting.uploadReceipt(session.accessToken, {
-					companyId: session.companyId,
-					file: receipt,
-					description,
-					issueDate: date,
-					amount,
-					partnerName: partner,
-				}),
+			const receipt = await download(deps.files, file, words);
+			const uploaded = await call(
+				() =>
+					deps.accounting.uploadReceipt(session.accessToken, {
+						companyId: session.companyId,
+						file: receipt,
+						description,
+						issueDate: date,
+						amount,
+						partnerName: partner,
+					}),
+				words,
 			);
 			let created: Awaited<ReturnType<FreeeAccounting["createDraftExpense"]>>;
 			try {
-				created = await call(() =>
-					deps.accounting.createDraftExpense(session.accessToken, {
-						companyId: session.companyId,
-						title,
-						description: null,
-						transactionDate: date,
-						receiptId: uploaded.id,
-						lines: [{ templateId: template?.id ?? null, description, amount }],
-					}),
+				created = await call(
+					() =>
+						deps.accounting.createDraftExpense(session.accessToken, {
+							companyId: session.companyId,
+							title,
+							description: null,
+							transactionDate: date,
+							receiptId: uploaded.id,
+							lines: [
+								{ templateId: template?.id ?? null, description, amount },
+							],
+						}),
+					words,
 				);
 			} catch (error) {
 				if (!(error instanceof ToolError)) {
 					throw error;
 				}
-				throw new ToolError(
-					`${error.message}（領収書は freee のファイルボックスに上がっています。やり直すと同じ領収書がもう1つ上がります）`,
-				);
+				throw new ToolError(words.receiptLeft(error.message));
 			}
 			return {
 				status: "created",
@@ -233,6 +244,7 @@ type DownloadOptions = {
 async function sessionOf(
 	freee: FreeeSessions,
 	user: ChatUser,
+	words: Words,
 ): Promise<FreeeSession> {
 	let session: FreeeSession | null;
 	try {
@@ -244,7 +256,7 @@ async function sessionOf(
 		throw error;
 	}
 	if (session === null) {
-		throw new ToolError(NOT_LINKED);
+		throw new ToolError(words.notLinked);
 	}
 	return session;
 }
@@ -252,6 +264,7 @@ async function sessionOf(
 async function download(
 	files: ThreadFileDownloader,
 	file: ThreadFile,
+	words: Words,
 ): Promise<DownloadedFile> {
 	try {
 		return await files.download(file, {
@@ -264,13 +277,11 @@ async function download(
 			throw error;
 		}
 		if (error.kind === "unsupported_type") {
-			throw new ToolError(
-				`「${file.name}」は画像でも PDF でもないため、領収書として上げられません`,
-			);
+			throw new ToolError(words.notImageOrPdf(file.name));
 		}
 		if (error.kind === "too_large") {
 			throw new ToolError(
-				`「${file.name}」は ${MAX_RECEIPT_BYTES / 1024 / 1024} MB を超えるため上げられません。小さくして上げ直してください`,
+				words.tooLarge(file.name, MAX_RECEIPT_BYTES / 1024 / 1024),
 			);
 		}
 		throw new ToolError(error.message);
@@ -278,39 +289,27 @@ async function download(
 }
 
 /** Runs a freee call, turning its failure into what the user can do about it. */
-async function call<T>(run: () => Promise<T>): Promise<T> {
+async function call<T>(run: () => Promise<T>, words: Words): Promise<T> {
 	try {
 		return await run();
 	} catch (error) {
 		if (!(error instanceof FreeeApiError)) {
 			throw error;
 		}
-		const said =
-			error.messages.length === 0 ? "" : `（${error.messages.join(" / ")}）`;
 		switch (error.kind) {
 			case "unauthorized":
-				throw new ToolError(
-					"freee が連携を受け付けませんでした。もう一度「freee と連携して」と頼んでください",
-				);
+				throw new ToolError(words.unauthorized);
 			case "forbidden":
-				throw new ToolError(
-					`freee がこの操作を断りました${said}。事業所のプランで経費精算が使えるか、あなたに経費申請の権限があるかを freee の管理者に確かめてください`,
-				);
+				throw new ToolError(words.forbidden(error.messages));
 			case "bad_request":
-				throw new ToolError(
-					`freee が内容を受け付けませんでした${said}。日付・金額・経費科目を見直してください`,
-				);
+				throw new ToolError(words.badRequest(error.messages));
 			case "rate_limited":
-				throw new ToolError(
-					"freee への問い合わせが短い間に重なったため、freee に止められました。しばらくおいてからやり直してください",
-				);
+				throw new ToolError(words.rateLimited);
 			case "unavailable":
 			case "unreachable":
 			case "invalid_response":
 				console.error("calling freee failed", error);
-				throw new ToolError(
-					"freee から答えが得られませんでした。しばらくしてからやり直してください",
-				);
+				throw new ToolError(words.unavailable);
 		}
 	}
 }
@@ -358,11 +357,10 @@ function normalize(text: string): string {
 function requireFile(
 	files: readonly ThreadFile[],
 	number: unknown,
+	words: Words,
 ): ThreadFile {
 	if (files.length === 0) {
-		throw new ToolError(
-			"領収書のファイルが見当たりません。領収書の写真か PDF を、頼む投稿に添えて上げてください",
-		);
+		throw new ToolError(words.noReceipt);
 	}
 	if (
 		typeof number !== "number" ||
@@ -370,25 +368,31 @@ function requireFile(
 		number < 1 ||
 		number > files.length
 	) {
-		throw new ToolError(
-			`ファイルの番号は 1 から ${files.length} で指定してください`,
-		);
+		throw new ToolError(words.fileNumber(files.length));
 	}
 	return files[number - 1];
 }
 
-function requireText(value: unknown, label: string): string {
+function requireText(
+	value: unknown,
+	field: ExpenseField,
+	words: Words,
+): string {
 	const text = typeof value === "string" ? value.trim() : "";
 	if (text === "") {
-		throw new ToolError(`${label}を指定してください`);
+		throw new ToolError(words.required(field));
 	}
 	if (text.length > MAX_TEXT) {
-		throw new ToolError(`${label}は ${MAX_TEXT} 文字以内にしてください`);
+		throw new ToolError(words.tooLong(field, MAX_TEXT));
 	}
 	return text;
 }
 
-function optionalText(value: unknown, label: string): string | null {
+function optionalText(
+	value: unknown,
+	field: ExpenseField,
+	words: Words,
+): string | null {
 	if (value === undefined || value === null) {
 		return null;
 	}
@@ -397,18 +401,16 @@ function optionalText(value: unknown, label: string): string | null {
 		return null;
 	}
 	if (text.length > MAX_TEXT) {
-		throw new ToolError(`${label}は ${MAX_TEXT} 文字以内にしてください`);
+		throw new ToolError(words.tooLong(field, MAX_TEXT));
 	}
 	return text;
 }
 
-function requireDate(value: unknown): string {
+function requireDate(value: unknown, words: Words): string {
 	const text = typeof value === "string" ? value.trim() : "";
 	const match = DATE.exec(text);
 	if (match === null) {
-		throw new ToolError(
-			`日付は YYYY-MM-DD で指定してください: ${JSON.stringify(value)}`,
-		);
+		throw new ToolError(words.badDate(JSON.stringify(value)));
 	}
 	const [, year, month, day] = match.map(Number);
 	const parsed = new Date(Date.UTC(year, month - 1, day));
@@ -417,19 +419,19 @@ function requireDate(value: unknown): string {
 		parsed.getUTCMonth() !== month - 1 ||
 		parsed.getUTCDate() !== day
 	) {
-		throw new ToolError(`${text} という日付はありません`);
+		throw new ToolError(words.noSuchDate(text));
 	}
 	return text;
 }
 
-function requireAmount(value: unknown): number {
+function requireAmount(value: unknown, words: Words): number {
 	if (
 		typeof value !== "number" ||
 		!Number.isInteger(value) ||
 		value < 1 ||
 		value > MAX_LINE_AMOUNT
 	) {
-		throw new ToolError("金額は 1 円以上の整数で指定してください");
+		throw new ToolError(words.badAmount);
 	}
 	return value;
 }

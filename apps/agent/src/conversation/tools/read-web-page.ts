@@ -1,6 +1,7 @@
 import type { ConversationTool } from "../../types";
 import { type PageReader, WebPageError } from "../../web/page-reader";
 import { ToolError } from "../errors";
+import { readWebPageWords } from "./lookup-messages";
 
 /** The input of `read_web_page`, as the model sends it. */
 export interface ReadWebPageInput {
@@ -66,15 +67,14 @@ export function readWebPageTool(deps: {
 			required: ["url"],
 			additionalProperties: false,
 		},
-		async run(input) {
+		async run(input, context) {
+			const words = readWebPageWords(context.locale);
 			const url = typeof input.url === "string" ? input.url.trim() : "";
 			if (url === "") {
-				throw new ToolError("ページのリンクが空です");
+				throw new ToolError(words.emptyLink);
 			}
 			if (!deps.sources.has(url)) {
-				throw new ToolError(
-					"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
-				);
+				throw new ToolError(words.notInSources);
 			}
 			try {
 				const page = await deps.reader.read(url, {

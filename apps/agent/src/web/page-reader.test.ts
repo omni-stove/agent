@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Locale } from "../i18n/locale";
 import { htmlText } from "./html-text";
 import {
 	MAX_TEXT_LENGTH,
@@ -18,6 +19,10 @@ function respond(
 }
 
 function readerFor(...responses: Response[]) {
+	return localizedReaderFor("ja", ...responses);
+}
+
+function localizedReaderFor(locale: Locale, ...responses: Response[]) {
 	const requests: { url: string; init: RequestInit | undefined }[] = [];
 	const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 		requests.push({ url: String(input), init });
@@ -27,7 +32,10 @@ function readerFor(...responses: Response[]) {
 		}
 		return next;
 	});
-	return { reader: new WebPageReader({ fetch }), requests };
+	return {
+		reader: new WebPageReader({ fetch, locale: () => locale }),
+		requests,
+	};
 }
 
 describe("htmlText", () => {
@@ -166,6 +174,32 @@ describe("WebPageReader", () => {
 		const { reader } = readerFor(respond('<div id="root"></div>'));
 		await expect(reader.read("https://example.com/spa")).rejects.toThrow(
 			/JavaScript/,
+		);
+	});
+
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		const { reader } = localizedReaderFor(
+			"en",
+			respond("blocked", { status: 403 }),
+			respond("gone", { status: 404 }),
+			respond('<div id="root"></div>'),
+		);
+
+		await expect(reader.read("https://example.com/a")).rejects.toThrow(
+			new WebPageError(
+				"This page refuses automated reading or needs a login, so it couldn't be read (HTTP 403). Paste its text, or send it as a file such as a PDF",
+			),
+		);
+		await expect(reader.read("https://example.com/b")).rejects.toThrow(
+			new WebPageError("The page wasn't found (HTTP 404)"),
+		);
+		await expect(reader.read("https://example.com/spa")).rejects.toThrow(
+			new WebPageError(
+				"No text was found on the page. It may be a page drawn with JavaScript. Paste its text, or send it as a file such as a PDF",
+			),
+		);
+		await expect(reader.read("http://localhost/")).rejects.toThrow(
+			new WebPageError("Pages on hosts that aren't public can't be read"),
 		);
 	});
 });

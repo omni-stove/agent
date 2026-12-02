@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
 import { GOOGLE_NOT_CONFIGURED_REASON } from "../google/credentials";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { D1ReferenceLedger, type SnapshotBucket } from "./ledger";
 import { referenceReaderFor, SourceReferenceReader } from "./reader";
@@ -9,11 +10,13 @@ import { ReferenceReadError, type ReferenceSnapshot } from "./types";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const permalink = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
+const ja: LocaleSource = () => "ja";
+const en: LocaleSource = () => "en";
 
 type Handler = (params: URLSearchParams) => unknown;
 
 /** A Slack Web API that answers each method with its handler and records the calls. */
-function fakeSlack(handlers: Record<string, Handler>) {
+function fakeSlack(handlers: Record<string, Handler>, locale = ja) {
 	const calls: { method: string; params: Record<string, string> }[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
@@ -31,7 +34,11 @@ function fakeSlack(handlers: Record<string, Handler>) {
 	}) as typeof fetch;
 	return {
 		calls,
-		reader: new SlackReferenceReader({ botToken: "xoxb-test", fetch: fetcher }),
+		reader: new SlackReferenceReader({
+			botToken: "xoxb-test",
+			fetch: fetcher,
+			locale,
+		}),
 	};
 }
 
@@ -42,7 +49,7 @@ const publicChannel = () => ({
 
 describe("parsePermalink", () => {
 	it("メッセージのリンクから channel と ts を取る", () => {
-		expect(parsePermalink(permalink)).toEqual({
+		expect(parsePermalink(permalink, "ja")).toEqual({
 			channelId: "C0SPEC",
 			threadTs: "1700000000.000200",
 			linkedTs: "1700000000.000200",
@@ -53,6 +60,7 @@ describe("parsePermalink", () => {
 		expect(
 			parsePermalink(
 				"https://acme.slack.com/archives/C0SPEC/p1700000500000300?thread_ts=1700000000.000200&cid=C0SPEC",
+				"ja",
 			),
 		).toEqual({
 			channelId: "C0SPEC",
@@ -67,7 +75,20 @@ describe("parsePermalink", () => {
 		"http://acme.slack.com/archives/C0SPEC/p1700000000000200",
 		"not a url",
 	])("メッセージのリンクでなければ断る: %s", (url) => {
-		expect(() => parsePermalink(url)).toThrow(ReferenceReadError);
+		expect(() => parsePermalink(url, "ja")).toThrow(ReferenceReadError);
+	});
+
+	it("英語のスレッドでは理由を英語で返す", () => {
+		expect(() =>
+			parsePermalink("https://acme.slack.com/archives/C0SPEC", "en"),
+		).toThrow(
+			new ReferenceReadError(
+				'Pass the link to a Slack message (the one "Copy link" on the message gives)',
+			),
+		);
+		expect(() => parsePermalink("not a url", "en")).toThrow(
+			new ReferenceReadError("not a url is not a valid URL"),
+		);
 	});
 });
 
@@ -187,6 +208,52 @@ describe("SlackReferenceReader", () => {
 			"Slack の API の呼び出し回数の上限に達しました",
 		);
 	});
+
+	it("英語のスレッドでは題名と理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { reader } = fakeSlack(
+			{
+				"conversations.info": publicChannel,
+				"conversations.replies": () => ({
+					ok: true,
+					messages: [{ ts: "1700000000.000200", text: "Checkout spec" }],
+				}),
+			},
+			en,
+		);
+		const { reader: refusing } = fakeSlack(
+			{
+				"conversations.info": publicChannel,
+				"conversations.replies": () => ({ ok: false, error: "not_in_channel" }),
+			},
+			en,
+		);
+		const { reader: limited } = fakeSlack(
+			{ "conversations.info": () => new Response("", { status: 429 }) },
+			en,
+		);
+
+		await expect(reader.read(permalink, alice)).resolves.toMatchObject({
+			title: "Slack #spec thread: Checkout spec",
+		});
+		await expect(
+			reader.read(permalink, { platform: "discord", userId: "D0ALICE" }),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"Slack threads can only be read when a Slack user asks for them",
+			),
+		);
+		await expect(refusing.read(permalink, alice)).rejects.toThrow(
+			new ReferenceReadError(
+				"The bot isn't in that channel, so it can't be read. Invite the bot to the channel and try again",
+			),
+		);
+		await expect(limited.read(permalink, alice)).rejects.toThrow(
+			new ReferenceReadError(
+				"The Slack API's rate limit was reached. Try again in a while",
+			),
+		);
+	});
 });
 
 describe("SlackReferenceReader.handles", () => {
@@ -216,7 +283,7 @@ describe("SourceReferenceReader", () => {
 	it("URL を handles した最初の source から読む", async () => {
 		const slack = fakeSource("acme.slack.com", "Slack のスレッド");
 		const other = fakeSource("acme.slack.com", "別の Slack");
-		const reader = new SourceReferenceReader([slack, other]);
+		const reader = new SourceReferenceReader([slack, other], ja);
 
 		await reader.read(permalink, alice);
 
@@ -228,7 +295,7 @@ describe("SourceReferenceReader", () => {
 	it("先の source が handles しなければ次の source に渡す", async () => {
 		const slack = fakeSource("acme.slack.com", "Slack のスレッド");
 		const notion = fakeSource("www.notion.so", "Notion のページ");
-		const reader = new SourceReferenceReader([slack, notion]);
+		const reader = new SourceReferenceReader([slack, notion], ja);
 		const url = "https://www.notion.so/acme/spec-123";
 
 		await reader.read(url, alice);
@@ -238,10 +305,13 @@ describe("SourceReferenceReader", () => {
 	});
 
 	it("どの source も handles しなければ、読める source を挙げてまだ読めないと伝える", async () => {
-		const reader = new SourceReferenceReader([
-			fakeSource("acme.slack.com", "Slack のスレッド"),
-			fakeSource("www.notion.so", "Notion のページ"),
-		]);
+		const reader = new SourceReferenceReader(
+			[
+				fakeSource("acme.slack.com", "Slack のスレッド"),
+				fakeSource("www.notion.so", "Notion のページ"),
+			],
+			ja,
+		);
 
 		await expect(
 			reader.read("https://docs.google.com/document/d/abc", alice),
@@ -252,9 +322,34 @@ describe("SourceReferenceReader", () => {
 		);
 	});
 
+	it("英語のスレッドでは読める source を英語の並びで挙げる", async () => {
+		const reader = new SourceReferenceReader(
+			[
+				fakeSource("acme.slack.com", "Slack threads"),
+				fakeSource("www.notion.so", "Notion pages"),
+				fakeSource("www.figma.com", "Figma frames"),
+			],
+			en,
+		);
+		const none = new SourceReferenceReader([], en);
+
+		await expect(
+			reader.read("https://docs.google.com/document/d/abc", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"Materials on docs.google.com can't be read yet. Only Slack threads, Notion pages, and Figma frames can be read",
+			),
+		);
+		await expect(
+			none.read("https://docs.google.com/document/d/abc", alice),
+		).rejects.toThrow(
+			new ReferenceReadError("Materials on docs.google.com can't be read yet"),
+		);
+	});
+
 	it("実際の Slack の reader なら、Slack 以外はこれまでどおり断る", async () => {
 		const { reader: slack } = fakeSlack({});
-		const reader = new SourceReferenceReader([slack]);
+		const reader = new SourceReferenceReader([slack], ja);
 
 		await expect(
 			reader.read("https://www.notion.so/acme/spec-123", alice),
@@ -264,9 +359,10 @@ describe("SourceReferenceReader", () => {
 	});
 
 	it("URL でなければ断る", async () => {
-		const reader = new SourceReferenceReader([
-			fakeSource("acme.slack.com", "Slack のスレッド"),
-		]);
+		const reader = new SourceReferenceReader(
+			[fakeSource("acme.slack.com", "Slack のスレッド")],
+			ja,
+		);
 
 		await expect(reader.read("not a url", alice)).rejects.toThrow(
 			"not a url は URL として読めません",
@@ -286,7 +382,10 @@ describe("referenceReaderFor", () => {
 		}) as unknown as Env;
 
 	it("Slack・Notion・Google・Figma・Sentry 以外のリンクは、読めるものを挙げて断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read("https://www.example.com/specs/payments", alice),
@@ -296,7 +395,10 @@ describe("referenceReaderFor", () => {
 	});
 
 	it("Figma と Sentry のリンクはそれぞれの reader に振り分け、token が無ければ設定が無いとして断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read(
@@ -309,8 +411,32 @@ describe("referenceReaderFor", () => {
 		).rejects.toThrow("Sentry はまだ設定されていません");
 	});
 
+	it("英語のスレッドでは、読めるものを英語で挙げて断る", async () => {
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: en,
+		});
+
+		await expect(
+			reader.read("https://www.example.com/specs/payments", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"Materials on www.example.com can't be read yet. Only Slack threads, Notion pages, Google Docs, Sheets, Slides and Drive files, Figma frames, and Sentry issues can be read",
+			),
+		);
+		await expect(
+			reader.read(
+				"https://www.figma.com/design/AbC123/Checkout?node-id=12-345",
+				alice,
+			),
+		).rejects.toThrow(new ReferenceReadError("Figma is not set up yet"));
+	});
+
 	it("Notion と Google の secret が無ければ、それぞれのリンクを設定が無いとして断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read(
@@ -331,7 +457,7 @@ describe("referenceReaderFor", () => {
 				GOOGLE_OAUTH_CLIENT_SECRET: "secret",
 				GOOGLE_TOKEN_KEY: "too-short",
 			}),
-			{ fetch: unreachable },
+			{ fetch: unreachable, locale: ja },
 		);
 
 		await expect(
@@ -346,7 +472,7 @@ describe("referenceReaderFor", () => {
 				GOOGLE_OAUTH_CLIENT_SECRET: "secret",
 				GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
 			}),
-			{ fetch: unreachable },
+			{ fetch: unreachable, locale: ja },
 		);
 
 		await expect(

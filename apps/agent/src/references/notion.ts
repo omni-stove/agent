@@ -1,4 +1,4 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import {
 	isNotionUrl,
 	NotionApi,
@@ -8,6 +8,7 @@ import {
 	notionIdFromUrl,
 } from "../notion/api";
 import type { ChatUser } from "../types";
+import { type ReferenceWords, referenceWords } from "./messages";
 import {
 	ReferenceReadError,
 	type ReferenceSnapshot,
@@ -22,11 +23,6 @@ const PAGE_SIZE = 100;
 // These blocks' children are another page or database, which is a material of its own and is read from its
 // own link; following them would read a whole page tree.
 const SEPARATE_BLOCK_TYPES = new Set(["child_page", "child_database"]);
-
-const NOT_SHARED =
-	"Notion の integration にこのページが共有されていません。ページの「接続」に agent を追加してください";
-const RATE_LIMITED =
-	"Notion の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください";
 
 interface NotionRichText {
 	plain_text?: string;
@@ -60,7 +56,6 @@ interface NotionList<T> {
  * in its `children`; a database is `{ database, rows, truncated }` with its schema and every row.
  */
 export class NotionReferenceReader implements SourceReader {
-	readonly sourceName = "Notion のページ";
 	readonly #token: string;
 	readonly #api: NotionApi;
 	readonly #locale: LocaleSource;
@@ -68,16 +63,24 @@ export class NotionReferenceReader implements SourceReader {
 	/**
 	 * @param deps `token` is `NOTION_TOKEN`; empty or unset, links are still taken and refused as not set up.
 	 *   `fetch` defaults to the global one; tests pass a fake Notion API. `locale` is the language of the reasons
-	 *   it throws; defaults to `ja`.
+	 *   it throws and of the snapshot's title.
 	 */
 	constructor(deps: {
 		token: string | undefined;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#api = new NotionApi({ token: this.#token, fetch: deps.fetch });
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	get sourceName(): string {
+		return this.#words().notion.sourceName;
+	}
+
+	#words(): ReferenceWords {
+		return referenceWords(this.#locale());
 	}
 
 	/** Returns whether `url` is on Notion's hosts, so that a link without an ID is refused with a reason. */
@@ -92,9 +95,10 @@ export class NotionReferenceReader implements SourceReader {
 	 *   shared with the integration, or Notion refuses or fails.
 	 */
 	async read(url: string, _requester: ChatUser): Promise<ReferenceSnapshot> {
-		const id = parseNotionUrl(url);
+		const words = this.#words();
+		const id = parseNotionUrl(url, this.#locale());
 		if (this.#token === "") {
-			throw new ReferenceReadError("Notion はまだ設定されていません");
+			throw new ReferenceReadError(words.notConfigured("Notion"));
 		}
 		let page: NotionObject;
 		try {
@@ -103,7 +107,7 @@ export class NotionReferenceReader implements SourceReader {
 			if (isMissing(error)) {
 				return this.#readDatabase(url.trim(), id);
 			}
-			throw toReadError(error);
+			throw toReadError(error, words);
 		}
 		return this.#readPage(url.trim(), page);
 	}
@@ -112,7 +116,7 @@ export class NotionReferenceReader implements SourceReader {
 		const state = { count: 0, truncated: false };
 		const blocks = await this.#children(page.id, state);
 		return {
-			title: `Notion: ${pageTitle(page)}`,
+			title: `Notion: ${pageTitle(page, this.#words())}`,
 			url,
 			contentType: "application/json",
 			body: JSON.stringify({ page, blocks, truncated: state.truncated }),
@@ -120,14 +124,15 @@ export class NotionReferenceReader implements SourceReader {
 	}
 
 	async #readDatabase(url: string, id: string): Promise<ReferenceSnapshot> {
+		const words = this.#words();
 		let database: NotionObject;
 		try {
 			database = await this.#api.call<NotionObject>("GET", `databases/${id}`);
 		} catch (error) {
 			if (isMissing(error)) {
-				throw new ReferenceReadError(NOT_SHARED);
+				throw new ReferenceReadError(words.notion.notShared);
 			}
-			throw toReadError(error);
+			throw toReadError(error, words);
 		}
 		try {
 			const rows: NotionObject[] = [];
@@ -146,7 +151,7 @@ export class NotionReferenceReader implements SourceReader {
 				cursor = list.has_more ? list.next_cursor : null;
 			} while (cursor !== null && rows.length < MAX_ROWS);
 			return {
-				title: `Notion: ${titleText(database.title)}`,
+				title: `Notion: ${titleText(database.title, words)}`,
 				url,
 				contentType: "application/json",
 				body: JSON.stringify({
@@ -156,7 +161,7 @@ export class NotionReferenceReader implements SourceReader {
 				}),
 			};
 		} catch (error) {
-			throw toReadError(error);
+			throw toReadError(error, words);
 		}
 	}
 
@@ -182,7 +187,7 @@ export class NotionReferenceReader implements SourceReader {
 					`blocks/${blockId}/children?${query}`,
 				);
 			} catch (error) {
-				throw toReadError(error);
+				throw toReadError(error, this.#words());
 			}
 			for (const block of list.results) {
 				if (state.count >= MAX_BLOCKS) {
@@ -217,20 +222,20 @@ export class NotionReferenceReader implements SourceReader {
  * Returns the ID of the page or database a Notion link points to, as a hyphenated lowercase UUID (see
  * {@link notionIdFromUrl}).
  *
+ * @param locale The language of the error's reason.
  * @throws {ReferenceReadError} If `url` is not a Notion link with an ID.
  */
-export function parseNotionUrl(url: string): string {
+export function parseNotionUrl(url: string, locale: Locale): string {
+	const words = referenceWords(locale);
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new ReferenceReadError(`${url} は URL として読めません`);
+		throw new ReferenceReadError(words.notUrl(url));
 	}
 	const id = notionIdFromUrl(parsed);
 	if (id === null) {
-		throw new ReferenceReadError(
-			"Notion のページのリンク（ページの「リンクをコピー」で取れるもの）を渡してください",
-		);
+		throw new ReferenceReadError(words.notion.notPageLink);
 	}
 	return id;
 }
@@ -248,40 +253,32 @@ function hasOwnChildren(block: NotionBlock): boolean {
 	);
 }
 
-function toReadError(error: unknown): unknown {
+function toReadError(error: unknown, words: ReferenceWords): unknown {
 	if (error instanceof NotionUnreachableError) {
-		return new ReferenceReadError(
-			"Notion に接続できませんでした。しばらくしてからやり直してください",
-		);
+		return new ReferenceReadError(words.unreachable("Notion"));
 	}
 	if (error instanceof NotionInvalidResponseError) {
-		return new ReferenceReadError(
-			`Notion の API が応答しませんでした（${error.status}）。しばらくしてからやり直してください`,
-		);
+		return new ReferenceReadError(words.noAnswer("Notion", error.status));
 	}
 	if (!(error instanceof NotionApiError)) {
 		return error;
 	}
 	if (error.status === 429) {
-		return new ReferenceReadError(RATE_LIMITED);
+		return new ReferenceReadError(words.rateLimited("Notion"));
 	}
 	if (error.code === "object_not_found" || error.code === "unauthorized") {
-		return new ReferenceReadError(NOT_SHARED);
+		return new ReferenceReadError(words.notion.notShared);
 	}
 	if (error.code === "restricted_resource") {
-		return new ReferenceReadError(
-			"Notion の integration にコンテンツを読む権限がありません。管理者に integration の「コンテンツを読み取る」を有効にしてもらってください",
-		);
+		return new ReferenceReadError(words.notion.cannotRead);
 	}
 	if (error.status >= 500) {
-		return new ReferenceReadError(
-			`Notion の API が応答しませんでした（${error.status}）。しばらくしてからやり直してください`,
-		);
+		return new ReferenceReadError(words.noAnswer("Notion", error.status));
 	}
-	return new ReferenceReadError(`Notion から読めませんでした（${error.code}）`);
+	return new ReferenceReadError(words.notion.failed(error.code));
 }
 
-function pageTitle(page: NotionObject): string {
+function pageTitle(page: NotionObject, words: ReferenceWords): string {
 	const properties = (page.properties ?? {}) as Record<
 		string,
 		{ type?: string; title?: unknown }
@@ -289,15 +286,15 @@ function pageTitle(page: NotionObject): string {
 	const title = Object.values(properties).find(
 		(property) => property.type === "title",
 	);
-	return titleText(title?.title);
+	return titleText(title?.title, words);
 }
 
-function titleText(richText: unknown): string {
+function titleText(richText: unknown, words: ReferenceWords): string {
 	const text = Array.isArray(richText)
 		? (richText as NotionRichText[])
 				.map((part) => part.plain_text ?? "")
 				.join("")
 				.trim()
 		: "";
-	return text === "" ? "無題" : text;
+	return text === "" ? words.untitled : text;
 }

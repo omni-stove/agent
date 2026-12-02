@@ -1,5 +1,6 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
+import { chatSearchWords } from "./messages";
 import {
 	ChatSearchError,
 	type ChatSearchHit,
@@ -12,22 +13,6 @@ import {
 const SEARCH_URL = "https://slack.com/api/assistant.search.context";
 // The API's own maximum; the per-user limit of about 10 calls a minute rules out reading further pages.
 const LIMIT = 20;
-
-/** The Slack API's errors that the user can act on, and what to tell them. */
-const REASONS: Record<string, string> = {
-	invalid_action_token:
-		"Slack の検索の期限が切れました。@agent をつけてもう一度頼んでください",
-	missing_scope:
-		"Slack App に検索の権限がありません。管理者に Bot のスコープ search:read.public を足してもらってください",
-	feature_not_enabled:
-		"この Slack ワークスペースでは、アプリからの検索（Real-time Search API）が使えません",
-	assistant_search_context_disabled:
-		"この Slack ワークスペースでは、アプリからの検索が管理者によって止められています",
-	ratelimited:
-		"Slack の検索の回数の上限に達しました。1分ほど待ってからやり直してください",
-	not_allowed_token_type:
-		"Slack App の設定のため検索できません。管理者に Bot のスコープ search:read.public を確かめてもらってください",
-};
 
 interface SearchResponse {
 	ok: boolean;
@@ -51,16 +36,16 @@ export class SlackMessageSearch implements MessageSearcher {
 
 	/**
 	 * @param deps `fetch` defaults to the global one; tests pass a fake Slack API. `locale` is the language of the
-	 *   reasons it throws; defaults to `ja`.
+	 *   reasons it throws.
 	 */
 	constructor(deps: {
 		botToken: string;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#botToken = deps.botToken;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 	}
 
 	/**
@@ -74,15 +59,12 @@ export class SlackMessageSearch implements MessageSearcher {
 		requester: ChatUser,
 		actionToken: string | null,
 	): Promise<ChatSearchHit[]> {
+		const words = chatSearchWords(this.#locale()).slack;
 		if (requester.platform !== "slack") {
-			throw new ChatSearchError(
-				"Slack の検索は Slack のユーザーの依頼でだけできます",
-			);
+			throw new ChatSearchError(words.slackUsersOnly);
 		}
 		if (actionToken === null) {
-			throw new ChatSearchError(
-				"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください",
-			);
+			throw new ChatSearchError(words.noActionToken);
 		}
 		const { from, until } = dayBounds(query);
 		const params = new URLSearchParams({
@@ -109,6 +91,7 @@ export class SlackMessageSearch implements MessageSearcher {
 	}
 
 	async #call(params: URLSearchParams): Promise<SearchResponse> {
+		const words = chatSearchWords(this.#locale()).slack;
 		let response: Response;
 		try {
 			response = await this.#fetch(SEARCH_URL, {
@@ -124,13 +107,11 @@ export class SlackMessageSearch implements MessageSearcher {
 				"Slack assistant.search.context could not be called",
 				error,
 			);
-			throw new ChatSearchError(
-				"Slack に接続できませんでした。しばらくしてからやり直してください",
-			);
+			throw new ChatSearchError(words.unreachable);
 		}
 		if (response.status === 429) {
 			await response.body?.cancel();
-			throw new ChatSearchError(REASONS.ratelimited);
+			throw new ChatSearchError(words.reasons.ratelimited);
 		}
 		let body: SearchResponse;
 		try {
@@ -139,15 +120,14 @@ export class SlackMessageSearch implements MessageSearcher {
 			console.error(
 				`Slack assistant.search.context answered ${response.status} without JSON`,
 			);
-			throw new ChatSearchError(
-				`Slack の検索が応答しませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
+			throw new ChatSearchError(words.noAnswer(response.status));
 		}
 		if (!body.ok) {
 			const error = body.error ?? "unknown_error";
 			console.warn(`Slack assistant.search.context failed: ${error}`);
+			const reasons: Readonly<Record<string, string>> = words.reasons;
 			throw new ChatSearchError(
-				REASONS[error] ?? `Slack で検索できませんでした（${error}）`,
+				Object.hasOwn(reasons, error) ? reasons[error] : words.failed(error),
 			);
 		}
 		return body;

@@ -8,6 +8,9 @@ import {
 } from "../../hotpepper/gourmet";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import { searchRestaurantsWords } from "./search-restaurants-messages";
+
+type Words = ReturnType<typeof searchRestaurantsWords>;
 
 /** The input of `search_restaurants`, as the model sends it. */
 export interface SearchRestaurantsInput {
@@ -113,20 +116,17 @@ export function searchRestaurantsTool(deps: {
 			},
 			additionalProperties: false,
 		},
-		async run(input) {
+		async run(input, context) {
+			const words = searchRestaurantsWords(context.locale);
 			const gourmet = deps.gourmet;
 			if (gourmet === null) {
-				throw new ToolError(
-					"ホットペッパーの設定がないため、店を探せません。管理者にホットペッパーグルメ Webサービスの API キーの設定を頼んでください",
-				);
+				throw new ToolError(words.notConfigured);
 			}
 			const keyword =
 				typeof input.keyword === "string" ? input.keyword.trim() : "";
-			const point = requirePoint(input);
+			const point = requirePoint(input, words);
 			if (keyword === "" && point === null) {
-				throw new ToolError(
-					"探す場所か条件（地名や駅名とジャンル、または緯度・経度）を指定してください",
-				);
+				throw new ToolError(words.noCondition);
 			}
 			let result: Awaited<ReturnType<HotPepperGourmet["searchShops"]>>;
 			try {
@@ -139,7 +139,7 @@ export function searchRestaurantsTool(deps: {
 					count: SHOPS,
 				});
 			} catch (error) {
-				throw toolError(error);
+				throw toolError(error, words);
 			}
 			const shops = result.shops.map(foundShop);
 			return {
@@ -153,26 +153,20 @@ export function searchRestaurantsTool(deps: {
 }
 
 /** Turns a failed search into what the user can do about it. */
-function toolError(error: unknown): unknown {
+function toolError(error: unknown, words: Words): unknown {
 	if (!(error instanceof HotPepperError)) {
 		return error;
 	}
 	switch (error.kind) {
 		case "unauthorized":
-			return new ToolError(
-				"ホットペッパーグルメ Webサービスが API キーを受け付けませんでした。管理者にホットペッパーの設定を確かめるよう頼んでください",
-			);
+			return new ToolError(words.unauthorized);
 		case "bad_request":
-			return new ToolError(
-				`ホットペッパーグルメが検索の条件を受け付けませんでした${error.description === null ? "" : `（${error.description}）`}。場所と条件を見直してください`,
-			);
+			return new ToolError(words.badRequest(error.description));
 		case "unavailable":
 		case "unreachable":
 		case "invalid_response":
 			console.error("searching Hot Pepper Gourmet failed", error);
-			return new ToolError(
-				"ホットペッパーグルメから答えが得られず、店を調べられませんでした。しばらくしてからやり直してください",
-			);
+			return new ToolError(words.unavailable);
 	}
 }
 
@@ -195,6 +189,7 @@ function foundShop(shop: GourmetShop): FoundRestaurant {
 
 function requirePoint(
 	input: SearchRestaurantsInput,
+	words: Words,
 ): { latitude: number; longitude: number; radius: SearchRadius } | null {
 	const { latitude, longitude, radius_m: radius } = input;
 	if (
@@ -214,17 +209,13 @@ function requirePoint(
 		longitude < -180 ||
 		longitude > 180
 	) {
-		throw new ToolError(
-			"緯度・経度は両方とも度の数値（世界測地系）で指定してください",
-		);
+		throw new ToolError(words.badPoint);
 	}
 	if (radius === undefined) {
 		return { latitude, longitude, radius: DEFAULT_RADIUS_M };
 	}
 	if (!SEARCH_RADII.includes(radius as SearchRadius)) {
-		throw new ToolError(
-			`半径は ${SEARCH_RADII.join("・")} m のどれかで指定してください`,
-		);
+		throw new ToolError(words.radius(SEARCH_RADII));
 	}
 	return { latitude, longitude, radius: radius as SearchRadius };
 }

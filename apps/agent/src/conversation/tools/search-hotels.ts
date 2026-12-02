@@ -9,6 +9,9 @@ import {
 } from "../../rakuten/travel";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import { type StayDate, searchHotelsWords } from "./search-hotels-messages";
+
+type Words = ReturnType<typeof searchHotelsWords>;
 
 /** The part of {@link RakutenTravel} that `search_hotels` calls. */
 export type HotelSearch = Pick<RakutenTravel, "areas" | "searchVacantHotels">;
@@ -164,34 +167,31 @@ export function searchHotelsTool(deps: {
 			required: ["checkin_date", "checkout_date", "adults"],
 			additionalProperties: false,
 		},
-		async run(input) {
+		async run(input, context) {
+			const words = searchHotelsWords(context.locale);
 			const travel = deps.travel;
 			if (travel === null) {
-				throw new ToolError(
-					"楽天の設定がないため、宿を探せません。管理者に楽天ウェブサービスのアプリ ID とアクセスキーの設定を頼んでください",
-				);
+				throw new ToolError(words.notConfigured);
 			}
-			const checkin = requireDate(input.checkin_date, "チェックイン日");
-			const checkout = requireDate(input.checkout_date, "チェックアウト日");
+			const checkin = requireDate(input.checkin_date, "checkin", words);
+			const checkout = requireDate(input.checkout_date, "checkout", words);
 			if (checkin.epochDay < japanToday(now())) {
-				throw new ToolError(
-					`チェックイン日（${checkin.text}）はもう過ぎています`,
-				);
+				throw new ToolError(words.checkinPast(checkin.text));
 			}
 			if (checkout.epochDay <= checkin.epochDay) {
 				throw new ToolError(
-					`チェックアウト日（${checkout.text}）はチェックイン日（${checkin.text}）より後にしてください`,
+					words.checkoutNotAfter(checkout.text, checkin.text),
 				);
 			}
-			const rooms = requireRooms(input.rooms);
-			const adultsPerRoom = requireAdultsPerRoom(input.adults, rooms);
-			const maxCharge = requireMaxCharge(input.max_charge_yen);
-			const where = requireWhere(input);
+			const rooms = requireRooms(input.rooms, words);
+			const adultsPerRoom = requireAdultsPerRoom(input.adults, rooms, words);
+			const maxCharge = requireMaxCharge(input.max_charge_yen, words);
+			const where = requireWhere(input, words);
 
 			let location: HotelLocation;
 			let areaLabel: string | null = null;
 			if (where.kind === "place") {
-				const areas = await call(() => travel.areas());
+				const areas = await call(() => travel.areas(), words);
 				const resolved = resolvePlace(areas, where.place);
 				if (resolved.kind !== "found") {
 					return {
@@ -206,24 +206,26 @@ export function searchHotelsTool(deps: {
 			} else {
 				location = where;
 			}
-			const result = await call(() =>
-				travel.searchVacantHotels({
-					checkinDate: checkin.text,
-					checkoutDate: checkout.text,
-					adults: adultsPerRoom,
-					rooms,
-					location,
-					maxCharge,
-					hits: HOTELS,
-				}),
+			const result = await call(
+				() =>
+					travel.searchVacantHotels({
+						checkinDate: checkin.text,
+						checkoutDate: checkout.text,
+						adults: adultsPerRoom,
+						rooms,
+						location,
+						maxCharge,
+						hits: HOTELS,
+					}),
+				words,
 			);
-			return found(result, areaLabel);
+			return found(result, areaLabel, words);
 		},
 	};
 }
 
 /** Runs a Rakuten call, turning its failure into what the user can do about it. */
-async function call<T>(run: () => Promise<T>): Promise<T> {
+async function call<T>(run: () => Promise<T>, words: Words): Promise<T> {
 	try {
 		return await run();
 	} catch (error) {
@@ -232,24 +234,16 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
 		}
 		switch (error.kind) {
 			case "rate_limited":
-				throw new ToolError(
-					"楽天トラベルへの問い合わせが短い間に重なったため、楽天に止められました。1分ほどおいてからやり直してください",
-				);
+				throw new ToolError(words.rateLimited);
 			case "unauthorized":
-				throw new ToolError(
-					"楽天ウェブサービスがアプリ ID かアクセスキーを受け付けませんでした。管理者に楽天の設定を確かめるよう頼んでください",
-				);
+				throw new ToolError(words.unauthorized);
 			case "bad_request":
-				throw new ToolError(
-					`楽天トラベルが検索の条件を受け付けませんでした${error.description === null ? "" : `（${error.description}）`}。日付・人数・場所を見直してください`,
-				);
+				throw new ToolError(words.badRequest(error.description));
 			case "unavailable":
 			case "unreachable":
 			case "invalid_response":
 				console.error("searching Rakuten Travel failed", error);
-				throw new ToolError(
-					"楽天トラベルから答えが得られず、空室を調べられませんでした。しばらくしてからやり直してください",
-				);
+				throw new ToolError(words.unavailable);
 		}
 	}
 }
@@ -257,11 +251,12 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
 function found(
 	result: VacantHotelResult,
 	area: string | null,
+	words: Words,
 ): SearchHotelsOutput {
-	const hotels = result.hotels.map(foundHotel);
+	const hotels = result.hotels.map((hotel) => foundHotel(hotel, words));
 	return {
 		status: "found",
-		reply: hotelsReply(hotels),
+		reply: hotelsReply(hotels, words),
 		area,
 		hotels,
 		total_hotels: Math.max(result.recordCount, result.hotels.length),
@@ -269,28 +264,27 @@ function found(
 }
 
 /** Lists the first {@link LISTED_HOTELS} of `hotels`, each with its cheapest plan, and Rakuten's credit. */
-function hotelsReply(hotels: readonly FoundHotel[]): string {
+function hotelsReply(hotels: readonly FoundHotel[], words: Words): string {
 	const lines = hotels.slice(0, LISTED_HOTELS).flatMap((hotel) => {
 		const plan = hotel.plans[0];
 		if (plan === undefined) {
 			return [];
 		}
-		const price =
-			plan.total_yen === null
-				? "料金は予約ページで"
-				: `合計 ${plan.total_yen.toLocaleString("ja-JP")}円`;
 		return [
-			`- **${hotel.name}** ${plan.name}（${plan.meals}）${price} [予約ページ](${plan.booking_url})`,
+			words.hotelLine({
+				name: hotel.name,
+				plan: plan.name,
+				meals: plan.meals,
+				totalYen: plan.total_yen,
+				url: plan.booking_url,
+			}),
 		];
 	});
-	const body =
-		lines.length === 0
-			? "空室のある宿は見つかりませんでした。日程・場所・予算を変えて探せます"
-			: lines.join("\n");
+	const body = lines.length === 0 ? words.noVacancy : lines.join("\n");
 	return `${body}\n${RAKUTEN_CREDIT}`;
 }
 
-function foundHotel(hotel: VacantHotel): FoundHotel {
+function foundHotel(hotel: VacantHotel, words: Words): FoundHotel {
 	const plans = [...hotel.plans].sort(
 		(a, b) =>
 			(a.total ?? Number.POSITIVE_INFINITY) -
@@ -306,7 +300,7 @@ function foundHotel(hotel: VacantHotel): FoundHotel {
 		plans: plans.slice(0, PLANS_PER_HOTEL).map((plan) => ({
 			name: plan.planName,
 			room: plan.roomName,
-			meals: mealsText(plan.withBreakfast, plan.withDinner),
+			meals: mealsText(plan.withBreakfast, plan.withDinner, words),
 			total_yen: plan.total,
 			booking_url: plan.reserveUrl,
 		})),
@@ -314,17 +308,17 @@ function foundHotel(hotel: VacantHotel): FoundHotel {
 	};
 }
 
-function mealsText(breakfast: boolean, dinner: boolean): string {
+function mealsText(breakfast: boolean, dinner: boolean, words: Words): string {
 	if (breakfast && dinner) {
-		return "朝食・夕食付き";
+		return words.meals.both;
 	}
 	if (breakfast) {
-		return "朝食付き";
+		return words.meals.breakfast;
 	}
 	if (dinner) {
-		return "夕食付き";
+		return words.meals.dinner;
 	}
-	return "食事なし";
+	return words.meals.none;
 }
 
 type PlaceResolution =
@@ -447,13 +441,15 @@ interface CalendarDate {
 	epochDay: number;
 }
 
-function requireDate(value: unknown, label: string): CalendarDate {
+function requireDate(
+	value: unknown,
+	date: StayDate,
+	words: Words,
+): CalendarDate {
 	const text = typeof value === "string" ? value.trim() : "";
 	const match = DATE.exec(text);
 	if (match === null) {
-		throw new ToolError(
-			`${label}は YYYY-MM-DD で指定してください: ${JSON.stringify(value)}`,
-		);
+		throw new ToolError(words.badDate(date, JSON.stringify(value)));
 	}
 	const [, year, month, day] = match.map(Number);
 	const parsed = new Date(Date.UTC(year, month - 1, day));
@@ -462,7 +458,7 @@ function requireDate(value: unknown, label: string): CalendarDate {
 		parsed.getUTCMonth() !== month - 1 ||
 		parsed.getUTCDate() !== day
 	) {
-		throw new ToolError(`${text} という日付はありません`);
+		throw new ToolError(words.noSuchDate(text));
 	}
 	return { text, epochDay: parsed.getTime() / DAY_MS };
 }
@@ -471,7 +467,7 @@ function japanToday(now: number): number {
 	return Math.floor((now + JST_OFFSET_MS) / DAY_MS);
 }
 
-function requireRooms(value: unknown): number {
+function requireRooms(value: unknown, words: Words): number {
 	if (value === undefined || value === null) {
 		return 1;
 	}
@@ -481,9 +477,7 @@ function requireRooms(value: unknown): number {
 		value < 1 ||
 		value > MAX_ROOMS
 	) {
-		throw new ToolError(
-			`部屋数は 1 から ${MAX_ROOMS} の整数で指定してください`,
-		);
+		throw new ToolError(words.rooms(MAX_ROOMS));
 	}
 	return value;
 }
@@ -493,24 +487,26 @@ function requireRooms(value: unknown): number {
  *
  * @throws {ToolError} When `adults` is not a positive integer, or cannot be split evenly over the rooms.
  */
-function requireAdultsPerRoom(value: unknown, rooms: number): number {
+function requireAdultsPerRoom(
+	value: unknown,
+	rooms: number,
+	words: Words,
+): number {
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-		throw new ToolError("大人の人数は 1 以上の整数で指定してください");
+		throw new ToolError(words.adults);
 	}
 	if (value % rooms !== 0) {
-		throw new ToolError(
-			`楽天トラベルは1部屋あたりの人数で探すため、大人 ${value} 人を ${rooms} 部屋に同じ人数ずつ分けられる組み合わせにしてください`,
-		);
+		throw new ToolError(words.adultsNotSplit(value, rooms));
 	}
 	return value / rooms;
 }
 
-function requireMaxCharge(value: unknown): number | null {
+function requireMaxCharge(value: unknown, words: Words): number | null {
 	if (value === undefined || value === null) {
 		return null;
 	}
 	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
-		throw new ToolError("上限の料金は 1 円以上の整数で指定してください");
+		throw new ToolError(words.maxCharge);
 	}
 	return value;
 }
@@ -519,22 +515,20 @@ type Where =
 	| { kind: "place"; place: string }
 	| { kind: "point"; latitude: number; longitude: number; radiusKm: number };
 
-function requireWhere(input: SearchHotelsInput): Where {
+function requireWhere(input: SearchHotelsInput, words: Words): Where {
 	const place = typeof input.place === "string" ? input.place.trim() : "";
 	const hasPoint =
 		input.latitude !== undefined ||
 		input.longitude !== undefined ||
 		input.radius_km !== undefined;
 	if (place !== "" && hasPoint) {
-		throw new ToolError(
-			"場所は地名か緯度・経度のどちらか一方で指定してください",
-		);
+		throw new ToolError(words.placeAndPoint);
 	}
 	if (place !== "") {
 		return { kind: "place", place };
 	}
 	if (!hasPoint) {
-		throw new ToolError("場所（地名、または緯度・経度）を指定してください");
+		throw new ToolError(words.noPlace);
 	}
 	const { latitude, longitude } = input;
 	if (
@@ -547,9 +541,7 @@ function requireWhere(input: SearchHotelsInput): Where {
 		longitude < -180 ||
 		longitude > 180
 	) {
-		throw new ToolError(
-			"緯度・経度は両方とも度の数値（世界測地系）で指定してください",
-		);
+		throw new ToolError(words.badPoint);
 	}
 	const radius = input.radius_km ?? DEFAULT_RADIUS_KM;
 	if (
@@ -558,9 +550,7 @@ function requireWhere(input: SearchHotelsInput): Where {
 		radius < MIN_RADIUS_KM ||
 		radius > MAX_RADIUS_KM
 	) {
-		throw new ToolError(
-			`半径は ${MIN_RADIUS_KM} から ${MAX_RADIUS_KM} km の間で指定してください`,
-		);
+		throw new ToolError(words.radius(MIN_RADIUS_KM, MAX_RADIUS_KM));
 	}
 	return {
 		kind: "point",

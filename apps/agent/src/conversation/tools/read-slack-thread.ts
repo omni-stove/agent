@@ -1,6 +1,7 @@
 import type { SlackThreadReader } from "../../references/slack";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import { readSlackThreadWords } from "./lookup-messages";
 
 /** The input of `read_slack_thread`, as the model sends it. */
 export interface ReadSlackThreadInput {
@@ -59,7 +60,7 @@ export function readSlackThreadTool(deps: {
 		async run(input, context) {
 			const url = typeof input.url === "string" ? input.url.trim() : "";
 			if (url === "") {
-				throw new ToolError("Slack のリンクが空です");
+				throw new ToolError(readSlackThreadWords(context.locale).emptyLink);
 			}
 			const thread = await deps.reader.readThread(url, context.user);
 			const shown = thread.messages.map((message) => showMessage(message));

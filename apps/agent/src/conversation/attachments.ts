@@ -1,8 +1,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { ThreadFileError } from "../chat/files";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { ReferenceSnapshot } from "../references/types";
 import type { ThreadFile } from "../types";
+import { attachmentWords } from "./attachments-messages";
 import { ToolError } from "./errors";
 import type { ThreadFileDownloader } from "./tools/create-freee-expense";
 
@@ -35,7 +36,7 @@ const TEXT_TYPES = new Set([
 export interface TurnAttachments {
 	/**
 	 * Per file, in the order of the turn's files: `null` when its content is in {@link blocks}, or the reason, in
-	 * Japanese, it is not.
+	 * the thread's language, it is not.
 	 */
 	unread: (string | null)[];
 	/** The content blocks to put after the turn's text: a label naming the file's number, then its content. */
@@ -58,19 +59,20 @@ export interface TurnAttachments {
 export async function readAttachments(
 	downloader: ThreadFileDownloader,
 	files: readonly ThreadFile[],
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<TurnAttachments> {
+	const words = attachmentWords(locale);
 	const unread: (string | null)[] = [];
 	const blocks: Anthropic.Messages.ContentBlockParam[] = [];
 	let spent = 0;
 	for (const [index, file] of files.entries()) {
 		if (index >= MAX_FILES) {
-			unread.push(`1 回に読めるファイルは ${MAX_FILES} 件までです`);
+			unread.push(words.tooMany(MAX_FILES));
 			continue;
 		}
 		const left = MAX_TURN_BYTES - spent;
 		if (file.size !== null && file.size > left) {
-			unread.push("この投稿のファイルを合わせた大きさが上限を超えます");
+			unread.push(words.overTurnBudget);
 			continue;
 		}
 		let downloaded: { bytes: Uint8Array; mimeType: string };
@@ -86,12 +88,12 @@ export async function readAttachments(
 					`reading ${file.name} for the conversation failed`,
 					error,
 				);
-				unread.push(`「${file.name}」を取得できませんでした`);
+				unread.push(words.notFetched(file.name));
 				continue;
 			}
 			unread.push(
 				error.kind === "unsupported_type"
-					? "画像・PDF・テキスト以外のファイルは読めません"
+					? words.unreadableKind
 					: error.message,
 			);
 			continue;
@@ -107,8 +109,8 @@ export async function readAttachments(
 		if (kind === null || bytes.byteLength > limit) {
 			unread.push(
 				kind === null
-					? "画像・PDF・テキスト以外のファイルは読めません"
-					: `${formatLimit(limit)} を超えるため読めません`,
+					? words.unreadableKind
+					: words.overLimit(formatLimit(limit)),
 			);
 			continue;
 		}
@@ -136,14 +138,15 @@ export async function attachmentSnapshot(
 	downloader: ThreadFileDownloader,
 	files: readonly ThreadFile[],
 	number: number,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<ReferenceSnapshot> {
 	const file = Number.isInteger(number) ? files[number - 1] : undefined;
 	if (file === undefined) {
+		const words = attachmentWords(locale);
 		throw new ToolError(
 			files.length === 0
-				? "この投稿にはファイルが付いていません。資料にするファイルは依頼と同じ投稿に付けてください"
-				: `${number} 番のファイルはありません。付いているのは ${files.length} 件です`,
+				? words.noFiles
+				: words.noSuchFile(number, files.length),
 		);
 	}
 	try {

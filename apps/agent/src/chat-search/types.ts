@@ -1,8 +1,8 @@
 import type { ChatUser } from "../types";
 
 /**
- * A search that could not be done for a reason the user can act on. Its message is a Japanese sentence that the
- * conversation relays as is.
+ * A search that could not be done for a reason the user can act on. Its message is a sentence in the thread's
+ * language that the conversation relays as is.
  */
 export class ChatSearchError extends Error {
 	override readonly name = "ChatSearchError";

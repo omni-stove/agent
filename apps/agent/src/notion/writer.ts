@@ -9,7 +9,7 @@ import {
 	DocumentWriteError,
 	type NotionPageWriter,
 } from "../documents/types";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	NotionApi,
@@ -18,6 +18,7 @@ import {
 	NotionUnreachableError,
 	notionIdFromUrl,
 } from "./api";
+import { type NotionWriterWords, notionWriterWords } from "./messages";
 
 // Notion's request limits: a rich text array holds at most 100 items of at most 2000 characters, a children
 // array at most 100 blocks, a request at most 1000 blocks and 500 KB.
@@ -29,11 +30,6 @@ const MAX_REQUEST_BYTES = 400_000;
 const MAX_LINK_LENGTH = 2000;
 // Notion refuses a link it cannot open, and these are the schemes the model writes links with.
 const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
-const NOT_SHARED =
-	"Notion の integration に親のページかデータベースが共有されていません。親の「接続」に agent を追加してください";
-const RATE_LIMITED =
-	"Notion の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください";
 
 /** The languages Notion's code block accepts; any other language is refused with a validation error. */
 const CODE_LANGUAGES = new Set([
@@ -210,16 +206,20 @@ export class NotionApiPageWriter implements NotionPageWriter {
 	/**
 	 * @param deps `token` is `NOTION_TOKEN`; empty or unset, every page is refused as not set up. `fetch`
 	 *   defaults to the global one; tests pass a fake Notion API. `locale` is the language of the reasons it
-	 *   throws; defaults to `ja`.
+	 *   throws.
 	 */
 	constructor(deps: {
 		token: string | undefined;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#api = new NotionApi({ token: this.#token, fetch: deps.fetch });
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	#words(): NotionWriterWords {
+		return notionWriterWords(this.#locale());
 	}
 
 	/**
@@ -239,13 +239,14 @@ export class NotionApiPageWriter implements NotionPageWriter {
 		input: { parentUrl: string; title: string; markdown: string },
 		_requester: ChatUser,
 	): Promise<CreatedDocument> {
-		const id = parseParentUrl(input.parentUrl);
+		const words = this.#words();
+		const id = parseParentUrl(input.parentUrl, words);
 		if (this.#token === "") {
-			throw new DocumentWriteError("Notion はまだ設定されていません");
+			throw new DocumentWriteError(words.notConfigured);
 		}
 		const title = input.title.trim();
 		if (title === "") {
-			throw new DocumentWriteError("ページのタイトルが空です");
+			throw new DocumentWriteError(words.emptyTitle);
 		}
 		const parent = await this.#parent(id);
 		const nodes = notionBlocks(parseMarkdown(input.markdown));
@@ -259,7 +260,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 				children,
 			});
 		} catch (error) {
-			throw toWriteError(error, "insert");
+			throw toWriteError(error, "insert", words);
 		}
 		try {
 			await this.#append(page.id, nodes.slice(count));
@@ -278,30 +279,29 @@ export class NotionApiPageWriter implements NotionPageWriter {
 			if (isMissing(error)) {
 				return this.#database(id);
 			}
-			throw toWriteError(error, "read");
+			throw toWriteError(error, "read", this.#words());
 		}
-		checkNotTrashed(page);
+		checkNotTrashed(page, this.#words());
 		return { page_id: page.id, titleProperty: "title" };
 	}
 
 	async #database(id: string): Promise<Parent> {
+		const words = this.#words();
 		let database: NotionObject;
 		try {
 			database = await this.#api.call<NotionObject>("GET", `databases/${id}`);
 		} catch (error) {
 			if (isMissing(error)) {
-				throw new DocumentWriteError(NOT_SHARED);
+				throw new DocumentWriteError(words.notShared);
 			}
-			throw toWriteError(error, "read");
+			throw toWriteError(error, "read", words);
 		}
-		checkNotTrashed(database);
+		checkNotTrashed(database, words);
 		const titleProperty = Object.entries(database.properties ?? {}).find(
 			([, property]) => property.type === "title",
 		)?.[0];
 		if (titleProperty === undefined) {
-			throw new DocumentWriteError(
-				"親のデータベースにタイトルの列がないため、ページを作れません。別のページかデータベースを親にしてください",
-			);
+			throw new DocumentWriteError(words.noTitleColumn);
 		}
 		return { database_id: database.id, titleProperty };
 	}
@@ -334,7 +334,8 @@ export class NotionApiPageWriter implements NotionPageWriter {
 
 	/** Moves a half-written page to the trash and returns the error to throw for the failure. */
 	async #abandon(page: NotionObject, error: unknown): Promise<unknown> {
-		const reason = toWriteError(error, "insert");
+		const words = this.#words();
+		const reason = toWriteError(error, "insert", words);
 		try {
 			await this.#api.call("PATCH", `pages/${page.id}`, { archived: true });
 		} catch (archiveError) {
@@ -346,15 +347,13 @@ export class NotionApiPageWriter implements NotionPageWriter {
 				return reason;
 			}
 			return new DocumentWriteError(
-				`本文の途中までしか書き込めませんでした。途中までのページが残っているので、Notion で削除してください: ${page.url ?? notionUrl(page.id)}\n${reason.message}`,
+				words.leftHalfWritten(page.url ?? notionUrl(page.id), reason.message),
 			);
 		}
 		if (!(reason instanceof DocumentWriteError)) {
 			return reason;
 		}
-		return new DocumentWriteError(
-			`本文の途中で書き込めなくなったため、作りかけのページをゴミ箱に移しました。${reason.message}`,
-		);
+		return new DocumentWriteError(words.trashedHalfWritten(reason.message));
 	}
 }
 
@@ -363,29 +362,23 @@ export class NotionApiPageWriter implements NotionPageWriter {
  *
  * @throws {DocumentWriteError} If `url` is not a Notion link with an ID.
  */
-function parseParentUrl(url: string): string {
+function parseParentUrl(url: string, words: NotionWriterWords): string {
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new DocumentWriteError(
-			`${url} は URL として読めません。親にする Notion のページかデータベースのリンクを渡してください`,
-		);
+		throw new DocumentWriteError(words.notUrl(url));
 	}
 	const id = notionIdFromUrl(parsed);
 	if (id === null) {
-		throw new DocumentWriteError(
-			"親にする Notion のページかデータベースのリンク（「リンクをコピー」で取れるもの）を渡してください",
-		);
+		throw new DocumentWriteError(words.notParentLink);
 	}
 	return id;
 }
 
-function checkNotTrashed(parent: NotionObject): void {
+function checkNotTrashed(parent: NotionObject, words: NotionWriterWords): void {
 	if (parent.archived === true || parent.in_trash === true) {
-		throw new DocumentWriteError(
-			"親の Notion のページかデータベースがゴミ箱にあるため、その下にページを作れません。Notion で元に戻すか、別の親を指定してください",
-		);
+		throw new DocumentWriteError(words.trashed);
 	}
 }
 
@@ -404,41 +397,35 @@ function isMissing(error: unknown): boolean {
  * Turns a failed call into the reason for the thread. `stage` tells which capability a `restricted_resource`
  * is missing: reading the parent, or inserting the page.
  */
-function toWriteError(error: unknown, stage: "read" | "insert"): unknown {
+function toWriteError(
+	error: unknown,
+	stage: "read" | "insert",
+	words: NotionWriterWords,
+): unknown {
 	if (error instanceof NotionUnreachableError) {
-		return new DocumentWriteError(
-			"Notion に接続できませんでした。しばらくしてからやり直してください",
-		);
+		return new DocumentWriteError(words.unreachable);
 	}
 	if (error instanceof NotionInvalidResponseError) {
-		return new DocumentWriteError(
-			`Notion の API が応答しませんでした（${error.status}）。しばらくしてからやり直してください`,
-		);
+		return new DocumentWriteError(words.noAnswer(error.status));
 	}
 	if (!(error instanceof NotionApiError)) {
 		return error;
 	}
 	if (error.status === 429) {
-		return new DocumentWriteError(RATE_LIMITED);
+		return new DocumentWriteError(words.rateLimited);
 	}
 	if (error.code === "object_not_found" || error.code === "unauthorized") {
-		return new DocumentWriteError(NOT_SHARED);
+		return new DocumentWriteError(words.notShared);
 	}
 	if (error.code === "restricted_resource") {
 		return new DocumentWriteError(
-			stage === "read"
-				? "Notion の integration にコンテンツを読む権限がありません。管理者に integration の「コンテンツを読み取る」を有効にしてもらってください"
-				: "Notion の integration にコンテンツを挿入する権限がありません。管理者に integration の「コンテンツを挿入」を有効にしてもらってください",
+			stage === "read" ? words.cannotRead : words.cannotInsert,
 		);
 	}
 	if (error.status >= 500) {
-		return new DocumentWriteError(
-			`Notion の API が応答しませんでした（${error.status}）。しばらくしてからやり直してください`,
-		);
+		return new DocumentWriteError(words.noAnswer(error.status));
 	}
-	return new DocumentWriteError(
-		`Notion にページを作れませんでした（${error.code}）`,
-	);
+	return new DocumentWriteError(words.failed(error.code));
 }
 
 /**

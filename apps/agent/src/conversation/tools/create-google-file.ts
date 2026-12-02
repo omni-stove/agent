@@ -4,6 +4,12 @@ import type {
 } from "../../documents/types";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import {
+	createGoogleFileWords,
+	type GoogleFileKind,
+} from "./create-document-messages";
+
+type Words = ReturnType<typeof createGoogleFileWords>;
 
 /** The input of `create_google_doc`, as the model sends it. */
 export interface CreateGoogleDocInput {
@@ -69,16 +75,17 @@ export function createGoogleDocTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const title = requireTitle(input.title);
+			const words = createGoogleFileWords(context.locale);
+			const title = requireTitle(input.title, words);
 			const markdown = typeof input.markdown === "string" ? input.markdown : "";
 			if (markdown.trim() === "") {
-				throw new ToolError("ドキュメントの中身が空です");
+				throw new ToolError(words.emptyDocument);
 			}
 			const created = await deps.writer.createDocument(
 				{ title, markdown },
 				context.user,
 			);
-			return output("ドキュメント", created);
+			return output("document", created, words);
 		},
 	};
 }
@@ -124,13 +131,14 @@ export function createGoogleSheetTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const title = requireTitle(input.title);
-			const sheets = parseSheets(input.sheets);
+			const words = createGoogleFileWords(context.locale);
+			const title = requireTitle(input.title, words);
+			const sheets = parseSheets(input.sheets, words);
 			const created = await deps.writer.createSpreadsheet(
 				{ title, sheets },
 				context.user,
 			);
-			return output("スプレッドシート", created);
+			return output("spreadsheet", created, words);
 		},
 	};
 }
@@ -172,62 +180,66 @@ export function createGoogleSlidesTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const title = requireTitle(input.title);
-			const slides = parseSlides(input.slides);
+			const words = createGoogleFileWords(context.locale);
+			const title = requireTitle(input.title, words);
+			const slides = parseSlides(input.slides, words);
 			const created = await deps.writer.createPresentation(
 				{ title, slides },
 				context.user,
 			);
-			return output("スライド", created);
+			return output("presentation", created, words);
 		},
 	};
 }
 
 function output(
-	kind: string,
+	kind: GoogleFileKind,
 	created: CreatedGoogleFile,
+	words: Words,
 ): CreateGoogleFileOutput {
-	const sharing =
-		created.sharedDomain === null
-			? "まだ誰にも共有していません"
-			: `${created.sharedDomain} の人はリンクから閲覧できます`;
 	return {
-		reply: `Google ${kind}を作りました（あなたのドライブにあり、${sharing}）: ${created.title}\n${created.url}`,
+		reply: words.created(
+			kind,
+			created.sharedDomain,
+			created.title,
+			created.url,
+		),
 		title: created.title,
 		url: created.url,
 	};
 }
 
-function requireTitle(value: unknown): string {
+function requireTitle(value: unknown, words: Words): string {
 	const title = typeof value === "string" ? value.trim() : "";
 	if (title === "") {
-		throw new ToolError("ファイルの名前が空です");
+		throw new ToolError(words.emptyName);
 	}
 	return title;
 }
 
 // The input schema is not enforced by the API, so the model's input is checked again here.
-function parseSheets(value: unknown): { title: string; rows: string[][] }[] {
+function parseSheets(
+	value: unknown,
+	words: Words,
+): { title: string; rows: string[][] }[] {
 	if (!Array.isArray(value) || value.length === 0) {
-		throw new ToolError("スプレッドシートのシートが 1 つもありません");
+		throw new ToolError(words.noSheets);
 	}
 	const seen = new Set<string>();
 	return value.map((sheet: unknown, index) => {
 		const { title, rows } = entry(sheet);
 		const name = typeof title === "string" ? title.trim() : "";
 		if (name === "") {
-			throw new ToolError(`${index + 1} 枚目のシートの名前が空です`);
+			throw new ToolError(words.emptySheetName(index + 1));
 		}
 		// Sheets compares sheet names without case.
 		const key = name.toLowerCase();
 		if (seen.has(key)) {
-			throw new ToolError(
-				`シートの名前「${name}」が重なっています。シートごとに別の名前にしてください`,
-			);
+			throw new ToolError(words.duplicateSheet(name));
 		}
 		seen.add(key);
 		if (!Array.isArray(rows)) {
-			throw new ToolError(`シート「${name}」の行が配列ではありません`);
+			throw new ToolError(words.rowsNotArray(name));
 		}
 		return {
 			title: name,
@@ -254,9 +266,12 @@ function cellText(value: unknown): string {
 	return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-function parseSlides(value: unknown): { title: string; body: string }[] {
+function parseSlides(
+	value: unknown,
+	words: Words,
+): { title: string; body: string }[] {
 	if (!Array.isArray(value) || value.length === 0) {
-		throw new ToolError("スライドが 1 枚もありません");
+		throw new ToolError(words.noSlides);
 	}
 	return value.map((slide: unknown, index) => {
 		const { title, body } = entry(slide);
@@ -265,9 +280,7 @@ function parseSlides(value: unknown): { title: string; body: string }[] {
 			body: typeof body === "string" ? body.trim() : "",
 		};
 		if (text.title === "" && text.body === "") {
-			throw new ToolError(
-				`${index + 1} 枚目のスライドにタイトルも本文もありません`,
-			);
+			throw new ToolError(words.emptySlide(index + 1));
 		}
 		return text;
 	});

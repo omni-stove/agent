@@ -1,6 +1,7 @@
 import type { MessageSearcher } from "../../chat-search/types";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
+import { searchMessagesWords } from "./lookup-messages";
 
 /** The input of `search_messages`, as the model sends it. */
 export interface SearchMessagesInput {
@@ -82,19 +83,18 @@ export function searchMessagesTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = searchMessagesWords(context.locale);
 			const text = typeof input.query === "string" ? input.query.trim() : "";
 			if (text === "") {
-				throw new ToolError("検索する言葉が空です");
+				throw new ToolError(words.emptyQuery);
 			}
 			if ([...text].length > MAX_QUERY_LENGTH) {
-				throw new ToolError(
-					"検索する言葉が長すぎます。短いキーワードにしてください",
-				);
+				throw new ToolError(words.tooLong);
 			}
-			const after = dayOf(input.after, "after");
-			const before = dayOf(input.before, "before");
+			const after = dayOf(input.after, "after", words);
+			const before = dayOf(input.before, "before", words);
 			if (after !== null && before !== null && after > before) {
-				throw new ToolError("検索する期間の始まりが終わりより後になっています");
+				throw new ToolError(words.reversed);
 			}
 			const hits = await deps.searcher.search(
 				{
@@ -120,7 +120,11 @@ export function searchMessagesTool(deps: {
 	};
 }
 
-function dayOf(value: unknown, name: string): string | null {
+function dayOf(
+	value: unknown,
+	name: string,
+	words: ReturnType<typeof searchMessagesWords>,
+): string | null {
 	if (value === undefined || value === null || value === "") {
 		return null;
 	}
@@ -129,7 +133,7 @@ function dayOf(value: unknown, name: string): string | null {
 		!DAY.test(value) ||
 		Number.isNaN(Date.parse(`${value}T00:00:00Z`))
 	) {
-		throw new ToolError(`${name} は YYYY-MM-DD の形で渡してください`);
+		throw new ToolError(words.badDay(name));
 	}
 	return value;
 }
