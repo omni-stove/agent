@@ -117,6 +117,17 @@ export type RefixPullRequest = (input: {
 	channel: ChatChannel;
 }) => Promise<RefixOutcome>;
 
+/**
+ * Tells whether `user` may use the agent in the thread at `location`, e.g. whether they are a member of the
+ * workspace or server rather than a guest. It is asked before anything is done for a post or a button press.
+ *
+ * @returns `true` if they may; `false` has their posts and presses ignored without a reply.
+ */
+export type MembershipCheck = (
+	user: ChatUser,
+	location: ThreadLocation,
+) => Promise<boolean>;
+
 /** The part of the Chat SDK's `Thread` that {@link ChatIngress} uses. The SDK's thread satisfies it. */
 export interface ChatThread {
 	/** The Chat SDK thread ID (Slack: `slack:<channel>:<thread_ts>`). */
@@ -209,7 +220,9 @@ export interface ThreadPoster {
  *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be);
  *   `refix` carries out 「修正をやり直す」 (`refixPullRequest`; without it, the button is ignored); `env` the
  *   Worker's environment, which a platform reads to address the top level of a channel (without it, the
- *   platforms' defaults).
+ *   platforms' defaults); `membership` is asked for each run of posts by one author and for the user who
+ *   pressed a button, and a user it refuses is ignored: no reaction, no reply and no press is handled, and only
+ *   the log tells (without it, everyone may use the agent).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -220,6 +233,7 @@ export class ChatIngress {
 	readonly #snapshots: SnapshotBucket | null;
 	readonly #refix: RefixPullRequest | null;
 	readonly #env: Readonly<Partial<Env>>;
+	readonly #membership: MembershipCheck | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -228,6 +242,7 @@ export class ChatIngress {
 		snapshots?: SnapshotBucket;
 		refix?: RefixPullRequest;
 		env?: Readonly<Partial<Env>>;
+		membership?: MembershipCheck;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -235,11 +250,13 @@ export class ChatIngress {
 		this.#snapshots = deps.snapshots ?? null;
 		this.#refix = deps.refix ?? null;
 		this.#env = deps.env ?? {};
+		this.#membership = deps.membership ?? null;
 	}
 
 	/**
-	 * Handles a mention of the agent (`onNewMention`): subscribes the thread so that its later posts reach
-	 * {@link message}, then answers the post.
+	 * Handles a mention of the agent (`onNewMention`): answers the post, and subscribes the thread so that its
+	 * later posts reach {@link message} only when the mentioning author passes `membership`; an author who
+	 * does not pass leaves the thread unsubscribed.
 	 *
 	 * @param context The Chat SDK's handler context; posts it holds as skipped by a burst are answered too.
 	 */
@@ -248,7 +265,6 @@ export class ChatIngress {
 		message: ChatMessage,
 		context?: unknown,
 	): Promise<void> {
-		await thread.subscribe();
 		await this.#answer(thread, message, context, true);
 	}
 
@@ -261,8 +277,26 @@ export class ChatIngress {
 		await this.#answer(thread, message, context, false);
 	}
 
-	/** Handles a button press (`onAction`): routes it by the card the button is on. */
+	/**
+	 * Handles a button press (`onAction`): routes it by the card the button is on, unless `membership` refuses
+	 * the user who pressed it.
+	 */
 	async action(event: QuestionActionEvent): Promise<void> {
+		if (this.#membership !== null) {
+			const location = parseThreadId(event.threadId);
+			if (location === null) {
+				console.info(
+					`action ${event.actionId} in ${event.threadId} is not on a known platform, so its user cannot be checked; ignored`,
+				);
+				return;
+			}
+			if (!(await this.#mayUse(event.user.userId, location, event.threadId))) {
+				console.info(
+					`action ${event.actionId} by ${event.user.userId} in ${event.threadId} is from a user who may not use the agent; ignored`,
+				);
+				return;
+			}
+		}
 		const thread = () => this.#threads(event.threadId);
 		const handled =
 			(await handleQuestionAction(event, async (payload, user) =>
@@ -579,22 +613,43 @@ export class ChatIngress {
 		const posts = [...skippedMessages(context), message].filter(
 			(post) => post.author.isMe !== true,
 		);
+		const runs: AuthorRun[] = [];
+		for (const run of authorRuns(posts)) {
+			if (await this.#mayUse(run.userId, location, thread.id)) {
+				runs.push(run);
+			} else {
+				console.info(
+					`${run.posts.length} post(s) by ${run.userId} in ${thread.id} are from a user who may not use the agent; ignored`,
+				);
+			}
+		}
+		// Subscribing only after the check, so that a user `membership` refuses cannot start the agent answering the thread.
+		if (mentioned && runs.some((run) => run.posts.includes(message))) {
+			await thread.subscribe();
+		}
+		if (runs.length === 0) {
+			return;
+		}
 		await this.#acknowledge(
 			thread,
-			posts.filter(
-				(post) => post.isMention === true || (mentioned && post === message),
-			),
+			runs
+				.flatMap((run) => run.posts)
+				.filter(
+					(post) => post.isMention === true || (mentioned && post === message),
+				),
 		);
 		const handle = await this.#threads(thread.id);
 		const origin = this.#origin();
-		for (const run of authorRuns(posts)) {
+		for (const run of runs) {
 			const turn: ConversationTurn = {
 				threadId: thread.id,
 				threadUrl: location.url,
 				channel: location.channel,
 				user: { platform: location.channel.platform, userId: run.userId },
-				posts: run.texts.map((text) =>
-					mentioned ? platform.stripLeadingMention(text) : text,
+				posts: run.posts.map((post) =>
+					mentioned || post.isMention === true
+						? platform.stripLeadingMention(post.text)
+						: post.text,
 				),
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
@@ -627,6 +682,35 @@ export class ChatIngress {
 			}
 			// Last, so that a chat platform failing on a post does not also leave the question card stale.
 			await this.#publish(thread.id, handle, reply.posts);
+		}
+	}
+
+	/**
+	 * Asks `membership` whether `userId`, on the platform of `location`, may use the agent in the thread
+	 * `threadId`; without `membership` everyone may.
+	 *
+	 * @returns `false` also when the check fails, as an outage of the platform's API must not let a guest in; the
+	 *   failure is logged.
+	 */
+	async #mayUse(
+		userId: string,
+		location: ThreadLocation,
+		threadId: string,
+	): Promise<boolean> {
+		if (this.#membership === null) {
+			return true;
+		}
+		try {
+			return await this.#membership(
+				{ platform: location.channel.platform, userId },
+				location,
+			);
+		} catch (error) {
+			console.error(
+				`could not check whether ${userId} may use the agent in ${threadId}; ignoring them`,
+				error,
+			);
+			return false;
 		}
 	}
 
@@ -742,19 +826,31 @@ export function screenshotFilename(
 	return `${index + 1}-${page}.${extension.toLowerCase()}`;
 }
 
+/** Consecutive posts by one author in a burst; `texts` and `files` are read from `posts`, in order. */
+interface AuthorRun {
+	userId: string;
+	posts: ChatMessage[];
+	texts: string[];
+	files: ThreadFile[];
+}
+
 /** Splits posts into runs of consecutive posts by the same author, keeping their order. */
-function authorRuns(
-	posts: readonly ChatMessage[],
-): { userId: string; texts: string[]; files: ThreadFile[] }[] {
-	const runs: { userId: string; texts: string[]; files: ThreadFile[] }[] = [];
+function authorRuns(posts: readonly ChatMessage[]): AuthorRun[] {
+	const runs: AuthorRun[] = [];
 	for (const post of posts) {
 		const files = threadFiles(post);
 		const last = runs.at(-1);
 		if (last?.userId === post.author.userId) {
+			last.posts.push(post);
 			last.texts.push(post.text);
 			last.files.push(...files);
 		} else {
-			runs.push({ userId: post.author.userId, texts: [post.text], files });
+			runs.push({
+				userId: post.author.userId,
+				posts: [post],
+				texts: [post.text],
+				files,
+			});
 		}
 	}
 	return runs;
