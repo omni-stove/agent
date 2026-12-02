@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_IMAGE_BYTES } from "../../images/draw";
 import {
 	ImageGenerationError,
 	type ImageGenerator,
@@ -15,7 +16,6 @@ const context = { user: alice } as ToolContext;
 
 function setup(generate: ImageGenerator["generate"]) {
 	const requests: ImageRequest[] = [];
-	const stored: { key: string; data: string; contentType: string }[] = [];
 	const store = new ImageRequestStore(threadDatabase(), () => 1000);
 	const generator: ImageGenerator = {
 		generate: async (request) => {
@@ -25,19 +25,10 @@ function setup(generate: ImageGenerator["generate"]) {
 	};
 	const tool = generateImageTool({
 		generators: { character: generator, general: generator },
-		bucket: {
-			put: async (key, value, options) => {
-				stored.push({
-					key,
-					data: new TextDecoder().decode(value),
-					contentType: options.httpMetadata.contentType,
-				});
-			},
-		},
 		requests: store,
 		newId: () => "0123456789abcdef",
 	});
-	return { tool, requests, stored, store };
+	return { tool, requests, store };
 }
 
 const image =
@@ -54,7 +45,6 @@ describe("generate_image の定義", () => {
 			.register(
 				generateImageTool({
 					generators: {},
-					bucket: { put: async () => undefined },
 					requests: { create: () => ({}) as never },
 				}),
 			)
@@ -85,7 +75,7 @@ describe("generate_image の定義", () => {
 });
 
 describe("generate_image", () => {
-	it("目的が分かれば、目的の構図と形で描き、R2 に置いた画像をスレッドへの投稿として返す", async () => {
+	it("目的が分かれば、目的の構図と形で描き、画像をスレッドへの投稿として返す", async () => {
 		const t = setup(image());
 		const output = await t.tool.run(
 			{
@@ -103,13 +93,6 @@ describe("generate_image", () => {
 				aspect: "landscape",
 			},
 		]);
-		expect(t.stored).toEqual([
-			{
-				key: "generated-images/0123456789abcdef.png",
-				data: "art",
-				contentType: "image/png",
-			},
-		]);
 		expect(output).toEqual({
 			status: "drawn",
 			use: "character",
@@ -119,8 +102,9 @@ describe("generate_image", () => {
 					text: "三面図",
 					images: [
 						{
-							key: "generated-images/0123456789abcdef.png",
+							data: new TextEncoder().encode("art"),
 							filename: "turnaround-01234567.png",
+							mimeType: "image/png",
 						},
 					],
 				},
@@ -171,7 +155,7 @@ describe("generate_image", () => {
 		expect(output.posts[0]).toMatchObject({
 			kind: "images",
 			text: "イラスト",
-			images: [{ key: "generated-images/0123456789abcdef.jpg" }],
+			images: [{ filename: "general-01234567.jpg", mimeType: "image/jpeg" }],
 		});
 	});
 
@@ -186,7 +170,7 @@ describe("generate_image", () => {
 		);
 	});
 
-	it("サービスに断られたら内容を変えるよう、失敗したらやり直すよう答え、何も置かない", async () => {
+	it("サービスに断られたら内容を変えるよう、失敗したらやり直すよう答える", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const refused = setup(async () => {
 			throw new ImageGenerationError("refused", "blocked");
@@ -199,7 +183,14 @@ describe("generate_image", () => {
 		).rejects.toThrow(
 			"立ち絵の生成を画像生成サービスに断られました。内容を変えて頼んでください",
 		);
-		expect(refused.stored).toEqual([]);
+
+		const tooLarge = setup(async () => ({
+			data: new Uint8Array(MAX_IMAGE_BYTES + 1),
+			mimeType: "image/png",
+		}));
+		await expect(
+			tooLarge.tool.run({ use: "general", description: "x" }, context),
+		).rejects.toThrow(ToolError);
 
 		const failed = setup(async () => {
 			throw new ImageGenerationError("failed", "down");

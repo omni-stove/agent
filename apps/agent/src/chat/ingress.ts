@@ -10,12 +10,15 @@ import { handleDecisionAction } from "../decisions/actions";
 import { type DecisionActionPayload, decisionCard } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import {
+	ASPECT_FIELD,
 	imageRequestCard,
 	PURPOSE_FIELD,
+	parseAspectField,
 	parseImageAction,
 	parsePurposeModalMetadata,
 	purposeModal,
 } from "../images/card";
+import type { ImageAspect } from "../images/purposes";
 import {
 	type ChoosePurposeOutcome,
 	type ImageRequestRecord,
@@ -101,6 +104,11 @@ export interface ThreadHandle {
 	chooseImagePurpose(
 		requestId: number,
 		purpose: string,
+		user: ChatUser,
+		aspect?: ImageAspect | null,
+	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
+	retryImageRequest(
+		requestId: number,
 		user: ChatUser,
 	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
 	drawImageRequest(
@@ -236,9 +244,9 @@ export interface ThreadPoster {
  * - A planner result, a workflow result and a GitHub App event go to the thread's `receivePlannerResult`,
  *   `receiveResult` and `receiveGitHubEvent`, and what they return is posted to the thread; each posted card is
  *   remembered by the thread, so that later answers can redraw it and its reminders can link to it; a booking
- *   card the thread already shows is redrawn in place rather than posted again. A
- *   `screenshots` or `images` post uploads its images from `snapshots` with its text; if any of them cannot be read, the text
- *   is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
+ *   card the thread already shows is redrawn in place rather than posted again. An
+ *   `images` post uploads the images it carries with its text. A `screenshots` post uploads its images from
+ *   `snapshots` with its text; if any of them cannot be read, the text is posted with {@link SCREENSHOTS_UNAVAILABLE_NOTICE} and no image.
  *
  * @param deps `threads` returns the Agent of a thread by its Chat SDK thread ID; `poster` the adapter of a
  *   platform, which posts to its threads outside of a chat event, redraws cards and opens DMs (called only when
@@ -464,8 +472,8 @@ export class ChatIngress {
 
 	/**
 	 * Handles a button press on an image request's card: 「目的を選ぶ」 opens the modal of purposes, and a purpose's
-	 * button (where the platform has no modal) takes that purpose and draws the image. A press the requester may
-	 * not make is told only to the presser.
+	 * button (where the platform has no modal) takes that purpose and draws the image. 「描き直す」 draws it again
+	 * with the purpose already picked. A press the requester may not make is told only to the presser.
 	 *
 	 * @returns `false` if the action is not an image card's button.
 	 */
@@ -495,11 +503,14 @@ export class ChatIngress {
 			await event.openModal(purposeModal(request, event.threadId));
 			return true;
 		}
-		const outcome = await thread.chooseImagePurpose(
-			payload.requestId,
-			payload.purpose,
-			user,
-		);
+		const outcome =
+			payload.kind === "retry"
+				? await thread.retryImageRequest(payload.requestId, user)
+				: await thread.chooseImagePurpose(
+						payload.requestId,
+						payload.purpose,
+						user,
+					);
 		if (outcome.kind === "rejected") {
 			await tell(outcome.reason);
 			return true;
@@ -509,8 +520,8 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles the submit of the modal in which the requester picks an image's purpose (`onModalSubmit` of
-	 * `IMAGE_PURPOSE_MODAL`): takes the purpose and draws the image after the modal closes, as drawing outlasts the
+	 * Handles the submit of the modal in which the requester picks an image's purpose and shape (`onModalSubmit` of
+	 * `IMAGE_PURPOSE_MODAL`): takes them and draws the image after the modal closes, as drawing outlasts the
 	 * platform's wait for the submit's answer.
 	 *
 	 * @returns The error to show in the modal when the pick is not taken; nothing closes it.
@@ -534,11 +545,20 @@ export class ChatIngress {
 		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
 			return undefined;
 		}
+		const picked = event.values[ASPECT_FIELD];
+		const aspect = picked === undefined ? undefined : parseAspectField(picked);
+		if (picked !== undefined && aspect === undefined) {
+			return {
+				action: "errors",
+				errors: { [ASPECT_FIELD]: "選べない形です" },
+			};
+		}
 		const thread = await this.#threads(metadata.threadId);
 		const outcome = await thread.chooseImagePurpose(
 			metadata.requestId,
 			event.values[PURPOSE_FIELD] ?? "",
 			{ platform: location.channel.platform, userId: event.user.userId },
+			aspect,
 		);
 		if (outcome.kind === "rejected") {
 			return { action: "errors", errors: { [PURPOSE_FIELD]: outcome.reason } };
@@ -655,7 +675,7 @@ export class ChatIngress {
 				case "screenshots":
 					await poster.postMessage(
 						threadId,
-						await this.#imagesMessage(
+						await this.#screenshotsMessage(
 							threadId,
 							post.text,
 							post.images.map((image, index) => ({
@@ -674,10 +694,13 @@ export class ChatIngress {
 					break;
 				}
 				case "images":
-					await poster.postMessage(
-						threadId,
-						await this.#imagesMessage(threadId, post.text, post.images),
-					);
+					await poster.postMessage(threadId, {
+						markdown: post.text,
+						files: post.images.map((image) => ({
+							...image,
+							data: Uint8Array.from(image.data).buffer,
+						})),
+					});
 					break;
 			}
 		}
@@ -711,10 +734,10 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Reads a screenshots or images post's images from the bucket and attaches them to its text under `filename`.
+	 * Reads a screenshots post's images from the bucket and attaches them to its text under `filename`.
 	 * All of them or none are attached, so that the thread never shows a partial set as if it were the whole.
 	 */
-	async #imagesMessage(
+	async #screenshotsMessage(
 		threadId: string,
 		text: string,
 		images: readonly { key: string; filename: string }[],

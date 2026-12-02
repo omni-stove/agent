@@ -491,8 +491,8 @@ export interface ConversationDeps {
 	 */
 	restaurants: RestaurantSearch | null;
 	/**
-	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`) and keeps them
-	 * in the `SNAPSHOTS` bucket. Without it `generate_image` is not offered.
+	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`).
+	 * Without it `generate_image` is not offered.
 	 */
 	images?: GenerateImageDeps;
 	/**

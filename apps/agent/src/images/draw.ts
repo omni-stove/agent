@@ -1,5 +1,5 @@
 import type { GeneratedImagesPost } from "../types";
-import type { ImageGenerator } from "./generators";
+import { ImageGenerationError, type ImageGenerator } from "./generators";
 import {
 	findPurpose,
 	IMAGE_USES,
@@ -7,20 +7,9 @@ import {
 	type ImageUse,
 } from "./purposes";
 
-/** The part of the `SNAPSHOTS` R2 bucket that {@link drawImage} writes to. R2's bucket satisfies it. */
-export interface GeneratedImageBucket {
-	put(
-		key: string,
-		value: Uint8Array,
-		options: { httpMetadata: { contentType: string } },
-	): Promise<unknown>;
-}
-
 /** What {@link drawImage} works with. */
 export interface DrawImageDeps {
 	generator: ImageGenerator;
-	/** Where the image is kept until the thread's post uploads it. */
-	bucket: GeneratedImageBucket;
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -33,8 +22,9 @@ export interface ImageOrder {
 	aspect: ImageAspect | null;
 }
 
-/** The prefix of the keys in the `SNAPSHOTS` bucket that {@link drawImage} stores images under. */
-export const GENERATED_IMAGE_PREFIX = "generated-images/";
+/** The largest image, in bytes, that {@link drawImage} returns. */
+// The post crosses the thread Agent's RPC boundary, whose messages are limited to 32 MiB, with the turn's other posts.
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const EXTENSIONS: Record<string, string> = {
 	"image/png": "png",
@@ -53,13 +43,12 @@ export function orderLabel(order: Pick<ImageOrder, "use" | "purpose">): string {
 
 /**
  * Draws `order` with `deps.generator`: the purpose's framing goes before the description, and the shape is the
- * one asked for, else the purpose's, else the use's. The image is stored in the bucket under
- * {@link GENERATED_IMAGE_PREFIX}.
+ * one asked for, else the purpose's, else the use's.
  *
  * Used by `generate_image` when the thread says the purpose, and by the thread when the requester picks it.
  *
  * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
- * @throws {ImageGenerationError} When the service refuses or fails.
+ * @throws {ImageGenerationError} When the service refuses or fails, or the image is over {@link MAX_IMAGE_BYTES}.
  */
 export async function drawImage(
 	deps: DrawImageDeps,
@@ -73,19 +62,22 @@ export async function drawImage(
 				: `${purpose.framing}\n\n${order.description}`,
 		aspect: order.aspect ?? purpose?.aspect ?? IMAGE_USES[order.use].aspect,
 	});
+	if (image.data.byteLength > MAX_IMAGE_BYTES) {
+		throw new ImageGenerationError(
+			"failed",
+			`the image is ${image.data.byteLength} bytes, over ${MAX_IMAGE_BYTES}`,
+		);
+	}
 	const extension = EXTENSIONS[image.mimeType] ?? "png";
 	const id = (deps.newId ?? (() => crypto.randomUUID()))();
-	const key = `${GENERATED_IMAGE_PREFIX}${id}.${extension}`;
-	await deps.bucket.put(key, image.data, {
-		httpMetadata: { contentType: image.mimeType },
-	});
 	return {
 		kind: "images",
 		text: orderLabel(order),
 		images: [
 			{
-				key,
+				data: image.data,
 				filename: `${order.purpose ?? order.use}-${id.slice(0, 8)}.${extension}`,
+				mimeType: image.mimeType,
 			},
 		],
 	};

@@ -27,7 +27,7 @@ export interface ImageRequestRecord {
 	use: ImageUse;
 	/** What to draw, in English, as `generate_image` was given it. */
 	description: string;
-	/** The shape asked for; `null` for the purpose's own. */
+	/** The shape asked for, or picked with the purpose; `null` for the purpose's own. */
 	aspect: ImageAspect | null;
 	/** The purpose picked; `null` while awaiting it. */
 	purpose: string | null;
@@ -41,7 +41,16 @@ export interface ImageRequestRecord {
 	updatedAt: number;
 }
 
-/** What {@link ImageRequestStore.choose} did: the request now drawing, or why the pick was not taken. */
+/**
+ * How long after it started a drawing counts as stalled, so that {@link ImageRequestStore.retry} takes it up again.
+ */
+// Longer than any generator waits (ModelsLab's queue, about 3 minutes), so that a drawing still running is not doubled.
+export const DRAWING_STALLED_MS = 10 * 60_000;
+
+/**
+ * What {@link ImageRequestStore.choose} or {@link ImageRequestStore.retry} did: the request now drawing, or why the
+ * press was not taken.
+ */
 export type ChoosePurposeOutcome =
 	| { kind: "chosen"; request: ImageRequestRecord }
 	| { kind: "rejected"; reason: string };
@@ -118,9 +127,15 @@ export class ImageRequestStore {
 	 * Takes `purpose` as the purpose of request `id` and moves it to `drawing`, when `user` asked for it, it still
 	 * awaits a purpose, and `purpose` is one of its use's.
 	 *
+	 * @param aspect The shape picked with it, `null` for the purpose's own; left out, the request keeps its shape.
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
-	choose(id: number, purpose: string, user: ChatUser): ChoosePurposeOutcome {
+	choose(
+		id: number,
+		purpose: string,
+		user: ChatUser,
+		aspect?: ImageAspect | null,
+	): ChoosePurposeOutcome {
 		const request = this.find(id);
 		const refusal = purposeRefusal(request, user);
 		if (refusal !== null || request === null) {
@@ -130,10 +145,11 @@ export class ImageRequestStore {
 			return { kind: "rejected", reason: "この用途にはない目的です" };
 		}
 		const [row] = this.#run(
-			`UPDATE image_requests SET purpose = ?, status = 'drawing', updated_at = ?
+			`UPDATE image_requests SET purpose = ?, aspect = ?, status = 'drawing', updated_at = ?
 			WHERE id = ? AND status = 'awaiting_purpose'
 			RETURNING *`,
 			purpose,
+			aspect === undefined ? request.aspect : aspect,
 			this.#now(),
 			id,
 		);
@@ -141,6 +157,44 @@ export class ImageRequestStore {
 			return { kind: "rejected", reason: ALREADY_CHOSEN };
 		}
 		return { kind: "chosen", request: toRecord(row) };
+	}
+
+	/**
+	 * Moves request `id` back to `drawing` with the purpose it has, when `user` asked for it and its drawing failed,
+	 * or started {@link DRAWING_STALLED_MS} ago or earlier and never ended.
+	 *
+	 * @returns The request now drawing, or the reason to tell the presser alone.
+	 */
+	retry(id: number, user: ChatUser): ChoosePurposeOutcome {
+		const request = this.find(id);
+		if (request === null) {
+			return { kind: "rejected", reason: NOT_FOUND };
+		}
+		if (!isRequester(request, user)) {
+			return {
+				kind: "rejected",
+				reason: "描き直せるのは画像を頼んだ人だけです",
+			};
+		}
+		const now = this.#now();
+		const [row] = this.#run(
+			`UPDATE image_requests SET status = 'drawing', updated_at = ?
+			WHERE id = ? AND (status = 'failed' OR (status = 'drawing' AND updated_at <= ?))
+			RETURNING *`,
+			now,
+			id,
+			now - DRAWING_STALLED_MS,
+		);
+		if (row !== undefined) {
+			return { kind: "chosen", request: toRecord(row) };
+		}
+		return {
+			kind: "rejected",
+			reason:
+				request.status === "drawing"
+					? "まだ描いています。10分たっても終わらなければ描き直せます"
+					: "この画像は描き直せません",
+		};
 	}
 
 	/** Records how drawing request `id` ended. */
@@ -171,13 +225,17 @@ export function purposeRefusal(
 	if (request === null) {
 		return NOT_FOUND;
 	}
-	if (
-		request.requestedBy.platform !== user.platform ||
-		request.requestedBy.userId !== user.userId
-	) {
+	if (!isRequester(request, user)) {
 		return "目的を選べるのは画像を頼んだ人だけです";
 	}
 	return request.status === "awaiting_purpose" ? null : ALREADY_CHOSEN;
+}
+
+function isRequester(request: ImageRequestRecord, user: ChatUser): boolean {
+	return (
+		request.requestedBy.platform === user.platform &&
+		request.requestedBy.userId === user.userId
+	);
 }
 
 function toRecord(row: Row | undefined): ImageRequestRecord {

@@ -74,7 +74,7 @@ import {
 	type ImageGenerator,
 } from "../images/generators";
 import { imageGeneratorsFrom } from "../images/models";
-import type { ImageUse } from "../images/purposes";
+import type { ImageAspect, ImageUse } from "../images/purposes";
 import {
 	type ChoosePurposeOutcome,
 	type ImageRequestRecord,
@@ -392,7 +392,6 @@ export class ThreadSession {
 				threadFileDownloader(this.#deps.threadId, this.#deps.env),
 			images: {
 				generators: this.#imageGenerators(),
-				bucket: this.#deps.env.SNAPSHOTS,
 				requests: this.#imageRequests,
 			},
 			links: this.#links(),
@@ -530,15 +529,25 @@ export class ThreadSession {
 	}
 
 	/**
-	 * Takes `purpose` as the purpose of image request `requestId`, picked by `user` on its card or in its modal (see
+	 * Takes `purpose` as the purpose of image request `requestId`, and `aspect` as its shape when given, picked by
+	 * `user` on its card or in its modal (see
 	 * `ImageRequestStore.choose`). Draw it next with {@link drawImageRequest}.
 	 */
 	chooseImagePurpose(
 		requestId: number,
 		purpose: string,
 		user: ChatUser,
+		aspect?: ImageAspect | null,
 	): ChoosePurposeOutcome {
-		return this.#imageRequests.choose(requestId, purpose, user);
+		return this.#imageRequests.choose(requestId, purpose, user, aspect);
+	}
+
+	/**
+	 * Takes image request `requestId` up again, as `user` asked on its card (see `ImageRequestStore.retry`). Draw it
+	 * next with {@link drawImageRequest}.
+	 */
+	retryImageRequest(requestId: number, user: ChatUser): ChoosePurposeOutcome {
+		return this.#imageRequests.retry(requestId, user);
 	}
 
 	/**
@@ -570,23 +579,22 @@ export class ThreadSession {
 			};
 		}
 		try {
-			const post = await drawImage(
-				{ generator, bucket: this.#deps.env.SNAPSHOTS },
-				request,
-			);
+			const post = await drawImage({ generator }, request);
 			return {
 				request: this.#imageRequests.settle(requestId, "drawn"),
 				posts: [post],
 			};
 		} catch (error) {
-			if (!(error instanceof ImageGenerationError)) {
-				this.#imageRequests.settle(requestId, "failed");
-				throw error;
-			}
 			console.error(`drawing image request ${requestId} failed`, error);
+			const failure =
+				error instanceof ImageGenerationError
+					? error
+					: new ImageGenerationError("failed", String(error));
 			return {
 				request: this.#imageRequests.settle(requestId, "failed"),
-				posts: [{ kind: "markdown", text: imageFailureMessage(error, label) }],
+				posts: [
+					{ kind: "markdown", text: imageFailureMessage(failure, label) },
+				],
 			};
 		}
 	}

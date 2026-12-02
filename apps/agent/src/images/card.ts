@@ -11,7 +11,12 @@ import {
 } from "chat";
 import { mention } from "../questions/card";
 import { orderLabel } from "./draw";
-import { IMAGE_USES, purposesOf } from "./purposes";
+import {
+	IMAGE_ASPECTS,
+	IMAGE_USES,
+	type ImageAspect,
+	purposesOf,
+} from "./purposes";
 import type { ImageRequestRecord } from "./store";
 
 /**
@@ -26,12 +31,25 @@ export const IMAGE_PURPOSE_MODAL = "image_purpose";
 /** The ID of the modal's select of purposes; its value is the purpose ID. */
 export const PURPOSE_FIELD = "purpose";
 
+/** The ID of the modal's select of shapes; read its value with {@link parseAspectField}. */
+export const ASPECT_FIELD = "aspect";
+
+const AUTO_ASPECT = "auto";
+
+const ASPECT_LABELS: Record<ImageAspect, string> = {
+	square: "正方形",
+	portrait: "縦長",
+	landscape: "横長",
+};
+
 /**
  * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to pick the
- * purpose of request `requestId`, or `choose` the purpose `purpose` directly (where the platform has no modal).
+ * purpose of request `requestId`, `choose` the purpose `purpose` directly (where the platform has no modal), or
+ * `retry` drawing it with the purpose already picked.
  */
 export type ImageActionPayload =
 	| { kind: "open"; requestId: number }
+	| { kind: "retry"; requestId: number }
 	| { kind: "choose"; requestId: number; purpose: string };
 
 /**
@@ -39,7 +57,8 @@ export type ImageActionPayload =
  *
  * While awaiting its purpose, the card asks the requester which purpose the image of its use is for: with
  * 「目的を選ぶ」, which opens {@link purposeModal}, where `modal` is true, else with a button per purpose. Once
- * picked, it says the image of that purpose is being drawn, was posted, or could not be drawn.
+ * picked, it says the image of that purpose is being drawn, was posted, or could not be drawn, and unless it was
+ * posted offers 「描き直す」, which `ImageRequestStore.retry` takes when the drawing failed or stalled.
  *
  * Button action IDs start with {@link IMAGE_ACTION_PREFIX}; the value is an {@link ImageActionPayload} (read it
  * with {@link parseImageAction}).
@@ -57,7 +76,27 @@ export function imageRequestCard(
 			failed: `${label}を描けませんでした`,
 		}[request.status];
 		// Card() is typed as the general ChatElement, but what it builds is always a card.
-		return Card({ title, children: [CardText(`${use}の画像`)] }) as CardElement;
+		return Card({
+			title,
+			children: [
+				CardText(`${use}の画像`),
+				// A drawing the Worker died in cannot redraw its card, so the button is there before it is known to be needed.
+				...(request.status === "drawn"
+					? []
+					: [
+							Actions([
+								Button({
+									id: `${IMAGE_ACTION_PREFIX}retry`,
+									label: "描き直す",
+									value: JSON.stringify({
+										kind: "retry",
+										requestId: request.id,
+									}),
+								}),
+							]),
+						]),
+			],
+		}) as CardElement;
 	}
 	const buttons = options.modal
 		? [
@@ -91,8 +130,9 @@ export function imageRequestCard(
 }
 
 /**
- * Builds the modal in which the requester picks the purpose of `request`. Its private metadata carries the
- * thread and the request, for the submit handler to find them.
+ * Builds the modal in which the requester picks the purpose and shape of `request`. The shape starts as the one
+ * asked for, or else as the purpose's own. Its private metadata carries the thread and the request, for the submit
+ * handler to find them.
  */
 export function purposeModal(
 	request: ImageRequestRecord,
@@ -112,8 +152,35 @@ export function purposeModal(
 						SelectOption({ label: spec.label, value: purpose }),
 				),
 			}),
+			Select({
+				id: ASPECT_FIELD,
+				label: "形",
+				initialOption: request.aspect ?? AUTO_ASPECT,
+				options: [
+					SelectOption({
+						label: "おまかせ（目的に合わせる）",
+						value: AUTO_ASPECT,
+					}),
+					...IMAGE_ASPECTS.map((aspect) =>
+						SelectOption({ label: ASPECT_LABELS[aspect], value: aspect }),
+					),
+				],
+			}),
 		],
 	});
+}
+
+/**
+ * Reads the value of {@link ASPECT_FIELD} in a submitted {@link purposeModal}.
+ *
+ * @returns The shape picked, or `null` for the purpose's own; `undefined` when the value is neither.
+ */
+export function parseAspectField(
+	value: string,
+): ImageAspect | null | undefined {
+	return value === AUTO_ASPECT
+		? null
+		: IMAGE_ASPECTS.find((aspect) => aspect === value);
 }
 
 /**
@@ -132,8 +199,8 @@ export function parseImageAction(
 	if (parsed === null || typeof parsed.requestId !== "number") {
 		return null;
 	}
-	if (parsed.kind === "open") {
-		return { kind: "open", requestId: parsed.requestId };
+	if (parsed.kind === "open" || parsed.kind === "retry") {
+		return { kind: parsed.kind, requestId: parsed.requestId };
 	}
 	if (parsed.kind === "choose" && typeof parsed.purpose === "string") {
 		return {
