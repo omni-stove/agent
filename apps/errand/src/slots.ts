@@ -1,6 +1,6 @@
 import type {
 	BookingDetails,
-	HandoffReason,
+	ErrandLocale,
 	SearchSlotsResult,
 	Slot,
 	SlotQuery,
@@ -8,17 +8,9 @@ import type {
 import type { BrowserLauncher, BrowserSession } from "./browser";
 import { captureQuietly, closeQuietly, describeError } from "./capture";
 import { localParts } from "./local-parts";
+import { DEFAULT_LOCALE, errandWords, LocalizedError } from "./messages";
 import { adapterFor } from "./sites/index";
 import type { SiteAdapter, SiteHandoff, SitePage } from "./sites/types";
-
-/** The `reason` a `handed_off` booking carries, for each {@link HandoffReason}. */
-export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
-	captcha: "CAPTCHA を解く必要がある",
-	payment: "カード情報の入力か事前決済が要る",
-	login: "サイトへのログインが要る",
-	phone_only: "電話でしか予約を受け付けていない",
-	unsupported_site: "未対応のサイト",
-};
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -28,22 +20,22 @@ export { localParts };
 /**
  * Checks `details` before any site is opened.
  *
- * @returns Why `details` cannot be booked, for a `failed` result, or `null` when it can.
+ * @returns Why `details` cannot be booked, in `locale`, for a `failed` result, or `null` when it can.
  */
-export function invalidDetails(details: BookingDetails): string | null {
+export function invalidDetails(
+	details: BookingDetails,
+	locale: ErrandLocale,
+): string | null {
+	const words = errandWords(locale);
 	if (localParts(details.startsAt) === null) {
-		return `来店日時 ${details.startsAt} がオフセット付きの ISO 8601 になっていない`;
+		return words.startsAtMalformed(details.startsAt);
 	}
 	if (!Number.isInteger(details.partySize) || details.partySize < 1) {
-		return `人数 ${details.partySize} が 1 以上の整数になっていない`;
+		return words.partySizeMalformed(details.partySize);
 	}
-	for (const [field, label] of [
-		["name", "氏名"],
-		["phone", "電話番号"],
-		["email", "メールアドレス"],
-	] as const) {
+	for (const field of ["name", "phone", "email"] as const) {
 		if (details[field].trim() === "") {
-			return `予約者の${label}が空になっている`;
+			return words.guestFieldEmpty(field);
 		}
 	}
 	return null;
@@ -52,21 +44,25 @@ export function invalidDetails(details: BookingDetails): string | null {
 /**
  * Checks `query` before any site is opened.
  *
- * @returns Why `query` cannot be searched, for a `failed` result, or `null` when it can.
+ * @returns Why `query` cannot be searched, in `locale`, for a `failed` result, or `null` when it can.
  */
-export function invalidQuery(query: SlotQuery): string | null {
+export function invalidQuery(
+	query: SlotQuery,
+	locale: ErrandLocale,
+): string | null {
+	const words = errandWords(locale);
 	if (!DATE.test(query.date) || Number.isNaN(Date.parse(query.date))) {
-		return `日付 ${query.date} が YYYY-MM-DD になっていない`;
+		return words.dateMalformed(query.date);
 	}
 	const { from, to } = query.timeRange;
 	if (!TIME.test(from) || !TIME.test(to)) {
-		return `時間帯 ${from}〜${to} が HH:MM になっていない`;
+		return words.timeRangeMalformed(from, to);
 	}
 	if (from > to) {
-		return `時間帯の始まり ${from} が終わり ${to} より後になっている`;
+		return words.timeRangeReversed(from, to);
 	}
 	if (!Number.isInteger(query.partySize) || query.partySize < 1) {
-		return `人数 ${query.partySize} が 1 以上の整数になっていない`;
+		return words.partySizeMalformed(query.partySize);
 	}
 	return null;
 }
@@ -108,6 +104,7 @@ export type SlotCheck =
  * counts as the same when it starts at the same instant and, if `expected` is given, has the same seat type.
  *
  * @param expected The slot seen when the booking was prepared; `null` when preparing it.
+ * @param locale The language of `change`.
  * @throws What the adapter throws.
  */
 export async function checkSlot(
@@ -115,10 +112,13 @@ export async function checkSlot(
 	page: SitePage,
 	details: BookingDetails,
 	expected: SlotSnapshot | null,
+	locale: ErrandLocale,
 ): Promise<SlotCheck> {
 	const parts = localParts(details.startsAt);
 	if (parts === null) {
-		throw new Error(`来店日時 ${details.startsAt} を読めない`);
+		throw new LocalizedError((language) =>
+			errandWords(language).startsAtUnreadable(details.startsAt),
+		);
 	}
 	const query: SlotQuery = {
 		site: adapter.site,
@@ -151,18 +151,19 @@ export async function checkSlot(
 	const day = await adapter.searchSlots(page, dayQuery);
 	const alternatives =
 		day.kind === "slots" ? slotsWithin(day.slots, dayQuery) : [];
-	const times = alternatives.map((other) => localParts(other.startsAt)?.time);
+	const words = errandWords(locale);
+	const times = alternatives.map(
+		(other) => localParts(other.startsAt)?.time ?? other.startsAt,
+	);
 	const others =
-		times.length === 0
-			? "同じ日に空いている枠は無い"
-			: `空いている枠: ${times.join("、")}`;
+		times.length === 0 ? words.noOtherSlots : words.otherSlots(times);
 	const { date, time } = parts;
-	const was = expected?.seatType ?? "指定なし";
-	const now = slot?.seatType ?? "指定なし";
+	const was = expected?.seatType ?? words.noSeatType;
+	const now = slot?.seatType ?? words.noSeatType;
 	const change =
 		slot === undefined
-			? `${date} ${time} の ${details.partySize} 名の枠が空いていない（${others}）`
-			: `${time} の枠の席が「${was}」から「${now}」に変わった（${others}）`;
+			? words.slotNotOpen(date, time, details.partySize, others)
+			: words.seatChanged(time, was, now, others);
 	return { kind: "changed", change, alternatives };
 }
 
@@ -177,13 +178,16 @@ export interface SearchDeps {
  * closes the browser. Nothing is stored.
  *
  * @returns The open slots by start; `handoff` (`unsupported_site`) when no adapter matches `query.storeUrl`;
- *   `failed` when `query` is malformed, no browser starts or the site does not behave as the adapter expects.
+ *   `failed`, with its `reason` in `locale`, when `query` is malformed, no browser starts or the site does not
+ *   behave as the adapter expects.
  */
 export async function searchSlots(
 	query: SlotQuery,
 	deps: SearchDeps,
+	locale: ErrandLocale = DEFAULT_LOCALE,
 ): Promise<SearchSlotsResult> {
-	const invalid = invalidQuery(query);
+	const words = errandWords(locale);
+	const invalid = invalidQuery(query, locale);
 	if (invalid !== null) {
 		return {
 			kind: "failed",
@@ -210,7 +214,7 @@ export async function searchSlots(
 		console.error("errand: no browser to search slots", error);
 		return {
 			kind: "failed",
-			reason: `ブラウザを起動できなかった: ${describeError(error)}`,
+			reason: words.launchFailed(describeError(error, locale)),
 			booking: null,
 			screenshot: null,
 		};
@@ -232,7 +236,7 @@ export async function searchSlots(
 		console.error(`errand: searching ${query.storeUrl} failed`, error);
 		return {
 			kind: "failed",
-			reason: `空きを調べられなかった: ${describeError(error)}`,
+			reason: words.searchFailed(describeError(error, locale)),
 			booking: null,
 			screenshot: await captureQuietly(session.page),
 		};

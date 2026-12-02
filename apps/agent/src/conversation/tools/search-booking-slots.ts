@@ -139,13 +139,16 @@ export function searchBookingSlotsTool(deps: {
 			}
 			let result: SearchSlotsResult;
 			try {
-				result = await deps.errand.searchSlots({
-					site,
-					storeUrl: storeUrl.toString(),
-					date,
-					timeRange: { from, to },
-					partySize,
-				});
+				result = await deps.errand.searchSlots(
+					{
+						site,
+						storeUrl: storeUrl.toString(),
+						date,
+						timeRange: { from, to },
+						partySize,
+					},
+					locale,
+				);
 			} catch (error) {
 				console.error(`searching the slots of ${storeUrl} failed`, error);
 				throw new ToolError(words.searchUnreachable);

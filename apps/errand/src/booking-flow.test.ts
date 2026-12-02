@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	BookingFlow,
-	CODE_EXPIRED_REASON,
 	CODE_WAIT_MS,
 	CONFIRMING_WATCHDOG_MS,
 } from "./booking-flow";
@@ -15,8 +14,11 @@ import {
 	RESERVATION_URL,
 	slotAt,
 } from "./fakes.test-helper";
+import { SiteChangedError } from "./sites/tablecheck";
 import type { SiteSubmitResult } from "./sites/types";
 
+const CODE_EXPIRED_REASON =
+	"確認コードの期限切れ（20 分以内に入力されなかった）";
 const START = Date.parse("2026-12-01T09:00:00+09:00");
 const ID = "booking-1";
 const BOOKED: SiteSubmitResult = {
@@ -645,6 +647,152 @@ describe("cancel", () => {
 		expect(result).toMatchObject({
 			kind: "unchanged",
 			booking: { status: "cancelled" },
+		});
+	});
+});
+
+describe("locale", () => {
+	/** Prepares {@link ID} in English and confirms it up to the code page. */
+	async function awaitingCodeInEnglish() {
+		adapter.submit.mockResolvedValueOnce({
+			kind: "needs_code",
+			channel: "sms",
+			destination: "090-****-0000",
+			screenshot: PNG,
+		});
+		const booking = flow();
+		expect((await booking.prepare(ID, DETAILS, "en")).kind).toBe("ok");
+		expect((await booking.confirm()).kind).toBe("needs_code");
+		return booking;
+	}
+
+	it("writes a failed preparation in the caller's language", async () => {
+		browsers.failLaunch = true;
+
+		const result = await flow().prepare(ID, DETAILS, "en");
+
+		expect(result).toMatchObject({
+			kind: "failed",
+			reason: "Could not start a browser: concurrency limit reached",
+			booking: {
+				status: "failed",
+				reason: "Could not start a browser: concurrency limit reached",
+			},
+		});
+	});
+
+	it("writes in Japanese as before when no language is passed", async () => {
+		browsers.failLaunch = true;
+
+		const result = await flow().prepare(ID, DETAILS);
+
+		expect(result).toMatchObject({
+			kind: "failed",
+			reason: "ブラウザを起動できなかった: concurrency limit reached",
+		});
+	});
+
+	it("writes a site's changed page in the caller's language", async () => {
+		adapter.fill.mockRejectedValueOnce(
+			new SiteChangedError("guestDetails", "requestsField"),
+		);
+
+		const result = await flow().prepare(ID, DETAILS, "en");
+
+		expect(result.kind === "failed" && result.reason).toBe(
+			"Could not fill in the booking page: The site's page has changed (step: entering the guest's details; not found: the requests field)",
+		);
+	});
+
+	it("writes a slot that is not open in the caller's language, keeping the site's seat types", async () => {
+		adapter.open = [slotAt("18:00"), slotAt("20:00", "個室")];
+
+		const result = await flow().prepare(ID, DETAILS, "en");
+
+		expect(result.kind === "slot_changed" && result.change).toBe(
+			"The 19:30 slot on 2026-12-24 for 2 people is not open (open slots: 18:00, 20:00)",
+		);
+	});
+
+	it("writes a slot that is not open in Japanese as before when no language is passed", async () => {
+		adapter.open = [slotAt("18:00"), slotAt("20:00", "個室")];
+
+		const result = await flow().prepare(ID, DETAILS);
+
+		expect(result.kind === "slot_changed" && result.change).toBe(
+			"2026-12-24 19:30 の 2 名の枠が空いていない（空いている枠: 18:00、20:00）",
+		);
+	});
+
+	it("writes a changed seat type in the booking's language when the confirmation names none", async () => {
+		const booking = flow();
+		await booking.prepare(ID, DETAILS, "en");
+		adapter.open = [slotAt("19:30", "テーブル")];
+
+		const result = await booking.confirm();
+
+		expect(result.kind === "slot_changed" && result.change).toBe(
+			'The seating of the 19:30 slot changed from "カウンター" to "テーブル" (open slots: 19:30)',
+		);
+	});
+
+	it("writes in the confirmation's language over the booking's", async () => {
+		const booking = await prepared();
+		adapter.open = [];
+
+		const result = await booking.confirm("en");
+
+		expect(result.kind === "slot_changed" && result.change).toBe(
+			"The 19:30 slot on 2026-12-24 for 2 people is not open (no other slots are open that day)",
+		);
+	});
+
+	it("expires a code at the alarm in the language the booking was prepared in", async () => {
+		await awaitingCodeInEnglish();
+		now = START + CODE_WAIT_MS;
+
+		await flow().alarm();
+
+		expect(store.record?.booking).toMatchObject({
+			status: "failed",
+			reason:
+				"The confirmation code expired (it was not entered within 20 minutes)",
+		});
+	});
+
+	it("expires a code in the language the code was sent in", async () => {
+		await awaitingCode();
+		now = START + CODE_WAIT_MS;
+
+		const result = await flow().submitCode("1234", "en");
+
+		expect(result).toMatchObject({
+			kind: "failed",
+			reason:
+				"The confirmation code expired (it was not entered within 20 minutes)",
+		});
+	});
+
+	it("takes a booking stored without a language as Japanese", async () => {
+		await awaitingCodeInEnglish();
+		const record = store.record;
+		if (record === null) throw new Error("no record");
+		delete record.locale;
+		now = START + CODE_WAIT_MS;
+
+		await flow().alarm();
+
+		expect(store.record?.booking.reason).toBe(CODE_EXPIRED_REASON);
+	});
+
+	it("writes a booking that is not found in the caller's language", async () => {
+		expect(await flow().cancel("en")).toMatchObject({
+			kind: "failed",
+			reason: "The booking was not found",
+		});
+		expect(await flow().cancel()).toMatchObject({
+			kind: "failed",
+			reason: "予約が見つからない",
 		});
 	});
 });

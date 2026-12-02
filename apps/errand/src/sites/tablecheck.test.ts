@@ -4,6 +4,7 @@ import type {
 	SlotQuery,
 } from "@agent/errand-contract";
 import { beforeEach, describe, expect, it } from "vitest";
+import { describeError } from "../capture";
 import { PNG } from "../fakes.test-helper";
 import {
 	ChoiceRequiredError,
@@ -417,10 +418,28 @@ describe("slotsFromOptions", () => {
 				[{ value: "x", label: "19:30", disabled: false }],
 				SLUG,
 				2,
-				"空き枠の取得",
+				"searchSlots",
 			),
 		).toThrow(
 			"サイトの画面が変わった（手順: 空き枠の取得、見つからない: 時間の選択肢の時刻（「19:30」））",
+		);
+	});
+
+	it("writes the changed page in English for an English caller, keeping the site's label", () => {
+		let thrown: unknown;
+		try {
+			slotsFromOptions(
+				[{ value: "x", label: "19:30", disabled: false }],
+				SLUG,
+				2,
+				"searchSlots",
+			);
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(describeError(thrown, "en")).toBe(
+			'The site\'s page has changed (step: reading the open slots; not found: the time of the time option "19:30")',
 		);
 	});
 });
@@ -500,10 +519,7 @@ describe("searchSlots", () => {
 		};
 
 		await expect(adapter.searchSlots(tab.asPage(), QUERY)).rejects.toThrow(
-			new SiteChangedError(
-				"店の予約ページを開く",
-				`${DATE} の日付（入力欄は「2026-12-25」）`,
-			),
+			`サイトの画面が変わった（手順: 店の予約ページを開く、見つからない: ${DATE} の日付（入力欄は「2026-12-25」））`,
 		);
 	});
 
@@ -530,7 +546,7 @@ describe("searchSlots", () => {
 		tab.onSelect.set(reserve.time, () => {});
 
 		await expect(adapter.searchSlots(tab.asPage(), QUERY)).rejects.toThrow(
-			new SiteChangedError("空き枠の取得", "空き状況の表示"),
+			new SiteChangedError("searchSlots", "availability"),
 		);
 	});
 
@@ -564,7 +580,7 @@ describe("searchSlots", () => {
 		tab.onGoto = () => tab.show({});
 
 		await expect(adapter.searchSlots(tab.asPage(), QUERY)).rejects.toThrow(
-			new SiteChangedError("店の予約ページを開く", "人数の選択欄"),
+			new SiteChangedError("openForm", "partySizeSelect"),
 		);
 	});
 });
@@ -599,7 +615,7 @@ describe("fill", () => {
 		};
 
 		await expect(adapter.fill(tab.asPage(), DETAILS)).rejects.toThrow(
-			new SiteChangedError("予約者情報の入力", "要望の入力欄"),
+			new SiteChangedError("guestDetails", "requestsField"),
 		);
 		expect(tab.clicks).toEqual([]);
 	});
@@ -714,7 +730,7 @@ describe("submit", () => {
 		tab.onClick.set(confirm.submit, () => tab.show({}));
 
 		await expect(adapter.submit(tab.asPage())).rejects.toThrow(
-			new SiteChangedError("予約の送信", "予約番号か確認コードの入力欄"),
+			new SiteChangedError("submit", "numberOrCodeField"),
 		);
 	});
 });

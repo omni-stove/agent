@@ -6,6 +6,7 @@ import type {
 	CompleteBookingResult,
 	ErrandFailed,
 	ErrandHandoff,
+	ErrandLocale,
 	ErrandUnchanged,
 	PngBytes,
 	PrepareBookingResult,
@@ -18,14 +19,10 @@ import {
 	closeRemoteQuietly,
 	describeError,
 } from "./capture";
+import { DEFAULT_LOCALE, errandWords } from "./messages";
 import { adapterFor } from "./sites/index";
 import type { SiteAdapter, SiteHandoff, SiteSubmitResult } from "./sites/types";
-import {
-	checkSlot,
-	HANDOFF_REASON_TEXT,
-	invalidDetails,
-	type SlotSnapshot,
-} from "./slots";
+import { checkSlot, invalidDetails, type SlotSnapshot } from "./slots";
 
 /**
  * How long a booking waits in `awaiting_code` for the code, and the keep-alive of the browser session held for it.
@@ -39,19 +36,14 @@ export const CODE_WAIT_MS = 20 * 60_000;
  */
 export const CONFIRMING_WATCHDOG_MS = 10 * 60_000;
 
-/** The `reason` of a booking whose code did not come within {@link CODE_WAIT_MS}. */
-export const CODE_EXPIRED_REASON =
-	"確認コードの期限切れ（20 分以内に入力されなかった）";
-
-const INTERRUPTED_REASON =
-	"確定の操作が途中で止まった。予約が通ったかはサイトか確認メールで確かめる必要がある";
-
-const SESSION_GONE_REASON =
-	"確認コードの画面を開いていたブラウザが閉じていた。予約ページからやり直す必要がある";
-
 /** What a `BookingObject` stores for its booking. */
 export interface BookingRecord {
 	booking: Booking;
+	/**
+	 * The language `prepareBooking` was called in: the one a call that names none, and the alarm, write in. Absent
+	 * on a booking stored before bookings kept their language; see {@link localeOf}.
+	 */
+	locale?: ErrandLocale;
 	/** The slot seen when the booking was prepared. `null` until then. */
 	slot: SlotSnapshot | null;
 	/**
@@ -109,18 +101,21 @@ export class BookingFlow {
 	 * Serves `prepareBooking`: makes booking `id`, checks on the site that the slot is open, fills in the form up to
 	 * the button that books, and closes the browser, so that the approval may take any time.
 	 *
+	 * @param locale The language of the result's texts, kept with the booking for later texts.
 	 * @returns `ok` with the `prepared` booking and the confirmation page; `slot_changed` with the booking left
 	 *   `prepared` when the slot is not open; `handoff` (no booking when the site is not supported) or `failed`.
 	 */
 	async prepare(
 		id: string,
 		details: BookingDetails,
+		locale: ErrandLocale = DEFAULT_LOCALE,
 	): Promise<PrepareBookingResult> {
+		const words = errandWords(locale);
 		const existing = await this.#deps.store.load();
 		if (existing !== null || this.#busy) {
-			return failed(`予約 ${id} は既に作られている`, existing?.booking ?? null);
+			return failed(words.alreadyPrepared(id), existing?.booking ?? null);
 		}
-		const invalid = invalidDetails(details);
+		const invalid = invalidDetails(details, locale);
 		if (invalid !== null) {
 			return failed(invalid, null);
 		}
@@ -143,6 +138,7 @@ export class BookingFlow {
 				confirmationNumber: null,
 				reason: null,
 			},
+			locale,
 			slot: null,
 			session: null,
 			reservationUrl: null,
@@ -154,11 +150,21 @@ export class BookingFlow {
 				session = await this.#deps.browsers.launch();
 			} catch (error) {
 				console.error(`errand: no browser to prepare ${id}`, error);
-				return await this.#fail(record, launchReason(error), null);
+				return await this.#fail(
+					record,
+					words.launchFailed(describeError(error, locale)),
+					null,
+				);
 			}
-			const check = await checkSlot(adapter, session.page, details, null);
+			const check = await checkSlot(
+				adapter,
+				session.page,
+				details,
+				null,
+				locale,
+			);
 			if (check.kind === "handoff") {
-				return await this.#handOff(record, adapter, check);
+				return await this.#handOff(record, adapter, check, locale);
 			}
 			if (check.kind === "changed") {
 				const screenshot = await capture(session.page);
@@ -173,7 +179,7 @@ export class BookingFlow {
 			}
 			const filled = await adapter.fill(session.page, details);
 			if (filled.kind === "handoff") {
-				return await this.#handOff(record, adapter, filled);
+				return await this.#handOff(record, adapter, filled, locale);
 			}
 			record.slot = {
 				startsAt: check.slot.startsAt,
@@ -189,7 +195,7 @@ export class BookingFlow {
 			console.error(`errand: preparing ${id} failed`, error);
 			return await this.#fail(
 				record,
-				`予約ページに入力できなかった: ${describeError(error)}`,
+				words.fillFailed(describeError(error, locale)),
 				await captureQuietly(session?.page),
 			);
 		} finally {
@@ -204,21 +210,24 @@ export class BookingFlow {
 	 *
 	 * When the site asks for a code, the browser is kept for {@link CODE_WAIT_MS} for {@link submitCode}.
 	 *
+	 * @param locale The language of the result's texts; the booking's ({@link localeOf}) when omitted.
 	 * @returns `ok` with the `booked` booking; `needs_code`; `slot_changed` without submitting, leaving the
 	 *   booking `prepared`; `unchanged` unless the booking is `prepared` and no other operation runs; `handoff`;
 	 *   `failed`.
 	 */
-	async confirm(): Promise<CompleteBookingResult> {
+	async confirm(locale?: ErrandLocale): Promise<CompleteBookingResult> {
 		const record = await this.#deps.store.load();
 		if (record === null) {
-			return notFound();
+			return notFound(locale);
 		}
 		if (this.#busy || record.booking.status !== "prepared") {
 			return unchanged(record);
 		}
+		const language = locale ?? localeOf(record);
+		const words = errandWords(language);
 		const adapter = this.#adapterOf(record);
 		if (adapter === null) {
-			return await this.#fail(record, UNSUPPORTED_REASON, null);
+			return await this.#fail(record, lostAdapterReason(language), null);
 		}
 
 		this.#busy = true;
@@ -234,12 +243,22 @@ export class BookingFlow {
 				});
 			} catch (error) {
 				console.error(`errand: no browser to confirm ${id}`, error);
-				return await this.#fail(record, launchReason(error), null);
+				return await this.#fail(
+					record,
+					words.launchFailed(describeError(error, language)),
+					null,
+				);
 			}
 			const { page } = session;
-			const check = await checkSlot(adapter, page, details, record.slot);
+			const check = await checkSlot(
+				adapter,
+				page,
+				details,
+				record.slot,
+				language,
+			);
 			if (check.kind === "handoff") {
-				return await this.#handOff(record, adapter, check);
+				return await this.#handOff(record, adapter, check, language);
 			}
 			if (check.kind === "changed") {
 				const screenshot = await capture(page);
@@ -254,20 +273,25 @@ export class BookingFlow {
 			}
 			const filled = await adapter.fill(page, details);
 			if (filled.kind === "handoff") {
-				return await this.#handOff(record, adapter, filled);
+				return await this.#handOff(record, adapter, filled, language);
 			}
 			submitted = true;
 			const outcome = await adapter.submit(page);
-			const result = await this.#settle(record, adapter, session, outcome);
+			const result = await this.#settle(
+				record,
+				adapter,
+				session,
+				outcome,
+				language,
+			);
 			keep = result.kind === "needs_code";
 			return result;
 		} catch (error) {
 			console.error(`errand: confirming ${id} failed`, error);
+			const detail = describeError(error, language);
 			return await this.#fail(
 				record,
-				submitted
-					? unsureReason(error)
-					: `予約ページを操作できなかった: ${describeError(error)}`,
+				submitted ? words.unsure(detail) : words.operateFailed(detail),
 				await captureQuietly(session?.page),
 			);
 		} finally {
@@ -284,25 +308,31 @@ export class BookingFlow {
 	 * Serves `submitCode`: reattaches to the browser kept at `needs_code`, enters `code` and reads what the site
 	 * answers. Past {@link CODE_WAIT_MS} the booking fails as expired instead.
 	 *
+	 * @param locale The language of the result's texts; the booking's ({@link localeOf}) when omitted.
 	 * @returns `ok` with the `booked` booking; `needs_code` again for a wrong code; `unchanged` unless the booking is
 	 *   `awaiting_code` and no other operation runs; `handoff`; `failed`.
 	 */
-	async submitCode(code: string): Promise<CompleteBookingResult> {
+	async submitCode(
+		code: string,
+		locale?: ErrandLocale,
+	): Promise<CompleteBookingResult> {
 		const record = await this.#deps.store.load();
 		if (record === null) {
-			return notFound();
+			return notFound(locale);
 		}
 		if (this.#busy || record.booking.status !== "awaiting_code") {
 			return unchanged(record);
 		}
+		const language = locale ?? localeOf(record);
+		const words = errandWords(language);
 		const held = record.session;
 		if (held === null || this.#deps.now() >= held.expiresAt) {
-			return await this.#expire(record);
+			return await this.#expire(record, language);
 		}
 		const adapter = this.#adapterOf(record);
 		if (adapter === null) {
 			await closeRemoteQuietly(this.#deps.browsers, held.id);
-			return await this.#fail(record, UNSUPPORTED_REASON, null);
+			return await this.#fail(record, lostAdapterReason(language), null);
 		}
 
 		this.#busy = true;
@@ -315,17 +345,23 @@ export class BookingFlow {
 				session = await this.#deps.browsers.connect(held.id);
 			} catch (error) {
 				console.error(`errand: ${held.id} for ${id} has gone`, error);
-				return await this.#fail(record, SESSION_GONE_REASON, null);
+				return await this.#fail(record, words.sessionGone, null);
 			}
 			const outcome = await adapter.enterCode(session.page, code.trim());
-			const result = await this.#settle(record, adapter, session, outcome);
+			const result = await this.#settle(
+				record,
+				adapter,
+				session,
+				outcome,
+				language,
+			);
 			keep = result.kind === "needs_code";
 			return result;
 		} catch (error) {
 			console.error(`errand: entering the code for ${id} failed`, error);
 			return await this.#fail(
 				record,
-				unsureReason(error),
+				words.unsure(describeError(error, language)),
 				await captureQuietly(session?.page),
 			);
 		} finally {
@@ -342,13 +378,14 @@ export class BookingFlow {
 	 * Serves `cancelBooking`. A `prepared` booking is dropped and an `awaiting_code` one has its kept browser closed,
 	 * neither touching the site; a `booked` one is cancelled on the site, staying `booked` if that fails.
 	 *
+	 * @param locale The language of the result's texts; the booking's ({@link localeOf}) when omitted.
 	 * @returns `ok` with the `cancelled` booking; `unchanged` while another operation runs or once the booking has
 	 *   ended; `handoff` when the site needs a person to cancel; `failed`.
 	 */
-	async cancel(): Promise<CancelBookingResult> {
+	async cancel(locale?: ErrandLocale): Promise<CancelBookingResult> {
 		const record = await this.#deps.store.load();
 		if (record === null) {
-			return notFound();
+			return notFound(locale);
 		}
 		if (this.#busy) {
 			return unchanged(record);
@@ -370,7 +407,7 @@ export class BookingFlow {
 				}
 				return { kind: "ok", booking: record.booking, screenshot: null };
 			case "booked":
-				return await this.#cancelBooked(record);
+				return await this.#cancelBooked(record, locale ?? localeOf(record));
 			default:
 				return unchanged(record);
 		}
@@ -378,7 +415,8 @@ export class BookingFlow {
 
 	/**
 	 * Runs when the alarm fires: fails a booking whose code did not come in time, closing its kept browser, and a
-	 * booking left `confirming` by an operation that is no longer running.
+	 * booking left `confirming` by an operation that is no longer running. Their `reason` is in the booking's
+	 * language.
 	 */
 	async alarm(): Promise<void> {
 		const record = await this.#deps.store.load();
@@ -395,7 +433,7 @@ export class BookingFlow {
 		}
 		if (status === "awaiting_code") {
 			if (record.session === null || now >= record.session.expiresAt) {
-				await this.#expire(record);
+				await this.#expire(record, localeOf(record));
 			} else {
 				await this.#deps.store.setAlarm(record.session.expiresAt);
 			}
@@ -406,14 +444,22 @@ export class BookingFlow {
 			if (record.session !== null) {
 				await closeRemoteQuietly(this.#deps.browsers, record.session.id);
 			}
-			await this.#fail(record, INTERRUPTED_REASON, null);
+			await this.#fail(
+				record,
+				errandWords(localeOf(record)).interrupted,
+				null,
+			);
 		}
 	}
 
-	async #cancelBooked(record: BookingRecord): Promise<CancelBookingResult> {
+	async #cancelBooked(
+		record: BookingRecord,
+		locale: ErrandLocale,
+	): Promise<CancelBookingResult> {
+		const words = errandWords(locale);
 		const adapter = this.#adapterOf(record);
 		if (adapter === null) {
-			return failed(UNSUPPORTED_REASON, record.booking);
+			return failed(lostAdapterReason(locale), record.booking);
 		}
 		this.#busy = true;
 		const { id } = record.booking;
@@ -423,7 +469,10 @@ export class BookingFlow {
 				session = await this.#deps.browsers.launch();
 			} catch (error) {
 				console.error(`errand: no browser to cancel ${id}`, error);
-				return failed(launchReason(error), record.booking);
+				return failed(
+					words.launchFailed(describeError(error, locale)),
+					record.booking,
+				);
 			}
 			const outcome = await adapter.cancel(
 				session.page,
@@ -449,7 +498,7 @@ export class BookingFlow {
 		} catch (error) {
 			console.error(`errand: cancelling ${id} failed`, error);
 			return failed(
-				`予約を取り消せなかった（予約は残っている）: ${describeError(error)}`,
+				words.cancelFailed(describeError(error, locale)),
 				record.booking,
 				await captureQuietly(session?.page),
 			);
@@ -465,6 +514,7 @@ export class BookingFlow {
 		adapter: SiteAdapter,
 		session: BrowserSession,
 		outcome: SiteSubmitResult,
+		locale: ErrandLocale,
 	): Promise<CompleteBookingResult> {
 		switch (outcome.kind) {
 			case "booked":
@@ -494,25 +544,29 @@ export class BookingFlow {
 					screenshot: outcome.screenshot,
 				};
 			case "handoff":
-				return await this.#handOff(record, adapter, outcome);
+				return await this.#handOff(record, adapter, outcome, locale);
 		}
 	}
 
-	async #expire(record: BookingRecord): Promise<ErrandFailed> {
+	async #expire(
+		record: BookingRecord,
+		locale: ErrandLocale,
+	): Promise<ErrandFailed> {
 		if (record.session !== null) {
 			await closeRemoteQuietly(this.#deps.browsers, record.session.id);
 		}
-		return await this.#fail(record, CODE_EXPIRED_REASON, null);
+		return await this.#fail(record, errandWords(locale).codeExpired, null);
 	}
 
 	async #handOff(
 		record: BookingRecord,
 		adapter: SiteAdapter,
 		handoff: SiteHandoff,
+		locale: ErrandLocale,
 	): Promise<ErrandHandoff> {
 		record.booking = {
 			...record.booking,
-			reason: HANDOFF_REASON_TEXT[handoff.reason],
+			reason: errandWords(locale).handoffReason[handoff.reason],
 		};
 		record.session = null;
 		await this.#moveTo(record, "handed_off");
@@ -571,7 +625,14 @@ export class BookingFlow {
  * The `reason` for a booking whose site lost its adapter after it was prepared, i.e. the adapter was removed in a
  * deploy while the booking was open.
  */
-const UNSUPPORTED_REASON = HANDOFF_REASON_TEXT.unsupported_site;
+function lostAdapterReason(locale: ErrandLocale): string {
+	return errandWords(locale).handoffReason.unsupported_site;
+}
+
+/** The language `record`'s booking was prepared in; {@link DEFAULT_LOCALE} for one stored without it. */
+export function localeOf(record: BookingRecord): ErrandLocale {
+	return record.locale ?? DEFAULT_LOCALE;
+}
 
 function failed(
 	reason: string,
@@ -581,19 +642,10 @@ function failed(
 	return { kind: "failed", reason, booking, screenshot };
 }
 
-function notFound(): ErrandFailed {
-	return failed("予約が見つからない", null);
+function notFound(locale: ErrandLocale | undefined): ErrandFailed {
+	return failed(errandWords(locale ?? DEFAULT_LOCALE).notFound, null);
 }
 
 function unchanged(record: BookingRecord): ErrandUnchanged {
 	return { kind: "unchanged", booking: record.booking };
-}
-
-function launchReason(error: unknown): string {
-	return `ブラウザを起動できなかった: ${describeError(error)}`;
-}
-
-/** The `reason` for a failure after the button that books was pressed, when the site may have booked anyway. */
-function unsureReason(error: unknown): string {
-	return `確定の操作の途中で失敗した。予約が通ったかはサイトか確認メールで確かめる必要がある: ${describeError(error)}`;
 }

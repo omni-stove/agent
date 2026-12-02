@@ -503,15 +503,18 @@ describe("予約: 依頼から確定・報告まで", () => {
 				"cancel_booking",
 			]),
 		);
-		expect(t.errand.prepareBooking).toHaveBeenCalledExactlyOnceWith({
-			storeUrl: STORE_URL,
-			startsAt: "2026-12-24T19:30:00+09:00",
-			partySize: 2,
-			name: "山田 花子",
-			phone: "090-1234-5678",
-			email: "alice@example.com",
-			requests: null,
-		});
+		expect(t.errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(
+			{
+				storeUrl: STORE_URL,
+				startsAt: "2026-12-24T19:30:00+09:00",
+				partySize: 2,
+				name: "山田 花子",
+				phone: "090-1234-5678",
+				email: "alice@example.com",
+				requests: null,
+			},
+			"ja",
+		);
 		expect(t.errand.confirmBooking).not.toHaveBeenCalled();
 		expect(texts(t.slack.outbound)).toEqual([
 			"予約ページに入力し、送信の手前で止めました。カードの内容でよければ「予約する」を押してください（押せるのは依頼した人だけです）。まだ予約は確定していません",
@@ -544,7 +547,10 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(t.errand.confirmBooking).not.toHaveBeenCalled();
 
 		await t.press(ALICE, cardId, "予約する");
-		expect(t.errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(t.errand.confirmBooking).toHaveBeenCalledExactlyOnceWith(
+			"bk-1",
+			"ja",
+		);
 		expect(t.mailbox.findBookingConfirmation).toHaveBeenCalledOnce();
 		const [, mailQuery] = t.mailbox.findBookingConfirmation.mock.calls[0] ?? [];
 		expect(mailQuery).toMatchObject({
@@ -649,6 +655,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(t.errand.submitCode).toHaveBeenCalledExactlyOnceWith(
 			"bk-1",
 			"123456",
+			"ja",
 		);
 		expect(postedCards(t.slack.outbound)).toHaveLength(1);
 		const booked = cardText(shown(t.slack.outbound, cardId).card);
@@ -683,9 +690,10 @@ describe("予約: 依頼から確定・報告まで", () => {
 		const cardId = await requested(t);
 		await t.press(ALICE, cardId, "予約する");
 
-		expect(t.errand.cancelBooking).toHaveBeenCalledWith("bk-1");
+		expect(t.errand.cancelBooking).toHaveBeenCalledWith("bk-1", "ja");
 		expect(t.errand.prepareBooking).toHaveBeenLastCalledWith(
 			expect.objectContaining({ startsAt: "2026-12-24T20:00:00+09:00" }),
+			"ja",
 		);
 		const redrawn = shown(t.slack.outbound, cardId).card;
 		expect(cardText(redrawn)).toContain("19:30 の枠が埋まりました");
@@ -704,7 +712,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(texts(t.slack.outbound)).toHaveLength(1);
 
 		await t.press(ALICE, cardId, "予約する");
-		expect(t.errand.confirmBooking).toHaveBeenLastCalledWith("bk-2");
+		expect(t.errand.confirmBooking).toHaveBeenLastCalledWith("bk-2", "ja");
 		expect(cardText(shown(t.slack.outbound, cardId).card)).toContain(
 			"予約番号: R-123456",
 		);
@@ -762,7 +770,10 @@ describe("予約: 依頼から確定・報告まで", () => {
 		);
 		await t.say(ALICE, "やっぱりキャンセルして");
 
-		expect(t.errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(t.errand.cancelBooking).toHaveBeenCalledExactlyOnceWith(
+			"bk-1",
+			"ja",
+		);
 		expect(t.calendarEvents.deleteEvent).toHaveBeenCalledWith(
 			{ platform: "slack", userId: ALICE },
 			"evt1",

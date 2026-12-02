@@ -4,6 +4,7 @@ import type {
 	BookingDetails,
 	CancelBookingResult,
 	CompleteBookingResult,
+	ErrandLocale,
 	PrepareBookingResult,
 } from "@agent/errand-contract";
 import { BookingFlow, type BookingRecord } from "./booking-flow";
@@ -37,24 +38,31 @@ export class BookingObject extends DurableObject<CloudflareBindings> {
 		});
 	}
 
-	/** Makes this object's booking as `id`. See {@link BookingFlow.prepare}. */
-	prepare(id: string, details: BookingDetails): Promise<PrepareBookingResult> {
-		return this.#flow.prepare(id, details);
+	/** Makes this object's booking as `id`, in `locale`. See {@link BookingFlow.prepare}. */
+	prepare(
+		id: string,
+		details: BookingDetails,
+		locale: ErrandLocale,
+	): Promise<PrepareBookingResult> {
+		return this.#flow.prepare(id, details, locale);
 	}
 
 	/** See {@link BookingFlow.confirm}. */
-	confirm(): Promise<CompleteBookingResult> {
-		return this.#flow.confirm();
+	confirm(locale?: ErrandLocale): Promise<CompleteBookingResult> {
+		return this.#flow.confirm(locale);
 	}
 
 	/** See {@link BookingFlow.submitCode}. */
-	submitCode(code: string): Promise<CompleteBookingResult> {
-		return this.#flow.submitCode(code);
+	submitCode(
+		code: string,
+		locale?: ErrandLocale,
+	): Promise<CompleteBookingResult> {
+		return this.#flow.submitCode(code, locale);
 	}
 
 	/** See {@link BookingFlow.cancel}. */
-	cancel(): Promise<CancelBookingResult> {
-		return this.#flow.cancel();
+	cancel(locale?: ErrandLocale): Promise<CancelBookingResult> {
+		return this.#flow.cancel(locale);
 	}
 
 	/** The booking, or `null` if it was never prepared. */

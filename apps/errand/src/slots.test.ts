@@ -67,16 +67,57 @@ describe("localParts", () => {
 describe("invalidDetails", () => {
 	it("rejects a party size that is not a positive integer", () => {
 		expect(
-			invalidDetails({
-				storeUrl: STORE_URL,
-				startsAt: "2026-12-24T19:30:00+09:00",
-				partySize: 0,
-				name: "山田 太郎",
-				phone: "090-0000-0000",
-				email: "taro@example.com",
-				requests: null,
-			}),
+			invalidDetails(
+				{
+					storeUrl: STORE_URL,
+					startsAt: "2026-12-24T19:30:00+09:00",
+					partySize: 0,
+					name: "山田 太郎",
+					phone: "090-0000-0000",
+					email: "taro@example.com",
+					requests: null,
+				},
+				"ja",
+			),
 		).toContain("人数");
+	});
+});
+
+describe("searchSlots in a language", () => {
+	it("writes a failure in Japanese as before when no language is passed", async () => {
+		adapter.searchSlots.mockRejectedValueOnce(new Error("no calendar"));
+
+		const result = await search();
+
+		expect(result.kind === "failed" && result.reason).toBe(
+			"空きを調べられなかった: no calendar",
+		);
+	});
+
+	it("writes a failure in the caller's language", async () => {
+		adapter.searchSlots.mockRejectedValueOnce(new Error("no calendar"));
+
+		const result = await searchSlots(
+			QUERY,
+			{ browsers, adapters: [adapter] },
+			"en",
+		);
+
+		expect(result.kind === "failed" && result.reason).toBe(
+			"Could not look up open slots: no calendar",
+		);
+	});
+
+	it("writes a malformed query in the caller's language", async () => {
+		const result = await searchSlots(
+			{ ...QUERY, timeRange: { from: "21:00", to: "18:00" } },
+			{ browsers, adapters: [adapter] },
+			"en",
+		);
+
+		expect(result.kind === "failed" && result.reason).toBe(
+			"The time range starts at 21:00, after it ends at 18:00",
+		);
 	});
 });
 
