@@ -43,12 +43,14 @@ export interface DisabledTools {
 /**
  * Reads the `DISABLED_TOOLS` env var for the conversations on one platform. Entries are separated by commas,
  * with spaces around them and empty entries ignored: a group name of {@link TOOL_GROUPS} turns the group off on
- * every platform, and `<platform>:<group>` (e.g. `discord:bookings`) turns it off on that platform alone. Unset
- * or empty turns nothing off.
+ * every platform, and `<platform>:<group>` (e.g. `discord:bookings`) turns it off on that platform alone. An entry
+ * whose platform is not one the agent talks on but whose group is known turns the group off on every platform and
+ * is also reported as unknown; an entry whose group is not known is ignored and reported. Unset or empty turns
+ * nothing off.
  *
  * @param value The env var's value.
  * @param platform The platform of the conversation, or `null` if it is not known, in which case only the
- *   entries without a platform apply.
+ *   entries without a platform or with an unknown platform apply.
  * @returns The groups turned off on `platform`, and the entries that name no group or no known platform.
  */
 export function parseDisabledTools(
@@ -69,12 +71,16 @@ export function parseDisabledTools(
 				: parsePlatform(trimmed.slice(0, separator).trim());
 		const name =
 			separator === -1 ? trimmed : trimmed.slice(separator + 1).trim();
-		if (
-			!Object.hasOwn(TOOL_GROUPS, name) ||
-			(separator !== -1 && scope === null)
-		) {
+		if (!Object.hasOwn(TOOL_GROUPS, name)) {
 			unknown.push(trimmed);
-		} else if (scope === null || scope === platform) {
+			continue;
+		}
+		if (separator !== -1 && scope === null) {
+			// A misspelt platform turns the group off everywhere rather than nowhere, so that a tool meant to be
+			// off is not left on.
+			unknown.push(trimmed);
+		}
+		if (scope === null || scope === platform) {
 			groups.add(name as ToolGroup);
 		}
 	}

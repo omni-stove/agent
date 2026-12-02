@@ -41,13 +41,23 @@ describe("parseDisabledTools", () => {
 		});
 	});
 
-	it("知らないプラットフォームや知らないグループを付けた項目は、どのプラットフォームでも unknown に分ける", () => {
+	it("知らないグループを付けた項目は、どのプラットフォームでも無視して unknown に分ける", () => {
 		expect(
-			parseDisabledTools("line:bookings,slack:search_hotels,:hotels", "slack"),
+			parseDisabledTools("slack:search_hotels,discrod:toString", "slack"),
 		).toEqual({
 			groups: new Set(),
-			unknown: ["line:bookings", "slack:search_hotels", ":hotels"],
+			unknown: ["slack:search_hotels", "discrod:toString"],
 		});
+	});
+
+	it("知らないプラットフォームに知っているグループを付けた項目は、全プラットフォームで無効にして unknown にも入れる", () => {
+		const value = "discrod:bookings,line:hotels,:web";
+		for (const platform of ["slack", "discord", null] as const) {
+			expect(parseDisabledTools(value, platform)).toEqual({
+				groups: new Set(["bookings", "hotels", "web"]),
+				unknown: ["discrod:bookings", "line:hotels", ":web"],
+			});
+		}
 	});
 });
 
