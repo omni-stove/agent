@@ -6,11 +6,10 @@ import type {
 import { type BookingPost, HANDOFF_REASON_TEXT } from "../../bookings/card";
 import type { BookingScreenshots } from "../../bookings/desk";
 import type { BookingStore } from "../../bookings/store";
-import type { ChatUser, ConversationTool, UserRegistry } from "../../types";
+import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
 	requirePartySize,
-	requireRegistered,
 	requireStoreUrl,
 	requireText,
 } from "./booking-input";
@@ -72,7 +71,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[0-9()\- ]+$/;
 
 /**
- * Builds the conversation tool `prepare_booking`, with which a registered user has errand fill in a venue's
+ * Builds the conversation tool `prepare_booking`, with which a user has errand fill in a venue's
  * booking page with `BookingDetails` and stop before the site's final button. The booking is recorded in the
  * thread awaiting approval, and its card is returned in `posts`; it is booked only when the requester presses
  * 「予約する」 on that card (`BookingDesk.press`), never by this tool nor by the model.
@@ -86,7 +85,6 @@ const PHONE = /^\+?[0-9()\- ]+$/;
  *   `crypto.randomUUID`.
  */
 export function prepareBookingTool(deps: {
-	users: UserRegistry;
 	errand: Pick<ErrandService, "prepareBooking" | "cancelBooking">;
 	store: Pick<BookingStore, "create" | "recordHandoff">;
 	screenshots: BookingScreenshots;
@@ -167,7 +165,6 @@ export function prepareBookingTool(deps: {
 				typeof input.requests === "string" && input.requests.trim() !== ""
 					? input.requests.trim()
 					: null;
-			await requireRegistered(deps.users, context.user);
 			const email = await bookingEmail(
 				deps.googleAccounts,
 				context.user,

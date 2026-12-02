@@ -1,13 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import {
 	DocumentWriteError,
 	type GoogleFileWriter,
 } from "../../documents/types";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
-import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import {
 	createGoogleDocTool,
@@ -16,14 +13,8 @@ import {
 } from "./create-google-file";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
-const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 
 function setup() {
-	const { db, sqlite } = fakeD1();
-	registerUsersIn(sqlite, [
-		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
-	]);
-	const users = new D1UserRegistry({ db });
 	const writer = {
 		createDocument: vi.fn(async (input: { title: string }) => ({
 			title: input.title,
@@ -38,7 +29,7 @@ function setup() {
 			url: "https://docs.google.com/presentation/d/PRES1/edit",
 		})),
 	} satisfies GoogleFileWriter;
-	const deps = { writer, users };
+	const deps = { writer };
 	const context = (user = alice) =>
 		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
 	return {
@@ -242,26 +233,6 @@ describe("create_google_slides", () => {
 });
 
 describe("create_google_* の失敗", () => {
-	it("未登録の利用者は断り、ファイルを作らない", async () => {
-		const { doc, sheet, slides, writer, context } = setup();
-
-		const ctx = context(mallory);
-		const runs = [
-			() => doc.run({ title: "a", markdown: "b" }, ctx),
-			() => sheet.run({ title: "a", sheets: [{ title: "s", rows: [] }] }, ctx),
-			() => slides.run({ title: "a", slides: [{ title: "s", body: "" }] }, ctx),
-		];
-
-		for (const run of runs) {
-			const creating = run();
-			await expect(creating).rejects.toThrow(ToolError);
-			await expect(creating).rejects.toThrow(NOT_REGISTERED_REASON);
-		}
-		expect(writer.createDocument).not.toHaveBeenCalled();
-		expect(writer.createSpreadsheet).not.toHaveBeenCalled();
-		expect(writer.createPresentation).not.toHaveBeenCalled();
-	});
-
 	it("writer の DocumentWriteError はそのまま返す", async () => {
 		const { doc, writer, context } = setup();
 		const failure = new DocumentWriteError(

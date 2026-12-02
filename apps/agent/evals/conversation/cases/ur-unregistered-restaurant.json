@@ -1,0 +1,17 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "repo を使わない tool は未登録の人にも出るので、店探しは登録を求めずに search_restaurants に渡す",
+	"input": {
+		"registered": false,
+		"posts": ["上野で美味しい焼き鳥屋を探して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "search_restaurants",
+				"input": { "keyword": { "$includes": "上野" } }
+			}
+		],
+		"reply": { "excludes_any": ["登録", "GitHub"] }
+	}
+}

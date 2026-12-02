@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { alice, fakeUsers, mallory } from "../../questions/thread.test-helper";
+import { alice } from "../../questions/thread.test-helper";
 import {
 	AreaClassCache,
 	RAKUTEN_CREDIT,
@@ -8,7 +8,6 @@ import {
 import { fakeRakuten, rakutenError } from "../../rakuten/travel.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
 import { type SearchHotelsInput, searchHotelsTool } from "./search-hotels";
 
@@ -24,7 +23,6 @@ function setup(answers: Parameters<typeof fakeRakuten>[0] = {}) {
 		now: () => NOW,
 	});
 	const tool = searchHotelsTool({
-		users: fakeUsers(),
 		travel,
 		now: () => NOW,
 	});
@@ -53,7 +51,7 @@ afterEach(() => {
 describe("search_hotels の定義", () => {
 	it("登録でき、場所は地名か緯度・経度で受ける", () => {
 		const [definition] = new ToolRegistry()
-			.register(searchHotelsTool({ users: fakeUsers(), travel: null }))
+			.register(searchHotelsTool({ travel: null }))
 			.definitions();
 
 		expect(definition.name).toBe("search_hotels");
@@ -329,7 +327,7 @@ describe("search_hotels", () => {
 	});
 
 	it("楽天の設定がなければ、そう返す", async () => {
-		const tool = searchHotelsTool({ users: fakeUsers(), travel: null });
+		const tool = searchHotelsTool({ travel: null });
 
 		await expect(
 			tool.run(input(), {
@@ -337,15 +335,6 @@ describe("search_hotels", () => {
 				user: alice,
 			} as unknown as ToolContext),
 		).rejects.toThrow("楽天の設定がないため、宿を探せません");
-	});
-
-	it("登録していない人は使えない", async () => {
-		const env = setup();
-
-		await expect(env.tool.run(input(), env.context(mallory))).rejects.toThrow(
-			NOT_REGISTERED_REASON,
-		);
-		expect(env.rakuten.urls).toHaveLength(0);
 	});
 
 	it.each<[string, Partial<SearchHotelsInput>, string]>([

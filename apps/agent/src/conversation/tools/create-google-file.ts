@@ -1,6 +1,5 @@
 import type { CreatedDocument, GoogleFileWriter } from "../../documents/types";
-import type { ConversationTool, ToolContext, UserRegistry } from "../../types";
-import { checkRegistered } from "../../users/access";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
 /** The input of `create_google_doc`, as the model sends it. */
@@ -33,7 +32,6 @@ export interface CreateGoogleFileOutput {
 
 interface Deps {
 	writer: GoogleFileWriter;
-	users: UserRegistry;
 }
 
 const COMMON_DESCRIPTION = [
@@ -47,7 +45,7 @@ const TITLE_SCHEMA = {
 } as const;
 
 /**
- * Builds the conversation tool `create_google_doc`, with which a registered user has a Google Docs file
+ * Builds the conversation tool `create_google_doc`, with which a user has a Google Docs file
  * written from Markdown in their own Drive.
  */
 export function createGoogleDocTool(
@@ -79,7 +77,6 @@ export function createGoogleDocTool(
 			if (markdown.trim() === "") {
 				throw new ToolError("ドキュメントの中身が空です");
 			}
-			await requireRegistered(deps, context);
 			const created = await deps.writer.createDocument(
 				{ title, markdown },
 				context.user,
@@ -90,7 +87,7 @@ export function createGoogleDocTool(
 }
 
 /**
- * Builds the conversation tool `create_google_sheet`, with which a registered user has a Google Sheets file
+ * Builds the conversation tool `create_google_sheet`, with which a user has a Google Sheets file
  * with the given sheets and rows created in their own Drive.
  */
 export function createGoogleSheetTool(
@@ -135,7 +132,6 @@ export function createGoogleSheetTool(
 		async run(input, context) {
 			const title = requireTitle(input.title);
 			const sheets = parseSheets(input.sheets);
-			await requireRegistered(deps, context);
 			const created = await deps.writer.createSpreadsheet(
 				{ title, sheets },
 				context.user,
@@ -146,7 +142,7 @@ export function createGoogleSheetTool(
 }
 
 /**
- * Builds the conversation tool `create_google_slides`, with which a registered user has a Google Slides file
+ * Builds the conversation tool `create_google_slides`, with which a user has a Google Slides file
  * of title-and-body slides created in their own Drive.
  */
 export function createGoogleSlidesTool(
@@ -187,7 +183,6 @@ export function createGoogleSlidesTool(
 		async run(input, context) {
 			const title = requireTitle(input.title);
 			const slides = parseSlides(input.slides);
-			await requireRegistered(deps, context);
 			const created = await deps.writer.createPresentation(
 				{ title, slides },
 				context.user,
@@ -206,16 +201,6 @@ function output(
 		title: created.title,
 		url: created.url,
 	};
-}
-
-async function requireRegistered(
-	deps: Deps,
-	context: ToolContext,
-): Promise<void> {
-	const actor = await checkRegistered(deps.users, context.user);
-	if (!actor.ok) {
-		throw new ToolError(actor.reason);
-	}
 }
 
 function requireTitle(value: unknown): string {

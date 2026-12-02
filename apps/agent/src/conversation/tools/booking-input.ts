@@ -6,24 +6,12 @@ import type {
 	BookingStatus,
 	BookingStore,
 } from "../../bookings/store";
-import type { ChatUser, UserRegistry } from "../../types";
-import { checkRegistered } from "../../users/access";
+import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 
 const SITES: readonly { host: RegExp; site: ErrandSite }[] = [
 	{ host: /(^|\.)tablecheck\.com$/, site: "tablecheck" },
 ];
-
-/** Refuses with a {@link ToolError} unless `user` is registered. */
-export async function requireRegistered(
-	users: UserRegistry,
-	user: ChatUser,
-): Promise<void> {
-	const actor = await checkRegistered(users, user);
-	if (!actor.ok) {
-		throw new ToolError(actor.reason);
-	}
-}
 
 /**
  * Returns `value` trimmed.

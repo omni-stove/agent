@@ -10,10 +10,9 @@ import {
 	type FreeeSession,
 	FreeeSessionError,
 } from "../../freee/credentials";
-import { alice, fakeUsers, mallory } from "../../questions/thread.test-helper";
+import { alice } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ThreadFile, ToolContext } from "../../types";
-import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
 import {
 	type CreateFreeeExpenseInput,
@@ -46,7 +45,6 @@ function setup(
 	const api = fakeFreee(options.answers);
 	const downloads: ThreadFile[] = [];
 	const tool = createFreeeExpenseTool({
-		users: fakeUsers(),
 		freee: options.freee ?? {
 			async session() {
 				return SESSION;
@@ -295,15 +293,6 @@ describe("create_freee_expense", () => {
 		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
 			"事業所のプランで経費精算が使えるか",
 		);
-	});
-
-	it("登録していない人は使えない", async () => {
-		const env = setup();
-
-		await expect(env.tool.run(input(), env.context(mallory))).rejects.toThrow(
-			NOT_REGISTERED_REASON,
-		);
-		expect(env.api.calls).toHaveLength(0);
 	});
 });
 

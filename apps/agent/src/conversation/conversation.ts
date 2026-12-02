@@ -170,11 +170,32 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = [
 	"cancel_booking",
 ];
 
-/** The tools offered to an unregistered user. */
-const UNREGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
-	"register_user",
-	"show_help",
-]);
+/**
+ * The tools offered only to a registered user: those that act on the channel's repository and its requests, write
+ * the user's GitHub login there or register someone else, and the account links, whose rows in D1 reference the
+ * registration.
+ */
+const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
+	"fetch_reference",
+	"list_references",
+	"remove_reference",
+	"replan",
+	"cancel_request",
+	"read_tree",
+	"retry",
+	"pause_reminders",
+	"hand_over_request",
+	"propose_plan",
+	"amend_issue",
+	"list_pull_requests",
+	"answer_question",
+	"answer_decision",
+	"unregister_user",
+	"link_channel",
+	"unlink_channel",
+	"connect_google",
+	"connect_freee",
+] satisfies ConversationToolName[]);
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
 const LINKING_TOOLS: readonly ConversationToolName[] = [
@@ -289,8 +310,8 @@ export interface ConversationTurn {
 	 */
 	history?: readonly HistoryEntry[];
 	/**
-	 * The files attached to the posts, oldest first. Those a registered user attached are read and shown to the model,
-	 * and the tools take them by number. None when absent.
+	 * The files attached to the posts, oldest first. They are read and shown to the model, and the tools take them
+	 * by number. None when absent.
 	 */
 	files?: readonly ThreadFile[];
 	/**
@@ -449,16 +470,15 @@ export interface ConversationDeps {
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
  *
- * An unregistered user is offered only {@link UNREGISTERED_TOOLS}, and their attached files are neither read nor
- * shown to the model; the model is told the reason `checkRegistered` gives for the rest.
- * For a registered user, who may do what is decided before the model runs, by offering only the allowed tools:
- * `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the thread's request follow its status
- * ({@link requestToolReasons}), `answer_question` needs the request to be waiting for answers and
- * `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that knows the Worker's origin. The model
- * is then told the reason to give. The document tools (`create_notion_page` and `create_google_*`) are offered
- * to every registered user; what a call still lacks (a Notion parent shared with the integration, a linked
- * Google account with `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book nothing,
- * and the booking tools, when
+ * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
+ * reason to give for the rest. {@link REGISTERED_TOOLS} need the user to be registered (the reason
+ * `checkRegistered` gives); `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the
+ * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
+ * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
+ * knows the Worker's origin. The document tools (`create_notion_page` and `create_google_*`) are offered to every
+ * user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
+ * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
+ * nothing, and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -522,10 +542,7 @@ export class Conversation {
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
 			const name = tool.name as ConversationToolName;
-			if (
-				hidden.has(name) ||
-				(!registered.ok && !UNREGISTERED_TOOLS.has(name))
-			) {
+			if (hidden.has(name) || (!registered.ok && REGISTERED_TOOLS.has(name))) {
 				return;
 			}
 			const model = deps.toolModels?.[tool.name as ConversationToolName];
@@ -648,49 +665,35 @@ export class Conversation {
 			offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
 			offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
 		}
-		offer(
-			createNotionPageTool({
-				writer: deps.documents.notion,
-				users: deps.users,
-			}),
-		);
-		const google = { writer: deps.documents.google, users: deps.users };
+		offer(createNotionPageTool({ writer: deps.documents.notion }));
+		const google = { writer: deps.documents.google };
 		offer(createGoogleDocTool(google));
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
 		if (bookingDeps !== undefined) {
-			const booking = { ...bookingDeps, users: deps.users };
 			offer(
 				searchBookingSlotsTool({
-					users: deps.users,
-					errand: booking.errand,
-					calendar: booking.slotCalendar,
+					errand: bookingDeps.errand,
+					calendar: bookingDeps.slotCalendar,
 				}),
 			);
-			offer(prepareBookingTool({ ...booking, now: deps.now }));
-			offer(submitBookingCodeTool(booking));
-			offer(cancelBookingTool(booking));
+			offer(prepareBookingTool({ ...bookingDeps, now: deps.now }));
+			offer(submitBookingCodeTool(bookingDeps));
+			offer(cancelBookingTool(bookingDeps));
 		}
 		offer(
 			createFreeeExpenseTool({
 				...deps.expenses,
 				files: deps.files,
-				users: deps.users,
 			}),
 		);
 		offer(
 			searchHotelsTool({
-				users: deps.users,
 				travel: deps.hotels,
 				now: deps.now,
 			}),
 		);
-		offer(
-			searchRestaurantsTool({
-				users: deps.users,
-				gourmet: deps.restaurants,
-			}),
-		);
+		offer(searchRestaurantsTool({ gourmet: deps.restaurants }));
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
 		}
@@ -704,7 +707,7 @@ export class Conversation {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
-			files: registered.ok ? (turn.files ?? []) : [],
+			files: turn.files ?? [],
 		};
 		const tools = registry.definitions();
 		const attachments =
