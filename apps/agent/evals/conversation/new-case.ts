@@ -1,8 +1,8 @@
 /**
  * Writes an empty case for the conversation eval: `make eval-case-conversation <name> [aspect]` creates
  * apps/agent/evals/conversation/cases/<name>.json with every field of a case, to fill in from a failure seen in
- * operation (see evals/README.md). `name` is lower-case letters, digits and hyphens; `aspect` one of
- * aspects.json, or left blank in the file when omitted. An existing file is never overwritten.
+ * operation. `name` is lower-case letters, digits and hyphens; `aspect` one of aspects.json, or left blank in the
+ * file when omitted. An existing file is never overwritten.
  *
  * Run with plain `node`: it imports nothing but Node's modules.
  */
@@ -53,7 +53,7 @@ function main(): number {
 	};
 	writeFileSync(path, `${JSON.stringify(template, null, "\t")}\n`);
 	console.log(
-		`${relative(process.cwd(), path)} を作りました。書き方は apps/agent/evals/README.md を見てください`,
+		`${relative(process.cwd(), path)} を作りました。何が起きたかと、本来どうすべきだったかを書いてください`,
 	);
 	return 0;
 }

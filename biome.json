@@ -12,8 +12,7 @@
 			"!apps/agent/worker-configuration.d.ts",
 			"!apps/errand/worker-configuration.d.ts",
 			"!apps/agent/src/planner/schemas",
-			"!apps/agent/src/results/schemas",
-			"!apps/agent/evals/README.md"
+			"!apps/agent/src/results/schemas"
 		]
 	},
 	"formatter": {

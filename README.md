@@ -1,8 +1,35 @@
 # agent
 
-Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま会話で進める agent。
+Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま会話で進める agent。スレッドで `@agent` に話しかけて使う。
 
-## 開発
+- [使い始める](#使い始める)
+- [開発の依頼](#開発の依頼) / [似た依頼がほかのスレッドにあるとき](#似た依頼がほかのスレッドにあるとき) / [スレッドでのやり取り](#スレッドでのやり取り) / [開発状況の確認](#開発状況の確認)
+- [ドキュメントの作成](#ドキュメントの作成) / [経費の申請](#経費の申請) / [店探し](#店探し) / [店の予約](#店の予約) / [宿の空室検索](#宿の空室検索)
+- [セットアップ](#セットアップ) / [手元で動かす](#手元で動かす) / [eval](#eval) / [運用指標](#運用指標)
+- 採らなかった案: [docs/design-decisions.md](docs/design-decisions.md)
+
+図の六角形（シーケンス図ではノート）は、agent から依頼者に渡り、本人が agent の外で行う作業。
+
+## 使い始める
+
+```mermaid
+flowchart TD
+    A["@agent に話しかける"] --> B{"使う機能"}
+    B -- "会話・店探し・予約・宿探し・<br/>ドキュメントの作成" --> C["登録なしで使える"]
+    B -- "開発の依頼・チャンネルの紐付け・<br/>Google や freee との連携" --> D{"登録済みか"}
+    D -- "まだ" --> E["GitHub の login を聞かれる"]
+    E --> F["@agent 登録 #lt;GitHub の login#gt;<br/>（登録済みの人はメンションで<br/>ほかの人も登録できる）"]
+    F --> G["使える"]
+    D -- "済み" --> G
+    G --> H{"repo に紐付いたチャンネルか"}
+    H -- "いいえ" --> I["@agent このチャンネルを<br/>owner/name に紐付けて"]
+    I --> J["channels.json を変える PR ができる"]
+    J --> K{{"PR を merge する"}}
+    K --> L["開発の依頼ができる"]
+    H -- "はい" --> L
+```
+
+## 開発の依頼
 
 ```mermaid
 flowchart TD
@@ -21,10 +48,13 @@ flowchart TD
     H --> J{"worker が判断に迷った /<br/>何も変更せずに終わった /<br/>CI の自動修正やコンフリクトの解消で直らなかった"}
     J --> K["判断カードが出る<br/>選択肢 / Issue を閉じる / 修正をやり直す / 手元で引き取る"]
     K -- "選ぶ・返信する" --> H
+    K -- "手元で引き取る" --> O{{"その Issue を手元で実装する"}}
     K -- "答えない" --> R2["リマインダーが届く"] --> K
-    I --> L["子 Issue がすべて閉じると<br/>「実装が終わりました」カード"]
-    L --> M["manual Issue の作業があれば済ませて<br/>「完了にする」を押す"]
-    M --> N["manual Issue と親 Issue が閉じ、<br/>「依頼が完了しました」"]
+    H --> P["PR の preview がデプロイされると<br/>URL と変わった画面の<br/>スクリーンショットをスレッドに出す"]
+    I --> L["子 Issue がすべて閉じると<br/>「実装が終わりました」カード<br/>（Sentry を紐付けていれば<br/>merge 前後のエラー数を添える）"]
+    L --> M{{"manual Issue の作業を済ませる"}}
+    M --> M2["「完了にする」を押す"]
+    M2 --> N["manual Issue と親 Issue が閉じ、<br/>「依頼が完了しました」"]
 ```
 
 ## 似た依頼がほかのスレッドにあるとき
@@ -68,6 +98,7 @@ sequenceDiagram
     A->>G: 決めたことを書き、worker を再開
     G-->>A: manual 以外がすべて閉じた
     A-->>U: 実装が終わりました。残りは #45 [完了にする]
+    Note over U: #45 の作業を済ませる
     U->>A: 完了にする
     A->>G: #45 と #42 を閉じる
     A-->>U: 依頼が完了しました
@@ -100,6 +131,44 @@ flowchart TD
     D --> E
 ```
 
+## 経費の申請
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant F as freee
+
+    U->>A: @agent これを経費に + 領収書の画像
+    opt freee と連携していない
+        A-->>U: 連携のリンク
+        Note over U: freee にログインして連携を許可する
+    end
+    opt 日付・金額・店が投稿にも領収書にも無い
+        A-->>U: 足りないものを聞く
+        U->>A: 答える
+    end
+    A->>F: 日付・金額・店・経費科目で経費申請の下書きを作る
+    A-->>U: 下書きのリンク
+    Note over U,F: freee で中身を確かめて申請する
+```
+
+## 店探し
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant H as ホットペッパーグルメ
+
+    U->>A: @agent 新宿で個室のある焼き鳥屋を探して
+    A->>H: 地名・ジャンル・条件で店を調べる
+    H-->>A: 合う店
+    A-->>U: 店名・ジャンル・予算・アクセスと店のページのリンク + ホットペッパーのクレジット表記
+    Note over U: 空席を確かめ、予約したい店の<br/>予約サイト（TableCheck など）のページを探す
+    U->>A: 予約ページのリンクを送る（→ 店の予約）
+```
+
 ## 店の予約
 
 ```mermaid
@@ -121,11 +190,16 @@ sequenceDiagram
         A->>E: 確定する
         alt 確定した
             E-->>A: 予約番号
-            A->>G: 確認メールを照合し、予定を入れる（権限が無ければ飛ばす）
-            A-->>U: カードを「予約しました」に書き換え、予約番号とカレンダーのリンクを報告
+            alt Google の連携に gmail.readonly と calendar.events がある
+                A->>G: 確認メールを照合し、予定を入れる
+                A-->>U: カードを「予約しました」に書き換え、予約番号とカレンダーのリンクを報告
+            else 無い
+                A-->>U: 予約番号と、「Google と連携して」の頼み直し
+            end
         else 確認コードが要る
             E-->>A: SMS かメールにコードを送った
             A-->>U: 「届いたコードをスレッドに返信してください」
+            Note over U: SMS かメールでコードを受け取る
             U->>A: 482913
             A->>E: コードを送る
             E-->>A: 予約番号
@@ -138,30 +212,13 @@ sequenceDiagram
     else CAPTCHA・事前決済・ログイン・電話のみ・未対応のサイト
         E-->>A: 引き継ぎ
         A-->>U: 理由と、入力済みの予約ページのリンク
+        Note over U: 予約ページで続きを入力して予約する
     end
     U->>A: やっぱりキャンセルして
     A->>E: 予約サイトで取り消す
     A->>G: 予定を消す
     A-->>U: 取り消しました
 ```
-
-予約サイトの操作は `apps/errand` の Worker が受け持ち、agent は Service Binding（`ERRAND`）越しに呼ぶ。手元では `make dev` と `make dev-errand` を並べて起動する。確認メールの照合と予定の登録には、Google の連携に `gmail.readonly` と `calendar.events` が要る。無い人の予約はその2つを飛ばし、「Google と連携して」と頼み直すよう伝える。
-
-## 店探し
-
-```mermaid
-sequenceDiagram
-    actor U as 依頼者
-    participant A as agent
-    participant H as ホットペッパーグルメ
-
-    U->>A: @agent 新宿で個室のある焼き鳥屋を探して
-    A->>H: 地名・ジャンル・条件で店を調べる
-    H-->>A: 合う店
-    A-->>U: 店名・ジャンル・予算・アクセスと店のページのリンク + ホットペッパーのクレジット表記
-```
-
-agent は店を探すだけで、空席は分からず予約もしない。予約したい店は、予約サイト（TableCheck など）の店のページを送ると「店の予約」の流れになる。ホットペッパーグルメ Webサービスの API キー（`HOTPEPPER_API_KEY`）が要る。
 
 ## 宿の空室検索
 
@@ -179,18 +236,45 @@ sequenceDiagram
     A->>R: 日程・人数・地区で空室を調べる
     R-->>A: 空きのある宿とプラン
     A-->>U: 宿・プラン・食事・合計料金（円）と予約ページのリンク + 楽天のクレジット表記
-    U->>R: リンクから楽天トラベルで本人が予約する
+    Note over U,R: リンクから楽天トラベルで予約する
 ```
 
-agent は空室を調べるだけで、宿の予約はしない。楽天ウェブサービスのアプリ ID とアクセスキー（`RAKUTEN_APPLICATION_ID`・`RAKUTEN_ACCESS_KEY`）が要る。
-
-## Installation
+## セットアップ
 
 ```sh
 make setup
 ```
 
-`env` skill を実行する。
+続けて `env` skill を実行し、使うチャットと連携先の設定と secrets を揃える。
+
+デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。
+
+## 手元で動かす
+
+```sh
+make dev          # agent の Worker
+make dev-errand   # 予約を試すときに並べて起動する errand の Worker
+```
+
+ほかのコマンドは `mise tasks` で一覧できる。
+
+## eval
+
+本物のモデルを固定のケースで動かし、振る舞いを採点する。API の料金がかかるので `make test` には入れず、手で回す。外への書き込みは起きない。
+
+- `make eval-conversation`: 会話が正しい tool を正しい引数で呼び、適切に返信するか
+- `make eval-documents`: 作った文書が投稿に書かれたことだけから書かれているか（捏造・欠落が無いか）
+
+```sh
+make eval-conversation ARGS="--model claude-haiku-5-5 --model claude-sonnet-5-5 --repeat 3 --case qd-"
+```
+
+モデルごとの正答率とコスト、失敗したケースとその理由が出る。
+
+運用で起きた失敗はケースにする。
+
+1. `make eval-case-conversation <name>` で雛形を作り、何が起きたかと、本来どうすべきだったかを書く。
+2. `make eval-conversation ARGS="--case <name> --repeat 3"` で今のプロンプトで落ちることを確かめてから、プロンプトを直す。
 
 ## 運用指標
 
