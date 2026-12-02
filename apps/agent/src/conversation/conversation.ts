@@ -99,7 +99,7 @@ import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
-import { WEB_SEARCH_TOOL } from "./tools/web-search";
+import { webSearchTool } from "./tools/web-search";
 
 /**
  * The one Messages API call the conversation makes. `anthropicMessages` gives the real one; tests pass a fake
@@ -517,7 +517,7 @@ export interface ConversationDeps {
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, `web_search` (the API's server tool, run by the API within the request), `read_web_page`, and the booking tools, when
+ * nothing, `web_search`, `read_web_page`, and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -765,6 +765,13 @@ export class Conversation {
 				);
 			}
 		}
+		const usage = new Map<string, ModelTokens>();
+		offer(
+			webSearchTool({
+				messages: deps.messages,
+				onResponse: (response) => addUsage(usage, response),
+			}),
+		);
 		const sources = new PageSources();
 		for (const text of [
 			...posts,
@@ -808,10 +815,7 @@ export class Conversation {
 			user: turn.user,
 			files: turn.files ?? [],
 		};
-		const tools: Anthropic.Messages.ToolUnion[] = [
-			...registry.definitions(),
-			...(hidden.has("web_search") ? [] : [WEB_SEARCH_TOOL]),
-		];
+		const tools = registry.definitions();
 		const attachments =
 			context.files.length > 0
 				? await readAttachments(deps.files, context.files)
@@ -852,7 +856,6 @@ export class Conversation {
 		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
-		const usage = new Map<string, ModelTokens>();
 		const done = (text: string | null): ConversationReply => ({
 			text,
 			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),
@@ -897,19 +900,8 @@ export class Conversation {
 				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
 			}
 			addUsage(usage, response);
-			for (const block of response.content) {
-				if (block.type === "web_search_tool_result") {
-					sources.add(JSON.stringify(block.content));
-				}
-			}
 			if (response.stop_reason === "refusal") {
 				return done(REFUSED_REPLY);
-			}
-			// The API stopped its own loop of web searches midway; sending its content back resumes it, and a
-			// "continue" from the user would be read as a new post.
-			if (response.stop_reason === "pause_turn") {
-				messages.push({ role: "assistant", content: response.content });
-				continue;
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
