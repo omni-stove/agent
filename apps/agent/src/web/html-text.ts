@@ -21,8 +21,8 @@ const DROPPED_ELEMENTS = [
 	"aside",
 ];
 
-const BLOCK_ELEMENTS =
-	"p|div|section|article|main|header|h[1-6]|ul|ol|dl|dt|dd|table|tr|pre|blockquote|figure|figcaption|form|hr";
+const BLOCK_ELEMENT =
+	/^(?:p|div|section|article|header|h[1-6]|ul|ol|dl|dt|dd|table|tr|pre|blockquote|figure|figcaption|form|hr)$/;
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
 	amp: "&",
@@ -49,27 +49,71 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
  * @param html The decoded document.
  */
 export function htmlText(html: string): HtmlText {
-	const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-	const title =
-		titleMatch?.[1] === undefined ? "" : clean(decodeEntities(titleMatch[1]));
-	let body = html.replace(/<!--[\s\S]*?-->/g, "");
-	body = (/<body[^>]*>([\s\S]*)<\/body>/i.exec(body)?.[1] ?? body).replace(
-		/<head[^>]*>[\s\S]*?<\/head>/i,
-		"",
-	);
-	for (const element of DROPPED_ELEMENTS) {
-		body = body.replace(
-			new RegExp(`<${element}\\b[^>]*>[\\s\\S]*?</${element}>`, "gi"),
-			"",
-		);
+	// One forward scan, every search starting where the last ended: a tag or a dropped element that never closes
+	// ends the scan instead of being searched for again from each later `<`, which is quadratic on a crafted page.
+	const out: string[] = [];
+	let outLength = 0;
+	const emit = (piece: string): void => {
+		out.push(piece);
+		outLength += piece.length;
+	};
+	let title = "";
+	let titleSeen = false;
+	let mainStart = -1;
+	let mainEnd = -1;
+	const tagName = /<(\/?)([a-z][a-z0-9]*)/iy;
+	let pos = 0;
+	while (pos < html.length) {
+		const lt = html.indexOf("<", pos);
+		if (lt === -1) {
+			emit(html.slice(pos));
+			break;
+		}
+		emit(html.slice(pos, lt));
+		if (html.startsWith("<!--", lt)) {
+			const end = html.indexOf("-->", lt + 4);
+			if (end === -1) break;
+			pos = end + 3;
+			continue;
+		}
+		const gt = html.indexOf(">", lt + 1);
+		if (gt === -1) {
+			emit(html.slice(lt));
+			break;
+		}
+		tagName.lastIndex = lt;
+		const match = tagName.exec(html);
+		pos = gt + 1;
+		if (match === null) continue;
+		const closing = match[1] === "/";
+		const name = (match[2] ?? "").toLowerCase();
+		if (!closing && DROPPED_ELEMENTS.includes(name)) {
+			if (html[gt - 1] === "/") continue;
+			const close = new RegExp(`</${name}\\b`, "gi");
+			close.lastIndex = pos;
+			const found = close.exec(html);
+			if (found === null) break;
+			if (name === "title" && !titleSeen) {
+				titleSeen = true;
+				title = clean(decodeEntities(html.slice(pos, found.index)));
+			}
+			const closeGt = html.indexOf(">", found.index);
+			if (closeGt === -1) break;
+			pos = closeGt + 1;
+			continue;
+		}
+		if (name === "main") {
+			emit("\n");
+			if (!closing && mainStart === -1) mainStart = outLength;
+			else if (closing && mainStart !== -1) mainEnd = outLength;
+		} else if (name === "br" && !closing) emit("\n");
+		else if (name === "li" && !closing) emit("\n- ");
+		else if (name === "td" || name === "th") emit(" ");
+		else if (BLOCK_ELEMENT.test(name)) emit("\n");
 	}
-	body = /<main\b[^>]*>([\s\S]*)<\/main>/i.exec(body)?.[1] ?? body;
-	const text = body
-		.replace(/<br\s*\/?>/gi, "\n")
-		.replace(/<li\b[^>]*>/gi, "\n- ")
-		.replace(/<\/?(?:td|th)\b[^>]*>/gi, " ")
-		.replace(new RegExp(`</?(?:${BLOCK_ELEMENTS})\\b[^>]*>`, "gi"), "\n")
-		.replace(/<[^>]*>/g, "");
+	const joined = out.join("");
+	const text =
+		mainStart !== -1 && mainEnd !== -1 ? joined.slice(mainStart, mainEnd) : joined;
 	return {
 		title: title === "" ? null : title,
 		text: decodeEntities(text)
