@@ -38,6 +38,7 @@ import type {
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
+import { type PageReader, WebPageReader } from "../web/page-reader";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
@@ -78,6 +79,7 @@ import {
 import { proposePlanTool } from "./tools/propose-plan";
 import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readTreeTool } from "./tools/read-tree";
+import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { registerUserTool } from "./tools/register-user";
 import { removeReferenceTool } from "./tools/remove-reference";
 import { replanTool } from "./tools/replan";
@@ -95,6 +97,7 @@ import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
+import { WEB_SEARCH_TOOL } from "./tools/web-search";
 
 /**
  * The one Messages API call the conversation makes. `anthropicMessages` gives the real one; tests pass a fake
@@ -138,6 +141,8 @@ export type ConversationToolName =
 	| "search_hotels"
 	| "search_restaurants"
 	| "read_slack_thread"
+	| "web_search"
+	| "read_web_page"
 	| "show_help";
 
 /**
@@ -399,6 +404,8 @@ export interface ConversationDeps {
 	 * turn's user is not on Slack, the tool is not offered.
 	 */
 	slackThreads?: SlackThreadReader;
+	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
+	webPages?: PageReader;
 	/**
 	 * D1's `issue_links`: finds the request an issue belongs to, for `amend_issue`, and forgets the manual issues
 	 * `replan` withdraws.
@@ -468,7 +475,8 @@ export interface ConversationDeps {
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
- * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
+ * 楽天トラベル, read a Slack thread a post links to, search the web, read a public web page a post or a search
+ * result links to, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user to be registered (the reason
@@ -478,7 +486,7 @@ export interface ConversationDeps {
  * knows the Worker's origin. The document tools (`create_notion_page` and `create_google_*`) are offered to every
  * user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, and the booking tools, when
+ * nothing, `web_search` (the API's server tool, run by the API within the request), `read_web_page`, and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -706,6 +714,21 @@ export class Conversation {
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
 		}
+		const sources = new PageSources();
+		for (const text of [
+			...posts,
+			...(turn.history ?? []).map((entry) => entry.text),
+		]) {
+			sources.add(text);
+		}
+		offer(
+			readWebPageTool({
+				reader: deps.webPages ?? new WebPageReader(),
+				sources,
+				blockedHosts:
+					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
+			}),
+		);
 		offer(showHelpTool({ user, channel, hidden }));
 		if (!registered.ok) {
 			// The reason sits on each held-back tool, not on the user, because a reason the model sees every turn
@@ -727,7 +750,10 @@ export class Conversation {
 			user: turn.user,
 			files: turn.files ?? [],
 		};
-		const tools = registry.definitions();
+		const tools: Anthropic.Messages.ToolUnion[] = [
+			...registry.definitions(),
+			...(hidden.has("web_search") ? [] : [WEB_SEARCH_TOOL]),
+		];
 		const attachments =
 			context.files.length > 0
 				? await readAttachments(deps.files, context.files)
@@ -813,8 +839,19 @@ export class Conversation {
 				return done(replyAfterTools(MODEL_UNAVAILABLE_REPLY, toolCalls));
 			}
 			addUsage(usage, response);
+			for (const block of response.content) {
+				if (block.type === "web_search_tool_result") {
+					sources.add(JSON.stringify(block.content));
+				}
+			}
 			if (response.stop_reason === "refusal") {
 				return done(REFUSED_REPLY);
+			}
+			// The API stopped its own loop of web searches midway; sending its content back resumes it, and a
+			// "continue" from the user would be read as a new post.
+			if (response.stop_reason === "pause_turn") {
+				messages.push({ role: "assistant", content: response.content });
+				continue;
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
@@ -850,6 +887,10 @@ export class Conversation {
 					}
 				}
 				toolCalls.push(call);
+				// A page's own links are left out, so that a page cannot lead the model on to another it chose.
+				if (call.output !== null && use.name !== "read_web_page") {
+					sources.add(JSON.stringify(call.output));
+				}
 				results.push({
 					type: "tool_result",
 					tool_use_id: use.id,
@@ -1001,6 +1042,10 @@ function addUsage(
 	total.outputTokens += usage.output_tokens;
 	total.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
 	total.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
+	const searches = usage.server_tool_use?.web_search_requests ?? 0;
+	if (searches > 0) {
+		total.webSearchRequests = (total.webSearchRequests ?? 0) + searches;
+	}
 	totals.set(model, total);
 }
 

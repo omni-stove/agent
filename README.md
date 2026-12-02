@@ -4,7 +4,7 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 
 - [使い始める](#使い始める)
 - [開発の依頼](#開発の依頼) / [似た依頼がほかのスレッドにあるとき](#似た依頼がほかのスレッドにあるとき) / [スレッドでのやり取り](#スレッドでのやり取り) / [開発状況の確認](#開発状況の確認)
-- [ドキュメントの作成](#ドキュメントの作成) / [経費の申請](#経費の申請) / [店探し](#店探し) / [店の予約](#店の予約) / [宿の空室検索](#宿の空室検索)
+- [ドキュメントの作成](#ドキュメントの作成) / [経費の申請](#経費の申請) / [店探し](#店探し) / [店の予約](#店の予約) / [宿の空室検索](#宿の空室検索) / [Web 検索](#web-検索)
 - [セットアップ](#セットアップ) / [手元で動かす](#手元で動かす) / [eval](#eval) / [運用指標](#運用指標)
 - 採らなかった案: [docs/design-decisions.md](docs/design-decisions.md)
 
@@ -15,7 +15,7 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 ```mermaid
 flowchart TD
     A["@agent に話しかける"] --> B{"使う機能"}
-    B -- "会話・店探し・予約・宿探し・<br/>ドキュメントの作成" --> C["登録なしで使える"]
+    B -- "会話・Web 検索・店探し・予約・<br/>宿探し・ドキュメントの作成" --> C["登録なしで使える"]
     B -- "開発の依頼・チャンネルの紐付け・<br/>Google や freee との連携" --> D{"登録済みか"}
     D -- "まだ" --> E["GitHub の login を聞かれる"]
     E --> F["@agent 登録 #lt;GitHub の login#gt;<br/>（登録済みの人はメンションで<br/>ほかの人も登録できる）"]
@@ -239,6 +239,22 @@ sequenceDiagram
     Note over U,R: リンクから楽天トラベルで予約する
 ```
 
+## Web 検索
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant W as Web
+
+    U->>A: @agent 〇〇の最新版はいつ出た？ / この記事を要約して（URL）
+    A->>W: 調べる（Claude の Web 検索、1回の返答で3回まで）・ページを読む
+    W-->>A: 検索結果・ページの本文
+    A-->>U: 答えと出典のリンク
+```
+
+読めるのはログインのいらない公開ページで、URL は投稿・スレッドの履歴・検索結果に出たものに限られる。agent だと名乗って取りに行き、断られたページ（401・403・429・ボットの確認画面）や PDF・JavaScript で描くページは読まずに、本文を貼るかファイルで送るよう頼む。Slack・Notion・Google・Figma・Sentry のリンクはこれまでどおり専用の読み方で読む。
+
 ## セットアップ
 
 ```sh
@@ -247,7 +263,7 @@ make setup
 
 続けて `env` skill を実行し、使うチャットと連携先の設定と secrets を揃える。
 
-デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。
+デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`・`web`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。
 
 ## 手元で動かす
 

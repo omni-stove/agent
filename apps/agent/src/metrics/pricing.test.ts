@@ -43,6 +43,19 @@ describe("estimateCostUsd", () => {
 		expect(cost).toBeCloseTo(0.1, 10);
 	});
 
+	it("Web 検索は1回 0.01 ドルで足す", () => {
+		const cost = estimateCostUsd({
+			model: "claude-haiku-5-5",
+			inputTokens: 1_000_000,
+			outputTokens: 0,
+			cacheReadTokens: 0,
+			cacheWriteTokens: 0,
+			webSearchRequests: 3,
+		});
+		// 0.1 + 3 × 0.01
+		expect(cost).toBeCloseTo(0.13, 10);
+	});
+
 	it("トークンが無ければ 0", () => {
 		expect(
 			estimateCostUsd({

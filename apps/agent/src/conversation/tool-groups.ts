@@ -23,6 +23,7 @@ export const TOOL_GROUPS = {
 	],
 	hotels: ["search_hotels"],
 	restaurants: ["search_restaurants"],
+	web: ["web_search", "read_web_page"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */
