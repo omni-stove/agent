@@ -798,7 +798,7 @@ export class ThreadSession {
 		);
 		if (unknown.length > 0) {
 			console.warn(
-				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group or platform, ignored`,
+				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group or platform; an unknown group is ignored, a known group with an unknown platform is turned off on every platform`,
 			);
 		}
 		return groups;

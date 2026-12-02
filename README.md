@@ -263,7 +263,7 @@ make setup
 
 続けて `env` skill を実行し、使うチャットと連携先の設定と secrets を揃える。
 
-デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`・`web`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。
+デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`・`web`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。プラットフォーム名を書き間違えた項目は、止め漏れを避けるため全プラットフォームでそのグループを止め、警告ログに出す。
 
 ## 手元で動かす
 
