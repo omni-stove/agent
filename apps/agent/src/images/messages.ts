@@ -176,8 +176,7 @@ export const imageWords = dictionary<ImageWords>({
 				"Only the person who asked for the image can fill in its details",
 			notRequesterRedraw:
 				"Only the person who asked for the image can redraw it",
-			purposeOfOtherUse:
-				"That purpose is not available for this kind of image",
+			purposeOfOtherUse: "That purpose is not available for this kind of image",
 			noDescription: "Enter what to draw",
 			stillDrawing: (minutes) =>
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,

@@ -171,8 +171,8 @@ export function targetsOf(
 /** Returns the choice of {@link targetsOf} whose value is `value`, or `null` when there is none. */
 export function findTarget(value: string): ImageTarget | null {
 	return (
-		targets(IMAGE_USE_NAMES).find((choice) => choice.value === value)
-			?.target ?? null
+		targets(IMAGE_USE_NAMES).find((choice) => choice.value === value)?.target ??
+		null
 	);
 }
 

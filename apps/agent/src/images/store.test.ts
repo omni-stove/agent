@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { Locale } from "../i18n/locale";
+import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import { DRAWING_STALLED_MS, ImageRequestStore, purposeRefusal } from "./store";
 
 function setup(locale: Locale = "ja") {
