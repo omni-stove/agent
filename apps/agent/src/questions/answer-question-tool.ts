@@ -1,3 +1,4 @@
+import type { Locale } from "../i18n/locale";
 import type {
 	ChatUser,
 	ConversationTool,
@@ -6,6 +7,7 @@ import type {
 } from "../types";
 import type { AnswerOutcome } from "./desk";
 import { QuestionError } from "./errors";
+import { questionWords } from "./messages";
 
 /** The input of `answer_question`, as the model sends it. */
 export interface AnswerQuestionInput {
@@ -40,7 +42,8 @@ export type AnswerQuestion = (input: {
  * questions in the thread: as one of its options, or as free text when it fits none.
  *
  * The tool is `strict`, so the input always has all three fields; exactly one of `option_id` and
- * `custom_text` must be non-null. Register it in the turn's `ToolRegistry`.
+ * `custom_text` must be non-null. Register it in the turn's `ToolRegistry`. The reply and the reasons it throws
+ * are in the thread's language (`ToolContext.locale`).
  *
  * @param answer Records the answer in the thread's SQLite and re-plans when it was the last one.
  */
@@ -73,9 +76,11 @@ export function answerQuestionTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = questionWords(context.locale);
 			const optionId = input.option_id?.trim() || null;
 			const text = input.custom_text?.trim() || null;
 			if ((optionId === null) === (text === null)) {
+				// An instruction to the model about its own input, so it is not in the thread's language.
 				throw new QuestionError(
 					"option_id と custom_text のどちらか一方だけを指定してください",
 				);
@@ -92,25 +97,28 @@ export function answerQuestionTool(
 				throw new QuestionError(outcome.reason);
 			}
 			if (outcome.kind === "unregistered") {
-				throw new QuestionError(
-					"この人は登録されていないため、回答を記録できません",
-				);
+				throw new QuestionError(words.unregisteredAnswerer);
 			}
 			if (outcome.kind === "closed") {
-				throw new QuestionError(
-					"この依頼はもう回答を受け付けていません（計画し直し中か、起票済み・取り消し済み）",
-				);
+				throw new QuestionError(words.closedForTool);
 			}
 			const question = outcome.questions.find(
 				(candidate) => candidate.questionId === input.question_id,
 			);
-			const recorded = question === undefined ? "" : recordedAs(question);
+			const recorded =
+				question === undefined ? "" : recordedAs(question, context.locale);
 			const remaining = outcome.questions.filter(
 				(q) => q.answer === null,
 			).length;
 			const error = outcome.kind === "replan_failed" ? outcome.reason : null;
 			return {
-				reply: answeredReply(recorded, remaining, outcome.kind, error),
+				reply: answeredReply(
+					recorded,
+					remaining,
+					outcome.kind,
+					error,
+					context.locale,
+				),
 				recorded,
 				remaining,
 				replanned: outcome.kind === "replanned",
@@ -125,19 +133,19 @@ function answeredReply(
 	remaining: number,
 	kind: AnswerOutcome["kind"],
 	error: string | null,
+	locale: Locale,
 ): string {
+	const words = questionWords(locale);
 	if (error !== null) {
-		return `「${recorded}」と記録しましたが、回答を親 Issue に書けませんでした: ${error}`;
+		return words.recordedButNotPosted(recorded, error);
 	}
 	if (kind === "replanned") {
-		return `「${recorded}」と記録しました。回答がそろったので計画し直します`;
+		return words.recordedAndReplanning(recorded);
 	}
-	return remaining > 0
-		? `「${recorded}」と記録しました（残りの質問 ${remaining} 件）`
-		: `「${recorded}」と記録しました`;
+	return words.recorded(recorded, remaining);
 }
 
-function recordedAs(question: QuestionRecord): string {
+function recordedAs(question: QuestionRecord, locale: Locale): string {
 	const { answer } = question;
 	if (answer === null) {
 		return "";
@@ -151,5 +159,8 @@ function recordedAs(question: QuestionRecord): string {
 	}
 	return option.description === ""
 		? option.label
-		: `${option.label}（${option.description}）`;
+		: questionWords(locale).optionWithDescription(
+				option.label,
+				option.description,
+			);
 }

@@ -1,4 +1,5 @@
 import { ToolError } from "../conversation/errors";
+import type { Locale } from "../i18n/locale";
 import type {
 	ChatUser,
 	ConversationTool,
@@ -7,6 +8,7 @@ import type {
 } from "../types";
 import type { DecisionOutcome } from "./desk";
 import { type ResumeAction, resumeAction } from "./github-asks";
+import { decisionWords } from "./messages";
 
 /** The input of `answer_decision`, as the model sends it. */
 export interface AnswerDecisionInput {
@@ -44,7 +46,8 @@ export type AnswerDecision = (input: {
  * then written to the PR (or issue) and handed back to GitHub (see `resumeAction`).
  *
  * The tool is `strict`, so the input always has all three fields; exactly one of `option_id` and
- * `custom_text` must be non-null. Register it in the turn's `ToolRegistry`.
+ * `custom_text` must be non-null. Register it in the turn's `ToolRegistry`. The reply and the reasons it throws
+ * are in the thread's language (`ToolContext.locale`).
  *
  * @param answer Records the answer in the thread's SQLite and hands it back to GitHub.
  */
@@ -77,9 +80,12 @@ export function answerDecisionTool(
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const { locale } = context;
+			const words = decisionWords(locale);
 			const optionId = input.option_id?.trim() || null;
 			const text = input.custom_text?.trim() || null;
 			if ((optionId === null) === (text === null)) {
+				// An instruction to the model about its own input, so it is not in the thread's language.
 				throw new ToolError(
 					"option_id と custom_text のどちらか一方だけを指定してください",
 				);
@@ -96,27 +102,25 @@ export function answerDecisionTool(
 				case "rejected":
 					throw new ToolError(outcome.reason);
 				case "unregistered":
-					throw new ToolError(
-						"この人は登録されていないため、回答を記録できません",
-					);
+					throw new ToolError(words.unregisteredAnswerer);
 				case "closed":
 					throw new ToolError(
-						`この判断はもう決まっています（${recordedAs(outcome.decision)}）`,
+						words.alreadyDecidedAs(recordedAs(outcome.decision, locale)),
 					);
 				case "resumed": {
-					const recorded = recordedAs(outcome.decision);
+					const recorded = recordedAs(outcome.decision, locale);
 					const done = resumeAction(outcome.decision);
 					return {
-						reply: `「${recorded}」と記録し、${DONE_TEXT[done]}`,
+						reply: words.recordedAndDone(recorded, done),
 						recorded,
 						done,
 						error: null,
 					};
 				}
 				case "resume_failed": {
-					const recorded = recordedAs(outcome.decision);
+					const recorded = recordedAs(outcome.decision, locale);
 					return {
-						reply: `「${recorded}」と記録しましたが、GitHub に書けませんでした: ${outcome.reason}`,
+						reply: words.recordedButNotWritten(recorded, outcome.reason),
 						recorded,
 						done: null,
 						error: outcome.reason,
@@ -127,14 +131,7 @@ export function answerDecisionTool(
 	};
 }
 
-const DONE_TEXT: Record<ResumeAction, string> = {
-	relabel: "worker を再開しました",
-	unlabel: "PR を手で引き取るので worker を止めました",
-	close: "Issue を閉じました",
-	refix: "PR の自動修正をもう一度動かしました",
-};
-
-function recordedAs(decision: DecisionRecord): string {
+function recordedAs(decision: DecisionRecord, locale: Locale): string {
 	const { answer } = decision;
 	if (answer === null) {
 		return "";
@@ -148,5 +145,8 @@ function recordedAs(decision: DecisionRecord): string {
 	}
 	return option.description === ""
 		? option.label
-		: `${option.label}（${option.description}）`;
+		: decisionWords(locale).optionWithDescription(
+				option.label,
+				option.description,
+			);
 }

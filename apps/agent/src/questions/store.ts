@@ -14,6 +14,7 @@ import type {
 	RequestStatus,
 } from "../types";
 import { QuestionError } from "./errors";
+import { questionWords } from "./messages";
 
 type Row = Record<string, SqlValue>;
 
@@ -265,7 +266,7 @@ export class ThreadStore implements QuestionLog {
 		requestId: number,
 		questions: readonly PlannerQuestion[],
 	): QuestionRecord[] {
-		validateQuestions(questions);
+		validateQuestions(questions, this.#words());
 		const ids = JSON.stringify(questions.map((question) => question.id));
 		this.#run(
 			"DELETE FROM questions WHERE request_id = ? AND question_id NOT IN (SELECT value FROM json_each(?))",
@@ -314,11 +315,10 @@ export class ThreadStore implements QuestionLog {
 		answer: QuestionAnswer;
 		answeredBy: ChatUser;
 	}): QuestionRecord {
+		const words = this.#words();
 		const question = this.#question(input.requestId, input.questionId);
 		if (question === null) {
-			throw new QuestionError(
-				`質問 ${input.questionId} はこの依頼にありません。計画し直しで無くなった可能性があります`,
-			);
+			throw new QuestionError(words.questionNotInRequest(input.questionId));
 		}
 		let optionId: string | null = null;
 		let text: string | null = null;
@@ -327,7 +327,7 @@ export class ThreadStore implements QuestionLog {
 			if (!question.options.some((option) => option.id === answer.optionId)) {
 				const known = question.options.map((option) => option.id).join(", ");
 				throw new QuestionError(
-					`質問 ${question.questionId} に選択肢 ${answer.optionId} はありません（選択肢: ${known}）`,
+					words.unknownOption(question.questionId, answer.optionId, known),
 				);
 			}
 			optionId = answer.optionId;
@@ -336,7 +336,7 @@ export class ThreadStore implements QuestionLog {
 		} else {
 			text = answer.text.trim();
 			if (text === "") {
-				throw new QuestionError("自由入力の回答が空です");
+				throw new QuestionError(words.blankText);
 			}
 		}
 		const [row] = this.#run(
@@ -381,34 +381,35 @@ export class ThreadStore implements QuestionLog {
 		);
 		return row === undefined ? null : toQuestion(row);
 	}
+
+	#words() {
+		return questionWords(this.#locale());
+	}
 }
 
-function validateQuestions(questions: readonly PlannerQuestion[]): void {
+function validateQuestions(
+	questions: readonly PlannerQuestion[],
+	words: ReturnType<typeof questionWords>,
+): void {
 	const ids = new Set<string>();
 	for (const question of questions) {
 		if (question.id === "") {
-			throw new QuestionError("planner の質問に ID がありません");
+			throw new QuestionError(words.questionWithoutId);
 		}
 		if (ids.has(question.id)) {
-			throw new QuestionError(
-				`planner の質問 ID ${question.id} が重複しています`,
-			);
+			throw new QuestionError(words.repeatedQuestionId(question.id));
 		}
 		ids.add(question.id);
 		if (question.options.length === 0) {
-			throw new QuestionError(
-				`planner の質問 ${question.id} に選択肢がありません`,
-			);
+			throw new QuestionError(words.questionWithoutOptions(question.id));
 		}
 		const optionIds = new Set(question.options.map((option) => option.id));
 		if (optionIds.size !== question.options.length) {
-			throw new QuestionError(
-				`planner の質問 ${question.id} の選択肢 ID が重複しています`,
-			);
+			throw new QuestionError(words.repeatedOptionIds(question.id));
 		}
 		if (!optionIds.has(question.recommended)) {
 			throw new QuestionError(
-				`planner の質問 ${question.id} の推奨案 ${question.recommended} が選択肢にありません`,
+				words.recommendationNotAnOption(question.id, question.recommended),
 			);
 		}
 	}

@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -8,6 +8,7 @@ import {
 	parseDecisionAction,
 } from "./card";
 import type { DecisionOutcome } from "./desk";
+import { decisionWords } from "./messages";
 
 /**
  * The part of the Chat SDK's `ActionEvent` that {@link handleDecisionAction} uses; the same as a question
@@ -35,8 +36,9 @@ export type PressDecisionButton = (
 export async function handleDecisionAction(
 	event: DecisionActionEvent,
 	press: PressDecisionButton,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<boolean> {
+	const words = decisionWords(locale);
 	const payload = parseDecisionAction(event.actionId, event.value);
 	if (payload === null) {
 		return false;
@@ -58,9 +60,7 @@ export async function handleDecisionAction(
 		return true;
 	}
 	if (outcome.kind === "unregistered") {
-		await tell(
-			"登録されていないため回答できません。登録済みの人に、agent への登録を頼んでください",
-		);
+		await tell(words.unregisteredPresser);
 		return true;
 	}
 	await event.adapter.editMessage(
@@ -71,8 +71,8 @@ export async function handleDecisionAction(
 	if (outcome.kind === "closed") {
 		await tell(
 			payload.kind === "resend"
-				? "この判断は送り直しを待っていません"
-				: "この判断はもう決まっています",
+				? words.notWaitingForResend
+				: words.alreadyDecided,
 		);
 	} else if (outcome.kind === "resume_failed") {
 		await event.thread.post(outcome.reason);
