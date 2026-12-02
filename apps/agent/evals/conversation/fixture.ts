@@ -234,6 +234,7 @@ export async function caseFixture(
 			return {
 				title: document.title,
 				url: `https://example.invalid/${target}/${call}`,
+				sharedDomain: null,
 			};
 		};
 	}

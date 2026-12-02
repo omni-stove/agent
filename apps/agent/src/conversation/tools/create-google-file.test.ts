@@ -19,14 +19,17 @@ function setup() {
 		createDocument: vi.fn(async (input: { title: string }) => ({
 			title: input.title,
 			url: "https://docs.google.com/document/d/DOC1/edit",
+			sharedDomain: "example.com" as string | null,
 		})),
 		createSpreadsheet: vi.fn(async (input: { title: string }) => ({
 			title: input.title,
 			url: "https://docs.google.com/spreadsheets/d/SHEET1/edit",
+			sharedDomain: "example.com" as string | null,
 		})),
 		createPresentation: vi.fn(async (input: { title: string }) => ({
 			title: input.title,
 			url: "https://docs.google.com/presentation/d/PRES1/edit",
+			sharedDomain: "example.com" as string | null,
 		})),
 	} satisfies GoogleFileWriter;
 	const deps = { writer };
@@ -41,7 +44,8 @@ function setup() {
 	};
 }
 
-const SHARING = "（あなたのドライブにあり、まだ誰にも共有していません）";
+const SHARING =
+	"（あなたのドライブにあり、example.com の人はリンクから閲覧できます）";
 
 describe("create_google_* の定義", () => {
 	it("3 つの tool を登録できる", () => {
@@ -86,6 +90,21 @@ describe("create_google_doc", () => {
 			title: "議事録",
 			url: "https://docs.google.com/document/d/DOC1/edit",
 		});
+	});
+
+	it("個人のアカウントで共有しなかったら、誰にも共有していないと返す", async () => {
+		const { doc, writer, context } = setup();
+		writer.createDocument.mockResolvedValueOnce({
+			title: "議事録",
+			url: "https://docs.google.com/document/d/DOC1/edit",
+			sharedDomain: null,
+		});
+
+		const output = await doc.run({ title: "議事録", markdown: "x" }, context());
+
+		expect(output.reply).toBe(
+			"Google ドキュメントを作りました（あなたのドライブにあり、まだ誰にも共有していません）: 議事録\nhttps://docs.google.com/document/d/DOC1/edit",
+		);
 	});
 
 	it("名前か中身が空なら断る", async () => {

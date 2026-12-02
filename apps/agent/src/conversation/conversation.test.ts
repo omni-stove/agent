@@ -231,15 +231,27 @@ function setup(options: { bound?: boolean } = {}) {
 		google: {
 			async createDocument(input, user) {
 				created.push({ writer: "doc", input, user });
-				return { title: input.title, url: NEW_GOOGLE_DOC_URL };
+				return {
+					title: input.title,
+					url: NEW_GOOGLE_DOC_URL,
+					sharedDomain: null,
+				};
 			},
 			async createSpreadsheet(input, user) {
 				created.push({ writer: "sheet", input, user });
-				return { title: input.title, url: NEW_GOOGLE_SHEET_URL };
+				return {
+					title: input.title,
+					url: NEW_GOOGLE_SHEET_URL,
+					sharedDomain: null,
+				};
 			},
 			async createPresentation(input, user) {
 				created.push({ writer: "slides", input, user });
-				return { title: input.title, url: NEW_GOOGLE_SLIDES_URL };
+				return {
+					title: input.title,
+					url: NEW_GOOGLE_SLIDES_URL,
+					sharedDomain: null,
+				};
 			},
 		},
 	};
