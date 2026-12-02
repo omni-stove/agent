@@ -97,6 +97,7 @@ describe("secret の設定", () => {
 			...slackEnv,
 			TEAMS_APP_ID: "app",
 			TEAMS_APP_PASSWORD: "password",
+			TEAMS_APP_TENANT_ID: "tenant",
 			DISCORD_BOT_TOKEN: "token",
 			DISCORD_PUBLIC_KEY: "key",
 			DISCORD_APPLICATION_ID: "app",
@@ -121,7 +122,10 @@ describe("secret の設定", () => {
 		expect(platformSetup(env)).toEqual({
 			configured: ["slack"],
 			partial: [
-				{ platform: "teams", missing: ["TEAMS_APP_PASSWORD"] },
+				{
+					platform: "teams",
+					missing: ["TEAMS_APP_PASSWORD", "TEAMS_APP_TENANT_ID"],
+				},
 				{
 					platform: "discord",
 					missing: ["DISCORD_PUBLIC_KEY", "DISCORD_APPLICATION_ID"],
@@ -133,11 +137,23 @@ describe("secret の設定", () => {
 	it("Teams と Discord の任意の設定だけがあっても、有効にも一部にもしない", () => {
 		const env = {
 			...slackEnv,
-			TEAMS_APP_TENANT_ID: "tenant",
 			TEAMS_SERVICE_URL: "https://smba.trafficmanager.net/teams/",
 			DISCORD_GUILD_ID: "1200000000000000000",
 		} as Env;
 		expect(platformSetup(env)).toEqual({ configured: ["slack"], partial: [] });
+	});
+
+	it("Teams はテナント ID が無ければ、アプリの ID と password がそろっていても無効にする", () => {
+		const env = {
+			...slackEnv,
+			TEAMS_APP_ID: "app",
+			TEAMS_APP_PASSWORD: "password",
+		} as Env;
+		expect(platformSetup(env)).toEqual({
+			configured: ["slack"],
+			partial: [{ platform: "teams", missing: ["TEAMS_APP_TENANT_ID"] }],
+		});
+		expect(configuredPlatforms(env)).toEqual([slackPlatform]);
 	});
 });
 

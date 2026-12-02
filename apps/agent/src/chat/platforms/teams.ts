@@ -47,27 +47,27 @@ const REFUSED_CHANNEL_TYPES = new Set(["private", "shared"]);
  * `teams:<base64url conversation ID>:<base64url service URL>`; a channel thread's conversation ID is
  * `19:…@thread.tacv2;messageid=<root message ID>`.
  *
+ * The bot is a SingleTenant one: only activities from the tenant `TEAMS_APP_TENANT_ID` are taken.
+ *
  * Only threads in a team's standard channels are read: those of personal and group chats have no channel to
  * link to, and a webhook from a private or shared channel is refused when the activity names its type. Files
  * attached in channels cannot be read.
  */
 export const teamsPlatform: ChatPlatform = {
 	name: "teams",
-	secrets: ["TEAMS_APP_ID", "TEAMS_APP_PASSWORD"],
+	secrets: ["TEAMS_APP_ID", "TEAMS_APP_PASSWORD", "TEAMS_APP_TENANT_ID"],
 
 	createAdapter(env) {
-		const tenantId = env.TEAMS_APP_TENANT_ID?.trim() ?? "";
 		const adapter = createTeamsAdapter({
 			appId: env.TEAMS_APP_ID ?? "",
 			appPassword: env.TEAMS_APP_PASSWORD ?? "",
-			...(tenantId === ""
-				? { appType: "MultiTenant" as const }
-				: { appType: "SingleTenant" as const, appTenantId: tenantId }),
+			appType: "SingleTenant",
+			appTenantId: env.TEAMS_APP_TENANT_ID?.trim() ?? "",
 		});
 		return withDisplayNames(adapter, env.DB);
 	},
 
-	async verifyWebhook(request) {
+	async verifyWebhook(request, env) {
 		// The adapter verifies the Bot Framework's JWT; checking its signature here would mean fetching the OpenID
 		// keys a second time on every request. A request without a token is refused before it wakes the Agent.
 		if (!BEARER.test(request.headers.get("Authorization") ?? "")) {
@@ -75,6 +75,24 @@ export const teamsPlatform: ChatPlatform = {
 				ok: false,
 				status: 401,
 				error: "missing Authorization: Bearer token",
+			};
+		}
+		// The Bot Framework's JWT is issued for the app, not for a tenant, so it holds for an activity from any tenant
+		// the app was ever installed in; their members would get answers built from this tenant's data. An activity
+		// naming no tenant is refused too, as it cannot be shown to come from this one.
+		const tenantId = activityTenantId(request.body);
+		const expectedTenantId = env.TEAMS_APP_TENANT_ID?.trim() ?? "";
+		if (
+			tenantId === null ||
+			tenantId.toLowerCase() !== expectedTenantId.toLowerCase()
+		) {
+			console.warn(
+				`refused a Teams activity from tenant ${tenantId ?? "(none)"}`,
+			);
+			return {
+				ok: false,
+				status: 403,
+				error: "this tenant is not served",
 			};
 		}
 		const channelType = activityChannelType(request.body);
@@ -329,15 +347,40 @@ function decodePart(part: string): string | null {
  *   mean the channel is standard.
  */
 function activityChannelType(body: Uint8Array): string | null {
-	let activity: unknown;
-	try {
-		activity = JSON.parse(new TextDecoder().decode(body));
-	} catch {
-		return null;
-	}
-	const channel = property(property(activity, "channelData"), "channel");
+	const channel = property(
+		property(parseActivity(body), "channelData"),
+		"channel",
+	);
 	const type = property(channel, "type") ?? property(channel, "membershipType");
 	return typeof type === "string" ? type.toLowerCase() : null;
+}
+
+/**
+ * Reads the tenant an activity comes from: its `conversation.tenantId`, or `channelData.tenant.id` when the
+ * conversation names none.
+ *
+ * @returns The tenant ID, or `null` if the body is not JSON or names no tenant.
+ */
+function activityTenantId(body: Uint8Array): string | null {
+	const activity = parseActivity(body);
+	for (const id of [
+		property(property(activity, "conversation"), "tenantId"),
+		property(property(property(activity, "channelData"), "tenant"), "id"),
+	]) {
+		if (typeof id === "string" && id.trim() !== "") {
+			return id.trim();
+		}
+	}
+	return null;
+}
+
+/** Parses a webhook body as JSON, or returns `undefined` if it is not JSON. */
+function parseActivity(body: Uint8Array): unknown {
+	try {
+		return JSON.parse(new TextDecoder().decode(body));
+	} catch {
+		return undefined;
+	}
 }
 
 function property(value: unknown, key: string): unknown {

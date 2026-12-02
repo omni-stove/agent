@@ -2231,11 +2231,13 @@ const TEAMS_CHANNEL = "19:general@thread.tacv2";
 const TEAMS_ROOT = "1700000000001";
 const TEAMS_CONVERSATION = `${TEAMS_CHANNEL};messageid=${TEAMS_ROOT}`;
 const TEAMS_ALICE = "29:alice";
+const TEAMS_TENANT = "00000000-0000-0000-0000-0000000000aa";
 
 /** Every secret and setting of Teams and Discord, so that all three platforms are on. */
 const TEAMS_AND_DISCORD: Partial<Env> = {
 	TEAMS_APP_ID: "teams-app",
 	TEAMS_APP_PASSWORD: "teams-password",
+	TEAMS_APP_TENANT_ID: TEAMS_TENANT,
 	TEAMS_SERVICE_URL,
 	DISCORD_BOT_TOKEN,
 	DISCORD_PUBLIC_KEY,
@@ -2388,7 +2390,7 @@ const teamsCase: PlatformCase = {
 		teamsActivity({
 			type: "message",
 			id: TEAMS_ROOT,
-			conversation: { id: TEAMS_CONVERSATION },
+			conversation: { id: TEAMS_CONVERSATION, tenantId: TEAMS_TENANT },
 			serviceUrl: TEAMS_SERVICE_URL,
 			from: { id: TEAMS_ALICE },
 			text: `<at>agent</at> ${said}`,
@@ -2398,7 +2400,7 @@ const teamsCase: PlatformCase = {
 		teamsActivity({
 			type: "message",
 			id: "1700000000999",
-			conversation: { id: TEAMS_CONVERSATION },
+			conversation: { id: TEAMS_CONVERSATION, tenantId: TEAMS_TENANT },
 			serviceUrl: TEAMS_SERVICE_URL,
 			from: { id: TEAMS_ALICE },
 			replyToId: messageId,
