@@ -113,7 +113,9 @@ export function htmlText(html: string): HtmlText {
 	}
 	const joined = out.join("");
 	const text =
-		mainStart !== -1 && mainEnd !== -1 ? joined.slice(mainStart, mainEnd) : joined;
+		mainStart !== -1 && mainEnd !== -1
+			? joined.slice(mainStart, mainEnd)
+			: joined;
 	return {
 		title: title === "" ? null : title,
 		text: decodeEntities(text)
