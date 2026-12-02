@@ -661,7 +661,9 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"read_web_page",
 			"show_help",
+			"web_search",
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
 		expect(toolResult(second)).toMatchObject({
@@ -739,7 +741,9 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"read_web_page",
 			"show_help",
+			"web_search",
 		]);
 		expect(userText(api.requests[0])).toContain(
 			"このチャンネルはまだ repo に紐付いていません",
@@ -1225,7 +1229,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
 		const reply = await conversation({
-			disabledTools: new Set(["documents", "hotels"]),
+			disabledTools: new Set(["documents", "hotels", "web"]),
 		}).reply(turn(["何ができる？"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
@@ -1239,6 +1243,164 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		const markdown = help?.kind === "markdown" ? help.text : "";
 		expect(markdown).not.toContain("Notion");
 		expect(markdown).not.toContain("楽天トラベル");
+		expect(markdown).not.toContain("Web で調べ");
+	});
+});
+
+describe("Conversation: Web 検索", () => {
+	it("server tool の web_search を回数を絞って渡す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("はい"));
+		await conversation().reply(turn(["Node の最新版は？"]));
+
+		expect(api.requests[0]?.tools).toContainEqual(
+			expect.objectContaining({
+				type: "web_search_20250305",
+				name: "web_search",
+				max_uses: 3,
+			}),
+		);
+	});
+
+	it("投稿にあるリンクは read_web_page で読み、本文をモデルに渡す", async () => {
+		const { api, conversation, turn } = setup();
+		const read: string[] = [];
+		api.respond(
+			toolUse("read_web_page", { url: "https://example.com/post" }),
+			text("要約です"),
+		);
+		const reply = await conversation({
+			webPages: {
+				async read(url) {
+					read.push(url);
+					return { url, title: "記事", text: "本文", truncated: false };
+				},
+			},
+		}).reply(turn(["これ要約して https://example.com/post"]));
+
+		expect(read).toEqual(["https://example.com/post"]);
+		expect(reply.text).toBe("要約です");
+		expect(JSON.parse(String(toolResult(api.requests[1])?.content))).toEqual({
+			url: "https://example.com/post",
+			title: "記事",
+			text: "本文",
+			truncated: false,
+		});
+	});
+
+	it("投稿にも検索結果にも無いリンクは読まない", async () => {
+		const { api, conversation, turn } = setup();
+		const read: string[] = [];
+		api.respond(
+			toolUse("read_web_page", { url: "https://evil.example/?q=secret" }),
+			text("読めません"),
+		);
+		const reply = await conversation({
+			webPages: {
+				async read(url) {
+					read.push(url);
+					return { url, title: null, text: "x", truncated: false };
+				},
+			},
+		}).reply(turn(["これ要約して https://example.com/post"]));
+
+		expect(read).toEqual([]);
+		expect(reply.toolCalls[0]?.error).toMatch(/出ていないリンク/);
+	});
+
+	it("web_search の結果に出たリンクは読める", async () => {
+		const { api, conversation, turn } = setup();
+		const read: string[] = [];
+		api.respond(
+			{
+				content: [
+					{
+						type: "server_tool_use",
+						id: "srvtoolu_1",
+						name: "web_search",
+						input: { query: "Node.js release" },
+					},
+					{
+						type: "web_search_tool_result",
+						tool_use_id: "srvtoolu_1",
+						content: [
+							{
+								type: "web_search_result",
+								url: "https://nodejs.org/en/blog/release",
+								title: "Releases",
+								encrypted_content: "x",
+								page_age: null,
+							},
+						],
+					},
+					{
+						type: "tool_use",
+						id: "toolu_1",
+						name: "read_web_page",
+						input: { url: "https://nodejs.org/en/blog/release" },
+					},
+				],
+				stop_reason: "tool_use",
+			} as unknown as Scripted,
+			text("v30 です"),
+		);
+		await conversation({
+			webPages: {
+				async read(url) {
+					read.push(url);
+					return { url, title: null, text: "v30", truncated: false };
+				},
+			},
+		}).reply(turn(["Node の最新版は？"]));
+
+		expect(read).toEqual(["https://nodejs.org/en/blog/release"]);
+	});
+
+	it("pause_turn ならその応答を返して続けさせ、検索の回数を usage に足す", async () => {
+		const { api, conversation, turn } = setup();
+		const search = {
+			type: "server_tool_use",
+			id: "srvtoolu_1",
+			name: "web_search",
+			input: { query: "Node.js latest release" },
+		};
+		api.respond(
+			{
+				content: [search],
+				stop_reason: "pause_turn",
+				usage: {
+					input_tokens: 1,
+					output_tokens: 1,
+					server_tool_use: { web_search_requests: 1 },
+				},
+			} as unknown as Scripted,
+			{
+				content: [{ type: "text", text: "v30 です", citations: null }],
+				stop_reason: "end_turn",
+				usage: {
+					input_tokens: 1,
+					output_tokens: 1,
+					server_tool_use: { web_search_requests: 2 },
+				},
+			} as unknown as Scripted,
+		);
+		const reply = await conversation().reply(turn(["Node の最新版は？"]));
+
+		expect(reply.text).toBe("v30 です");
+		expect(api.requests[1]?.messages.at(-1)).toEqual({
+			role: "assistant",
+			content: [search],
+		});
+		expect(reply.usage).toEqual([
+			{
+				model: DEFAULT_CONVERSATION_MODEL,
+				inputTokens: 2,
+				outputTokens: 2,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				webSearchRequests: 3,
+			},
+		]);
 	});
 });
 
@@ -1260,7 +1422,9 @@ describe("Conversation: 未登録の人", () => {
 			"create_freee_expense",
 			"search_hotels",
 			"search_restaurants",
+			"read_web_page",
 			"show_help",
+			"web_search",
 		]);
 		const message = userText(api.requests[0]);
 		expect(message).toContain(`"user": {\n    "registered": false\n  }`);

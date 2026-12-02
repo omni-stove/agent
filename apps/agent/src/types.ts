@@ -1256,6 +1256,8 @@ export interface ModelTokens {
 	outputTokens: number;
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
+	/** The searches the `web_search` server tool ran, billed apart from the tokens; none when omitted. */
+	webSearchRequests?: number;
 }
 
 /** Fields every {@link LlmUsage} carries. */
