@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
+import type { MessageSearcher } from "../chat-search/types";
 import {
 	type AnswerDecision,
 	answerDecisionTool,
@@ -89,6 +90,7 @@ import {
 	searchBookingSlotsTool,
 } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
+import { searchMessagesTool } from "./tools/search-messages";
 import {
 	type RestaurantSearch,
 	searchRestaurantsTool,
@@ -141,6 +143,7 @@ export type ConversationToolName =
 	| "search_hotels"
 	| "search_restaurants"
 	| "read_slack_thread"
+	| "search_messages"
 	| "web_search"
 	| "read_web_page"
 	| "show_help";
@@ -276,6 +279,24 @@ export function requestToolReasons(input: {
 	};
 }
 
+/** Why `search_messages` is not offered for Slack posts that do not mention the agent. */
+const SLACK_SEARCH_NEEDS_MENTION =
+	"Slack の検索は @agent をつけた投稿からだけ頼めます。@agent をつけてもう一度頼んでください";
+
+/**
+ * Returns the searcher `search_messages` uses for a turn on `platform`, or `null` when the platform has none.
+ */
+function searcherFor(
+	deps: ConversationDeps,
+	platform: ChatUser["platform"],
+): { platform: "slack" | "discord"; searcher: MessageSearcher } | null {
+	if (platform !== "slack" && platform !== "discord") {
+		return null;
+	}
+	const searcher = deps.chatSearch?.[platform];
+	return searcher === undefined ? null : { platform, searcher };
+}
+
 /** Posted when the model refuses to answer. */
 export const REFUSED_REPLY = "答えられませんでした";
 
@@ -323,6 +344,11 @@ export interface ConversationTurn {
 	 * the chat platform's request came to. Without it `connect_google` is not offered.
 	 */
 	origin?: string;
+	/**
+	 * Slack's `action_token` from the event of the turn's newest post that carries one (a post that mentions the
+	 * agent), which `search_messages` needs on Slack. Absent elsewhere and for posts without a mention.
+	 */
+	slackActionToken?: string;
 }
 
 /** A tool the model called during a turn, for logs and tests. */
@@ -403,6 +429,11 @@ export interface ConversationDeps {
 	 * turn's user is not on Slack, the tool is not offered.
 	 */
 	slackThreads?: SlackThreadReader;
+	/**
+	 * Searches the posts of the Slack workspace or the Discord server for `search_messages`, by platform. The tool is
+	 * offered only on a platform that has one.
+	 */
+	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
@@ -474,8 +505,8 @@ export interface ConversationDeps {
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
- * 楽天トラベル, read a Slack thread a post links to, search the web, read a public web page a post or a search
- * result links to, or post what it can do.
+ * 楽天トラベル, read a Slack thread a post links to, search the posts of the Slack workspace or the Discord server,
+ * search the web, read a public web page a post or a search result links to, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
@@ -537,6 +568,9 @@ export class Conversation {
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
 				? (["read_slack_thread"] as const)
+				: []),
+			...(searcherFor(deps, turn.user.platform) === null
+				? (["search_messages"] as const)
 				: []),
 		]);
 		const request = deps.store.latestRequest();
@@ -712,6 +746,23 @@ export class Conversation {
 		offer(searchRestaurantsTool({ gourmet: deps.restaurants }));
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
+		}
+		const searcher = searcherFor(deps, turn.user.platform);
+		if (searcher !== null && !hidden.has("search_messages")) {
+			if (
+				searcher.platform === "slack" &&
+				turn.slackActionToken === undefined
+			) {
+				unavailable.search_messages = SLACK_SEARCH_NEEDS_MENTION;
+			} else {
+				offer(
+					searchMessagesTool({
+						searcher: searcher.searcher,
+						platform: searcher.platform,
+						actionToken: turn.slackActionToken ?? null,
+					}),
+				);
+			}
 		}
 		const sources = new PageSources();
 		for (const text of [

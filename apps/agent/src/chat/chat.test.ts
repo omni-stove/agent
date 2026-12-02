@@ -348,6 +348,28 @@ describe("ChatIngress", () => {
 		expect(t.turns[0]).not.toHaveProperty("origin");
 	});
 
+	it("Slack のイベントの action_token のうち、いちばん新しい投稿のものをターンに付ける", async () => {
+		const t = setup(async () => reply("了解です"));
+		const first = { ...post("U1", "一つ目"), raw: { action_token: "old" } };
+		const plain = post("U1", "二つ目");
+		const mention = {
+			...post("U1", "<@U0AGENT> 三つ目", false, true),
+			raw: { action_token: "new" },
+		};
+		await t.ingress.message(t.thread, plain, { skipped: [first] });
+		await t.ingress.message(t.thread, mention);
+		expect(t.turns.map((turn) => turn.slackActionToken)).toEqual([
+			"old",
+			"new",
+		]);
+	});
+
+	it("action_token の無い投稿のターンには slackActionToken を付けない", async () => {
+		const t = setup(async () => reply("了解です"));
+		await t.ingress.message(t.thread, post("U1", "直して"));
+		expect(t.turns[0]).not.toHaveProperty("slackActionToken");
+	});
+
 	const SENT = "リンクをあなたにだけ送りました";
 	const LINK = "https://agent.example.com/oauth/google/start?state=s";
 	const linked = async () => reply(SENT, LINK);

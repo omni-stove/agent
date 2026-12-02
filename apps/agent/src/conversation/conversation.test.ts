@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatChannelsConfig } from "../channels/binding";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { ThreadFileError } from "../chat/files";
+import type { ChatSearchQuery, MessageSearcher } from "../chat-search/types";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
@@ -2860,5 +2861,101 @@ describe("Conversation: Slack のスレッドを読む", () => {
 		api.respond(text("…"));
 		await conversation().reply(turn([`${link} これ対応済み？`]));
 		expect(toolNames(api.requests[0])).not.toContain("read_slack_thread");
+	});
+});
+
+describe("Conversation: ワークスペースの投稿を検索する", () => {
+	function searcher() {
+		const calls: {
+			query: ChatSearchQuery;
+			user: ChatUser;
+			token: string | null;
+		}[] = [];
+		const search: MessageSearcher = {
+			async search(query, user, token) {
+				calls.push({ query, user, token });
+				return [
+					{
+						channel: { id: "C0DEV", name: "dev" },
+						author: { id: "U0BOB", name: "bob" },
+						text: "リリースは金曜に決定",
+						postedAt: "2026-11-20T03:00:00.000Z",
+						url: "https://acme.slack.com/archives/C0DEV/p1",
+					},
+				];
+			},
+		};
+		return { search, calls };
+	}
+
+	it("@agent をつけた Slack の投稿では、action_token を渡して検索する", async () => {
+		const { api, conversation, turn } = setup();
+		const { search, calls } = searcher();
+		api.respond(toolUse("search_messages", { query: "リリース" }), text("…"));
+		const reply = await conversation({ chatSearch: { slack: search } }).reply({
+			...turn(["リリースの話どこだっけ"]),
+			slackActionToken: "action-1",
+		});
+		expect(toolNames(api.requests[0])).toContain("search_messages");
+		expect(calls).toEqual([
+			{
+				query: {
+					text: "リリース",
+					after: null,
+					before: null,
+					sort: "relevance",
+				},
+				user: alice,
+				token: "action-1",
+			},
+		]);
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "search_messages",
+			error: null,
+			output: {
+				results: [
+					{
+						channel: "dev",
+						author: "bob",
+						text: "リリースは金曜に決定",
+						posted_at: "2026-11-20 12:00",
+						url: "https://acme.slack.com/archives/C0DEV/p1",
+					},
+				],
+			},
+		});
+	});
+
+	it("action_token の無い Slack の投稿では渡さず、@agent をつけるよう理由を示す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({ chatSearch: { slack: searcher().search } }).reply(
+			turn(["リリースの話どこだっけ"]),
+		);
+		expect(toolNames(api.requests[0])).not.toContain("search_messages");
+		const state = threadState(api.requests[0]) as {
+			unavailable_tools: Record<string, string>;
+		};
+		expect(state.unavailable_tools.search_messages).toContain("@agent");
+	});
+
+	it("そのプラットフォームの searcher が無ければ渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({ chatSearch: { discord: searcher().search } }).reply({
+			...turn(["リリースの話どこだっけ"]),
+			slackActionToken: "action-1",
+		});
+		expect(toolNames(api.requests[0])).not.toContain("search_messages");
+	});
+
+	it("DISABLED_TOOLS の chat_search で止まる", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({
+			chatSearch: { slack: searcher().search },
+			disabledTools: new Set(["chat_search"]),
+		}).reply({ ...turn(["リリースの話どこだっけ"]), slackActionToken: "a" });
+		expect(toolNames(api.requests[0])).not.toContain("search_messages");
 	});
 });

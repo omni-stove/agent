@@ -121,6 +121,10 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 		section: "documents",
 		line: "Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
 	},
+	search_messages: {
+		section: "documents",
+		line: "このワークスペース・サーバーの過去の投稿を検索して、リンクを添えて答える（「先月のリリースの話どこだっけ」）",
+	},
 	web_search: {
 		section: "documents",
 		line: "Web で調べたり、公開ページのリンクを読んだりして、出典のリンクを添えて答える（「この記事を要約して」）",

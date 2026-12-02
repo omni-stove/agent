@@ -27,6 +27,8 @@
 - **Discord の Gateway を Chat SDK のリスナーで受けない。** リスナーは discord.js の `ws` で Node の http upgrade を使い、Workers では動かない。Durable Object が Workers の WebSocket で Gateway につなぎ、届いた投稿を `/webhooks/discord` に転送する。Cron は公開 URL を知らないので、転送先は `GET /` か Discord の interaction を受けたときの URL を覚えて使い、5分ごとの Cron はつながっているかを確かめるだけにする
 - **Teams のチャンネル直下への投稿に、受け取った activity の service URL を覚えておかない。** 定時の投稿には元になる activity が無い。チャンネル ID と service URL（`TEAMS_SERVICE_URL`、無ければ既定の URL）からスレッド ID を組み立てる
 - **Teams のチャンネルに添付されたファイルは読まない。** bot には中身が渡らず、チームの SharePoint から読むにはテナント全体の `Files.ReadWrite.All` が要る。読めない理由を返して、ほかの投稿には答える
+- **Slack の投稿の検索に、利用者ごとの Slack の連携（user token）を使わない。** bot token で検索できる Real-time Search API（`assistant.search.context`）は公開チャンネルに限られ、非公開チャンネルと DM まで検索するには一人ずつ OAuth で user token を預かることになる。公開チャンネルだけを検索し、要るとわかってから連携を足す。古い `search.messages` は user token しか受け付けず、Slack も使わないよう案内している
+- **Discord の投稿の検索で、頼んだ人のロールから読めるチャンネルを割り出さない。** 検索 API は bot が読める範囲で返し、メンバーとして検索する方法がない。ロールとチャンネルの権限の上書きから一人ずつ計算すると、計算の誤りが読めないはずの投稿の漏れになる。`@everyone` が読めるチャンネルとその公開スレッドに絞り、一部のロールだけのチャンネルは誰が頼んでも検索しない
 - **Teams のメンションは、投稿する直前に ID を表示名へ置き換える。** ID だけのメンションは名前が出ず、`mention` はカードを組み立てる同期処理から呼ばれるため、そこで名前は引けない。受け付けた activity の送信者とメンション先の名前を `user_links` に覚えておき、投稿のたびに本文とカードの文字の中の `29:…` を置き換える。名前を覚えていない人は ID のまま出す
 
 ## 判断材料と顧客情報

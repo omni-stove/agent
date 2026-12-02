@@ -162,6 +162,8 @@ export interface ChatMessage {
 	isMention?: boolean;
 	author: { userId: string; isMe?: unknown };
 	attachments?: readonly ChatAttachment[];
+	/** The platform's own event; Slack's carries the `action_token` a search needs. */
+	raw?: unknown;
 }
 
 /** The part of the Chat SDK's `Attachment` that {@link ChatIngress} hands to the conversation. */
@@ -653,6 +655,7 @@ export class ChatIngress {
 				),
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
+				...slackActionTokenOf(run.posts),
 			};
 			let reply: ThreadReply;
 			try {
@@ -824,6 +827,22 @@ export function screenshotFilename(
 			.replace(/^-+|-+$/g, "") || "index";
 	const extension = /\.([A-Za-z0-9]{1,5})$/.exec(image.key)?.[1] ?? "png";
 	return `${index + 1}-${page}.${extension.toLowerCase()}`;
+}
+
+/**
+ * Returns Slack's `action_token` of the newest of `posts` whose event carries one, as `ConversationTurn`'s
+ * `slackActionToken`, or nothing. Slack puts it on the event of a post that mentions the app.
+ */
+function slackActionTokenOf(posts: readonly ChatMessage[]): {
+	slackActionToken?: string;
+} {
+	for (const post of [...posts].reverse()) {
+		const raw = post.raw as { action_token?: unknown } | null | undefined;
+		if (typeof raw?.action_token === "string" && raw.action_token !== "") {
+			return { slackActionToken: raw.action_token };
+		}
+	}
+	return {};
 }
 
 /** Consecutive posts by one author in a burst; `texts` and `files` are read from `posts`, in order. */

@@ -12,7 +12,7 @@ Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read` and `files:read`.
+- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read` and `search:read.public` (for `search_messages`; without it the search answers that the scope is missing, or turn it off with `DISABLED_TOOLS=slack:chat_search`).
 - Guests cannot use the agent; set `SLACK_ALLOW_GUESTS` to `true` only if the user wants them to.
 
 Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)
