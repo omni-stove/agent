@@ -98,6 +98,9 @@ describe("WebPageReader", () => {
 		"https://user:pass@example.com/",
 		"ftp://example.com/",
 		"https://agent.example.com/admin",
+		"https://agent.example.com./admin",
+		"http://localhost./",
+		"http://printer.local./",
 	])("公開されていない先や自分の Worker（%s）は取りに行かない", async (url) => {
 		const { reader, requests } = readerFor();
 		await expect(

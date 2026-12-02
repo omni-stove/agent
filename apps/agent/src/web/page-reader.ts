@@ -62,7 +62,7 @@ export class WebPageReader implements PageReader {
 		options: { blockedHosts?: string[] } = {},
 	): Promise<WebPage> {
 		const blocked = new Set(
-			(options.blockedHosts ?? []).map((host) => host.toLowerCase()),
+			(options.blockedHosts ?? []).map(normalizeHost),
 		);
 		let target = checkUrl(url, blocked);
 		for (let hop = 0; ; hop++) {
@@ -111,7 +111,7 @@ function checkUrl(raw: string, blocked: ReadonlySet<string>): URL {
 	if (url.username !== "" || url.password !== "") {
 		throw new WebPageError("認証情報の入った URL は読めません");
 	}
-	const host = url.hostname.toLowerCase();
+	const host = normalizeHost(url.hostname);
 	if (
 		host === "localhost" ||
 		/\.(localhost|local|internal|lan|home|arpa)$/.test(host) ||
@@ -123,6 +123,16 @@ function checkUrl(raw: string, blocked: ReadonlySet<string>): URL {
 		throw new WebPageError("公開されていないホストのページは読めません");
 	}
 	return url;
+}
+
+/**
+ * Puts a hostname in the form `checkUrl` compares: lower case, without the trailing dots of a fully qualified name.
+ *
+ * @param host A hostname from a URL or from `blockedHosts`.
+ * @returns The hostname to compare, so `agent.example.com.` matches `agent.example.com`.
+ */
+function normalizeHost(host: string): string {
+	return host.toLowerCase().replace(/\.+$/, "");
 }
 
 async function pageOf(response: Response, url: URL): Promise<WebPage> {
