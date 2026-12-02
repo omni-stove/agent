@@ -13,6 +13,7 @@ import type {
 	RepoName,
 } from "../types";
 import { DecisionError } from "./errors";
+import { decisionWords } from "./messages";
 
 type Row = Record<string, SqlValue>;
 
@@ -56,7 +57,7 @@ export class DecisionStore implements DecisionLog {
 		decision: NeedsDecision;
 	}): DecisionRecord {
 		const { decision } = input;
-		validateDecision(decision);
+		validateDecision(decision, this.#words());
 		const [inserted] = this.#run(
 			`INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, origin, reason, options, recommended, resume_label, asked_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -96,10 +97,10 @@ export class DecisionStore implements DecisionLog {
 	}): void {
 		const label = input.label.trim();
 		if (label === "") {
-			throw new DecisionError("worker を起動したラベルが空です");
+			throw new DecisionError(this.#words().blankWorkerLabel);
 		}
 		if (!/^[0-9]+$/.test(input.runId)) {
-			throw new DecisionError(`run ID ${input.runId} が数字ではありません`);
+			throw new DecisionError(this.#words().runIdNotNumeric(input.runId));
 		}
 		this.#run(
 			`INSERT INTO worker_labels (repo, issue_number, label, run_id, noted_at)
@@ -135,12 +136,13 @@ export class DecisionStore implements DecisionLog {
 		answer: DecisionAnswer;
 		decidedBy: ChatUser;
 	}): DecisionRecord {
+		const words = this.#words();
 		const decision = this.find(input.id);
 		if (decision === null) {
-			throw new DecisionError("この判断はこのスレッドにありません");
+			throw new DecisionError(words.decisionNotInThread);
 		}
 		if (decision.answer !== null) {
-			throw new DecisionError("この判断はもう決まっています");
+			throw new DecisionError(words.alreadyDecided);
 		}
 		let chosen: string | null = null;
 		let text: string | null = null;
@@ -148,22 +150,18 @@ export class DecisionStore implements DecisionLog {
 		if (answer.kind === "option") {
 			if (!decision.options.some((option) => option.id === answer.optionId)) {
 				const known = decision.options.map((option) => option.id).join(", ");
-				throw new DecisionError(
-					`この判断に選択肢 ${answer.optionId} はありません（選択肢: ${known}）`,
-				);
+				throw new DecisionError(words.unknownOption(answer.optionId, known));
 			}
 			chosen = answer.optionId;
 		} else if (answer.kind === "delegated") {
 			if (decision.recommended === null) {
-				throw new DecisionError(
-					"この判断には推奨案が無いため、任せられません。選択肢から選んでください",
-				);
+				throw new DecisionError(words.noRecommendation);
 			}
 			chosen = decision.recommended;
 		} else {
 			text = answer.text.trim();
 			if (text === "") {
-				throw new DecisionError("自由入力の回答が空です");
+				throw new DecisionError(words.blankText);
 			}
 		}
 		const [row] = this.#run(
@@ -246,31 +244,38 @@ export class DecisionStore implements DecisionLog {
 			"SELECT * FROM decisions WHERE decided_at IS NULL ORDER BY asked_at, id",
 		).map(toDecision);
 	}
+
+	#words() {
+		return decisionWords(this.#locale());
+	}
 }
 
-function validateDecision(decision: NeedsDecision): void {
+function validateDecision(
+	decision: NeedsDecision,
+	words: ReturnType<typeof decisionWords>,
+): void {
 	if (decision.reason.trim() === "") {
-		throw new DecisionError("判断を求める理由が空です");
+		throw new DecisionError(words.blankReason);
 	}
 	if (decision.resume_label.trim() === "") {
-		throw new DecisionError("再開に使うラベルが空です");
+		throw new DecisionError(words.blankResumeLabel);
 	}
 	if (decision.options.length === 0) {
-		throw new DecisionError("判断の選択肢がありません");
+		throw new DecisionError(words.noOptions);
 	}
 	const ids = new Set<string>();
 	for (const option of decision.options) {
 		if (option.id === "") {
-			throw new DecisionError("判断の選択肢に ID がありません");
+			throw new DecisionError(words.optionWithoutId);
 		}
 		if (ids.has(option.id)) {
-			throw new DecisionError(`判断の選択肢 ID ${option.id} が重複しています`);
+			throw new DecisionError(words.repeatedOptionId(option.id));
 		}
 		ids.add(option.id);
 	}
 	if (decision.recommended !== undefined && !ids.has(decision.recommended)) {
 		throw new DecisionError(
-			`判断の推奨案 ${decision.recommended} が選択肢にありません`,
+			words.recommendationNotAnOption(decision.recommended),
 		);
 	}
 }

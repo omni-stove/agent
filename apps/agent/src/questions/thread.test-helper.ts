@@ -5,6 +5,7 @@ import {
 	type SqlValue,
 } from "../agents/thread-schema";
 import { GitHubError } from "../github/errors";
+import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import type {
 	ChatUser,
@@ -406,11 +407,13 @@ export const THREAD_ID = "slack:C1:1.0";
 /**
  * A desk over a fresh thread database with the fake users and GitHub, and a request asked {@link twoQuestions}.
  * `metrics.events` holds the request events the desk recorded (see `fakeMetrics`).
+ *
+ * @param locale The thread's language, which the store and the desk write their reasons in.
  */
-export async function deskWithQuestions() {
+export async function deskWithQuestions(locale: Locale = "ja") {
 	const run = threadDatabase();
 	let now = 1000;
-	const store = new ThreadStore(run, () => now++);
+	const store = new ThreadStore(run, () => now++, () => locale);
 	const fake = fakeGitHubOperations();
 	const metrics = fakeMetrics();
 	const desk = new QuestionDesk({
@@ -419,6 +422,7 @@ export async function deskWithQuestions() {
 		github: fake.github,
 		events: metrics.eventLog,
 		threadId: THREAD_ID,
+		locale: () => locale,
 	});
 	const requestId = insertRequest(run);
 	const asked = await desk.ask(requestId, twoQuestions);

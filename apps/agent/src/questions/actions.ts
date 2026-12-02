@@ -1,5 +1,5 @@
 import type { CardElement } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 import {
@@ -8,6 +8,7 @@ import {
 	questionCard,
 } from "./card";
 import type { AnswerOutcome } from "./desk";
+import { questionWords } from "./messages";
 
 /**
  * The part of the Chat SDK's `ActionEvent` that {@link handleQuestionAction} uses. The SDK's event satisfies
@@ -56,7 +57,7 @@ export type PressQuestionButton = (
 export async function handleQuestionAction(
 	event: QuestionActionEvent,
 	press: PressQuestionButton,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<boolean> {
 	const payload = parseQuestionAction(event.actionId, event.value);
 	if (payload === null) {
@@ -79,9 +80,7 @@ export async function handleQuestionAction(
 		return true;
 	}
 	if (outcome.kind === "unregistered") {
-		await tell(
-			"登録されていないため回答できません。登録済みの人に、agent への登録を頼んでください",
-		);
+		await tell(questionWords(locale).unregisteredPresser);
 		return true;
 	}
 	await event.adapter.editMessage(
@@ -90,7 +89,7 @@ export async function handleQuestionAction(
 		questionCard(outcome.request, outcome.questions, locale),
 	);
 	if (outcome.kind === "closed") {
-		await tell("この依頼はもう回答を受け付けていません");
+		await tell(questionWords(locale).noLongerAccepting);
 	} else if (outcome.kind === "replan_failed") {
 		await event.thread.post(outcome.reason);
 	}

@@ -1,6 +1,6 @@
 /**
- * An answer or a set of questions that cannot be recorded, with a Japanese message that can be shown to the
- * user (or returned to the conversation model) as is.
+ * An answer or a set of questions that cannot be recorded, with a message in the thread's language that can be
+ * shown to the user (or returned to the conversation model) as is.
  */
 export class QuestionError extends Error {
 	override readonly name = "QuestionError";
