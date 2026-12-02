@@ -31,11 +31,11 @@ flowchart TD
 
 Bot を使えるかは、GitHub の登録ではなくチャットの所属で決まる。所属していない人の投稿やボタンには、返事もリアクションもせず、ログにだけ残す。
 
-| プラットフォーム | 使える人 |
-| --- | --- |
-| Slack | workspace のメンバー。ゲスト（マルチ・シングルチャンネル）は `SLACK_ALLOW_GUESTS=true` のときだけ |
-| Discord | `DISCORD_GUILD_ID` の guild のメンバー（DM でも guild のメンバーかで決まる）。`DISCORD_ALLOWED_ROLES` にロール ID をカンマ区切りで書くと、そのどれかを持つ人だけ |
-| Teams | `TEAMS_APP_TENANT_ID` の tenant の人 |
+| プラットフォーム | 使える人                                                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Slack            | workspace のメンバー。ゲスト（マルチ・シングルチャンネル）は `SLACK_ALLOW_GUESTS=true` のときだけ                                                                |
+| Discord          | `DISCORD_GUILD_ID` の guild のメンバー（DM でも guild のメンバーかで決まる）。`DISCORD_ALLOWED_ROLES` にロール ID をカンマ区切りで書くと、そのどれかを持つ人だけ |
+| Teams            | `TEAMS_APP_TENANT_ID` の tenant の人                                                                                                                             |
 
 所属は5分ごとに確かめ直すので、外した人はしばらくのあいだ使えることがある。Slack や Discord の API が答えないときは、使えない側に倒す。
 
