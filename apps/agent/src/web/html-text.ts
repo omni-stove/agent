@@ -44,7 +44,8 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
  * each block element and list item on its own line without blank lines, strips the remaining tags and decodes the
  * entities. The `<main>` element's text is taken when the page has one, the `<body>`'s otherwise.
  *
- * A regex pass rather than `HTMLRewriter`, which only the Workers runtime has, so that the tests run on Node.
+ * Done in one forward scan rather than with `HTMLRewriter`, which only the Workers runtime has, so that the tests
+ * run on Node.
  *
  * @param html The decoded document.
  */
