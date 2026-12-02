@@ -34,7 +34,7 @@ export function plannerSummary(
 			[
 				"計画を立てられませんでした。",
 				`理由: ${reason}`,
-				`実行の記録: ${webhook.run_url}`,
+				`[実行の記録](${webhook.run_url})`,
 				parent,
 			].join("\n"),
 		);

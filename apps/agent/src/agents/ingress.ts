@@ -284,7 +284,6 @@ export class IngressAgent extends Agent<Env> {
 		const ingress = this.#chatIngress();
 		const report = await postOpenPullRequests({
 			github: gitHubClientFor(this.env),
-			users: userRegistryFor(this.env),
 			channels: validateChannelsConfig(channelsConfig).channels,
 			post: (channel, card) => ingress.postToChannel(channel, card),
 		});

@@ -115,7 +115,7 @@ export function failedMessage(
 		`${issueLink(repo, input.issue)} の${workflowName(input.workflow)}が止まりました。`,
 		`理由: ${failureReason(input.failure)}`,
 		...(pr === undefined ? [] : [`PR: ${pullLink(repo, pr)}`]),
-		`実行の記録: ${input.runUrl}`,
+		`[実行の記録](${input.runUrl})`,
 	].join("\n");
 }
 
@@ -153,7 +153,7 @@ export function runMissingMessage(
 ): string {
 	return [
 		`${issueLink(input.repo, input.issue)} の${workflowName(input.workflow)}の run が GitHub で見つからないため、終わったものとして扱います。`,
-		`実行の記録: ${input.runUrl}`,
+		`[実行の記録](${input.runUrl})`,
 	].join("\n");
 }
 
