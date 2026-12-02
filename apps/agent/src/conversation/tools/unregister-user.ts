@@ -1,6 +1,7 @@
 import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { unregisterUser } from "../../users/access";
+import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
@@ -56,7 +57,10 @@ export function unregisterUserTool(deps: {
 				throw new ToolError(outcome.reason);
 			}
 			return {
-				reply: `${mention(outcome.user)}（GitHub の ${outcome.user.githubLogin}）の登録を外しました`,
+				reply: userWords(context.locale).unregistered(
+					mention(outcome.user),
+					outcome.user.githubLogin,
+				),
 				user_id: outcome.user.userId,
 				github_login: outcome.user.githubLogin,
 			};

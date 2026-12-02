@@ -9,6 +9,7 @@ import {
 	importGoogleKeys,
 	verifyState,
 } from "../google/keys";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser, Env, ToolContext } from "../types";
 import { FREEE_API_ORIGIN } from "./accounting";
 import {
@@ -121,8 +122,8 @@ function get(path: string, cookie?: string) {
 }
 
 /** Opens `user`'s link and returns the consent screen URL and the state cookie it set. */
-async function startFlow(user: ChatUser = alice) {
-	const link = await freeeConnectUrl(env, ORIGIN, user, clock);
+async function startFlow(user: ChatUser = alice, locale: Locale = "ja") {
+	const link = await freeeConnectUrl(env, ORIGIN, user, clock, locale);
 	if (link === null) {
 		throw new Error("freee is not configured");
 	}
@@ -143,9 +144,9 @@ function callback(
 	return get(`/oauth/freee/callback?${params}`, cookie);
 }
 
-/** Starts and finishes linking `user`, returning the callback's response. */
-async function linkThroughFlow(user: ChatUser = alice) {
-	const { location, cookie } = await startFlow(user);
+/** Starts and finishes linking `user` from a thread in `locale`, returning the callback's response. */
+async function linkThroughFlow(user: ChatUser = alice, locale: Locale = "ja") {
+	const { location, cookie } = await startFlow(user, locale);
 	const state = location.searchParams.get("state") ?? "";
 	return callback(state, { code: "code-1" }, `freee_oauth_state=${cookie}`);
 }
@@ -353,6 +354,44 @@ describe("GET /oauth/freee/callback", () => {
 			{ user_id: "U0BOB", company_id: 1001 },
 		]);
 	});
+
+	it("日本語のスレッドから来たページは日本語の html にする", async () => {
+		tokenAnswer = () => tokens();
+		const html = await (await linkThroughFlow()).text();
+		expect(html).toContain('<html lang="ja">');
+		expect(html).toContain("<title>freee との連携</title>");
+	});
+
+	it("英語のスレッドから来たページは英語で答える", async () => {
+		tokenAnswer = () => tokens();
+		const linked = await linkThroughFlow(alice, "en");
+		expect(linked.status).toBe(200);
+		const html = await linked.text();
+		expect(html).toContain('<html lang="en">');
+		expect(html).toContain("<title>Linking freee</title>");
+		expect(html).toContain(
+			"<p>Your freee account is linked to &quot;株式会社テスト&quot;. Please go back to the thread.</p>",
+		);
+
+		tokenAnswer = () => tokens({ company_id: undefined });
+		const unchosen = await linkThroughFlow(alice, "en");
+		expect(unchosen.status).toBe(400);
+		expect(await unchosen.text()).toContain(
+			"<p>No company was chosen. Please ask again in the thread with &quot;Link my freee account&quot;, and choose the one company you file expenses to on the consent screen.</p>",
+		);
+	});
+
+	it("一覧に無い事業所は、英語のスレッドでは英語の名前で保存する", async () => {
+		tokenAnswer = () => tokens({ company_id: "2002" });
+		const response = await linkThroughFlow(alice, "en");
+		expect(await response.text()).toContain(
+			"<p>Your freee account is linked to &quot;Company 2002&quot;. Please go back to the thread.</p>",
+		);
+		expect(storedLinks()[0]).toMatchObject({
+			company_id: 2002,
+			company_name: "Company 2002",
+		});
+	});
 });
 
 describe("D1FreeeCredentials", () => {
@@ -542,6 +581,27 @@ describe("D1FreeeCredentials", () => {
 		expect(storedLinks()).toEqual([]);
 	});
 
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		await link();
+		clock = START + SIX_HOURS;
+		const english = await freeeCredentialsFor(env, {
+			fetch: fakeFetch,
+			now,
+			locale: () => "en",
+		});
+
+		tokenAnswer = () => new Response("down", { status: 503 });
+		await expect(english?.session(alice)).rejects.toThrow(
+			"Could not reach freee. Please try again later.",
+		);
+		tokenAnswer = () =>
+			Response.json({ error: "invalid_grant" }, { status: 401 });
+		await expect(english?.session(alice)).rejects.toThrow(
+			'Your freee account is no longer linked. Please ask again with "Link my freee account".',
+		);
+	});
+
 	it("GitHub を登録していない人の紐付けも保存し、GitHub の登録を外しても紐付けは残る", async () => {
 		await link(bob);
 		await link(alice);
@@ -554,8 +614,8 @@ describe("D1FreeeCredentials", () => {
 });
 
 describe("connect_freee", () => {
-	function context(user: ChatUser): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [], locale: "ja" };
+	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
+		return { env, threadId: "slack:C1:1.0", user, files: [], locale };
 	}
 
 	it.each([
@@ -584,5 +644,28 @@ describe("connect_freee", () => {
 		const failure = tool.run({}, context(alice));
 		await expect(failure).rejects.toThrow(ToolError);
 		await expect(failure).rejects.toThrow("まだ設定されていません");
+	});
+
+	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {
+		const tool = connectFreeeTool({ origin: ORIGIN });
+
+		const output = await tool.run({}, context(alice, "en"));
+
+		expect(output.reply).toBe("I sent the link to you only.");
+		const [sentence, url] = output.ephemeral.split("\n");
+		expect(sentence).toBe(
+			"To link your freee account, open this link within 10 minutes, choose the company you file expenses to, and allow access. The link is yours alone; do not share it with anyone.",
+		);
+		const keys = await importFreeeKeys(TOKEN_KEY);
+		const state = new URL(url ?? "").searchParams.get("state") ?? "";
+		expect(await verifyState(keys, state, Date.now())).toMatchObject({
+			ok: true,
+			state: { locale: "en" },
+		});
+
+		env = { ...env, FREEE_OAUTH_CLIENT_ID: undefined };
+		await expect(tool.run({}, context(alice, "en"))).rejects.toThrow(
+			"Linking freee is not set up yet. Please ask an administrator to set up the freee app.",
+		);
 	});
 });

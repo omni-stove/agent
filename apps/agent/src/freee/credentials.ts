@@ -1,27 +1,32 @@
 import { decryptRefreshToken, encryptRefreshToken } from "../google/keys";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import {
+	DEFAULT_LOCALE,
+	defaultLocale,
+	type LocaleSource,
+} from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { type FreeeKeys, freeeConfig, importFreeeKeys } from "./keys";
+import { freeeWords } from "./messages";
 import {
 	FreeeTokenEndpoint,
 	FreeeTokenError,
 	type FreeeTokens,
 } from "./token-endpoint";
 
-/** The reason given when a user's link has to be made again; the link is deleted before it is given. */
-export const FREEE_LINK_LOST_REASON =
-	"freee の連携が切れました。もう一度「freee と連携して」と頼んでください";
+/** The reason, in Japanese, given when a user's link has to be made again; the link is deleted before it is given. */
+export const FREEE_LINK_LOST_REASON = freeeWords(DEFAULT_LOCALE).linkLost;
 
-/** The reason given for a freee link while the Worker's freee secrets are not all set. */
+/** The reason, in Japanese, given for a freee link while the Worker's freee secrets are not all set. */
 export const FREEE_NOT_CONFIGURED_REASON =
-	"freee との連携はまだ設定されていません。管理者に freee アプリの設定を頼んでください";
+	freeeWords(DEFAULT_LOCALE).notConfigured;
 
 /** An access token is refreshed this long before it expires, so that it does not run out during a call. */
 const ACCESS_MARGIN_MS = 5 * 60 * 1000;
 
 /**
- * Raised when a linked user's freee session cannot be had; the message is the reason to tell them: the link was
- * lost ({@link FREEE_LINK_LOST_REASON}), freee could not be reached, or the app was refused.
+ * Raised when a linked user's freee session cannot be had; the message is the reason to tell them, in the
+ * credentials' language: the link was lost ({@link FREEE_LINK_LOST_REASON}), freee could not be reached, or the
+ * app was refused.
  */
 export class FreeeSessionError extends Error {
 	override readonly name = "FreeeSessionError";
@@ -199,8 +204,8 @@ export class D1FreeeCredentials {
 	 * cannot be decrypted because `FREEE_TOKEN_KEY` was replaced, deletes the link.
 	 *
 	 * @returns `null` when `user` has not linked a freee account.
-	 * @throws {FreeeSessionError} With {@link FREEE_LINK_LOST_REASON} when the link was deleted, or a reason to try
-	 *   again later or ask an administrator when freee failed or refused the app.
+	 * @throws {FreeeSessionError} With {@link FREEE_LINK_LOST_REASON} (in the credentials' language) when the link
+	 *   was deleted, or a reason to try again later or ask an administrator when freee failed or refused the app.
 	 */
 	async session(user: ChatUser): Promise<FreeeSession | null> {
 		const row = await this.#row(user);
@@ -211,6 +216,7 @@ export class D1FreeeCredentials {
 		if (stored !== null) {
 			return stored;
 		}
+		const words = freeeWords(this.#locale());
 		const refreshToken = await decryptRefreshToken(
 			this.#keys,
 			user,
@@ -221,7 +227,7 @@ export class D1FreeeCredentials {
 				`the freee refresh token of ${user.platform}:${user.userId} cannot be decrypted; unlinking`,
 			);
 			await this.#unlink(user, row.refresh_token);
-			throw new FreeeSessionError(FREEE_LINK_LOST_REASON);
+			throw new FreeeSessionError(words.linkLost);
 		}
 		let tokens: FreeeTokens;
 		try {
@@ -237,7 +243,7 @@ export class D1FreeeCredentials {
 					return replaced;
 				}
 				await this.#unlink(user, row.refresh_token);
-				throw new FreeeSessionError(FREEE_LINK_LOST_REASON);
+				throw new FreeeSessionError(words.linkLost);
 			}
 			console.error(
 				`refreshing the freee token of ${user.platform}:${user.userId} failed`,
@@ -245,8 +251,8 @@ export class D1FreeeCredentials {
 			);
 			throw new FreeeSessionError(
 				error.kind === "unavailable"
-					? "freee に接続できませんでした。しばらくしてからやり直してください"
-					: "freee との連携の設定に問題があります。管理者に freee アプリの設定を確かめてもらってください",
+					? words.refreshUnavailable
+					: words.refreshRefused,
 			);
 		}
 		const rotated = await this.#rotate(user, row.refresh_token, tokens);

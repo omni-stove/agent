@@ -1,4 +1,5 @@
 import { requestChannelUnbinding } from "../../channels/binding";
+import { channelWords } from "../../channels/messages";
 import type { ChatChannel } from "../../channels/resolver";
 import type {
 	ConversationTool,
@@ -53,7 +54,7 @@ export function unlinkChannelTool(deps: {
 				throw new ToolError(outcome.reason);
 			}
 			return {
-				reply: `このチャンネルと ${outcome.previous} の紐付けを外す PR を開きました。merge してデプロイされると有効になります: ${outcome.url}`,
+				reply: channelWords(context.locale).unbindingOpened(outcome),
 				pull_request_url: outcome.url,
 				previous_repo: outcome.previous,
 			};

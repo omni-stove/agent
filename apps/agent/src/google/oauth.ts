@@ -17,6 +17,7 @@ import {
 	verifyState,
 } from "./keys";
 import { GOOGLE_OAUTH_CALLBACK_PATH, GOOGLE_OAUTH_START_PATH } from "./link";
+import { googleWords } from "./messages";
 import {
 	type ExchangedCode,
 	GoogleTokenEndpoint,
@@ -58,7 +59,8 @@ const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 // could redeem the code; a cookie scoped to the callback keeps it in the browser that started.
 const VERIFIER_COOKIE = "google_oauth_verifier";
 
-const ASK_AGAIN = "スレッドでもう一度「Google と連携して」と頼んでください";
+// The language of a page answered before a valid state, which carries the thread's language, has been read.
+const UNKNOWN_LOCALE = DEFAULT_LOCALE;
 
 /** What the OAuth routes reach besides the Worker's environment. */
 export interface GoogleOAuthDeps {
@@ -154,6 +156,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			return checked.response;
 		}
 		const { user, locale } = checked;
+		const words = googleWords(locale);
 		const verifier = getCookie(c, VERIFIER_COOKIE);
 		deleteCookie(c, VERIFIER_COOKIE, {
 			path: GOOGLE_OAUTH_CALLBACK_PATH,
@@ -164,28 +167,16 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			return page(
 				c,
 				400,
-				denied === "access_denied"
-					? `Google との連携を取りやめました。連携するときは${ASK_AGAIN}`
-					: `Google との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+				denied === "access_denied" ? words.declined : words.failed(denied),
 				locale,
 			);
 		}
 		const code = c.req.query("code") ?? "";
 		if (code === "") {
-			return page(
-				c,
-				400,
-				`Google から認可コードが届きませんでした。${ASK_AGAIN}`,
-				locale,
-			);
+			return page(c, 400, words.noCode, locale);
 		}
 		if (verifier === undefined || verifier === "") {
-			return page(
-				c,
-				400,
-				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
-				locale,
-			);
+			return page(c, 400, words.otherBrowser, locale);
 		}
 		const endpoint = new GoogleTokenEndpoint(setup.config, {
 			fetch: deps.fetch,
@@ -202,37 +193,28 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 				throw error;
 			}
 			if (error.kind === "invalid_grant") {
-				return page(
-					c,
-					400,
-					`連携の手続きが期限切れになりました。${ASK_AGAIN}`,
-					locale,
-				);
+				return page(c, 400, words.codeExpired, locale);
 			}
 			console.error("exchanging a Google authorization code failed", error);
 			return page(
 				c,
 				502,
 				error.kind === "unavailable"
-					? "Google に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
-					: "Google との連携に失敗しました。管理者に Google の OAuth クライアントの設定を確かめてもらってください",
+					? words.exchangeUnavailable
+					: words.exchangeRefused,
 				locale,
 			);
 		}
 		const granted = new Set(exchanged.scopes.split(" "));
 		if (!REQUIRED_SCOPES.every((scope) => granted.has(scope))) {
-			return page(
-				c,
-				400,
-				`Google ドライブとスプレッドシートを読む権限が許可されませんでした。${ASK_AGAIN}。同意画面ではすべての項目を許可してください`,
-				locale,
-			);
+			return page(c, 400, words.scopesMissing, locale);
 		}
 		const credentials = new D1GoogleCredentials({
 			db: c.env.DB,
 			keys: setup.keys,
 			endpoint,
 			now,
+			locale: () => locale,
 		});
 		await credentials.save({
 			user,
@@ -240,7 +222,7 @@ export function googleOAuth(deps: GoogleOAuthDeps = {}): Hono<{
 			refreshToken: exchanged.refreshToken,
 			scopes: exchanged.scopes,
 		});
-		return page(c, 200, "連携しました。スレッドに戻ってください", locale);
+		return page(c, 200, words.linked, locale);
 	});
 
 	return app;
@@ -258,7 +240,12 @@ async function googleSetup(c: AppContext): Promise<Setup> {
 		);
 		return {
 			ok: false,
-			response: page(c, 500, "Google との連携はまだ設定されていません"),
+			response: page(
+				c,
+				500,
+				googleWords(UNKNOWN_LOCALE).pageNotConfigured,
+				UNKNOWN_LOCALE,
+			),
 		};
 	}
 	try {
@@ -267,7 +254,12 @@ async function googleSetup(c: AppContext): Promise<Setup> {
 		console.error("GOOGLE_TOKEN_KEY cannot be used", error);
 		return {
 			ok: false,
-			response: page(c, 500, "Google との連携の設定に問題があります"),
+			response: page(
+				c,
+				500,
+				googleWords(UNKNOWN_LOCALE).pageMisconfigured,
+				UNKNOWN_LOCALE,
+			),
 		};
 	}
 }
@@ -285,14 +277,14 @@ async function checkState(
 		const { platform, userId, locale } = verified.state;
 		return { ok: true, user: { platform, userId }, locale };
 	}
+	const words = googleWords(UNKNOWN_LOCALE);
 	return {
 		ok: false,
 		response: page(
 			c,
 			400,
-			verified.reason === "expired"
-				? `リンクの期限（10分）が切れました。${ASK_AGAIN}`
-				: `リンクが正しくありません。${ASK_AGAIN}`,
+			verified.reason === "expired" ? words.linkExpired : words.linkInvalid,
+			UNKNOWN_LOCALE,
 		),
 	};
 }
@@ -307,7 +299,7 @@ function page(
 	c: AppContext,
 	status: 200 | 400 | 500 | 502,
 	message: string,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Response {
 	c.header("Cache-Control", "no-store");
 	// The callback's URL carries the code and state, which must not leak to anything the page could load.
@@ -316,7 +308,7 @@ function page(
 	return c.html(
 		`<!doctype html>
 <html lang="${locale}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Google との連携</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(googleWords(locale).pageTitle)}</title></head>
 <body><p>${escapeHtml(message)}</p></body>
 </html>`,
 		status,

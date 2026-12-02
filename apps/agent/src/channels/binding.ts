@@ -1,4 +1,4 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type {
 	ChannelsConfig,
 	ChannelsFile,
@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { checkRegistered, type Outcome } from "../users/access";
 import { isPlatformId } from "../users/registry";
+import { channelWords } from "./messages";
 import {
 	type ChatChannel,
 	channelKey,
@@ -95,7 +96,7 @@ export function bindChannel(
 export async function requestChannelBinding(
 	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
 	input: { actor: ChatUser; channel: ChatChannel; repo: string },
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<
 	Outcome<{
 		url: string;
@@ -110,10 +111,7 @@ export async function requestChannelBinding(
 	}
 	const repo = parseRepoName(input.repo);
 	if (repo === null) {
-		return {
-			ok: false,
-			reason: `${JSON.stringify(input.repo)} は repo として読めませんでした。owner/name の形で指定してください`,
-		};
+		return { ok: false, reason: channelWords(locale).invalidRepo(input.repo) };
 	}
 	if (!isPlatformId(input.channel.channelId)) {
 		throw new Error(
@@ -123,10 +121,7 @@ export async function requestChannelBinding(
 	const current = await readChannelsFile(deps.github);
 	const { config, previous } = bindChannel(current, input.channel, repo);
 	if (previous === repo) {
-		return {
-			ok: false,
-			reason: `このチャンネルは設定ファイルで既に ${repo} に紐付いています。まだ効いていなければ、デプロイの後に効きます`,
-		};
+		return { ok: false, reason: channelWords(locale).alreadyBound(repo) };
 	}
 	const channel = channelKey(input.channel);
 	const title =
@@ -170,7 +165,7 @@ export async function requestChannelBinding(
 export async function requestChannelUnbinding(
 	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
 	input: { actor: ChatUser; channel: ChatChannel },
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<Outcome<{ url: string; number: number; previous: RepoName }>> {
 	const actor = await checkRegistered(deps.users, input.actor, locale);
 	if (!actor.ok) {
@@ -179,11 +174,7 @@ export async function requestChannelUnbinding(
 	const current = await readChannelsFile(deps.github);
 	const { config, previous } = unbindChannel(current, input.channel);
 	if (previous === null) {
-		return {
-			ok: false,
-			reason:
-				"このチャンネルは設定ファイルでどの repo にも紐付いていないので、外す紐付けがありません。紐付けを外す PR を merge 済みなら、デプロイの後に外れます",
-		};
+		return { ok: false, reason: channelWords(locale).nothingToUnbind };
 	}
 	const channel = channelKey(input.channel);
 	const title = `チャンネル ${channel} の ${previous} への紐付けを外す`;

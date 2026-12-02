@@ -7,9 +7,11 @@ import {
 	HELP_LEAD,
 	type HelpScope,
 	helpText,
-	NEEDS_GITHUB,
 	showHelpTool,
 } from "./show-help";
+import { helpWords } from "./show-help-messages";
+
+const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 
 const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
@@ -48,14 +50,16 @@ describe("show_help", () => {
 			name: "show_help",
 			input_schema: { properties: {}, required: [] },
 		});
-		await expect(tool.run({}, {} as ToolContext)).resolves.toEqual({
+		await expect(
+			tool.run({}, { locale: "ja" } as ToolContext),
+		).resolves.toEqual({
 			reply: HELP_LEAD,
-			posts: [{ kind: "markdown", text: helpText(full) }],
+			posts: [{ kind: "markdown", text: helpText(full, "ja") }],
 		});
 	});
 
 	it("紐付いた repo と、できること・まだできないことを種類ごとに並べる", () => {
-		const text = helpText(full);
+		const text = helpText(full, "ja");
 		expect(text).toContain(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`);
 		expect(text).toMatch(/\*\*資料づくり\*\*\n- /);
 		expect(text).toContain("予約ページを埋めて承認カード");
@@ -66,25 +70,27 @@ describe("show_help", () => {
 	});
 
 	it("tool ごとの項目から行を作り、同じ行の tool はまとめて1行にする", () => {
-		const lines = helpText(full).split("\n");
+		const lines = helpText(full, "ja").split("\n");
+		const words = helpWords("ja");
 		for (const [name, entry] of Object.entries(HELP_ENTRIES)) {
 			if (entry === null) {
 				continue;
 			}
-			if ("line" in entry) {
+			if ("section" in entry) {
+				const line = words.lines[name as keyof typeof words.lines];
 				expect(
-					lines.some((line) => line.startsWith(`- ${entry.line}`)),
+					lines.some((each) => each.startsWith(`- ${line}`)),
 					name,
 				).toBe(true);
 			} else {
-				expect(HELP_ENTRIES[entry.sameLineAs], name).toHaveProperty("line");
+				expect(HELP_ENTRIES[entry.sameLineAs], name).toHaveProperty("section");
 			}
 		}
 	});
 
 	it("環境に無い tool の行は、その行の tool がすべて無いときだけ外す", () => {
 		const without = (names: ConversationToolName[]) =>
-			helpText({ ...full, hidden: new Set(names) });
+			helpText({ ...full, hidden: new Set(names) }, "ja");
 		const booking: ConversationToolName[] = [
 			"search_booking_slots",
 			"prepare_booking",
@@ -99,7 +105,7 @@ describe("show_help", () => {
 	});
 
 	it("GitHub の連携が要る行に印を付け、節の行がすべてそうなら節の見出しに付ける", () => {
-		const marked = helpText(full)
+		const marked = helpText(full, "ja")
 			.split("\n")
 			.filter((line) => line.includes(NEEDS_GITHUB));
 		expect(marked).toEqual([
@@ -112,7 +118,7 @@ describe("show_help", () => {
 
 	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
 		const settings = (needsGitHub: ConversationToolName[]) =>
-			helpText({ ...full, needsGitHub: new Set(needsGitHub) })
+			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
 				.find((line) => line.startsWith("- GitHub との連携"));
 		expect(settings(["unregister_user"])).not.toContain(NEEDS_GITHUB);
@@ -122,20 +128,61 @@ describe("show_help", () => {
 	});
 
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {
-		const unregistered = helpText({
-			...full,
-			user: { registered: false, reason: "登録してください" },
-			channel: { repo: null, reason: "紐付けてください" },
-		});
+		const unregistered = helpText(
+			{
+				...full,
+				user: { registered: false, reason: "登録してください" },
+				channel: { repo: null, reason: "紐付けてください" },
+			},
+			"ja",
+		);
 		expect(unregistered.endsWith("\n\n登録してください")).toBe(true);
 		expect(unregistered).not.toContain("紐付けてください");
 
-		const unbound = helpText({
-			...full,
-			channel: { repo: null, reason: "紐付けてください" },
-		});
+		const unbound = helpText(
+			{ ...full, channel: { repo: null, reason: "紐付けてください" } },
+			"ja",
+		);
 		expect(unbound).toContain(`**開発の依頼（${NEEDS_GITHUB}）**\n`);
 		expect(unbound.endsWith("\n\n紐付けてください")).toBe(true);
-		expect(helpText(full)).not.toMatch(/ください$/);
+		expect(helpText(full, "ja")).not.toMatch(/ください$/);
+	});
+
+	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
+		const tool = showHelpTool(full);
+		const output = await tool.run({}, { locale: "en" } as ToolContext);
+		expect(output.reply).toBe("Here is what I can do.");
+		const text =
+			output.posts[0].kind === "markdown" ? output.posts[0].text : "";
+		expect(text).toBe(helpText(full, "en"));
+		const lines = text.split("\n");
+		expect(lines[0]).toBe(
+			"Talk to me in a thread (the quoted phrases are examples of how to ask).",
+		);
+		expect(lines).toContain(
+			"**Development requests (acme/app, GitHub link required)**",
+		);
+		expect(lines).toContain(
+			'- Bind this channel to a repo, or unbind it ("Use owner/name for this channel") (GitHub link required)',
+		);
+		expect(lines).toContain(
+			'- Link your Google account ("Link my Google account")',
+		);
+		expect(lines).toContain("**Not available yet**");
+		expect(text).not.toMatch(
+			/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+		);
+	});
+
+	it("英語のヘルプにも登録や紐付けの理由をそのまま添える", () => {
+		const reason = "This channel is not bound to a repo yet.";
+		const unbound = helpText(
+			{ ...full, channel: { repo: null, reason } },
+			"en",
+		);
+		expect(unbound).toContain(
+			"**Development requests (GitHub link required)**\n",
+		);
+		expect(unbound.endsWith(`\n\n${reason}`)).toBe(true);
 	});
 });
