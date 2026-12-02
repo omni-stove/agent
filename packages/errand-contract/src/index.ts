@@ -13,6 +13,14 @@
  */
 export type ErrandSite = "tablecheck";
 
+/**
+ * errand が人の読む文（`Booking.reason`・`ErrandFailed.reason`・`ErrandSlotChanged.change`）を書く言語。
+ * RPC の各メソッドに任意で渡す。渡さない呼び出しと、言語を知らない値は `ja` として扱うので、
+ * agent と errand のどちらを先にデプロイしても動く。
+ * 席の種類・サイトのエラー表示・ブラウザのエラーなど、サイトや外から来た表記は訳さずそのまま載せる。
+ */
+export type ErrandLocale = "ja" | "en";
+
 /** 時刻。24 時間制の `HH:MM`（例: `"19:30"`）。店の現地時刻として扱う。 */
 export type TimeOfDay = string;
 
@@ -113,7 +121,10 @@ export interface Booking {
 	details: BookingDetails;
 	/** 予約サイトが確定時に発行した予約番号。`booked` と、確定後に取り消した `cancelled` でだけ値がある。 */
 	confirmationNumber: string | null;
-	/** `failed` または `handed_off` になった理由を人が読める文で書いたもの。それ以外の状態では `null`。 */
+	/**
+	 * `failed` または `handed_off` になった理由を人が読める文で書いたもの。それ以外の状態では `null`。
+	 * その状態にした呼び出しの言語で書き、期限切れなど呼び出しの無い場面では予約の言語で書く。
+	 */
 	reason: string | null;
 }
 
@@ -265,27 +276,60 @@ export type CancelBookingResult =
  * サイトでの失敗は例外にせず結果の `kind` で返し、例外は errand 自体の不具合か通信の失敗に限る。
  */
 export interface ErrandService {
-	/** 条件に合う空き枠を予約サイトで探す。予約は作らない。 */
-	searchSlots(query: SlotQuery): Promise<SearchSlotsResult>;
+	/**
+	 * 条件に合う空き枠を予約サイトで探す。予約は作らない。
+	 *
+	 * @param locale 失敗の理由を書く言語。省略時は `ja`。
+	 */
+	searchSlots(
+		query: SlotQuery,
+		locale?: ErrandLocale,
+	): Promise<SearchSlotsResult>;
 
 	/**
 	 * 予約ページに内容を入力し、確定ボタンを押す手前で止める。
 	 * 成功すると `prepared` の予約を作る。人の承認を得てから `confirmBooking` を呼ぶ。
+	 *
+	 * @param locale 結果の文を書く言語。省略時は `ja`。予約の言語として残し、以降の呼び出しで言語を省いたときと、
+	 *   確認コードの期限切れなど呼び出しの無い場面の文に使う。
 	 */
-	prepareBooking(details: BookingDetails): Promise<PrepareBookingResult>;
+	prepareBooking(
+		details: BookingDetails,
+		locale?: ErrandLocale,
+	): Promise<PrepareBookingResult>;
 
 	/**
 	 * `prepared` の予約を確定する。人の承認を受けた後にだけ呼ぶ。
 	 * 確認コードを求められたら `needs_code` で止まる。
+	 *
+	 * @param locale 結果の文を書く言語。省略時は予約の言語。
 	 */
-	confirmBooking(bookingId: string): Promise<CompleteBookingResult>;
+	confirmBooking(
+		bookingId: string,
+		locale?: ErrandLocale,
+	): Promise<CompleteBookingResult>;
 
-	/** `awaiting_code` の予約に、人から受け取った確認コードを入力して確定を続ける。 */
-	submitCode(bookingId: string, code: string): Promise<CompleteBookingResult>;
+	/**
+	 * `awaiting_code` の予約に、人から受け取った確認コードを入力して確定を続ける。
+	 *
+	 * @param locale 結果の文を書く言語。省略時は予約の言語。
+	 */
+	submitCode(
+		bookingId: string,
+		code: string,
+		locale?: ErrandLocale,
+	): Promise<CompleteBookingResult>;
 
-	/** 予約を取りやめる。確定前ならその場で止め、確定済みならサイトで取り消す。 */
-	cancelBooking(bookingId: string): Promise<CancelBookingResult>;
+	/**
+	 * 予約を取りやめる。確定前ならその場で止め、確定済みならサイトで取り消す。
+	 *
+	 * @param locale 結果の文を書く言語。省略時は予約の言語。
+	 */
+	cancelBooking(
+		bookingId: string,
+		locale?: ErrandLocale,
+	): Promise<CancelBookingResult>;
 
-	/** 予約の今の状態を返す。その ID の予約が無ければ `null`。 */
+	/** 予約の今の状態を返す。その ID の予約が無ければ `null`。`reason` は書いたときの言語のまま返す。 */
 	getBooking(bookingId: string): Promise<Booking | null>;
 }

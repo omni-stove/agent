@@ -528,7 +528,7 @@ describe("BookingDesk.press", () => {
 			{ kind: "confirm", bookingId: "bk-1" },
 			alice,
 		);
-		expect(errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
 		expect(outcome).toMatchObject({
 			kind: "updated",
 			booking: {
@@ -646,12 +646,15 @@ describe("BookingDesk.press", () => {
 			alice,
 		);
 
-		expect(errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
-		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
-		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith({
-			...details,
-			startsAt: "2026-12-24T20:00:00+09:00",
-		});
+		expect(errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
+		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(
+			{
+				...details,
+				startsAt: "2026-12-24T20:00:00+09:00",
+			},
+			"ja",
+		);
 		expect(calendar.addEvent).not.toHaveBeenCalled();
 		expect(mailbox.findBookingConfirmation).not.toHaveBeenCalled();
 		expect(outcome).toMatchObject({
@@ -725,7 +728,7 @@ describe("BookingDesk.press", () => {
 			kind: "updated",
 			booking: { bookingId: "bk-1", status: "failed" },
 		});
-		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
 		expect(errand.prepareBooking).not.toHaveBeenCalled();
 		expect(errand.confirmBooking).toHaveBeenCalledOnce();
 	});
@@ -787,8 +790,11 @@ describe("BookingDesk.press", () => {
 			kind: "updated",
 			booking: { bookingId: "bk-2", status: "awaiting_approval" },
 		});
-		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
-		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(details);
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
+		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(
+			details,
+			"ja",
+		);
 		await expect(
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
 		).resolves.toMatchObject({
@@ -958,7 +964,7 @@ describe("BookingDesk.press", () => {
 			kind: "updated",
 			booking: { status: "cancelled" },
 		});
-		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1");
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
 		expect(errand.confirmBooking).not.toHaveBeenCalled();
 		await expect(
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
@@ -1016,6 +1022,12 @@ describe("英語のスレッドの BookingDesk", () => {
 				notice: "The 19:30 slot was taken (seat in the new slot: Counter)",
 			},
 		});
+		expect(errand.confirmBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "en");
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "en");
+		expect(errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ startsAt: "2026-12-24T20:00:00+09:00" }),
+			"en",
+		);
 
 		const lost = fakeErrand();
 		lost.confirmBooking.mockRejectedValueOnce(new Error("connection reset"));
@@ -1050,6 +1062,11 @@ describe("英語のスレッドの BookingDesk", () => {
 			notice:
 				"The booking site did not accept the code. Please check the code you received and reply with it again.",
 		});
+		expect(errand.submitCode).toHaveBeenCalledExactlyOnceWith(
+			"bk-1",
+			"000000",
+			"en",
+		);
 
 		store.claimCode("bk-1");
 		store.settle("bk-1", {
@@ -1071,6 +1088,7 @@ describe("英語のスレッドの BookingDesk", () => {
 				"The cancellation has to be finished by hand on the booking site (This venue takes no guest bookings, so you need to log in to the booking site).",
 			url: "https://www.tablecheck.com/cancel",
 		});
+		expect(errand.cancelBooking).toHaveBeenLastCalledWith("bk-1", "en");
 	});
 });
 

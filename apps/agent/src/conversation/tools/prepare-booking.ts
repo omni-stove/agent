@@ -179,7 +179,7 @@ export function prepareBookingTool(deps: {
 			};
 			let result: PrepareBookingResult;
 			try {
-				result = await deps.errand.prepareBooking(details);
+				result = await deps.errand.prepareBooking(details, locale);
 			} catch (error) {
 				console.error(`preparing a booking at ${storeUrl} failed`, error);
 				throw new ToolError(words.prepareUnreachable);
@@ -206,7 +206,7 @@ export function prepareBookingTool(deps: {
 					};
 				}
 				case "slot_changed":
-					await dropQuietly(deps.errand, result.booking.id);
+					await dropQuietly(deps.errand, result.booking.id, locale);
 					return {
 						status: "slot_changed",
 						change: result.change,
@@ -316,9 +316,10 @@ async function keepScreenshot(
 async function dropQuietly(
 	errand: Pick<ErrandService, "cancelBooking">,
 	bookingId: string,
+	locale: Locale,
 ): Promise<void> {
 	try {
-		const result = await errand.cancelBooking(bookingId);
+		const result = await errand.cancelBooking(bookingId, locale);
 		if (result.kind !== "ok") {
 			console.warn(
 				`errand did not cancel booking ${bookingId}: ${result.kind}`,

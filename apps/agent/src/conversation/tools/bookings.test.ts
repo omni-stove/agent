@@ -251,13 +251,16 @@ describe("search_booking_slots", () => {
 
 		const output = await search.run(input, env.context());
 
-		expect(env.errand.searchSlots).toHaveBeenCalledWith({
-			site: "tablecheck",
-			storeUrl: STORE_URL,
-			date: "2026-12-24",
-			timeRange: { from: "18:00", to: "21:00" },
-			partySize: 2,
-		});
+		expect(env.errand.searchSlots).toHaveBeenCalledWith(
+			{
+				site: "tablecheck",
+				storeUrl: STORE_URL,
+				date: "2026-12-24",
+				timeRange: { from: "18:00", to: "21:00" },
+				partySize: 2,
+			},
+			"ja",
+		);
 		expect(calendar.busyIntervals).toHaveBeenCalledWith(alice, {
 			from: Date.parse("2026-12-24T18:00:00+09:00"),
 			to: Date.parse("2026-12-24T23:00:00+09:00"),
@@ -280,6 +283,18 @@ describe("search_booking_slots", () => {
 				},
 			],
 		});
+	});
+
+	it("英語のスレッドでは errand に英語で書かせる", async () => {
+		const env = setup();
+		const { search } = tool(env, async () => []);
+
+		await search.run(input, env.context(alice, "en"));
+
+		expect(env.errand.searchSlots).toHaveBeenCalledWith(
+			expect.objectContaining({ storeUrl: STORE_URL }),
+			"en",
+		);
 	});
 
 	it("Google が紐付いていない・読めないときは印をつけずに枠を返す", async () => {
@@ -403,10 +418,13 @@ describe("prepare_booking", () => {
 		const output = await prepare.run(input, env.context());
 
 		expect(googleAccounts.find).toHaveBeenCalledWith(alice);
-		expect(env.errand.prepareBooking).toHaveBeenCalledWith({
-			...details,
-			email: "a@example.com",
-		});
+		expect(env.errand.prepareBooking).toHaveBeenCalledWith(
+			{
+				...details,
+				email: "a@example.com",
+			},
+			"ja",
+		);
 		expect(env.errand.confirmBooking).not.toHaveBeenCalled();
 		const recorded = env.store.find("bk-1");
 		expect(recorded).toMatchObject({
@@ -438,10 +456,13 @@ describe("prepare_booking", () => {
 		);
 
 		expect(googleAccounts.find).not.toHaveBeenCalled();
-		expect(env.errand.prepareBooking).toHaveBeenCalledWith({
-			...details,
-			requests: "記念日",
-		});
+		expect(env.errand.prepareBooking).toHaveBeenCalledWith(
+			{
+				...details,
+				requests: "記念日",
+			},
+			"ja",
+		);
 	});
 
 	it("メールが渡されず Google も紐付いていなければ断る", async () => {
@@ -496,8 +517,33 @@ describe("prepare_booking", () => {
 				{ starts_at: "2026-12-24T20:00:00+09:00", seat_type: "個室" },
 			],
 		});
-		expect(env.errand.cancelBooking).toHaveBeenCalledWith("bk-1");
+		expect(env.errand.cancelBooking).toHaveBeenCalledWith("bk-1", "ja");
 		expect(env.store.find("bk-1")).toBeNull();
+	});
+
+	it("英語のスレッドでは errand に英語で書かせ、その文のまま返す", async () => {
+		const env = setup();
+		env.errand.prepareBooking.mockResolvedValueOnce({
+			kind: "slot_changed",
+			booking: booking(),
+			change:
+				"The 19:30 slot on 2026-12-24 for 2 people is not open (no other slots are open that day)",
+			alternatives: [],
+			screenshot: PNG,
+		});
+
+		const output = await tool(env).prepare.run(input, env.context(alice, "en"));
+
+		expect(env.errand.prepareBooking).toHaveBeenCalledWith(
+			expect.objectContaining({ storeUrl: STORE_URL }),
+			"en",
+		);
+		expect(env.errand.cancelBooking).toHaveBeenCalledWith("bk-1", "en");
+		expect(output).toMatchObject({
+			status: "slot_changed",
+			change:
+				"The 19:30 slot on 2026-12-24 for 2 people is not open (no other slots are open that day)",
+		});
 	});
 
 	it("handoff なら引き継いだ予約として記録し、予約ページのリンクつきのカードを posts で返す", async () => {
@@ -549,7 +595,7 @@ describe("submit_booking_code", () => {
 
 		const output = await submit.run({ code: " １２３ ４５６ " }, env.context());
 
-		expect(env.errand.submitCode).toHaveBeenCalledWith("bk-1", "123456");
+		expect(env.errand.submitCode).toHaveBeenCalledWith("bk-1", "123456", "ja");
 		expect(env.calendar.addEvent).toHaveBeenCalledOnce();
 		const recorded = env.store.find("bk-1");
 		expect(recorded).toMatchObject({
@@ -686,7 +732,7 @@ describe("cancel_booking", () => {
 
 		const output = await cancel.run({}, env.context());
 
-		expect(env.errand.cancelBooking).toHaveBeenCalledWith("bk-1");
+		expect(env.errand.cancelBooking).toHaveBeenCalledWith("bk-1", "ja");
 		expect(env.calendar.deleteEvent).toHaveBeenCalledWith(alice, "evt0123");
 		const recorded = env.store.find("bk-1");
 		expect(recorded).toMatchObject({

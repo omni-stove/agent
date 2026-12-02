@@ -156,7 +156,8 @@ export interface BookingDeskDeps {
 	grants?: BookingGoogleGrants;
 	/**
 	 * The thread's language, which the notices and reasons it returns, the reasons and notices it stores, and the
-	 * calendar event it adds are written in.
+	 * calendar event it adds are written in. errand is called in it too, so that the reasons and changes errand
+	 * writes are in it.
 	 */
 	locale: LocaleSource;
 }
@@ -282,7 +283,7 @@ export class BookingDesk {
 		}
 		let result: CompleteBookingResult;
 		try {
-			result = await this.#errand.submitCode(bookingId, code);
+			result = await this.#errand.submitCode(bookingId, code, this.#locale());
 		} catch (error) {
 			return this.#afterLostConfirm(claimed, error);
 		}
@@ -333,7 +334,7 @@ export class BookingDesk {
 		const words = this.#words();
 		let result: CancelBookingResult;
 		try {
-			result = await this.#errand.cancelBooking(id);
+			result = await this.#errand.cancelBooking(id, this.#locale());
 		} catch (error) {
 			// The call may have failed after the site cancelled it, so errand is asked where the booking stands
 			// rather than telling the requester it is still booked.
@@ -424,7 +425,10 @@ export class BookingDesk {
 	async #confirm(booking: BookingRecord): Promise<BookingOutcome> {
 		let result: CompleteBookingResult;
 		try {
-			result = await this.#errand.confirmBooking(booking.bookingId);
+			result = await this.#errand.confirmBooking(
+				booking.bookingId,
+				this.#locale(),
+			);
 		} catch (error) {
 			return this.#afterLostConfirm(booking, error);
 		}
@@ -641,7 +645,7 @@ export class BookingDesk {
 		const words = this.#words();
 		let prepared: PrepareBookingResult;
 		try {
-			prepared = await this.#errand.prepareBooking(details);
+			prepared = await this.#errand.prepareBooking(details, this.#locale());
 		} catch (error) {
 			console.error(`preparing booking ${id} again failed`, error);
 			return updated(
@@ -714,7 +718,10 @@ export class BookingDesk {
 
 	async #cancelQuietly(bookingId: string): Promise<void> {
 		try {
-			const result = await this.#errand.cancelBooking(bookingId);
+			const result = await this.#errand.cancelBooking(
+				bookingId,
+				this.#locale(),
+			);
 			if (result.kind !== "ok") {
 				console.warn(
 					`errand did not cancel booking ${bookingId}: ${result.kind}`,

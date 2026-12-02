@@ -6,6 +6,13 @@ import type {
 } from "@agent/errand-contract";
 import { capture, captureQuietly } from "../capture";
 import { localParts } from "../local-parts";
+import { errandWords, LocalizedError } from "../messages";
+import {
+	type TableCheckElement,
+	type TableCheckStep,
+	type TableCheckWords,
+	tableCheckWords,
+} from "./tablecheck-messages";
 import type {
 	SiteAdapter,
 	SiteCancelResult,
@@ -99,17 +106,30 @@ export const SELECTORS = {
 	},
 } as const;
 
+/** What a step did not find on a page: an element it looks for, or a text written from the site's own values. */
+export type MissingOnPage =
+	| TableCheckElement
+	| ((words: TableCheckWords) => string);
+
 /**
  * Thrown when a page lacks what a step needs, i.e. TableCheck changed the page. Its message names the step and
- * becomes the `reason` of the `failed` result.
+ * becomes the `reason` of the `failed` result, in the caller's language.
  */
-export class SiteChangedError extends Error {
+export class SiteChangedError extends LocalizedError {
 	/**
-	 * @param step The step, as a person reads it (e.g. 「空き枠の取得」).
+	 * @param step The step that was looking.
 	 * @param missing What was not found on the page.
 	 */
-	constructor(step: string, missing: string) {
-		super(`サイトの画面が変わった（手順: ${step}、見つからない: ${missing}）`);
+	constructor(step: TableCheckStep, missing: MissingOnPage) {
+		super((locale) => {
+			const words = tableCheckWords(locale);
+			return words.siteChanged(
+				words.steps[step],
+				typeof missing === "function"
+					? missing(words)
+					: words.elements[missing],
+			);
+		});
 		this.name = "SiteChangedError";
 	}
 }
@@ -117,9 +137,9 @@ export class SiteChangedError extends Error {
 /**
  * Thrown when the shop wants a course or a seat category chosen before it tells whether a time is open. errand
  * does not choose them, since they set the price and `BookingDetails` names neither. Its message names the booking
- * page a person can choose them on and becomes the `reason` of the `failed` result.
+ * page a person can choose them on and becomes the `reason` of the `failed` result, in the caller's language.
  */
-export class ChoiceRequiredError extends Error {
+export class ChoiceRequiredError extends LocalizedError {
 	/**
 	 * @param slug From {@link shopSlug}.
 	 * @param at The conditions to fill into the booking page's URL.
@@ -128,11 +148,15 @@ export class ChoiceRequiredError extends Error {
 		slug: string,
 		at: { date: string; partySize: number; time?: string },
 	) {
-		super(
-			`この店は予約の前にコースか席の種類を選ぶ必要があり、errand では選べない。予約ページから選んで予約する: ${reservePageUrl(slug, at)}`,
-		);
+		const url = reservePageUrl(slug, at);
+		super((locale) => tableCheckWords(locale).choiceRequired(url));
 		this.name = "ChoiceRequiredError";
 	}
+}
+
+/** An error whose message `text` writes from the words of the caller's language. */
+function siteError(text: (words: TableCheckWords) => string): LocalizedError {
+	return new LocalizedError((locale) => text(tableCheckWords(locale)));
 }
 
 const ORIGIN = "https://www.tablecheck.com";
@@ -252,7 +276,7 @@ export function slotsFromOptions(
 	options: readonly TimeOption[],
 	slug: string,
 	partySize: number,
-	step: string,
+	step: TableCheckStep,
 ): Slot[] {
 	const slots: Slot[] = [];
 	for (const option of options) {
@@ -263,7 +287,7 @@ export function slotsFromOptions(
 		const parts = startsAt === null ? null : localParts(startsAt);
 		if (startsAt === null || parts === null) {
 			const label = option.label.trim();
-			throw new SiteChangedError(step, `時間の選択肢の時刻（「${label}」）`);
+			throw new SiteChangedError(step, (words) => words.timeOfOption(label));
 		}
 		slots.push({
 			startsAt,
@@ -344,7 +368,7 @@ export class TableCheckAdapter implements SiteAdapter {
 		if (opened.kind === "too_many") {
 			return { kind: "slots", slots: [] };
 		}
-		const step = "空き枠の取得";
+		const step = "searchSlots";
 		const inRange = slotsFromOptions(
 			opened.options,
 			slug,
@@ -379,17 +403,20 @@ export class TableCheckAdapter implements SiteAdapter {
 		const slug = requireSlug(details.storeUrl);
 		const parts = localParts(details.startsAt);
 		if (parts === null) {
-			throw new Error(`来店日時 ${details.startsAt} を読めない`);
+			throw new LocalizedError((locale) =>
+				errandWords(locale).startsAtUnreadable(details.startsAt),
+			);
 		}
 		const { date, time } = parts;
 		const { partySize } = details;
-		const missingSlot = `${date} ${time} の ${partySize} 名の枠が予約ページに無い`;
+		const missingSlot = () =>
+			siteError((words) => words.slotMissing(date, time, partySize));
 		const opened = await this.#openForm(page, slug, date, partySize);
 		if (opened.kind === "handoff") {
 			return opened;
 		}
 		if (opened.kind === "too_many") {
-			throw new Error(missingSlot);
+			throw missingSlot();
 		}
 		const wanted = Date.parse(details.startsAt);
 		const option = opened.options.find((candidate) => {
@@ -398,44 +425,38 @@ export class TableCheckAdapter implements SiteAdapter {
 		});
 		const value = option?.value;
 		if (value === undefined || value === null) {
-			throw new Error(missingSlot);
+			throw missingSlot();
 		}
 
-		let step = "時間の選択";
+		let step: TableCheckStep = "chooseTime";
 		const shown = await this.#choose(page, value, step);
 		if (shown === "choice") {
 			throw new ChoiceRequiredError(slug, { date, partySize, time });
 		}
 		if (shown === "full") {
-			throw new Error(missingSlot);
+			throw missingSlot();
 		}
 		if (shown !== "open") {
 			return await handoff(page, shown);
 		}
 
-		step = "予約者情報の入力";
+		step = "guestDetails";
 		const { guest } = SELECTORS;
 		const { last, first } = splitName(details.name);
-		await this.#fill(page, guest.lastName, last, step, "姓の入力欄");
+		await this.#fill(page, guest.lastName, last, step, "lastNameField");
 		if (first !== "") {
-			await this.#fill(page, guest.firstName, first, step, "名の入力欄");
+			await this.#fill(page, guest.firstName, first, step, "firstNameField");
 		}
-		await this.#fill(
-			page,
-			guest.phone,
-			details.phone,
-			step,
-			"電話番号の入力欄",
-		);
-		await this.#fill(page, guest.email, details.email, step, "メールの入力欄");
+		await this.#fill(page, guest.phone, details.phone, step, "phoneField");
+		await this.#fill(page, guest.email, details.email, step, "emailField");
 		const requests = details.requests?.trim() ?? "";
 		if (requests !== "") {
 			// Booking without the requests (an allergy, say) would book something else, so a missing field fails.
-			await this.#fill(page, guest.requests, requests, step, "要望の入力欄");
+			await this.#fill(page, guest.requests, requests, step, "requestsField");
 		}
-		await this.#click(page, guest.toConfirm, step, "確認へのボタン");
+		await this.#click(page, guest.toConfirm, step, "toConfirmButton");
 
-		step = "確認画面";
+		step = "confirmPage";
 		const confirmed = await this.#waitFor(
 			page,
 			{
@@ -444,11 +465,11 @@ export class TableCheckAdapter implements SiteAdapter {
 				confirm: SELECTORS.confirm.submit,
 			},
 			step,
-			"予約を確定するボタン",
+			"bookButton",
 		);
 		if (confirmed === "invalid") {
 			const message = await textOf(page, guest.error);
-			throw new Error(`予約者情報が受け付けられなかった: ${message}`);
+			throw siteError((words) => words.detailsRejected(message));
 		}
 		if (confirmed !== "confirm") {
 			return await handoff(page, confirmed);
@@ -457,13 +478,13 @@ export class TableCheckAdapter implements SiteAdapter {
 	}
 
 	async submit(page: SitePage): Promise<SiteSubmitResult> {
-		const step = "予約の送信";
+		const step = "submit";
 		const blocker = await findBlocker(page);
 		if (blocker !== null) {
 			return await handoff(page, blocker);
 		}
 		const { confirm, done, code } = SELECTORS;
-		await this.#click(page, confirm.submit, step, "予約を確定するボタン");
+		await this.#click(page, confirm.submit, step, "bookButton");
 		await page.waitForLoadState("networkidle");
 		const shown = await this.#waitFor(
 			page,
@@ -474,7 +495,7 @@ export class TableCheckAdapter implements SiteAdapter {
 				rejected: confirm.error,
 			},
 			step,
-			"予約番号か確認コードの入力欄",
+			"numberOrCodeField",
 		);
 		switch (shown) {
 			case "done":
@@ -483,7 +504,7 @@ export class TableCheckAdapter implements SiteAdapter {
 				return await codePage(page);
 			case "rejected": {
 				const message = await textOf(page, confirm.error);
-				throw new Error(`サイトが予約を受け付けなかった: ${message}`);
+				throw siteError((words) => words.bookingRejected(message));
 			}
 			default:
 				return await handoff(page, shown);
@@ -491,12 +512,12 @@ export class TableCheckAdapter implements SiteAdapter {
 	}
 
 	async enterCode(page: SitePage, code: string): Promise<SiteSubmitResult> {
-		const step = "確認コードの入力";
+		const step = "enterCode";
 		const selectors = SELECTORS.code;
 		// An error left by an earlier wrong code would read as this code's result before the submit lands.
 		const staleError = await visible(page, selectors.error);
-		await this.#fill(page, selectors.input, code, step, "確認コードの入力欄");
-		await this.#click(page, selectors.submit, step, "確認コードの送信ボタン");
+		await this.#fill(page, selectors.input, code, step, "codeField");
+		await this.#click(page, selectors.submit, step, "codeSubmitButton");
 		await page.waitForLoadState("networkidle");
 		const outcomes = { ...SELECTORS.blockers, done: SELECTORS.done.number };
 		const shown: keyof typeof outcomes | "wrong" | null = staleError
@@ -510,7 +531,7 @@ export class TableCheckAdapter implements SiteAdapter {
 			if (await visible(page, selectors.input)) {
 				return await codePage(page);
 			}
-			throw new SiteChangedError(step, "予約番号か確認コードの入力欄");
+			throw new SiteChangedError(step, "numberOrCodeField");
 		}
 		if (shown === "wrong") {
 			return await codePage(page);
@@ -523,11 +544,9 @@ export class TableCheckAdapter implements SiteAdapter {
 		booking: Booking,
 		reservationUrl: string | null,
 	): Promise<SiteCancelResult> {
-		const step = "予約の取り消し";
+		const step = "cancel";
 		if (reservationUrl === null) {
-			throw new Error(
-				"予約のページの URL が残っていない。確認メールのリンクから取り消す必要がある",
-			);
+			throw siteError((words) => words.noReservationUrl);
 		}
 		const selectors = SELECTORS.cancel;
 		await page.goto(reservationUrl, { waitUntil: "domcontentloaded" });
@@ -539,7 +558,7 @@ export class TableCheckAdapter implements SiteAdapter {
 				open: selectors.open,
 			},
 			step,
-			"取り消しのボタン",
+			"cancelButton",
 		);
 		if (shown === "cancelled") {
 			return { kind: "cancelled", screenshot: await capture(page) };
@@ -550,15 +569,13 @@ export class TableCheckAdapter implements SiteAdapter {
 		const expected = booking.confirmationNumber;
 		const shownNumber = await textOf(page, selectors.number);
 		if (expected === null || !shownNumber.includes(expected)) {
-			throw new Error(
-				`開いた予約ページの予約番号（${shownNumber || "表示なし"}）が予約の番号（${expected ?? "無し"}）と違う`,
-			);
+			throw siteError((words) => words.numberMismatch(shownNumber, expected));
 		}
 		// The site may ask with window.confirm, which Playwright dismisses (keeping the booking) unless accepted.
 		page.once("dialog", (dialog) => {
 			void dialog.accept();
 		});
-		await this.#click(page, selectors.open, step, "取り消しのボタン");
+		await this.#click(page, selectors.open, step, "cancelButton");
 		const next = await this.#waitFor(
 			page,
 			{
@@ -567,11 +584,11 @@ export class TableCheckAdapter implements SiteAdapter {
 				confirm: selectors.confirm,
 			},
 			step,
-			"取り消しの確認",
+			"cancelConfirmation",
 		);
 		if (next === "confirm") {
-			await this.#click(page, selectors.confirm, step, "取り消しの確定ボタン");
-			await this.#required(page, selectors.done, step, "取り消し済みの表示");
+			await this.#click(page, selectors.confirm, step, "cancelConfirmButton");
+			await this.#required(page, selectors.done, step, "cancelledMark");
 		} else if (next !== "cancelled") {
 			return await handoff(page, next);
 		}
@@ -594,7 +611,7 @@ export class TableCheckAdapter implements SiteAdapter {
 	): Promise<
 		{ kind: "open"; options: TimeOption[] } | { kind: "too_many" } | SiteHandoff
 	> {
-		const step = "店の予約ページを開く";
+		const step = "openForm";
 		const { reserve } = SELECTORS;
 		await page.goto(reservePageUrl(slug, { date, partySize }, "en"), {
 			waitUntil: "domcontentloaded",
@@ -603,7 +620,7 @@ export class TableCheckAdapter implements SiteAdapter {
 			page,
 			{ ...SELECTORS.blockers, form: reserve.partySize },
 			step,
-			"人数の選択欄",
+			"partySizeSelect",
 		);
 		if (shown !== "form") {
 			return await handoff(page, shown);
@@ -619,13 +636,12 @@ export class TableCheckAdapter implements SiteAdapter {
 			page,
 			reserve.date,
 			step,
-			"日付の入力欄",
+			"dateField",
 		);
 		const shownDate = await dateField.inputValue();
 		if (shownDate !== date) {
-			throw new SiteChangedError(
-				step,
-				`${date} の日付（入力欄は「${shownDate}」）`,
+			throw new SiteChangedError(step, (words) =>
+				words.dateOfField(date, shownDate),
 			);
 		}
 		return { kind: "open", options: await readTimeOptions(page) };
@@ -643,20 +659,20 @@ export class TableCheckAdapter implements SiteAdapter {
 	async #choose(
 		page: SitePage,
 		value: string,
-		step: string,
+		step: TableCheckStep,
 	): Promise<keyof typeof SELECTORS.availability | Blocker> {
 		const select = await this.#required(
 			page,
 			SELECTORS.reserve.time,
 			step,
-			"時間の選択欄",
+			"timeSelect",
 		);
 		await select.selectOption(value);
 		return await this.#waitFor(
 			page,
 			{ ...SELECTORS.blockers, ...SELECTORS.availability },
 			step,
-			"空き状況の表示",
+			"availability",
 		);
 	}
 
@@ -693,8 +709,8 @@ export class TableCheckAdapter implements SiteAdapter {
 	async #waitFor<K extends string>(
 		page: SitePage,
 		selectors: Record<K, string>,
-		step: string,
-		expected: string,
+		step: TableCheckStep,
+		expected: TableCheckElement,
 	): Promise<K> {
 		const shown = await this.#poll(page, selectors);
 		if (shown === null) {
@@ -706,14 +722,14 @@ export class TableCheckAdapter implements SiteAdapter {
 	/**
 	 * The first element `selector` finds, once it shows.
 	 *
-	 * @param what The element, as a person reads it, for the error.
+	 * @param what The element, for the error.
 	 * @throws {SiteChangedError} When it does not show within the timeout.
 	 */
 	async #required(
 		page: SitePage,
 		selector: string,
-		step: string,
-		what: string,
+		step: TableCheckStep,
+		what: TableCheckElement,
 	) {
 		const target = page.locator(selector).first();
 		try {
@@ -728,7 +744,12 @@ export class TableCheckAdapter implements SiteAdapter {
 	}
 
 	/** Clicks the element {@link #required} finds. */
-	async #click(page: SitePage, selector: string, step: string, what: string) {
+	async #click(
+		page: SitePage,
+		selector: string,
+		step: TableCheckStep,
+		what: TableCheckElement,
+	) {
 		await (await this.#required(page, selector, step, what)).click();
 	}
 
@@ -737,8 +758,8 @@ export class TableCheckAdapter implements SiteAdapter {
 		page: SitePage,
 		selector: string,
 		value: string,
-		step: string,
-		what: string,
+		step: TableCheckStep,
+		what: TableCheckElement,
 	) {
 		await (await this.#required(page, selector, step, what)).fill(value);
 	}
@@ -755,7 +776,7 @@ function slugOf(storeUrl: string): string | null {
 function requireSlug(storeUrl: string): string {
 	const slug = slugOf(storeUrl);
 	if (slug === null) {
-		throw new Error(`${storeUrl} は TableCheck の店のページではない`);
+		throw siteError((words) => words.notTableCheck(storeUrl));
 	}
 	return slug;
 }
@@ -800,11 +821,14 @@ async function readTimeOptions(page: SitePage): Promise<TimeOption[]> {
 	return options;
 }
 
-async function booked(page: SitePage, step: string): Promise<SiteSubmitResult> {
+async function booked(
+	page: SitePage,
+	step: TableCheckStep,
+): Promise<SiteSubmitResult> {
 	const text = await textOf(page, SELECTORS.done.number);
 	const number = CONFIRMATION_NUMBER.exec(text)?.[0];
 	if (number === undefined) {
-		throw new SiteChangedError(step, "予約番号");
+		throw new SiteChangedError(step, "confirmationNumber");
 	}
 	return {
 		kind: "booked",

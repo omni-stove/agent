@@ -1,5 +1,6 @@
-import type { PngBytes } from "@agent/errand-contract";
+import type { ErrandLocale, PngBytes } from "@agent/errand-contract";
 import type { BrowserLauncher, BrowserSession } from "./browser";
+import { LocalizedError } from "./messages";
 import type { SitePage } from "./sites/types";
 
 /**
@@ -58,7 +59,13 @@ export async function closeRemoteQuietly(
 	await closeQuietly(session);
 }
 
-/** The message of `error`, for a `reason` a person reads. */
-export function describeError(error: unknown): string {
+/**
+ * The message of `error`, for a `reason` a person reads in `locale`. A {@link LocalizedError} is written in
+ * `locale`; any other error (Playwright's, Browser Run's) keeps its own message.
+ */
+export function describeError(error: unknown, locale: ErrandLocale): string {
+	if (error instanceof LocalizedError) {
+		return error.textIn(locale);
+	}
 	return error instanceof Error ? error.message : String(error);
 }
