@@ -264,7 +264,6 @@ export class ChatIngress {
 		message: ChatMessage,
 		context?: unknown,
 	): Promise<void> {
-		await thread.subscribe();
 		await this.#answer(thread, message, context, true);
 	}
 
@@ -623,6 +622,10 @@ export class ChatIngress {
 				);
 			}
 		}
+		// Subscribing only after the check, so that a user `membership` refuses cannot start the agent answering the thread.
+		if (mentioned && runs.some((run) => run.posts.includes(message))) {
+			await thread.subscribe();
+		}
 		if (runs.length === 0) {
 			return;
 		}
@@ -642,8 +645,10 @@ export class ChatIngress {
 				threadUrl: location.url,
 				channel: location.channel,
 				user: { platform: location.channel.platform, userId: run.userId },
-				posts: run.texts.map((text) =>
-					mentioned ? platform.stripLeadingMention(text) : text,
+				posts: run.posts.map((post) =>
+					mentioned || post.isMention === true
+						? platform.stripLeadingMention(post.text)
+						: post.text,
 				),
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
