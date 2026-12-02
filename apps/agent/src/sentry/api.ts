@@ -1,4 +1,5 @@
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import { sentryWords } from "./messages";
 
 /** The base URL of Sentry's REST API on sentry.io; paths given to {@link SentryApi.get} are relative to it. */
 export const SENTRY_API = "https://sentry.io/api/0/";
@@ -87,32 +88,34 @@ export function classifySentryFailure(status: number): SentryFailure {
 }
 
 /**
- * Returns a short Japanese reason for `error`, without a closing `。`, for the reader's and the regression
+ * Returns a short reason for `error` in `locale`, without a closing period, for the reader's and the regression
  * check's messages. A `notFound` is described by the caller, which knows what was missing.
  *
  * @param locale The language of the reason.
  */
 export function sentryFailureReason(
 	error: SentryApiError,
+	// Optional because references/sentry.ts, outside this module, does not pass one yet.
 	locale: Locale = DEFAULT_LOCALE,
 ): string {
+	const words = sentryWords(locale);
 	switch (error.failure) {
 		case "notConfigured":
-			return "Sentry はまだ設定されていません（SENTRY_TOKEN が未設定です）";
+			return words.notConfigured;
 		case "unreachable":
-			return "Sentry に接続できませんでした";
+			return words.unreachable;
 		case "invalidResponse":
-			return `Sentry の API が応答しませんでした（${error.status}）`;
+			return words.invalidResponse(error.status);
 		case "rateLimited":
-			return "Sentry の API の呼び出し回数の上限に達しました";
+			return words.rateLimited;
 		case "unauthorized":
-			return "Sentry が SENTRY_TOKEN を受け付けませんでした";
+			return words.unauthorized;
 		case "forbidden":
-			return "agent の Sentry token ではこの organization か project を読めません";
+			return words.forbidden;
 		case "notFound":
-			return "Sentry に見つかりませんでした";
+			return words.notFound;
 		case "other":
-			return `Sentry から読めませんでした（${error.status}${error.detail === undefined ? "" : `: ${error.detail}`}）`;
+			return words.other(error.status, error.detail);
 	}
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../questions/store";
 import {
@@ -42,8 +43,11 @@ function fakeDecisions(records: DecisionRecord[]): ReminderDecisions {
 	};
 }
 
-/** `events` holds the request events the reminders recorded, without the desk's `question_asked`. */
-async function questionSetup() {
+/**
+ * `events` holds the request events the reminders recorded, without the desk's `question_asked`. The reminders
+ * are written in `locale`.
+ */
+async function questionSetup(locale: Locale = "ja") {
 	const setup = await deskWithQuestions();
 	setup.store.rememberCard(setup.requestId, CARD_ID);
 	const metrics = fakeMetrics();
@@ -53,6 +57,7 @@ async function questionSetup() {
 		decisions: fakeDecisions([]),
 		threadId: THREAD_ID,
 		events: metrics.eventLog,
+		locale: () => locale,
 	});
 	const target: ReminderCard = {
 		kind: "questions",
@@ -265,7 +270,7 @@ function decision(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
 	};
 }
 
-function decisionSetup(records: DecisionRecord[]) {
+function decisionSetup(records: DecisionRecord[], locale: Locale = "ja") {
 	const run = threadDatabase();
 	const requestId = insertRequest(run, "filed");
 	const decisions = fakeDecisions(
@@ -278,6 +283,7 @@ function decisionSetup(records: DecisionRecord[]) {
 		decisions,
 		threadId: THREAD_ID,
 		events: metrics.eventLog,
+		locale: () => locale,
 	});
 	const posted: string[] = [];
 	const post = async (markdown: string) => {
@@ -370,6 +376,30 @@ describe("Reminders: needs_decision のカード", () => {
 	});
 });
 
+describe("Reminders: 英語のスレッド", () => {
+	it("質問カードのリマインダーを英語で送る", async () => {
+		const { reminders, target, posted, post } = await questionSetup("en");
+		await reminders.remind(target, post);
+		expect(posted).toEqual([
+			`<@U1> 2 questions are still unanswered. Answer with the buttons on the [question card](${CARD_URL}) or by replying in this thread.`,
+		]);
+	});
+
+	it("判断のカードのリマインダーを、判断の数に合わせた英語で送る", async () => {
+		const one = decisionSetup([decision()], "en");
+		await one.reminders.remind({ kind: "decision", decisionId: 7 }, one.post);
+		expect(one.posted).toEqual([
+			`<@U1> Work on omni-stove/agent#51 is on hold until a decision is made (1 decision unanswered). Choose on the [decision card](${CARD_URL}).`,
+		]);
+		const two = decisionSetup(
+			[decision(), decision({ id: 8, runId: "124" })],
+			"en",
+		);
+		await two.reminders.remind({ kind: "decision", decisionId: 7 }, two.post);
+		expect(two.posted[0]).toContain("(2 decisions unanswered)");
+	});
+});
+
 describe("planReminders", () => {
 	it("カードを出した時刻から2回分の予約を、同じ対象とその予定時刻で返す", () => {
 		const card: ReminderCard = { kind: "decision", decisionId: 7 };
@@ -400,6 +430,7 @@ describe("Reminders: 停止・延期", () => {
 			threadId: THREAD_ID,
 			events: setup.metrics.eventLog,
 			now: () => now,
+			locale: () => "ja",
 		});
 		const card = (dueAt: number): ReminderCard => ({
 			...setup.target,
@@ -593,8 +624,9 @@ describe("Reminders: 依頼者の不在", () => {
 	/** Reminders over the question card whose requester's calendar holds `busy`, or throws when it is `"error"`. */
 	async function absenceSetup(
 		busy: { start: number; end: number }[] | null | "error",
+		locale: Locale = "ja",
 	) {
-		const setup = await questionSetup();
+		const setup = await questionSetup(locale);
 		const scheduled: { at: Date; target: ReminderTarget }[] = [];
 		const reads: { from: number; to: number }[] = [];
 		const reminders = new Reminders({
@@ -618,6 +650,7 @@ describe("Reminders: 依頼者の不在", () => {
 				},
 			},
 			now: () => dueAt,
+			locale: () => locale,
 		});
 		return {
 			...setup,
@@ -659,6 +692,18 @@ describe("Reminders: 依頼者の不在", () => {
 		expect(sent).toMatch(
 			/\n.*まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください$/,
 		);
+	});
+
+	it("英語のスレッドには、引き継ぎの提案も英語で付ける", async () => {
+		const { reminders, target, post, posted } = await absenceSetup(
+			[{ start: jst("2026-12-02T00:00:00"), end: jst("2026-12-04T00:00:00") }],
+			"en",
+		);
+		await reminders.remind(target, post);
+		await reminders.remind(target, post);
+		expect(posted).toEqual([
+			`<@U1> 2 questions are still unanswered. Answer with the buttons on the [question card](${CARD_URL}) or by replying in this thread.\nThey seem to be away until Thu, Dec 3, 2026. To hand this over, reply "hand it over to @name".`,
+		]);
 	});
 
 	it("会議だけの日、Google の連携が無い人、読めないカレンダーではいつもどおり送る", async () => {

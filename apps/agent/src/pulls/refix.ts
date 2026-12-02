@@ -2,7 +2,7 @@ import type { ChatChannel } from "../channels/resolver";
 import { repoForChannel } from "../channels/resolver";
 import { refixRequest } from "../decisions/github-asks";
 import { GitHubError } from "../github/errors";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type {
 	ChannelResolver,
 	ChatUser,
@@ -12,7 +12,8 @@ import type {
 } from "../types";
 import { checkRegistered } from "../users/access";
 import type { RefixActionPayload } from "./card";
-import { CONDITION_LABELS, conditionOf, isStuck } from "./status";
+import { pullsWords } from "./messages";
+import { conditionOf, isStuck } from "./status";
 
 /**
  * What pressing 「修正をやり直す」 came to.
@@ -51,9 +52,10 @@ export async function refixPullRequest(
 		channels: ChannelResolver;
 	},
 	input: { payload: RefixActionPayload; user: ChatUser; channel: ChatChannel },
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Promise<RefixOutcome> {
 	const { payload } = input;
+	const words = pullsWords(locale);
 	if (!(await checkRegistered(deps.users, input.user, locale)).ok) {
 		return { kind: "unregistered" };
 	}
@@ -64,7 +66,7 @@ export async function refixPullRequest(
 	if (bound.repo.toLowerCase() !== payload.repo.toLowerCase()) {
 		return {
 			kind: "rejected",
-			reason: `${payload.repo}#${payload.pull} はこのチャンネルの repo（${bound.repo}）の PR ではないため、やり直せません`,
+			reason: words.otherRepo(`${payload.repo}#${payload.pull}`, bound.repo),
 		};
 	}
 	const name = `PR #${payload.pull}`;
@@ -81,25 +83,19 @@ export async function refixPullRequest(
 		throw error;
 	}
 	if (pull === null) {
-		return { kind: "rejected", reason: `${name} はもう閉じています` };
+		return { kind: "rejected", reason: words.closed(name) };
 	}
 	if (pull.crossRepository) {
-		return {
-			kind: "rejected",
-			reason: `${name} のブランチは fork にあり、agent からは直せません`,
-		};
+		return { kind: "rejected", reason: words.fork(name) };
 	}
 	const condition = conditionOf(pull);
 	if (condition === "refixing") {
-		return {
-			kind: "rejected",
-			reason: `${name} はもう修正をやり直しています。終わるまで待ってください`,
-		};
+		return { kind: "rejected", reason: words.refixing(name) };
 	}
 	if (!isStuck(condition)) {
 		return {
 			kind: "rejected",
-			reason: `${name} は今は止まっていません（${CONDITION_LABELS[condition]}）`,
+			reason: words.notStuck(name, words.conditions[condition]),
 		};
 	}
 	try {

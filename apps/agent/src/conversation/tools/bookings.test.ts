@@ -11,6 +11,7 @@ import type {
 import { describe, expect, it, vi } from "vitest";
 import { bookedReport } from "../../bookings/card";
 import { BookingStore } from "../../bookings/store";
+import type { Locale } from "../../i18n/locale";
 import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
@@ -137,8 +138,8 @@ function setup() {
 		mailbox,
 		calendar,
 		deskDeps,
-		context: (user: ChatUser = alice) =>
-			({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext,
+		context: (user: ChatUser = alice, locale: Locale = "ja") =>
+			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
 	};
 }
 
@@ -559,7 +560,7 @@ describe("submit_booking_code", () => {
 		expect(output).toEqual({
 			status: "booked",
 			booking_id: "bk-1",
-			reply: recorded === null ? "" : bookedReport(recorded),
+			reply: recorded === null ? "" : bookedReport(recorded, "ja"),
 			posts: [{ kind: "booking", booking: recorded }],
 		});
 		expect(output.reply).toContain("予約番号: R-123456");
@@ -764,5 +765,178 @@ describe("cancel_booking", () => {
 			cancel.run({ booking_id: "bk-1" }, env.context()),
 		).rejects.toThrow("取り消せません（取り消し済みです）");
 		expect(env.errand.cancelBooking).toHaveBeenCalledOnce();
+	});
+});
+
+describe("英語のスレッドの予約の tool", () => {
+	const en = (env: Setup, user: ChatUser = alice) => env.context(user, "en");
+
+	it("search_booking_slots は断りと引き継ぎを英語で返す", async () => {
+		const env = setup();
+		const search = searchBookingSlotsTool({
+			errand: env.errand,
+			calendar: { busyIntervals: async () => [] },
+		});
+		const input = {
+			store_url: STORE_URL,
+			date: "2026-12-24",
+			time_from: "18:00",
+			time_to: "21:00",
+			party_size: 2,
+		};
+
+		await expect(
+			search.run({ ...input, time_from: "21:00", time_to: "18:00" }, en(env)),
+		).rejects.toThrow(
+			"The start of the time range (21:00) is after its end (18:00).",
+		);
+		await expect(
+			search.run({ ...input, time_from: "7pm" }, en(env)),
+		).rejects.toThrow(
+			'Give the start of the time range as HH:MM in 24 hours: "7pm"',
+		);
+		await expect(
+			search.run({ ...input, store_url: "https://example.com/shop" }, en(env)),
+		).rejects.toThrow(
+			"Cannot look up free slots on example.com. TableCheck is the only booking site that can be searched for now.",
+		);
+
+		env.errand.searchSlots.mockResolvedValueOnce({
+			kind: "handoff",
+			reason: "captcha",
+			url: `${STORE_URL}?num_people=2`,
+			booking: null,
+			screenshot: null,
+		});
+		await expect(search.run(input, en(env))).resolves.toEqual({
+			status: "handed_off",
+			reply: `Could not look up free slots. The booking site is asking for an image check (CAPTCHA). Please continue on the booking page: ${STORE_URL}?num_people=2`,
+			url: `${STORE_URL}?num_people=2`,
+		});
+	});
+
+	it("prepare_booking は返事と断りを英語で返す", async () => {
+		const env = setup();
+		const prepare = (googleEmail: string | null) =>
+			prepareBookingTool({
+				errand: env.errand,
+				store: env.store,
+				screenshots: env.screenshots,
+				googleAccounts: {
+					find: async () => (googleEmail === null ? null : { googleEmail }),
+				},
+				now: () => NOW,
+			});
+		const input = {
+			venue: "鮨 さとう",
+			store_url: STORE_URL,
+			starts_at: "2026-12-24T19:30:00+09:00",
+			party_size: 2,
+			name: "Hanako Yamada",
+			phone: "090-1234-5678",
+		};
+
+		await expect(
+			prepare("a@example.com").run({ ...input, name: " " }, en(env)),
+		).rejects.toThrow("The name to book under is empty.");
+		await expect(prepare(null).run(input, en(env))).rejects.toThrow(
+			'The email address to book with is not known. Ask for one, or have them ask me to "connect Google".',
+		);
+
+		const output = await prepare("a@example.com").run(input, en(env));
+		expect(output).toMatchObject({
+			status: "awaiting_approval",
+			reply:
+				'I filled in the booking page and stopped just before sending it. If the card looks right, please press "Book" (only the person who asked can press it). Nothing is booked yet.',
+		});
+
+		env.errand.prepareBooking.mockResolvedValueOnce({
+			kind: "handoff",
+			reason: "unsupported_site",
+			url: STORE_URL,
+			booking: null,
+			screenshot: null,
+		});
+		await expect(
+			prepare("a@example.com").run(input, en(env)),
+		).resolves.toMatchObject({
+			status: "handed_off",
+			reply: `This booking site is not supported yet. Please continue on the booking page from the card's link: ${STORE_URL}`,
+		});
+	});
+
+	it("submit_booking_code は確定の報告と断りを英語で返す", async () => {
+		const env = setup();
+		awaitingCode(env, "bk-1");
+		awaitingCode(env, "bk-2");
+		const submit = submitBookingCodeTool(env.deskDeps);
+
+		await expect(submit.run({ code: "123456" }, en(env))).rejects.toThrow(
+			[
+				"You have 2 bookings waiting for a confirmation code. Check which one and give its booking_id:",
+				"bk-2: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people",
+				"bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people",
+			].join("\n"),
+		);
+		await expect(
+			submit.run({ code: "123456", booking_id: "bk-1" }, en(env, bob)),
+		).rejects.toThrow(
+			"Only <@U1>, who asked for this booking, can send its confirmation code.",
+		);
+
+		const output = await submit.run(
+			{ code: "123456", booking_id: "bk-1" },
+			en(env),
+		);
+		expect(output.reply).toBe(
+			[
+				"✅ <@U1> Your booking at 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people is confirmed.",
+				"Booking number: R-123456",
+				"📧 The confirmation mail has arrived.",
+				"📅 Added the event to your calendar: https://calendar.google.com/event?eid=1",
+			].join("\n"),
+		);
+		await expect(
+			submit.run({ code: "123456", booking_id: "bk-1" }, en(env)),
+		).rejects.toThrow(
+			"Booking bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people is not waiting for a confirmation code: it is booked.",
+		);
+	});
+
+	it("cancel_booking は取り消しの結果を英語で返す", async () => {
+		const env = setup();
+		booked(env);
+		const cancel = cancelBookingTool(env.deskDeps);
+
+		const output = await cancel.run({}, en(env));
+		expect(output.reply).toBe(
+			[
+				"Cancelled the booking (booking number: R-123456): bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people",
+				"📅 Also removed the event from your calendar.",
+			].join("\n"),
+		);
+		await expect(cancel.run({}, en(env))).rejects.toThrow(
+			"You have no booking that can be cancelled in this thread.",
+		);
+		await expect(cancel.run({ booking_id: "bk-1" }, en(env))).rejects.toThrow(
+			"Booking bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people cannot be cancelled: it has been cancelled.",
+		);
+	});
+
+	it("cancel_booking でサイトが取り消せなければ、その理由と予約ページを英語で返す", async () => {
+		const env = setup();
+		booked(env);
+		env.errand.cancelBooking.mockResolvedValueOnce({
+			kind: "unchanged",
+			booking: booking({ status: "booked" }),
+		});
+		const cancel = cancelBookingTool(env.deskDeps);
+
+		await expect(cancel.run({}, en(env))).resolves.toEqual({
+			status: "kept",
+			booking_id: "bk-1",
+			reply:
+				"Could not cancel the booking. It is still booked: Could not cancel, as another operation is under way on the booking site. Please wait a little and cancel again.",
+		});
 	});
 });

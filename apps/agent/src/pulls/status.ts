@@ -1,4 +1,5 @@
 import type { OpenPullRequest } from "../types";
+import { pullsWords } from "./messages";
 
 /**
  * Where an open pull request stands, most urgent first.
@@ -35,18 +36,12 @@ const ORDER: readonly PullRequestCondition[] = [
 	"review_waiting",
 ];
 
-/** The emoji and Japanese label of each condition, as the card and the tool's output show it. */
-export const CONDITION_LABELS: Record<PullRequestCondition, string> = {
-	conflict: "🔴 コンフリクトで止まっている",
-	fix_gave_up: "🔴 自動修正で直らず止まっている",
-	refixing: "🔄 修正をやり直している",
-	ci_failing: "🟠 CI が失敗（自動修正を待っている）",
-	ci_running: "⏳ CI 実行中",
-	changes_requested: "🟠 変更を求められている",
-	draft: "📝 draft",
-	approved: "✅ 承認済み",
-	review_waiting: "👀 レビュー待ち",
-};
+/**
+ * The emoji and Japanese label of each condition, as the output of `list_pull_requests` shows it to the
+ * conversation model. A person's language is `pullsWords(locale).conditions`.
+ */
+export const CONDITION_LABELS: Record<PullRequestCondition, string> =
+	pullsWords("ja").conditions;
 
 /**
  * Decides where `pull` stands from what GitHub and CI Gate say of it.

@@ -1,5 +1,5 @@
 import { GitHubError } from "../github/errors";
-import { defaultLocale, type Locale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import type { PreviewStore, PreviewTarget } from "../preview/store";
 import { mention } from "../questions/card";
 import type { PostJsonEnvelope } from "../results/types";
@@ -24,6 +24,7 @@ import {
 	failedMessage,
 	failureOf,
 	mergedMessage,
+	progressWords,
 	pullRequestMessage,
 	pullUrl,
 	type RunFailure,
@@ -37,7 +38,7 @@ import type { HandoverStore } from "./store";
  * boundary.
  *
  * - `markdown`: a message in Markdown.
- * - `handover`: the handover's card (build it with `handoverCard(handover)`); remember the posted message with
+ * - `handover`: the handover's card (build it with `handoverCard(handover, locale)`); remember the posted message with
  *   {@link ProgressDesk.rememberCard}.
  * - `screenshots`: a message in Markdown with images attached (see {@link ScreenshotsPost}).
  */
@@ -135,7 +136,7 @@ export class ProgressDesk {
 	 * @param deps `events` records under `threadId` (the Chat SDK thread ID) each child's PR merged
 	 *   (`implemented`) and each request handed over as done (`completed`). Without `previews`, no preview is
 	 *   shot; without `sentry`, no completion is compared with Sentry. `locale` is the thread's language, which
-	 *   what it posts and the reasons it returns are in; defaults to `ja`.
+	 *   what it posts and the reasons it returns are in.
 	 */
 	constructor(deps: {
 		store: HandoverStore;
@@ -147,9 +148,9 @@ export class ProgressDesk {
 		threadId: string;
 		previews?: ProgressPreviews;
 		sentry?: ProgressSentry;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
 		this.#store = deps.store;
 		this.#reports = deps.reports;
 		this.#links = deps.links;
@@ -458,7 +459,9 @@ export class ProgressDesk {
 				return [
 					{
 						kind: "markdown",
-						text: `子 Issue がすべて閉じたかを確かめられませんでした: ${error.reason}`,
+						text: progressWords(this.#locale()).childrenUnreadable(
+							error.reason,
+						),
 					},
 				];
 			}
@@ -496,7 +499,7 @@ export class ProgressDesk {
 		if (found === null) {
 			return {
 				kind: "rejected",
-				reason: "この完了の受け渡しはこのスレッドにありません",
+				reason: progressWords(this.#locale()).noSuchHandover,
 			};
 		}
 		const handover = this.#store.claim(found.id, user);

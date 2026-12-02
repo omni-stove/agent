@@ -90,12 +90,21 @@ describe("jstLabel", () => {
 			"2026年12月8日(火) 0:05",
 		);
 	});
+
+	it("英語では曜日・月・日・年の順に書き、JST と添える", () => {
+		expect(jstLabel(Date.parse("2026-12-07T15:05Z"), "en")).toBe(
+			"Tue, Dec 8, 2026, 0:05 JST",
+		);
+	});
 });
 
 describe("jstDateLabel", () => {
 	it("JST の日付と曜日だけを書く", () => {
-		expect(jstDateLabel(Date.parse("2026-12-07T15:05Z"))).toBe(
+		expect(jstDateLabel(Date.parse("2026-12-07T15:05Z"), "ja")).toBe(
 			"2026年12月8日(火)",
+		);
+		expect(jstDateLabel(jst("2027-01-03T09:00"), "en")).toBe(
+			"Sun, Jan 3, 2027",
 		);
 	});
 });

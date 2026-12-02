@@ -8,6 +8,7 @@ import type {
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
+import type { Locale } from "../i18n/locale";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { ChatUser, Env } from "../types";
 import {
@@ -17,10 +18,10 @@ import {
 } from "./actions";
 import {
 	BOOKING_ACTION_PREFIX,
+	bookedReport,
 	bookingCard,
 	formatStartsAt,
 	parseBookingAction,
-	RELINK_GOOGLE_TEXT,
 } from "./card";
 import {
 	BOOKING_EVENT_DURATION_MS,
@@ -29,6 +30,7 @@ import {
 	mailSender,
 	nearestSlot,
 } from "./desk";
+import { bookingWords } from "./messages";
 import {
 	BOOKING_SCREENSHOT_PATH,
 	bookingScreenshotRoutes,
@@ -164,7 +166,7 @@ function fakeErrand(
 	return errand;
 }
 
-function setup(errand = fakeErrand()) {
+function setup(errand = fakeErrand(), locale: Locale = "ja") {
 	const run = bookingsDatabase();
 	let clock = Date.parse("2026-12-01T10:00:00+09:00");
 	const store = new BookingStore(run, () => clock++);
@@ -199,6 +201,7 @@ function setup(errand = fakeErrand()) {
 		screenshots,
 		mailbox,
 		calendar,
+		locale: () => locale,
 	});
 	store.create(firstBooking);
 	desk.rememberCard("bk-1", "1700000000.000100");
@@ -231,7 +234,7 @@ function stored(overrides: Partial<BookingRecord> = {}): BookingRecord {
 
 describe("bookingCard", () => {
 	it("承認待ちなら内容とスクリーンショット、「予約する」「やめる」を出す", () => {
-		const card = bookingCard(stored());
+		const card = bookingCard(stored(), "ja");
 		const text = cardText(card);
 		expect(text).toContain("店: 鮨 さとう https://www.tablecheck.com/");
 		expect(text).toContain("日時: 2026-12-24（木）19:30");
@@ -261,7 +264,7 @@ describe("bookingCard", () => {
 
 	it("出し直した承認待ちには、条件が変わったことを出す", () => {
 		const text = cardText(
-			bookingCard(stored({ notice: "19:30 の枠が埋まりました" })),
+			bookingCard(stored({ notice: "19:30 の枠が埋まりました" }), "ja"),
 		);
 		expect(text).toContain("19:30 の枠が埋まりました");
 	});
@@ -278,6 +281,7 @@ describe("bookingCard", () => {
 					url: "https://calendar.google.com/event?eid=1",
 				},
 			}),
+			"ja",
 		);
 		const text = cardText(card);
 		expect(text).toContain("予約番号: R-123456");
@@ -292,6 +296,7 @@ describe("bookingCard", () => {
 				status: "awaiting_code",
 				code: { channel: "sms", destination: "090-****-5678" },
 			}),
+			"ja",
 		);
 		const text = cardText(card);
 		expect(text).toContain("SMS（090-****-5678）");
@@ -309,6 +314,7 @@ describe("bookingCard", () => {
 						url: "https://www.tablecheck.com/ja/shops/sushi-sato/reserve?num_people=2",
 					},
 				}),
+				"ja",
 			),
 		);
 		expect(text).toContain("CAPTCHA");
@@ -324,18 +330,141 @@ describe("bookingCard", () => {
 				confirmationNumber: "R-123456",
 				mail: "matched",
 			}),
+			"ja",
 		);
 		const text = cardText(card);
 		expect(text).toContain("予約を取り消しました");
 		expect(text).toContain("予約番号: R-123456");
 		expect(text).not.toContain("予約はしていません");
-		expect(cardText(bookingCard(stored({ status: "cancelled" })))).toContain(
-			"予約はしていません",
-		);
+		expect(
+			cardText(bookingCard(stored({ status: "cancelled" }), "ja")),
+		).toContain("予約はしていません");
 	});
 
 	it("日時が読めなければそのまま出す", () => {
-		expect(formatStartsAt("12月24日")).toBe("12月24日");
+		expect(formatStartsAt("12月24日", "ja")).toBe("12月24日");
+		expect(formatStartsAt("12月24日", "en")).toBe("12月24日");
+	});
+});
+
+describe("英語のスレッドの予約カードと報告", () => {
+	it("承認待ちのカードの見出し・内容・ボタンを英語で出し、ボタンの ID と値は変えない", () => {
+		const card = bookingCard(
+			stored({ notice: "The 19:30 slot was taken" }),
+			"en",
+		);
+		const text = cardText(card);
+		expect(card.title).toBe("Book with these details?");
+		expect(text).toContain(
+			"⚠️ The 19:30 slot was taken. Please check the new details.",
+		);
+		expect(text).toContain(
+			[
+				"Venue: 鮨 さとう https://www.tablecheck.com/ja/shops/sushi-sato/reserve",
+				"When: Thu, Dec 24, 2026 at 19:30",
+				"Party: 2 people",
+				"Name: 山田 花子",
+				"Contact: 090-1234-5678 / hanako@example.com",
+				"Requests: カウンター希望",
+			].join("\n"),
+		);
+		expect(text).toContain("* Only <@U1>, who asked for it, can press these.");
+		const [confirm, abort] = buttons(card);
+		expect([confirm.label, abort.label]).toEqual(["Book", "Don't book"]);
+		expect(confirm.id).toBe("booking:confirm");
+		expect(abort.id).toBe("booking:abort");
+		expect(JSON.parse(confirm.value ?? "")).toEqual({
+			kind: "confirm",
+			bookingId: "bk-1",
+		});
+	});
+
+	it("1名なら単数で、要望が無ければ none と出す", () => {
+		const text = cardText(
+			bookingCard(
+				stored({ details: { ...details, partySize: 1, requests: null } }),
+				"en",
+			),
+		);
+		expect(text).toContain("Party: 1 person");
+		expect(text).toContain("Requests: none");
+	});
+
+	it("コード待ち・引き継ぎ・取り消しのカードを英語で出す", () => {
+		expect(
+			cardText(
+				bookingCard(
+					stored({
+						status: "awaiting_code",
+						code: { channel: "email", destination: "h***@example.com" },
+					}),
+					"en",
+				),
+			),
+		).toContain(
+			"🔑 <@U1> Please reply in this thread with the confirmation code sent to you by email (h***@example.com). The booking page closes in about 20 minutes.",
+		);
+		const handedOff = cardText(
+			bookingCard(
+				stored({
+					status: "handed_off",
+					handoff: { reason: "payment", url: "https://example.com/r" },
+				}),
+				"en",
+			),
+		);
+		expect(handedOff).toBe(
+			[
+				"Venue: 鮨 さとう https://www.tablecheck.com/ja/shops/sushi-sato/reserve",
+				"When: Thu, Dec 24, 2026 at 19:30",
+				"Party: 2 people",
+				"Name: 山田 花子",
+				"Contact: 090-1234-5678 / hanako@example.com",
+				"Requests: カウンター希望",
+				"🙋 The booking needs card details or payment in advance",
+				"Please continue on the booking page, with the details filled in: https://example.com/r",
+			].join("\n"),
+		);
+		const cancelled = bookingCard(
+			stored({
+				status: "cancelled",
+				confirmationNumber: "R-1",
+				mail: "matched",
+			}),
+			"en",
+		);
+		expect(cancelled.title).toBe("Booking cancelled");
+		expect(cardText(cancelled)).toContain(
+			"The booking was cancelled (<@U1> cancelled it; booking number: R-1).",
+		);
+		expect(
+			cardText(bookingCard(stored({ status: "cancelled" }), "en")),
+		).toContain("Nothing was booked (<@U1> dropped it).");
+	});
+
+	it("確定の報告を英語で出し、Google の連携のやり直しも英語で頼む", () => {
+		const report = bookedReport(
+			stored({
+				status: "booked",
+				confirmationNumber: "R-123456",
+				mail: "unavailable",
+				calendar: {
+					state: "added",
+					eventId: "evt0123",
+					url: "https://calendar.google.com/event?eid=1",
+				},
+			}),
+			"en",
+		);
+		expect(report).toBe(
+			[
+				"✅ <@U1> Your booking at 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people is confirmed.",
+				"Booking number: R-123456",
+				"📧 The confirmation mail was not checked, as there is no Google connection that can read Gmail.",
+				"📅 Added the event to your calendar: https://calendar.google.com/event?eid=1",
+				bookingWords("en").relinkGoogle,
+			].join("\n"),
+		);
 	});
 });
 
@@ -545,7 +674,7 @@ describe("BookingDesk.press", () => {
 		if (outcome.kind !== "updated") {
 			throw new Error("not updated");
 		}
-		const card = bookingCard(outcome.booking);
+		const card = bookingCard(outcome.booking, "ja");
 		expect(cardText(card)).toContain("19:30 の枠が埋まりました");
 		expect(cardText(card)).toContain("20:00");
 		expect(JSON.parse(buttons(card)[0].value ?? "")).toEqual({
@@ -766,6 +895,7 @@ describe("BookingDesk.press", () => {
 			mailbox,
 			calendar,
 			grants: { grants },
+			locale: () => "ja",
 		});
 		store.create(firstBooking);
 
@@ -781,10 +911,10 @@ describe("BookingDesk.press", () => {
 			booking: { mail: "unavailable", calendar: { state: "unavailable" } },
 		});
 		const card = cardText(
-			bookingCard((outcome as { booking: BookingRecord }).booking),
+			bookingCard((outcome as { booking: BookingRecord }).booking, "ja"),
 		);
 		expect(card).toContain("Gmail を読める Google 連携が無いため");
-		expect(card).toContain(RELINK_GOOGLE_TEXT);
+		expect(card).toContain(bookingWords("ja").relinkGoogle);
 	});
 
 	it("権限を読めなければ、メールと予定はそれぞれに任せる", async () => {
@@ -809,6 +939,7 @@ describe("BookingDesk.press", () => {
 					throw new Error("D1 down");
 				},
 			},
+			locale: () => "ja",
 		});
 		store.create(firstBooking);
 
@@ -842,6 +973,104 @@ describe("BookingDesk.press", () => {
 		await expect(
 			desk.press({ kind: "abort", bookingId: "bk-1" }, alice),
 		).resolves.toMatchObject({ booking: { status: "cancelled" } });
+	});
+});
+
+describe("英語のスレッドの BookingDesk", () => {
+	it("カレンダーの予定を英語で書く", async () => {
+		const { desk, calendar } = setup(fakeErrand(), "en");
+		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
+		const [, event] = calendar.addEvent.mock.calls[0];
+		expect(event).toMatchObject({
+			title: "鮨 さとう (2 people)",
+			location: "鮨 さとう",
+			description: [
+				"Booking number: R-123456",
+				"2 people, 山田 花子",
+				"Requests: カウンター希望",
+				details.storeUrl,
+			].join("\n"),
+		});
+	});
+
+	it("出し直した予約の notice と、予約できなかった理由を英語で残す", async () => {
+		const errand = fakeErrand(async (id) => ({
+			kind: "slot_changed",
+			booking: booking({ id }),
+			change: "The 19:30 slot was taken",
+			alternatives: [
+				{
+					startsAt: "2026-12-24T20:00:00+09:00",
+					seatType: "Counter",
+					bookingUrl: "https://www.tablecheck.com/b",
+				},
+			],
+			screenshot: PNG,
+		}));
+		const { desk } = setup(errand, "en");
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			booking: {
+				bookingId: "bk-2",
+				notice: "The 19:30 slot was taken (seat in the new slot: Counter)",
+			},
+		});
+
+		const lost = fakeErrand();
+		lost.confirmBooking.mockRejectedValueOnce(new Error("connection reset"));
+		lost.getBooking.mockRejectedValueOnce(new Error("binding down"));
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const other = setup(lost, "en");
+		await expect(
+			other.desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			booking: {
+				status: "failed",
+				reason:
+					"The connection to the booking site was cut, so it is not known whether the booking went through. Please check on the booking site or in the confirmation mail.",
+			},
+		});
+	});
+
+	it("コードを受け付けられなかったことと、取り消しを手で続けることを英語で伝える", async () => {
+		const errand = fakeErrand(async (id) => ({
+			kind: "needs_code",
+			booking: booking({ id, status: "awaiting_code" }),
+			channel: "sms",
+			destination: "090-****-5678",
+			screenshot: PNG,
+		}));
+		const { desk, store } = setup(errand, "en");
+		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
+		await expect(
+			desk.submitCode("bk-1", "000000", alice),
+		).resolves.toMatchObject({
+			kind: "updated",
+			notice:
+				"The booking site did not accept the code. Please check the code you received and reply with it again.",
+		});
+
+		store.claimCode("bk-1");
+		store.settle("bk-1", {
+			status: "booked",
+			confirmationNumber: "R-1",
+			screenshotUrl: null,
+		});
+		errand.cancelBooking.mockResolvedValueOnce({
+			kind: "handoff",
+			reason: "login",
+			url: "https://www.tablecheck.com/cancel",
+			booking: null,
+			screenshot: null,
+		});
+		await expect(desk.cancel("bk-1", alice)).resolves.toEqual({
+			kind: "kept",
+			booking: expect.objectContaining({ status: "booked" }),
+			reason:
+				"The cancellation has to be finished by hand on the booking site (This venue takes no guest bookings, so you need to log in to the booking site).",
+			url: "https://www.tablecheck.com/cancel",
+		});
 	});
 });
 
@@ -883,7 +1112,7 @@ describe("BookingStore", () => {
 				url: "https://reserve.example.jp/shops/x",
 			},
 		});
-		expect(cardText(bookingCard(handedOff))).toContain(
+		expect(cardText(bookingCard(handedOff, "ja"))).toContain(
 			"https://reserve.example.jp/shops/x",
 		);
 		expect(store.claim("handoff-1", "confirming")).toBeNull();
@@ -1032,7 +1261,9 @@ describe("handleBookingAction", () => {
 		const { desk } = setup();
 		const press = vi.fn(desk.press.bind(desk));
 		const { actionEvent } = event("decision:0", confirmValue);
-		await expect(handleBookingAction(actionEvent, press)).resolves.toBe(false);
+		await expect(handleBookingAction(actionEvent, press, "ja")).resolves.toBe(
+			false,
+		);
 		expect(press).not.toHaveBeenCalled();
 	});
 
@@ -1044,8 +1275,10 @@ describe("handleBookingAction", () => {
 			bob.userId,
 		);
 		await expect(
-			handleBookingAction(actionEvent, (payload, user) =>
-				desk.press(payload, user),
+			handleBookingAction(
+				actionEvent,
+				(payload, user) => desk.press(payload, user),
+				"ja",
 			),
 		).resolves.toBe(true);
 		expect(edits).toEqual([]);
@@ -1058,13 +1291,13 @@ describe("handleBookingAction", () => {
 		const press: PressBookingButton = (payload, user) =>
 			desk.press(payload, user);
 		const first = event("booking:confirm", confirmValue);
-		await handleBookingAction(first.actionEvent, press);
+		await handleBookingAction(first.actionEvent, press, "ja");
 		expect(first.edits).toHaveLength(1);
 		expect(cardText(first.edits[0])).toContain("予約番号: R-123456");
 		expect(first.ephemerals).toEqual([]);
 
 		const second = event("booking:confirm", confirmValue);
-		await handleBookingAction(second.actionEvent, press);
+		await handleBookingAction(second.actionEvent, press, "ja");
 		expect(second.edits).toHaveLength(1);
 		expect(second.ephemerals).toEqual(["この予約はもう承認を待っていません"]);
 		expect(second.posts).toEqual([]);
@@ -1074,8 +1307,10 @@ describe("handleBookingAction", () => {
 	it("確定したらスレッドに予約番号とカレンダーのリンクを報告する", async () => {
 		const { desk } = setup();
 		const { actionEvent, posts } = event("booking:confirm", confirmValue);
-		await handleBookingAction(actionEvent, (payload, user) =>
-			desk.press(payload, user),
+		await handleBookingAction(
+			actionEvent,
+			(payload, user) => desk.press(payload, user),
+			"ja",
 		);
 		expect(posts).toHaveLength(1);
 		expect(posts[0]).toContain(
@@ -1093,8 +1328,10 @@ describe("handleBookingAction", () => {
 			throw new Error("message_not_found");
 		};
 		await expect(
-			handleBookingAction(actionEvent, (payload, user) =>
-				desk.press(payload, user),
+			handleBookingAction(
+				actionEvent,
+				(payload, user) => desk.press(payload, user),
+				"ja",
 			),
 		).resolves.toBe(true);
 		expect(posts[0]).toContain("予約番号: R-123456");
@@ -1106,10 +1343,43 @@ describe("handleBookingAction", () => {
 			"booking:abort",
 			JSON.stringify({ kind: "abort", bookingId: "bk-1" }),
 		);
-		await handleBookingAction(actionEvent, (payload, user) =>
-			desk.press(payload, user),
+		await handleBookingAction(
+			actionEvent,
+			(payload, user) => desk.press(payload, user),
+			"ja",
 		);
 		expect(cardText(edits[0])).toContain("予約はしていません");
 		expect(posts).toEqual([]);
+	});
+
+	it("英語のスレッドでは、描き直すカード・確定の報告・押した人への断りを英語で出す", async () => {
+		const { desk } = setup(fakeErrand(), "en");
+		const press: PressBookingButton = (payload, user) =>
+			desk.press(payload, user);
+		const first = event("booking:confirm", confirmValue);
+		await handleBookingAction(first.actionEvent, press, "en");
+		expect(cardText(first.edits[0])).toContain(
+			"✅ The booking is confirmed. Booking number: R-123456",
+		);
+		expect(first.posts[0]).toBe(
+			[
+				"✅ <@U1> Your booking at 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people is confirmed.",
+				"Booking number: R-123456",
+				"📧 The confirmation mail has arrived.",
+				"📅 Added the event to your calendar: https://calendar.google.com/event?eid=1",
+			].join("\n"),
+		);
+
+		const second = event("booking:confirm", confirmValue);
+		await handleBookingAction(second.actionEvent, press, "en");
+		expect(second.ephemerals).toEqual([
+			"This booking is no longer waiting for approval.",
+		]);
+
+		const stranger = event("booking:confirm", confirmValue, bob.userId);
+		await handleBookingAction(stranger.actionEvent, press, "en");
+		expect(stranger.ephemerals).toEqual([
+			"Only <@U1>, who asked for this booking, can decide on it.",
+		]);
 	});
 });

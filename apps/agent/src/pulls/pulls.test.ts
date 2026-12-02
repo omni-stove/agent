@@ -7,6 +7,7 @@ import { ToolError } from "../conversation/errors";
 import { listPullRequestsTool } from "../conversation/tools/list-pull-requests";
 import { refixRequest } from "../decisions/github-asks";
 import { readBotComment } from "../github-events/bot-comments";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,
@@ -176,7 +177,7 @@ describe("pullRequestsCard", () => {
 			],
 			totalCount: 25,
 		};
-		const card = pullRequestsCard(post);
+		const card = pullRequestsCard(post, "ja");
 		expect(card.title).toBeUndefined();
 		expect(card.children.slice(0, 3)).toEqual([
 			{ type: "link", label: "PR 2", url: pull({ number: 2 }).url },
@@ -193,24 +194,30 @@ describe("pullRequestsCard", () => {
 	});
 
 	it("ボタンに入る PR のタイトルを Slack の上限に収める", () => {
-		const card = pullRequestsCard({
-			kind: "pull_requests",
-			repo,
-			pulls: [pull({ title: "😀".repeat(100), mergeable: "conflicting" })],
-			totalCount: 1,
-		});
+		const card = pullRequestsCard(
+			{
+				kind: "pull_requests",
+				repo,
+				pulls: [pull({ title: "😀".repeat(100), mergeable: "conflicting" })],
+				totalCount: 1,
+			},
+			"ja",
+		);
 		const label = buttons(card)[0]?.label ?? "";
 		expect(label).toContain("…");
 		expect(label.length).toBeLessThanOrEqual(75);
 	});
 
 	it("open な PR が無ければそう書く", () => {
-		const card = pullRequestsCard({
-			kind: "pull_requests",
-			repo,
-			pulls: [],
-			totalCount: 0,
-		});
+		const card = pullRequestsCard(
+			{
+				kind: "pull_requests",
+				repo,
+				pulls: [],
+				totalCount: 0,
+			},
+			"ja",
+		);
 		expect(texts(card)).toContain("open な PR はありません");
 		expect(buttons(card)).toEqual([]);
 	});
@@ -284,12 +291,15 @@ describe("postOpenPullRequests", () => {
 		expect(report).toEqual({ posted: 2, empty: 1, failures: 0 });
 		expect(posted.map(([c]) => c.channelId)).toEqual(["C1", "C2"]);
 		expect(posted[0]?.[1]).toEqual(
-			pullRequestsCard({
-				kind: "pull_requests",
-				repo,
-				pulls: [pull({ number: 1 })],
-				totalCount: 1,
-			}),
+			pullRequestsCard(
+				{
+					kind: "pull_requests",
+					repo,
+					pulls: [pull({ number: 1 })],
+					totalCount: 1,
+				},
+				"ja",
+			),
 		);
 		expect(
 			calls.filter((call) => call.method === "listOpenPullRequests"),
@@ -449,15 +459,80 @@ describe("postMergedPullRequests", () => {
 	});
 
 	it("週次は今週の merge と見出しを付け、期間も出す", () => {
-		const card = mergedPullRequestsCard({
-			...window,
-			period: "weekly",
-			repo,
-			totalCount: 45,
-			gist: "• 直した",
-		});
+		const card = mergedPullRequestsCard(
+			{
+				...window,
+				period: "weekly",
+				repo,
+				totalCount: 45,
+				gist: "• 直した",
+			},
+			"ja",
+		);
 		expect(JSON.stringify(card)).toContain(`${repo} の今週の merge（45 件）`);
 		expect(texts(card)).toContain("12/1（火）8:00 〜 12/2（水）8:00");
+	});
+
+	it("英語のチャンネルには英語の見出し・期間・リンクで出す", () => {
+		const weekly = mergedPullRequestsCard(
+			{ ...window, period: "weekly", repo, totalCount: 45, gist: null },
+			"en",
+		);
+		expect(weekly.title).toBe(`${repo}: 45 pull requests merged this week`);
+		expect(texts(weekly).split("\n")).toEqual([
+			"Tue, Dec 1, 8:00 JST – Wed, Dec 2, 8:00 JST",
+			"Could not summarize what changed",
+		]);
+		expect(weekly.children.at(-1)).toMatchObject({ label: "List" });
+		const daily = mergedPullRequestsCard(
+			{ ...window, repo, totalCount: 1, gist: "• Fixed it" },
+			"en",
+		);
+		expect(daily.title).toBe(
+			`${repo}: 1 pull request merged since the last post`,
+		);
+	});
+
+	it("言語の違うチャンネルには、同じ repo でもそれぞれの言語で要約を作らせる", async () => {
+		const { github, repoMerged, calls } = fakeGitHubOperations();
+		repoMerged.set(repo, [merged(1, "2026-12-01T01:00:00Z")]);
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const systems: string[] = [];
+		const messages: MessagesClient = {
+			async create(request) {
+				systems.push(String(request.system));
+				return {
+					model: request.model,
+					content: [{ type: "text", text: "• Fixed it" }],
+					usage: { input_tokens: 10, output_tokens: 3 },
+				} as unknown as Anthropic.Messages.Message;
+			},
+		};
+		const posted: CardElement[] = [];
+		await postMergedPullRequests({
+			github,
+			messages,
+			window,
+			channels: [
+				{ platform: "slack", channelId: "C1", repo },
+				{ platform: "slack", channelId: "C2", repo, locale: "en" },
+				{ platform: "slack", channelId: "C3", repo, locale: "en" },
+			],
+			post: async (_, card) => {
+				posted.push(card);
+			},
+		});
+		expect(systems).toHaveLength(2);
+		expect(systems[0]).toContain("in Japanese");
+		expect(systems[1]).toContain("in English");
+		expect(
+			calls.filter((call) => call.method === "listMergedPullRequests"),
+		).toHaveLength(1);
+		expect(posted.map((card) => card.title)).toEqual([
+			`${repo} の前回からの merge（1 件）`,
+			`${repo}: 1 pull request merged since the last post`,
+			`${repo}: 1 pull request merged since the last post`,
+		]);
 	});
 });
 
@@ -620,6 +695,7 @@ describe("stalledPullRequestCard", () => {
 				mergeable: "conflicting",
 			}),
 			{},
+			"ja",
 		);
 		expect(texts(card)).toBe("自動修正では直せませんでした。");
 		expect(buttons(card)).toEqual([]);
@@ -633,8 +709,49 @@ describe("stalledPullRequestCard", () => {
 				mergeable: "conflicting",
 			}),
 			{},
+			"ja",
 		);
 		expect(texts(card)).toContain("@Alice-GH 自動修正では直せませんでした。");
+	});
+
+	it("英語のチャンネルには英語の呼びかけとボタンで出す", () => {
+		const card = stalledPullRequestCard(
+			pull({ author: "alice-gh", mergeable: "conflicting" }),
+			{},
+			"en",
+		);
+		expect(texts(card)).toBe("@alice-gh Autofix could not fix this.");
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"Redo the fix",
+		]);
+	});
+});
+
+describe("英語の pullRequestsCard", () => {
+	it("省いた件数・ボタン・PR が無いことを英語で出す", () => {
+		const card = pullRequestsCard(
+			{
+				kind: "pull_requests",
+				repo,
+				pulls: [pull({ number: 2, mergeable: "conflicting" })],
+				totalCount: 3,
+			},
+			"en",
+		);
+		expect(texts(card)).toBe("2 more were left out as not recently updated");
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"Redo the fix: PR 2",
+		]);
+		const one = pullRequestsCard(
+			{ kind: "pull_requests", repo, pulls: [pull()], totalCount: 2 },
+			"en",
+		);
+		expect(texts(one)).toBe("1 more was left out as not recently updated");
+		const none = pullRequestsCard(
+			{ kind: "pull_requests", repo, pulls: [], totalCount: 0 },
+			"en",
+		);
+		expect(texts(none)).toBe(`${repo} has no open pull requests`);
 	});
 });
 
@@ -648,11 +765,15 @@ describe("refixPullRequest", () => {
 
 	it("止まっている PR の修正を fix-request.yml に頼む", async () => {
 		const { deps, calls } = setup([pull({ mergeable: "conflicting" })]);
-		const outcome = await refixPullRequest(deps, {
-			payload: { repo, pull: 12 },
-			user: alice,
-			channel,
-		});
+		const outcome = await refixPullRequest(
+			deps,
+			{
+				payload: { repo, pull: 12 },
+				user: alice,
+				channel,
+			},
+			"ja",
+		);
 		expect(outcome.kind).toBe("started");
 		expect(calls.at(-1)).toEqual({
 			method: "requestFix",
@@ -675,12 +796,16 @@ describe("refixPullRequest", () => {
 		["閉じた PR", { payload: { repo, pull: 99 } }, "rejected"],
 	])("%s は修正を頼まずに断る", async (_, override, kind) => {
 		const { deps, calls } = setup([pull({ mergeable: "conflicting" })]);
-		const outcome = await refixPullRequest(deps, {
-			payload: { repo, pull: 12 },
-			user: alice,
-			channel,
-			...override,
-		});
+		const outcome = await refixPullRequest(
+			deps,
+			{
+				payload: { repo, pull: 12 },
+				user: alice,
+				channel,
+				...override,
+			},
+			"ja",
+		);
 		expect(outcome.kind).toBe(kind);
 		expect(calls.map((c) => c.method)).not.toContain("requestFix");
 	});
@@ -694,12 +819,16 @@ describe("refixPullRequest", () => {
 				fixRequested: true,
 			}),
 		]);
-		const press = (n: number) =>
-			refixPullRequest(deps, {
-				payload: { repo, pull: n },
-				user: alice,
-				channel,
-			});
+		const press = (n: number, locale: Locale = "ja") =>
+			refixPullRequest(
+				deps,
+				{
+					payload: { repo, pull: n },
+					user: alice,
+					channel,
+				},
+				locale,
+			);
 		await expect(press(12)).resolves.toMatchObject({
 			kind: "rejected",
 			reason: expect.stringContaining("止まっていません"),
@@ -707,6 +836,34 @@ describe("refixPullRequest", () => {
 		await expect(press(13)).resolves.toMatchObject({
 			kind: "rejected",
 			reason: expect.stringContaining("もう修正をやり直しています"),
+		});
+		await expect(press(12, "en")).resolves.toEqual({
+			kind: "rejected",
+			reason: "PR #12 is not stuck now (👀 Waiting for review)",
+		});
+		await expect(press(13, "en")).resolves.toEqual({
+			kind: "rejected",
+			reason: "PR #13 is already redoing its fix. Wait until it finishes",
+		});
+	});
+
+	it("英語のスレッドには、閉じた PR・fork・他の repo の PR を断る理由を英語で返す", async () => {
+		const { deps } = setup([
+			pull({ number: 14, mergeable: "conflicting", crossRepository: true }),
+		]);
+		const press = (payload: { repo: RepoName; pull: number }) =>
+			refixPullRequest(deps, { payload, user: alice, channel }, "en");
+		await expect(press({ repo, pull: 99 })).resolves.toEqual({
+			kind: "rejected",
+			reason: "PR #99 is already closed",
+		});
+		await expect(press({ repo, pull: 14 })).resolves.toEqual({
+			kind: "rejected",
+			reason: "PR #14 has its branch in a fork, which the agent cannot fix",
+		});
+		await expect(press({ repo: "acme/x", pull: 12 })).resolves.toEqual({
+			kind: "rejected",
+			reason: `acme/x#12 is not a pull request of this channel's repo (${repo}), so its fix cannot be redone`,
 		});
 	});
 
@@ -716,11 +873,15 @@ describe("refixPullRequest", () => {
 			throw forbidden();
 		};
 		await expect(
-			refixPullRequest(deps, {
-				payload: { repo, pull: 12 },
-				user: alice,
-				channel,
-			}),
+			refixPullRequest(
+				deps,
+				{
+					payload: { repo, pull: 12 },
+					user: alice,
+					channel,
+				},
+				"ja",
+			),
 		).resolves.toMatchObject({
 			kind: "failed",
 			reason: expect.stringContaining("権限がありません"),
@@ -750,10 +911,11 @@ describe("handleRefixAction", () => {
 
 	it("始めたことを押した人の名前つきでスレッドに書く", async () => {
 		const { action, posted } = event("pulls:refix:12", value);
-		const handled = await handleRefixAction(action, async () => ({
-			kind: "started",
-			pull: pull(),
-		}));
+		const handled = await handleRefixAction(
+			action,
+			async () => ({ kind: "started", pull: pull() }),
+			"ja",
+		);
 		expect(handled).toBe(true);
 		expect(posted).toEqual([
 			`🔄 PR #12 の修正をやり直します（<@${alice.userId}>）。CI と自動修正が走り直します: https://github.com/${repo}/pull/12`,
@@ -762,10 +924,11 @@ describe("handleRefixAction", () => {
 
 	it("断った理由は押した人にだけ見せる", async () => {
 		const { action, posted, told } = event("pulls:refix:12", value);
-		await handleRefixAction(action, async () => ({
-			kind: "rejected",
-			reason: "PR #12 はもう閉じています",
-		}));
+		await handleRefixAction(
+			action,
+			async () => ({ kind: "rejected", reason: "PR #12 はもう閉じています" }),
+			"ja",
+		);
 		expect(posted).toEqual([]);
 		expect(told).toEqual(["PR #12 はもう閉じています"]);
 	});
@@ -773,9 +936,45 @@ describe("handleRefixAction", () => {
 	it("他のカードのボタンは扱わない", async () => {
 		const { action } = event("handover:complete", "{}");
 		await expect(
-			handleRefixAction(action, async () => {
-				throw new Error("not called");
-			}),
+			handleRefixAction(
+				action,
+				async () => {
+					throw new Error("not called");
+				},
+				"ja",
+			),
 		).resolves.toBe(false);
+	});
+
+	it("英語のスレッドには、始めたこと・断られたこと・未登録を英語で書く", async () => {
+		const started = event("pulls:refix:12", value);
+		await handleRefixAction(
+			started.action,
+			async () => ({ kind: "started", pull: pull() }),
+			"en",
+		);
+		expect(started.posted).toEqual([
+			`🔄 Redoing the fix of PR #12 (<@${alice.userId}>). CI and autofix will run again: https://github.com/${repo}/pull/12`,
+		]);
+
+		const failed = event("pulls:refix:12", value);
+		await handleRefixAction(
+			failed.action,
+			async () => ({ kind: "failed", reason: "GitHub refused it" }),
+			"en",
+		);
+		expect(failed.posted).toEqual([
+			"Could not redo the fix of PR #12: GitHub refused it",
+		]);
+
+		const unregistered = event("pulls:refix:12", value);
+		await handleRefixAction(
+			unregistered.action,
+			async () => ({ kind: "unregistered" }),
+			"en",
+		);
+		expect(unregistered.told).toEqual([
+			"You are not registered, so you cannot redo the fix. Ask someone registered to register you with the agent",
+		]);
 	});
 });
