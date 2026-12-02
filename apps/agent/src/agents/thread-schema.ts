@@ -365,6 +365,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   number and what came of the confirmation mail and the calendar event.
  * - `reminder_deferrals`: the cards whose reminder was pushed back because the requester was away, one per card
  *   (`questions:<request ID>:<card message ID>` or `decision:<decision ID>`), and until when.
+ * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
+ *   agent, and when it was received.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.
