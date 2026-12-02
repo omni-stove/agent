@@ -83,3 +83,7 @@ run = "node apps/agent/scripts/metrics.ts"
 [db-migrate]
 description = "Apply the D1 migrations to the local database used by make dev"
 run = "pnpm --filter @agent/agent exec wrangler d1 migrations apply DB --local"
+
+[capture-tablecheck]
+description = "Save a real TableCheck booking page as an errand fixture with the local Chrome: make capture-tablecheck ARGS=\"<state> <shop slug> <YYYY-MM-DD> <HH:MM>\""
+run = "node apps/errand/scripts/capture-tablecheck.ts"
