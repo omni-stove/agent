@@ -373,6 +373,17 @@ export interface WorkflowRunState {
 	url: string;
 }
 
+/** A GitHub Actions artifact of a run, as listed by `GitHubClient.listRunArtifacts`. */
+export interface RunArtifact {
+	/** GitHub's artifact ID, for `GitHubClient.downloadArtifact`. */
+	id: number;
+	name: string;
+	/** When it was uploaded, in Unix epoch milliseconds. */
+	createdAt: number;
+	/** Past its retention, when it can no longer be downloaded. */
+	expired: boolean;
+}
+
 /** Why an issue was closed. */
 export type IssueCloseReason = "completed" | "not_planned" | "duplicate";
 
@@ -1295,6 +1306,11 @@ export interface WorkflowUsage extends LlmUsageBase {
 	issueNumber: number;
 	/** GitHub Actions' run ID. */
 	runId: string;
+	/**
+	 * The run's attempt, when known. A usage with one is recorded once per run and attempt, so that the same
+	 * attempt read again is not counted twice.
+	 */
+	runAttempt?: number;
 }
 
 /** The tokens of one LLM call or one workflow run, as recorded by {@link UsageLedger}. */
@@ -1307,6 +1323,7 @@ export type LlmUsage = ConversationUsage | WorkflowUsage;
  * dropped.
  */
 export interface UsageLedger {
+	/** Appends `usage`; one with a `runAttempt` already recorded for its source and run is skipped. */
 	record(usage: LlmUsage): Promise<void>;
 }
 

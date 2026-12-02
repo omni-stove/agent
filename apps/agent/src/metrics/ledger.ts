@@ -18,8 +18,9 @@ export class D1UsageLedger implements UsageLedger {
 	}
 
 	/**
-	 * Appends `usage` with the current time. Never rejects: token counts that are not non-negative integers, a
-	 * negative cost, or a failing D1 write are logged with the usage and the usage is dropped.
+	 * Appends `usage` with the current time, unless a row of the same source, run and `runAttempt` is already
+	 * there. Never rejects: token counts that are not non-negative integers, a negative cost, or a failing D1 write
+	 * are logged with the usage and the usage is dropped.
 	 */
 	async record(usage: LlmUsage): Promise<void> {
 		try {
@@ -44,8 +45,10 @@ export class D1UsageLedger implements UsageLedger {
 				.prepare(
 					`INSERT INTO llm_usage
 					(source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens,
-					cache_write_tokens, cost_usd, run_id, recorded_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					cache_write_tokens, cost_usd, run_id, run_attempt, recorded_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					-- Only llm_usage_run_attempt can conflict; OR IGNORE would also drop rows breaking NOT NULL.
+					ON CONFLICT DO NOTHING`,
 				)
 				.bind(
 					usage.source,
@@ -59,6 +62,7 @@ export class D1UsageLedger implements UsageLedger {
 					usage.cacheWriteTokens,
 					usage.costUsd,
 					usage.source === "conversation" ? null : usage.runId,
+					usage.source === "conversation" ? null : (usage.runAttempt ?? null),
 					this.#now(),
 				)
 				.run();

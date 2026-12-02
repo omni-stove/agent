@@ -31,6 +31,11 @@ export type AppEvent =
 			runAttempt: number;
 			displayTitle: string;
 			runUrl: string;
+			/**
+			 * When the event's attempt started (`run_started_at`), in Unix epoch milliseconds; `null` when GitHub
+			 * did not send it.
+			 */
+			runStartedAt: number | null;
 			/** Set when `action` is `completed`. */
 			conclusion: WorkflowRunConclusion | null;
 	  }
@@ -152,6 +157,7 @@ export function readAppEvent(
 				displayTitle:
 					typeof run.display_title === "string" ? run.display_title : "",
 				runUrl: run.html_url,
+				runStartedAt: timeOf(run.run_started_at),
 				conclusion,
 			},
 		};
@@ -362,4 +368,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 function isPositiveInteger(value: unknown): value is number {
 	return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+function timeOf(value: unknown): number | null {
+	const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+	return Number.isNaN(time) ? null : time;
 }
