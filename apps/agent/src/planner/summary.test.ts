@@ -183,7 +183,7 @@ describe("英語の plannerSummary", () => {
 				issue.key === "screen"
 					? "Build the notification settings screen"
 					: "Check it in production",
-		})),
+		})) as PlannerResult["issues"],
 	};
 
 	it("起票された計画を英語の見出しで出す", () => {
