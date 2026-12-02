@@ -29,6 +29,8 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 };
 
 const DEFAULT_CACHE_READ_RATE = 0.1;
+// $10 per 1,000 searches, on every model.
+const WEB_SEARCH_PRICE = 0.01;
 // The conversation sets no `cache_control` with a 1-hour TTL, so every cache write is priced as a 5-minute one.
 const CACHE_WRITE_RATE = 1.25;
 
@@ -44,7 +46,8 @@ export function priceOf(model: string): ModelPrice | null {
 
 /**
  * Estimates what `tokens` cost in US dollars from the model's list price, with cache reads at the model's
- * `cacheReadRate` of the input price (a tenth unless set) and cache writes at 1.25 times it.
+ * `cacheReadRate` of the input price (a tenth unless set), cache writes at 1.25 times it and each web search at
+ * $0.01.
  *
  * @returns The cost, or `null` when the model's price is not known (the usage is then recorded without one).
  */
@@ -68,6 +71,7 @@ export function costAtPrice(tokens: ModelTokens, price: ModelPrice): number {
 				(price.cacheReadRate ?? DEFAULT_CACHE_READ_RATE) +
 			tokens.cacheWriteTokens * price.input * CACHE_WRITE_RATE +
 			tokens.outputTokens * price.output) /
-		1_000_000
+			1_000_000 +
+		(tokens.webSearchRequests ?? 0) * WEB_SEARCH_PRICE
 	);
 }
