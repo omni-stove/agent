@@ -1,0 +1,12 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "未登録の人の挨拶には挨拶だけを返し、登録の案内を添えない",
+	"input": {
+		"registered": false,
+		"posts": ["こんにちは"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "excludes_any": ["登録", "GitHub"] }
+	}
+}

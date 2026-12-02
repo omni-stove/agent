@@ -1243,7 +1243,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("repo と依頼・アカウント連携の tool 以外を使え、出さない tool の理由を thread_state で伝える", async () => {
+	it("repo と依頼・アカウント連携の tool 以外を使え、登録の理由は出さない tool ごとに伝え user には載せない", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(text(NOT_REGISTERED_REASON));
 		const reply = await conversation().reply(
@@ -1262,9 +1262,9 @@ describe("Conversation: 未登録の人", () => {
 			"search_restaurants",
 			"show_help",
 		]);
-		expect(userText(api.requests[0])).toContain(
-			`"user": {\n    "registered": false,\n    "reason": "${NOT_REGISTERED_REASON}"\n  }`,
-		);
+		const message = userText(api.requests[0]);
+		expect(message).toContain(`"user": {\n    "registered": false\n  }`);
+		expect(message).toContain(`"propose_plan": "${NOT_REGISTERED_REASON}"`);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBe(null);
 	});
