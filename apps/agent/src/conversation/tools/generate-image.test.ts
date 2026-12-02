@@ -26,6 +26,8 @@ function setup(generate: ImageGenerator["generate"]) {
 	const tool = generateImageTool({
 		generators: { character: generator, general: generator },
 		requests: store,
+		toEnglish: async (text) =>
+			text === "銀髪の騎士" ? "a silver-haired knight" : text,
 		newId: () => "0123456789abcdef",
 	});
 	return { tool, requests, store };
@@ -40,11 +42,12 @@ afterEach(() => {
 });
 
 describe("generate_image の定義", () => {
-	it("用途と描く内容が必須で、用途・目的・形は決まった値から選ぶ", () => {
+	it("必須の項目はなく、用途・目的・形は決まった値から選ぶ", () => {
 		const [definition] = new ToolRegistry()
 			.register(
 				generateImageTool({
 					generators: {},
+					toEnglish: async (text) => text,
 					requests: { create: () => ({}) as never },
 				}),
 			)
@@ -53,7 +56,7 @@ describe("generate_image の定義", () => {
 			string,
 			{ enum?: string[] }
 		>;
-		expect(definition.input_schema.required).toEqual(["use", "description"]);
+		expect(definition.input_schema.required).toBeUndefined();
 		expect(properties.use.enum).toEqual([
 			"character",
 			"background",
@@ -81,7 +84,7 @@ describe("generate_image", () => {
 			{
 				use: "character",
 				purpose: "turnaround",
-				description: "a silver-haired knight",
+				description: "銀髪の騎士",
 			},
 			context,
 		);
@@ -126,14 +129,64 @@ describe("generate_image", () => {
 			description: "a knight",
 			aspect: "square",
 			purpose: null,
-			status: "awaiting_purpose",
+			status: "awaiting_details",
 			requestedBy: alice,
 		});
 		expect(output).toEqual({
-			status: "awaiting_purpose",
+			status: "awaiting_details",
 			use: "character",
-			posts: [{ kind: "image_request", request }],
+			posts: [{ kind: "image_request", request, uses: ["character"] }],
 		});
+	});
+
+	it("何も分からなくても、描ける用途から選ぶカードを返す", async () => {
+		const t = setup(image());
+		expect(await t.tool.run({}, context)).toMatchObject({
+			status: "awaiting_details",
+			use: null,
+			posts: [
+				{
+					kind: "image_request",
+					request: { use: null, purpose: null, description: null },
+					uses: ["character", "general"],
+				},
+			],
+		});
+	});
+
+	it("目的だけ分かれば、その用途と目的を入れて説明を聞くカードを返す", async () => {
+		const t = setup(image());
+		expect(await t.tool.run({ purpose: "turnaround" }, context)).toMatchObject({
+			status: "awaiting_details",
+			posts: [
+				{
+					request: {
+						use: "character",
+						purpose: "turnaround",
+						description: null,
+					},
+				},
+			],
+		});
+	});
+
+	it("目的の無い用途でも、説明が無ければカードを返す", async () => {
+		const t = setup(image());
+		expect(await t.tool.run({ use: "general" }, context)).toMatchObject({
+			status: "awaiting_details",
+			use: "general",
+		});
+	});
+
+	it("フォームの無い Discord では、説明が無ければ聞くよう返し、依頼を残さない", async () => {
+		const t = setup(image());
+		const discord = {
+			user: { platform: "discord", userId: "D1" },
+		} as ToolContext;
+		expect(await t.tool.run({ use: "character" }, discord)).toMatchObject({
+			status: "needs_description",
+		});
+		expect(t.store.find(1)).toBeNull();
 	});
 
 	it("用途にない目的は、分からないものとして扱う", async () => {
@@ -142,7 +195,7 @@ describe("generate_image", () => {
 			{ use: "character", purpose: "scenery", description: "a knight" },
 			context,
 		);
-		expect(output.status).toBe("awaiting_purpose");
+		expect(output.status).toBe("awaiting_details");
 	});
 
 	it("目的の無い用途は、構図を付けずにそのまま描く", async () => {
@@ -152,10 +205,17 @@ describe("generate_image", () => {
 			context,
 		);
 		expect(t.requests).toEqual([{ prompt: "a cat", aspect: "portrait" }]);
-		expect(output.posts[0]).toMatchObject({
-			kind: "images",
-			text: "イラスト",
-			images: [{ filename: "general-01234567.jpg", mimeType: "image/jpeg" }],
+		expect(output).toMatchObject({
+			status: "drawn",
+			posts: [
+				{
+					kind: "images",
+					text: "イラスト",
+					images: [
+						{ filename: "general-01234567.jpg", mimeType: "image/jpeg" },
+					],
+				},
+			],
 		});
 	});
 

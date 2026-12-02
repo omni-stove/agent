@@ -17,6 +17,7 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 	const run = threadDatabase();
 	new ImageRequestStore(run).create({
 		use: "character",
+		purpose: null,
 		description: "a knight",
 		aspect: null,
 		requestedBy: alice,
@@ -34,7 +35,7 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 			character: { generate },
 		},
 	});
-	session.chooseImagePurpose(1, "standing", alice);
+	session.chooseImagePurpose(1, { choice: "standing" }, alice);
 	expect(await session.drawImageRequest(1)).toMatchObject({
 		request: { status: "failed" },
 		posts: [

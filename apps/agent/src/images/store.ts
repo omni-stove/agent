@@ -1,7 +1,7 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
 import type { ChatUser, Platform } from "../types";
 import {
-	findPurpose,
+	findTarget,
 	type ImageAspect,
 	type ImageUse,
 	isImageUse,
@@ -10,13 +10,13 @@ import {
 /**
  * Where an image request of the thread stands, as its card shows it.
  *
- * - `awaiting_purpose`: the thread did not say the purpose; the card asks the requester to pick it.
- * - `drawing`: the purpose was picked and the image is being drawn.
+ * - `awaiting_details`: the thread did not say all that drawing needs; the card asks the requester for it.
+ * - `drawing`: the details are complete and the image is being drawn.
  * - `drawn`: the image was posted.
  * - `failed`: the service refused or failed.
  */
 export type ImageRequestStatus =
-	| "awaiting_purpose"
+	| "awaiting_details"
 	| "drawing"
 	| "drawn"
 	| "failed";
@@ -24,15 +24,16 @@ export type ImageRequestStatus =
 /** An image request of the thread, as stored in its `image_requests` table. */
 export interface ImageRequestRecord {
 	id: number;
-	use: ImageUse;
-	/** What to draw, in English, as `generate_image` was given it. */
-	description: string;
-	/** The shape asked for, or picked with the purpose; `null` for the purpose's own. */
+	/** `null` while unknown. */
+	use: ImageUse | null;
+	/** What to draw, in the requester's language; `null` while unknown. */
+	description: string | null;
+	/** The shape asked for, or picked in the form; `null` for the purpose's own. */
 	aspect: ImageAspect | null;
-	/** The purpose picked; `null` while awaiting it. */
+	/** The purpose said or picked; `null` while unknown, and for a use without purposes. */
 	purpose: string | null;
 	status: ImageRequestStatus;
-	/** Who asked; the only one who may pick the purpose. */
+	/** Who asked; the only one who may fill in the details. */
 	requestedBy: ChatUser;
 	/** The chat message ID of the request's card; `null` until it has been posted. */
 	cardMessageId: string | null;
@@ -55,10 +56,23 @@ export type ChoosePurposeOutcome =
 	| { kind: "chosen"; request: ImageRequestRecord }
 	| { kind: "rejected"; reason: string };
 
+/** A request and the uses its form offers: its own, or every use that can be drawn while it has none. */
+export interface ImageForm {
+	request: ImageRequestRecord;
+	uses: ImageUse[];
+}
+
+/** What the requester filled in on a request's card or form, for {@link ImageRequestStore.choose}. */
+export interface ImageDetails {
+	choice: string;
+	description?: string;
+	aspect?: ImageAspect | null;
+}
+
 type Row = Record<string, SqlValue>;
 
 /**
- * The thread's image requests that wait for, or were given, a purpose by the requester, in its `image_requests`
+ * The thread's image requests that wait for, or were given, their details by the requester, in its `image_requests`
  * table (see `migrateThreadSchema`).
  *
  * Every method runs synchronously, so of two picks arriving together only the first takes the request. Build one
@@ -78,26 +92,24 @@ export class ImageRequestStore {
 	}
 
 	/**
-	 * Records a request awaiting its purpose.
-	 *
-	 * @throws {RangeError} If the description is blank.
+	 * Records a request awaiting its details; what is `null` is for the requester to fill in. A blank description
+	 * counts as `null`.
 	 */
 	create(input: {
-		use: ImageUse;
-		description: string;
+		use: ImageUse | null;
+		purpose: string | null;
+		description: string | null;
 		aspect: ImageAspect | null;
 		requestedBy: ChatUser;
 	}): ImageRequestRecord {
-		const description = input.description.trim();
-		if (description === "") {
-			throw new RangeError("the description of the image is empty");
-		}
+		const description = input.description?.trim() || null;
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO image_requests (image_use, description, aspect, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
-			VALUES (?, ?, ?, 'awaiting_purpose', ?, ?, ?, ?)
+			`INSERT INTO image_requests (image_use, purpose, description, aspect, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
 			RETURNING *`,
 			input.use,
+			input.purpose,
 			description,
 			input.aspect,
 			input.requestedBy.platform,
@@ -124,32 +136,43 @@ export class ImageRequestStore {
 	}
 
 	/**
-	 * Takes `purpose` as the purpose of request `id` and moves it to `drawing`, when `user` asked for it, it still
-	 * awaits a purpose, and `purpose` is one of its use's.
+	 * Completes request `id` with what the requester filled in and moves it to `drawing`, when `user` asked for it,
+	 * it still awaits its details, `choice` is one of its use's (of any use, while its use is unknown), and it has a
+	 * description.
 	 *
-	 * @param aspect The shape picked with it, `null` for the purpose's own; left out, the request keeps its shape.
+	 * @param details `choice` is a value of `targetsOf`. `description` and `aspect` (`null` for the purpose's own)
+	 *   replace the request's; left out, they stay.
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
 	choose(
 		id: number,
-		purpose: string,
+		details: ImageDetails,
 		user: ChatUser,
-		aspect?: ImageAspect | null,
 	): ChoosePurposeOutcome {
 		const request = this.find(id);
 		const refusal = purposeRefusal(request, user);
 		if (refusal !== null || request === null) {
 			return { kind: "rejected", reason: refusal ?? NOT_FOUND };
 		}
-		if (findPurpose(request.use, purpose) === null) {
+		const target = findTarget(details.choice);
+		if (
+			target === null ||
+			(request.use !== null && request.use !== target.use)
+		) {
 			return { kind: "rejected", reason: "この用途にはない目的です" };
 		}
+		const description = (details.description ?? request.description)?.trim();
+		if (!description) {
+			return { kind: "rejected", reason: "何を描くかを入力してください" };
+		}
 		const [row] = this.#run(
-			`UPDATE image_requests SET purpose = ?, aspect = ?, status = 'drawing', updated_at = ?
-			WHERE id = ? AND status = 'awaiting_purpose'
+			`UPDATE image_requests SET image_use = ?, purpose = ?, description = ?, aspect = ?, status = 'drawing', updated_at = ?
+			WHERE id = ? AND status = 'awaiting_details'
 			RETURNING *`,
-			purpose,
-			aspect === undefined ? request.aspect : aspect,
+			target.use,
+			target.purpose,
+			description,
+			details.aspect === undefined ? request.aspect : details.aspect,
 			this.#now(),
 			id,
 		);
@@ -160,7 +183,7 @@ export class ImageRequestStore {
 	}
 
 	/**
-	 * Moves request `id` back to `drawing` with the purpose it has, when `user` asked for it and its drawing failed,
+	 * Moves request `id` back to `drawing` with the details it has, when `user` asked for it and its drawing failed,
 	 * or started {@link DRAWING_STALLED_MS} ago or earlier and never ended.
 	 *
 	 * @returns The request now drawing, or the reason to tell the presser alone.
@@ -212,10 +235,10 @@ export class ImageRequestStore {
 }
 
 const NOT_FOUND = "この画像の依頼は見つかりません";
-const ALREADY_CHOSEN = "この画像はもう目的が選ばれています";
+const ALREADY_CHOSEN = "この画像の内容はもう決まっています";
 
 /**
- * Returns why `user` may not pick the purpose of `request` (none such, someone else's, or already picked), or
+ * Returns why `user` may not fill in the details of `request` (none such, someone else's, or already complete), or
  * `null` when they may. Checked before the modal opens, and again when the pick arrives.
  */
 export function purposeRefusal(
@@ -226,9 +249,9 @@ export function purposeRefusal(
 		return NOT_FOUND;
 	}
 	if (!isRequester(request, user)) {
-		return "目的を選べるのは画像を頼んだ人だけです";
+		return "内容を決められるのは画像を頼んだ人だけです";
 	}
-	return request.status === "awaiting_purpose" ? null : ALREADY_CHOSEN;
+	return request.status === "awaiting_details" ? null : ALREADY_CHOSEN;
 }
 
 function isRequester(request: ImageRequestRecord, user: ChatUser): boolean {
@@ -242,14 +265,14 @@ function toRecord(row: Row | undefined): ImageRequestRecord {
 	if (row === undefined) {
 		throw new Error("image_requests returned no row");
 	}
-	const use = String(row.image_use);
-	if (!isImageUse(use)) {
+	const use = row.image_use === null ? null : String(row.image_use);
+	if (use !== null && !isImageUse(use)) {
 		throw new Error(`image_requests has an unknown use: ${use}`);
 	}
 	return {
 		id: Number(row.id),
 		use,
-		description: String(row.description),
+		description: row.description === null ? null : String(row.description),
 		aspect: row.aspect === null ? null : (String(row.aspect) as ImageAspect),
 		purpose: row.purpose === null ? null : String(row.purpose),
 		status: String(row.status) as ImageRequestStatus,

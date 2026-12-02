@@ -4,8 +4,12 @@ import type { BookingOutcome } from "../bookings/desk";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
-import type { ImageAspect } from "../images/purposes";
-import type { ChoosePurposeOutcome, ImageRequestRecord } from "../images/store";
+import type {
+	ChoosePurposeOutcome,
+	ImageDetails,
+	ImageForm,
+	ImageRequestRecord,
+} from "../images/store";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
@@ -99,23 +103,17 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	/** See {@link ThreadSession.imageRequest}. */
-	imageRequest(requestId: number): ImageRequestRecord | null {
+	imageRequest(requestId: number): ImageForm | null {
 		return this.#threadSession().imageRequest(requestId);
 	}
 
 	/** See {@link ThreadSession.chooseImagePurpose}. */
 	chooseImagePurpose(
 		requestId: number,
-		purpose: string,
+		details: ImageDetails,
 		user: ChatUser,
-		aspect?: ImageAspect | null,
 	): ChoosePurposeOutcome {
-		return this.#threadSession().chooseImagePurpose(
-			requestId,
-			purpose,
-			user,
-			aspect,
-		);
+		return this.#threadSession().chooseImagePurpose(requestId, details, user);
 	}
 
 	/** See {@link ThreadSession.retryImageRequest}. */

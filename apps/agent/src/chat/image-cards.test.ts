@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { imageRequestCard, purposeModal } from "../images/card";
 import {
 	type ChoosePurposeOutcome,
+	type ImageDetails,
 	type ImageRequestRecord,
 	purposeRefusal,
 } from "../images/store";
@@ -26,7 +27,7 @@ function awaiting(
 		description: "a knight",
 		aspect: null,
 		purpose: null,
-		status: "awaiting_purpose",
+		status: "awaiting_details",
 		requestedBy,
 		cardMessageId: "CARD",
 		createdAt: 1,
@@ -49,12 +50,11 @@ function setup(
 		rememberImageCard: (requestId: number, messageId: string) => {
 			log.push({ remembered: requestId, messageId });
 		},
-		imageRequest: () => current,
+		imageRequest: () => ({ request: current, uses: ["character"] }),
 		chooseImagePurpose: (
 			_requestId: number,
-			purpose: string,
+			{ choice, description, aspect }: ImageDetails,
 			user: ChatUser,
-			aspect?: ImageRequestRecord["aspect"],
 		): ChoosePurposeOutcome => {
 			const refusal = purposeRefusal(current, user);
 			if (refusal !== null) {
@@ -62,8 +62,9 @@ function setup(
 			}
 			current = {
 				...current,
-				purpose,
+				purpose: choice,
 				status: "drawing",
+				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
 			};
 			return { kind: "chosen", request: current };
@@ -73,7 +74,7 @@ function setup(
 			return { kind: "chosen", request: current };
 		},
 		receiveGitHubEvent: async () => [
-			{ kind: "image_request", request: current },
+			{ kind: "image_request", request: current, uses: ["character"] },
 		],
 		drawImageRequest: async () => {
 			current = { ...current, status: "drawn" };
@@ -164,12 +165,15 @@ afterEach(() => {
 describe("画像の目的を選ぶカード", () => {
 	it("Slack ではモーダルを開くボタン、Discord では目的ごとのボタンを出す", () => {
 		const slack = JSON.stringify(
-			imageRequestCard(awaiting(alice), { modal: true }),
+			imageRequestCard(awaiting(alice), { modal: true, uses: ["character"] }),
 		);
-		expect(slack).toContain("目的を選ぶ");
+		expect(slack).toContain("内容を決める");
 		expect(slack).not.toContain("三面図");
 		const discord = JSON.stringify(
-			imageRequestCard(awaiting(discordAlice), { modal: false }),
+			imageRequestCard(awaiting(discordAlice), {
+				modal: false,
+				uses: ["character"],
+			}),
 		);
 		for (const label of ["立ち絵", "三面図", "表情差分", "アイコン"]) {
 			expect(discord).toContain(label);
@@ -181,7 +185,9 @@ describe("画像の目的を選ぶカード", () => {
 			purpose: "turnaround",
 			status: "drawing",
 		});
-		expect(imageRequestCard(drawing, { modal: true })).toMatchObject({
+		expect(
+			imageRequestCard(drawing, { modal: true, uses: ["character"] }),
+		).toMatchObject({
 			title: "三面図を描いています",
 		});
 	});
@@ -192,7 +198,7 @@ describe("画像の目的を選ぶカード", () => {
 		expect(t.log).toEqual([
 			{
 				posted: expect.objectContaining({
-					title: "キャラクターの画像は何に使いますか",
+					title: "キャラクターの画像を描きます",
 				}),
 			},
 			{ remembered: 1, messageId: "SENT" },
@@ -201,14 +207,16 @@ describe("画像の目的を選ぶカード", () => {
 });
 
 describe("ChatIngress の画像のボタンとモーダル", () => {
-	it("Slack で頼んだ人が「目的を選ぶ」を押すと、目的のモーダルを開く", async () => {
+	it("Slack で頼んだ人が「内容を決める」を押すと、目的のモーダルを開く", async () => {
 		const t = setup(awaiting(alice));
 		const p = press("slack", "U1", "image:open", {
 			kind: "open",
 			requestId: 1,
 		});
 		await t.ingress.action(p.event);
-		expect(p.modals).toEqual([purposeModal(awaiting(alice), slackThread)]);
+		expect(p.modals).toEqual([
+			purposeModal(awaiting(alice), slackThread, ["character"]),
+		]);
 		expect(p.told).toEqual([]);
 	});
 
@@ -220,7 +228,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		});
 		await t.ingress.action(p.event);
 		expect(p.modals).toEqual([]);
-		expect(p.told).toEqual(["目的を選べるのは画像を頼んだ人だけです"]);
+		expect(p.told).toEqual(["内容を決められるのは画像を頼んだ人だけです"]);
 	});
 
 	it("Discord で目的のボタンを押すと、カードを描画中にし、描いた画像を投稿してカードを描き終わりにする", async () => {
@@ -246,9 +254,11 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 
 	it("失敗したカードの「描き直す」を押すと、選ばれた目的のまま描いて投稿する", async () => {
 		const failed = awaiting(alice, { purpose: "standing", status: "failed" });
-		expect(JSON.stringify(imageRequestCard(failed, { modal: true }))).toContain(
-			"描き直す",
-		);
+		expect(
+			JSON.stringify(
+				imageRequestCard(failed, { modal: true, uses: ["character"] }),
+			),
+		).toContain("描き直す");
 		const t = setup(failed);
 		await t.ingress.action(
 			press("slack", "U1", "image:retry", { kind: "retry", requestId: 1 })
@@ -272,9 +282,66 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		expect(t.log).toContainEqual({ posted: { markdown: "描いた画像" } });
 	});
 
+	it("モーダルは、分かっている目的と説明を埋め、用途が分かればその目的だけを出す", () => {
+		const request = awaiting(alice, {
+			purpose: "turnaround",
+			description: "銀髪の騎士",
+		});
+		const [purpose, description] = purposeModal(request, slackThread, [
+			"character",
+		]).children;
+		expect(purpose).toMatchObject({
+			initialOption: "turnaround",
+			options: ["立ち絵", "三面図", "表情差分", "アイコン"].map((label) => ({
+				label,
+			})),
+		});
+		expect(description).toMatchObject({ initialValue: "銀髪の騎士" });
+	});
+
+	it("用途が分からないモーダルは、用途を添えた目的を空の状態で出す", () => {
+		const [purpose, description] = purposeModal(
+			awaiting(alice, { use: null, description: null }),
+			slackThread,
+			["background", "general"],
+		).children;
+		expect(purpose).toMatchObject({
+			options: [
+				{ label: "背景・屋外の風景", value: "scenery" },
+				{ label: "背景・室内", value: "interior" },
+				{ label: "イラスト", value: "general" },
+			],
+		});
+		expect(purpose).toMatchObject({ initialOption: undefined });
+		expect(description).toMatchObject({ initialValue: undefined });
+	});
+
+	it("モーダルで書き直した説明で描き、空白だけなら理由を出して描かない", async () => {
+		const submit = (t: ReturnType<typeof setup>, description: string) =>
+			t.ingress.submitImagePurpose({
+				privateMetadata: JSON.stringify({
+					threadId: slackThread,
+					requestId: 1,
+				}),
+				values: { purpose: "standing", description, aspect: "auto" },
+				user: { userId: "U1" },
+			});
+		const t = setup(awaiting(alice));
+		expect(await submit(t, " ")).toEqual({
+			action: "errors",
+			errors: { description: "何を描くかを入力してください" },
+		});
+		expect(t.current().status).toBe("awaiting_details");
+		await submit(t, "赤い竜");
+		expect(t.current()).toMatchObject({
+			description: "赤い竜",
+			status: "drawn",
+		});
+	});
+
 	it("モーダルの形は、頼まれた形か、無ければおまかせを選んだ状態で開く", () => {
 		const initial = (request: ImageRequestRecord) =>
-			purposeModal(request, slackThread).children[1];
+			purposeModal(request, slackThread, ["character"]).children[2];
 		expect(initial(awaiting(alice))).toMatchObject({
 			id: "aspect",
 			initialOption: "auto",
@@ -309,7 +376,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 				user: { userId: "U1" },
 			}),
 		).toEqual({ action: "errors", errors: { aspect: "選べない形です" } });
-		expect(t.current().status).toBe("awaiting_purpose");
+		expect(t.current().status).toBe("awaiting_details");
 	});
 
 	it("モーダルの選択が通らなければ、モーダルに理由を出して描かない", async () => {
@@ -321,7 +388,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		});
 		expect(response).toEqual({
 			action: "errors",
-			errors: { purpose: "目的を選べるのは画像を頼んだ人だけです" },
+			errors: { purpose: "内容を決められるのは画像を頼んだ人だけです" },
 		});
 		expect(t.background).toEqual([]);
 	});

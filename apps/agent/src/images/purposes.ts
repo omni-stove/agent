@@ -137,6 +137,49 @@ export function hasPurposes(use: ImageUse): boolean {
 	return Object.keys(purposesOf(use)).length > 0;
 }
 
+/** A use and its purpose (`null` for a use without purposes): what the requester picks as one choice. */
+export interface ImageTarget {
+	use: ImageUse;
+	purpose: string | null;
+}
+
+/** One choice of {@link targetsOf}. */
+export interface ImageChoice {
+	value: string;
+	label: string;
+	target: ImageTarget;
+}
+
+/**
+ * Returns the choices of `uses`, in order: each purpose of a use, or the use itself when it has none. `value` is
+ * what {@link findTarget} reads back, and `label` names the purpose alone.
+ */
+export function targetsOf(uses: readonly ImageUse[]): ImageChoice[] {
+	return uses.flatMap((use): ImageChoice[] =>
+		hasPurposes(use)
+			? Object.entries(purposesOf(use)).map(([purpose, spec]) => ({
+					value: purpose,
+					label: spec.label,
+					target: { use, purpose },
+				}))
+			: [
+					{
+						value: use,
+						label: IMAGE_USES[use].label,
+						target: { use, purpose: null },
+					},
+				],
+	);
+}
+
+/** Returns the choice of {@link targetsOf} whose value is `value`, or `null` when there is none. */
+export function findTarget(value: string): ImageTarget | null {
+	return (
+		targetsOf(IMAGE_USE_NAMES).find((choice) => choice.value === value)
+			?.target ?? null
+	);
+}
+
 /** Whether `value` names a use in {@link IMAGE_USES}. */
 export function isImageUse(value: string): value is ImageUse {
 	return Object.hasOwn(IMAGE_USES, value);

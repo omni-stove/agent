@@ -1,3 +1,4 @@
+import { opensModals } from "../../images/card";
 import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
 	ImageGenerationError,
@@ -5,6 +6,7 @@ import {
 } from "../../images/generators";
 import {
 	findPurpose,
+	findTarget,
 	hasPurposes,
 	IMAGE_ASPECTS,
 	IMAGE_PURPOSE_IDS,
@@ -21,30 +23,38 @@ import type {
 } from "../../types";
 import { ToolError } from "../errors";
 
-/** The input of `generate_image`, as the model sends it. */
+/** The input of `generate_image`, as the model sends it: what the thread says, and nothing else. */
 export interface GenerateImageInput {
-	use: ImageUse;
-	/** A purpose ID of `use`; any other value is treated as not given. */
+	use?: ImageUse;
+	/** A purpose ID of `use`, or of any use without it; any other value is treated as not given. */
 	purpose?: string;
-	/** What to draw, in English. */
-	description: string;
+	/** What to draw, in the posts' language. */
+	description?: string;
 	aspect?: ImageAspect;
 }
 
 /**
- * What `generate_image` returns: `drawn` with the image's post, or `awaiting_purpose` with the card on which the
- * requester picks the purpose. The model sees `status` and `use`; `posts` go to the thread.
+ * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
+ * requester fills in the rest, or `needs_description` with what the model does `next` where the platform has no
+ * form to fill the description in. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
 	| { status: "drawn"; use: ImageUse; posts: [GeneratedImagesPost] }
-	| { status: "awaiting_purpose"; use: ImageUse; posts: [ImageRequestPost] };
+	| {
+			status: "awaiting_details";
+			use: ImageUse | null;
+			posts: [ImageRequestPost];
+	  }
+	| { status: "needs_description"; next: string };
 
 /** What {@link generateImageTool} works with. */
 export interface GenerateImageDeps {
 	/** The generator of each use set up (`imageGeneratorsFrom`); a use left out is answered as not set up. */
 	generators: Partial<Record<ImageUse, ImageGenerator>>;
-	/** The thread's image requests, where a request without its purpose waits for the requester's pick. */
+	/** The thread's image requests, where one lacking details waits for the requester. */
 	requests: Pick<ImageRequestStore, "create">;
+	/** Returns a description in English (`translateDescription`). */
+	toEnglish: DrawImageDeps["toEnglish"];
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -53,11 +63,11 @@ export interface GenerateImageDeps {
  * Builds the conversation tool `generate_image`, which draws one image of a use of `IMAGE_USES` with the model the
  * deployment set for that use, and posts it to the thread.
  *
- * When the call names a purpose of the use, or the use has none, the image is drawn at once ({@link drawImage}).
- * Otherwise the request is recorded in the thread and its card asks the requester for the purpose; the thread
- * draws it once they pick one.
+ * When the call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
+ * once ({@link drawImage}). Otherwise the request is recorded in the thread and its card asks the requester for the
+ * rest; the thread draws it once they fill it in.
  *
- * @throws ToolError (from `run`) when the use has no model set up, or the service refuses or fails.
+ * @throws ToolError (from `run`) when the use, or every use, has no model set up, or the service refuses or fails.
  */
 export function generateImageTool(
 	deps: GenerateImageDeps,
@@ -65,11 +75,16 @@ export function generateImageTool(
 	return {
 		name: "generate_image",
 		description:
-			"Draw one image, which is posted to the thread after your reply. Without a purpose of the use, the requester picks it on a card first.",
+			"Draw one image, which is posted to the thread after your reply. Call it as soon as the posts ask for an image, however little they say about it: give only what the thread says, and the requester fills in the rest on a card. Do not ask for any of it yourself unless a result says so.",
 		inputSchema: {
 			type: "object",
 			properties: {
-				use: { type: "string", enum: IMAGE_USE_NAMES },
+				use: {
+					type: "string",
+					enum: IMAGE_USE_NAMES,
+					description:
+						"What kind of image it is; general for what is none of the others. Leave out when the thread does not tell.",
+				},
 				purpose: {
 					type: "string",
 					enum: IMAGE_PURPOSE_IDS,
@@ -78,7 +93,7 @@ export function generateImageTool(
 				description: {
 					type: "string",
 					description:
-						"What to draw, in English, with every detail the thread gives.",
+						"What to draw, in the posts' language, with every detail the thread gives. Leave out when the thread says no more than the use or purpose.",
 				},
 				aspect: {
 					type: "string",
@@ -86,48 +101,68 @@ export function generateImageTool(
 					description: "The shape the user asked for.",
 				},
 			},
-			required: ["use", "description"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const generator = deps.generators[input.use];
-			if (generator === undefined) {
+			const purposeTarget =
+				input.purpose === undefined ? null : findTarget(input.purpose);
+			const use = input.use ?? purposeTarget?.use ?? null;
+			const purpose =
+				use !== null && findPurpose(use, input.purpose ?? null) !== null
+					? (input.purpose ?? null)
+					: null;
+			const uses =
+				use === null
+					? IMAGE_USE_NAMES.filter((name) => deps.generators[name])
+					: [use];
+			const generator = use === null ? undefined : deps.generators[use];
+			if (use === null ? uses.length === 0 : generator === undefined) {
 				throw new ToolError(
-					`${IMAGE_USES[input.use].label}の画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+					`${use === null ? "" : `${IMAGE_USES[use].label}の`}画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
 				);
 			}
-			const purpose =
-				findPurpose(input.use, input.purpose ?? null) === null
-					? null
-					: (input.purpose ?? null);
+			const description = input.description?.trim() || null;
 			const aspect = input.aspect ?? null;
-			if (purpose === null && hasPurposes(input.use)) {
+			if (description === null && !opensModals(context.user.platform)) {
+				return {
+					status: "needs_description",
+					next: "Ask in one short question what to draw, and nothing else. Call generate_image again with the answer.",
+				};
+			}
+			if (
+				use === null ||
+				generator === undefined ||
+				description === null ||
+				(purpose === null && hasPurposes(use))
+			) {
 				const request = deps.requests.create({
-					use: input.use,
-					description: input.description,
+					use,
+					purpose,
+					description,
 					aspect,
 					requestedBy: context.user,
 				});
 				return {
-					status: "awaiting_purpose",
-					use: input.use,
-					posts: [{ kind: "image_request", request }],
+					status: "awaiting_details",
+					use,
+					posts: [{ kind: "image_request", request, uses }],
 				};
 			}
 			const order = {
-				use: input.use,
+				use,
 				purpose,
-				description: input.description,
+				description,
 				aspect,
 			};
 			const drawDeps: DrawImageDeps = {
 				generator,
+				toEnglish: deps.toEnglish,
 				...(deps.newId === undefined ? {} : { newId: deps.newId }),
 			};
 			try {
 				return {
 					status: "drawn",
-					use: input.use,
+					use,
 					posts: [await drawImage(drawDeps, order)],
 				};
 			} catch (error) {

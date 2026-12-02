@@ -8,14 +8,17 @@ import {
 	type ModalElement,
 	Select,
 	SelectOption,
+	TextInput,
 } from "chat";
 import { mention } from "../questions/card";
+import type { Platform } from "../types";
 import { orderLabel } from "./draw";
 import {
 	IMAGE_ASPECTS,
 	IMAGE_USES,
 	type ImageAspect,
-	purposesOf,
+	type ImageUse,
+	targetsOf,
 } from "./purposes";
 import type { ImageRequestRecord } from "./store";
 
@@ -25,14 +28,20 @@ import type { ImageRequestRecord } from "./store";
  */
 export const IMAGE_ACTION_PREFIX = "image:";
 
-/** The callback ID of the modal in which the requester picks the purpose. */
+/** The callback ID of the modal in which the requester fills in an image request. */
 export const IMAGE_PURPOSE_MODAL = "image_purpose";
 
-/** The ID of the modal's select of purposes; its value is the purpose ID. */
+/** The ID of the modal's select of purposes; its value is one of `targetsOf`. */
 export const PURPOSE_FIELD = "purpose";
+
+/** The ID of the modal's input of what to draw. */
+export const DESCRIPTION_FIELD = "description";
 
 /** The ID of the modal's select of shapes; read its value with {@link parseAspectField}. */
 export const ASPECT_FIELD = "aspect";
+
+// The limit of a Slack text input, which also rejects a longer initial value.
+const DESCRIPTION_MAX_LENGTH = 3000;
 
 const AUTO_ASPECT = "auto";
 
@@ -43,9 +52,9 @@ const ASPECT_LABELS: Record<ImageAspect, string> = {
 };
 
 /**
- * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to pick the
- * purpose of request `requestId`, `choose` the purpose `purpose` directly (where the platform has no modal), or
- * `retry` drawing it with the purpose already picked.
+ * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to fill
+ * in request `requestId`, `choose` the choice `purpose` of `targetsOf` directly (where the platform has no modal),
+ * or `retry` drawing it with the details it has.
  */
 export type ImageActionPayload =
 	| { kind: "open"; requestId: number }
@@ -55,20 +64,20 @@ export type ImageActionPayload =
 /**
  * Builds the card of an image request, and the card that replaces it as the request moves on.
  *
- * While awaiting its purpose, the card asks the requester which purpose the image of its use is for: with
- * 「目的を選ぶ」, which opens {@link purposeModal}, where `modal` is true, else with a button per purpose. Once
- * picked, it says the image of that purpose is being drawn, was posted, or could not be drawn, and unless it was
- * posted offers 「描き直す」, which `ImageRequestStore.retry` takes when the drawing failed or stalled.
+ * While awaiting its details, the card asks the requester for them: with 「内容を決める」, which opens
+ * {@link purposeModal}, where `modal` is true, else with a button per purpose of `uses`. Once complete, it says the
+ * image is being drawn, was posted, or could not be drawn, and unless it was posted offers 「描き直す」, which
+ * `ImageRequestStore.retry` takes when the drawing failed or stalled.
  *
  * Button action IDs start with {@link IMAGE_ACTION_PREFIX}; the value is an {@link ImageActionPayload} (read it
  * with {@link parseImageAction}).
  */
 export function imageRequestCard(
 	request: ImageRequestRecord,
-	options: { modal: boolean },
+	options: { modal: boolean; uses: readonly ImageUse[] },
 ): CardElement {
-	const use = IMAGE_USES[request.use].label;
-	if (request.status !== "awaiting_purpose") {
+	const use = request.use === null ? null : IMAGE_USES[request.use].label;
+	if (request.status !== "awaiting_details") {
 		const label = orderLabel(request);
 		const title = {
 			drawing: `${label}を描いています`,
@@ -79,7 +88,7 @@ export function imageRequestCard(
 		return Card({
 			title,
 			children: [
-				CardText(`${use}の画像`),
+				CardText(`${use ?? ""}の画像`),
 				// A drawing the Worker died in cannot redraw its card, so the button is there before it is known to be needed.
 				...(request.status === "drawn"
 					? []
@@ -98,59 +107,106 @@ export function imageRequestCard(
 			],
 		}) as CardElement;
 	}
-	const buttons = options.modal
+	const actions = options.modal
 		? [
-				Button({
-					id: `${IMAGE_ACTION_PREFIX}open`,
-					label: "目的を選ぶ",
-					style: "primary",
-					value: JSON.stringify({ kind: "open", requestId: request.id }),
-				}),
-			]
-		: Object.entries(purposesOf(request.use)).map(([purpose, spec]) =>
-				Button({
-					id: `${IMAGE_ACTION_PREFIX}choose:${purpose}`,
-					label: spec.label,
-					value: JSON.stringify({
-						kind: "choose",
-						requestId: request.id,
-						purpose,
+				Actions([
+					Button({
+						id: `${IMAGE_ACTION_PREFIX}open`,
+						label: "内容を決める",
+						style: "primary",
+						value: JSON.stringify({ kind: "open", requestId: request.id }),
 					}),
-				}),
+				]),
+			]
+		: options.uses.map((each) =>
+				Actions(
+					choices([each], request.use === null).map(({ value, label }) =>
+						Button({
+							id: `${IMAGE_ACTION_PREFIX}choose:${value}`,
+							label,
+							value: JSON.stringify({
+								kind: "choose",
+								requestId: request.id,
+								purpose: value,
+							}),
+						}),
+					),
+				),
 			);
 	return Card({
-		title: `${use}の画像は何に使いますか`,
+		title: use === null ? "どんな画像を描きますか" : `${use}の画像を描きます`,
 		children: [
 			CardText(
-				`${mention(request.requestedBy)} 目的を選ぶと、その目的に合った構図で描きます`,
+				options.modal
+					? `${mention(request.requestedBy)} 足りない内容を決めると描きます`
+					: `${mention(request.requestedBy)} 目的を選ぶと、その目的に合った構図で描きます`,
 			),
-			Actions(buttons),
+			...actions,
 		],
 	}) as CardElement;
 }
 
+/** The choices of `uses`, each labelled with its use too when `named`. */
+function choices(
+	uses: readonly ImageUse[],
+	named: boolean,
+): { value: string; label: string }[] {
+	return targetsOf(uses).map(({ value, label, target }) => ({
+		value,
+		label:
+			named && target.purpose !== null
+				? `${IMAGE_USES[target.use].label}・${label}`
+				: label,
+	}));
+}
+
+/** Whether `platform` opens modals; the Chat SDK's Discord adapter has none. */
+export function opensModals(platform: Platform): boolean {
+	return platform !== "discord";
+}
+
 /**
- * Builds the modal in which the requester picks the purpose and shape of `request`. The shape starts as the one
- * asked for, or else as the purpose's own. Its private metadata carries the thread and the request, for the submit
- * handler to find them.
+ * Builds the modal in which the requester fills in `request`: the purpose, what to draw and the shape, each
+ * starting as what the thread said, and the shape otherwise as the purpose's own. Its private metadata carries the
+ * thread and the request, for the submit handler to find them.
+ *
+ * @param uses The uses to choose from: the request's own, or every use that can be drawn while it has none.
  */
 export function purposeModal(
 	request: ImageRequestRecord,
 	threadId: string,
+	uses: readonly ImageUse[],
 ): ModalElement {
+	const options = choices(uses, request.use === null);
+	const initial =
+		request.purpose ?? (options.length === 1 ? options[0]?.value : undefined);
 	return Modal({
 		callbackId: IMAGE_PURPOSE_MODAL,
-		title: `${IMAGE_USES[request.use].label}の画像`,
+		title:
+			request.use === null ? "画像" : `${IMAGE_USES[request.use].label}の画像`,
 		submitLabel: "描く",
 		privateMetadata: JSON.stringify({ threadId, requestId: request.id }),
 		children: [
 			Select({
 				id: PURPOSE_FIELD,
 				label: "目的",
-				options: Object.entries(purposesOf(request.use)).map(
-					([purpose, spec]) =>
-						SelectOption({ label: spec.label, value: purpose }),
-				),
+				...(initial === undefined ? {} : { initialOption: initial }),
+				options: options.map((option) => SelectOption(option)),
+			}),
+			TextInput({
+				id: DESCRIPTION_FIELD,
+				label: "何を描くか",
+				multiline: true,
+				maxLength: DESCRIPTION_MAX_LENGTH,
+				placeholder: "例: 銀髪の騎士。青いマントで、落ち着いた表情",
+				...(request.description === null
+					? {}
+					: {
+							initialValue: request.description.slice(
+								0,
+								DESCRIPTION_MAX_LENGTH,
+							),
+						}),
 			}),
 			Select({
 				id: ASPECT_FIELD,
