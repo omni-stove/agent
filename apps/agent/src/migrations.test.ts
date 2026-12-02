@@ -481,19 +481,19 @@ describe("google_links", () => {
 		);
 	}
 
-	it("登録済みのユーザーごとに1件だけ持てる", () => {
+	it("ユーザーごとに1件だけ持てる", () => {
 		insert("U1");
 		insert("U2", { email: "a@example.com" });
 		expect(() => insert("U1", { email: "b@example.com" })).toThrow(/UNIQUE/);
 	});
 
-	it("登録されていないユーザーの紐付けは持てず、登録を外すと紐付けも消える", () => {
-		expect(() => insert("U9")).toThrow(/FOREIGN KEY/);
+	it("GitHub を登録していないユーザーも連携でき、登録を外しても連携は残る", () => {
+		insert("U9");
 		insert("U1");
-		insert("U2");
 		run("DELETE FROM user_links WHERE user_id = 'U1'");
-		expect(all("SELECT user_id FROM google_links")).toEqual([
-			{ user_id: "U2" },
+		expect(all("SELECT user_id FROM google_links ORDER BY user_id")).toEqual([
+			{ user_id: "U1" },
+			{ user_id: "U9" },
 		]);
 	});
 
@@ -557,18 +557,20 @@ describe("freee_links", () => {
 		);
 	}
 
-	it("登録済みのユーザーごとに1件だけ持てる", () => {
+	it("ユーザーごとに1件だけ持てる", () => {
 		insert("U1");
 		insert("U2");
 		expect(() => insert("U1")).toThrow(/UNIQUE/);
 	});
 
-	it("登録されていないユーザーの紐付けは持てず、登録を外すと紐付けも消える", () => {
-		expect(() => insert("U9")).toThrow(/FOREIGN KEY/);
+	it("GitHub を登録していないユーザーも連携でき、登録を外しても連携は残る", () => {
+		insert("U9");
 		insert("U1");
-		insert("U2");
 		run("DELETE FROM user_links WHERE user_id = 'U1'");
-		expect(all("SELECT user_id FROM freee_links")).toEqual([{ user_id: "U2" }]);
+		expect(all("SELECT user_id FROM freee_links ORDER BY user_id")).toEqual([
+			{ user_id: "U1" },
+			{ user_id: "U9" },
+		]);
 	});
 
 	it.each([
@@ -597,6 +599,61 @@ it("freee_links を足しても、既存の表の行は残る", () => {
 		{ user_id: "U1" },
 	]);
 	expect(old.prepare("SELECT * FROM freee_links").all()).toEqual([]);
+});
+
+it("google_links と freee_links を作り直しても連携の行は残り、GitHub の登録を外しても消えない", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0011")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0);
+		INSERT INTO google_links (platform, user_id, google_email, refresh_token, scopes, created_at, updated_at) VALUES ('slack', 'U1', 'a@example.com', 'v1.iv.google', 'openid email', 1, 2);
+		INSERT INTO freee_links (platform, user_id, freee_user_id, freee_email, company_id, company_name, refresh_token, access_token, access_expires_at, refresh_issued_at, created_at, updated_at) VALUES ('slack', 'U1', 7, 'a@example.com', 10, '株式会社テスト', 'v1.iv.refresh', 'v1.iv.access', 3, 4, 5, 6);`,
+	);
+	for (const file of files.filter((file) => file >= "0011")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT * FROM google_links").all()).toEqual([
+		{
+			platform: "slack",
+			user_id: "U1",
+			google_email: "a@example.com",
+			refresh_token: "v1.iv.google",
+			scopes: "openid email",
+			created_at: 1,
+			updated_at: 2,
+		},
+	]);
+	expect(old.prepare("SELECT * FROM freee_links").all()).toEqual([
+		{
+			platform: "slack",
+			user_id: "U1",
+			freee_user_id: 7,
+			freee_email: "a@example.com",
+			company_id: 10,
+			company_name: "株式会社テスト",
+			refresh_token: "v1.iv.refresh",
+			access_token: "v1.iv.access",
+			access_expires_at: 3,
+			refresh_issued_at: 4,
+			created_at: 5,
+			updated_at: 6,
+		},
+	]);
+	expect(
+		old
+			.prepare("SELECT name FROM sqlite_schema WHERE name GLOB '*_links_new'")
+			.all(),
+	).toEqual([]);
+	old.exec("DELETE FROM user_links");
+	expect(old.prepare("SELECT user_id FROM google_links").all()).toEqual([
+		{ user_id: "U1" },
+	]);
+	expect(old.prepare("SELECT user_id FROM freee_links").all()).toEqual([
+		{ user_id: "U1" },
+	]);
 });
 
 describe("issue_references", () => {

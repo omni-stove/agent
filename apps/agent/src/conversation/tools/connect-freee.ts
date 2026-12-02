@@ -1,6 +1,5 @@
 import { freeeConnectUrl } from "../../freee/link";
-import type { ConversationTool, UserRegistry } from "../../types";
-import { checkRegistered } from "../../users/access";
+import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
 /** What `connect_freee` returns. */
@@ -15,13 +14,13 @@ export interface ConnectFreeeOutput {
 }
 
 /**
- * Builds the conversation tool `connect_freee`, with which a registered user asks to link their freee account
- * (「freee と連携して」) so that expense applications are filed as them, to the company they choose.
+ * Builds the conversation tool `connect_freee`, with which a user asks to link their freee account
+ * (「freee と連携して」) so that expense applications are filed as them, to the company they choose. It needs no
+ * GitHub registration: only a user whose membership was checked reaches the conversation.
  *
  * @param deps `origin` is the Worker's public origin, where the OAuth routes (`freeeOAuth`) are mounted.
  */
 export function connectFreeeTool(deps: {
-	users: UserRegistry;
 	origin: string;
 }): ConversationTool<Record<string, never>, ConnectFreeeOutput> {
 	return {
@@ -37,10 +36,6 @@ export function connectFreeeTool(deps: {
 			additionalProperties: false,
 		},
 		async run(_input, context) {
-			const actor = await checkRegistered(deps.users, context.user);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason);
-			}
 			const url = await freeeConnectUrl(context.env, deps.origin, context.user);
 			if (url === null) {
 				throw new ToolError(

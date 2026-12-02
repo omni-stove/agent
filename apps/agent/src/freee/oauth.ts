@@ -38,8 +38,8 @@ export interface FreeeOAuthDeps {
 type AppContext = Context<{ Bindings: Env }>;
 
 /**
- * The routes with which a registered user links their freee account, opened from the link of
- * `freeeConnectUrl`:
+ * The routes with which a user links their freee account, opened from the link of `freeeConnectUrl`. They need no
+ * GitHub registration; the link is sent only to a user whose membership was checked:
  *
  * - `GET /oauth/freee/start?state=…` checks the signed `state` and redirects to freee's consent screen with
  *   `prompt=select_company`, so that the user picks the one company (事業所) the link files to.
@@ -50,7 +50,7 @@ type AppContext = Context<{ Bindings: Env }>;
  *
  * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
  * the user declined, a code freee no longer accepts, no company chosen, and a callback opened in another browser
- * than the start. A user unregistered meanwhile is 403, freee failing 502, and unset freee secrets 500. Mount it
+ * than the start. freee failing is 502, and unset freee secrets 500. Mount it
  * with `app.route("/", freeeOAuth())`; register `<origin>/oauth/freee/callback` as the freee app's callback URL.
  */
 export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
@@ -185,7 +185,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			endpoint,
 			now,
 		});
-		const saved = await credentials.save({
+		await credentials.save({
 			user,
 			freeeUserId: me.id,
 			freeeEmail: me.email,
@@ -193,13 +193,6 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			companyName: company.displayName,
 			tokens,
 		});
-		if (!saved) {
-			return page(
-				c,
-				403,
-				"登録済みのユーザーだけが freee と連携できます。登録済みの人に登録を頼んでください",
-			);
-		}
 		return page(
 			c,
 			200,
@@ -286,7 +279,7 @@ function callbackUrl(c: AppContext): string {
 
 function page(
 	c: AppContext,
-	status: 200 | 400 | 403 | 500 | 502,
+	status: 200 | 400 | 500 | 502,
 	message: string,
 ): Response {
 	c.header("Cache-Control", "no-store");

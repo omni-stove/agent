@@ -1405,16 +1405,19 @@ describe("Conversation: Web 検索", () => {
 });
 
 describe("Conversation: 未登録の人", () => {
-	it("repo と依頼・アカウント連携の tool 以外を使え、登録の理由は出さない tool ごとに伝え user には載せない", async () => {
+	it("GitHub の連携が要る repo と依頼の tool 以外を使え、連携の理由は出さない tool ごとに伝え user には載せない", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(text(NOT_REGISTERED_REASON));
-		const reply = await conversation().reply(
-			turn(["通知設定を作り直したい"], mallory),
-		);
+		const reply = await conversation().reply({
+			...turn(["通知設定を作り直したい"], mallory),
+			origin: "https://agent.example.com",
+		});
 
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
 			"register_user",
+			"connect_google",
+			"connect_freee",
 			"create_notion_page",
 			"create_google_doc",
 			"create_google_sheet",
@@ -1429,6 +1432,7 @@ describe("Conversation: 未登録の人", () => {
 		const message = userText(api.requests[0]);
 		expect(message).toContain(`"user": {\n    "registered": false\n  }`);
 		expect(message).toContain(`"propose_plan": "${NOT_REGISTERED_REASON}"`);
+		expect(message).not.toContain(`"connect_google": `);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBe(null);
 	});
@@ -2353,6 +2357,20 @@ describe("Conversation: Google との連携", () => {
 		expect(
 			JSON.stringify(api.requests.map((request) => request.messages)),
 		).not.toContain("ephemeral");
+	});
+
+	it("GitHub を登録していない人にも connect_google でリンクを返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("connect_google", {}), text(SENT));
+		const reply = await conversation({ env: googleEnv }).reply({
+			...turn(["Google と連携して"], mallory),
+			origin,
+		});
+
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "connect_google", error: null },
+		]);
+		expect(reply.ephemeral).toContain(`${START}?state=`);
 	});
 
 	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {

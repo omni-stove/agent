@@ -101,7 +101,7 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 	},
 	register_user: {
 		section: "settings",
-		line: "人の登録（GitHub の login）と解除（「@bob を bob-gh で登録して」）",
+		line: "GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」）",
 	},
 	unregister_user: { sameLineAs: "register_user" },
 	link_channel: {
@@ -141,6 +141,12 @@ const EXTRA_LINES: Partial<Record<HelpSection, string[]>> = {
 	documents: ["投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える"],
 };
 
+/**
+ * The mark on a help line whose tools all need the user's GitHub link; it goes on the section's title instead when
+ * every line of the section has it.
+ */
+export const NEEDS_GITHUB = "GitHub の連携が要る";
+
 const NOT_YET =
 	"既存の文書・ページの編集、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明";
 
@@ -154,48 +160,78 @@ export interface HelpScope {
 	 * listed, since they open up as the request moves on.
 	 */
 	hidden: ReadonlySet<ConversationToolName>;
+	/** The tools offered only to a user with a GitHub link (the conversation's `REGISTERED_TOOLS`). */
+	needsGitHub: ReadonlySet<ConversationToolName>;
 }
 
 /**
  * Builds the help the agent posts when asked what it can do: a line per tool (or group of tools) of
  * {@link HELP_ENTRIES} not hidden, grouped by section with a sample ask where it helps, what it cannot do yet, and,
  * when the user is not registered or the channel is not bound, the reason given for that, for the part of the list
- * that waits on it.
+ * that waits on it. A line all of whose shown tools need the GitHub link is marked {@link NEEDS_GITHUB}; when every
+ * line of a section is, the section's title carries the mark instead.
  *
  * @returns Markdown in the chat's subset (**bold** and `-` lists, no headings).
  */
 export function helpText(scope: HelpScope): string {
-	const shown = new Set<ConversationToolName>();
 	const tools = Object.keys(HELP_ENTRIES) as ConversationToolName[];
+	const lineTools = new Map<ConversationToolName, ConversationToolName[]>();
 	for (const name of tools) {
 		if (scope.hidden.has(name)) {
 			continue;
 		}
 		const entry = HELP_ENTRIES[name];
 		if (entry !== null) {
-			shown.add("sameLineAs" in entry ? entry.sameLineAs : name);
+			const owner = "sameLineAs" in entry ? entry.sameLineAs : name;
+			lineTools.set(owner, [...(lineTools.get(owner) ?? []), name]);
 		}
 	}
 	const lines = ["スレッドで話しかけてください（「」は頼み方の例です）"];
 	for (const section of SECTIONS) {
 		const items = tools.flatMap((name) => {
 			const entry = HELP_ENTRIES[name];
+			const on = lineTools.get(name);
 			return entry !== null &&
 				"section" in entry &&
 				entry.section === section &&
-				shown.has(name)
-				? [entry.line]
+				on !== undefined
+				? [
+						{
+							text: entry.line,
+							needsGitHub: on.every((tool) => scope.needsGitHub.has(tool)),
+						},
+					]
 				: [];
 		});
-		items.push(...(EXTRA_LINES[section] ?? []));
+		items.push(
+			...(EXTRA_LINES[section] ?? []).map((text) => ({
+				text,
+				needsGitHub: false,
+			})),
+		);
 		if (items.length === 0) {
 			continue;
 		}
+		const wholeSection = items.every((item) => item.needsGitHub);
+		const notes = [
+			...(section === "dev" && scope.channel.repo !== null
+				? [scope.channel.repo]
+				: []),
+			...(wholeSection ? [NEEDS_GITHUB] : []),
+		];
 		const title =
-			section === "dev" && scope.channel.repo !== null
-				? `${SECTION_TITLES.dev}（${scope.channel.repo}）`
-				: SECTION_TITLES[section];
-		lines.push("", `**${title}**`, ...items.map((item) => `- ${item}`));
+			notes.length === 0
+				? SECTION_TITLES[section]
+				: `${SECTION_TITLES[section]}（${notes.join("、")}）`;
+		lines.push(
+			"",
+			`**${title}**`,
+			...items.map((item) =>
+				item.needsGitHub && !wholeSection
+					? `- ${item.text}（${NEEDS_GITHUB}）`
+					: `- ${item.text}`,
+			),
+		);
 	}
 	lines.push("", "**まだできないこと**", `- ${NOT_YET}`);
 	const note = !scope.user.registered

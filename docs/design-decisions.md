@@ -42,7 +42,8 @@
 
 ## セキュリティ
 
-- **Bot を使えるかを GitHub の登録で決めない。** 登録が利用の判定を兼ねていたため、登録なしで使える機能（予約や Notion への書き込みなど）は、チャンネルに入れた外部の人も使えた（#221）。利用の可否はチャットの所属（Slack の workspace とゲストか、Discord の guild とロール、Teams の tenant）で決め、GitHub の登録は開発の依頼や連携のように GitHub の login が要る操作にだけ使う
+- **Bot を使えるかを GitHub の登録で決めない。** 登録が利用の判定を兼ねていたため、登録なしで使える機能（予約や Notion への書き込みなど）は、チャンネルに入れた外部の人も使えた（#221）。利用の可否はチャットの所属（Slack の workspace とゲストか、Discord の guild とロール、Teams の tenant）で決め、GitHub の登録は Google・freee と並ぶ GitHub との連携として、repo と依頼を扱う操作のように GitHub の login が要る操作にだけ使う
+- **Google・freee の連携を GitHub の連携に紐付けない。** 以前は `google_links`・`freee_links` が `user_links` を外部キーで参照し、GitHub の登録を外すと連携も消え、登録していない人は連携を始められなかった。連携のリンクに付ける署名つきの `state` は所属を確かめた人にしか発行されないので、GitHub の登録で守る必要はない。外部キーを外し、GitHub の登録を外しても Google・freee の連携は残す
 - **所属していない人に断りの返事をしない。** 返事をすると、外部の人に Bot がいることと断った理由を教えることになる。ログにだけ残す
 - **所属を確かめられないときは通さない。** Slack や Discord の API が落ちているあいだにゲストや guild の外の人を通さないためで、そのあいだはメンバーも使えない
 - **secrets を LLM の実行環境に置かない。** 決まった手順の step の中だけで使う

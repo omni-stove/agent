@@ -176,9 +176,10 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * The tools offered only to a registered user: those that act on the channel's repository and its requests, write
- * the user's GitHub login there or register someone else, and the account links, whose rows in D1 reference the
- * registration.
+ * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
+ * those that act on the channel's repository and its requests or write the user's GitHub login there, and
+ * registering someone else's. Everything else is offered to any user who reached the conversation, as their
+ * membership was checked on receipt.
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"fetch_reference",
@@ -198,8 +199,6 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"unregister_user",
 	"link_channel",
 	"unlink_channel",
-	"connect_google",
-	"connect_freee",
 ] satisfies ConversationToolName[]);
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
@@ -479,12 +478,12 @@ export interface ConversationDeps {
  * result links to, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
- * reason to give for the rest. {@link REGISTERED_TOOLS} need the user to be registered (the reason
+ * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
- * knows the Worker's origin. The document tools (`create_notion_page` and `create_google_*`) are offered to every
- * user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
+ * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
+ * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search` (the API's server tool, run by the API within the request), `read_web_page`, and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
@@ -679,8 +678,8 @@ export class Conversation {
 		offer(linkChannelTool(binding));
 		offer(unlinkChannelTool(binding));
 		if (turn.origin !== undefined) {
-			offer(connectGoogleTool({ users: deps.users, origin: turn.origin }));
-			offer(connectFreeeTool({ users: deps.users, origin: turn.origin }));
+			offer(connectGoogleTool({ origin: turn.origin }));
+			offer(connectFreeeTool({ origin: turn.origin }));
 		}
 		offer(createNotionPageTool({ writer: deps.documents.notion }));
 		const google = { writer: deps.documents.google };
@@ -729,7 +728,14 @@ export class Conversation {
 					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
 			}),
 		);
-		offer(showHelpTool({ user, channel, hidden }));
+		offer(
+			showHelpTool({
+				user,
+				channel,
+				hidden,
+				needsGitHub: REGISTERED_TOOLS,
+			}),
+		);
 		if (!registered.ok) {
 			// The reason sits on each held-back tool, not on the user, because a reason the model sees every turn
 			// ends up in replies that need no tool, such as a greeting.

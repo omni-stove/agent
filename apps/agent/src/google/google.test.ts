@@ -461,17 +461,28 @@ describe("GET /oauth/google/callback", () => {
 		expect(storedLinks()).toEqual([]);
 	});
 
-	it("リンクを出した後に登録を外された人は 403 で保存しない", async () => {
-		google = () => codeExchange();
-		const { location, verifier } = await startFlow();
-		sqlite.prepare("DELETE FROM user_links").run();
+	it("GitHub を登録していない人も連携できる", async () => {
+		google = () =>
+			codeExchange({
+				refresh_token: "1//refresh-bob",
+				id_token: idToken({
+					iss: "https://accounts.google.com",
+					aud: CLIENT_ID,
+					sub: "5678",
+					email: "bob@example.com",
+					email_verified: true,
+				}),
+			});
+		const { location, verifier } = await startFlow(bob);
 		const response = await callback(
 			location.searchParams.get("state") ?? "",
 			{ code: "4/code" },
 			`google_oauth_verifier=${verifier}`,
 		);
-		expect(response.status).toBe(403);
-		expect(storedLinks()).toEqual([]);
+		expect(response.status).toBe(200);
+		expect(storedLinks()).toMatchObject([
+			{ platform: "slack", user_id: "U0BOB", google_email: "bob@example.com" },
+		]);
 	});
 });
 
@@ -485,13 +496,12 @@ describe("D1GoogleCredentials", () => {
 	}
 
 	async function link(user: ChatUser, refreshToken: string) {
-		const saved = await (await credentials()).save({
+		await (await credentials()).save({
 			user,
 			googleEmail: `${user.userId}@example.com`,
 			refreshToken,
 			scopes: GRANTED,
 		});
-		expect(saved).toBe(true);
 	}
 
 	it("Google の secret が無ければ作らない", async () => {
@@ -603,38 +613,39 @@ describe("D1GoogleCredentials", () => {
 		});
 	});
 
-	it("登録を外すと紐付けも消える", async () => {
+	it("GitHub の登録を外しても紐付けは残る", async () => {
 		await link(alice, "1//refresh-alice");
 		register(bob);
 		const users = new D1UserRegistry({ db: env.DB });
 		const input = { user: alice, unregisteredBy: bob };
 		expect(await users.unregister(input)).toBe(true);
-		expect(storedLinks()).toEqual([]);
+		expect(await (await credentials()).find(alice)).toMatchObject({
+			googleEmail: "U0ALICE@example.com",
+		});
 	});
 
-	it("登録されていない人の紐付けは保存しない", async () => {
-		const saved = await (await credentials()).save({
-			user: bob,
-			googleEmail: "bob@example.com",
-			refreshToken: "1//refresh-bob",
-			scopes: GRANTED,
+	it("GitHub を登録していない人の紐付けも保存する", async () => {
+		await link(bob, "1//refresh-bob");
+		expect(await (await credentials()).find(bob)).toMatchObject({
+			platform: "slack",
+			userId: "U0BOB",
+			googleEmail: "U0BOB@example.com",
 		});
-		expect(saved).toBe(false);
-		expect(storedLinks()).toEqual([]);
 	});
 });
 
 describe("connect_google", () => {
-	const users = () => new D1UserRegistry({ db: env.DB });
-
 	function context(user: ChatUser): ToolContext {
 		return { env, threadId: "slack:C1:1.0", user, files: [] };
 	}
 
-	it("登録済みの人に本人だけに見せるリンクを返す", async () => {
-		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
+	it.each([
+		["GitHub を登録済みの人", alice],
+		["GitHub を登録していない人", bob],
+	])("%sに本人だけに見せるリンクを返す", async (_, user) => {
+		const tool = connectGoogleTool({ origin: ORIGIN });
 
-		const output = await tool.run({}, context(alice));
+		const output = await tool.run({}, context(user));
 
 		expect(output.reply).toBe("リンクをあなたにだけ送りました");
 		expect(output.reply).not.toContain(ORIGIN);
@@ -644,20 +655,15 @@ describe("connect_google", () => {
 		const state = new URL(url).searchParams.get("state") ?? "";
 		expect(await verifyState(keys, state, Date.now())).toMatchObject({
 			ok: true,
-			state: alice,
+			state: user,
 		});
-	});
-
-	it("登録されていない人には出さない", async () => {
-		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
-		await expect(tool.run({}, context(bob))).rejects.toThrow(ToolError);
 	});
 
 	it("Google の secret が無ければ設定されていないと返す", async () => {
 		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
-		const tool = connectGoogleTool({ users: users(), origin: ORIGIN });
-		await expect(tool.run({}, context(alice))).rejects.toThrow(
-			"まだ設定されていません",
-		);
+		const tool = connectGoogleTool({ origin: ORIGIN });
+		const failure = tool.run({}, context(alice));
+		await expect(failure).rejects.toThrow(ToolError);
+		await expect(failure).rejects.toThrow("まだ設定されていません");
 	});
 });
