@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { PLANNER_PLAN_MARKER } from "../../github/parent-issue";
+import {
+	ENGLISH_THREAD_INSTRUCTION,
+	PLANNER_PLAN_MARKER,
+} from "../../github/parent-issue";
+import type { Locale } from "../../i18n/locale";
 import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../../questions/store";
 import {
@@ -55,7 +59,8 @@ function setup(initial: RequestStatus) {
 		events: metrics.events,
 		replan: replanTool({ ...deps, links }),
 		cancel: cancelRequestTool(deps),
-		context: (user = alice) => ({ threadId, user }) as unknown as ToolContext,
+		context: (user = alice, locale: Locale = "ja") =>
+			({ threadId, user, locale }) as unknown as ToolContext,
 		methods: () => fake.calls.map((call) => call.method),
 		status: () => store.request(requestId)?.status,
 	};
@@ -276,6 +281,59 @@ describe("replan", () => {
 		);
 		expect(methods()).toEqual([]);
 	});
+
+	it("日本語のスレッドではコメントに言語の指示を足さない", async () => {
+		const { replan, context, calls } = setup("planning");
+		await replan.run({ note: "やり直し" }, context());
+		expect(bodyOf(calls[0]?.input)).not.toContain(ENGLISH_THREAD_INSTRUCTION);
+	});
+
+	it("英語のスレッドでは、英語で書くよう求める一文をコメントに足し、返事も英語で書く", async () => {
+		const fixture = filed([
+			{ number: 50, labels: ["manual"] },
+			{ number: 51, labels: ["manual"], state: "closed" },
+		]);
+		const output = await fixture.replan.run(
+			{ note: "Output JSON instead of CSV" },
+			fixture.context(alice, "en"),
+		);
+		const comment = bodyOf(fixture.calls[6]?.input);
+		expect(comment).toContain(REPLAN_HEADING);
+		expect(comment).toContain(ENGLISH_THREAD_INSTRUCTION);
+		expect(comment).toContain("> Output JSON instead of CSV");
+		expect(output.reply).toBe(
+			`Planning again: ${parentUrl}\nWithdrawn manual issues: #50, #51`,
+		);
+	});
+
+	it("英語のスレッドでは断る理由と途中で止まった理由を英語で書く", async () => {
+		const refused = filed([{ number: 51, labels: ["implementation"] }]);
+		await expect(
+			refused.replan.run({ note: "redo" }, refused.context(alice, "en")),
+		).rejects.toThrow(
+			"Filed child issues other than manual ones (#51) exist, so work may have started. This request cannot be planned again; make what you want changed as a new request in a new thread",
+		);
+
+		const failing = filed([{ number: 50, labels: ["manual"] }]);
+		failing.failComment.push(forbidden());
+		const run = failing.replan.run(
+			{ note: "redo" },
+			failing.context(alice, "en"),
+		);
+		await expect(run).rejects.toThrow(
+			`Planning the parent issue ${parentUrl} again stopped part-way. Done so far: closed the manual issue #50, detached #50 from the sub-issues, removed the plan from the parent issue's body. Why it failed: `,
+		);
+		await expect(run).rejects.toThrow(
+			"The request is still filed. Ask to plan it again and it continues from the remaining steps",
+		);
+
+		const { replan, context } = setup("cancelled");
+		await expect(
+			replan.run({ note: "redo" }, context(alice, "en")),
+		).rejects.toThrow(
+			"This thread has no request that can be planned again. Make a new request",
+		);
+	});
 });
 
 describe("cancel_request", () => {
@@ -417,6 +475,92 @@ describe("cancel_request", () => {
 		metrics.failing = true;
 		await cancel.run({}, context());
 		expect(status()).toBe("cancelled");
+	});
+
+	it("英語のスレッドでは返事も断る理由も英語で書く", async () => {
+		const english = setup("planning");
+		await expect(
+			english.cancel.run({}, english.context(alice, "en")),
+		).resolves.toEqual({
+			reply: `Cancelled the request: ${parentUrl}`,
+			issue_url: parentUrl,
+		});
+
+		const filedRequest = setup("filed");
+		await expect(
+			filedRequest.cancel.run({}, filedRequest.context(alice, "en")),
+		).rejects.toThrow(
+			"A request whose issues are filed cannot be cancelled. Close the child issues and turn the PRs back to drafts on GitHub",
+		);
+
+		const failing = setup("waiting");
+		failing.github.closeIssue = async () => {
+			throw forbidden();
+		};
+		const run = failing.cancel.run({}, failing.context(alice, "en"));
+		await expect(run).rejects.toThrow(
+			`Cancelling the request (${parentUrl}) stopped part-way. Done so far: removed planning. Why it failed: `,
+		);
+		await expect(run).rejects.toThrow(
+			"The request is still waiting for answers. Ask to cancel it again",
+		);
+	});
+
+	it("英語のスレッドの propose_plan は、英語で書くよう求める一文を親 Issue に足す", async () => {
+		const fixture = setup("cancelled");
+		const output = await proposePlan(fixture).run(
+			{ title: "CSV export", delegate_all: false },
+			fixture.context(alice, "en"),
+		);
+		expect(output).toMatchObject({
+			filed: true,
+			reply: "Planning: https://github.com/x/y/1",
+		});
+		const created = fixture.calls.find((call) => call.method === "createIssue");
+		expect(bodyOf(created?.input)).toBe(
+			`CSV 出力を足して\n\n---\n\n依頼のスレッド: ${threadUrl}\n\n${ENGLISH_THREAD_INSTRUCTION}\n`,
+		);
+	});
+
+	it("日本語のスレッドの propose_plan は親 Issue に言語の指示を足さない", async () => {
+		const fixture = setup("cancelled");
+		await proposePlan(fixture).run(
+			{ title: "CSV 出力", delegate_all: false },
+			fixture.context(),
+		);
+		const created = fixture.calls.find((call) => call.method === "createIssue");
+		expect(bodyOf(created?.input)).toBe(
+			`CSV 出力を足して\n\n---\n\n依頼のスレッド: ${threadUrl}\n`,
+		);
+	});
+
+	it("英語のスレッドの propose_plan は断る理由を英語で書く", async () => {
+		const fixture = setup("planning");
+		const english = fixture.context(alice, "en");
+		await expect(
+			proposePlan(fixture).run({ title: " ", delegate_all: false }, english),
+		).rejects.toThrow("The issue title is empty");
+		await expect(
+			proposePlan(fixture).run(
+				{ title: "CSV export", delegate_all: false },
+				english,
+			),
+		).rejects.toThrow(
+			"This thread's request is still being planned or waiting for answers. Make another request in a new thread. To drop the current request, say you want to cancel it",
+		);
+		const cancelled = setup("cancelled");
+		await expect(
+			proposePlan(cancelled).run(
+				{
+					title: "CSV export",
+					delegate_all: false,
+					related_issue_urls: ["https://github.com/acme/other/issues/1"],
+				},
+				cancelled.context(alice, "en"),
+			),
+		).rejects.toThrow(
+			`Only issue URLs of ${repo} can be given as related requests: https://github.com/acme/other/issues/1`,
+		);
 	});
 
 	it("未登録の人の取り消しは受け付けない", async () => {

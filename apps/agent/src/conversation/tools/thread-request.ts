@@ -1,6 +1,8 @@
+import type { Locale } from "../../i18n/locale";
 import type { ThreadStore } from "../../questions/store";
 import type { RequestRecord } from "../../types";
 import { ToolError } from "../errors";
+import { type RequestName, requestWords } from "./request-messages";
 
 /** The JSON Schema of the optional `issue_number` input that names which of the thread's requests a tool acts on. */
 export const ISSUE_NUMBER_PROPERTY = {
@@ -15,18 +17,21 @@ export const ISSUE_NUMBER_PROPERTY = {
  * when it is omitted. A cancelled request is refused, as there is nothing left to act on.
  *
  * @param issueNumber The tool's `issue_number` input as the model sent it.
+ * @param locale The thread's language, which a refusal is written in.
  * @throws {ToolError} If the thread has no such request, `issueNumber` is not a positive integer, or the
  *   request is cancelled.
  */
 export function requestToActOn(
 	store: ThreadStore,
 	issueNumber: unknown,
+	locale: Locale,
 ): RequestRecord {
+	const words = requestWords(locale);
 	let request: RequestRecord | null;
 	if (issueNumber === undefined || issueNumber === null) {
 		request = store.latestRequest();
 		if (request === null) {
-			throw new ToolError("このスレッドにはまだ依頼がありません");
+			throw new ToolError(words.noRequestYet);
 		}
 	} else {
 		if (
@@ -34,26 +39,22 @@ export function requestToActOn(
 			!Number.isSafeInteger(issueNumber) ||
 			issueNumber < 1
 		) {
-			throw new ToolError(
-				"依頼の親 Issue の番号が分かりませんでした。#12 のように番号で指定してください",
-			);
+			throw new ToolError(words.unknownParentNumber);
 		}
 		request = store.requestForIssueNumber(issueNumber);
 		if (request === null) {
-			throw new ToolError(
-				`#${issueNumber} を親 Issue とする依頼はこのスレッドにありません`,
-			);
+			throw new ToolError(words.noRequestForIssue(issueNumber));
 		}
 	}
 	if (request.status === "cancelled") {
-		throw new ToolError(`${requestLabel(request)}は取り消されています`);
+		throw new ToolError(words.requestCancelled(requestName(request)));
 	}
 	return request;
 }
 
-/** Names a request for the thread, e.g. 「依頼 acme/app#12 」 or, before its parent issue exists, 「この依頼」. */
-export function requestLabel(request: RequestRecord): string {
+/** Names a request as its parent issue, `owner/name#number`, or `null` before its parent issue exists. */
+export function requestName(request: RequestRecord): RequestName {
 	return request.issueNumber === null
-		? "この依頼"
-		: `依頼 ${request.repo}#${request.issueNumber} `;
+		? null
+		: `${request.repo}#${request.issueNumber}`;
 }

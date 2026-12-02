@@ -14,6 +14,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { type RequestWords, requestWords } from "./request-messages";
 import { issueName, MANUAL_LABEL } from "./request-tree";
 
 /** The input of `retry`, as the model sends it. */
@@ -95,11 +96,17 @@ export function retryTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
+			const words = requestWords(context.locale);
 			const request = deps.store.latestRequestWithIssue();
 			if (request === null || request.issueNumber === null) {
-				throw new ToolError("このスレッドには起票した依頼がありません");
+				throw new ToolError(words.noFiledRequest);
 			}
-			const target = await targetOf(deps.github, request, input.issue_number);
+			const target = await targetOf(
+				deps.github,
+				words,
+				request,
+				input.issue_number,
+			);
 			const name = issueName(request.repo, target);
 			const ref = { repo: target.repo, issue: target.number };
 			const [issue, runs] = await Promise.all([
@@ -107,27 +114,27 @@ export function retryTool(deps: {
 				deps.runs.activeOn({ repo: target.repo, issueNumber: target.number }),
 			]);
 			if (issue.state === "closed") {
-				throw new ToolError(
-					`${name} は閉じているため、やり直せません。やり直すなら GitHub で Issue を開き直してから頼んでください`,
-				);
+				throw new ToolError(words.retryClosed(name));
 			}
 			const running = runs.find((run) => run.status === "running");
 			if (running !== undefined) {
 				throw new ToolError(
-					`${name} では ${running.workflow} が実行中です（https://github.com/${running.repo}/actions/runs/${running.runId}）。終わってからやり直してください`,
+					words.retryRunning(
+						name,
+						running.workflow,
+						`https://github.com/${running.repo}/actions/runs/${running.runId}`,
+					),
 				);
 			}
 			const expected = runs[0];
 			if (expected !== undefined) {
-				throw new ToolError(
-					`${name} は ${expected.workflow} の起動を待っています。起動しないままなら、このスレッドで知らせます。その後でやり直してください`,
-				);
+				throw new ToolError(words.retryAwaitingStart(name, expected.workflow));
 			}
 			const modes: readonly string[] = WORKER_MODES;
 			const label = issue.labels.find((l) => modes.includes(l));
 			if (label === undefined) {
 				throw new ToolError(
-					await missingLabelReason(deps.github, name, ref, issue.labels),
+					await missingLabelReason(deps.github, words, name, ref, issue.labels),
 				);
 			}
 			const instruction = input.instruction?.trim() ?? "";
@@ -163,7 +170,13 @@ export function retryTool(deps: {
 					throw error;
 				}
 				throw new ToolError(
-					partialFailure({ name, label, commentUrls, labelRemoved, error }),
+					partialFailure(words, {
+						name,
+						label,
+						commentUrls,
+						labelRemoved,
+						error,
+					}),
 				);
 			}
 			await deps.events.record({
@@ -178,10 +191,7 @@ export function retryTool(deps: {
 				},
 			});
 			return {
-				reply:
-					instruction === ""
-						? `${name} の worker をやり直します（${label}）: ${issue.url}`
-						: `${name} の worker を指示つきでやり直します（${label}）: ${issue.url}`,
+				reply: words.retrying(name, label, issue.url, instruction !== ""),
 				issue_url: issue.url,
 				label,
 				comment_urls: commentUrls,
@@ -192,10 +202,11 @@ export function retryTool(deps: {
 
 /**
  * Finds `issueNumber` among the request's sub-issues, or the parent issue itself for a request without them.
- * A number found in more than one repo is taken from the request's repo.
+ * A number found in more than one repo is taken from the request's repo. A refusal is written in `words`.
  */
 async function targetOf(
 	github: GitHubOperations,
+	words: RequestWords,
 	request: RequestRecord,
 	issueNumber: number,
 ): Promise<{ repo: RepoName; number: number }> {
@@ -209,9 +220,7 @@ async function targetOf(
 	});
 	if (issueNumber === parent) {
 		if (children.length > 0) {
-			throw new ToolError(
-				`#${parent} は親 Issue で、worker は子 Issue で動きます。やり直す子 Issue を指定してください`,
-			);
+			throw new ToolError(words.retryParentWithChildren(parent));
 		}
 		return { repo: request.repo, number: parent };
 	}
@@ -221,45 +230,49 @@ async function targetOf(
 			(child) => child.repo.toLowerCase() === request.repo.toLowerCase(),
 		) ?? matches[0];
 	if (match === undefined) {
-		throw new ToolError(
-			`#${issueNumber} はこのスレッドの依頼（#${parent}）の Issue ではないため、やり直せません`,
-		);
+		throw new ToolError(words.retryOutsideRequest(issueNumber, parent));
 	}
 	return { repo: match.repo, number: match.number };
 }
 
 async function missingLabelReason(
 	github: GitHubOperations,
+	words: RequestWords,
 	name: string,
 	ref: { repo: RepoName; issue: number },
 	labels: readonly string[],
 ): Promise<string> {
 	if (labels.includes(MANUAL_LABEL)) {
-		return `${name} はあなたの番の manual Issue で、worker では動かせません`;
+		return words.retryManual(name);
 	}
 	const waiting = (await github.listBlockedBy(ref)).filter(
 		(blocker) => blocker.state === "open",
 	);
 	if (waiting.length > 0) {
-		const names = waiting.map((w) => issueName(ref.repo, w)).join(", ");
-		return `${name} は ${names} を待っているため、まだ worker のラベルが付いていません。待っている Issue が閉じると自動で始まります`;
+		return words.retryBlocked(
+			name,
+			waiting.map((w) => issueName(ref.repo, w)),
+		);
 	}
-	return `${name} には worker のラベル（${WORKER_MODES.join(" / ")}）が付いていないため、やり直せません`;
+	return words.retryNoWorkerLabel(name, WORKER_MODES);
 }
 
-function partialFailure(input: {
-	name: string;
-	label: string;
-	commentUrls: readonly string[];
-	labelRemoved: boolean;
-	error: GitHubError;
-}): string {
+function partialFailure(
+	words: RequestWords,
+	input: {
+		name: string;
+		label: string;
+		commentUrls: readonly string[];
+		labelRemoved: boolean;
+		error: GitHubError;
+	},
+): string {
 	const { name, label, commentUrls, labelRemoved, error } = input;
 	if (labelRemoved) {
-		return `${name} からラベル ${label} を外しましたが、付け直せなかったため worker は動いていません。GitHub で ${name} に ${label} を付けてください（${error.reason}）`;
+		return words.retryLabelNotPutBack(name, label, error.reason);
 	}
 	if (commentUrls.length > 0) {
-		return `指示は ${commentUrls.join("、")} に書きましたが、その先に失敗したため worker は動いていません（${error.reason}）`;
+		return words.retryAfterInstruction(commentUrls, error.reason);
 	}
 	return error.reason;
 }

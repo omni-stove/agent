@@ -1,4 +1,6 @@
+import type { Locale } from "../../i18n/locale";
 import { ToolError, toolErrorMessage } from "../errors";
+import { requestWords } from "./request-messages";
 
 /**
  * Runs the writes of a tool one after another and remembers which finished, so that a failure part-way can tell
@@ -9,10 +11,16 @@ import { ToolError, toolErrorMessage } from "../errors";
  */
 export class Steps {
 	readonly #done: string[] = [];
+	readonly #locale: Locale;
+
+	/** @param locale The thread's language, which the steps and the failure are written in. */
+	constructor(locale: Locale) {
+		this.#locale = locale;
+	}
 
 	/**
-	 * Runs `action` and, once it succeeds, records `done` (what it did, in Japanese: 「親 Issue にコメントした」).
-	 * A thrown error is passed on as is.
+	 * Runs `action` and, once it succeeds, records `done` (what it did, in the thread's language: 「親 Issue に
+	 * コメントした」). A thrown error is passed on as is.
 	 */
 	async run<T>(done: string, action: () => Promise<T>): Promise<T> {
 		const result = await action();
@@ -32,12 +40,9 @@ export class Steps {
 		if (!expected) {
 			console.error(heading, error);
 		}
+		const words = requestWords(this.#locale);
 		const done =
-			this.#done.length === 0
-				? "済んだ操作はありません"
-				: `済んだ操作: ${this.#done.join("、")}`;
-		return new ToolError(
-			`${heading}。${done}。失敗した理由: ${message}。${next}`,
-		);
+			this.#done.length === 0 ? words.nothingDone : words.done(this.#done);
+		return new ToolError(words.stepsFailed(heading, done, message, next));
 	}
 }

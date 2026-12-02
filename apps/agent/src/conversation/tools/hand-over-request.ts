@@ -11,9 +11,10 @@ import type {
 import { checkRegistered } from "../../users/access";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 import {
 	ISSUE_NUMBER_PROPERTY,
-	requestLabel,
+	requestName,
 	requestToActOn,
 } from "./thread-request";
 
@@ -75,25 +76,25 @@ export function handOverRequestTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const request = requestToActOn(deps.store, input.issue_number);
+			const words = requestWords(context.locale);
+			const request = requestToActOn(
+				deps.store,
+				input.issue_number,
+				context.locale,
+			);
+			const name = requestName(request);
 			const userId = mentionedUserId(context.user.platform, input.user_id);
 			if (!isPlatformId(userId)) {
-				throw new ToolError(
-					"引き継ぐ相手が分かりませんでした。メンションで指定してください",
-				);
+				throw new ToolError(words.unknownSuccessor);
 			}
 			const to: ChatUser = { platform: context.user.platform, userId };
 			const from = request.requestedBy;
 			if (from.platform === to.platform && from.userId === to.userId) {
-				throw new ToolError(
-					`${mention(to)} はすでに${requestLabel(request)}の依頼者です`,
-				);
+				throw new ToolError(words.alreadyRequester(mention(to), name));
 			}
 			const successor = await deps.users.find(to);
 			if (successor === null) {
-				throw new ToolError(
-					`${mention(to)} は登録されていないため、依頼を引き継げません。先に登録してから、もう一度頼んでください`,
-				);
+				throw new ToolError(words.successorUnregistered(mention(to)));
 			}
 			const predecessor = await deps.users.find(from);
 			let commentUrl: string | null = null;
@@ -111,24 +112,17 @@ export function handOverRequestTool(deps: {
 					commentUrl = comment.url;
 				} catch (error) {
 					if (error instanceof GitHubError) {
-						throw new ToolError(
-							`親 Issue にコメントできなかったため、依頼者は替えていません: ${error.reason}`,
-						);
+						throw new ToolError(words.handOverCommentFailed(error.reason));
 					}
 					throw error;
 				}
 			}
 			if (deps.store.changeRequester(request.id, from, to) === null) {
-				throw new ToolError(
-					`引き継いでいる間に${requestLabel(request)}の依頼者がほかの操作で替わったため、替えませんでした。親 Issue のコメントは取り消されていないので、今の依頼者を確かめてください`,
-				);
+				throw new ToolError(words.requesterChangedMeanwhile(name));
 			}
 			return {
-				reply: `${requestLabel(request)}を ${mention(to)} に引き継ぎました`,
-				request:
-					request.issueNumber === null
-						? null
-						: `${request.repo}#${request.issueNumber}`,
+				reply: words.handedOver(name, mention(to)),
+				request: name,
 				previous_user_id: from.userId,
 				user_id: to.userId,
 				github_login: successor.githubLogin,

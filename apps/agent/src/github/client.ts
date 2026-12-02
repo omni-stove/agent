@@ -25,8 +25,11 @@ import {
 	errorFromResponse,
 	GitHubError,
 	type GraphQLError,
+	gitHubError,
+	type Operation,
 } from "./errors";
 import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
+import type { GitHubWords } from "./messages";
 
 /** What a {@link GitHubClient} is built from; see its constructor. */
 export interface GitHubClientOptions {
@@ -91,7 +94,7 @@ export class GitHubClient implements GitHubOperations {
 		labels: readonly string[];
 	}): Promise<IssueRef> {
 		const response = await this.#send(input.repo, {
-			operation: "Issue の作成",
+			operation: (words) => words.createIssue,
 			method: "POST",
 			path: `/repos/${repoPath(input.repo)}/issues`,
 			body: { title: input.title, body: input.body, labels: input.labels },
@@ -109,7 +112,7 @@ export class GitHubClient implements GitHubOperations {
 		body: string;
 	}): Promise<{ url: string }> {
 		const response = await this.#send(input.repo, {
-			operation: `#${input.issue} へのコメント`,
+			operation: (words) => words.commentOnIssue(input.issue),
 			method: "POST",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/comments`,
 			body: { body: input.body },
@@ -127,7 +130,7 @@ export class GitHubClient implements GitHubOperations {
 			return;
 		}
 		await this.#send(input.repo, {
-			operation: `#${input.issue} へのラベル ${input.labels.join(", ")} の付与`,
+			operation: (words) => words.addLabels(input.issue, input.labels),
 			method: "POST",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/labels`,
 			body: { labels: input.labels },
@@ -143,7 +146,7 @@ export class GitHubClient implements GitHubOperations {
 			return;
 		}
 		await this.#send(input.repo, {
-			operation: `#${input.issue} の担当者 ${input.assignees.join(", ")} の追加`,
+			operation: (words) => words.addAssignees(input.issue, input.assignees),
 			method: "POST",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/assignees`,
 			body: { assignees: input.assignees },
@@ -155,7 +158,8 @@ export class GitHubClient implements GitHubOperations {
 		issue: number;
 		label: string;
 	}): Promise<void> {
-		const operation = `#${input.issue} からのラベル ${input.label} の削除`;
+		const operation: Operation = (words) =>
+			words.removeLabel(input.issue, input.label);
 		const path = `/repos/${repoPath(input.repo)}/issues/${input.issue}/labels/${encodeURIComponent(input.label)}`;
 		const response = await this.#send(input.repo, {
 			operation,
@@ -170,7 +174,12 @@ export class GitHubClient implements GitHubOperations {
 		// the first is the "already removed" case this method lets through.
 		const text = await response.clone().text();
 		if (!/label does not exist/i.test(text)) {
-			throw await errorFromResponse(operation, `DELETE ${path}`, response);
+			throw await errorFromResponse(
+				operation,
+				`DELETE ${path}`,
+				response,
+				this.#locale(),
+			);
 		}
 	}
 
@@ -188,21 +197,21 @@ export class GitHubClient implements GitHubOperations {
 		}
 		const repo = repoPath(input.repo);
 		const baseRef = await this.#send(input.repo, {
-			operation: `ブランチ ${input.base} の取得`,
+			operation: (words) => words.readBranch(input.base),
 			method: "GET",
 			path: `/repos/${repo}/git/ref/heads/${encodeRef(input.base)}`,
 		});
 		const baseSha = ((await baseRef.json()) as { object: { sha: string } })
 			.object.sha;
 		const baseCommit = await this.#send(input.repo, {
-			operation: `ブランチ ${input.base} のコミットの取得`,
+			operation: (words) => words.readBranchCommit(input.base),
 			method: "GET",
 			path: `/repos/${repo}/git/commits/${baseSha}`,
 		});
 		const baseTree = ((await baseCommit.json()) as { tree: { sha: string } })
 			.tree.sha;
 		const tree = await this.#send(input.repo, {
-			operation: "変更するファイルのツリーの作成",
+			operation: (words) => words.createTree,
 			method: "POST",
 			path: `/repos/${repo}/git/trees`,
 			body: {
@@ -217,7 +226,7 @@ export class GitHubClient implements GitHubOperations {
 		});
 		const treeSha = ((await tree.json()) as { sha: string }).sha;
 		const commit = await this.#send(input.repo, {
-			operation: "コミットの作成",
+			operation: (words) => words.createCommit,
 			method: "POST",
 			path: `/repos/${repo}/git/commits`,
 			body: { message: input.commitMessage, tree: treeSha, parents: [baseSha] },
@@ -225,7 +234,7 @@ export class GitHubClient implements GitHubOperations {
 		const commitSha = ((await commit.json()) as { sha: string }).sha;
 		try {
 			await this.#send(input.repo, {
-				operation: `ブランチ ${input.branch} の作成`,
+				operation: (words) => words.createBranch(input.branch),
 				method: "POST",
 				path: `/repos/${repo}/git/refs`,
 				body: { ref: `refs/heads/${input.branch}`, sha: commitSha },
@@ -238,19 +247,23 @@ export class GitHubClient implements GitHubOperations {
 				error.status === 422 &&
 				/reference already exists/i.test(error.message)
 			) {
-				throw new GitHubError(
-					error.operation,
-					`ブランチ ${input.branch} の作成に失敗しました: 同じ名前のブランチが既にあります`,
-					error.status,
-					error.message,
-					{ cause: error },
+				throw gitHubError(
+					{
+						operation: (words) => words.createBranch(input.branch),
+						reason: (words, operation) =>
+							words.failed(operation, words.branchExists),
+						status: error.status,
+						message: error.message,
+						cause: error,
+					},
+					this.#locale(),
 				);
 			}
 			throw error;
 		}
 		try {
 			const pull = await this.#send(input.repo, {
-				operation: "PR の作成",
+				operation: (words) => words.createPullRequest,
 				method: "POST",
 				path: `/repos/${repo}/pulls`,
 				body: {
@@ -268,7 +281,7 @@ export class GitHubClient implements GitHubOperations {
 		} catch (error) {
 			// The branch is deleted again so that the same request can be retried under the same branch name.
 			await this.#send(input.repo, {
-				operation: `ブランチ ${input.branch} の削除`,
+				operation: (words) => words.deleteBranch(input.branch),
 				method: "DELETE",
 				path: `/repos/${repo}/git/refs/heads/${encodeRef(input.branch)}`,
 			}).catch(() => undefined);
@@ -281,7 +294,8 @@ export class GitHubClient implements GitHubOperations {
 		path: string;
 		ref: string;
 	}): Promise<string> {
-		const operation = `${input.ref} の ${input.path} の取得`;
+		const operation: Operation = (words) =>
+			words.readFile(input.ref, input.path);
 		const filePath = input.path.split("/").map(encodeURIComponent).join("/");
 		const ref = encodeURIComponent(input.ref);
 		const path = `/repos/${repoPath(input.repo)}/contents/${filePath}?ref=${ref}`;
@@ -299,12 +313,12 @@ export class GitHubClient implements GitHubOperations {
 			file.encoding !== "base64" ||
 			typeof file.content !== "string"
 		) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: ファイルでないか、大きすぎて API で読めません`,
-				response.status,
-				`GET ${path} → type ${file.type}, encoding ${file.encoding}`,
-			);
+				why: (words) => words.notAFile,
+				status: response.status,
+				message: `GET ${path} → type ${file.type}, encoding ${file.encoding}`,
+			});
 		}
 		const binary = atob(file.content.replace(/\s/g, ""));
 		const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
@@ -315,9 +329,9 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		runId: string;
 	}): Promise<WorkflowRunState> {
-		const operation = `run ${input.runId} の状態の取得`;
+		const operation: Operation = (words) => words.readRun(input.runId);
 		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}`;
-		assertRunId(operation, path, input.runId);
+		this.#assertRunId(operation, path, input.runId);
 		const response = await this.#send(input.repo, {
 			operation,
 			method: "GET",
@@ -354,9 +368,10 @@ export class GitHubClient implements GitHubOperations {
 		runId: string;
 		name: string;
 	}): Promise<RunArtifact[]> {
-		const operation = `run ${input.runId} の artifact ${input.name} の一覧`;
+		const operation: Operation = (words) =>
+			words.listArtifacts(input.runId, input.name);
 		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}/artifacts?name=${encodeURIComponent(input.name)}&per_page=100`;
-		assertRunId(operation, path, input.runId);
+		this.#assertRunId(operation, path, input.runId);
 		const response = await this.#send(input.repo, {
 			operation,
 			method: "GET",
@@ -389,7 +404,8 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		artifactId: number;
 	}): Promise<Uint8Array> {
-		const operation = `artifact ${input.artifactId} のダウンロード`;
+		const operation: Operation = (words) =>
+			words.downloadArtifact(input.artifactId);
 		const path = `/repos/${repoPath(input.repo)}/actions/artifacts/${input.artifactId}/zip`;
 		// GitHub answers with a redirect to a signed storage URL. Following it with fetch would send the
 		// installation token to the storage host as well, which the storage rejects and must not see.
@@ -402,24 +418,30 @@ export class GitHubClient implements GitHubOperations {
 		});
 		const location = redirect.headers.get("Location");
 		if (redirect.status !== 302 || location === null) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: ダウンロード先が返りませんでした`,
-				redirect.status,
-				`GET ${path} → ${redirect.status} without Location`,
-			);
+				why: (words) => words.noDownloadLocation,
+				status: redirect.status,
+				message: `GET ${path} → ${redirect.status} without Location`,
+			});
 		}
 		let response: Response;
 		try {
 			response = await this.#fetch(location, { method: "GET" });
 		} catch (cause) {
-			throw errorFromNetwork(operation, `GET ${path} → Location`, cause);
+			throw errorFromNetwork(
+				operation,
+				`GET ${path} → Location`,
+				cause,
+				this.#locale(),
+			);
 		}
 		if (!response.ok) {
 			throw await errorFromResponse(
 				operation,
 				`GET ${path} → Location`,
 				response,
+				this.#locale(),
 			);
 		}
 		return new Uint8Array(await response.arrayBuffer());
@@ -430,7 +452,7 @@ export class GitHubClient implements GitHubOperations {
 		issue: number;
 	}): Promise<IssueState> {
 		const response = await this.#send(input.repo, {
-			operation: `#${input.issue} の状態の取得`,
+			operation: (words) => words.readIssue(input.issue),
 			method: "GET",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
 		});
@@ -463,7 +485,7 @@ export class GitHubClient implements GitHubOperations {
 		body: string;
 	}): Promise<void> {
 		await this.#send(input.repo, {
-			operation: `#${input.issue} の本文の更新`,
+			operation: (words) => words.updateIssueBody(input.issue),
 			method: "PATCH",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
 			body: { body: input.body },
@@ -477,7 +499,7 @@ export class GitHubClient implements GitHubOperations {
 		const subIssues: SubIssue[] = [];
 		for (let page = 1; ; page++) {
 			const response = await this.#send(input.repo, {
-				operation: `#${input.issue} の sub-issue の取得`,
+				operation: (words) => words.listSubIssues(input.issue),
 				method: "GET",
 				path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/sub_issues?per_page=${SUB_ISSUES_PAGE_SIZE}&page=${page}`,
 			});
@@ -521,7 +543,7 @@ export class GitHubClient implements GitHubOperations {
 				? `#${input.subIssue.number}`
 				: `${input.subIssue.repo}#${input.subIssue.number}`;
 		await this.#send(input.repo, {
-			operation: `#${input.issue} からの sub-issue ${sub} の取り外し`,
+			operation: (words) => words.removeSubIssue(input.issue, sub),
 			method: "DELETE",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/sub_issue`,
 			body: { sub_issue_id: input.subIssue.id },
@@ -535,7 +557,7 @@ export class GitHubClient implements GitHubOperations {
 		const blockers: LinkedIssue[] = [];
 		for (let page = 1; ; page++) {
 			const response = await this.#send(input.repo, {
-				operation: `#${input.issue} が待っている Issue の取得`,
+				operation: (words) => words.listBlockedBy(input.issue),
 				method: "GET",
 				path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/dependencies/blocked_by?per_page=${BLOCKED_BY_PAGE_SIZE}&page=${page}`,
 			});
@@ -563,7 +585,8 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		issue: number;
 	}): Promise<PullRequestRef[]> {
-		const operation = `#${input.issue} を閉じる PR の取得`;
+		const operation: Operation = (words) =>
+			words.listOpenClosingPulls(input.issue);
 		const [owner, name] = input.repo.split("/");
 		const pulls: PullRequestRef[] = [];
 		let after: string | null = null;
@@ -582,12 +605,12 @@ export class GitHubClient implements GitHubOperations {
 				});
 			const references = data.repository?.issue?.closedByPullRequestsReferences;
 			if (references === undefined || references === null) {
-				throw new GitHubError(
+				throw this.#error({
 					operation,
-					`${operation}に失敗しました: Issue が見つかりません`,
-					404,
-					`POST /graphql → no issue ${input.repo}#${input.issue}`,
-				);
+					why: (words) => words.issueMissing,
+					status: 404,
+					message: `POST /graphql → no issue ${input.repo}#${input.issue}`,
+				});
 			}
 			for (const node of references.nodes ?? []) {
 				// GitHub does not document whether `includeClosedPrs: false` also leaves merged PRs out.
@@ -610,7 +633,8 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		issue: number;
 	}): Promise<MergedPullRequestRef[]> {
-		const operation = `#${input.issue} を閉じた merge 済みの PR の取得`;
+		const operation: Operation = (words) =>
+			words.listMergedClosingPulls(input.issue);
 		const [owner, name] = input.repo.split("/");
 		const pulls: MergedPullRequestRef[] = [];
 		let after: string | null = null;
@@ -629,12 +653,12 @@ export class GitHubClient implements GitHubOperations {
 				});
 			const references = data.repository?.issue?.closedByPullRequestsReferences;
 			if (references === undefined || references === null) {
-				throw new GitHubError(
+				throw this.#error({
 					operation,
-					`${operation}に失敗しました: Issue が見つかりません`,
-					404,
-					`POST /graphql → no issue ${input.repo}#${input.issue}`,
-				);
+					why: (words) => words.issueMissing,
+					status: 404,
+					message: `POST /graphql → no issue ${input.repo}#${input.issue}`,
+				});
 			}
 			for (const node of references.nodes ?? []) {
 				const mergedAt = Date.parse(node?.mergedAt ?? "");
@@ -660,7 +684,7 @@ export class GitHubClient implements GitHubOperations {
 		reason?: IssueCloseReason;
 	}): Promise<void> {
 		await this.#send(input.repo, {
-			operation: `#${input.issue} のクローズ`,
+			operation: (words) => words.closeIssue(input.issue),
 			method: "PATCH",
 			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}`,
 			body: { state: "closed", state_reason: input.reason ?? "completed" },
@@ -671,7 +695,7 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		pull: number;
 	}): Promise<IssueRef[]> {
-		const operation = `PR #${input.pull} が閉じる Issue の取得`;
+		const operation: Operation = (words) => words.listClosingIssues(input.pull);
 		const [owner, name] = input.repo.split("/");
 		const issues: IssueRef[] = [];
 		let after: string | null = null;
@@ -692,12 +716,12 @@ export class GitHubClient implements GitHubOperations {
 			);
 			const references = data.repository?.pullRequest?.closingIssuesReferences;
 			if (references === undefined || references === null) {
-				throw new GitHubError(
+				throw this.#error({
 					operation,
-					`${operation}に失敗しました: PR が見つかりません`,
-					404,
-					`POST /graphql → no pull request ${input.repo}#${input.pull}`,
-				);
+					why: (words) => words.pullMissing,
+					status: 404,
+					message: `POST /graphql → no pull request ${input.repo}#${input.pull}`,
+				});
 			}
 			for (const node of references.nodes ?? []) {
 				if (node !== null) {
@@ -719,17 +743,18 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName,
 		sha: string,
 	): Promise<PullRequestRef[]> {
-		const operation = `コミット ${sha.slice(0, 7)} を head に持つ PR の取得`;
+		const operation: Operation = (words) =>
+			words.listCommitPulls(sha.slice(0, 7));
 		const base = `/repos/${repoPath(repo)}/commits/${sha}/pulls`;
 		// The SHA comes from deployment events and goes into the path, where `..` or `/` would reach another
 		// endpoint; escaping does not help, as fetch still resolves `..`.
 		if (!/^[0-9a-f]{7,64}$/i.test(sha)) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: コミットの SHA が16進数ではありません`,
-				null,
-				`GET ${base} → not sent: SHA is not hex`,
-			);
+				why: (words) => words.shaNotHex,
+				status: null,
+				message: `GET ${base} → not sent: SHA is not hex`,
+			});
 		}
 		const head = sha.toLowerCase();
 		const pulls: PullRequestRef[] = [];
@@ -772,9 +797,9 @@ export class GitHubClient implements GitHubOperations {
 		request: string;
 	}): Promise<void> {
 		const repo = repoPath(input.repo);
-		const operation = `PR #${input.pull} の修正の依頼`;
+		const operation: Operation = (words) => words.requestFix(input.pull);
 		const read = await this.#send(input.repo, {
-			operation: `PR #${input.pull} の取得`,
+			operation: (words) => words.readPull(input.pull),
 			method: "GET",
 			path: `/repos/${repo}/pulls/${input.pull}`,
 		});
@@ -784,21 +809,23 @@ export class GitHubClient implements GitHubOperations {
 			base: { repo: { default_branch: string } };
 		};
 		if (pull.state !== "open") {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}をやめました: PR が閉じています`,
-				409,
-				`GET /repos/${repo}/pulls/${input.pull} → ${pull.state}`,
-			);
+				stopped: true,
+				why: (words) => words.pullClosed,
+				status: 409,
+				message: `GET /repos/${repo}/pulls/${input.pull} → ${pull.state}`,
+			});
 		}
 		// The App can only push to branches of the repos it is installed on; a fork's branch belongs to its author.
 		if (pull.head.repo?.full_name.toLowerCase() !== input.repo.toLowerCase()) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}をやめました: PR のブランチが別の repo にあります`,
-				409,
-				`GET /repos/${repo}/pulls/${input.pull} → head in ${pull.head.repo?.full_name ?? "a deleted repo"}`,
-			);
+				stopped: true,
+				why: (words) => words.pullHeadElsewhere,
+				status: 409,
+				message: `GET /repos/${repo}/pulls/${input.pull} → head in ${pull.head.repo?.full_name ?? "a deleted repo"}`,
+			});
 		}
 		const path = `/repos/${repo}/actions/workflows/${FIX_REQUEST_WORKFLOW}/dispatches`;
 		const response = await this.#send(input.repo, {
@@ -812,12 +839,12 @@ export class GitHubClient implements GitHubOperations {
 			accept: [404],
 		});
 		if (response.status === 404) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: ${input.repo} に .github/workflows/${FIX_REQUEST_WORKFLOW} がありません（omni-stove/.github の install.sh --fix で入ります）`,
-				404,
-				`POST ${path} → 404`,
-			);
+				why: (words) => words.noFixWorkflow(input.repo, FIX_REQUEST_WORKFLOW),
+				status: 404,
+				message: `POST ${path} → 404`,
+			});
 		}
 	}
 
@@ -825,10 +852,11 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		limit: number;
 	}): Promise<{ pulls: OpenPullRequest[]; totalCount: number }> {
+		const operation: Operation = (words) => words.listOpenPulls(input.repo);
 		const [owner, name] = input.repo.split("/");
 		const [data, fixing] = await Promise.all([
 			this.#graphql<OpenPullRequestsData>(input.repo, {
-				operation: `${input.repo} の open な PR の取得`,
+				operation,
 				query: OPEN_PULL_REQUESTS_QUERY,
 				variables: {
 					owner,
@@ -840,12 +868,12 @@ export class GitHubClient implements GitHubOperations {
 		]);
 		const connection = data.repository?.pullRequests;
 		if (connection === undefined || connection === null) {
-			throw new GitHubError(
-				`${input.repo} の open な PR の取得`,
-				`${input.repo} の open な PR の取得に失敗しました: repo が見つかりません`,
-				404,
-				`POST /graphql → no repository ${input.repo}`,
-			);
+			throw this.#error({
+				operation,
+				why: (words) => words.repoMissing,
+				status: 404,
+				message: `POST /graphql → no repository ${input.repo}`,
+			});
 		}
 		return {
 			pulls: (connection.nodes ?? [])
@@ -859,7 +887,7 @@ export class GitHubClient implements GitHubOperations {
 		repo: RepoName;
 		pull: number;
 	}): Promise<OpenPullRequest | null> {
-		const operation = `PR #${input.pull} の取得`;
+		const operation: Operation = (words) => words.readPull(input.pull);
 		const [owner, name] = input.repo.split("/");
 		const [data, fixing] = await Promise.all([
 			this.#graphql<OpenPullRequestData>(input.repo, {
@@ -871,12 +899,12 @@ export class GitHubClient implements GitHubOperations {
 		]);
 		const node = data.repository?.pullRequest;
 		if (node === undefined || node === null) {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: PR が見つかりません`,
-				404,
-				`POST /graphql → no pull request ${input.repo}#${input.pull}`,
-			);
+				why: (words) => words.pullMissing,
+				status: 404,
+				message: `POST /graphql → no pull request ${input.repo}#${input.pull}`,
+			});
 		}
 		return node.state === "OPEN"
 			? openPullRequestOf(input.repo, node, fixing)
@@ -890,7 +918,7 @@ export class GitHubClient implements GitHubOperations {
 		limit: number;
 	}): Promise<{ pulls: MergedPullRequest[]; totalCount: number }> {
 		const data = await this.#graphql<MergedPullRequestsData>(input.repo, {
-			operation: `${input.repo} の merge された PR の取得`,
+			operation: (words) => words.listMergedPulls(input.repo),
 			query: MERGED_PULL_REQUESTS_QUERY,
 			variables: {
 				query: `repo:${input.repo} is:pr is:merged merged:${searchTime(input.since)}..${searchTime(input.until)}`,
@@ -929,7 +957,7 @@ export class GitHubClient implements GitHubOperations {
 	async #pullsBeingFixed(repo: RepoName): Promise<Set<number>> {
 		const path = `/repos/${repoPath(repo)}/actions/workflows/${FIX_REQUEST_WORKFLOW}/runs?per_page=${FIX_REQUEST_RUNS_PAGE_SIZE}`;
 		const response = await this.#send(repo, {
-			operation: `${repo} の修正の依頼の実行状況の取得`,
+			operation: (words) => words.listFixRuns(repo),
 			method: "GET",
 			path,
 			accept: [404],
@@ -973,24 +1001,70 @@ export class GitHubClient implements GitHubOperations {
 	}
 
 	async #readBotLogin(): Promise<string> {
-		const operation = "GitHub App の情報の取得";
+		const operation: Operation = (words) => words.readApp;
+		const locale = this.#locale();
 		const response = await sendGitHubRequest(this.#fetch, {
 			apiUrl: this.#apiUrl,
 			operation,
+			locale,
 			method: "GET",
 			path: "/app",
-			authorization: `Bearer ${await this.#tokens.appJwt()}`,
+			authorization: `Bearer ${await this.#tokens.appJwt(locale)}`,
 		});
 		const app = (await response.json()) as { slug?: unknown };
 		if (typeof app.slug !== "string" || app.slug === "") {
-			throw new GitHubError(
+			throw this.#error({
 				operation,
-				`${operation}に失敗しました: GitHub の応答に App の slug がありませんでした`,
-				response.status,
-				"GET /app returned no slug",
-			);
+				why: (words) => words.noAppSlug,
+				status: response.status,
+				message: "GET /app returned no slug",
+			});
 		}
 		return `${app.slug}[bot]`;
+	}
+
+	/**
+	 * Builds the {@link GitHubError} of a failure the client itself finds in GitHub's answer, in the client's
+	 * language: 「<operation>に失敗しました: <why>」, or 「<operation>をやめました: <why>」 when `stopped` (it
+	 * was refused before the request that does it was sent).
+	 */
+	#error(input: {
+		operation: Operation;
+		why: (words: GitHubWords) => string;
+		status: number | null;
+		message: string;
+		stopped?: boolean;
+	}): GitHubError {
+		return gitHubError(
+			{
+				operation: input.operation,
+				reason: (words, operation) =>
+					input.stopped === true
+						? words.stopped(operation, input.why(words))
+						: words.failed(operation, input.why(words)),
+				status: input.status,
+				message: input.message,
+			},
+			this.#locale(),
+		);
+	}
+
+	/**
+	 * Throws unless `runId` is a GitHub Actions run ID. The ID comes from webhooks and workflow results and goes
+	 * into the path, where `..` or `/` would reach another endpoint; escaping does not help, as fetch still
+	 * resolves `..`.
+	 *
+	 * @throws {GitHubError} Saying the request for `operation` on `path` was not sent.
+	 */
+	#assertRunId(operation: Operation, path: string, runId: string): void {
+		if (!/^[1-9][0-9]*$/.test(runId)) {
+			throw this.#error({
+				operation,
+				why: (words) => words.runIdNotNumeric,
+				status: null,
+				message: `GET ${path} → not sent: run ID is not numeric`,
+			});
+		}
 	}
 
 	/**
@@ -1002,7 +1076,7 @@ export class GitHubClient implements GitHubOperations {
 	async #graphql<T>(
 		repo: RepoName,
 		request: {
-			operation: string;
+			operation: Operation;
 			query: string;
 			variables: Record<string, unknown>;
 		},
@@ -1023,15 +1097,16 @@ export class GitHubClient implements GitHubOperations {
 				"POST /graphql",
 				response,
 				body.errors,
+				this.#locale(),
 			);
 		}
 		if (body.data === undefined || body.data === null) {
-			throw new GitHubError(
-				request.operation,
-				`${request.operation}に失敗しました: GitHub の応答に結果がありませんでした`,
-				response.status,
-				`POST /graphql → ${response.status}: no data`,
-			);
+			throw this.#error({
+				operation: request.operation,
+				why: (words) => words.noData,
+				status: response.status,
+				message: `POST /graphql → ${response.status}: no data`,
+			});
 		}
 		return body.data;
 	}
@@ -1039,7 +1114,7 @@ export class GitHubClient implements GitHubOperations {
 	async #send(
 		repo: RepoName,
 		request: {
-			operation: string;
+			operation: Operation;
 			method: string;
 			path: string;
 			body?: unknown;
@@ -1047,10 +1122,12 @@ export class GitHubClient implements GitHubOperations {
 			redirect?: "follow" | "manual";
 		},
 	): Promise<Response> {
-		const token = await this.#tokens.tokenFor(repo);
+		const locale = this.#locale();
+		const token = await this.#tokens.tokenFor(repo, locale);
 		try {
 			return await sendGitHubRequest(this.#fetch, {
 				...request,
+				locale,
 				apiUrl: this.#apiUrl,
 				authorization: `token ${token}`,
 			});
@@ -1082,24 +1159,6 @@ export function gitHubClientFor(env: Env, locale?: LocaleSource): GitHubClient {
 		clients.set(key, client);
 	}
 	return locale === undefined ? client : client.withLocale(locale);
-}
-
-/**
- * Throws unless `runId` is a GitHub Actions run ID. The ID comes from webhooks and workflow results and goes
- * into the path, where `..` or `/` would reach another endpoint; escaping does not help, as fetch still resolves
- * `..`.
- *
- * @throws {GitHubError} Saying the request for `operation` on `path` was not sent.
- */
-function assertRunId(operation: string, path: string, runId: string): void {
-	if (!/^[1-9][0-9]*$/.test(runId)) {
-		throw new GitHubError(
-			operation,
-			`${operation}に失敗しました: run ID が数字ではありません`,
-			null,
-			`GET ${path} → not sent: run ID is not numeric`,
-		);
-	}
 }
 
 function closeReasonOf(

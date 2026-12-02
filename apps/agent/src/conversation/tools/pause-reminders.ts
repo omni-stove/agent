@@ -15,9 +15,10 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 import {
 	ISSUE_NUMBER_PROPERTY,
-	requestLabel,
+	requestName,
 	requestToActOn,
 } from "./thread-request";
 
@@ -42,7 +43,10 @@ export interface PauseRemindersOutput {
 	state: "stopped" | "postponed" | "resumed";
 	/** The request as `owner/name#number`, or `null` while its parent issue is being created. */
 	request: string | null;
-	/** When the postponed reminder is sent, in JST (「2026年12月8日(火) 9:00」); `null` unless `postponed`. */
+	/**
+	 * When the postponed reminder is sent, in JST in the thread's language (「2026年12月8日(火) 9:00」); `null`
+	 * unless `postponed`.
+	 */
 	until: string | null;
 }
 
@@ -94,28 +98,23 @@ export function pauseRemindersTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const request = requestToActOn(deps.store, input.issue_number);
-			const name =
-				request.issueNumber === null
-					? null
-					: `${request.repo}#${request.issueNumber}`;
+			const { locale } = context;
+			const words = requestWords(locale);
+			const request = requestToActOn(deps.store, input.issue_number, locale);
+			const name = requestName(request);
 			if (input.action === "resume") {
 				if (deps.store.liftReminderPause(request.id) === null) {
-					throw new ToolError(
-						`${requestLabel(request)}のリマインダーは止まっていません`,
-					);
+					throw new ToolError(words.remindersNotPaused(name));
 				}
 				return {
-					reply: `${requestLabel(request)}のリマインダーを再開しました`,
+					reply: words.remindersResumed(name),
 					state: "resumed",
 					request: name,
 					until: null,
 				};
 			}
 			if (input.action !== "pause") {
-				throw new ToolError(
-					"リマインダーを止めるのか再開するのかが分かりませんでした",
-				);
+				throw new ToolError(words.unknownReminderAction);
 			}
 			const text: unknown = input.until;
 			if (
@@ -125,7 +124,7 @@ export function pauseRemindersTool(deps: {
 			) {
 				paused(deps.store.pauseReminders(request.id, null), request.id);
 				return {
-					reply: `${requestLabel(request)}のリマインダーを止めました`,
+					reply: words.remindersStopped(name),
 					state: "stopped",
 					request: name,
 					until: null,
@@ -133,24 +132,21 @@ export function pauseRemindersTool(deps: {
 			}
 			const given = typeof text === "string" ? parseJstTime(text) : null;
 			if (given === null) {
-				throw new ToolError(
-					`期限 ${JSON.stringify(text)} を日時として読めませんでした。いつまで止めるかを日付か日時で指定してください`,
-				);
+				throw new ToolError(words.unreadableUntil(JSON.stringify(text)));
 			}
 			const until = withinBusinessHours(given);
 			if (until <= now()) {
-				throw new ToolError(
-					`期限 ${jstLabel(given, context.locale)} はもう過ぎています。これから先の日時を指定してください`,
-				);
+				throw new ToolError(words.untilPassed(jstLabel(given, locale)));
 			}
 			const reminder = postponedReminder(request.id, until);
 			await deps.schedule(reminder.at, reminder.target);
 			paused(deps.store.pauseReminders(request.id, until), request.id);
+			const label = jstLabel(until, locale);
 			return {
-				reply: `${requestLabel(request)}のリマインダーを ${jstLabel(until, context.locale)} まで止めました`,
+				reply: words.remindersPostponed(name, label),
 				state: "postponed",
 				request: name,
-				until: jstLabel(until),
+				until: label,
 			};
 		},
 	};

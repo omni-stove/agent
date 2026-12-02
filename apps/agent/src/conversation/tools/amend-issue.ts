@@ -9,6 +9,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 import { issueName } from "./request-tree";
 
 /** The input of `amend_issue`, as the model sends it. */
@@ -82,10 +83,11 @@ export function amendIssueTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = requestWords(context.locale);
 			const correction =
 				typeof input.correction === "string" ? input.correction.trim() : "";
 			if (correction === "") {
-				throw new ToolError("訂正の内容が空です");
+				throw new ToolError(words.emptyCorrection);
 			}
 			const actor = await checkRegistered(
 				deps.users,
@@ -97,32 +99,22 @@ export function amendIssueTool(deps: {
 			}
 			const repo = input.repo?.trim() || deps.repo;
 			if (repo === null) {
-				throw new ToolError(
-					"どの repo の Issue か分かりませんでした。Issue のリンクで指定してください",
-				);
+				throw new ToolError(words.unknownRepo);
 			}
 			if (!REPO_PATTERN.test(repo)) {
-				throw new ToolError(
-					`${repo} は owner/name の形の repo 名ではありません`,
-				);
+				throw new ToolError(words.notRepoName(repo));
 			}
 			const issueNumber = input.issue_number;
 			if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
-				throw new ToolError(
-					"Issue の番号が分かりませんでした。#12 のように番号で指定してください",
-				);
+				throw new ToolError(words.unknownIssueNumber);
 			}
 			const link = await deps.links.find({ repo, issueNumber });
 			if (link === null) {
-				throw new ToolError(
-					`${repo}#${issueNumber} は agent が起票した Issue ではないため、訂正できません`,
-				);
+				throw new ToolError(words.notFiledByAgent(`${repo}#${issueNumber}`));
 			}
 			const name = `${link.repo}#${link.issueNumber}`;
 			if (link.kind === "parent") {
-				throw new ToolError(
-					`${name} は依頼の親 Issue です。計画を直すなら、その依頼のスレッドで計画のやり直しを頼んでください`,
-				);
+				throw new ToolError(words.amendParent(name));
 			}
 			const ref = { repo: link.repo, issue: link.issueNumber };
 			const [issue, runs, pulls] = await Promise.all([
@@ -131,22 +123,18 @@ export function amendIssueTool(deps: {
 				deps.github.listOpenPullRequestsClosing(ref),
 			]);
 			if (issue.state === "closed") {
-				throw new ToolError(
-					`${name} は閉じているため、訂正しても読まれません。直すなら新しく依頼してください`,
-				);
+				throw new ToolError(words.amendClosed(name));
 			}
 			const run = runs[0];
 			if (run !== undefined) {
-				throw new ToolError(
-					`${name} では ${run.workflow} が動いているか起動を待っています。終わってから訂正を頼んでください`,
-				);
+				throw new ToolError(words.amendRunActive(name, run.workflow));
 			}
 			if (pulls.length > 0) {
-				const names = pulls
-					.map((pull) => issueName(link.repo, pull))
-					.join(", ");
 				throw new ToolError(
-					`${name} は worker が PR（${names}）を出したあとです。直すなら、その依頼のスレッドで指示つきのやり直しを頼んでください`,
+					words.amendPullsOpen(
+						name,
+						pulls.map((pull) => issueName(link.repo, pull)),
+					),
 				);
 			}
 			await deps.github.updateIssueBody({
@@ -156,9 +144,7 @@ export function amendIssueTool(deps: {
 			const modes: readonly string[] = WORKER_MODES;
 			const ranBefore = issue.labels.some((label) => modes.includes(label));
 			return {
-				reply: ranBefore
-					? `${name} の本文に訂正を追記しました: ${issue.url}\nworker を動かし直すなら、その依頼のスレッドでやり直しを頼んでください`
-					: `${name} の本文に訂正を追記しました: ${issue.url}`,
+				reply: words.amended(name, issue.url, ranBefore),
 				issue_url: issue.url,
 			};
 		},

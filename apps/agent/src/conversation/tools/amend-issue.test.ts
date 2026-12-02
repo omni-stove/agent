@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../../i18n/locale";
 import {
 	alice,
 	fakeGitHubOperations,
@@ -63,8 +64,8 @@ function setup(
 		},
 		repo: input.channelRepo === undefined ? repo : input.channelRepo,
 	});
-	const context = (user = alice) =>
-		({ threadId: "slack:C1:new", user }) as unknown as ToolContext;
+	const context = (user = alice, locale: Locale = "ja") =>
+		({ threadId: "slack:C1:new", user, locale }) as unknown as ToolContext;
 	const writes = () =>
 		fake.calls.filter((call) => call.method === "updateIssueBody");
 	return { ...fake, tool, context, writes };
@@ -191,6 +192,36 @@ describe("amend_issue", () => {
 			tool.run({ repo: null, issue_number: 136, correction }, context()),
 		);
 		expect(message).toContain("リンクで指定");
+	});
+
+	it("英語のスレッドでは返事も断る理由も英語で書き、本文に足す節は日本語のまま", async () => {
+		const ran = setup({ kind: "child", labels: ["implementation"] });
+		const output = await ran.tool.run(
+			{ repo, issue_number: 136, correction: "Post to each stock's thread" },
+			ran.context(alice, "en"),
+		);
+		expect(output.reply).toBe(
+			`Added the correction to the body of ${repo}#136: ${issueUrl}\nTo run the worker again, ask for a retry in that request's thread`,
+		);
+		expect(ran.issues.get(`${repo}#136`)?.body).toContain("- 依頼者: alice-gh");
+
+		const { tool, context, openPulls } = setup({
+			kind: "child",
+			labels: ["implementation"],
+		});
+		openPulls.set(`${repo}#136`, [{ repo, number: 140 }]);
+		expect(
+			await refusal(
+				tool.run({ repo, issue_number: 136, correction }, context(alice, "en")),
+			),
+		).toBe(
+			`The worker has already opened a PR (#140) for ${repo}#136. To change it, ask for a retry with an instruction in that request's thread`,
+		);
+		expect(
+			await refusal(
+				tool.run({ repo, issue_number: 999, correction }, context(alice, "en")),
+			),
+		).toBe(`${repo}#999 was not filed by the agent, so it cannot be corrected`);
 	});
 
 	it("登録していない人は使えない", async () => {

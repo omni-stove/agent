@@ -1,3 +1,4 @@
+import type { Locale } from "../../i18n/locale";
 import type {
 	GitHubOperations,
 	IssueCloseReason,
@@ -7,6 +8,7 @@ import type {
 	RequestRecord,
 	RunRecord,
 } from "../../types";
+import { type RequestWords, requestWords } from "./request-messages";
 
 /** The label the planner puts on the child left to the user. */
 export const MANUAL_LABEL = "manual";
@@ -101,79 +103,77 @@ async function withProgress(
 }
 
 /**
- * Formats `tree` as the short list `read_tree` replies with: a heading for the request, one line per issue
- * (the parent first, then the children other than manual ones), and the manual issues last under 「あなたの番」.
- * Issues in the request's repo are written `#n`, others `owner/name#n`.
+ * Formats `tree` as the short list `read_tree` replies with, in `locale`: a heading for the request, one line per
+ * issue (the parent first, then the children other than manual ones), and the manual issues last under
+ * 「あなたの番」. Issues in the request's repo are written `#n`, others `owner/name#n`.
  */
-export function formatRequestTree(tree: RequestTree): string {
+export function formatRequestTree(tree: RequestTree, locale: Locale): string {
+	const words = requestWords(locale);
 	const { request, parent, children } = tree;
 	const repo = request.repo;
 	const lines = [
-		`依頼 ${repo}#${parent.number}（${STATUS_TEXT[request.status]}）`,
+		words.treeHeading(
+			`${repo}#${parent.number}`,
+			words.statuses[request.status],
+		),
 	];
-	lines.push(issueLine(repo, parent));
+	lines.push(issueLine(words, repo, parent));
 	for (const child of children.filter((c) => c.kind === "child")) {
-		lines.push(issueLine(repo, child));
+		lines.push(issueLine(words, repo, child));
 	}
 	const manuals = children.filter((c) => c.kind === "manual");
 	if (children.length > 0) {
 		lines.push("");
 		if (manuals.length === 0) {
-			lines.push("あなたの番: なし");
+			lines.push(words.yourTurnNone);
 		} else {
-			lines.push("あなたの番:");
+			lines.push(words.yourTurn);
 			for (const manual of manuals) {
-				lines.push(issueLine(repo, manual));
+				lines.push(issueLine(words, repo, manual));
 			}
 		}
 	}
 	return lines.join("\n");
 }
 
-const STATUS_TEXT: Record<RequestRecord["status"], string> = {
-	planning: "計画中",
-	waiting: "回答待ち",
-	filed: "起票済み",
-	cancelled: "取り消し",
-};
-
-const CLOSE_REASON_TEXT: Record<IssueCloseReason, string> = {
-	completed: "完了",
-	not_planned: "見送り",
-	duplicate: "重複",
-};
-
-function issueLine(repo: RepoName, issue: TreeIssue): string {
+function issueLine(
+	words: RequestWords,
+	repo: RepoName,
+	issue: TreeIssue,
+): string {
 	const name =
 		issue.kind === "parent"
-			? `親 ${issueName(repo, issue)}`
+			? words.treeParent(issueName(repo, issue))
 			: `${issueName(repo, issue)} ${oneLine(issue.title ?? "")}`.trimEnd();
 	const parts = [
 		issue.state === "open"
 			? "open"
 			: issue.closeReason === null
 				? "closed"
-				: `closed（${CLOSE_REASON_TEXT[issue.closeReason]}）`,
+				: words.treeClosed(words.closeReasons[issue.closeReason]),
 	];
 	if (issue.labels.length > 0) {
-		parts.push(`ラベル ${issue.labels.join(", ")}`);
+		parts.push(words.treeLabels(issue.labels));
 	}
 	for (const run of issue.runs) {
-		parts.push(runText(run));
+		parts.push(runText(words, run));
 	}
 	if (issue.waitingFor.length > 0) {
 		parts.push(
-			`待ち ${issue.waitingFor.map((w) => issueName(repo, w)).join(", ")}`,
+			words.treeWaitingFor(issue.waitingFor.map((w) => issueName(repo, w))),
 		);
 	}
 	return `- ${name}: ${parts.join(" / ")}`;
 }
 
-function runText(run: RunRecord): string {
+function runText(words: RequestWords, run: RunRecord): string {
 	if (run.status === "expected" || run.runId === null) {
-		return `${run.workflow} 起動待ち`;
+		return words.treeRunExpected(run.workflow);
 	}
-	return `${run.workflow} 実行中（https://github.com/${run.repo}/actions/runs/${run.runId}）`;
+	return words.treeRunRunning(
+		run.workflow,
+		`https://github.com/${run.repo}/actions/runs/${run.runId}`,
+	);
 }
 
 /** `#n` for an issue in `repo`, `owner/name#n` otherwise (GitHub treats repo names case-insensitively). */

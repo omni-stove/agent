@@ -2,6 +2,7 @@ import type { ReferenceLedger } from "../../references/types";
 import type { ConversationTool, RepoName, UserRegistry } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 
 /** The input of `list_references`; it takes none. */
 export type ListReferencesInput = Record<string, never>;
@@ -48,15 +49,16 @@ export function listReferencesTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
+			const words = requestWords(context.locale);
 			const references = (await deps.ledger.list(deps.issue)).map(
 				({ title, url }) => ({ title, url }),
 			);
 			return {
 				reply:
 					references.length === 0
-						? "この依頼の判断材料はまだありません"
+						? words.noReferences
 						: [
-								"この依頼の判断材料（planner が読む順）:",
+								words.referencesHeading,
 								...references.map(
 									(reference, index) =>
 										`${index + 1}. ${reference.title} ${reference.url}`,

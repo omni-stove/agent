@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1, registerUsersIn } from "../../d1.test-helper";
+import type { Locale } from "../../i18n/locale";
 import { plannerApi } from "../../planner/api";
 import {
 	D1ReferenceLedger,
@@ -11,6 +12,7 @@ import type { ChatUser, Env, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
+import { fetchReferenceTool } from "./fetch-reference";
 import { listReferencesTool } from "./list-references";
 import { removeReferenceTool } from "./remove-reference";
 
@@ -58,8 +60,24 @@ function setup() {
 	const users = new D1UserRegistry({ db });
 	const list = listReferencesTool({ ledger, users, issue });
 	const remove = removeReferenceTool({ ledger, users, issue });
-	const context = (user = alice) =>
-		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
+	const fetch = fetchReferenceTool({
+		reader: { read: async (url) => snapshot(url, "Spec") },
+		ledger,
+		files: {
+			download: async () => {
+				throw new Error("not used in these tests");
+			},
+		},
+		users,
+		issue,
+	});
+	const context = (user = alice, locale: Locale = "ja") =>
+		({
+			threadId: "slack:C0DEV:1.0",
+			user,
+			locale,
+			files: [],
+		}) as unknown as ToolContext;
 	const rows = () =>
 		sqlite.prepare("SELECT id, url FROM issue_references").all();
 	const planned = async () => {
@@ -71,7 +89,7 @@ function setup() {
 		const body = (await res.json()) as { references: { url: string }[] };
 		return body.references.map((reference) => reference.url);
 	};
-	return { ledger, objects, list, remove, context, rows, planned };
+	return { ledger, objects, list, remove, fetch, context, rows, planned };
 }
 
 describe("list_references", () => {
@@ -193,5 +211,49 @@ describe("remove_reference", () => {
 		);
 		await expect(unregistered).rejects.toThrow(NOT_REGISTERED_REASON);
 		expect(rows()).toHaveLength(1);
+	});
+});
+
+describe("英語のスレッドの判断材料の tool", () => {
+	it("足す・読み直す・一覧・外すの返事を英語で書く", async () => {
+		const { fetch, list, remove, context } = setup();
+		const english = context(alice, "en");
+
+		expect(
+			(await fetch.run({ url: "https://a.example/1" }, english)).reply,
+		).toBe(
+			"Added to the materials: Spec\nThe planner reads it the next time it plans",
+		);
+		expect(
+			(await fetch.run({ url: "https://a.example/1" }, english)).reply,
+		).toBe("Read again: Spec\nThe planner reads it the next time it plans");
+		expect((await list.run({}, english)).reply).toBe(
+			[
+				"This request's materials (in the order the planner reads them):",
+				"1. Spec https://a.example/1",
+			].join("\n"),
+		);
+		expect(
+			(await remove.run({ url: "https://a.example/1" }, english)).reply,
+		).toBe("Removed from the materials: Spec\nThe next plan will not use it");
+		expect((await list.run({}, english)).reply).toBe(
+			"This request has no materials yet",
+		);
+	});
+
+	it("断る理由を英語で書く", async () => {
+		const { fetch, remove, context } = setup();
+		const english = context(alice, "en");
+		await expect(fetch.run({ url: " " }, english)).rejects.toThrow(
+			"The material's link is empty",
+		);
+		await expect(remove.run({ url: " " }, english)).rejects.toThrow(
+			"The link of the material to remove is empty",
+		);
+		await expect(
+			remove.run({ url: "https://z.example" }, english),
+		).rejects.toThrow(
+			"https://z.example is not one of this request's materials, so it cannot be removed. Give a link from the list of materials",
+		);
 	});
 });

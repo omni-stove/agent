@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../../i18n/locale";
 import { handoverCard } from "../../progress/card";
 import { HandoverStore } from "../../progress/store";
 import { ThreadStore } from "../../questions/store";
@@ -13,13 +14,14 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReminderTarget } from "../../reminders/reminders";
+import { jstLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { handOverComment, handOverRequestTool } from "./hand-over-request";
 import { pauseRemindersTool } from "./pause-reminders";
 
-const context = (user: ChatUser = alice) =>
-	({ threadId: "slack:C1:1.0", user }) as unknown as ToolContext;
+const context = (user: ChatUser = alice, locale: Locale = "ja") =>
+	({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
 
 // 2026-12-04 is a Friday.
 const NOW = Date.parse("2026-12-04T10:00+09:00");
@@ -139,6 +141,42 @@ describe("pause_reminders", () => {
 			"このスレッドにはまだ依頼がありません",
 		);
 	});
+
+	it("英語のスレッドでは返事も断る理由も英語で書く", async () => {
+		const { pause } = setup();
+		const english = context(alice, "en");
+		await expect(pause.run({ action: "pause" }, english)).resolves.toEqual({
+			reply: "Stopped the reminders of request omni-stove/agent#42",
+			state: "stopped",
+			request: "omni-stove/agent#42",
+			until: null,
+		});
+		await expect(pause.run({ action: "resume" }, english)).resolves.toEqual({
+			reply: "Restarted the reminders of request omni-stove/agent#42",
+			state: "resumed",
+			request: "omni-stove/agent#42",
+			until: null,
+		});
+		await expect(pause.run({ action: "resume" }, english)).rejects.toThrow(
+			"The reminders of request omni-stove/agent#42 are not paused",
+		);
+		await expect(
+			pause.run({ action: "pause", until: "next week" }, english),
+		).rejects.toThrow(
+			'Could not read "next week" as a date or time. Give the date, or the date and time, to hold them until',
+		);
+		const postponed = await pause.run(
+			{ action: "pause", until: "2026-12-05" },
+			english,
+		);
+		expect(postponed).toMatchObject({
+			reply: `Held the reminders of request omni-stove/agent#42 until ${jstLabel(MONDAY, "en")}`,
+			until: jstLabel(MONDAY, "en"),
+		});
+		await expect(
+			setup("cancelled").pause.run({ action: "pause" }, english),
+		).rejects.toThrow("Request omni-stove/agent#42 was cancelled");
+	});
 });
 
 describe("hand_over_request", () => {
@@ -199,6 +237,34 @@ describe("hand_over_request", () => {
 			`親 Issue にコメントできなかったため、依頼者は替えていません: ${forbidden().reason}`,
 		);
 		expect(store.request(requestId)?.requestedBy).toEqual(alice);
+	});
+
+	it("英語のスレッドでは返事も断る理由も英語で書き、親 Issue のコメントは日本語のまま", async () => {
+		const { handOver, calls } = setup("filed");
+		const english = context(alice, "en");
+		await expect(handOver.run({ user_id: "U9" }, english)).rejects.toThrow(
+			"<@U9> is not registered, so the request cannot be handed over to them. Have them register first, then ask again",
+		);
+		await expect(handOver.run({ user_id: "U1" }, english)).rejects.toThrow(
+			"<@U1> is already the requester of request omni-stove/agent#42",
+		);
+		const output = await handOver.run({ user_id: "<@U2|bob>" }, english);
+		expect(output.reply).toBe(
+			"Handed request omni-stove/agent#42 over to <@U2>",
+		);
+		expect(calls[0]?.input).toMatchObject({
+			body: handOverComment({ from: "alice-gh", to: "bob-gh", by: "alice-gh" }),
+		});
+	});
+
+	it("英語のスレッドでは GitHub の失敗も英語の理由で返す", async () => {
+		const { handOver, failComment } = setup();
+		failComment.push(forbidden());
+		await expect(
+			handOver.run({ user_id: "U2" }, context(alice, "en")),
+		).rejects.toThrow(
+			"Could not comment on the parent issue, so the requester was not changed: ",
+		);
 	});
 
 	it("引き継いだ後の完了の受け渡しカードは新しい依頼者宛てになる", async () => {

@@ -88,7 +88,7 @@ describe("InstallationTokens", () => {
 
 	it("repo のインストールを JWT で引き、そのインストールトークンを返す", async () => {
 		const { github, tokens } = setup();
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_1");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_1");
 		expect(github.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
 			"GET /repos/acme/app/installation",
 			"POST /app/installations/7/access_tokens",
@@ -101,14 +101,14 @@ describe("InstallationTokens", () => {
 
 	it("期限の 5 分前までは同じトークンを使い回し、同じ owner の別の repo でもインストールを引き直さない", async () => {
 		const { github, tokens, advance } = setup();
-		await tokens.tokenFor("acme/app");
+		await tokens.tokenFor("acme/app", "ja");
 		advance(54 * 60 * 1000);
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_1");
-		await expect(tokens.tokenFor("ACME/other")).resolves.toBe("ghs_1");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_1");
+		await expect(tokens.tokenFor("ACME/other", "ja")).resolves.toBe("ghs_1");
 		expect(github.requests).toHaveLength(2);
 
 		advance(1 * 60 * 1000 + 1);
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_2");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_2");
 		expect(github.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
 			"GET /repos/acme/app/installation",
 			"POST /app/installations/7/access_tokens",
@@ -119,9 +119,9 @@ describe("InstallationTokens", () => {
 	it("同時に頼まれても GitHub への要求は1回にまとめる", async () => {
 		const { github, tokens } = setup();
 		const results = await Promise.all([
-			tokens.tokenFor("acme/app"),
-			tokens.tokenFor("acme/app"),
-			tokens.tokenFor("acme/app"),
+			tokens.tokenFor("acme/app", "ja"),
+			tokens.tokenFor("acme/app", "ja"),
+			tokens.tokenFor("acme/app", "ja"),
 		]);
 		expect(results).toEqual(["ghs_1", "ghs_1", "ghs_1"]);
 		expect(github.requests).toHaveLength(2);
@@ -129,11 +129,11 @@ describe("InstallationTokens", () => {
 
 	it("invalidate したトークンは使わず、次は新しいものを取る", async () => {
 		const { tokens } = setup();
-		await tokens.tokenFor("acme/app");
+		await tokens.tokenFor("acme/app", "ja");
 		await tokens.invalidate("acme/app", "ghs_other");
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_1");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_1");
 		await tokens.invalidate("acme/app", "ghs_1");
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_2");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_2");
 	});
 
 	it("App が入っていない repo は理由つきのエラーにし、失敗は覚えずに次で引き直す", async () => {
@@ -150,13 +150,15 @@ describe("InstallationTokens", () => {
 			apiUrl: API_URL,
 			now: Date.now,
 		});
-		const error = await tokens.tokenFor("acme/app").catch((e: unknown) => e);
+		const error = await tokens
+			.tokenFor("acme/app", "ja")
+			.catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(GitHubError);
 		expect((error as GitHubError).status).toBe(404);
 		expect((error as GitHubError).reason).toMatch(
 			/^acme\/app の GitHub App のインストールの確認に失敗しました: .*インストールされていません/,
 		);
-		await expect(tokens.tokenFor("acme/app")).resolves.toBe("ghs_1");
+		await expect(tokens.tokenFor("acme/app", "ja")).resolves.toBe("ghs_1");
 	});
 
 	it("秘密鍵が読めなければ、設定を指す理由つきのエラーにする", async () => {
@@ -168,10 +170,54 @@ describe("InstallationTokens", () => {
 			apiUrl: API_URL,
 			now: Date.now,
 		});
-		await expect(tokens.tokenFor("acme/app")).rejects.toMatchObject({
+		await expect(tokens.tokenFor("acme/app", "ja")).rejects.toMatchObject({
 			name: "GitHubError",
 			reason: expect.stringContaining("AGENT_GH_APP_PRIVATE_KEY"),
 		});
 		expect(github.requests).toHaveLength(0);
+	});
+
+	it("英語で頼まれれば英語の理由にする", async () => {
+		const tokens = new InstallationTokens({
+			appId: "12345",
+			privateKey: "",
+			fetch: fakeGitHub({}).fetch,
+			apiUrl: API_URL,
+			now: Date.now,
+		});
+		await expect(tokens.tokenFor("acme/app", "en")).rejects.toMatchObject({
+			reason:
+				"Failed to authenticate as the GitHub App: AGENT_GH_APP_PRIVATE_KEY could not be read as a private key",
+		});
+	});
+
+	it("同時に頼まれた要求の失敗は、頼んだそれぞれの言語の理由にする", async () => {
+		const github = fakeGitHub({
+			"GET /repos/acme/app/installation": {
+				status: 404,
+				body: { message: "Not Found" },
+			},
+		});
+		const tokens = new InstallationTokens({
+			appId: "12345",
+			privateKey,
+			fetch: github.fetch,
+			apiUrl: API_URL,
+			now: Date.now,
+		});
+		const [ja, en] = await Promise.all([
+			tokens.tokenFor("acme/app", "ja").catch((e: unknown) => e),
+			tokens.tokenFor("acme/app", "en").catch((e: unknown) => e),
+		]);
+		expect(
+			github.requests.filter((r) => r.path.endsWith("/installation")),
+		).toHaveLength(1);
+		expect((ja as GitHubError).reason).toMatch(
+			/^acme\/app の GitHub App のインストールの確認に失敗しました: /,
+		);
+		expect((en as GitHubError).status).toBe(404);
+		expect((en as GitHubError).reason).toBe(
+			"Failed to check the GitHub App's installation on acme/app: The repo, issue or branch was not found, or the agent's GitHub App is not installed on the repo (GitHub: Not Found)",
+		);
 	});
 });

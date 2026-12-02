@@ -2,6 +2,7 @@ import type { ReferenceLedger } from "../../references/types";
 import type { ConversationTool, RepoName, UserRegistry } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { requestWords } from "./request-messages";
 
 /** The input of `remove_reference`, as the model sends it. */
 export interface RemoveReferenceInput {
@@ -47,9 +48,10 @@ export function removeReferenceTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const words = requestWords(context.locale);
 			const url = typeof input.url === "string" ? input.url.trim() : "";
 			if (url === "") {
-				throw new ToolError("外す資料のリンクが空です");
+				throw new ToolError(words.emptyRemovedLink);
 			}
 			const actor = await checkRegistered(
 				deps.users,
@@ -61,12 +63,10 @@ export function removeReferenceTool(deps: {
 			}
 			const removed = await deps.ledger.remove(deps.issue, url);
 			if (removed === null) {
-				throw new ToolError(
-					`${url} はこの依頼の判断材料に登録されていないため外せません。判断材料の一覧にあるリンクで指定してください`,
-				);
+				throw new ToolError(words.referenceNotRegistered(url));
 			}
 			return {
-				reply: `判断材料から外しました: ${removed.title}\n次に計画するときからこの資料は使いません`,
+				reply: words.referenceRemoved(removed.title),
 				title: removed.title,
 				url: removed.url,
 			};
