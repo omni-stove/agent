@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, the image generation services, Figma, Sentry, preview sign-ins and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the Slack app, the Teams bot, the Discord app, the GitHub App, Notion, Google OAuth, the freee app, the Rakuten app, the Hot Pepper API key, the image generation services, Figma, Sentry, preview sign-ins, the features turned off and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. It prints the keys of `apps/agent/.env` still unset; `apps/agent/.env.example` says what each one is. Fill them with the user, then `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -85,3 +85,8 @@ Sentry (`SENTRY_TOKEN`)
 Preview sign-ins (`PREVIEW_LOGINS`)
 
 - Only for repos whose previews need a sign-in before the screenshots: JSON keyed by `owner/name`, `{"owner/name": {"loginPath": "/login", "fields": {"<CSS selector>": "<value>"}, "submit": "<CSS selector>"}}`. Use a test account. A repo missing from it is shot signed out.
+
+Turning features off (`DISABLED_TOOLS`)
+
+- Only if the user wants some features off. Entries are separated by commas: a group turns off everywhere, `<platform>:<group>` (`slack`, `teams` or `discord`) only on that platform, e.g. `DISABLED_TOOLS="expenses, discord:bookings"`.
+- Groups: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`, `web`, `chat_search`, `images`.
