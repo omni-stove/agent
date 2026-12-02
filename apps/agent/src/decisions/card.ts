@@ -3,6 +3,7 @@ import {
 	Button,
 	Card,
 	type CardElement,
+	CardLink,
 	CardText,
 	Divider,
 } from "chat";
@@ -12,6 +13,7 @@ import { type ResumeAction, resumeAction } from "./github-asks";
 
 type CardPart =
 	| ReturnType<typeof CardText>
+	| ReturnType<typeof CardLink>
 	| ReturnType<typeof Actions>
 	| ReturnType<typeof Divider>;
 
@@ -36,7 +38,7 @@ export type DecisionActionPayload =
 /**
  * Builds the card that asks a `needs_decision`, and that replaces itself once it is decided.
  *
- * While open, the card shows the reason, the PR or issue, each option's description, a button per option (the
+ * While open, the card shows the reason, a link to the PR or issue, each option's description, a button per option (the
  * recommended one labelled 「（推奨）」), 「任せる」 when there is a recommendation, and a note that other ideas
  * can be replied in the thread. Once decided it shows the answer and who gave it, followed by where handing
  * it back to GitHub got (see `resumeAction`: resuming the worker, taking its label off, closing the issue, or
@@ -48,7 +50,7 @@ export type DecisionActionPayload =
 export function decisionCard(decision: DecisionRecord): CardElement {
 	const children: CardPart[] = [
 		CardText(`🤔 ${decision.reason}`),
-		CardText(`対象: ${targetName(decision)} ${targetUrl(decision)}`),
+		CardLink({ label: targetName(decision), url: targetUrl(decision) }),
 	];
 	const descriptions = decision.options
 		.filter((option) => option.description.trim() !== "")

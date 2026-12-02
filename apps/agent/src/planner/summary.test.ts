@@ -156,7 +156,7 @@ describe("plannerSummary", () => {
 		expect(text).toContain("計画を立てられませんでした。");
 		expect(text).toContain("理由: timeout");
 		expect(text).toContain(
-			"実行の記録: https://github.com/omni-stove/agent/actions/runs/7",
+			"[実行の記録](https://github.com/omni-stove/agent/actions/runs/7)",
 		);
 		expect(text).toContain("親 Issue: [#42]");
 	});

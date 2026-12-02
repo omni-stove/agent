@@ -170,22 +170,38 @@ describe("pullRequestsCard", () => {
 			kind: "pull_requests",
 			repo,
 			pulls: [
-				pull({ number: 1 }),
+				pull({ number: 1, title: "A -> B", assignees: ["alice-gh"] }),
 				pull({ number: 2, mergeable: "conflicting" }),
 				pull({ number: 3, mergeable: "conflicting", crossRepository: true }),
 			],
 			totalCount: 25,
 		};
 		const card = pullRequestsCard(post);
-		const shown = texts(card);
-		expect(shown.indexOf("#2 ")).toBeLessThan(shown.indexOf("#1 "));
-		expect(shown).toContain("ほか 22 件");
+		expect(card.title).toBeUndefined();
+		expect(card.children.slice(0, 3)).toEqual([
+			{ type: "link", label: "PR 2", url: pull({ number: 2 }).url },
+			{ type: "link", label: "PR 3", url: pull({ number: 3 }).url },
+			{ type: "link", label: "A -＞ B", url: pull({ number: 1 }).url },
+		]);
+		expect(texts(card)).toContain("ほか 22 件");
 		const found = buttons(card);
-		expect(found.map((b) => b.label)).toEqual(["#2 の修正をやり直す"]);
+		expect(found.map((b) => b.label)).toEqual(["修正をやり直す: PR 2"]);
 		expect(parseRefixAction(found[0]?.id ?? "", found[0]?.value)).toEqual({
 			repo,
 			pull: 2,
 		});
+	});
+
+	it("ボタンに入る PR のタイトルを Slack の上限に収める", () => {
+		const card = pullRequestsCard({
+			kind: "pull_requests",
+			repo,
+			pulls: [pull({ title: "😀".repeat(100), mergeable: "conflicting" })],
+			totalCount: 1,
+		});
+		const label = buttons(card)[0]?.label ?? "";
+		expect(label).toContain("…");
+		expect(label.length).toBeLessThanOrEqual(75);
 	});
 
 	it("open な PR が無ければそう書く", () => {
@@ -256,7 +272,6 @@ describe("postOpenPullRequests", () => {
 		const posted: [ChatChannel, CardElement][] = [];
 		const report = await postOpenPullRequests({
 			github,
-			users: fakeUsers(),
 			channels: [
 				{ platform: "slack", channelId: "C1", repo },
 				{ platform: "slack", channelId: "C2", repo },
@@ -274,7 +289,6 @@ describe("postOpenPullRequests", () => {
 				repo,
 				pulls: [pull({ number: 1 })],
 				totalCount: 1,
-				mentions: {},
 			}),
 		);
 		expect(
@@ -289,7 +303,6 @@ describe("postOpenPullRequests", () => {
 		const posted: string[] = [];
 		const report = await postOpenPullRequests({
 			github,
-			users: fakeUsers(),
 			channels: [
 				{ platform: "slack", channelId: "C1", repo },
 				{ platform: "slack", channelId: "C3", repo: other },
@@ -303,50 +316,6 @@ describe("postOpenPullRequests", () => {
 		});
 		expect(report).toEqual({ posted: 1, empty: 0, failures: 1 });
 		expect(posted).toEqual(["C3"]);
-	});
-
-	it("PR ごとに担当とレビュー依頼中の人を、登録済みならメンションし、未登録なら @login で出す", async () => {
-		const { github, repoPulls } = fakeGitHubOperations();
-		repoPulls.set(repo, [
-			pull({
-				number: 1,
-				assignees: ["Alice-GH"],
-				reviewers: ["bob-gh", "carol"],
-			}),
-			pull({ number: 2 }),
-		]);
-		const posted: CardElement[] = [];
-		await postOpenPullRequests({
-			github,
-			users: fakeUsers(),
-			channels: [{ platform: "slack", channelId: "C1", repo }],
-			post: async (_, card) => {
-				posted.push(card);
-			},
-		});
-		const text = JSON.stringify(posted[0]);
-		expect(text).toContain("担当: <@U1>　レビュー: <@U2> @carol");
-		expect(text).not.toMatch(/#2 PR 2[^"]*担当/);
-	});
-
-	it("登録済みユーザーを読めなくても、メンションなしでカードを出す", async () => {
-		const { github, repoPulls } = fakeGitHubOperations();
-		repoPulls.set(repo, [pull({ number: 1, assignees: ["alice-gh"] })]);
-		const posted: CardElement[] = [];
-		const report = await postOpenPullRequests({
-			github,
-			users: {
-				findByGitHubLogins: async () => {
-					throw new Error("D1_ERROR");
-				},
-			},
-			channels: [{ platform: "slack", channelId: "C1", repo }],
-			post: async (_, card) => {
-				posted.push(card);
-			},
-		});
-		expect(report.posted).toBe(1);
-		expect(JSON.stringify(posted[0])).toContain("担当: @alice-gh");
 	});
 });
 
@@ -423,11 +392,12 @@ describe("postMergedPullRequests", () => {
 		expect(JSON.stringify(card)).toContain(
 			`${repo} の前回からの merge（2 件）`,
 		);
-		expect(texts(card).split("\n")).toEqual([
-			"12/1（火）8:00 〜 12/2（水）8:00",
-			"• 通知の設定を1か所にまとめた",
-			`一覧: https://github.com/${repo}/pulls?q=${encodeURIComponent("is:pr is:merged merged:2026-11-30T23:00:00Z..2026-12-01T22:59:59Z")}`,
-		]);
+		expect(texts(card).split("\n")).toEqual(["• 通知の設定を1か所にまとめた"]);
+		expect(card.children.at(-1)).toEqual({
+			type: "link",
+			label: "一覧",
+			url: `https://github.com/${repo}/pulls?q=${encodeURIComponent("is:pr is:merged merged:2026-11-30T23:00:00Z..2026-12-01T22:59:59Z")}`,
+		});
 		expect(
 			calls.filter((call) => call.method === "listMergedPullRequests"),
 		).toHaveLength(2);
@@ -478,7 +448,7 @@ describe("postMergedPullRequests", () => {
 		expect(posted).toEqual(["C3"]);
 	});
 
-	it("週次は今週の merge と見出しを付ける", () => {
+	it("週次は今週の merge と見出しを付け、期間も出す", () => {
 		const card = mergedPullRequestsCard({
 			...window,
 			period: "weekly",
@@ -487,6 +457,7 @@ describe("postMergedPullRequests", () => {
 			gist: "• 直した",
 		});
 		expect(JSON.stringify(card)).toContain(`${repo} の今週の merge（45 件）`);
+		expect(texts(card)).toContain("12/1（火）8:00 〜 12/2（水）8:00");
 	});
 });
 
@@ -526,14 +497,37 @@ describe("notifyStalledPullRequest", () => {
 		expect(outcome).toEqual({ kind: "posted", channels: 1, failures: 0 });
 		expect(posted.map(([c]) => c.channelId)).toEqual(["C1"]);
 		const card = posted[0]?.[1] as CardElement;
-		expect(texts(card)).toContain(
-			"<@U1> @carol 自動修正では直せませんでした。手で直してください。",
-		);
-		expect(texts(card)).toContain("🔴 コンフリクトで止まっている");
-		expect(texts(card)).toContain("レビュー: <@U2>");
+		expect(texts(card)).toBe("<@U1> @carol 自動修正では直せませんでした。");
+		expect(card.children[1]).toEqual({
+			type: "link",
+			label: conflicting.title,
+			url: conflicting.url,
+		});
 		expect(buttons(card).map((button) => button.label)).toEqual([
-			"#12 の修正をやり直す",
+			"修正をやり直す",
 		]);
+	});
+
+	it("登録済みユーザーを読めなくても、メンションなしでカードを出す", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [conflicting]);
+		const posted: CardElement[] = [];
+		await notifyStalledPullRequest(
+			{
+				github,
+				users: {
+					findByGitHubLogins: async () => {
+						throw new Error("D1_ERROR");
+					},
+				},
+				channels: [{ platform: "slack", channelId: "C1", repo }],
+				post: async (_, card) => {
+					posted.push(card);
+				},
+			},
+			notice,
+		);
+		expect(texts(posted[0] as CardElement)).toContain("@alice-gh @carol ");
 	});
 
 	it("紐付いたチャンネルが無ければ PR を読まずに何も出さない", async () => {
@@ -627,9 +621,7 @@ describe("stalledPullRequestCard", () => {
 			}),
 			{},
 		);
-		expect(texts(card)).toContain(
-			"自動修正では直せませんでした。手で直してください。",
-		);
+		expect(texts(card)).toBe("自動修正では直せませんでした。");
 		expect(buttons(card)).toEqual([]);
 	});
 
