@@ -114,6 +114,19 @@ function toolUse(name: string, input: unknown, id = "toolu_1"): Scripted {
 	} as unknown as Scripted;
 }
 
+/** A response that calls every tool of `uses` at once, with ids toolu_1, toolu_2, … in order. */
+function toolUses(...uses: { name: string; input: unknown }[]): Scripted {
+	return {
+		content: uses.map(({ name, input }, index) => ({
+			type: "tool_use",
+			id: `toolu_${index + 1}`,
+			name,
+			input,
+		})),
+		stop_reason: "tool_use",
+	} as unknown as Scripted;
+}
+
 function text(value: string): Scripted {
 	return {
 		content: [{ type: "text", text: value, citations: null }],
@@ -569,6 +582,27 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		expect(tool.runs()).toBe(2);
 	});
 
+	it("1つの応答の同じ入力の呼び出しも1回だけ実行する", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const tool = countingTool();
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUses(
+				{ name: "register_user", input: { login: "bob" } },
+				{ name: "register_user", input: { login: "bob" } },
+			),
+			text("登録しました"),
+		);
+		const reply = await conversation().reply(turn(["bob を登録して"]));
+
+		expect(tool.runs()).toBe(1);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			true,
+		]);
+	});
+
 	it("返答の生成が失敗したとき、呼び直しの分の reply は重ねない", async () => {
 		const { api, conversation, turn } = setup();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -581,6 +615,47 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		const reply = await conversation().reply(turn(["bob を登録して"]));
 
 		expect(reply.text?.match(/登録しました 1/g)).toHaveLength(1);
+	});
+});
+
+describe("Conversation: 1つの応答の複数の tool", () => {
+	it("同時に走らせ、結果と reply は応答の順に返す", async () => {
+		const { api, conversation, turn } = setup();
+		let carolStarted: () => void = () => {};
+		const carol = new Promise<void>((resolve) => {
+			carolStarted = resolve;
+		});
+		fakeTool.registerUser = {
+			name: "register_user",
+			description: "bob の分は carol の分が始まるまで終わらない fake",
+			inputSchema: { type: "object", properties: {} },
+			async run(input) {
+				const { login } = input as { login: string };
+				if (login === "bob") {
+					await carol;
+				} else {
+					carolStarted();
+				}
+				return { reply: `登録しました ${login}` };
+			},
+		};
+		api.respond(
+			toolUses(
+				{ name: "register_user", input: { login: "bob" } },
+				{ name: "register_user", input: { login: "carol" } },
+			),
+			text("登録しました"),
+		);
+		const reply = await conversation().reply(turn(["bob と carol を登録して"]));
+
+		expect(reply.text).toBe("登録しました bob\n\n登録しました carol");
+		const results = api.requests[1]?.messages.at(-1)?.content;
+		expect(
+			Array.isArray(results) &&
+				results.map((block) =>
+					block.type === "tool_result" ? block.tool_use_id : null,
+				),
+		).toEqual(["toolu_1", "toolu_2"]);
 	});
 });
 

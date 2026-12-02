@@ -847,7 +847,7 @@ export class Conversation {
 		];
 		let withFiles = attachments !== null && attachments.blocks.length > 0;
 		const toolCalls: ToolCallRecord[] = [];
-		const earlierCalls = new Map<string, ToolCallRecord>();
+		const earlierCalls = new Map<string, Promise<ToolCallRecord>>();
 		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
@@ -918,17 +918,30 @@ export class Conversation {
 				return done(turnText(replyText(response), toolCalls, answered));
 			}
 			messages.push({ role: "assistant", content: response.content });
-			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
-			for (const use of uses) {
+			// Running one response's calls together relies on the system prompt sending a call that must follow
+			// another to a later response; posts and replies still follow the response's order.
+			const runs = uses.map((use) => {
 				// The model sometimes calls a tool again to check what it just did; running it twice would file,
 				// post or write twice, so a repeat gets the first call's result instead.
 				const key = `${use.name}\n${JSON.stringify(use.input)}`;
 				const earlier = earlierCalls.get(key);
+				if (earlier !== undefined) {
+					return { use, earlier };
+				}
+				const ran = callTool(registry, use, context);
+				earlierCalls.set(
+					key,
+					ran.then((result) => result.call),
+				);
+				return { use, ran };
+			});
+			const results: Anthropic.Messages.ToolResultBlockParam[] = [];
+			for (const run of runs) {
+				const { use } = run;
 				let call: ToolCallRecord;
-				if (earlier === undefined) {
-					const ran = await callTool(registry, use, context);
+				if (run.ran !== undefined) {
+					const ran = await run.ran;
 					call = ran.call;
-					earlierCalls.set(key, call);
 					if (ran.posts.length > 0 || replyOf(call) !== null) {
 						answered.add(call);
 					}
@@ -938,6 +951,7 @@ export class Conversation {
 					threadPosts.push(...ran.posts);
 				} else {
 					console.warn(`tool ${use.name} was called again with the same input`);
+					const earlier = await run.earlier;
 					call = { ...earlier, repeated: true };
 					if (answered.has(earlier)) {
 						answered.add(call);
