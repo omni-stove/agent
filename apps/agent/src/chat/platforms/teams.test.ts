@@ -1,6 +1,12 @@
+import type { TeamsAdapter } from "@chat-adapter/teams";
 import { describe, expect, it } from "vitest";
+import { fakeD1 } from "../../d1.test-helper";
 import type { Env } from "../../types";
-import { DEFAULT_TEAMS_SERVICE_URL, teamsPlatform } from "./teams";
+import {
+	DEFAULT_TEAMS_SERVICE_URL,
+	teamsPlatform,
+	withDisplayNames,
+} from "./teams";
 import { missingSecrets } from "./types";
 
 const CHANNEL_ID = "19:a1b2c3d4e5f60718293a4b5c6d7e8f90@thread.tacv2";
@@ -253,5 +259,138 @@ describe("teamsPlatform", () => {
 				TEAMS_APP_TENANT_ID: "00000000-0000-0000-0000-0000000000aa",
 			}).name,
 		).toBe("teams");
+	});
+});
+
+describe("withDisplayNames", () => {
+	const ALICE = "29:1AliceAbc-_";
+
+	function setup(response = new Response(null, { status: 200 })) {
+		const { db, sqlite } = fakeD1();
+		sqlite
+			.prepare(
+				"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('teams', ?, 'alice', 0)",
+			)
+			.run(ALICE);
+		const sent: unknown[] = [];
+		const adapter = {
+			handleWebhook: async () => response,
+			postMessage: async (_threadId: string, input: unknown) => {
+				sent.push(input);
+				return { id: "1" };
+			},
+			postEphemeral: async (
+				_threadId: string,
+				_userId: string,
+				input: unknown,
+			) => {
+				sent.push(input);
+				return { id: "1" };
+			},
+			postChannelMessage: async (_channelId: string, input: unknown) => {
+				sent.push(input);
+				return { id: "1" };
+			},
+			editMessage: async (
+				_threadId: string,
+				_messageId: string,
+				input: unknown,
+			) => {
+				sent.push(input);
+				return { id: "1" };
+			},
+		};
+		const wrapped = withDisplayNames(adapter as unknown as TeamsAdapter, db);
+		return { db, sqlite, sent, wrapped };
+	}
+
+	function activity(body: unknown): Request {
+		return new Request("https://agent.example/webhooks/teams", {
+			method: "POST",
+			body: JSON.stringify(body),
+		});
+	}
+
+	it("受け付けた投稿の送信者とメンション先の名前を保存し、以後の投稿で ID を名前に置き換える", async () => {
+		const { sqlite, sent, wrapped } = setup();
+		sqlite
+			.prepare(
+				"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('teams', '29:bob', 'bob', 0)",
+			)
+			.run();
+		const tasks: Promise<unknown>[] = [];
+		await wrapped.handleWebhook(
+			activity({
+				type: "message",
+				from: { id: ALICE, name: "山田 花子" },
+				entities: [
+					{ type: "mention", mentioned: { id: "28:bot", name: "agent" } },
+					{ type: "mention", mentioned: { id: "29:bob", name: "佐藤 太郎" } },
+				],
+			}),
+			{ waitUntil: (task) => tasks.push(task) },
+		);
+		await Promise.all(tasks);
+
+		await wrapped.postMessage(THREAD_ID, {
+			markdown: `${ALICE} と 29:bob と 29:unknown`,
+		});
+		expect(sent).toEqual([
+			{ markdown: "山田 花子 と 佐藤 太郎 と 29:unknown" },
+		]);
+	});
+
+	it("JWT の検証で断られた投稿の名前は保存しない", async () => {
+		const { sent, wrapped } = setup(new Response(null, { status: 401 }));
+		await wrapped.handleWebhook(
+			activity({ type: "message", from: { id: ALICE, name: "偽物" } }),
+		);
+		await wrapped.postMessage(THREAD_ID, { markdown: ALICE });
+		expect(sent).toEqual([{ markdown: ALICE }]);
+	});
+
+	it("カードは読む文字だけを置き換え、ボタンの ID と値は変えない", async () => {
+		const { sqlite, sent, wrapped } = setup();
+		sqlite.prepare("UPDATE user_links SET display_name = '山田 花子'").run();
+		const card = {
+			type: "card",
+			title: `${ALICE} の依頼`,
+			children: [
+				{ type: "text", content: `押せるのは ${ALICE} だけです` },
+				{ type: "field", label: "依頼者", value: ALICE },
+				{
+					type: "actions",
+					children: [{ type: "button", id: ALICE, label: "OK", value: ALICE }],
+				},
+			],
+		};
+		await wrapped.editMessage(THREAD_ID, "1", card as never);
+		await wrapped.postEphemeral?.(THREAD_ID, ALICE, `${ALICE} へ`);
+		await wrapped.postChannelMessage?.(THREAD_ID, { markdown: ALICE });
+		expect(sent).toEqual([
+			{
+				type: "card",
+				title: "山田 花子 の依頼",
+				children: [
+					{ type: "text", content: "押せるのは 山田 花子 だけです" },
+					{ type: "field", label: "依頼者", value: "山田 花子" },
+					{
+						type: "actions",
+						children: [
+							{ type: "button", id: ALICE, label: "OK", value: ALICE },
+						],
+					},
+				],
+			},
+			"山田 花子 へ",
+			{ markdown: "山田 花子" },
+		]);
+	});
+
+	it("ID を含まない投稿はそのまま渡す", async () => {
+		const { sent, wrapped } = setup();
+		const message = { markdown: "a:29:x と abc29:def" };
+		await wrapped.postMessage(THREAD_ID, message);
+		expect(sent[0]).toBe(message);
 	});
 });
