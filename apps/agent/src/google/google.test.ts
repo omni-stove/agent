@@ -606,7 +606,7 @@ describe("D1GoogleCredentials", () => {
 	it("登録を外すと紐付けも消える", async () => {
 		await link(alice, "1//refresh-alice");
 		register(bob);
-		const users = new D1UserRegistry({ db: env.DB, initialUsers: [] });
+		const users = new D1UserRegistry({ db: env.DB });
 		const input = { user: alice, unregisteredBy: bob };
 		expect(await users.unregister(input)).toBe(true);
 		expect(storedLinks()).toEqual([]);
@@ -625,7 +625,7 @@ describe("D1GoogleCredentials", () => {
 });
 
 describe("connect_google", () => {
-	const users = () => new D1UserRegistry({ db: env.DB, initialUsers: [] });
+	const users = () => new D1UserRegistry({ db: env.DB });
 
 	function context(user: ChatUser): ToolContext {
 		return { env, threadId: "slack:C1:1.0", user, files: [] };

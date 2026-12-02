@@ -69,11 +69,6 @@ export interface Env extends CloudflareBindings {
 	 */
 	GITHUB_WEBHOOK_SECRET: string;
 	/**
-	 * The users registered before anyone can register others, as comma-separated `platform:userId=githubLogin`
-	 * (`slack:U012AB3CD=octocat,slack:U045EF6GH=hubot`). They are stored only while no user is registered.
-	 */
-	INITIAL_USERS: string;
-	/**
 	 * Token of the Notion internal integration that reads Notion pages as materials. Unset means Notion pages
 	 * cannot be read; the agent works otherwise.
 	 */
@@ -185,6 +180,15 @@ export interface GitHubOperations {
 		repo: RepoName;
 		issue: number;
 		labels: readonly string[];
+	}): Promise<void>;
+	/**
+	 * Assigns an issue to `assignees` (GitHub logins), keeping its current assignees. A login that cannot be
+	 * assigned in the repository (not a collaborator, for example) is skipped by GitHub without an error.
+	 */
+	addAssignees(input: {
+		repo: RepoName;
+		issue: number;
+		assignees: readonly string[];
 	}): Promise<void>;
 	/** Removes a label from an issue. Removing a label that is not on it is not an error. */
 	removeLabel(input: {
@@ -463,17 +467,13 @@ export interface OpenPullRequest {
 	updatedAt: number;
 }
 
-/** A user seeded from the `INITIAL_USERS` secret. */
-export interface InitialUser {
-	platform: Platform;
-	userId: string;
-	githubLogin: string;
-}
-
 /** A registered user: only they may make requests and answer questions. */
 export interface RegisteredUser extends ChatUser {
 	githubLogin: string;
-	/** Who registered them; `null` for users seeded from `INITIAL_USERS`. */
+	/**
+	 * Who registered them: themselves when they registered on their own; `null` for users seeded from the
+	 * `INITIAL_USERS` secret before it was removed.
+	 */
 	registeredBy: ChatUser | null;
 	/** Unix epoch milliseconds. */
 	createdAt: number;
@@ -499,7 +499,7 @@ export interface UserRegistry {
 	 * Registers `user` with `githubLogin`, or changes the login of an already registered user (keeping who
 	 * registered them and when), and returns the stored record.
 	 *
-	 * @throws If `registeredBy` is not registered at the time of the write.
+	 * @throws If `registeredBy` is someone other than `user` and is not registered at the time of the write.
 	 */
 	register(input: {
 		user: ChatUser;

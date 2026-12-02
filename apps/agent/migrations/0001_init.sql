@@ -17,7 +17,7 @@ CREATE TABLE user_links (
 	platform TEXT NOT NULL CHECK (platform <> ''),
 	user_id TEXT NOT NULL CHECK (user_id <> ''),
 	github_login TEXT NOT NULL CHECK (github_login <> ''),
-	-- NULL for the users seeded from the INITIAL_USERS secret, who were registered by no one.
+	-- NULL for the users seeded from the former INITIAL_USERS secret, who were registered by no one.
 	registered_by_platform TEXT,
 	registered_by_user_id TEXT,
 	created_at INTEGER NOT NULL,

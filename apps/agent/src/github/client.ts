@@ -112,6 +112,22 @@ export class GitHubClient implements GitHubOperations {
 		});
 	}
 
+	async addAssignees(input: {
+		repo: RepoName;
+		issue: number;
+		assignees: readonly string[];
+	}): Promise<void> {
+		if (input.assignees.length === 0) {
+			return;
+		}
+		await this.#send(input.repo, {
+			operation: `#${input.issue} の担当者 ${input.assignees.join(", ")} の追加`,
+			method: "POST",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.issue}/assignees`,
+			body: { assignees: input.assignees },
+		});
+	}
+
 	async removeLabel(input: {
 		repo: RepoName;
 		issue: number;

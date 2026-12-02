@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatChannelsConfig } from "../channels/binding";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { ThreadFileError } from "../chat/files";
-import { fakeD1 } from "../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
 import { DocumentWriteError } from "../documents/types";
@@ -41,7 +41,7 @@ import type {
 	ThreadPost,
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
-import { D1UserRegistry, parseInitialUsers } from "../users/registry";
+import { D1UserRegistry } from "../users/registry";
 import {
 	Conversation,
 	type ConversationDeps,
@@ -153,11 +153,10 @@ function setup(options: { bound?: boolean } = {}) {
 	const { db, sqlite } = fakeD1();
 	let time = 1_000;
 	const now = () => time++;
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-		now,
-	});
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db, now });
 	const run = threadDatabase();
 	const store = new ThreadStore(run, now);
 	const fake = fakeGitHubOperations();
@@ -587,6 +586,30 @@ describe("Conversation: プロンプトキャッシュ", () => {
 });
 
 describe("Conversation: 依頼", () => {
+	it("親 Issue を依頼者に割り当てられなくても依頼は通し、warning で伝える", async () => {
+		const { api, conversation, turn, github, store } = setup();
+		github.addAssignees = async () => {
+			throw new Error("assign failed");
+		};
+		api.respond(
+			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			text("計画しています"),
+		);
+		const reply = await conversation().reply(turn(["通知設定を作り直したい"]));
+
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "propose_plan",
+				error: null,
+				output: {
+					filed: true,
+					warning: "親 Issue を alice-gh さんに割り当てられませんでした",
+				},
+			},
+		]);
+		expect(store.latestRequest()).toMatchObject({ status: "planning" });
+	});
+
 	it("依頼の投稿で propose_plan を呼び、planning 付きの親 Issue を作って計画中と返す", async () => {
 		const { api, conversation, turn, calls, store, sqlite } = setup();
 		api.respond(
@@ -613,6 +636,10 @@ describe("Conversation: 依頼", () => {
 					body: parentIssueBody("通知設定の画面を作り直したい", threadUrl),
 					labels: ["planning"],
 				},
+			},
+			{
+				method: "addAssignees",
+				input: { repo: "acme/app", issue: 1, assignees: ["alice-gh"] },
 			},
 		]);
 		expect(store.latestRequest()).toMatchObject({
@@ -818,6 +845,7 @@ describe("Conversation: スレッドの履歴", () => {
 					),
 				},
 			},
+			{ method: "addAssignees" },
 		]);
 	});
 });
@@ -872,6 +900,7 @@ describe("Conversation: 判断材料", () => {
 				method: "addLabels",
 				input: { repo: "acme/app", issue: 1, labels: ["planning"] },
 			},
+			{ method: "addAssignees" },
 		]);
 		expect(
 			sqlite
@@ -1250,6 +1279,32 @@ describe("Conversation: 未登録の人", () => {
 			expect(help.endsWith(NOT_REGISTERED_REASON)).toBe(true);
 		},
 	);
+
+	it.each(["登録 @mal-gh", " register mal-gh "])(
+		"「%s」ではモデルを呼ばずに本人を登録し、以後は登録済みとして扱う",
+		async (post) => {
+			const { api, conversation, turn, users } = setup();
+			const reply = await conversation().reply(turn([post], mallory));
+
+			expect(api.requests).toEqual([]);
+			expect(reply.text).toBe(
+				"<@U0MALLORY> を GitHub の mal-gh として登録しました",
+			);
+			expect(await users.find(mallory)).toMatchObject({
+				githubLogin: "mal-gh",
+				registeredBy: mallory,
+			});
+		},
+	);
+
+	it("自分の登録で login が正しくなければ、その理由を返して登録しない", async () => {
+		const { api, conversation, turn, users } = setup();
+		const reply = await conversation().reply(turn(["登録 mal_gh"], mallory));
+
+		expect(api.requests).toEqual([]);
+		expect(reply.text).toMatch(/GitHub のユーザー名として正しくありません/);
+		expect(await users.find(mallory)).toBe(null);
+	});
 });
 
 describe("Conversation: 質問への回答", () => {
@@ -1687,7 +1742,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				error: null,
 			},
 		]);
-		expect(calls.slice(1)).toEqual([
+		expect(calls.slice(2)).toEqual([
 			{
 				method: "removeLabel",
 				input: { repo: "acme/app", issue: 1, label: "planning" },

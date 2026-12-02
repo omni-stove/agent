@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { fakeD1 } from "../../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import { DocumentWriteError } from "../../documents/types";
 import { NotionApiPageWriter } from "../../notion/writer";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
-import { D1UserRegistry, parseInitialUsers } from "../../users/registry";
+import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { createNotionPageTool } from "./create-notion-page";
 
@@ -39,11 +39,11 @@ function setup(answers: Record<string, () => unknown> = {}) {
 				: 200;
 		return Response.json(answer, { status });
 	}) as typeof fetch;
-	const { db } = fakeD1();
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-	});
+	const { db, sqlite } = fakeD1();
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db });
 	const tool = createNotionPageTool({
 		writer: new NotionApiPageWriter({ token: "ntn_test", fetch: fetcher }),
 		users,

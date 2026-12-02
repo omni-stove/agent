@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fakeD1 } from "../../d1.test-helper";
+import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import { plannerApi } from "../../planner/api";
 import {
 	D1ReferenceLedger,
@@ -9,7 +9,7 @@ import type { ReferenceSnapshot } from "../../references/types";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, Env, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
-import { D1UserRegistry, parseInitialUsers } from "../../users/registry";
+import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { listReferencesTool } from "./list-references";
 import { removeReferenceTool } from "./remove-reference";
@@ -52,10 +52,10 @@ function setup() {
 		bucket: bucket as unknown as SnapshotBucket,
 		newId: () => `ref${++nextId}`,
 	});
-	const users = new D1UserRegistry({
-		db,
-		initialUsers: parseInitialUsers("slack:U0ALICE=alice-gh"),
-	});
+	registerUsersIn(sqlite, [
+		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+	]);
+	const users = new D1UserRegistry({ db });
 	const list = listReferencesTool({ ledger, issue });
 	const remove = removeReferenceTool({ ledger, users, issue });
 	const context = (user = alice) =>
