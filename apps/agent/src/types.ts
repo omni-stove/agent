@@ -108,6 +108,12 @@ export interface Env extends CloudflareBindings {
 	 * `search_restaurants` answers that Hot Pepper is not set up.
 	 */
 	HOTPEPPER_API_KEY?: string;
+	/**
+	 * Tool groups to turn off, separated by commas (the keys of `TOOL_GROUPS` in
+	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`). Unset means
+	 * every tool is offered; a name that is not a group is logged and ignored.
+	 */
+	DISABLED_TOOLS?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */

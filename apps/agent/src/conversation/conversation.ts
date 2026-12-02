@@ -14,6 +14,7 @@ import {
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
 import type { ThreadStore } from "../questions/store";
+import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
 import { ToolRegistry } from "../tools";
@@ -47,6 +48,7 @@ import {
 	type UserAccess,
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
+import { type ToolGroup, toolsOf } from "./tool-groups";
 import { amendIssueTool } from "./tools/amend-issue";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
@@ -74,6 +76,7 @@ import {
 	prepareBookingTool,
 } from "./tools/prepare-booking";
 import { proposePlanTool } from "./tools/propose-plan";
+import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { registerUserTool } from "./tools/register-user";
 import { removeReferenceTool } from "./tools/remove-reference";
@@ -134,6 +137,7 @@ export type ConversationToolName =
 	| "cancel_booking"
 	| "search_hotels"
 	| "search_restaurants"
+	| "read_slack_thread"
 	| "show_help";
 
 /**
@@ -364,6 +368,11 @@ export interface ConversationDeps {
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
+	 * Reads a Slack thread from a message link for the model itself (`read_slack_thread`). Without it, or when the
+	 * turn's user is not on Slack, the tool is not offered.
+	 */
+	slackThreads?: SlackThreadReader;
+	/**
 	 * D1's `issue_links`: finds the request an issue belongs to, for `amend_issue`, and forgets the manual issues
 	 * `replan` withdraws.
 	 */
@@ -411,6 +420,12 @@ export interface ConversationDeps {
 	 * Hot Pepper API key is not set, which the tool, still offered, answers with.
 	 */
 	restaurants: RestaurantSearch | null;
+	/**
+	 * The tool groups the deployment turned off (`DISABLED_TOOLS`, read by `parseDisabledTools`): their tools are
+	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
+	 * Unset turns nothing off.
+	 */
+	disabledTools?: ReadonlySet<ToolGroup>;
 	/** The model of the conversation; defaults to Haiku 5.5. */
 	defaultModel?: ModelId;
 	/** The model of the reply after each tool's result, for tools whose reply needs another model. */
@@ -426,7 +441,7 @@ export interface ConversationDeps {
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
- * 楽天トラベル, or post what it can do.
+ * 楽天トラベル, read a Slack thread a post links to, or post what it can do.
  *
  * An unregistered user's turn never reaches the model: it is answered with the reason `checkRegistered` gives, or with
  * the help (`helpText`, which ends with that reason) when the posts ask what the agent can do ({@link asksForHelp}).
@@ -481,9 +496,15 @@ export class Conversation {
 		const channel: ChannelAccess = bound.ok
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
+		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
+		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const hidden = new Set<ConversationToolName>([
-			...(deps.bookings === undefined ? BOOKING_TOOLS : []),
+			...toolsOf(disabled),
+			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
+			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
+				? (["read_slack_thread"] as const)
+				: []),
 		]);
 		// Anyone who can post in the workspace, Slack Connect guests included, reaches here; answering an
 		// unregistered user with the model would hand them a free chatbot on this deployment's API key.
@@ -508,6 +529,9 @@ export class Conversation {
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
+			if (hidden.has(tool.name as ConversationToolName)) {
+				return;
+			}
 			const model = deps.toolModels?.[tool.name as ConversationToolName];
 			registry.register(model === undefined ? tool : { ...tool, model });
 		};
@@ -638,8 +662,8 @@ export class Conversation {
 		offer(createGoogleDocTool(google));
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
-		if (deps.bookings !== undefined) {
-			const booking = { ...deps.bookings, users: deps.users };
+		if (bookingDeps !== undefined) {
+			const booking = { ...bookingDeps, users: deps.users };
 			offer(
 				searchBookingSlotsTool({
 					users: deps.users,
@@ -671,10 +695,13 @@ export class Conversation {
 				gourmet: deps.restaurants,
 			}),
 		);
+		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
+			offer(readSlackThreadTool({ reader: deps.slackThreads }));
+		}
 		offer(showHelpTool({ user, channel, hidden }));
 		const bookings: BookingRecord[] =
-			deps.bookings !== undefined
-				? deps.bookings.store.inStatus(OPEN_BOOKING_STATUSES)
+			bookingDeps !== undefined
+				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
 
 		const context: ToolContext = {

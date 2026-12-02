@@ -32,6 +32,10 @@ import {
 	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
+import {
+	parseDisabledTools,
+	type ToolGroup,
+} from "../conversation/tool-groups";
 import type {
 	FreeeExpenseDeps,
 	FreeeSessions,
@@ -87,6 +91,10 @@ import { ThreadStore } from "../questions/store";
 import { rakutenTravelFrom } from "../rakuten/travel";
 import { D1ReferenceLedger } from "../references/ledger";
 import { referenceReaderFor } from "../references/reader";
+import {
+	SlackReferenceReader,
+	type SlackThreadReader,
+} from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
 	type ReminderCard,
@@ -167,6 +175,8 @@ export interface ThreadSessionDeps {
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
+	/** Reads Slack threads for `read_slack_thread`; defaults to the bot's `SLACK_BOT_TOKEN`. */
+	slackThreads?: SlackThreadReader;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
 	notionWriter?: NotionPageWriter;
 	/**
@@ -324,6 +334,11 @@ export class ThreadSession {
 						now: this.#deps.now,
 					}),
 			},
+			slackThreads:
+				this.#deps.slackThreads ??
+				new SlackReferenceReader({
+					botToken: this.#deps.env.SLACK_BOT_TOKEN ?? "",
+				}),
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
@@ -350,6 +365,7 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			bookings: this.#conversationBookings(turn.origin ?? null),
+			disabledTools: this.#disabledTools(),
 			now: this.#deps.now,
 		}).reply({
 			...turn,
@@ -769,6 +785,19 @@ export class ThreadSession {
 			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
 		};
+	}
+
+	/** Reads `DISABLED_TOOLS` for the turn's conversation, warning of the names that are not a tool group. */
+	#disabledTools(): ReadonlySet<ToolGroup> {
+		const { groups, unknown } = parseDisabledTools(
+			this.#deps.env.DISABLED_TOOLS,
+		);
+		if (unknown.length > 0) {
+			console.warn(
+				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group, ignored`,
+			);
+		}
+		return groups;
 	}
 
 	#hotels(origin: string | null): HotelSearch | null {

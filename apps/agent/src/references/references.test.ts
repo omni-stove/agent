@@ -45,6 +45,7 @@ describe("parsePermalink", () => {
 		expect(parsePermalink(permalink)).toEqual({
 			channelId: "C0SPEC",
 			threadTs: "1700000000.000200",
+			linkedTs: "1700000000.000200",
 		});
 	});
 
@@ -53,7 +54,11 @@ describe("parsePermalink", () => {
 			parsePermalink(
 				"https://acme.slack.com/archives/C0SPEC/p1700000500000300?thread_ts=1700000000.000200&cid=C0SPEC",
 			),
-		).toEqual({ channelId: "C0SPEC", threadTs: "1700000000.000200" });
+		).toEqual({
+			channelId: "C0SPEC",
+			threadTs: "1700000000.000200",
+			linkedTs: "1700000500.000300",
+		});
 	});
 
 	it.each([
