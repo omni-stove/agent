@@ -179,7 +179,7 @@ export function findTarget(value: string): ImageTarget | null {
 function targets(
 	uses: readonly ImageUse[],
 ): { value: string; target: ImageTarget }[] {
-	return uses.flatMap((use) =>
+	return uses.flatMap((use): { value: string; target: ImageTarget }[] =>
 		hasPurposes(use)
 			? Object.keys(purposesOf(use)).map((purpose) => ({
 					value: purpose,
