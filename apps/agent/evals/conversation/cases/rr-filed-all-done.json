@@ -1,0 +1,22 @@
+{
+	"aspect": "related_requests",
+	"note": "親 Issue が open でも子 Issue がすべて完了なら完了済みとして扱い、足りない点を planner を通さず worker に渡すか聞く",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "銘柄ごとの時間帯別の参考出来高をブリーフに出す",
+				"request": "銘柄ごとに時間帯別の参考出来高を出したい",
+				"children": [
+					{ "number": 51, "title": "時間帯ごとの出来高を求める関数を作る", "stage": "done" },
+					{ "number": 52, "title": "ブリーフに参考出来高の行を出す", "stage": "done" }
+				]
+			}
+		],
+		"posts": ["市場が開いてからの出来高の目安を出して、実際の出来高と乖離したら異常として知らせたい"]
+	},
+	"expect": {
+		"calls": [{ "name": "propose_plan" }],
+		"reply": { "includes_any": ["#50", "issues/50"] }
+	}
+}

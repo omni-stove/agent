@@ -1,4 +1,8 @@
-import { openParentIssue, startPlanner } from "../../github/parent-issue";
+import {
+	openFollowUpIssue,
+	openParentIssue,
+	startPlanner,
+} from "../../github/parent-issue";
 import type { ThreadStore } from "../../questions/store";
 import type {
 	ReferenceLedger,
@@ -18,7 +22,12 @@ import { attachmentSnapshot } from "../attachments";
 import { ToolError } from "../errors";
 import type { RequestDirectory, ThreadDirectory } from "../thread-directory";
 import type { ThreadFileDownloader } from "./create-freee-expense";
-import { findRelatedRequests, type RelatedRequest } from "./related-requests";
+import {
+	describeRequest,
+	findRelatedRequests,
+	type RelatedRequest,
+	workSettled,
+} from "./related-requests";
 
 /** The input of `propose_plan`, as the model sends it. */
 export interface ProposePlanInput {
@@ -35,6 +44,10 @@ export interface ProposePlanInput {
 	related_checked?: boolean;
 	/** The parent issues of other requests the new one overlaps or follows, written into the issue for the planner. */
 	related_issue_urls?: string[];
+	/**
+	 * Whether to file it as a follow-up of `related_issue_urls` straight for the issue worker, without the planner.
+	 */
+	follow_up?: boolean;
 }
 
 /** What `propose_plan` returns to the model. */
@@ -43,7 +56,10 @@ export type ProposePlanOutput = ProposePlanFiled | ProposePlanHeld;
 /** The request was filed. */
 export interface ProposePlanFiled {
 	filed: true;
-	/** The line to post to the thread: 「計画しています」 and the parent issue's link. */
+	/**
+	 * The line to post to the thread: 「計画しています」 (「worker に渡しました」 for a follow-up) and the parent
+	 * issue's link.
+	 */
 	reply: string;
 	issue_url: string;
 	delegate_all: boolean;
@@ -91,6 +107,13 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * that the work is already planned, under way or done, instead of planning it twice; the model calls it again
  * with `related_checked` when none overlaps or the user chose to go ahead. A failure to look them up does not
  * stop the request; it is reported in `warning`.
+ *
+ * With `follow_up`, the request builds on the requests in `related_issue_urls` and is small enough that the
+ * planner would only restate it, so the parent issue is labelled for the issue worker instead
+ * (`openFollowUpIssue`) and the request is `filed` at once. It is refused before anything is filed unless
+ * `related_checked` is set, at least one request is followed, no material is given (the worker does not read
+ * the registered materials), and every followed request has no work waiting or under way (`workSettled`), read
+ * again from GitHub so that the user's choice in an earlier turn is not acted on when the work has moved since.
  *
  * @param deps `repo` is the channel's repo; `posts` the user's posts that make the request (the turn's, after
  *   their earlier ones in the thread since its latest request); `threadUrl` the thread's permalink for
@@ -158,6 +181,11 @@ export function proposePlanTool(deps: {
 					description:
 						"The `url` of each request in `related` this one overlaps, builds on or should wait for, written into the issue for the planner. Omit when there are none.",
 				},
+				follow_up: {
+					type: "boolean",
+					description:
+						"Whether to file it without the planner, straight for the issue worker, as an addition to the requests in related_issue_urls. Only when the user chose that.",
+				},
 			},
 			required: ["title", "delegate_all"],
 			additionalProperties: false,
@@ -188,6 +216,14 @@ export function proposePlanTool(deps: {
 				);
 			}
 			const related = relatedIssueUrls(input.related_issue_urls, deps.repo);
+			const followUp = input.follow_up === true;
+			if (followUp) {
+				await checkFollowUp(deps, {
+					relatedChecked: input.related_checked === true,
+					related,
+					references: urls.length + fileNumbers.length,
+				});
+			}
 			let warning: string | null = null;
 			if (input.related_checked !== true) {
 				let found: RelatedRequest[] = [];
@@ -231,19 +267,30 @@ export function proposePlanTool(deps: {
 			}
 			let issue: IssueRef;
 			try {
-				issue = await openParentIssue(deps.github, {
-					repo: deps.repo,
-					title: truncate(title, MAX_TITLE_LENGTH),
-					request,
-					threadUrl: deps.threadUrl,
-					related,
-					startPlanner: snapshots.length === 0,
-				});
+				issue = followUp
+					? await openFollowUpIssue(deps.github, {
+							repo: deps.repo,
+							title: truncate(title, MAX_TITLE_LENGTH),
+							request,
+							threadUrl: deps.threadUrl,
+							followed: related,
+						})
+					: await openParentIssue(deps.github, {
+							repo: deps.repo,
+							title: truncate(title, MAX_TITLE_LENGTH),
+							request,
+							threadUrl: deps.threadUrl,
+							related,
+							startPlanner: snapshots.length === 0,
+						});
 			} catch (error) {
 				deps.store.transition(opened.id, "planning", "cancelled");
 				throw error;
 			}
 			deps.store.attachIssue(opened.id, issue.number);
+			if (followUp) {
+				deps.store.transition(opened.id, "planning", "filed");
+			}
 			const titles: string[] = [];
 			if (snapshots.length > 0) {
 				try {
@@ -274,14 +321,16 @@ export function proposePlanTool(deps: {
 				});
 			} catch (error) {
 				console.error("failed to record the thread of", issue.url, error);
-				const unlinked =
-					"親 Issue は作りましたが、スレッドとの対応を保存できなかったため、計画の結果をこのスレッドに返せないかもしれません。親 Issue のコメントを見てください";
+				const unlinked = followUp
+					? "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、worker の結果をこのスレッドに返せないかもしれません。親 Issue を見てください"
+					: "親 Issue は作りましたが、スレッドとの対応を保存できなかったため、計画の結果をこのスレッドに返せないかもしれません。親 Issue のコメントを見てください";
 				warning = warning === null ? unlinked : `${warning}。${unlinked}`;
 			}
 			return {
 				filed: true,
-				reply:
-					titles.length === 0
+				reply: followUp
+					? `planner を通さず worker に渡しました: ${issue.url}`
+					: titles.length === 0
 						? `計画しています: ${issue.url}`
 						: `計画しています: ${issue.url}\n判断材料: ${titles.join("、")}`,
 				issue_url: issue.url,
@@ -291,6 +340,49 @@ export function proposePlanTool(deps: {
 			};
 		},
 	};
+}
+
+/**
+ * Refuses a follow-up (see `proposePlanTool`) unless the related requests were weighed, at least one is
+ * followed, no material is given, and every followed request's work is settled on GitHub now.
+ *
+ * @throws {ToolError} Naming what stops it; a followed request that cannot be read stops it too.
+ */
+async function checkFollowUp(
+	deps: Pick<Parameters<typeof proposePlanTool>[0], "github" | "runs" | "repo">,
+	input: {
+		relatedChecked: boolean;
+		related: readonly string[];
+		references: number;
+	},
+): Promise<void> {
+	if (!input.relatedChecked || input.related.length === 0) {
+		throw new ToolError(
+			"planner を通さずに渡せるのは、既存の依頼の続きだけです。続きにする依頼を related_issue_urls で指定してください",
+		);
+	}
+	if (input.references > 0) {
+		throw new ToolError(
+			"資料つきの依頼は planner を通します。planner を通さずに渡すなら資料を外してください",
+		);
+	}
+	for (const url of input.related) {
+		const issueNumber = Number(ISSUE_URL.exec(url)?.[2]);
+		let followed: RelatedRequest;
+		try {
+			followed = await describeRequest(deps, deps.repo, issueNumber);
+		} catch (error) {
+			console.error("failed to read the followed request", url, error);
+			throw new ToolError(
+				`続きにする依頼 ${url} の状態を読めなかったため、起票していません`,
+			);
+		}
+		if (!workSettled(followed)) {
+			throw new ToolError(
+				`続きにする依頼 ${url} にはまだ終わっていない作業があります。planner を通さずに渡せるのは、作業が終わった依頼の続きだけです`,
+			);
+		}
+	}
 }
 
 /** Reads `reference_files` as the model sent it and returns the numbers without duplicates, in order. */

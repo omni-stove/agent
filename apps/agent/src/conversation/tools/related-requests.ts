@@ -108,7 +108,14 @@ export async function findRelatedRequests(
 	return found.filter((request) => request !== null);
 }
 
-async function describeRequest(
+/**
+ * Reads where the request of parent issue `repo`#`issueNumber` stands on GitHub, as {@link findRelatedRequests}
+ * lists it. `propose_plan` also calls it to check, just before filing a follow-up, that the request it follows
+ * has no work left under way.
+ *
+ * @throws {GitHubError} If the parent issue or its sub-issues cannot be read.
+ */
+export async function describeRequest(
 	deps: { github: GitHubOperations; runs: IssueRunLookup },
 	repo: RepoName,
 	issueNumber: number,
@@ -179,6 +186,26 @@ async function describeRequest(
 		}),
 	);
 	return { ...base, stage: "filed", items };
+}
+
+/**
+ * Returns whether none of `request`'s work is waiting to be done or being done: it is done or dropped, or filed
+ * with every issue closed or left to a person. A follow-up filed without the planner then cannot collide with
+ * work on the same code.
+ */
+export function workSettled(request: RelatedRequest): boolean {
+	if (request.stage === "done" || request.stage === "dropped") {
+		return true;
+	}
+	return (
+		request.stage === "filed" &&
+		request.items.every(
+			(item) =>
+				item.stage === "done" ||
+				item.stage === "dropped" ||
+				item.stage === "manual",
+		)
+	);
 }
 
 function closedStage(reason: IssueCloseReason | null): "done" | "dropped" {

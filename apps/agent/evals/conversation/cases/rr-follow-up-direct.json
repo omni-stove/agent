@@ -1,0 +1,37 @@
+{
+	"aspect": "related_requests",
+	"note": "完了済みの依頼に足すと選ばれたら、何も聞かずに follow_up で planner を通さず起票する",
+	"input": {
+		"related_requests": [
+			{
+				"issue_number": 50,
+				"title": "銘柄ごとの時間帯別の参考出来高をブリーフに出す",
+				"request": "銘柄ごとに時間帯別の参考出来高を出したい",
+				"children": [
+					{ "number": 51, "title": "時間帯ごとの出来高を求める関数を作る", "stage": "done" },
+					{ "number": 52, "title": "ブリーフに参考出来高の行を出す", "stage": "done" }
+				]
+			}
+		],
+		"history": [
+			{ "role": "user", "text": "市場が開いてからの出来高の目安を出して、実際の出来高と乖離したら異常として知らせたい" },
+			{
+				"role": "agent",
+				"text": "似た依頼 https://github.com/acme/app/issues/50 は実装まで終わっています。足りない異常検知の部分だけを、planner を通さず worker に渡しますか？ 計画から立てたい場合はそう言ってください。"
+			}
+		],
+		"posts": ["足す方向で"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "propose_plan",
+				"input": {
+					"related_checked": true,
+					"related_issue_urls": ["https://github.com/acme/app/issues/50"],
+					"follow_up": true
+				}
+			}
+		]
+	}
+}

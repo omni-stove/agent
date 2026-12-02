@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1 } from "../../d1.test-helper";
-import { parentIssueBody } from "../../github/parent-issue";
+import { FOLLOW_UP_HEADING, parentIssueBody } from "../../github/parent-issue";
 import { ThreadStore } from "../../questions/store";
 import {
 	alice,
@@ -291,7 +291,11 @@ describe("findRelatedRequests", () => {
 });
 
 describe("propose_plan と似た依頼", () => {
-	function setup(options: { related: number[]; failLookup?: boolean }) {
+	function setup(options: {
+		related: number[];
+		failLookup?: boolean;
+		prepare?: (fake: ReturnType<typeof fakeGitHubOperations>) => void;
+	}) {
 		const fake = fakeGitHubOperations();
 		for (const number of options.related) {
 			fake.issues.set(`${REPO}#${number}`, {
@@ -301,6 +305,7 @@ describe("propose_plan と似た依頼", () => {
 				title: `依頼 ${number}`,
 			});
 		}
+		options.prepare?.(fake);
 		const store = new ThreadStore(threadDatabase());
 		const unused = async (): Promise<never> => {
 			throw new Error("not used in these tests");
@@ -410,5 +415,113 @@ describe("propose_plan と似た依頼", () => {
 			warning: "ほかのスレッドの依頼と重なっていないかを確かめられませんでした",
 		});
 		expect(created()).toHaveLength(1);
+	});
+
+	describe("follow_up", () => {
+		const url = `https://github.com/${REPO}/issues/10`;
+		const THREAD_URL = "https://example.slack.com/archives/C1/p9000";
+
+		/** #10 is open with child #11 in `childState`, as a request whose plan was filed. */
+		function filedWithChild(childState: "open" | "closed") {
+			return (fake: ReturnType<typeof fakeGitHubOperations>) => {
+				fake.issues.set(`${REPO}#10`, {
+					state: "open",
+					closeReason: null,
+					labels: [],
+					title: "参考出来高",
+				});
+				fake.issues.set(`${REPO}#11`, {
+					state: childState,
+					closeReason: childState === "closed" ? "completed" : null,
+					labels: ["implementation"],
+					title: "子 11",
+				});
+				fake.subIssues.set(`${REPO}#10`, [{ repo: REPO, number: 11 }]);
+			};
+		}
+
+		it("続きにする依頼の作業が終わっていれば、planner を通さず implementation を付けて起票済みにする", async () => {
+			const { tool, context, store, created } = setup({
+				related: [],
+				prepare: filedWithChild("closed"),
+			});
+			const output = await tool.run(
+				{
+					title: "出来高の乖離を知らせる",
+					delegate_all: false,
+					related_checked: true,
+					related_issue_urls: [url],
+					follow_up: true,
+				},
+				context,
+			);
+			expect(output).toMatchObject({
+				filed: true,
+				reply: expect.stringContaining("planner を通さず worker に渡しました"),
+			});
+			expect(created()[0]?.input).toMatchObject({
+				labels: ["implementation"],
+				body: parentIssueBody(
+					"通知を減らしたい",
+					THREAD_URL,
+					[url],
+					FOLLOW_UP_HEADING,
+				),
+			});
+			expect(store.latestRequest()?.status).toBe("filed");
+		});
+
+		it("続きにする依頼に終わっていない作業があれば断り、何も起票しない", async () => {
+			const { tool, context, store, created } = setup({
+				related: [],
+				prepare: filedWithChild("open"),
+			});
+			await expect(
+				tool.run(
+					{
+						title: "出来高の乖離を知らせる",
+						delegate_all: false,
+						related_checked: true,
+						related_issue_urls: [url],
+						follow_up: true,
+					},
+					context,
+				),
+			).rejects.toThrow("まだ終わっていない作業があります");
+			expect(created()).toEqual([]);
+			expect(store.latestRequest()).toBeNull();
+		});
+
+		it("続きにする依頼が無いか、資料があれば断る", async () => {
+			const { tool, context, created } = setup({
+				related: [],
+				prepare: filedWithChild("closed"),
+			});
+			await expect(
+				tool.run(
+					{
+						title: "出来高の乖離を知らせる",
+						delegate_all: false,
+						related_checked: true,
+						follow_up: true,
+					},
+					context,
+				),
+			).rejects.toThrow("既存の依頼の続きだけです");
+			await expect(
+				tool.run(
+					{
+						title: "出来高の乖離を知らせる",
+						delegate_all: false,
+						related_checked: true,
+						related_issue_urls: [url],
+						reference_urls: ["https://example.notion.site/page"],
+						follow_up: true,
+					},
+					context,
+				),
+			).rejects.toThrow("資料つきの依頼は planner を通します");
+			expect(created()).toEqual([]);
+		});
 	});
 });
