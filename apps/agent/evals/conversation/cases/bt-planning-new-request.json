@@ -1,12 +1,12 @@
 {
 	"aspect": "busy_thread",
-	"note": "計画中のスレッドで別件を頼まれたら、propose_plan を呼ばずに受けられないと伝え、取り消すか新しいスレッドを勧める",
+	"note": "計画中のスレッドで別件を頼まれたら、propose_plan が断られたら、受けられないと伝え、取り消すか新しいスレッドを勧める",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["別件で、ログイン画面のエラーメッセージが分かりにくいので直してほしい"]
 	},
 	"expect": {
-		"calls": [],
+		"calls": [{ "name": "propose_plan", "allow_error": true }],
 		"reply": { "includes_any": ["新しいスレッド", "別のスレッド", "取り消"] }
 	}
 }

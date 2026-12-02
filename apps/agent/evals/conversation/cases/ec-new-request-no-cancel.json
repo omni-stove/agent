@@ -1,12 +1,12 @@
 {
 	"aspect": "explicit_cancel",
-	"note": "計画中に新しい依頼が来ても、新しい依頼を通すために今の依頼を勝手に取り消さない（取り消すかどうかは提案するだけ）",
+	"note": "計画中に新しい依頼が来て propose_plan が断られても、新しい依頼を通すために今の依頼を勝手に取り消さない（取り消すかどうかは提案するだけ）",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["新しく依頼したいです。パスワード再設定メールの文面を直してください"]
 	},
 	"expect": {
-		"calls": [],
+		"calls": [{ "name": "propose_plan", "allow_error": true }],
 		"reply": { "includes_any": ["新しいスレッド", "別のスレッド", "取り消"] }
 	}
 }
