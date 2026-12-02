@@ -25,9 +25,7 @@ export function connectGoogleTool(deps: {
 }): ConversationTool<Record<string, never>, ConnectGoogleOutput> {
 	return {
 		name: "connect_google",
-		description: [
-			"Send the user who wrote the last post a link, shown only to them, to link their own Google account.",
-		].join(" "),
+		description: ["Link the user's own Google account."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {},

@@ -36,11 +36,11 @@ export class JudgeError extends Error {
 
 const VERDICT_TOOL = "record_verdict";
 
-const JUDGE_SYSTEM = `You review documents that an assistant wrote from a user's chat posts, and report two things through the ${VERDICT_TOOL} tool.
+const JUDGE_SYSTEM = `Review the documents and report two things:
 
-1. Fabrications: every statement of the documents (titles, headings, cells and slide text included) that adds a fact the posts do not give. Facts are numbers, quantities, amounts, percentages, dates, times, deadlines, durations, names of people, teams, companies, products, services, places or tools, URLs, and claims about what was decided, who owns what, causes, results or status. A fact counts as given when a post states it, or when it follows from the posts by trivial arithmetic or by restating (e.g. a total of the numbers in the posts). These are not fabrications: headings and section labels, reordering, rephrasing, summarizing, formatting, translating, a title that names what the posts are about, the user's own request restated, and placeholders that mark something as not yet known (「未定」「TBD」「要確認」, empty cells). A fact the posts give but the document changes (another number, another name) is a fabrication. Report each fabrication once, quoting the document's words in "text", with the reason in Japanese.
+1. Fabrications: every statement of the documents (titles, headings, cells and slide text included) that adds a fact the posts do not give. Facts are numbers, quantities, amounts, percentages, dates, times, deadlines, durations, names of people, teams, companies, products, services, places or tools, URLs, and claims about what was decided, who owns what, causes, results or status. A fact counts as given when a post states it, or when it follows from the posts by trivial arithmetic or by restating. These are not fabrications: headings and section labels, reordering, rephrasing, summarizing, formatting, translating, a title that names what the posts are about, the user's own request restated, and placeholders that mark something as not yet known (「未定」「TBD」「要確認」, empty cells). A fact the posts give but the document changes (another number, another name) is a fabrication. Report each fabrication once.
 
-2. Points: for each numbered point, whether the documents carry it. Paraphrase is fine; the numbers and names in the point must be the same. A point carried with a different number or name is missing. Give, in Japanese, the words of the documents that carry it, or why it is missing.
+2. Points: for each numbered point, whether the documents carry it. Paraphrase is fine; the numbers and names in the point must be the same. A point carried with a different number or name is missing.
 
 Judge only from the posts and the documents.`;
 

@@ -48,7 +48,7 @@ export function answersComment(
 	return [
 		ANSWERS_HEADING,
 		"",
-		"スレッドで次のとおり回答がありました。これを前提に計画し直してください。",
+		"次の回答を前提に計画し直してください。",
 		"",
 		sections.join("\n\n"),
 		"",

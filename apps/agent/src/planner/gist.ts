@@ -4,9 +4,9 @@ import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { ModelTokens } from "../types";
 import type { PlannerResult } from "./types";
 
-const INSTRUCTIONS = `Summarize the plan in the user message for the requester, who reads it in the chat thread to confirm the work will do what they asked. Say what will be built or changed and how. Keep every point that changes what gets built, said by what it does rather than by the names the implementation uses (functions, tables, files, environment variables, API methods); name one only when the request is about that very thing. Leave out why the request was made and what only the person implementing or checking the work needs. Use only what the plan says. Make it as long as the plan needs.
+const INSTRUCTIONS = `Summarize the plan for the requester. Say what will be built or changed and how. Keep every point that changes what gets built, said by what it does rather than by the names the implementation uses (functions, tables, files, environment variables, API methods); name one only when the request is about that very thing. Leave out why the request was made and what only the person implementing or checking the work needs. Use only what the plan says. Make it as long as the plan needs.
 
-The plan's title and the list of its issues are posted around the summary; leave both out. Write in plain Japanese Markdown without headings, and reply with the summary alone, without a preface.`;
+Leave out the plan's title and the list of its issues. Write in plain Japanese Markdown without headings, and reply with the summary alone, without a preface.`;
 
 /** What {@link planGist} returns. */
 export interface PlanGist {

@@ -1258,7 +1258,7 @@ describe("Conversation: 添付ファイル", () => {
 			{
 				name: "propose_plan",
 				error: null,
-				output: { references: ["チャットに添付されたファイル: error.png"] },
+				output: { references: ["error.png"] },
 			},
 		]);
 		expect(calls[0]).toMatchObject({
@@ -1275,7 +1275,7 @@ describe("Conversation: 添付ファイル", () => {
 				.all(),
 		).toEqual([
 			{
-				title: "チャットに添付されたファイル: error.png",
+				title: "error.png",
 				url: shot.url,
 				content_type: "image/png",
 			},

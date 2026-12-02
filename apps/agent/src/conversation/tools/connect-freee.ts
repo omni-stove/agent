@@ -25,9 +25,7 @@ export function connectFreeeTool(deps: {
 }): ConversationTool<Record<string, never>, ConnectFreeeOutput> {
 	return {
 		name: "connect_freee",
-		description: [
-			"Send the user who wrote the last post a link, shown only to them, to link their own freee account.",
-		].join(" "),
+		description: ["Link the user's own freee account."].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {},

@@ -57,9 +57,7 @@ export function readTreeTool(deps: {
 	return {
 		name: "read_tree",
 		description: [
-			"Read how this thread's request is going: its parent issue and child issues, each with its state, labels,",
-			"the planner or issue worker running on it, and the issues it waits for. Answer follow-up questions from",
-			"`issues`.",
+			"Read how this thread's request is going. Answer follow-up questions from `issues`.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
