@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { MessagesClient } from "../conversation/conversation";
-import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { Locale } from "../i18n/locale";
+import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type { MergedPullRequest } from "../types";
 
 const LANGUAGES: Record<Locale, string> = { ja: "Japanese", en: "English" };

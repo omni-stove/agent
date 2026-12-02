@@ -132,9 +132,7 @@ function render(
 			before: beforeCount,
 		},
 		diff,
-		beforeCount === 0
-			? null
-			: Math.round((Math.abs(diff) / beforeCount) * 100),
+		beforeCount === 0 ? null : Math.round((Math.abs(diff) / beforeCount) * 100),
 	);
 	if (newIssues.length === 0) {
 		return `${comparison}\n${words.noNewIssues}`;

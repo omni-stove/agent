@@ -4,10 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatChannel } from "../channels/resolver";
 import type { MessagesClient } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
-import type { Locale } from "../i18n/locale";
 import { listPullRequestsTool } from "../conversation/tools/list-pull-requests";
 import { refixRequest } from "../decisions/github-asks";
 import { readBotComment } from "../github-events/bot-comments";
+import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,

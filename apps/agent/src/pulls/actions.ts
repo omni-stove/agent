@@ -54,9 +54,7 @@ export async function handleRefixAction(
 			await tell(outcome.reason);
 			return true;
 		case "failed":
-			await event.thread.post(
-				words.refixFailed(payload.pull, outcome.reason),
-			);
+			await event.thread.post(words.refixFailed(payload.pull, outcome.reason));
 			return true;
 		case "started":
 			await event.thread.post(

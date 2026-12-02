@@ -472,13 +472,7 @@ export class Reminders {
 				issue: decision.issueNumber,
 				pr: decision.prNumber,
 			},
-			markdown: decisionText(
-				request,
-				decision,
-				waiting,
-				link,
-				this.#locale(),
-			),
+			markdown: decisionText(request, decision, waiting, link, this.#locale()),
 		};
 	}
 }

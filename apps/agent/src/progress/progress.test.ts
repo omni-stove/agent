@@ -977,10 +977,7 @@ describe("英語のスレッドの進捗", () => {
 			text(`Opened a pull request for ${issue10}: ${pull110}`),
 		);
 		expect(
-			desk.receiveResult(
-				child10,
-				ciGateResult({ pr: 110, outcome: "failed" }),
-			),
+			desk.receiveResult(child10, ciGateResult({ pr: 110, outcome: "failed" })),
 		).toEqual(
 			text(
 				[
@@ -1006,9 +1003,7 @@ describe("英語のスレッドの進捗", () => {
 			blocker.state = "closed";
 		}
 		expect(await desk.receiveGitHubEvent(child11, labeled(11))).toEqual(
-			text(
-				`[#11](https://github.com/${repo}/issues/11) can now be worked on.`,
-			),
+			text(`[#11](https://github.com/${repo}/issues/11) can now be worked on.`),
 		);
 	});
 

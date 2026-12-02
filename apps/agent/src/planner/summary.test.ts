@@ -187,9 +187,7 @@ describe("英語の plannerSummary", () => {
 	};
 
 	it("起票された計画を英語の見出しで出す", () => {
-		expect(
-			plannerSummary(webhook({ result: english, filed }), {}, "en"),
-		).toBe(
+		expect(plannerSummary(webhook({ result: english, filed }), {}, "en")).toBe(
 			[
 				"**Move notification settings to a new screen**",
 				"Gather the notification settings on one screen",

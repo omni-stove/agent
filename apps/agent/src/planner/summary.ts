@@ -46,9 +46,7 @@ export function plannerSummary(
 				? [result.goal.trim(), words.doneWhen(result.done_when.trim())]
 				: [options.gist];
 		blocks.push([`**${result.title}**`, ...plan, parent].join("\n"));
-		blocks.push(
-			nextStep(webhook, result, options.delegated === true, locale),
-		);
+		blocks.push(nextStep(webhook, result, options.delegated === true, locale));
 	}
 	if (webhook.truncated_references.length > 0) {
 		blocks.push(
