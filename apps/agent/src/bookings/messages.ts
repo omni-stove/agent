@@ -74,8 +74,7 @@ export const bookingWords = dictionary({
 		nameLine: (name: string) => `氏名: ${name}`,
 		contactLine: (phone: string, email: string) =>
 			`連絡先: ${phone} / ${email}`,
-		requestsLine: (requests: string | null) =>
-			`要望: ${requests ?? "なし"}`,
+		requestsLine: (requests: string | null) => `要望: ${requests ?? "なし"}`,
 		confirmButton: "予約する",
 		abortButton: "やめる",
 		onlyRequesterPresses: (requester: string) =>
@@ -138,7 +137,8 @@ export const bookingWords = dictionary({
 		continueOnPage: (url: string) =>
 			`入力済みの予約ページで続きを操作してください: ${url}`,
 		closedInProgress: "この予約は今、予約サイトで手続きしています",
-		closedReplaced: "空きが変わったため、新しい条件で確かめてから押してください",
+		closedReplaced:
+			"空きが変わったため、新しい条件で確かめてから押してください",
 		closed: "この予約はもう承認を待っていません",
 		notInThread: "この予約はこのスレッドにありません",
 		onlyRequesterDecides: (requester: string) =>
@@ -205,7 +205,8 @@ export const bookingWords = dictionary({
 			timeTo: "時間帯の終わり",
 		},
 		partySizeInvalid: "人数は 1 以上の整数で指定してください",
-		notAStoreUrl: (text: string) => `店の予約ページの URL として読めません: ${text}`,
+		notAStoreUrl: (text: string) =>
+			`店の予約ページの URL として読めません: ${text}`,
 		namedNotInThread: (id: string) => `予約 ${id} はこのスレッドにありません`,
 		/** @param target One of `pickTargets`. */
 		noneOfMine: (target: BookingNoun) =>
@@ -219,7 +220,8 @@ export const bookingWords = dictionary({
 			"予約ページに入力し、送信の手前で止めました。カードの内容でよければ「予約する」を押してください（押せるのは依頼した人だけです）。まだ予約は確定していません",
 		preparedHandedOff: (reason: string, url: string) =>
 			`${reason}。カードのリンクから予約ページで続きを操作してください: ${url}`,
-		prepareFailed: (reason: string) => `予約の準備ができませんでした: ${reason}`,
+		prepareFailed: (reason: string) =>
+			`予約の準備ができませんでした: ${reason}`,
 		emailInvalid: (email: string) => `メールアドレスとして読めません: ${email}`,
 		emailUnknown:
 			"予約に使うメールアドレスが分かりません。メールアドレスを聞くか、「Google と連携して」と頼んでもらってください",
@@ -296,8 +298,7 @@ export const bookingWords = dictionary({
 			payment: "The booking needs card details or payment in advance",
 			login:
 				"This venue takes no guest bookings, so you need to log in to the booking site",
-			phone_only:
-				"This venue does not take bookings online, only by phone",
+			phone_only: "This venue does not take bookings online, only by phone",
 			unsupported_site: "This booking site is not supported yet",
 		},
 		venueLine: (venue: string, url: string) => `Venue: ${venue} ${url}`,
@@ -467,8 +468,7 @@ export const bookingWords = dictionary({
 			`Give the time of the visit with its UTC offset, like 2026-12-24T19:30:00+09:00: ${value}`,
 		startsAtPast: (text: string) =>
 			`The time of the visit, ${text}, has already passed.`,
-		phoneInvalid: (phone: string) =>
-			`Not readable as a phone number: ${phone}`,
+		phoneInvalid: (phone: string) => `Not readable as a phone number: ${phone}`,
 		timeRangeReversed: (from: string, to: string) =>
 			`The start of the time range (${from}) is after its end (${to}).`,
 		unsupportedSite: (host: string) =>
@@ -477,8 +477,7 @@ export const bookingWords = dictionary({
 			"Could not reach the service that operates booking sites, so no free slots were looked up. Please try again later.",
 		searchHandedOff: (reason: string, url: string) =>
 			`Could not look up free slots. ${reason}. Please continue on the booking page: ${url}`,
-		searchFailed: (reason: string) =>
-			`Could not look up free slots: ${reason}`,
+		searchFailed: (reason: string) => `Could not look up free slots: ${reason}`,
 		dateInvalid: (value: string) => `Give the date as YYYY-MM-DD: ${value}`,
 		noSuchDate: (text: string) => `There is no such date as ${text}.`,
 		timeInvalid: (label: string, value: string) =>

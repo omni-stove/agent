@@ -426,7 +426,11 @@ describe("英語のスレッドの予約カードと報告", () => {
 			].join("\n"),
 		);
 		const cancelled = bookingCard(
-			stored({ status: "cancelled", confirmationNumber: "R-1", mail: "matched" }),
+			stored({
+				status: "cancelled",
+				confirmationNumber: "R-1",
+				mail: "matched",
+			}),
 			"en",
 		);
 		expect(cancelled.title).toBe("Booking cancelled");

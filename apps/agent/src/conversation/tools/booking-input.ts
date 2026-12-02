@@ -78,7 +78,10 @@ export function bookingSite(url: URL): ErrandSite | null {
  * Describes a booking in one line for the model and the thread, in `locale`: e.g. 「bk-1: 鮨 さとう
  * 2026-12-24（木）19:30 2名」 or "bk-1: 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people".
  */
-export function describeBooking(booking: BookingRecord, locale: Locale): string {
+export function describeBooking(
+	booking: BookingRecord,
+	locale: Locale,
+): string {
 	const words = bookingWords(locale);
 	return words.describeBooking(
 		booking.bookingId,

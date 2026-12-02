@@ -786,10 +786,7 @@ describe("英語のスレッドの予約の tool", () => {
 		};
 
 		await expect(
-			search.run(
-				{ ...input, time_from: "21:00", time_to: "18:00" },
-				en(env),
-			),
+			search.run({ ...input, time_from: "21:00", time_to: "18:00" }, en(env)),
 		).rejects.toThrow(
 			"The start of the time range (21:00) is after its end (18:00).",
 		);
@@ -799,10 +796,7 @@ describe("英語のスレッドの予約の tool", () => {
 			'Give the start of the time range as HH:MM in 24 hours: "7pm"',
 		);
 		await expect(
-			search.run(
-				{ ...input, store_url: "https://example.com/shop" },
-				en(env),
-			),
+			search.run({ ...input, store_url: "https://example.com/shop" }, en(env)),
 		).rejects.toThrow(
 			"Cannot look up free slots on example.com. TableCheck is the only booking site that can be searched for now.",
 		);

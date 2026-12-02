@@ -168,12 +168,7 @@ function statusParts(booking: BookingRecord, words: BookingWords): CardPart[] {
 		case "awaiting_approval":
 			return [
 				Actions([
-					button(
-						"confirm",
-						words.confirmButton,
-						booking.bookingId,
-						"primary",
-					),
+					button("confirm", words.confirmButton, booking.bookingId, "primary"),
 					button("abort", words.abortButton, booking.bookingId),
 				]),
 				CardText(words.onlyRequesterPresses(requester)),
@@ -194,10 +189,7 @@ function statusParts(booking: BookingRecord, words: BookingWords): CardPart[] {
 			return [
 				CardText(
 					wasBooked(booking)
-						? words.cancelledAfterBooked(
-								requester,
-								booking.confirmationNumber,
-							)
+						? words.cancelledAfterBooked(requester, booking.confirmationNumber)
 						: words.droppedBeforeBooking(requester),
 				),
 			];
