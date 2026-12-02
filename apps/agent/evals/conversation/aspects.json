@@ -65,7 +65,7 @@
 	},
 	"related_requests": {
 		"title": "ほかのスレッドの似た依頼",
-		"rule": "propose_plan が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる"
+		"rule": "propose_plan が related を返したら、重なる依頼が無ければ related_checked で起票し直す。重なる依頼があれば起票せず、その stage（計画中・未着手・実装中・完了・見送り）に合った案内をして利用者に選ばせる。完了した依頼（子 Issue がすべて閉じたものを含む）に足す道を選ばれたら、作り方を聞かずに follow_up で planner を通さず起票する"
 	},
 	"help": {
 		"title": "何ができるかは show_help",

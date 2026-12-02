@@ -35,6 +35,48 @@ export function openParentIssue(
 	});
 }
 
+/** The label that starts the issue worker on a follow-up opened by {@link openFollowUpIssue}. */
+export const FOLLOW_UP_LABEL = "implementation";
+
+/**
+ * Files a follow-up of earlier requests as a parent issue labelled {@link FOLLOW_UP_LABEL}, which starts the
+ * issue worker on it with no planner and no children: a request with no sub-issues whose parent carries a
+ * worker label is what the planner files when it does not split, so the rest of the agent treats it the same.
+ *
+ * @param input As {@link openParentIssue}; `followed` the URLs of the requests it builds on, listed under the
+ *   request with a line telling the worker to build on their plan and work.
+ * @returns The created issue; store its number on the thread's request.
+ * @throws {GitHubError} With a reason that can be posted to the thread.
+ */
+export function openFollowUpIssue(
+	github: GitHubOperations,
+	input: {
+		repo: RepoName;
+		title: string;
+		request: string;
+		threadUrl: string;
+		followed: readonly string[];
+	},
+): Promise<IssueRef> {
+	return github.createIssue({
+		repo: input.repo,
+		title: input.title,
+		body: parentIssueBody(
+			input.request,
+			input.threadUrl,
+			input.followed,
+			FOLLOW_UP_HEADING,
+		),
+		labels: [FOLLOW_UP_LABEL],
+	});
+}
+
+/** The heading {@link openFollowUpIssue} puts over the requests a follow-up builds on. */
+export const FOLLOW_UP_HEADING =
+	"続きの依頼です。planner を通していないので、次の依頼の計画と実装を前提に、足りないところだけを作ってください:";
+
+const RELATED_HEADING = "関連する依頼:";
+
 /**
  * Starts the planner on a parent issue opened with `startPlanner: false`, by adding {@link PLANNING_LABEL}.
  *
@@ -49,17 +91,18 @@ export function startPlanner(
 
 /**
  * Returns the body {@link openParentIssue} gives a parent issue: the request, the related issues under
- * 「関連する依頼」 when there are any, and the thread's link.
+ * `heading` (「関連する依頼:」 unless given) when there are any, and the thread's link.
  */
 export function parentIssueBody(
 	request: string,
 	threadUrl: string,
 	related: readonly string[] = [],
+	heading: string = RELATED_HEADING,
 ): string {
 	const links =
 		related.length === 0
 			? ""
-			: `\n\n関連する依頼:\n${related.map((url) => `- ${url}`).join("\n")}`;
+			: `\n\n${heading}\n${related.map((url) => `- ${url}`).join("\n")}`;
 	return `${request.trim()}${links}\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 }
 
