@@ -238,7 +238,13 @@ async function nameUsers<T>(db: D1Database, input: T): Promise<T> {
 	if (userIds.length === 0) {
 		return input;
 	}
-	const names = await displayNames(db, "teams", userIds);
+	let names: Awaited<ReturnType<typeof displayNames>>;
+	try {
+		names = await displayNames(db, "teams", userIds);
+	} catch (error) {
+		console.warn("reading Teams display names failed", error);
+		return input;
+	}
 	if (names.size === 0) {
 		return input;
 	}
