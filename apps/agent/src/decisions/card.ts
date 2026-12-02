@@ -7,10 +7,11 @@ import {
 	CardText,
 	Divider,
 } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { DecisionRecord } from "../types";
-import { type ResumeAction, resumeAction } from "./github-asks";
+import { resumeAction } from "./github-asks";
+import { decisionWords } from "./messages";
 
 type CardPart =
 	| ReturnType<typeof CardText>
@@ -52,8 +53,9 @@ export type DecisionActionPayload =
  */
 export function decisionCard(
 	decision: DecisionRecord,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = decisionWords(locale);
 	const children: CardPart[] = [
 		CardText(`🤔 ${decision.reason}`),
 		CardLink({ label: targetName(decision), url: targetUrl(decision) }),
@@ -66,16 +68,16 @@ export function decisionCard(
 	}
 	if (decision.answer === null) {
 		children.push(
-			Actions(decisionButtons(decision)),
+			Actions(decisionButtons(decision, locale)),
 			Divider(),
-			CardText("※ 別の案があればスレッドに返信してください"),
+			CardText(words.replyOtherIdea),
 		);
 	} else {
 		children.push(CardText(`✅ ${decisionLine(decision, locale)}`), Divider());
-		children.push(...resumeFooter(decision));
+		children.push(...resumeFooter(decision, locale));
 	}
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
-	return Card({ title: "判断が必要です", children }) as CardElement;
+	return Card({ title: words.cardTitle, children }) as CardElement;
 }
 
 /**
@@ -126,10 +128,7 @@ export function parseDecisionAction(
  * @param locale The language of the words around the answer.
  * @throws If the decision is not decided.
  */
-export function decisionLine(
-	decision: DecisionRecord,
-	locale: Locale = DEFAULT_LOCALE,
-): string {
+export function decisionLine(decision: DecisionRecord, locale: Locale): string {
 	const { answer } = decision;
 	if (answer === null) {
 		throw new Error(`decision ${decision.id} is not decided`);
@@ -139,10 +138,11 @@ export function decisionLine(
 			? (answer.text ?? "")
 			: (decision.options.find((option) => option.id === answer.optionId)
 					?.label ?? answer.optionId);
-	const by = mention(answer.decidedBy);
-	return answer.delegated
-		? `${chosen}（${by}・agent に任せた）`
-		: `${chosen}（${by}）`;
+	return decisionWords(locale).decided(
+		chosen,
+		mention(answer.decidedBy),
+		answer.delegated,
+	);
 }
 
 /** Returns how the decision's PR, or its issue when there is no PR, is named on the card, e.g. 「PR #7」. */
@@ -158,80 +158,45 @@ function targetUrl(decision: DecisionRecord): string {
 		: `https://github.com/${decision.repo}/pull/${decision.prNumber}`;
 }
 
-function resumeFooter(decision: DecisionRecord): CardPart[] {
+function resumeFooter(decision: DecisionRecord, locale: Locale): CardPart[] {
+	const words = decisionWords(locale);
 	const action = resumeAction(decision);
 	switch (decision.resume) {
 		case "resumed":
-			return [CardText(resumedText(decision, action))];
-		case "failed":
 			return [
 				CardText(
-					`決めたことを GitHub に書けなかったか、${ACTION_WORDS[action].object}${ACTION_WORDS[action].failed}。送り直してください`,
+					words.resumed({
+						action,
+						target: targetName(decision),
+						issue: decision.issueNumber,
+						label: decision.resumeLabel,
+					}),
 				),
+			];
+		case "failed":
+			return [
+				CardText(words.resumeFailed(action)),
 				Actions([
 					button(
 						"resend",
-						"送り直す",
+						words.resend,
 						{ kind: "resend", decision: decision.id },
 						"primary",
 					),
 				]),
 			];
 		default:
-			return [
-				CardText(
-					`決めたことを GitHub に書き、${ACTION_WORDS[action].object}${ACTION_WORDS[action].doing}`,
-				),
-			];
+			return [CardText(words.resuming(action))];
 	}
 }
 
-const ACTION_WORDS: Record<
-	ResumeAction,
-	{ object: string; doing: string; failed: string }
-> = {
-	relabel: {
-		object: "worker を",
-		doing: "再開しています",
-		failed: "再開できませんでした",
-	},
-	unlabel: {
-		object: "worker のラベルを",
-		doing: "外しています",
-		failed: "外せませんでした",
-	},
-	close: {
-		object: "Issue を",
-		doing: "閉じています",
-		failed: "閉じられませんでした",
-	},
-	refix: {
-		object: "自動修正を",
-		doing: "やり直させています",
-		failed: "やり直させられませんでした",
-	},
-};
-
-function resumedText(decision: DecisionRecord, action: ResumeAction): string {
-	const target = targetName(decision);
-	switch (action) {
-		case "relabel":
-			return `決めたことを ${target} に書き、worker を再開しました`;
-		case "unlabel":
-			return `決めたことを ${target} に書き、Issue #${decision.issueNumber} から worker のラベル ${decision.resumeLabel} を外しました。手元で続けてください`;
-		case "close":
-			return `決めたことを ${target} に書き、Issue #${decision.issueNumber} を閉じました`;
-		case "refix":
-			return `決めたことを ${target} に書き、自動修正をやり直させました`;
-	}
-}
-
-function decisionButtons(decision: DecisionRecord) {
+function decisionButtons(decision: DecisionRecord, locale: Locale) {
+	const words = decisionWords(locale);
 	const options = decision.options.map((option, index) => {
 		const recommended = option.id === decision.recommended;
 		return button(
 			String(index),
-			recommended ? `${option.label}（推奨）` : option.label,
+			recommended ? words.recommended(option.label) : option.label,
 			{ kind: "option", decision: decision.id, option: option.id },
 			recommended ? "primary" : undefined,
 		);
@@ -241,7 +206,10 @@ function decisionButtons(decision: DecisionRecord) {
 	}
 	return [
 		...options,
-		button("delegate", "任せる", { kind: "delegate", decision: decision.id }),
+		button("delegate", words.delegate, {
+			kind: "delegate",
+			decision: decision.id,
+		}),
 	];
 }
 

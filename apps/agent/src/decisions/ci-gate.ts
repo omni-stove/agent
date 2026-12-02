@@ -1,27 +1,13 @@
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { IssueWorkerResult } from "../results/types";
-import type { DecisionOption, NeedsDecision } from "../types";
+import type { NeedsDecision } from "../types";
+import { decisionWords } from "./messages";
 
 /** The option of a CI Gate decision that hands the PR back to the worker. */
 export const RETRY_OPTION = "retry";
 
 /** The option of a CI Gate decision that takes the PR over by hand; the worker is not started again. */
 export const TAKE_OVER_OPTION = "take-over";
-
-const CI_GATE_OPTIONS: DecisionOption[] = [
-	{
-		id: RETRY_OPTION,
-		label: "再試行する",
-		description:
-			"worker のラベルを付け直して worker をもう一度動かし、PR を直させる",
-	},
-	{
-		id: TAKE_OVER_OPTION,
-		label: "手元で引き取る",
-		description:
-			"worker のラベルを外し、以降は手元で PR を直す（worker は動かさない）",
-	},
-];
 
 /** The worker modes of issue-worker-result.schema.json, which are also issue-worker's default trigger labels. */
 export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
@@ -43,11 +29,15 @@ export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
 export function ciGateDecision(
 	pr: number,
 	resumeLabel: string,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): NeedsDecision {
+	const words = decisionWords(locale);
 	return {
-		reason: `PR #${pr} の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？`,
-		options: CI_GATE_OPTIONS.map((option) => ({ ...option })),
+		reason: words.ciGateReason(pr),
+		options: [
+			{ id: RETRY_OPTION, ...words.retry },
+			{ id: TAKE_OVER_OPTION, ...words.takeOverAfterGiveUp },
+		],
 		resume_label: resumeLabel,
 	};
 }

@@ -26,6 +26,7 @@ import {
 	resumeAction,
 	stuckPullRequestDecision,
 } from "./github-asks";
+import { decisionWords } from "./messages";
 
 /**
  * What came of a workflow result handed to {@link DecisionDesk.ask}.
@@ -185,15 +186,17 @@ export class DecisionDesk {
 		const label =
 			this.#decisions.workerLabel(issue.repo, issue.issueNumber) ??
 			(await this.#workerLabelOnIssue(issue));
+		const words = this.#words();
 		if (event.kind === "worker_no_change") {
 			if (label === null) {
 				return {
 					kind: "rejected",
 					reason: [
-						`#${issue.issueNumber} は、worker が何も変更せずに終わったため PR がありません。worker を起動したラベルが分からないため、閉じるか指示し直すかを聞けません。Issue を確かめてください: https://github.com/${issue.repo}/issues/${issue.issueNumber}`,
-						...(event.message === ""
-							? []
-							: [`worker の説明: ${event.message}`]),
+						words.noChangeWithoutLabel(
+							issue.issueNumber,
+							`https://github.com/${issue.repo}/issues/${issue.issueNumber}`,
+						),
+						...(event.message === "" ? [] : [words.workerNote(event.message)]),
 					].join("\n"),
 				};
 			}
@@ -216,7 +219,11 @@ export class DecisionDesk {
 		if (label === null) {
 			return {
 				kind: "rejected",
-				reason: `PR #${event.prNumber} を CI Gate が直せずに止めましたが、#${issue.issueNumber} で worker を起動したラベルが分からないため、やり直すか手元で引き取るかを聞けません。PR を確かめてください: https://github.com/${issue.repo}/pull/${event.prNumber}`,
+				reason: words.stalledWithoutLabel(
+					event.prNumber,
+					issue.issueNumber,
+					`https://github.com/${issue.repo}/pull/${event.prNumber}`,
+				),
 			};
 		}
 		return this.#record({
@@ -290,7 +297,11 @@ export class DecisionDesk {
 		if (label === null) {
 			return {
 				kind: "rejected",
-				reason: `PR #${result.pr} の自動修正が直りませんでしたが、#${issue.issueNumber} で worker を起動したラベルが分からないため、再試行するか手元で引き取るかを聞けません。PR を確かめてください: https://github.com/${issue.repo}/pull/${result.pr}`,
+				reason: this.#words().autofixGaveUpWithoutLabel(
+					result.pr,
+					issue.issueNumber,
+					`https://github.com/${issue.repo}/pull/${result.pr}`,
+				),
 			};
 		}
 		return this.#record({
@@ -356,7 +367,12 @@ export class DecisionDesk {
 			if (error instanceof DecisionError) {
 				return {
 					kind: "rejected",
-					reason: `#${issue.issueNumber} の ${run.kind} が求めた判断を受け取れませんでした: ${error.message}。run を確かめてください: ${run.url}`,
+					reason: this.#words().askNotAccepted({
+						issue: issue.issueNumber,
+						run: run.kind,
+						error: error.message,
+						url: run.url,
+					}),
 				};
 			}
 			throw error;
@@ -408,7 +424,7 @@ export class DecisionDesk {
 		if (current === null) {
 			return {
 				kind: "rejected",
-				reason: "この判断はこのスレッドにありません",
+				reason: this.#words().decisionNotInThread,
 			};
 		}
 		if (current.answer !== null) {
@@ -474,7 +490,10 @@ export class DecisionDesk {
 		}
 		const current = this.#decisions.find(input.decisionId);
 		if (current === null) {
-			return { kind: "rejected", reason: "この判断はこのスレッドにありません" };
+			return {
+				kind: "rejected",
+				reason: this.#words().decisionNotInThread,
+			};
 		}
 		// Looked up before the claim: a throw after it would leave the decision `resuming` with no way to retry.
 		const decider =
@@ -526,6 +545,10 @@ export class DecisionDesk {
 			}
 			throw error;
 		}
+	}
+
+	#words() {
+		return decisionWords(this.#locale());
 	}
 
 	async #handBack(decision: DecisionRecord): Promise<void> {

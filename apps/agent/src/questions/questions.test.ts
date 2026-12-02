@@ -1,5 +1,6 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser, QuestionAnswer } from "../types";
 import { handleQuestionAction, type QuestionActionEvent } from "./actions";
 import { parseQuestionAction, questionCard } from "./card";
@@ -63,8 +64,16 @@ function buttonLabelled(card: CardElement, label: string, nth = 0) {
 	return button;
 }
 
-/** Presses `button` as `user` through the Chat SDK handler, and records what it did to the thread. */
-async function press(desk: QuestionDesk, button: CardButton, user: ChatUser) {
+/**
+ * Presses `button` as `user` through the Chat SDK handler in a thread of `locale`, and records what it did to
+ * the thread.
+ */
+async function press(
+	desk: QuestionDesk,
+	button: CardButton,
+	user: ChatUser,
+	locale: Locale = "ja",
+) {
 	const edits: CardElement[] = [];
 	const ephemerals: string[] = [];
 	const posts: string[] = [];
@@ -89,8 +98,10 @@ async function press(desk: QuestionDesk, button: CardButton, user: ChatUser) {
 			},
 		},
 	};
-	const handled = await handleQuestionAction(event, (payload, presser) =>
-		desk.press(payload, presser),
+	const handled = await handleQuestionAction(
+		event,
+		(payload, presser) => desk.press(payload, presser),
+		locale,
 	);
 	return { handled, edits, ephemerals, posts, card: edits.at(-1) };
 }
@@ -102,7 +113,7 @@ function methods(calls: { method: string }[]) {
 describe("質問カード", () => {
 	it("質問2つの計画から、選択肢・任せる・残りは全部任せるのボタン付きのカードができる", async () => {
 		const { asked } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"置き換える（推奨）",
 			"並べて残す",
@@ -119,7 +130,7 @@ describe("質問カード", () => {
 
 	it("ボタンの値に質問 ID と選択肢 ID が入る", async () => {
 		const { asked, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		const keep = buttonLabelled(card, "並べて残す");
 		expect(parseQuestionAction(keep.id, keep.value)).toEqual({
 			kind: "option",
@@ -154,7 +165,7 @@ describe("ボタンでの回答", () => {
 		const first = await press(
 			desk,
 			buttonLabelled(
-				questionCard(asked.request, asked.questions),
+				questionCard(asked.request, asked.questions, "ja"),
 				"並べて残す",
 			),
 			alice,
@@ -203,7 +214,7 @@ describe("ボタンでの回答", () => {
 
 	it("「任せる」は推奨案を選んだ扱いにし、agent に任せたと残す", async () => {
 		const { desk, asked, store, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		const { card: redrawn } = await press(
 			desk,
 			buttonLabelled(card, "任せる", 0),
@@ -226,7 +237,7 @@ describe("ボタンでの回答", () => {
 		const { card } = await press(
 			desk,
 			buttonLabelled(
-				questionCard(asked.request, asked.questions),
+				questionCard(asked.request, asked.questions, "ja"),
 				"並べて残す",
 			),
 			alice,
@@ -253,7 +264,7 @@ describe("ボタンでの回答", () => {
 
 	it("最初に「残りは全部任せる」を押すと、全部が推奨案になる", async () => {
 		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		await press(desk, buttonLabelled(card, "残りは全部任せる"), alice);
 		const chosen = store
 			.list(requestId)
@@ -266,7 +277,7 @@ describe("ボタンでの回答", () => {
 
 	it("未登録の人のボタンは記録されず、本人にだけ伝える", async () => {
 		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		const result = await press(
 			desk,
 			buttonLabelled(card, "残りは全部任せる"),
@@ -282,7 +293,7 @@ describe("ボタンでの回答", () => {
 
 	it("同時に押された最後の回答でも、コメントは1回だけ", async () => {
 		const { desk, asked, calls } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		await press(desk, buttonLabelled(card, "並べて残す"), alice);
 		await Promise.all([
 			press(desk, buttonLabelled(card, "メール"), alice),
@@ -295,7 +306,7 @@ describe("ボタンでの回答", () => {
 
 	it("計画し直しの後に古いカードのボタンを押しても記録しない", async () => {
 		const { desk, asked, calls, store, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		await press(desk, buttonLabelled(card, "残りは全部任せる"), alice);
 		const before = store.list(requestId);
 		const stale = await press(desk, buttonLabelled(card, "並べて残す"), bob);
@@ -312,7 +323,7 @@ describe("ボタンでの回答", () => {
 		const { desk, asked, calls, failComment, store, requestId } =
 			await deskWithQuestions();
 		failComment.push(forbidden());
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		const failed = await press(
 			desk,
 			buttonLabelled(card, "残りは全部任せる"),
@@ -341,7 +352,7 @@ describe("ボタンでの回答", () => {
 
 	it("無くなった質問のボタンは本人にだけ理由を伝える", async () => {
 		const { desk, asked, store, requestId } = await deskWithQuestions();
-		const card = questionCard(asked.request, asked.questions);
+		const card = questionCard(asked.request, asked.questions, "ja");
 		store.record(requestId, []);
 		const result = await press(desk, buttonLabelled(card, "並べて残す"), alice);
 		expect(result.ephemerals).toEqual([
@@ -493,5 +504,116 @@ describe("自由入力の回答", () => {
 			});
 		}
 		expect(store.list(requestId).map((q) => q.answer)).toEqual([null, null]);
+	});
+});
+
+describe("英語のスレッド", () => {
+	it("カードの文言とボタンを英語で出し、planner の質問と選択肢はそのまま出す", async () => {
+		const { asked } = await deskWithQuestions("en");
+		const card = questionCard(asked.request, asked.questions, "en");
+		expect(card).toMatchObject({ title: "Some points are still open" });
+		expect(buttons(card).map((button) => button.label)).toEqual([
+			"置き換える (recommended)",
+			"並べて残す",
+			"Let the agent decide",
+			"メール",
+			"Slack (recommended)",
+			"Let the agent decide",
+			"Let the agent decide the rest",
+		]);
+		expect(texts(card)).toContain("❓ 既存の通知設定画面はどうしますか？");
+		expect(texts(card)).toContain("Have another idea? Reply in this thread");
+	});
+
+	it("ボタンの ID と値は日本語のスレッドと同じ", async () => {
+		const { asked } = await deskWithQuestions("en");
+		const strip = (card: CardElement) =>
+			buttons(card).map(({ id, value }) => ({ id, value }));
+		expect(strip(questionCard(asked.request, asked.questions, "en"))).toEqual(
+			strip(questionCard(asked.request, asked.questions, "ja")),
+		);
+	});
+
+	it("回答した人と任せたことを英語で書き、押した人への知らせも英語にする", async () => {
+		const { desk, asked } = await deskWithQuestions("en");
+		const card = questionCard(asked.request, asked.questions, "en");
+		const delegated = await press(
+			desk,
+			buttonLabelled(card, "Let the agent decide", 0),
+			alice,
+			"en",
+		);
+		expect(delegated.card && texts(delegated.card)).toContain(
+			"✅ 置き換える (<@U1>, left to the agent)",
+		);
+		const unregistered = await press(
+			desk,
+			buttonLabelled(card, "メール"),
+			mallory,
+			"en",
+		);
+		expect(unregistered.ephemerals).toEqual([
+			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
+		]);
+		const last = await press(desk, buttonLabelled(card, "メール"), bob, "en");
+		expect(last.card && texts(last.card)).toContain("✅ メール (<@U2>)");
+		expect(last.card && texts(last.card)).toContain(
+			"Posted the answers to the parent issue and re-planning",
+		);
+		const stale = await press(
+			desk,
+			buttonLabelled(card, "並べて残す"),
+			alice,
+			"en",
+		);
+		expect(stale.ephemerals).toEqual(["This request no longer takes answers"]);
+	});
+
+	it("親 Issue に書けなければ、送り直しを英語で促す", async () => {
+		const { desk, asked, failComment } = await deskWithQuestions("en");
+		failComment.push(forbidden());
+		const failed = await press(
+			desk,
+			buttonLabelled(
+				questionCard(asked.request, asked.questions, "en"),
+				"Let the agent decide the rest",
+			),
+			alice,
+			"en",
+		);
+		if (failed.card === undefined) {
+			throw new Error("the card was not redrawn");
+		}
+		expect(texts(failed.card)).toContain(
+			"All questions are answered, but the answers couldn't be posted to the parent issue. Please resend them",
+		);
+		expect(buttons(failed.card).map((button) => button.label)).toEqual([
+			"Resend",
+		]);
+	});
+
+	it("記録できない回答の理由を英語で返す", async () => {
+		const { desk, requestId } = await deskWithQuestions("en");
+		const reasons: string[] = [];
+		for (const [questionId, answer] of [
+			["color", { kind: "delegated" }],
+			["screen", { kind: "option", optionId: "remove" }],
+			["screen", { kind: "text", text: " " }],
+		] as const) {
+			const outcome = await desk.answerWaiting({
+				questionId,
+				answer,
+				user: alice,
+			});
+			reasons.push(outcome.kind === "rejected" ? outcome.reason : outcome.kind);
+		}
+		expect(reasons).toEqual([
+			"Question color isn't in this request. Re-planning may have dropped it",
+			"Question screen has no option remove (options: replace, keep)",
+			"The free-form answer is empty",
+		]);
+		await expect(desk.ask(requestId, [])).rejects.toThrow(
+			"The planner's result has no open points",
+		);
 	});
 });

@@ -7,8 +7,9 @@ import {
 	Divider,
 } from "chat";
 import { chatPlatform } from "../chat/platforms";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser, QuestionRecord, RequestRecord } from "../types";
+import { questionWords } from "./messages";
 
 type CardPart =
 	| ReturnType<typeof CardText>
@@ -50,8 +51,9 @@ export type QuestionActionPayload =
 export function questionCard(
 	request: RequestRecord,
 	questions: readonly QuestionRecord[],
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
+	const words = questionWords(locale);
 	const children: CardPart[] = [];
 	const accepting = request.status === "waiting";
 	for (const [index, question] of questions.entries()) {
@@ -68,18 +70,20 @@ export function questionCard(
 		if (question.answer !== null) {
 			children.push(CardText(`✅ ${answerLine(question, locale)}`));
 		} else if (accepting) {
-			children.push(Actions(questionButtons(request.id, index, question)));
+			children.push(
+				Actions(questionButtons(request.id, index, question, locale)),
+			);
 		}
 	}
 	const unanswered = questions.filter((question) => question.answer === null);
 	children.push(Divider());
 	if (!accepting) {
-		children.push(CardText(closedNote(request)));
+		children.push(CardText(words.closedNote(request.status)));
 	} else if (unanswered.length > 0) {
 		children.push(
-			CardText("※ 別の案があればスレッドに返信してください"),
+			CardText(words.replyOtherIdea),
 			Actions([
-				button("rest", "残りは全部任せる", {
+				button("rest", words.delegateRest, {
 					kind: "delegate_rest",
 					request: request.id,
 				}),
@@ -87,13 +91,11 @@ export function questionCard(
 		);
 	} else {
 		children.push(
-			CardText(
-				"回答はそろいましたが、親 Issue に書けませんでした。送り直してください",
-			),
+			CardText(words.answersNotPosted),
 			Actions([
 				button(
 					"resend",
-					"送り直す",
+					words.resend,
 					{ kind: "resend", request: request.id },
 					"primary",
 				),
@@ -101,7 +103,7 @@ export function questionCard(
 		);
 	}
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
-	return Card({ title: "未決の点があります", children }) as CardElement;
+	return Card({ title: words.cardTitle, children }) as CardElement;
 }
 
 /**
@@ -171,10 +173,7 @@ export function mention(user: ChatUser): string {
  * @param locale The language of the words around the answer.
  * @throws If the question is unanswered.
  */
-export function answerLine(
-	question: QuestionRecord,
-	locale: Locale = DEFAULT_LOCALE,
-): string {
+export function answerLine(question: QuestionRecord, locale: Locale): string {
 	const { answer } = question;
 	if (answer === null) {
 		throw new Error(`question ${question.questionId} is not answered`);
@@ -184,22 +183,25 @@ export function answerLine(
 			? (answer.text ?? "")
 			: (question.options.find((option) => option.id === answer.optionId)
 					?.label ?? answer.optionId);
-	const by = mention(answer.answeredBy);
-	return answer.delegated
-		? `${chosen}（${by}・agent に任せた）`
-		: `${chosen}（${by}）`;
+	return questionWords(locale).answered(
+		chosen,
+		mention(answer.answeredBy),
+		answer.delegated,
+	);
 }
 
 function questionButtons(
 	requestId: number,
 	index: number,
 	question: QuestionRecord,
+	locale: Locale,
 ) {
+	const words = questionWords(locale);
 	const options = question.options.map((option, optionIndex) => {
 		const recommended = option.id === question.recommended;
 		return button(
 			`${index}:${optionIndex}`,
-			recommended ? `${option.label}（推奨）` : option.label,
+			recommended ? words.recommended(option.label) : option.label,
 			{
 				kind: "option",
 				request: requestId,
@@ -211,7 +213,7 @@ function questionButtons(
 	});
 	return [
 		...options,
-		button(`${index}:delegate`, "任せる", {
+		button(`${index}:delegate`, words.delegate, {
 			kind: "delegate",
 			request: requestId,
 			question: question.questionId,
@@ -232,15 +234,4 @@ function button(
 		value: JSON.stringify(payload),
 		...(style === undefined ? {} : { style }),
 	});
-}
-
-function closedNote(request: RequestRecord): string {
-	switch (request.status) {
-		case "cancelled":
-			return "この依頼は取り消されました";
-		case "filed":
-			return "回答をもとに起票しました";
-		default:
-			return "回答を親 Issue に書き、計画し直しています";
-	}
 }

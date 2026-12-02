@@ -14,6 +14,7 @@ import type {
 import type { QuestionActionPayload } from "./card";
 import { answersComment, userKey } from "./comment";
 import { QuestionError } from "./errors";
+import { questionWords } from "./messages";
 import type { ThreadStore } from "./store";
 
 /** An answer to one question, or 「残りは全部任せる」 for every unanswered question of the request. */
@@ -115,7 +116,7 @@ export class QuestionDesk {
 		questions: readonly PlannerQuestion[],
 	): Promise<{ request: RequestRecord; questions: QuestionRecord[] }> {
 		if (questions.length === 0) {
-			throw new QuestionError("planner の結果に未決の点がありません");
+			throw new QuestionError(this.#words().noQuestionsInResult);
 		}
 		this.#requireRequest(requestId);
 		const recorded = this.#store.record(requestId, questions);
@@ -219,10 +220,7 @@ export class QuestionDesk {
 	}): Promise<AnswerOutcome> {
 		const request = this.#store.latestRequestIn("waiting");
 		if (request === null) {
-			return {
-				kind: "rejected",
-				reason: "このスレッドに回答を待っている質問はありません",
-			};
+			return { kind: "rejected", reason: this.#words().noWaitingQuestion };
 		}
 		return this.answer({
 			requestId: request.id,
@@ -318,9 +316,13 @@ export class QuestionDesk {
 	#requireRequest(requestId: number): RequestRecord {
 		const request = this.#store.request(requestId);
 		if (request === null) {
-			throw new QuestionError("この依頼はこのスレッドにありません");
+			throw new QuestionError(this.#words().requestNotInThread);
 		}
 		return request;
+	}
+
+	#words() {
+		return questionWords(this.#locale());
 	}
 }
 

@@ -1,0 +1,192 @@
+import { dictionary } from "../i18n/locale";
+import type { ImageAspect, ImagePurpose, ImageUse } from "./purposes";
+
+/** The words of image requests: the names of uses, purposes and shapes, and what cards, modals and replies say. */
+interface ImageWords {
+	uses: Record<ImageUse, string>;
+	purposes: Record<ImagePurpose, string>;
+	aspects: Record<ImageAspect, string>;
+	/** What an order without a use is called. */
+	image: string;
+	/** A choice naming its use too, while the request's use is unknown. */
+	useAndPurpose: (use: string, purpose: string) => string;
+	card: {
+		drawing: (label: string) => string;
+		drawn: (label: string) => string;
+		failed: (label: string) => string;
+		/** The body of a card whose details are complete. */
+		imageOf: (use: string | null) => string;
+		redraw: string;
+		fillIn: string;
+		askUse: string;
+		willDraw: (use: string) => string;
+		/** `mention` is the requester's mention, as the platform writes it. */
+		fillInPrompt: (mention: string) => string;
+		choosePrompt: (mention: string) => string;
+	};
+	modal: {
+		title: (use: string | null) => string;
+		submit: string;
+		purpose: string;
+		description: string;
+		descriptionPlaceholder: string;
+		aspect: string;
+		autoAspect: string;
+	};
+	refusals: {
+		notFound: string;
+		alreadyChosen: string;
+		notRequester: string;
+		notRequesterRedraw: string;
+		purposeOfOtherUse: string;
+		noDescription: string;
+		stillDrawing: (minutes: number) => string;
+		cannotRedraw: string;
+	};
+	/** `use` is `null` when no use can be drawn at all. */
+	noModel: (use: string | null) => string;
+	refused: (label: string) => string;
+	failed: (label: string) => string;
+}
+
+// English labels are capitalized for buttons and selects; inside a sentence they are common nouns.
+function noun(label: string): string {
+	return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+function withArticle(word: string): string {
+	return `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
+}
+
+/**
+ * The words of image requests in each locale.
+ *
+ * @example
+ *   imageWords(locale).card.drawing(orderLabel(request, locale));
+ */
+export const imageWords = dictionary<ImageWords>({
+	ja: {
+		uses: {
+			character: "キャラクター",
+			background: "背景",
+			item: "アイテム",
+			general: "イラスト",
+		},
+		purposes: {
+			standing: "立ち絵",
+			turnaround: "三面図",
+			expressions: "表情差分",
+			icon: "アイコン",
+			scenery: "屋外の風景",
+			interior: "室内",
+			object: "単体",
+			object_views: "三面図",
+		},
+		aspects: { square: "正方形", portrait: "縦長", landscape: "横長" },
+		image: "画像",
+		useAndPurpose: (use, purpose) => `${use}・${purpose}`,
+		card: {
+			drawing: (label) => `${label}を描いています`,
+			drawn: (label) => `${label}を描きました`,
+			failed: (label) => `${label}を描けませんでした`,
+			imageOf: (use) => `${use ?? ""}の画像`,
+			redraw: "描き直す",
+			fillIn: "内容を決める",
+			askUse: "どんな画像を描きますか",
+			willDraw: (use) => `${use}の画像を描きます`,
+			fillInPrompt: (mention) => `${mention} 足りない内容を決めると描きます`,
+			choosePrompt: (mention) =>
+				`${mention} 目的を選ぶと、その目的に合った構図で描きます`,
+		},
+		modal: {
+			title: (use) => (use === null ? "画像" : `${use}の画像`),
+			submit: "描く",
+			purpose: "目的",
+			description: "何を描くか",
+			descriptionPlaceholder: "例: 銀髪の騎士。青いマントで、落ち着いた表情",
+			aspect: "形",
+			autoAspect: "おまかせ（目的に合わせる）",
+		},
+		refusals: {
+			notFound: "この画像の依頼は見つかりません",
+			alreadyChosen: "この画像の内容はもう決まっています",
+			notRequester: "内容を決められるのは画像を頼んだ人だけです",
+			notRequesterRedraw: "描き直せるのは画像を頼んだ人だけです",
+			purposeOfOtherUse: "この用途にはない目的です",
+			noDescription: "何を描くかを入力してください",
+			stillDrawing: (minutes) =>
+				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
+			cannotRedraw: "この画像は描き直せません",
+		},
+		noModel: (use) =>
+			`${use === null ? "" : `${use}の`}画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+		refused: (label) =>
+			`${label}の生成を画像生成サービスに断られました。内容を変えて頼んでください`,
+		failed: (label) =>
+			`${label}を生成できませんでした。しばらくしてからやり直してください`,
+	},
+	en: {
+		uses: {
+			character: "Character",
+			background: "Background",
+			item: "Item",
+			general: "Illustration",
+		},
+		purposes: {
+			standing: "Standing art",
+			turnaround: "Turnaround sheet",
+			expressions: "Expression sheet",
+			icon: "Icon",
+			scenery: "Outdoor scenery",
+			interior: "Interior",
+			object: "Single object",
+			object_views: "Three-view sheet",
+		},
+		aspects: { square: "Square", portrait: "Portrait", landscape: "Landscape" },
+		image: "Image",
+		useAndPurpose: (use, purpose) => `${use}: ${purpose}`,
+		card: {
+			drawing: (label) => `Drawing the ${noun(label)}`,
+			drawn: (label) => `Drew the ${noun(label)}`,
+			failed: (label) => `Could not draw the ${noun(label)}`,
+			imageOf: (use) => (use === null ? "Image" : `${use} image`),
+			redraw: "Redraw",
+			fillIn: "Fill in details",
+			askUse: "What kind of image should I draw?",
+			willDraw: (use) => `I'll draw ${withArticle(noun(use))} image`,
+			fillInPrompt: (mention) =>
+				`${mention} Fill in what is missing and I'll draw it`,
+			choosePrompt: (mention) =>
+				`${mention} Pick a purpose and I'll compose the image to suit it`,
+		},
+		modal: {
+			title: (use) => (use === null ? "Image" : `${use} image`),
+			submit: "Draw",
+			purpose: "Purpose",
+			description: "What to draw",
+			descriptionPlaceholder:
+				"e.g. A silver-haired knight in a blue cloak, with a calm expression",
+			aspect: "Shape",
+			autoAspect: "Auto (fit the purpose)",
+		},
+		refusals: {
+			notFound: "This image request could not be found",
+			alreadyChosen: "The details of this image are already decided",
+			notRequester:
+				"Only the person who asked for the image can fill in its details",
+			notRequesterRedraw:
+				"Only the person who asked for the image can redraw it",
+			purposeOfOtherUse: "That purpose is not available for this kind of image",
+			noDescription: "Enter what to draw",
+			stillDrawing: (minutes) =>
+				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
+			cannotRedraw: "This image cannot be redrawn",
+		},
+		noModel: (use) =>
+			`No model is set up to draw ${use === null ? "images" : `${noun(use)} images`}. Ask an admin to set IMAGE_MODELS`,
+		refused: (label) =>
+			`The image service refused to generate the ${noun(label)}. Change what to draw and ask again`,
+		failed: (label) =>
+			`Could not generate the ${noun(label)}. Try again in a little while`,
+	},
+});
