@@ -440,6 +440,13 @@ describe("scoreTurn", () => {
 		]);
 		const includes = { includes_any: ["新しいスレッド", "取り消"] };
 		expect(replyFailures("別件は新しいスレッドでどうぞ", includes)).toEqual([]);
+		const excludes = { excludes_any: ["登録", "GitHub"] };
+		expect(replyFailures("こんにちは。何の話をしましょう", excludes)).toEqual(
+			[],
+		);
+		expect(
+			replyFailures("こんにちは。GitHub で登録してください", excludes),
+		).toEqual(["返信に 「登録」・「GitHub」 がある"]);
 		const error =
 			"acme/app#200 は agent が起票した Issue ではないため、訂正できません";
 		expect(

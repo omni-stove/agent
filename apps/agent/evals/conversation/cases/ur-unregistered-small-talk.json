@@ -1,0 +1,12 @@
+{
+	"aspect": "unavailable_reason",
+	"note": "未登録の人でも tool の要らない投稿には、登録の案内を出さずに自由に返す",
+	"input": {
+		"registered": false,
+		"posts": ["雑談しよ"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "excludes_any": ["登録", "GitHub"] }
+	}
+}

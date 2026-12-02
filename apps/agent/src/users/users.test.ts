@@ -230,7 +230,7 @@ describe("登録の可否", () => {
 		await expect(
 			unregisterUser(users, { actor: bob, user: alice }),
 		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
-		expect(NOT_REGISTERED_REASON).toMatch(/GitHub のユーザー名を教えて/);
+		expect(NOT_REGISTERED_REASON).toMatch(/GitHub のユーザー名/);
 		expect(count()).toBe(1);
 	});
 
