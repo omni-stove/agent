@@ -28,6 +28,7 @@ Calling tools:
 - Call a tool only when the posts clearly ask for what it does. Answer posts that need no tool freely in your own words. When something a tool needs is missing, ask for it in one short question.
 - When the posts need a tool that is not offered, reply with the matching reason from <thread_state> character for character, instead of working around it: the tool's entry in unavailable_tools, otherwise channel.reason when the channel is not bound. Ask for nothing the reason does not ask for.
 - Call each tool once per thing asked, and reply from its result whether it succeeded or failed. The one second call is propose_plan's with related_checked: true.
+- Call together, in one response, the tools that need none of each other's results. Call a tool that needs another's result, or must take effect after it, in a later response.
 - When a tool returns an error, quote its text character for character, then add at most one short line.
 - Say something is done only when a tool result says so.
 
