@@ -3,19 +3,50 @@ import { parseDisabledTools, toolsOf } from "./tool-groups";
 
 describe("parseDisabledTools", () => {
 	it("未設定や空なら何も無効にしない", () => {
-		expect(parseDisabledTools(undefined)).toEqual({
+		expect(parseDisabledTools(undefined, "slack")).toEqual({
 			groups: new Set(),
 			unknown: [],
 		});
-		expect(parseDisabledTools("")).toEqual({ groups: new Set(), unknown: [] });
+		expect(parseDisabledTools("", "slack")).toEqual({
+			groups: new Set(),
+			unknown: [],
+		});
 	});
 
 	it("カンマ区切りのグループを前後の空白と空の項目を除いて読み、グループでない名前は unknown に分ける", () => {
 		expect(
-			parseDisabledTools(" bookings, ,hotels,search_hotels,toString"),
+			parseDisabledTools(" bookings, ,hotels,search_hotels,toString", "slack"),
 		).toEqual({
 			groups: new Set(["bookings", "hotels"]),
 			unknown: ["search_hotels", "toString"],
+		});
+	});
+
+	it("プラットフォームを付けた項目はそのプラットフォームでだけ無効にし、付けない項目はどこでも無効にする", () => {
+		const value = "expenses, discord:bookings, slack : hotels";
+		expect(parseDisabledTools(value, "discord")).toEqual({
+			groups: new Set(["expenses", "bookings"]),
+			unknown: [],
+		});
+		expect(parseDisabledTools(value, "slack")).toEqual({
+			groups: new Set(["expenses", "hotels"]),
+			unknown: [],
+		});
+	});
+
+	it("プラットフォームが分からないスレッドでは、プラットフォームを付けない項目だけを読む", () => {
+		expect(parseDisabledTools("expenses,discord:bookings", null)).toEqual({
+			groups: new Set(["expenses"]),
+			unknown: [],
+		});
+	});
+
+	it("知らないプラットフォームや知らないグループを付けた項目は、どのプラットフォームでも unknown に分ける", () => {
+		expect(
+			parseDisabledTools("line:bookings,slack:search_hotels,:hotels", "slack"),
+		).toEqual({
+			groups: new Set(),
+			unknown: ["line:bookings", "slack:search_hotels", ":hotels"],
 		});
 	});
 });
