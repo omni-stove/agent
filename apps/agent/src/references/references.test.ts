@@ -382,7 +382,10 @@ describe("referenceReaderFor", () => {
 		}) as unknown as Env;
 
 	it("Slack・Notion・Google・Figma・Sentry 以外のリンクは、読めるものを挙げて断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable, locale: ja });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read("https://www.example.com/specs/payments", alice),
@@ -392,7 +395,10 @@ describe("referenceReaderFor", () => {
 	});
 
 	it("Figma と Sentry のリンクはそれぞれの reader に振り分け、token が無ければ設定が無いとして断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable, locale: ja });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read(
@@ -427,7 +433,10 @@ describe("referenceReaderFor", () => {
 	});
 
 	it("Notion と Google の secret が無ければ、それぞれのリンクを設定が無いとして断る", async () => {
-		const reader = referenceReaderFor(envWith(), { fetch: unreachable, locale: ja });
+		const reader = referenceReaderFor(envWith(), {
+			fetch: unreachable,
+			locale: ja,
+		});
 
 		await expect(
 			reader.read(

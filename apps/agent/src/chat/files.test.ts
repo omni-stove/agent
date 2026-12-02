@@ -330,10 +330,7 @@ describe("英語のスレッドのファイル", () => {
 			).download(FILE, IMAGES),
 		);
 		const down = await failure(
-			slack(() => new Response("oops", { status: 503 })).download(
-				FILE,
-				IMAGES,
-			),
+			slack(() => new Response("oops", { status: 503 })).download(FILE, IMAGES),
 		);
 		const attachment: ThreadFile = {
 			name: "receipt.png",

@@ -13,10 +13,7 @@ type Handler = (url: URL) => unknown;
  * A Drive and Sheets API that answers each `<host><path>` with its handler and records the requests. Alice
  * has linked a Google account with the token `ya29.alice`; Bob has not.
  */
-function fakeGoogle(
-	handlers: Record<string, Handler>,
-	locale: Locale = "ja",
-) {
+function fakeGoogle(handlers: Record<string, Handler>, locale: Locale = "ja") {
 	const calls: URL[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));

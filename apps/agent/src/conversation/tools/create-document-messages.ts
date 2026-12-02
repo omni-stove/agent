@@ -17,7 +17,8 @@ export const createNotionPageWords = dictionary({
 			`Notion にページを作りました: ${title}\n${url}`,
 	},
 	en: {
-		emptyParent: "The link to the Notion page or database to create under is empty",
+		emptyParent:
+			"The link to the Notion page or database to create under is empty",
 		emptyTitle: "The page title is empty",
 		created: (title: string, url: string) =>
 			`Created a Notion page: ${title}\n${url}`,
@@ -47,8 +48,7 @@ export const createGoogleFileWords = dictionary({
 		emptyName: "ファイルの名前が空です",
 		emptyDocument: "ドキュメントの中身が空です",
 		noSheets: "スプレッドシートのシートが 1 つもありません",
-		emptySheetName: (number: number) =>
-			`${number} 枚目のシートの名前が空です`,
+		emptySheetName: (number: number) => `${number} 枚目のシートの名前が空です`,
 		duplicateSheet: (name: string) =>
 			`シートの名前「${name}」が重なっています。シートごとに別の名前にしてください`,
 		rowsNotArray: (name: string) => `シート「${name}」の行が配列ではありません`,

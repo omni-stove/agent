@@ -248,11 +248,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			token,
 			JSON.stringify({ title: input.title }),
 		);
-		const id = requireId(
-			created.presentationId,
-			"Slides API",
-			this.#words(),
-		);
+		const id = requireId(created.presentationId, "Slides API", this.#words());
 		const document = {
 			title: created.title ?? input.title,
 			url: `https://docs.google.com/presentation/d/${encodeURIComponent(id)}/edit`,

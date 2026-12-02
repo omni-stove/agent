@@ -371,9 +371,7 @@ describe("NotionReferenceReader", () => {
 				"The Notion API didn't respond (503). Try again in a while",
 			),
 		);
-		expect(() =>
-			parseNotionUrl("https://www.notion.so/acme", "en"),
-		).toThrow(
+		expect(() => parseNotionUrl("https://www.notion.so/acme", "en")).toThrow(
 			new ReferenceReadError(
 				'Pass the link to a Notion page (the one "Copy link" on the page gives)',
 			),

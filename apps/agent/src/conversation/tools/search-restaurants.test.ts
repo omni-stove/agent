@@ -167,7 +167,9 @@ describe("search_restaurants", () => {
 				env.context(alice, "en"),
 			),
 		).rejects.toThrow(
-			new ToolError("Give the radius as one of 300, 500, 1000, 2000, or 3000 m"),
+			new ToolError(
+				"Give the radius as one of 300, 500, 1000, 2000, or 3000 m",
+			),
 		);
 	});
 

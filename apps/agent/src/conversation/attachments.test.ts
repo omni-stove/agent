@@ -249,6 +249,8 @@ describe("attachmentSnapshot", () => {
 		);
 		await expect(
 			attachmentSnapshot(files, [file("a.png"), file("b.png")], 3, "en"),
-		).rejects.toThrow(new ToolError("There is no file 3. 2 files are attached"));
+		).rejects.toThrow(
+			new ToolError("There is no file 3. 2 files are attached"),
+		);
 	});
 });

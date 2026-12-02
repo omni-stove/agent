@@ -147,9 +147,7 @@ export class GoogleReferenceReader implements SourceReader {
 				throw new ReferenceReadError(words.google.shortcut);
 		}
 		if (file.mimeType.startsWith(GOOGLE_APPS_PREFIX)) {
-			throw new ReferenceReadError(
-				words.google.unsupportedKind(file.mimeType),
-			);
+			throw new ReferenceReadError(words.google.unsupportedKind(file.mimeType));
 		}
 		if (file.size !== undefined && Number(file.size) > MAX_BYTES) {
 			throw new ReferenceReadError(words.google.tooLarge);

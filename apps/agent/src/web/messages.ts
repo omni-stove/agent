@@ -22,7 +22,8 @@ export const webPageWords = dictionary({
 			"ページに本文が見つかりませんでした。JavaScript で表示するページかもしれません。本文を貼るか、PDF などのファイルで送ってください",
 		refused: (status: number) =>
 			`このページは自動での読み取りを断っているか、ログインが要るため読めませんでした（HTTP ${status}）。本文を貼るか、PDF などのファイルで送ってください`,
-		notFound: (status: number) => `ページが見つかりませんでした（HTTP ${status}）`,
+		notFound: (status: number) =>
+			`ページが見つかりませんでした（HTTP ${status}）`,
 		failed: (status: number) =>
 			`ページを読めませんでした（HTTP ${status}）。本文を貼るか、PDF などのファイルで送ってください`,
 		unsupportedCharset: (charset: string) =>

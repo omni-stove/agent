@@ -93,11 +93,7 @@ export class WebPageReader implements PageReader {
 				if (location === null || hop >= MAX_REDIRECTS) {
 					throw new WebPageError(words.tooManyRedirects);
 				}
-				target = checkUrl(
-					new URL(location, target).toString(),
-					blocked,
-					words,
-				);
+				target = checkUrl(new URL(location, target).toString(), blocked, words);
 				continue;
 			}
 			return await pageOf(response, target, words);

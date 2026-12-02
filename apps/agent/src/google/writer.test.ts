@@ -23,10 +23,7 @@ type Handler = (call: Call) => unknown;
  * Alice has linked the Google account `alice@example.com` with the token `ya29.alice`; Bob has not. Unless a
  * handler says otherwise, Drive grants every permission asked for.
  */
-function fakeGoogle(
-	overrides: Record<string, Handler>,
-	locale: Locale = "ja",
-) {
+function fakeGoogle(overrides: Record<string, Handler>, locale: Locale = "ja") {
 	const handlers: Record<string, Handler> = {
 		[ABOUT]: () => ({ user: { emailAddress: "alice@example.com" } }),
 		...overrides,

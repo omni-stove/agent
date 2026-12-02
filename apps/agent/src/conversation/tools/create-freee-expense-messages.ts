@@ -58,7 +58,8 @@ export const freeeExpenseWords = dictionary({
 		required: (field: ExpenseField) => `${JA_FIELDS[field]}を指定してください`,
 		tooLong: (field: ExpenseField, max: number) =>
 			`${JA_FIELDS[field]}は ${max} 文字以内にしてください`,
-		badDate: (value: string) => `日付は YYYY-MM-DD で指定してください: ${value}`,
+		badDate: (value: string) =>
+			`日付は YYYY-MM-DD で指定してください: ${value}`,
 		noSuchDate: (text: string) => `${text} という日付はありません`,
 		badAmount: "金額は 1 円以上の整数で指定してください",
 	},
@@ -71,8 +72,7 @@ export const freeeExpenseWords = dictionary({
 			`"${name}" is neither an image nor a PDF, so it can't be uploaded as a receipt`,
 		tooLarge: (name: string, mb: number) =>
 			`"${name}" is over ${mb} MB, so it can't be uploaded. Make it smaller and upload it again`,
-		unauthorized:
-			"freee didn't accept the link. Ask me to link freee again",
+		unauthorized: "freee didn't accept the link. Ask me to link freee again",
 		forbidden: (messages: readonly string[]) =>
 			`freee refused this${saidEn(messages)}. Ask your freee administrator whether the company's plan includes expense claims and whether you may file expense applications`,
 		badRequest: (messages: readonly string[]) =>
@@ -82,8 +82,7 @@ export const freeeExpenseWords = dictionary({
 		unavailable: "No answer came from freee. Try again in a while",
 		noReceipt:
 			"No receipt file was found. Upload a photo or PDF of the receipt with the post that asks for it",
-		fileNumber: (count: number) =>
-			`Give the file number from 1 to ${count}`,
+		fileNumber: (count: number) => `Give the file number from 1 to ${count}`,
 		required: (field: ExpenseField) => `Give ${EN_FIELDS[field]}`,
 		tooLong: (field: ExpenseField, max: number) =>
 			`Keep ${EN_FIELDS[field]} within ${max} characters`,

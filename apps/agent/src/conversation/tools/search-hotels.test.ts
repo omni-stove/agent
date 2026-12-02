@@ -364,10 +364,7 @@ describe("search_hotels", () => {
 			),
 		);
 		await expect(
-			env.tool.run(
-				input({ checkin_date: "12/11" }),
-				env.context(alice, "en"),
-			),
+			env.tool.run(input({ checkin_date: "12/11" }), env.context(alice, "en")),
 		).rejects.toThrow(
 			new ToolError('Give the check-in date as YYYY-MM-DD: "12/11"'),
 		);

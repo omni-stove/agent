@@ -172,8 +172,7 @@ export const referenceWords = dictionary({
 					"The bot isn't in that channel, so it can't be read. Invite the bot to the channel and try again",
 				channel_not_found:
 					"That channel wasn't found, or the bot isn't in it, so it can't be read. Invite the bot to the channel and try again",
-				thread_not_found:
-					"That message wasn't found. It may have been deleted",
+				thread_not_found: "That message wasn't found. It may have been deleted",
 				message_not_found:
 					"That message wasn't found. It may have been deleted",
 				missing_scope:
@@ -218,8 +217,7 @@ export const referenceWords = dictionary({
 			sourceName: "Google Docs, Sheets, Slides and Drive files",
 			notLinked:
 				'To read Google materials, first ask to "connect Google" and link your Google account',
-			notReadable:
-				"The requester can't read this material, or it wasn't found",
+			notReadable: "The requester can't read this material, or it wasn't found",
 			unauthorized:
 				'Google didn\'t accept the sign-in. Ask to "connect Google" again and link your Google account again',
 			tooLarge:

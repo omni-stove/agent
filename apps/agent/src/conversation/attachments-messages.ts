@@ -21,8 +21,7 @@ export const attachmentWords = dictionary({
 	},
 	en: {
 		tooMany: (max: number) => `Up to ${max} files can be read at a time`,
-		overTurnBudget:
-			"The files of this post together are over the size limit",
+		overTurnBudget: "The files of this post together are over the size limit",
 		notFetched: (name: string) => `Couldn't get "${name}"`,
 		unreadableKind: "Only images, PDFs and text files can be read",
 		overLimit: (limit: string) => `It's over ${limit}, so it can't be read`,

@@ -159,11 +159,7 @@ export function createFreeeExpenseTool(
 			const words = freeeExpenseWords(context.locale);
 			const file = requireFile(context.files, input.file_number, words);
 			const title = requireText(input.title, "title", words);
-			const description = requireText(
-				input.description,
-				"description",
-				words,
-			);
+			const description = requireText(input.description, "description", words);
 			const date = requireDate(input.transaction_date, words);
 			const amount = requireAmount(input.amount_yen, words);
 			const partner = optionalText(input.partner_name, "partner", words);

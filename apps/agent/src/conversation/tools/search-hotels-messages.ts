@@ -51,8 +51,7 @@ export const searchHotelsWords = dictionary({
 			dinner: "夕食付き",
 			none: "食事なし",
 		},
-		rooms: (max: number) =>
-			`部屋数は 1 から ${max} の整数で指定してください`,
+		rooms: (max: number) => `部屋数は 1 から ${max} の整数で指定してください`,
 		adults: "大人の人数は 1 以上の整数で指定してください",
 		adultsNotSplit: (adults: number, rooms: number) =>
 			`楽天トラベルは1部屋あたりの人数で探すため、大人 ${adults} 人を ${rooms} 部屋に同じ人数ずつ分けられる組み合わせにしてください`,
@@ -106,8 +105,7 @@ export const searchHotelsWords = dictionary({
 		adults: "Give the number of adults as a whole number of 1 or more",
 		adultsNotSplit: (adults: number, rooms: number) =>
 			`Rakuten Travel searches by the number of guests per room, so ${adults === 1 ? "1 adult" : `${adults} adults`} must split evenly across ${rooms} rooms. Change the number of adults or rooms`,
-		maxCharge:
-			"Give the maximum charge as a whole number of 1 yen or more",
+		maxCharge: "Give the maximum charge as a whole number of 1 yen or more",
 		placeAndPoint:
 			"Give the place either as a place name or as a latitude and longitude, not both",
 		noPlace: "Give the place (a place name, or a latitude and longitude)",
