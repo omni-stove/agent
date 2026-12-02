@@ -1,5 +1,8 @@
 import { Hono } from "hono";
 import { gitHubClientFor } from "../github/client";
+import { usageLedgerFor } from "../metrics/ledger";
+import { type RunArtifacts, readRunUsage } from "../metrics/run-usage";
+import { workflowUsage } from "../metrics/workflow-usage";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { D1StallNoticeLog, type StallNoticeLog } from "../pulls/stall-notices";
@@ -14,6 +17,7 @@ import type {
 	RunLedger,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
+	UsageLedger,
 } from "../types";
 import { readSignedJson } from "../webhook-signature";
 import { readBotComment } from "./bot-comments";
@@ -29,7 +33,8 @@ export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
 
 /** What the GitHub webhook reads from GitHub as the agent App. */
 export interface AppGitHub
-	extends Pick<GitHubOperations, "listClosingIssues" | "pullRequestsOfCommit"> {
+	extends Pick<GitHubOperations, "listClosingIssues" | "pullRequestsOfCommit">,
+		RunArtifacts {
 	/** The App's own login as a webhook `sender` (`<slug>[bot]`), see `GitHubClient.appBotLogin`. */
 	appBotLogin(): Promise<string>;
 }
@@ -44,6 +49,8 @@ export interface GitHubWebhookDeps {
 	githubFor?: (env: Env) => AppGitHub;
 	/** Defaults to D1's `stall_notices`. */
 	stallNoticesFor?: (env: Env) => StallNoticeLog;
+	/** Defaults to D1's `llm_usage`. */
+	usageFor?: (env: Env) => UsageLedger;
 }
 
 /** The JSON a handled event answers with, and its status. */
@@ -60,7 +67,10 @@ type Outcome =
  *
  * - `workflow_run` `requested` / `in_progress` / `completed`: the workflow and issue are read from
  *   `display_title` (the caller's `run-name`, `issue-worker #12 implementation`, with the label that started it); the run becomes `running`, then `finished`
- *   in `runs`. Only `completed` is passed on, as `run_finished`.
+ *   in `runs`. Only `completed` is passed on, as `run_finished`. On `completed` of an issue-worker run, the
+ *   usage its attempt uploaded (`readRunUsage`) is also appended to `llm_usage` as an `issue-worker` row of the
+ *   run and attempt, with the thread when there is one; recording it is a side matter whose failure is logged
+ *   and does not change the answer.
  * - `issues.labeled` with a label that starts the planner or issue-worker, added by the App itself: the issue's
  *   run becomes `expected` in `runs`, and `issue_labeled` is passed on. Labels added by anyone else start no
  *   workflow, so nothing waits for them.
@@ -99,6 +109,7 @@ export function githubWebhook(
 	const githubFor = deps.githubFor ?? gitHubClientFor;
 	const stallNoticesFor =
 		deps.stallNoticesFor ?? ((env) => new D1StallNoticeLog(env.DB));
+	const usageFor = deps.usageFor ?? usageLedgerFor;
 	const webhook = new Hono<{ Bindings: Env }>();
 
 	webhook.post(GITHUB_WEBHOOK_PATH, async (c) => {
@@ -133,6 +144,7 @@ export function githubWebhook(
 			ledger: ledgerFor(c.env),
 			lookup: lookupFor(c.env),
 			stallNotices: stallNoticesFor(c.env),
+			usage: () => usageFor(c.env),
 			github: () => githubFor(c.env),
 			receiver: () => receiverFor(c.env),
 		});
@@ -147,6 +159,7 @@ interface Context {
 	ledger: RunLedger;
 	lookup: IssueThreadLookup;
 	stallNotices: StallNoticeLog;
+	usage: () => UsageLedger;
 	github: () => AppGitHub;
 	receiver: () => GitHubEventReceiver;
 }
@@ -243,6 +256,14 @@ async function handleWorkflowRun(
 	if (!found.ok) {
 		return found.outcome;
 	}
+	if (event.conclusion !== null && run.workflow === "issue-worker") {
+		await recordRunUsage(event, {
+			run,
+			threadId: found.link?.threadId ?? null,
+			context,
+			label,
+		});
+	}
 	if (found.link === null) {
 		return ignored(`${label}: no thread, ignored`);
 	}
@@ -283,6 +304,54 @@ async function handleWorkflowRun(
 		}),
 		{ context, label },
 	);
+}
+
+/**
+ * Appends the usage the completed run `event` (`run`, read from its title) uploaded for its attempt to
+ * `llm_usage`, under `threadId` (`null` when the issue has no thread). Recording the same attempt again is
+ * skipped by the ledger, so a redelivered event is not counted twice. Never rejects: a failure to read the usage
+ * is logged.
+ */
+async function recordRunUsage(
+	event: Extract<AppEvent, { kind: "workflow_run" }>,
+	{
+		run,
+		threadId,
+		context,
+		label,
+	}: {
+		run: NonNullable<ReturnType<typeof parseRunName>>;
+		threadId: string | null;
+		context: Context;
+		label: string;
+	},
+): Promise<void> {
+	const repo = event.repo as RepoName;
+	let usage: Awaited<ReturnType<typeof readRunUsage>>;
+	try {
+		usage = await readRunUsage(context.github(), {
+			repo,
+			runId: event.runId,
+			attemptStartedAt: event.runStartedAt,
+		});
+	} catch (error) {
+		console.error(`${label}: reading the run's usage failed`, error);
+		return;
+	}
+	if (usage === null) {
+		return;
+	}
+	const record = workflowUsage(usage, {
+		source: run.workflow,
+		threadId,
+		repo,
+		issueNumber: run.issueNumber,
+		runId: event.runId,
+		runAttempt: event.runAttempt,
+	});
+	if (record !== null) {
+		await context.usage().record(record);
+	}
 }
 
 async function handleLabeled(

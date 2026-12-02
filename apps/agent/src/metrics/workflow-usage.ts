@@ -12,8 +12,8 @@ const UNKNOWN_MODEL = "unknown";
  * A token count agent-run could not read is counted as 0 (Codex never reports cache writes). The cost is the
  * provider's when it reported one, else estimated from `MODEL_PRICES` (`null` for a model not listed there).
  *
- * @param run Where the usage was spent: the workflow, its repo and issue, its run ID, and the issue's thread
- *   (`null` when no thread has the issue).
+ * @param run Where the usage was spent: the workflow, its repo and issue, its run ID (and attempt, when known),
+ *   and the issue's thread (`null` when no thread has the issue).
  * @returns The usage to record, or `null` when agent-run read neither a token count nor a cost, as nothing was
  *   spent that it could tell of.
  */
@@ -21,7 +21,7 @@ export function workflowUsage(
 	usage: AgentUsage,
 	run: Pick<
 		WorkflowUsage,
-		"source" | "threadId" | "repo" | "issueNumber" | "runId"
+		"source" | "threadId" | "repo" | "issueNumber" | "runId" | "runAttempt"
 	>,
 ): WorkflowUsage | null {
 	const counts = [

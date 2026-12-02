@@ -475,6 +475,108 @@ describe("GitHubClient", () => {
 		});
 	});
 
+	describe("listRunArtifacts", () => {
+		it("名前で絞った run の artifact を作成時刻つきで返す", async () => {
+			const { client, apiRequests } = setup({
+				"GET /repos/acme/app/actions/runs/123/artifacts?name=agent-usage&per_page=100":
+					{
+						status: 200,
+						body: {
+							total_count: 1,
+							artifacts: [
+								{
+									id: 9,
+									name: "agent-usage",
+									created_at: "2026-12-01T00:10:00Z",
+									expired: false,
+								},
+							],
+						},
+					},
+			});
+			await expect(
+				client.listRunArtifacts({
+					repo: "acme/app",
+					runId: "123",
+					name: "agent-usage",
+				}),
+			).resolves.toEqual([
+				{
+					id: 9,
+					name: "agent-usage",
+					createdAt: Date.parse("2026-12-01T00:10:00Z"),
+					expired: false,
+				},
+			]);
+			expect(apiRequests()).toHaveLength(1);
+		});
+
+		it("数字でない run ID は GitHub に送らずに失敗する", async () => {
+			const { client, apiRequests } = setup({});
+			const error = await caught(
+				client.listRunArtifacts({
+					repo: "acme/app",
+					runId: "1/../../x",
+					name: "agent-usage",
+				}),
+			);
+			expect(error.reason).toMatch(/run ID が数字ではありません/);
+			expect(apiRequests()).toEqual([]);
+		});
+	});
+
+	describe("downloadArtifact", () => {
+		const STORAGE = "https://storage.test/artifact.zip?sig=abc";
+
+		function setupDownload(storage: Response) {
+			const {
+				github,
+				client: _,
+				...rest
+			} = setup({
+				"GET /repos/acme/app/actions/artifacts/9/zip": {
+					status: 302,
+					headers: { Location: STORAGE },
+				},
+			});
+			const storageRequests: RequestInit[] = [];
+			const client = new GitHubClient({
+				appId: "12345",
+				privateKey,
+				apiUrl: API_URL,
+				fetch: async (input, init) => {
+					if (input === STORAGE) {
+						storageRequests.push(init);
+						return storage;
+					}
+					return github.fetch(input, init);
+				},
+			});
+			return { github, client, storageRequests, ...rest };
+		}
+
+		it("リダイレクト先から、トークンを付けずに zip を取る", async () => {
+			const { github, client, storageRequests } = setupDownload(
+				new Response(new Uint8Array([1, 2, 3])),
+			);
+			await expect(
+				client.downloadArtifact({ repo: "acme/app", artifactId: 9 }),
+			).resolves.toEqual(new Uint8Array([1, 2, 3]));
+			const download = github.requests.find((r) => r.path.endsWith("/zip"));
+			expect(download?.headers.Authorization).toBe("token ghs_1");
+			expect(storageRequests).toEqual([{ method: "GET" }]);
+		});
+
+		it("リダイレクト先が失敗すれば理由つきで失敗する", async () => {
+			const { client } = setupDownload(new Response("gone", { status: 410 }));
+			const error = await caught(
+				client.downloadArtifact({ repo: "acme/app", artifactId: 9 }),
+			);
+			expect(error.status).toBe(410);
+			expect(error.reason).toMatch(/^artifact 9 のダウンロードに失敗しました/);
+		});
+	});
+
 	describe("getWorkflowRun", () => {
 		it("run の状態と結果と URL を返す", async () => {
 			const { github, client, apiRequests } = setup({});

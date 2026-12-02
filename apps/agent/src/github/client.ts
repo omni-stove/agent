@@ -11,6 +11,7 @@ import type {
 	OpenPullRequest,
 	PullRequestRef,
 	RepoName,
+	RunArtifact,
 	SubIssue,
 	WorkflowRunConclusion,
 	WorkflowRunState,
@@ -19,6 +20,7 @@ import type {
 import { InstallationTokens, repoPath } from "./auth";
 import {
 	errorFromGraphQL,
+	errorFromNetwork,
 	errorFromResponse,
 	GitHubError,
 	type GraphQLError,
@@ -295,16 +297,7 @@ export class GitHubClient implements GitHubOperations {
 	}): Promise<WorkflowRunState> {
 		const operation = `run ${input.runId} の状態の取得`;
 		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}`;
-		// The run ID comes from the workflows' results and goes into the path, where `..` or `/` would reach another
-		// endpoint; escaping does not help, as fetch still resolves `..`.
-		if (!/^[1-9][0-9]*$/.test(input.runId)) {
-			throw new GitHubError(
-				operation,
-				`${operation}に失敗しました: run ID が数字ではありません`,
-				null,
-				`GET ${path} → not sent: run ID is not numeric`,
-			);
-		}
+		assertRunId(operation, path, input.runId);
 		const response = await this.#send(input.repo, {
 			operation,
 			method: "GET",
@@ -328,6 +321,88 @@ export class GitHubClient implements GitHubOperations {
 			runAttempt: run.run_attempt ?? 1,
 			url: run.html_url,
 		};
+	}
+
+	/**
+	 * Lists the artifacts named `name` that run `runId` uploaded, over all its attempts, as GitHub answers them
+	 * (at most 100, which no run of the agent's workflows comes near).
+	 *
+	 * @throws {GitHubError} If `runId` is not numeric (nothing is sent), or GitHub fails.
+	 */
+	async listRunArtifacts(input: {
+		repo: RepoName;
+		runId: string;
+		name: string;
+	}): Promise<RunArtifact[]> {
+		const operation = `run ${input.runId} の artifact ${input.name} の一覧`;
+		const path = `/repos/${repoPath(input.repo)}/actions/runs/${input.runId}/artifacts?name=${encodeURIComponent(input.name)}&per_page=100`;
+		assertRunId(operation, path, input.runId);
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path,
+		});
+		const { artifacts } = (await response.json()) as {
+			artifacts: {
+				id: number;
+				name: string;
+				created_at: string | null;
+				expired: boolean;
+			}[];
+		};
+		return artifacts.map((artifact) => ({
+			id: artifact.id,
+			name: artifact.name,
+			// GitHub's schema lets created_at be null; such an artifact is taken as the oldest.
+			createdAt:
+				artifact.created_at === null ? 0 : Date.parse(artifact.created_at),
+			expired: artifact.expired,
+		}));
+	}
+
+	/**
+	 * Downloads artifact `artifactId` of `repo` as the ZIP archive GitHub serves (see `readZipEntry`).
+	 *
+	 * @throws {GitHubError} If GitHub or the storage it redirects to fails.
+	 */
+	async downloadArtifact(input: {
+		repo: RepoName;
+		artifactId: number;
+	}): Promise<Uint8Array> {
+		const operation = `artifact ${input.artifactId} のダウンロード`;
+		const path = `/repos/${repoPath(input.repo)}/actions/artifacts/${input.artifactId}/zip`;
+		// GitHub answers with a redirect to a signed storage URL. Following it with fetch would send the
+		// installation token to the storage host as well, which the storage rejects and must not see.
+		const redirect = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path,
+			accept: [302],
+			redirect: "manual",
+		});
+		const location = redirect.headers.get("Location");
+		if (redirect.status !== 302 || location === null) {
+			throw new GitHubError(
+				operation,
+				`${operation}に失敗しました: ダウンロード先が返りませんでした`,
+				redirect.status,
+				`GET ${path} → ${redirect.status} without Location`,
+			);
+		}
+		let response: Response;
+		try {
+			response = await this.#fetch(location, { method: "GET" });
+		} catch (cause) {
+			throw errorFromNetwork(operation, `GET ${path} → Location`, cause);
+		}
+		if (!response.ok) {
+			throw await errorFromResponse(
+				operation,
+				`GET ${path} → Location`,
+				response,
+			);
+		}
+		return new Uint8Array(await response.arrayBuffer());
 	}
 
 	async getIssue(input: {
@@ -949,6 +1024,7 @@ export class GitHubClient implements GitHubOperations {
 			path: string;
 			body?: unknown;
 			accept?: readonly number[];
+			redirect?: "follow" | "manual";
 		},
 	): Promise<Response> {
 		const token = await this.#tokens.tokenFor(repo);
@@ -984,6 +1060,24 @@ export function gitHubClientFor(env: Env): GitHubClient {
 		clients.set(key, client);
 	}
 	return client;
+}
+
+/**
+ * Throws unless `runId` is a GitHub Actions run ID. The ID comes from webhooks and workflow results and goes
+ * into the path, where `..` or `/` would reach another endpoint; escaping does not help, as fetch still resolves
+ * `..`.
+ *
+ * @throws {GitHubError} Saying the request for `operation` on `path` was not sent.
+ */
+function assertRunId(operation: string, path: string, runId: string): void {
+	if (!/^[1-9][0-9]*$/.test(runId)) {
+		throw new GitHubError(
+			operation,
+			`${operation}に失敗しました: run ID が数字ではありません`,
+			null,
+			`GET ${path} → not sent: run ID is not numeric`,
+		);
+	}
 }
 
 function closeReasonOf(

@@ -103,6 +103,7 @@ describe("D1UsageLedger", () => {
 				cache_write_tokens: 0,
 				cost_usd: 0.0123,
 				run_id: null,
+				run_attempt: null,
 				recorded_at: 1_000,
 			},
 			{
@@ -118,8 +119,24 @@ describe("D1UsageLedger", () => {
 				cache_write_tokens: 0,
 				cost_usd: null,
 				run_id: "501",
+				run_attempt: null,
 				recorded_at: 2_000,
 			},
+		]);
+	});
+
+	it("同じ run の同じ attempt は2度目を記録せず、別の attempt と attempt の無い行は記録する", async () => {
+		const ledger = new D1UsageLedger(db);
+		await ledger.record({ ...workerRun, runAttempt: 1 });
+		await ledger.record({ ...workerRun, runAttempt: 1 });
+		await ledger.record({ ...workerRun, runAttempt: 2 });
+		await ledger.record(workerRun);
+		await ledger.record(workerRun);
+		expect(usageRows().map((row) => [row.run_id, row.run_attempt])).toEqual([
+			["501", 1],
+			["501", 2],
+			["501", null],
+			["501", null],
 		]);
 	});
 

@@ -1,7 +1,7 @@
 import agentUsageSchema from "./schemas/agent-usage.schema.json";
 import plannerResultSchema from "./schemas/planner-result.schema.json";
 import plannerWebhookSchema from "./schemas/planner-webhook.schema.json";
-import type { PlannerWebhook } from "./types";
+import type { AgentUsage, PlannerWebhook } from "./types";
 
 type Schema = { [keyword: string]: unknown };
 
@@ -57,6 +57,21 @@ export function parsePlannerWebhook(
 	const errors = schemaErrors(plannerWebhookSchema, value);
 	return errors.length === 0
 		? { ok: true, webhook: value as PlannerWebhook }
+		: { ok: false, errors };
+}
+
+/**
+ * Narrows a workflow's usage (the `usage.json` of its `agent-usage` artifact) to {@link AgentUsage} by checking
+ * it against agent-usage.schema.json.
+ *
+ * @returns The usage, or the violations (see {@link schemaErrors}) when it does not match.
+ */
+export function parseAgentUsage(
+	value: unknown,
+): { ok: true; usage: AgentUsage } | { ok: false; errors: string[] } {
+	const errors = schemaErrors(agentUsageSchema, value);
+	return errors.length === 0
+		? { ok: true, usage: value as AgentUsage }
 		: { ok: false, errors };
 }
 

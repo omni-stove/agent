@@ -1,7 +1,8 @@
 import { createHmac } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
+import { zipOf } from "../github/zip.test-helper";
 import {
 	actionsToken,
 	localKeys,
@@ -14,6 +15,7 @@ import type {
 	IssueRef,
 	IssueThreadLink,
 	PullRequestRef,
+	RunArtifact,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
@@ -37,6 +39,9 @@ let closing: Record<number, IssueRef[]>;
 /** The open PRs whose head is each commit, keyed by its SHA. */
 let commitPulls: Record<string, PullRequestRef[]>;
 let github: AppGitHub;
+/** The artifacts of run 123, and the archive each downloads as, keyed by artifact ID. */
+let artifacts: RunArtifact[];
+let archives: Record<number, Uint8Array>;
 let deliveries: number;
 
 /** Starts from a new database holding the thread of parent #3 and its child #4, and nothing received. */
@@ -76,10 +81,23 @@ beforeEach(() => {
 	};
 	closing = {};
 	commitPulls = {};
+	artifacts = [];
+	archives = {};
 	github = {
 		listClosingIssues: async ({ pull }) => closing[pull] ?? [],
 		pullRequestsOfCommit: async (_repo, sha) => commitPulls[sha] ?? [],
 		appBotLogin: async () => BOT,
+		listRunArtifacts: async ({ runId, name }) =>
+			runId === "123"
+				? artifacts.filter((artifact) => artifact.name === name)
+				: [],
+		downloadArtifact: async ({ artifactId }) => {
+			const archive = archives[artifactId];
+			if (archive === undefined) {
+				throw new Error(`no artifact ${artifactId}`);
+			}
+			return archive;
+		},
 	};
 });
 
@@ -198,6 +216,7 @@ function workflowRun(
 		title?: string;
 		attempt?: number;
 		conclusion?: string | null;
+		startedAt?: string;
 	} = {},
 ) {
 	return {
@@ -207,6 +226,7 @@ function workflowRun(
 			name: "issue-worker",
 			display_title: options.title ?? "issue-worker #4 implementation",
 			run_attempt: options.attempt ?? 1,
+			run_started_at: options.startedAt ?? "2026-12-01T00:00:00Z",
 			event: "issues",
 			head_repository: { full_name: REPO.full_name },
 			status: action === "completed" ? "completed" : "queued",
@@ -865,5 +885,121 @@ describe("issue-worker の result と workflow_run.completed の順番", () => {
 		expect(runs()).toMatchObject([
 			{ run_id: "123", status: "finished", run_attempt: 1 },
 		]);
+	});
+});
+
+describe("issue-worker の usage の記録", () => {
+	const usage = {
+		provider: "claude",
+		model: "claude-opus-5-5",
+		input_tokens: 1000,
+		output_tokens: 200,
+		cache_read_input_tokens: 3000,
+		cache_creation_input_tokens: 400,
+		cost_usd: 0.5,
+		duration_ms: 60000,
+	};
+
+	/** Gives run 123 an `agent-usage` artifact `id` uploaded at `createdAt`, holding `content` as usage.json. */
+	function upload(id: number, createdAt: string, content: unknown = usage) {
+		artifacts.push({
+			id,
+			name: "agent-usage",
+			createdAt: Date.parse(createdAt),
+			expired: false,
+		});
+		archives[id] = zipOf({ "usage.json": JSON.stringify(content) });
+	}
+
+	function usageRows() {
+		return sqlite
+			.prepare(
+				"SELECT source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, run_attempt FROM llm_usage ORDER BY id",
+			)
+			.all();
+	}
+
+	it("completed で run の artifact から usage を読み、スレッドの issue-worker の行として1度だけ残す", async () => {
+		upload(9, "2026-12-01T00:10:00Z");
+		const completed = workflowRun("completed");
+		const res = await post("workflow_run", completed);
+		expect(await res.json()).toEqual({ status: "delivered" });
+		await post("workflow_run", completed);
+		expect(usageRows()).toEqual([
+			{
+				source: "issue-worker",
+				thread_id: THREAD,
+				repo: "omni-stove/agent",
+				issue_number: 4,
+				model: "claude-opus-5-5",
+				input_tokens: 1000,
+				output_tokens: 200,
+				cache_read_tokens: 3000,
+				cache_write_tokens: 400,
+				cost_usd: 0.5,
+				run_id: "123",
+				run_attempt: 1,
+			},
+		]);
+	});
+
+	it("再実行では、その attempt が始まった後の artifact だけを読む", async () => {
+		upload(9, "2026-12-01T00:10:00Z", { ...usage, input_tokens: 1 });
+		await post("workflow_run", workflowRun("completed"));
+		await post(
+			"workflow_run",
+			workflowRun("completed", {
+				attempt: 2,
+				startedAt: "2026-12-01T01:00:00Z",
+			}),
+		);
+		upload(10, "2026-12-01T02:10:00Z", { ...usage, input_tokens: 2 });
+		await post(
+			"workflow_run",
+			workflowRun("completed", {
+				attempt: 3,
+				startedAt: "2026-12-01T02:00:00Z",
+			}),
+		);
+		expect(
+			usageRows().map((row) => [row.run_attempt, row.input_tokens]),
+		).toEqual([
+			[1, 1],
+			[3, 2],
+		]);
+	});
+
+	it("スレッドの無い Issue の run も thread_id なしで残す", async () => {
+		upload(9, "2026-12-01T00:10:00Z");
+		const res = await post(
+			"workflow_run",
+			workflowRun("completed", { title: "issue-worker #8 implementation" }),
+		);
+		expect(await res.json()).toEqual({ status: "ignored" });
+		expect(usageRows()).toMatchObject([{ thread_id: null, issue_number: 8 }]);
+	});
+
+	it("artifact が無い run や planner の run では何も残さない", async () => {
+		await post("workflow_run", workflowRun("completed"));
+		upload(9, "2026-12-01T00:10:00Z");
+		await post(
+			"workflow_run",
+			workflowRun("completed", { title: "planner #3 planning" }),
+		);
+		expect(usageRows()).toEqual([]);
+	});
+
+	it("usage が読めなくてもログに出すだけで、run はスレッドに渡す", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		upload(9, "2026-12-01T00:10:00Z", { model: "claude-opus-5-5" });
+		const res = await post("workflow_run", workflowRun("completed"));
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events.map(({ event }) => event.kind)).toEqual(["run_finished"]);
+		expect(usageRows()).toEqual([]);
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("reading the run's usage failed"),
+			expect.any(Error),
+		);
+		error.mockRestore();
 	});
 });

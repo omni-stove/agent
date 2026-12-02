@@ -10,7 +10,8 @@ export const GITHUB_API_URL = "https://api.github.com";
  *
  * @param fetcher Sends the request.
  * @param request `operation` is the Japanese name used in the error's reason; `authorization` is the whole
- *   header value (`Bearer <JWT>` or `token <installation token>`); `body` is sent as JSON.
+ *   header value (`Bearer <JWT>` or `token <installation token>`); `body` is sent as JSON; `redirect` is
+ *   fetch's, `follow` when omitted.
  * @throws {GitHubError} If GitHub cannot be reached or answers with any other status.
  */
 export async function sendGitHubRequest(
@@ -23,6 +24,7 @@ export async function sendGitHubRequest(
 		authorization: string;
 		body?: unknown;
 		accept?: readonly number[];
+		redirect?: "follow" | "manual";
 	},
 ): Promise<Response> {
 	const label = `${request.method} ${request.path}`;
@@ -43,6 +45,7 @@ export async function sendGitHubRequest(
 			headers,
 			body:
 				request.body === undefined ? undefined : JSON.stringify(request.body),
+			...(request.redirect === undefined ? {} : { redirect: request.redirect }),
 		});
 	} catch (cause) {
 		throw errorFromNetwork(request.operation, label, cause);
