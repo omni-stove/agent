@@ -160,6 +160,7 @@ export function fakeSlackChat() {
 				text: event.text,
 				isMention: event.text.includes(`<@${BOT_USER_ID}>`),
 				author: { userId: event.user, isMe: event.user === BOT_USER_ID },
+				raw: event,
 			};
 			if (event.type === "app_mention") {
 				background(connected().mention(thread(threadId), message));
@@ -203,6 +204,8 @@ interface SlackEvent {
 	channel: string;
 	ts: string;
 	thread_ts?: string;
+	/** Slack puts it only on the events of posts that mention the app. */
+	action_token?: string;
 }
 
 type SlackEnvelope =

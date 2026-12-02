@@ -313,6 +313,15 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			deferred_at INTEGER NOT NULL
 		)`,
 	],
+	[
+		// Slack puts an `action_token` only on the events of posts that mention the app, so a reply in the thread
+		// without a mention searches with the one its author's last mention carried.
+		`CREATE TABLE slack_action_tokens (
+			user_id TEXT PRIMARY KEY CHECK (user_id <> ''),
+			token TEXT NOT NULL CHECK (token <> ''),
+			received_at INTEGER NOT NULL
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
