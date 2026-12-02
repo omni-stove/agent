@@ -12,6 +12,7 @@ import {
 	importFreeeKeys,
 } from "./keys";
 import { FREEE_OAUTH_CALLBACK_PATH, FREEE_OAUTH_START_PATH } from "./link";
+import { freeeWords } from "./messages";
 import {
 	FreeeTokenEndpoint,
 	FreeeTokenError,
@@ -26,7 +27,8 @@ export const FREEE_AUTHORIZE_URL =
 // scoped to the callback: a code redirected to another browser arrives without it.
 const STATE_COOKIE = "freee_oauth_state";
 
-const ASK_AGAIN = "スレッドでもう一度「freee と連携して」と頼んでください";
+// The language of a page answered before a valid state, which carries the thread's language, has been read.
+const UNKNOWN_LOCALE = DEFAULT_LOCALE;
 
 /** What the OAuth routes reach besides the Worker's environment. */
 export interface FreeeOAuthDeps {
@@ -47,7 +49,7 @@ type AppContext = Context<{ Bindings: Env }>;
  * - `GET /oauth/freee/callback` exchanges the code, reads the user's freee account and the chosen company's
  *   name (`users/me`), and stores them with the encrypted tokens for the user in `state`
  *   (`D1FreeeCredentials.save`), replacing an earlier link. It answers an HTML page telling the user to go back
- *   to the thread.
+ *   to the thread, in the thread's language that `state` carries.
  *
  * Both answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes) is 400, as are a consent
  * the user declined, a code freee no longer accepts, no company chosen, and a callback opened in another browser
@@ -106,6 +108,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			return checked.response;
 		}
 		const { user, locale } = checked;
+		const words = freeeWords(locale);
 		const started = getCookie(c, STATE_COOKIE);
 		deleteCookie(c, STATE_COOKIE, {
 			path: FREEE_OAUTH_CALLBACK_PATH,
@@ -116,28 +119,16 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			return page(
 				c,
 				400,
-				denied === "access_denied"
-					? `freee との連携を取りやめました。連携するときは${ASK_AGAIN}`
-					: `freee との連携ができませんでした（${denied}）。${ASK_AGAIN}`,
+				denied === "access_denied" ? words.declined : words.failed(denied),
 				locale,
 			);
 		}
 		const code = c.req.query("code") ?? "";
 		if (code === "") {
-			return page(
-				c,
-				400,
-				`freee から認可コードが届きませんでした。${ASK_AGAIN}`,
-				locale,
-			);
+			return page(c, 400, words.noCode, locale);
 		}
 		if (started === undefined || started !== c.req.query("state")) {
-			return page(
-				c,
-				400,
-				`連携を始めたのと別のブラウザで開かれたか、時間が経ちすぎました。${ASK_AGAIN}`,
-				locale,
-			);
+			return page(c, 400, words.otherBrowser, locale);
 		}
 		const endpoint = new FreeeTokenEndpoint(setup.config, {
 			fetch: deps.fetch,
@@ -153,20 +144,15 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				throw error;
 			}
 			if (error.kind === "invalid_grant") {
-				return page(
-					c,
-					400,
-					`連携の手続きが期限切れになりました。${ASK_AGAIN}`,
-					locale,
-				);
+				return page(c, 400, words.codeExpired, locale);
 			}
 			console.error("exchanging a freee authorization code failed", error);
 			return page(
 				c,
 				502,
 				error.kind === "unavailable"
-					? "freee に接続できませんでした。しばらくしてからスレッドでもう一度頼んでください"
-					: "freee との連携に失敗しました。管理者に freee アプリの設定を確かめてもらってください",
+					? words.exchangeUnavailable
+					: words.exchangeRefused,
 				locale,
 			);
 		}
@@ -180,27 +166,18 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 				throw error;
 			}
 			console.error("reading the linked freee user failed", error);
-			return page(
-				c,
-				502,
-				"freee からアカウントの情報を読めませんでした。しばらくしてからスレッドでもう一度頼んでください",
-				locale,
-			);
+			return page(c, 502, words.meUnavailable, locale);
 		}
 		const company = chosenCompany(tokens.companyId, me, locale);
 		if (company === null) {
-			return page(
-				c,
-				400,
-				`連携する事業所が選ばれませんでした。${ASK_AGAIN}。同意画面では経費を申請する事業所を1つ選んでください`,
-				locale,
-			);
+			return page(c, 400, words.noCompany, locale);
 		}
 		const credentials = new D1FreeeCredentials({
 			db: c.env.DB,
 			keys: setup.keys,
 			endpoint,
 			now,
+			locale: () => locale,
 		});
 		await credentials.save({
 			user,
@@ -210,12 +187,7 @@ export function freeeOAuth(deps: FreeeOAuthDeps = {}): Hono<{
 			companyName: company.displayName,
 			tokens,
 		});
-		return page(
-			c,
-			200,
-			`freee の「${company.displayName}」と連携しました。スレッドに戻ってください`,
-			locale,
-		);
+		return page(c, 200, words.linked(company.displayName), locale);
 	});
 
 	return app;
@@ -239,7 +211,7 @@ function chosenCompany(
 		displayName:
 			listed !== undefined && listed.displayName !== ""
 				? listed.displayName
-				: `事業所 ${companyId}`,
+				: freeeWords(locale).unnamedCompany(companyId),
 	};
 }
 
@@ -255,7 +227,12 @@ async function freeeSetup(c: AppContext): Promise<Setup> {
 		);
 		return {
 			ok: false,
-			response: page(c, 500, "freee との連携はまだ設定されていません"),
+			response: page(
+				c,
+				500,
+				freeeWords(UNKNOWN_LOCALE).pageNotConfigured,
+				UNKNOWN_LOCALE,
+			),
 		};
 	}
 	try {
@@ -264,7 +241,12 @@ async function freeeSetup(c: AppContext): Promise<Setup> {
 		console.error("FREEE_TOKEN_KEY cannot be used", error);
 		return {
 			ok: false,
-			response: page(c, 500, "freee との連携の設定に問題があります"),
+			response: page(
+				c,
+				500,
+				freeeWords(UNKNOWN_LOCALE).pageMisconfigured,
+				UNKNOWN_LOCALE,
+			),
 		};
 	}
 }
@@ -282,14 +264,14 @@ async function checkState(
 		const { platform, userId, locale } = verified.state;
 		return { ok: true, user: { platform, userId }, locale };
 	}
+	const words = freeeWords(UNKNOWN_LOCALE);
 	return {
 		ok: false,
 		response: page(
 			c,
 			400,
-			verified.reason === "expired"
-				? `リンクの期限（10分）が切れました。${ASK_AGAIN}`
-				: `リンクが正しくありません。${ASK_AGAIN}`,
+			verified.reason === "expired" ? words.linkExpired : words.linkInvalid,
+			UNKNOWN_LOCALE,
 		),
 	};
 }
@@ -304,7 +286,7 @@ function page(
 	c: AppContext,
 	status: 200 | 400 | 500 | 502,
 	message: string,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): Response {
 	c.header("Cache-Control", "no-store");
 	// The callback's URL carries the code and state, which must not leak to anything the page could load.
@@ -313,7 +295,7 @@ function page(
 	return c.html(
 		`<!doctype html>
 <html lang="${locale}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>freee との連携</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(freeeWords(locale).pageTitle)}</title></head>
 <body><p>${escapeHtml(message)}</p></body>
 </html>`,
 		status,

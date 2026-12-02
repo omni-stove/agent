@@ -1,4 +1,5 @@
 import { googleConnectUrl } from "../../google/link";
+import { googleWords } from "../../google/messages";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
@@ -39,15 +40,11 @@ export function connectGoogleTool(deps: {
 				Date.now(),
 				context.locale,
 			);
+			const words = googleWords(context.locale);
 			if (url === null) {
-				throw new ToolError(
-					"Google との連携はまだ設定されていません。管理者に Google の OAuth クライアントの設定を頼んでください",
-				);
+				throw new ToolError(words.connectNotConfigured);
 			}
-			return {
-				ephemeral: `Google と連携するには、10分以内に次のリンクを開いて許可してください（あなた専用のリンクです。ほかの人に渡さないでください）\n${url}`,
-				reply: "リンクをあなたにだけ送りました",
-			};
+			return { ephemeral: words.connectLink(url), reply: words.linkSent };
 		},
 	};
 }

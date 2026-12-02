@@ -1,4 +1,8 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import {
+	DEFAULT_LOCALE,
+	defaultLocale,
+	type LocaleSource,
+} from "../i18n/locale";
 import {
 	type GoogleAccessTokens,
 	ReferenceReadError,
@@ -11,15 +15,15 @@ import {
 	googleConfig,
 	importGoogleKeys,
 } from "./keys";
+import { googleWords } from "./messages";
 import {
 	GoogleTokenEndpoint,
 	GoogleTokenError,
 	type RefreshedToken,
 } from "./token-endpoint";
 
-/** The reason given when a user's link has to be made again; the link is deleted before it is given. */
-export const GOOGLE_LINK_LOST_REASON =
-	"Google の連携が切れました。もう一度「Google と連携して」と頼んでください";
+/** The reason, in Japanese, given when a user's link has to be made again; the link is deleted before it is given. */
+export const GOOGLE_LINK_LOST_REASON = googleWords(DEFAULT_LOCALE).linkLost;
 
 /** A user's linked Google account, as stored in `google_links` (without the refresh token). */
 export interface GoogleLink extends ChatUser {
@@ -64,9 +68,9 @@ export interface GoogleCredentialsDeps {
 	locale?: LocaleSource;
 }
 
-/** The reason given for a Google link while the Worker's Google secrets are not all set. */
+/** The reason, in Japanese, given for a Google link while the Worker's Google secrets are not all set. */
 export const GOOGLE_NOT_CONFIGURED_REASON =
-	"Google の資料を読む設定がまだありません。管理者に Google の OAuth クライアントの設定を頼んでください";
+	googleWords(DEFAULT_LOCALE).readNotConfigured;
 
 /**
  * Returns the {@link GoogleAccessTokens} the Google reader gets access tokens from: the
@@ -75,13 +79,15 @@ export const GOOGLE_NOT_CONFIGURED_REASON =
  * Built lazily so that a Worker without the Google secrets, or with a malformed `GOOGLE_TOKEN_KEY`, still reads
  * every other source, and refuses only Google links with a reason.
  *
- * @param deps As for {@link googleCredentialsFor}.
+ * @param deps As for {@link googleCredentialsFor}; `locale` is also the language of the reasons given when the
+ *   credentials cannot be built.
  */
 export function googleAccessTokensFor(
 	env: Env,
 	deps: GoogleCredentialsDeps = {},
 ): GoogleAccessTokens {
 	let credentials: Promise<D1GoogleCredentials | null> | undefined;
+	const words = () => googleWords((deps.locale ?? defaultLocale)());
 	return {
 		async accessToken(user) {
 			credentials ??= googleCredentialsFor(env, deps);
@@ -90,12 +96,10 @@ export function googleAccessTokensFor(
 				built = await credentials;
 			} catch (error) {
 				console.error("GOOGLE_TOKEN_KEY cannot be used", error);
-				throw new ReferenceReadError(
-					"Google の連携の設定に問題があり、資料を読めませんでした。管理者に GOOGLE_TOKEN_KEY を確かめてもらってください",
-				);
+				throw new ReferenceReadError(words().tokenKeyBroken);
 			}
 			if (built === null) {
-				throw new ReferenceReadError(GOOGLE_NOT_CONFIGURED_REASON);
+				throw new ReferenceReadError(words().readNotConfigured);
 			}
 			return built.accessToken(user);
 		},
@@ -205,14 +209,16 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 	 * changed), or one that cannot be decrypted because `GOOGLE_TOKEN_KEY` was replaced, deletes the link.
 	 *
 	 * @returns `null` when `user` has not linked a Google account.
-	 * @throws {ReferenceReadError} With {@link GOOGLE_LINK_LOST_REASON} when the link was deleted, or a reason
-	 *   to try again later or ask an administrator when Google failed or refused the client.
+	 * @throws {ReferenceReadError} With {@link GOOGLE_LINK_LOST_REASON} (in the credentials' language) when the
+	 *   link was deleted, or a reason to try again later or ask an administrator when Google failed or refused the
+	 *   client.
 	 */
 	async accessToken(user: ChatUser): Promise<string | null> {
 		const row = await this.#row(user);
 		if (row === null) {
 			return null;
 		}
+		const words = googleWords(this.#locale());
 		const refreshToken = await decryptRefreshToken(
 			this.#keys,
 			user,
@@ -223,7 +229,7 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 				`the Google refresh token of ${user.platform}:${user.userId} cannot be decrypted; unlinking`,
 			);
 			await this.#unlink(user, row.refresh_token);
-			throw new ReferenceReadError(GOOGLE_LINK_LOST_REASON);
+			throw new ReferenceReadError(words.linkLost);
 		}
 		let refreshed: RefreshedToken;
 		try {
@@ -234,7 +240,7 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 			}
 			if (error.kind === "invalid_grant") {
 				await this.#unlink(user, row.refresh_token);
-				throw new ReferenceReadError(GOOGLE_LINK_LOST_REASON);
+				throw new ReferenceReadError(words.linkLost);
 			}
 			console.error(
 				`refreshing the Google token of ${user.platform}:${user.userId} failed`,
@@ -242,8 +248,8 @@ export class D1GoogleCredentials implements GoogleAccessTokens {
 			);
 			throw new ReferenceReadError(
 				error.kind === "unavailable"
-					? "Google に接続できませんでした。しばらくしてからやり直してください"
-					: "Google の連携の設定に問題があり、資料を読めませんでした。管理者に Google の OAuth クライアントを確かめてもらってください",
+					? words.refreshUnavailable
+					: words.refreshRefused,
 			);
 		}
 		if (refreshed.refreshToken !== null) {
