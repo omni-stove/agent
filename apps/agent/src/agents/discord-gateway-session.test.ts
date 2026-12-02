@@ -26,7 +26,7 @@ interface FakeSocket {
 	closed: { code: number; reason: string } | null;
 }
 
-function fakeGateway() {
+function fakeGateway(guildId = GUILD) {
 	const clock = { now: START };
 	const values = new Map<string, unknown>();
 	const alarms: number[] = [];
@@ -49,6 +49,7 @@ function fakeGateway() {
 			},
 		},
 		token: TOKEN,
+		guildId,
 		connect: async (url, handlers) => {
 			const socket: FakeSocket = { url, handlers, sent: [], closed: null };
 			sockets.push(socket);
@@ -173,6 +174,7 @@ describe("DiscordGatewaySession.ensureRunning", () => {
 				setAlarm: async () => undefined,
 			},
 			token: " ",
+			guildId: GUILD,
 			connect: async () => {
 				throw new Error("must not connect");
 			},
@@ -263,6 +265,7 @@ describe("DiscordGatewaySession.alarm", () => {
 				setAlarm: async () => undefined,
 			},
 			token: TOKEN,
+			guildId: GUILD,
 			connect: async (url, handlers) => {
 				const socket: FakeSocket = { url, handlers, sent: [], closed: null };
 				fake.sockets.push(socket);
@@ -489,6 +492,60 @@ describe("DiscordGatewaySession の転送", () => {
 		};
 		expect(body.data).toMatchObject({ channel_type: 0, is_mention: false });
 		expect(body.data.thread).toBeUndefined();
+	});
+
+	describe("DISCORD_GUILD_ID による絞り込み", () => {
+		const OTHER_GUILD = "2200000000000000000";
+
+		async function forwardedIds(
+			guildId: string,
+			guilds: (string | undefined)[],
+		): Promise<string[]> {
+			const fake = fakeGateway(guildId);
+			const socket = await started(fake);
+			guilds.forEach((guild, index) => {
+				receive(socket, {
+					op: 0,
+					s: index + 2,
+					t: "MESSAGE_CREATE",
+					d: {
+						id: `${index}`,
+						channel_id: "1300000000000000000",
+						...(guild === undefined ? {} : { guild_id: guild }),
+						author: { id: "1700000000000000000" },
+						content: `<@${BOT}> こんにちは`,
+						mentions: [{ id: BOT }],
+					},
+				});
+			});
+			await settle();
+			return Promise.all(
+				fake.forwarded.map(
+					async (request) =>
+						((await request.json()) as { data: { id: string } }).data.id,
+				),
+			);
+		}
+
+		it("別の guild のメッセージは転送せず、guild ID をログに残す", async () => {
+			expect(await forwardedIds(GUILD, [OTHER_GUILD])).toEqual([]);
+			expect(console.warn).toHaveBeenCalledWith(
+				expect.stringContaining(OTHER_GUILD),
+			);
+		});
+
+		it("設定の guild のメッセージは転送する", async () => {
+			expect(await forwardedIds(GUILD, [GUILD])).toEqual(["0"]);
+		});
+
+		it("DM は guild に関わらず転送する", async () => {
+			expect(await forwardedIds(GUILD, [undefined])).toEqual(["0"]);
+			expect(await forwardedIds("", [undefined])).toEqual(["0"]);
+		});
+
+		it("DISCORD_GUILD_ID が空なら guild のメッセージはすべて転送しない", async () => {
+			expect(await forwardedIds(" ", [GUILD, OTHER_GUILD])).toEqual([]);
+		});
 	});
 });
 
