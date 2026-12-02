@@ -54,12 +54,22 @@ function setup(
 			_requestId: number,
 			purpose: string,
 			user: ChatUser,
+			aspect?: ImageRequestRecord["aspect"],
 		): ChoosePurposeOutcome => {
 			const refusal = purposeRefusal(current, user);
 			if (refusal !== null) {
 				return { kind: "rejected", reason: refusal };
 			}
-			current = { ...current, purpose, status: "drawing" };
+			current = {
+				...current,
+				purpose,
+				status: "drawing",
+				...(aspect === undefined ? {} : { aspect }),
+			};
+			return { kind: "chosen", request: current };
+		},
+		retryImageRequest: (): ChoosePurposeOutcome => {
+			current = { ...current, status: "drawing" };
 			return { kind: "chosen", request: current };
 		},
 		receiveGitHubEvent: async () => [
@@ -234,6 +244,20 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		]);
 	});
 
+	it("失敗したカードの「描き直す」を押すと、選ばれた目的のまま描いて投稿する", async () => {
+		const failed = awaiting(alice, { purpose: "standing", status: "failed" });
+		expect(JSON.stringify(imageRequestCard(failed, { modal: true }))).toContain(
+			"描き直す",
+		);
+		const t = setup(failed);
+		await t.ingress.action(
+			press("slack", "U1", "image:retry", { kind: "retry", requestId: 1 })
+				.event,
+		);
+		expect(t.current()).toMatchObject({ purpose: "standing", status: "drawn" });
+		expect(t.log).toContainEqual({ posted: { markdown: "描いた画像" } });
+	});
+
 	it("モーダルで選ぶと、閉じた後に描いて投稿する", async () => {
 		const t = setup(awaiting(alice), { background: true });
 		const response = await t.ingress.submitImagePurpose({
@@ -246,6 +270,46 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		await Promise.all(t.background);
 		expect(t.current()).toMatchObject({ purpose: "standing", status: "drawn" });
 		expect(t.log).toContainEqual({ posted: { markdown: "描いた画像" } });
+	});
+
+	it("モーダルの形は、頼まれた形か、無ければおまかせを選んだ状態で開く", () => {
+		const initial = (request: ImageRequestRecord) =>
+			purposeModal(request, slackThread).children[1];
+		expect(initial(awaiting(alice))).toMatchObject({
+			id: "aspect",
+			initialOption: "auto",
+		});
+		expect(initial(awaiting(alice, { aspect: "portrait" }))).toMatchObject({
+			initialOption: "portrait",
+		});
+	});
+
+	it.each([
+		["landscape", "landscape"],
+		["auto", null],
+	])("モーダルで選んだ形（%s）で描く", async (picked, aspect) => {
+		const t = setup(awaiting(alice, { aspect: "portrait" }));
+		await t.ingress.submitImagePurpose({
+			privateMetadata: JSON.stringify({ threadId: slackThread, requestId: 1 }),
+			values: { purpose: "standing", aspect: picked },
+			user: { userId: "U1" },
+		});
+		expect(t.current()).toMatchObject({ aspect, status: "drawn" });
+	});
+
+	it("モーダルの形が知らない値なら、モーダルに理由を出して描かない", async () => {
+		const t = setup(awaiting(alice));
+		expect(
+			await t.ingress.submitImagePurpose({
+				privateMetadata: JSON.stringify({
+					threadId: slackThread,
+					requestId: 1,
+				}),
+				values: { purpose: "standing", aspect: "round" },
+				user: { userId: "U1" },
+			}),
+		).toEqual({ action: "errors", errors: { aspect: "選べない形です" } });
+		expect(t.current().status).toBe("awaiting_purpose");
 	});
 
 	it("モーダルの選択が通らなければ、モーダルに理由を出して描かない", async () => {

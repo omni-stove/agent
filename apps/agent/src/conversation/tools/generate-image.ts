@@ -1,9 +1,4 @@
-import {
-	type DrawImageDeps,
-	drawImage,
-	type GeneratedImageBucket,
-	orderLabel,
-} from "../../images/draw";
+import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
 	ImageGenerationError,
 	type ImageGenerator,
@@ -48,8 +43,6 @@ export type GenerateImageOutput =
 export interface GenerateImageDeps {
 	/** The generator of each use set up (`imageGeneratorsFrom`); a use left out is answered as not set up. */
 	generators: Partial<Record<ImageUse, ImageGenerator>>;
-	/** Where the image is kept until the thread's post uploads it. */
-	bucket: GeneratedImageBucket;
 	/** The thread's image requests, where a request without its purpose waits for the requester's pick. */
 	requests: Pick<ImageRequestStore, "create">;
 	/** Defaults to `crypto.randomUUID`. */
@@ -129,7 +122,6 @@ export function generateImageTool(
 			};
 			const drawDeps: DrawImageDeps = {
 				generator,
-				bucket: deps.bucket,
 				...(deps.newId === undefined ? {} : { newId: deps.newId }),
 			};
 			try {

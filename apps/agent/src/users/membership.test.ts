@@ -285,6 +285,7 @@ describe("ChatIngress につないだとき", () => {
 			rememberImageCard: () => undefined,
 			imageRequest: () => null,
 			chooseImagePurpose: () => ({ kind: "rejected", reason: "not used" }),
+			retryImageRequest: () => ({ kind: "rejected", reason: "" }),
 			drawImageRequest: async () => ({ request: null, posts: [] }),
 			pressQuestionButton: async () => ({ kind: "unregistered" }),
 			pressDecisionButton: async () => ({ kind: "unregistered" }),

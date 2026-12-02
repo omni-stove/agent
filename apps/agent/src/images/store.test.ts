@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
-import { ImageRequestStore, purposeRefusal } from "./store";
+import { DRAWING_STALLED_MS, ImageRequestStore, purposeRefusal } from "./store";
 
 function setup() {
 	let clock = 1000;
@@ -11,7 +11,13 @@ function setup() {
 		aspect: null,
 		requestedBy: alice,
 	});
-	return { store, request };
+	return {
+		store,
+		request,
+		advance: (ms: number) => {
+			clock += ms;
+		},
+	};
 }
 
 describe("ImageRequestStore", () => {
@@ -74,6 +80,63 @@ describe("ImageRequestStore", () => {
 			reason: "この画像の依頼は見つかりません",
 		});
 		expect(store.find(1)?.status).toBe("awaiting_purpose");
+	});
+
+	it("目的と一緒に選んだ形を残し、描き直しでも使う。形を渡さなければ頼まれた形のままにする", () => {
+		const { store } = setup();
+		expect(store.choose(1, "standing", alice, "square")).toMatchObject({
+			request: { aspect: "square" },
+		});
+		store.settle(1, "failed");
+		expect(store.retry(1, alice)).toMatchObject({
+			request: { aspect: "square" },
+		});
+		const input = {
+			use: "item",
+			description: "a sword",
+			aspect: "portrait",
+			requestedBy: alice,
+		} as const;
+		const kept = store.create(input);
+		expect(store.choose(kept.id, "object", alice)).toMatchObject({
+			request: { aspect: "portrait" },
+		});
+		const auto = store.create(input);
+		expect(store.choose(auto.id, "object", alice, null)).toMatchObject({
+			request: { aspect: null },
+		});
+	});
+
+	it("失敗した依頼は、頼んだ人だけが同じ目的で描き直せる", () => {
+		const { store } = setup();
+		store.choose(1, "standing", alice);
+		store.settle(1, "failed");
+		expect(store.retry(1, bob)).toEqual({
+			kind: "rejected",
+			reason: "描き直せるのは画像を頼んだ人だけです",
+		});
+		expect(store.retry(1, alice)).toMatchObject({
+			kind: "chosen",
+			request: { purpose: "standing", status: "drawing" },
+		});
+	});
+
+	it("描いている途中の依頼は、止まったとみなせる時間がたってから描き直せる", () => {
+		const { store, advance } = setup();
+		store.choose(1, "standing", alice);
+		expect(store.retry(1, alice).kind).toBe("rejected");
+		advance(DRAWING_STALLED_MS);
+		expect(store.retry(1, alice).kind).toBe("chosen");
+		expect(store.retry(1, alice).kind).toBe("rejected");
+	});
+
+	it("目的待ち・描き終わり・無い依頼は描き直さない", () => {
+		const { store } = setup();
+		expect(store.retry(1, alice).kind).toBe("rejected");
+		store.choose(1, "standing", alice);
+		store.settle(1, "drawn");
+		expect(store.retry(1, alice).kind).toBe("rejected");
+		expect(store.retry(9, alice).kind).toBe("rejected");
 	});
 
 	it("purposeRefusal はモーダルを開く前に同じ理由で断る", () => {

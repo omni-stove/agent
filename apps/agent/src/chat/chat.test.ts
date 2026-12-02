@@ -160,6 +160,7 @@ const idleThread: ThreadHandle = {
 	rememberImageCard: () => undefined,
 	imageRequest: () => null,
 	chooseImagePurpose: () => ({ kind: "rejected", reason: "not used" }),
+	retryImageRequest: () => ({ kind: "rejected", reason: "" }),
 	drawImageRequest: async () => ({ request: null, posts: [] }),
 	pressQuestionButton: async () => ({ kind: "unregistered" }),
 	pressDecisionButton: async () => ({ kind: "unregistered" }),
@@ -923,19 +924,19 @@ describe("ChatIngress", () => {
 			]);
 		});
 
-		it("生成した画像の投稿は、R2 から読んだ画像を投稿が決めたファイル名でアップロードする", async () => {
+		it("生成した画像の投稿は、R2 を読まずに、投稿が持つ画像をそのまま投稿が決めたファイル名でアップロードする", async () => {
 			const t = screenshots({
-				stored: {
-					"generated-images/abc.png": {
-						bytes: "art",
-						contentType: "image/png",
-					},
-				},
+				stored: {},
+				bucket: false,
 				post: {
 					kind: "images",
 					text: "立ち絵",
 					images: [
-						{ key: "generated-images/abc.png", filename: "character-abc.png" },
+						{
+							data: new TextEncoder().encode("art"),
+							filename: "character-abc.png",
+							mimeType: "image/png",
+						},
 					],
 				},
 			});
