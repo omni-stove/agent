@@ -583,7 +583,13 @@ export class Conversation {
 					now: deps.now,
 				}),
 			);
-			offer(listPullRequestsTool({ github: deps.github, repo: bound.repo }));
+			offer(
+				listPullRequestsTool({
+					github: deps.github,
+					users: deps.users,
+					repo: bound.repo,
+				}),
+			);
 		}
 		offer(
 			amendIssueTool({
@@ -607,7 +613,9 @@ export class Conversation {
 					}),
 		);
 		offerFor("list_references", () =>
-			parent === null ? null : listReferencesTool({ ledger, issue: parent }),
+			parent === null
+				? null
+				: listReferencesTool({ ledger, users: deps.users, issue: parent }),
 		);
 		offerFor("remove_reference", () =>
 			parent === null
@@ -636,6 +644,7 @@ export class Conversation {
 			readTreeTool({
 				store: deps.store,
 				github: deps.github,
+				users: deps.users,
 				runs: deps.runs,
 			}),
 		);

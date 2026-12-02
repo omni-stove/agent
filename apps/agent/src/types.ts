@@ -26,6 +26,8 @@ export interface Env extends CloudflareBindings {
 	SLACK_BOT_TOKEN?: string;
 	/** Signing secret of the Slack app, used to verify Events API and Interactivity requests. */
 	SLACK_SIGNING_SECRET?: string;
+	/** `true` lets the workspace's guests (multi- and single-channel) use the agent; unset means guests cannot. */
+	SLACK_ALLOW_GUESTS?: string;
 	/**
 	 * Microsoft App ID of the Teams bot (Azure Bot registration). Teams is on when it and `TEAMS_APP_PASSWORD` are
 	 * set (see src/chat/platforms/teams.ts).
@@ -33,7 +35,7 @@ export interface Env extends CloudflareBindings {
 	TEAMS_APP_ID?: string;
 	/** Client secret of the app in `TEAMS_APP_ID`. */
 	TEAMS_APP_PASSWORD?: string;
-	/** Tenant ID of the app in `TEAMS_APP_ID` when it is single-tenant; unset means a multi-tenant app. */
+	/** Tenant ID of the app in `TEAMS_APP_ID`. Required: unset means Teams is not started. */
 	TEAMS_APP_TENANT_ID?: string;
 	/**
 	 * The Bot Framework service URL the bot posts to at the top level of a channel, where no incoming activity names
@@ -51,6 +53,11 @@ export interface Env extends CloudflareBindings {
 	 * answers in threads, but cannot post at the top level of a channel (the daily pull request digests).
 	 */
 	DISCORD_GUILD_ID?: string;
+	/**
+	 * IDs of the Discord roles whose members may use the agent, separated by commas; a member with any of them
+	 * may. Unset means every member of the guild may.
+	 */
+	DISCORD_ALLOWED_ROLES?: string;
 	ANTHROPIC_API_KEY: string;
 	/** ID of the `omni-stove-agent` GitHub App. Labels only start the planner and issue-worker if this App sets them. */
 	AGENT_GH_APP_ID: string;
@@ -106,8 +113,9 @@ export interface Env extends CloudflareBindings {
 	/**
 	 * Tool groups to turn off, separated by commas (the keys of `TOOL_GROUPS` in
 	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`). A bare group
-	 * is turned off on every platform; `<platform>:<group>` (e.g. `discord:bookings`) on that platform alone. Unset
-	 * means every tool is offered; an entry that names no group or no platform is logged and ignored.
+	 * is turned off on every platform; `<platform>:<group>` (e.g. `discord:bookings`) on that platform alone, and on
+	 * every platform when the platform is not one the agent knows. Unset means every tool is offered; an entry that
+	 * names no group is logged and ignored.
 	 */
 	DISABLED_TOOLS?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */

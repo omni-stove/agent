@@ -3,7 +3,9 @@ import type {
 	ConversationTool,
 	GitHubOperations,
 	IssueRunLookup,
+	UserRegistry,
 } from "../../types";
+import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
 import {
 	formatRequestTree,
@@ -39,14 +41,17 @@ export interface ReadTreeOutput {
  * waits for), as read from GitHub and the run ledger at the time of the call. A request without children gives
  * the parent alone.
  *
- * The request is the thread's newest one that has a parent issue and is not cancelled. It only reads, so
- * anyone in the thread may call it. Register it in the turn's `ToolRegistry`.
+ * The request is the thread's newest one that has a parent issue and is not cancelled. It reads the repo, so
+ * only a registered user may call it; an unregistered caller is refused. Register it in the turn's
+ * `ToolRegistry`.
  *
- * @param deps `store` is the thread's SQLite; `runs` the run ledger (D1's `runs`).
+ * @param deps `store` is the thread's SQLite; `users` the registry the caller is checked in; `runs` the run
+ *   ledger (D1's `runs`).
  */
 export function readTreeTool(deps: {
 	store: ThreadStore;
 	github: GitHubOperations;
+	users: UserRegistry;
 	runs: IssueRunLookup;
 }): ConversationTool<Record<string, never>, ReadTreeOutput> {
 	return {
@@ -62,7 +67,11 @@ export function readTreeTool(deps: {
 			properties: {},
 			additionalProperties: false,
 		},
-		async run() {
+		async run(_input, context) {
+			const actor = await checkRegistered(deps.users, context.user);
+			if (!actor.ok) {
+				throw new ToolError(actor.reason);
+			}
 			const request = deps.store.latestRequestWithIssue();
 			if (request === null) {
 				throw new ToolError("このスレッドには起票した依頼がありません");

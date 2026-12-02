@@ -9,7 +9,10 @@ import type {
 	GitHubOperations,
 	PullRequestsPost,
 	RepoName,
+	UserRegistry,
 } from "../../types";
+import { checkRegistered } from "../../users/access";
+import { ToolError } from "../errors";
 
 /** What `list_pull_requests` returns to the model for each open pull request, most urgent first. */
 export interface ListedPullRequest {
@@ -39,13 +42,14 @@ export const LISTED_PULLS = 20;
  * is bound to and where each stands (conflicting, autofix given up, CI failing or running, review), and posts them
  * to the thread as a card with 「修正をやり直す」 on the stuck ones (see `pullRequestsCard`).
  *
- * Offer it only to a registered user in a bound channel, in the turn's `ToolRegistry`. It reads only; the button
- * acts later, through `refixPullRequest`.
+ * Offer it only to a registered user in a bound channel, in the turn's `ToolRegistry`; an unregistered caller is
+ * refused all the same. It reads only; the button acts later, through `refixPullRequest`.
  *
- * @param deps `repo` is the channel's repo.
+ * @param deps `users` is the registry the caller is checked in; `repo` the channel's repo.
  */
 export function listPullRequestsTool(deps: {
 	github: GitHubOperations;
+	users: UserRegistry;
 	repo: RepoName;
 }): ConversationTool<Record<string, never>, ListPullRequestsOutput> {
 	return {
@@ -61,7 +65,11 @@ export function listPullRequestsTool(deps: {
 			required: [],
 			additionalProperties: false,
 		},
-		async run() {
+		async run(_input, context) {
+			const actor = await checkRegistered(deps.users, context.user);
+			if (!actor.ok) {
+				throw new ToolError(actor.reason);
+			}
 			const read = await deps.github.listOpenPullRequests({
 				repo: deps.repo,
 				limit: LISTED_PULLS,

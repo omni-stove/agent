@@ -1,5 +1,7 @@
 import type { ReferenceLedger } from "../../references/types";
-import type { ConversationTool, RepoName } from "../../types";
+import type { ConversationTool, RepoName, UserRegistry } from "../../types";
+import { checkRegistered } from "../../users/access";
+import { ToolError } from "../errors";
 
 /** The input of `list_references`; it takes none. */
 export type ListReferencesInput = Record<string, never>;
@@ -17,12 +19,14 @@ export interface ListReferencesOutput {
  * thread's request: those on its parent issue, in the order they were registered, with their titles and URLs.
  *
  * Offer it whenever the thread's request has a parent issue, whatever its status: seeing what the plan was
- * made from is useful after the issue is filed too.
+ * made from is useful after the issue is filed too. Only a registered user may call it; an unregistered caller is
+ * refused.
  *
- * @param deps `issue` is the request's parent issue.
+ * @param deps `users` is the registry the caller is checked in; `issue` the request's parent issue.
  */
 export function listReferencesTool(deps: {
 	ledger: ReferenceLedger;
+	users: UserRegistry;
 	issue: { repo: RepoName; issueNumber: number };
 }): ConversationTool<ListReferencesInput, ListReferencesOutput> {
 	return {
@@ -36,7 +40,11 @@ export function listReferencesTool(deps: {
 			properties: {},
 			additionalProperties: false,
 		},
-		async run() {
+		async run(_input, context) {
+			const actor = await checkRegistered(deps.users, context.user);
+			if (!actor.ok) {
+				throw new ToolError(actor.reason);
+			}
 			const references = (await deps.ledger.list(deps.issue)).map(
 				({ title, url }) => ({ title, url }),
 			);

@@ -5,6 +5,7 @@ import type {
 	ConversationReply,
 	ConversationTurn,
 } from "../conversation/conversation";
+import type { QuestionActionEvent } from "../questions/actions";
 import type {
 	Env,
 	IssueThreadLink,
@@ -17,6 +18,7 @@ import {
 	type ChatMessage,
 	type ChatThread,
 	MENTION_REACTION,
+	type MembershipCheck,
 	PRIVATE_DELIVERY_FAILED_REPLY,
 	parseThreadId,
 	SCREENSHOTS_UNAVAILABLE_NOTICE,
@@ -189,6 +191,7 @@ describe("ChatIngress", () => {
 			ephemeral?: "shown" | "unsupported" | "fails";
 			dm?: "works" | "fails";
 			reaction?: "works" | "fails";
+			membership?: MembershipCheck;
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
@@ -223,6 +226,9 @@ describe("ChatIngress", () => {
 				options.origin === undefined
 					? "https://agent.example.com"
 					: options.origin,
+			...(options.membership === undefined
+				? {}
+				: { membership: options.membership }),
 		});
 		let subscribed = false;
 		const thread: ChatThread = {
@@ -445,6 +451,154 @@ describe("ChatIngress", () => {
 		const t = setup(async () => reply(null));
 		await t.ingress.message(t.thread, post("U1", "ありがとう"));
 		expect(t.posted).toEqual([]);
+	});
+
+	describe("membership", () => {
+		/** Lets every user but `refused` through, recording whom it was asked about. */
+		const refusing = (refused: string) => {
+			const asked: { user: unknown; location: unknown }[] = [];
+			const membership: MembershipCheck = async (user, location) => {
+				asked.push({ user, location });
+				return user.userId !== refused;
+			};
+			return { asked, membership };
+		};
+
+		it("通らない人のメンションには、リアクションも返事もせず、ターンにもせずにログだけ残す", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const { asked, membership } = refusing("U9");
+			const t = setup(async () => reply("了解です"), { membership });
+			await t.ingress.mention(
+				t.thread,
+				post("U9", "<@U0AGENT> 直して", false, true),
+			);
+			expect(asked).toEqual([
+				{
+					user: { platform: "slack", userId: "U9" },
+					location: {
+						channel: { platform: "slack", channelId: "C0DEV" },
+						url: "https://slack.com/archives/C0DEV/p1700000000000100",
+					},
+				},
+			]);
+			expect(t.turns).toEqual([]);
+			expect(t.sent).toEqual([]);
+			expect(t.reactions).toEqual([]);
+			expect(console.info).toHaveBeenCalledWith(
+				expect.stringContaining("U9"),
+			);
+		});
+
+		it("burst では投稿者の続きごとに確かめ、通る人の投稿にだけ答える", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const { asked, membership } = refusing("U9");
+			const t = setup(
+				async (turn) => reply(`${turn.user.userId}: ${turn.posts.join(" / ")}`),
+				{ membership },
+			);
+			const guest = post("U9", "<@U0AGENT> 二つ目", false, true);
+			const member = post("U1", "<@U0AGENT> 三つ目", false, true);
+			await t.ingress.message(t.thread, member, {
+				skipped: [post("U1", "一つ目"), guest],
+			});
+			expect(asked.map(({ user }) => user)).toEqual([
+				{ platform: "slack", userId: "U1" },
+				{ platform: "slack", userId: "U9" },
+				{ platform: "slack", userId: "U1" },
+			]);
+			expect(t.posted).toEqual(["U1: 一つ目", "U1: 三つ目"]);
+			expect(t.reactions.map((r) => r.messageId)).toEqual([member.id]);
+		});
+
+		it("確かめるのに失敗したら、通さずにエラーを残す", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const t = setup(async () => reply("了解です"), {
+				membership: async () => {
+					throw new Error("ratelimited");
+				},
+			});
+			await t.ingress.message(t.thread, post("U1", "直して"));
+			expect(t.turns).toEqual([]);
+			expect(t.sent).toEqual([]);
+			expect(console.error).toHaveBeenCalled();
+		});
+
+		it("通る人には、渡さないときと同じに答える", async () => {
+			const { membership } = refusing("U9");
+			const t = setup(async () => reply("了解です"), { membership });
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+			expect(t.turns).toHaveLength(1);
+			expect(t.posted).toEqual(["了解です"]);
+		});
+
+		/** A press of a question card's 「任せる」 by `userId`, recording what is told and edited. */
+		const press = (userId: string) => {
+			const told: string[] = [];
+			const event: QuestionActionEvent = {
+				actionId: "question:delegate:q1",
+				value: JSON.stringify({ kind: "delegate", request: 1, question: "q1" }),
+				user: { userId },
+				threadId,
+				messageId: "1700000000.000200",
+				adapter: {
+					name: "slack",
+					editMessage: async () => {
+						told.push("edited");
+					},
+				},
+				thread: {
+					post: async (message) => {
+						told.push(message);
+					},
+					postEphemeral: async (_user, message) => {
+						told.push(message);
+					},
+				},
+			};
+			return { event, told };
+		};
+
+		const pressIngress = (membership: MembershipCheck) => {
+			const pressed: string[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					async pressQuestionButton(_payload, user) {
+						pressed.push(user.userId);
+						return { kind: "unregistered" };
+					},
+				}),
+				poster: () => {
+					throw new Error("no poster in this test");
+				},
+				membership,
+			});
+			return { ingress, pressed };
+		};
+
+		it("通らない人が押したボタンは、スレッドに渡さず何も出さずにログだけ残す", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const { asked, membership } = refusing("U9");
+			const { ingress, pressed } = pressIngress(membership);
+			const { event, told } = press("U9");
+			await ingress.action(event);
+			expect(asked.map(({ user }) => user)).toEqual([
+				{ platform: "slack", userId: "U9" },
+			]);
+			expect(pressed).toEqual([]);
+			expect(told).toEqual([]);
+			expect(console.info).toHaveBeenCalledWith(
+				expect.stringContaining("U9"),
+			);
+		});
+
+		it("通る人が押したボタンは、これまでどおりスレッドに渡す", async () => {
+			const { membership } = refusing("U9");
+			const { ingress, pressed } = pressIngress(membership);
+			await ingress.action(press("U1").event);
+			expect(pressed).toEqual(["U1"]);
+		});
 	});
 
 	it("tool が返した posts は、返事のあとに順にスレッドへ投稿し、カードはスレッドに覚えさせる", async () => {

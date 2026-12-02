@@ -56,7 +56,7 @@ function setup() {
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
 	]);
 	const users = new D1UserRegistry({ db });
-	const list = listReferencesTool({ ledger, issue });
+	const list = listReferencesTool({ ledger, users, issue });
 	const remove = removeReferenceTool({ ledger, users, issue });
 	const context = (user = alice) =>
 		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
@@ -114,6 +114,16 @@ describe("list_references", () => {
 			reply: "この依頼の判断材料はまだありません",
 			references: [],
 		});
+	});
+
+	it("未登録のユーザーには判断材料を返さずに断る", async () => {
+		const { ledger, list, context } = setup();
+		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
+
+		const listing = list.run({}, context(mallory));
+
+		await expect(listing).rejects.toThrow(ToolError);
+		await expect(listing).rejects.toThrow(NOT_REGISTERED_REASON);
 	});
 });
 

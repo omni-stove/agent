@@ -17,6 +17,7 @@ import type {
 	RunRecord,
 	ToolContext,
 } from "../../types";
+import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
 import { readTreeTool } from "./read-tree";
 import { RETRY_HEADING, retryTool } from "./retry";
@@ -240,6 +241,7 @@ describe("read_tree", () => {
 		const tool = readTreeTool({
 			store: new ThreadStore(run),
 			github: fake.github,
+			users: fakeUsers(),
 			runs: { activeOn: async () => [] },
 		});
 		const error = await refused(
@@ -247,6 +249,13 @@ describe("read_tree", () => {
 		);
 		expect(error.message).toBe("このスレッドには起票した依頼がありません");
 		expect(fake.calls).toEqual([]);
+	});
+
+	it("未登録のユーザーには GitHub を読まずに断る", async () => {
+		const { readTree, context, calls } = setup({ children: true });
+		const error = await refused(readTree.run({}, context(mallory)));
+		expect(error.message).toBe(NOT_REGISTERED_REASON);
+		expect(calls).toEqual([]);
 	});
 });
 
