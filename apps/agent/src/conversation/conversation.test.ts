@@ -54,6 +54,7 @@ import {
 } from "./conversation";
 import { D1ThreadDirectory } from "./thread-directory";
 import { HELP_LEAD } from "./tools/show-help";
+import { WEB_SEARCH_MODEL } from "./tools/web-search";
 
 // No tool returns `posts` yet, so a test that needs one puts a fake in place of `register_user`, which every
 // registered user is offered; the other tests get the real one.
@@ -749,9 +750,9 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"web_search",
 			"read_web_page",
 			"show_help",
-			"web_search",
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
 		expect(toolResult(second)).toMatchObject({
@@ -829,9 +830,9 @@ describe("Conversation: 依頼", () => {
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
+			"web_search",
 			"read_web_page",
 			"show_help",
-			"web_search",
 		]);
 		expect(userText(api.requests[0])).toContain(
 			"このチャンネルはまだ repo に紐付いていません",
@@ -1336,18 +1337,131 @@ describe("Conversation: 無効にした tool のグループ", () => {
 });
 
 describe("Conversation: Web 検索", () => {
-	it("server tool の web_search を回数を絞って渡す", async () => {
-		const { api, conversation, turn } = setup();
-		api.respond(text("はい"));
-		await conversation().reply(turn(["Node の最新版は？"]));
+	const SEARCH_ANSWER = {
+		content: [
+			{
+				type: "text",
+				text: "v30 です",
+				citations: [
+					{
+						type: "web_search_result_location",
+						url: "https://nodejs.org/en/blog/release",
+						title: "Releases",
+						cited_text: "v30",
+						encrypted_index: "x",
+					},
+				],
+			},
+		],
+		stop_reason: "end_turn",
+		usage: {
+			input_tokens: 10,
+			output_tokens: 2,
+			server_tool_use: { web_search_requests: 2 },
+		},
+	} as unknown as Scripted;
 
-		expect(api.requests[0]?.tools).toContainEqual(
+	it("web_search は Sonnet に絞り込みつきの server tool で調べさせ、答えと出典を返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(
+			toolUse("web_search", { question: "Node.js の最新版は？" }),
+			SEARCH_ANSWER,
+			text("v30 です"),
+		);
+		const reply = await conversation().reply(turn(["Node の最新版は？"]));
+
+		expect(api.requests[0]?.model).toBe(DEFAULT_CONVERSATION_MODEL);
+		expect(api.requests[0]?.tools).not.toContainEqual(
+			expect.objectContaining({ type: expect.stringMatching(/^web_search_/) }),
+		);
+		expect(api.requests[1]?.model).toBe(WEB_SEARCH_MODEL);
+		expect(api.requests[1]?.tools).toEqual([
 			expect.objectContaining({
-				type: "web_search_20250305",
+				type: "web_search_20260209",
 				name: "web_search",
 				max_uses: 3,
 			}),
+		]);
+		expect(api.requests[1]?.messages).toEqual([
+			{ role: "user", content: "Node.js の最新版は？" },
+		]);
+		expect(reply.text).toBe("v30 です");
+		expect(JSON.parse(String(toolResult(api.requests[2])?.content))).toEqual({
+			answer: "v30 です",
+			sources: [
+				{ url: "https://nodejs.org/en/blog/release", title: "Releases" },
+			],
+		});
+		expect(reply.usage).toEqual([
+			{
+				model: DEFAULT_CONVERSATION_MODEL,
+				inputTokens: 2,
+				outputTokens: 2,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+			},
+			{
+				model: WEB_SEARCH_MODEL,
+				inputTokens: 10,
+				outputTokens: 2,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				webSearchRequests: 2,
+			},
+		]);
+	});
+
+	it("検索が pause_turn で止まったらその応答を返して続けさせる", async () => {
+		const { api, conversation, turn } = setup();
+		const search = {
+			type: "server_tool_use",
+			id: "srvtoolu_1",
+			name: "web_search",
+			input: { query: "Node.js latest release" },
+		};
+		api.respond(
+			toolUse("web_search", { question: "Node.js の最新版は？" }),
+			{ content: [search], stop_reason: "pause_turn" } as unknown as Scripted,
+			SEARCH_ANSWER,
+			text("v30 です"),
 		);
+		const reply = await conversation().reply(turn(["Node の最新版は？"]));
+
+		expect(api.requests[2]?.messages.at(-1)).toEqual({
+			role: "assistant",
+			content: [search],
+		});
+		expect(reply.toolCalls[0]?.output).toEqual({
+			answer: "v30 です",
+			sources: [
+				{ url: "https://nodejs.org/en/blog/release", title: "Releases" },
+			],
+		});
+	});
+
+	it("検索のモデルが断ったら web_search のエラーとして返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(
+			toolUse("web_search", { question: "x" }),
+			{ content: [], stop_reason: "refusal" } as unknown as Scripted,
+			text("調べられませんでした"),
+		);
+		const reply = await conversation().reply(turn(["x を調べて"]));
+
+		expect(reply.toolCalls[0]?.error).toBe(
+			"この内容は Web で調べられませんでした",
+		);
+		expect(reply.text).toBe("調べられませんでした");
+	});
+
+	it("tool group の web を切ると web_search を出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("はい"));
+		await conversation({ disabledTools: new Set(["web"]) }).reply(
+			turn(["Node の最新版は？"]),
+		);
+
+		expect(toolNames(api.requests[0])).not.toContain("web_search");
 	});
 
 	it("投稿にあるリンクは read_web_page で読み、本文をモデルに渡す", async () => {
@@ -1396,40 +1510,17 @@ describe("Conversation: Web 検索", () => {
 		expect(reply.toolCalls[0]?.error).toMatch(/出ていないリンク/);
 	});
 
-	it("web_search の結果に出たリンクは読める", async () => {
+	it("web_search の出典に出たリンクは読める", async () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			{
-				content: [
-					{
-						type: "server_tool_use",
-						id: "srvtoolu_1",
-						name: "web_search",
-						input: { query: "Node.js release" },
-					},
-					{
-						type: "web_search_tool_result",
-						tool_use_id: "srvtoolu_1",
-						content: [
-							{
-								type: "web_search_result",
-								url: "https://nodejs.org/en/blog/release",
-								title: "Releases",
-								encrypted_content: "x",
-								page_age: null,
-							},
-						],
-					},
-					{
-						type: "tool_use",
-						id: "toolu_1",
-						name: "read_web_page",
-						input: { url: "https://nodejs.org/en/blog/release" },
-					},
-				],
-				stop_reason: "tool_use",
-			} as unknown as Scripted,
+			toolUse("web_search", { question: "Node.js の最新版は？" }),
+			SEARCH_ANSWER,
+			toolUse(
+				"read_web_page",
+				{ url: "https://nodejs.org/en/blog/release" },
+				"toolu_2",
+			),
 			text("v30 です"),
 		);
 		await conversation({
@@ -1442,53 +1533,6 @@ describe("Conversation: Web 検索", () => {
 		}).reply(turn(["Node の最新版は？"]));
 
 		expect(read).toEqual(["https://nodejs.org/en/blog/release"]);
-	});
-
-	it("pause_turn ならその応答を返して続けさせ、検索の回数を usage に足す", async () => {
-		const { api, conversation, turn } = setup();
-		const search = {
-			type: "server_tool_use",
-			id: "srvtoolu_1",
-			name: "web_search",
-			input: { query: "Node.js latest release" },
-		};
-		api.respond(
-			{
-				content: [search],
-				stop_reason: "pause_turn",
-				usage: {
-					input_tokens: 1,
-					output_tokens: 1,
-					server_tool_use: { web_search_requests: 1 },
-				},
-			} as unknown as Scripted,
-			{
-				content: [{ type: "text", text: "v30 です", citations: null }],
-				stop_reason: "end_turn",
-				usage: {
-					input_tokens: 1,
-					output_tokens: 1,
-					server_tool_use: { web_search_requests: 2 },
-				},
-			} as unknown as Scripted,
-		);
-		const reply = await conversation().reply(turn(["Node の最新版は？"]));
-
-		expect(reply.text).toBe("v30 です");
-		expect(api.requests[1]?.messages.at(-1)).toEqual({
-			role: "assistant",
-			content: [search],
-		});
-		expect(reply.usage).toEqual([
-			{
-				model: DEFAULT_CONVERSATION_MODEL,
-				inputTokens: 2,
-				outputTokens: 2,
-				cacheReadTokens: 0,
-				cacheWriteTokens: 0,
-				webSearchRequests: 3,
-			},
-		]);
 	});
 });
 
@@ -1513,9 +1557,9 @@ describe("Conversation: 未登録の人", () => {
 			"create_freee_expense",
 			"search_hotels",
 			"search_restaurants",
+			"web_search",
 			"read_web_page",
 			"show_help",
-			"web_search",
 		]);
 		const message = userText(api.requests[0]);
 		expect(message).toContain(`"user": {\n    "registered": false\n  }`);
