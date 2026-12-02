@@ -17,7 +17,7 @@ import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { bundledChannelResolver, repoForChannel } from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
-import { threadFileDownloader } from "../chat/platforms";
+import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import {
 	anthropicMessages,
 	Conversation,
@@ -787,14 +787,18 @@ export class ThreadSession {
 		};
 	}
 
-	/** Reads `DISABLED_TOOLS` for the turn's conversation, warning of the names that are not a tool group. */
+	/**
+	 * Reads `DISABLED_TOOLS` for the turn's conversation on the thread's platform, warning of the entries that name
+	 * no tool group or no platform.
+	 */
 	#disabledTools(): ReadonlySet<ToolGroup> {
 		const { groups, unknown } = parseDisabledTools(
 			this.#deps.env.DISABLED_TOOLS,
+			platformOfThread(this.#deps.threadId)?.name ?? null,
 		);
 		if (unknown.length > 0) {
 			console.warn(
-				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group, ignored`,
+				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group or platform, ignored`,
 			);
 		}
 		return groups;

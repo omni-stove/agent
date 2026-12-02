@@ -105,8 +105,9 @@ export interface Env extends CloudflareBindings {
 	HOTPEPPER_API_KEY?: string;
 	/**
 	 * Tool groups to turn off, separated by commas (the keys of `TOOL_GROUPS` in
-	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`). Unset means
-	 * every tool is offered; a name that is not a group is logged and ignored.
+	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`). A bare group
+	 * is turned off on every platform; `<platform>:<group>` (e.g. `discord:bookings`) on that platform alone. Unset
+	 * means every tool is offered; an entry that names no group or no platform is logged and ignored.
 	 */
 	DISABLED_TOOLS?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
