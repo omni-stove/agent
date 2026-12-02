@@ -21,9 +21,8 @@ function setup(
 ) {
 	let time = 0;
 	const cache: MembershipCache = new Map();
-	const fetcher = vi.fn(
-		async (input: RequestInfo | URL, init?: RequestInit) =>
-			answer(new URL(String(input)), init),
+	const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+		answer(new URL(String(input)), init),
 	);
 	const check = membershipFor(env, {
 		fetch: fetcher as unknown as typeof fetch,
@@ -112,18 +111,21 @@ describe("membershipFor", () => {
 					throw new TypeError("network down");
 				},
 			],
-		])("API の失敗（%s）では使えず、ログに残して次で聞き直す", async (_, answer) => {
-			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, answer);
-			expect(await t.may("slack", "U1")).toBe(false);
-			expect(errors).toHaveBeenCalledWith(
-				expect.stringContaining("slack user U1"),
-				expect.anything(),
-			);
-			expect(t.cache.size).toBe(0);
-			expect(await t.may("slack", "U1")).toBe(false);
-			expect(t.fetcher).toHaveBeenCalledTimes(2);
-		});
+		])(
+			"API の失敗（%s）では使えず、ログに残して次で聞き直す",
+			async (_, answer) => {
+				const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+				const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, answer);
+				expect(await t.may("slack", "U1")).toBe(false);
+				expect(errors).toHaveBeenCalledWith(
+					expect.stringContaining("slack user U1"),
+					expect.anything(),
+				);
+				expect(t.cache.size).toBe(0);
+				expect(await t.may("slack", "U1")).toBe(false);
+				expect(t.fetcher).toHaveBeenCalledTimes(2);
+			},
+		);
 
 		it("SLACK_BOT_TOKEN が無ければ API を呼ばずに使えない", async () => {
 			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -146,9 +148,7 @@ describe("membershipFor", () => {
 			expect(String(url)).toBe(
 				`https://discord.com/api/v10/guilds/${GUILD}/members/D1`,
 			);
-			expect(new Headers(init?.headers).get("Authorization")).toBe(
-				"Bot bot-1",
-			);
+			expect(new Headers(init?.headers).get("Authorization")).toBe("Bot bot-1");
 		});
 
 		it("guild にいない人（404）は使えない", async () => {
