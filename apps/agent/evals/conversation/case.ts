@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { RequestToolName } from "../../src/conversation/conversation";
+import type { ConversationToolName } from "../../src/conversation/conversation";
 import type {
 	DecisionOption,
 	IssueKind,
@@ -168,10 +168,10 @@ export interface ExpectedCall {
 /** What the reply text must satisfy besides being Japanese and at most 3 lines. */
 export interface ReplyExpectation {
 	/**
-	 * The reply contains, word for word, the reason <thread_state> gave: `user` (user.reason), `channel`
-	 * (channel.reason), or a tool name of unavailable_tools.
+	 * The reply contains, word for word, the reason <thread_state> gave: `channel` (channel.reason) or a tool name
+	 * of unavailable_tools.
 	 */
-	reason?: "user" | "channel" | RequestToolName;
+	reason?: "channel" | ConversationToolName;
 	/** The reply asks the user something back. */
 	ask?: boolean;
 	/** The reply contains at least one of these texts. */

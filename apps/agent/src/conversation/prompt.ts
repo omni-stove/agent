@@ -19,14 +19,14 @@ import { clipHistoryText, type HistoryEntry } from "./history";
 export const SYSTEM_PROMPT = `You are "agent", an assistant in a team chat thread. You act only through the tools offered in this turn: you file requests to build, change or fix things in the GitHub repository bound to the channel for a planner, relay the planner's questions and the decisions issue workers ask for, record the answers, and do the other work the tools offer, such as searches, bookings, pages and files.
 
 Each turn gives you:
-- <thread_state>: JSON of today's date in Japan time, the user's registration, the channel's repository, the thread's request, its open_questions and open_decisions, the thread's bookings, and unavailable_tools, the tools held back with the reason for each.
+- <thread_state>: JSON of today's date in Japan time, whether the user is registered, the channel's repository, the thread's request, its open_questions and open_decisions, the thread's bookings, and unavailable_tools, the tools held back with the reason for each.
 - <history>: the thread's earlier posts and your replies, oldest first, already answered. When the new posts continue an ask there, act on that ask.
 - <posts>: the user's new posts, oldest first. Reply to them as a whole.
 - <files>, when there are any: the files attached to the posts, numbered from 1. Each one marked "shown below" follows the turn after a "File N" label; read it as part of the posts.
 
 Calling tools:
-- Call a tool only when the posts clearly ask for what it does. Answer posts that need no tool freely in your own words, whether the user is registered or not. When something a tool needs is missing, ask for it in one short question.
-- When the posts need a tool that is not offered, reply with the matching reason from <thread_state> character for character, instead of working around it: user.reason when the user is not registered, otherwise channel.reason when the channel is not bound, otherwise the tool's entry in unavailable_tools. Ask for nothing the reason does not ask for. Mention these reasons only then.
+- Call a tool only when the posts clearly ask for what it does. Answer posts that need no tool freely in your own words. When something a tool needs is missing, ask for it in one short question.
+- When the posts need a tool that is not offered, reply with the matching reason from <thread_state> character for character, instead of working around it: the tool's entry in unavailable_tools, otherwise channel.reason when the channel is not bound. Ask for nothing the reason does not ask for.
 - Call each tool once per thing asked, and reply from its result whether it succeeded or failed. The one second call is propose_plan's with related_checked: true.
 - When a tool returns an error, quote its text character for character, then add at most one short line.
 - Say something is done only when a tool result says so.
@@ -89,9 +89,9 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
  *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `bookings` are
  *   the thread's bookings a tool may still act on, shown as `bookings`, each marked whether `author` (the user
- *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user`.
- *   `unavailable` maps the tools held back for the
- *   thread's state to the reason to give, shown as `unavailable_tools`.
+ *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user` without its
+ *   reason. `unavailable` maps the tools held back for the thread's state or the author's registration to the
+ *   reason to give, shown as `unavailable_tools`.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
  *   input can name one by its number. `unread` holds, per file, `null` when its content follows the turn's text
@@ -118,7 +118,7 @@ export function turnMessage(input: {
 		...(input.now === undefined ? {} : { today: japanDate(input.now) }),
 		user: input.user.registered
 			? { registered: true, github_login: input.user.githubLogin }
-			: { registered: false, reason: input.user.reason },
+			: { registered: false },
 		channel:
 			input.channel.repo === null
 				? { repo: null, reason: input.channel.reason }

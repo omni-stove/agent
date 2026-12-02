@@ -243,9 +243,9 @@ const THREAD_STATE = /<thread_state>\n([\s\S]*?)\n<\/thread_state>/;
 
 /**
  * Reads the reasons a turn showed the model from the user message of its first Messages API request
- * (`turnMessage`): `user.reason`, `channel.reason` and each entry of `unavailable_tools`.
+ * (`turnMessage`): `channel.reason` and each entry of `unavailable_tools`.
  *
- * @returns The reasons keyed `user`, `channel` or the tool's name; empty if the message has no <thread_state>.
+ * @returns The reasons keyed `channel` or the tool's name; empty if the message has no <thread_state>.
  */
 export function stateReasons(userMessage: string): Record<string, string> {
 	const match = THREAD_STATE.exec(userMessage);
@@ -253,14 +253,10 @@ export function stateReasons(userMessage: string): Record<string, string> {
 		return {};
 	}
 	const state = JSON.parse(match[1]) as {
-		user?: { reason?: unknown };
 		channel?: { reason?: unknown };
 		unavailable_tools?: Record<string, unknown>;
 	};
 	const reasons: Record<string, string> = {};
-	if (typeof state.user?.reason === "string") {
-		reasons.user = state.user.reason;
-	}
 	if (typeof state.channel?.reason === "string") {
 		reasons.channel = state.channel.reason;
 	}

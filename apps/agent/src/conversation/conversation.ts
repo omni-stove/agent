@@ -537,7 +537,7 @@ export class Conversation {
 		const questions = request === null ? [] : deps.store.list(request.id);
 		const decisions = deps.decisions.open();
 		const reasons = requestToolReasons({ request, tracked });
-		const unavailable: Partial<Record<RequestToolName, string>> = {};
+		const unavailable: Partial<Record<ConversationToolName, string>> = {};
 
 		const registry = new ToolRegistry(deps.defaultModel);
 		const offer = <Input, Output>(tool: ConversationTool<Input, Output>) => {
@@ -698,6 +698,15 @@ export class Conversation {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
 		}
 		offer(showHelpTool({ user, channel, hidden }));
+		if (!registered.ok) {
+			// The reason sits on each held-back tool, not on the user, because a reason the model sees every turn
+			// ends up in replies that need no tool, such as a greeting.
+			for (const name of REGISTERED_TOOLS) {
+				if (!hidden.has(name)) {
+					unavailable[name] = registered.reason;
+				}
+			}
+		}
 		const bookings: BookingRecord[] =
 			bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)

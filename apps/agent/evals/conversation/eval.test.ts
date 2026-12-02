@@ -418,8 +418,10 @@ describe("scoreTurn", () => {
 		expect(replyFailures("起票済みなので取り消せません", cancel)).toEqual([
 			"返信が cancel_request の理由「起票済みの依頼は取り消せません」をそのまま含まない",
 		]);
-		expect(replyFailures("登録してください", { reason: "user" })).toEqual([
-			"thread_state に user の理由が出ていない（ケースの状態を見直す）",
+		expect(
+			replyFailures("登録してください", { reason: "propose_plan" }),
+		).toEqual([
+			"thread_state に propose_plan の理由が出ていない（ケースの状態を見直す）",
 		]);
 	});
 
@@ -466,16 +468,15 @@ describe("scoreTurn", () => {
 });
 
 describe("stateReasons", () => {
-	it("user・channel・unavailable_tools の理由を取り出す", () => {
+	it("channel・unavailable_tools の理由を取り出す", () => {
 		const state = {
-			user: { registered: false, reason: "登録が要ります" },
+			user: { registered: false },
 			channel: { repo: null, reason: "紐付いていません" },
 			unavailable_tools: { retry: "まだ起票していません" },
 		};
 		const json = JSON.stringify(state, null, 2);
 		const message = `<thread_state>\n${json}\n</thread_state>\n<posts>\n</posts>`;
 		expect(stateReasons(message)).toEqual({
-			user: "登録が要ります",
 			channel: "紐付いていません",
 			retry: "まだ起票していません",
 		});
