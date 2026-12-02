@@ -10,13 +10,13 @@ import {
 	SelectOption,
 	TextInput,
 } from "chat";
-import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { Platform } from "../types";
 import { orderLabel } from "./draw";
+import { imageWords } from "./messages";
 import {
 	IMAGE_ASPECTS,
-	IMAGE_USES,
 	type ImageAspect,
 	type ImageUse,
 	targetsOf,
@@ -46,12 +46,6 @@ const DESCRIPTION_MAX_LENGTH = 3000;
 
 const AUTO_ASPECT = "auto";
 
-const ASPECT_LABELS: Record<ImageAspect, string> = {
-	square: "正方形",
-	portrait: "縦長",
-	landscape: "横長",
-};
-
 /**
  * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to fill
  * in request `requestId`, `choose` the choice `purpose` of `targetsOf` directly (where the platform has no modal),
@@ -78,21 +72,17 @@ export type ImageActionPayload =
 export function imageRequestCard(
 	request: ImageRequestRecord,
 	options: { modal: boolean; uses: readonly ImageUse[] },
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): CardElement {
-	const use = request.use === null ? null : IMAGE_USES[request.use].label;
+	const words = imageWords(locale);
+	const use = request.use === null ? null : words.uses[request.use];
 	if (request.status !== "awaiting_details") {
 		const label = orderLabel(request, locale);
-		const title = {
-			drawing: `${label}を描いています`,
-			drawn: `${label}を描きました`,
-			failed: `${label}を描けませんでした`,
-		}[request.status];
 		// Card() is typed as the general ChatElement, but what it builds is always a card.
 		return Card({
-			title,
+			title: words.card[request.status](label),
 			children: [
-				CardText(`${use ?? ""}の画像`),
+				CardText(words.card.imageOf(use)),
 				// A drawing the Worker died in cannot redraw its card, so the button is there before it is known to be needed.
 				...(request.status === "drawn"
 					? []
@@ -100,7 +90,7 @@ export function imageRequestCard(
 							Actions([
 								Button({
 									id: `${IMAGE_ACTION_PREFIX}retry`,
-									label: "描き直す",
+									label: words.card.redraw,
 									value: JSON.stringify({
 										kind: "retry",
 										requestId: request.id,
@@ -116,7 +106,7 @@ export function imageRequestCard(
 				Actions([
 					Button({
 						id: `${IMAGE_ACTION_PREFIX}open`,
-						label: "内容を決める",
+						label: words.card.fillIn,
 						style: "primary",
 						value: JSON.stringify({ kind: "open", requestId: request.id }),
 					}),
@@ -124,42 +114,45 @@ export function imageRequestCard(
 			]
 		: options.uses.map((each) =>
 				Actions(
-					choices([each], request.use === null).map(({ value, label }) =>
-						Button({
-							id: `${IMAGE_ACTION_PREFIX}choose:${value}`,
-							label,
-							value: JSON.stringify({
-								kind: "choose",
-								requestId: request.id,
-								purpose: value,
+					choices([each], request.use === null, locale).map(
+						({ value, label }) =>
+							Button({
+								id: `${IMAGE_ACTION_PREFIX}choose:${value}`,
+								label,
+								value: JSON.stringify({
+									kind: "choose",
+									requestId: request.id,
+									purpose: value,
+								}),
 							}),
-						}),
 					),
 				),
 			);
 	return Card({
-		title: use === null ? "どんな画像を描きますか" : `${use}の画像を描きます`,
+		title: use === null ? words.card.askUse : words.card.willDraw(use),
 		children: [
 			CardText(
 				options.modal
-					? `${mention(request.requestedBy)} 足りない内容を決めると描きます`
-					: `${mention(request.requestedBy)} 目的を選ぶと、その目的に合った構図で描きます`,
+					? words.card.fillInPrompt(mention(request.requestedBy))
+					: words.card.choosePrompt(mention(request.requestedBy)),
 			),
 			...actions,
 		],
 	}) as CardElement;
 }
 
-/** The choices of `uses`, each labelled with its use too when `named`. */
+/** The choices of `uses` in `locale`, each labelled with its use too when `named`. */
 function choices(
 	uses: readonly ImageUse[],
 	named: boolean,
+	locale: Locale,
 ): { value: string; label: string }[] {
-	return targetsOf(uses).map(({ value, label, target }) => ({
+	const words = imageWords(locale);
+	return targetsOf(uses, locale).map(({ value, label, target }) => ({
 		value,
 		label:
 			named && target.purpose !== null
-				? `${IMAGE_USES[target.use].label}・${label}`
+				? words.useAndPurpose(words.uses[target.use], label)
 				: label,
 	}));
 }
@@ -181,30 +174,32 @@ export function purposeModal(
 	request: ImageRequestRecord,
 	threadId: string,
 	uses: readonly ImageUse[],
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): ModalElement {
-	const options = choices(uses, request.use === null);
+	const words = imageWords(locale);
+	const options = choices(uses, request.use === null, locale);
 	const initial =
 		request.purpose ?? (options.length === 1 ? options[0]?.value : undefined);
 	return Modal({
 		callbackId: IMAGE_PURPOSE_MODAL,
-		title:
-			request.use === null ? "画像" : `${IMAGE_USES[request.use].label}の画像`,
-		submitLabel: "描く",
+		title: words.modal.title(
+			request.use === null ? null : words.uses[request.use],
+		),
+		submitLabel: words.modal.submit,
 		privateMetadata: JSON.stringify({ threadId, requestId: request.id }),
 		children: [
 			Select({
 				id: PURPOSE_FIELD,
-				label: "目的",
+				label: words.modal.purpose,
 				...(initial === undefined ? {} : { initialOption: initial }),
 				options: options.map((option) => SelectOption(option)),
 			}),
 			TextInput({
 				id: DESCRIPTION_FIELD,
-				label: "何を描くか",
+				label: words.modal.description,
 				multiline: true,
 				maxLength: DESCRIPTION_MAX_LENGTH,
-				placeholder: "例: 銀髪の騎士。青いマントで、落ち着いた表情",
+				placeholder: words.modal.descriptionPlaceholder,
 				...(request.description === null
 					? {}
 					: {
@@ -216,15 +211,15 @@ export function purposeModal(
 			}),
 			Select({
 				id: ASPECT_FIELD,
-				label: "形",
+				label: words.modal.aspect,
 				initialOption: request.aspect ?? AUTO_ASPECT,
 				options: [
 					SelectOption({
-						label: "おまかせ（目的に合わせる）",
+						label: words.modal.autoAspect,
 						value: AUTO_ASPECT,
 					}),
 					...IMAGE_ASPECTS.map((aspect) =>
-						SelectOption({ label: ASPECT_LABELS[aspect], value: aspect }),
+						SelectOption({ label: words.aspects[aspect], value: aspect }),
 					),
 				],
 			}),

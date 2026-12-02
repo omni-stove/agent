@@ -1,10 +1,11 @@
-import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
+import type { Locale } from "../../i18n/locale";
 import { opensModals } from "../../images/card";
 import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
 	ImageGenerationError,
 	type ImageGenerator,
 } from "../../images/generators";
+import { imageWords } from "../../images/messages";
 import {
 	findPurpose,
 	findTarget,
@@ -12,7 +13,6 @@ import {
 	IMAGE_ASPECTS,
 	IMAGE_PURPOSE_IDS,
 	IMAGE_USE_NAMES,
-	IMAGE_USES,
 	type ImageAspect,
 	type ImageUse,
 } from "../../images/purposes";
@@ -118,8 +118,9 @@ export function generateImageTool(
 					: [use];
 			const generator = use === null ? undefined : deps.generators[use];
 			if (use === null ? uses.length === 0 : generator === undefined) {
+				const words = imageWords(context.locale);
 				throw new ToolError(
-					`${use === null ? "" : `${IMAGE_USES[use].label}の`}画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+					words.noModel(use === null ? null : words.uses[use]),
 				);
 			}
 			const description = input.description?.trim() || null;
@@ -187,9 +188,7 @@ export function generateImageTool(
 export function imageFailureMessage(
 	error: ImageGenerationError,
 	label: string,
-	locale: Locale = DEFAULT_LOCALE,
+	locale: Locale,
 ): string {
-	return error.kind === "refused"
-		? `${label}の生成を画像生成サービスに断られました。内容を変えて頼んでください`
-		: `${label}を生成できませんでした。しばらくしてからやり直してください`;
+	return imageWords(locale)[error.kind](label);
 }

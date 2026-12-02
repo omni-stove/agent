@@ -15,7 +15,7 @@ afterEach(() => {
 it("サービスの応答を読めないような想定外の失敗でも、失敗した依頼と理由の投稿を返し、描き直せる", async () => {
 	vi.spyOn(console, "error").mockImplementation(() => {});
 	const run = threadDatabase();
-	new ImageRequestStore(run).create({
+	new ImageRequestStore(run, undefined, () => "ja").create({
 		use: "character",
 		purpose: null,
 		description: "a knight",

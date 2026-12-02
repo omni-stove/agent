@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
+import type { Locale } from "../i18n/locale";
 import { DRAWING_STALLED_MS, ImageRequestStore, purposeRefusal } from "./store";
 
-function setup() {
+function setup(locale: Locale = "ja") {
 	let clock = 1000;
-	const store = new ImageRequestStore(threadDatabase(), () => clock++);
+	const store = new ImageRequestStore(
+		threadDatabase(),
+		() => clock++,
+		() => locale,
+	);
 	const request = store.create({
 		use: "character",
 		purpose: null,
@@ -157,10 +162,71 @@ describe("ImageRequestStore", () => {
 
 	it("purposeRefusal はモーダルを開く前に同じ理由で断る", () => {
 		const { request } = setup();
-		expect(purposeRefusal(request, alice)).toBeNull();
-		expect(purposeRefusal(request, bob)).toBe(
+		expect(purposeRefusal(request, alice, "ja")).toBeNull();
+		expect(purposeRefusal(request, bob, "ja")).toBe(
 			"内容を決められるのは画像を頼んだ人だけです",
 		);
-		expect(purposeRefusal(null, alice)).toBe("この画像の依頼は見つかりません");
+		expect(purposeRefusal(null, alice, "ja")).toBe(
+			"この画像の依頼は見つかりません",
+		);
+	});
+
+	it("描いている途中の描き直しは、待つ時間を添えて断る", () => {
+		const { store } = setup();
+		store.choose(1, { choice: "standing" }, alice);
+		expect(store.retry(1, alice)).toEqual({
+			kind: "rejected",
+			reason: "まだ描いています。10分たっても終わらなければ描き直せます",
+		});
+		store.settle(1, "drawn");
+		expect(store.retry(1, alice)).toEqual({
+			kind: "rejected",
+			reason: "この画像は描き直せません",
+		});
+	});
+
+	it("英語のスレッドでは、断る理由を英語で返す", () => {
+		const { store, request } = setup("en");
+		expect(purposeRefusal(request, bob, "en")).toBe(
+			"Only the person who asked for the image can fill in its details",
+		);
+		expect(store.choose(1, { choice: "scenery" }, alice)).toEqual({
+			kind: "rejected",
+			reason: "That purpose is not available for this kind of image",
+		});
+		expect(store.choose(9, { choice: "standing" }, alice)).toEqual({
+			kind: "rejected",
+			reason: "This image request could not be found",
+		});
+		const { id } = store.create({
+			use: null,
+			purpose: null,
+			description: null,
+			aspect: null,
+			requestedBy: alice,
+		});
+		expect(store.choose(id, { choice: "general" }, alice)).toEqual({
+			kind: "rejected",
+			reason: "Enter what to draw",
+		});
+		expect(store.retry(1, bob)).toEqual({
+			kind: "rejected",
+			reason: "Only the person who asked for the image can redraw it",
+		});
+		store.choose(1, { choice: "standing" }, alice);
+		expect(store.choose(1, { choice: "icon" }, alice)).toEqual({
+			kind: "rejected",
+			reason: "The details of this image are already decided",
+		});
+		expect(store.retry(1, alice)).toEqual({
+			kind: "rejected",
+			reason:
+				"Still drawing. If it has not finished in 10 minutes, you can redraw it",
+		});
+		store.settle(1, "drawn");
+		expect(store.retry(1, alice)).toEqual({
+			kind: "rejected",
+			reason: "This image cannot be redrawn",
+		});
 	});
 });
