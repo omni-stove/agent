@@ -291,6 +291,33 @@ sequenceDiagram
 
 読めるのはログインのいらない公開ページで、URL は投稿・スレッドの履歴・検索結果に出たものに限られる。agent だと名乗って取りに行き、断られたページ（401・403・429・ボットの確認画面）や PDF・JavaScript で描くページは読まずに、本文を貼るかファイルで送るよう頼む。Slack・Notion・Google・Figma・Sentry のリンクはこれまでどおり専用の読み方で読む。
 
+## 画像の生成
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant S as 画像生成サービス
+
+    U->>A: @agent 銀髪の騎士のキャラクター画像をちょうだい
+    A-->>U: 何に使うか選ぶカード（Slack・Teams はモーダル、Discord はボタン）
+    U->>A: 三面図
+    A->>S: 用途（キャラクター）に決めたモデルで、目的（三面図）の構図を添えて頼む
+    S-->>A: 画像
+    A-->>U: 画像をスレッドに貼る
+```
+
+agent は投稿から画像の用途を読み取り、用途の中のどの目的かまで分かればすぐ描く。目的が分からなければカードを出し、頼んだ人が選んだ目的で描く。目的ごとに構図と形が決まっていて、どのサービスのどのモデルで描くかは用途ごとにデプロイの `IMAGE_MODELS` で選ぶ（OpenAI・Gemini・fal.ai・ModelsLab）。
+
+| 用途                        | 目的                               |
+| --------------------------- | ---------------------------------- |
+| キャラクター（`character`） | 立ち絵・三面図・表情差分・アイコン |
+| 背景（`background`）        | 屋外の風景・室内                   |
+| アイテム（`item`）          | 単体・三面図                       |
+| イラスト（`general`）       | なし（頼まれたとおりに描く）       |
+
+形は「横長で」のように頼めば変えられる。モデルが決まっていない用途を頼むと、設定されていないと答える。
+
 ## セットアップ
 
 ```sh
@@ -299,7 +326,7 @@ make setup
 
 続けて `env` skill を実行し、使うチャットと連携先の設定と secrets を揃える。
 
-デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`・`web`・`chat_search`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。プラットフォーム名を書き間違えた項目は、止め漏れを避けるため全プラットフォームでそのグループを止め、警告ログに出す。
+デプロイごとに使わない機能は、`DISABLED_TOOLS` に機能グループ（`documents`・`expenses`・`bookings`・`hotels`・`restaurants`・`web`・`chat_search`・`images`）をカンマ区切りで書くと、会話にもヘルプにも出なくなる。`discord:bookings` のようにプラットフォーム名を前に付けると、そのプラットフォームでだけ止まる（例: `DISABLED_TOOLS="expenses, discord:bookings"`）。プラットフォーム名を書き間違えた項目は、止め漏れを避けるため全プラットフォームでそのグループを止め、警告ログに出す。
 
 ## 手元で動かす
 

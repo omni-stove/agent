@@ -44,6 +44,7 @@ import type {
 	FreeeSessions,
 	ThreadFileDownloader,
 } from "../conversation/tools/create-freee-expense";
+import { imageFailureMessage } from "../conversation/tools/generate-image";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
@@ -67,6 +68,18 @@ import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
+import { drawImage, orderLabel } from "../images/draw";
+import {
+	ImageGenerationError,
+	type ImageGenerator,
+} from "../images/generators";
+import { imageGeneratorsFrom } from "../images/models";
+import type { ImageUse } from "../images/purposes";
+import {
+	type ChoosePurposeOutcome,
+	type ImageRequestRecord,
+	ImageRequestStore,
+} from "../images/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
@@ -207,6 +220,11 @@ export interface ThreadSessionDeps {
 	 */
 	restaurants?: RestaurantSearch | null;
 	/**
+	 * Draws the images of `generate_image`, by category; defaults to the models `IMAGE_MODELS` sets, with the
+	 * providers' API keys (`imageGeneratorsFrom`).
+	 */
+	imageGenerators?: Partial<Record<ImageUse, ImageGenerator>>;
+	/**
 	 * Downloads files uploaded to the thread; defaults to the downloader of the thread's platform
 	 * (`threadFileDownloader`; Slack's with `SLACK_BOT_TOKEN`).
 	 */
@@ -266,6 +284,7 @@ export class ThreadSession {
 	readonly #history: ThreadHistory;
 	readonly #previews: PreviewStore;
 	readonly #slackActionTokens: SlackActionTokens;
+	readonly #imageRequests: ImageRequestStore;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -282,6 +301,7 @@ export class ThreadSession {
 		this.#history = new ThreadHistory(deps.run, deps.now);
 		this.#previews = new PreviewStore(deps.run, deps.now);
 		this.#slackActionTokens = new SlackActionTokens(deps.run, deps.now);
+		this.#imageRequests = new ImageRequestStore(deps.run, deps.now);
 	}
 
 	/**
@@ -370,6 +390,11 @@ export class ThreadSession {
 			files:
 				this.#deps.threadFiles ??
 				threadFileDownloader(this.#deps.threadId, this.#deps.env),
+			images: {
+				generators: this.#imageGenerators(),
+				bucket: this.#deps.env.SNAPSHOTS,
+				requests: this.#imageRequests,
+			},
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
@@ -492,6 +517,78 @@ export class ThreadSession {
 	 */
 	rememberBookingCard(bookingId: string, messageId: string): void {
 		this.#bookings.rememberCard(bookingId, messageId);
+	}
+
+	/** Remembers the message of image request `requestId`'s card, so that it is redrawn as the request moves on. */
+	rememberImageCard(requestId: number, messageId: string): void {
+		this.#imageRequests.rememberCard(requestId, messageId);
+	}
+
+	/** Returns image request `requestId`, or `null` when the thread has none of that ID. */
+	imageRequest(requestId: number): ImageRequestRecord | null {
+		return this.#imageRequests.find(requestId);
+	}
+
+	/**
+	 * Takes `purpose` as the purpose of image request `requestId`, picked by `user` on its card or in its modal (see
+	 * `ImageRequestStore.choose`). Draw it next with {@link drawImageRequest}.
+	 */
+	chooseImagePurpose(
+		requestId: number,
+		purpose: string,
+		user: ChatUser,
+	): ChoosePurposeOutcome {
+		return this.#imageRequests.choose(requestId, purpose, user);
+	}
+
+	/**
+	 * Draws image request `requestId` once its purpose was picked, with the model set for its use, and records how
+	 * it ended.
+	 *
+	 * @returns The request as it ended, for its card to be redrawn (`null` when it is not drawing), and what to
+	 *   post: the image, or why it could not be drawn.
+	 */
+	async drawImageRequest(requestId: number): Promise<{
+		request: ImageRequestRecord | null;
+		posts: ThreadPost[];
+	}> {
+		const request = this.#imageRequests.find(requestId);
+		if (request === null || request.status !== "drawing") {
+			return { request: null, posts: [] };
+		}
+		const label = orderLabel(request);
+		const generator = this.#imageGenerators()[request.use];
+		if (generator === undefined) {
+			return {
+				request: this.#imageRequests.settle(requestId, "failed"),
+				posts: [
+					{
+						kind: "markdown",
+						text: `${label}を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+					},
+				],
+			};
+		}
+		try {
+			const post = await drawImage(
+				{ generator, bucket: this.#deps.env.SNAPSHOTS },
+				request,
+			);
+			return {
+				request: this.#imageRequests.settle(requestId, "drawn"),
+				posts: [post],
+			};
+		} catch (error) {
+			if (!(error instanceof ImageGenerationError)) {
+				this.#imageRequests.settle(requestId, "failed");
+				throw error;
+			}
+			console.error(`drawing image request ${requestId} failed`, error);
+			return {
+				request: this.#imageRequests.settle(requestId, "failed"),
+				posts: [{ kind: "markdown", text: imageFailureMessage(error, label) }],
+			};
+		}
 	}
 
 	/**
@@ -829,6 +926,18 @@ export class ThreadSession {
 			);
 		}
 		return groups;
+	}
+
+	/** Builds the generators of `generate_image` from `IMAGE_MODELS`, warning of what it cannot use. */
+	#imageGenerators(): Partial<Record<ImageUse, ImageGenerator>> {
+		if (this.#deps.imageGenerators !== undefined) {
+			return this.#deps.imageGenerators;
+		}
+		const { generators, problems } = imageGeneratorsFrom(this.#deps.env);
+		if (problems.length > 0) {
+			console.warn(`IMAGE_MODELS: ${problems.join("; ")}`);
+		}
+		return generators;
 	}
 
 	#hotels(origin: string | null): HotelSearch | null {

@@ -322,6 +322,22 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			received_at INTEGER NOT NULL
 		)`,
 	],
+	[
+		`CREATE TABLE image_requests (
+			id INTEGER PRIMARY KEY,
+			image_use TEXT NOT NULL CHECK (image_use <> ''),
+			description TEXT NOT NULL CHECK (description <> ''),
+			aspect TEXT CHECK (aspect IN ('square', 'portrait', 'landscape')),
+			purpose TEXT CHECK (purpose <> ''),
+			status TEXT NOT NULL CHECK (status IN ('awaiting_purpose', 'drawing', 'drawn', 'failed')),
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			card_message_id TEXT,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			CHECK ((status = 'awaiting_purpose') = (purpose IS NULL))
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -367,6 +383,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`questions:<request ID>:<card message ID>` or `decision:<decision ID>`), and until when.
  * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
  *   agent, and when it was received.
+ * - `image_requests`: the images `generate_image` was asked for without a purpose — the use, the description, the
+ *   shape asked for, who asked, the chat message ID of its card, the purpose once picked, and the status (see
+ *   `ImageRequestStatus`).
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

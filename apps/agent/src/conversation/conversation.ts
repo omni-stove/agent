@@ -68,6 +68,10 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
+import {
+	type GenerateImageDeps,
+	generateImageTool,
+} from "./tools/generate-image";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
@@ -146,6 +150,7 @@ export type ConversationToolName =
 	| "search_messages"
 	| "web_search"
 	| "read_web_page"
+	| "generate_image"
 	| "show_help";
 
 /**
@@ -486,6 +491,11 @@ export interface ConversationDeps {
 	 */
 	restaurants: RestaurantSearch | null;
 	/**
+	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`) and keeps them
+	 * in the `SNAPSHOTS` bucket. Without it `generate_image` is not offered.
+	 */
+	images?: GenerateImageDeps;
+	/**
 	 * The tool groups the deployment turned off (`DISABLED_TOOLS`, read by `parseDisabledTools`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
 	 * Unset turns nothing off.
@@ -507,7 +517,7 @@ export interface ConversationDeps {
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, search the posts of the Slack workspace or the Discord server,
- * search the web, read a public web page a post or a search result links to, or post what it can do.
+ * search the web, read a public web page a post or a search result links to, draw an image, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
@@ -517,7 +527,8 @@ export interface ConversationDeps {
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, `web_search`, `read_web_page`, and the booking tools, when
+ * nothing, `web_search`, `read_web_page`, `generate_image` when
+ * {@link ConversationDeps.images} is given, and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -573,6 +584,7 @@ export class Conversation {
 			...(searcherFor(deps, turn.user.platform) === null
 				? (["search_messages"] as const)
 				: []),
+			...(deps.images === undefined ? (["generate_image"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
@@ -772,6 +784,9 @@ export class Conversation {
 				onResponse: (response) => addUsage(usage, response),
 			}),
 		);
+		if (deps.images !== undefined) {
+			offer(generateImageTool(deps.images));
+		}
 		const sources = new PageSources();
 		for (const text of [
 			...posts,

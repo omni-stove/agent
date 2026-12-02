@@ -1,0 +1,143 @@
+/** The shape of a generated image: 1:1, taller than wide (about 2:3), or wider than tall (about 16:9). */
+export type ImageAspect = "square" | "portrait" | "landscape";
+
+/** The aspects `generate_image` takes, in the order its schema lists them. */
+export const IMAGE_ASPECTS: readonly ImageAspect[] = [
+	"square",
+	"portrait",
+	"landscape",
+];
+
+/** One purpose within a use: what the image is for, and how every image made for it is composed. */
+export interface ImagePurposeSpec {
+	/** What the purpose is called in the thread, on the card and in the modal. */
+	label: string;
+	/** The framing prepended to the description, in English, so that every image of the purpose is composed alike. */
+	framing: string;
+	/** The aspect used when the call names none. */
+	aspect: ImageAspect;
+}
+
+/** One use: what it is called, and its purposes, which the requester picks from when the thread does not say. */
+export interface ImageUseSpec {
+	label: string;
+	/** Keyed by purpose ID, unique across every use. Empty for a use that is drawn as described, with no framing. */
+	purposes: Record<string, ImagePurposeSpec>;
+	/** The aspect of a use without purposes when the call names none. */
+	aspect: ImageAspect;
+}
+
+/**
+ * The uses of `generate_image` and their purposes. Each use is drawn by the model `IMAGE_MODELS` sets for it
+ * (`parseImageModels`); a purpose fixes the framing and shape within it.
+ */
+export const IMAGE_USES = {
+	character: {
+		label: "キャラクター",
+		aspect: "portrait",
+		purposes: {
+			standing: {
+				label: "立ち絵",
+				framing:
+					"Character standing art. A single character, full body from head to toe, standing, on a plain solid background.",
+				aspect: "portrait",
+			},
+			turnaround: {
+				label: "三面図",
+				framing:
+					"Character turnaround sheet. The same character shown full body from the front, the side and the back, side by side at the same scale, on a plain white background.",
+				aspect: "landscape",
+			},
+			expressions: {
+				label: "表情差分",
+				framing:
+					"Character expression sheet. The same character's head and shoulders in a grid, each with a different facial expression, on a plain background.",
+				aspect: "square",
+			},
+			icon: {
+				label: "アイコン",
+				framing:
+					"Character icon. A single character's head and shoulders, facing the viewer, centered, on a plain background.",
+				aspect: "square",
+			},
+		},
+	},
+	background: {
+		label: "背景",
+		aspect: "landscape",
+		purposes: {
+			scenery: {
+				label: "屋外の風景",
+				framing: "Background art. Outdoor scenery only, no people, wide shot.",
+				aspect: "landscape",
+			},
+			interior: {
+				label: "室内",
+				framing: "Background art. An interior only, no people, wide shot.",
+				aspect: "landscape",
+			},
+		},
+	},
+	item: {
+		label: "アイテム",
+		aspect: "square",
+		purposes: {
+			object: {
+				label: "単体",
+				framing:
+					"Item art. A single object, centered and wholly visible, on a plain solid background.",
+				aspect: "square",
+			},
+			object_views: {
+				label: "三面図",
+				framing:
+					"Item design sheet. The same object shown from the front, the side and the back, side by side at the same scale, on a plain white background.",
+				aspect: "landscape",
+			},
+		},
+	},
+	general: {
+		label: "イラスト",
+		aspect: "square",
+		purposes: {},
+	},
+} as const satisfies Record<string, ImageUseSpec>;
+
+/** The name of a use in {@link IMAGE_USES}. */
+export type ImageUse = keyof typeof IMAGE_USES;
+
+/** Every use, in the order of {@link IMAGE_USES}. */
+export const IMAGE_USE_NAMES = Object.keys(IMAGE_USES) as ImageUse[];
+
+/** Every purpose ID of every use, in the order of {@link IMAGE_USES}. */
+export const IMAGE_PURPOSE_IDS: readonly string[] = IMAGE_USE_NAMES.flatMap(
+	(use) => Object.keys(IMAGE_USES[use].purposes),
+);
+
+/** Returns the purposes of `use`, keyed by ID. */
+export function purposesOf(use: ImageUse): Record<string, ImagePurposeSpec> {
+	return IMAGE_USES[use].purposes;
+}
+
+/**
+ * Returns the purpose `purpose` of `use`, or `null` when `use` has no purpose of that ID (or `purpose` is `null`).
+ */
+export function findPurpose(
+	use: ImageUse,
+	purpose: string | null,
+): ImagePurposeSpec | null {
+	if (purpose === null || !Object.hasOwn(purposesOf(use), purpose)) {
+		return null;
+	}
+	return purposesOf(use)[purpose] ?? null;
+}
+
+/** Whether `use` has purposes to pick from, so that a call without one is asked about rather than drawn. */
+export function hasPurposes(use: ImageUse): boolean {
+	return Object.keys(purposesOf(use)).length > 0;
+}
+
+/** Whether `value` names a use in {@link IMAGE_USES}. */
+export function isImageUse(value: string): value is ImageUse {
+	return Object.hasOwn(IMAGE_USES, value);
+}

@@ -25,6 +25,7 @@ export const TOOL_GROUPS = {
 	restaurants: ["search_restaurants"],
 	web: ["web_search", "read_web_page"],
 	chat_search: ["search_messages"],
+	images: ["generate_image"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */
