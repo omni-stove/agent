@@ -45,6 +45,7 @@ import type {
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
+import { membershipFor } from "../users/membership";
 import { userRegistryFor } from "../users/registry";
 import { ThreadAgent } from "./thread";
 import type { ThreadReply } from "./thread-session";
@@ -107,7 +108,9 @@ type Bot = ReturnType<typeof createBot>;
  *
  * It owns the Chat SDK `Chat` with the adapters of the platforms that are set up; the SDK keeps its subscriptions, locks and deduplication in
  * `ChatSdkStateAgent` sub-agents (`createChatSdkState()`). Each thread's state lives in a `ThreadAgent` sub-agent
- * named by the thread ID. What is done with events is in {@link ChatIngress}.
+ * named by the thread ID. What is done with events is in {@link ChatIngress}; posts and button presses by people
+ * `membershipFor` refuses (not in the Slack workspace or a guest, not in the Discord guild or without an allowed
+ * role) are ignored there.
  *
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
@@ -342,6 +345,7 @@ export class IngressAgent extends Agent<Env> {
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,
 			env: this.env,
+			membership: membershipFor(this.env),
 			refix: (input) =>
 				refixPullRequest(
 					{

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ThreadLocation } from "../chat/ingress";
+import {
+	ChatIngress,
+	type ChatThread,
+	type ThreadHandle,
+	type ThreadLocation,
+} from "../chat/ingress";
+import type { ConversationTurn } from "../conversation/conversation";
 import type { Env, Platform } from "../types";
 import { type MembershipCache, membershipFor } from "./membership";
 
@@ -243,6 +249,156 @@ describe("membershipFor", () => {
 				await Promise.all([t.may("slack", "U1"), t.may("slack", "U1")]),
 			).toEqual([true, true]);
 			expect(t.fetcher).toHaveBeenCalledTimes(1);
+		});
+	});
+});
+
+describe("ChatIngress につないだとき", () => {
+	/**
+	 * An ingress whose `membership` is `membershipFor(env)` over `answer`, with one thread `threadId` whose turns
+	 * are answered 「了解です」. What reaches the conversation and the thread is kept in `turns` and `posted`.
+	 */
+	function connected(
+		env: Partial<Env>,
+		threadId: string,
+		answer: (url: URL) => Response,
+	) {
+		const turns: ConversationTurn[] = [];
+		const posted: string[] = [];
+		const reactions: string[] = [];
+		let subscribed = false;
+		const handle: ThreadHandle = {
+			converse: async (turn) => {
+				turns.push(turn);
+				return {
+					text: "了解です",
+					ephemeral: null,
+					posts: [],
+					toolCalls: [],
+					card: null,
+				};
+			},
+			rememberCard: () => undefined,
+			rememberDecisionCard: () => undefined,
+			rememberHandoverCard: () => undefined,
+			rememberBookingCard: () => undefined,
+			pressQuestionButton: async () => ({ kind: "unregistered" }),
+			pressDecisionButton: async () => ({ kind: "unregistered" }),
+			pressHandoverButton: async () => ({ kind: "unregistered" }),
+			pressBookingButton: async () => ({ kind: "rejected", reason: "unused" }),
+			receivePlannerResult: async () => [],
+			receiveResult: async () => [],
+			receiveGitHubEvent: async () => [],
+		};
+		const ingress = new ChatIngress({
+			threads: async () => handle,
+			poster: () => {
+				throw new Error("nothing is posted outside of the thread here");
+			},
+			membership: membershipFor(env, {
+				fetch: (async (input: RequestInfo | URL) =>
+					answer(new URL(String(input)))) as unknown as typeof fetch,
+				cache: new Map(),
+			}),
+		});
+		const thread: ChatThread = {
+			id: threadId,
+			post: async (message) => {
+				posted.push(message.markdown);
+			},
+			postEphemeral: async () => null,
+			subscribe: async () => {
+				subscribed = true;
+			},
+			adapter: {
+				addReaction: async (_to, messageId) => {
+					reactions.push(messageId);
+				},
+			},
+		};
+		const mention = (userId: string, text: string) =>
+			ingress.mention(thread, {
+				id: "1",
+				text,
+				isMention: true,
+				author: { userId },
+			});
+		return {
+			mention,
+			turns,
+			posted,
+			reactions,
+			subscribed: () => subscribed,
+		};
+	}
+
+	describe("Slack", () => {
+		const threadId = "slack:C0DEV:1700000000.000100";
+		const slack = (user: Record<string, unknown>) => () =>
+			json({ ok: true, user: { id: "U1", ...user } });
+
+		it("通常のメンバーのメンションには返事をする", async () => {
+			const t = connected({ SLACK_BOT_TOKEN: "xoxb-1" }, threadId, slack({}));
+			await t.mention("U1", "<@U0AGENT> 直して");
+			expect(t.turns.map((turn) => turn.posts)).toEqual([["直して"]]);
+			expect(t.posted).toEqual(["了解です"]);
+			expect(t.subscribed()).toBe(true);
+		});
+
+		it("SLACK_ALLOW_GUESTS が無ければ、ゲストのメンションには何も返さずログに残す", async () => {
+			const info = vi.spyOn(console, "info").mockImplementation(() => {});
+			const t = connected(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				threadId,
+				slack({ is_restricted: true }),
+			);
+			await t.mention("U1", "<@U0AGENT> 予約して");
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([]);
+			expect(t.reactions).toEqual([]);
+			expect(t.subscribed()).toBe(false);
+			expect(info).toHaveBeenCalledWith(expect.stringContaining("U1"));
+		});
+
+		it("SLACK_ALLOW_GUESTS が true なら、ゲストにも返事をする", async () => {
+			const t = connected(
+				{ SLACK_BOT_TOKEN: "xoxb-1", SLACK_ALLOW_GUESTS: "true" },
+				threadId,
+				slack({ is_ultra_restricted: true }),
+			);
+			await t.mention("U1", "<@U0AGENT> 直して");
+			expect(t.posted).toEqual(["了解です"]);
+		});
+	});
+
+	describe("Discord", () => {
+		const dm = "discord:@me:1300000000000000000";
+		const env = { DISCORD_BOT_TOKEN: "bot-1", DISCORD_GUILD_ID: GUILD };
+
+		it("guild のメンバーが DM すると返事をする", async () => {
+			const t = connected(env, dm, () => json({ roles: [] }));
+			await t.mention("D1", "店を探して");
+			expect(t.posted).toEqual(["了解です"]);
+		});
+
+		it("guild にいない人の DM には何も返さない", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => {});
+			const t = connected(env, dm, () =>
+				json({ message: "Unknown Member", code: 10007 }, 404),
+			);
+			await t.mention("D1", "店を探して");
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([]);
+		});
+
+		it("DISCORD_ALLOWED_ROLES に無いロールだけの人には何も返さない", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => {});
+			const t = connected({ ...env, DISCORD_ALLOWED_ROLES: "111" }, dm, () =>
+				json({ roles: ["999"] }),
+			);
+			await t.mention("D1", "店を探して");
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([]);
 		});
 	});
 });
