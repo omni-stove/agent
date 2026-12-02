@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -28,11 +29,13 @@ export type PressDecisionButton = (
  * to the presser. A failure to write the decision to GitHub is posted to the thread, and the card offers
  * 「送り直す」.
  *
+ * @param locale The thread's language, which the card and what is told are in.
  * @returns `false` if the action is not a decision card's button, so the caller can route it elsewhere.
  */
 export async function handleDecisionAction(
 	event: DecisionActionEvent,
 	press: PressDecisionButton,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<boolean> {
 	const payload = parseDecisionAction(event.actionId, event.value);
 	if (payload === null) {
@@ -63,7 +66,7 @@ export async function handleDecisionAction(
 	await event.adapter.editMessage(
 		event.threadId,
 		event.messageId,
-		decisionCard(outcome.decision),
+		decisionCard(outcome.decision, locale),
 	);
 	if (outcome.kind === "closed") {
 		await tell(

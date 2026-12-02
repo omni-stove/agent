@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
 import { opensModals } from "../../images/card";
 import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
@@ -163,23 +164,30 @@ export function generateImageTool(
 				return {
 					status: "drawn",
 					use,
-					posts: [await drawImage(drawDeps, order)],
+					posts: [await drawImage(drawDeps, order, context.locale)],
 				};
 			} catch (error) {
 				if (!(error instanceof ImageGenerationError)) {
 					throw error;
 				}
 				console.error("generate_image", error);
-				throw new ToolError(imageFailureMessage(error, orderLabel(order)));
+				throw new ToolError(
+					imageFailureMessage(
+						error,
+						orderLabel(order, context.locale),
+						context.locale,
+					),
+				);
 			}
 		},
 	};
 }
 
-/** What the thread is told when drawing an image labelled `label` failed with `error`. */
+/** What the thread is told, in its `locale`, when drawing an image labelled `label` failed with `error`. */
 export function imageFailureMessage(
 	error: ImageGenerationError,
 	label: string,
+	locale: Locale = DEFAULT_LOCALE,
 ): string {
 	return error.kind === "refused"
 		? `${label}の生成を画像生成サービスに断られました。内容を変えて頼んでください`

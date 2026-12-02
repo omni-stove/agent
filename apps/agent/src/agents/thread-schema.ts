@@ -362,6 +362,17 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"DROP TABLE image_requests",
 		"ALTER TABLE image_requests_new RENAME TO image_requests",
 	],
+	[
+		`CREATE TABLE thread_locale (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			locale TEXT NOT NULL CHECK (locale IN ('ja', 'en'))
+		)`,
+		// A thread that had a turn or a request before languages were told apart has been shown Japanese, and its
+		// later posts must not switch it.
+		`INSERT INTO thread_locale (id, locale)
+		SELECT 1, 'ja'
+		WHERE EXISTS (SELECT 1 FROM requests) OR EXISTS (SELECT 1 FROM exchanges)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -410,6 +421,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose and the
  *   description, each NULL until known, the shape asked for, who asked, the chat message ID of its card, and the
  *   status (see `ImageRequestStatus`).
+ * - `thread_locale`: the language the thread's cards and notices are shown in (`ja` / `en`), at most one row; none
+ *   until it is decided.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

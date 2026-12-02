@@ -32,7 +32,13 @@ export function connectFreeeTool(deps: {
 			additionalProperties: false,
 		},
 		async run(_input, context) {
-			const url = await freeeConnectUrl(context.env, deps.origin, context.user);
+			const url = await freeeConnectUrl(
+				context.env,
+				deps.origin,
+				context.user,
+				Date.now(),
+				context.locale,
+			);
 			if (url === null) {
 				throw new ToolError(
 					"freee との連携はまだ設定されていません。管理者に freee アプリの設定を頼んでください",

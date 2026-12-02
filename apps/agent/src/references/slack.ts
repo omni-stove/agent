@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
@@ -87,11 +88,20 @@ export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly sourceName = "Slack のスレッド";
 	readonly #botToken: string;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param deps `fetch` defaults to the global one; tests pass a fake Slack API. */
-	constructor(deps: { botToken: string; fetch?: typeof fetch }) {
+	/**
+	 * @param deps `fetch` defaults to the global one; tests pass a fake Slack API. `locale` is the language of the
+	 *   reasons it throws; defaults to `ja`.
+	 */
+	constructor(deps: {
+		botToken: string;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#botToken = deps.botToken;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/** Returns whether `url` is a Slack message permalink this reader takes. */

@@ -181,11 +181,33 @@ describe("state", () => {
 		const state = await signState(keys, alice, START);
 		expect(await verifyState(keys, state, START + TEN_MINUTES - 1)).toEqual({
 			ok: true,
-			state: { ...alice, exp: START + TEN_MINUTES },
+			state: { ...alice, exp: START + TEN_MINUTES, locale: "ja" },
 		});
 		expect(await verifyState(keys, state, START + TEN_MINUTES)).toEqual({
 			ok: false,
 			reason: "expired",
+		});
+	});
+
+	it("state はスレッドの言語を運び、言語の無い古い state は日本語とみなす", async () => {
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const english = await signState(keys, alice, START, "en");
+		expect(await verifyState(keys, english, START)).toMatchObject({
+			ok: true,
+			state: { locale: "en" },
+		});
+		const payload = Buffer.from(
+			JSON.stringify({ ...alice, exp: START + TEN_MINUTES }),
+		).toString("base64url");
+		const signature = await crypto.subtle.sign(
+			"HMAC",
+			keys.state,
+			new TextEncoder().encode(payload),
+		);
+		const old = `${payload}.${Buffer.from(signature).toString("base64url")}`;
+		expect(await verifyState(keys, old, START)).toEqual({
+			ok: true,
+			state: { ...alice, exp: START + TEN_MINUTES, locale: "ja" },
 		});
 	});
 
@@ -636,7 +658,7 @@ describe("D1GoogleCredentials", () => {
 
 describe("connect_google", () => {
 	function context(user: ChatUser): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [] };
+		return { env, threadId: "slack:C1:1.0", user, files: [], locale: "ja" };
 	}
 
 	it.each([

@@ -52,7 +52,9 @@ export function registerUserTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const outcome = await registerUser(deps.users, {
+			const outcome = await registerUser(
+				deps.users,
+				{
 				actor: context.user,
 				user: {
 					platform: context.user.platform,
@@ -61,9 +63,11 @@ export function registerUserTool(deps: {
 							? context.user.userId
 							: mentionedUserId(context.user.platform, input.user_id),
 				},
-				githubLogin:
-					typeof input.github_login === "string" ? input.github_login : "",
-			});
+					githubLogin:
+						typeof input.github_login === "string" ? input.github_login : "",
+				},
+				context.locale,
+			);
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}

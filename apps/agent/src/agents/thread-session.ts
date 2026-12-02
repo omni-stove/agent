@@ -68,6 +68,12 @@ import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
+import {
+	DEFAULT_LOCALE,
+	type Locale,
+	type LocaleSource,
+} from "../i18n/locale";
+import { ThreadLocaleStore } from "../i18n/thread-locale";
 import { drawImage, orderLabel } from "../images/draw";
 import {
 	ImageGenerationError,
@@ -258,6 +264,7 @@ export interface ThreadSessionDeps {
 	capturePreview?: (
 		target: PreviewTarget,
 		prUrl: string,
+		locale: Locale,
 	) => Promise<ProgressPost>;
 	/**
 	 * Compares a repo's Sentry errors around a finished request's first merge; defaults to the channel bindings'
@@ -293,18 +300,33 @@ export class ThreadSession {
 	#users: UserRegistry | undefined;
 	#events: RequestEventLog | undefined;
 	#googleLinks: BookingGoogleLinks | undefined;
+	readonly #locales: ThreadLocaleStore;
+	readonly #locale: LocaleSource = () => this.locale();
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
-		this.#store = new ThreadStore(deps.run, deps.now);
-		this.#decisions = new DecisionStore(deps.run, deps.now);
+		this.#locales = new ThreadLocaleStore(deps.run);
+		this.#store = new ThreadStore(deps.run, deps.now, this.#locale);
+		this.#decisions = new DecisionStore(deps.run, deps.now, this.#locale);
 		this.#handovers = new HandoverStore(deps.run, deps.now);
 		this.#reports = new ProgressReports(deps.run, deps.now);
 		this.#bookings = new BookingStore(deps.run, deps.now);
 		this.#history = new ThreadHistory(deps.run, deps.now);
 		this.#previews = new PreviewStore(deps.run, deps.now);
 		this.#slackActionTokens = new SlackActionTokens(deps.run, deps.now);
-		this.#imageRequests = new ImageRequestStore(deps.run, deps.now);
+		this.#imageRequests = new ImageRequestStore(
+			deps.run,
+			deps.now,
+			this.#locale,
+		);
+	}
+
+	/**
+	 * Returns the language the thread's cards, reasons and replies are written in: the one decided for the thread,
+	 * or `ja` while none has been.
+	 */
+	locale(): Locale {
+		return this.#locales.get() ?? DEFAULT_LOCALE;
 	}
 
 	/**
@@ -359,7 +381,9 @@ export class ThreadSession {
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
 			references: {
-				reader: this.#deps.reader ?? referenceReaderFor(this.#deps.env),
+				reader:
+					this.#deps.reader ??
+					referenceReaderFor(this.#deps.env, { locale: this.#locale }),
 				ledger:
 					this.#deps.ledger ??
 					new D1ReferenceLedger({
@@ -372,16 +396,25 @@ export class ThreadSession {
 				this.#deps.slackThreads ??
 				new SlackReferenceReader({
 					botToken: this.#deps.env.SLACK_BOT_TOKEN ?? "",
+					locale: this.#locale,
 				}),
-			chatSearch: this.#deps.chatSearch ?? chatSearchFor(this.#deps.env),
+			chatSearch:
+				this.#deps.chatSearch ?? chatSearchFor(this.#deps.env, this.#locale),
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
-					new NotionApiPageWriter({ token: this.#deps.env.NOTION_TOKEN }),
-				google: this.#deps.googleWriter ?? googleFileWriterFor(this.#deps.env),
+					new NotionApiPageWriter({
+						token: this.#deps.env.NOTION_TOKEN,
+						locale: this.#locale,
+					}),
+				google:
+					this.#deps.googleWriter ??
+					googleFileWriterFor(this.#deps.env, { locale: this.#locale }),
 			},
 			expenses: {
-				freee: this.#deps.freeeSessions ?? freeeSessionsFor(this.#deps.env),
+				freee:
+					this.#deps.freeeSessions ??
+					freeeSessionsFor(this.#deps.env, this.#locale),
 				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
 			},
 			hotels: this.#hotels(turn.origin ?? null),
@@ -393,7 +426,11 @@ export class ThreadSession {
 						}),
 			files:
 				this.#deps.threadFiles ??
-				threadFileDownloader(this.#deps.threadId, this.#deps.env),
+				threadFileDownloader(
+					this.#deps.threadId,
+					this.#deps.env,
+					this.#locale,
+				),
 			images: {
 				generators: this.#imageGenerators(),
 				requests: this.#imageRequests,
@@ -407,6 +444,7 @@ export class ThreadSession {
 			bookings: this.#conversationBookings(turn.origin ?? null),
 			disabledTools: this.#disabledTools(),
 			now: this.#deps.now,
+			locale: this.#locale,
 		}).reply({
 			...turn,
 			...this.#slackActionTokenFor(turn),
@@ -598,7 +636,8 @@ export class ThreadSession {
 			return { request: null, posts: [] };
 		}
 		const { use, purpose, description, aspect } = request;
-		const label = orderLabel(request);
+		const locale = this.locale();
+		const label = orderLabel(request, locale);
 		const generator = this.#imageGenerators()[use];
 		if (generator === undefined) {
 			return {
@@ -619,6 +658,7 @@ export class ThreadSession {
 					toEnglish: (text) => this.#toEnglish(text, translationUsage),
 				},
 				{ use, purpose, description, aspect },
+				locale,
 			);
 			return {
 				request: this.#imageRequests.settle(requestId, "drawn"),
@@ -633,7 +673,10 @@ export class ThreadSession {
 			return {
 				request: this.#imageRequests.settle(requestId, "failed"),
 				posts: [
-					{ kind: "markdown", text: imageFailureMessage(failure, label) },
+					{
+						kind: "markdown",
+						text: imageFailureMessage(failure, label, locale),
+					},
 				],
 			};
 		} finally {
@@ -680,6 +723,7 @@ export class ThreadSession {
 				schedule: this.#deps.schedule,
 			},
 			now: this.#deps.now,
+			locale: this.#locale,
 		}).remind(target, post);
 	}
 
@@ -801,8 +845,9 @@ export class ThreadSession {
 				issueNumber: webhook.issue,
 			}));
 		}
+		const locale = this.locale();
 		const summary = (): ThreadPost =>
-			markdown(plannerSummary(webhook, { gist }));
+			markdown(plannerSummary(webhook, { gist }, locale));
 		if (webhook.status === "failed" || result === null) {
 			return [summary()];
 		}
@@ -841,7 +886,7 @@ export class ThreadSession {
 				user: request.requestedBy,
 			});
 			const delegated = markdown(
-				plannerSummary(webhook, { delegated: true, gist }),
+				plannerSummary(webhook, { delegated: true, gist }, locale),
 			);
 			if (outcome.kind === "replanned") {
 				return [delegated, card(outcome)];
@@ -884,6 +929,7 @@ export class ThreadSession {
 			github: this.#gitHub(),
 			events: this.#eventLog(),
 			threadId: this.#deps.threadId,
+			locale: this.#locale,
 		});
 	}
 
@@ -895,6 +941,7 @@ export class ThreadSession {
 			github: this.#gitHub(),
 			events: this.#eventLog(),
 			threadId: this.#deps.threadId,
+			locale: this.#locale,
 		});
 	}
 
@@ -912,10 +959,15 @@ export class ThreadSession {
 				capture: this.#deps.capturePreview ?? this.#capturePreview,
 			},
 			sentry: this.#deps.sentry ?? this.#sentryOf(),
+			locale: this.#locale,
 		});
 	}
 
-	#capturePreview = (target: PreviewTarget, prUrl: string) => {
+	#capturePreview = (
+		target: PreviewTarget,
+		prUrl: string,
+		locale: Locale,
+	) => {
 		const { env } = this.#deps;
 		return capturePreview(
 			{
@@ -925,6 +977,7 @@ export class ThreadSession {
 			},
 			target,
 			prUrl,
+			locale,
 		);
 	};
 
@@ -932,7 +985,8 @@ export class ThreadSession {
 		const api = new SentryApi({ token: this.#deps.env.SENTRY_TOKEN });
 		return {
 			projectFor: (repo) => sentryProjectFor(repo),
-			compare: (input) => compareErrorsSinceMerge({ api }, input),
+			compare: (input, locale) =>
+				compareErrorsSinceMerge({ api }, input, locale),
 			now: this.#deps.now,
 		};
 	}
@@ -958,6 +1012,7 @@ export class ThreadSession {
 			mailbox: this.#deps.mailbox ?? googleGmailFor(env),
 			calendar: this.#deps.calendarEvents ?? googleCalendarEventsFor(env),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
+			locale: this.#locale,
 		};
 	}
 
@@ -1025,7 +1080,8 @@ export class ThreadSession {
 	}
 
 	#gitHub(): GitHubOperations {
-		this.#github ??= this.#deps.github ?? gitHubClientFor(this.#deps.env);
+		this.#github ??=
+			this.#deps.github ?? gitHubClientFor(this.#deps.env, this.#locale);
 		return this.#github;
 	}
 
@@ -1079,13 +1135,15 @@ type FreeeExpenseAccounting = FreeeExpenseDeps["accounting"];
 /**
  * Returns the {@link FreeeSessions} over D1's `freee_links`, built when a session is asked for so that a Worker without the
  * freee secrets, or with a malformed `FREEE_TOKEN_KEY`, still answers every other tool and refuses only freee.
+ *
+ * @param locale The thread's language, which the reasons a session cannot be had are in.
  */
-function freeeSessionsFor(env: Env): FreeeSessions {
+function freeeSessionsFor(env: Env, locale: LocaleSource): FreeeSessions {
 	return {
 		async session(user) {
 			let credentials: Awaited<ReturnType<typeof freeeCredentialsFor>>;
 			try {
-				credentials = await freeeCredentialsFor(env);
+				credentials = await freeeCredentialsFor(env, { locale });
 			} catch (error) {
 				console.error("FREEE_TOKEN_KEY is malformed", error);
 				throw new FreeeSessionError(FREEE_NOT_CONFIGURED_REASON);

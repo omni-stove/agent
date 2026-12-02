@@ -7,6 +7,7 @@ import {
 	Divider,
 } from "chat";
 import { chatPlatform } from "../chat/platforms";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, QuestionRecord, RequestRecord } from "../types";
 
 type CardPart =
@@ -44,10 +45,12 @@ export type QuestionActionPayload =
  *
  * @param request The request the questions belong to; its status decides the footer.
  * @param questions The request's questions in the planner's order.
+ * @param locale The thread's language, which the card's own words are in.
  */
 export function questionCard(
 	request: RequestRecord,
 	questions: readonly QuestionRecord[],
+	locale: Locale = DEFAULT_LOCALE,
 ): CardElement {
 	const children: CardPart[] = [];
 	const accepting = request.status === "waiting";
@@ -63,7 +66,7 @@ export function questionCard(
 			children.push(CardText(descriptions.join("\n")));
 		}
 		if (question.answer !== null) {
-			children.push(CardText(`✅ ${answerLine(question)}`));
+			children.push(CardText(`✅ ${answerLine(question, locale)}`));
 		} else if (accepting) {
 			children.push(Actions(questionButtons(request.id, index, question)));
 		}
@@ -165,9 +168,13 @@ export function mention(user: ChatUser): string {
 /**
  * Describes an answered question's answer in one line, e.g. 「A: 置き換える（<@U1>・agent に任せた）」.
  *
+ * @param locale The language of the words around the answer.
  * @throws If the question is unanswered.
  */
-export function answerLine(question: QuestionRecord): string {
+export function answerLine(
+	question: QuestionRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const { answer } = question;
 	if (answer === null) {
 		throw new Error(`question ${question.questionId} is not answered`);

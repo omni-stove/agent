@@ -58,6 +58,7 @@ export function linkChannelTool(deps: {
 					channel: deps.channel,
 					repo: typeof input.repo === "string" ? input.repo : "",
 				},
+				context.locale,
 			);
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);

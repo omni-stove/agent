@@ -2,6 +2,7 @@ import type { ChatChannel } from "../channels/resolver";
 import { repoForChannel } from "../channels/resolver";
 import { refixRequest } from "../decisions/github-asks";
 import { GitHubError } from "../github/errors";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type {
 	ChannelResolver,
 	ChatUser,
@@ -40,6 +41,7 @@ export type RefixOutcome =
  * Pass it as `refix` to `ChatIngress`, which hands it to `handleRefixAction`.
  *
  * @param channel The channel the card is in, from the pressed message's thread.
+ * @param locale The language of the reasons.
  * @throws If the user registry fails.
  */
 export async function refixPullRequest(
@@ -49,12 +51,13 @@ export async function refixPullRequest(
 		channels: ChannelResolver;
 	},
 	input: { payload: RefixActionPayload; user: ChatUser; channel: ChatChannel },
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<RefixOutcome> {
 	const { payload } = input;
-	if (!(await checkRegistered(deps.users, input.user)).ok) {
+	if (!(await checkRegistered(deps.users, input.user, locale)).ok) {
 		return { kind: "unregistered" };
 	}
-	const bound = repoForChannel(deps.channels, input.channel);
+	const bound = repoForChannel(deps.channels, input.channel, locale);
 	if (!bound.ok) {
 		return { kind: "rejected", reason: bound.reason };
 	}

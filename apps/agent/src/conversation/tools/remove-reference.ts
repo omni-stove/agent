@@ -51,7 +51,11 @@ export function removeReferenceTool(deps: {
 			if (url === "") {
 				throw new ToolError("外す資料のリンクが空です");
 			}
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}

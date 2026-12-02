@@ -1,4 +1,5 @@
 import { googleAccessTokensFor } from "../google/credentials";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { FigmaReferenceReader } from "./figma";
 import { GoogleReferenceReader } from "./google";
@@ -20,10 +21,18 @@ import {
  */
 export class SourceReferenceReader implements ReferenceReader {
 	readonly #sources: readonly SourceReader[];
+	readonly #locale: LocaleSource;
 
-	/** @param sources Tried in order, so a source that handles a narrower set of URLs goes before a broader one. */
-	constructor(sources: readonly SourceReader[]) {
+	/**
+	 * @param sources Tried in order, so a source that handles a narrower set of URLs goes before a broader one.
+	 * @param locale The language of the reasons it throws itself; defaults to `ja`.
+	 */
+	constructor(
+		sources: readonly SourceReader[],
+		locale: LocaleSource = defaultLocale,
+	) {
 		this.#sources = sources;
+		this.#locale = locale;
 	}
 
 	/** @throws {ReferenceReadError} See {@link ReferenceReader.read}. */
@@ -53,23 +62,30 @@ export class SourceReferenceReader implements ReferenceReader {
  * `google_links`), Figma frames with `FIGMA_TOKEN` and Sentry issues with `SENTRY_TOKEN`. A source whose secrets are unset still takes its links, and refuses them as not set up.
  *
  * @param deps `fetch` for every source's API and Google's token endpoint, defaulting to the global one; `now`
- *   (Unix epoch milliseconds) defaults to `Date.now`. Tests pass fake APIs.
+ *   (Unix epoch milliseconds) defaults to `Date.now`. Tests pass fake APIs. `locale` is the thread's language,
+ *   which every source's reasons are in; defaults to `ja`.
  */
 export function referenceReaderFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: { fetch?: typeof fetch; now?: () => number; locale?: LocaleSource } = {},
 ): ReferenceReader {
-	return new SourceReferenceReader([
-		new SlackReferenceReader({
-			botToken: env.SLACK_BOT_TOKEN ?? "",
-			fetch: deps.fetch,
-		}),
-		new NotionReferenceReader({ token: env.NOTION_TOKEN, fetch: deps.fetch }),
-		new GoogleReferenceReader({
-			tokens: googleAccessTokensFor(env, deps),
-			fetch: deps.fetch,
-		}),
-		new FigmaReferenceReader({ token: env.FIGMA_TOKEN, fetch: deps.fetch }),
-		new SentryReferenceReader({ token: env.SENTRY_TOKEN, fetch: deps.fetch }),
-	]);
+	const { fetch, locale } = deps;
+	return new SourceReferenceReader(
+		[
+			new SlackReferenceReader({
+				botToken: env.SLACK_BOT_TOKEN ?? "",
+				fetch,
+				locale,
+			}),
+			new NotionReferenceReader({ token: env.NOTION_TOKEN, fetch, locale }),
+			new GoogleReferenceReader({
+				tokens: googleAccessTokensFor(env, deps),
+				fetch,
+				locale,
+			}),
+			new FigmaReferenceReader({ token: env.FIGMA_TOKEN, fetch, locale }),
+			new SentryReferenceReader({ token: env.SENTRY_TOKEN, fetch, locale }),
+		],
+		locale,
+	);
 }

@@ -2,6 +2,7 @@ import type { CardElement } from "chat";
 import type { ChatChannel } from "../channels/resolver";
 import type { MessagesClient } from "../conversation/conversation";
 import { LISTED_PULLS } from "../conversation/tools/list-pull-requests";
+import { DEFAULT_LOCALE } from "../i18n/locale";
 import type {
 	ChannelBinding,
 	ChatUser,
@@ -30,7 +31,7 @@ export interface DigestReport {
 
 /**
  * Posts each bound channel's open pull requests as the card `list_pull_requests` posts (see `pullRequestsCard`),
- * at the top level of the channel, mentioning each PR's assignees and requested reviewers who are registered on the
+ * in the channel's `locale`, at the top level of the channel, mentioning each PR's assignees and requested reviewers who are registered on the
  * channel's platform. A channel whose repo has none is skipped. No model is involved.
  *
  * Run by the Worker's Cron Trigger through the ingress Agent. A repo bound to several channels is read once. A
@@ -66,17 +67,20 @@ export async function postOpenPullRequests(deps: {
 			}
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
-				pullRequestsCard({
-					kind: "pull_requests",
+				pullRequestsCard(
+					{
+						kind: "pull_requests",
 					repo,
 					pulls,
 					totalCount,
-					mentions: await mentionsOf(
-						deps.users,
-						binding.platform,
-						pulls.flatMap((pull) => [...pull.assignees, ...pull.reviewers]),
-					),
-				}),
+						mentions: await mentionsOf(
+							deps.users,
+							binding.platform,
+							pulls.flatMap((pull) => [...pull.assignees, ...pull.reviewers]),
+						),
+					},
+					binding.locale ?? DEFAULT_LOCALE,
+				),
 			);
 			report.posted++;
 		} catch (error) {
@@ -101,8 +105,8 @@ const SUMMARIZED_MERGED = 100;
 
 /**
  * Posts to each bound channel how many pull requests its repo merged in `window` and what they changed, summarized
- * from their titles by the conversation model ({@link mergedGist}), as {@link mergedPullRequestsCard}, at the top
- * level of the channel. A channel whose repo merged none is skipped. When the summary cannot be made, the card is
+ * from their titles by the conversation model ({@link mergedGist}), as {@link mergedPullRequestsCard} in the
+ * channel's `locale`, at the top level of the channel. A channel whose repo merged none is skipped. When the summary cannot be made, the card is
  * posted without it.
  *
  * Run by the Worker's Cron Triggers through the ingress Agent: daily since the previous weekday morning, and weekly.
@@ -152,7 +156,10 @@ export async function postMergedPullRequests(deps: {
 			}
 			await deps.post(
 				{ platform: binding.platform, channelId: binding.channelId },
-				mergedPullRequestsCard({ ...deps.window, repo, totalCount, gist }),
+				mergedPullRequestsCard(
+					{ ...deps.window, repo, totalCount, gist },
+					binding.locale ?? DEFAULT_LOCALE,
+				),
 			);
 			report.posted++;
 		} catch (error) {

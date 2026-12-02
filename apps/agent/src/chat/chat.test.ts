@@ -146,6 +146,7 @@ describe("stripLeadingMention", () => {
 
 /** A thread that answers nothing and posts nothing; tests override what they exercise. */
 const idleThread: ThreadHandle = {
+	locale: () => "ja",
 	converse: async () => ({
 		text: null,
 		ephemeral: null,

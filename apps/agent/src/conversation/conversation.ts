@@ -11,6 +11,12 @@ import {
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import {
+	DEFAULT_LOCALE,
+	defaultLocale,
+	type Locale,
+	type LocaleSource,
+} from "../i18n/locale";
+import {
 	type AnswerQuestion,
 	answerQuestionTool,
 } from "../questions/answer-question-tool";
@@ -247,13 +253,17 @@ const UNFILED_RETRY =
  * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which the tools that
  *   change a request act on; `tracked` the newest one that has a parent issue and is not cancelled
  *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` and `retry` act on.
+ * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason the model posts when the user asks for
  *   it (shown in `<thread_state>` as `unavailable_tools`).
  */
-export function requestToolReasons(input: {
-	request: RequestRecord | null;
-	tracked: RequestRecord | null;
-}): Record<RequestToolName, string | null> {
+export function requestToolReasons(
+	input: {
+		request: RequestRecord | null;
+		tracked: RequestRecord | null;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): Record<RequestToolName, string | null> {
 	const { request, tracked } = input;
 	let blocked: string | null = null;
 	if (request === null) {
@@ -507,6 +517,11 @@ export interface ConversationDeps {
 	toolModels?: Partial<Record<ConversationToolName, ModelId>>;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
+	/**
+	 * The thread's language (`ThreadSession.locale`), which the tools write what they show people in
+	 * (`ToolContext.locale`); defaults to `ja`. The model's own reply follows the language of the posts.
+	 */
+	locale?: LocaleSource;
 }
 
 /**
@@ -564,11 +579,12 @@ export class Conversation {
 			};
 		}
 		const deps = this.#deps;
-		const registered = await checkRegistered(deps.users, turn.user);
+		const locale = (deps.locale ?? defaultLocale)();
+		const registered = await checkRegistered(deps.users, turn.user, locale);
 		const user: UserAccess = registered.ok
 			? { registered: true, githubLogin: registered.user.githubLogin }
 			: { registered: false, reason: registered.reason };
-		const bound = repoForChannel(deps.channels, turn.channel);
+		const bound = repoForChannel(deps.channels, turn.channel, locale);
 		const channel: ChannelAccess = bound.ok
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
@@ -590,7 +606,7 @@ export class Conversation {
 		const tracked = deps.store.latestRequestWithIssue();
 		const questions = request === null ? [] : deps.store.list(request.id);
 		const decisions = deps.decisions.open();
-		const reasons = requestToolReasons({ request, tracked });
+		const reasons = requestToolReasons({ request, tracked }, locale);
 		const unavailable: Partial<Record<ConversationToolName, string>> = {};
 
 		const registry = new ToolRegistry(deps.defaultModel);
@@ -796,7 +812,7 @@ export class Conversation {
 		}
 		offer(
 			readWebPageTool({
-				reader: deps.webPages ?? new WebPageReader(),
+				reader: deps.webPages ?? new WebPageReader({ locale: deps.locale }),
 				sources,
 				blockedHosts:
 					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
@@ -829,11 +845,12 @@ export class Conversation {
 			threadId: turn.threadId,
 			user: turn.user,
 			files: turn.files ?? [],
+			locale,
 		};
 		const tools = registry.definitions();
 		const attachments =
 			context.files.length > 0
-				? await readAttachments(deps.files, context.files)
+				? await readAttachments(deps.files, context.files, locale)
 				: null;
 		const today = (deps.now ?? Date.now)();
 		const firstMessage = (

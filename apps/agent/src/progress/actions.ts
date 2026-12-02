@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -21,11 +22,13 @@ export type PressHandoverButton = (
  * An unregistered presser, a stale card and a handover already completed are told only to the presser. A
  * failure to close an issue is posted to the thread, and the card keeps its button.
  *
+ * @param locale The thread's language, which the card and what is told are in.
  * @returns `false` if the action is not 「完了にする」, so the caller can route it elsewhere.
  */
 export async function handleHandoverAction(
 	event: QuestionActionEvent,
 	press: PressHandoverButton,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<boolean> {
 	const payload = parseHandoverAction(event.actionId, event.value);
 	if (payload === null) {
@@ -56,7 +59,7 @@ export async function handleHandoverAction(
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover),
+				handoverCard(outcome.handover, locale),
 			);
 			await tell(
 				outcome.handover.status === "closing"
@@ -68,14 +71,14 @@ export async function handleHandoverAction(
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover),
+				handoverCard(outcome.handover, locale),
 			);
 			return true;
 		case "failed":
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover),
+				handoverCard(outcome.handover, locale),
 			);
 			await event.thread.post(
 				`${outcome.reason}。もう一度「完了にする」を押してください`,

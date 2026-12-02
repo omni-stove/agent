@@ -36,6 +36,8 @@ export function connectGoogleTool(deps: {
 				context.env,
 				deps.origin,
 				context.user,
+				Date.now(),
+				context.locale,
 			);
 			if (url === null) {
 				throw new ToolError(

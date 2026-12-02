@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { PlannerWebhook } from "./types";
 
 /**
@@ -14,10 +15,12 @@ import type { PlannerWebhook } from "./types";
  * @param options `delegated`: the requester left every question to the agent, so the questions were answered
  *   with the recommended options instead of being asked. `gist`: the plan summarized for the requester
  *   (`planGist` in ./gist), posted in place of the goal and done_when.
+ * @param locale The thread's language, which the message's own words are in.
  */
 export function plannerSummary(
 	webhook: PlannerWebhook,
 	options: { delegated?: boolean; gist?: string | null } = {},
+	locale: Locale = DEFAULT_LOCALE,
 ): string {
 	const parentUrl =
 		webhook.filed?.parent.url ??

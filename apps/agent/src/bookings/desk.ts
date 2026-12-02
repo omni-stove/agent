@@ -8,6 +8,7 @@ import type {
 	PrepareBookingResult,
 	Slot,
 } from "@agent/errand-contract";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import { type BookingActionPayload, HANDOFF_REASON_TEXT } from "./card";
@@ -152,6 +153,8 @@ export interface BookingDeskDeps {
 	 * and `unavailable`.
 	 */
 	grants?: BookingGoogleGrants;
+	/** The thread's language, which the notices and reasons it returns are in; defaults to `ja`. */
+	locale?: LocaleSource;
 }
 
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
@@ -186,6 +189,7 @@ export class BookingDesk {
 	readonly #mailbox: BookingMailbox;
 	readonly #calendar: BookingCalendar;
 	readonly #grants: BookingGoogleGrants | null;
+	readonly #locale: LocaleSource;
 
 	/** @param deps See {@link BookingDeskDeps}. */
 	constructor(deps: BookingDeskDeps) {
@@ -195,6 +199,7 @@ export class BookingDesk {
 		this.#mailbox = deps.mailbox;
 		this.#calendar = deps.calendar;
 		this.#grants = deps.grants ?? null;
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/** Remembers `messageId` as the card of booking `bookingId`. */

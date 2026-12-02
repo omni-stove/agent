@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
@@ -63,14 +64,21 @@ export class FigmaReferenceReader implements SourceReader {
 	readonly sourceName = "Figma のフレーム";
 	readonly #token: string;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is `FIGMA_TOKEN`; empty or unset, links are still taken and refused as not set up.
-	 *   `fetch` defaults to the global one; tests pass a fake Figma API.
+	 *   `fetch` defaults to the global one; tests pass a fake Figma API. `locale` is the language of the reasons
+	 *   it throws; defaults to `ja`.
 	 */
-	constructor(deps: { token: string | undefined; fetch?: typeof fetch }) {
+	constructor(deps: {
+		token: string | undefined;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

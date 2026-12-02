@@ -1,4 +1,9 @@
 import { GitHubError } from "../github/errors";
+import {
+	defaultLocale,
+	type Locale,
+	type LocaleSource,
+} from "../i18n/locale";
 import type { PreviewStore, PreviewTarget } from "../preview/store";
 import { mention } from "../questions/card";
 import type { PostJsonEnvelope } from "../results/types";
@@ -62,20 +67,28 @@ export interface ProgressPreviews {
 	 * Shoots `target`'s pages and builds the post for it (see `capturePreview`); never throws.
 	 *
 	 * @param prUrl The pull request's page, linked from the post.
+	 * @param locale The thread's language, which the post is written in.
 	 */
-	capture(target: PreviewTarget, prUrl: string): Promise<ProgressPost>;
+	capture(
+		target: PreviewTarget,
+		prUrl: string,
+		locale: Locale,
+	): Promise<ProgressPost>;
 }
 
 /** How a thread compares a repo's Sentry errors before and after a finished request's first merge. */
 export interface ProgressSentry {
 	/** The Sentry project of `repo` from the channel bindings (see `sentryProjectFor`), or `null` for none. */
 	projectFor(repo: RepoName): SentryProject | null;
-	/** The comparison's Markdown (see `compareErrorsSinceMerge`); never throws. */
-	compare(input: {
-		project: SentryProject;
-		mergedAt: Date;
-		now: Date;
-	}): Promise<string>;
+	/** The comparison's Markdown in the thread's `locale` (see `compareErrorsSinceMerge`); never throws. */
+	compare(
+		input: {
+			project: SentryProject;
+			mergedAt: Date;
+			now: Date;
+		},
+		locale: Locale,
+	): Promise<string>;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -120,11 +133,13 @@ export class ProgressDesk {
 	readonly #threadId: string;
 	readonly #previews: ProgressPreviews | null;
 	readonly #sentry: ProgressSentry | null;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `events` records under `threadId` (the Chat SDK thread ID) each child's PR merged
 	 *   (`implemented`) and each request handed over as done (`completed`). Without `previews`, no preview is
-	 *   shot; without `sentry`, no completion is compared with Sentry.
+	 *   shot; without `sentry`, no completion is compared with Sentry. `locale` is the thread's language, which
+	 *   what it posts and the reasons it returns are in; defaults to `ja`.
 	 */
 	constructor(deps: {
 		store: HandoverStore;
@@ -136,7 +151,9 @@ export class ProgressDesk {
 		threadId: string;
 		previews?: ProgressPreviews;
 		sentry?: ProgressSentry;
+		locale?: LocaleSource;
 	}) {
+		this.#locale = deps.locale ?? defaultLocale;
 		this.#store = deps.store;
 		this.#reports = deps.reports;
 		this.#links = deps.links;
@@ -177,7 +194,13 @@ export class ProgressDesk {
 		);
 		return target === null
 			? []
-			: [await this.#previews.capture(target, pullUrl(target.repo, pr))];
+			: [
+					await this.#previews.capture(
+						target,
+						pullUrl(target.repo, pr),
+						this.#locale(),
+					),
+				];
 	}
 
 	/**
@@ -214,14 +237,17 @@ export class ProgressDesk {
 					? markdown(
 							this.#addressed(
 								issue,
-								failedMessage({
-									repo,
-									issue: issue.issueNumber,
-									workflow: "issue-worker",
-									failure: jobFailure,
-									pr: result?.pr,
-									runUrl: envelope.run_url,
-								}),
+								failedMessage(
+									{
+										repo,
+										issue: issue.issueNumber,
+										workflow: "issue-worker",
+										failure: jobFailure,
+										pr: result?.pr,
+										runUrl: envelope.run_url,
+									},
+									this.#locale(),
+								),
 							),
 						)
 					: [];
@@ -233,7 +259,12 @@ export class ProgressDesk {
 				? markdown(
 						this.#addressed(
 							issue,
-							pullRequestMessage(repo, issue.issueNumber, result.pr),
+							pullRequestMessage(
+								repo,
+								issue.issueNumber,
+								result.pr,
+								this.#locale(),
+							),
 						),
 					)
 				: [];
@@ -257,14 +288,17 @@ export class ProgressDesk {
 		return markdown(
 			this.#addressed(
 				issue,
-				failedMessage({
-					repo,
-					issue: issue.issueNumber,
-					workflow: "ci-gate",
-					failure,
-					pr: result?.pr,
-					runUrl: envelope.run_url,
-				}),
+				failedMessage(
+					{
+						repo,
+						issue: issue.issueNumber,
+						workflow: "ci-gate",
+						failure,
+						pr: result?.pr,
+						runUrl: envelope.run_url,
+					},
+					this.#locale(),
+				),
 			),
 		);
 	}
@@ -308,13 +342,16 @@ export class ProgressDesk {
 				return markdown(
 					this.#addressed(
 						issue,
-						failedMessage({
-							repo,
-							issue: issue.issueNumber,
-							workflow: event.workflow,
-							failure,
-							runUrl: event.runUrl,
-						}),
+						failedMessage(
+							{
+								repo,
+								issue: issue.issueNumber,
+								workflow: event.workflow,
+								failure,
+								runUrl: event.runUrl,
+							},
+							this.#locale(),
+						),
 					),
 				);
 			}
@@ -328,7 +365,10 @@ export class ProgressDesk {
 					pr,
 				});
 				return markdown(
-					this.#addressed(issue, mergedMessage(repo, issue.issueNumber, pr)),
+					this.#addressed(
+						issue,
+						mergedMessage(repo, issue.issueNumber, pr, this.#locale()),
+					),
 				);
 			}
 			case "issue_closed":
@@ -352,7 +392,13 @@ export class ProgressDesk {
 				);
 				return target === null
 					? []
-					: [await this.#previews.capture(target, event.prUrl)];
+					: [
+							await this.#previews.capture(
+								target,
+								event.prUrl,
+								this.#locale(),
+							),
+						];
 			}
 		}
 	}
@@ -538,7 +584,7 @@ export class ProgressDesk {
 			return [];
 		}
 		return this.#reports.readyArrived(repo, issueNumber)
-			? markdown(readyMessage(repo, issueNumber))
+			? markdown(readyMessage(repo, issueNumber, this.#locale()))
 			: [];
 	}
 
@@ -616,11 +662,14 @@ export class ProgressDesk {
 		if (merges.length === 0) {
 			return null;
 		}
-		return this.#sentry.compare({
-			project,
-			mergedAt: new Date(Math.min(...merges)),
-			now: new Date((this.#sentry.now ?? Date.now)()),
-		});
+		return this.#sentry.compare(
+			{
+				project,
+				mergedAt: new Date(Math.min(...merges)),
+				now: new Date((this.#sentry.now ?? Date.now)()),
+			},
+			this.#locale(),
+		);
 	}
 
 	#record(

@@ -268,6 +268,7 @@ describe("ChatIngress につないだとき", () => {
 		const reactions: string[] = [];
 		let subscribed = false;
 		const handle: ThreadHandle = {
+			locale: () => "ja",
 			converse: async (turn) => {
 				turns.push(turn);
 				return {

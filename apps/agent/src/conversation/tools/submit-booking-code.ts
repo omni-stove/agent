@@ -1,6 +1,7 @@
 import { type BookingPost, bookedReport } from "../../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../../bookings/store";
+import type { Locale } from "../../i18n/locale";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import {
@@ -77,7 +78,10 @@ export function submitBookingCodeTool(
 			if (booking.status !== "awaiting_code") {
 				throw notAwaiting(booking);
 			}
-			const outcome = await new BookingDesk(deps).submitCode(
+			const outcome = await new BookingDesk({
+				...deps,
+				locale: () => context.locale,
+			}).submitCode(
 				booking.bookingId,
 				code,
 				context.user,
@@ -91,7 +95,9 @@ export function submitBookingCodeTool(
 					return {
 						status: outcome.booking.status,
 						booking_id: outcome.booking.bookingId,
-						reply: outcome.notice ?? completedReply(outcome.booking),
+						reply:
+							outcome.notice ??
+							completedReply(outcome.booking, context.locale),
 						posts: [{ kind: "booking", booking: outcome.booking }],
 					};
 			}
@@ -121,10 +127,10 @@ function notAwaiting(booking: BookingRecord): ToolError {
 	);
 }
 
-function completedReply(booking: BookingRecord): string {
+function completedReply(booking: BookingRecord, locale: Locale): string {
 	switch (booking.status) {
 		case "booked":
-			return bookedReport(booking);
+			return bookedReport(booking, locale);
 		case "awaiting_approval":
 			return "空きが変わったため予約していません。新しい条件のカードで確かめて「予約する」を押してください";
 		case "handed_off":

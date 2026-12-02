@@ -95,7 +95,11 @@ export function replanTool(deps: {
 			if (note === "") {
 				throw new ToolError("計画をやり直す理由が空です");
 			}
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}

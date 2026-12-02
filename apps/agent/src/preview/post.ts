@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ScreenshotsPost } from "../types";
 import {
 	MAX_PREVIEW_SHOTS,
@@ -29,10 +30,12 @@ const FAILURE_REASONS: Record<PreviewShotFailure, string> = {
  *
  * @param preview The PR's number and URL, and the preview's URL.
  * @param shots What `shootPreview` did, or `null` when there was nothing to shoot.
+ * @param locale The thread's language, which the post is written in.
  */
 export function previewPost(
 	preview: { prNumber: number; prUrl: string; environmentUrl: string },
 	shots: PreviewShots | null,
+	locale: Locale = DEFAULT_LOCALE,
 ): PreviewPost {
 	const headline = `[PR #${preview.prNumber}](${preview.prUrl}) の preview ができた: ${preview.environmentUrl}`;
 	if (shots === null) {
@@ -65,6 +68,7 @@ export function previewPost(
  * @param deps As `shootPreview` takes them.
  * @param target The preview handed out by `PreviewStore`.
  * @param prUrl The pull request's URL, linked from the post.
+ * @param locale The thread's language, which the post is written in.
  * @returns The post (see {@link previewPost}). Never throws: pages that fail are listed in it.
  */
 export async function capturePreview(
@@ -75,6 +79,7 @@ export async function capturePreview(
 	},
 	target: PreviewTarget,
 	prUrl: string,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<PreviewPost> {
 	const preview = {
 		prNumber: target.prNumber,
@@ -82,9 +87,9 @@ export async function capturePreview(
 		environmentUrl: target.environmentUrl,
 	};
 	if (target.paths.length === 0) {
-		return previewPost(preview, null);
+		return previewPost(preview, null, locale);
 	}
-	return previewPost(preview, await shootPreview(deps, target));
+	return previewPost(preview, await shootPreview(deps, target), locale);
 }
 
 /** Shows `path` as inline code; it comes from a workflow's result, so it must not turn into Markdown. */

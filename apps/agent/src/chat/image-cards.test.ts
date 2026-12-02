@@ -47,6 +47,7 @@ function setup(
 	const log: unknown[] = [];
 	let current = request;
 	const thread = {
+		locale: () => "ja",
 		rememberImageCard: (requestId: number, messageId: string) => {
 			log.push({ remembered: requestId, messageId });
 		},

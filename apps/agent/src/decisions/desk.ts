@@ -1,4 +1,5 @@
 import { GitHubError } from "../github/errors";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ThreadStore } from "../questions/store";
 import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import type {
@@ -81,10 +82,12 @@ export class DecisionDesk {
 	readonly #github: GitHubOperations;
 	readonly #events: RequestEventLog;
 	readonly #threadId: string;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `decisions` holds the asks; `requests` finds the thread's request an ask belongs to; `events`
-	 *   records each decision card posted (`decision_asked`) under `threadId`, the Chat SDK thread ID.
+	 *   records each decision card posted (`decision_asked`) under `threadId`, the Chat SDK thread ID; `locale` is
+	 *   the thread's language, which the asks it writes and the reasons it returns are in (defaults to `ja`).
 	 */
 	constructor(deps: {
 		decisions: DecisionLog;
@@ -93,6 +96,7 @@ export class DecisionDesk {
 		github: GitHubOperations;
 		events: RequestEventLog;
 		threadId: string;
+		locale?: LocaleSource;
 	}) {
 		this.#decisions = deps.decisions;
 		this.#requests = deps.requests;
@@ -100,6 +104,7 @@ export class DecisionDesk {
 		this.#github = deps.github;
 		this.#events = deps.events;
 		this.#threadId = deps.threadId;
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**
@@ -198,11 +203,14 @@ export class DecisionDesk {
 				requestId: request.id,
 				prNumber: null,
 				origin: "no-change",
-				decision: noChangeDecision({
-					issue: issue.issueNumber,
-					message: event.message,
-					resumeLabel: label,
-				}),
+				decision: noChangeDecision(
+					{
+						issue: issue.issueNumber,
+						message: event.message,
+						resumeLabel: label,
+					},
+					this.#locale(),
+				),
 			});
 		}
 		if (label === null) {
@@ -217,11 +225,14 @@ export class DecisionDesk {
 			requestId: request.id,
 			prNumber: event.prNumber,
 			origin: "stuck-pr",
-			decision: stuckPullRequestDecision({
-				pr: event.prNumber,
-				stall: event.stall,
-				resumeLabel: label,
-			}),
+			decision: stuckPullRequestDecision(
+				{
+					pr: event.prNumber,
+					stall: event.stall,
+					resumeLabel: label,
+				},
+				this.#locale(),
+			),
 		});
 	}
 
@@ -288,7 +299,7 @@ export class DecisionDesk {
 			requestId: request.id,
 			prNumber: result.pr,
 			origin: "ci-gate",
-			decision: ciGateDecision(result.pr, label),
+			decision: ciGateDecision(result.pr, label, this.#locale()),
 		});
 	}
 

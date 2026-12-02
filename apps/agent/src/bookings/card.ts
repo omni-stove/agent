@@ -8,6 +8,7 @@ import {
 	Divider,
 	Image,
 } from "chat";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { BookingRecord, BookingStatus } from "./store";
 
@@ -43,15 +44,20 @@ export interface BookingActionPayload {
  *
  * Button action IDs start with {@link BOOKING_ACTION_PREFIX}; the value is a {@link BookingActionPayload} (read it
  * with {@link parseBookingAction}).
+ *
+ * @param locale The thread's language, which the card's own words are in.
  */
-export function bookingCard(booking: BookingRecord): CardElement {
+export function bookingCard(
+	booking: BookingRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): CardElement {
 	const children: CardPart[] = [];
 	if (booking.status === "awaiting_approval" && booking.notice !== null) {
 		children.push(
 			CardText(`⚠️ ${booking.notice}。新しい条件で確かめてください`),
 		);
 	}
-	children.push(CardText(detailLines(booking).join("\n")));
+	children.push(CardText(detailLines(booking, locale).join("\n")));
 	if (booking.screenshotUrl !== null) {
 		children.push(
 			Image({ url: booking.screenshotUrl, alt: "予約ページの画面" }),
@@ -117,9 +123,12 @@ export function parseBookingAction(
 
 /**
  * Formats a `LocalDateTime` as the venue's local date and time, e.g. 「2026-12-24（木）19:30」. A value that is
- * not `YYYY-MM-DDTHH:MM…` is returned as it is.
+ * not `YYYY-MM-DDTHH:MM…` is returned as it is. The weekday is written in `locale`.
  */
-export function formatStartsAt(startsAt: string): string {
+export function formatStartsAt(
+	startsAt: string,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(startsAt);
 	if (match === null) {
 		return startsAt;
@@ -155,11 +164,11 @@ export const HANDOFF_REASON_TEXT: Record<HandoffReason, string> = {
 	unsupported_site: "この予約サイトにはまだ対応していません",
 };
 
-function detailLines(booking: BookingRecord): string[] {
+function detailLines(booking: BookingRecord, locale: Locale): string[] {
 	const { details } = booking;
 	return [
 		`店: ${booking.venue} ${details.storeUrl}`,
-		`日時: ${formatStartsAt(details.startsAt)}`,
+		`日時: ${formatStartsAt(details.startsAt, locale)}`,
 		`人数: ${details.partySize}名`,
 		`氏名: ${details.name}`,
 		`連絡先: ${details.phone} / ${details.email}`,
@@ -223,11 +232,16 @@ function cancelledText(booking: BookingRecord, requester: string): string {
  * who asked, the venue, date and time and party size, the booking number, and what came of the confirmation mail
  * and the calendar event, with the event's link. When the requester's Google link lacked a scope for either, it
  * asks them to link Google again.
+ *
+ * @param locale The thread's language, which the message is written in.
  */
-export function bookedReport(booking: BookingRecord): string {
+export function bookedReport(
+	booking: BookingRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const { details } = booking;
 	return [
-		`✅ ${mention(booking.requestedBy)} ${booking.venue} ${formatStartsAt(details.startsAt)} ${details.partySize}名の予約が確定しました`,
+		`✅ ${mention(booking.requestedBy)} ${booking.venue} ${formatStartsAt(details.startsAt, locale)} ${details.partySize}名の予約が確定しました`,
 		booking.confirmationNumber === null
 			? "予約番号: 予約サイトに表示されませんでした"
 			: `予約番号: ${booking.confirmationNumber}`,

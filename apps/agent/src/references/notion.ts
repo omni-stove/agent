@@ -6,6 +6,7 @@ import {
 	NotionUnreachableError,
 	notionIdFromUrl,
 } from "../notion/api";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	ReferenceReadError,
@@ -62,14 +63,21 @@ export class NotionReferenceReader implements SourceReader {
 	readonly sourceName = "Notion のページ";
 	readonly #token: string;
 	readonly #api: NotionApi;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is `NOTION_TOKEN`; empty or unset, links are still taken and refused as not set up.
-	 *   `fetch` defaults to the global one; tests pass a fake Notion API.
+	 *   `fetch` defaults to the global one; tests pass a fake Notion API. `locale` is the language of the reasons
+	 *   it throws; defaults to `ja`.
 	 */
-	constructor(deps: { token: string | undefined; fetch?: typeof fetch }) {
+	constructor(deps: {
+		token: string | undefined;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#api = new NotionApi({ token: this.#token, fetch: deps.fetch });
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/** Returns whether `url` is on Notion's hosts, so that a link without an ID is refused with a reason. */

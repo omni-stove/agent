@@ -1,4 +1,5 @@
 import { stallOfComment } from "../github-events/bot-comments";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type {
 	Env,
 	GitHubOperations,
@@ -27,6 +28,16 @@ import {
 } from "./errors";
 import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
 
+/** What a {@link GitHubClient} is built from; see its constructor. */
+export interface GitHubClientOptions {
+	appId: string;
+	privateKey: string;
+	fetch?: Fetch;
+	apiUrl?: string;
+	now?: () => number;
+	locale?: LocaleSource;
+}
+
 /**
  * {@link GitHubOperations} over the GitHub REST API, as the agent App's installation on each repo.
  *
@@ -35,23 +46,22 @@ import { type Fetch, GITHUB_API_URL, sendGitHubRequest } from "./http";
  * starts from a new one.
  */
 export class GitHubClient implements GitHubOperations {
-	readonly #tokens: InstallationTokens;
+	// Assigned again by `withLocale`, so that the copy shares the installation tokens.
+	#tokens: InstallationTokens;
 	readonly #fetch: Fetch;
 	readonly #apiUrl: string;
+	readonly #options: GitHubClientOptions;
+	readonly #locale: LocaleSource;
 	#botLogin: Promise<string> | undefined;
 
 	/**
 	 * @param options `appId` / `privateKey` are `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`. `fetch`,
 	 *   `apiUrl` and `now` (Unix epoch milliseconds) default to the global `fetch`, api.github.com and
-	 *   `Date.now`.
+	 *   `Date.now`. `locale` is the language of the `GitHubError` reasons it throws; defaults to `ja`.
 	 */
-	constructor(options: {
-		appId: string;
-		privateKey: string;
-		fetch?: Fetch;
-		apiUrl?: string;
-		now?: () => number;
-	}) {
+	constructor(options: GitHubClientOptions) {
+		this.#options = options;
+		this.#locale = options.locale ?? defaultLocale;
 		// Workers throws "Illegal invocation" when the global fetch is called detached from globalThis.
 		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
 		this.#apiUrl = options.apiUrl ?? GITHUB_API_URL;
@@ -62,6 +72,16 @@ export class GitHubClient implements GitHubOperations {
 			apiUrl: this.#apiUrl,
 			now: options.now ?? Date.now,
 		});
+	}
+
+	/**
+	 * Returns a client that throws its reasons in `locale` (a thread's language), sharing this one's installation
+	 * tokens so that they are still reused across the Worker's requests.
+	 */
+	withLocale(locale: LocaleSource): GitHubClient {
+		const client = new GitHubClient({ ...this.#options, locale });
+		client.#tokens = this.#tokens;
+		return client;
 	}
 
 	async createIssue(input: {
@@ -1048,8 +1068,13 @@ const clients = new Map<string, GitHubClient>();
 /**
  * Returns the {@link GitHubClient} for the Worker's App credentials, shared across requests in the isolate so
  * that installation tokens are reused until they expire.
+ *
+ * @param locale The language of the reasons it throws: a thread's (`ThreadSession`), or none for `ja`.
  */
-export function gitHubClientFor(env: Env): GitHubClient {
+export function gitHubClientFor(
+	env: Env,
+	locale?: LocaleSource,
+): GitHubClient {
 	const key = `${env.AGENT_GH_APP_ID}\n${env.AGENT_GH_APP_PRIVATE_KEY}`;
 	let client = clients.get(key);
 	if (client === undefined) {
@@ -1059,7 +1084,7 @@ export function gitHubClientFor(env: Env): GitHubClient {
 		});
 		clients.set(key, client);
 	}
-	return client;
+	return locale === undefined ? client : client.withLocale(locale);
 }
 
 /**

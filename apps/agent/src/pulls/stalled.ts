@@ -1,5 +1,6 @@
 import type { CardElement } from "chat";
 import type { ChatChannel } from "../channels/resolver";
+import { DEFAULT_LOCALE } from "../i18n/locale";
 import type {
 	ChannelBinding,
 	GitHubOperations,
@@ -24,8 +25,8 @@ export type StalledNoticeOutcome =
 	| { kind: "posted"; channels: number; failures: number };
 
 /**
- * Tells the channels bound to the PR's repo that CI Gate left it for a person, with `stalledPullRequestCard` at
- * the top level of each, mentioning its author and assignees who are registered on the channel's platform. It is
+ * Tells the channels bound to the PR's repo that CI Gate left it for a person, with `stalledPullRequestCard` in the
+ * channel's `locale` at the top level of each, mentioning its author and assignees who are registered on the channel's platform. It is
  * for PRs no thread follows, whose stall would otherwise reach no one until the next morning's list.
  *
  * The PR is read again from GitHub first, as the card shows where it stands now; one that is closed or no longer
@@ -78,6 +79,7 @@ export async function notifyStalledPullRequest(
 					// fixRequested is dropped so the card follows the CI Gate comment, not the run that left it.
 					{ ...pull, fixRequested: false },
 					await mentionsOf(deps.users, binding.platform, logins),
+					binding.locale ?? DEFAULT_LOCALE,
 				),
 			);
 			channels++;

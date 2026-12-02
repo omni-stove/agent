@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
@@ -21,11 +22,13 @@ export type PressRefixButton = (
  * An unregistered presser and a press that does not fit are told only to the presser; a push GitHub refused is
  * posted to the thread.
  *
+ * @param locale The language of what is told.
  * @returns `false` if the action is not 「修正をやり直す」, so the caller can route it elsewhere.
  */
 export async function handleRefixAction(
 	event: QuestionActionEvent,
 	press: PressRefixButton,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<boolean> {
 	const payload = parseRefixAction(event.actionId, event.value);
 	if (payload === null) {

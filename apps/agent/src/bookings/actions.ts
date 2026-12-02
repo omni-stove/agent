@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
@@ -30,11 +31,13 @@ export type PressBookingButton = (
  * to the presser. A press that booked the booking is also reported to the thread ({@link bookedReport}), with the
  * booking number and the calendar event's link.
  *
+ * @param locale The thread's language, which the card and what is told are in.
  * @returns `false` if the action is not a booking card's button, so the caller can route it elsewhere.
  */
 export async function handleBookingAction(
 	event: BookingActionEvent,
 	press: PressBookingButton,
+	locale: Locale = DEFAULT_LOCALE,
 ): Promise<boolean> {
 	const payload = parseBookingAction(event.actionId, event.value);
 	if (payload === null) {
@@ -62,7 +65,7 @@ export async function handleBookingAction(
 		await event.adapter.editMessage(
 			event.threadId,
 			event.messageId,
-			bookingCard(outcome.booking),
+			bookingCard(outcome.booking, locale),
 		);
 	} catch (error) {
 		console.warn(
@@ -75,7 +78,7 @@ export async function handleBookingAction(
 		return true;
 	}
 	if (outcome.booking.status === "booked") {
-		await event.thread.post(bookedReport(outcome.booking));
+		await event.thread.post(bookedReport(outcome.booking, locale));
 	}
 	if (outcome.notice !== null) {
 		await tell(outcome.notice);

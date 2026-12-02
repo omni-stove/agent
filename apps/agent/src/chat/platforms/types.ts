@@ -1,5 +1,6 @@
 import type { Adapter } from "chat";
 import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
+import type { LocaleSource } from "../../i18n/locale";
 import type { Env, Platform } from "../../types";
 import type { ThreadPoster } from "../ingress";
 
@@ -82,8 +83,10 @@ export interface ChatPlatform {
 	/**
 	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
 	 * download them on this platform.
+	 *
+	 * @param locale The thread's language, which the downloader's reasons are in; defaults to `ja`.
 	 */
-	fileDownloader(env: Env): ThreadFileDownloader | null;
+	fileDownloader(env: Env, locale?: LocaleSource): ThreadFileDownloader | null;
 	/**
 	 * Why the files of the platform's posts cannot be read, in Japanese, for the user, when {@link fileDownloader}
 	 * returns `null`. Without it, the user is told only that the file cannot be read from this chat.

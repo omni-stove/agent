@@ -225,7 +225,11 @@ export function proposePlanTool(deps: {
 			if (request === "") {
 				throw new ToolError("依頼の文が空です");
 			}
-			const actor = await checkRegistered(deps.users, context.user);
+			const actor = await checkRegistered(
+				deps.users,
+				context.user,
+				context.locale,
+			);
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
@@ -277,7 +281,12 @@ export function proposePlanTool(deps: {
 			}
 			for (const number of fileNumbers) {
 				snapshots.push(
-					await attachmentSnapshot(deps.files, context.files, number),
+					await attachmentSnapshot(
+						deps.files,
+						context.files,
+						number,
+						context.locale,
+					),
 				);
 			}
 			const delegateAll = input.delegate_all === true;

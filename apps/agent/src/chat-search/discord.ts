@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import {
 	ChatSearchError,
@@ -64,16 +65,22 @@ export class DiscordMessageSearch implements MessageSearcher {
 	readonly #botToken: string;
 	readonly #guildId: string;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param deps `fetch` defaults to the global one; tests pass a fake Discord API. */
+	/**
+	 * @param deps `fetch` defaults to the global one; tests pass a fake Discord API. `locale` is the language of the
+	 *   reasons it throws; defaults to `ja`.
+	 */
 	constructor(deps: {
 		botToken: string;
 		guildId: string;
 		fetch?: typeof fetch;
+		locale?: LocaleSource;
 	}) {
 		this.#botToken = deps.botToken;
 		this.#guildId = deps.guildId;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

@@ -1,4 +1,5 @@
 import { Actions, Button, Card, type CardElement, CardText } from "chat";
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { HandoverRecord } from "../types";
 import { issueUrl } from "./messages";
@@ -21,8 +22,13 @@ export interface HandoverActionPayload {
  *   parent issue closed and the request is done.
  *
  * Links are bare URLs, which Slack turns into links inside a card's text.
+ *
+ * @param locale The thread's language, which the card's own words are in.
  */
-export function handoverCard(handover: HandoverRecord): CardElement {
+export function handoverCard(
+	handover: HandoverRecord,
+	locale: Locale = DEFAULT_LOCALE,
+): CardElement {
 	const parent = `#${handover.parentIssueNumber} ${issueUrl(handover.repo, handover.parentIssueNumber)}`;
 	const manual =
 		handover.manualIssueNumber === null

@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
+import type { Locale } from "./i18n/locale";
 import type { ImageUse } from "./images/purposes";
 import type { ImageRequestRecord } from "./images/store";
 import type { PlannerResult } from "./planner/types";
@@ -570,11 +571,17 @@ export interface ChannelBindingEntry {
 	repo: string;
 	/** The Sentry project that reports the repo's errors. Omitted when the repo has none. */
 	sentry?: SentryProject;
+	/**
+	 * Should be a {@link Locale}: the language of the channel's own posts (the lists of pull requests), and of a
+	 * thread in it whose first post does not tell its language. Omitted for Japanese.
+	 */
+	locale?: string;
 }
 
 /** A {@link ChannelBindingEntry} that `validateChannelsConfig` accepted: requests in this channel go to this repo. */
 export interface ChannelBinding extends ChannelBindingEntry {
 	platform: Platform;
+	locale?: Locale;
 }
 
 /** A Sentry project, by the slugs of its organization and of itself. */
@@ -1445,6 +1452,8 @@ export interface ToolContext {
 	user: ChatUser;
 	/** The files attached to the turn's posts, in the order the model is shown them (numbered from 1). */
 	files: readonly ThreadFile[];
+	/** The thread's language, which what a tool shows people (cards, links, reasons) is written in. */
+	locale: Locale;
 }
 
 /**

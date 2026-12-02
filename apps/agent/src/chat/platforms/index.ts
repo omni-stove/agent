@@ -1,4 +1,5 @@
 import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
+import { defaultLocale, type LocaleSource } from "../../i18n/locale";
 import type { Env, Platform } from "../../types";
 import { ThreadFileError } from "../files";
 import { discordPlatform } from "./discord";
@@ -76,19 +77,25 @@ export function configuredPlatforms(env: Env): ChatPlatform[] {
  * Returns the downloader of the files attached to posts in the thread `threadId`, with `env`'s secrets. A thread
  * on a platform without one, or on none the agent knows, gets a downloader that refuses every file with a reason
  * for the user, so that the conversation still answers the posts.
+ *
+ * @param locale The thread's language, which the reasons for a file that cannot be read are in; defaults to `ja`.
  */
 export function threadFileDownloader(
 	threadId: string,
 	env: Env,
+	locale: LocaleSource = defaultLocale,
 ): ThreadFileDownloader {
 	const platform = platformOfThread(threadId);
 	return (
-		platform?.fileDownloader(env) ??
-		refusingDownloader(platform?.unreadableFileReason)
+		platform?.fileDownloader(env, locale) ??
+		refusingDownloader(platform?.unreadableFileReason, locale)
 	);
 }
 
-function refusingDownloader(reason: string | undefined): ThreadFileDownloader {
+function refusingDownloader(
+	reason: string | undefined,
+	_locale: LocaleSource,
+): ThreadFileDownloader {
 	return {
 		async download(file) {
 			throw new ThreadFileError(

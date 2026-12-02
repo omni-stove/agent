@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ThreadFile } from "../types";
 
 /** The only host the bot token is sent to: Slack serves uploaded files' `url_private` from it. */
@@ -69,14 +70,20 @@ export interface DownloadOptions {
 export class SlackFileDownloader {
 	readonly #token: string;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is the bot token (`SLACK_BOT_TOKEN`); `fetch` defaults to the global one, tests pass a
-	 *   fake.
+	 *   fake. `locale` is the language of the reasons it throws; defaults to `ja`.
 	 */
-	constructor(deps: { token: string; fetch?: typeof fetch }) {
+	constructor(deps: {
+		token: string;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#token = deps.token;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**
@@ -115,10 +122,15 @@ export class SlackFileDownloader {
  */
 export class DiscordFileDownloader {
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param deps `fetch` defaults to the global one, tests pass a fake. */
-	constructor(deps: { fetch?: typeof fetch } = {}) {
+	/**
+	 * @param deps `fetch` defaults to the global one, tests pass a fake. `locale` is the language of the reasons it
+	 *   throws; defaults to `ja`.
+	 */
+	constructor(deps: { fetch?: typeof fetch; locale?: LocaleSource } = {}) {
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**

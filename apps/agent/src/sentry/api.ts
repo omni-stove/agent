@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
+
 /** The base URL of Sentry's REST API on sentry.io; paths given to {@link SentryApi.get} are relative to it. */
 export const SENTRY_API = "https://sentry.io/api/0/";
 
@@ -87,8 +89,13 @@ export function classifySentryFailure(status: number): SentryFailure {
 /**
  * Returns a short Japanese reason for `error`, without a closing `。`, for the reader's and the regression
  * check's messages. A `notFound` is described by the caller, which knows what was missing.
+ *
+ * @param locale The language of the reason.
  */
-export function sentryFailureReason(error: SentryApiError): string {
+export function sentryFailureReason(
+	error: SentryApiError,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	switch (error.failure) {
 		case "notConfigured":
 			return "Sentry はまだ設定されていません（SENTRY_TOKEN が未設定です）";

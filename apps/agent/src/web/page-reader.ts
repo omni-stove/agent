@@ -1,3 +1,4 @@
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import { htmlText } from "./html-text";
 
 /** A page as {@link WebPageReader.read} returns it. */
@@ -51,10 +52,15 @@ const ASK_FOR_TEXT = "本文を貼るか、PDF などのファイルで送って
  */
 export class WebPageReader implements PageReader {
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param options `fetch` defaults to the global one; tests pass a fake. */
-	constructor(options: { fetch?: typeof fetch } = {}) {
+	/**
+	 * @param options `fetch` defaults to the global one; tests pass a fake. `locale` is the language of the reasons
+	 *   it throws; defaults to `ja`.
+	 */
+	constructor(options: { fetch?: typeof fetch; locale?: LocaleSource } = {}) {
 		this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = options.locale ?? defaultLocale;
 	}
 
 	async read(

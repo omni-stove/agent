@@ -10,10 +10,11 @@ import {
 	DocumentWriteError,
 	type GoogleFileWriter,
 } from "../documents/types";
+import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { GoogleAccessTokens } from "../references/types";
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
-import { googleAccessTokensFor } from "./credentials";
+import { type GoogleCredentialsDeps, googleAccessTokensFor } from "./credentials";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -98,11 +99,20 @@ interface CreatedPresentation {
 export class GoogleDriveFileWriter implements GoogleFileWriter {
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
+	readonly #locale: LocaleSource;
 
-	/** @param deps `fetch` defaults to the global one; tests pass a fake Google API. */
-	constructor(deps: { tokens: GoogleAccessTokens; fetch?: typeof fetch }) {
+	/**
+	 * @param deps `fetch` defaults to the global one; tests pass a fake Google API. `locale` is the language of the
+	 *   reasons it throws; defaults to `ja`.
+	 */
+	constructor(deps: {
+		tokens: GoogleAccessTokens;
+		fetch?: typeof fetch;
+		locale?: LocaleSource;
+	}) {
 		this.#tokens = deps.tokens;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
+		this.#locale = deps.locale ?? defaultLocale;
 	}
 
 	/**
@@ -396,11 +406,12 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
  */
 export function googleFileWriterFor(
 	env: Env,
-	deps: { fetch?: typeof fetch; now?: () => number } = {},
+	deps: GoogleCredentialsDeps = {},
 ): GoogleDriveFileWriter {
 	return new GoogleDriveFileWriter({
 		tokens: googleAccessTokensFor(env, deps),
 		fetch: deps.fetch,
+		locale: deps.locale,
 	});
 }
 

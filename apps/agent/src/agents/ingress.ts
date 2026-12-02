@@ -18,6 +18,7 @@ import {
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
+import type { Locale } from "../i18n/locale";
 import { IMAGE_PURPOSE_MODAL } from "../images/card";
 import type {
 	ChoosePurposeOutcome,
@@ -357,14 +358,15 @@ export class IngressAgent extends Agent<Env> {
 			env: this.env,
 			membership: membershipFor(this.env),
 			background: (task) => this.ctx.waitUntil(task),
-			refix: (input) =>
+			refix: (input, locale) =>
 				refixPullRequest(
 					{
-						github: gitHubClientFor(this.env),
+						github: gitHubClientFor(this.env, () => locale),
 						users: userRegistryFor(this.env),
 						channels: bundledChannelResolver(),
 					},
 					input,
+					locale,
 				),
 		});
 		return this.#ingress;
@@ -374,6 +376,7 @@ export class IngressAgent extends Agent<Env> {
 		const thread = await this.subAgent(ThreadAgent, threadId);
 		// The stub's methods are typed through RPC serialization; the values are the plain data they return.
 		return {
+			locale: () => thread.locale() as Promise<Locale>,
 			converse: (turn: ConversationTurn) =>
 				thread.converse(turn) as Promise<ThreadReply>,
 			rememberCard: (requestId: number, messageId: string) =>

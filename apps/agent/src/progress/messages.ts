@@ -1,3 +1,4 @@
+import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { RepoName, RunWorkflow, WorkflowRunConclusion } from "../types";
 
 /** The page of `repo`#`issue` on github.com. GitHub redirects it to the pull request when it is one. */
@@ -59,41 +60,56 @@ function pullLink(repo: RepoName, pr: number): string {
 	return `[#${pr}](${pullUrl(repo, pr)})`;
 }
 
-/** The message that issue-worker opened (or updated) pull request `pr` for `repo`#`issue`. */
+/**
+ * The message that issue-worker opened (or updated) pull request `pr` for `repo`#`issue`, in the thread's
+ * `locale`.
+ */
 export function pullRequestMessage(
 	repo: RepoName,
 	issue: number,
 	pr: number,
+	locale: Locale = DEFAULT_LOCALE,
 ): string {
 	return `${issueLink(repo, issue)} の PR を作りました: ${pullLink(repo, pr)}`;
 }
 
-/** The message that pull request `pr` of `repo`#`issue` was merged. */
+/** The message that pull request `pr` of `repo`#`issue` was merged, in the thread's `locale`. */
 export function mergedMessage(
 	repo: RepoName,
 	issue: number,
 	pr: number,
+	locale: Locale = DEFAULT_LOCALE,
 ): string {
 	return `${issueLink(repo, issue)} の PR ${pullLink(repo, pr)} を merge しました。`;
 }
 
-/** The message that `repo`#`issue` can now be worked on (the issue it waited for closed). */
-export function readyMessage(repo: RepoName, issue: number): string {
+/**
+ * The message that `repo`#`issue` can now be worked on (the issue it waited for closed), in the thread's
+ * `locale`.
+ */
+export function readyMessage(
+	repo: RepoName,
+	issue: number,
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	return `${issueLink(repo, issue)} に着手できるようになりました。`;
 }
 
 /**
  * The message that a run for `repo`#`issue` stopped: which workflow, why, the PR when known, and the run's link
- * to find the failed step from.
+ * to find the failed step from, in the thread's `locale`.
  */
-export function failedMessage(input: {
-	repo: RepoName;
-	issue: number;
-	workflow: ProgressWorkflow;
-	failure: RunFailure;
-	pr?: number;
-	runUrl: string;
-}): string {
+export function failedMessage(
+	input: {
+		repo: RepoName;
+		issue: number;
+		workflow: ProgressWorkflow;
+		failure: RunFailure;
+		pr?: number;
+		runUrl: string;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	const { repo, pr } = input;
 	return [
 		`${issueLink(repo, input.issue)} の${workflowName(input.workflow)}が止まりました。`,
@@ -105,14 +121,17 @@ export function failedMessage(input: {
 
 /**
  * The message that `workflow` has not started on `repo`#`issue` `minutes` minutes after the agent labelled it,
- * with what to check.
+ * with what to check, in the thread's `locale`.
  */
-export function notStartedMessage(input: {
-	repo: RepoName;
-	issue: number;
-	workflow: RunWorkflow;
-	minutes: number;
-}): string {
+export function notStartedMessage(
+	input: {
+		repo: RepoName;
+		issue: number;
+		workflow: RunWorkflow;
+		minutes: number;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	return [
 		`${issueLink(input.repo, input.issue)} にラベルを付けてから${input.minutes}分たちましたが、${workflowName(input.workflow)}の workflow が起動していません。`,
 		"repo の Actions が有効か、ラベルで起動する workflow が置かれているかを確かめてください。ラベルを付け直すと、もう一度待ちます。",
@@ -121,25 +140,32 @@ export function notStartedMessage(input: {
 
 /**
  * The message that the run `runUrl` of `workflow` on `repo`#`issue` is no longer found on GitHub (deleted, or the
- * App lost access to the repo), so the agent stopped waiting for it.
+ * App lost access to the repo), so the agent stopped waiting for it, in the thread's `locale`.
  */
-export function runMissingMessage(input: {
-	repo: RepoName;
-	issue: number;
-	workflow: RunWorkflow;
-	runUrl: string;
-}): string {
+export function runMissingMessage(
+	input: {
+		repo: RepoName;
+		issue: number;
+		workflow: RunWorkflow;
+		runUrl: string;
+	},
+	locale: Locale = DEFAULT_LOCALE,
+): string {
 	return [
 		`${issueLink(input.repo, input.issue)} の${workflowName(input.workflow)}の run が GitHub で見つからないため、終わったものとして扱います。`,
 		`実行の記録: ${input.runUrl}`,
 	].join("\n");
 }
 
-/** The message that manual issue `manual` was closed on GitHub, so the agent closed parent issue `parent`. */
+/**
+ * The message that manual issue `manual` was closed on GitHub, so the agent closed parent issue `parent`, in the
+ * thread's `locale`.
+ */
 export function parentClosedMessage(
 	repo: RepoName,
 	manual: number,
 	parent: number,
+	locale: Locale = DEFAULT_LOCALE,
 ): string {
 	return `manual Issue ${issueLink(repo, manual)} が GitHub で閉じられたので、親 Issue ${issueLink(repo, parent)} を閉じました。`;
 }
