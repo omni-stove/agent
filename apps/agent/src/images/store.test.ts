@@ -7,6 +7,7 @@ function setup() {
 	const store = new ImageRequestStore(threadDatabase(), () => clock++);
 	const request = store.create({
 		use: "character",
+		purpose: null,
 		description: " a knight ",
 		aspect: null,
 		requestedBy: alice,
@@ -26,10 +27,10 @@ describe("ImageRequestStore", () => {
 		expect(request).toEqual({
 			id: 1,
 			use: "character",
+			purpose: null,
 			description: "a knight",
 			aspect: null,
-			purpose: null,
-			status: "awaiting_purpose",
+			status: "awaiting_details",
 			requestedBy: alice,
 			cardMessageId: null,
 			createdAt: 1000,
@@ -39,27 +40,37 @@ describe("ImageRequestStore", () => {
 		expect(store.find(1)?.cardMessageId).toBe("M1");
 	});
 
-	it("説明が空の依頼は残さない", () => {
+	it("用途も説明も分からない依頼は、どの用途でも選べ、説明が入るまで描かない", () => {
 		const { store } = setup();
-		expect(() =>
-			store.create({
-				use: "item",
-				description: "  ",
-				aspect: null,
-				requestedBy: alice,
-			}),
-		).toThrow(RangeError);
+		const { id } = store.create({
+			use: null,
+			purpose: null,
+			description: "  ",
+			aspect: null,
+			requestedBy: alice,
+		});
+		expect(store.find(id)).toMatchObject({ use: null, description: null });
+		expect(store.choose(id, { choice: "general" }, alice)).toEqual({
+			kind: "rejected",
+			reason: "何を描くかを入力してください",
+		});
+		expect(
+			store.choose(id, { choice: "general", description: " 猫 " }, alice),
+		).toMatchObject({
+			kind: "chosen",
+			request: { use: "general", purpose: null, description: "猫" },
+		});
 	});
 
 	it("頼んだ人が用途の目的を選ぶと描く途中になり、二度目の選択は断る", () => {
 		const { store } = setup();
-		expect(store.choose(1, "turnaround", alice)).toMatchObject({
+		expect(store.choose(1, { choice: "turnaround" }, alice)).toMatchObject({
 			kind: "chosen",
 			request: { purpose: "turnaround", status: "drawing" },
 		});
-		expect(store.choose(1, "standing", alice)).toEqual({
+		expect(store.choose(1, { choice: "standing" }, alice)).toEqual({
 			kind: "rejected",
-			reason: "この画像はもう目的が選ばれています",
+			reason: "この画像の内容はもう決まっています",
 		});
 		expect(store.settle(1, "drawn")?.status).toBe("drawn");
 		expect(store.settle(1, "failed")).toBeNull();
@@ -67,24 +78,26 @@ describe("ImageRequestStore", () => {
 
 	it("頼んだ人以外の選択、用途にない目的、無い依頼は断る", () => {
 		const { store } = setup();
-		expect(store.choose(1, "standing", bob)).toEqual({
+		expect(store.choose(1, { choice: "standing" }, bob)).toEqual({
 			kind: "rejected",
-			reason: "目的を選べるのは画像を頼んだ人だけです",
+			reason: "内容を決められるのは画像を頼んだ人だけです",
 		});
-		expect(store.choose(1, "scenery", alice)).toEqual({
+		expect(store.choose(1, { choice: "scenery" }, alice)).toEqual({
 			kind: "rejected",
 			reason: "この用途にはない目的です",
 		});
-		expect(store.choose(9, "standing", alice)).toEqual({
+		expect(store.choose(9, { choice: "standing" }, alice)).toEqual({
 			kind: "rejected",
 			reason: "この画像の依頼は見つかりません",
 		});
-		expect(store.find(1)?.status).toBe("awaiting_purpose");
+		expect(store.find(1)?.status).toBe("awaiting_details");
 	});
 
 	it("目的と一緒に選んだ形を残し、描き直しでも使う。形を渡さなければ頼まれた形のままにする", () => {
 		const { store } = setup();
-		expect(store.choose(1, "standing", alice, "square")).toMatchObject({
+		expect(
+			store.choose(1, { choice: "standing", aspect: "square" }, alice),
+		).toMatchObject({
 			request: { aspect: "square" },
 		});
 		store.settle(1, "failed");
@@ -93,23 +106,26 @@ describe("ImageRequestStore", () => {
 		});
 		const input = {
 			use: "item",
+			purpose: null,
 			description: "a sword",
 			aspect: "portrait",
 			requestedBy: alice,
 		} as const;
 		const kept = store.create(input);
-		expect(store.choose(kept.id, "object", alice)).toMatchObject({
+		expect(store.choose(kept.id, { choice: "object" }, alice)).toMatchObject({
 			request: { aspect: "portrait" },
 		});
 		const auto = store.create(input);
-		expect(store.choose(auto.id, "object", alice, null)).toMatchObject({
+		expect(
+			store.choose(auto.id, { choice: "object", aspect: null }, alice),
+		).toMatchObject({
 			request: { aspect: null },
 		});
 	});
 
 	it("失敗した依頼は、頼んだ人だけが同じ目的で描き直せる", () => {
 		const { store } = setup();
-		store.choose(1, "standing", alice);
+		store.choose(1, { choice: "standing" }, alice);
 		store.settle(1, "failed");
 		expect(store.retry(1, bob)).toEqual({
 			kind: "rejected",
@@ -123,7 +139,7 @@ describe("ImageRequestStore", () => {
 
 	it("描いている途中の依頼は、止まったとみなせる時間がたってから描き直せる", () => {
 		const { store, advance } = setup();
-		store.choose(1, "standing", alice);
+		store.choose(1, { choice: "standing" }, alice);
 		expect(store.retry(1, alice).kind).toBe("rejected");
 		advance(DRAWING_STALLED_MS);
 		expect(store.retry(1, alice).kind).toBe("chosen");
@@ -133,7 +149,7 @@ describe("ImageRequestStore", () => {
 	it("目的待ち・描き終わり・無い依頼は描き直さない", () => {
 		const { store } = setup();
 		expect(store.retry(1, alice).kind).toBe("rejected");
-		store.choose(1, "standing", alice);
+		store.choose(1, { choice: "standing" }, alice);
 		store.settle(1, "drawn");
 		expect(store.retry(1, alice).kind).toBe("rejected");
 		expect(store.retry(9, alice).kind).toBe("rejected");
@@ -143,7 +159,7 @@ describe("ImageRequestStore", () => {
 		const { request } = setup();
 		expect(purposeRefusal(request, alice)).toBeNull();
 		expect(purposeRefusal(request, bob)).toBe(
-			"目的を選べるのは画像を頼んだ人だけです",
+			"内容を決められるのは画像を頼んだ人だけです",
 		);
 		expect(purposeRefusal(null, alice)).toBe("この画像の依頼は見つかりません");
 	});

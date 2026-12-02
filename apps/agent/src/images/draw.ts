@@ -10,6 +10,8 @@ import {
 /** What {@link drawImage} works with. */
 export interface DrawImageDeps {
 	generator: ImageGenerator;
+	/** Returns the description in English (`translateDescription`). */
+	toEnglish: (description: string) => Promise<string>;
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -33,33 +35,40 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /**
- * Returns the label of `order` as the thread shows it: the purpose's label, or the use's when it has none.
+ * Returns the label of `order` as the thread shows it: the purpose's label, the use's when it has none, or
+ * 「画像」 without a use.
  */
-export function orderLabel(order: Pick<ImageOrder, "use" | "purpose">): string {
+export function orderLabel(order: {
+	use: ImageUse | null;
+	purpose: string | null;
+}): string {
+	if (order.use === null) {
+		return "画像";
+	}
 	return (
 		findPurpose(order.use, order.purpose)?.label ?? IMAGE_USES[order.use].label
 	);
 }
 
 /**
- * Draws `order` with `deps.generator`: the purpose's framing goes before the description, and the shape is the
+ * Draws `order` with `deps.generator`: the purpose's framing goes before the description in English, and the shape is the
  * one asked for, else the purpose's, else the use's.
  *
- * Used by `generate_image` when the thread says the purpose, and by the thread when the requester picks it.
+ * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
  * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
- * @throws {ImageGenerationError} When the service refuses or fails, or the image is over {@link MAX_IMAGE_BYTES}.
+ * @throws {ImageGenerationError} When the service refuses or fails, the description cannot be translated, or the
+ *   image is over {@link MAX_IMAGE_BYTES}.
  */
 export async function drawImage(
 	deps: DrawImageDeps,
 	order: ImageOrder,
 ): Promise<GeneratedImagesPost> {
 	const purpose = findPurpose(order.use, order.purpose);
+	const description = await deps.toEnglish(order.description);
 	const image = await deps.generator.generate({
 		prompt:
-			purpose === null
-				? order.description
-				: `${purpose.framing}\n\n${order.description}`,
+			purpose === null ? description : `${purpose.framing}\n\n${description}`,
 		aspect: order.aspect ?? purpose?.aspect ?? IMAGE_USES[order.use].aspect,
 	});
 	if (image.data.byteLength > MAX_IMAGE_BYTES) {

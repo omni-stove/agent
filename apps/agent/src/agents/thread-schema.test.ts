@@ -40,6 +40,7 @@ beforeEach(() => {
 // The versions just before a migration a test starts from; see MIGRATIONS in thread-schema.ts.
 const BEFORE_REMINDER_PAUSE = 9;
 const BEFORE_DECISION_ORIGINS = 10;
+const BEFORE_IMAGE_DETAILS = 18;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -109,6 +110,38 @@ describe("migrateThreadSchema", () => {
 				{ run_id: "3", origin: "no-change" },
 			],
 		);
+	});
+
+	it("目的を待つ画像の依頼は、内容を待つ依頼として残り、用途と説明を持たなくてもよくなる", () => {
+		migrateThreadSchema(run, BEFORE_IMAGE_DETAILS);
+		const insert = (
+			use: string | null,
+			purpose: string | null,
+			status: string,
+		) =>
+			run(
+				"INSERT INTO image_requests (image_use, description, purpose, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'slack', 'U1', 0, 0)",
+				use,
+				use === null ? null : "a knight",
+				purpose,
+				status,
+			);
+		insert("character", null, "awaiting_purpose");
+		insert("character", "standing", "failed");
+
+		migrateThreadSchema(run);
+
+		insert(null, null, "awaiting_details");
+		expect(() => insert(null, null, "drawing")).toThrow(/CHECK/);
+		insert("general", null, "drawing");
+		expect(
+			run("SELECT id, purpose, status FROM image_requests ORDER BY id"),
+		).toEqual([
+			{ id: 1, purpose: null, status: "awaiting_details" },
+			{ id: 2, purpose: "standing", status: "failed" },
+			{ id: 3, purpose: null, status: "awaiting_details" },
+			{ id: 4, purpose: null, status: "drawing" },
+		]);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {

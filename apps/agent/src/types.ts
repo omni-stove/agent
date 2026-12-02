@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
+import type { ImageUse } from "./images/purposes";
 import type { ImageRequestRecord } from "./images/store";
 import type { PlannerResult } from "./planner/types";
 import type {
@@ -1103,12 +1104,14 @@ export interface ScreenshotsPost {
 }
 
 /**
- * The card of an image request that waits for its purpose (build it with `imageRequestCard(request, …)`); remember
+ * The card of an image request that waits for its details (build it with `imageRequestCard(request, …)`); remember
  * the posted message with `ThreadSession.rememberImageCard`.
  */
 export interface ImageRequestPost {
 	kind: "image_request";
 	request: ImageRequestRecord;
+	/** The uses to choose from. */
+	uses: ImageUse[];
 }
 
 /** A message with the images `generate_image` made, as {@link ThreadPost} carries it. */
@@ -1134,7 +1137,7 @@ export interface GeneratedImagesPost {
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
  * - `images`: a message in Markdown with the generated images in `images[].data` attached (see {@link GeneratedImagesPost}).
- * - `image_request`: the card asking for an image request's purpose (see {@link ImageRequestPost}).
+ * - `image_request`: the card asking for an image request's details (see {@link ImageRequestPost}).
  * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
  *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with
  *   `ThreadSession.rememberBookingCard`.
