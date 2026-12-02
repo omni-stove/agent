@@ -1,6 +1,7 @@
 import { classifyGoogleFailure, errorReason } from "../google/api";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
+import { type ReferenceWords, referenceWords } from "./messages";
 import {
 	type GoogleAccessTokens,
 	ReferenceReadError,
@@ -27,26 +28,6 @@ const MIME = {
 } as const;
 const GOOGLE_APPS_PREFIX = "application/vnd.google-apps.";
 
-const MESSAGES = {
-	notLinked:
-		"Google の資料を読むには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
-	notReadable: "依頼した人がこの資料を読めないか、資料が見つかりません",
-	rateLimited:
-		"Google の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
-	unauthorized:
-		"Google の認証が通りませんでした。もう一度「Google と連携して」と頼んで Google アカウントを紐付け直してください",
-	unreachable:
-		"Google に接続できませんでした。しばらくしてからやり直してください",
-	tooLarge:
-		"10MB を超えるファイルは読めません。必要な部分だけを別のファイルにして渡してください",
-	folder:
-		"フォルダは読めません。フォルダの中のファイルのリンクを 1 つずつ渡してください",
-	shortcut:
-		"ショートカットは読めません。ショートカットの先のファイルを開いて、そのリンクを渡してください",
-	unsupportedUrl:
-		"Google ドキュメント・スプレッドシート・スライド、または Google ドライブのファイルのリンクを渡してください",
-};
-
 /** Drive's `files.get` with `fields=id,name,mimeType,size`. */
 interface DriveFile {
 	id: string;
@@ -69,24 +50,30 @@ interface DriveFile {
  * Needs the OAuth scopes `drive.readonly` (or `drive`) and `spreadsheets.readonly` on the linked account.
  */
 export class GoogleReferenceReader implements SourceReader {
-	readonly sourceName =
-		"Google ドキュメント・スプレッドシート・スライド・ドライブのファイル";
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `fetch` defaults to the global one; tests pass a fake Google API. `locale` is the language of the
-	 *   reasons it throws; defaults to `ja`.
+	 *   reasons it throws.
 	 */
 	constructor(deps: {
 		tokens: GoogleAccessTokens;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#tokens = deps.tokens;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	get sourceName(): string {
+		return this.#words().google.sourceName;
+	}
+
+	#words(): ReferenceWords {
+		return referenceWords(this.#locale());
 	}
 
 	/**
@@ -109,10 +96,11 @@ export class GoogleReferenceReader implements SourceReader {
 	 *   or Google refuses or fails.
 	 */
 	async read(url: string, requester: ChatUser): Promise<ReferenceSnapshot> {
-		const fileId = parseGoogleFileId(url);
+		const words = this.#words();
+		const fileId = parseGoogleFileId(url, this.#locale());
 		const token = await this.#tokens.accessToken(requester);
 		if (token === null) {
-			throw new ReferenceReadError(MESSAGES.notLinked);
+			throw new ReferenceReadError(words.google.notLinked);
 		}
 		const file = await this.#json<DriveFile>(
 			`${DRIVE_API}${encodeURIComponent(fileId)}?${new URLSearchParams({
@@ -154,17 +142,17 @@ export class GoogleReferenceReader implements SourceReader {
 					await this.#export(file.id, "application/pdf", token),
 				);
 			case MIME.folder:
-				throw new ReferenceReadError(MESSAGES.folder);
+				throw new ReferenceReadError(words.google.folder);
 			case MIME.shortcut:
-				throw new ReferenceReadError(MESSAGES.shortcut);
+				throw new ReferenceReadError(words.google.shortcut);
 		}
 		if (file.mimeType.startsWith(GOOGLE_APPS_PREFIX)) {
 			throw new ReferenceReadError(
-				`この種類の Google のファイル（${file.mimeType}）は読めません。読めるのはドキュメント・スプレッドシート・スライドと、ドライブに置かれた普通のファイルです`,
+				words.google.unsupportedKind(file.mimeType),
 			);
 		}
 		if (file.size !== undefined && Number(file.size) > MAX_BYTES) {
-			throw new ReferenceReadError(MESSAGES.tooLarge);
+			throw new ReferenceReadError(words.google.tooLarge);
 		}
 		return snapshot(
 			"Drive",
@@ -236,7 +224,7 @@ export class GoogleReferenceReader implements SourceReader {
 		} catch {
 			console.error(`Google ${apiName(url)} answered without JSON`);
 			throw new ReferenceReadError(
-				`Google の API が応答しませんでした（${response.status}）。しばらくしてからやり直してください`,
+				this.#words().noAnswer("Google", response.status),
 			);
 		}
 	}
@@ -246,12 +234,12 @@ export class GoogleReferenceReader implements SourceReader {
 		const length = Number(response.headers.get("Content-Length"));
 		if (Number.isFinite(length) && length > MAX_BYTES) {
 			await response.body?.cancel();
-			throw new ReferenceReadError(MESSAGES.tooLarge);
+			throw new ReferenceReadError(this.#words().google.tooLarge);
 		}
 		const bytes = new Uint8Array(await response.arrayBuffer());
 		// Drive does not report `size` for every file, so the download itself is checked as well.
 		if (bytes.byteLength > MAX_BYTES) {
-			throw new ReferenceReadError(MESSAGES.tooLarge);
+			throw new ReferenceReadError(this.#words().google.tooLarge);
 		}
 		return bytes;
 	}
@@ -264,7 +252,7 @@ export class GoogleReferenceReader implements SourceReader {
 			});
 		} catch (error) {
 			console.error(`Google ${apiName(url)} could not be called`, error);
-			throw new ReferenceReadError(MESSAGES.unreachable);
+			throw new ReferenceReadError(this.#words().unreachable("Google"));
 		}
 		if (response.ok) {
 			return response;
@@ -273,22 +261,26 @@ export class GoogleReferenceReader implements SourceReader {
 		console.warn(
 			`Google ${apiName(url)} failed: ${response.status} ${reason ?? ""}`.trim(),
 		);
-		throw new ReferenceReadError(messageFor(response.status, reason));
+		throw new ReferenceReadError(
+			messageFor(response.status, reason, this.#words()),
+		);
 	}
 }
 
 /**
  * Returns the Drive file ID a Google Docs, Sheets, Slides or Drive file URL names.
  *
+ * @param locale The language of the error's reason.
  * @throws {ReferenceReadError} If `url` is not one of `docs.google.com/{document,spreadsheets,presentation}/d/<id>`,
  *   `drive.google.com/file/d/<id>` or `drive.google.com/open?id=<id>`.
  */
-export function parseGoogleFileId(url: string): string {
+export function parseGoogleFileId(url: string, locale: Locale): string {
+	const words = referenceWords(locale);
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new ReferenceReadError(`${url} は URL として読めません`);
+		throw new ReferenceReadError(words.notUrl(url));
 	}
 	let id: string | null | undefined;
 	if (parsed.protocol === "https:" && parsed.hostname === "docs.google.com") {
@@ -303,7 +295,7 @@ export function parseGoogleFileId(url: string): string {
 				: DRIVE_FILE_PATH.exec(parsed.pathname)?.[1];
 	}
 	if (id === null || id === undefined || !FILE_ID.test(id)) {
-		throw new ReferenceReadError(MESSAGES.unsupportedUrl);
+		throw new ReferenceReadError(words.google.unsupportedUrl);
 	}
 	return id;
 }
@@ -313,23 +305,27 @@ function quoteSheetTitle(title: string): string {
 	return `'${title.replaceAll("'", "''")}'`;
 }
 
-function messageFor(status: number, reason: string | undefined): string {
+function messageFor(
+	status: number,
+	reason: string | undefined,
+	words: ReferenceWords,
+): string {
 	switch (classifyGoogleFailure(status, reason)) {
 		case "rateLimited":
-			return MESSAGES.rateLimited;
+			return words.rateLimited("Google");
 		case "tooLarge":
-			return MESSAGES.tooLarge;
+			return words.google.tooLarge;
 		case "apiDisabled":
-			return "Google Cloud のプロジェクトで Drive API か Sheets API が有効になっていないため読めません。管理者に有効にしてもらってください";
+			return words.google.apiDisabled;
 		case "unauthorized":
-			return MESSAGES.unauthorized;
+			return words.google.unauthorized;
 		// The read scopes are granted at linking, so a token without them is refused like a file the user
 		// cannot open rather than with a separate message.
 		case "insufficientScope":
 		case "forbiddenOrMissing":
-			return MESSAGES.notReadable;
+			return words.google.notReadable;
 		case "other":
-			return `Google から読めませんでした（${status}${reason === undefined ? "" : `: ${reason}`}）。しばらくしてからやり直してください`;
+			return words.google.failed(status, reason);
 	}
 }
 

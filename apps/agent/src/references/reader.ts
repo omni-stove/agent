@@ -1,8 +1,9 @@
 import { googleAccessTokensFor } from "../google/credentials";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { FigmaReferenceReader } from "./figma";
 import { GoogleReferenceReader } from "./google";
+import { referenceWords } from "./messages";
 import { NotionReferenceReader } from "./notion";
 import { SentryReferenceReader } from "./sentry";
 import { SlackReferenceReader } from "./slack";
@@ -25,33 +26,31 @@ export class SourceReferenceReader implements ReferenceReader {
 
 	/**
 	 * @param sources Tried in order, so a source that handles a narrower set of URLs goes before a broader one.
-	 * @param locale The language of the reasons it throws itself; defaults to `ja`.
+	 * @param locale The language of the reasons it throws itself.
 	 */
-	constructor(
-		sources: readonly SourceReader[],
-		locale: LocaleSource = defaultLocale,
-	) {
+	constructor(sources: readonly SourceReader[], locale: LocaleSource) {
 		this.#sources = sources;
 		this.#locale = locale;
 	}
 
 	/** @throws {ReferenceReadError} See {@link ReferenceReader.read}. */
 	async read(url: string, requester: ChatUser): Promise<ReferenceSnapshot> {
+		const words = referenceWords(this.#locale());
 		let parsed: URL;
 		try {
 			parsed = new URL(url.trim());
 		} catch {
-			throw new ReferenceReadError(`${url} は URL として読めません`);
+			throw new ReferenceReadError(words.notUrl(url));
 		}
 		const source = this.#sources.find((candidate) => candidate.handles(parsed));
 		if (source !== undefined) {
 			return source.read(url, requester);
 		}
-		const names = this.#sources.map((candidate) => candidate.sourceName);
 		throw new ReferenceReadError(
-			names.length === 0
-				? `${parsed.host} の資料はまだ読めません`
-				: `${parsed.host} の資料はまだ読めません。読めるのは ${names.join("、")}だけです`,
+			words.unsupportedHost(
+				parsed.host,
+				this.#sources.map((candidate) => candidate.sourceName),
+			),
 		);
 	}
 }
@@ -63,15 +62,15 @@ export class SourceReferenceReader implements ReferenceReader {
  *
  * @param deps `fetch` for every source's API and Google's token endpoint, defaulting to the global one; `now`
  *   (Unix epoch milliseconds) defaults to `Date.now`. Tests pass fake APIs. `locale` is the thread's language,
- *   which every source's reasons are in; defaults to `ja`.
+ *   which every source's reasons and snapshot titles are in.
  */
 export function referenceReaderFor(
 	env: Env,
 	deps: {
 		fetch?: typeof fetch;
 		now?: () => number;
-		locale?: LocaleSource;
-	} = {},
+		locale: LocaleSource;
+	},
 ): ReferenceReader {
 	const { fetch, locale } = deps;
 	return new SourceReferenceReader(

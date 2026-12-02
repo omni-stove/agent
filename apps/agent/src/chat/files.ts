@@ -1,5 +1,6 @@
 import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import type { ThreadFile } from "../types";
+import { type ThreadFileWords, threadFileWords } from "./files-messages";
 
 /** The only host the bot token is sent to: Slack serves uploaded files' `url_private` from it. */
 const SLACK_FILES_HOST = "files.slack.com";
@@ -31,7 +32,7 @@ export type ThreadFileErrorKind =
 	| "unsupported_type"
 	| "unavailable";
 
-/** A thread file that could not be downloaded; `message` is in Japanese, for the user. */
+/** A thread file that could not be downloaded; `message` is in the thread's language, for the user. */
 export class ThreadFileError extends Error {
 	override readonly name = "ThreadFileError";
 	readonly kind: ThreadFileErrorKind;
@@ -72,6 +73,7 @@ export class SlackFileDownloader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
+	// `locale` stays optional: `ChatPlatform.fileDownloader` hands on a locale that may be absent.
 	/**
 	 * @param deps `token` is the bot token (`SLACK_BOT_TOKEN`); `fetch` defaults to the global one, tests pass a
 	 *   fake. `locale` is the language of the reasons it throws; defaults to `ja`.
@@ -98,16 +100,15 @@ export class SlackFileDownloader {
 		file: ThreadFile,
 		options: DownloadOptions,
 	): Promise<DownloadedFile> {
+		const words = threadFileWords(this.#locale());
 		return downloadThreadFile(
 			{
 				label: "Slack",
 				hosts: [SLACK_FILES_HOST],
 				headers: { Authorization: `Bearer ${this.#token}` },
 				fetch: this.#fetch,
-				foreign: (name) =>
-					`「${name}」は Slack に上げられたファイルではないため読めません`,
-				forbidden: (name) =>
-					`「${name}」を Slack から読めませんでした。管理者に Slack アプリへ files:read の権限があるか確かめてもらってください`,
+				words,
+				forbidden: words.slackForbidden,
 			},
 			file,
 			options,
@@ -124,6 +125,7 @@ export class DiscordFileDownloader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
+	// `locale` stays optional: `ChatPlatform.fileDownloader` hands on a locale that may be absent.
 	/**
 	 * @param deps `fetch` defaults to the global one, tests pass a fake. `locale` is the language of the reasons it
 	 *   throws; defaults to `ja`.
@@ -145,16 +147,15 @@ export class DiscordFileDownloader {
 		file: ThreadFile,
 		options: DownloadOptions,
 	): Promise<DownloadedFile> {
+		const words = threadFileWords(this.#locale());
 		return downloadThreadFile(
 			{
 				label: "Discord",
 				hosts: DISCORD_FILES_HOSTS,
 				headers: {},
 				fetch: this.#fetch,
-				foreign: (name) =>
-					`「${name}」は Discord に上げられたファイルではないため読めません`,
-				forbidden: (name) =>
-					`「${name}」を Discord から読めませんでした。ファイルのリンクの期限が切れているかもしれないので、もう一度上げてください`,
+				words,
+				forbidden: words.discordForbidden,
 			},
 			file,
 			options,
@@ -170,8 +171,8 @@ interface FileSource {
 	hosts: readonly string[];
 	headers: Record<string, string>;
 	fetch: typeof fetch;
-	/** The user's message for a file whose URL is not on {@link hosts}. */
-	foreign: (name: string) => string;
+	/** The words of the thread's language, for the user's messages. */
+	words: ThreadFileWords;
 	/** The user's message for a file the platform refused. */
 	forbidden: (name: string) => string;
 }
@@ -181,12 +182,16 @@ async function downloadThreadFile(
 	file: ThreadFile,
 	options: DownloadOptions,
 ): Promise<DownloadedFile> {
+	const { words } = source;
 	const url = fileUrl(file.url, source.hosts);
 	if (url === null) {
-		throw new ThreadFileError("unsupported_url", source.foreign(file.name));
+		throw new ThreadFileError(
+			"unsupported_url",
+			words.foreign(file.name, source.label),
+		);
 	}
 	if (file.size !== null && file.size > options.maxBytes) {
-		throw tooLarge(file.name, options.maxBytes);
+		throw tooLarge(file.name, options.maxBytes, words);
 	}
 	let response: Response;
 	try {
@@ -199,7 +204,7 @@ async function downloadThreadFile(
 		});
 	} catch (error) {
 		console.error(`downloading a ${source.label} file failed`, error);
-		throw unavailable(source.label, file.name, error);
+		throw unavailable(source.label, file.name, words, error);
 	}
 	if (response.status >= 300 && response.status < 400) {
 		const location = response.headers.get("Location");
@@ -219,7 +224,7 @@ async function downloadThreadFile(
 	if (!response.ok) {
 		await response.body?.cancel();
 		console.error(`${source.label} answered ${response.status} for a file`);
-		throw unavailable(source.label, file.name);
+		throw unavailable(source.label, file.name, words);
 	}
 	const mimeType =
 		mediaType(response.headers.get("Content-Type")) ??
@@ -233,19 +238,20 @@ async function downloadThreadFile(
 		await response.body?.cancel();
 		throw new ThreadFileError(
 			"unsupported_type",
-			`「${file.name}」（${mimeType}）はこの用途には使えない種類のファイルです`,
+			words.unsupportedType(file.name, mimeType),
 		);
 	}
 	const length = Number(response.headers.get("Content-Length"));
 	if (Number.isFinite(length) && length > options.maxBytes) {
 		await response.body?.cancel();
-		throw tooLarge(file.name, options.maxBytes);
+		throw tooLarge(file.name, options.maxBytes, words);
 	}
 	const bytes = await readAtMost(
 		response,
 		options.maxBytes,
 		file.name,
 		source.label,
+		words,
 	);
 	return { bytes, name: file.name, mimeType };
 }
@@ -273,6 +279,7 @@ async function readAtMost(
 	maxBytes: number,
 	name: string,
 	label: string,
+	words: ThreadFileWords,
 ): Promise<Uint8Array> {
 	const reader = response.body?.getReader();
 	if (reader === undefined) {
@@ -289,7 +296,7 @@ async function readAtMost(
 			total += value.byteLength;
 			if (total > maxBytes) {
 				await reader.cancel();
-				throw tooLarge(name, maxBytes);
+				throw tooLarge(name, maxBytes, words);
 			}
 			chunks.push(value);
 		}
@@ -298,7 +305,7 @@ async function readAtMost(
 			throw error;
 		}
 		console.error(`reading a ${label} file failed`, error);
-		throw unavailable(label, name, error);
+		throw unavailable(label, name, words, error);
 	}
 	const bytes = new Uint8Array(total);
 	let offset = 0;
@@ -314,10 +321,14 @@ function mediaType(value: string | null): string | null {
 	return type === "" ? null : type;
 }
 
-function tooLarge(name: string, maxBytes: number): ThreadFileError {
+function tooLarge(
+	name: string,
+	maxBytes: number,
+	words: ThreadFileWords,
+): ThreadFileError {
 	return new ThreadFileError(
 		"too_large",
-		`「${name}」は大きすぎます。${Math.floor(maxBytes / (1024 * 1024))} MB 以下のファイルにしてください`,
+		words.tooLarge(name, Math.floor(maxBytes / (1024 * 1024))),
 	);
 }
 
@@ -328,11 +339,12 @@ function forbidden(source: FileSource, name: string): ThreadFileError {
 function unavailable(
 	label: string,
 	name: string,
+	words: ThreadFileWords,
 	cause?: unknown,
 ): ThreadFileError {
 	return new ThreadFileError(
 		"unavailable",
-		`「${name}」を ${label} から取得できませんでした。しばらくしてからやり直してください`,
+		words.unavailable(name, label),
 		cause === undefined ? undefined : { cause },
 	);
 }

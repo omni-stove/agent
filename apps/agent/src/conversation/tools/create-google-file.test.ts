@@ -3,6 +3,7 @@ import {
 	DocumentWriteError,
 	type GoogleFileWriter,
 } from "../../documents/types";
+import type { Locale } from "../../i18n/locale";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError } from "../errors";
@@ -33,8 +34,8 @@ function setup() {
 		})),
 	} satisfies GoogleFileWriter;
 	const deps = { writer };
-	const context = (user = alice) =>
-		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
+	const context = (user = alice, locale: Locale = "ja") =>
+		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
 	return {
 		writer,
 		context,
@@ -248,6 +249,53 @@ describe("create_google_slides", () => {
 			"2 枚目のスライドにタイトルも本文もありません",
 		);
 		expect(writer.createPresentation).not.toHaveBeenCalled();
+	});
+});
+
+describe("create_google_* を英語のスレッドで使う", () => {
+	it("返信を英語にし、共有の有無と種類を英語で添える", async () => {
+		const { doc, sheet, slides, writer, context } = setup();
+		writer.createDocument.mockResolvedValueOnce({
+			title: "Minutes",
+			url: "https://docs.google.com/document/d/DOC1/edit",
+			sharedDomain: null,
+		});
+
+		const document = await doc.run(
+			{ title: "Minutes", markdown: "x" },
+			context(alice, "en"),
+		);
+		const spreadsheet = await sheet.run(
+			{ title: "Sales", sheets: [{ title: "2026", rows: [] }] },
+			context(alice, "en"),
+		);
+
+		expect(document.reply).toBe(
+			"Created a Google Docs file in your Drive (not shared with anyone yet): Minutes\nhttps://docs.google.com/document/d/DOC1/edit",
+		);
+		expect(spreadsheet.reply).toBe(
+			"Created a Google Sheets file in your Drive (people at example.com can view it from the link): Sales\nhttps://docs.google.com/spreadsheets/d/SHEET1/edit",
+		);
+		await expect(
+			slides.run(
+				{ title: "a", slides: [{ title: " ", body: "" }] },
+				context(alice, "en"),
+			),
+		).rejects.toThrow("Slide 1 has neither a title nor a body");
+		await expect(
+			sheet.run(
+				{
+					title: "Sales",
+					sheets: [
+						{ title: "Data", rows: [] },
+						{ title: "data", rows: [] },
+					],
+				},
+				context(alice, "en"),
+			),
+		).rejects.toThrow(
+			'More than one sheet is named "data". Give each sheet its own name',
+		);
 	});
 });
 

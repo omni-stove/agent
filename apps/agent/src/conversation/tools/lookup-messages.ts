@@ -1,0 +1,71 @@
+import { dictionary } from "../../i18n/locale";
+
+/**
+ * The reasons `search_messages` refuses a search (`ToolError`).
+ *
+ * @example
+ *   searchMessagesWords(locale).badDay("after");
+ */
+export const searchMessagesWords = dictionary({
+	ja: {
+		emptyQuery: "検索する言葉が空です",
+		tooLong: "検索する言葉が長すぎます。短いキーワードにしてください",
+		reversed: "検索する期間の始まりが終わりより後になっています",
+		badDay: (name: string) => `${name} は YYYY-MM-DD の形で渡してください`,
+	},
+	en: {
+		emptyQuery: "The words to search for are empty",
+		tooLong: "The words to search for are too long. Use short keywords",
+		reversed: "The start of the period to search is after its end",
+		badDay: (name: string) => `Pass ${name} as YYYY-MM-DD`,
+	},
+});
+
+/**
+ * The reasons `web_search` gives no answer (`ToolError`).
+ *
+ * @example
+ *   webSearchWords(locale).refused;
+ */
+export const webSearchWords = dictionary({
+	ja: {
+		failed: "Web 検索に失敗しました。しばらくしてからやり直してください",
+		refused: "この内容は Web で調べられませんでした",
+		noAnswer: "Web 検索で答えが見つかりませんでした",
+	},
+	en: {
+		failed: "The web search failed. Try again in a while",
+		refused: "This couldn't be looked up on the web",
+		noAnswer: "The web search found no answer",
+	},
+});
+
+/**
+ * The reasons `read_web_page` refuses a link before reading it (`ToolError`).
+ *
+ * @example
+ *   readWebPageWords(locale).notInSources;
+ */
+export const readWebPageWords = dictionary({
+	ja: {
+		emptyLink: "ページのリンクが空です",
+		notInSources:
+			"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
+	},
+	en: {
+		emptyLink: "The page link is empty",
+		notInSources:
+			"Only links in the posts or search results can be read. Paste the link of the page to read",
+	},
+});
+
+/**
+ * The reason `read_slack_thread` refuses a link before reading it (`ToolError`).
+ *
+ * @example
+ *   readSlackThreadWords(locale).emptyLink;
+ */
+export const readSlackThreadWords = dictionary({
+	ja: { emptyLink: "Slack のリンクが空です" },
+	en: { emptyLink: "The Slack link is empty" },
+});

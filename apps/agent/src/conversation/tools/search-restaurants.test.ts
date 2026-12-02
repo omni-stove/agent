@@ -4,6 +4,7 @@ import {
 	fakeHotPepper,
 	hotPepperError,
 } from "../../hotpepper/gourmet.test-helper";
+import type { Locale } from "../../i18n/locale";
 import { alice, mallory } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
@@ -21,8 +22,8 @@ function setup(answer?: Parameters<typeof fakeHotPepper>[0]) {
 	return {
 		hotpepper,
 		tool,
-		context: (user: ChatUser = alice) =>
-			({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext,
+		context: (user: ChatUser = alice, locale: Locale = "ja") =>
+			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
 	};
 }
 
@@ -147,6 +148,26 @@ describe("search_restaurants", () => {
 
 		await expect(tool.run(input(), setup().context())).rejects.toThrow(
 			"ホットペッパーの設定がないため、店を探せません",
+		);
+	});
+
+	it("英語のスレッドでは断る理由を英語で返し、半径の候補を or でつなぐ", async () => {
+		const env = setup();
+
+		await expect(
+			env.tool.run({ keyword: "  " }, env.context(alice, "en")),
+		).rejects.toThrow(
+			new ToolError(
+				"Give where or what to search (a place or station name and a genre, or a latitude and longitude)",
+			),
+		);
+		await expect(
+			env.tool.run(
+				input({ latitude: 35.69, longitude: 139.7, radius_m: 800 }),
+				env.context(alice, "en"),
+			),
+		).rejects.toThrow(
+			new ToolError("Give the radius as one of 300, 500, 1000, 2000, or 3000 m"),
 		);
 	});
 

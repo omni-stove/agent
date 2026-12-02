@@ -10,7 +10,7 @@ import {
 	DocumentWriteError,
 	type GoogleFileWriter,
 } from "../documents/types";
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { LocaleSource } from "../i18n/locale";
 import type { GoogleAccessTokens } from "../references/types";
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
@@ -18,6 +18,7 @@ import {
 	type GoogleCredentialsDeps,
 	googleAccessTokensFor,
 } from "./credentials";
+import { type GoogleWriterWords, googleWriterWords } from "./writer-messages";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -36,21 +37,6 @@ const CONSUMER_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 
 const LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const CELL_STYLE = "border:1px solid #000;padding:4px";
-
-const MESSAGES = {
-	notLinked:
-		"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
-	insufficientScope:
-		"Google にファイルを作る権限がありません。もう一度「Google と連携して」と頼み、ファイルの作成も許可してください",
-	unauthorized:
-		"Google の認証が通りませんでした。もう一度「Google と連携して」と頼んで Google アカウントを紐付け直してください",
-	rateLimited:
-		"Google の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
-	unreachable:
-		"Google に接続できませんでした。しばらくしてからやり直してください",
-	storageQuota:
-		"Google ドライブの保存容量が足りないため、ファイルを作れません。ドライブの空きを作ってからやり直してください",
-};
 
 /** The Google API a call goes to, for the messages that name it and for the logs. */
 type GoogleApi = "Drive API" | "Sheets API" | "Slides API";
@@ -106,16 +92,20 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 
 	/**
 	 * @param deps `fetch` defaults to the global one; tests pass a fake Google API. `locale` is the language of the
-	 *   reasons it throws; defaults to `ja`.
+	 *   reasons it throws.
 	 */
 	constructor(deps: {
 		tokens: GoogleAccessTokens;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#tokens = deps.tokens;
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	#words(): GoogleWriterWords {
+		return googleWriterWords(this.#locale());
 	}
 
 	/**
@@ -159,7 +149,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			body,
 			`multipart/related; boundary=${boundary}`,
 		);
-		const id = requireId(file.id, "Drive API");
+		const id = requireId(file.id, "Drive API", this.#words());
 		return {
 			title: file.name ?? input.title,
 			url:
@@ -204,7 +194,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				...(sheets.length === 0 ? {} : { sheets }),
 			}),
 		);
-		const id = requireId(created.spreadsheetId, "Sheets API");
+		const id = requireId(created.spreadsheetId, "Sheets API", this.#words());
 		const document = {
 			title: created.properties?.title ?? input.title,
 			url:
@@ -258,7 +248,11 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			token,
 			JSON.stringify({ title: input.title }),
 		);
-		const id = requireId(created.presentationId, "Slides API");
+		const id = requireId(
+			created.presentationId,
+			"Slides API",
+			this.#words(),
+		);
 		const document = {
 			title: created.title ?? input.title,
 			url: `https://docs.google.com/presentation/d/${encodeURIComponent(id)}/edit`,
@@ -336,7 +330,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async #token(requester: ChatUser): Promise<string> {
 		const token = await this.#tokens.accessToken(requester);
 		if (token === null) {
-			throw new DocumentWriteError(MESSAGES.notLinked);
+			throw new DocumentWriteError(this.#words().notLinked);
 		}
 		return token;
 	}
@@ -353,7 +347,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				throw error;
 			}
 			throw new DocumentWriteError(
-				`ファイルは作りましたが、中身を書き込めませんでした。${error.message}\n中身の無いファイルがあなたのドライブに残っています: ${document.title}\n${document.url}`,
+				this.#words().leftEmpty(error.message, document.title, document.url),
 			);
 		}
 	}
@@ -365,6 +359,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 		body?: string,
 		contentType = "application/json; charset=UTF-8",
 	): Promise<T> {
+		const words = this.#words();
 		let response: Response;
 		try {
 			response = await this.#fetch(
@@ -382,22 +377,22 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			);
 		} catch (error) {
 			console.error(`Google ${api} could not be called`, error);
-			throw new DocumentWriteError(MESSAGES.unreachable);
+			throw new DocumentWriteError(words.unreachable);
 		}
 		if (!response.ok) {
 			const reason = await errorReason(response);
 			console.warn(
 				`Google ${api} ${new URL(url).pathname} failed: ${response.status} ${reason ?? ""}`.trim(),
 			);
-			throw new DocumentWriteError(messageFor(api, response.status, reason));
+			throw new DocumentWriteError(
+				messageFor(api, response.status, reason, words),
+			);
 		}
 		try {
 			return (await response.json()) as T;
 		} catch {
 			console.error(`Google ${api} answered without JSON`);
-			throw new DocumentWriteError(
-				`Google の ${api} が応答しませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
+			throw new DocumentWriteError(words.noAnswer(api, response.status));
 		}
 	}
 }
@@ -405,11 +400,12 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 /**
  * Returns the {@link GoogleDriveFileWriter} that gets access tokens from {@link googleAccessTokensFor}.
  *
- * @param deps As for {@link googleAccessTokensFor}; `fetch` is also used for the Google APIs.
+ * @param deps As for {@link googleAccessTokensFor}; `fetch` is also used for the Google APIs, and `locale`, the
+ *   thread's language, is the language of the writer's reasons as well.
  */
 export function googleFileWriterFor(
 	env: Env,
-	deps: GoogleCredentialsDeps = {},
+	deps: GoogleCredentialsDeps & { locale: LocaleSource },
 ): GoogleDriveFileWriter {
 	return new GoogleDriveFileWriter({
 		tokens: googleAccessTokensFor(env, deps),
@@ -575,12 +571,14 @@ function quoteSheetTitle(title: string): string {
 	return `'${title.replaceAll("'", "''")}'`;
 }
 
-function requireId(id: string | undefined, api: GoogleApi): string {
+function requireId(
+	id: string | undefined,
+	api: GoogleApi,
+	words: GoogleWriterWords,
+): string {
 	if (id === undefined || id === "") {
 		console.error(`Google ${api} answered a create without the file's ID`);
-		throw new DocumentWriteError(
-			`Google の ${api} がファイルの ID を返しませんでした。しばらくしてからやり直してください`,
-		);
+		throw new DocumentWriteError(words.noFileId(api));
 	}
 	return id;
 }
@@ -589,26 +587,27 @@ function messageFor(
 	api: GoogleApi,
 	status: number,
 	reason: string | undefined,
+	words: GoogleWriterWords,
 ): string {
 	const detail = `${status}${reason === undefined ? "" : `: ${reason}`}`;
 	if (reason === "storageQuotaExceeded") {
-		return MESSAGES.storageQuota;
+		return words.storageQuota;
 	}
 	switch (classifyGoogleFailure(status, reason)) {
 		case "rateLimited":
-			return MESSAGES.rateLimited;
+			return words.rateLimited;
 		case "apiDisabled":
-			return `Google Cloud のプロジェクトで ${api} が有効になっていないため、ファイルを作れません。管理者に ${api} を有効にしてもらってください`;
+			return words.apiDisabled(api);
 		case "unauthorized":
-			return MESSAGES.unauthorized;
+			return words.unauthorized;
 		case "insufficientScope":
-			return MESSAGES.insufficientScope;
+			return words.insufficientScope;
 		case "forbiddenOrMissing":
-			return `Google がファイルの作成を断りました（${detail}）`;
+			return words.refused(detail);
 		case "tooLarge":
 		case "other":
 			return status >= 500
-				? `Google でエラーが起きたため、ファイルを作れませんでした（${detail}）。しばらくしてからやり直してください`
-				: `Google がファイルの作成を受け付けませんでした（${detail}）`;
+				? words.serverError(detail)
+				: words.notAccepted(detail);
 	}
 }

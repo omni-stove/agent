@@ -1,5 +1,6 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
+import { type ReferenceWords, referenceWords } from "./messages";
 import {
 	ReferenceReadError,
 	type ReferenceSnapshot,
@@ -14,29 +15,6 @@ const FILE_PATH =
 // Links write a node ID with `-` for `:` (`12-345`); older links and instance sublayers (`I12:3;45:6`) keep
 // `:` and `;`.
 const NODE_ID = /^I?\d+[-:]\d+(?:;I?\d+[-:]\d+)*$/;
-
-const MESSAGES = {
-	notConfigured: "Figma はまだ設定されていません",
-	unsupportedUrl:
-		"Figma のデザインファイルのリンク（figma.com/design/... か figma.com/file/...）を渡してください",
-	noNode: "Figma でフレームを選び、リンクをコピーして貼ってください",
-	badToken:
-		"Figma の token が通りませんでした。管理者に FIGMA_TOKEN が有効か確かめてもらってください",
-	forbidden:
-		"FIGMA_TOKEN の持ち主にこの Figma のファイルを見る権限がないため読めません。ファイルをその人に共有してください",
-	fileNotFound:
-		"その Figma のファイルが見つからないか、FIGMA_TOKEN の持ち主が見られないため読めません。リンクを確かめてください",
-	nodeNotFound:
-		"そのフレームがファイルに見つかりません。削除されたかもしれません。Figma でフレームを選び直し、リンクをコピーして貼ってください",
-	notRendered:
-		"Figma がこのフレームを画像にできませんでした。非表示や空のフレームでないか確かめてください",
-	rateLimited:
-		"Figma の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
-	unreachable:
-		"Figma に接続できませんでした。しばらくしてからやり直してください",
-	tooLarge:
-		"フレームの画像が 10MB を超えるため読めません。もっと小さいフレームを選んでリンクを渡してください",
-};
 
 /** `GET /v1/files/:key/nodes`, with only what is read. */
 interface FigmaNodes {
@@ -61,7 +39,6 @@ interface FigmaImages {
  * Needs the token scope `file_content:read`.
  */
 export class FigmaReferenceReader implements SourceReader {
-	readonly sourceName = "Figma のフレーム";
 	readonly #token: string;
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
@@ -69,16 +46,24 @@ export class FigmaReferenceReader implements SourceReader {
 	/**
 	 * @param deps `token` is `FIGMA_TOKEN`; empty or unset, links are still taken and refused as not set up.
 	 *   `fetch` defaults to the global one; tests pass a fake Figma API. `locale` is the language of the reasons
-	 *   it throws; defaults to `ja`.
+	 *   it throws and of the snapshot's title.
 	 */
 	constructor(deps: {
 		token: string | undefined;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#token = deps.token?.trim() ?? "";
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	get sourceName(): string {
+		return this.#words().figma.sourceName;
+	}
+
+	#words(): ReferenceWords {
+		return referenceWords(this.#locale());
 	}
 
 	/**
@@ -97,9 +82,10 @@ export class FigmaReferenceReader implements SourceReader {
 	 *   image is over 10MB, or Figma refuses or fails.
 	 */
 	async read(url: string, _requester: ChatUser): Promise<ReferenceSnapshot> {
-		const { fileKey, nodeId } = parseFigmaUrl(url);
+		const words = this.#words();
+		const { fileKey, nodeId } = parseFigmaUrl(url, this.#locale());
 		if (this.#token === "") {
-			throw new ReferenceReadError(MESSAGES.notConfigured);
+			throw new ReferenceReadError(words.notConfigured("Figma"));
 		}
 		const key = encodeURIComponent(fileKey);
 		const nodes = await this.#json<FigmaNodes>(
@@ -107,7 +93,7 @@ export class FigmaReferenceReader implements SourceReader {
 		);
 		const node = nodes.nodes?.[nodeId];
 		if (node === null || node === undefined) {
-			throw new ReferenceReadError(MESSAGES.nodeNotFound);
+			throw new ReferenceReadError(words.figma.nodeNotFound);
 		}
 		const images = await this.#json<FigmaImages>(
 			`images/${key}?${new URLSearchParams({ ids: nodeId, format: "png", scale: "2" })}`,
@@ -117,10 +103,10 @@ export class FigmaReferenceReader implements SourceReader {
 			console.warn(
 				`Figma images rendered nothing for ${fileKey} ${nodeId}: ${images.err ?? ""}`.trim(),
 			);
-			throw new ReferenceReadError(MESSAGES.notRendered);
+			throw new ReferenceReadError(words.figma.notRendered);
 		}
 		return {
-			title: `Figma: ${nameOr(nodes.name)} / ${nameOr(node.document?.name)}`,
+			title: `Figma: ${nameOr(nodes.name, words)} / ${nameOr(node.document?.name, words)}`,
 			url: url.trim(),
 			contentType: "image/png",
 			body: await this.#download(imageUrl),
@@ -128,6 +114,7 @@ export class FigmaReferenceReader implements SourceReader {
 	}
 
 	async #json<T>(path: string): Promise<T> {
+		const words = this.#words();
 		const name = apiName(path);
 		let response: Response;
 		try {
@@ -136,52 +123,49 @@ export class FigmaReferenceReader implements SourceReader {
 			});
 		} catch (error) {
 			console.error(`Figma ${name} could not be called`, error);
-			throw new ReferenceReadError(MESSAGES.unreachable);
+			throw new ReferenceReadError(words.unreachable("Figma"));
 		}
 		if (!response.ok) {
 			const reason = await errorReason(response);
 			console.warn(
 				`Figma ${name} failed: ${response.status} ${reason ?? ""}`.trim(),
 			);
-			throw new ReferenceReadError(messageFor(response.status, reason));
+			throw new ReferenceReadError(messageFor(response.status, reason, words));
 		}
 		try {
 			return (await response.json()) as T;
 		} catch {
 			console.error(`Figma ${name} answered without JSON`);
-			throw new ReferenceReadError(
-				`Figma の API が応答しませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
+			throw new ReferenceReadError(words.noAnswer("Figma", response.status));
 		}
 	}
 
 	/** Downloads the rendered image from the URL Figma answered, which is signed and takes no token. */
 	async #download(imageUrl: string): Promise<Uint8Array> {
+		const words = this.#words();
 		let response: Response;
 		try {
 			response = await this.#fetch(imageUrl);
 		} catch (error) {
 			console.error("Figma's rendered image could not be downloaded", error);
-			throw new ReferenceReadError(MESSAGES.unreachable);
+			throw new ReferenceReadError(words.unreachable("Figma"));
 		}
 		if (!response.ok) {
 			await response.body?.cancel();
 			console.warn(
 				`Figma's rendered image could not be downloaded: ${response.status}`,
 			);
-			throw new ReferenceReadError(
-				`Figma の画像を取得できませんでした（${response.status}）。しばらくしてからやり直してください`,
-			);
+			throw new ReferenceReadError(words.figma.imageFailed(response.status));
 		}
 		const length = Number(response.headers.get("Content-Length"));
 		if (Number.isFinite(length) && length > MAX_BYTES) {
 			await response.body?.cancel();
-			throw new ReferenceReadError(MESSAGES.tooLarge);
+			throw new ReferenceReadError(words.figma.tooLarge);
 		}
 		const bytes = new Uint8Array(await response.arrayBuffer());
 		// The storage does not always send `Content-Length`, so the download itself is checked as well.
 		if (bytes.byteLength > MAX_BYTES) {
-			throw new ReferenceReadError(MESSAGES.tooLarge);
+			throw new ReferenceReadError(words.figma.tooLarge);
 		}
 		return bytes;
 	}
@@ -191,25 +175,30 @@ export class FigmaReferenceReader implements SourceReader {
  * Returns the file key and the node ID (in the API's `12:345` form) a Figma frame link names. A branch's link
  * names the branch's own key, which is what the API reads it by.
  *
+ * @param locale The language of the error's reason.
  * @throws {ReferenceReadError} If `url` is not a link to a design file, or names no node.
  */
-export function parseFigmaUrl(url: string): {
+export function parseFigmaUrl(
+	url: string,
+	locale: Locale,
+): {
 	fileKey: string;
 	nodeId: string;
 } {
+	const words = referenceWords(locale);
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new ReferenceReadError(`${url} は URL として読めません`);
+		throw new ReferenceReadError(words.notUrl(url));
 	}
 	const match = isFigmaUrl(parsed) ? FILE_PATH.exec(parsed.pathname) : null;
 	if (match === null) {
-		throw new ReferenceReadError(MESSAGES.unsupportedUrl);
+		throw new ReferenceReadError(words.figma.unsupportedUrl);
 	}
 	const nodeId = parsed.searchParams.get("node-id")?.trim() ?? "";
 	if (!NODE_ID.test(nodeId)) {
-		throw new ReferenceReadError(MESSAGES.noNode);
+		throw new ReferenceReadError(words.figma.noNode);
 	}
 	return {
 		fileKey: match[2] ?? match[1],
@@ -241,25 +230,29 @@ async function errorReason(response: Response): Promise<string | undefined> {
 	}
 }
 
-function messageFor(status: number, reason: string | undefined): string {
+function messageFor(
+	status: number,
+	reason: string | undefined,
+	words: ReferenceWords,
+): string {
 	if (status === 429) {
-		return MESSAGES.rateLimited;
+		return words.rateLimited("Figma");
 	}
 	// Figma answers 403 both for a token it does not accept and for a file the token's owner cannot open, and
 	// tells them apart only by `err`.
 	if (status === 401 || (status === 403 && isTokenProblem(reason))) {
-		return MESSAGES.badToken;
+		return words.figma.badToken;
 	}
 	if (status === 403) {
-		return MESSAGES.forbidden;
+		return words.figma.forbidden;
 	}
 	if (status === 404) {
-		return MESSAGES.fileNotFound;
+		return words.figma.fileNotFound;
 	}
 	if (status >= 500) {
-		return `Figma の API が応答しませんでした（${status}）。しばらくしてからやり直してください`;
+		return words.noAnswer("Figma", status);
 	}
-	return `Figma から読めませんでした（${status}${reason === undefined ? "" : `: ${reason}`}）`;
+	return words.figma.failed(status, reason);
 }
 
 function isTokenProblem(reason: string | undefined): boolean {
@@ -271,7 +264,7 @@ function apiName(path: string): string {
 	return path.startsWith("images/") ? "images" : "files.nodes";
 }
 
-function nameOr(name: string | undefined): string {
+function nameOr(name: string | undefined, words: ReferenceWords): string {
 	const trimmed = name?.trim() ?? "";
-	return trimmed === "" ? "無題" : trimmed;
+	return trimmed === "" ? words.untitled : trimmed;
 }

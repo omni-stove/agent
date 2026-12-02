@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { ConversationTool, ModelId } from "../../types";
 import type { MessagesClient } from "../conversation";
 import { ToolError } from "../errors";
+import { webSearchWords } from "./lookup-messages";
 
 /** The model that runs the searches of `web_search`. */
 export const WEB_SEARCH_MODEL: ModelId = "claude-sonnet-5-5";
@@ -86,7 +87,8 @@ export function webSearchTool(
 			required: ["question"],
 			additionalProperties: false,
 		},
-		async run(input) {
+		async run(input, context) {
+			const words = webSearchWords(context.locale);
 			const messages: Anthropic.Messages.MessageParam[] = [
 				{ role: "user", content: input.question },
 			];
@@ -108,13 +110,11 @@ export function webSearchTool(
 						throw error;
 					}
 					console.error("web_search: the Messages API call failed", error);
-					throw new ToolError(
-						"Web 検索に失敗しました。しばらくしてからやり直してください",
-					);
+					throw new ToolError(words.failed);
 				}
 				deps.onResponse(response);
 				if (response.stop_reason === "refusal") {
-					throw new ToolError("この内容は Web で調べられませんでした");
+					throw new ToolError(words.refused);
 				}
 				collect(response.content, texts, sources);
 				if (response.stop_reason !== "pause_turn") {
@@ -125,7 +125,7 @@ export function webSearchTool(
 			}
 			const answer = texts.join("").trim();
 			if (answer === "") {
-				throw new ToolError("Web 検索で答えが見つかりませんでした");
+				throw new ToolError(words.noAnswer);
 			}
 			return { answer, sources: [...sources.values()] };
 		},

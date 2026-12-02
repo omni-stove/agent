@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { FigmaReferenceReader, parseFigmaUrl } from "./figma";
 import { ReferenceReadError } from "./types";
@@ -27,6 +28,7 @@ type Handler = (query: URLSearchParams) => unknown;
 function fakeFigma(
 	handlers: Partial<Record<"nodes" | "images" | "image", Handler>> = {},
 	{ token }: { token: string | undefined } = { token: "figd_test" },
+	locale: Locale = "ja",
 ) {
 	const calls: Call[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -59,7 +61,11 @@ function fakeFigma(
 	}) as typeof fetch;
 	return {
 		calls,
-		reader: new FigmaReferenceReader({ token, fetch: fetcher }),
+		reader: new FigmaReferenceReader({
+			token,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -92,7 +98,7 @@ describe("parseFigmaUrl", () => {
 			"I1:2;3:4",
 		],
 	])("%s → %s %s", (url, key, nodeId) => {
-		expect(parseFigmaUrl(url)).toEqual({ fileKey: key, nodeId });
+		expect(parseFigmaUrl(url, "ja")).toEqual({ fileKey: key, nodeId });
 	});
 
 	it.each([
@@ -100,9 +106,14 @@ describe("parseFigmaUrl", () => {
 		`https://www.figma.com/design/${fileKey}/Checkout?node-id=`,
 		`https://www.figma.com/file/${fileKey}/Checkout?node-id=frame`,
 	])("node-id がなければフレームを選んでリンクを貼るよう伝える: %s", (url) => {
-		expect(() => parseFigmaUrl(url)).toThrow(
+		expect(() => parseFigmaUrl(url, "ja")).toThrow(
 			new ReferenceReadError(
 				"Figma でフレームを選び、リンクをコピーして貼ってください",
+			),
+		);
+		expect(() => parseFigmaUrl(url, "en")).toThrow(
+			new ReferenceReadError(
+				"Select a frame in Figma, copy its link and paste it",
 			),
 		);
 	});
@@ -115,7 +126,7 @@ describe("parseFigmaUrl", () => {
 		`https://figma.example.com/design/${fileKey}/Checkout?node-id=12-345`,
 		"not a url",
 	])("デザインファイルのリンクでなければ断る: %s", (url) => {
-		expect(() => parseFigmaUrl(url)).toThrow(ReferenceReadError);
+		expect(() => parseFigmaUrl(url, "ja")).toThrow(ReferenceReadError);
 	});
 });
 
@@ -305,12 +316,41 @@ describe("FigmaReferenceReader", () => {
 			fetch: (async () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 
 		await expect(reader.read(frameUrl, alice)).rejects.toThrow(
 			new ReferenceReadError(
 				"Figma に接続できませんでした。しばらくしてからやり直してください",
 			),
+		);
+	});
+
+	it("英語のスレッドでは、名前のないフレームを Untitled とし、理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { reader } = fakeFigma(
+			{ nodes: () => nodes("Checkout", "12:345", " ") },
+			undefined,
+			"en",
+		);
+		const { reader: forbidden } = fakeFigma(
+			{ nodes: () => ({ status: 403, err: "Forbidden" }) },
+			undefined,
+			"en",
+		);
+		const { reader: unset } = fakeFigma({}, { token: undefined }, "en");
+
+		await expect(reader.read(frameUrl, alice)).resolves.toMatchObject({
+			title: "Figma: Checkout / Untitled",
+		});
+		expect(reader.sourceName).toBe("Figma frames");
+		await expect(forbidden.read(frameUrl, alice)).rejects.toThrow(
+			new ReferenceReadError(
+				"The owner of FIGMA_TOKEN can't view this Figma file, so it can't be read. Share the file with them",
+			),
+		);
+		await expect(unset.read(frameUrl, alice)).rejects.toThrow(
+			new ReferenceReadError("Figma is not set up yet"),
 		);
 	});
 });

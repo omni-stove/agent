@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { GoogleReferenceReader, parseGoogleFileId } from "./google";
 import { ReferenceReadError } from "./types";
@@ -12,7 +13,10 @@ type Handler = (url: URL) => unknown;
  * A Drive and Sheets API that answers each `<host><path>` with its handler and records the requests. Alice
  * has linked a Google account with the token `ya29.alice`; Bob has not.
  */
-function fakeGoogle(handlers: Record<string, Handler>) {
+function fakeGoogle(
+	handlers: Record<string, Handler>,
+	locale: Locale = "ja",
+) {
 	const calls: URL[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
@@ -38,7 +42,11 @@ function fakeGoogle(handlers: Record<string, Handler>) {
 	return {
 		calls,
 		tokens,
-		reader: new GoogleReferenceReader({ tokens, fetch: fetcher }),
+		reader: new GoogleReferenceReader({
+			tokens,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -59,7 +67,7 @@ describe("parseGoogleFileId", () => {
 		["https://drive.google.com/file/d/FILE1/view?usp=sharing", "FILE1"],
 		["https://drive.google.com/open?id=FILE2", "FILE2"],
 	])("%s → %s", (url, id) => {
-		expect(parseGoogleFileId(` ${url} `)).toBe(id);
+		expect(parseGoogleFileId(` ${url} `, "ja")).toBe(id);
 	});
 
 	it.each([
@@ -70,7 +78,7 @@ describe("parseGoogleFileId", () => {
 		"https://evil.example.com/document/d/DOC1",
 		"not a url",
 	])("ファイルを指していなければ断る: %s", (url) => {
-		expect(() => parseGoogleFileId(url)).toThrow(ReferenceReadError);
+		expect(() => parseGoogleFileId(url, "ja")).toThrow(ReferenceReadError);
 	});
 });
 
@@ -364,6 +372,7 @@ describe("GoogleReferenceReader", () => {
 			fetch: (async () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 
 		await expect(
@@ -378,5 +387,64 @@ describe("GoogleReferenceReader", () => {
 			reader.read("https://drive.google.com/drive/folders/FOLDER1", alice),
 		).rejects.toThrow("Google ドキュメント・スプレッドシート・スライド");
 		expect(tokens.accessToken).not.toHaveBeenCalled();
+	});
+
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { reader } = fakeGoogle(
+			{
+				[drive("FOLDER1")]: file(
+					"FOLDER1",
+					"Specs",
+					"application/vnd.google-apps.folder",
+				),
+				[drive("FORM1")]: file(
+					"FORM1",
+					"Survey",
+					"application/vnd.google-apps.form",
+				),
+				[drive("DOC1")]: () => new Response("", { status: 429 }),
+			},
+			"en",
+		);
+
+		expect(reader.sourceName).toBe(
+			"Google Docs, Sheets, Slides and Drive files",
+		);
+		await expect(
+			reader.read("https://docs.google.com/document/d/DOC1", bob),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				'To read Google materials, first ask to "connect Google" and link your Google account',
+			),
+		);
+		await expect(
+			reader.read("https://drive.google.com/file/d/FOLDER1/view", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"Folders can't be read. Pass the links to the files in the folder one by one",
+			),
+		);
+		await expect(
+			reader.read("https://drive.google.com/file/d/FORM1/view", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"This kind of Google file (application/vnd.google-apps.form) can't be read. Docs, Sheets, Slides and ordinary files stored on Drive can be read",
+			),
+		);
+		await expect(
+			reader.read("https://docs.google.com/document/d/DOC1", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"The Google API's rate limit was reached. Try again in a while",
+			),
+		);
+		expect(() =>
+			parseGoogleFileId("https://drive.google.com/drive/folders/X", "en"),
+		).toThrow(
+			new ReferenceReadError(
+				"Pass the link to a Google Docs, Sheets or Slides file, or to a file on Google Drive",
+			),
+		);
 	});
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DocumentWriteError } from "../../documents/types";
+import type { Locale } from "../../i18n/locale";
 import { NotionApiPageWriter } from "../../notion/writer";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
@@ -13,7 +14,10 @@ const newUuid = "fedcba98-7654-3210-fedc-ba9876543210";
 const newUrl = "https://www.notion.so/acme/fedcba9876543210fedcba9876543210";
 
 /** The tool with a real writer on a fake Notion API where `parentUrl` is a shared page. */
-function setup(answers: Record<string, () => unknown> = {}) {
+function setup(
+	answers: Record<string, () => unknown> = {},
+	locale: Locale = "ja",
+) {
 	const routes: string[] = [];
 	const handlers: Record<string, () => unknown> = {
 		[`GET pages/${parentUuid}`]: () => ({ object: "page", id: parentUuid }),
@@ -35,10 +39,14 @@ function setup(answers: Record<string, () => unknown> = {}) {
 		return Response.json(answer, { status });
 	}) as typeof fetch;
 	const tool = createNotionPageTool({
-		writer: new NotionApiPageWriter({ token: "ntn_test", fetch: fetcher }),
+		writer: new NotionApiPageWriter({
+			token: "ntn_test",
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	});
 	const context = (user = alice) =>
-		({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext;
+		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
 	return { tool, routes, context };
 }
 
@@ -106,5 +114,19 @@ describe("create_notion_page", () => {
 		await expect(running).rejects.toThrow(
 			"Notion の integration にコンテンツを挿入する権限がありません",
 		);
+	});
+
+	it("英語のスレッドでは返信と断る理由を英語にする", async () => {
+		const { tool, context } = setup({}, "en");
+
+		const output = await tool.run(
+			{ parent_url: parentUrl, title: "Minutes", markdown: "# Decisions" },
+			context(),
+		);
+
+		expect(output.reply).toBe(`Created a Notion page: Minutes\n${newUrl}`);
+		await expect(
+			tool.run({ parent_url: parentUrl, title: " ", markdown: "" }, context()),
+		).rejects.toThrow("The page title is empty");
 	});
 });

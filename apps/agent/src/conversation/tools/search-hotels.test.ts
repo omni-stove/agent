@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Locale } from "../../i18n/locale";
 import { alice } from "../../questions/thread.test-helper";
 import {
 	AreaClassCache,
@@ -29,8 +30,8 @@ function setup(answers: Parameters<typeof fakeRakuten>[0] = {}) {
 	return {
 		rakuten,
 		tool,
-		context: (user: ChatUser = alice) =>
-			({ threadId: "slack:C0DEV:1.0", user }) as unknown as ToolContext,
+		context: (user: ChatUser = alice, locale: Locale = "ja") =>
+			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
 	};
 }
 
@@ -333,8 +334,43 @@ describe("search_hotels", () => {
 			tool.run(input(), {
 				threadId: "slack:C0DEV:1.0",
 				user: alice,
+				locale: "ja",
 			} as unknown as ToolContext),
 		).rejects.toThrow("楽天の設定がないため、宿を探せません");
+	});
+
+	it("英語のスレッドでは一覧・食事・断る理由を英語にし、金額を英語の書き方にする", async () => {
+		const env = setup();
+
+		const output = await env.tool.run(input(), env.context(alice, "en"));
+
+		expect(output).toMatchObject({
+			status: "found",
+			reply: [
+				"- **ホテル西新宿** 【素泊まり】シンプルステイ (no meals) ¥22,000 total [Booking page](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=74944&f_flg=PLAN&f_camp_id=5123457&f_syu=stw)",
+				"- **新宿ゲストハウス** 2食付きプラン (breakfast and dinner) ¥26,000 total [Booking page](https://img.travel.rakuten.co.jp/image/tr/api/re/pvonD/?f_no=180001&f_flg=PLAN&f_camp_id=77)",
+				RAKUTEN_CREDIT,
+			].join("\n"),
+			hotels: [
+				{ plans: [{ meals: "no meals" }, { meals: "breakfast" }] },
+				{ plans: [{ meals: "breakfast and dinner" }] },
+			],
+		});
+		await expect(
+			env.tool.run(input({ adults: 3, rooms: 2 }), env.context(alice, "en")),
+		).rejects.toThrow(
+			new ToolError(
+				"Rakuten Travel searches by the number of guests per room, so 3 adults must split evenly across 2 rooms. Change the number of adults or rooms",
+			),
+		);
+		await expect(
+			env.tool.run(
+				input({ checkin_date: "12/11" }),
+				env.context(alice, "en"),
+			),
+		).rejects.toThrow(
+			new ToolError('Give the check-in date as YYYY-MM-DD: "12/11"'),
+		);
 	});
 
 	it.each<[string, Partial<SearchHotelsInput>, string]>([

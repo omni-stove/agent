@@ -60,13 +60,17 @@ describe("readAttachments", () => {
 				bytes: bytes("xlsx"),
 			},
 		});
-		const read = await readAttachments(files, [
-			file("shot.png"),
-			file("spec.pdf"),
-			file("log.txt"),
-			file("book.xlsx"),
-			file("secret.png"),
-		]);
+		const read = await readAttachments(
+			files,
+			[
+				file("shot.png"),
+				file("spec.pdf"),
+				file("log.txt"),
+				file("book.xlsx"),
+				file("secret.png"),
+			],
+			"ja",
+		);
 
 		expect(read.unread).toEqual([
 			null,
@@ -110,12 +114,16 @@ describe("readAttachments", () => {
 			"a.pdf": { mimeType: "application/pdf", bytes: new Uint8Array(9 * MB) },
 			"b.pdf": { mimeType: "application/pdf", bytes: new Uint8Array(9 * MB) },
 		});
-		const read = await readAttachments(files, [
-			file("big.png", 4 * MB),
-			file("a.pdf", 9 * MB),
-			file("b.pdf", 9 * MB),
-			file("c.pdf", 9 * MB),
-		]);
+		const read = await readAttachments(
+			files,
+			[
+				file("big.png", 4 * MB),
+				file("a.pdf", 9 * MB),
+				file("b.pdf", 9 * MB),
+				file("c.pdf", 9 * MB),
+			],
+			"ja",
+		);
 
 		expect(read.unread).toEqual([
 			"3 MB を超えるため読めません",
@@ -141,12 +149,54 @@ describe("readAttachments", () => {
 		const read = await readAttachments(
 			downloader(contents).files,
 			Object.keys(contents).map((name) => file(name)),
+			"ja",
 		);
 
 		expect(read.unread.slice(9)).toEqual([
 			null,
 			"1 回に読めるファイルは 10 件までです",
 		]);
+	});
+
+	it("英語のスレッドでは読まない理由を英語で返す", async () => {
+		const contents = Object.fromEntries(
+			Array.from({ length: 11 }, (_, index) => [
+				`${index}.txt`,
+				{ mimeType: "text/plain", bytes: bytes("x") },
+			]),
+		);
+		const { files } = downloader({
+			"big.png": { mimeType: "image/png", bytes: new Uint8Array(4 * MB) },
+			"book.xlsx": { mimeType: "application/zip", bytes: bytes("xlsx") },
+			"a.pdf": { mimeType: "application/pdf", bytes: new Uint8Array(9 * MB) },
+			"b.pdf": { mimeType: "application/pdf", bytes: new Uint8Array(9 * MB) },
+		});
+
+		const read = await readAttachments(
+			files,
+			[
+				file("big.png", 4 * MB),
+				file("book.xlsx"),
+				file("a.pdf", 9 * MB),
+				file("b.pdf", 9 * MB),
+				file("c.pdf", 9 * MB),
+			],
+			"en",
+		);
+		const many = await readAttachments(
+			downloader(contents).files,
+			Object.keys(contents).map((name) => file(name)),
+			"en",
+		);
+
+		expect(read.unread).toEqual([
+			"It's over 3 MB, so it can't be read",
+			"Only images, PDFs and text files can be read",
+			null,
+			null,
+			"The files of this post together are over the size limit",
+		]);
+		expect(many.unread.at(-1)).toBe("Up to 10 files can be read at a time");
 	});
 });
 
@@ -155,7 +205,12 @@ describe("attachmentSnapshot", () => {
 		const { files } = downloader({
 			"spec.pdf": { mimeType: "application/pdf", bytes: bytes("pdf") },
 		});
-		const snapshot = await attachmentSnapshot(files, [file("spec.pdf")], 1);
+		const snapshot = await attachmentSnapshot(
+			files,
+			[file("spec.pdf")],
+			1,
+			"ja",
+		);
 
 		expect(snapshot).toEqual({
 			title: "spec.pdf",
@@ -168,14 +223,32 @@ describe("attachmentSnapshot", () => {
 	it("無い番号やダウンロードの失敗は ToolError にする", async () => {
 		const { files } = downloader({});
 
-		await expect(attachmentSnapshot(files, [], 1)).rejects.toThrow(
+		await expect(attachmentSnapshot(files, [], 1, "ja")).rejects.toThrow(
 			"この投稿にはファイルが付いていません",
 		);
-		await expect(attachmentSnapshot(files, [file("a.png")], 2)).rejects.toThrow(
-			"2 番のファイルはありません。付いているのは 1 件です",
+		await expect(
+			attachmentSnapshot(files, [file("a.png")], 2, "ja"),
+		).rejects.toThrow("2 番のファイルはありません。付いているのは 1 件です");
+		await expect(
+			attachmentSnapshot(files, [file("a.png")], 1, "ja"),
+		).rejects.toBeInstanceOf(ToolError);
+	});
+
+	it("英語のスレッドでは理由を英語で返し、件数で単数と複数を分ける", async () => {
+		const { files } = downloader({});
+
+		await expect(attachmentSnapshot(files, [], 1, "en")).rejects.toThrow(
+			new ToolError(
+				"No file is attached to this post. Attach the files for the materials to the same post as the request",
+			),
 		);
 		await expect(
-			attachmentSnapshot(files, [file("a.png")], 1),
-		).rejects.toBeInstanceOf(ToolError);
+			attachmentSnapshot(files, [file("a.png")], 2, "en"),
+		).rejects.toThrow(
+			new ToolError("There is no file 2. Only 1 file is attached"),
+		);
+		await expect(
+			attachmentSnapshot(files, [file("a.png"), file("b.png")], 3, "en"),
+		).rejects.toThrow(new ToolError("There is no file 3. 2 files are attached"));
 	});
 });

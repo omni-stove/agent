@@ -1,5 +1,6 @@
 import { defaultLocale, type LocaleSource } from "../i18n/locale";
 import { htmlText } from "./html-text";
+import { type WebPageWords, webPageWords } from "./messages";
 
 /** A page as {@link WebPageReader.read} returns it. */
 export interface WebPage {
@@ -21,7 +22,7 @@ export interface PageReader {
 	read(url: string, options?: { blockedHosts?: string[] }): Promise<WebPage>;
 }
 
-/** A page that cannot be read; the message is in Japanese, for the thread. */
+/** A page that cannot be read; the message is in the thread's language, for the thread. */
 export class WebPageError extends Error {
 	override name = "WebPageError";
 }
@@ -40,8 +41,6 @@ const MAX_BODY_BYTES = 3_000_000;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 10_000;
 
-const ASK_FOR_TEXT = "本文を貼るか、PDF などのファイルで送ってください";
-
 /**
  * Reads a public web page over HTTP(S) and extracts its text, for the conversation tool `read_web_page`.
  *
@@ -54,6 +53,7 @@ export class WebPageReader implements PageReader {
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
+	// `locale` stays optional: `Conversation` builds the reader from its own optional `ConversationDeps.locale`.
 	/**
 	 * @param options `fetch` defaults to the global one; tests pass a fake. `locale` is the language of the reasons
 	 *   it throws; defaults to `ja`.
@@ -67,8 +67,9 @@ export class WebPageReader implements PageReader {
 		url: string,
 		options: { blockedHosts?: string[] } = {},
 	): Promise<WebPage> {
+		const words = webPageWords(this.#locale());
 		const blocked = new Set((options.blockedHosts ?? []).map(normalizeHost));
-		let target = checkUrl(url, blocked);
+		let target = checkUrl(url, blocked, words);
 		for (let hop = 0; ; hop++) {
 			let response: Response;
 			try {
@@ -85,35 +86,41 @@ export class WebPageReader implements PageReader {
 				});
 			} catch (error) {
 				console.warn(`fetching ${target} failed`, error);
-				throw new WebPageError(`ページに接続できませんでした。${ASK_FOR_TEXT}`);
+				throw new WebPageError(words.unreachable);
 			}
 			if (response.status >= 300 && response.status < 400) {
 				const location = response.headers.get("Location");
 				if (location === null || hop >= MAX_REDIRECTS) {
-					throw new WebPageError(
-						`ページの転送が続いて読めませんでした。${ASK_FOR_TEXT}`,
-					);
+					throw new WebPageError(words.tooManyRedirects);
 				}
-				target = checkUrl(new URL(location, target).toString(), blocked);
+				target = checkUrl(
+					new URL(location, target).toString(),
+					blocked,
+					words,
+				);
 				continue;
 			}
-			return await pageOf(response, target);
+			return await pageOf(response, target, words);
 		}
 	}
 }
 
-function checkUrl(raw: string, blocked: ReadonlySet<string>): URL {
+function checkUrl(
+	raw: string,
+	blocked: ReadonlySet<string>,
+	words: WebPageWords,
+): URL {
 	let url: URL;
 	try {
 		url = new URL(raw);
 	} catch {
-		throw new WebPageError("URL の形が正しくありません");
+		throw new WebPageError(words.malformedUrl);
 	}
 	if (url.protocol !== "https:" && url.protocol !== "http:") {
-		throw new WebPageError("http か https の URL しか読めません");
+		throw new WebPageError(words.notHttp);
 	}
 	if (url.username !== "" || url.password !== "") {
-		throw new WebPageError("認証情報の入った URL は読めません");
+		throw new WebPageError(words.credentials);
 	}
 	const host = normalizeHost(url.hostname);
 	if (
@@ -124,7 +131,7 @@ function checkUrl(raw: string, blocked: ReadonlySet<string>): URL {
 		!host.includes(".") ||
 		blocked.has(host)
 	) {
-		throw new WebPageError("公開されていないホストのページは読めません");
+		throw new WebPageError(words.privateHost);
 	}
 	return url;
 }
@@ -139,9 +146,13 @@ function normalizeHost(host: string): string {
 	return host.toLowerCase().replace(/\.+$/, "");
 }
 
-async function pageOf(response: Response, url: URL): Promise<WebPage> {
+async function pageOf(
+	response: Response,
+	url: URL,
+	words: WebPageWords,
+): Promise<WebPage> {
 	if (!response.ok) {
-		throw new WebPageError(statusMessage(response));
+		throw new WebPageError(statusMessage(response, words));
 	}
 	const contentType = (
 		response.headers.get("Content-Type") ?? ""
@@ -149,9 +160,7 @@ async function pageOf(response: Response, url: URL): Promise<WebPage> {
 	const mime = contentType.split(";")[0]?.trim() ?? "";
 	const html = mime === "text/html" || mime === "application/xhtml+xml";
 	if (mime === "application/pdf") {
-		throw new WebPageError(
-			"PDF はリンクからは読めません。ファイルとして送ってください",
-		);
+		throw new WebPageError(words.pdf);
 	}
 	if (
 		!html &&
@@ -162,17 +171,15 @@ async function pageOf(response: Response, url: URL): Promise<WebPage> {
 		mime !== "application/xml" &&
 		mime !== ""
 	) {
-		throw new WebPageError(`${mime} のページは読めません`);
+		throw new WebPageError(words.unsupportedType(mime));
 	}
 	const { bytes, cut } = await readBody(response);
-	const decoded = decode(bytes, charsetOf(contentType, bytes, html));
+	const decoded = decode(bytes, charsetOf(contentType, bytes, html), words);
 	const extracted = html
 		? htmlText(decoded)
 		: { title: null, text: decoded.trim() };
 	if (extracted.text === "") {
-		throw new WebPageError(
-			`ページに本文が見つかりませんでした。JavaScript で表示するページかもしれません。${ASK_FOR_TEXT}`,
-		);
+		throw new WebPageError(words.noText);
 	}
 	const truncated = cut || extracted.text.length > MAX_TEXT_LENGTH;
 	return {
@@ -183,7 +190,7 @@ async function pageOf(response: Response, url: URL): Promise<WebPage> {
 	};
 }
 
-function statusMessage(response: Response): string {
+function statusMessage(response: Response, words: WebPageWords): string {
 	const status = response.status;
 	if (
 		status === 401 ||
@@ -191,12 +198,12 @@ function statusMessage(response: Response): string {
 		status === 429 ||
 		response.headers.get("cf-mitigated") === "challenge"
 	) {
-		return `このページは自動での読み取りを断っているか、ログインが要るため読めませんでした（HTTP ${status}）。${ASK_FOR_TEXT}`;
+		return words.refused(status);
 	}
 	if (status === 404 || status === 410) {
-		return `ページが見つかりませんでした（HTTP ${status}）`;
+		return words.notFound(status);
 	}
-	return `ページを読めませんでした（HTTP ${status}）。${ASK_FOR_TEXT}`;
+	return words.failed(status);
 }
 
 async function readBody(
@@ -250,12 +257,16 @@ function charsetOf(
 	return "utf-8";
 }
 
-function decode(bytes: Uint8Array, charset: string): string {
+function decode(
+	bytes: Uint8Array,
+	charset: string,
+	words: WebPageWords,
+): string {
 	let decoder: TextDecoder;
 	try {
 		decoder = new TextDecoder(charset);
 	} catch {
-		throw new WebPageError(`文字コード ${charset} のページは読めません`);
+		throw new WebPageError(words.unsupportedCharset(charset));
 	}
 	return decoder.decode(bytes);
 }

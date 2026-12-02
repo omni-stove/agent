@@ -1,4 +1,4 @@
-import { defaultLocale, type LocaleSource } from "../i18n/locale";
+import type { Locale, LocaleSource } from "../i18n/locale";
 import {
 	SENTRY_SLUG,
 	SentryApi,
@@ -6,6 +6,7 @@ import {
 	sentryFailureReason,
 } from "../sentry/api";
 import type { ChatUser } from "../types";
+import { type ReferenceWords, referenceWords } from "./messages";
 import {
 	ReferenceReadError,
 	type ReferenceSnapshot,
@@ -16,9 +17,6 @@ const ISSUE_ID = /^\d{1,20}$/;
 const ORG_ISSUE_PATH = /^\/issues\/([^/]+)(?:\/|$)/;
 const ORGANIZATIONS_ISSUE_PATH =
 	/^\/organizations\/([^/]+)\/issues\/([^/]+)(?:\/|$)/;
-
-const UNSUPPORTED_URL =
-	"Sentry の issue のリンク（`https://<org>.sentry.io/issues/<id>/` か `https://sentry.io/organizations/<org>/issues/<id>/`）を渡してください";
 
 // A tag named `user` carries the user's ID, email, username or IP (`email:…`), and `user.*` tags each of them.
 const PERSONAL_TAG = /^(?:user|user\..+|ip|client_ip)$/;
@@ -82,22 +80,25 @@ interface SentryEvent {
  * (the event's `user`, `request`, `breadcrumbs` and `contexts`, and the `user…` and IP tags) is left out.
  */
 export class SentryReferenceReader implements SourceReader {
-	readonly sourceName = "Sentry の issue";
 	readonly #api: SentryApi;
 	readonly #locale: LocaleSource;
 
 	/**
 	 * @param deps `token` is `SENTRY_TOKEN`; empty or unset, links are still taken and refused as not set up.
 	 *   `fetch` defaults to the global one; tests pass a fake Sentry API. `locale` is the language of the reasons
-	 *   it throws; defaults to `ja`.
+	 *   it throws and of the snapshot's title and headings.
 	 */
 	constructor(deps: {
 		token: string | undefined;
 		fetch?: typeof fetch;
-		locale?: LocaleSource;
+		locale: LocaleSource;
 	}) {
 		this.#api = new SentryApi({ token: deps.token, fetch: deps.fetch });
-		this.#locale = deps.locale ?? defaultLocale;
+		this.#locale = deps.locale;
+	}
+
+	get sourceName(): string {
+		return referenceWords(this.#locale()).sentry.sourceName;
 	}
 
 	/** Returns whether `url` is on sentry.io, so that a link that is not an issue's is refused with a reason. */
@@ -116,29 +117,31 @@ export class SentryReferenceReader implements SourceReader {
 	 *   expired is still read, without the event.
 	 */
 	async read(url: string, _requester: ChatUser): Promise<ReferenceSnapshot> {
-		const { org, issueId } = parseSentryIssueUrl(url);
+		const locale = this.#locale();
+		const words = referenceWords(locale);
+		const { org, issueId } = parseSentryIssueUrl(url, locale);
 		const base = `organizations/${encodeURIComponent(org)}/issues/${encodeURIComponent(issueId)}/`;
 		let issue: SentryIssue;
 		try {
 			issue = await this.#api.get<SentryIssue>(base);
 		} catch (error) {
-			throw toReadError(error, "この Sentry の issue が見つかりません");
+			throw toReadError(error, locale);
 		}
 		let event: SentryEvent | null;
 		try {
 			event = await this.#api.get<SentryEvent>(`${base}events/latest/`);
 		} catch (error) {
 			if (!(error instanceof SentryApiError && error.failure === "notFound")) {
-				throw toReadError(error, "この Sentry の issue が見つかりません");
+				throw toReadError(error, locale);
 			}
 			event = null;
 		}
-		const title = issue.title?.trim() || "無題";
+		const title = issue.title?.trim() || words.untitled;
 		return {
 			title: `Sentry ${issue.shortId ?? issueId}: ${title}`,
 			url: url.trim(),
 			contentType: "text/markdown",
-			body: renderIssue(issue, event, title),
+			body: renderIssue(issue, event, title, words),
 		};
 	}
 }
@@ -147,18 +150,23 @@ export class SentryReferenceReader implements SourceReader {
  * Returns the organization slug and the numeric issue ID a Sentry issue link names. Anything after the ID (an
  * event, a tab, the query) is ignored.
  *
+ * @param locale The language of the error's reason.
  * @throws {ReferenceReadError} If `url` is not `https://<org>.sentry.io/issues/<id>/…` or
  *   `https://sentry.io/organizations/<org>/issues/<id>/…`.
  */
-export function parseSentryIssueUrl(url: string): {
+export function parseSentryIssueUrl(
+	url: string,
+	locale: Locale,
+): {
 	org: string;
 	issueId: string;
 } {
+	const words = referenceWords(locale);
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new ReferenceReadError(`${url} は URL として読めません`);
+		throw new ReferenceReadError(words.notUrl(url));
 	}
 	let org: string | undefined;
 	let issueId: string | undefined;
@@ -181,31 +189,30 @@ export function parseSentryIssueUrl(url: string): {
 		!SENTRY_SLUG.test(org) ||
 		!ISSUE_ID.test(issueId)
 	) {
-		throw new ReferenceReadError(UNSUPPORTED_URL);
+		throw new ReferenceReadError(words.sentry.unsupportedUrl);
 	}
 	return { org, issueId };
 }
 
-function toReadError(error: unknown, notFound: string): unknown {
+function toReadError(error: unknown, locale: Locale): unknown {
 	if (!(error instanceof SentryApiError)) {
 		return error;
 	}
+	const words = referenceWords(locale).sentry;
 	switch (error.failure) {
 		case "notFound":
-			return new ReferenceReadError(notFound);
+			return new ReferenceReadError(words.notFound);
 		case "forbidden":
-			return new ReferenceReadError(
-				"agent の Sentry token ではこの issue を読めません。token の organization と、issue の project のチームを確かめてください",
-			);
+			return new ReferenceReadError(words.forbidden);
 		case "notConfigured":
-			return new ReferenceReadError(sentryFailureReason(error));
+			return new ReferenceReadError(sentryFailureReason(error, locale));
 		case "unauthorized":
 			return new ReferenceReadError(
-				`${sentryFailureReason(error)}。管理者に SENTRY_TOKEN を確かめてもらってください`,
+				words.checkToken(sentryFailureReason(error, locale)),
 			);
 		default:
 			return new ReferenceReadError(
-				`${sentryFailureReason(error)}。しばらくしてからやり直してください`,
+				words.tryLater(sentryFailureReason(error, locale)),
 			);
 	}
 }
@@ -214,52 +221,54 @@ function renderIssue(
 	issue: SentryIssue,
 	event: SentryEvent | null,
 	title: string,
+	words: ReferenceWords,
 ): string {
+	const label = words.sentry.snapshot;
 	const lines = [`# ${oneLine(title)}`, ""];
 	const facts: [string, unknown][] = [
-		["リンク", issue.permalink],
+		[label.link, issue.permalink],
 		["ID", issue.shortId],
 		["project", issue.project?.slug],
 		["level", issue.level],
-		["状態", issue.status],
-		["発生箇所", issue.culprit],
-		["件数", issue.count],
-		["影響した人数", issue.userCount],
-		["最初の発生", issue.firstSeen],
-		["最後の発生", issue.lastSeen],
+		[label.status, issue.status],
+		[label.culprit, issue.culprit],
+		[label.count, issue.count],
+		[label.userCount, issue.userCount],
+		[label.firstSeen, issue.firstSeen],
+		[label.lastSeen, issue.lastSeen],
 	];
-	for (const [label, value] of facts) {
+	for (const [name, value] of facts) {
 		if (value !== undefined && value !== null && value !== "") {
-			lines.push(`- ${label}: ${oneLine(String(value))}`);
+			lines.push(`- ${name}: ${oneLine(String(value))}`);
 		}
 	}
-	lines.push("", "## 最新の event", "");
+	lines.push("", `## ${label.latestEvent}`, "");
 	if (event === null) {
-		lines.push("最新の event は Sentry に残っていませんでした。");
+		lines.push(label.noEvent);
 		return `${lines.join("\n")}\n`;
 	}
 	const eventFacts: [string, unknown][] = [
 		["event ID", event.eventID],
-		["発生時刻", event.dateCreated],
+		[label.dateCreated, event.dateCreated],
 		["platform", event.platform],
 		["release", event.release?.version ?? tagValue(event, "release")],
 		["environment", tagValue(event, "environment")],
 	];
-	for (const [label, value] of eventFacts) {
+	for (const [name, value] of eventFacts) {
 		if (value !== undefined && value !== null && value !== "") {
-			lines.push(`- ${label}: ${oneLine(String(value))}`);
+			lines.push(`- ${name}: ${oneLine(String(value))}`);
 		}
 	}
 
 	const exceptions = exceptionsOf(event);
 	if (exceptions.length > 0) {
-		lines.push("", "### 例外");
+		lines.push("", `### ${label.exceptions}`);
 		// Sentry lists chained exceptions from the innermost cause to the one that was raised last.
 		for (const exception of exceptions) {
-			lines.push("", ...renderException(exception));
+			lines.push("", ...renderException(exception, words));
 		}
 	} else if (event.message) {
-		lines.push("", "### メッセージ", "", fence(event.message));
+		lines.push("", `### ${label.message}`, "", fence(event.message));
 	}
 
 	const tags = (event.tags ?? []).filter(
@@ -285,23 +294,27 @@ function exceptionsOf(event: SentryEvent): SentryException[] {
 	return Array.isArray(values) ? (values as SentryException[]) : [];
 }
 
-function renderException(exception: SentryException): string[] {
+function renderException(
+	exception: SentryException,
+	words: ReferenceWords,
+): string[] {
+	const label = words.sentry.snapshot;
 	const name = [exception.module, exception.type]
 		.filter((part) => part)
 		.join(".");
-	const heading = `#### ${oneLine(name || "例外")}`;
+	const heading = `#### ${oneLine(name || label.exception)}`;
 	const lines = [heading];
 	if (exception.value) {
 		lines.push("", fence(exception.value));
 	}
 	if (exception.mechanism?.handled === false) {
-		lines.push("", "捕まえられずに落ちた例外です。");
+		lines.push("", label.unhandled);
 	}
 	const frames = exception.stacktrace?.frames ?? [];
 	if (frames.length > 0) {
 		lines.push(
 			"",
-			"stack trace（後ろほど新しい呼び出し、`[app]` はアプリのコード）:",
+			label.stackTrace,
 			"",
 			fence(frames.map(renderFrame).join("\n")),
 		);

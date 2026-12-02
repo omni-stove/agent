@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DocumentWriteError } from "../documents/types";
+import type { Locale } from "../i18n/locale";
 import { ReferenceReadError } from "../references/types";
 import type { ChatUser } from "../types";
 import { GoogleDriveFileWriter, markdownToHtml } from "./writer";
@@ -22,7 +23,10 @@ type Handler = (call: Call) => unknown;
  * Alice has linked the Google account `alice@example.com` with the token `ya29.alice`; Bob has not. Unless a
  * handler says otherwise, Drive grants every permission asked for.
  */
-function fakeGoogle(overrides: Record<string, Handler>) {
+function fakeGoogle(
+	overrides: Record<string, Handler>,
+	locale: Locale = "ja",
+) {
 	const handlers: Record<string, Handler> = {
 		[ABOUT]: () => ({ user: { emailAddress: "alice@example.com" } }),
 		...overrides,
@@ -57,7 +61,11 @@ function fakeGoogle(overrides: Record<string, Handler>) {
 	return {
 		calls,
 		tokens,
-		writer: new GoogleDriveFileWriter({ tokens, fetch: fetcher }),
+		writer: new GoogleDriveFileWriter({
+			tokens,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -513,6 +521,7 @@ describe("GoogleDriveFileWriter の失敗", () => {
 			fetch: (async () => {
 				throw new Error("must not be called");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 
 		const creating = writer.createSpreadsheet(
@@ -595,6 +604,7 @@ describe("GoogleDriveFileWriter の失敗", () => {
 			fetch: (async () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 
 		const creating = writer.createPresentation(
@@ -604,6 +614,54 @@ describe("GoogleDriveFileWriter の失敗", () => {
 
 		await expect(creating).rejects.toThrow(
 			"Google に接続できませんでした。しばらくしてからやり直してください",
+		);
+	});
+
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { writer } = fakeGoogle(
+			{
+				[DRIVE_UPLOAD]: googleError(400, "badRequest"),
+				[SHEETS]: errorInfo(403, "SERVICE_DISABLED"),
+				[SLIDES]: () => ({ presentationId: "PRES1", slides: [] }),
+				[`${SLIDES}/PRES1:batchUpdate`]: googleError(
+					403,
+					"storageQuotaExceeded",
+				),
+			},
+			"en",
+		);
+
+		await expect(
+			writer.createDocument({ title: "a", markdown: "b" }, bob),
+		).rejects.toThrow(
+			new DocumentWriteError(
+				'To create files on Google, first ask to "connect Google" and link your Google account',
+			),
+		);
+		await expect(
+			writer.createDocument({ title: "a", markdown: "b" }, alice),
+		).rejects.toThrow(
+			new DocumentWriteError(
+				"Google didn't accept the request to create the file (400: badRequest)",
+			),
+		);
+		await expect(
+			writer.createSpreadsheet({ title: "a", sheets: [] }, alice),
+		).rejects.toThrow(
+			new DocumentWriteError(
+				"The Sheets API isn't enabled in the Google Cloud project, so the file can't be created. Ask an administrator to enable the Sheets API",
+			),
+		);
+		await expect(
+			writer.createPresentation(
+				{ title: "Plan", slides: [{ title: "Goal", body: "Ship" }] },
+				alice,
+			),
+		).rejects.toThrow(
+			new DocumentWriteError(
+				"The file was created, but its content couldn't be written. Your Google Drive is out of storage, so the file can't be created. Free up space on Drive and try again\nAn empty file was left in your Drive: Plan\nhttps://docs.google.com/presentation/d/PRES1/edit",
+			),
 		);
 	});
 });

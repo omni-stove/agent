@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { NotionReferenceReader, parseNotionUrl } from "./notion";
 import { ReferenceReadError } from "./types";
@@ -26,6 +27,7 @@ interface Call {
 function fakeNotion(
 	handlers: Record<string, Handler>,
 	{ token }: { token: string | undefined } = { token: "ntn_test" },
+	locale: Locale = "ja",
 ) {
 	const calls: Call[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -53,7 +55,11 @@ function fakeNotion(
 	}) as typeof fetch;
 	return {
 		calls,
-		reader: new NotionReferenceReader({ token, fetch: fetcher }),
+		reader: new NotionReferenceReader({
+			token,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -98,7 +104,7 @@ describe("parseNotionUrl", () => {
 			pageUuid,
 		],
 	])("%s → %s", (url, expected) => {
-		expect(parseNotionUrl(url)).toBe(expected);
+		expect(parseNotionUrl(url, "ja")).toBe(expected);
 	});
 
 	it.each([
@@ -108,7 +114,7 @@ describe("parseNotionUrl", () => {
 		`https://notion.example.com/Spec-${pageId}`,
 		"not a url",
 	])("ID の付いた Notion のリンクでなければ断る: %s", (url) => {
-		expect(() => parseNotionUrl(url)).toThrow(ReferenceReadError);
+		expect(() => parseNotionUrl(url, "ja")).toThrow(ReferenceReadError);
 	});
 });
 
@@ -324,6 +330,53 @@ describe("NotionReferenceReader", () => {
 
 		await expect(reader.read(pageUrl, alice)).rejects.toThrow(
 			"Notion の API が応答しませんでした（503）",
+		);
+	});
+
+	it("英語のスレッドでは、題名のない database を Untitled とし、理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { reader } = fakeNotion(
+			{
+				[`GET databases/${pageUuid}`]: () => ({
+					object: "database",
+					id: pageUuid,
+					title: [],
+					properties: {},
+				}),
+				[`POST databases/${pageUuid}/query`]: () => list([]),
+			},
+			undefined,
+			"en",
+		);
+		const { reader: unshared } = fakeNotion({}, undefined, "en");
+		const { reader: unavailable } = fakeNotion(
+			{
+				[`GET pages/${pageUuid}`]: () =>
+					notionError(503, "service_unavailable"),
+			},
+			undefined,
+			"en",
+		);
+
+		await expect(reader.read(pageUrl, alice)).resolves.toMatchObject({
+			title: "Notion: Untitled",
+		});
+		await expect(unshared.read(pageUrl, alice)).rejects.toThrow(
+			new ReferenceReadError(
+				"This page isn't shared with the Notion integration. Add agent under the page's Connections",
+			),
+		);
+		await expect(unavailable.read(pageUrl, alice)).rejects.toThrow(
+			new ReferenceReadError(
+				"The Notion API didn't respond (503). Try again in a while",
+			),
+		);
+		expect(() =>
+			parseNotionUrl("https://www.notion.so/acme", "en"),
+		).toThrow(
+			new ReferenceReadError(
+				'Pass the link to a Notion page (the one "Copy link" on the page gives)',
+			),
 		);
 	});
 });

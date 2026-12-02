@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locale } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { parseSentryIssueUrl, SentryReferenceReader } from "./sentry";
 import { ReferenceReadError } from "./types";
@@ -8,7 +9,11 @@ const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 type Handler = (url: URL) => unknown;
 
 /** A Sentry API that answers each path under `/api/0/` with its handler, and 404 for the others. */
-function fakeSentry(handlers: Record<string, Handler>, token = "sntrys_test") {
+function fakeSentry(
+	handlers: Record<string, Handler>,
+	token = "sntrys_test",
+	locale: Locale = "ja",
+) {
 	const calls: URL[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
@@ -29,7 +34,11 @@ function fakeSentry(handlers: Record<string, Handler>, token = "sntrys_test") {
 	}) as typeof fetch;
 	return {
 		calls,
-		reader: new SentryReferenceReader({ token, fetch: fetcher }),
+		reader: new SentryReferenceReader({
+			token,
+			fetch: fetcher,
+			locale: () => locale,
+		}),
 	};
 }
 
@@ -136,7 +145,7 @@ describe("parseSentryIssueUrl", () => {
 			"99",
 		],
 	])("%s → %s #%s", (url, org, issueId) => {
-		expect(parseSentryIssueUrl(` ${url} `)).toEqual({ org, issueId });
+		expect(parseSentryIssueUrl(` ${url} `, "ja")).toEqual({ org, issueId });
 	});
 
 	it.each([
@@ -150,7 +159,7 @@ describe("parseSentryIssueUrl", () => {
 		"https://sentry.example.com/organizations/acme/issues/4321/",
 		"not a url",
 	])("issue を指していなければ断る: %s", (url) => {
-		expect(() => parseSentryIssueUrl(url)).toThrow(ReferenceReadError);
+		expect(() => parseSentryIssueUrl(url, "ja")).toThrow(ReferenceReadError);
 	});
 });
 
@@ -333,6 +342,7 @@ node_modules/react-dom/cjs/react-dom.js:1500:18 in renderWithHooks
 			fetch: (async () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
+			locale: () => "ja",
 		});
 
 		await expect(
@@ -347,5 +357,80 @@ node_modules/react-dom/cjs/react-dom.js:1500:18 in renderWithHooks
 			reader.read("https://acme.sentry.io/issues/4321/", alice),
 		).rejects.toThrow("Sentry はまだ設定されていません");
 		expect(calls).toEqual([]);
+	});
+
+	it("英語のスレッドでは見出しと理由を英語で書く", async () => {
+		const { reader } = fakeSentry(
+			{
+				[ISSUE_PATH]: () => issue,
+				[`${ISSUE_PATH}events/latest/`]: () => latestEvent,
+			},
+			undefined,
+			"en",
+		);
+		const { reader: expired } = fakeSentry(
+			{ [ISSUE_PATH]: () => ({ ...issue, title: " " }) },
+			undefined,
+			"en",
+		);
+		const { reader: missing } = fakeSentry({}, undefined, "en");
+		const { reader: forbidden } = fakeSentry(
+			{
+				[ISSUE_PATH]: () =>
+					Response.json({ detail: "forbidden" }, { status: 403 }),
+			},
+			undefined,
+			"en",
+		);
+
+		const { body } = await reader.read(
+			"https://acme.sentry.io/issues/4321/",
+			alice,
+		);
+		const withoutEvent = await expired.read(
+			"https://acme.sentry.io/issues/4321/",
+			alice,
+		);
+
+		expect(body).toContain(`- Link: https://acme.sentry.io/issues/4321/
+- ID: WEB-1A
+- project: web
+- level: error
+- Status: unresolved
+- Culprit: app/cart/summary.tsx in CartSummary
+- Events: 128
+- Users affected: 37
+- First seen: 2026-11-28T03:12:00Z
+- Last seen: 2026-12-01T09:45:10Z
+
+## Latest event
+
+- event ID: 0123456789abcdef0123456789abcdef
+- Occurred at: 2026-12-01T09:45:10Z`);
+		expect(body).toContain("### Exceptions\n\n#### TypeError\n");
+		expect(body).toContain(
+			"This exception was not caught and crashed.\n\nStack trace (the newest call last; `[app]` marks the app's code):\n",
+		);
+		expect(withoutEvent.title).toBe("Sentry WEB-1A: Untitled");
+		expect(withoutEvent.body).toContain(
+			"## Latest event\n\nSentry no longer has the latest event.\n",
+		);
+		await expect(
+			missing.read("https://acme.sentry.io/issues/4321/", alice),
+		).rejects.toThrow(new ReferenceReadError("This Sentry issue wasn't found"));
+		await expect(
+			forbidden.read("https://acme.sentry.io/issues/4321/", alice),
+		).rejects.toThrow(
+			new ReferenceReadError(
+				"agent's Sentry token can't read this issue. Check the token's organization and the team of the issue's project",
+			),
+		);
+		expect(() =>
+			parseSentryIssueUrl("https://acme.sentry.io/discover/", "en"),
+		).toThrow(
+			new ReferenceReadError(
+				"Pass the link to a Sentry issue (`https://<org>.sentry.io/issues/<id>/` or `https://sentry.io/organizations/<org>/issues/<id>/`)",
+			),
+		);
 	});
 });

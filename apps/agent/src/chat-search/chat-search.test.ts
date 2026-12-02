@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { LocaleSource } from "../i18n/locale";
 import type { ChatUser } from "../types";
 import { DiscordMessageSearch } from "./discord";
+import { chatSearchFor } from "./searchers";
 import { SlackMessageSearch } from "./slack";
 import { ChatSearchError, type ChatSearchQuery } from "./types";
 
+const ja: LocaleSource = () => "ja";
+const en: LocaleSource = () => "en";
 const slackUser: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const discordUser: ChatUser = { platform: "discord", userId: "100" };
 const query: ChatSearchQuery = {
@@ -58,7 +62,11 @@ describe("SlackMessageSearch", () => {
 					},
 				}),
 		});
-		const search = new SlackMessageSearch({ botToken: "xoxb", fetch: fetcher });
+		const search = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: fetcher,
+			locale: ja,
+		});
 
 		const hits = await search.search(
 			{ ...query, after: "2026-11-01", before: "2026-11-30", sort: "newest" },
@@ -92,7 +100,11 @@ describe("SlackMessageSearch", () => {
 
 	it("action_token が無ければ Slack を呼ばずに断る", async () => {
 		const { fetcher, calls } = fakeFetch({});
-		const search = new SlackMessageSearch({ botToken: "xoxb", fetch: fetcher });
+		const search = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: fetcher,
+			locale: ja,
+		});
 		await expect(search.search(query, slackUser, null)).rejects.toThrow(
 			ChatSearchError,
 		);
@@ -103,7 +115,11 @@ describe("SlackMessageSearch", () => {
 		const { fetcher } = fakeFetch({
 			[url]: () => json({ ok: false, error: "missing_scope" }),
 		});
-		const search = new SlackMessageSearch({ botToken: "xoxb", fetch: fetcher });
+		const search = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: fetcher,
+			locale: ja,
+		});
 		await expect(search.search(query, slackUser, "a")).rejects.toThrow(
 			"search:read.public",
 		);
@@ -111,9 +127,73 @@ describe("SlackMessageSearch", () => {
 
 	it("Slack 以外のユーザーは断る", async () => {
 		const { fetcher } = fakeFetch({});
-		const search = new SlackMessageSearch({ botToken: "xoxb", fetch: fetcher });
+		const search = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: fetcher,
+			locale: ja,
+		});
 		await expect(search.search(query, discordUser, "a")).rejects.toThrow(
 			ChatSearchError,
+		);
+	});
+
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { fetcher } = fakeFetch({
+			[url]: () => json({ ok: false, error: "missing_scope" }),
+		});
+		const { fetcher: failingFetch } = fakeFetch({
+			[url]: () => json({ ok: false, error: "toString" }),
+		});
+		const search = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: fetcher,
+			locale: en,
+		});
+		const failing = new SlackMessageSearch({
+			botToken: "xoxb",
+			fetch: failingFetch,
+			locale: en,
+		});
+
+		await expect(search.search(query, slackUser, null)).rejects.toThrow(
+			new ChatSearchError(
+				"Slack can only be searched for someone who has posted in this thread with @agent. Mention @agent and ask again",
+			),
+		);
+		await expect(search.search(query, slackUser, "a")).rejects.toThrow(
+			new ChatSearchError(
+				"The Slack app has no permission to search. Ask an administrator to add the bot scope search:read.public",
+			),
+		);
+		await expect(failing.search(query, slackUser, "a")).rejects.toThrow(
+			new ChatSearchError("Couldn't search Slack (toString)"),
+		);
+	});
+});
+
+describe("chatSearchFor", () => {
+	it("トークンのあるプラットフォームの検索をスレッドの言語で作る", async () => {
+		const searchers = chatSearchFor(
+			{
+				SLACK_BOT_TOKEN: "xoxb",
+				DISCORD_BOT_TOKEN: "bot",
+				DISCORD_GUILD_ID: "900",
+			},
+			en,
+		);
+
+		await expect(
+			searchers.discord?.search(query, slackUser, null),
+		).rejects.toThrow(
+			new ChatSearchError(
+				"Discord can only be searched when a Discord user asks",
+			),
+		);
+		await expect(
+			searchers.slack?.search(query, discordUser, "a"),
+		).rejects.toThrow(
+			new ChatSearchError("Slack can only be searched when a Slack user asks"),
 		);
 	});
 });
@@ -183,6 +263,7 @@ describe("DiscordMessageSearch", () => {
 			botToken: "bot",
 			guildId: "900",
 			fetch: fetcher,
+			locale: ja,
 		});
 
 		const hits = await search.search(query, discordUser);
@@ -213,6 +294,7 @@ describe("DiscordMessageSearch", () => {
 			botToken: "bot",
 			guildId: "900",
 			fetch: fetcher,
+			locale: ja,
 		});
 		await search.search(
 			{ ...query, after: "2026-11-01", before: "2026-11-01" },
@@ -237,9 +319,28 @@ describe("DiscordMessageSearch", () => {
 			botToken: "bot",
 			guildId: "900",
 			fetch: fetcher,
+			locale: ja,
 		});
 		await expect(search.search(query, discordUser)).rejects.toThrow(
 			"索引をまだ作っています",
+		);
+	});
+
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		const { fetcher } = routes(() =>
+			json({ message: "Index not yet available", retry_after: 2 }, 202),
+		);
+		const search = new DiscordMessageSearch({
+			botToken: "bot",
+			guildId: "900",
+			fetch: fetcher,
+			locale: en,
+		});
+
+		await expect(search.search(query, discordUser)).rejects.toThrow(
+			new ChatSearchError(
+				"Discord is still indexing this server's posts. Wait a little and try again",
+			),
 		);
 	});
 });

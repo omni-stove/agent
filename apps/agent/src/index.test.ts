@@ -484,12 +484,19 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					github: client,
 					messages: api.client,
 					channels,
-					reader: referenceReaderFor(env, { fetch: sources.fetch }),
+					reader: referenceReaderFor(env, {
+						fetch: sources.fetch,
+						locale: () => "ja",
+					}),
 					notionWriter: new NotionApiPageWriter({
 						token: env.NOTION_TOKEN,
 						fetch: sources.fetch,
+						locale: () => "ja",
 					}),
-					googleWriter: googleFileWriterFor(env, { fetch: sources.fetch }),
+					googleWriter: googleFileWriterFor(env, {
+						fetch: sources.fetch,
+						locale: () => "ja",
+					}),
 					capturePreview: async (target, prUrl) => {
 						previews.push({ target, prUrl });
 						return {
