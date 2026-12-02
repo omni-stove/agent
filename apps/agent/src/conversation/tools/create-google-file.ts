@@ -1,4 +1,7 @@
-import type { CreatedDocument, GoogleFileWriter } from "../../documents/types";
+import type {
+	CreatedGoogleFile,
+	GoogleFileWriter,
+} from "../../documents/types";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 
@@ -36,7 +39,8 @@ interface Deps {
 
 const COMMON_DESCRIPTION = [
 	"The file is created at the top of the My Drive of the Google account that the user who wrote the last",
-	"post linked, and is shared with no one.",
+	"post linked, and anyone in that account's Google Workspace organization can view it through its link",
+	"(a personal Google account's file is shared with no one).",
 ].join(" ");
 
 const TITLE_SCHEMA = {
@@ -194,10 +198,14 @@ export function createGoogleSlidesTool(
 
 function output(
 	kind: string,
-	created: CreatedDocument,
+	created: CreatedGoogleFile,
 ): CreateGoogleFileOutput {
+	const sharing =
+		created.sharedDomain === null
+			? "まだ誰にも共有していません"
+			: `${created.sharedDomain} の人はリンクから閲覧できます`;
 	return {
-		reply: `Google ${kind}を作りました（あなたのドライブにあり、まだ誰にも共有していません）: ${created.title}\n${created.url}`,
+		reply: `Google ${kind}を作りました（あなたのドライブにあり、${sharing}）: ${created.title}\n${created.url}`,
 		title: created.title,
 		url: created.url,
 	};

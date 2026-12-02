@@ -159,7 +159,8 @@ function fakeSources() {
 	const created: {
 		notion: unknown[];
 		google: { contentType: string | null; body: string }[];
-	} = { notion: [], google: [] };
+		permissions: unknown[];
+	} = { notion: [], google: [], permissions: [] };
 	const json = (body: unknown, status = 200) => Response.json(body, { status });
 	const notionNotFound = {
 		object: "error",
@@ -244,6 +245,19 @@ function fakeSources() {
 				name: (JSON.parse(metadata) as { name?: string }).name,
 				webViewLink: NEW_GOOGLE_DOC_URL,
 			});
+		}
+		if (
+			url.pathname === "/drive/v3/about" &&
+			url.searchParams.get("fields") === "user(emailAddress)"
+		) {
+			return json({ user: { emailAddress: "alice@example.com" } });
+		}
+		if (
+			init?.method === "POST" &&
+			url.pathname === `/drive/v3/files/${NEW_GOOGLE_DOC_ID}/permissions`
+		) {
+			created.permissions.push(JSON.parse(String(init.body)));
+			return json({ id: "P1" });
 		}
 		const file = `/drive/v3/files/${GOOGLE_DOC_ID}`;
 		if (url.pathname === file) {
@@ -1601,10 +1615,10 @@ describe("スレッドから Notion と Google に作る", () => {
 		expect(t.request()).toBe(null);
 	});
 
-	it("Google ドキュメントを頼むと、連携前は理由を返し、連携後は本人のドライブに作ってリンクを返す", async () => {
+	it("Google ドキュメントを頼むと、連携前は理由を返し、連携後は本人のドライブに作って組織に共有し、リンクを返す", async () => {
 		const NOT_LINKED =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
-		const CREATED = `Google ドキュメントを作りました（あなたのドライブにあり、まだ誰にも共有していません）: 議事録\n${NEW_GOOGLE_DOC_URL}`;
+		const CREATED = `Google ドキュメントを作りました（あなたのドライブにあり、example.com の人はリンクから閲覧できます）: 議事録\n${NEW_GOOGLE_DOC_URL}`;
 		const input = { title: "議事録", markdown: minutes };
 		const t = setup([
 			toolUse("create_google_doc", input),
@@ -1665,6 +1679,14 @@ describe("スレッドから Notion と Google に作る", () => {
 		expect(upload?.body).toContain(
 			"<h1>決まったこと</h1><ul><li>画面は alice が作る</li></ul>",
 		);
+		expect(t.sources.created.permissions).toEqual([
+			{
+				type: "domain",
+				role: "reader",
+				domain: "example.com",
+				allowFileDiscovery: false,
+			},
+		]);
 		const result = JSON.parse(String(lastToolResult(t.api.requests)?.content));
 		expect(result).toEqual({
 			reply: CREATED,
