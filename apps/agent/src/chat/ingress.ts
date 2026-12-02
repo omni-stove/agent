@@ -254,8 +254,9 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles a mention of the agent (`onNewMention`): subscribes the thread so that its later posts reach
-	 * {@link message}, then answers the post.
+	 * Handles a mention of the agent (`onNewMention`): answers the post, and subscribes the thread so that its
+	 * later posts reach {@link message} only when the mentioning author passes `membership`; an author who
+	 * does not pass leaves the thread unsubscribed.
 	 *
 	 * @param context The Chat SDK's handler context; posts it holds as skipped by a burst are answered too.
 	 */
