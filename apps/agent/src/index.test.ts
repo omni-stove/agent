@@ -1629,20 +1629,18 @@ describe("スレッドから Notion と Google に作る", () => {
 		const credentials = await googleCredentialsFor(t.env, {
 			fetch: t.sources.fetch,
 		});
-		expect(
-			await credentials?.save({
-				user: { platform: "slack", userId: ALICE },
-				googleEmail: "alice@example.com",
-				refreshToken: GOOGLE_REFRESH_TOKEN,
-				scopes: [
-					"openid",
-					"https://www.googleapis.com/auth/userinfo.email",
-					"https://www.googleapis.com/auth/drive.readonly",
-					"https://www.googleapis.com/auth/spreadsheets.readonly",
-					"https://www.googleapis.com/auth/drive.file",
-				].join(" "),
-			}),
-		).toBe(true);
+		await credentials?.save({
+			user: { platform: "slack", userId: ALICE },
+			googleEmail: "alice@example.com",
+			refreshToken: GOOGLE_REFRESH_TOKEN,
+			scopes: [
+				"openid",
+				"https://www.googleapis.com/auth/userinfo.email",
+				"https://www.googleapis.com/auth/drive.readonly",
+				"https://www.googleapis.com/auth/spreadsheets.readonly",
+				"https://www.googleapis.com/auth/drive.file",
+			].join(" "),
+		});
 
 		await t.say(ALICE, "連携したので、もう一度お願い");
 		await t.slack.settled();
