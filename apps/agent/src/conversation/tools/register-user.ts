@@ -1,6 +1,7 @@
 import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { registerUser } from "../../users/access";
+import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
@@ -71,12 +72,17 @@ export function registerUserTool(deps: {
 			if (!outcome.ok) {
 				throw new ToolError(outcome.reason);
 			}
+			const words = userWords(context.locale);
 			const who = mention(outcome.user);
 			return {
 				reply:
 					outcome.previousLogin === null
-						? `${who} を GitHub の ${outcome.user.githubLogin} として登録しました`
-						: `${who} の GitHub のログインを ${outcome.previousLogin} から ${outcome.user.githubLogin} に直しました`,
+						? words.registered(who, outcome.user.githubLogin)
+						: words.loginChanged(
+								who,
+								outcome.previousLogin,
+								outcome.user.githubLogin,
+							),
 				user_id: outcome.user.userId,
 				github_login: outcome.user.githubLogin,
 				previous_login: outcome.previousLogin,

@@ -17,6 +17,7 @@ import type {
 } from "../types";
 import type { Outcome } from "../users/access";
 import { isPlatformId, PLATFORMS, parsePlatform } from "../users/registry";
+import { channelWords } from "./messages";
 
 /** A channel on a chat platform. */
 export interface ChatChannel {
@@ -172,15 +173,12 @@ export function bundledChannelResolver(): ConfigChannelResolver {
 export function repoForChannel(
 	resolver: ChannelResolver,
 	channel: ChatChannel,
+	// Still defaulted: a card action in agents/thread-session.ts reads only the repo and passes no language.
 	locale: Locale = DEFAULT_LOCALE,
 ): Outcome<{ repo: RepoName }> {
 	const repo = resolver.resolve(channel);
 	if (repo === null) {
-		return {
-			ok: false,
-			reason:
-				"このチャンネルはまだ repo に紐付いていません。登録済みの人が「このチャンネルは owner/name で」と頼めば、紐付けの PR を出します",
-		};
+		return { ok: false, reason: channelWords(locale).notBound };
 	}
 	return { ok: true, repo };
 }

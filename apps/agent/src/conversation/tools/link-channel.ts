@@ -1,4 +1,5 @@
 import { requestChannelBinding } from "../../channels/binding";
+import { channelWords } from "../../channels/messages";
 import type { ChatChannel } from "../../channels/resolver";
 import type {
 	ConversationTool,
@@ -64,7 +65,7 @@ export function linkChannelTool(deps: {
 				throw new ToolError(outcome.reason);
 			}
 			return {
-				reply: `このチャンネルの依頼の起票先を ${outcome.previous === null ? "" : `${outcome.previous} から `}${outcome.repo} にする PR を開きました。merge してデプロイされると有効になります: ${outcome.url}`,
+				reply: channelWords(context.locale).bindingOpened(outcome),
 				pull_request_url: outcome.url,
 				previous_repo: outcome.previous,
 			};

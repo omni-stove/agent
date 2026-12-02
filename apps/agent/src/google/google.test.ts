@@ -4,10 +4,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ToolError } from "../conversation/errors";
 import { connectGoogleTool } from "../conversation/tools/connect-google";
 import { fakeD1 } from "../d1.test-helper";
+import type { Locale } from "../i18n/locale";
 import { ReferenceReadError } from "../references/types";
 import type { ChatUser, Env, ToolContext } from "../types";
 import { D1UserRegistry } from "../users/registry";
-import { GOOGLE_LINK_LOST_REASON, googleCredentialsFor } from "./credentials";
+import {
+	GOOGLE_LINK_LOST_REASON,
+	googleAccessTokensFor,
+	googleCredentialsFor,
+} from "./credentials";
 import {
 	decryptRefreshToken,
 	encryptRefreshToken,
@@ -117,9 +122,9 @@ function get(path: string, cookie?: string) {
 	);
 }
 
-/** Opens alice's link and returns the consent screen URL and the verifier cookie it set. */
-async function startFlow(user: ChatUser = alice) {
-	const link = await googleConnectUrl(env, ORIGIN, user, clock);
+/** Opens `user`'s link and returns the consent screen URL and the verifier cookie it set. */
+async function startFlow(user: ChatUser = alice, locale: Locale = "ja") {
+	const link = await googleConnectUrl(env, ORIGIN, user, clock, locale);
 	if (link === null) {
 		throw new Error("Google is not configured");
 	}
@@ -506,6 +511,58 @@ describe("GET /oauth/google/callback", () => {
 			{ platform: "slack", user_id: "U0BOB", google_email: "bob@example.com" },
 		]);
 	});
+
+	it("日本語のスレッドから来たページは日本語の html にする", async () => {
+		google = () => codeExchange();
+		const { location, verifier } = await startFlow();
+		const response = await callback(
+			location.searchParams.get("state") ?? "",
+			{ code: "4/code" },
+			`google_oauth_verifier=${verifier}`,
+		);
+		const html = await response.text();
+		expect(html).toContain('<html lang="ja">');
+		expect(html).toContain("<title>Google との連携</title>");
+	});
+
+	it("英語のスレッドから来たページは英語で答える", async () => {
+		google = () => codeExchange();
+		const english = async (query: Record<string, string>) => {
+			const { location, verifier } = await startFlow(alice, "en");
+			const response = await callback(
+				location.searchParams.get("state") ?? "",
+				query,
+				`google_oauth_verifier=${verifier}`,
+			);
+			return { status: response.status, html: await response.text() };
+		};
+
+		const linked = await english({ code: "4/code" });
+		expect(linked.status).toBe(200);
+		expect(linked.html).toContain('<html lang="en">');
+		expect(linked.html).toContain("<title>Linking Google</title>");
+		expect(linked.html).toContain(
+			"<p>Your Google account is linked. Please go back to the thread.</p>",
+		);
+
+		const declined = await english({ error: "access_denied" });
+		expect(declined.status).toBe(400);
+		expect(declined.html).toContain(
+			"<p>You cancelled linking your Google account. To link it, ask again in the thread with &quot;Link my Google account&quot;.</p>",
+		);
+
+		google = () => codeExchange({ scope: `openid email ${DRIVE}` });
+		const narrowed = await english({ code: "4/code" });
+		expect(narrowed.status).toBe(400);
+		expect(narrowed.html).toContain(
+			"<p>Permission to read Google Drive and Sheets was not granted. Please ask again in the thread with &quot;Link my Google account&quot;, and allow every item on the consent screen.</p>",
+		);
+		for (const { html } of [linked, declined, narrowed]) {
+			expect(html).not.toMatch(
+				/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u,
+			);
+		}
+	});
 });
 
 describe("D1GoogleCredentials", () => {
@@ -635,6 +692,25 @@ describe("D1GoogleCredentials", () => {
 		});
 	});
 
+	it("英語のスレッドでは理由を英語で返す", async () => {
+		await link(alice, "1//revoked");
+		google = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+		const store = await googleCredentialsFor(env, {
+			fetch: fakeFetch,
+			now,
+			locale: () => "en",
+		});
+		await expect(store?.accessToken(alice)).rejects.toThrow(
+			'Your Google account is no longer linked. Please ask again with "Link my Google account".',
+		);
+
+		env = { ...env, GOOGLE_TOKEN_KEY: undefined };
+		const tokens = googleAccessTokensFor(env, { locale: () => "en" });
+		await expect(tokens.accessToken(alice)).rejects.toThrow(
+			"Reading Google materials is not set up yet. Please ask an administrator to set up the Google OAuth client.",
+		);
+	});
+
 	it("GitHub の登録を外しても紐付けは残る", async () => {
 		await link(alice, "1//refresh-alice");
 		register(bob);
@@ -657,8 +733,8 @@ describe("D1GoogleCredentials", () => {
 });
 
 describe("connect_google", () => {
-	function context(user: ChatUser): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [], locale: "ja" };
+	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
+		return { env, threadId: "slack:C1:1.0", user, files: [], locale };
 	}
 
 	it.each([
@@ -687,5 +763,28 @@ describe("connect_google", () => {
 		const failure = tool.run({}, context(alice));
 		await expect(failure).rejects.toThrow(ToolError);
 		await expect(failure).rejects.toThrow("まだ設定されていません");
+	});
+
+	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {
+		const tool = connectGoogleTool({ origin: ORIGIN });
+
+		const output = await tool.run({}, context(alice, "en"));
+
+		expect(output.reply).toBe("I sent the link to you only.");
+		const [sentence, url] = output.ephemeral.split("\n");
+		expect(sentence).toBe(
+			"To link your Google account, open this link within 10 minutes and allow access. The link is yours alone; do not share it with anyone.",
+		);
+		const keys = await importGoogleKeys(TOKEN_KEY);
+		const state = new URL(url ?? "").searchParams.get("state") ?? "";
+		expect(await verifyState(keys, state, Date.now())).toMatchObject({
+			ok: true,
+			state: { locale: "en" },
+		});
+
+		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
+		await expect(tool.run({}, context(alice, "en"))).rejects.toThrow(
+			"Linking Google is not set up yet. Please ask an administrator to set up the Google OAuth client.",
+		);
 	});
 });
