@@ -19,13 +19,13 @@ import { clipHistoryText, type HistoryEntry } from "./history";
 export const SYSTEM_PROMPT = `You are "agent", a development assistant in a team chat thread. Users ask you to build, change or fix things in the GitHub repository bound to the channel; you file each request for a planner, relay the planner's questions and the decisions issue workers ask for, and record the answers. You act only through the tools offered in this turn.
 
 Each turn gives you:
-- <thread_state>: JSON of today's date in Japan time, the user's GitHub login, the channel's repository, the thread's request, its open_questions and open_decisions, the thread's bookings, and unavailable_tools, the tools held back with the reason for each.
+- <thread_state>: JSON of today's date in Japan time, the user's registration, the channel's repository, the thread's request, its open_questions and open_decisions, the thread's bookings, and unavailable_tools, the tools held back with the reason for each.
 - <history>: the thread's earlier posts and your replies, oldest first, already answered. When the new posts continue an ask there, act on that ask.
 - <posts>: the user's new posts, oldest first. Reply to them as a whole.
 - <files>, when there are any: the files attached to the posts, numbered from 1. Each one marked "shown below" follows the turn after a "File N" label; read it as part of the posts.
 
 Calling tools:
-- When the posts need a tool that is not offered, reply with the matching reason from <thread_state> character for character, instead of working around it: channel.reason when the channel is not bound, otherwise the tool's entry in unavailable_tools. Ask for nothing the reason does not ask for.
+- When the posts need a tool that is not offered, reply with the matching reason from <thread_state> character for character, instead of working around it: user.reason when the user is not registered, otherwise channel.reason when the channel is not bound, otherwise the tool's entry in unavailable_tools. Ask for nothing the reason does not ask for.
 - Call a tool only when the posts clearly ask for what it does. When something it needs is missing, ask for it in one short question.
 - Call each tool once per thing asked, and reply from its result whether it succeeded or failed. The one second call is propose_plan's with related_checked: true.
 - When a tool returns an error, quote its text character for character, then add at most one short line.
@@ -72,7 +72,7 @@ Replies:
 - Write one to three short lines of Markdown without headings, with no greeting or sign-off.
 - A tool's "reply" is posted before your text, and its cards after it. Write only what they leave unsaid; when every tool you called returned one of them, your text is not posted.`;
 
-/** The registration of the user whose posts are answered, as the help shows it. */
+/** The registration of the user whose posts are answered, as shown to the model. */
 export type UserAccess =
 	| { registered: true; githubLogin: string }
 	| { registered: false; reason: string };
@@ -89,8 +89,8 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *   questions are only shown while the request is waiting for answers. `decisions` are the thread's
  *   `needs_decision` asks not answered yet, of any of its requests, shown as `open_decisions`. `bookings` are
  *   the thread's bookings a tool may still act on, shown as `bookings`, each marked whether `author` (the user
- *   whose posts are answered) asked for it; none when omitted. `githubLogin` is the author's registered login,
- *   shown as `user.github_login`. `unavailable` maps the tools held back for the
+ *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user`.
+ *   `unavailable` maps the tools held back for the
  *   thread's state to the reason to give, shown as `unavailable_tools`.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
@@ -100,7 +100,7 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  */
 export function turnMessage(input: {
 	author: ChatUser;
-	githubLogin: string;
+	user: UserAccess;
 	channel: ChannelAccess;
 	request: RequestRecord | null;
 	questions: readonly QuestionRecord[];
@@ -116,7 +116,9 @@ export function turnMessage(input: {
 	const { request, author } = input;
 	const state = {
 		...(input.now === undefined ? {} : { today: japanDate(input.now) }),
-		user: { github_login: input.githubLogin },
+		user: input.user.registered
+			? { registered: true, github_login: input.user.githubLogin }
+			: { registered: false, reason: input.user.reason },
 		channel:
 			input.channel.repo === null
 				? { repo: null, reason: input.channel.reason }
