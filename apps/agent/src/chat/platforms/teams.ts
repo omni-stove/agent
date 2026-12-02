@@ -1,5 +1,10 @@
-import { createTeamsAdapter } from "@chat-adapter/teams";
-import type { ChatPlatform } from "./types";
+import { createTeamsAdapter, type TeamsAdapter } from "@chat-adapter/teams";
+import {
+	type DisplayName,
+	displayNames,
+	recordDisplayNames,
+} from "../../users/display-names";
+import type { ChatPlatform, PlatformAdapter } from "./types";
 
 /** Where the Bot Framework takes the bot's posts when no incoming activity has named another service URL. */
 export const DEFAULT_TEAMS_SERVICE_URL =
@@ -13,6 +18,22 @@ const CHANNEL_THREAD =
 	/^(19:[^\s/?#;]+@thread\.(?:tacv2|skype));messageid=(\d+)$/;
 
 const USER_ID = /^@?(29:[A-Za-z0-9_-]+)$/;
+
+// The lookbehind keeps the `29:` inside a longer ID or word from being read as a user ID.
+const USER_IDS_IN_TEXT = /(?<![\w:-])29:[A-Za-z0-9_-]+/g;
+
+// Only text that users read is renamed: IDs and button values must reach Teams and come back as they were.
+const TEXT_KEYS = new Set([
+	"markdown",
+	"raw",
+	"content",
+	"label",
+	"title",
+	"subtitle",
+	"tooltip",
+	"alt",
+	"fallbackText",
+]);
 
 // `@name` is how the adapter hands over `<at>name</at>`; a display name with spaces leaves its later words behind.
 const LEADING_MENTION = /^\s*(?:<at>[^<]*<\/at>|@[^\s]+)\s*/i;
@@ -36,13 +57,14 @@ export const teamsPlatform: ChatPlatform = {
 
 	createAdapter(env) {
 		const tenantId = env.TEAMS_APP_TENANT_ID?.trim() ?? "";
-		return createTeamsAdapter({
+		const adapter = createTeamsAdapter({
 			appId: env.TEAMS_APP_ID ?? "",
 			appPassword: env.TEAMS_APP_PASSWORD ?? "",
 			...(tenantId === ""
 				? { appType: "MultiTenant" as const }
 				: { appType: "SingleTenant" as const, appTenantId: tenantId }),
 		});
+		return withDisplayNames(adapter, env.DB);
 	},
 
 	async verifyWebhook(request) {
@@ -90,8 +112,8 @@ export const teamsPlatform: ChatPlatform = {
 	},
 
 	mention(userId) {
-		// The adapter turns `@name` into `<at>name</at>` without the mention entity Teams needs to notify, and the
-		// user's display name is not known from their ID; the bare ID names them without notifying anyone.
+		// The adapter turns `@name` into `<at>name</at>` without the mention entity Teams needs to notify. The bare
+		// ID is replaced with the user's display name when the post is sent (see `withDisplayNames`).
 		return userId;
 	},
 
@@ -117,6 +139,154 @@ export const teamsPlatform: ChatPlatform = {
 
 	unreadableFileReason: "Teams のチャンネルに添付されたファイルは読めません",
 };
+
+/**
+ * Makes the Teams adapter `adapter` name users by their display names, which a Teams mention of a bare ID does
+ * not show (see `teamsPlatform.mention`), and returns it.
+ *
+ * - Each webhook activity that the adapter accepted (a 2xx answer, so its token was verified) stores the names of
+ *   its sender and of the users it mentions into `user_links` (see {@link recordDisplayNames}).
+ * - Each post, ephemeral post and edit has the user IDs (`29:…`) in its text replaced with the stored names
+ *   first. An ID whose name is not stored is left as is.
+ *
+ * @param db The Worker's D1 database, which holds `user_links`.
+ */
+export function withDisplayNames(
+	adapter: TeamsAdapter,
+	db: D1Database,
+): PlatformAdapter {
+	const handleWebhook = adapter.handleWebhook.bind(adapter);
+	adapter.handleWebhook = async (request, options) => {
+		const body = await request.clone().text();
+		const response = await handleWebhook(request, options);
+		if (response.ok) {
+			const names = activityDisplayNames(body);
+			const recorded = recordDisplayNames(db, "teams", names).catch(
+				(error: unknown) => {
+					console.warn("storing Teams display names failed", error);
+				},
+			);
+			if (options?.waitUntil === undefined) {
+				await recorded;
+			} else {
+				options.waitUntil(recorded);
+			}
+		}
+		return response;
+	};
+	const postMessage = adapter.postMessage.bind(adapter);
+	adapter.postMessage = async (threadId, input) =>
+		postMessage(threadId, await nameUsers(db, input));
+	const postEphemeral = adapter.postEphemeral.bind(adapter);
+	adapter.postEphemeral = async (threadId, userId, input) =>
+		postEphemeral(threadId, userId, await nameUsers(db, input));
+	const postChannelMessage = adapter.postChannelMessage.bind(adapter);
+	adapter.postChannelMessage = async (channelId, input) =>
+		postChannelMessage(channelId, await nameUsers(db, input));
+	const editMessage = adapter.editMessage.bind(adapter);
+	adapter.editMessage = async (threadId, messageId, input) =>
+		editMessage(threadId, messageId, await nameUsers(db, input));
+	return adapter;
+}
+
+/**
+ * Reads the users an activity names with their display names: its sender (`from`) and the users its mention
+ * entities point at. The bot itself and anything that is not a user ID (`29:…`) are left out.
+ *
+ * @returns The names, or none if `body` is not JSON.
+ */
+function activityDisplayNames(body: string): DisplayName[] {
+	let activity: unknown;
+	try {
+		activity = JSON.parse(body);
+	} catch {
+		return [];
+	}
+	const people = [property(activity, "from")];
+	const entities = property(activity, "entities");
+	if (Array.isArray(entities)) {
+		for (const entity of entities) {
+			if (property(entity, "type") === "mention") {
+				people.push(property(entity, "mentioned"));
+			}
+		}
+	}
+	return people.flatMap((person): DisplayName[] => {
+		const userId = property(person, "id");
+		const name = property(person, "name");
+		return typeof userId === "string" &&
+			typeof name === "string" &&
+			USER_ID.test(userId)
+			? [{ userId, name }]
+			: [];
+	});
+}
+
+/**
+ * Returns `input`, a message as the Teams adapter takes it, with the user IDs in its text replaced with their
+ * stored display names. Text is a string message and the {@link TEXT_KEYS} (and a field's `value`) of plain
+ * objects in it, as in a card; other values are kept as they are.
+ *
+ * @returns `input` itself when its text has no user ID, without reading D1.
+ */
+async function nameUsers<T>(db: D1Database, input: T): Promise<T> {
+	const userIds: string[] = [];
+	mapText(input, (text) => {
+		userIds.push(...(text.match(USER_IDS_IN_TEXT) ?? []));
+		return text;
+	});
+	if (userIds.length === 0) {
+		return input;
+	}
+	let names: Awaited<ReturnType<typeof displayNames>>;
+	try {
+		names = await displayNames(db, "teams", userIds);
+	} catch (error) {
+		console.warn("reading Teams display names failed", error);
+		return input;
+	}
+	if (names.size === 0) {
+		return input;
+	}
+	return mapText(input, (text) =>
+		text.replace(USER_IDS_IN_TEXT, (userId) => names.get(userId) ?? userId),
+	) as T;
+}
+
+function mapText(value: unknown, rename: (text: string) => string): unknown {
+	if (typeof value === "string") {
+		return rename(value);
+	}
+	return mapTextIn(value, rename);
+}
+
+function mapTextIn(value: unknown, rename: (text: string) => string): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item) => mapTextIn(item, rename));
+	}
+	if (!isPlainObject(value)) {
+		return value;
+	}
+	const isField = value.type === "field";
+	return Object.fromEntries(
+		Object.entries(value).map(([key, item]) => [
+			key,
+			typeof item === "string"
+				? TEXT_KEYS.has(key) || (isField && key === "value")
+					? rename(item)
+					: item
+				: mapTextIn(item, rename),
+		]),
+	);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null) {
+		return false;
+	}
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
 
 /** A thread in a team channel: the channel's ID and the ID of the post the thread replies to. */
 interface ChannelThread {
