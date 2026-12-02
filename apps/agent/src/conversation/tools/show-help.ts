@@ -132,7 +132,7 @@ export const HELP_ENTRIES: Record<ConversationToolName, HelpEntry> = {
 	read_web_page: { sameLineAs: "web_search" },
 	generate_image: {
 		section: "documents",
-		line: "画像を描いてスレッドに貼る。何に使う画像か分からないときは選んでもらう（「銀髪の騎士の三面図を描いて」）",
+		line: "画像を描いてスレッドに貼る。何を描くか・何に使うかが足りなければ聞くカードを出す（「銀髪の騎士の三面図を描いて」）",
 	},
 	show_help: null,
 };

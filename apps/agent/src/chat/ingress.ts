@@ -11,16 +11,19 @@ import { type DecisionActionPayload, decisionCard } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import {
 	ASPECT_FIELD,
+	DESCRIPTION_FIELD,
 	imageRequestCard,
+	opensModals,
 	PURPOSE_FIELD,
 	parseAspectField,
 	parseImageAction,
 	parsePurposeModalMetadata,
 	purposeModal,
 } from "../images/card";
-import type { ImageAspect } from "../images/purposes";
 import {
 	type ChoosePurposeOutcome,
+	type ImageDetails,
+	type ImageForm,
 	type ImageRequestRecord,
 	purposeRefusal,
 } from "../images/store";
@@ -98,14 +101,11 @@ export interface ThreadHandle {
 	rememberHandoverCard(handoverId: number, messageId: string): unknown;
 	rememberBookingCard(bookingId: string, messageId: string): unknown;
 	rememberImageCard(requestId: number, messageId: string): unknown;
-	imageRequest(
-		requestId: number,
-	): ImageRequestRecord | null | Promise<ImageRequestRecord | null>;
+	imageRequest(requestId: number): ImageForm | null | Promise<ImageForm | null>;
 	chooseImagePurpose(
 		requestId: number,
-		purpose: string,
+		details: ImageDetails,
 		user: ChatUser,
-		aspect?: ImageAspect | null,
 	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
 	retryImageRequest(
 		requestId: number,
@@ -471,9 +471,9 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles a button press on an image request's card: 「目的を選ぶ」 opens the modal of purposes, and a purpose's
+	 * Handles a button press on an image request's card: 「内容を決める」 opens the modal of its details, and a purpose's
 	 * button (where the platform has no modal) takes that purpose and draws the image. 「描き直す」 draws it again
-	 * with the purpose already picked. A press the requester may not make is told only to the presser.
+	 * with the details it has. A press the requester may not make is told only to the presser.
 	 *
 	 * @returns `false` if the action is not an image card's button.
 	 */
@@ -490,17 +490,19 @@ export class ChatIngress {
 			});
 		const thread = await this.#threads(event.threadId);
 		if (payload.kind === "open") {
-			const request = await thread.imageRequest(payload.requestId);
-			const refusal = purposeRefusal(request, user);
-			if (refusal !== null || request === null) {
+			const form = await thread.imageRequest(payload.requestId);
+			const refusal = purposeRefusal(form?.request ?? null, user);
+			if (refusal !== null || form === null) {
 				await tell(refusal ?? "この画像の依頼は見つかりません");
 				return true;
 			}
 			if (event.openModal === undefined) {
-				await tell("このチャットでは目的を選ぶ画面を開けません");
+				await tell("このチャットでは内容を決める画面を開けません");
 				return true;
 			}
-			await event.openModal(purposeModal(request, event.threadId));
+			await event.openModal(
+				purposeModal(form.request, event.threadId, form.uses),
+			);
 			return true;
 		}
 		const outcome =
@@ -508,7 +510,7 @@ export class ChatIngress {
 				? await thread.retryImageRequest(payload.requestId, user)
 				: await thread.chooseImagePurpose(
 						payload.requestId,
-						payload.purpose,
+						{ choice: payload.purpose },
 						user,
 					);
 		if (outcome.kind === "rejected") {
@@ -520,7 +522,7 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles the submit of the modal in which the requester picks an image's purpose and shape (`onModalSubmit` of
+	 * Handles the submit of the modal in which the requester fills in an image request (`onModalSubmit` of
 	 * `IMAGE_PURPOSE_MODAL`): takes them and draws the image after the modal closes, as drawing outlasts the
 	 * platform's wait for the submit's answer.
 	 *
@@ -553,12 +555,22 @@ export class ChatIngress {
 				errors: { [ASPECT_FIELD]: "選べない形です" },
 			};
 		}
+		const description = event.values[DESCRIPTION_FIELD];
+		if (description !== undefined && description.trim() === "") {
+			return {
+				action: "errors",
+				errors: { [DESCRIPTION_FIELD]: "何を描くかを入力してください" },
+			};
+		}
 		const thread = await this.#threads(metadata.threadId);
 		const outcome = await thread.chooseImagePurpose(
 			metadata.requestId,
-			event.values[PURPOSE_FIELD] ?? "",
+			{
+				choice: event.values[PURPOSE_FIELD] ?? "",
+				...(description === undefined ? {} : { description }),
+				...(aspect === undefined ? {} : { aspect }),
+			},
 			{ platform: location.channel.platform, userId: event.user.userId },
-			aspect,
 		);
 		if (outcome.kind === "rejected") {
 			return { action: "errors", errors: { [PURPOSE_FIELD]: outcome.reason } };
@@ -581,7 +593,7 @@ export class ChatIngress {
 		return undefined;
 	}
 
-	/** Redraws the card of `request`, whose purpose was just picked, draws it, and posts what came of it. */
+	/** Redraws the card of `request`, whose details are complete, draws it, and posts what came of it. */
 	async #drawChosenImage(
 		threadId: string,
 		thread: ThreadHandle,
@@ -607,7 +619,10 @@ export class ChatIngress {
 			await poster.editMessage(
 				threadId,
 				request.cardMessageId,
-				imageRequestCard(request, { modal: opensModals(threadId) }),
+				imageRequestCard(request, {
+					modal: threadOpensModals(threadId),
+					uses: request.use === null ? [] : [request.use],
+				}),
 			);
 		} catch (error) {
 			console.warn(
@@ -688,7 +703,10 @@ export class ChatIngress {
 				case "image_request": {
 					const sent = await poster.postMessage(
 						threadId,
-						imageRequestCard(post.request, { modal: opensModals(threadId) }),
+						imageRequestCard(post.request, {
+							modal: threadOpensModals(threadId),
+							uses: post.uses,
+						}),
 					);
 					await thread.rememberImageCard(post.request.id, sent.id);
 					break;
@@ -1027,12 +1045,12 @@ type ImageActionEvent = QuestionActionEvent & {
 };
 
 /**
- * Whether the platform of `threadId` opens modals, so that an image card asks for the purpose in one rather than
- * with a button per purpose. The Chat SDK's Discord adapter has none.
+ * Whether the platform of `threadId` opens modals, so that an image card asks for the details in one rather
+ * than with a button per purpose.
  */
-function opensModals(threadId: string): boolean {
+function threadOpensModals(threadId: string): boolean {
 	const platform = parseThreadId(threadId)?.channel.platform;
-	return platform !== undefined && platform !== "discord";
+	return platform !== undefined && opensModals(platform);
 }
 
 /**

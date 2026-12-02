@@ -74,12 +74,15 @@ import {
 	type ImageGenerator,
 } from "../images/generators";
 import { imageGeneratorsFrom } from "../images/models";
-import type { ImageAspect, ImageUse } from "../images/purposes";
+import type { ImageUse } from "../images/purposes";
 import {
 	type ChoosePurposeOutcome,
+	type ImageDetails,
+	type ImageForm,
 	type ImageRequestRecord,
 	ImageRequestStore,
 } from "../images/store";
+import { translateDescription } from "../images/translate";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { D1IssueThreadLookup } from "../notify/issue-links";
@@ -330,6 +333,7 @@ export class ThreadSession {
 		const decisionDesk = this.#decisionDesk();
 		const channels = this.#deps.channels ?? bundledChannelResolver();
 		let answered: AnswerOutcome | null = null;
+		const translationUsage: ModelTokens[] = [];
 		const { usage, ...reply } = await new Conversation({
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
@@ -393,6 +397,7 @@ export class ThreadSession {
 			images: {
 				generators: this.#imageGenerators(),
 				requests: this.#imageRequests,
+				toEnglish: (text) => this.#toEnglish(text, translationUsage),
 			},
 			links: this.#links(),
 			runs:
@@ -414,11 +419,11 @@ export class ThreadSession {
 			startedAt,
 			openRequestId,
 		);
-		await this.#recordUsage(usage, () => {
+		await this.#recordUsage([...usage, ...translationUsage], () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
-			const request = this.#store.latestRequest();
-			if (request !== null && request.issueNumber !== null) {
-				return { repo: request.repo, issueNumber: request.issueNumber };
+			const target = this.#usageTarget();
+			if (target.issueNumber !== null) {
+				return target;
 			}
 			const bound = repoForChannel(channels, turn.channel);
 			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
@@ -439,6 +444,21 @@ export class ThreadSession {
 			turn.slackActionToken,
 		);
 		return token === undefined ? {} : { slackActionToken: token };
+	}
+
+	/** The thread's parent issue to record usage under, or nulls when its latest request has none. */
+	#usageTarget(): { repo: RepoName | null; issueNumber: number | null } {
+		const request = this.#store.latestRequest();
+		return request === null || request.issueNumber === null
+			? { repo: null, issueNumber: null }
+			: { repo: request.repo, issueNumber: request.issueNumber };
+	}
+
+	/** Translates an image's description (`translateDescription`), adding the tokens spent to `usage`. */
+	#toEnglish(description: string, usage: ModelTokens[]): Promise<string> {
+		return translateDescription(this.#messagesClient(), description, (tokens) =>
+			usage.push(tokens),
+		);
 	}
 
 	/**
@@ -523,23 +543,30 @@ export class ThreadSession {
 		this.#imageRequests.rememberCard(requestId, messageId);
 	}
 
-	/** Returns image request `requestId`, or `null` when the thread has none of that ID. */
-	imageRequest(requestId: number): ImageRequestRecord | null {
-		return this.#imageRequests.find(requestId);
+	/** Returns image request `requestId` and the uses its form offers, or `null` when the thread has none of that ID. */
+	imageRequest(requestId: number): ImageForm | null {
+		const request = this.#imageRequests.find(requestId);
+		return request === null
+			? null
+			: {
+					request,
+					uses:
+						request.use === null
+							? (Object.keys(this.#imageGenerators()) as ImageUse[])
+							: [request.use],
+				};
 	}
 
 	/**
-	 * Takes `purpose` as the purpose of image request `requestId`, and `aspect` as its shape when given, picked by
-	 * `user` on its card or in its modal (see
+	 * Completes image request `requestId` with `details`, filled in by `user` on its card or in its modal (see
 	 * `ImageRequestStore.choose`). Draw it next with {@link drawImageRequest}.
 	 */
 	chooseImagePurpose(
 		requestId: number,
-		purpose: string,
+		details: ImageDetails,
 		user: ChatUser,
-		aspect?: ImageAspect | null,
 	): ChoosePurposeOutcome {
-		return this.#imageRequests.choose(requestId, purpose, user, aspect);
+		return this.#imageRequests.choose(requestId, details, user);
 	}
 
 	/**
@@ -551,7 +578,7 @@ export class ThreadSession {
 	}
 
 	/**
-	 * Draws image request `requestId` once its purpose was picked, with the model set for its use, and records how
+	 * Draws image request `requestId` once its details are complete, with the model set for its use, and records how
 	 * it ended.
 	 *
 	 * @returns The request as it ended, for its card to be redrawn (`null` when it is not drawing), and what to
@@ -562,11 +589,17 @@ export class ThreadSession {
 		posts: ThreadPost[];
 	}> {
 		const request = this.#imageRequests.find(requestId);
-		if (request === null || request.status !== "drawing") {
+		if (
+			request === null ||
+			request.status !== "drawing" ||
+			request.use === null ||
+			request.description === null
+		) {
 			return { request: null, posts: [] };
 		}
+		const { use, purpose, description, aspect } = request;
 		const label = orderLabel(request);
-		const generator = this.#imageGenerators()[request.use];
+		const generator = this.#imageGenerators()[use];
 		if (generator === undefined) {
 			return {
 				request: this.#imageRequests.settle(requestId, "failed"),
@@ -578,8 +611,15 @@ export class ThreadSession {
 				],
 			};
 		}
+		const translationUsage: ModelTokens[] = [];
 		try {
-			const post = await drawImage({ generator }, request);
+			const post = await drawImage(
+				{
+					generator,
+					toEnglish: (text) => this.#toEnglish(text, translationUsage),
+				},
+				{ use, purpose, description, aspect },
+			);
 			return {
 				request: this.#imageRequests.settle(requestId, "drawn"),
 				posts: [post],
@@ -596,6 +636,8 @@ export class ThreadSession {
 					{ kind: "markdown", text: imageFailureMessage(failure, label) },
 				],
 			};
+		} finally {
+			await this.#recordUsage(translationUsage, () => this.#usageTarget());
 		}
 	}
 

@@ -338,6 +338,30 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK ((status = 'awaiting_purpose') = (purpose IS NULL))
 		)`,
 	],
+	[
+		// SQLite cannot drop a column's constraints, so the table is copied into one without them.
+		`CREATE TABLE image_requests_new (
+			id INTEGER PRIMARY KEY,
+			image_use TEXT CHECK (image_use <> ''),
+			description TEXT CHECK (description <> ''),
+			aspect TEXT CHECK (aspect IN ('square', 'portrait', 'landscape')),
+			purpose TEXT CHECK (purpose <> ''),
+			status TEXT NOT NULL CHECK (status IN ('awaiting_details', 'drawing', 'drawn', 'failed')),
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			card_message_id TEXT,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			CHECK (status = 'awaiting_details' OR (image_use IS NOT NULL AND description IS NOT NULL))
+		)`,
+		`INSERT INTO image_requests_new (id, image_use, description, aspect, purpose, status, requested_by_platform, requested_by_user_id, card_message_id, created_at, updated_at)
+		SELECT id, image_use, description, aspect, purpose,
+			CASE status WHEN 'awaiting_purpose' THEN 'awaiting_details' ELSE status END,
+			requested_by_platform, requested_by_user_id, card_message_id, created_at, updated_at
+		FROM image_requests`,
+		"DROP TABLE image_requests",
+		"ALTER TABLE image_requests_new RENAME TO image_requests",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -383,9 +407,9 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`questions:<request ID>:<card message ID>` or `decision:<decision ID>`), and until when.
  * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
  *   agent, and when it was received.
- * - `image_requests`: the images `generate_image` was asked for without a purpose — the use, the description, the
- *   shape asked for, who asked, the chat message ID of its card, the purpose once picked, and the status (see
- *   `ImageRequestStatus`).
+ * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose and the
+ *   description, each NULL until known, the shape asked for, who asked, the chat message ID of its card, and the
+ *   status (see `ImageRequestStatus`).
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

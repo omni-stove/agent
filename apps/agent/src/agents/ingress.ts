@@ -19,8 +19,12 @@ import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
 import { IMAGE_PURPOSE_MODAL } from "../images/card";
-import type { ImageAspect } from "../images/purposes";
-import type { ChoosePurposeOutcome, ImageRequestRecord } from "../images/store";
+import type {
+	ChoosePurposeOutcome,
+	ImageDetails,
+	ImageForm,
+	ImageRequestRecord,
+} from "../images/store";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
@@ -383,18 +387,16 @@ export class IngressAgent extends Agent<Env> {
 			rememberImageCard: (requestId: number, messageId: string) =>
 				thread.rememberImageCard(requestId, messageId) as Promise<void>,
 			imageRequest: (requestId: number) =>
-				thread.imageRequest(requestId) as Promise<ImageRequestRecord | null>,
+				thread.imageRequest(requestId) as Promise<ImageForm | null>,
 			chooseImagePurpose: (
 				requestId: number,
-				purpose: string,
+				details: ImageDetails,
 				user: ChatUser,
-				aspect?: ImageAspect | null,
 			) =>
 				thread.chooseImagePurpose(
 					requestId,
-					purpose,
+					details,
 					user,
-					aspect,
 				) as Promise<ChoosePurposeOutcome>,
 			retryImageRequest: (requestId: number, user: ChatUser) =>
 				thread.retryImageRequest(
