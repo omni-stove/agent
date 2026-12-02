@@ -339,7 +339,7 @@ export function replanComment(input: {
 	const lines = [
 		REPLAN_HEADING,
 		"",
-		"スレッドで計画のやり直しを求められました。次の内容を踏まえて計画し直してください。",
+		"次の内容を踏まえて計画し直してください。",
 	];
 	if (input.fromScratch) {
 		lines.push(

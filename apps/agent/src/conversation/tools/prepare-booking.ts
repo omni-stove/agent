@@ -97,8 +97,8 @@ export function prepareBookingTool(deps: {
 	return {
 		name: "prepare_booking",
 		description: [
-			"Prepare a restaurant booking and post a card for the user who asked to approve it with 「予約する」. It does",
-			"NOT book: only pressing 「予約する」 does, so tell the user to press it even when they approve in words.",
+			"Prepare a restaurant booking and post a card for the user who asked to approve it. Only pressing 「予約する」",
+			"on the card books; when the user approves in words, tell them to press it.",
 			"Prefer a slot from search_booking_slots. When `status` is `slot_changed`, offer `alternatives` and call",
 			"again with the one chosen.",
 		].join(" "),

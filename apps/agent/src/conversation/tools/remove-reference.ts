@@ -41,7 +41,6 @@ export function removeReferenceTool(deps: {
 			properties: {
 				url: {
 					type: "string",
-					description: "The link of the material to remove.",
 				},
 			},
 			required: ["url"],

@@ -174,7 +174,7 @@ export function amendedBody(
 	const section = [
 		AMEND_HEADING,
 		"",
-		"スレッドで次の訂正を頼まれました。上の内容と食い違うところは、こちらを優先してください。",
+		"次の訂正が上の内容と食い違うところは、訂正を優先してください。",
 		"",
 		correction.trim(),
 		"",

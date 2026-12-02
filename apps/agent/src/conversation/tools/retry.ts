@@ -269,7 +269,7 @@ export function retryComment(instruction: string, login: string): string {
 	return [
 		RETRY_HEADING,
 		"",
-		"スレッドで worker のやり直しを頼まれました。次の指示を前提に続けてください。",
+		"次の指示を前提に続けてください。",
 		"",
 		instruction.trim(),
 		"",

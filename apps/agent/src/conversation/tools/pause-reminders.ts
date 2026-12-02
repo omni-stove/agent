@@ -69,8 +69,8 @@ export function pauseRemindersTool(deps: {
 		name: "pause_reminders",
 		description: [
 			"Stop, postpone or restart the reminders about a request's unanswered questions and decisions. Use action",
-			"`pause` without `until` to stop them, `pause` with `until` to hold them until the date they should come",
-			"back, and `resume` to restart them.",
+			"`pause` without `until` to stop them, `pause` with `until` to hold them until that date, and `resume` to",
+			"restart them.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

@@ -55,8 +55,7 @@ export function listPullRequestsTool(deps: {
 	return {
 		name: "list_pull_requests",
 		description: [
-			"Post a card that lists the open pull requests of the channel's repository, with where each stands and",
-			"a 「修正をやり直す」 button on each one whose autofix can run again.",
+			"Post a card that lists the open pull requests of the channel's repository.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

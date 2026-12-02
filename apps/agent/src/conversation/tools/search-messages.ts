@@ -75,7 +75,7 @@ export function searchMessagesTool(deps: {
 				sort: {
 					type: "string",
 					enum: ["relevance", "newest"],
-					description: "relevance (default) or newest first.",
+					description: "relevance when omitted.",
 				},
 			},
 			required: ["query"],

@@ -92,8 +92,8 @@ export const RELATED_NEXT = [
 	'planned; "dropped": ask whether to make it anyway. A request the new one goes against is for the two',
 	"requesters to settle first. In a later turn, act on the user's choice: amend_issue, or propose_plan with",
 	"related_checked: true and related_issue_urls, adding follow_up: true for a request handed to the issue",
-	"worker without the planner. Ask nothing about how to build it: you cannot read the code, and the issue",
-	"worker decides what the posts leave open.",
+	"worker without the planner. Ask nothing about how to build it; leave what the posts leave open to the",
+	"issue worker.",
 ].join(" ");
 
 // GitHub rejects longer issue titles.
@@ -182,14 +182,13 @@ export function proposePlanTool(deps: {
 				reference_urls: {
 					type: "array",
 					items: { type: "string" },
-					description:
-						"Links to materials for the request. Omit when there are none.",
+					description: "Links to materials for the request.",
 				},
 				reference_files: {
 					type: "array",
 					items: { type: "integer" },
 					description:
-						"The numbers in <files> of the attached files that are material for the request. Omit when there are none.",
+						"The numbers in <files> of the attached files that are material for the request.",
 				},
 				related_checked: {
 					type: "boolean",
@@ -200,7 +199,7 @@ export function proposePlanTool(deps: {
 					type: "array",
 					items: { type: "string" },
 					description:
-						"The `url` of each request in `related` this one overlaps, builds on or should wait for. Omit when there are none.",
+						"The `url` of each request in `related` this one overlaps, builds on or should wait for.",
 				},
 				follow_up: {
 					type: "boolean",

@@ -102,7 +102,7 @@ export function createFreeeExpenseTool(
 	return {
 		name: "create_freee_expense",
 		description: [
-			"Make a draft expense application (経費申請) on freee from a receipt in <files>. When `status` is",
+			"Make a draft expense application (経費申請) on freee from a receipt. When `status` is",
 			"`ask_category`, show the user `candidates` and call again with the one chosen.",
 		].join(" "),
 		inputSchema: {
@@ -139,7 +139,7 @@ export function createFreeeExpenseTool(
 				},
 				partner_name: {
 					type: "string",
-					description: "Who issued the receipt (the shop's name).",
+					description: "The shop that issued the receipt.",
 				},
 			},
 			required: [
