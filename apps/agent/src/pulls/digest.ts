@@ -30,19 +30,16 @@ export interface DigestReport {
 
 /**
  * Posts each bound channel's open pull requests as the card `list_pull_requests` posts (see `pullRequestsCard`),
- * at the top level of the channel, mentioning each PR's assignees and requested reviewers who are registered on the
- * channel's platform. A channel whose repo has none is skipped. No model is involved.
+ * at the top level of the channel. A channel whose repo has none is skipped. No model is involved.
  *
  * Run by the Worker's Cron Trigger through the ingress Agent. A repo bound to several channels is read once. A
- * channel that fails is logged and the others are still posted to. If the registered users cannot be read, the
- * card is posted with every login as plain `@login`, as there is no later run to post it again.
+ * channel that fails is logged and the others are still posted to.
  *
  * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
  * @returns How many channels were posted to, skipped and failed.
  */
 export async function postOpenPullRequests(deps: {
 	github: Pick<GitHubOperations, "listOpenPullRequests">;
-	users: Pick<UserRegistry, "findByGitHubLogins">;
 	channels: readonly ChannelBinding[];
 	post: (channel: ChatChannel, card: CardElement) => Promise<unknown>;
 }): Promise<DigestReport> {
@@ -71,11 +68,6 @@ export async function postOpenPullRequests(deps: {
 					repo,
 					pulls,
 					totalCount,
-					mentions: await mentionsOf(
-						deps.users,
-						binding.platform,
-						pulls.flatMap((pull) => [...pull.assignees, ...pull.reviewers]),
-					),
 				}),
 			);
 			report.posted++;
@@ -168,7 +160,7 @@ export async function postMergedPullRequests(deps: {
 
 /**
  * Finds the chat users on `platform` registered for `githubLogins`, for the mentions of a pull request card. Used
- * by {@link postOpenPullRequests} and `notifyStalledPullRequest`.
+ * by `notifyStalledPullRequest`.
  *
  * @returns The users of each login, keyed by the lowercased login; empty when the registry cannot be read (logged),
  *   so that the card is still posted with every login as plain `@login`.

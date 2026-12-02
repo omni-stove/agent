@@ -1163,11 +1163,6 @@ export interface PullRequestsPost {
 	pulls: OpenPullRequest[];
 	/** How many are open in all; more than `pulls.length` when some were left out. */
 	totalCount: number;
-	/**
-	 * The chat users to mention for the PRs' assignees and reviewers, keyed by lowercased GitHub login. A login
-	 * not in it is shown as `@login`. Omitted when the card should notify no one.
-	 */
-	mentions?: Record<string, ChatUser[]>;
 }
 
 /** What an issue-worker run asks the user to decide, as in issue-worker-result.schema.json. */

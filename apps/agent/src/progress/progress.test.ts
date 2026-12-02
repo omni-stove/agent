@@ -313,7 +313,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 				[
 					`[#10](https://github.com/${repo}/issues/10) の実装（issue-worker）が止まりました。`,
 					"理由: run が失敗で終わりました。実行の記録で失敗した step を確かめてください",
-					`実行の記録: ${runUrl}`,
+					`[実行の記録](${runUrl})`,
 				].join("\n"),
 			),
 		);
@@ -427,7 +427,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 					`[#10](https://github.com/${repo}/issues/10) の CI Gate が止まりました。`,
 					"理由: レビューか CI が通りませんでした。PR を確かめてください",
 					`PR: [#110](https://github.com/${repo}/pull/110)`,
-					`実行の記録: https://github.com/${repo}/actions/runs/888`,
+					`[実行の記録](https://github.com/${repo}/actions/runs/888)`,
 				].join("\n"),
 			),
 		);

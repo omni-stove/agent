@@ -243,9 +243,11 @@ describe("issue-worker の result の needs_decision を受ける", () => {
 			"任せる",
 		]);
 		expect(texts(card)).toContain(`🤔 ${decision.reason}`);
-		expect(texts(card)).toContain(
-			"対象: PR #7 https://github.com/omni-stove/agent/pull/7",
-		);
+		expect(card.children).toContainEqual({
+			type: "link",
+			label: "PR #7",
+			url: "https://github.com/omni-stove/agent/pull/7",
+		});
 		const ids = buttons(card).map((button) => button.id);
 		expect(new Set(ids).size).toBe(ids.length);
 		const keep = buttonLabelled(card, "並べて残す");
@@ -421,9 +423,11 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 		expect(texts(card)).toContain(
 			"🤔 PR #7 の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？",
 		);
-		expect(texts(card)).toContain(
-			"対象: PR #7 https://github.com/omni-stove/agent/pull/7",
-		);
+		expect(card.children).toContainEqual({
+			type: "link",
+			label: "PR #7",
+			url: "https://github.com/omni-stove/agent/pull/7",
+		});
 	});
 
 	it("merged と failed は何も聞かない", async () => {
@@ -616,9 +620,11 @@ describe("worker が何も変更せずに終わった Issue", () => {
 		expect(texts(card).join("\n")).toContain(
 			"worker の説明: 依頼の画面はすでに実装済みだった",
 		);
-		expect(texts(card)).toContain(
-			"対象: Issue #43 https://github.com/omni-stove/agent/issues/43",
-		);
+		expect(card.children).toContainEqual({
+			type: "link",
+			label: "Issue #43",
+			url: "https://github.com/omni-stove/agent/issues/43",
+		});
 	});
 
 	it("「Issue を閉じる」を押すと、Issue に決めたことを書いて閉じ、worker は動かさない", async () => {

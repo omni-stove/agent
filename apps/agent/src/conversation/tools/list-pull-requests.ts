@@ -19,7 +19,7 @@ export interface ListedPullRequest {
 	number: number;
 	title: string;
 	author: string | null;
-	/** Where it stands, as the card shows it (e.g. 「🔴 コンフリクトで止まっている」). */
+	/** Where it stands (e.g. 「🔴 コンフリクトで止まっている」). */
 	condition: string;
 	/** Whether the card offers 「修正をやり直す」 on it. */
 	refixable: boolean;
