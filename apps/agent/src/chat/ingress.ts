@@ -584,7 +584,7 @@ export class ChatIngress {
 					await tell(refusals.uploadUnavailable(code));
 				} catch (again) {
 					console.error("opening it without files failed", modalError(again));
-					await tell(refusals.modalFailed(code));
+					await tell(refusals.modalFailed(modalError(again).code));
 				}
 			}
 			return true;
