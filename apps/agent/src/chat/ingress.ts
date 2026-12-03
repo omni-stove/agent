@@ -561,12 +561,32 @@ export class ChatIngress {
 				await tell(refusals.noModal);
 				return true;
 			}
-			await event.openModal(
-				purposeModal(form.request, event.threadId, form.uses, locale, {
-					images: form.images,
-					upload: form.acceptsReferences && uploadsInModals(platform),
-				}),
-			);
+			const { openModal } = event;
+			const open = (upload: boolean) =>
+				openModal(
+					purposeModal(form.request, event.threadId, form.uses, locale, {
+						images: form.images,
+						upload,
+					}),
+				);
+			const upload = form.acceptsReferences && uploadsInModals(platform);
+			try {
+				await open(upload);
+			} catch (error) {
+				console.error("opening the image modal failed", modalError(error));
+				const { code } = modalError(error);
+				if (!upload) {
+					await tell(refusals.modalFailed(code));
+					return true;
+				}
+				try {
+					await open(false);
+					await tell(refusals.uploadUnavailable(code));
+				} catch (again) {
+					console.error("opening it without files failed", modalError(again));
+					await tell(refusals.modalFailed(code));
+				}
+			}
 			return true;
 		}
 		const outcome =
@@ -1223,6 +1243,19 @@ function isChatMessage(value: unknown): value is ChatMessage {
 type ImageActionEvent = QuestionActionEvent & {
 	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
 };
+
+/** Reads what the platform said of a modal it did not open: its error code, and Slack's details of it. */
+function modalError(error: unknown): { code: string; details: unknown } {
+	const data = (
+		error as {
+			data?: { error?: string; response_metadata?: { messages?: unknown } };
+		}
+	)?.data;
+	return {
+		code: data?.error ?? "unknown",
+		details: data?.response_metadata?.messages ?? String(error),
+	};
+}
 
 /** Whether `event` is a button of a question, decision, handover, booking or image card, which its thread answers. */
 function isThreadCardAction(event: QuestionActionEvent): boolean {
