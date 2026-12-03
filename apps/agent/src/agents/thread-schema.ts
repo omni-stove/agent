@@ -390,6 +390,9 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (url <> '' OR file_id <> '')
 		)`,
 	],
+	[
+		"ALTER TABLE image_requests ADD COLUMN offered_images TEXT NOT NULL DEFAULT '[]'",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -436,7 +439,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
  *   agent, and when it was received.
  * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose and the
- *   description, each NULL until known, the shape asked for, the reference images (JSON), who asked, the chat message ID of its card, and the
+ *   description, each NULL until known, the shape asked for, the reference images and the other images of its posts (JSON), who asked, the chat message ID of its card, and the
  *   status (see `ImageRequestStatus`).
  * - `thread_images`: the images posted to the thread that a drawing may refer to, by its users or by `generate_image`
  *   (which then has its use and description) — where the file is read again from, and when it was posted.

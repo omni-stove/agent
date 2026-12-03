@@ -13,8 +13,16 @@ import type { ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { generateImageTool } from "./generate-image";
 
-const context = { user: alice, locale: "ja" } as ToolContext;
-const english = { user: alice, locale: "en" } as ToolContext;
+const context = {
+	user: alice,
+	locale: "ja",
+	files: [] as ToolContext["files"],
+} as ToolContext;
+const english = {
+	user: alice,
+	locale: "en",
+	files: [] as ToolContext["files"],
+} as ToolContext;
 
 function setup(
 	generate: ImageGenerator["generate"],
@@ -70,7 +78,7 @@ describe("generate_image の定義", () => {
 					generators: {},
 					toEnglish: async (text) => text,
 					requests: { create: () => ({}) as never },
-					images: { find: () => null },
+					images: { find: () => null, idsOf: () => [] },
 					loadReference: async () => {
 						throw new Error("not used");
 					},
@@ -310,7 +318,7 @@ describe("generate_image", () => {
 			generators: {},
 			toEnglish: async (text) => text,
 			requests: { create: () => ({}) as never },
-			images: { find: () => null },
+			images: { find: () => null, idsOf: () => [] },
 			loadReference: async () => {
 				throw new Error("not used");
 			},
@@ -421,5 +429,48 @@ describe("generate_image の参照画像", () => {
 		await expect(run({ max: 4 }, [{ image: 9, role: "edit" }])).rejects.toThrow(
 			"9 番の画像はこのスレッドにありません",
 		);
+	});
+});
+
+describe("generate_image の、まだ貼られていない参照画像", () => {
+	const input = {
+		purpose: "standing",
+		description: "x",
+		wants_reference: true,
+	};
+
+	it("Slack では内容が揃っていてもカードを出し、投稿の画像も候補に残す", async () => {
+		const t = setup(image(), { max: 2 });
+		const posted = {
+			name: "p.png",
+			mimeType: "image/png",
+			size: 1,
+			url: "https://files.slack.com/p.png",
+		};
+		t.images.add([posted]);
+		expect(
+			await t.tool.run(input, { ...context, files: [posted] }),
+		).toMatchObject({ status: "awaiting_details" });
+		expect(t.store.find(1)).toMatchObject({
+			references: [],
+			offeredImages: [2],
+		});
+		expect(t.requests).toEqual([]);
+	});
+
+	it("ファイルを受けないチャットでは、投稿してもらう", async () => {
+		const t = setup(image(), { max: 2 });
+		expect(
+			await t.tool.run(input, {
+				...context,
+				user: { platform: "discord", userId: "D1" },
+			}),
+		).toMatchObject({ status: "needs_reference" });
+	});
+
+	it("モデルが参照画像を使えなければ、カードを出さずに断る", async () => {
+		const t = setup(image());
+		await expect(t.tool.run(input, context)).rejects.toThrow(ToolError);
+		expect(t.store.find(1)).toBeNull();
 	});
 });

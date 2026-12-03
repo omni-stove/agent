@@ -1,6 +1,8 @@
-import { createSlackAdapter } from "@chat-adapter/slack";
+import { UPLOAD_FIELD } from "../../images/card";
+import type { ThreadFile } from "../../types";
 import { SlackFileDownloader } from "../files";
 import { verifySlackSignature } from "../slack-signature";
+import { FileInputSlackAdapter } from "./slack-file-input";
 import type { ChatPlatform } from "./types";
 
 // Slack's channel IDs and `ts` values never contain a colon.
@@ -11,6 +13,29 @@ const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
 
 // `@name` is how the mention reads when Slack hands over the post's plain text rather than its markup.
 const LEADING_MENTION = /^\s*(?:<@[^>\s]+>|@[^\s]+)\s*/;
+
+/** The part of a Slack `view_submission` payload that a file input's files are in. */
+interface SlackViewSubmission {
+	view?: {
+		state?: {
+			values?: Record<
+				string,
+				Record<
+					string,
+					{
+						files?: {
+							id: string;
+							name?: string;
+							mimetype?: string;
+							size?: number;
+							url_private?: string;
+						}[];
+					}
+				>
+			>;
+		};
+	};
+}
 
 /**
  * Slack, through the Chat SDK's Slack adapter. Thread IDs are `slack:<channel>:<thread_ts>`.
@@ -23,10 +48,13 @@ export const slackPlatform: ChatPlatform = {
 	secrets: ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"],
 
 	createAdapter(env) {
-		return createSlackAdapter({
-			botToken: env.SLACK_BOT_TOKEN ?? "",
-			signingSecret: env.SLACK_SIGNING_SECRET ?? "",
-		});
+		return new FileInputSlackAdapter(
+			{
+				botToken: env.SLACK_BOT_TOKEN ?? "",
+				signingSecret: env.SLACK_SIGNING_SECRET ?? "",
+			},
+			[UPLOAD_FIELD],
+		);
 	},
 
 	async verifyWebhook(request, env) {
@@ -90,6 +118,19 @@ export const slackPlatform: ChatPlatform = {
 	uploadedFiles(sent) {
 		const raw = sent.raw as { uploadedFileIds?: string[] } | undefined;
 		return (raw?.uploadedFileIds ?? []).map((fileId) => ({ url: "", fileId }));
+	},
+
+	modalFiles(raw, fieldId) {
+		const files = (raw as SlackViewSubmission | undefined)?.view?.state
+			?.values?.[fieldId]?.[fieldId]?.files;
+		return (files ?? []).map(
+			({ id, name, mimetype, size, url_private }): ThreadFile => ({
+				name: name?.trim() || "file",
+				mimeType: mimetype ?? null,
+				size: size ?? null,
+				...(url_private ? { url: url_private } : { url: "", fileId: id }),
+			}),
+		);
 	},
 
 	fileDownloader(env, locale) {

@@ -29,7 +29,12 @@ import {
 	parseAspectField,
 	parseImageAction,
 	parsePurposeModalMetadata,
+	parseReferenceFields,
+	parseRole,
 	purposeModal,
+	UPLOAD_FIELD,
+	UPLOAD_ROLE_FIELD,
+	uploadsInModals,
 } from "../images/card";
 import { imageWords } from "../images/messages";
 import type { ImageUse } from "../images/purposes";
@@ -557,7 +562,10 @@ export class ChatIngress {
 				return true;
 			}
 			await event.openModal(
-				purposeModal(form.request, event.threadId, form.uses, locale),
+				purposeModal(form.request, event.threadId, form.uses, locale, {
+					images: form.images,
+					upload: form.acceptsReferences && uploadsInModals(platform),
+				}),
 			);
 			return true;
 		}
@@ -593,6 +601,7 @@ export class ChatIngress {
 		privateMetadata?: string;
 		values: Record<string, string>;
 		user: { userId: string };
+		raw?: unknown;
 	}): Promise<
 		{ action: "errors"; errors: Record<string, string> } | undefined
 	> {
@@ -626,17 +635,37 @@ export class ChatIngress {
 				errors: { [DESCRIPTION_FIELD]: refusals.noDescription },
 			};
 		}
+		const references = parseReferenceFields(event.values);
+		const files =
+			platformOfThread(metadata.threadId)?.modalFiles?.(
+				event.raw,
+				UPLOAD_FIELD,
+			) ?? [];
 		const outcome = await thread.chooseImagePurpose(
 			metadata.requestId,
 			{
 				choice: event.values[PURPOSE_FIELD] ?? "",
 				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
+				...(references === undefined ? {} : { references }),
+				...(files.length === 0
+					? {}
+					: {
+							uploads: {
+								files,
+								role: parseRole(event.values[UPLOAD_ROLE_FIELD]) ?? "subject",
+							},
+						}),
 			},
 			{ platform: location.channel.platform, userId: event.user.userId },
 		);
 		if (outcome.kind === "rejected") {
-			return { action: "errors", errors: { [PURPOSE_FIELD]: outcome.reason } };
+			const field =
+				outcome.field === "references" &&
+				event.values[UPLOAD_ROLE_FIELD] !== undefined
+					? UPLOAD_FIELD
+					: PURPOSE_FIELD;
+			return { action: "errors", errors: { [field]: outcome.reason } };
 		}
 		const task = this.#drawChosenImage(
 			metadata.threadId,

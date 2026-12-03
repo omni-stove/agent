@@ -36,6 +36,7 @@ describe("ImageRequestStore", () => {
 			description: "a knight",
 			aspect: null,
 			references: [],
+			offeredImages: [],
 			status: "awaiting_details",
 			requestedBy: alice,
 			cardMessageId: null,

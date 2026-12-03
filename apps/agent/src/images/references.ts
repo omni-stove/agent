@@ -16,6 +16,11 @@ export const REFERENCE_ROLES: readonly ReferenceRole[] = [
 	"composition",
 ];
 
+/** The roles the form of an image request offers; an edit needs no form. */
+export const FORM_ROLES: readonly ReferenceRole[] = REFERENCE_ROLES.filter(
+	(role) => role !== "edit",
+);
+
 /** A reference of an image order: the number of an image of the thread (`ThreadImageStore`), and how it is used. */
 export interface ImageReference {
 	image: number;

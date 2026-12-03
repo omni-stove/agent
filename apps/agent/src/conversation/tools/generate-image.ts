@@ -1,5 +1,5 @@
 import type { Locale } from "../../i18n/locale";
-import { opensModals } from "../../images/card";
+import { opensModals, uploadsInModals } from "../../images/card";
 import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
 	ImageGenerationError,
@@ -43,12 +43,14 @@ export interface GenerateImageInput {
 	aspect?: ImageAspect;
 	/** Images of the thread to draw from, by their numbers in `<images>`. */
 	references?: ImageReference[];
+	/** The posts ask to draw from an image that is not posted yet. */
+	wants_reference?: boolean;
 }
 
 /**
  * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
  * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, or where the
- * platform has no form to fill the description in. `posts` go to the thread; the model sees the rest.
+ * platform has no form to fill the description in, or `needs_reference` where its form takes no files. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
 	| { status: "drawn"; use: ImageUse; posts: [GeneratedImagesPost] }
@@ -57,7 +59,7 @@ export type GenerateImageOutput =
 			use: ImageUse | null;
 			posts: [ImageRequestPost];
 	  }
-	| { status: "needs_description"; next: string };
+	| { status: "needs_description" | "needs_reference"; next: string };
 
 /** What {@link generateImageTool} works with. */
 export interface GenerateImageDeps {
@@ -68,7 +70,7 @@ export interface GenerateImageDeps {
 	/** Returns a description in English (`translateDescription`). */
 	toEnglish: DrawImageDeps["toEnglish"];
 	/** The thread's images, which references name. */
-	images: Pick<ThreadImageStore, "find">;
+	images: Pick<ThreadImageStore, "find" | "idsOf">;
 	loadReference: DrawImageDeps["loadReference"];
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
@@ -80,7 +82,7 @@ export interface GenerateImageDeps {
  *
  * An edit of an image of the thread needs its description alone, and is drawn for the use that image was drawn for
  * unless the call says otherwise. When a call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
- * once ({@link drawImage}). Otherwise the request is recorded in the thread and its card asks the requester for the
+ * once ({@link drawImage}), unless an image to draw from is still to be given. Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
  * @throws ToolError (from `run`) when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
@@ -139,6 +141,11 @@ export function generateImageTool(
 						additionalProperties: false,
 					},
 				},
+				wants_reference: {
+					type: "boolean",
+					description:
+						"True only when the posts say they want to give an image to draw from that is not in <images>.",
+				},
 			},
 			additionalProperties: false,
 		},
@@ -154,6 +161,13 @@ export function generateImageTool(
 				return source;
 			});
 			const edit = isEdit(references);
+			const wantsReference = input.wants_reference === true && !edit;
+			if (wantsReference && !uploadsInModals(context.user.platform)) {
+				return {
+					status: "needs_reference",
+					next: "Ask in one short sentence to post the image to draw from in this thread, and nothing else. Call generate_image again once it is posted.",
+				};
+			}
 			const purposeTarget =
 				input.purpose === undefined ? null : findTarget(input.purpose);
 			const edited = sources.find(
@@ -189,7 +203,10 @@ export function generateImageTool(
 				try {
 					checkReferences(
 						generator,
-						references,
+						// The role every model with references takes stands in for the image still to be given.
+						wantsReference
+							? [...references, { image: 0, role: "composition" }]
+							: references,
 						orderLabel({ use, purpose }, context.locale),
 						context.locale,
 					);
@@ -210,6 +227,7 @@ export function generateImageTool(
 				use === null ||
 				generator === undefined ||
 				description === null ||
+				wantsReference ||
 				(purpose === null && hasPurposes(use) && !edit)
 			) {
 				const request = deps.requests.create({
@@ -218,6 +236,9 @@ export function generateImageTool(
 					description,
 					aspect,
 					references,
+					offeredImages: deps.images
+						.idsOf(context.files)
+						.filter((id) => !references.some(({ image }) => image === id)),
 					requestedBy: context.user,
 				});
 				return {

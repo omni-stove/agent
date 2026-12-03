@@ -16,6 +16,7 @@ function request(
 		description: null,
 		aspect: null,
 		references: [],
+		offeredImages: [],
 		purpose: null,
 		status: "awaiting_details",
 		requestedBy: alice,

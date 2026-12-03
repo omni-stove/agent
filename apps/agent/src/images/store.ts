@@ -1,6 +1,6 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
 import type { Locale, LocaleSource } from "../i18n/locale";
-import type { ChatUser, Platform } from "../types";
+import type { ChatUser, Platform, ThreadFile } from "../types";
 import { imageWords } from "./messages";
 import {
 	findTarget,
@@ -8,7 +8,7 @@ import {
 	type ImageUse,
 	isImageUse,
 } from "./purposes";
-import type { ImageReference } from "./references";
+import type { ImageReference, ReferenceRole } from "./references";
 
 /**
  * Where an image request of the thread stands, as its card shows it.
@@ -36,6 +36,8 @@ export interface ImageRequestRecord {
 	/** The purpose said or picked; `null` while unknown, and for a use without purposes. */
 	purpose: string | null;
 	references: ImageReference[];
+	/** The images of the request's posts that are not {@link references}, which its form offers too. */
+	offeredImages: number[];
 	status: ImageRequestStatus;
 	/** Who asked; the only one who may fill in the details. */
 	requestedBy: ChatUser;
@@ -58,12 +60,31 @@ export const DRAWING_STALLED_MS = 10 * 60_000;
  */
 export type ChoosePurposeOutcome =
 	| { kind: "chosen"; request: ImageRequestRecord }
-	| { kind: "rejected"; reason: string };
+	| {
+			kind: "rejected";
+			reason: string;
+			/** Set when the reference images are why. */
+			field?: "references";
+	  };
 
-/** A request and the uses its form offers: its own, or every use that can be drawn while it has none. */
+/** An image that the form of a request lists, with its role, or `null` while it is not used. */
+export interface FormImage {
+	id: number;
+	name: string;
+	/** What was drawn; `null` for one a user posted. */
+	caption: string | null;
+	role: ReferenceRole | null;
+}
+
+/** A request and what its form offers. */
 export interface ImageForm {
 	request: ImageRequestRecord;
+	/** The request's own use, or every use that can be drawn while it has none. */
 	uses: ImageUse[];
+	/** The images to pick references from. */
+	images: FormImage[];
+	/** Whether a model of {@link uses} takes reference images. */
+	acceptsReferences: boolean;
 }
 
 /** What the requester filled in on a request's card or form, for {@link ImageRequestStore.choose}. */
@@ -71,6 +92,10 @@ export interface ImageDetails {
 	choice: string;
 	description?: string;
 	aspect?: ImageAspect | null;
+	/** The references picked of the form's images, instead of the request's; left out, they stay. */
+	references?: readonly ImageReference[];
+	/** Files added in the form, used after the others. */
+	uploads?: { files: readonly ThreadFile[]; role: ReferenceRole };
 }
 
 type Row = Record<string, SqlValue>;
@@ -112,19 +137,21 @@ export class ImageRequestStore {
 		description: string | null;
 		aspect: ImageAspect | null;
 		references?: readonly ImageReference[];
+		offeredImages?: readonly number[];
 		requestedBy: ChatUser;
 	}): ImageRequestRecord {
 		const description = input.description?.trim() || null;
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO image_requests (image_use, purpose, description, aspect, image_references, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
+			`INSERT INTO image_requests (image_use, purpose, description, aspect, image_references, offered_images, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
 			RETURNING *`,
 			input.use,
 			input.purpose,
 			description,
 			input.aspect,
 			JSON.stringify(input.references ?? []),
+			JSON.stringify(input.offeredImages ?? []),
 			input.requestedBy.platform,
 			input.requestedBy.userId,
 			now,
@@ -153,8 +180,9 @@ export class ImageRequestStore {
 	 * it still awaits its details, `choice` is one of its use's (of any use, while its use is unknown), and it has a
 	 * description.
 	 *
-	 * @param details `choice` is a value of `targetsOf`. `description` and `aspect` (`null` for the purpose's own)
-	 *   replace the request's; left out, they stay.
+	 * @param details `choice` is a value of `targetsOf`. `description`, `aspect` (`null` for the purpose's own)
+	 *   and `references` replace the request's; left out, they stay. `uploads` is not read: the thread records the files
+	 *   and gives them in `references`.
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
 	choose(
@@ -181,13 +209,14 @@ export class ImageRequestStore {
 			return { kind: "rejected", reason: refusals.noDescription };
 		}
 		const [row] = this.#run(
-			`UPDATE image_requests SET image_use = ?, purpose = ?, description = ?, aspect = ?, status = 'drawing', updated_at = ?
+			`UPDATE image_requests SET image_use = ?, purpose = ?, description = ?, aspect = ?, image_references = ?, status = 'drawing', updated_at = ?
 			WHERE id = ? AND status = 'awaiting_details'
 			RETURNING *`,
 			target.use,
 			target.purpose,
 			description,
 			details.aspect === undefined ? request.aspect : details.aspect,
+			JSON.stringify(details.references ?? request.references),
 			this.#now(),
 			id,
 		);
@@ -290,6 +319,7 @@ function toRecord(row: Row | undefined): ImageRequestRecord {
 		aspect: row.aspect === null ? null : (String(row.aspect) as ImageAspect),
 		purpose: row.purpose === null ? null : String(row.purpose),
 		references: JSON.parse(String(row.image_references)) as ImageReference[],
+		offeredImages: JSON.parse(String(row.offered_images)) as number[],
 		status: String(row.status) as ImageRequestStatus,
 		requestedBy: {
 			platform: String(row.requested_by_platform) as Platform,

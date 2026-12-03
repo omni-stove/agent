@@ -28,6 +28,7 @@ function awaiting(
 		aspect: null,
 		purpose: null,
 		references: [],
+		offeredImages: [],
 		status: "awaiting_details",
 		requestedBy,
 		cardMessageId: "CARD",
@@ -52,7 +53,12 @@ function setup(
 		rememberImageCard: (requestId: number, messageId: string) => {
 			log.push({ remembered: requestId, messageId });
 		},
-		imageRequest: () => ({ request: current, uses: ["character"] }),
+		imageRequest: () => ({
+			request: current,
+			uses: ["character"],
+			images: [],
+			acceptsReferences: false,
+		}),
 		chooseImagePurpose: (
 			_requestId: number,
 			{ choice, description, aspect }: ImageDetails,
