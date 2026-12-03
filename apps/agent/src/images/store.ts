@@ -8,6 +8,7 @@ import {
 	type ImageUse,
 	isImageUse,
 } from "./purposes";
+import type { ImageReference } from "./references";
 
 /**
  * Where an image request of the thread stands, as its card shows it.
@@ -34,6 +35,7 @@ export interface ImageRequestRecord {
 	aspect: ImageAspect | null;
 	/** The purpose said or picked; `null` while unknown, and for a use without purposes. */
 	purpose: string | null;
+	references: ImageReference[];
 	status: ImageRequestStatus;
 	/** Who asked; the only one who may fill in the details. */
 	requestedBy: ChatUser;
@@ -109,18 +111,20 @@ export class ImageRequestStore {
 		purpose: string | null;
 		description: string | null;
 		aspect: ImageAspect | null;
+		references?: readonly ImageReference[];
 		requestedBy: ChatUser;
 	}): ImageRequestRecord {
 		const description = input.description?.trim() || null;
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO image_requests (image_use, purpose, description, aspect, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
+			`INSERT INTO image_requests (image_use, purpose, description, aspect, image_references, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
 			RETURNING *`,
 			input.use,
 			input.purpose,
 			description,
 			input.aspect,
+			JSON.stringify(input.references ?? []),
 			input.requestedBy.platform,
 			input.requestedBy.userId,
 			now,
@@ -285,6 +289,7 @@ function toRecord(row: Row | undefined): ImageRequestRecord {
 		description: row.description === null ? null : String(row.description),
 		aspect: row.aspect === null ? null : (String(row.aspect) as ImageAspect),
 		purpose: row.purpose === null ? null : String(row.purpose),
+		references: JSON.parse(String(row.image_references)) as ImageReference[],
 		status: String(row.status) as ImageRequestStatus,
 		requestedBy: {
 			platform: String(row.requested_by_platform) as Platform,

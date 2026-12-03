@@ -5,6 +5,7 @@ import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import type { Locale } from "../i18n/locale";
+import type { ImageUse } from "../images/purposes";
 import type {
 	ChoosePurposeOutcome,
 	ImageDetails,
@@ -25,6 +26,7 @@ import type {
 	ChatUser,
 	Env,
 	IssueThreadLink,
+	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
@@ -106,6 +108,14 @@ export class ThreadAgent extends Agent<Env> {
 	/** See {@link ThreadSession.rememberImageCard}. */
 	rememberImageCard(requestId: number, messageId: string): void {
 		this.#threadSession().rememberImageCard(requestId, messageId);
+	}
+
+	/** See {@link ThreadSession.rememberImages}. */
+	rememberImages(
+		files: readonly ThreadFile[],
+		drawn: { use: ImageUse; caption: string },
+	): void {
+		this.#threadSession().rememberImages(files, drawn);
 	}
 
 	/** See {@link ThreadSession.imageRequest}. */

@@ -253,3 +253,99 @@ describe("modelslab", () => {
 		).rejects.toThrow("invalid key");
 	});
 });
+
+describe("参照画像", () => {
+	const reference = { data: new Uint8Array([1, 2]), mimeType: "image/png" };
+	const uri = "data:image/png;base64,AQI=";
+	const draw = (
+		provider: "openai" | "gemini" | "fal" | "modelslab",
+		model: string,
+		answers: (() => Response)[],
+		count = 1,
+	) => {
+		const { fetch, calls } = fakeFetch(answers);
+		const generator = imageGenerator(provider, {
+			apiKey: "k",
+			model,
+			fetch,
+			sleep: async () => undefined,
+		});
+		return generator
+			.generate({
+				prompt: "p",
+				aspect: null,
+				references: Array.from({ length: count }, () => reference),
+			})
+			.then(() => calls);
+	};
+	const falAnswers = () => [
+		json({ images: [{ url: "https://x/a.png" }] }),
+		png("a"),
+	];
+
+	it("openai は edits に送り、形は元に任せる", async () => {
+		const [call] = await draw("openai", "gpt-image-2", [
+			json({ data: [{ b64_json: btoa("a") }] }),
+		]);
+		expect(call.url).toBe("https://api.openai.com/v1/images/edits");
+		expect(call.body).toMatchObject({
+			images: [{ image_url: uri }],
+			size: "auto",
+		});
+	});
+
+	it("gemini は入力に画像を並べ、形を指定しない", async () => {
+		const [call] = await draw("gemini", "m", [
+			json({ output_image: { data: btoa("a") } }),
+		]);
+		expect(call.body).toEqual({
+			model: "m",
+			input: [
+				{ type: "text", text: "p" },
+				{ type: "image", mime_type: "image/png", data: "AQI=" },
+			],
+			response_format: { type: "image" },
+		});
+	});
+
+	it("fal はモデルごとの項目名で送り、知らないモデルには送らない", async () => {
+		const [multi] = await draw("fal", "fal-ai/flux-2/edit", falAnswers(), 2);
+		expect(multi.body).toMatchObject({ image_urls: [uri, uri] });
+		const [single] = await draw("fal", "fal-ai/flux-pro/kontext", falAnswers());
+		expect(single.body).toMatchObject({ image_url: uri });
+		expect(
+			imageGenerator("fal", { apiKey: "k", model: "fal-ai/flux/dev" })
+				.references,
+		).toBeUndefined();
+	});
+
+	it("fal の kontext は aspect_ratio で形を受ける", async () => {
+		const { fetch, calls } = fakeFetch(falAnswers());
+		await imageGenerator("fal", {
+			apiKey: "k",
+			model: "fal-ai/flux-pro/kontext",
+			fetch,
+		}).generate({ prompt: "p", aspect: "landscape", references: [reference] });
+		expect(calls[0].body).toMatchObject({ aspect_ratio: "16:9" });
+		expect(calls[0].body).not.toHaveProperty("image_size");
+	});
+
+	it("modelslab は画像を上げてから、その URL で描く", async () => {
+		const uploaded = json({ status: "success", output: ["https://x/in.png"] });
+		const done = json({ status: "success", output: ["https://x/out.png"] });
+		const calls = await draw("modelslab", "sd", [uploaded, done, png("a")]);
+		expect(calls[0].body).toMatchObject({ init_image: uri });
+		expect(calls[1].url).toMatch(/\/images\/img2img$/);
+		expect(calls[1].body).toMatchObject({ init_image: "https://x/in.png" });
+		const qwen = await draw("modelslab", "qwen-edit-2511", [
+			uploaded,
+			json({ status: "processing", id: 5 }),
+			done,
+			png("a"),
+		]);
+		expect(qwen[1].body).toMatchObject({ init_image: ["https://x/in.png"] });
+		expect(qwen[2].url).toBe(
+			"https://modelslab.com/api/v6/image_editing/fetch/5",
+		);
+	});
+});

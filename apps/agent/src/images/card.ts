@@ -136,6 +136,13 @@ export function imageRequestCard(
 					? words.card.fillInPrompt(mention(request.requestedBy))
 					: words.card.choosePrompt(mention(request.requestedBy)),
 			),
+			...(request.references.length === 0
+				? []
+				: [
+						CardText(
+							imageWords(locale).referenceCount(request.references.length),
+						),
+					]),
 			...actions,
 		],
 	}) as CardElement;

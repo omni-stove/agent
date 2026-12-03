@@ -9,22 +9,40 @@ import {
 	type ImagePurpose,
 	type ImageUse,
 } from "./purposes";
+import {
+	checkReferences,
+	type ImageReference,
+	isEdit,
+	MAX_REFERENCE_BYTES,
+	type ReferenceImage,
+	referencePrompt,
+} from "./references";
 
 /** What {@link drawImage} works with. */
 export interface DrawImageDeps {
 	generator: ImageGenerator;
 	/** Returns the description in English (`translateDescription`). */
 	toEnglish: (description: string) => Promise<string>;
+	/**
+	 * Downloads image `id` of the thread.
+	 *
+	 * @throws {ImageReferenceError} When it cannot be read or is over `maxBytes`.
+	 */
+	loadReference: (id: number, maxBytes: number) => Promise<ReferenceImage>;
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
 
-/** What to draw: the use, its purpose (`null` for a use without purposes), the description, and the shape asked for. */
+/**
+ * What to draw: the use, its purpose (`null` for a use without purposes, or an edit), the description, the shape asked
+ * for, and the reference images.
+ */
 export interface ImageOrder {
 	use: ImageUse;
 	purpose: string | null;
 	description: string;
 	aspect: ImageAspect | null;
+	references: readonly ImageReference[];
 }
 
 /** The largest image, in bytes, that {@link drawImage} returns. */
@@ -60,12 +78,14 @@ export function orderLabel(
 
 /**
  * Draws `order` with `deps.generator`: the purpose's framing goes before the description in English, and the shape is the
- * one asked for, else the purpose's, else the use's.
+ * one asked for, else the purpose's, else the use's. An edit of an image has no framing, and keeps the image's shape
+ * unless one is asked for.
  *
  * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
  * @param locale The thread's language, which the caption is in.
  * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
+ * @throws {ImageReferenceError} When the model cannot use the references, or one cannot be read.
  * @throws {ImageGenerationError} When the service refuses or fails, the description cannot be translated, or the
  *   image is over {@link MAX_IMAGE_BYTES}.
  */
@@ -75,11 +95,32 @@ export async function drawImage(
 	locale: Locale,
 ): Promise<GeneratedImagesPost> {
 	const purpose = findPurpose(order.use, order.purpose);
+	const edit = isEdit(order.references);
+	const { references } = order;
+	checkReferences(
+		deps.generator,
+		references,
+		orderLabel(order, locale),
+		locale,
+	);
+	const images: ReferenceImage[] = [];
+	let left = MAX_REFERENCE_BYTES;
+	for (const { image } of references) {
+		const loaded = await deps.loadReference(image, left);
+		left -= loaded.data.byteLength;
+		images.push(loaded);
+	}
 	const description = await deps.toEnglish(order.description);
 	const image = await deps.generator.generate({
-		prompt:
-			purpose === null ? description : `${purpose.framing}\n\n${description}`,
-		aspect: order.aspect ?? purpose?.aspect ?? IMAGE_USES[order.use].aspect,
+		prompt: [
+			...(references.length === 0 ? [] : [referencePrompt(references)]),
+			...(purpose === null || edit ? [] : [purpose.framing]),
+			description,
+		].join("\n\n"),
+		aspect:
+			order.aspect ??
+			(edit ? null : (purpose?.aspect ?? IMAGE_USES[order.use].aspect)),
+		...(images.length === 0 ? {} : { references: images }),
 	});
 	if (image.data.byteLength > MAX_IMAGE_BYTES) {
 		throw new ImageGenerationError(
@@ -92,6 +133,8 @@ export async function drawImage(
 	return {
 		kind: "images",
 		text: orderLabel(order, locale),
+		use: order.use,
+		caption: order.description,
 		images: [
 			{
 				data: image.data,

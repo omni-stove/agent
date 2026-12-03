@@ -373,6 +373,23 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		SELECT 1, 'ja'
 		WHERE EXISTS (SELECT 1 FROM requests) OR EXISTS (SELECT 1 FROM exchanges)`,
 	],
+	[
+		"ALTER TABLE image_requests ADD COLUMN image_references TEXT NOT NULL DEFAULT '[]'",
+		`CREATE TABLE thread_images (
+			id INTEGER PRIMARY KEY,
+			name TEXT NOT NULL,
+			mime_type TEXT NOT NULL CHECK (mime_type <> ''),
+			size INTEGER,
+			url TEXT NOT NULL,
+			file_id TEXT NOT NULL,
+			message_id TEXT,
+			image_use TEXT CHECK (image_use <> ''),
+			caption TEXT,
+			at INTEGER NOT NULL,
+			UNIQUE (url, file_id),
+			CHECK (url <> '' OR file_id <> '')
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -419,8 +436,10 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
  *   agent, and when it was received.
  * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose and the
- *   description, each NULL until known, the shape asked for, who asked, the chat message ID of its card, and the
+ *   description, each NULL until known, the shape asked for, the reference images (JSON), who asked, the chat message ID of its card, and the
  *   status (see `ImageRequestStatus`).
+ * - `thread_images`: the images posted to the thread that a drawing may refer to, by its users or by `generate_image`
+ *   (which then has its use and description) — where the file is read again from, and when it was posted.
  * - `thread_locale`: the language the thread's cards and notices are shown in (`ja` / `en`), at most one row; none
  *   until it is decided.
  *

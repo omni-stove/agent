@@ -6,6 +6,7 @@ import {
 	type ImageRequest,
 } from "../../images/generators";
 import { ImageRequestStore } from "../../images/store";
+import { ThreadImageStore } from "../../images/thread-images";
 import { alice, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ToolContext } from "../../types";
@@ -15,14 +16,24 @@ import { generateImageTool } from "./generate-image";
 const context = { user: alice, locale: "ja" } as ToolContext;
 const english = { user: alice, locale: "en" } as ToolContext;
 
-function setup(generate: ImageGenerator["generate"]) {
+function setup(
+	generate: ImageGenerator["generate"],
+	references?: ImageGenerator["references"],
+) {
 	const requests: ImageRequest[] = [];
+	const run = threadDatabase();
 	const store = new ImageRequestStore(
-		threadDatabase(),
+		run,
 		() => 1000,
 		() => "ja",
 	);
+	const images = new ThreadImageStore(run, () => 1000);
+	images.add(
+		[{ name: "k.png", mimeType: "image/png", size: 1, url: "", fileId: "F1" }],
+		{ use: "character", caption: "銀髪の騎士" },
+	);
 	const generator: ImageGenerator = {
+		...(references === undefined ? {} : { references }),
 		generate: async (request) => {
 			requests.push(request);
 			return generate(request);
@@ -33,9 +44,14 @@ function setup(generate: ImageGenerator["generate"]) {
 		requests: store,
 		toEnglish: async (text) =>
 			text === "銀髪の騎士" ? "a silver-haired knight" : text,
+		images,
+		loadReference: async () => ({
+			data: new Uint8Array([7]),
+			mimeType: "image/png",
+		}),
 		newId: () => "0123456789abcdef",
 	});
-	return { tool, requests, store };
+	return { tool, requests, store, images };
 }
 
 const image =
@@ -54,6 +70,10 @@ describe("generate_image の定義", () => {
 					generators: {},
 					toEnglish: async (text) => text,
 					requests: { create: () => ({}) as never },
+					images: { find: () => null },
+					loadReference: async () => {
+						throw new Error("not used");
+					},
 				}),
 			)
 			.definitions();
@@ -108,6 +128,8 @@ describe("generate_image", () => {
 				{
 					kind: "images",
 					text: "三面図",
+					use: "character",
+					caption: "銀髪の騎士",
 					images: [
 						{
 							data: new TextEncoder().encode("art"),
@@ -288,6 +310,10 @@ describe("generate_image", () => {
 			generators: {},
 			toEnglish: async (text) => text,
 			requests: { create: () => ({}) as never },
+			images: { find: () => null },
+			loadReference: async () => {
+				throw new Error("not used");
+			},
 		});
 		await expect(none.run({}, english)).rejects.toThrow(
 			new ToolError(
@@ -313,6 +339,87 @@ describe("generate_image", () => {
 			failed.tool.run({ use: "general", description: "x" }, english),
 		).rejects.toThrow(
 			"Could not generate the illustration. Try again in a little while",
+		);
+	});
+});
+
+describe("generate_image の参照画像", () => {
+	const subject = [{ image: 1, role: "subject" as const }];
+	const edit = [{ image: 1, role: "edit" as const }];
+
+	it("参照画像とその使い方を、目的の構図と一緒にモデルへ渡す", async () => {
+		const t = setup(image(), { max: 4 });
+		await t.tool.run(
+			{ purpose: "turnaround", description: "a knight", references: subject },
+			context,
+		);
+		expect(t.requests).toMatchObject([
+			{
+				aspect: "landscape",
+				references: [{ data: new Uint8Array([7]), mimeType: "image/png" }],
+			},
+		]);
+		expect(t.requests[0].prompt).toMatch(
+			/^Reference images, in order:\n1\. the subject[\s\S]*Character turnaround sheet[\s\S]*a knight$/,
+		);
+	});
+
+	it("修正は目的を聞かず、元の用途のモデルで、構図を付けず元の形のまま描く", async () => {
+		const t = setup(image(), { max: 4 });
+		expect(
+			await t.tool.run(
+				{ description: "shorter hair", references: edit },
+				context,
+			),
+		).toMatchObject({ status: "drawn", use: "character" });
+		expect(t.requests[0].aspect).toBeNull();
+		expect(t.requests[0].prompt).not.toContain("standing art");
+	});
+
+	it("直す内容の無い修正は、Slack でもフォームを出さずに聞く", async () => {
+		const t = setup(image(), { max: 4 });
+		expect(await t.tool.run({ references: edit }, context)).toMatchObject({
+			status: "needs_description",
+		});
+	});
+
+	it("英語のスレッドでは、参照画像を断る理由を英語で返す", async () => {
+		await expect(
+			setup(image()).tool.run(
+				{ purpose: "standing", description: "x", references: subject },
+				english,
+			),
+		).rejects.toThrow(
+			"The model that draws the standing art can't use reference images",
+		);
+	});
+
+	it("内容を待つ間も参照画像を残す", async () => {
+		const t = setup(image(), { max: 4 });
+		await t.tool.run({ use: "character", references: subject }, context);
+		expect(t.store.find(1)?.references).toEqual(subject);
+	});
+
+	it("参照画像を使えないモデル、多すぎる枚数、スレッドに無い画像は、描かずに断る", async () => {
+		const run = (
+			support: ImageGenerator["references"],
+			references: { image: number; role: "subject" | "edit" }[],
+		) =>
+			setup(image(), support).tool.run(
+				{ purpose: "standing", description: "x", references },
+				context,
+			);
+		await expect(run(undefined, subject)).rejects.toThrow(
+			"参照画像を使えません",
+		);
+		await expect(run({ max: 1 }, [...subject, ...subject])).rejects.toThrow(
+			"1 枚まで",
+		);
+		await expect(run({ max: 1, roles: ["edit"] }, subject)).rejects.toThrow(
+			ToolError,
+		);
+		await expect(run({ max: 4 }, [{ image: 9, role: "edit" }])).rejects.toThrow(
+			"9 番の画像はこのスレッドにありません",
 		);
 	});
 });

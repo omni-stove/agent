@@ -16,7 +16,16 @@ import {
 	type ImageAspect,
 	type ImageUse,
 } from "../../images/purposes";
+import {
+	checkReferences,
+	type ImageReference,
+	ImageReferenceError,
+	isEdit,
+	MAX_REFERENCES,
+	REFERENCE_ROLES,
+} from "../../images/references";
 import type { ImageRequestStore } from "../../images/store";
+import type { ThreadImageStore } from "../../images/thread-images";
 import type {
 	ConversationTool,
 	GeneratedImagesPost,
@@ -32,12 +41,14 @@ export interface GenerateImageInput {
 	/** What to draw, in the posts' language. */
 	description?: string;
 	aspect?: ImageAspect;
+	/** Images of the thread to draw from, by their numbers in `<images>`. */
+	references?: ImageReference[];
 }
 
 /**
  * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
- * requester fills in the rest, or `needs_description` with what the model does `next` where the platform has no
- * form to fill the description in. `posts` go to the thread; the model sees the rest.
+ * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, or where the
+ * platform has no form to fill the description in. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
 	| { status: "drawn"; use: ImageUse; posts: [GeneratedImagesPost] }
@@ -56,6 +67,9 @@ export interface GenerateImageDeps {
 	requests: Pick<ImageRequestStore, "create">;
 	/** Returns a description in English (`translateDescription`). */
 	toEnglish: DrawImageDeps["toEnglish"];
+	/** The thread's images, which references name. */
+	images: Pick<ThreadImageStore, "find">;
+	loadReference: DrawImageDeps["loadReference"];
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -64,11 +78,12 @@ export interface GenerateImageDeps {
  * Builds the conversation tool `generate_image`, which draws one image of a use of `IMAGE_USES` with the model the
  * deployment set for that use, and posts it to the thread.
  *
- * When the call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
+ * An edit of an image of the thread needs its description alone, and is drawn for the use that image was drawn for
+ * unless the call says otherwise. When a call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
  * once ({@link drawImage}). Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
- * @throws ToolError (from `run`) when the use, or every use, has no model set up, or the service refuses or fails.
+ * @throws ToolError (from `run`) when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
  */
 export function generateImageTool(
 	deps: GenerateImageDeps,
@@ -101,13 +116,58 @@ export function generateImageTool(
 					enum: IMAGE_ASPECTS,
 					description: "The shape the user asked for.",
 				},
+				references: {
+					type: "array",
+					maxItems: MAX_REFERENCES,
+					description:
+						"The images in <images> to draw from, when the posts ask to use or change one.",
+					items: {
+						type: "object",
+						properties: {
+							image: {
+								type: "integer",
+								description: "Its number in <images>.",
+							},
+							role: {
+								type: "string",
+								enum: REFERENCE_ROLES,
+								description:
+									"edit: change this image. subject: draw the same character or object anew. style: take its art style. composition: take its layout and pose.",
+							},
+						},
+						required: ["image", "role"],
+						additionalProperties: false,
+					},
+				},
 			},
 			additionalProperties: false,
 		},
 		async run(input, context) {
+			const references = input.references ?? [];
+			const sources = references.map(({ image }) => {
+				const source = deps.images.find(image);
+				if (source === null) {
+					throw new ToolError(
+						imageWords(context.locale).references.notFound(image),
+					);
+				}
+				return source;
+			});
+			const edit = isEdit(references);
 			const purposeTarget =
 				input.purpose === undefined ? null : findTarget(input.purpose);
-			const use = input.use ?? purposeTarget?.use ?? null;
+			const edited = sources.find(
+				(_, index) => references[index]?.role === "edit",
+			);
+			const use =
+				input.use ??
+				purposeTarget?.use ??
+				(edit
+					? (edited?.use ??
+						(deps.generators.general === undefined
+							? (IMAGE_USE_NAMES.find((name) => deps.generators[name]) ?? null)
+							: "general"))
+					: null);
 			const purpose =
 				use !== null && findPurpose(use, input.purpose ?? null) !== null
 					? (input.purpose ?? null)
@@ -125,23 +185,39 @@ export function generateImageTool(
 			}
 			const description = input.description?.trim() || null;
 			const aspect = input.aspect ?? null;
-			if (description === null && !opensModals(context.user.platform)) {
+			if (use !== null && generator !== undefined) {
+				try {
+					checkReferences(
+						generator,
+						references,
+						orderLabel({ use, purpose }, context.locale),
+						context.locale,
+					);
+				} catch (error) {
+					throw asToolError(error);
+				}
+			}
+			if (
+				description === null &&
+				(edit || !opensModals(context.user.platform))
+			) {
 				return {
 					status: "needs_description",
-					next: "Ask in one short question what to draw, and nothing else. Call generate_image again with the answer.",
+					next: "Ask in one short question what to draw or change, and nothing else. Call generate_image again with the answer.",
 				};
 			}
 			if (
 				use === null ||
 				generator === undefined ||
 				description === null ||
-				(purpose === null && hasPurposes(use))
+				(purpose === null && hasPurposes(use) && !edit)
 			) {
 				const request = deps.requests.create({
 					use,
 					purpose,
 					description,
 					aspect,
+					references,
 					requestedBy: context.user,
 				});
 				return {
@@ -155,10 +231,12 @@ export function generateImageTool(
 				purpose,
 				description,
 				aspect,
+				references,
 			};
 			const drawDeps: DrawImageDeps = {
 				generator,
 				toEnglish: deps.toEnglish,
+				loadReference: deps.loadReference,
 				...(deps.newId === undefined ? {} : { newId: deps.newId }),
 			};
 			try {
@@ -169,7 +247,7 @@ export function generateImageTool(
 				};
 			} catch (error) {
 				if (!(error instanceof ImageGenerationError)) {
-					throw error;
+					throw asToolError(error);
 				}
 				console.error("generate_image", error);
 				throw new ToolError(
@@ -182,6 +260,12 @@ export function generateImageTool(
 			}
 		},
 	};
+}
+
+function asToolError(error: unknown): unknown {
+	return error instanceof ImageReferenceError
+		? new ToolError(error.message)
+		: error;
 }
 
 /** What the thread is told, in its `locale`, when drawing an image labelled `label` failed with `error`. */

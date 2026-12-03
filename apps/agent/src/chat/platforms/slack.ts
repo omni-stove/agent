@@ -87,6 +87,11 @@ export const slackPlatform: ChatPlatform = {
 		return `slack:${channelId}:`;
 	},
 
+	uploadedFiles(sent) {
+		const raw = sent.raw as { uploadedFileIds?: string[] } | undefined;
+		return (raw?.uploadedFileIds ?? []).map((fileId) => ({ url: "", fileId }));
+	},
+
 	fileDownloader(env, locale) {
 		return new SlackFileDownloader({
 			token: env.SLACK_BOT_TOKEN ?? "",

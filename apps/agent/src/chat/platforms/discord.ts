@@ -123,7 +123,18 @@ export const discordPlatform: ChatPlatform = {
 		return `discord:${guildId}:${channelId}`;
 	},
 
-	fileDownloader(_env, locale) {
-		return new DiscordFileDownloader({ locale });
+	uploadedFiles(sent) {
+		const raw = sent.raw as { attachments?: { url: string }[] } | undefined;
+		return (raw?.attachments ?? []).map(({ url }) => ({
+			url,
+			messageId: sent.id,
+		}));
+	},
+
+	fileDownloader(env, locale) {
+		return new DiscordFileDownloader({
+			token: env.DISCORD_BOT_TOKEN ?? "",
+			locale,
+		});
 	},
 };

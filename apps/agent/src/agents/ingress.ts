@@ -392,6 +392,8 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberBookingCard(bookingId, messageId) as Promise<void>,
 			rememberImageCard: (requestId: number, messageId: string) =>
 				thread.rememberImageCard(requestId, messageId) as Promise<void>,
+			rememberImages: (files, drawn) =>
+				thread.rememberImages(files, drawn) as Promise<void>,
 			imageRequest: (requestId: number) =>
 				thread.imageRequest(requestId) as Promise<ImageForm | null>,
 			chooseImagePurpose: (

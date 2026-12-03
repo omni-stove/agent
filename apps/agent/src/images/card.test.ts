@@ -15,6 +15,7 @@ function request(
 		use: "character",
 		description: null,
 		aspect: null,
+		references: [],
 		purpose: null,
 		status: "awaiting_details",
 		requestedBy: alice,

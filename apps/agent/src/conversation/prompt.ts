@@ -1,5 +1,6 @@
 import { isRequester } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
+import type { ThreadImage } from "../images/thread-images";
 import type {
 	ChatUser,
 	DecisionRecord,
@@ -18,7 +19,7 @@ import { clipHistoryText, type HistoryEntry } from "./history";
  */
 export const SYSTEM_PROMPT = `You are "agent", an assistant in a team chat thread. You act only through the tools offered in this turn.
 
-Each turn gives you <thread_state>, <history> (already answered; act on an ask there that the new posts continue), <posts> (answer them as a whole) and, when files are attached, <files>. Read a file marked "shown below" as part of the posts; for one marked "not read", give its reason when asked. When a later turn needs a file no longer shown, ask the user to post it again.
+Each turn gives you <thread_state>, <history> (already answered; act on an ask there that the new posts continue), <posts> (answer them as a whole) and, when files are attached, <files>. Read a file marked "shown below" as part of the posts; for one marked "not read", give its reason when asked. When a later turn needs a file no longer shown, ask the user to post it again; generate_image alone takes any image in <images>, shown or not.
 
 Which tool:
 - A reply to an item of open_questions goes to answer_question, and to an item of open_decisions to answer_decision. When both lists are non-empty and the reply does not say which item it answers, ask which.
@@ -87,6 +88,8 @@ export function turnMessage(input: {
 	history?: readonly HistoryEntry[];
 	files?: readonly ThreadFile[];
 	unread?: readonly (string | null)[];
+	/** The thread's images, shown as `<images>` by their numbers when not empty. */
+	images?: readonly ThreadImage[];
 	posts: readonly string[];
 	now?: number;
 }): string {
@@ -127,9 +130,15 @@ export function turnMessage(input: {
 		files.length === 0
 			? ""
 			: `\n<files>\n${files.map((file, index) => fileItem(file, index, input.unread?.[index])).join("\n")}\n</files>`;
-	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>${attached}`;
+	const images = input.images ?? [];
+	const drawable =
+		images.length === 0
+			? ""
+			: `\n<images>\n${images.map((image) => imageItem(image, files)).join("\n")}\n</images>`;
+	return `<thread_state>\n${JSON.stringify(state, null, 2)}\n</thread_state>\n${earlier}<posts>\n${posts.join("\n")}\n</posts>${attached}${drawable}`;
 }
 
+const MAX_CAPTION_LENGTH = 200;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -153,6 +162,23 @@ function fileItem(
 				? " - shown below"
 				: ` - not read: ${unread}`;
 	return `${index + 1}. ${file.name} (${type}, ${size})${status}`;
+}
+
+function imageItem(image: ThreadImage, files: readonly ThreadFile[]): string {
+	const number = files.findIndex(({ url }) => url === image.file.url) + 1;
+	const origin =
+		image.caption !== null
+			? `drawn by generate_image: ${clipCaption(image.caption)}`
+			: number > 0
+				? `file ${number} of <files>`
+				: "posted earlier by a user";
+	return `${image.id}. ${image.file.name} (${origin})`;
+}
+
+function clipCaption(caption: string): string {
+	return caption.length > MAX_CAPTION_LENGTH
+		? `${caption.slice(0, MAX_CAPTION_LENGTH)}…`
+		: caption;
 }
 
 function historyItem(entry: HistoryEntry): string {

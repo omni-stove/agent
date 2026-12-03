@@ -51,6 +51,17 @@ interface ImageWords {
 	noModel: (use: string | null) => string;
 	/** Why the order `label` (`orderLabel`), whose details are complete, cannot be drawn. */
 	noModelFor: (label: string) => string;
+	/** On the card of a request with `count` reference images. */
+	referenceCount: (count: number) => string;
+	references: {
+		/** The model drawing the order `label` takes no reference images. */
+		unsupported: (label: string) => string;
+		tooMany: (label: string, max: number) => string;
+		/** The model takes them only to edit or to follow the composition. */
+		repaintOnly: (label: string) => string;
+		/** Number `image` of the thread's images does not exist. */
+		notFound: (image: number) => string;
+	};
 	refused: (label: string) => string;
 	failed: (label: string) => string;
 }
@@ -130,6 +141,17 @@ export const imageWords = dictionary<ImageWords>({
 			`${use === null ? "" : `${use}の`}画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
 		noModelFor: (label) =>
 			`${label}を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください`,
+		referenceCount: (count) => `参照画像 ${count} 枚`,
+		references: {
+			unsupported: (label) =>
+				`${label}を描くモデルは参照画像を使えません。管理者に IMAGE_MODELS で参照画像用のモデル（<用途>+ref）の設定を頼んでください`,
+			tooMany: (label, max) =>
+				`${label}を描くモデルが使える参照画像は ${max} 枚までです`,
+			repaintOnly: (label) =>
+				`${label}を描くモデルは、参照画像の修正と構図の参照にしか使えません。管理者に IMAGE_MODELS で参照画像用のモデル（<用途>+ref）の設定を頼んでください`,
+			notFound: (image) =>
+				`${image} 番の画像はこのスレッドにありません。参照する画像をもう一度投稿してください`,
+		},
 		refused: (label) =>
 			`${label}の生成を画像生成サービスに断られました。内容を変えて頼んでください`,
 		failed: (label) =>
@@ -198,6 +220,18 @@ export const imageWords = dictionary<ImageWords>({
 			`No model is set up to draw ${use === null ? "images" : `${noun(use)} images`}. Ask an admin to set IMAGE_MODELS`,
 		noModelFor: (label) =>
 			`No model is set up to draw the ${noun(label)}. Ask an admin to set IMAGE_MODELS`,
+		referenceCount: (count) =>
+			`${count} reference ${count === 1 ? "image" : "images"}`,
+		references: {
+			unsupported: (label) =>
+				`The model that draws the ${noun(label)} can't use reference images. Ask an admin to set a model for them (<use>+ref) in IMAGE_MODELS`,
+			tooMany: (label, max) =>
+				`The model that draws the ${noun(label)} can use up to ${max} reference ${max === 1 ? "image" : "images"}`,
+			repaintOnly: (label) =>
+				`The model that draws the ${noun(label)} can use a reference image only to edit it or to follow its composition. Ask an admin to set a model for reference images (<use>+ref) in IMAGE_MODELS`,
+			notFound: (image) =>
+				`This thread has no image ${image}. Post the image to refer to again`,
+		},
 		refused: (label) =>
 			`The image service refused to generate the ${noun(label)}. Change what to draw and ask again`,
 		failed: (label) =>
