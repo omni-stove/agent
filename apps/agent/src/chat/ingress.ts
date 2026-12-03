@@ -659,6 +659,13 @@ export class ChatIngress {
 				event.raw,
 				UPLOAD_FIELD,
 			) ?? [];
+		const uploadRole = parseRole(event.values[UPLOAD_ROLE_FIELD]);
+		if (files.length > 0 && uploadRole === null) {
+			return {
+				action: "errors",
+				errors: { [UPLOAD_ROLE_FIELD]: refusals.noUploadRole },
+			};
+		}
 		const outcome = await thread.chooseImagePurpose(
 			metadata.requestId,
 			{
@@ -666,14 +673,9 @@ export class ChatIngress {
 				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
 				...(references === undefined ? {} : { references }),
-				...(files.length === 0
+				...(uploadRole === null || files.length === 0
 					? {}
-					: {
-							uploads: {
-								files,
-								role: parseRole(event.values[UPLOAD_ROLE_FIELD]) ?? "subject",
-							},
-						}),
+					: { uploads: { files, role: uploadRole } }),
 			},
 			{ platform: location.channel.platform, userId: event.user.userId },
 		);

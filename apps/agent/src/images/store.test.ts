@@ -47,6 +47,26 @@ describe("ImageRequestStore", () => {
 		expect(store.find(1)?.cardMessageId).toBe("M1");
 	});
 
+	it("廃止した役割の参照画像は、使い方を選び直せる画像として残す", () => {
+		const { store } = setup();
+		const { id } = store.create({
+			use: "character",
+			purpose: null,
+			description: "猫",
+			aspect: null,
+			references: [
+				{ image: 1, role: "style" as never },
+				{ image: 2, role: "subject" },
+			],
+			offeredImages: [3],
+			requestedBy: alice,
+		});
+		expect(store.find(id)).toMatchObject({
+			references: [{ image: 2, role: "subject" }],
+			offeredImages: [1, 3],
+		});
+	});
+
 	it("用途も説明も分からない依頼は、どの用途でも選べ、説明が入るまで描かない", () => {
 		const { store } = setup();
 		const { id } = store.create({

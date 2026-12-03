@@ -48,6 +48,8 @@ interface ImageWords {
 		notRequesterRedraw: string;
 		purposeOfOtherUse: string;
 		noDescription: string;
+		/** Files were added in the form without saying how to use them. */
+		noUploadRole: string;
 		stillDrawing: (minutes: number) => string;
 		cannotRedraw: string;
 		/** The platform has no modal to fill in the details in. */
@@ -134,7 +136,8 @@ export const imageWords = dictionary<ImageWords>({
 			submit: "描く",
 			purpose: "目的",
 			description: "何を描くか",
-			descriptionPlaceholder: "例: 銀髪の騎士。青いマントで、落ち着いた表情",
+			descriptionPlaceholder:
+				"例: 銀髪の騎士。青いマントで、落ち着いた表情。水彩風",
 			aspect: "形",
 			autoAspect: "おまかせ（目的に合わせる）",
 			reference: (name, caption) =>
@@ -142,7 +145,6 @@ export const imageWords = dictionary<ImageWords>({
 			roles: {
 				edit: "この画像を修正する",
 				subject: "同じ被写体を描く",
-				style: "画風を使う",
 				composition: "構図を使う",
 			},
 			unused: "使わない",
@@ -158,6 +160,7 @@ export const imageWords = dictionary<ImageWords>({
 			notRequesterRedraw: "描き直せるのは画像を頼んだ人だけです",
 			purposeOfOtherUse: "この用途にはない目的です",
 			noDescription: "何を描くかを入力してください",
+			noUploadRole: "追加した画像の使い方を選んでください",
 			stillDrawing: (minutes) =>
 				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
 			cannotRedraw: "この画像は描き直せません",
@@ -230,7 +233,7 @@ export const imageWords = dictionary<ImageWords>({
 			purpose: "Purpose",
 			description: "What to draw",
 			descriptionPlaceholder:
-				"e.g. A silver-haired knight in a blue cloak, with a calm expression",
+				"e.g. A silver-haired knight in a blue cloak, with a calm expression, in watercolor",
 			aspect: "Shape",
 			autoAspect: "Auto (fit the purpose)",
 			reference: (name, caption) =>
@@ -238,7 +241,6 @@ export const imageWords = dictionary<ImageWords>({
 			roles: {
 				edit: "Edit this image",
 				subject: "Draw the same subject",
-				style: "Use its art style",
 				composition: "Use its composition",
 			},
 			unused: "Don't use",
@@ -256,6 +258,7 @@ export const imageWords = dictionary<ImageWords>({
 				"Only the person who asked for the image can redraw it",
 			purposeOfOtherUse: "That purpose is not available for this kind of image",
 			noDescription: "Enter what to draw",
+			noUploadRole: "Choose how to use the added images",
 			stillDrawing: (minutes) =>
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
 			cannotRedraw: "This image cannot be redrawn",

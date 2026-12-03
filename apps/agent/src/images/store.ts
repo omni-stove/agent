@@ -8,7 +8,11 @@ import {
 	type ImageUse,
 	isImageUse,
 } from "./purposes";
-import type { ImageReference, ReferenceRole } from "./references";
+import {
+	type ImageReference,
+	REFERENCE_ROLES,
+	type ReferenceRole,
+} from "./references";
 
 /**
  * Where an image request of the thread stands, as its card shows it.
@@ -312,14 +316,23 @@ function toRecord(row: Row | undefined): ImageRequestRecord {
 	if (use !== null && !isImageUse(use)) {
 		throw new Error(`image_requests has an unknown use: ${use}`);
 	}
+	const stored = JSON.parse(String(row.image_references)) as ImageReference[];
+	// Requests recorded before the role `style` was removed may still hold it.
+	const references = stored.filter(({ role }) =>
+		REFERENCE_ROLES.includes(role),
+	);
+	const dropped = stored.filter((reference) => !references.includes(reference));
 	return {
 		id: Number(row.id),
 		use,
 		description: row.description === null ? null : String(row.description),
 		aspect: row.aspect === null ? null : (String(row.aspect) as ImageAspect),
 		purpose: row.purpose === null ? null : String(row.purpose),
-		references: JSON.parse(String(row.image_references)) as ImageReference[],
-		offeredImages: JSON.parse(String(row.offered_images)) as number[],
+		references,
+		offeredImages: [
+			...dropped.map(({ image }) => image),
+			...(JSON.parse(String(row.offered_images)) as number[]),
+		],
 		status: String(row.status) as ImageRequestStatus,
 		requestedBy: {
 			platform: String(row.requested_by_platform) as Platform,
