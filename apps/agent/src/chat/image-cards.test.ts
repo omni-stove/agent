@@ -434,6 +434,41 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		expect(t.current().status).toBe("awaiting_details");
 	});
 
+	it("モーダルで足した画像の使い方が選ばれていなければ、理由を出して描かない", async () => {
+		const t = setup(awaiting(alice), { background: true });
+		const submit = (role: string, files: object[]) =>
+			t.ingress.submitImagePurpose({
+				privateMetadata: JSON.stringify({
+					threadId: slackThread,
+					requestId: 1,
+				}),
+				values: { purpose: "standing", reference_upload_role: role },
+				user: { userId: "U1" },
+				raw: {
+					view: {
+						state: {
+							values: { reference_upload: { reference_upload: { files } } },
+						},
+					},
+				},
+			});
+		const file = {
+			id: "F1",
+			name: "a.png",
+			mimetype: "image/png",
+			size: 1,
+			url_private: "https://files.slack.com/a.png",
+		};
+		expect(await submit("", [file])).toEqual({
+			action: "errors",
+			errors: {
+				reference_upload_role: "追加した画像の使い方を選んでください",
+			},
+		});
+		expect(t.current().status).toBe("awaiting_details");
+		expect(await submit("", [])).toBeUndefined();
+	});
+
 	it("モーダルの選択が通らなければ、モーダルに理由を出して描かない", async () => {
 		const t = setup(awaiting(alice), { background: true });
 		const response = await t.ingress.submitImagePurpose({

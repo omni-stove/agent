@@ -38,7 +38,7 @@ function setup(max: number) {
 		purpose: null,
 		description: "騎士",
 		aspect: null,
-		references: [{ image: 1, role: "style" }],
+		references: [{ image: 1, role: "composition" }],
 		offeredImages: [2],
 		requestedBy: alice,
 	});
@@ -70,10 +70,18 @@ it("貼られた画像は、拾われた役割か「使わない」を選んだ�
 		upload: form.acceptsReferences,
 	});
 	expect(children.slice(3)).toMatchObject([
-		{ id: "reference:1", label: "参照画像: a.png", initialOption: "style" },
+		{
+			id: "reference:1",
+			label: "参照画像: a.png",
+			initialOption: "composition",
+		},
 		{ id: "reference:2", initialOption: "unused" },
 		{ id: "reference_upload", optional: true },
-		{ id: "reference_upload_role", initialOption: "subject" },
+		{
+			id: "reference_upload_role",
+			optional: true,
+			initialOption: undefined,
+		},
 	]);
 });
 
@@ -124,7 +132,7 @@ it("頼んでいない人の追加は断り、スレッドの画像にも、依�
 	const { session, store, images } = setup(3);
 	const details = {
 		choice: "standing",
-		references: [{ image: 9, role: "style" as const }],
+		references: [{ image: 9, role: "composition" as const }],
 		uploads: { files: [file("c.png")], role: "subject" as const },
 	};
 	expect(session.chooseImagePurpose(1, details, bob).kind).toBe("rejected");

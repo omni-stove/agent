@@ -218,6 +218,7 @@ describe("generate_image", () => {
 		const discord = {
 			user: { platform: "discord", userId: "D1" },
 			locale: "ja",
+			files: [] as ToolContext["files"],
 		} as ToolContext;
 		expect(await t.tool.run({ use: "character" }, discord)).toMatchObject({
 			status: "needs_description",
@@ -472,5 +473,64 @@ describe("generate_image の、まだ貼られていない参照画像", () => {
 		const t = setup(image());
 		await expect(t.tool.run(input, context)).rejects.toThrow(ToolError);
 		expect(t.store.find(1)).toBeNull();
+	});
+});
+
+describe("generate_image の、使い方の決まっていない投稿の画像", () => {
+	const input = { purpose: "standing", description: "x" };
+	const posted = {
+		name: "p.png",
+		mimeType: "image/png",
+		size: 1,
+		url: "https://files.slack.com/p.png",
+	};
+	function post(references?: ImageGenerator["references"]) {
+		const t = setup(image(), references);
+		t.images.add([posted]);
+		return t;
+	}
+	const withFile = { ...context, files: [posted] };
+
+	it("内容が揃っていても描かず、フォームで使い方を聞く", async () => {
+		const t = post({ max: 2 });
+		expect(await t.tool.run(input, withFile)).toMatchObject({
+			status: "awaiting_details",
+		});
+		expect(t.store.find(1)).toMatchObject({ offeredImages: [2] });
+		expect(t.requests).toEqual([]);
+	});
+
+	it("フォームの無いチャットや修正では、スレッドで聞く", async () => {
+		const t = post({ max: 2 });
+		expect(
+			await t.tool.run(input, {
+				...withFile,
+				user: { platform: "discord", userId: "D1" },
+			}),
+		).toMatchObject({ status: "needs_roles" });
+		expect(
+			await t.tool.run(
+				{ description: "x", references: [{ image: 1, role: "edit" }] },
+				withFile,
+			),
+		).toMatchObject({ status: "needs_roles" });
+		expect(t.requests).toEqual([]);
+	});
+
+	it("使い方が全部決まっていれば、すぐ描く", async () => {
+		const t = post({ max: 2 });
+		const output = await t.tool.run(
+			{ ...input, references: [{ image: 2, role: "subject" }] },
+			withFile,
+		);
+		expect(output.status).toBe("drawn");
+		expect(output).not.toHaveProperty("next");
+	});
+
+	it("参照画像を使えないモデルなら描き、使わなかったと伝えさせる", async () => {
+		expect(await post().tool.run(input, withFile)).toMatchObject({
+			status: "drawn",
+			next: expect.stringContaining("not used"),
+		});
 	});
 });

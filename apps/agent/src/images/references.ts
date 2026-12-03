@@ -4,15 +4,14 @@ import { imageWords } from "./messages";
 
 /**
  * How a reference image is used: `edit` changes that very image, `subject` draws the same character or object,
- * `style` draws in its art style, `composition` follows its layout and pose.
+ * `composition` follows its layout and pose. An art style is given in the description instead.
  */
-export type ReferenceRole = "edit" | "subject" | "style" | "composition";
+export type ReferenceRole = "edit" | "subject" | "composition";
 
 /** Every {@link ReferenceRole}, in the order `generate_image`'s schema lists them. */
 export const REFERENCE_ROLES: readonly ReferenceRole[] = [
 	"edit",
 	"subject",
-	"style",
 	"composition",
 ];
 
@@ -57,7 +56,6 @@ const ROLE_PROMPTS: Record<ReferenceRole, string> = {
 	edit: "the image to edit. Change only what the description says and keep everything else as it is.",
 	subject:
 		"the subject. Draw the same character or object, with the same features, colors and details.",
-	style: "the art style only. Draw in this style, not its contents.",
 	composition: "the composition only. Follow its layout and poses.",
 };
 

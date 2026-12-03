@@ -50,16 +50,25 @@ export interface GenerateImageInput {
 /**
  * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
  * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, or where the
- * platform has no form to fill the description in, or `needs_reference` where its form takes no files. `posts` go to the thread; the model sees the rest.
+ * platform has no form to fill the description in, `needs_reference` where its form takes no files, or `needs_roles` where no form can ask how the posts' images are
+ * used. `drawn` has `next` when the posts' images could not be used. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
-	| { status: "drawn"; use: ImageUse; posts: [GeneratedImagesPost] }
+	| {
+			status: "drawn";
+			use: ImageUse;
+			posts: [GeneratedImagesPost];
+			next?: string;
+	  }
 	| {
 			status: "awaiting_details";
 			use: ImageUse | null;
 			posts: [ImageRequestPost];
 	  }
-	| { status: "needs_description" | "needs_reference"; next: string };
+	| {
+			status: "needs_description" | "needs_reference" | "needs_roles";
+			next: string;
+	  };
 
 /** What {@link generateImageTool} works with. */
 export interface GenerateImageDeps {
@@ -82,7 +91,8 @@ export interface GenerateImageDeps {
  *
  * An edit of an image of the thread needs its description alone, and is drawn for the use that image was drawn for
  * unless the call says otherwise. When a call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
- * once ({@link drawImage}), unless an image to draw from is still to be given. Otherwise the request is recorded in the thread and its card asks the requester for the
+ * once ({@link drawImage}), unless an image to draw from is still to be given, or the posts' own images include one
+ * that is not in `references` and the use's model takes references. Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
  * @throws ToolError (from `run`) when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
@@ -111,7 +121,7 @@ export function generateImageTool(
 				description: {
 					type: "string",
 					description:
-						"What to draw, in the posts' language, with every detail the thread gives. Leave out when the thread says no more than the use or purpose.",
+						"What to draw, in the posts' language, with every detail the thread gives, the art style included. Leave out when the thread says no more than the use or purpose.",
 				},
 				aspect: {
 					type: "string",
@@ -122,7 +132,7 @@ export function generateImageTool(
 					type: "array",
 					maxItems: MAX_REFERENCES,
 					description:
-						"The images in <images> to draw from, when the posts ask to use or change one.",
+						"The images in <images> to draw from, when the posts ask to use or change one. None is taken for its art style alone: leave such an image out, and tell the user to give the style in words.",
 					items: {
 						type: "object",
 						properties: {
@@ -134,7 +144,7 @@ export function generateImageTool(
 								type: "string",
 								enum: REFERENCE_ROLES,
 								description:
-									"edit: change this image. subject: draw the same character or object anew. style: take its art style. composition: take its layout and pose.",
+									"edit: change this image. subject: draw the same character or object anew. composition: take its layout and pose.",
 							},
 						},
 						required: ["image", "role"],
@@ -214,6 +224,11 @@ export function generateImageTool(
 					throw asToolError(error);
 				}
 			}
+			const unassigned = deps.images
+				.idsOf(context.files)
+				.filter((id) => !references.some(({ image }) => image === id));
+			const undecided =
+				unassigned.length > 0 && generator?.references !== undefined;
 			if (
 				description === null &&
 				(edit || !opensModals(context.user.platform))
@@ -223,11 +238,18 @@ export function generateImageTool(
 					next: "Ask in one short question what to draw or change, and nothing else. Call generate_image again with the answer.",
 				};
 			}
+			if (undecided && (edit || !opensModals(context.user.platform))) {
+				return {
+					status: "needs_roles",
+					next: `Ask in one short question how to use the posted images ${unassigned.join(", ")} of <images>: the same subject, the composition, or not at all; an art style has to be given in words. Call generate_image again only once the user has answered.`,
+				};
+			}
 			if (
 				use === null ||
 				generator === undefined ||
 				description === null ||
 				wantsReference ||
+				undecided ||
 				(purpose === null && hasPurposes(use) && !edit)
 			) {
 				const request = deps.requests.create({
@@ -236,9 +258,7 @@ export function generateImageTool(
 					description,
 					aspect,
 					references,
-					offeredImages: deps.images
-						.idsOf(context.files)
-						.filter((id) => !references.some(({ image }) => image === id)),
+					offeredImages: unassigned,
 					requestedBy: context.user,
 				});
 				return {
@@ -265,6 +285,11 @@ export function generateImageTool(
 					status: "drawn",
 					use,
 					posts: [await drawImage(drawDeps, order, context.locale)],
+					...(unassigned.length === 0
+						? {}
+						: {
+								next: "Tell the user in one short sentence that the posted images were not used, as the model that drew this takes no reference images.",
+							}),
 				};
 			} catch (error) {
 				if (!(error instanceof ImageGenerationError)) {

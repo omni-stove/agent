@@ -285,7 +285,8 @@ export function purposeModal(
 						Select({
 							id: UPLOAD_ROLE_FIELD,
 							label: words.modal.uploadRole,
-							initialOption: "subject",
+							// Slack would otherwise ask for a role even when no file is added.
+							optional: true,
 							options: roleOptions(FORM_ROLES, locale),
 						}),
 					]
