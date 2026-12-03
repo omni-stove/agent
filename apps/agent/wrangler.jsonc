@@ -11,7 +11,9 @@
 	"alias": {
 		"discord.js": "./src/chat/platforms/discord-js-stub.ts",
 		"express": "./src/chat/platforms/express-stub.ts",
-		"@microsoft/signalr": "./src/chat/platforms/signalr-stub.ts"
+		"@microsoft/signalr": "./src/chat/platforms/signalr-stub.ts",
+		// Its browser build, which the bundler picks, is the global FormData, without the getHeaders the Slack client calls.
+		"form-data": "./src/chat/platforms/slack-form-data.ts"
 	},
 	// ThreadAgent and ChatSdkStateAgent need no binding or migration: they run as the ingress Agent's sub-agents
 	// (facets), which share its namespace and only have to be exported from the entry. DiscordGateway is a plain
