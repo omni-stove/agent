@@ -29,7 +29,7 @@ export function withFileInputs<Block extends ViewBlock>(
 			element: {
 				type: "file_input",
 				action_id: block.block_id,
-				filetypes: ["png", "jpg", "jpeg", "webp"],
+				// Slack's list of extensions has no webp, so the types are checked on submit alone.
 				max_files: MAX_REFERENCES,
 			},
 		};

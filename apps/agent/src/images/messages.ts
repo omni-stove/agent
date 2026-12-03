@@ -52,6 +52,10 @@ interface ImageWords {
 		cannotRedraw: string;
 		/** The platform has no modal to fill in the details in. */
 		noModal: string;
+		/** Opening the form failed; `code` is the platform's. */
+		modalFailed: (code: string) => string;
+		/** The form opened, without its file input; `code` is the platform's. */
+		uploadUnavailable: (code: string) => string;
 		/** The modal's shape is not one of {@link ImageAspect}. */
 		unknownAspect: string;
 	};
@@ -158,6 +162,10 @@ export const imageWords = dictionary<ImageWords>({
 				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
 			cannotRedraw: "この画像は描き直せません",
 			noModal: "このチャットでは内容を決める画面を開けません",
+			modalFailed: (code) =>
+				`内容を決める画面を開けませんでした（${code}）。もう一度押してください`,
+			uploadUnavailable: (code) =>
+				`画像を追加する欄を出せませんでした（${code}）。参照する画像はスレッドに投稿してください`,
 			unknownAspect: "選べない形です",
 		},
 		noModel: (use) =>
@@ -252,6 +260,10 @@ export const imageWords = dictionary<ImageWords>({
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
 			cannotRedraw: "This image cannot be redrawn",
 			noModal: "This chat can't open the form to fill in the details",
+			modalFailed: (code) =>
+				`Could not open the form (${code}). Press the button again`,
+			uploadUnavailable: (code) =>
+				`Could not show the field to add images (${code}). Post the images to refer to in the thread`,
 			unknownAspect: "That shape can't be chosen",
 		},
 		noModel: (use) =>

@@ -44,7 +44,7 @@ function awaiting(
  */
 function setup(
 	request: ImageRequestRecord,
-	options: { background?: boolean } = {},
+	options: { background?: boolean; acceptsReferences?: boolean } = {},
 ) {
 	const log: unknown[] = [];
 	let current = request;
@@ -57,7 +57,7 @@ function setup(
 			request: current,
 			uses: ["character"],
 			images: [],
-			acceptsReferences: false,
+			acceptsReferences: options.acceptsReferences ?? false,
 		}),
 		chooseImagePurpose: (
 			_requestId: number,
@@ -231,6 +231,43 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 			purposeModal(awaiting(alice), slackThread, ["character"], "ja"),
 		]);
 		expect(p.told).toEqual([]);
+	});
+
+	it.each([
+		[
+			"ファイル欄だけ拒まれたら、欄なしで開き",
+			1,
+			1,
+			"画像を追加する欄を出せませんでした（invalid_arguments）",
+		],
+		[
+			"欄なしでも開けなければ",
+			2,
+			0,
+			"内容を決める画面を開けませんでした（invalid_arguments）",
+		],
+	])("%s、押した人に理由を伝える", async (_, failures, opened, reason) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const t = setup(awaiting(alice), { acceptsReferences: true });
+		const p = press("slack", "U1", "image:open", {
+			kind: "open",
+			requestId: 1,
+		});
+		let left = failures;
+		await t.ingress.action({
+			...p.event,
+			openModal: async (modal: unknown) => {
+				if (left-- > 0) {
+					throw Object.assign(new Error("x"), {
+						data: { error: "invalid_arguments" },
+					});
+				}
+				p.modals.push(modal);
+			},
+		} as typeof p.event);
+		expect(p.modals).toHaveLength(opened);
+		expect(JSON.stringify(p.modals)).not.toContain("reference_upload");
+		expect(p.told).toEqual([expect.stringContaining(reason)]);
 	});
 
 	it("頼んでいない人が押したら、その人にだけ断る", async () => {
