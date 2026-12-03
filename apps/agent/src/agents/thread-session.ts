@@ -80,18 +80,23 @@ import {
 } from "../images/generators";
 import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
-import type { ImageUse } from "../images/purposes";
+import { findTarget, type ImageUse } from "../images/purposes";
 import {
+	checkReferences,
 	ImageReferenceError,
+	MAX_REFERENCES,
 	REFERENCE_TYPES,
 	type ReferenceImage,
+	type ReferenceRole,
 } from "../images/references";
 import {
 	type ChoosePurposeOutcome,
+	type FormImage,
 	type ImageDetails,
 	type ImageForm,
 	type ImageRequestRecord,
 	ImageRequestStore,
+	purposeRefusal,
 } from "../images/store";
 import { ThreadImageStore } from "../images/thread-images";
 import { translateDescription } from "../images/translate";
@@ -671,27 +676,105 @@ export class ThreadSession {
 	/** Returns image request `requestId` and the uses its form offers, or `null` when the thread has none of that ID. */
 	imageRequest(requestId: number): ImageForm | null {
 		const request = this.#imageRequests.find(requestId);
-		return request === null
-			? null
-			: {
-					request,
-					uses:
-						request.use === null
-							? (Object.keys(this.#imageGenerators()) as ImageUse[])
-							: [request.use],
-				};
+		if (request === null) {
+			return null;
+		}
+		const generators = this.#imageGenerators();
+		const uses =
+			request.use === null
+				? (Object.keys(generators) as ImageUse[])
+				: [request.use];
+		const acceptsReferences = uses.some(
+			(use) => generators[use]?.references !== undefined,
+		);
+		const listed: { image: number; role: ReferenceRole | null }[] = [
+			...request.references,
+			...(acceptsReferences
+				? request.offeredImages.map((image) => ({ image, role: null }))
+				: []),
+		];
+		const images = listed.flatMap(({ image, role }): FormImage[] => {
+			const found = this.#threadImages.find(image);
+			return found === null
+				? []
+				: [{ id: image, name: found.file.name, caption: found.caption, role }];
+		});
+		return {
+			request,
+			uses,
+			images: images.slice(0, MAX_REFERENCES),
+			acceptsReferences,
+		};
 	}
 
 	/**
 	 * Completes image request `requestId` with `details`, filled in by `user` on its card or in its modal (see
-	 * `ImageRequestStore.choose`). Draw it next with {@link drawImageRequest}.
+	 * `ImageRequestStore.choose`). Files added there become images of the thread, and are used after the references
+	 * picked. Draw it next with {@link drawImageRequest}.
+	 *
+	 * @returns Also rejected, with nothing recorded, when the model of the use picked cannot use the references.
 	 */
 	chooseImagePurpose(
 		requestId: number,
 		details: ImageDetails,
 		user: ChatUser,
 	): ChoosePurposeOutcome {
-		return this.#imageRequests.choose(requestId, details, user);
+		const request = this.#imageRequests.find(requestId);
+		const locale = this.locale();
+		const target = findTarget(details.choice);
+		if (
+			request === null ||
+			target === null ||
+			purposeRefusal(request, user, locale) !== null
+		) {
+			return this.#imageRequests.choose(requestId, details, user);
+		}
+		const files = details.uploads?.files ?? [];
+		const role = details.uploads?.role ?? "subject";
+		const unsupported = files.find(
+			({ mimeType }) =>
+				mimeType === null || !REFERENCE_TYPES.includes(mimeType),
+		);
+		if (unsupported !== undefined) {
+			return {
+				kind: "rejected",
+				reason: imageWords(locale).references.unsupportedFile(unsupported.name),
+				field: "references",
+			};
+		}
+		const picked = (details.references ?? request.references).filter(
+			({ image }) =>
+				request.offeredImages.includes(image) ||
+				request.references.some((reference) => reference.image === image),
+		);
+		const generator = this.#imageGenerators()[target.use];
+		if (generator !== undefined) {
+			try {
+				checkReferences(
+					generator,
+					[...picked, ...files.map(() => ({ image: 0, role }))],
+					orderLabel(target, locale),
+					locale,
+				);
+			} catch (error) {
+				if (error instanceof ImageReferenceError) {
+					return {
+						kind: "rejected",
+						reason: error.message,
+						field: "references",
+					};
+				}
+				throw error;
+			}
+		}
+		const added = this.#threadImages
+			.add(files)
+			.map((image) => ({ image, role }));
+		return this.#imageRequests.choose(
+			requestId,
+			{ ...details, references: [...picked, ...added] },
+			user,
+		);
 	}
 
 	/**

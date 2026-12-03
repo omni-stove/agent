@@ -95,6 +95,11 @@ export interface ChatPlatform {
 		sent: SentMessage,
 	): Pick<ThreadFile, "url" | "fileId" | "messageId">[];
 	/**
+	 * Returns the files picked in the file input `fieldId` of a submitted modal, whose raw payload is `raw`. Left out
+	 * where modals take no files (`uploadsInModals`).
+	 */
+	modalFiles?(raw: unknown, fieldId: string): ThreadFile[];
+	/**
 	 * Returns why the files of the platform's posts cannot be read, in `locale`, for the user, when
 	 * {@link fileDownloader} returns `null`. Without it, the user is told only that the file cannot be read from
 	 * this chat.

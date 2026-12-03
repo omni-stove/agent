@@ -32,11 +32,13 @@ export class ThreadImageStore {
 	 * the rest, are skipped.
 	 *
 	 * @param drawn What `generate_image` drew; left out for files a user posted.
+	 * @returns The numbers of the files that can be a reference, in their order, those already recorded included.
 	 */
 	add(
 		files: readonly ThreadFile[],
 		drawn?: { use: ImageUse; caption: string },
-	): void {
+	): number[] {
+		const ids: number[] = [];
 		for (const file of files) {
 			if (file.mimeType === null || !REFERENCE_TYPES.includes(file.mimeType)) {
 				continue;
@@ -54,7 +56,26 @@ export class ThreadImageStore {
 				drawn?.caption ?? null,
 				this.#now(),
 			);
+			const id = this.#idOf(file);
+			if (id !== null) {
+				ids.push(id);
+			}
 		}
+		return ids;
+	}
+
+	/** Returns the numbers of those of `files` that are recorded, in their order. */
+	idsOf(files: readonly ThreadFile[]): number[] {
+		return files.flatMap((file) => this.#idOf(file) ?? []);
+	}
+
+	#idOf(file: ThreadFile): number | null {
+		const [row] = this.#run(
+			"SELECT id FROM thread_images WHERE url = ? AND file_id = ?",
+			file.url,
+			file.fileId ?? "",
+		);
+		return row === undefined ? null : Number(row.id);
 	}
 
 	find(id: number): ThreadImage | null {

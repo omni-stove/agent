@@ -21,7 +21,13 @@ import {
 	type ImageUse,
 	targetsOf,
 } from "./purposes";
-import type { ImageRequestRecord } from "./store";
+import {
+	FORM_ROLES,
+	type ImageReference,
+	REFERENCE_ROLES,
+	type ReferenceRole,
+} from "./references";
+import type { FormImage, ImageRequestRecord } from "./store";
 
 /**
  * Every action ID on an image request's card starts with this, so the action handler can tell its buttons apart
@@ -40,6 +46,18 @@ export const DESCRIPTION_FIELD = "description";
 
 /** The ID of the modal's select of shapes; read its value with {@link parseAspectField}. */
 export const ASPECT_FIELD = "aspect";
+
+/** The ID of the modal's file input, which the Slack adapter puts in place of the text input of this ID. */
+export const UPLOAD_FIELD = "reference_upload";
+
+/** The ID of the modal's select of the role of the files in {@link UPLOAD_FIELD}; read it with {@link parseRole}. */
+export const UPLOAD_ROLE_FIELD = "reference_upload_role";
+
+const REFERENCE_FIELD_PREFIX = "reference:";
+const UNUSED = "unused";
+// Slack rejects a longer label of an input.
+const LABEL_MAX_LENGTH = 2000;
+const CAPTION_MAX_LENGTH = 100;
 
 // The limit of a Slack text input, which also rejects a longer initial value.
 const DESCRIPTION_MAX_LENGTH = 3000;
@@ -169,6 +187,11 @@ export function opensModals(platform: Platform): boolean {
 	return platform !== "discord";
 }
 
+/** Whether the modals of `platform` take files. */
+export function uploadsInModals(platform: Platform): boolean {
+	return platform === "slack";
+}
+
 /**
  * Builds the modal in which the requester fills in `request`: the purpose, what to draw and the shape, each
  * starting as what the thread said, and the shape otherwise as the purpose's own. Its private metadata carries the
@@ -176,12 +199,17 @@ export function opensModals(platform: Platform): boolean {
  *
  * @param uses The uses to choose from: the request's own, or every use that can be drawn while it has none.
  * @param locale The thread's language, which the modal's own words are in.
+ * @param references The images listed, each starting in its role, and whether files can be added (`upload`).
  */
 export function purposeModal(
 	request: ImageRequestRecord,
 	threadId: string,
 	uses: readonly ImageUse[],
 	locale: Locale,
+	references: { images: readonly FormImage[]; upload: boolean } = {
+		images: [],
+		upload: false,
+	},
 ): ModalElement {
 	const words = imageWords(locale);
 	const options = choices(uses, request.use === null, locale);
@@ -230,8 +258,71 @@ export function purposeModal(
 					),
 				],
 			}),
+			...references.images.map(({ id, name, caption, role }) =>
+				Select({
+					id: `${REFERENCE_FIELD_PREFIX}${id}`,
+					label: words.modal
+						.reference(name, caption?.slice(0, CAPTION_MAX_LENGTH) ?? null)
+						.slice(0, LABEL_MAX_LENGTH),
+					initialOption: role ?? UNUSED,
+					options: [
+						...roleOptions(
+							role === "edit" ? REFERENCE_ROLES : FORM_ROLES,
+							locale,
+						),
+						SelectOption({ label: words.modal.unused, value: UNUSED }),
+					],
+				}),
+			),
+			...(references.upload
+				? [
+						TextInput({
+							id: UPLOAD_FIELD,
+							label: words.modal.upload,
+							placeholder: words.modal.uploadHint,
+							optional: true,
+						}),
+						Select({
+							id: UPLOAD_ROLE_FIELD,
+							label: words.modal.uploadRole,
+							initialOption: "subject",
+							options: roleOptions(FORM_ROLES, locale),
+						}),
+					]
+				: []),
 		],
 	});
+}
+
+function roleOptions(roles: readonly ReferenceRole[], locale: Locale) {
+	const words = imageWords(locale).modal.roles;
+	return roles.map((role) => SelectOption({ label: words[role], value: role }));
+}
+
+/** Reads a role picked in a submitted {@link purposeModal}; `null` when the value is none. */
+export function parseRole(value: string | undefined): ReferenceRole | null {
+	return REFERENCE_ROLES.find((role) => role === value) ?? null;
+}
+
+/**
+ * Reads the references picked of the images a submitted {@link purposeModal} listed.
+ *
+ * @returns Those used, in the order listed; `undefined` when it listed none.
+ */
+export function parseReferenceFields(
+	values: Readonly<Record<string, string>>,
+): ImageReference[] | undefined {
+	const fields = Object.entries(values).filter(([id]) =>
+		id.startsWith(REFERENCE_FIELD_PREFIX),
+	);
+	return fields.length === 0
+		? undefined
+		: fields.flatMap(([id, value]) => {
+				const role = parseRole(value);
+				return role === null
+					? []
+					: [{ image: Number(id.slice(REFERENCE_FIELD_PREFIX.length)), role }];
+			});
 }
 
 /**
