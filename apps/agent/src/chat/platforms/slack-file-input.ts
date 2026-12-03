@@ -36,23 +36,67 @@ export function withFileInputs<Block extends ViewBlock>(
 	});
 }
 
-/** The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs. */
-// The SDK's modals have no file input and their conversion to blocks is not exported, so the view is changed on its way out.
+/**
+ * Thrown by {@link FileInputSlackAdapter.openModal} when the modal opened, but without its file inputs; `cause` is why.
+ */
+export class FileInputError extends Error {
+	override readonly name = "FileInputError";
+}
+
+/** What {@link FileInputSlackAdapter} calls the Web API with, as far as it uses it. */
+type OpenOptions = Parameters<SlackAdapter["_client"]["views"]["open"]>[0];
+
+/**
+ * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs. The modal opens without
+ * them, and is then updated to have them.
+ */
+// The SDK's modals have no file input and their conversion to blocks is not exported, so the view is changed on its
+// way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the view it opens.
 export class FileInputSlackAdapter extends SlackAdapter {
-	/** @param fieldIds The IDs of the text inputs shown as file inputs; see {@link withFileInputs}. */
-	constructor(config: SlackAdapterConfig, fieldIds: readonly string[]) {
+	/**
+	 * @param fields `files` are the IDs of the text inputs shown as file inputs (see {@link withFileInputs}), and `with`
+	 *   those of the inputs shown only together with them.
+	 */
+	constructor(
+		config: SlackAdapterConfig,
+		fields: { files: readonly string[]; with: readonly string[] },
+	) {
 		super({ ...config, logger: new ConsoleLogger("info").child("slack") });
-		const views = this._client.views;
-		const open = views.open;
-		Object.assign(views, {
-			open: (options: Parameters<typeof open>[0]) =>
-				open({
+		const client = this._client;
+		// A trigger ID is good for one call, so a retry would only replace the first failure with exchanged_trigger_id.
+		const once: typeof client = Object.create(client, {
+			retryConfig: { value: { retries: 0 } },
+		});
+		const later = [...fields.files, ...fields.with];
+		Object.assign(client.views, {
+			open: async (options: OpenOptions) => {
+				const { view } = options;
+				const blocks = view.blocks.filter(
+					({ block_id }) => block_id === undefined || !later.includes(block_id),
+				);
+				const opened = (await once.apiCall("views.open", {
 					...options,
-					view: {
-						...options.view,
-						blocks: withFileInputs(options.view.blocks, fieldIds),
-					},
-				}),
+					view: { ...view, blocks },
+				})) as Awaited<ReturnType<typeof client.views.open>>;
+				const viewId = opened.view?.id;
+				if (blocks.length < view.blocks.length && viewId !== undefined) {
+					try {
+						await once.apiCall("views.update", {
+							token: options.token,
+							view_id: viewId,
+							view: {
+								...view,
+								blocks: withFileInputs(view.blocks, fields.files),
+							},
+						});
+					} catch (cause) {
+						throw new FileInputError("the file inputs could not be shown", {
+							cause,
+						});
+					}
+				}
+				return opened;
+			},
 		});
 	}
 }

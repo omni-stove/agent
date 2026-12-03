@@ -13,6 +13,7 @@ import type {
 	ThreadPost,
 } from "../types";
 import { ChatIngress, type ThreadHandle, type ThreadPoster } from "./ingress";
+import { FileInputError } from "./platforms/slack-file-input";
 
 const slackThread = "slack:C0DEV:1700000000.000100";
 const discordThread = "discord:G1:C1:T1";
@@ -235,40 +236,40 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 
 	it.each([
 		[
-			"ファイル欄だけ拒まれたら、欄なしで開き",
-			1,
-			1,
-			"画像を追加する欄を出せませんでした（invalid_arguments）",
+			"開けなければ",
+			Object.assign(new Error("x"), { data: { error: "trigger_expired" } }),
+			"内容を決める画面を開けませんでした（trigger_expired）",
 		],
 		[
-			"欄なしでも開けなければ",
-			2,
-			0,
-			"内容を決める画面を開けませんでした（invalid_arguments）",
+			"通信が失敗したら",
+			Object.assign(new Error("x"), {
+				code: "slack_webapi_http_error",
+				statusCode: 500,
+			}),
+			"内容を決める画面を開けませんでした（slack_webapi_http_error 500）",
 		],
-	])("%s、押した人に理由を伝える", async (_, failures, opened, reason) => {
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		const t = setup(awaiting(alice), { acceptsReferences: true });
-		const p = press("slack", "U1", "image:open", {
-			kind: "open",
-			requestId: 1,
-		});
-		let left = failures;
-		await t.ingress.action({
-			...p.event,
-			openModal: async (modal: unknown) => {
-				if (left-- > 0) {
-					throw Object.assign(new Error("x"), {
-						data: { error: "invalid_arguments" },
-					});
-				}
-				p.modals.push(modal);
-			},
-		} as typeof p.event);
-		expect(p.modals).toHaveLength(opened);
-		expect(JSON.stringify(p.modals)).not.toContain("reference_upload");
-		expect(p.told).toEqual([expect.stringContaining(reason)]);
-	});
+		[
+			"ファイル欄だけ出せなければ",
+			new FileInputError("x", {
+				cause: { data: { error: "invalid_arguments" } },
+			}),
+			"画像を追加する欄を出せませんでした（invalid_arguments）",
+		],
+	])(
+		"モーダルを%s、押した人に理由を伝え、開き直さない",
+		async (_, error, reason) => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const t = setup(awaiting(alice), { acceptsReferences: true });
+			const p = press("slack", "U1", "image:open", {
+				kind: "open",
+				requestId: 1,
+			});
+			const openModal = vi.fn().mockRejectedValue(error);
+			await t.ingress.action({ ...p.event, openModal } as typeof p.event);
+			expect(openModal).toHaveBeenCalledTimes(1);
+			expect(p.told).toEqual([expect.stringContaining(reason)]);
+		},
+	);
 
 	it("頼んでいない人が押したら、その人にだけ断る", async () => {
 		const t = setup(awaiting(alice));
