@@ -1125,6 +1125,9 @@ export interface ImageRequestPost {
 export interface GeneratedImagesPost {
 	kind: "images";
 	text: string;
+	/** What was drawn, by which the thread remembers the images (`ThreadSession.rememberImages`). */
+	use: ImageUse;
+	caption: string;
 	/** `data` is each image's bytes, and `filename` the name it is uploaded as. */
 	images: { data: Uint8Array; filename: string; mimeType: string }[];
 }
@@ -1434,8 +1437,15 @@ export interface ThreadFile {
 	mimeType: string | null;
 	/** In bytes; `null` when the platform gave none. */
 	size: number | null;
-	/** Where the bytes are: Slack's `url_private` (behind the bot token), Discord's CDN URL of the attachment. */
+	/**
+	 * Where the bytes are: Slack's `url_private` (behind the bot token), Discord's CDN URL of the attachment. Empty
+	 * for a Slack file known by `fileId` alone.
+	 */
 	url: string;
+	/** Slack's file ID, for a file the agent uploaded. */
+	fileId?: string;
+	/** The ID of the post the file is on, by which Discord's expired URL is renewed. */
+	messageId?: string;
 }
 
 /** What a conversation tool sees of the turn that called it. */

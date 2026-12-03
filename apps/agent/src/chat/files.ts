@@ -64,7 +64,7 @@ export interface DownloadOptions {
 
 /**
  * Downloads a file attached to a Slack post ({@link ThreadFile}) with the bot token, when a tool needs its bytes.
- * Nothing is kept: the caller hands the bytes on and drops them.
+ * The URL of a file known by its ID alone is asked of `files.info`. Nothing is kept: the caller hands the bytes on and drops them.
  *
  * Needs the Bot scope `files:read`.
  */
@@ -95,7 +95,7 @@ export class SlackFileDownloader {
 	 * @returns The bytes, the file's name and its MIME type (without parameters).
 	 * @throws {ThreadFileError} When the file cannot be downloaded or is not taken; see {@link ThreadFileErrorKind}.
 	 */
-	download(
+	async download(
 		file: ThreadFile,
 		options: DownloadOptions,
 	): Promise<DownloadedFile> {
@@ -109,26 +109,56 @@ export class SlackFileDownloader {
 				words,
 				forbidden: words.slackForbidden,
 			},
-			file,
+			file.url === "" && file.fileId !== undefined
+				? { ...file, url: await this.#urlOf(file.name, file.fileId) }
+				: file,
 			options,
 		);
+	}
+
+	async #urlOf(name: string, fileId: string): Promise<string> {
+		try {
+			const response = await this.#fetch(
+				`https://slack.com/api/files.info?${new URLSearchParams({ file: fileId })}`,
+				{ headers: { Authorization: `Bearer ${this.#token}` } },
+			);
+			const body = (await response.json()) as {
+				error?: string;
+				file?: { url_private?: string };
+			};
+			if (body.file?.url_private !== undefined) {
+				return body.file.url_private;
+			}
+			throw new Error(`files.info: ${body.error ?? response.status}`);
+		} catch (error) {
+			console.error("asking Slack for a file's URL failed", error);
+			throw unavailable("Slack", name, threadFileWords(this.#locale()), error);
+		}
 	}
 }
 
 /**
  * Downloads a file attached to a Discord post ({@link ThreadFile}) from Discord's CDN, when a tool needs its bytes.
- * The attachment's URL is signed by Discord, so no token is sent. Nothing is kept: the caller hands the bytes on and
+ * The attachment's URL is signed by Discord, so no token is sent with it; once it expired, the post is read with the
+ * bot token for a new one. Nothing is kept: the caller hands the bytes on and
  * drops them.
  */
 export class DiscordFileDownloader {
+	readonly #token: string;
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
 
 	/**
-	 * @param deps `fetch` defaults to the global one, tests pass a fake. `locale` is the thread's language, which
-	 *   the reasons it throws are in.
+	 * @param deps `token` is the bot token (`DISCORD_BOT_TOKEN`), without which expired URLs are not renewed.
+	 *   `fetch` defaults to the global one, tests pass a fake. `locale` is the thread's language, which the reasons it
+	 *   throws are in.
 	 */
-	constructor(deps: { fetch?: typeof fetch; locale: LocaleSource }) {
+	constructor(deps: {
+		token?: string;
+		fetch?: typeof fetch;
+		locale: LocaleSource;
+	}) {
+		this.#token = deps.token ?? "";
 		this.#fetch = deps.fetch ?? ((input, init) => fetch(input, init));
 		this.#locale = deps.locale;
 	}
@@ -141,7 +171,48 @@ export class DiscordFileDownloader {
 	 * @returns The bytes, the file's name and its MIME type (without parameters).
 	 * @throws {ThreadFileError} When the file cannot be downloaded or is not taken; see {@link ThreadFileErrorKind}.
 	 */
-	download(
+	async download(
+		file: ThreadFile,
+		options: DownloadOptions,
+	): Promise<DownloadedFile> {
+		try {
+			return await this.#download(file, options);
+		} catch (error) {
+			if (!(error instanceof ThreadFileError) || error.kind !== "forbidden") {
+				throw error;
+			}
+			const url = await this.#renewedUrl(file);
+			if (url === null) {
+				throw error;
+			}
+			return this.#download({ ...file, url }, options);
+		}
+	}
+
+	/** Returns the attachment's URL as its post has it now, or `null` when the post cannot be read. */
+	async #renewedUrl(file: ThreadFile): Promise<string | null> {
+		const path = /^\/attachments\/(\d+)\/(\d+)\//.exec(
+			fileUrl(file.url, DISCORD_FILES_HOSTS)?.pathname ?? "",
+		);
+		if (path === null || file.messageId === undefined || this.#token === "") {
+			return null;
+		}
+		try {
+			const response = await this.#fetch(
+				`https://discord.com/api/v10/channels/${path[1]}/messages/${encodeURIComponent(file.messageId)}`,
+				{ headers: { Authorization: `Bot ${this.#token}` } },
+			);
+			const body = (await response.json()) as {
+				attachments?: { id: string; url: string }[];
+			};
+			return body.attachments?.find(({ id }) => id === path[2])?.url ?? null;
+		} catch (error) {
+			console.error("renewing a Discord file's URL failed", error);
+			return null;
+		}
+	}
+
+	#download(
 		file: ThreadFile,
 		options: DownloadOptions,
 	): Promise<DownloadedFile> {

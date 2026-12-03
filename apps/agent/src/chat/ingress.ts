@@ -32,6 +32,7 @@ import {
 	purposeModal,
 } from "../images/card";
 import { imageWords } from "../images/messages";
+import type { ImageUse } from "../images/purposes";
 import {
 	type ChoosePurposeOutcome,
 	type ImageDetails,
@@ -64,6 +65,7 @@ import type { ThreadNotices } from "../runs/reconcile";
 import type {
 	ChatUser,
 	Env,
+	GeneratedImagesPost,
 	IssueThreadLink,
 	Platform,
 	ThreadFile,
@@ -113,6 +115,10 @@ export interface ThreadHandle {
 	rememberHandoverCard(handoverId: number, messageId: string): unknown;
 	rememberBookingCard(bookingId: string, messageId: string): unknown;
 	rememberImageCard(requestId: number, messageId: string): unknown;
+	rememberImages(
+		files: readonly ThreadFile[],
+		drawn: { use: ImageUse; caption: string },
+	): unknown;
 	imageRequest(requestId: number): ImageForm | null | Promise<ImageForm | null>;
 	chooseImagePurpose(
 		requestId: number,
@@ -225,6 +231,12 @@ export interface ChatAttachment {
 	url?: string;
 }
 
+/** A posted message: its ID, and the platform's own answer where the adapter gives it. */
+export interface SentMessage {
+	id: string;
+	raw?: unknown;
+}
+
 /**
  * Posts to and edits a thread outside of a chat event, and opens a DM: the Chat SDK adapter's `postMessage`,
  * `editMessage` and `openDM`.
@@ -236,7 +248,7 @@ export interface ThreadPoster {
 	postMessage(
 		threadId: string,
 		message: { markdown: string; files?: FileAttachment[] } | CardElement,
-	): Promise<{ id: string }>;
+	): Promise<SentMessage>;
 	editMessage(
 		threadId: string,
 		messageId: string,
@@ -781,16 +793,54 @@ export class ChatIngress {
 					await thread.rememberImageCard(post.request.id, sent.id);
 					break;
 				}
-				case "images":
-					await poster.postMessage(threadId, {
+				case "images": {
+					const sent = await poster.postMessage(threadId, {
 						markdown: post.text,
 						files: post.images.map((image) => ({
 							...image,
 							data: Uint8Array.from(image.data).buffer,
 						})),
 					});
+					await this.#rememberImages(threadId, thread, post, sent);
 					break;
+				}
 			}
+		}
+	}
+
+	/** Has the thread remember the posted images of `post`; a failure costs only later references to them. */
+	async #rememberImages(
+		threadId: string,
+		thread: ThreadHandle,
+		post: GeneratedImagesPost,
+		sent: SentMessage,
+	): Promise<void> {
+		try {
+			const uploaded = platformOfThread(threadId)?.uploadedFiles(sent) ?? [];
+			const files = post.images.flatMap((image, index): ThreadFile[] => {
+				const where = uploaded[index];
+				return where === undefined
+					? []
+					: [
+							{
+								name: image.filename,
+								mimeType: image.mimeType,
+								size: image.data.byteLength,
+								...where,
+							},
+						];
+			});
+			if (files.length > 0) {
+				await thread.rememberImages(files, {
+					use: post.use,
+					caption: post.caption,
+				});
+			}
+		} catch (error) {
+			console.warn(
+				`could not remember the images posted in ${threadId}`,
+				error,
+			);
 		}
 	}
 
@@ -1253,6 +1303,7 @@ function threadFiles(post: ChatMessage): ThreadFile[] {
 						? attachment.size
 						: null,
 				url: attachment.url,
+				messageId: post.id,
 			},
 		];
 	});

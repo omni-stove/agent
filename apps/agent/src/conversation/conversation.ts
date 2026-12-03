@@ -11,6 +11,7 @@ import {
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { Locale, LocaleSource } from "../i18n/locale";
+import type { ThreadImage } from "../images/thread-images";
 import {
 	type AnswerQuestion,
 	answerQuestionTool,
@@ -473,7 +474,10 @@ export interface ConversationDeps {
 	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`).
 	 * Without it `generate_image` is not offered.
 	 */
-	images?: GenerateImageDeps;
+	images?: GenerateImageDeps & {
+		/** The thread's images that a drawing may refer to, shown to the model. */
+		recent?: readonly ThreadImage[];
+	};
 	/**
 	 * The tool groups the deployment turned off (`DISABLED_TOOLS`, read by `parseDisabledTools`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
@@ -838,6 +842,9 @@ export class Conversation {
 				unavailable,
 				history: turn.history ?? [],
 				files: context.files,
+				images: tools.some(({ name }) => name === "generate_image")
+					? (deps.images?.recent ?? [])
+					: [],
 				unread: read?.unread,
 				posts,
 				now: today,

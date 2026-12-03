@@ -284,6 +284,7 @@ describe("ChatIngress につないだとき", () => {
 			rememberHandoverCard: () => undefined,
 			rememberBookingCard: () => undefined,
 			rememberImageCard: () => undefined,
+			rememberImages: () => undefined,
 			imageRequest: () => null,
 			chooseImagePurpose: () => ({ kind: "rejected", reason: "not used" }),
 			retryImageRequest: () => ({ kind: "rejected", reason: "" }),

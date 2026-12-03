@@ -163,6 +163,7 @@ const idleThread: ThreadHandle = {
 	rememberHandoverCard: () => undefined,
 	rememberBookingCard: () => undefined,
 	rememberImageCard: () => undefined,
+	rememberImages: () => undefined,
 	imageRequest: () => null,
 	chooseImagePurpose: () => ({ kind: "rejected", reason: "not used" }),
 	retryImageRequest: () => ({ kind: "rejected", reason: "" }),
@@ -472,12 +473,14 @@ describe("ChatIngress", () => {
 				mimeType: "image/jpeg",
 				size: 2048,
 				url: "https://files.slack.com/files-pri/T1-F1/receipt.jpg",
+				messageId: receipt.id,
 			},
 			{
 				name: "file",
 				mimeType: null,
 				size: null,
 				url: "https://files.slack.com/files-pri/T1-F2/x",
+				messageId: expect.any(String),
 			},
 		]);
 		expect(t.turns[1]).not.toHaveProperty("files");
@@ -867,9 +870,11 @@ describe("ChatIngress", () => {
 			post?: ThreadPost;
 		}) {
 			const posted: unknown[] = [];
+			const remembered: unknown[] = [];
 			const ingress = new ChatIngress({
 				threads: async () => ({
 					...idleThread,
+					rememberImages: (...args: unknown[]) => remembered.push(args),
 					receiveGitHubEvent: async () => [
 						options.post ?? { kind: "screenshots", text, images },
 					],
@@ -877,7 +882,10 @@ describe("ChatIngress", () => {
 				poster: () => ({
 					postMessage: async (_, message) => {
 						posted.push(message);
-						return { id: "1700000100.000001" };
+						return {
+							id: "1700000100.000001",
+							raw: { uploadedFileIds: ["F1"] },
+						};
 					},
 					editMessage: async () => undefined,
 					openDM: async (userId) => `slack:D${userId}:`,
@@ -906,7 +914,7 @@ describe("ChatIngress", () => {
 							},
 						}),
 			});
-			return { ingress, posted };
+			return { ingress, posted, remembered };
 		}
 
 		const decoded = (data: ArrayBuffer) => new TextDecoder().decode(data);
@@ -943,6 +951,8 @@ describe("ChatIngress", () => {
 				post: {
 					kind: "images",
 					text: "立ち絵",
+					use: "general",
+					caption: "a cat",
 					images: [
 						{
 							data: new TextEncoder().encode("art"),
@@ -962,6 +972,20 @@ describe("ChatIngress", () => {
 				message.files.map((file) => ({ ...file, data: decoded(file.data) })),
 			).toEqual([
 				{ data: "art", filename: "character-abc.png", mimeType: "image/png" },
+			]);
+			expect(t.remembered).toEqual([
+				[
+					[
+						{
+							name: "character-abc.png",
+							mimeType: "image/png",
+							size: 3,
+							url: "",
+							fileId: "F1",
+						},
+					],
+					{ use: "general", caption: "a cat" },
+				],
 			]);
 		});
 

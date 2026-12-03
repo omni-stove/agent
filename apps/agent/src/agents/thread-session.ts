@@ -22,6 +22,7 @@ import {
 	repoForChannel,
 } from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
+import { ThreadFileError } from "../chat/files";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { SlackActionTokens } from "../chat-search/action-tokens";
 import { chatSearchFor } from "../chat-search/searchers";
@@ -81,12 +82,18 @@ import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
 import type { ImageUse } from "../images/purposes";
 import {
+	ImageReferenceError,
+	REFERENCE_TYPES,
+	type ReferenceImage,
+} from "../images/references";
+import {
 	type ChoosePurposeOutcome,
 	type ImageDetails,
 	type ImageForm,
 	type ImageRequestRecord,
 	ImageRequestStore,
 } from "../images/store";
+import { ThreadImageStore } from "../images/thread-images";
 import { translateDescription } from "../images/translate";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
@@ -143,6 +150,7 @@ import type {
 	RepoName,
 	RequestEventLog,
 	RequestRecord,
+	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
 	UsageLedger,
@@ -154,6 +162,9 @@ import type { SqlRun } from "./thread-schema";
 
 // Enough for the ask that a short follow-up continues, without resending a long thread on every turn.
 const HISTORY_LENGTH = 20;
+
+// Enough to go back over a drawing and its revisions without the list outgrowing the turn.
+const LISTED_IMAGES = 20;
 
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {
@@ -300,6 +311,7 @@ export class ThreadSession {
 	readonly #previews: PreviewStore;
 	readonly #slackActionTokens: SlackActionTokens;
 	readonly #imageRequests: ImageRequestStore;
+	readonly #threadImages: ThreadImageStore;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -319,6 +331,7 @@ export class ThreadSession {
 		this.#history = new ThreadHistory(deps.run, deps.now);
 		this.#previews = new PreviewStore(deps.run, deps.now);
 		this.#slackActionTokens = new SlackActionTokens(deps.run, deps.now);
+		this.#threadImages = new ThreadImageStore(deps.run, deps.now);
 		this.#imageRequests = new ImageRequestStore(
 			deps.run,
 			deps.now,
@@ -378,6 +391,7 @@ export class ThreadSession {
 		const channels = this.#deps.channels ?? bundledChannelResolver();
 		let answered: AnswerOutcome | null = null;
 		const translationUsage: ModelTokens[] = [];
+		this.#rememberImages(turn.files ?? []);
 		const { usage, ...reply } = await new Conversation({
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
@@ -446,12 +460,13 @@ export class ThreadSession {
 					: hotPepperGourmetFrom({
 							apiKey: this.#deps.env.HOTPEPPER_API_KEY,
 						}),
-			files:
-				this.#deps.threadFiles ??
-				threadFileDownloader(this.#deps.threadId, this.#deps.env, this.#locale),
+			files: this.#threadFiles(),
 			images: {
 				generators: this.#imageGenerators(),
 				requests: this.#imageRequests,
+				images: this.#threadImages,
+				recent: this.#threadImages.recent(LISTED_IMAGES),
+				loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
 				toEnglish: (text) => this.#toEnglish(text, translationUsage),
 			},
 			links: this.#links(),
@@ -599,6 +614,60 @@ export class ThreadSession {
 		this.#imageRequests.rememberCard(requestId, messageId);
 	}
 
+	/**
+	 * Remembers the files of an `images` post as the platform holds them, so that later drawings can refer to them.
+	 *
+	 * @param drawn The post's `use` and `caption`.
+	 */
+	rememberImages(
+		files: readonly ThreadFile[],
+		drawn: { use: ImageUse; caption: string },
+	): void {
+		this.#rememberImages(files, drawn);
+	}
+
+	#rememberImages(
+		files: readonly ThreadFile[],
+		drawn?: { use: ImageUse; caption: string },
+	): void {
+		// An image that cannot be read back must not be offered as a reference.
+		const readable =
+			this.#deps.threadFiles !== undefined ||
+			platformOfThread(this.#deps.threadId)?.unreadableFileReason === undefined;
+		if (readable) {
+			this.#threadImages.add(files, drawn);
+		}
+	}
+
+	#threadFiles(): ThreadFileDownloader {
+		return (
+			this.#deps.threadFiles ??
+			threadFileDownloader(this.#deps.threadId, this.#deps.env, this.#locale)
+		);
+	}
+
+	/** Downloads image `id` of the thread (see `DrawImageDeps.loadReference`). */
+	async #loadReference(id: number, maxBytes: number): Promise<ReferenceImage> {
+		const image = this.#threadImages.find(id);
+		if (image === null) {
+			throw new ImageReferenceError(
+				imageWords(this.locale()).references.notFound(id),
+			);
+		}
+		try {
+			const { bytes, mimeType } = await this.#threadFiles().download(
+				image.file,
+				{ maxBytes, accept: (type) => REFERENCE_TYPES.includes(type) },
+			);
+			return { data: bytes, mimeType };
+		} catch (error) {
+			if (error instanceof ThreadFileError) {
+				throw new ImageReferenceError(error.message, { cause: error });
+			}
+			throw error;
+		}
+	}
+
 	/** Returns image request `requestId` and the uses its form offers, or `null` when the thread has none of that ID. */
 	imageRequest(requestId: number): ImageForm | null {
 		const request = this.#imageRequests.find(requestId);
@@ -653,7 +722,7 @@ export class ThreadSession {
 		) {
 			return { request: null, posts: [] };
 		}
-		const { use, purpose, description, aspect } = request;
+		const { use, purpose, description, aspect, references } = request;
 		const locale = this.locale();
 		const label = orderLabel(request, locale);
 		const generator = this.#imageGenerators()[use];
@@ -671,8 +740,9 @@ export class ThreadSession {
 				{
 					generator,
 					toEnglish: (text) => this.#toEnglish(text, translationUsage),
+					loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
 				},
-				{ use, purpose, description, aspect },
+				{ use, purpose, description, aspect, references },
 				locale,
 			);
 			return {
@@ -690,7 +760,10 @@ export class ThreadSession {
 				posts: [
 					{
 						kind: "markdown",
-						text: imageFailureMessage(failure, label, locale),
+						text:
+							error instanceof ImageReferenceError
+								? error.message
+								: imageFailureMessage(failure, label, locale),
 					},
 				],
 			};

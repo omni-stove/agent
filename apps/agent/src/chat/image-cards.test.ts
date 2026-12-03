@@ -27,6 +27,7 @@ function awaiting(
 		description: "a knight",
 		aspect: null,
 		purpose: null,
+		references: [],
 		status: "awaiting_details",
 		requestedBy,
 		cardMessageId: "CARD",

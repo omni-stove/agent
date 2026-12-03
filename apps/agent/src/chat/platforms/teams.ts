@@ -150,6 +150,10 @@ export const teamsPlatform: ChatPlatform = {
 		return `teams:${encodePart(channelId)}:${encodePart(serviceUrl)}`;
 	},
 
+	uploadedFiles() {
+		return [];
+	},
+
 	fileDownloader() {
 		// Teams does not hand the bot the files attached in a channel; reading them from the team's SharePoint would
 		// need the tenant-wide Files.ReadWrite.All.

@@ -70,7 +70,7 @@ Hot Pepper (`HOTPEPPER_API_KEY`)
 Image generation (`IMAGE_MODELS`, with `OPENAI_API_KEY` / `GEMINI_API_KEY` / `FAL_KEY` / `MODELSLAB_API_KEY`)
 
 - Ask the user which provider (`openai`, `gemini`, `fal`, `modelslab`) and model draws each image use (`character`, `background`, `item`, `general`), and set the keys of the providers chosen.
-- `IMAGE_MODELS` is `<use>=<provider>:<model>` separated by commas, with `default` for the uses not named.
+- `IMAGE_MODELS` is `<use>=<provider>:<model>` separated by commas, with `default` for the uses not named. `<use>+ref` (or `default+ref`) sets the model used with reference images, which is otherwise the use's own. A fal text-to-image model such as `fal-ai/flux/dev` takes none: set `+ref` to an editing model such as `fal-ai/flux-2/edit`. On ModelsLab, only `flux-kontext-dev` and `qwen-edit-*` take references other than to edit or to follow the composition.
 - OpenAI: an API key from platform.openai.com. Gemini: an API key from Google AI Studio. fal.ai: a key from the fal dashboard, and ask fal to let the account turn its safety checker off. ModelsLab: the API key from its dashboard.
 
 Figma (`FIGMA_TOKEN`)

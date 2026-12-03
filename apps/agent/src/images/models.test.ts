@@ -3,8 +3,9 @@ import { imageGeneratorsFrom, parseImageModels } from "./models";
 
 describe("parseImageModels", () => {
 	it("未設定や空ならどの種類にもモデルを決めない", () => {
-		expect(parseImageModels(undefined)).toEqual({ models: {}, invalid: [] });
-		expect(parseImageModels(" , ")).toEqual({ models: {}, invalid: [] });
+		const none = { models: {}, referenceModels: {}, invalid: [] };
+		expect(parseImageModels(undefined)).toEqual(none);
+		expect(parseImageModels(" , ")).toEqual(none);
 	});
 
 	it("種類ごとのモデルを読み、名指ししない種類には default を当てる", () => {
@@ -47,6 +48,31 @@ describe("parseImageModels", () => {
 			"background (not <use>=<provider>:<model>)",
 			"toString=openai:x (no use toString)",
 		]);
+	});
+});
+
+describe("参照画像用のモデル", () => {
+	it("+ref の付いた項目は参照画像用に分けて読む", () => {
+		const { models, referenceModels, invalid } = parseImageModels(
+			"general=fal:a, default+ref=fal:b/edit, item+ref=openai:c, oops+ref=openai:d",
+		);
+		expect(models).toEqual({ general: { provider: "fal", model: "a" } });
+		expect(referenceModels).toMatchObject({
+			general: { provider: "fal", model: "b/edit" },
+			item: { provider: "openai", model: "c" },
+		});
+		expect(invalid).toEqual(["oops+ref=openai:d (no use oops)"]);
+	});
+
+	it("参照画像を使えるかは、参照画像用のモデルで決まる", () => {
+		const { generators } = imageGeneratorsFrom({
+			IMAGE_MODELS:
+				"default=fal:fal-ai/flux/dev, character+ref=openai:gpt-image-2",
+			FAL_KEY: "f",
+			OPENAI_API_KEY: "sk-1",
+		});
+		expect(generators.character?.references).toBeDefined();
+		expect(generators.general?.references).toBeUndefined();
 	});
 });
 

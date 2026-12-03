@@ -1,8 +1,8 @@
 import type { Adapter } from "chat";
 import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
 import type { Locale, LocaleSource } from "../../i18n/locale";
-import type { Env, Platform } from "../../types";
-import type { ThreadPoster } from "../ingress";
+import type { Env, Platform, ThreadFile } from "../../types";
+import type { SentMessage, ThreadPoster } from "../ingress";
 
 /** The Chat SDK adapter a platform registers, which also posts outside of a webhook. */
 export type PlatformAdapter = Adapter & ThreadPoster;
@@ -87,6 +87,13 @@ export interface ChatPlatform {
 	 * @param locale The thread's language, which the downloader's reasons are in.
 	 */
 	fileDownloader(env: Env, locale: LocaleSource): ThreadFileDownloader | null;
+	/**
+	 * Returns where the files uploaded with `sent` are, in the order they were given; empty when the platform's answer
+	 * does not tell, or {@link fileDownloader} is `null`.
+	 */
+	uploadedFiles(
+		sent: SentMessage,
+	): Pick<ThreadFile, "url" | "fileId" | "messageId">[];
 	/**
 	 * Returns why the files of the platform's posts cannot be read, in `locale`, for the user, when
 	 * {@link fileDownloader} returns `null`. Without it, the user is told only that the file cannot be read from
