@@ -81,6 +81,7 @@ import type {
 import { parsePlatform } from "../users/registry";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
+import { FileInputError } from "./platforms/slack-file-input";
 import type { ThreadLocation } from "./platforms/types";
 
 export type { ThreadLocation };
@@ -561,31 +562,28 @@ export class ChatIngress {
 				await tell(refusals.noModal);
 				return true;
 			}
-			const { openModal } = event;
-			const open = (upload: boolean) =>
-				openModal(
+			try {
+				await event.openModal(
 					purposeModal(form.request, event.threadId, form.uses, locale, {
 						images: form.images,
-						upload,
+						upload: form.acceptsReferences && uploadsInModals(platform),
 					}),
 				);
-			const upload = form.acceptsReferences && uploadsInModals(platform);
-			try {
-				await open(upload);
 			} catch (error) {
-				console.error("opening the image modal failed", modalError(error));
-				const { code } = modalError(error);
-				if (!upload) {
-					await tell(refusals.modalFailed(code));
-					return true;
-				}
-				try {
-					await open(false);
-					await tell(refusals.uploadUnavailable(code));
-				} catch (again) {
-					console.error("opening it without files failed", modalError(again));
-					await tell(refusals.modalFailed(modalError(again).code));
-				}
+				const withoutFiles = error instanceof FileInputError;
+				const { code, details } = modalError(
+					withoutFiles ? error.cause : error,
+				);
+				console.error("opening the image modal failed", {
+					withoutFiles,
+					code,
+					details,
+				});
+				await tell(
+					withoutFiles
+						? refusals.uploadUnavailable(code)
+						: refusals.modalFailed(code),
+				);
 			}
 			return true;
 		}
@@ -1246,13 +1244,16 @@ type ImageActionEvent = QuestionActionEvent & {
 
 /** Reads what the platform said of a modal it did not open: its error code, and Slack's details of it. */
 function modalError(error: unknown): { code: string; details: unknown } {
-	const data = (
-		error as {
-			data?: { error?: string; response_metadata?: { messages?: unknown } };
-		}
-	)?.data;
+	const { data, code, statusCode } = (error ?? {}) as {
+		data?: { error?: string; response_metadata?: { messages?: unknown } };
+		code?: string;
+		statusCode?: number;
+	};
 	return {
-		code: data?.error ?? "unknown",
+		code:
+			data?.error ??
+			(statusCode === undefined ? code : `${code} ${statusCode}`) ??
+			"unknown",
 		details: data?.response_metadata?.messages ?? String(error),
 	};
 }

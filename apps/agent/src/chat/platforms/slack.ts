@@ -1,4 +1,4 @@
-import { UPLOAD_FIELD } from "../../images/card";
+import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../../images/card";
 import type { ThreadFile } from "../../types";
 import { SlackFileDownloader } from "../files";
 import { verifySlackSignature } from "../slack-signature";
@@ -53,7 +53,7 @@ export const slackPlatform: ChatPlatform = {
 				botToken: env.SLACK_BOT_TOKEN ?? "",
 				signingSecret: env.SLACK_SIGNING_SECRET ?? "",
 			},
-			[UPLOAD_FIELD],
+			{ files: [UPLOAD_FIELD], with: [UPLOAD_ROLE_FIELD] },
 		);
 	},
 

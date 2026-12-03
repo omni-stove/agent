@@ -12,7 +12,12 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { Env, ThreadFile } from "../types";
-import { parseReferenceFields, purposeModal, UPLOAD_FIELD } from "./card";
+import {
+	parseReferenceFields,
+	purposeModal,
+	UPLOAD_FIELD,
+	UPLOAD_ROLE_FIELD,
+} from "./card";
 import { ImageRequestStore } from "./store";
 import { ThreadImageStore } from "./thread-images";
 
@@ -174,8 +179,9 @@ it("Slack のモーダルでは印の入力欄をファイル入力にし、送�
 	expect(slackPlatform.modalFiles?.(undefined, UPLOAD_FIELD)).toEqual([]);
 });
 
-it("Slack アダプターは views.open にファイル入力を送る", async () => {
-	const sent: string[] = [];
+/** The Slack adapter over a fake Web API, whose `n`-th call (from 0) is answered by `answer`; `sent` are the views. */
+function slackAdapter(answer: (n: number) => { status: number; data: object }) {
+	const sent: { url: string; view: { blocks: { block_id: string }[] } }[] = [];
 	const adapter = new FileInputSlackAdapter(
 		{
 			botToken: "xoxb-test",
@@ -183,35 +189,74 @@ it("Slack アダプターは views.open にファイル入力を送る", async (
 			apiUrl: "http://127.0.0.1:1/",
 			webClientOptions: {
 				adapter: async (config) => {
-					sent.push(String(config.data));
+					const { status, data } = answer(sent.length);
+					sent.push({
+						url: String(config.url),
+						view: JSON.parse(
+							new URLSearchParams(String(config.data)).get("view") ?? "",
+						),
+					});
 					return {
-						data: { ok: true, view: { id: "V1" } },
-						status: 200,
-						statusText: "OK",
+						data,
+						status,
+						statusText: "",
 						headers: {},
 						config,
-						request: { path: "/api/views.open" },
+						request: { path: "/api" },
 					};
 				},
 			},
 		},
-		[UPLOAD_FIELD],
+		{ files: [UPLOAD_FIELD], with: [UPLOAD_ROLE_FIELD] },
 	);
 	const form = setup(3).session.imageRequest(1);
 	if (form === null) {
 		throw new Error("no form");
 	}
-	await adapter.openModal(
-		"T1",
-		purposeModal(form.request, THREAD_ID, form.uses, "ja", {
-			images: form.images,
-			upload: true,
-		}),
+	return {
+		sent,
+		open: () =>
+			adapter.openModal(
+				"T1",
+				purposeModal(form.request, THREAD_ID, form.uses, "ja", {
+					images: form.images,
+					upload: true,
+				}),
+			),
+	};
+}
+
+const opened = { status: 200, data: { ok: true, view: { id: "V1" } } };
+
+it("Slack のモーダルは、ファイル欄なしで開いてから、欄を足す", async () => {
+	const t = slackAdapter(() => opened);
+	await t.open();
+	expect(t.sent.map(({ url }) => url.split("/").at(-1))).toEqual([
+		"views.open",
+		"views.update",
+	]);
+	expect(JSON.stringify(t.sent[0])).not.toContain(UPLOAD_FIELD);
+	expect(t.sent[1].view.blocks.slice(-2)).toMatchObject([
+		{ block_id: UPLOAD_FIELD, element: { type: "file_input" } },
+		{ block_id: UPLOAD_ROLE_FIELD },
+	]);
+	expect(t.sent[1].view).toMatchObject({ callback_id: "image_purpose" });
+});
+
+it("欄を足せなければ、開いたまま FileInputError で伝える", async () => {
+	const t = slackAdapter((n) =>
+		n === 0
+			? opened
+			: { status: 200, data: { ok: false, error: "invalid_arguments" } },
 	);
-	expect(sent).toHaveLength(1);
-	const view = JSON.parse(new URLSearchParams(sent[0]).get("view") ?? "");
-	expect(view.blocks.at(-2)).toMatchObject({
-		block_id: UPLOAD_FIELD,
-		element: { type: "file_input" },
+	await expect(t.open()).rejects.toMatchObject({
+		name: "FileInputError",
+		cause: { data: { error: "invalid_arguments" } },
 	});
+});
+
+it("開く要求は、失敗しても再送せず、最初の失敗を伝える", async () => {
+	const t = slackAdapter(() => ({ status: 500, data: {} }));
+	await expect(t.open()).rejects.toMatchObject({ statusCode: 500 });
+	expect(t.sent).toHaveLength(1);
 });
