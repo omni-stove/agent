@@ -57,7 +57,7 @@ export const decisionWords = dictionary({
 			}
 		},
 		unregisteredPresser:
-			"登録されていないため回答できません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため回答できません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		notWaitingForResend: "この判断は送り直しを待っていません",
 		alreadyDecided: "この判断はもう決まっています",
 		unregisteredAnswerer: "この人は登録されていないため、回答を記録できません",
@@ -187,7 +187,7 @@ export const decisionWords = dictionary({
 			}
 		},
 		unregisteredPresser:
-			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
+			"You can't answer because you aren't registered. Tell the agent your GitHub username in the thread to link it",
 		notWaitingForResend: "This decision isn't waiting to be resent",
 		alreadyDecided: "This decision has already been made",
 		unregisteredAnswerer:

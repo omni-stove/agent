@@ -1,6 +1,7 @@
 import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { registerUser } from "../../users/access";
+import type { AdminCheck } from "../../users/admins";
 import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
@@ -22,7 +23,7 @@ export interface RegisterUserOutput {
 }
 
 /**
- * Builds the conversation tool `register_user`, with which a registered user registers another user of the
+ * Builds the conversation tool `register_user`, with which an admin (`checkAdmin`) registers another user of the
  * same platform with their GitHub login, or corrects the login of one already registered. Without `user_id` it
  * registers the caller, which is how an unregistered user registers themselves.
  *
@@ -30,6 +31,7 @@ export interface RegisterUserOutput {
  */
 export function registerUserTool(deps: {
 	users: UserRegistry;
+	admins: AdminCheck;
 }): ConversationTool<RegisterUserInput, RegisterUserOutput> {
 	return {
 		name: "register_user",
@@ -54,7 +56,7 @@ export function registerUserTool(deps: {
 		},
 		async run(input, context) {
 			const outcome = await registerUser(
-				deps.users,
+				deps,
 				{
 					actor: context.user,
 					user: {

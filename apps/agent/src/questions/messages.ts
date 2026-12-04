@@ -31,7 +31,7 @@ export const questionWords = dictionary({
 		answered: (chosen: string, by: string, delegated: boolean) =>
 			delegated ? `${chosen}（${by}・agent に任せた）` : `${chosen}（${by}）`,
 		unregisteredPresser:
-			"登録されていないため回答できません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため回答できません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		noLongerAccepting: "この依頼はもう回答を受け付けていません",
 		noQuestionsInResult: "planner の結果に未決の点がありません",
 		noWaitingQuestion: "このスレッドに回答を待っている質問はありません",
@@ -86,7 +86,7 @@ export const questionWords = dictionary({
 		answered: (chosen: string, by: string, delegated: boolean) =>
 			delegated ? `${chosen} (${by}, left to the agent)` : `${chosen} (${by})`,
 		unregisteredPresser:
-			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
+			"You can't answer because you aren't registered. Tell the agent your GitHub username in the thread to link it",
 		noLongerAccepting: "This request no longer takes answers",
 		noQuestionsInResult: "The planner's result has no open points",
 		noWaitingQuestion: "No question in this thread is waiting for an answer",

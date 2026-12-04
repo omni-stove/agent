@@ -14,12 +14,14 @@ Slack app
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
 - Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and set `DISABLED_TOOLS=slack:chat_search`).
 - Guests cannot use the agent; set `SLACK_ALLOW_GUESTS` to `true` only if the user wants them to.
+- The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.
 
 Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)
 
 - A SingleTenant Azure Bot, made with the Teams CLI (`teams app create`) or in the Azure Portal, with the messaging endpoint `<origin>/webhooks/teams`. Made in the Portal, add the Microsoft Teams channel to it.
 - `TEAMS_APP_ID` is its Microsoft App ID, `TEAMS_APP_PASSWORD` a client secret of that app and `TEAMS_APP_TENANT_ID` its tenant ID. Without the tenant ID Teams stays off; activities from any other tenant are refused.
 - Set `TEAMS_SERVICE_URL` only if the default `https://smba.trafficmanager.net/teams/` does not reach the tenant's Teams.
+- The agent cannot ask Teams who its admins are: set `TEAMS_ADMINS` to the Teams user IDs (`29:…`) of its root admins, separated by commas. Unset, only admins appointed in chat may bind channels or register or unregister other people.
 - Install the app in each team the agent talks in. Bind each standard channel in `apps/agent/config/channels.json` by its ID, which is the `19:…@thread.tacv2` part of the channel's 「チャンネルへのリンクを取得」 link, URL-decoded: `{ "platform": "teams", "channelId": "19:…@thread.tacv2", "repo": "owner/name" }`. Private and shared channels are refused.
 - Files attached in channels cannot be read.
 
@@ -30,6 +32,7 @@ Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_I
 - Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
 - With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID` and 「チャンネルIDをコピー」 the ID to bind each channel by in `apps/agent/config/channels.json`: `{ "platform": "discord", "channelId": "<channel ID>", "repo": "owner/name" }`.
 - Only members of that guild can use the agent, in DMs too. To narrow it to some roles, set `DISCORD_ALLOWED_ROLES` to their IDs (「ロールIDをコピー」), separated by commas.
+- The guild's owner and the members with Administrator or Manage Server are the agent's root admins, as on Slack. To add the members of some roles, set `DISCORD_ADMIN_ROLES` to their IDs, separated by commas.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 

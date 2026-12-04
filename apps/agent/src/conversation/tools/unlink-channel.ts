@@ -7,6 +7,7 @@ import type {
 	RepoName,
 	UserRegistry,
 } from "../../types";
+import type { AdminCheck } from "../../users/admins";
 import { ToolError } from "../errors";
 
 /** `unlink_channel` takes no input; the channel is the turn's. */
@@ -31,6 +32,7 @@ export interface UnlinkChannelOutput {
 export function unlinkChannelTool(deps: {
 	github: GitHubOperations;
 	users: UserRegistry;
+	admins: AdminCheck;
 	channel: ChatChannel;
 	now?: () => number;
 }): ConversationTool<UnlinkChannelInput, UnlinkChannelOutput> {
@@ -46,7 +48,12 @@ export function unlinkChannelTool(deps: {
 		},
 		async run(_input, context) {
 			const outcome = await requestChannelUnbinding(
-				{ github: deps.github, users: deps.users, now: deps.now },
+				{
+					github: deps.github,
+					users: deps.users,
+					admins: deps.admins,
+					now: deps.now,
+				},
 				{ actor: context.user, channel: deps.channel },
 				context.locale,
 			);

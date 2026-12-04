@@ -956,7 +956,7 @@ describe("カードのボタン", () => {
 			mallory,
 		);
 		expect(result.ephemerals).toEqual([
-			"登録されていないため回答できません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため回答できません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		]);
 		expect(result.edits).toEqual([]);
 		expect(calls).toEqual([]);
@@ -1513,7 +1513,7 @@ describe("英語のスレッド", () => {
 			"en",
 		);
 		expect(unregistered.ephemerals).toEqual([
-			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
+			"You can't answer because you aren't registered. Tell the agent your GitHub username in the thread to link it",
 		]);
 		await press(desk, buttonLabelled(card, "並べて残す"), alice, "en");
 		const again = await press(

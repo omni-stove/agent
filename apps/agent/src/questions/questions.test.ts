@@ -553,7 +553,7 @@ describe("英語のスレッド", () => {
 			"en",
 		);
 		expect(unregistered.ephemerals).toEqual([
-			"You can't answer because you aren't registered. Ask someone registered to register you with the agent",
+			"You can't answer because you aren't registered. Tell the agent your GitHub username in the thread to link it",
 		]);
 		const last = await press(desk, buttonLabelled(card, "メール"), bob, "en");
 		expect(last.card && texts(last.card)).toContain("✅ メール (<@U2>)");

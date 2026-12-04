@@ -41,6 +41,13 @@ import type {
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
+import {
+	type AdminCheck,
+	type AdminRoster,
+	adminRosterFor,
+	anyAdmin,
+	rootAdminCheckFor,
+} from "../users/admins";
 import { type PageReader, WebPageReader } from "../web/page-reader";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import {
@@ -78,6 +85,7 @@ import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
+import { grantAdminTool, revokeAdminTool } from "./tools/grant-admin";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
@@ -137,6 +145,8 @@ export type ConversationToolName =
 	| "answer_decision"
 	| "register_user"
 	| "unregister_user"
+	| "grant_admin"
+	| "revoke_admin"
 	| "link_channel"
 	| "unlink_channel"
 	| "connect_google"
@@ -211,6 +221,8 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"answer_question",
 	"answer_decision",
 	"unregister_user",
+	"grant_admin",
+	"revoke_admin",
 	"link_channel",
 	"unlink_channel",
 ] satisfies ConversationToolName[]);
@@ -386,6 +398,19 @@ export interface ConversationDeps {
 	env: Env;
 	messages: MessagesClient;
 	users: UserRegistry;
+	/**
+	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`register_user` for
+	 * someone else, `unregister_user`, `link_channel` and `unlink_channel`); defaults to `anyAdmin` over
+	 * {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
+	 */
+	admins?: AdminCheck;
+	/**
+	 * Tells who is a root admin, who alone may appoint and dismiss admins (`grant_admin` and `revoke_admin`);
+	 * defaults to `rootAdminCheckFor(env)`.
+	 */
+	rootAdmins?: AdminCheck;
+	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
+	adminRoster?: AdminRoster;
 	channels: ChannelResolver;
 	github: GitHubOperations;
 	/** The thread's SQLite: the request and its questions, and where `propose_plan` opens a request. */
@@ -501,7 +526,7 @@ export interface ConversationDeps {
 /**
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
- * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, bind or unbind
+ * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
  * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
@@ -510,7 +535,8 @@ export interface ConversationDeps {
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
- * `checkRegistered` gives); `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the
+ * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
@@ -705,11 +731,18 @@ export class Conversation {
 			}),
 		);
 		offerFor("hand_over_request", () => handOverRequestTool(onRequest));
-		offer(registerUserTool({ users: deps.users }));
-		offer(unregisterUserTool({ users: deps.users }));
+		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
+		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
+		const admins = deps.admins ?? anyAdmin(root, roster);
+		offer(registerUserTool({ users: deps.users, admins }));
+		offer(unregisterUserTool({ users: deps.users, admins }));
+		const adminChange = { users: deps.users, root, roster };
+		offer(grantAdminTool(adminChange));
+		offer(revokeAdminTool(adminChange));
 		const binding = {
 			github: deps.github,
 			users: deps.users,
+			admins,
 			channel: turn.channel,
 			now: deps.now,
 		};

@@ -1,0 +1,250 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
+import type { ChatUser, Env, Platform } from "../types";
+import {
+	type AdminRoster,
+	anyAdmin,
+	D1AdminRoster,
+	rootAdminCheckFor,
+} from "./admins";
+
+const GUILD = "1200000000000000000";
+const ADMINISTRATOR = String(1 << 3);
+const MANAGE_GUILD = String(1 << 5);
+const SEND_MESSAGES = String(1 << 11);
+
+const json = (body: unknown, status = 200) =>
+	new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+
+function setup(
+	env: Partial<Env>,
+	answer: (url: URL) => Response = () => json({}, 500),
+) {
+	const fetcher = vi.fn(async (input: RequestInfo | URL) =>
+		answer(new URL(String(input))),
+	);
+	const check = rootAdminCheckFor(env, {
+		fetch: fetcher as unknown as typeof fetch,
+	});
+	return {
+		fetcher,
+		isAdmin: (platform: Platform, userId: string) =>
+			check({ platform, userId }),
+	};
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe("rootAdminCheckFor", () => {
+	describe("Slack", () => {
+		const slackUser = (user: Record<string, unknown>) => () =>
+			json({ ok: true, user: { id: "U1", ...user } });
+
+		it.each([
+			["管理者", { is_admin: true }],
+			["オーナー", { is_owner: true }],
+		])(
+			"ワークスペースの%sは管理者。users.info を bot トークンで呼ぶ",
+			async (_, flags) => {
+				const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags));
+				expect(await t.isAdmin("slack", "U1")).toBe(true);
+				const [url, init] = t.fetcher.mock.calls[0] as unknown as [
+					string,
+					RequestInit,
+				];
+				expect(url).toBe("https://slack.com/api/users.info?user=U1");
+				expect(init.headers).toEqual({ Authorization: "Bearer xoxb-1" });
+			},
+		);
+
+		it("通常のメンバーと、削除された管理者は管理者ではない", async () => {
+			const member = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser({}));
+			expect(await member.isAdmin("slack", "U1")).toBe(false);
+			const deleted = setup(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				slackUser({ is_admin: true, deleted: true }),
+			);
+			expect(await deleted.isAdmin("slack", "U1")).toBe(false);
+		});
+
+		it("API が失敗したり、トークンが無かったりすれば管理者ではないとし、ログに残す", async () => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const failed = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, () =>
+				json({ ok: false, error: "ratelimited" }),
+			);
+			expect(await failed.isAdmin("slack", "U1")).toBe(false);
+			const unset = setup({});
+			expect(await unset.isAdmin("slack", "U1")).toBe(false);
+			expect(unset.fetcher).not.toHaveBeenCalled();
+			expect(error).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	describe("Discord", () => {
+		const env = { DISCORD_BOT_TOKEN: "bot-1", DISCORD_GUILD_ID: GUILD };
+		const guild = (roles: { id: string; permissions: string }[]) => ({
+			id: GUILD,
+			owner_id: "900",
+			roles: [{ id: GUILD, permissions: SEND_MESSAGES }, ...roles],
+		});
+		const discord =
+			(guildBody: unknown, member: unknown | null) => (url: URL) =>
+				url.pathname.includes("/members/")
+					? member === null
+						? json({ message: "Unknown Member" }, 404)
+						: json(member)
+					: json(guildBody);
+
+		it("サーバーのオーナーは管理者。ギルドとメンバーを bot トークンで引く", async () => {
+			const t = setup(env, discord(guild([]), { roles: [] }));
+			expect(await t.isAdmin("discord", "900")).toBe(true);
+			const urls = t.fetcher.mock.calls.map(([url]) => String(url)).sort();
+			expect(urls).toEqual([
+				`https://discord.com/api/v10/guilds/${GUILD}`,
+				`https://discord.com/api/v10/guilds/${GUILD}/members/900`,
+			]);
+		});
+
+		it.each([
+			["管理者", ADMINISTRATOR],
+			["サーバー管理", MANAGE_GUILD],
+		])(
+			"%sの権限を与えるロールを持つメンバーは管理者",
+			async (_, permission) => {
+				const t = setup(
+					env,
+					discord(guild([{ id: "111", permissions: permission }]), {
+						roles: ["111"],
+					}),
+				);
+				expect(await t.isAdmin("discord", "500")).toBe(true);
+			},
+		);
+
+		it("@everyone に管理の権限があれば、ロールの無いメンバーも管理者", async () => {
+			const t = setup(
+				env,
+				discord(
+					{ ...guild([]), roles: [{ id: GUILD, permissions: MANAGE_GUILD }] },
+					{ roles: [] },
+				),
+			);
+			expect(await t.isAdmin("discord", "500")).toBe(true);
+		});
+
+		it("DISCORD_ADMIN_ROLES のロールを持つメンバーは、権限が無くても管理者", async () => {
+			const t = setup(
+				{ ...env, DISCORD_ADMIN_ROLES: " 222 , 333 " },
+				discord(guild([{ id: "333", permissions: SEND_MESSAGES }]), {
+					roles: ["333"],
+				}),
+			);
+			expect(await t.isAdmin("discord", "500")).toBe(true);
+		});
+
+		it("管理の権限も指定のロールも無いメンバーと、サーバーにいない人は管理者ではない", async () => {
+			const member = setup(
+				{ ...env, DISCORD_ADMIN_ROLES: "222" },
+				discord(guild([{ id: "111", permissions: SEND_MESSAGES }]), {
+					roles: ["111"],
+				}),
+			);
+			expect(await member.isAdmin("discord", "500")).toBe(false);
+			const stranger = setup(env, discord(guild([]), null));
+			expect(await stranger.isAdmin("discord", "500")).toBe(false);
+		});
+
+		it("サーバーが分からなければ管理者ではないとし、ログに残す", async () => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const unset = setup({ DISCORD_BOT_TOKEN: "bot-1" });
+			expect(await unset.isAdmin("discord", "900")).toBe(false);
+			expect(unset.fetcher).not.toHaveBeenCalled();
+			const failed = setup(env, () => json({}, 500));
+			expect(await failed.isAdmin("discord", "900")).toBe(false);
+			expect(error).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	describe("Teams", () => {
+		it("TEAMS_ADMINS に挙がった人だけが管理者で、API は呼ばない", async () => {
+			const t = setup({ TEAMS_ADMINS: " 29:1abc , 29:2def " });
+			expect(await t.isAdmin("teams", "29:2def")).toBe(true);
+			expect(await t.isAdmin("teams", "29:3ghi")).toBe(false);
+			expect(await setup({}).isAdmin("teams", "29:1abc")).toBe(false);
+			expect(t.fetcher).not.toHaveBeenCalled();
+		});
+	});
+});
+
+describe("D1AdminRoster", () => {
+	const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+	const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+
+	it("任命した人を任命した人と時刻とともに返し、解任すると返さない", async () => {
+		const roster = new D1AdminRoster({ db: fakeD1().db, now: () => 42 });
+		expect(await roster.grant({ user: bob, grantedBy: alice })).toBe(true);
+		expect(await roster.find(bob)).toEqual({
+			...bob,
+			grantedBy: alice,
+			createdAt: 42,
+		});
+		expect(await roster.find(alice)).toBeNull();
+		expect(await roster.revoke(bob)).toBe(true);
+		expect(await roster.find(bob)).toBeNull();
+		expect(await roster.revoke(bob)).toBe(false);
+	});
+
+	it("任命済みの人を任命し直しても、最初の任命を変えない", async () => {
+		const roster = new D1AdminRoster({ db: fakeD1().db, now: () => 1 });
+		await roster.grant({ user: bob, grantedBy: alice });
+		const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
+		expect(await roster.grant({ user: bob, grantedBy: carol })).toBe(false);
+		expect(await roster.find(bob)).toMatchObject({ grantedBy: alice });
+	});
+
+	it("同じ ID でもプラットフォームが違えば別の人", async () => {
+		const roster = new D1AdminRoster({ db: fakeD1().db });
+		await roster.grant({ user: bob, grantedBy: alice });
+		expect(await roster.find({ platform: "discord", userId: "U0BOB" })).toBe(
+			null,
+		);
+	});
+});
+
+describe("anyAdmin", () => {
+	const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+	const roster = (appointed: boolean): AdminRoster => ({
+		find: async (user) =>
+			appointed ? { ...user, grantedBy: user, createdAt: 0 } : null,
+		grant: async () => true,
+		revoke: async () => true,
+	});
+
+	it("任命された人はプラットフォームに聞かずに管理者とする", async () => {
+		const root = vi.fn(async () => false);
+		expect(await anyAdmin(root, roster(true))(bob)).toBe(true);
+		expect(root).not.toHaveBeenCalled();
+	});
+
+	it("任命されていなければ、ルートの管理者かどうかで決める", async () => {
+		expect(await anyAdmin(async () => true, roster(false))(bob)).toBe(true);
+		expect(await anyAdmin(async () => false, roster(false))(bob)).toBe(false);
+	});
+
+	it("任命の一覧が読めなければログに残し、ルートの管理者かどうかで決める", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const broken: AdminRoster = {
+			...roster(false),
+			find: async () => {
+				throw new Error("D1 is down");
+			},
+		};
+		expect(await anyAdmin(async () => true, broken)(bob)).toBe(true);
+		expect(error).toHaveBeenCalledOnce();
+	});
+});

@@ -162,6 +162,7 @@ import type {
 	UserRegistry,
 	WorkflowResultEnvelope,
 } from "../types";
+import type { AdminCheck } from "../users/admins";
 import { userRegistryFor } from "../users/registry";
 import type { SqlRun } from "./thread-schema";
 
@@ -206,6 +207,8 @@ export interface ThreadSessionDeps {
 	github?: GitHubOperations;
 	messages?: MessagesClient;
 	users?: UserRegistry;
+	/** Who is an admin of the agent; defaults to the conversation's (`ConversationDeps.admins`). */
+	admins?: AdminCheck;
 	channels?: ChannelResolver;
 	/**
 	 * The language a channel's binding names, which a thread whose first turn tells none is shown in; defaults to
@@ -401,6 +404,7 @@ export class ThreadSession {
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
 			users: this.#registry(),
+			admins: this.#deps.admins,
 			channels,
 			github: this.#gitHub(),
 			store: this.#store,

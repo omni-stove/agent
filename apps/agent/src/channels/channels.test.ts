@@ -202,8 +202,7 @@ describe("repoForChannel", () => {
 		);
 		expect(result).toEqual({
 			ok: false,
-			reason:
-				'This channel is not bound to a repo yet. When a registered person asks "Use owner/name for this channel", I will open a pull request to bind it.',
+			reason: `This channel is not bound to a repo yet. When one of the agent's admins asks "Use owner/name for this channel", I will open a pull request to bind it.`,
 		});
 	});
 });
@@ -363,6 +362,7 @@ function setup(file: string = formatChannelsConfig(bound)) {
 		deps: {
 			github: github as GitHubOperations,
 			users,
+			admins: async (user: ChatUser) => user.userId === "U0ALICE",
 			now: () => 1_700_000_000_000,
 		},
 		reads,
@@ -438,6 +438,29 @@ describe("requestChannelBinding", () => {
 			"ja",
 		);
 		expect(result).toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+		expect(reads).toEqual([]);
+		expect(pulls).toEqual([]);
+	});
+
+	it("管理者でない登録済みの人の依頼は GitHub に触れずに断る", async () => {
+		const { deps, reads, pulls } = setup();
+		await deps.users.register({
+			user: bob,
+			githubLogin: "bob-gh",
+			registeredBy: alice,
+		});
+		const bound = await requestChannelBinding(
+			deps,
+			{ actor: bob, channel: general, repo: "acme/web" },
+			"ja",
+		);
+		expect(!bound.ok && bound.reason).toMatch(/管理者/);
+		const unbound = await requestChannelUnbinding(
+			deps,
+			{ actor: bob, channel: { platform: "slack", channelId: "C0DEV" } },
+			"ja",
+		);
+		expect(!unbound.ok && unbound.reason).toMatch(/管理者/);
 		expect(reads).toEqual([]);
 		expect(pulls).toEqual([]);
 	});

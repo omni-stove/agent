@@ -629,7 +629,7 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		expect(events).toEqual([]);
 		expect(refused.handled).toBe(true);
 		expect(refused.ephemerals).toEqual([
-			"登録されていないため完了にできません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため完了にできません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		]);
 		expect(refused.edits).toEqual([]);
 		expect(calls.filter((call) => call.method === "closeIssue")).toEqual([]);
@@ -1033,7 +1033,7 @@ describe("英語のスレッドの進捗", () => {
 
 		const refused = await press(desk, card, mallory, "en");
 		expect(refused.ephemerals).toEqual([
-			"You are not registered, so you cannot mark this as done. Ask someone registered to register you with the agent",
+			"You are not registered, so you cannot mark this as done. Tell the agent your GitHub username in the thread to link it",
 		]);
 
 		const done = await press(desk, card, alice, "en");
