@@ -8,7 +8,6 @@ import {
 } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
-import { channelLocale } from "../channels/locale";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { handleDecisionAction } from "../decisions/actions";
@@ -293,7 +292,8 @@ export interface ThreadPoster {
  *   it is not known; `snapshots` the `SNAPSHOTS` bucket the screenshots are read from (without it, none can be);
  *   `refix` carries out 「修正をやり直す」 (`refixPullRequest`; without it, the button is ignored); `env` the
  *   Worker's environment, which a platform reads to address the top level of a channel (without it, the
- *   platforms' defaults); `membership` is asked for each run of posts by one author and for the user who
+ *   platforms' defaults); `channelLocale` reads the language a channel's binding names (without it, none is
+ *   named); `membership` is asked for each run of posts by one author and for the user who
  *   pressed a button, and a user it refuses is ignored: no reaction, no reply and no press is handled, and only
  *   the log tells (without it, everyone may use the agent).
  */
@@ -308,6 +308,7 @@ export class ChatIngress {
 	readonly #env: Readonly<Partial<Env>>;
 	readonly #membership: MembershipCheck | null;
 	readonly #background: ((task: Promise<unknown>) => void) | null;
+	readonly #channelLocale: (channel: ChatChannel) => Promise<Locale | null>;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -318,6 +319,7 @@ export class ChatIngress {
 		env?: Readonly<Partial<Env>>;
 		membership?: MembershipCheck;
 		background?: (task: Promise<unknown>) => void;
+		channelLocale?: (channel: ChatChannel) => Promise<Locale | null>;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -327,6 +329,7 @@ export class ChatIngress {
 		this.#env = deps.env ?? {};
 		this.#membership = deps.membership ?? null;
 		this.#background = deps.background ?? null;
+		this.#channelLocale = deps.channelLocale ?? (async () => null);
 	}
 
 	/**
@@ -752,7 +755,8 @@ export class ChatIngress {
 		}
 		// The scheduled posts put the card at the channel's top level, which has no thread Agent to ask, so the
 		// channel's language is used wherever the card is.
-		const locale = channelLocale(location.channel) ?? DEFAULT_LOCALE;
+		const locale =
+			(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
 		const press: PressRefixButton = (payload, user) =>
 			refix({ payload, user, channel: location.channel }, locale);
 		return handleRefixAction(event, press, locale);
@@ -1089,7 +1093,24 @@ export class ChatIngress {
 			return await thread.locale();
 		} catch (error) {
 			console.warn(`could not read the language of ${turn.threadId}`, error);
-			return firstTurnLocale(turn.posts, channelLocale(turn.channel));
+			return firstTurnLocale(
+				turn.posts,
+				await this.#localeOfChannel(turn.channel),
+			);
+		}
+	}
+
+	// The language only words what is posted, so a failure to read the bindings falls back to the default
+	// language rather than leave the post unsent.
+	async #localeOfChannel(channel: ChatChannel): Promise<Locale | null> {
+		try {
+			return await this.#channelLocale(channel);
+		} catch (error) {
+			console.warn(
+				`could not read the language of ${channel.platform}:${channel.channelId}`,
+				error,
+			);
+			return null;
 		}
 	}
 

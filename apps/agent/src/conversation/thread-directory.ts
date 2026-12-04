@@ -74,7 +74,7 @@ export class D1ThreadDirectory implements ThreadDirectory, RequestDirectory {
 	 * was not filed by the agent, or the thread has moved on to a later request).
 	 *
 	 * `repo` is matched case-insensitively, as GitHub does: the planner sends the repository's canonical name,
-	 * while the stored one comes from channels.json as someone typed it.
+	 * while the stored one comes from the channel binding as someone typed it.
 	 */
 	async find(input: {
 		repo: string;

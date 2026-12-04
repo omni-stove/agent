@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatChannelsConfig } from "../../channels/binding";
+import { D1ChannelBindings } from "../../channels/store";
 import { fakeD1, registerUsersIn } from "../../d1.test-helper";
 import type { Locale } from "../../i18n/locale";
 import { ToolRegistry } from "../../tools";
-import type { ChatUser, GitHubOperations, ToolContext } from "../../types";
+import type { ChatUser, ToolContext } from "../../types";
 import { type AdminCheck, D1AdminRoster } from "../../users/admins";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
@@ -32,7 +32,7 @@ async function setup() {
 	const context = (user: ChatUser, locale: Locale = "ja") =>
 		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
 	const admins: AdminCheck = async (user) => user.userId === alice.userId;
-	return { users, admins, context };
+	return { users, admins, context, db };
 }
 
 describe("register_user", () => {
@@ -70,13 +70,9 @@ describe("register_user", () => {
 
 describe("管理者でない登録済みの人", () => {
 	it("ほかの人の登録・解除と、チャンネルの紐付け・外しを理由を添えて断られ、何も変わらない", async () => {
-		const { users, admins, context } = await setup();
-		const github = {
-			readFile: async () => formatChannelsConfig({ channels: [] }),
-			openPullRequest: async () => {
-				throw new Error("no pull request should be opened");
-			},
-		} as unknown as GitHubOperations;
+		const { users, admins, context, db } = await setup();
+		const bindings = new D1ChannelBindings(db);
+		const before = await bindings.load();
 		const channel = { platform: "slack", channelId: "C0DEV" } as const;
 		const runs = [
 			registerUserTool({ users, admins }).run(
@@ -87,11 +83,11 @@ describe("管理者でない登録済みの人", () => {
 				{ user_id: "<@U0ALICE>" },
 				context(bob),
 			),
-			linkChannelTool({ github, users, admins, channel }).run(
+			linkChannelTool({ users, admins, bindings, channel }).run(
 				{ repo: "acme/app" },
 				context(bob),
 			),
-			unlinkChannelTool({ github, users, admins, channel }).run(
+			unlinkChannelTool({ users, admins, bindings, channel }).run(
 				{},
 				context(bob),
 			),
@@ -102,6 +98,7 @@ describe("管理者でない登録済みの人", () => {
 		}
 		await expect(users.find(mallory)).resolves.toBeNull();
 		await expect(users.find(alice)).resolves.not.toBeNull();
+		await expect(bindings.load()).resolves.toEqual(before);
 	});
 
 	it("自分の GitHub login は直せる", async () => {
@@ -179,87 +176,76 @@ describe("unregister_user", () => {
 describe("link_channel / unlink_channel", () => {
 	const dev = { platform: "slack", channelId: "C0DEV" } as const;
 	const general = { platform: "slack", channelId: "C0GENERAL" } as const;
-	const url = "https://github.com/omni-stove/agent/pull/7";
 
-	function fakeGitHub() {
-		const file = formatChannelsConfig({
-			channels: [{ ...dev, repo: "acme/app" }],
-		});
-		const pulls: Parameters<GitHubOperations["openPullRequest"]>[0][] = [];
-		const operations = {
-			readFile: async () => file,
-			openPullRequest: async (input) => {
-				pulls.push(input);
-				return { number: 7, url };
-			},
-		} as Pick<GitHubOperations, "readFile" | "openPullRequest">;
-		return { github: operations as GitHubOperations, pulls };
+	/** A setup where dev is bound to acme/app. */
+	async function bound() {
+		const { users, admins, context, db } = await setup();
+		const bindings = new D1ChannelBindings(db, () => 1);
+		await bindings.bind({ channel: dev, repo: "acme/app", actor: "alice-gh" });
+		const deps = { users, admins, bindings };
+		return { context, bindings, deps };
 	}
 
-	it("tool として登録でき、紐付けを外す PR を出してその URL と元の repo を返す", async () => {
-		const { users, admins, context } = await setup();
-		const { github, pulls } = fakeGitHub();
-		const tool = unlinkChannelTool({ github, users, admins, channel: dev });
+	async function repoOf(bindings: D1ChannelBindings, channelId: string) {
+		const { channels } = await bindings.load();
+		return channels.find((b) => b.channelId === channelId)?.repo ?? null;
+	}
+
+	it("tool として登録でき、紐付けをその場で外して元の repo を返す", async () => {
+		const { context, bindings, deps } = await bound();
+		const tool = unlinkChannelTool({ ...deps, channel: dev });
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({ name: "unlink_channel" });
 		await expect(tool.run({}, context(alice))).resolves.toEqual({
-			reply: `このチャンネルと acme/app の紐付けを外す PR を開きました。merge してデプロイされると有効になります: ${url}`,
-			pull_request_url: url,
+			reply:
+				"このチャンネルと acme/app の紐付けを外しました。以後このチャンネルの依頼は起票されません",
 			previous_repo: "acme/app",
 		});
-		expect(pulls).toHaveLength(1);
-		expect(JSON.parse(pulls[0].files[0].content)).toEqual({ channels: [] });
+		expect(await repoOf(bindings, "C0DEV")).toBeNull();
 	});
 
-	it("紐付けの無いチャンネルは PR を出さずに断る", async () => {
-		const { users, admins, context } = await setup();
-		const { github, pulls } = fakeGitHub();
-		const tool = unlinkChannelTool({ github, users, admins, channel: general });
+	it("紐付けの無いチャンネルは断る", async () => {
+		const { context, deps } = await bound();
+		const tool = unlinkChannelTool({ ...deps, channel: general });
 		const run = tool.run({}, context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(/どの repo にも紐付いていない/);
-		expect(pulls).toEqual([]);
 	});
 
-	it("紐付けと付け替えの PR を開いたことを伝える", async () => {
-		const { users, admins, context } = await setup();
-		const { github } = fakeGitHub();
-		const bind = linkChannelTool({ github, users, admins, channel: general });
-		const rebind = linkChannelTool({ github, users, admins, channel: dev });
+	it("紐付けと付け替えをその場で行い、そう伝える", async () => {
+		const { context, bindings, deps } = await bound();
+		const bind = linkChannelTool({ ...deps, channel: general });
+		const rebind = linkChannelTool({ ...deps, channel: dev });
 		await expect(
 			bind.run({ repo: "acme/web" }, context(alice)),
-		).resolves.toMatchObject({
-			reply: `このチャンネルの依頼の起票先を acme/web にする PR を開きました。merge してデプロイされると有効になります: ${url}`,
+		).resolves.toEqual({
+			reply: "このチャンネルの依頼の起票先を acme/web にしました",
 			previous_repo: null,
 		});
 		await expect(
 			rebind.run({ repo: "acme/web" }, context(alice)),
-		).resolves.toMatchObject({
-			reply: `このチャンネルの依頼の起票先を acme/app から acme/web にする PR を開きました。merge してデプロイされると有効になります: ${url}`,
+		).resolves.toEqual({
+			reply: "このチャンネルの依頼の起票先を acme/app から acme/web にしました",
 			previous_repo: "acme/app",
 		});
+		expect(await repoOf(bindings, "C0GENERAL")).toBe("acme/web");
+		expect(await repoOf(bindings, "C0DEV")).toBe("acme/web");
 	});
 
-	it("英語のスレッドでは開いた PR を英語で伝え、PR は日本語のまま書く", async () => {
-		const { users, admins, context } = await setup();
-		const { github, pulls } = fakeGitHub();
-		const bind = linkChannelTool({ github, users, admins, channel: general });
-		const rebind = linkChannelTool({ github, users, admins, channel: dev });
-		const unbind = unlinkChannelTool({ github, users, admins, channel: dev });
+	it("英語のスレッドでは英語で伝える", async () => {
+		const { context, deps } = await bound();
+		const bind = linkChannelTool({ ...deps, channel: general });
+		const rebind = linkChannelTool({ ...deps, channel: dev });
+		const unbind = unlinkChannelTool({ ...deps, channel: dev });
 		const replies = [
 			(await bind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
 			(await rebind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
 			(await unbind.run({}, context(alice, "en"))).reply,
 		];
 		expect(replies).toEqual([
-			`Opened a pull request to file this channel's requests to acme/web. It takes effect once merged and deployed: ${url}`,
-			`Opened a pull request to file this channel's requests to acme/web instead of acme/app. It takes effect once merged and deployed: ${url}`,
-			`Opened a pull request to unbind this channel from acme/app. It takes effect once merged and deployed: ${url}`,
-		]);
-		expect(pulls.map((pull) => pull.title)).toEqual([
-			"チャンネル slack:C0GENERAL を acme/web に紐付ける",
-			"チャンネル slack:C0DEV の紐付けを acme/app から acme/web に変える",
-			"チャンネル slack:C0DEV の acme/app への紐付けを外す",
+			"This channel's requests are now filed to acme/web.",
+			"This channel's requests are now filed to acme/web instead of acme/app.",
+			"Unbound this channel from acme/web. Requests in this channel are no longer filed.",
 		]);
 	});
 });

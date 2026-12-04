@@ -66,8 +66,8 @@ export class D1IssueThreadLookup implements IssueThreadLookup, IssueUnlinker {
 		repo: string;
 		issueNumber: number;
 	}): Promise<IssueThreadLink | null> {
-		// threads.repo is not NOCASE (it is typed into channels.json), so the comparison asks for it; two
-		// spellings could both match there, and the latest link wins as in D1ThreadDirectory.
+		// threads.repo is not NOCASE (it is the channel binding's, as typed when bound), so the comparison asks for
+		// it; two spellings could both match there, and the latest link wins as in D1ThreadDirectory.
 		const row = await this.#db
 			.prepare(
 				`SELECT repo, issue_number, thread_id, parent_issue_number, kind FROM (

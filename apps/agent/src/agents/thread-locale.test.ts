@@ -35,7 +35,7 @@ function refusingMessages(): MessagesClient {
 	};
 }
 
-/** A thread's real {@link ThreadSession}, in a channel whose language in channels.json is `channel`. */
+/** A thread's real {@link ThreadSession}, in a channel whose binding names the language `channel`. */
 function setup(channel: Locale | null) {
 	const metrics = fakeMetrics();
 	const channelLocale = vi.fn((_: ChatChannel): Locale | null => channel);

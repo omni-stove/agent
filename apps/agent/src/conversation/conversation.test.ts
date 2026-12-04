@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatChannelsConfig } from "../channels/binding";
 import { ConfigChannelResolver } from "../channels/resolver";
+import { D1ChannelBindings } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import type { ChatSearchQuery, MessageSearcher } from "../chat-search/types";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
@@ -203,6 +203,12 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 		threadId,
 		locale,
 	});
+	if (options.bound !== false) {
+		sqlite.exec(
+			"INSERT INTO channel_bindings (platform, channel_id, repo, bound_at) VALUES ('slack', 'C0DEV', 'acme/app', 0)",
+		);
+	}
+	const bindings = new D1ChannelBindings(db, now);
 	const channels = new ConfigChannelResolver({
 		channels:
 			options.bound === false
@@ -292,6 +298,7 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 			// The default asks Slack's API, which these tests do not fake.
 			admins: async (user) => user.userId === alice.userId,
 			channels,
+			bindings,
 			github: fake.github,
 			store,
 			answer: (input) => desk.answerWaiting(input),
@@ -354,6 +361,7 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 	});
 	return {
 		sqlite,
+		bindings,
 		users,
 		run,
 		store,
@@ -2369,12 +2377,13 @@ describe("Conversation: 登録と紐付け", () => {
 		expect(await users.find(bob)).toBe(null);
 	});
 
-	it("紐付けの依頼で link_channel を呼び、channels.json を変える PR を出す", async () => {
-		const { api, conversation, turn, github, calls } = setup({ bound: false });
-		github.readFile = async () => '{ "channels": [] }';
+	it("紐付けの依頼で link_channel を呼び、その場で紐付ける", async () => {
+		const { api, conversation, turn, calls, bindings } = setup({
+			bound: false,
+		});
 		api.respond(
 			toolUse("link_channel", { repo: "https://github.com/acme/app" }),
-			text("PR を出しました: https://github.com/x/y/pull/1"),
+			text("紐付けました"),
 		);
 		const reply = await conversation().reply(
 			turn(["このチャンネルは acme/app で"]),
@@ -2383,23 +2392,15 @@ describe("Conversation: 登録と紐付け", () => {
 		expect(reply.toolCalls).toMatchObject([
 			{
 				name: "link_channel",
-				output: {
-					pull_request_url: "https://github.com/x/y/pull/1",
-					previous_repo: null,
-				},
+				error: null,
+				output: { previous_repo: null },
 			},
 		]);
-		expect(calls.map((call) => call.method)).toEqual(["openPullRequest"]);
-		expect(calls[0]?.input).toMatchObject({
-			repo: "omni-stove/agent",
-			files: [
-				{
-					path: "apps/agent/config/channels.json",
-					content: expect.stringContaining(
-						'"channelId": "C0DEV", "repo": "acme/app"',
-					),
-				},
-			],
+		expect(calls).toEqual([]);
+		expect((await bindings.load()).channels).toContainEqual({
+			platform: "slack",
+			channelId: "C0DEV",
+			repo: "acme/app",
 		});
 	});
 
@@ -2431,16 +2432,9 @@ describe("Conversation: 登録と紐付け", () => {
 		expect(await users.find(bob)).toBe(null);
 	});
 
-	it("紐付けの解除の依頼で unlink_channel を呼び、channels.json から外す PR を出す", async () => {
-		const { api, conversation, turn, github, calls } = setup();
-		const file = formatChannelsConfig({
-			channels: [{ ...channel, repo: "acme/app" }],
-		});
-		github.readFile = async () => file;
-		api.respond(
-			toolUse("unlink_channel", {}),
-			text("PR を出しました: https://github.com/x/y/pull/1"),
-		);
+	it("紐付けの解除の依頼で unlink_channel を呼び、その場で紐付けを外す", async () => {
+		const { api, conversation, turn, bindings } = setup();
+		api.respond(toolUse("unlink_channel", {}), text("外しました"));
 		const reply = await conversation().reply(
 			turn(["このチャンネルの紐付けを外して"]),
 		);
@@ -2449,22 +2443,12 @@ describe("Conversation: 登録と紐付け", () => {
 			{
 				name: "unlink_channel",
 				error: null,
-				output: {
-					pull_request_url: "https://github.com/x/y/pull/1",
-					previous_repo: "acme/app",
-				},
+				output: { previous_repo: "acme/app" },
 			},
 		]);
-		expect(calls.map((call) => call.method)).toEqual(["openPullRequest"]);
-		expect(calls[0]?.input).toMatchObject({
-			repo: "omni-stove/agent",
-			files: [
-				{
-					path: "apps/agent/config/channels.json",
-					content: expect.not.stringContaining("C0DEV"),
-				},
-			],
-		});
+		expect(
+			(await bindings.load()).channels.map((binding) => binding.channelId),
+		).not.toContain("C0DEV");
 	});
 });
 

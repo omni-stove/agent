@@ -925,7 +925,7 @@ describe("ProgressDesk の完了前の Sentry の比較", () => {
 	}
 
 	it("子 Issue を閉じた PR のうち最も早い merged_at から比べ、カードの直前に出す", async () => {
-		const { close, mergedPulls, compared } = withSentry(() => project);
+		const { close, mergedPulls, compared } = withSentry(async () => project);
 		mergedPulls.set(`${repo}#10`, [
 			{ repo, number: 110, mergedAt: Date.parse("2026-11-30T00:00:00Z") },
 		]);
@@ -947,7 +947,7 @@ describe("ProgressDesk の完了前の Sentry の比較", () => {
 	});
 
 	it("binding に sentry が無ければ、merge 済みの PR も読まずにカードだけを出す", async () => {
-		const { close, calls, compared } = withSentry(() => null);
+		const { close, calls, compared } = withSentry(async () => null);
 		await close(10);
 
 		const posts = await close(11);
@@ -959,7 +959,7 @@ describe("ProgressDesk の完了前の Sentry の比較", () => {
 	});
 
 	it("merge 済みの PR が見つからなければ比べない", async () => {
-		const { close, compared } = withSentry(() => project);
+		const { close, compared } = withSentry(async () => project);
 		await close(10);
 
 		expect((await close(11)).map((post) => post.kind)).toEqual(["handover"]);

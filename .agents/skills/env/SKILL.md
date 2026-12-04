@@ -22,7 +22,7 @@ Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, option
 - `TEAMS_APP_ID` is its Microsoft App ID, `TEAMS_APP_PASSWORD` a client secret of that app and `TEAMS_APP_TENANT_ID` its tenant ID. Without the tenant ID Teams stays off; activities from any other tenant are refused.
 - Set `TEAMS_SERVICE_URL` only if the default `https://smba.trafficmanager.net/teams/` does not reach the tenant's Teams.
 - The agent cannot ask Teams who its admins are: set `TEAMS_ADMINS` to the Teams user IDs (`29:…`) of its root admins, separated by commas. Unset, only admins appointed in chat may bind channels or register or unregister other people.
-- Install the app in each team the agent talks in. Bind each standard channel in `apps/agent/config/channels.json` by its ID, which is the `19:…@thread.tacv2` part of the channel's 「チャンネルへのリンクを取得」 link, URL-decoded: `{ "platform": "teams", "channelId": "19:…@thread.tacv2", "repo": "owner/name" }`. Private and shared channels are refused.
+- Install the app in each team the agent talks in. Bind each standard channel by asking the agent in it 「このチャンネルは owner/name で」, as one of the agent's admins. Private and shared channels are refused.
 - Files attached in channels cannot be read.
 
 Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_ID` / `DISCORD_GUILD_ID`)
@@ -30,7 +30,7 @@ Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_I
 - An application with a bot, made in the Discord Developer Portal. On its Bot page, turn on Message Content Intent and reset the token for `DISCORD_BOT_TOKEN`; its General Information page shows `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`.
 - Interactions Endpoint URL `<origin>/webhooks/discord`. Save it once the Worker has the Discord secrets.
 - Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
-- With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID` and 「チャンネルIDをコピー」 the ID to bind each channel by in `apps/agent/config/channels.json`: `{ "platform": "discord", "channelId": "<channel ID>", "repo": "owner/name" }`.
+- With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID`. Bind each channel by asking the agent in it 「このチャンネルは owner/name で」, as one of the agent's admins.
 - Only members of that guild can use the agent, in DMs too. To narrow it to some roles, set `DISCORD_ALLOWED_ROLES` to their IDs (「ロールIDをコピー」), separated by commas.
 - The guild's owner and the members with Administrator or Manage Server are the agent's root admins, as on Slack. To add the members of some roles, set `DISCORD_ADMIN_ROLES` to their IDs, separated by commas.
 
@@ -83,7 +83,7 @@ Figma (`FIGMA_TOKEN`)
 Sentry (`SENTRY_TOKEN`)
 
 - An auth token (an internal integration's, or a personal one) with the scopes `event:read`, `project:read` and `org:read`.
-- To compare a repo's errors before and after a finished request, name its project on the channel's binding in `apps/agent/config/channels.json`: `{ "platform": "slack", "channelId": "C…", "repo": "owner/name", "sentry": { "org": "<org slug>", "project": "<project slug>" } }`. A repo is bound to one project at most.
+- To compare a repo's errors before and after a finished request, name its project on the channel's binding in D1: `pnpm --filter @agent/agent exec wrangler d1 execute DB --remote --command "UPDATE channel_bindings SET sentry_org = '<org slug>', sentry_project = '<project slug>' WHERE repo = 'owner/name'"`. A repo is bound to one project at most. Rebinding the channel to another repo clears it.
 
 Preview sign-ins (`PREVIEW_LOGINS`)
 

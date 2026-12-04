@@ -188,14 +188,6 @@ export function fakeGitHubOperations() {
 		async removeLabel(input) {
 			calls.push({ method: "removeLabel", input });
 		},
-		async openPullRequest(input) {
-			calls.push({ method: "openPullRequest", input });
-			return { number: 1, url: "https://github.com/x/y/pull/1" };
-		},
-		async readFile(input) {
-			calls.push({ method: "readFile", input });
-			return "";
-		},
 		async getWorkflowRun(input) {
 			calls.push({ method: "getWorkflowRun", input });
 			const run = runs.get(`${input.repo}/${input.runId}`);

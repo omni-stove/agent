@@ -141,6 +141,7 @@ function setup(env: Partial<Env>) {
 		channels: new ConfigChannelResolver({
 			channels: [{ platform: "slack", channelId: CHANNEL, repo: "acme/app" }],
 		}),
+		channelLocale: () => null,
 		events: metrics.eventLog,
 		usageLedger: metrics.usageLedger,
 		errand,

@@ -83,7 +83,7 @@ export class ThreadStore implements QuestionLog {
 	 * Returns the thread's newest request filed as `repo`#`issueNumber`, or `null` if none is.
 	 *
 	 * `repo` is matched case-insensitively, as GitHub does: the planner sends the canonical name, while the
-	 * stored one comes from channels.json as someone typed it.
+	 * stored one comes from the channel binding as someone typed it.
 	 */
 	requestForIssue(repo: string, issueNumber: number): RequestRecord | null {
 		const [row] = this.#run(

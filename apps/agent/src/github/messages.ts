@@ -35,8 +35,6 @@ const ja = {
 	serverError: (status: number) =>
 		`GitHub 側でエラーが起きました（${status}）。しばらくしてからやり直してください`,
 	otherError: (status: number) => `GitHub がエラーを返しました（${status}）`,
-	branchExists: "同じ名前のブランチが既にあります",
-	notAFile: "ファイルでないか、大きすぎて API で読めません",
 	noDownloadLocation: "ダウンロード先が返りませんでした",
 	issueMissing: "Issue が見つかりません",
 	pullMissing: "PR が見つかりません",
@@ -60,14 +58,6 @@ const ja = {
 		`#${issue} の担当者 ${assignees.join(", ")} の追加`,
 	removeLabel: (issue: number, label: string) =>
 		`#${issue} からのラベル ${label} の削除`,
-	readBranch: (branch: string) => `ブランチ ${branch} の取得`,
-	readBranchCommit: (branch: string) => `ブランチ ${branch} のコミットの取得`,
-	createTree: "変更するファイルのツリーの作成",
-	createCommit: "コミットの作成",
-	createBranch: (branch: string) => `ブランチ ${branch} の作成`,
-	createPullRequest: "PR の作成",
-	deleteBranch: (branch: string) => `ブランチ ${branch} の削除`,
-	readFile: (ref: string, path: string) => `${ref} の ${path} の取得`,
 	readRun: (runId: string) => `run ${runId} の状態の取得`,
 	listArtifacts: (runId: string, name: string) =>
 		`run ${runId} の artifact ${name} の一覧`,
@@ -133,8 +123,6 @@ export const githubWords = dictionary<GitHubWords>({
 		serverError: (status) =>
 			`GitHub had an error on its side (${status}). Try again later`,
 		otherError: (status) => `GitHub returned an error (${status})`,
-		branchExists: "A branch with the same name already exists",
-		notAFile: "It is not a file, or is too large to read through the API",
 		noDownloadLocation: "GitHub gave no location to download it from",
 		issueMissing: "The issue was not found",
 		pullMissing: "The PR was not found",
@@ -158,14 +146,6 @@ export const githubWords = dictionary<GitHubWords>({
 		addAssignees: (issue, assignees) =>
 			`assign ${assignees.join(", ")} to #${issue}`,
 		removeLabel: (issue, label) => `remove the label ${label} from #${issue}`,
-		readBranch: (branch) => `read the branch ${branch}`,
-		readBranchCommit: (branch) => `read the commit of the branch ${branch}`,
-		createTree: "create the tree of the changed files",
-		createCommit: "create the commit",
-		createBranch: (branch) => `create the branch ${branch}`,
-		createPullRequest: "create the PR",
-		deleteBranch: (branch) => `delete the branch ${branch}`,
-		readFile: (ref, path) => `read ${path} at ${ref}`,
 		readRun: (runId) => `read the state of run ${runId}`,
 		listArtifacts: (runId, name) =>
 			`list the artifacts ${name} of run ${runId}`,

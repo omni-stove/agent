@@ -75,8 +75,11 @@ export interface ProgressPreviews {
 
 /** How a thread compares a repo's Sentry errors before and after a finished request's first merge. */
 export interface ProgressSentry {
-	/** The Sentry project of `repo` from the channel bindings (see `sentryProjectFor`), or `null` for none. */
-	projectFor(repo: RepoName): SentryProject | null;
+	/**
+	 * The Sentry project of `repo` from the channel bindings (see `sentryProjectFor`), or `null` for none or when
+	 * the bindings cannot be read; never throws.
+	 */
+	projectFor(repo: RepoName): Promise<SentryProject | null>;
 	/** The comparison's Markdown in the thread's `locale` (see `compareErrorsSinceMerge`); never throws. */
 	compare(
 		input: {
@@ -631,7 +634,7 @@ export class ProgressDesk {
 		repo: RepoName,
 		worked: readonly number[],
 	): Promise<string | null> {
-		const project = this.#sentry?.projectFor(repo) ?? null;
+		const project = (await this.#sentry?.projectFor(repo)) ?? null;
 		if (this.#sentry === null || project === null) {
 			return null;
 		}

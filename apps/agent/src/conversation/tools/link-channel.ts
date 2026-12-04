@@ -1,12 +1,8 @@
-import { requestChannelBinding } from "../../channels/binding";
+import { bindChannelTo } from "../../channels/binding";
 import { channelWords } from "../../channels/messages";
 import type { ChatChannel } from "../../channels/resolver";
-import type {
-	ConversationTool,
-	GitHubOperations,
-	RepoName,
-	UserRegistry,
-} from "../../types";
+import type { ChannelBindingStore } from "../../channels/store";
+import type { ConversationTool, RepoName, UserRegistry } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { ToolError } from "../errors";
 
@@ -19,23 +15,21 @@ export interface LinkChannelInput {
 export interface LinkChannelOutput {
 	/** The line to post to the thread. */
 	reply: string;
-	pull_request_url: string;
 	/** The repo the channel was bound to before, or `null` if it was not. */
 	previous_repo: RepoName | null;
 }
 
 /**
- * Builds the conversation tool `link_channel`, which opens a pull request binding the turn's channel to a repo
- * (see `requestChannelBinding`). The binding takes effect after the pull request is merged and deployed.
+ * Builds the conversation tool `link_channel`, which binds the turn's channel to a repo at once (see
+ * `bindChannelTo`).
  *
  * @param deps `channel` is the channel of the thread the turn is in.
  */
 export function linkChannelTool(deps: {
-	github: GitHubOperations;
 	users: UserRegistry;
 	admins: AdminCheck;
+	bindings: ChannelBindingStore;
 	channel: ChatChannel;
-	now?: () => number;
 }): ConversationTool<LinkChannelInput, LinkChannelOutput> {
 	return {
 		name: "link_channel",
@@ -54,13 +48,8 @@ export function linkChannelTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const outcome = await requestChannelBinding(
-				{
-					github: deps.github,
-					users: deps.users,
-					admins: deps.admins,
-					now: deps.now,
-				},
+			const outcome = await bindChannelTo(
+				{ users: deps.users, admins: deps.admins, bindings: deps.bindings },
 				{
 					actor: context.user,
 					channel: deps.channel,
@@ -72,8 +61,7 @@ export function linkChannelTool(deps: {
 				throw new ToolError(outcome.reason);
 			}
 			return {
-				reply: channelWords(context.locale).bindingOpened(outcome),
-				pull_request_url: outcome.url,
+				reply: channelWords(context.locale).bound(outcome),
 				previous_repo: outcome.previous,
 			};
 		},

@@ -17,11 +17,15 @@ import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { channelLocale } from "../channels/locale";
 import {
-	bundledChannelResolver,
 	type ChatChannel,
+	ConfigChannelResolver,
 	repoForChannel,
 } from "../channels/resolver";
 import { sentryProjectFor } from "../channels/sentry";
+import {
+	type ChannelBindingStore,
+	channelBindingsFor,
+} from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { SlackActionTokens } from "../chat-search/action-tokens";
@@ -143,6 +147,7 @@ import { SentryApi } from "../sentry/api";
 import { compareErrorsSinceMerge } from "../sentry/regression";
 import type {
 	ChannelResolver,
+	ChannelsConfig,
 	ChatUser,
 	Env,
 	GitHubOperations,
@@ -209,10 +214,13 @@ export interface ThreadSessionDeps {
 	users?: UserRegistry;
 	/** Who is an admin of the agent; defaults to the conversation's (`ConversationDeps.admins`). */
 	admins?: AdminCheck;
+	/** The channels' bindings; defaults to D1's `channel_bindings` (`channelBindingsFor`). */
+	bindings?: ChannelBindingStore;
+	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
 	 * The language a channel's binding names, which a thread whose first turn tells none is shown in; defaults to
-	 * the bundled bindings' (`channelLocale`).
+	 * the `bindings`' (`channelLocale`).
 	 */
 	channelLocale?: (channel: ChatChannel) => Locale | null;
 	directory?: ThreadDirectory & RequestDirectory;
@@ -378,11 +386,17 @@ export class ThreadSession {
 	 *   `null`, and edit `card` when it is set so that the card shows the answers given in words.
 	 */
 	async converse(turn: ConversationTurn): Promise<ThreadReply> {
+		let loaded: Promise<ChannelsConfig> | undefined;
+		const bindings = () => {
+			loaded ??= this.#bindings().load();
+			return loaded;
+		};
 		if (this.#locales.get() === null) {
-			const ofChannel = this.#deps.channelLocale ?? channelLocale;
-			this.#locales.decide(
-				firstTurnLocale(turn.posts, ofChannel(turn.channel)),
-			);
+			const ofChannel =
+				this.#deps.channelLocale === undefined
+					? channelLocale(turn.channel, await bindings())
+					: this.#deps.channelLocale(turn.channel);
+			this.#locales.decide(firstTurnLocale(turn.posts, ofChannel));
 		}
 		// The turn's exchanges are stamped with its start, so that a request filed during the turn is newer than
 		// the posts that led to it.
@@ -396,7 +410,8 @@ export class ThreadSession {
 				: null;
 		const desk = this.#desk();
 		const decisionDesk = this.#decisionDesk();
-		const channels = this.#deps.channels ?? bundledChannelResolver();
+		const channels =
+			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
 		let answered: AnswerOutcome | null = null;
 		const translationUsage: ModelTokens[] = [];
 		this.#rememberImages(turn.files ?? []);
@@ -406,6 +421,7 @@ export class ThreadSession {
 			users: this.#registry(),
 			admins: this.#deps.admins,
 			channels,
+			bindings: this.#bindings(),
 			github: this.#gitHub(),
 			store: this.#store,
 			answer: async (input) => {
@@ -1156,10 +1172,22 @@ export class ThreadSession {
 		);
 	};
 
+	#bindings(): ChannelBindingStore {
+		return this.#deps.bindings ?? channelBindingsFor(this.#deps.env);
+	}
+
 	#sentryOf(): ProgressSentry {
 		const api = new SentryApi({ token: this.#deps.env.SENTRY_TOKEN });
 		return {
-			projectFor: (repo) => sentryProjectFor(repo),
+			projectFor: async (repo) => {
+				// The comparison is a courtesy to the card, which is posted without it rather than not at all.
+				try {
+					return sentryProjectFor(repo, await this.#bindings().load());
+				} catch (error) {
+					console.warn(`could not read the Sentry project of ${repo}`, error);
+					return null;
+				}
+			},
 			compare: (input, locale) =>
 				compareErrorsSinceMerge({ api }, input, locale),
 			now: this.#deps.now,
