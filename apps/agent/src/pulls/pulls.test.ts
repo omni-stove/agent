@@ -344,17 +344,25 @@ describe("postMergedPullRequests", () => {
 		until: Date.parse("2026-12-01T23:00:00Z"),
 	} as const;
 
-	function answering(text: string | null): MessagesClient & {
+	function answering(
+		text: string | null,
+		stopReason: Anthropic.Messages.StopReason = "end_turn",
+	): MessagesClient & {
 		asked: string[];
+		systems: string[];
 	} {
 		const asked: string[] = [];
+		const systems: string[] = [];
 		return {
 			asked,
+			systems,
 			async create(request) {
 				asked.push(String(request.messages[0]?.content));
+				systems.push(String(request.system));
 				return {
 					model: request.model,
 					content: text === null ? [] : [{ type: "text", text }],
+					stop_reason: stopReason,
 					usage: { input_tokens: 10, output_tokens: 3 },
 				} as unknown as Anthropic.Messages.Message;
 			},
@@ -436,6 +444,59 @@ describe("postMergedPullRequests", () => {
 		expect(texts(posted[0] as CardElement)).toContain(
 			"内容の要約は作れませんでした",
 		);
+	});
+
+	async function gistOf(messages: MessagesClient): Promise<string> {
+		const { github, repoMerged } = fakeGitHubOperations();
+		repoMerged.set(repo, [merged(1, "2026-12-01T01:00:00Z")]);
+		const posted: CardElement[] = [];
+		await postMergedPullRequests({
+			github,
+			messages,
+			window,
+			channels: [{ platform: "slack", channelId: "C1", repo }],
+			post: async (_, card) => {
+				posted.push(card);
+			},
+		});
+		return texts(posted[0] as CardElement);
+	}
+
+	it("max_tokens で切れた要約は書き終わっていない最後の行を落として出す", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const text = await gistOf(
+			answering(
+				"• 予約を承認してから確定できる\n• 英語のスレッドでは",
+				"max_tokens",
+			),
+		);
+		expect(text.split("\n")).toEqual(["• 予約を承認してから確定できる"]);
+		expect(warn).toHaveBeenCalled();
+	});
+
+	it("4点以上返ってきても先頭の3点だけを出す", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const text = await gistOf(answering("• 一\n• 二\n• 三\n• 四\n• 五"));
+		expect(text.split("\n")).toEqual(["• 一", "• 二", "• 三"]);
+	});
+
+	it("max_tokens で切れた1行しか無ければ要約は作れなかったと出す", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const text = await gistOf(answering("• 会話から宿・店・", "max_tokens"));
+		expect(text).toContain("内容の要約は作れませんでした");
+		expect(text).not.toContain("• 会話から");
+	});
+
+	it("実装の名前を出さず、最大3点に絞るよう指示する", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const messages = answering("• 直した");
+		await gistOf(messages);
+		const [system] = messages.systems;
+		expect(system).toContain("at most 3 points");
+		expect(system).toContain("every name the implementation uses");
+		expect(system).toContain("environment variables");
 	});
 
 	it("1つのチャンネルで投稿に失敗しても、残りのチャンネルには出す", async () => {

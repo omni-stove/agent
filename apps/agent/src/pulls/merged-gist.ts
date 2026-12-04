@@ -6,22 +6,29 @@ import type { MergedPullRequest } from "../types";
 
 const LANGUAGES: Record<Locale, string> = { ja: "Japanese", en: "English" };
 
-function instructions(locale: Locale): string {
-	return `Summarize what changed from the titles of merged pull requests. Group related pull requests into one point and say what each group changed for users of the product. Leave out pull request numbers, authors, and names the implementation uses (functions, files, environment variables) unless a point is about that very thing. Use only what the titles say.
+// More points made the card a list of features that ran past max_tokens and was cut off.
+const MAX_POINTS = 3;
+const BULLET = "• ";
 
-Write at most 5 points in ${LANGUAGES[locale]}, one per line, each starting with "• ". Plain text, no Markdown. Reply with the points alone, without a preface.`;
+function instructions(locale: Locale): string {
+	return `Summarize, from the titles of merged pull requests, only the biggest changes that people using the product would notice. Do not try to cover everything: leave out small fixes, refactoring, and changes only developers would see. Say what users can now do or what now works differently; do not enumerate features (for example, do not write "search hotels, shops, the web and past posts"). Leave out pull request numbers, authors, and every name the implementation uses: functions, files, environment variables, tool names, internal components such as the planner, and the README. Use only what the titles say.
+
+Write at most ${MAX_POINTS} points in ${LANGUAGES[locale]}, each one short sentence (about 40 characters in Japanese, about 15 words in English), one per line, each starting with "${BULLET}". Plain text, no Markdown. Reply with the points alone, without a preface.`;
 }
 
 /**
- * Asks the conversation model to sum up, in at most five lines of 「• 」, what the pull requests in `pulls`
- * changed, from their titles. Used by `postMergedPullRequests` for the card of merged pull requests, in place of
- * listing them.
+ * Asks the conversation model to sum up, in at most three short lines of 「• 」, the main changes users would notice
+ * in the pull requests in `pulls`, from their titles. Used by `postMergedPullRequests` for the card of merged pull
+ * requests, in place of listing them.
+ *
+ * Only the lines starting with 「• 」 are kept, the first three of them. When the reply was cut off at `max_tokens`,
+ * its unfinished last line is dropped and logged, so that the card never shows a sentence cut midway.
  *
  * The tokens are logged rather than written to the usage ledger, whose rows each belong to a thread or a workflow
  * run, and this call belongs to neither.
  *
  * @param locale The channel's language, which the summary is written in whatever language the titles are in.
- * @returns The summary, or `null` when the Messages API fails or returns no text. Never rejects.
+ * @returns The summary, or `null` when the Messages API fails or no whole point is left. Never rejects.
  */
 export async function mergedGist(
 	messages: MessagesClient,
@@ -49,12 +56,23 @@ export async function mergedGist(
 	console.log(
 		`merged pull requests summary: ${response.model} (in ${usage.input_tokens}, out ${usage.output_tokens})`,
 	);
-	const text = response.content
+	const lines = response.content
 		.filter(
 			(block): block is Anthropic.Messages.TextBlock => block.type === "text",
 		)
 		.map((block) => block.text)
 		.join("")
-		.trim();
-	return text === "" ? null : text;
+		.trim()
+		.split("\n");
+	if (response.stop_reason === "max_tokens") {
+		console.warn(
+			"merged pull requests summary hit max_tokens; dropped its last line:",
+			lines.pop(),
+		);
+	}
+	const points = lines
+		.map((line) => line.trim())
+		.filter((line) => line.startsWith(BULLET))
+		.slice(0, MAX_POINTS);
+	return points.length === 0 ? null : points.join("\n");
 }
