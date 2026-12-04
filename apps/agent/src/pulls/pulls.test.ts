@@ -466,7 +466,10 @@ describe("postMergedPullRequests", () => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const text = await gistOf(
-			answering("• 予約を承認してから確定できる\n• 英語のスレッドでは", "max_tokens"),
+			answering(
+				"• 予約を承認してから確定できる\n• 英語のスレッドでは",
+				"max_tokens",
+			),
 		);
 		expect(text.split("\n")).toEqual(["• 予約を承認してから確定できる"]);
 		expect(warn).toHaveBeenCalled();
