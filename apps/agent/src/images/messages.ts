@@ -23,7 +23,6 @@ interface ImageWords {
 		willDraw: (use: string) => string;
 		/** `mention` is the requester's mention, as the platform writes it. */
 		fillInPrompt: (mention: string) => string;
-		choosePrompt: (mention: string) => string;
 	};
 	modal: {
 		title: (use: string | null) => string;
@@ -128,8 +127,6 @@ export const imageWords = dictionary<ImageWords>({
 			askUse: "どんな画像を描きますか",
 			willDraw: (use) => `${use}の画像を描きます`,
 			fillInPrompt: (mention) => `${mention} 足りない内容を決めると描きます`,
-			choosePrompt: (mention) =>
-				`${mention} 目的を選ぶと、その目的に合った構図で描きます`,
 		},
 		modal: {
 			title: (use) => (use === null ? "画像" : `${use}の画像`),
@@ -224,8 +221,6 @@ export const imageWords = dictionary<ImageWords>({
 			willDraw: (use) => `I'll draw ${withArticle(noun(use))} image`,
 			fillInPrompt: (mention) =>
 				`${mention} Fill in what is missing and I'll draw it`,
-			choosePrompt: (mention) =>
-				`${mention} Pick a purpose and I'll compose the image to suit it`,
 		},
 		modal: {
 			title: (use) => (use === null ? "Image" : `${use} image`),

@@ -29,48 +29,20 @@ function request(
 
 describe("英語のスレッドの画像のカードとモーダル", () => {
 	it("内容を待つカードは、用途と頼み方を英語で示す", () => {
-		const modal = imageRequestCard(
-			request({ use: "item" }),
-			{ modal: true, uses: ["item"] },
-			"en",
-		);
+		const modal = imageRequestCard(request({ use: "item" }), "en");
 		expect(modal).toMatchObject({ title: "I'll draw an item image" });
 		const text = JSON.stringify(modal);
 		expect(text).toContain("Fill in what is missing and I'll draw it");
 		expect(text).toContain("Fill in details");
 		expect(text).not.toMatch(JAPANESE);
-
-		const buttons = imageRequestCard(
-			request({ use: null }),
-			{ modal: false, uses: ["character", "general"] },
-			"en",
-		);
-		expect(buttons).toMatchObject({
+		expect(imageRequestCard(request({ use: null }), "en")).toMatchObject({
 			title: "What kind of image should I draw?",
 		});
-		const labels = JSON.stringify(buttons);
-		expect(labels).toContain(
-			"Pick a purpose and I'll compose the image to suit it",
-		);
-		for (const label of [
-			"Character: Standing art",
-			"Character: Turnaround sheet",
-			"Character: Expression sheet",
-			"Character: Icon",
-			"Illustration",
-		]) {
-			expect(labels).toContain(label);
-		}
-		expect(labels).not.toMatch(JAPANESE);
 	});
 
 	it("内容が決まった後のカードは、描いているか・描いたか・描けなかったかを英語で示す", () => {
 		const card = (status: ImageRequestRecord["status"]) =>
-			imageRequestCard(
-				request({ purpose: "standing", status }),
-				{ modal: true, uses: ["character"] },
-				"en",
-			);
+			imageRequestCard(request({ purpose: "standing", status }), "en");
 		expect(card("drawing")).toMatchObject({
 			title: "Drawing the standing art",
 		});

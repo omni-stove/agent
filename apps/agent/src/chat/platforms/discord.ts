@@ -1,10 +1,11 @@
-import { createDiscordAdapter } from "@chat-adapter/discord";
+import { OPEN_ACTION, UPLOAD_FIELD } from "../../images/fields";
 import {
 	GATEWAY_TOKEN_HEADER,
 	verifyDiscordSignature,
 	verifyGatewayToken,
 } from "../discord-signature";
 import { DiscordFileDownloader } from "../files";
+import { discordModalFiles, ModalDiscordAdapter } from "./discord-modal";
 import type { ChatPlatform } from "./types";
 
 // `discord:<guild>:<channel>` or `discord:<guild>:<channel>:<thread>`; the guild is `@me` in DMs. Matching only
@@ -23,7 +24,7 @@ const LEADING_MENTION = /^\s*(?:<@!?\d+>|@[^\s]+)\s*/;
  * thread the adapter starts from a post that mentions the agent. A thread started from a post has that post's ID, so
  * `<thread>` is also the ID of the thread's first post.
  *
- * Events reach `/webhooks/discord` in two ways: interactions (buttons) from Discord itself, signed with the
+ * Events reach `/webhooks/discord` in two ways: interactions (buttons and modals) from Discord itself, signed with the
  * application's key, and the Gateway's events, which src/agents/discord-gateway.ts forwards with the bot token.
  *
  * Discord has no message shown to one user alone outside of an interaction's reply, so what the agent has for one
@@ -38,11 +39,14 @@ export const discordPlatform: ChatPlatform = {
 	],
 
 	createAdapter(env) {
-		return createDiscordAdapter({
-			botToken: env.DISCORD_BOT_TOKEN ?? "",
-			publicKey: env.DISCORD_PUBLIC_KEY ?? "",
-			applicationId: env.DISCORD_APPLICATION_ID ?? "",
-		});
+		return new ModalDiscordAdapter(
+			{
+				botToken: env.DISCORD_BOT_TOKEN ?? "",
+				publicKey: env.DISCORD_PUBLIC_KEY ?? "",
+				applicationId: env.DISCORD_APPLICATION_ID ?? "",
+			},
+			{ actions: [OPEN_ACTION], files: [UPLOAD_FIELD] },
+		);
 	},
 
 	async verifyWebhook(request, env) {
@@ -130,6 +134,8 @@ export const discordPlatform: ChatPlatform = {
 			messageId: sent.id,
 		}));
 	},
+
+	modalFiles: discordModalFiles,
 
 	fileDownloader(env, locale) {
 		return new DiscordFileDownloader({

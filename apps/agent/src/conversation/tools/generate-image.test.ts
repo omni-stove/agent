@@ -170,7 +170,7 @@ describe("generate_image", () => {
 		expect(output).toEqual({
 			status: "awaiting_details",
 			use: "character",
-			posts: [{ kind: "image_request", request, uses: ["character"] }],
+			posts: [{ kind: "image_request", request }],
 		});
 	});
 
@@ -183,7 +183,6 @@ describe("generate_image", () => {
 				{
 					kind: "image_request",
 					request: { use: null, purpose: null, description: null },
-					uses: ["character", "general"],
 				},
 			],
 		});
@@ -213,17 +212,14 @@ describe("generate_image", () => {
 		});
 	});
 
-	it("フォームの無い Discord では、説明が無ければ聞くよう返し、依頼を残さない", async () => {
+	it("Discord でも、説明が無ければカードを返す", async () => {
 		const t = setup(image());
-		const discord = {
-			user: { platform: "discord", userId: "D1" },
-			locale: "ja",
-			files: [] as ToolContext["files"],
-		} as ToolContext;
-		expect(await t.tool.run({ use: "character" }, discord)).toMatchObject({
-			status: "needs_description",
-		});
-		expect(t.store.find(1)).toBeNull();
+		expect(
+			await t.tool.run(
+				{},
+				{ ...context, user: { platform: "discord", userId: "D1" } },
+			),
+		).toMatchObject({ status: "awaiting_details", use: null });
 	});
 
 	it("用途にない目的は、分からないものとして扱う", async () => {
@@ -389,6 +385,7 @@ describe("generate_image の参照画像", () => {
 		const t = setup(image(), { max: 4 });
 		expect(await t.tool.run({ references: edit }, context)).toMatchObject({
 			status: "needs_description",
+			next: expect.stringContaining("「どこを変えますか？」"),
 		});
 	});
 
@@ -464,7 +461,7 @@ describe("generate_image の、まだ貼られていない参照画像", () => {
 		expect(
 			await t.tool.run(input, {
 				...context,
-				user: { platform: "discord", userId: "D1" },
+				user: { platform: "teams", userId: "T1" },
 			}),
 		).toMatchObject({ status: "needs_reference" });
 	});
@@ -500,20 +497,40 @@ describe("generate_image の、使い方の決まっていない投稿の画像"
 		expect(t.requests).toEqual([]);
 	});
 
-	it("フォームの無いチャットや修正では、スレッドで聞く", async () => {
-		const t = post({ max: 2 });
-		expect(
-			await t.tool.run(input, {
-				...withFile,
-				user: { platform: "discord", userId: "D1" },
-			}),
-		).toMatchObject({ status: "needs_roles" });
+	it("Discord でもフォームで聞き、並べきれない数と修正ではスレッドで聞く", async () => {
+		const t = post({ max: 4 });
+		const discord = {
+			...withFile,
+			user: { platform: "discord", userId: "D1" },
+		} as ToolContext;
+		expect(await t.tool.run(input, discord)).toMatchObject({
+			status: "awaiting_details",
+		});
+		const files = [1, 2, 3].map((n) => ({
+			...posted,
+			url: `${posted.url}?${n}`,
+		}));
+		t.images.add(files);
+		for (const call of [input, {}]) {
+			expect(await t.tool.run(call, { ...discord, files })).toMatchObject({
+				status: "needs_roles",
+			});
+		}
 		expect(
 			await t.tool.run(
 				{ description: "x", references: [{ image: 1, role: "edit" }] },
 				withFile,
 			),
 		).toMatchObject({ status: "needs_roles" });
+		expect(
+			await t.tool.run({ ...input, wants_reference: true }, discord),
+		).toMatchObject({ status: "needs_reference" });
+		expect(
+			await t.tool.run(
+				{ ...input, wants_reference: true },
+				{ ...discord, files: [] },
+			),
+		).toMatchObject({ status: "awaiting_details" });
 		expect(t.requests).toEqual([]);
 	});
 

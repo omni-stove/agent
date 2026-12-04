@@ -18,6 +18,9 @@ import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
+import type { ImageGenerator } from "../../src/images/generators";
+import { ImageRequestStore } from "../../src/images/store";
+import { ThreadImageStore } from "../../src/images/thread-images";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -47,11 +50,27 @@ import type { CaseBooking, CaseInput, CaseRelatedRequest } from "./case";
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
 
-const channel = { platform: "slack", channelId: "C0DEV" } as const;
 const requester: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const outsider: ChatUser = { platform: "slack", userId: "U0MALLORY" };
 const threadId = "slack:C0DEV:1700000000.000100";
-const threadUrl = "https://acme.slack.com/archives/C0DEV/p1700000000000100";
+const places = {
+	slack: {
+		channel: { platform: "slack", channelId: "C0DEV" },
+		requester,
+		outsider,
+		threadId,
+		threadUrl: "https://acme.slack.com/archives/C0DEV/p1700000000000100",
+	},
+	discord: {
+		channel: { platform: "discord", channelId: "1300000000000000000" },
+		requester: { platform: "discord", userId: "1500000000000000001" },
+		outsider: { platform: "discord", userId: "1500000000000000002" },
+		threadId:
+			"discord:1200000000000000000:1300000000000000000:1400000000000000000",
+		threadUrl:
+			"https://discord.com/channels/1200000000000000000/1400000000000000000",
+	},
+} as const;
 const otherThreadId = "slack:C0DEV:1690000000.000100";
 
 /** A call a fake other than GitHub recorded instead of reaching an outside service. */
@@ -66,6 +85,7 @@ export interface FakeEffect {
 		| "issue_links"
 		| "errand"
 		| "rakuten"
+		| "image"
 		| "hotpepper";
 	call: string;
 	input: unknown;
@@ -89,9 +109,10 @@ export interface CaseFixture {
 
 /**
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
- * the reminder schedule, errand and 楽天トラベル, so that no tool reaches anything outside the process.
+ * the reminder schedule, errand, 楽天トラベル and the image models, so that no tool reaches anything outside the process.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
+ * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
  * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
  * planner's and the issue worker's results would. The request's parent issue and the case's issues are held by
  * the fake GitHub, so read_tree, replan and amend_issue find them; every link a tool reads gives a material.
@@ -105,12 +126,14 @@ export async function caseFixture(
 	messages: MessagesClient,
 	model: ModelId,
 ): Promise<CaseFixture> {
+	const place = places[input.platform ?? "slack"];
 	const { db, sqlite } = fakeD1();
 	let time = Date.UTC(2026, 11, 1, 1, 0, 0);
 	const now = () => time++;
 	registerUsersIn(sqlite, [
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
 		{ platform: "slack", userId: "U0BOB", githubLogin: "bob-gh" },
+		{ ...places.discord.requester, githubLogin: "alice-gh" },
 	]);
 	const users = new D1UserRegistry({ db, now });
 	const run = threadDatabase();
@@ -139,7 +162,7 @@ export async function caseFixture(
 		threadId,
 		locale,
 	});
-	const binding = { ...channel, repo: CASE_REPO };
+	const binding = { ...place.channel, repo: CASE_REPO };
 	const channels = new ConfigChannelResolver({
 		channels: input.channel_bound === false ? [] : [binding],
 	});
@@ -242,6 +265,12 @@ export async function caseFixture(
 			};
 		};
 	}
+	const generator: ImageGenerator = {
+		async generate(request) {
+			effects.push({ target: "image", call: "generate", input: request });
+			return { data: PNG, mimeType: "image/png" };
+		},
+	};
 	const deps: ConversationDeps = {
 		env: {} as Env,
 		messages,
@@ -351,17 +380,29 @@ export async function caseFixture(
 		bookings: fakeBookings(bookingStore, effects),
 		hotels: fakeHotels(effects, now),
 		restaurants: fakeRestaurants(effects),
+		images: {
+			generators: {
+				character: generator,
+				background: generator,
+				item: generator,
+				general: generator,
+			},
+			requests: new ImageRequestStore(run, now, locale),
+			images: new ThreadImageStore(run, now),
+			toEnglish: async (text) => text,
+			loadReference: async () => ({ data: PNG, mimeType: "image/png" }),
+		},
 		defaultModel: model,
 		now,
 		locale,
 	};
-	const author = input.registered === false ? outsider : requester;
+	const author = input.registered === false ? place.outsider : place.requester;
 	return {
 		conversation: new Conversation(deps),
 		turn: {
-			threadId,
-			threadUrl,
-			channel,
+			threadId: place.threadId,
+			threadUrl: place.threadUrl,
+			channel: place.channel,
 			user: author,
 			history: (input.history ?? []).map((entry) =>
 				entry.role === "agent"

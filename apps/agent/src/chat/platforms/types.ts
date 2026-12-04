@@ -96,7 +96,7 @@ export interface ChatPlatform {
 	): Pick<ThreadFile, "url" | "fileId" | "messageId">[];
 	/**
 	 * Returns the files picked in the file input `fieldId` of a submitted modal, whose raw payload is `raw`. Left out
-	 * where modals take no files (`uploadsInModals`).
+	 * where modals take no files (`referenceFields`).
 	 */
 	modalFiles?(raw: unknown, fieldId: string): ThreadFile[];
 	/**

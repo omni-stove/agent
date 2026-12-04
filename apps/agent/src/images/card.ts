@@ -14,6 +14,12 @@ import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { Platform } from "../types";
 import { orderLabel } from "./draw";
+import {
+	IMAGE_ACTION_PREFIX,
+	OPEN_ACTION,
+	UPLOAD_FIELD,
+	UPLOAD_ROLE_FIELD,
+} from "./fields";
 import { imageWords } from "./messages";
 import {
 	IMAGE_ASPECTS,
@@ -29,12 +35,6 @@ import {
 } from "./references";
 import type { FormImage, ImageRequestRecord } from "./store";
 
-/**
- * Every action ID on an image request's card starts with this, so the action handler can tell its buttons apart
- * from the other cards'.
- */
-export const IMAGE_ACTION_PREFIX = "image:";
-
 /** The callback ID of the modal in which the requester fills in an image request. */
 export const IMAGE_PURPOSE_MODAL = "image_purpose";
 
@@ -46,12 +46,6 @@ export const DESCRIPTION_FIELD = "description";
 
 /** The ID of the modal's select of shapes; read its value with {@link parseAspectField}. */
 export const ASPECT_FIELD = "aspect";
-
-/** The ID of the modal's file input, which the Slack adapter puts in place of the text input of this ID. */
-export const UPLOAD_FIELD = "reference_upload";
-
-/** The ID of the modal's select of the role of the files in {@link UPLOAD_FIELD}; read it with {@link parseRole}. */
-export const UPLOAD_ROLE_FIELD = "reference_upload_role";
 
 const REFERENCE_FIELD_PREFIX = "reference:";
 const UNUSED = "unused";
@@ -66,9 +60,10 @@ const AUTO_ASPECT = "auto";
 
 /**
  * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to fill
- * in request `requestId`, `choose` the choice `purpose` of `targetsOf` directly (where the platform has no modal),
+ * in request `requestId`, `choose` the choice `purpose` of `targetsOf` directly,
  * or `retry` drawing it with the details it has.
  */
+// No card has a `choose` button any more, but those posted to Discord before it had a modal do.
 export type ImageActionPayload =
 	| { kind: "open"; requestId: number }
 	| { kind: "retry"; requestId: number }
@@ -77,8 +72,8 @@ export type ImageActionPayload =
 /**
  * Builds the card of an image request, and the card that replaces it as the request moves on.
  *
- * While awaiting its details, the card asks the requester for them: with 「内容を決める」, which opens
- * {@link purposeModal}, where `modal` is true, else with a button per purpose of `uses`. Once complete, it says the
+ * While awaiting its details, the card asks the requester for them with 「内容を決める」, which opens
+ * {@link purposeModal}. Once complete, it says the
  * image is being drawn, was posted, or could not be drawn, and unless it was posted offers 「描き直す」, which
  * `ImageRequestStore.retry` takes when the drawing failed or stalled.
  *
@@ -89,7 +84,6 @@ export type ImageActionPayload =
  */
 export function imageRequestCard(
 	request: ImageRequestRecord,
-	options: { modal: boolean; uses: readonly ImageUse[] },
 	locale: Locale,
 ): CardElement {
 	const words = imageWords(locale);
@@ -119,41 +113,10 @@ export function imageRequestCard(
 			],
 		}) as CardElement;
 	}
-	const actions = options.modal
-		? [
-				Actions([
-					Button({
-						id: `${IMAGE_ACTION_PREFIX}open`,
-						label: words.card.fillIn,
-						style: "primary",
-						value: JSON.stringify({ kind: "open", requestId: request.id }),
-					}),
-				]),
-			]
-		: options.uses.map((each) =>
-				Actions(
-					choices([each], request.use === null, locale).map(
-						({ value, label }) =>
-							Button({
-								id: `${IMAGE_ACTION_PREFIX}choose:${value}`,
-								label,
-								value: JSON.stringify({
-									kind: "choose",
-									requestId: request.id,
-									purpose: value,
-								}),
-							}),
-					),
-				),
-			);
 	return Card({
 		title: use === null ? words.card.askUse : words.card.willDraw(use),
 		children: [
-			CardText(
-				options.modal
-					? words.card.fillInPrompt(mention(request.requestedBy))
-					: words.card.choosePrompt(mention(request.requestedBy)),
-			),
+			CardText(words.card.fillInPrompt(mention(request.requestedBy))),
 			...(request.references.length === 0
 				? []
 				: [
@@ -161,7 +124,14 @@ export function imageRequestCard(
 							imageWords(locale).referenceCount(request.references.length),
 						),
 					]),
-			...actions,
+			Actions([
+				Button({
+					id: OPEN_ACTION,
+					label: words.card.fillIn,
+					style: "primary",
+					value: JSON.stringify({ kind: "open", requestId: request.id }),
+				}),
+			]),
 		],
 	}) as CardElement;
 }
@@ -182,14 +152,20 @@ function choices(
 	}));
 }
 
-/** Whether `platform` opens modals; the Chat SDK's Discord adapter has none. */
-export function opensModals(platform: Platform): boolean {
-	return platform !== "discord";
-}
+// A Discord modal takes five components, and purpose, description and shape are three of them.
+const DISCORD_REFERENCE_FIELDS = 2;
 
-/** Whether the modals of `platform` take files. */
-export function uploadsInModals(platform: Platform): boolean {
-	return platform === "slack";
+/**
+ * Returns what {@link purposeModal} has room for on `platform` when `images` images are to be listed: the list of all of
+ * them (`list`), and the fields to add files (`upload`).
+ */
+export function referenceFields(
+	platform: Platform,
+	images: number,
+): { list: boolean; upload: boolean } {
+	return platform === "discord"
+		? { list: images <= DISCORD_REFERENCE_FIELDS, upload: images === 0 }
+		: { list: true, upload: platform === "slack" };
 }
 
 /**

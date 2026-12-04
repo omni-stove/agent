@@ -1,5 +1,5 @@
 import type { Locale } from "../../i18n/locale";
-import { opensModals, uploadsInModals } from "../../images/card";
+import { referenceFields } from "../../images/card";
 import { type DrawImageDeps, drawImage, orderLabel } from "../../images/draw";
 import {
 	ImageGenerationError,
@@ -49,8 +49,8 @@ export interface GenerateImageInput {
 
 /**
  * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
- * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, or where the
- * platform has no form to fill the description in, `needs_reference` where its form takes no files, or `needs_roles` where no form can ask how the posts' images are
+ * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, `needs_reference`
+ * where the form cannot take files, or `needs_roles` where the form cannot ask how the posts' images are
  * used. `drawn` has `next` when the posts' images could not be used. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
@@ -172,7 +172,14 @@ export function generateImageTool(
 			});
 			const edit = isEdit(references);
 			const wantsReference = input.wants_reference === true && !edit;
-			if (wantsReference && !uploadsInModals(context.user.platform)) {
+			const unassigned = deps.images
+				.idsOf(context.files)
+				.filter((id) => !references.some(({ image }) => image === id));
+			const fields = referenceFields(
+				context.user.platform,
+				references.length + unassigned.length,
+			);
+			if (wantsReference && !fields.upload) {
 				return {
 					status: "needs_reference",
 					next: "Ask in one short sentence to post the image to draw from in this thread, and nothing else. Call generate_image again once it is posted.",
@@ -224,21 +231,16 @@ export function generateImageTool(
 					throw asToolError(error);
 				}
 			}
-			const unassigned = deps.images
-				.idsOf(context.files)
-				.filter((id) => !references.some(({ image }) => image === id));
 			const undecided =
-				unassigned.length > 0 && generator?.references !== undefined;
-			if (
-				description === null &&
-				(edit || !opensModals(context.user.platform))
-			) {
+				unassigned.length > 0 &&
+				uses.some((name) => deps.generators[name]?.references !== undefined);
+			if (description === null && edit) {
 				return {
 					status: "needs_description",
-					next: "Ask in one short question what to draw or change, and nothing else. Call generate_image again with the answer.",
+					next: "Ask only what to change (in Japanese: 「どこを変えますか？」), in one short question. Do not ask for the use, the purpose, the art style or the shape. Call generate_image again with the answer.",
 				};
 			}
-			if (undecided && (edit || !opensModals(context.user.platform))) {
+			if (undecided && (edit || !fields.list)) {
 				return {
 					status: "needs_roles",
 					next: `Ask in one short question how to use the posted images ${unassigned.join(", ")} of <images>: the same subject, the composition, or not at all; an art style has to be given in words. Call generate_image again only once the user has answered.`,
@@ -264,7 +266,7 @@ export function generateImageTool(
 				return {
 					status: "awaiting_details",
 					use,
-					posts: [{ kind: "image_request", request, uses }],
+					posts: [{ kind: "image_request", request }],
 				};
 			}
 			const order = {

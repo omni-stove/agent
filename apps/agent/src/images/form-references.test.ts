@@ -12,12 +12,8 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { Env, ThreadFile } from "../types";
-import {
-	parseReferenceFields,
-	purposeModal,
-	UPLOAD_FIELD,
-	UPLOAD_ROLE_FIELD,
-} from "./card";
+import { parseReferenceFields, purposeModal } from "./card";
+import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "./fields";
 import { ImageRequestStore } from "./store";
 import { ThreadImageStore } from "./thread-images";
 
