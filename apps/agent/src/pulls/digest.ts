@@ -38,7 +38,7 @@ export interface DigestReport {
  * Run by the Worker's Cron Trigger through the ingress Agent. A repo bound to several channels is read once. A
  * channel that fails is logged and the others are still posted to.
  *
- * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
+ * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel.
  * @returns How many channels were posted to, skipped and failed.
  */
 export async function postOpenPullRequests(deps: {
@@ -107,7 +107,7 @@ const SUMMARIZED_MERGED = 100;
  * A repo bound to several channels is read once, and summarized once per language of those channels. A channel that fails is logged and the others are
  * still posted to.
  *
- * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel;
+ * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel;
  *   `messages` makes the summary.
  * @returns How many channels were posted to, skipped and failed.
  */

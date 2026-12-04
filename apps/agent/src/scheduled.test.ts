@@ -182,7 +182,7 @@ describe("runScheduled", () => {
 
 	it("logs a failed post instead of rejecting, and still makes the other", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
-		const failure = new Error("channels.json is invalid");
+		const failure = new Error("the channel bindings are invalid");
 		const { jobs: run, open } = jobs({ merged: failure });
 		await expect(
 			runScheduled(

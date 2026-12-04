@@ -1,6 +1,7 @@
 import type { Booking, ErrandService } from "@agent/errand-contract";
 import { BookingStore } from "../../src/bookings/store";
 import { ConfigChannelResolver } from "../../src/channels/resolver";
+import { D1ChannelBindings } from "../../src/channels/store";
 import { ThreadFileError } from "../../src/chat/files";
 import {
 	Conversation,
@@ -166,6 +167,14 @@ export async function caseFixture(
 	const channels = new ConfigChannelResolver({
 		channels: input.channel_bound === false ? [] : [binding],
 	});
+	const bindings = new D1ChannelBindings(db, now);
+	if (input.channel_bound !== false) {
+		await bindings.bind({
+			channel: place.channel,
+			repo: CASE_REPO,
+			actor: "alice-gh",
+		});
+	}
 
 	const links = new Map<string, IssueThreadLink>();
 	const parentNumber = await setUpRequest(input, {
@@ -276,6 +285,7 @@ export async function caseFixture(
 		messages,
 		users,
 		channels,
+		bindings,
 		github,
 		store,
 		events,

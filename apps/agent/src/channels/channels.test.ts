@@ -1,17 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
-import { GitHubError } from "../github/errors";
-import type { ChannelsConfig, ChatUser, GitHubOperations } from "../types";
+import type { ChannelsConfig, ChatUser } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry } from "../users/registry";
-import {
-	bindChannel,
-	CHANNELS_FILE,
-	formatChannelsConfig,
-	requestChannelBinding,
-	requestChannelUnbinding,
-	unbindChannel,
-} from "./binding";
+import { bindChannelTo, unbindChannelFrom } from "./binding";
 import { channelLocale } from "./locale";
 import {
 	ConfigChannelResolver,
@@ -20,6 +12,7 @@ import {
 	validateChannelsConfig,
 } from "./resolver";
 import { sentryProjectFor } from "./sentry";
+import { D1ChannelBindings } from "./store";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -202,456 +195,249 @@ describe("repoForChannel", () => {
 		);
 		expect(result).toEqual({
 			ok: false,
-			reason: `This channel is not bound to a repo yet. When one of the agent's admins asks "Use owner/name for this channel", I will open a pull request to bind it.`,
+			reason: `This channel is not bound to a repo yet. When one of the agent's admins asks "Use owner/name for this channel", I will bind it.`,
 		});
 	});
 });
 
-describe("formatChannelsConfig / bindChannel", () => {
-	it("紐付けを足すと設定ファイルに1行足される", () => {
-		const before = formatChannelsConfig(bound);
-		const { config, previous } = bindChannel(bound, general, "acme/web");
-		const after = formatChannelsConfig(config);
-		expect(previous).toBeNull();
-		const beforeLines = before.split("\n");
-		const afterLines = after.split("\n");
-		expect(afterLines).toHaveLength(beforeLines.length + 1);
-		expect(afterLines.filter((line) => !beforeLines.includes(line))).toEqual([
-			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/app" },',
-			'\t\t{ "platform": "slack", "channelId": "C0GENERAL", "repo": "acme/web" }',
-		]);
-		expect(JSON.parse(after)).toEqual(config);
-	});
+const dev = { platform: "slack", channelId: "C0DEV" } as const;
 
-	it("ほかの紐付けの sentry は同じ行に書き残す", () => {
-		const withSentry: ChannelsConfig = {
-			channels: [
-				{
-					platform: "slack",
-					channelId: "C0DEV",
-					repo: "acme/app",
-					sentry: { org: "acme", project: "app" },
-				},
-			],
-		};
-		const { config } = bindChannel(withSentry, general, "acme/web");
-		const text = formatChannelsConfig(config);
-		expect(text.split("\n")).toContain(
-			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/app", "sentry": { "org": "acme", "project": "app" } },',
-		);
-		expect(JSON.parse(text)).toEqual(config);
-	});
-
-	it("紐付け済みのチャンネルはその行を置き換える", () => {
-		const dev = { platform: "slack", channelId: "C0DEV" } as const;
-		const { config, previous } = bindChannel(bound, dev, "acme/web");
-		expect(previous).toBe("acme/app");
-		expect(config.channels).toEqual([{ ...dev, repo: "acme/web" }]);
-	});
-
-	it("locale は同じ行に書き、付け替えても残す", () => {
-		const dev = { platform: "slack", channelId: "C0DEV" } as const;
-		const english: ChannelsConfig = {
-			channels: [{ ...dev, repo: "acme/app", locale: "en" }],
-		};
-		const { config } = bindChannel(english, dev, "acme/web");
-		expect(config.channels).toEqual([
-			{ ...dev, repo: "acme/web", locale: "en" },
-		]);
-		const text = formatChannelsConfig(config);
-		expect(text.split("\n")).toContain(
-			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/web", "locale": "en" }',
-		);
-		expect(validateChannelsConfig(JSON.parse(text))).toEqual(config);
-	});
-
-	it("空の設定も括弧を別の行に置き、最初の紐付けが1行の追加になる", () => {
-		const empty = formatChannelsConfig({ channels: [] });
-		expect(empty).toBe('{\n\t"channels": [\n\t]\n}\n');
-		expect(JSON.parse(empty)).toEqual({ channels: [] });
-		const { config } = bindChannel({ channels: [] }, general, "acme/web");
-		const added = removedLines(
-			formatChannelsConfig(config).split("\n"),
-			empty.split("\n"),
-		);
-		expect(added).toEqual([
-			'\t\t{ "platform": "slack", "channelId": "C0GENERAL", "repo": "acme/web" }',
-		]);
-	});
-});
-
-/** The lines of `before` that `after` no longer has, keeping their order (a line-based diff's deletions). */
-function removedLines(before: string[], after: string[]): string[] {
-	const removed: string[] = [];
-	let at = 0;
-	for (const line of before) {
-		if (after[at] === line) {
-			at++;
-		} else {
-			removed.push(line);
-		}
-	}
-	expect(at).toBe(after.length);
-	return removed;
-}
-
-describe("unbindChannel", () => {
-	const three: ChannelsConfig = {
-		channels: [
-			{ platform: "slack", channelId: "C0DEV", repo: "acme/app" },
-			{ platform: "slack", channelId: "C0GENERAL", repo: "acme/web" },
-			{ platform: "slack", channelId: "C0OPS", repo: "acme/ops" },
-		],
-	};
-
-	it("そのチャンネルの紐付けだけを外し、ほかは順に残す", () => {
-		const { config, previous } = unbindChannel(three, general);
-		expect(previous).toBe("acme/web");
-		const ids = config.channels.map((b) => b.channelId);
-		expect(ids).toEqual(["C0DEV", "C0OPS"]);
-		expect(three.channels).toHaveLength(3);
-	});
-
-	const dev = { platform: "slack", channelId: "C0DEV" } as const;
-	const cases = [
-		{ name: "途中", before: three, channel: general },
-		{ name: "唯一", before: bound, channel: dev },
-	];
-	it.each(cases)("$name の紐付けを外すとその1行が消えるだけ", (each) => {
-		const { config } = unbindChannel(each.before, each.channel);
-		const removed = removedLines(
-			formatChannelsConfig(each.before).split("\n"),
-			formatChannelsConfig(config).split("\n"),
-		);
-		expect(removed).toHaveLength(1);
-		expect(removed[0]).toContain(`"channelId": "${each.channel.channelId}"`);
-	});
-
-	it("紐付いていないチャンネルなら何も変えず null を返す", () => {
-		expect(unbindChannel(bound, general)).toEqual({
-			config: bound,
-			previous: null,
-		});
-	});
-
-	it("bindChannel で足した紐付けを外すと元に戻る", () => {
-		const { config } = bindChannel(bound, general, "acme/web");
-		expect(unbindChannel(config, general).config).toEqual(bound);
-	});
-});
-
-function setup(file: string = formatChannelsConfig(bound)) {
+/** A D1 with only dev bound to acme/app, alice (`alice-gh`, an admin) and bob (`bob-gh`, not one) registered. */
+function setup() {
 	const { db, sqlite } = fakeD1();
+	sqlite.exec("DELETE FROM channel_bindings");
 	registerUsersIn(sqlite, [
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
+		{ platform: "slack", userId: "U0BOB", githubLogin: "bob-gh" },
 	]);
+	let time = 1_000;
+	const bindings = new D1ChannelBindings(db, () => time++);
+	sqlite.exec(
+		"INSERT INTO channel_bindings (platform, channel_id, repo, bound_at) VALUES ('slack', 'C0DEV', 'acme/app', 0)",
+	);
+	const admins = async (user: ChatUser) => user.userId === alice.userId;
 	const users = new D1UserRegistry({ db });
-	const reads: unknown[] = [];
-	const pulls: Parameters<GitHubOperations["openPullRequest"]>[0][] = [];
-	const github = {
-		readFile: async (input) => {
-			reads.push(input);
-			return file;
-		},
-		openPullRequest: async (input) => {
-			pulls.push(input);
-			return { number: 42, url: "https://github.com/omni-stove/agent/pull/42" };
-		},
-	} as Pick<GitHubOperations, "readFile" | "openPullRequest">;
+	const events = () =>
+		sqlite
+			.prepare(
+				"SELECT platform, channel_id, action, repo, previous_repo, actor, at FROM channel_binding_events ORDER BY id",
+			)
+			.all();
 	return {
-		deps: {
-			github: github as GitHubOperations,
-			users,
-			admins: async (user: ChatUser) => user.userId === "U0ALICE",
-			now: () => 1_700_000_000_000,
-		},
-		reads,
-		pulls,
+		deps: { users, admins, bindings },
+		sqlite,
+		bindings,
+		events,
 	};
 }
 
-describe("requestChannelBinding", () => {
-	it("main の設定ファイルに1行足す PR を出し、その URL を返す", async () => {
-		const { deps, reads, pulls } = setup();
-		const result = await requestChannelBinding(
+describe("D1ChannelBindings", () => {
+	it("migration で channels.json の紐付けを引き継いでいる", async () => {
+		const { db } = fakeD1();
+		const { channels } = await new D1ChannelBindings(db).load();
+		expect(channels).toContainEqual({
+			platform: "slack",
+			channelId: "C0CN77KRAGN",
+			repo: "omni-stove/agent",
+		});
+		expect(channels).toHaveLength(6);
+	});
+
+	it("紐付けた順に読み、sentry と locale を付けて返す", async () => {
+		const { sqlite, bindings } = setup();
+		await bindings.bind({ channel: general, repo: "acme/web", actor: "a" });
+		sqlite.exec(
+			"UPDATE channel_bindings SET sentry_org = 'acme', sentry_project = 'web', locale = 'en' WHERE channel_id = 'C0GENERAL'",
+		);
+		expect((await bindings.load()).channels).toEqual([
+			{ ...dev, repo: "acme/app" },
+			{
+				...general,
+				repo: "acme/web",
+				sentry: { org: "acme", project: "web" },
+				locale: "en",
+			},
+		]);
+	});
+
+	it("付け替えると locale は残し、前の repo の sentry は外す", async () => {
+		const { sqlite, bindings } = setup();
+		sqlite.exec(
+			"UPDATE channel_bindings SET sentry_org = 'acme', sentry_project = 'app', locale = 'en'",
+		);
+		await expect(
+			bindings.bind({ channel: dev, repo: "acme/web", actor: "a" }),
+		).resolves.toBe("acme/app");
+		expect((await bindings.load()).channels).toEqual([
+			{ ...dev, repo: "acme/web", locale: "en" },
+		]);
+	});
+
+	it("紐付いていないチャンネルを外しても何も変えず、記録もしない", async () => {
+		const { bindings, events } = setup();
+		await expect(
+			bindings.unbind({ channel: general, actor: "a" }),
+		).resolves.toBeNull();
+		expect(events()).toEqual([]);
+	});
+
+	it("壊れた紐付けがあれば読むときに失敗する", async () => {
+		const { sqlite, bindings } = setup();
+		sqlite.exec("UPDATE channel_bindings SET platform = 'irc'");
+		await expect(bindings.load()).rejects.toThrow(/channels\[0\]/);
+	});
+});
+
+describe("bindChannelTo", () => {
+	it("管理者が頼めばその場で紐付け、誰がいつ紐付けたかを残す", async () => {
+		const { deps, bindings, events } = setup();
+		const result = await bindChannelTo(
 			deps,
 			{ actor: alice, channel: general, repo: "https://github.com/acme/web" },
 			"ja",
 		);
-		expect(result).toEqual({
-			ok: true,
-			url: "https://github.com/omni-stove/agent/pull/42",
-			number: 42,
+		expect(result).toEqual({ ok: true, repo: "acme/web", previous: null });
+		expect((await bindings.load()).channels).toContainEqual({
+			...general,
 			repo: "acme/web",
-			previous: null,
 		});
-		expect(reads).toEqual([
+		expect(events()).toEqual([
 			{
-				repo: "omni-stove/agent",
-				path: "apps/agent/config/channels.json",
-				ref: "main",
+				platform: "slack",
+				channel_id: "C0GENERAL",
+				action: "bind",
+				repo: "acme/web",
+				previous_repo: null,
+				actor: "alice-gh",
+				at: 1_000,
 			},
 		]);
-		expect(pulls).toHaveLength(1);
-		const [pull] = pulls;
-		expect(pull).toMatchObject({
-			repo: CHANNELS_FILE.repo,
-			base: "main",
-			branch: `agent/bind-channel-slack-C0GENERAL-${(1_700_000_000_000).toString(36)}`,
-			title: "チャンネル slack:C0GENERAL を acme/web に紐付ける",
-			commitMessage: "チャンネル slack:C0GENERAL を acme/web に紐付ける",
-		});
-		expect(pull.body).toMatch(/alice-gh さんの依頼/);
-		expect(pull.body).toMatch(/デプロイした後から効きます/);
-		expect(pull.files).toHaveLength(1);
-		const [file] = pull.files;
-		expect(file.path).toBe("apps/agent/config/channels.json");
-		const before = formatChannelsConfig(bound).split("\n");
-		const added = file.content
-			.split("\n")
-			.filter((line) => !before.includes(line));
-		expect(file.content.split("\n")).toHaveLength(before.length + 1);
-		expect(added).toContain(
-			'\t\t{ "platform": "slack", "channelId": "C0GENERAL", "repo": "acme/web" }',
-		);
 	});
 
-	it("紐付け済みのチャンネルは repo を変える PR にする", async () => {
-		const { deps, pulls } = setup();
-		const dev = { platform: "slack", channelId: "C0DEV" } as const;
-		const result = await requestChannelBinding(
+	it("付け替えると前の repo を返す", async () => {
+		const { deps } = setup();
+		const result = await bindChannelTo(
 			deps,
 			{ actor: alice, channel: dev, repo: "acme/web" },
 			"ja",
 		);
-		expect(result).toMatchObject({ ok: true, previous: "acme/app" });
-		expect(pulls[0].title).toBe(
-			"チャンネル slack:C0DEV の紐付けを acme/app から acme/web に変える",
-		);
-	});
-
-	it("未登録の人の依頼は GitHub に触れずに断る", async () => {
-		const { deps, reads, pulls } = setup();
-		const result = await requestChannelBinding(
-			deps,
-			{ actor: bob, channel: general, repo: "acme/web" },
-			"ja",
-		);
-		expect(result).toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
-		expect(reads).toEqual([]);
-		expect(pulls).toEqual([]);
-	});
-
-	it("管理者でない登録済みの人の依頼は GitHub に触れずに断る", async () => {
-		const { deps, reads, pulls } = setup();
-		await deps.users.register({
-			user: bob,
-			githubLogin: "bob-gh",
-			registeredBy: alice,
-		});
-		const bound = await requestChannelBinding(
-			deps,
-			{ actor: bob, channel: general, repo: "acme/web" },
-			"ja",
-		);
-		expect(!bound.ok && bound.reason).toMatch(/管理者/);
-		const unbound = await requestChannelUnbinding(
-			deps,
-			{ actor: bob, channel: { platform: "slack", channelId: "C0DEV" } },
-			"ja",
-		);
-		expect(!unbound.ok && unbound.reason).toMatch(/管理者/);
-		expect(reads).toEqual([]);
-		expect(pulls).toEqual([]);
-	});
-
-	it("repo として読めなければ PR を出さない", async () => {
-		const { deps, pulls } = setup();
-		const result = await requestChannelBinding(
-			deps,
-			{ actor: alice, channel: general, repo: "web" },
-			"ja",
-		);
-		expect(result).toMatchObject({ ok: false });
-		expect(!result.ok && result.reason).toMatch(/owner\/name の形で/);
-		expect(pulls).toEqual([]);
-	});
-
-	it("main で既に同じ repo に紐付いていれば PR を出さない", async () => {
-		const { deps, pulls } = setup();
-		const result = await requestChannelBinding(
-			deps,
-			{
-				actor: alice,
-				channel: { platform: "slack", channelId: "C0DEV" },
-				repo: "acme/app",
-			},
-			"ja",
-		);
-		expect(result).toMatchObject({ ok: false });
-		expect(!result.ok && result.reason).toMatch(/既に acme\/app に紐付いて/);
-		expect(pulls).toEqual([]);
-	});
-
-	it("英語のスレッドでは断る理由を英語で返し、PR は日本語のまま書く", async () => {
-		const { deps, pulls } = setup();
-		const dev = { platform: "slack", channelId: "C0DEV" } as const;
-		const reasons = await Promise.all([
-			requestChannelBinding(
-				deps,
-				{ actor: alice, channel: general, repo: "web" },
-				"en",
-			),
-			requestChannelBinding(
-				deps,
-				{ actor: alice, channel: dev, repo: "acme/app" },
-				"en",
-			),
-		]);
-		expect(reasons.map((result) => !result.ok && result.reason)).toEqual([
-			'"web" could not be read as a repo. Please give it as owner/name.',
-			"This channel is already bound to acme/app in the config file. If that is not in effect yet, it will be after the next deploy.",
-		]);
-		expect(pulls).toEqual([]);
-
-		await requestChannelBinding(
-			deps,
-			{ actor: alice, channel: general, repo: "acme/web" },
-			"en",
-		);
-		expect(pulls[0].title).toBe(
-			"チャンネル slack:C0GENERAL を acme/web に紐付ける",
-		);
-		expect(pulls[0].body).toMatch(/alice-gh さんの依頼/);
-	});
-
-	it("main の設定ファイルが壊れていれば PR を出さずに失敗する", async () => {
-		const { deps, pulls } = setup('{"channels": [');
-		await expect(
-			requestChannelBinding(
-				deps,
-				{ actor: alice, channel: general, repo: "acme/web" },
-				"ja",
-			),
-		).rejects.toThrow(/not valid JSON/);
-		expect(pulls).toEqual([]);
-	});
-
-	it("GitHub の失敗はそのまま投げる", async () => {
-		const { deps } = setup();
-		const reason = "PR の作成に失敗しました";
-		const failure = new GitHubError("PR の作成", reason, 422, "");
-		deps.github.openPullRequest = async () => {
-			throw failure;
-		};
-		await expect(
-			requestChannelBinding(
-				deps,
-				{ actor: alice, channel: general, repo: "acme/web" },
-				"ja",
-			),
-		).rejects.toBe(failure);
-	});
-});
-
-describe("requestChannelUnbinding", () => {
-	const twoBound: ChannelsConfig = {
-		channels: [
-			{ platform: "slack", channelId: "C0DEV", repo: "acme/app" },
-			{ platform: "slack", channelId: "C0GENERAL", repo: "acme/web" },
-		],
-	};
-
-	it("main の設定ファイルからそのチャンネルの1行だけを消す PR を出し、その URL を返す", async () => {
-		const before = formatChannelsConfig(twoBound);
-		const { deps, reads, pulls } = setup(before);
-		const dev = { platform: "slack", channelId: "C0DEV" } as const;
-		const result = await requestChannelUnbinding(
-			deps,
-			{ actor: alice, channel: dev },
-			"ja",
-		);
 		expect(result).toEqual({
 			ok: true,
-			url: "https://github.com/omni-stove/agent/pull/42",
-			number: 42,
+			repo: "acme/web",
 			previous: "acme/app",
 		});
-		expect(reads).toEqual([
-			{
-				repo: "omni-stove/agent",
-				path: "apps/agent/config/channels.json",
-				ref: "main",
-			},
-		]);
-		expect(pulls).toHaveLength(1);
-		const [pull] = pulls;
-		expect(pull).toMatchObject({
-			repo: CHANNELS_FILE.repo,
-			base: "main",
-			branch: `agent/unbind-channel-slack-C0DEV-${(1_700_000_000_000).toString(36)}`,
-			title: "チャンネル slack:C0DEV の acme/app への紐付けを外す",
-			commitMessage: "チャンネル slack:C0DEV の acme/app への紐付けを外す",
-		});
-		expect(pull.body).toMatch(/alice-gh さんの依頼/);
-		expect(pull.body).toMatch(/デプロイした後から効きます/);
-		expect(pull.files).toHaveLength(1);
-		const [file] = pull.files;
-		expect(file.path).toBe("apps/agent/config/channels.json");
-		const after = file.content.split("\n");
-		expect(removedLines(before.split("\n"), after)).toEqual([
-			'\t\t{ "platform": "slack", "channelId": "C0DEV", "repo": "acme/app" },',
-		]);
 	});
 
-	it("紐付いていないチャンネルは PR を出さずに断る", async () => {
-		const { deps, pulls } = setup();
-		const result = await requestChannelUnbinding(
+	it("管理者でない人や未登録の人の依頼は断り、紐付けを変えない", async () => {
+		const { deps, bindings, events } = setup();
+		const stranger: ChatUser = { platform: "slack", userId: "U0MALLORY" };
+		const notAdmin = await bindChannelTo(
 			deps,
-			{ actor: alice, channel: general },
+			{ actor: bob, channel: general, repo: "acme/web" },
 			"ja",
 		);
-		expect(result).toMatchObject({ ok: false });
-		expect(!result.ok && result.reason).toMatch(/どの repo にも紐付いていない/);
-		expect(pulls).toEqual([]);
+		expect(!notAdmin.ok && notAdmin.reason).toMatch(/管理者/);
+		const unregistered = await bindChannelTo(
+			deps,
+			{ actor: stranger, channel: general, repo: "acme/web" },
+			"ja",
+		);
+		expect(unregistered).toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+		expect((await bindings.load()).channels).toEqual([
+			{ ...dev, repo: "acme/app" },
+		]);
+		expect(events()).toEqual([]);
 	});
 
-	it("英語のスレッドでは外す紐付けが無いことを英語で返す", async () => {
-		const { deps, pulls } = setup();
-		const result = await requestChannelUnbinding(
+	it("repo として読めなければ断る", async () => {
+		const { deps } = setup();
+		const result = await bindChannelTo(
 			deps,
-			{ actor: alice, channel: general },
-			"en",
+			{ actor: alice, channel: general, repo: "acme" },
+			"ja",
 		);
 		expect(result).toEqual({
 			ok: false,
 			reason:
-				"This channel is not bound to any repo in the config file, so there is no binding to remove. If a pull request removing it has been merged, it will be removed after the next deploy.",
+				'"acme" は repo として読めませんでした。owner/name の形で指定してください',
 		});
-		expect(pulls).toEqual([]);
 	});
 
-	it("未登録の人の依頼は GitHub に触れずに断る", async () => {
-		const { deps, reads, pulls } = setup();
-		const result = await requestChannelUnbinding(
+	it("既に同じ repo に紐付いていれば何もしない", async () => {
+		const { deps, events } = setup();
+		const result = await bindChannelTo(
 			deps,
-			{ actor: bob, channel: { platform: "slack", channelId: "C0DEV" } },
+			{ actor: alice, channel: dev, repo: "acme/app" },
 			"ja",
 		);
-		expect(result).toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
-		expect(reads).toEqual([]);
-		expect(pulls).toEqual([]);
+		expect(result).toEqual({
+			ok: false,
+			reason: "このチャンネルは既に acme/app に紐付いています",
+		});
+		expect(events()).toEqual([]);
 	});
 
-	it("main の設定ファイルが壊れていれば PR を出さずに失敗する", async () => {
-		const { deps, pulls } = setup('{"channels": [');
+	it("英語のスレッドでは断る理由を英語で返す", async () => {
+		const { deps } = setup();
+		const result = await bindChannelTo(
+			deps,
+			{ actor: alice, channel: dev, repo: "acme/app" },
+			"en",
+		);
+		expect(result).toEqual({
+			ok: false,
+			reason: "This channel is already bound to acme/app.",
+		});
+	});
+});
+
+describe("unbindChannelFrom", () => {
+	it("管理者が頼めばその場で外し、記録を残す", async () => {
+		const { deps, bindings, events } = setup();
+		const result = await unbindChannelFrom(
+			deps,
+			{ actor: alice, channel: dev },
+			"ja",
+		);
+		expect(result).toEqual({ ok: true, previous: "acme/app" });
+		expect((await bindings.load()).channels).toEqual([]);
+		expect(events()).toMatchObject([
+			{
+				channel_id: "C0DEV",
+				action: "unbind",
+				repo: null,
+				previous_repo: "acme/app",
+				actor: "alice-gh",
+			},
+		]);
+	});
+
+	it("管理者でない人の依頼は断り、紐付けを残す", async () => {
+		const { deps, bindings } = setup();
+		const result = await unbindChannelFrom(
+			deps,
+			{ actor: bob, channel: dev },
+			"ja",
+		);
+		expect(!result.ok && result.reason).toMatch(/管理者/);
+		expect((await bindings.load()).channels).toHaveLength(1);
+	});
+
+	it("紐付いていないチャンネルは断る", async () => {
+		const { deps } = setup();
 		await expect(
-			requestChannelUnbinding(
-				deps,
-				{ actor: alice, channel: { platform: "slack", channelId: "C0DEV" } },
-				"ja",
-			),
-		).rejects.toThrow(/not valid JSON/);
-		expect(pulls).toEqual([]);
+			unbindChannelFrom(deps, { actor: alice, channel: general }, "ja"),
+		).resolves.toEqual({
+			ok: false,
+			reason:
+				"このチャンネルはどの repo にも紐付いていないので、外す紐付けがありません",
+		});
+		await expect(
+			unbindChannelFrom(deps, { actor: alice, channel: general }, "en"),
+		).resolves.toEqual({
+			ok: false,
+			reason:
+				"This channel is not bound to any repo, so there is no binding to remove.",
+		});
 	});
 });

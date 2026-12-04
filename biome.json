@@ -34,7 +34,6 @@
 	"overrides": [
 		{
 			"includes": [
-				"apps/agent/config/channels.json",
 				"apps/agent/evals/conversation/cases/**",
 				"apps/agent/evals/documents/cases/**"
 			],

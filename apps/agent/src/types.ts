@@ -147,7 +147,7 @@ export interface Env extends CloudflareBindings {
 	DISABLED_TOOLS?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
-	/** Auth token for the Sentry API, used for the projects named in channels.json. Unset means Sentry is not read. */
+	/** Auth token for the Sentry API, used for the projects named on the channel bindings. Unset means Sentry is not read. */
 	SENTRY_TOKEN?: string;
 	/**
 	 * How to sign in to each repo's preview deployment before taking screenshots, as JSON keyed by `owner/name`
@@ -232,25 +232,6 @@ export interface GitHubOperations {
 		issue: number;
 		label: string;
 	}): Promise<void>;
-	/**
-	 * Commits `files` (full contents, paths from the repo root) on a new branch cut from `base`, opens a pull
-	 * request from it and returns the pull request.
-	 */
-	openPullRequest(input: {
-		repo: RepoName;
-		base: string;
-		branch: string;
-		commitMessage: string;
-		title: string;
-		body: string;
-		files: readonly { path: string; content: string }[];
-	}): Promise<{ number: number; url: string }>;
-	/** Returns the UTF-8 contents of the file at `path` (from the repo root) on `ref` (a branch name). */
-	readFile(input: {
-		repo: RepoName;
-		path: string;
-		ref: string;
-	}): Promise<string>;
 	/** Returns where a GitHub Actions run is and, once completed, how it ended. `runId` is its numeric ID. */
 	getWorkflowRun(input: {
 		repo: RepoName;
@@ -568,9 +549,9 @@ export interface UserRegistry {
 }
 
 /**
- * One entry of apps/agent/config/channels.json as read, before `validateChannelsConfig` checks it.
+ * One channel binding as read from D1's `channel_bindings`, before `validateChannelsConfig` checks it.
  *
- * `platform` is a plain string because the file is JSON.
+ * `platform` is a plain string because the column is.
  */
 export interface ChannelBindingEntry {
 	/** Should be a {@link Platform}. */
@@ -600,12 +581,12 @@ export interface SentryProject {
 	project: string;
 }
 
-/** The shape of apps/agent/config/channels.json, before `validateChannelsConfig` checks it. */
+/** Every channel binding, before `validateChannelsConfig` checks them. */
 export interface ChannelsFile {
 	channels: ChannelBindingEntry[];
 }
 
-/** apps/agent/config/channels.json once `validateChannelsConfig` accepted it. */
+/** Every channel binding, once `validateChannelsConfig` accepted them. */
 export interface ChannelsConfig {
 	channels: ChannelBinding[];
 }

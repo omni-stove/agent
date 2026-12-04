@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
+import type { ChannelBindingStore } from "../channels/store";
 import type { MessageSearcher } from "../chat-search/types";
 import {
 	type AnswerDecision,
@@ -412,6 +413,8 @@ export interface ConversationDeps {
 	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
 	adminRoster?: AdminRoster;
 	channels: ChannelResolver;
+	/** Where `link_channel` and `unlink_channel` change the bindings `channels` resolves from. */
+	bindings: ChannelBindingStore;
 	github: GitHubOperations;
 	/** The thread's SQLite: the request and its questions, and where `propose_plan` opens a request. */
 	store: ThreadStore;
@@ -740,11 +743,10 @@ export class Conversation {
 		offer(grantAdminTool(adminChange));
 		offer(revokeAdminTool(adminChange));
 		const binding = {
-			github: deps.github,
 			users: deps.users,
 			admins,
+			bindings: deps.bindings,
 			channel: turn.channel,
-			now: deps.now,
 		};
 		offer(linkChannelTool(binding));
 		offer(unlinkChannelTool(binding));

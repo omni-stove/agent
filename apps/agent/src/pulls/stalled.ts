@@ -33,7 +33,7 @@ export type StalledNoticeOutcome =
  * stuck is not posted. Called by the ingress Agent for the GitHub webhook, which keeps a notice from being posted
  * twice.
  *
- * @param deps `channels` are the bindings of channels.json; `post` posts a card at the top level of a channel.
+ * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel.
  * @throws If reading the PR fails, or posting fails in every bound channel, so that the webhook answers 500 and
  *   the delivery can be sent again.
  */

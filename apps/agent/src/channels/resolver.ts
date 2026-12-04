@@ -1,4 +1,3 @@
-import { channelsConfig } from "../config";
 import { LOCALES, type Locale, parseLocale } from "../i18n/locale";
 import { SENTRY_SLUG } from "../sentry/api";
 import type {
@@ -40,7 +39,7 @@ export function parseRepoName(value: string): RepoName | null {
 }
 
 /**
- * Checks that `value` has the shape of apps/agent/config/channels.json: every binding names a known platform,
+ * Checks that `value` holds valid channel bindings: every binding names a known platform,
  * a channel ID and an `owner/name` repo, and optionally a Sentry project by its slugs and a `locale`; no channel is bound twice,
  * and bindings of the same repo do not name different Sentry projects.
  *
@@ -51,7 +50,7 @@ export function parseRepoName(value: string): RepoName | null {
 export function validateChannelsConfig(value: unknown): ChannelsConfig {
 	const channels = (value as { channels?: unknown } | null)?.channels;
 	if (!Array.isArray(channels)) {
-		throw new Error('channels.json must be an object with a "channels" array');
+		throw new Error('the bindings must be an object with a "channels" array');
 	}
 	const problems: string[] = [];
 	const seen = new Set<string>();
@@ -130,7 +129,7 @@ export function channelKey(channel: {
 	return `${channel.platform}:${channel.channelId}`;
 }
 
-/** {@link ChannelResolver} over the bindings of channels.json. */
+/** {@link ChannelResolver} over bindings already read (see `ChannelBindingStore.load`). */
 export class ConfigChannelResolver implements ChannelResolver {
 	readonly #repos = new Map<string, RepoName>();
 
@@ -144,19 +143,6 @@ export class ConfigChannelResolver implements ChannelResolver {
 	resolve(channel: ChatChannel): RepoName | null {
 		return this.#repos.get(channelKey(channel)) ?? null;
 	}
-}
-
-let bundled: ConfigChannelResolver | null = null;
-
-/**
- * Returns the resolver for the bindings bundled into the Worker (apps/agent/config/channels.json as deployed).
- *
- * Built on first use rather than at import, so that a broken file fails the requests that need it instead of
- * every route of the Worker.
- */
-export function bundledChannelResolver(): ConfigChannelResolver {
-	bundled ??= new ConfigChannelResolver(channelsConfig);
-	return bundled;
 }
 
 /**

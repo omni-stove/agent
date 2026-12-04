@@ -3,14 +3,12 @@ import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
-import {
-	bundledChannelResolver,
-	validateChannelsConfig,
-} from "../channels/resolver";
+import { channelLocale } from "../channels/locale";
+import { ConfigChannelResolver } from "../channels/resolver";
+import { channelBindingsFor } from "../channels/store";
 import { ChatIngress, type ThreadHandle } from "../chat/ingress";
 import { chatPlatform, configuredPlatforms } from "../chat/platforms";
 import type { PlatformAdapter } from "../chat/platforms/types";
-import { channelsConfig } from "../config";
 import {
 	anthropicMessages,
 	type ConversationTurn,
@@ -219,7 +217,7 @@ export class IngressAgent extends Agent<Env> {
 			{
 				github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 				users: userRegistryFor(this.env),
-				channels: validateChannelsConfig(channelsConfig).channels,
+				channels: (await channelBindingsFor(this.env).load()).channels,
 				post: (channel, card) => ingress.postToChannel(channel, card),
 			},
 			notice,
@@ -288,7 +286,7 @@ export class IngressAgent extends Agent<Env> {
 		const ingress = this.#chatIngress();
 		const report = await postOpenPullRequests({
 			github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
-			channels: validateChannelsConfig(channelsConfig).channels,
+			channels: (await channelBindingsFor(this.env).load()).channels,
 			post: (channel, card) => ingress.postToChannel(channel, card),
 		});
 		console.log(
@@ -308,7 +306,7 @@ export class IngressAgent extends Agent<Env> {
 		const report = await postMergedPullRequests({
 			github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
 			messages: anthropicMessages(this.env.ANTHROPIC_API_KEY),
-			channels: validateChannelsConfig(channelsConfig).channels,
+			channels: (await channelBindingsFor(this.env).load()).channels,
 			window,
 			post: (channel, card) => ingress.postToChannel(channel, card),
 		});
@@ -361,16 +359,20 @@ export class IngressAgent extends Agent<Env> {
 			env: this.env,
 			membership: membershipFor(this.env),
 			background: (task) => this.ctx.waitUntil(task),
-			refix: (input, locale) =>
+			refix: async (input, locale) =>
 				refixPullRequest(
 					{
 						github: gitHubClientFor(this.env, () => locale),
 						users: userRegistryFor(this.env),
-						channels: bundledChannelResolver(),
+						channels: new ConfigChannelResolver(
+							await channelBindingsFor(this.env).load(),
+						),
 					},
 					input,
 					locale,
 				),
+			channelLocale: async (channel) =>
+				channelLocale(channel, await channelBindingsFor(this.env).load()),
 		});
 		return this.#ingress;
 	}
