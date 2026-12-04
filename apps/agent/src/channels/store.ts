@@ -47,7 +47,7 @@ interface BindingRow {
 	locale: string | null;
 }
 
-/** {@link ChannelBindingStore} over D1's `channel_bindings` and `channel_binding_events` (migrations/0013). */
+/** {@link ChannelBindingStore} over D1's `channel_bindings` and `channel_binding_events` (migrations/0014_channel_bindings.sql). */
 export class D1ChannelBindings implements ChannelBindingStore {
 	readonly #db: D1Database;
 	readonly #now: () => number;
