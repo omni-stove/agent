@@ -48,6 +48,9 @@ export interface CaseIssue {
 	title?: string;
 }
 
+/** The chat platforms the thread of a case can be on. */
+export const CASE_PLATFORMS = ["slack", "discord"] as const;
+
 /** The statuses a booking of a case can be in. */
 export const CASE_BOOKING_STATUSES = [
 	"awaiting_approval",
@@ -96,6 +99,8 @@ export interface CaseRelatedRequest {
 
 /** The thread's state and the user's posts of a case. */
 export interface CaseInput {
+	/** Where the thread is. Defaults to `slack`. */
+	platform?: (typeof CASE_PLATFORMS)[number];
 	/** Whether the author of the posts is registered. Defaults to `true`. */
 	registered?: boolean;
 	/** Whether the channel is bound to the case's repository (`acme/app`). Defaults to `true`. */
@@ -267,6 +272,10 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	}
 	if (!isObject(input)) {
 		return fail("input がありません");
+	}
+	const platforms: readonly unknown[] = CASE_PLATFORMS;
+	if (input.platform !== undefined && !platforms.includes(input.platform)) {
+		return fail(`input.platform は ${CASE_PLATFORMS.join(", ")} のどれかです`);
 	}
 	const files = input.files;
 	if (

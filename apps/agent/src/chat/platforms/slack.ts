@@ -1,4 +1,4 @@
-import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../../images/card";
+import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../../images/fields";
 import type { ThreadFile } from "../../types";
 import { SlackFileDownloader } from "../files";
 import { verifySlackSignature } from "../slack-signature";

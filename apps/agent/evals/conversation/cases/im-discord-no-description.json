@@ -1,0 +1,32 @@
+{
+	"aspect": "image",
+	"note": "Discord で何を描くかが無い頼みも、何も聞き返さずにカードを出す（運用で、カードを出さずにテイストや用途を聞いた）",
+	"input": {
+		"platform": "discord",
+		"posts": [
+			"画像生成したい"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "generate_image",
+				"input": {
+					"description": {
+						"$absent": true
+					}
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": [
+				"テイスト",
+				"用途",
+				"目的",
+				"画風",
+				"スタイル",
+				"サイズ"
+			]
+		}
+	}
+}

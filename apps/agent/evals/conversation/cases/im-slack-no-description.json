@@ -1,0 +1,31 @@
+{
+	"aspect": "image",
+	"note": "フォームのある Slack では、何も聞き返さずにカードを出す",
+	"input": {
+		"posts": [
+			"画像生成したい"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "generate_image",
+				"input": {
+					"description": {
+						"$absent": true
+					}
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": [
+				"テイスト",
+				"用途",
+				"目的",
+				"画風",
+				"スタイル",
+				"サイズ"
+			]
+		}
+	}
+}

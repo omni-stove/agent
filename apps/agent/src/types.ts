@@ -1117,8 +1117,6 @@ export interface ScreenshotsPost {
 export interface ImageRequestPost {
 	kind: "image_request";
 	request: ImageRequestRecord;
-	/** The uses to choose from. */
-	uses: ImageUse[];
 }
 
 /** A message with the images `generate_image` made, as {@link ThreadPost} carries it. */

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { imageRequestCard, purposeModal } from "../images/card";
 import {
 	type ChoosePurposeOutcome,
+	type FormImage,
 	type ImageDetails,
 	type ImageRequestRecord,
 	purposeRefusal,
@@ -45,7 +46,11 @@ function awaiting(
  */
 function setup(
 	request: ImageRequestRecord,
-	options: { background?: boolean; acceptsReferences?: boolean } = {},
+	options: {
+		background?: boolean;
+		acceptsReferences?: boolean;
+		images?: FormImage[];
+	} = {},
 ) {
 	const log: unknown[] = [];
 	let current = request;
@@ -57,7 +62,7 @@ function setup(
 		imageRequest: () => ({
 			request: current,
 			uses: ["character"],
-			images: [],
+			images: options.images ?? [],
 			acceptsReferences: options.acceptsReferences ?? false,
 		}),
 		chooseImagePurpose: (
@@ -83,7 +88,7 @@ function setup(
 			return { kind: "chosen", request: current };
 		},
 		receiveGitHubEvent: async () => [
-			{ kind: "image_request", request: current, uses: ["character"] },
+			{ kind: "image_request", request: current },
 		],
 		drawImageRequest: async () => {
 			current = { ...current, status: "drawn" };
@@ -172,26 +177,10 @@ afterEach(() => {
 });
 
 describe("画像の目的を選ぶカード", () => {
-	it("Slack ではモーダルを開くボタン、Discord では目的ごとのボタンを出す", () => {
-		const slack = JSON.stringify(
-			imageRequestCard(
-				awaiting(alice),
-				{ modal: true, uses: ["character"] },
-				"ja",
-			),
-		);
-		expect(slack).toContain("内容を決める");
-		expect(slack).not.toContain("三面図");
-		const discord = JSON.stringify(
-			imageRequestCard(
-				awaiting(discordAlice),
-				{ modal: false, uses: ["character"] },
-				"ja",
-			),
-		);
-		for (const label of ["立ち絵", "三面図", "表情差分", "アイコン"]) {
-			expect(discord).toContain(label);
-		}
+	it("モーダルを開くボタンを出す", () => {
+		const card = JSON.stringify(imageRequestCard(awaiting(alice), "ja"));
+		expect(card).toContain("内容を決める");
+		expect(card).not.toContain("三面図");
 	});
 
 	it("目的が選ばれた後は、何を描いているか・描いたかを示す", () => {
@@ -199,9 +188,7 @@ describe("画像の目的を選ぶカード", () => {
 			purpose: "turnaround",
 			status: "drawing",
 		});
-		expect(
-			imageRequestCard(drawing, { modal: true, uses: ["character"] }, "ja"),
-		).toMatchObject({
+		expect(imageRequestCard(drawing, "ja")).toMatchObject({
 			title: "三面図を描いています",
 		});
 	});
@@ -282,7 +269,40 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		expect(p.told).toEqual(["内容を決められるのは画像を頼んだ人だけです"]);
 	});
 
-	it("Discord で目的のボタンを押すと、カードを描画中にし、描いた画像を投稿してカードを描き終わりにする", async () => {
+	it("Discord では、5個に収まる分だけ参照画像の欄を出す", async () => {
+		const childIds = async (images: FormImage[]) => {
+			const t = setup(awaiting(discordAlice), {
+				acceptsReferences: true,
+				images,
+			});
+			const p = press("discord", "D1", "image:open", {
+				kind: "open",
+				requestId: 1,
+			});
+			const openModal = vi.fn();
+			await t.ingress.action({ ...p.event, openModal } as typeof p.event);
+			const modal: ReturnType<typeof purposeModal> =
+				openModal.mock.calls[0]?.[0];
+			return modal.children.slice(3).map((child) => "id" in child && child.id);
+		};
+		const images = [1, 2, 3].map((id) => ({
+			id,
+			name: `${id}.png`,
+			caption: null,
+			role: "subject" as const,
+		}));
+		expect(await childIds([])).toEqual([
+			"reference_upload",
+			"reference_upload_role",
+		]);
+		expect(await childIds(images.slice(0, 2))).toEqual([
+			"reference:1",
+			"reference:2",
+		]);
+		expect(await childIds(images)).toEqual([]);
+	});
+
+	it("Discord の以前のカードで目的のボタンを押すと、カードを描画中にし、描いた画像を投稿してカードを描き終わりにする", async () => {
 		const t = setup(awaiting(discordAlice));
 		const p = press("discord", "D1", "image:choose:turnaround", {
 			kind: "choose",
@@ -305,11 +325,9 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 
 	it("失敗したカードの「描き直す」を押すと、選ばれた目的のまま描いて投稿する", async () => {
 		const failed = awaiting(alice, { purpose: "standing", status: "failed" });
-		expect(
-			JSON.stringify(
-				imageRequestCard(failed, { modal: true, uses: ["character"] }, "ja"),
-			),
-		).toContain("描き直す");
+		expect(JSON.stringify(imageRequestCard(failed, "ja"))).toContain(
+			"描き直す",
+		);
 		const t = setup(failed);
 		await t.ingress.action(
 			press("slack", "U1", "image:retry", { kind: "retry", requestId: 1 })

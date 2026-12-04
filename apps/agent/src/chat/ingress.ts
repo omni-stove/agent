@@ -24,7 +24,6 @@ import {
 	ASPECT_FIELD,
 	DESCRIPTION_FIELD,
 	imageRequestCard,
-	opensModals,
 	PURPOSE_FIELD,
 	parseAspectField,
 	parseImageAction,
@@ -32,10 +31,9 @@ import {
 	parseReferenceFields,
 	parseRole,
 	purposeModal,
-	UPLOAD_FIELD,
-	UPLOAD_ROLE_FIELD,
-	uploadsInModals,
+	referenceFields,
 } from "../images/card";
+import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../images/fields";
 import { imageWords } from "../images/messages";
 import type { ImageUse } from "../images/purposes";
 import {
@@ -530,7 +528,7 @@ export class ChatIngress {
 
 	/**
 	 * Handles a button press on an image request's card: 「内容を決める」 opens the modal of its details, and a purpose's
-	 * button (where the platform has no modal) takes that purpose and draws the image. 「描き直す」 draws it again
+	 * button (on an older card) takes that purpose and draws the image. 「描き直す」 draws it again
 	 * with the details it has. A press the requester may not make is told only to the presser.
 	 *
 	 * @returns `false` if the action is not an image card's button.
@@ -548,7 +546,8 @@ export class ChatIngress {
 		const user = { platform, userId: event.user.userId };
 		const tell = (message: string) =>
 			event.thread.postEphemeral(user.userId, message, {
-				fallbackToDM: false,
+				// Discord shows nothing to one user alone here, and the presser would otherwise not be told.
+				fallbackToDM: true,
 			});
 		if (payload.kind === "open") {
 			const { refusals } = imageWords(locale);
@@ -562,11 +561,12 @@ export class ChatIngress {
 				await tell(refusals.noModal);
 				return true;
 			}
+			const fields = referenceFields(platform, form.images.length);
 			try {
 				await event.openModal(
 					purposeModal(form.request, event.threadId, form.uses, locale, {
-						images: form.images,
-						upload: form.acceptsReferences && uploadsInModals(platform),
+						images: fields.list ? form.images : [],
+						upload: form.acceptsReferences && fields.upload,
 					}),
 				);
 			} catch (error) {
@@ -734,14 +734,7 @@ export class ChatIngress {
 			await poster.editMessage(
 				threadId,
 				request.cardMessageId,
-				imageRequestCard(
-					request,
-					{
-						modal: threadOpensModals(threadId),
-						uses: request.use === null ? [] : [request.use],
-					},
-					locale,
-				),
+				imageRequestCard(request, locale),
 			);
 		} catch (error) {
 			console.warn(
@@ -833,11 +826,7 @@ export class ChatIngress {
 				case "image_request": {
 					const sent = await poster.postMessage(
 						threadId,
-						imageRequestCard(
-							post.request,
-							{ modal: threadOpensModals(threadId), uses: post.uses },
-							locale,
-						),
+						imageRequestCard(post.request, locale),
 					);
 					await thread.rememberImageCard(post.request.id, sent.id);
 					break;
@@ -1270,15 +1259,6 @@ function isThreadCardAction(event: QuestionActionEvent): boolean {
 		parseBookingAction(actionId, value) !== null ||
 		parseImageAction(actionId, value) !== null
 	);
-}
-
-/**
- * Whether the platform of `threadId` opens modals, so that an image card asks for the details in one rather
- * than with a button per purpose.
- */
-function threadOpensModals(threadId: string): boolean {
-	const platform = parseThreadId(threadId)?.channel.platform;
-	return platform !== undefined && opensModals(platform);
 }
 
 /**
