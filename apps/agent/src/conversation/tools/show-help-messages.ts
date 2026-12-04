@@ -62,9 +62,11 @@ export const helpWords = dictionary<HelpWords>({
 			search_hotels:
 				"楽天トラベルで空室のある宿を探す（予約は予約ページでご自身で）",
 			register_user:
-				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」）",
+				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
+			grant_admin:
+				"agent の管理者の任命と解任（「@bob を管理者にして」。Slack・Discord の管理者だけ）",
 			link_channel:
-				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」）",
+				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
 			read_slack_thread:
@@ -125,9 +127,11 @@ export const helpWords = dictionary<HelpWords>({
 			search_hotels:
 				"Find hotels with vacancies on Rakuten Travel (you book them yourself on the booking page)",
 			register_user:
-				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh")',
+				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
+			grant_admin:
+				'Appoint and dismiss admins of the agent ("Make @bob an admin"; Slack and Discord admins only)',
 			link_channel:
-				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel")',
+				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
 			connect_freee: 'Link your freee account ("Link my freee account")',
 			read_slack_thread:

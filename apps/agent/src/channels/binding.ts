@@ -7,7 +7,8 @@ import type {
 	RepoName,
 	UserRegistry,
 } from "../types";
-import { checkRegistered, type Outcome } from "../users/access";
+import { checkAdmin, type Outcome } from "../users/access";
+import type { AdminCheck } from "../users/admins";
 import { isPlatformId } from "../users/registry";
 import { channelWords } from "./messages";
 import {
@@ -86,15 +87,21 @@ export function bindChannel(
  * are kept.
  *
  * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
- * @param input `actor` is the user asking; `repo` as they typed it (`owner/name` or its github.com URL).
+ * @param input `actor` is the user asking, who must be a registered admin (`checkAdmin`); `repo` as they typed
+ *   it (`owner/name` or its github.com URL).
  * @param locale The language of the reason; the pull request itself is written in Japanese.
- * @returns The pull request and the repo as read, or a reason: the actor is not registered, the repo is not valid, or the channel is
+ * @returns The pull request and the repo as read, or a reason: the actor is not a registered admin, the repo is not valid, or the channel is
  *   already bound to it on `main`.
  * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
  * @throws {Error} If channels.json on `main` is not valid JSON or not valid bindings.
  */
 export async function requestChannelBinding(
-	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
+	deps: {
+		github: GitHubOperations;
+		users: UserRegistry;
+		admins: AdminCheck;
+		now?: () => number;
+	},
 	input: { actor: ChatUser; channel: ChatChannel; repo: string },
 	locale: Locale,
 ): Promise<
@@ -105,7 +112,7 @@ export async function requestChannelBinding(
 		previous: RepoName | null;
 	}>
 > {
-	const actor = await checkRegistered(deps.users, input.actor, locale);
+	const actor = await checkAdmin(deps, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}
@@ -155,19 +162,24 @@ export async function requestChannelBinding(
  * As with {@link requestChannelBinding}, the file is read from GitHub rather than taken from the bundled copy.
  *
  * @param deps `now` (Unix epoch milliseconds, default `Date.now`) makes the branch name unique.
- * @param input `actor` is the user asking.
+ * @param input `actor` is the user asking, who must be a registered admin (`checkAdmin`).
  * @param locale The language of the reason; the pull request itself is written in Japanese.
- * @returns The pull request and the repo the channel was bound to, or a reason: the actor is not registered, or
- *   the channel is not bound on `main`.
+ * @returns The pull request and the repo the channel was bound to, or a reason: the actor is not a registered
+ *   admin, or the channel is not bound on `main`.
  * @throws {GitHubError} If GitHub refuses or cannot be reached; its `reason` can be posted to the thread.
  * @throws {Error} If channels.json on `main` is not valid JSON or not valid bindings.
  */
 export async function requestChannelUnbinding(
-	deps: { github: GitHubOperations; users: UserRegistry; now?: () => number },
+	deps: {
+		github: GitHubOperations;
+		users: UserRegistry;
+		admins: AdminCheck;
+		now?: () => number;
+	},
 	input: { actor: ChatUser; channel: ChatChannel },
 	locale: Locale,
 ): Promise<Outcome<{ url: string; number: number; previous: RepoName }>> {
-	const actor = await checkRegistered(deps.users, input.actor, locale);
+	const actor = await checkAdmin(deps, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}

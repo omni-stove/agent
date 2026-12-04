@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import type { ChatUser, Env, Platform, UserRegistry } from "../types";
 import {
+	checkAdmin,
 	checkRegistered,
 	NOT_FOUND_REASON,
 	NOT_REGISTERED_REASON,
 	registerUser,
 	unregisterUser,
 } from "./access";
+import type { AdminCheck } from "./admins";
 import {
 	D1UserRegistry,
 	isPlatformId,
@@ -19,6 +21,9 @@ import {
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
 const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
+
+// Everyone is an admin in the tests of the registrations' own rules, so that the admins' rule cannot decide them.
+const anyone: AdminCheck = async () => true;
 
 /** A registry where only alice (`alice-gh`) is registered. */
 function setup() {
@@ -196,6 +201,67 @@ describe("userRegistryFor", () => {
 	});
 });
 
+describe("管理者だけができる操作", () => {
+	const onlyAlice: AdminCheck = async (user) => user.userId === alice.userId;
+
+	it("管理者でない登録済みの人は、ほかの人の登録も解除もできず、理由を返す", async () => {
+		const { users, count } = setup();
+		await registerUser(
+			{ users, admins: onlyAlice },
+			{ actor: bob, user: bob, githubLogin: "bob" },
+			"ja",
+		);
+		const deps = { users, admins: onlyAlice };
+		const registered = await registerUser(
+			deps,
+			{ actor: bob, user: carol, githubLogin: "carol" },
+			"ja",
+		);
+		expect(!registered.ok && registered.reason).toMatch(/管理者/);
+		const unregistered = await unregisterUser(
+			deps,
+			{ actor: bob, user: alice },
+			"ja",
+		);
+		expect(!unregistered.ok && unregistered.reason).toMatch(/管理者/);
+		expect(count()).toBe(2);
+	});
+
+	it("管理者でなくても、自分の GitHub login は登録し直せる", async () => {
+		const { users } = setup();
+		const deps = { users, admins: onlyAlice };
+		await registerUser(
+			deps,
+			{ actor: bob, user: bob, githubLogin: "bob" },
+			"ja",
+		);
+		await expect(
+			registerUser(deps, { actor: bob, user: bob, githubLogin: "bob2" }, "ja"),
+		).resolves.toMatchObject({ ok: true, previousLogin: "bob" });
+	});
+
+	it("管理者でも未登録なら、ほかの人を登録する前に GitHub との連携を求める", async () => {
+		const { users } = setup();
+		await expect(
+			checkAdmin({ users, admins: async () => true }, bob, "ja"),
+		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
+	});
+
+	it("登録済みの管理者は通し、英語のスレッドでは断る理由を英語で返す", async () => {
+		const { users } = setup();
+		await expect(
+			checkAdmin({ users, admins: onlyAlice }, alice, "en"),
+		).resolves.toMatchObject({ ok: true, user: { githubLogin: "alice-gh" } });
+		await registerUser(
+			{ users, admins: onlyAlice },
+			{ actor: bob, user: bob, githubLogin: "bob" },
+			"en",
+		);
+		const refused = await checkAdmin({ users, admins: onlyAlice }, bob, "en");
+		expect(!refused.ok && refused.reason).toMatch(/Only the agent's admins/);
+	});
+});
+
 describe("登録の可否", () => {
 	it("登録済みの人は別の人を登録でき、登録された人も依頼や登録ができる", async () => {
 		const { users } = setup();
@@ -205,7 +271,7 @@ describe("登録の可否", () => {
 		});
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: alice, user: bob, githubLogin: "@bob-gh" },
 				"ja",
 			),
@@ -219,7 +285,7 @@ describe("登録の可否", () => {
 		});
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: bob, user: carol, githubLogin: "carol" },
 				"ja",
 			),
@@ -234,13 +300,17 @@ describe("登録の可否", () => {
 		});
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: bob, user: carol, githubLogin: "carol" },
 				"ja",
 			),
 		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
 		await expect(
-			unregisterUser(users, { actor: bob, user: alice }, "ja"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: bob, user: alice },
+				"ja",
+			),
 		).resolves.toEqual({ ok: false, reason: NOT_REGISTERED_REASON });
 		expect(NOT_REGISTERED_REASON).toMatch(/GitHub との連携/);
 		expect(NOT_REGISTERED_REASON).toMatch(/GitHub のユーザー名/);
@@ -251,7 +321,7 @@ describe("登録の可否", () => {
 		const { users } = setup();
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: bob, user: bob, githubLogin: "@bob-gh" },
 				"ja",
 			),
@@ -265,7 +335,7 @@ describe("登録の可否", () => {
 		});
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: bob, user: carol, githubLogin: "carol" },
 				"ja",
 			),
@@ -276,7 +346,7 @@ describe("登録の可否", () => {
 		const { users, count } = setup();
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: bob, user: bob, githubLogin: "bob gh" },
 				"ja",
 			),
@@ -287,13 +357,13 @@ describe("登録の可否", () => {
 	it("登録済みの人を登録し直すと login が変わり、前の login を返す", async () => {
 		const { users } = setup();
 		await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "old" },
 			"ja",
 		);
 		await expect(
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: alice, user: bob, githubLogin: "new" },
 				"ja",
 			),
@@ -307,7 +377,7 @@ describe("登録の可否", () => {
 	it("GitHub の login として正しくなければ登録しない", async () => {
 		const { users, count } = setup();
 		const result = await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "bob gh" },
 			"ja",
 		);
@@ -319,30 +389,38 @@ describe("登録の可否", () => {
 	it("登録済みの人は別の人の登録を解除でき、解除された人はもう依頼できない", async () => {
 		const { users } = setup();
 		await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "bob" },
 			"ja",
 		);
 		await expect(
-			unregisterUser(users, { actor: alice, user: bob }, "ja"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: alice, user: bob },
+				"ja",
+			),
 		).resolves.toMatchObject({ ok: true, user: { githubLogin: "bob" } });
 		await expect(checkRegistered(users, bob, "ja")).resolves.toMatchObject({
 			ok: false,
 		});
 		await expect(
-			unregisterUser(users, { actor: alice, user: bob }, "ja"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: alice, user: bob },
+				"ja",
+			),
 		).resolves.toEqual({ ok: false, reason: NOT_FOUND_REASON });
 	});
 
 	it("自分の登録は解除できない", async () => {
 		const { users } = setup();
 		await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "bob" },
 			"ja",
 		);
 		const result = await unregisterUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: alice },
 			"ja",
 		);
@@ -356,18 +434,30 @@ describe("登録の可否", () => {
 	it("最後の1人は、自分でも、互いに同時に解除し合っても解除されない", async () => {
 		const { users, count } = setup();
 		await expect(
-			unregisterUser(users, { actor: alice, user: alice }, "ja"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: alice, user: alice },
+				"ja",
+			),
 		).resolves.toMatchObject({ ok: false });
 		expect(count()).toBe(1);
 
 		await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "bob" },
 			"ja",
 		);
 		const results = await Promise.all([
-			unregisterUser(users, { actor: alice, user: bob }, "ja"),
-			unregisterUser(users, { actor: bob, user: alice }, "ja"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: alice, user: bob },
+				"ja",
+			),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: bob, user: alice },
+				"ja",
+			),
 		]);
 		expect(results.filter((result) => result.ok)).toHaveLength(1);
 		expect(results.find((result) => !result.ok)).toMatchObject({ ok: false });
@@ -377,7 +467,7 @@ describe("登録の可否", () => {
 	it("確かめた後で解除する人の登録が先に解除されたら、解除せずにそう伝える", async () => {
 		const { users, count } = setup();
 		await registerUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: bob, githubLogin: "bob" },
 			"ja",
 		);
@@ -391,7 +481,7 @@ describe("登録の可否", () => {
 			},
 		};
 		const result = await unregisterUser(
-			raced,
+			{ users: raced, admins: anyone },
 			{ actor: alice, user: bob },
 			"ja",
 		);
@@ -403,7 +493,7 @@ describe("登録の可否", () => {
 	it("解除するユーザーが分からなければ解除しない", async () => {
 		const { users } = setup();
 		const result = await unregisterUser(
-			users,
+			{ users, admins: anyone },
 			{ actor: alice, user: { platform: "slack", userId: "" } },
 			"ja",
 		);
@@ -419,12 +509,12 @@ describe("登録の可否", () => {
 		});
 		const reasons = await Promise.all([
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{ actor: alice, user: bob, githubLogin: "bob gh" },
 				"en",
 			),
 			registerUser(
-				users,
+				{ users, admins: anyone },
 				{
 					actor: alice,
 					user: { platform: "slack", userId: "" },
@@ -432,18 +522,26 @@ describe("登録の可否", () => {
 				},
 				"en",
 			),
-			unregisterUser(users, { actor: alice, user: alice }, "en"),
 			unregisterUser(
-				users,
+				{ users, admins: anyone },
+				{ actor: alice, user: alice },
+				"en",
+			),
+			unregisterUser(
+				{ users, admins: anyone },
 				{ actor: alice, user: { platform: "slack", userId: "" } },
 				"en",
 			),
-			unregisterUser(users, { actor: alice, user: carol }, "en"),
+			unregisterUser(
+				{ users, admins: anyone },
+				{ actor: alice, user: carol },
+				"en",
+			),
 		]);
 		expect(reasons.map((result) => !result.ok && result.reason)).toEqual([
 			'"bob gh" is not a valid GitHub username. Use up to 39 letters, digits and hyphens.',
 			"I could not tell whom to register. Please mention them.",
-			"You cannot remove your own registration. Please ask another registered person.",
+			"You cannot remove your own registration. Please ask another admin.",
 			"I could not tell whose registration to remove. Please mention them.",
 			"That user is not registered.",
 		]);

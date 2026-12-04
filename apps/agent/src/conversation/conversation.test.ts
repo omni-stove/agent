@@ -90,10 +90,12 @@ const NEW_GOOGLE_SHEET_URL =
 	"https://docs.google.com/spreadsheets/d/NEWSHEET/edit";
 const NEW_GOOGLE_SLIDES_URL =
 	"https://docs.google.com/presentation/d/NEWSLIDES/edit";
-/** The tools on users and the channel binding, offered to every registered user. */
+/** The tools on users, the agent's admins and the channel binding, offered to every registered user. */
 const ACCOUNT_TOOLS = [
 	"register_user",
 	"unregister_user",
+	"grant_admin",
+	"revoke_admin",
 	"link_channel",
 	"unlink_channel",
 ];
@@ -287,6 +289,8 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 			env: {} as Env,
 			messages: api.client,
 			users,
+			// The default asks Slack's API, which these tests do not fake.
+			admins: async (user) => user.userId === alice.userId,
 			channels,
 			github: fake.github,
 			store,

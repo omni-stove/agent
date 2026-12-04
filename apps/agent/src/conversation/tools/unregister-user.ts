@@ -1,6 +1,7 @@
 import { mention } from "../../questions/card";
 import type { ConversationTool, UserRegistry } from "../../types";
 import { unregisterUser } from "../../users/access";
+import type { AdminCheck } from "../../users/admins";
 import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
@@ -20,12 +21,13 @@ export interface UnregisterUserOutput {
 }
 
 /**
- * Builds the conversation tool `unregister_user`, with which a registered user removes the registration of
+ * Builds the conversation tool `unregister_user`, with which an admin (`checkAdmin`) removes the registration of
  * another user of the same platform (see `unregisterUser`). The caller's own registration and the last
  * registered user cannot be removed; such a call fails with a reason to post to the thread.
  */
 export function unregisterUserTool(deps: {
 	users: UserRegistry;
+	admins: AdminCheck;
 }): ConversationTool<UnregisterUserInput, UnregisterUserOutput> {
 	return {
 		name: "unregister_user",
@@ -43,7 +45,7 @@ export function unregisterUserTool(deps: {
 		},
 		async run(input, context) {
 			const outcome = await unregisterUser(
-				deps.users,
+				deps,
 				{
 					actor: context.user,
 					user: {

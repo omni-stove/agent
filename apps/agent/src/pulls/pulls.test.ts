@@ -337,7 +337,6 @@ describe("postOpenPullRequests", () => {
 
 describe("postMergedPullRequests", () => {
 	const other: RepoName = "omni-stove/shooter";
-	// 2026-12-01 8:00 JST to 2026-12-02 8:00 JST.
 	const window = {
 		period: "daily",
 		since: Date.parse("2026-11-30T23:00:00Z"),
@@ -1041,7 +1040,7 @@ describe("handleRefixAction", () => {
 			"en",
 		);
 		expect(unregistered.told).toEqual([
-			"You are not registered, so you cannot redo the fix. Ask someone registered to register you with the agent",
+			"You are not registered, so you cannot redo the fix. Tell the agent your GitHub username in the thread to link it",
 		]);
 	});
 });

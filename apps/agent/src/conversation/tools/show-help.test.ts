@@ -163,7 +163,7 @@ describe("show_help", () => {
 			"**Development requests (acme/app, GitHub link required)**",
 		);
 		expect(lines).toContain(
-			'- Bind this channel to a repo, or unbind it ("Use owner/name for this channel") (GitHub link required)',
+			'- Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only) (GitHub link required)',
 		);
 		expect(lines).toContain(
 			'- Link your Google account ("Link my Google account")',

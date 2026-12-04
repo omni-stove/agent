@@ -64,7 +64,7 @@ export const pullsWords = dictionary({
 		refix: "修正をやり直す",
 		refixTitled: (title: string) => `修正をやり直す: ${title}`,
 		unregistered:
-			"登録されていないため修正をやり直せません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため修正をやり直せません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		refixFailed: (pull: number, reason: string) =>
 			`PR #${pull} の修正をやり直せませんでした: ${reason}`,
 		refixStarted: (pull: number, by: string, url: string) =>
@@ -105,7 +105,7 @@ export const pullsWords = dictionary({
 		refix: "Redo the fix",
 		refixTitled: (title: string) => `Redo the fix: ${title}`,
 		unregistered:
-			"You are not registered, so you cannot redo the fix. Ask someone registered to register you with the agent",
+			"You are not registered, so you cannot redo the fix. Tell the agent your GitHub username in the thread to link it",
 		refixFailed: (pull: number, reason: string) =>
 			`Could not redo the fix of PR #${pull}: ${reason}`,
 		refixStarted: (pull: number, by: string, url: string) =>

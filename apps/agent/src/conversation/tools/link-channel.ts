@@ -7,6 +7,7 @@ import type {
 	RepoName,
 	UserRegistry,
 } from "../../types";
+import type { AdminCheck } from "../../users/admins";
 import { ToolError } from "../errors";
 
 /** The input of `link_channel`, as the model sends it. */
@@ -32,6 +33,7 @@ export interface LinkChannelOutput {
 export function linkChannelTool(deps: {
 	github: GitHubOperations;
 	users: UserRegistry;
+	admins: AdminCheck;
 	channel: ChatChannel;
 	now?: () => number;
 }): ConversationTool<LinkChannelInput, LinkChannelOutput> {
@@ -53,7 +55,12 @@ export function linkChannelTool(deps: {
 		},
 		async run(input, context) {
 			const outcome = await requestChannelBinding(
-				{ github: deps.github, users: deps.users, now: deps.now },
+				{
+					github: deps.github,
+					users: deps.users,
+					admins: deps.admins,
+					now: deps.now,
+				},
 				{
 					actor: context.user,
 					channel: deps.channel,

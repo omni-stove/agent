@@ -117,7 +117,7 @@ export const progressWords = dictionary({
 			`${to}manual 以外の子 Issue がすべて閉じました。残りはあなたの作業です: ${manual}\n終わったら「完了にする」を押してください。manual Issue と親 Issue ${parent} を閉じます`,
 		closingIssues: "Issue を閉じています…",
 		unregistered:
-			"登録されていないため完了にできません。登録済みの人に、agent への登録を頼んでください",
+			"登録されていないため完了にできません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		beingCompleted: "ほかの人が完了にしているところです",
 		alreadyCompleted: "この依頼はもう完了しています",
 		pressAgain: (reason: string) =>
@@ -168,7 +168,7 @@ export const progressWords = dictionary({
 			`${to}All child issues but the manual one are closed. The rest is your work: ${manual}\nWhen you are done, press "Mark as done" to close the manual issue and parent issue ${parent}`,
 		closingIssues: "Closing the issues…",
 		unregistered:
-			"You are not registered, so you cannot mark this as done. Ask someone registered to register you with the agent",
+			"You are not registered, so you cannot mark this as done. Tell the agent your GitHub username in the thread to link it",
 		beingCompleted: "Someone else is marking this as done",
 		alreadyCompleted: "This request is already done",
 		pressAgain: (reason: string) => `${reason}. Press "Mark as done" again`,

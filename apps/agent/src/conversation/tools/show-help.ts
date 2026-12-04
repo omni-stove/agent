@@ -61,6 +61,8 @@ export const HELP_ENTRIES = {
 	search_hotels: { section: "errands" },
 	register_user: { section: "settings" },
 	unregister_user: { sameLineAs: "register_user" },
+	grant_admin: { section: "settings" },
+	revoke_admin: { sameLineAs: "grant_admin" },
 	link_channel: { section: "settings" },
 	unlink_channel: { sameLineAs: "link_channel" },
 	connect_google: { section: "settings" },

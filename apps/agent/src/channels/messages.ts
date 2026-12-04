@@ -12,7 +12,7 @@ import type { RepoName } from "../types";
 export const channelWords = dictionary({
 	ja: {
 		notBound:
-			"このチャンネルはまだ repo に紐付いていません。登録済みの人が「このチャンネルは owner/name で」と頼めば、紐付けの PR を出します",
+			"このチャンネルはまだ repo に紐付いていません。agent の管理者が「このチャンネルは owner/name で」と頼めば、紐付けの PR を出します",
 		invalidRepo: (repo: string) =>
 			`${JSON.stringify(repo)} は repo として読めませんでした。owner/name の形で指定してください`,
 		alreadyBound: (repo: RepoName) =>
@@ -29,8 +29,7 @@ export const channelWords = dictionary({
 			`このチャンネルと ${input.previous} の紐付けを外す PR を開きました。merge してデプロイされると有効になります: ${input.url}`,
 	},
 	en: {
-		notBound:
-			'This channel is not bound to a repo yet. When a registered person asks "Use owner/name for this channel", I will open a pull request to bind it.',
+		notBound: `This channel is not bound to a repo yet. When one of the agent's admins asks "Use owner/name for this channel", I will open a pull request to bind it.`,
 		invalidRepo: (repo) =>
 			`${JSON.stringify(repo)} could not be read as a repo. Please give it as owner/name.`,
 		alreadyBound: (repo) =>

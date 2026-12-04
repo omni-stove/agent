@@ -1,5 +1,6 @@
 import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, RegisteredUser, UserRegistry } from "../types";
+import type { AdminCheck, AdminRoster } from "./admins";
 import { userWords } from "./messages";
 import { isPlatformId, parseGitHubLogin } from "./registry";
 
@@ -35,26 +36,51 @@ export async function checkRegistered(
 }
 
 /**
- * Registers `user` with the GitHub login `githubLogin` on behalf of `actor`. Anyone may register themselves;
- * registering someone else needs `actor` to be registered. Registering an already registered user changes their
- * login.
+ * Checks that `user` is registered and an admin of the agent, before an operation that changes what everyone
+ * shares: the channels' bindings and other people's registrations. `registerUser`, `unregisterUser` and the
+ * channel binding requests call it.
+ *
+ * @param deps `users` holds the registrations and `admins` tells who is an admin.
+ * @param user The user asking.
+ * @param locale The language of the reason.
+ * @returns Their registration, or the reason: they are not registered, or not an admin.
+ */
+export async function checkAdmin(
+	deps: { users: UserRegistry; admins: AdminCheck },
+	user: ChatUser,
+	locale: Locale,
+): Promise<Outcome<{ user: RegisteredUser }>> {
+	const registered = await checkRegistered(deps.users, user, locale);
+	if (!registered.ok) {
+		return registered;
+	}
+	return (await deps.admins(user))
+		? registered
+		: { ok: false, reason: userWords(locale).notAdmin };
+}
+
+/**
+ * Registers `user` with the GitHub login `githubLogin` on behalf of `actor`. Anyone may register themselves, or
+ * change their own login; registering someone else needs `actor` to be registered and an admin
+ * ({@link checkAdmin}).
  *
  * @param input `githubLogin` as the actor typed it; a leading `@` is allowed.
  * @param locale The language of the reason.
  * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
- *   registering someone else without being registered, or the login or user ID is not valid.
+ *   registering someone else without being a registered admin, or the login or user ID is not valid.
  */
 export async function registerUser(
-	users: UserRegistry,
+	deps: { users: UserRegistry; admins: AdminCheck },
 	input: { actor: ChatUser; user: ChatUser; githubLogin: string },
 	locale: Locale,
 ): Promise<Outcome<{ user: RegisteredUser; previousLogin: string | null }>> {
+	const { users } = deps;
 	const words = userWords(locale);
 	const self =
 		input.user.platform === input.actor.platform &&
 		input.user.userId === input.actor.userId;
 	if (!self) {
-		const actor = await checkRegistered(users, input.actor, locale);
+		const actor = await checkAdmin(deps, input.actor, locale);
 		if (!actor.ok) {
 			return actor;
 		}
@@ -79,20 +105,21 @@ export async function registerUser(
 export const NOT_FOUND_REASON = userWords(DEFAULT_LOCALE).notFound;
 
 /**
- * Unregisters `user` on behalf of `actor`, who must be registered and must still be when the registration is
- * removed. Users cannot unregister themselves.
+ * Unregisters `user` on behalf of `actor`, who must be a registered admin ({@link checkAdmin}) and must still be
+ * registered when the registration is removed. Users cannot unregister themselves.
  *
  * @param locale The language of the reason.
  * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
- *   meanwhile), is the user, the user ID is not valid, or the user is not registered.
+ *   meanwhile) or not an admin, is the user, the user ID is not valid, or the user is not registered.
  */
 export async function unregisterUser(
-	users: UserRegistry,
+	deps: { users: UserRegistry; admins: AdminCheck },
 	input: { actor: ChatUser; user: ChatUser },
 	locale: Locale,
 ): Promise<Outcome<{ user: RegisteredUser }>> {
+	const { users } = deps;
 	const words = userWords(locale);
-	const actor = await checkRegistered(users, input.actor, locale);
+	const actor = await checkAdmin(deps, input.actor, locale);
 	if (!actor.ok) {
 		return actor;
 	}
@@ -120,4 +147,87 @@ export async function unregisterUser(
 		return { ok: false, reason: words.actorUnregisteredMeanwhile };
 	}
 	return { ok: false, reason: words.notFound };
+}
+
+/**
+ * Appoints `user` an admin of the agent on behalf of `actor`, who must be registered and a root admin (a
+ * platform's own admin; see `rootAdminCheckFor`). An appointed admin may change the shared settings but not
+ * appoint or dismiss admins. `grant_admin` calls it.
+ *
+ * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
+ * @param input `user` is of the actor's platform.
+ * @param locale The language of the reason.
+ * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid,
+ *   or the user is an admin already.
+ */
+export async function grantAdmin(
+	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },
+	input: { actor: ChatUser; user: ChatUser },
+	locale: Locale,
+): Promise<Outcome<object>> {
+	const words = userWords(locale);
+	const checked = await checkRootAdmin(deps, input, locale);
+	if (!checked.ok) {
+		return checked;
+	}
+	if (await deps.root(input.user)) {
+		return { ok: false, reason: words.alreadyRootAdmin };
+	}
+	const granted = await deps.roster.grant({
+		user: input.user,
+		grantedBy: input.actor,
+	});
+	return granted ? { ok: true } : { ok: false, reason: words.alreadyAdmin };
+}
+
+/**
+ * Dismisses `user`, an admin appointed with {@link grantAdmin}, on behalf of `actor`, who must be registered and a
+ * root admin. A root admin is not dismissed this way: they stay one as long as the platform says so.
+ * `revoke_admin` calls it.
+ *
+ * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
+ * @param locale The language of the reason.
+ * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid, or
+ *   the user was not appointed.
+ */
+export async function revokeAdmin(
+	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },
+	input: { actor: ChatUser; user: ChatUser },
+	locale: Locale,
+): Promise<Outcome<object>> {
+	const checked = await checkRootAdmin(deps, input, locale);
+	if (!checked.ok) {
+		return checked;
+	}
+	return (await deps.roster.revoke(input.user))
+		? { ok: true }
+		: { ok: false, reason: userWords(locale).notAppointed };
+}
+
+async function checkRootAdmin(
+	deps: { users: UserRegistry; root: AdminCheck },
+	input: { actor: ChatUser; user: ChatUser },
+	locale: Locale,
+): Promise<Outcome<object>> {
+	const words = userWords(locale);
+	const actor = await checkAdmin(
+		{ users: deps.users, admins: deps.root },
+		input.actor,
+		locale,
+	);
+	if (!actor.ok) {
+		return actor.reason === words.notAdmin
+			? { ok: false, reason: words.notRootAdmin }
+			: actor;
+	}
+	if (
+		input.user.platform === input.actor.platform &&
+		input.user.userId === input.actor.userId
+	) {
+		return { ok: false, reason: words.cannotChangeOwnAdmin };
+	}
+	if (!isPlatformId(input.user.userId)) {
+		return { ok: false, reason: words.unknownAdmin };
+	}
+	return { ok: true };
 }

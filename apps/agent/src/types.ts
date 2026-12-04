@@ -61,6 +61,16 @@ export interface Env extends CloudflareBindings {
 	 * may. Unset means every member of the guild may.
 	 */
 	DISCORD_ALLOWED_ROLES?: string;
+	/**
+	 * IDs of the Discord roles whose members are root admins of the agent (see `rootAdminCheckFor`), separated by
+	 * commas, besides the guild's owner and the members with Administrator or Manage Server.
+	 */
+	DISCORD_ADMIN_ROLES?: string;
+	/**
+	 * Teams user IDs of the root admins of the agent (see `rootAdminCheckFor`), separated by commas. Unset means
+	 * no one on Teams is.
+	 */
+	TEAMS_ADMINS?: string;
 	ANTHROPIC_API_KEY: string;
 	/** ID of the `omni-stove-agent` GitHub App. Labels only start the planner and issue-worker if this App sets them. */
 	AGENT_GH_APP_ID: string;
