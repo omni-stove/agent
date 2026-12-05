@@ -12,12 +12,14 @@ import {
 import { ChatIngress } from "../chat/ingress";
 import type { MessagesClient } from "../conversation/conversation";
 import type { SearchHotelsOutput } from "../conversation/tools/search-hotels";
+import { fakeD1 } from "../d1.test-helper";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import {
 	fakeGitHubOperations,
 	fakeUsers,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import { D1SettingsStore } from "../settings/store";
 import type { Env } from "../types";
 import { RAKUTEN_CREDIT } from "./travel";
 import { fakeRakuten } from "./travel.test-helper";
@@ -117,6 +119,7 @@ function texts(outbound: readonly SlackOutbound[]): string[] {
  * secrets in `env` over the global `fetch`, which a fake Rakuten API stands in for.
  */
 function setup(env: Partial<Env>) {
+	const settings = new D1SettingsStore(fakeD1().db);
 	const slack = fakeSlackChat();
 	const api = scriptedMessages();
 	const rakuten = fakeRakuten({});
@@ -138,6 +141,7 @@ function setup(env: Partial<Env>) {
 		github: fakeGitHubOperations().github,
 		messages: api.client,
 		users: fakeUsers(),
+		settings,
 		channels: new ConfigChannelResolver({
 			channels: [{ platform: "slack", channelId: CHANNEL, repo: "acme/app" }],
 		}),
@@ -177,7 +181,7 @@ function setup(env: Partial<Env>) {
 		);
 		await slack.settled();
 	};
-	return { slack, api, rakuten, mention };
+	return { slack, api, rakuten, mention, settings };
 }
 
 afterEach(() => {
@@ -186,6 +190,34 @@ afterEach(() => {
 });
 
 describe("宿の空室の依頼から候補とリンクの投稿まで", () => {
+	it("このチャンネルで宿探しを止めていれば search_hotels を渡さない。ほかのチャンネルの設定は効かない", async () => {
+		const t = setup({
+			RAKUTEN_APPLICATION_ID: "app-id",
+			RAKUTEN_ACCESS_KEY: "access-key",
+		});
+		await t.settings.setChannelDisabledTools(
+			{ platform: "slack", channelId: "C0OTHER" },
+			[],
+			"alice-gh",
+		);
+		await t.settings.setDisabledTools("slack", ["hotels"], "alice-gh");
+		t.api.script.push(() => text("止まっています"));
+		await t.mention(ASK);
+		await t.settings.setChannelDisabledTools(
+			{ platform: "slack", channelId: CHANNEL },
+			[],
+			"alice-gh",
+		);
+		t.api.script.push(() => text("探します"));
+		await t.mention(ASK);
+
+		const offered = t.api.requests.map((request) =>
+			request.tools?.map((tool) => ("name" in tool ? tool.name : null)),
+		);
+		expect(offered[0]).not.toContain("search_hotels");
+		expect(offered[1]).toContain("search_hotels");
+	});
+
 	it("依頼 → search_hotels → 宿・プラン・合計料金・予約ページとクレジットの投稿", async () => {
 		const t = setup({
 			RAKUTEN_APPLICATION_ID: "app-id",

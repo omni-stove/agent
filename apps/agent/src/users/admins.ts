@@ -1,5 +1,7 @@
 import { parsePlatform } from "../chat/platforms";
+import type { AccessSettings } from "../settings/store";
 import type { ChatUser, Env } from "../types";
+import { accessFrom } from "./membership";
 
 const SLACK_API = "https://slack.com/api";
 const DISCORD_API = "https://discord.com/api/v10";
@@ -145,21 +147,23 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
  * - Slack: `users.info` with `SLACK_BOT_TOKEN` (scope `users:read`); a workspace admin or owner (`is_admin` or
  *   `is_owner`) who is not deleted is.
  * - Discord: the guild `DISCORD_GUILD_ID` and its member, with `DISCORD_BOT_TOKEN`; the guild's owner, a member
- *   whose roles grant Administrator or Manage Server, and a member with one of the roles in `DISCORD_ADMIN_ROLES`
- *   (comma-separated IDs) are.
+ *   whose roles grant Administrator or Manage Server, and a member with one of the roles in
+ *   `AccessSettings.discordAdminRoles` are.
  * - Teams: the user IDs in `TEAMS_ADMINS` (comma-separated) are, as the bot cannot ask Teams who its admins are.
  *
  * When the platform's API fails, answers something unexpected, or its settings are missing, the user is not an
  * admin and the reason is logged. Answers are not cached: only the few tools that change shared settings ask.
  *
  * @param env The deployment's settings named above.
- * @param deps `fetch` defaults to the global one; tests pass a fake.
+ * @param deps `access` reads the access settings, only for a Discord member, and defaults to D1's (`accessFrom`);
+ *   `fetch` defaults to the global one; tests pass fakes.
  * @returns The check, which the conversation takes as `ConversationDeps.rootAdmins` when none is given.
  */
 export function rootAdminCheckFor(
 	env: Readonly<Partial<Env>>,
-	deps: { fetch?: typeof fetch } = {},
+	deps: { access?: () => Promise<AccessSettings>; fetch?: typeof fetch } = {},
 ): AdminCheck {
+	const access = deps.access ?? accessFrom(env);
 	const fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
 	return async (user) => {
 		try {
@@ -167,7 +171,7 @@ export function rootAdminCheckFor(
 				case "slack":
 					return await slackAdmin(env, user.userId, fetcher);
 				case "discord":
-					return await discordAdmin(env, user.userId, fetcher);
+					return await discordAdmin(env, access, user.userId, fetcher);
 				case "teams":
 					return listOf(env.TEAMS_ADMINS).includes(user.userId);
 			}
@@ -216,6 +220,7 @@ async function slackAdmin(
 
 async function discordAdmin(
 	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
@@ -260,7 +265,7 @@ async function discordAdmin(
 	if (memberRoles === null) {
 		throw new Error("Discord guild member lookup returned no roles");
 	}
-	const adminRoles = listOf(env.DISCORD_ADMIN_ROLES);
+	const adminRoles = (await access()).discordAdminRoles;
 	if (memberRoles.some((role) => adminRoles.includes(role))) {
 		return true;
 	}

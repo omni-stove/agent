@@ -1,7 +1,7 @@
 ---
 
 name: env
-description: Set up the agent Worker's environment — the chat platforms, the GitHub App, the connected services, the features turned off and the secrets — for local development or the deployed Worker.
+description: Set up the agent Worker's environment — the chat platforms, the GitHub App, the connected services and the secrets — for local development or the deployed Worker.
 ---
 
 For local development, run `.agents/skills/env/scripts/local.sh`. With the user, fill in `apps/agent/.env` the keys it prints, which `apps/agent/.env.example` describes, then run `make dev`. For the deployed Worker, set each key with `pnpm --filter @agent/agent exec wrangler secret put <NAME>`; `main` deploys on push. `GET /` on the Worker answers 503 with the unset secrets by name.
@@ -12,8 +12,8 @@ Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and set `DISABLED_TOOLS=slack:chat_search`).
-- Guests cannot use the agent; set `SLACK_ALLOW_GUESTS` to `true` only if the user wants them to.
+- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
+- Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.
 - The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.
 
 Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)
@@ -31,8 +31,9 @@ Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_I
 - Interactions Endpoint URL `<origin>/webhooks/discord`. Save it once the Worker has the Discord secrets.
 - Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
 - With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID`. Bind each channel by asking the agent in it 「このチャンネルは owner/name で」, as one of the agent's admins.
-- Only members of that guild can use the agent, in DMs too. To narrow it to some roles, set `DISCORD_ALLOWED_ROLES` to their IDs (「ロールIDをコピー」), separated by commas.
-- The guild's owner and the members with Administrator or Manage Server are the agent's root admins, as on Slack. To add the members of some roles, set `DISCORD_ADMIN_ROLES` to their IDs, separated by commas.
+- Only members of that guild can use the agent, in DMs too. To narrow it to some roles, a root admin asks the agent 「@メンバー ロールの人だけ使えるようにして」.
+- The guild's owner and the members with Administrator or Manage Server are the agent's root admins, as on Slack. To add the members of some roles, a root admin asks 「@運営 ロールを管理者にして」.
+- If the roles allowed to use the agent leave every root admin out, no one can change them back in chat: clear them with `pnpm --filter @agent/agent exec wrangler d1 execute DB --remote --command "DELETE FROM deployment_settings WHERE key = 'discord_allowed_roles'"`.
 
 GitHub App (`omni-stove-agent`, `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY`)
 
@@ -89,7 +90,6 @@ Preview sign-ins (`PREVIEW_LOGINS`)
 
 - Only for repos whose previews need a sign-in before the screenshots: JSON keyed by `owner/name`, `{"owner/name": {"loginPath": "/login", "fields": {"<CSS selector>": "<value>"}, "submit": "<CSS selector>"}}`. Use a test account. A repo missing from it is shot signed out.
 
-Turning features off (`DISABLED_TOOLS`)
+Turning features off
 
-- Only if the user wants some features off. Entries are separated by commas: a group turns off everywhere, `<platform>:<group>` (`slack`, `teams` or `discord`) only on that platform, e.g. `DISABLED_TOOLS="expenses, discord:bookings"`.
-- Groups: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`, `web`, `chat_search`, `images`.
+- Not a secret: the agent's admins turn groups of tools off or on in chat, everywhere, on one platform or in one channel (「このチャンネルでは画像を止めて」), and 「設定を見せて」 shows them. They are kept in D1 (`deployment_settings` and `channel_tool_settings`).

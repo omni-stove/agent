@@ -45,10 +45,7 @@ import {
 	type RequestDirectory,
 	type ThreadDirectory,
 } from "../conversation/thread-directory";
-import {
-	parseDisabledTools,
-	type ToolGroup,
-} from "../conversation/tool-groups";
+import type { ToolGroup } from "../conversation/tool-groups";
 import type {
 	FreeeExpenseDeps,
 	FreeeSessions,
@@ -145,6 +142,11 @@ import {
 } from "../reminders/reminders";
 import { SentryApi } from "../sentry/api";
 import { compareErrorsSinceMerge } from "../sentry/regression";
+import {
+	disabledGroupsFor,
+	type SettingsStore,
+	settingsStoreFor,
+} from "../settings/store";
 import type {
 	ChannelResolver,
 	ChannelsConfig,
@@ -216,6 +218,8 @@ export interface ThreadSessionDeps {
 	admins?: AdminCheck;
 	/** The channels' bindings; defaults to D1's `channel_bindings` (`channelBindingsFor`). */
 	bindings?: ChannelBindingStore;
+	/** The settings the admins change in chat; defaults to D1's (`settingsStoreFor`). */
+	settings?: SettingsStore;
 	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
@@ -422,6 +426,7 @@ export class ThreadSession {
 			admins: this.#deps.admins,
 			channels,
 			bindings: this.#bindings(),
+			settings: this.#settings(),
 			github: this.#gitHub(),
 			store: this.#store,
 			answer: async (input) => {
@@ -500,7 +505,7 @@ export class ThreadSession {
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
 			bookings: this.#conversationBookings(turn.origin ?? null),
-			disabledTools: this.#disabledTools(),
+			disabledTools: await this.#disabledTools(turn.channel),
 			now: this.#deps.now,
 			locale: this.#locale,
 		}).reply({
@@ -1224,20 +1229,25 @@ export class ThreadSession {
 	}
 
 	/**
-	 * Reads `DISABLED_TOOLS` for the turn's conversation on the thread's platform, warning of the entries that name
-	 * no tool group or no platform.
+	 * Reads the tool groups turned off in `channel`: its own, or else the deployment's for the thread's platform.
+	 *
+	 * @throws If the settings cannot be read, so that the turn fails rather than offer a tool meant to be off.
 	 */
-	#disabledTools(): ReadonlySet<ToolGroup> {
-		const { groups, unknown } = parseDisabledTools(
-			this.#deps.env.DISABLED_TOOLS,
+	async #disabledTools(channel: ChatChannel): Promise<ReadonlySet<ToolGroup>> {
+		const settings = this.#settings();
+		const [deployment, ofChannel] = await Promise.all([
+			settings.disabledTools(),
+			settings.channelDisabledTools(channel),
+		]);
+		return disabledGroupsFor(
+			deployment,
+			ofChannel,
 			platformOfThread(this.#deps.threadId)?.name ?? null,
 		);
-		if (unknown.length > 0) {
-			console.warn(
-				`DISABLED_TOOLS: ${unknown.join(", ")} not a tool group or platform; an unknown group is ignored, a known group with an unknown platform is turned off on every platform`,
-			);
-		}
-		return groups;
+	}
+
+	#settings(): SettingsStore {
+		return this.#deps.settings ?? settingsStoreFor(this.#deps.env);
 	}
 
 	/** Builds the generators of `generate_image` from `IMAGE_MODELS`, warning of what it cannot use. */

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
+import { type AccessSettings, DEFAULT_ACCESS } from "../settings/store";
 import type { ChatUser, Env, Platform } from "../types";
 import {
 	type AdminRoster,
@@ -22,11 +23,13 @@ const json = (body: unknown, status = 200) =>
 function setup(
 	env: Partial<Env>,
 	answer: (url: URL) => Response = () => json({}, 500),
+	access: Partial<AccessSettings> = {},
 ) {
 	const fetcher = vi.fn(async (input: RequestInfo | URL) =>
 		answer(new URL(String(input))),
 	);
 	const check = rootAdminCheckFor(env, {
+		access: async () => ({ ...DEFAULT_ACCESS, ...access }),
 		fetch: fetcher as unknown as typeof fetch,
 	});
 	return {
@@ -137,22 +140,24 @@ describe("rootAdminCheckFor", () => {
 			expect(await t.isAdmin("discord", "500")).toBe(true);
 		});
 
-		it("DISCORD_ADMIN_ROLES のロールを持つメンバーは、権限が無くても管理者", async () => {
+		it("管理者のロールを持つメンバーは、権限が無くても管理者", async () => {
 			const t = setup(
-				{ ...env, DISCORD_ADMIN_ROLES: " 222 , 333 " },
+				env,
 				discord(guild([{ id: "333", permissions: SEND_MESSAGES }]), {
 					roles: ["333"],
 				}),
+				{ discordAdminRoles: ["222", "333"] },
 			);
 			expect(await t.isAdmin("discord", "500")).toBe(true);
 		});
 
 		it("管理の権限も指定のロールも無いメンバーと、サーバーにいない人は管理者ではない", async () => {
 			const member = setup(
-				{ ...env, DISCORD_ADMIN_ROLES: "222" },
+				env,
 				discord(guild([{ id: "111", permissions: SEND_MESSAGES }]), {
 					roles: ["111"],
 				}),
+				{ discordAdminRoles: ["222"] },
 			);
 			expect(await member.isAdmin("discord", "500")).toBe(false);
 			const stranger = setup(env, discord(guild([]), null));
