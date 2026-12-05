@@ -101,6 +101,8 @@ const ACCOUNT_TOOLS = [
 	"set_access",
 	"set_disabled_tools",
 	"show_settings",
+	"set_preview_login",
+	"remove_preview_login",
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the

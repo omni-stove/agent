@@ -68,6 +68,8 @@ export const HELP_ENTRIES = {
 	set_disabled_tools: { section: "settings" },
 	show_settings: { sameLineAs: "set_disabled_tools" },
 	set_access: { section: "settings" },
+	set_preview_login: { section: "settings" },
+	remove_preview_login: { sameLineAs: "set_preview_login" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
 	read_slack_thread: { section: "documents" },
