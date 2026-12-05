@@ -86,9 +86,10 @@ Sentry (`SENTRY_TOKEN`)
 - An auth token (an internal integration's, or a personal one) with the scopes `event:read`, `project:read` and `org:read`.
 - To compare a repo's errors before and after a finished request, name its project on the channel's binding in D1: `pnpm --filter @agent/agent exec wrangler d1 execute DB --remote --command "UPDATE channel_bindings SET sentry_org = '<org slug>', sentry_project = '<project slug>' WHERE repo = 'owner/name'"`. A repo is bound to one project at most. Rebinding the channel to another repo clears it.
 
-Preview sign-ins (`PREVIEW_LOGINS`)
+Preview sign-ins (`PREVIEW_LOGIN_KEY`)
 
-- Only for repos whose previews need a sign-in before the screenshots: JSON keyed by `owner/name`, `{"owner/name": {"loginPath": "/login", "fields": {"<CSS selector>": "<value>"}, "submit": "<CSS selector>"}}`. Use a test account. A repo missing from it is shot signed out.
+- Only for repos whose previews need a sign-in before the screenshots. Set `PREVIEW_LOGIN_KEY` to `openssl rand -base64 32`; replacing it later makes every sign-in be set again.
+- Then an admin of the agent asks it in Slack or Discord 「プレビューは /login で #email と #password に入れて、button[type=submit] で送信」, and types the values (use a test account) in the form the card's button opens; they never go in the thread. A repo without one is shot signed out.
 
 Turning features off
 

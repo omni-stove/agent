@@ -6,7 +6,11 @@ import type { BookingOutcome } from "../bookings/desk";
 import { channelLocale } from "../channels/locale";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { channelBindingsFor } from "../channels/store";
-import { ChatIngress, type ThreadHandle } from "../chat/ingress";
+import {
+	ChatIngress,
+	type PreviewLoginModals,
+	type ThreadHandle,
+} from "../chat/ingress";
 import { chatPlatform, configuredPlatforms } from "../chat/platforms";
 import type { PlatformAdapter } from "../chat/platforms/types";
 import {
@@ -27,6 +31,9 @@ import type {
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
+import { PREVIEW_LOGIN_MODAL } from "../preview/login-card";
+import { openLogin, submitLogin } from "../preview/login-desk";
+import { previewLoginsFor } from "../preview/logins";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
 import {
@@ -51,6 +58,7 @@ import type {
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
+import { adminRosterFor, anyAdmin, rootAdminCheckFor } from "../users/admins";
 import { membershipFor } from "../users/membership";
 import { userRegistryFor } from "../users/registry";
 import { ThreadAgent } from "./thread";
@@ -109,6 +117,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 	});
 	chat.onModalSubmit(IMAGE_PURPOSE_MODAL, (event) =>
 		ingress.submitImagePurpose(event),
+	);
+	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
+		ingress.submitPreviewLogin(event),
 	);
 	return { chat, adapters };
 }
@@ -373,8 +384,23 @@ export class IngressAgent extends Agent<Env> {
 				),
 			channelLocale: async (channel) =>
 				channelLocale(channel, await channelBindingsFor(this.env).load()),
+			previewLogins: this.#previewLoginModals(),
 		});
 		return this.#ingress;
+	}
+
+	#previewLoginModals(): PreviewLoginModals {
+		const deps = () => ({
+			users: userRegistryFor(this.env),
+			admins: anyAdmin(rootAdminCheckFor(this.env), adminRosterFor(this.env)),
+			store: previewLoginsFor(this.env),
+		});
+		return {
+			open: (draftId, user, locale) =>
+				openLogin(deps(), { actor: user, draftId }, locale),
+			submit: (draftId, user, values, locale) =>
+				submitLogin(deps(), { actor: user, draftId, values }, locale),
+		};
 	}
 
 	async #thread(threadId: string): Promise<ThreadHandle> {

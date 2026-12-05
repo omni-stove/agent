@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
+import { fakeD1 } from "../d1.test-helper";
 import { threadDatabase } from "../questions/thread.test-helper";
+import type { PreviewLogin, RepoName } from "../types";
 import { readPreviewDeployment } from "./deployment";
+import { D1PreviewLogins } from "./logins";
 import { capturePreview, previewPost } from "./post";
 import {
 	MAX_PREVIEW_SHOTS,
@@ -114,13 +117,29 @@ function key(n: number, sha = SHA): string {
 	return `previews/${REPO}/110/${sha}/${n}.png`;
 }
 
-const LOGINS = JSON.stringify({
-	"Omni-Stove/Agent": {
-		loginPath: "/login",
-		fields: { "#email": "preview@example.com", "#password": PASSWORD },
-		submit: "button[type=submit]",
-	},
-});
+const LOGIN: PreviewLogin = {
+	loginPath: "/login",
+	fields: { "#email": "preview@example.com", "#password": PASSWORD },
+	submit: "button[type=submit]",
+};
+const LOGIN_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
+
+/** A store over a fresh D1 holding {@link LOGIN} for `Omni-Stove/Agent`, written under `PREVIEW_LOGIN_KEY` `key`. */
+async function loginStore(key = LOGIN_KEY) {
+	const { db } = fakeD1();
+	await new D1PreviewLogins({ db, secret: key }).save(
+		"Omni-Stove/Agent",
+		LOGIN,
+		"alice-gh",
+	);
+	return new D1PreviewLogins({ db, secret: LOGIN_KEY });
+}
+
+/** {@link loginStore}'s lookup, as `shootPreview` takes it. */
+async function logins(key?: string) {
+	const store = await loginStore(key);
+	return (repo: RepoName) => store.find(repo);
+}
 
 let logged: string[];
 
@@ -450,7 +469,7 @@ describe("preview へのログイン", () => {
 		});
 		const { bucket } = fakeBucket();
 		const post = await capturePreview(
-			{ launch: browser.launch, bucket, logins: LOGINS },
+			{ launch: browser.launch, bucket, login: await logins() },
 			target(["/settings", "/broken"]),
 			PR_URL,
 			"ja",
@@ -490,7 +509,7 @@ describe("preview へのログイン", () => {
 		});
 		const { bucket, objects } = fakeBucket();
 		const post = await capturePreview(
-			{ launch: browser.launch, bucket, logins: LOGINS },
+			{ launch: browser.launch, bucket, login: await logins() },
 			target(["/", "/settings"]),
 			PR_URL,
 			"ja",
@@ -509,7 +528,7 @@ describe("preview へのログイン", () => {
 		});
 		const { bucket } = fakeBucket();
 		const post = await capturePreview(
-			{ launch: browser.launch, bucket, logins: LOGINS },
+			{ launch: browser.launch, bucket, login: await logins() },
 			target(["/"]),
 			PR_URL,
 			"en",
@@ -524,12 +543,12 @@ describe("preview へのログイン", () => {
 		);
 	});
 
-	it("PREVIEW_LOGINS が読めなければ撮らず、その中身をログに出さない", async () => {
+	it("ログイン情報が読めなければ撮らず、その中身をログに出さない", async () => {
 		const browser = fakeBrowser();
 		const { bucket } = fakeBucket();
-		const broken = `{"${REPO}": {"loginPath": "/login", "fields": {"#password": "${PASSWORD}"}`;
+		const other = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
 		const post = await capturePreview(
-			{ launch: browser.launch, bucket, logins: broken },
+			{ launch: browser.launch, bucket, login: await logins(other) },
 			target(["/"]),
 			PR_URL,
 			"ja",
@@ -537,47 +556,19 @@ describe("preview へのログイン", () => {
 
 		expect(browser.launches()).toBe(0);
 		expect(post.text).toContain("- `/`（ログインできなかった）");
-		expect(logged.join("\n")).toContain("PREVIEW_LOGINS is not valid JSON");
-		expect(logged.join("\n")).not.toContain(PASSWORD);
-	});
-
-	it.each<[string, unknown]>([
-		[
-			"loginPath が / で始まらない",
-			{ loginPath: "login", fields: {}, submit: "b" },
-		],
-		[
-			"loginPath が別の host を指す",
-			{ loginPath: "//evil.example.com/", fields: {}, submit: "b" },
-		],
-		[
-			"fields の値が文字列でない",
-			{ loginPath: "/login", fields: { "#pin": 1234 }, submit: "b" },
-		],
-		["submit が無い", { loginPath: "/login", fields: {} }],
-	])("%s設定では撮らない", async (_, entry) => {
-		const browser = fakeBrowser();
-		const { bucket } = fakeBucket();
-		const shots = await shootPreview(
-			{
-				launch: browser.launch,
-				bucket,
-				logins: JSON.stringify({ [REPO]: entry }),
-			},
-			target(["/"]),
+		expect(logged.join("\n")).toContain(
+			"the sign-in of Omni-Stove/Agent cannot be read",
 		);
-		expect(browser.launches()).toBe(0);
-		expect(shots.failed).toEqual([{ path: "/", reason: "login" }]);
+		expect(logged.join("\n")).not.toContain(PASSWORD);
 	});
 
 	it("repo の設定が無ければログインせずに撮る", async () => {
 		const browser = fakeBrowser();
 		const { bucket } = fakeBucket();
-		const other = {
-			"omni-stove/other": JSON.parse(LOGINS)["Omni-Stove/Agent"],
-		};
+		const store = await loginStore();
+		await store.remove("omni-stove/AGENT");
 		const shots = await shootPreview(
-			{ launch: browser.launch, bucket, logins: JSON.stringify(other) },
+			{ launch: browser.launch, bucket, login: (repo) => store.find(repo) },
 			target(["/"]),
 		);
 		expect(browser.opened).toEqual([PREVIEW]);

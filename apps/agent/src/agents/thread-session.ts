@@ -111,6 +111,7 @@ import { plannerWords } from "../planner/messages";
 import { plannerSummary } from "../planner/summary";
 import type { PlannerWebhook } from "../planner/types";
 import { launchPreviewBrowser } from "../preview/browser";
+import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
 import { capturePreview } from "../preview/post";
 import { PreviewStore, type PreviewTarget } from "../preview/store";
 import type { HandoverActionPayload } from "../progress/card";
@@ -220,6 +221,8 @@ export interface ThreadSessionDeps {
 	bindings?: ChannelBindingStore;
 	/** The settings the admins change in chat; defaults to D1's (`settingsStoreFor`). */
 	settings?: SettingsStore;
+	/** The repos' sign-ins to their previews; defaults to D1's (`previewLoginsFor`). */
+	previewLogins?: PreviewLoginStore;
 	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
@@ -295,7 +298,7 @@ export interface ThreadSessionDeps {
 	googleLinks?: BookingGoogleLinks;
 	/**
 	 * Shoots a pull request's preview and builds its post; defaults to `capturePreview` with Browser Rendering
-	 * (`BROWSER`), the `SNAPSHOTS` bucket and `PREVIEW_LOGINS`.
+	 * (`BROWSER`), the `SNAPSHOTS` bucket and the repos' sign-ins (`previewLogins`).
 	 */
 	capturePreview?: (
 		target: PreviewTarget,
@@ -1169,13 +1172,17 @@ export class ThreadSession {
 			{
 				launch: () => launchPreviewBrowser(env.BROWSER),
 				bucket: env.SNAPSHOTS,
-				logins: env.PREVIEW_LOGINS,
+				login: (repo) => this.#previewLogins().find(repo),
 			},
 			target,
 			prUrl,
 			locale,
 		);
 	};
+
+	#previewLogins(): PreviewLoginStore {
+		return this.#deps.previewLogins ?? previewLoginsFor(this.#deps.env);
+	}
 
 	#bindings(): ChannelBindingStore {
 		return this.#deps.bindings ?? channelBindingsFor(this.#deps.env);
