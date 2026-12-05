@@ -29,8 +29,6 @@ export interface Env extends CloudflareBindings {
 	SLACK_BOT_TOKEN?: string;
 	/** Signing secret of the Slack app, used to verify Events API and Interactivity requests. */
 	SLACK_SIGNING_SECRET?: string;
-	/** `true` lets the workspace's guests (multi- and single-channel) use the agent; unset means guests cannot. */
-	SLACK_ALLOW_GUESTS?: string;
 	/**
 	 * Microsoft App ID of the Teams bot (Azure Bot registration). Teams is on when it, `TEAMS_APP_PASSWORD` and
 	 * `TEAMS_APP_TENANT_ID` are set (see src/chat/platforms/teams.ts).
@@ -56,16 +54,6 @@ export interface Env extends CloudflareBindings {
 	 * answers in threads, but cannot post at the top level of a channel (the daily pull request digests).
 	 */
 	DISCORD_GUILD_ID?: string;
-	/**
-	 * IDs of the Discord roles whose members may use the agent, separated by commas; a member with any of them
-	 * may. Unset means every member of the guild may.
-	 */
-	DISCORD_ALLOWED_ROLES?: string;
-	/**
-	 * IDs of the Discord roles whose members are root admins of the agent (see `rootAdminCheckFor`), separated by
-	 * commas, besides the guild's owner and the members with Administrator or Manage Server.
-	 */
-	DISCORD_ADMIN_ROLES?: string;
 	/**
 	 * Teams user IDs of the root admins of the agent (see `rootAdminCheckFor`), separated by commas. Unset means
 	 * no one on Teams is.
@@ -137,14 +125,6 @@ export interface Env extends CloudflareBindings {
 	FAL_KEY?: string;
 	/** API key of ModelsLab, for the `modelslab` models of `IMAGE_MODELS`. */
 	MODELSLAB_API_KEY?: string;
-	/**
-	 * Tool groups to turn off, separated by commas (the keys of `TOOL_GROUPS` in
-	 * src/conversation/tool-groups.ts: `documents`, `expenses`, `bookings`, `hotels`, `restaurants`, `images`, …). A bare group
-	 * is turned off on every platform; `<platform>:<group>` (e.g. `discord:bookings`) on that platform alone, and on
-	 * every platform when the platform is not one the agent knows. Unset means every tool is offered; an entry that
-	 * names no group is logged and ignored.
-	 */
-	DISABLED_TOOLS?: string;
 	/** Personal access token for the Figma REST API. Unset means Figma links cannot be read. */
 	FIGMA_TOKEN?: string;
 	/** Auth token for the Sentry API, used for the projects named on the channel bindings. Unset means Sentry is not read. */

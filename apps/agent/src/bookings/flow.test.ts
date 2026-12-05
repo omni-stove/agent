@@ -21,12 +21,14 @@ import {
 } from "../chat/fake-slack.test-helper";
 import { ChatIngress } from "../chat/ingress";
 import type { MessagesClient } from "../conversation/conversation";
+import { fakeD1 } from "../d1.test-helper";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import {
 	fakeGitHubOperations,
 	fakeUsers,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import { D1SettingsStore } from "../settings/store";
 import type { ChatUser, Env } from "../types";
 import { bookingWords } from "./messages";
 import { R2BookingScreenshots } from "./screenshots";
@@ -241,6 +243,7 @@ function setup(options: { scopes?: string } = {}) {
 		github: fakeGitHubOperations().github,
 		messages: api.client,
 		users: fakeUsers(),
+		settings: new D1SettingsStore(fakeD1().db),
 		channels: new ConfigChannelResolver({
 			channels: [{ platform: "slack", channelId: CHANNEL, repo: "acme/app" }],
 		}),

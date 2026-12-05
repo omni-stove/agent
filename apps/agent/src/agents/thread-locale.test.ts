@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import type { MessagesClient } from "../conversation/conversation";
 import { conversationWords } from "../conversation/conversation-messages";
+import { fakeD1 } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import {
@@ -12,6 +13,7 @@ import {
 	THREAD_ID,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import { D1SettingsStore } from "../settings/store";
 import type { Env } from "../types";
 import { ThreadSession } from "./thread-session";
 
@@ -47,6 +49,7 @@ function setup(channel: Locale | null) {
 		github: fakeGitHubOperations().github,
 		messages: refusingMessages(),
 		users: fakeUsers(),
+		settings: new D1SettingsStore(fakeD1().db),
 		channels: new ConfigChannelResolver({
 			channels: [{ ...CHANNEL, repo: "acme/app" }],
 		}),

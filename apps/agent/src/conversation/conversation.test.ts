@@ -98,6 +98,9 @@ const ACCOUNT_TOOLS = [
 	"revoke_admin",
 	"link_channel",
 	"unlink_channel",
+	"set_access",
+	"set_disabled_tools",
+	"show_settings",
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
@@ -1570,6 +1573,7 @@ describe("Conversation: 未登録の人", () => {
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
 			"register_user",
+			"show_settings",
 			"connect_google",
 			"connect_freee",
 			"create_notion_page",
@@ -3085,7 +3089,7 @@ describe("Conversation: ワークスペースの投稿を検索する", () => {
 		expect(toolNames(api.requests[0])).not.toContain("search_messages");
 	});
 
-	it("DISABLED_TOOLS の chat_search で止まる", async () => {
+	it("止めたグループの chat_search で止まる", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"));
 		await conversation({

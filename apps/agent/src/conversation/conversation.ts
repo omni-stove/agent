@@ -21,6 +21,7 @@ import type { ThreadStore } from "../questions/store";
 import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
+import { type SettingsStore, settingsStoreFor } from "../settings/store";
 import { ToolRegistry } from "../tools";
 import type {
 	ChannelResolver,
@@ -114,6 +115,11 @@ import {
 	type RestaurantSearch,
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
+import {
+	setAccessTool,
+	setDisabledToolsTool,
+	showSettingsTool,
+} from "./tools/settings";
 import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
@@ -150,6 +156,9 @@ export type ConversationToolName =
 	| "revoke_admin"
 	| "link_channel"
 	| "unlink_channel"
+	| "set_access"
+	| "set_disabled_tools"
+	| "show_settings"
 	| "connect_google"
 	| "connect_freee"
 	| "create_freee_expense"
@@ -226,6 +235,8 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"revoke_admin",
 	"link_channel",
 	"unlink_channel",
+	"set_access",
+	"set_disabled_tools",
 ] satisfies ConversationToolName[]);
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
@@ -401,13 +412,13 @@ export interface ConversationDeps {
 	users: UserRegistry;
 	/**
 	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`register_user` for
-	 * someone else, `unregister_user`, `link_channel` and `unlink_channel`); defaults to `anyAdmin` over
-	 * {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
+	 * someone else, `unregister_user`, `link_channel`, `unlink_channel` and `set_disabled_tools`); defaults to
+	 * `anyAdmin` over {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
 	 */
 	admins?: AdminCheck;
 	/**
-	 * Tells who is a root admin, who alone may appoint and dismiss admins (`grant_admin` and `revoke_admin`);
-	 * defaults to `rootAdminCheckFor(env)`.
+	 * Tells who is a root admin, who alone may appoint and dismiss admins (`grant_admin` and `revoke_admin`) and
+	 * change who may use the agent (`set_access`); defaults to `rootAdminCheckFor(env)`.
 	 */
 	rootAdmins?: AdminCheck;
 	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
@@ -415,6 +426,11 @@ export interface ConversationDeps {
 	channels: ChannelResolver;
 	/** Where `link_channel` and `unlink_channel` change the bindings `channels` resolves from. */
 	bindings: ChannelBindingStore;
+	/**
+	 * Where `set_access` and `set_disabled_tools` change the settings and `show_settings` reads them; defaults to
+	 * `settingsStoreFor(env)`, D1's.
+	 */
+	settings?: SettingsStore;
 	github: GitHubOperations;
 	/** The thread's SQLite: the request and its questions, and where `propose_plan` opens a request. */
 	store: ThreadStore;
@@ -507,7 +523,7 @@ export interface ConversationDeps {
 		recent?: readonly ThreadImage[];
 	};
 	/**
-	 * The tool groups the deployment turned off (`DISABLED_TOOLS`, read by `parseDisabledTools`): their tools are
+	 * The tool groups turned off in the turn's channel (`disabledGroupsFor`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
 	 * Unset turns nothing off.
 	 */
@@ -530,7 +546,7 @@ export interface ConversationDeps {
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
- * the channel, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
+ * the channel, change or show who may use the agent and which tools are turned off, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, search the posts of the Slack workspace or the Discord server,
@@ -605,6 +621,7 @@ export class Conversation {
 				? (["search_messages"] as const)
 				: []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
+			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
@@ -750,6 +767,17 @@ export class Conversation {
 		};
 		offer(linkChannelTool(binding));
 		offer(unlinkChannelTool(binding));
+		const settings = deps.settings ?? settingsStoreFor(deps.env);
+		offer(setAccessTool({ users: deps.users, root, settings }));
+		offer(
+			setDisabledToolsTool({
+				users: deps.users,
+				admins,
+				settings,
+				channel: turn.channel,
+			}),
+		);
+		offer(showSettingsTool({ settings, channel: turn.channel }));
 		if (turn.origin !== undefined) {
 			offer(connectGoogleTool({ origin: turn.origin }));
 			offer(connectFreeeTool({ origin: turn.origin }));

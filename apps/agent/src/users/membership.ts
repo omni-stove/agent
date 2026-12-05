@@ -1,4 +1,5 @@
 import type { MembershipCheck } from "../chat/ingress";
+import { type AccessSettings, settingsStoreFor } from "../settings/store";
 import type { ChatUser, Env } from "../types";
 
 const SLACK_API = "https://slack.com/api";
@@ -24,27 +25,32 @@ class MembershipLookupError extends Error {}
  * Builds the check that tells whether a chat user may use the agent, for `ChatIngress`'s `membership`.
  *
  * - Slack: `users.info` with `SLACK_BOT_TOKEN` (scope `users:read`). A deleted user may not; a guest
- *   (`is_restricted` or `is_ultra_restricted`) may only when `SLACK_ALLOW_GUESTS` is `true`.
+ *   (`is_restricted` or `is_ultra_restricted`) may only when `AccessSettings.slackAllowGuests` is set.
  * - Discord: `GET /guilds/{DISCORD_GUILD_ID}/members/{user}` with `DISCORD_BOT_TOKEN`. Someone who is not a
- *   member of the guild (404) may not, in DMs too; when `DISCORD_ALLOWED_ROLES` is set, only a member with one
- *   of those roles may.
+ *   member of the guild (404) may not, in DMs too; when `AccessSettings.discordAllowedRoles` has roles, only a
+ *   member with one of them may.
  * - Teams: everyone may, as the tenant is already checked when an activity is received.
  *
- * When the API fails, answers something unexpected, or the platform's settings are missing, the user may not and
- * the reason is logged. Answers are kept per platform and user for five minutes, shared across calls in the
- * isolate; failures are not kept.
+ * When the API fails, answers something unexpected, the platform's settings are missing or the access settings
+ * cannot be read, the user may not and the reason is logged. Answers are kept per platform and user for five
+ * minutes, shared across calls in the isolate, so a change of the access settings reaches a user within that;
+ * failures are not kept.
  *
- * @param deps `fetch` defaults to the global one and `now` to `Date.now`; tests pass fakes and their own `cache`.
+ * @param deps `access` reads the access settings, only for a guest or a Discord member, and defaults to D1's
+ *   (`settingsStoreFor(env)`); `fetch` defaults to the global one and `now` to `Date.now`; tests pass fakes and
+ *   their own `cache`.
  * @returns A {@link MembershipCheck}; it does not throw.
  */
 export function membershipFor(
 	env: Readonly<Partial<Env>>,
 	deps: {
+		access?: () => Promise<AccessSettings>;
 		fetch?: typeof fetch;
 		now?: () => number;
 		cache?: MembershipCache;
 	} = {},
 ): MembershipCheck {
+	const access = deps.access ?? accessFrom(env);
 	const fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
 	const now = deps.now ?? Date.now;
 	const cache = deps.cache ?? sharedCache;
@@ -65,7 +71,7 @@ export function membershipFor(
 				}
 			}
 		}
-		const allowed = lookUp(env, user, fetcher);
+		const allowed = lookUp(env, access, user, fetcher);
 		const entry = { expiresAt: at + TTL_MS, allowed };
 		cache.set(key, entry);
 		try {
@@ -90,14 +96,15 @@ export function membershipFor(
  */
 async function lookUp(
 	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
 	user: ChatUser,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
 	switch (user.platform) {
 		case "slack":
-			return slackMayUse(env, user.userId, fetcher);
+			return slackMayUse(env, access, user.userId, fetcher);
 		case "discord":
-			return discordMayUse(env, user.userId, fetcher);
+			return discordMayUse(env, access, user.userId, fetcher);
 		case "teams":
 			return true;
 	}
@@ -105,6 +112,7 @@ async function lookUp(
 
 async function slackMayUse(
 	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
@@ -139,13 +147,14 @@ async function slackMayUse(
 		return false;
 	}
 	if (profile.is_restricted === true || profile.is_ultra_restricted === true) {
-		return env.SLACK_ALLOW_GUESTS?.trim() === "true";
+		return (await access()).slackAllowGuests;
 	}
 	return true;
 }
 
 async function discordMayUse(
 	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
@@ -180,14 +189,30 @@ async function discordMayUse(
 			"Discord guild member lookup returned no roles",
 		);
 	}
-	const allowedRoles = (env.DISCORD_ALLOWED_ROLES ?? "")
-		.split(",")
-		.map((role) => role.trim())
-		.filter((role) => role !== "");
+	const allowedRoles = (await access()).discordAllowedRoles;
 	return (
 		allowedRoles.length === 0 ||
 		roles.some((role) => allowedRoles.includes(role))
 	);
+}
+
+/**
+ * Reads the access settings from the deployment's D1, as {@link membershipFor} and `rootAdminCheckFor` do when
+ * they are not given a reader.
+ *
+ * @returns A reader that throws when `env` has no `DB`, so that the user asked about is refused.
+ */
+export function accessFrom(
+	env: Readonly<Partial<Env>>,
+): () => Promise<AccessSettings> {
+	return async () => {
+		if (env.DB === undefined) {
+			throw new Error(
+				"the DB binding is missing, so the access settings cannot be read",
+			);
+		}
+		return settingsStoreFor({ DB: env.DB }).access();
+	};
 }
 
 function objectOf(value: unknown): Record<string, unknown> | null {

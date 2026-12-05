@@ -6,6 +6,7 @@ import {
 	type ThreadLocation,
 } from "../chat/ingress";
 import type { ConversationTurn } from "../conversation/conversation";
+import { type AccessSettings, DEFAULT_ACCESS } from "../settings/store";
 import type { Env, Platform } from "../types";
 import { type MembershipCache, membershipFor } from "./membership";
 
@@ -24,6 +25,7 @@ const json = (body: unknown, status = 200) =>
 function setup(
 	env: Partial<Env>,
 	answer: (url: URL, init: RequestInit | undefined) => Response,
+	access: Partial<AccessSettings> = {},
 ) {
 	let time = 0;
 	const cache: MembershipCache = new Map();
@@ -31,6 +33,7 @@ function setup(
 		answer(new URL(String(input)), init),
 	);
 	const check = membershipFor(env, {
+		access: async () => ({ ...DEFAULT_ACCESS, ...access }),
 		fetch: fetcher as unknown as typeof fetch,
 		now: () => time,
 		cache,
@@ -67,8 +70,11 @@ describe("membershipFor", () => {
 
 		it("削除済みのユーザーは使えない", async () => {
 			const t = setup(
-				{ SLACK_BOT_TOKEN: "xoxb-1", SLACK_ALLOW_GUESTS: "true" },
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
 				slackUser({ deleted: true }),
+				{
+					slackAllowGuests: true,
+				},
 			);
 			expect(await t.may("slack", "U1")).toBe(false);
 		});
@@ -76,7 +82,7 @@ describe("membershipFor", () => {
 		it.each([
 			["マルチチャンネルゲスト", { is_restricted: true }],
 			["シングルチャンネルゲスト", { is_ultra_restricted: true }],
-		])("%sは SLACK_ALLOW_GUESTS が true のときだけ使える", async (_, flags) => {
+		])("%sはゲストを許す設定のときだけ使える", async (_, flags) => {
 			expect(
 				await setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags)).may(
 					"slack",
@@ -84,17 +90,45 @@ describe("membershipFor", () => {
 				),
 			).toBe(false);
 			expect(
-				await setup(
-					{ SLACK_BOT_TOKEN: "xoxb-1", SLACK_ALLOW_GUESTS: "false" },
-					slackUser(flags),
-				).may("slack", "U1"),
-			).toBe(false);
-			expect(
-				await setup(
-					{ SLACK_BOT_TOKEN: "xoxb-1", SLACK_ALLOW_GUESTS: "true" },
-					slackUser(flags),
-				).may("slack", "U1"),
+				await setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags), {
+					slackAllowGuests: true,
+				}).may("slack", "U1"),
 			).toBe(true);
+		});
+
+		it("ゲストでなければアクセスの設定を読まない", async () => {
+			const t = membershipFor(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				{
+					access: async () => {
+						throw new Error("not to be read");
+					},
+					fetch: (async () => slackUser({})()) as unknown as typeof fetch,
+					cache: new Map(),
+				},
+			);
+			expect(
+				await t({ platform: "slack", userId: "U1" }, location("slack")),
+			).toBe(true);
+		});
+
+		it("アクセスの設定が読めなければゲストは使えず、ログに残す", async () => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const t = membershipFor(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				{
+					access: async () => {
+						throw new Error("D1 is down");
+					},
+					fetch: (async () =>
+						slackUser({ is_restricted: true })()) as unknown as typeof fetch,
+					cache: new Map(),
+				},
+			);
+			expect(
+				await t({ platform: "slack", userId: "U1" }, location("slack")),
+			).toBe(false);
+			expect(error).toHaveBeenCalled();
 		});
 
 		it("user_not_found なら使えず、その答えは覚える", async () => {
@@ -164,19 +198,17 @@ describe("membershipFor", () => {
 			expect(await t.may("discord", "D1")).toBe(false);
 		});
 
-		it("DISCORD_ALLOWED_ROLES のロールが一つでも重なれば使える", async () => {
-			const t = setup(
-				{ ...env, DISCORD_ALLOWED_ROLES: " 111 , 222 " },
-				member(["999", "222"]),
-			);
+		it("使えるロールが一つでも重なれば使える", async () => {
+			const t = setup(env, member(["999", "222"]), {
+				discordAllowedRoles: ["111", "222"],
+			});
 			expect(await t.may("discord", "D1")).toBe(true);
 		});
 
-		it("DISCORD_ALLOWED_ROLES のロールを一つも持たなければ使えない", async () => {
-			const t = setup(
-				{ ...env, DISCORD_ALLOWED_ROLES: "111,222" },
-				member(["999"]),
-			);
+		it("使えるロールを一つも持たなければ使えない", async () => {
+			const t = setup(env, member(["999"]), {
+				discordAllowedRoles: ["111", "222"],
+			});
 			expect(await t.may("discord", "D1")).toBe(false);
 		});
 
@@ -262,6 +294,7 @@ describe("ChatIngress につないだとき", () => {
 		env: Partial<Env>,
 		threadId: string,
 		answer: (url: URL) => Response,
+		access: Partial<AccessSettings> = {},
 	) {
 		const turns: ConversationTurn[] = [];
 		const posted: string[] = [];
@@ -303,6 +336,7 @@ describe("ChatIngress につないだとき", () => {
 				throw new Error("nothing is posted outside of the thread here");
 			},
 			membership: membershipFor(env, {
+				access: async () => ({ ...DEFAULT_ACCESS, ...access }),
 				fetch: (async (input: RequestInfo | URL) =>
 					answer(new URL(String(input)))) as unknown as typeof fetch,
 				cache: new Map(),
@@ -352,7 +386,7 @@ describe("ChatIngress につないだとき", () => {
 			expect(t.subscribed()).toBe(true);
 		});
 
-		it("SLACK_ALLOW_GUESTS が無ければ、ゲストのメンションには何も返さずログに残す", async () => {
+		it("ゲストを許していなければ、ゲストのメンションには何も返さずログに残す", async () => {
 			const info = vi.spyOn(console, "info").mockImplementation(() => {});
 			const t = connected(
 				{ SLACK_BOT_TOKEN: "xoxb-1" },
@@ -367,11 +401,12 @@ describe("ChatIngress につないだとき", () => {
 			expect(info).toHaveBeenCalledWith(expect.stringContaining("U1"));
 		});
 
-		it("SLACK_ALLOW_GUESTS が true なら、ゲストにも返事をする", async () => {
+		it("ゲストを許していれば、ゲストにも返事をする", async () => {
 			const t = connected(
-				{ SLACK_BOT_TOKEN: "xoxb-1", SLACK_ALLOW_GUESTS: "true" },
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
 				threadId,
 				slack({ is_ultra_restricted: true }),
+				{ slackAllowGuests: true },
 			);
 			await t.mention("U1", "<@U0AGENT> 直して");
 			expect(t.posted).toEqual(["了解です"]);
@@ -398,11 +433,11 @@ describe("ChatIngress につないだとき", () => {
 			expect(t.posted).toEqual([]);
 		});
 
-		it("DISCORD_ALLOWED_ROLES に無いロールだけの人には何も返さない", async () => {
+		it("使えるロールに無いロールだけの人には何も返さない", async () => {
 			vi.spyOn(console, "info").mockImplementation(() => {});
-			const t = connected({ ...env, DISCORD_ALLOWED_ROLES: "111" }, dm, () =>
-				json({ roles: ["999"] }),
-			);
+			const t = connected(env, dm, () => json({ roles: ["999"] }), {
+				discordAllowedRoles: ["111"],
+			});
 			await t.mention("D1", "店を探して");
 			expect(t.turns).toEqual([]);
 			expect(t.posted).toEqual([]);

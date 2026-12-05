@@ -16,7 +16,7 @@ platform_keys=(
   "DISCORD_BOT_TOKEN DISCORD_PUBLIC_KEY DISCORD_APPLICATION_ID DISCORD_GUILD_ID"
 )
 # Keys of those platforms that have a default, so that leaving them unset is never a mistake.
-platform_optional_keys="TEAMS_SERVICE_URL TEAMS_ADMINS DISCORD_ALLOWED_ROLES DISCORD_ADMIN_ROLES"
+platform_optional_keys="TEAMS_SERVICE_URL TEAMS_ADMINS"
 
 present_keys=$(grep -E '^[A-Z_]+=' "$env_file" | cut -d= -f1)
 # A value left as in .env.example's placeholders counts as unset.
