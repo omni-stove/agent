@@ -126,11 +126,11 @@ export async function shootPreview(
 	try {
 		login = (await deps.login?.(target.repo)) ?? null;
 	} catch (error) {
-		if (error instanceof PreviewLoginsError) {
-			console.error(`${label}: ${error.message}`);
-			return failAll("login");
-		}
-		throw error;
+		console.error(
+			`${label}: could not read the sign-in`,
+			error instanceof PreviewLoginsError ? error.message : redact(error, []),
+		);
+		return failAll("login");
 	}
 	const secrets = login === null ? [] : Object.values(login.fields);
 	const describe = (error: unknown) => redact(error, secrets);
