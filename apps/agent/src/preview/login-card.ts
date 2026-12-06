@@ -19,9 +19,9 @@ export const PREVIEW_LOGIN_MODAL = "preview_login";
 export const PREVIEW_LOGIN_OPEN_ACTION = "preview_login:open";
 
 const FIELD_PREFIX = "field_";
-// Discord's limits, the stricter of the two platforms: a label of 45 characters and a text input of 4000.
+// The stricter of each limit across the platforms: Discord's label of 45 characters and Slack's text input of 3000.
 const LABEL_MAX_LENGTH = 45;
-const VALUE_MAX_LENGTH = 4000;
+const VALUE_MAX_LENGTH = 3000;
 
 /** Builds the card `set_preview_login` posts: what the sign-in will fill in, and the button to type the values. */
 export function previewLoginCard(
