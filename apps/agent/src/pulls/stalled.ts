@@ -79,6 +79,7 @@ export async function notifyStalledPullRequest(
 					// fixRequested is dropped so the card follows the CI Gate comment, not the run that left it.
 					{ ...pull, fixRequested: false },
 					await mentionsOf(deps.users, binding.platform, logins),
+					binding.platform,
 					binding.locale ?? DEFAULT_LOCALE,
 				),
 			);

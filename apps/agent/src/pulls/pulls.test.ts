@@ -639,12 +639,10 @@ describe("notifyStalledPullRequest", () => {
 		expect(outcome).toEqual({ kind: "posted", channels: 1, failures: 0 });
 		expect(posted.map(([c]) => c.channelId)).toEqual(["C1"]);
 		const card = posted[0]?.[1] as CardElement;
-		expect(texts(card)).toBe("<@U1> 自動修正では直せませんでした。");
-		expect(card.children[1]).toEqual({
-			type: "link",
-			label: conflicting.title,
-			url: conflicting.url,
-		});
+		expect(texts(card)).toBe(
+			`<@U1> 自動修正できず: <${conflicting.url}|${conflicting.title}>`,
+		);
+		expect(card.children).toHaveLength(2);
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"修正をやり直す",
 		]);
@@ -670,7 +668,7 @@ describe("notifyStalledPullRequest", () => {
 			notice,
 		);
 		expect(texts(posted[0] as CardElement)).toBe(
-			"自動修正では直せませんでした。",
+			`自動修正できず: <${conflicting.url}|${conflicting.title}>`,
 		);
 	});
 
@@ -764,9 +762,12 @@ describe("stalledPullRequestCard", () => {
 				mergeable: "conflicting",
 			}),
 			{},
+			"slack",
 			"ja",
 		);
-		expect(texts(card)).toBe("自動修正では直せませんでした。");
+		expect(texts(card)).toBe(
+			`自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+		);
 		expect(buttons(card)).toEqual([]);
 	});
 
@@ -778,9 +779,12 @@ describe("stalledPullRequestCard", () => {
 				mergeable: "conflicting",
 			}),
 			{ "alice-gh": [alice], "bob-gh": [bob] },
+			"slack",
 			"ja",
 		);
-		expect(texts(card)).toBe("<@U2> 自動修正では直せませんでした。");
+		expect(texts(card)).toBe(
+			`<@U2> 自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+		);
 	});
 
 	it("作者が紐付いていなければレビュアーと担当を呼び、同じ人なら1度だけ呼ぶ", () => {
@@ -792,18 +796,36 @@ describe("stalledPullRequestCard", () => {
 				mergeable: "conflicting",
 			}),
 			{ "alice-gh": [alice] },
+			"slack",
 			"ja",
 		);
-		expect(texts(card)).toBe("<@U1> 自動修正では直せませんでした。");
+		expect(texts(card)).toBe(
+			`<@U1> 自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+		);
+	});
+
+	it("Markdown のリンクを壊す括弧を題から外し、プラットフォームの記法で書く", () => {
+		const card = stalledPullRequestCard(
+			pull({ title: "[RTS] <戦場>", mergeable: "conflicting" }),
+			{},
+			"discord",
+			"ja",
+		);
+		expect(texts(card)).toBe(
+			`自動修正できず: [［RTS］ ＜戦場＞](https://github.com/${repo}/pull/12)`,
+		);
 	});
 
 	it("英語のチャンネルには英語の呼びかけとボタンで出す", () => {
 		const card = stalledPullRequestCard(
 			pull({ reviewers: ["alice-gh"], mergeable: "conflicting" }),
 			{ "alice-gh": [alice] },
+			"slack",
 			"en",
 		);
-		expect(texts(card)).toBe("<@U1> Autofix could not fix this.");
+		expect(texts(card)).toBe(
+			`<@U1> Autofix failed: <https://github.com/${repo}/pull/12|PR 12>`,
+		);
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"Redo the fix",
 		]);

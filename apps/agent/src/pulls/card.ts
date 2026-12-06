@@ -6,11 +6,13 @@ import {
 	CardLink,
 	CardText,
 } from "chat";
+import { chatPlatform } from "../chat/platforms";
 import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type {
 	ChatUser,
 	OpenPullRequest,
+	Platform,
 	PullRequestsPost,
 	RepoName,
 } from "../types";
@@ -147,16 +149,19 @@ function jstMoment(at: number): JstMoment {
 
 /**
  * Builds the card telling a bound channel that CI Gate left `pull` for a person, for a PR no thread follows (one
- * opened by hand, for example): a line mentioning its author when their GitHub account is linked to a chat user,
- * otherwise its reviewers and assignees whose account is (the others are left out), then the PR's title as a link to it, with 「修正をやり直す」 when the App can push to it.
- * Posted by `notifyStalledPullRequest`; a press is handled as on {@link pullRequestsCard}.
+ * opened by hand, for example): one line mentioning its author when their GitHub account is linked to a chat user,
+ * otherwise its reviewers and assignees whose account is (the others are left out), and ending with the PR's title
+ * as a link to it, then 「修正をやり直す」 when the App can push to it. Posted by `notifyStalledPullRequest`; a press
+ * is handled as on {@link pullRequestsCard}.
  *
  * @param mentions The registered chat users of each GitHub login, keyed by the lowercased login.
+ * @param platform The channel's platform, whose markup the link is written in.
  * @param locale The channel's language, which the card's own words are in.
  */
 export function stalledPullRequestCard(
 	pull: OpenPullRequest,
 	mentions: Mentions,
+	platform: Platform,
 	locale: Locale,
 ): CardElement {
 	const words = pullsWords(locale);
@@ -171,14 +176,27 @@ export function stalledPullRequestCard(
 	const author = linked(pull.author === null ? [] : [pull.author]);
 	const to =
 		author.length > 0 ? author : linked([...pull.reviewers, ...pull.assignees]);
-	const failed = words.autofixFailed;
+	// The link sits in the mention's line, not in a CardLink of its own: the card is posted at the top level of the
+	// channel for every stall, and each block is another line that pushes the conversation up.
+	const failed = words.autofixFailed(inlinePullLink(pull, platform));
 	return Card({
 		children: [
 			CardText(to.length === 0 ? failed : `${to.join(" ")} ${failed}`),
-			pullLink(pull),
 			...refixParts(canRefix(pull) ? [pull] : [], () => words.refix),
 		],
 	}) as CardElement;
+}
+
+// Brackets are replaced as well as angle brackets: `]` ends a Markdown link's label on Discord and Teams.
+function inlinePullLink(pull: OpenPullRequest, platform: Platform): string {
+	const label = pull.title
+		.replaceAll("<", "＜")
+		.replaceAll(">", "＞")
+		.replaceAll("[", "［")
+		.replaceAll("]", "］");
+	return (
+		chatPlatform(platform)?.cardLink(label, pull.url) ?? `${label} ${pull.url}`
+	);
 }
 
 function refixParts(
