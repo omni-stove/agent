@@ -270,10 +270,10 @@ function statuses() {
 }
 
 describe("POST /webhooks/github", () => {
-	it("App が付けたラベル、requested、completed で runs が expected、running、finished と進み、スレッドに渡る", async () => {
+	it("App が付けたラベル、requested、completed で runs が expected、running、finished と進み、completed だけがスレッドに渡る", async () => {
 		const label = await post("issues", labeled(), { delivery: "d-label" });
 		expect(label.status).toBe(200);
-		expect(await label.json()).toEqual({ status: "delivered" });
+		expect(await label.json()).toEqual({ status: "recorded" });
 		expect(statuses()).toEqual(["expected"]);
 
 		const requested = await post("workflow_run", workflowRun("requested"));
@@ -304,16 +304,6 @@ describe("POST /webhooks/github", () => {
 			{
 				issue: child,
 				event: {
-					kind: "issue_labeled",
-					deliveryId: "d-label",
-					repo: "omni-stove/agent",
-					issueNumber: 4,
-					label: "implementation",
-				},
-			},
-			{
-				issue: child,
-				event: {
 					kind: "run_finished",
 					deliveryId: "d-completed",
 					repo: "omni-stove/agent",
@@ -337,11 +327,6 @@ describe("POST /webhooks/github", () => {
 		expect(runs()).toMatchObject([
 			{ issue_number: 3, workflow: "planner", status: "running" },
 		]);
-		expect(events[0].issue).toEqual({
-			...child,
-			issueNumber: 3,
-			kind: "parent",
-		});
 	});
 
 	it("App 以外が付けたラベルは run を待たず、スレッドにも渡さない", async () => {

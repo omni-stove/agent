@@ -393,6 +393,7 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 	[
 		"ALTER TABLE image_requests ADD COLUMN offered_images TEXT NOT NULL DEFAULT '[]'",
 	],
+	["DROP TABLE ready_reports"],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -422,7 +423,6 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `run_reports`: what the thread told of a planner, issue-worker or CI Gate run, one per run — the outcome
  *   (`pull_request` / `decision` / `failed`, or NULL while nothing was told) and the attempt it belongs to.
  * - `merge_reports`: the pull requests whose merge the thread told, one per PR.
- * - `ready_reports`: the issues whose readiness to be worked on is no longer to be told, and whether it was told.
  * - `ci_gate_reports`: the first issue each CI Gate run's failure was told for, one per run.
  * - `worker_labels`: per issue, the label that started issue-worker in its latest run, and that run's ID.
  * - `previews`: per pull request, the pages its issue-worker result asked to shoot (`paths`, a JSON array of

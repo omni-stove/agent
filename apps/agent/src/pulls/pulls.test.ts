@@ -11,6 +11,7 @@ import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
 import {
 	alice,
+	bob,
 	fakeGitHubOperations,
 	fakeUsers,
 	forbidden,
@@ -617,7 +618,7 @@ describe("notifyStalledPullRequest", () => {
 		stalled: { stall: "conflict", at: 2_000 },
 	});
 
-	it("repo に紐付いたチャンネルの直下に、作者と担当をメンションしてボタン付きのカードを出す", async () => {
+	it("repo に紐付いたチャンネルの直下に、チャットと紐付いた作者をメンションしてボタン付きのカードを出す", async () => {
 		const { github, repoPulls } = fakeGitHubOperations();
 		repoPulls.set(repo, [conflicting]);
 		const posted: [ChatChannel, CardElement][] = [];
@@ -638,7 +639,7 @@ describe("notifyStalledPullRequest", () => {
 		expect(outcome).toEqual({ kind: "posted", channels: 1, failures: 0 });
 		expect(posted.map(([c]) => c.channelId)).toEqual(["C1"]);
 		const card = posted[0]?.[1] as CardElement;
-		expect(texts(card)).toBe("<@U1> @carol 自動修正では直せませんでした。");
+		expect(texts(card)).toBe("<@U1> 自動修正では直せませんでした。");
 		expect(card.children[1]).toEqual({
 			type: "link",
 			label: conflicting.title,
@@ -668,7 +669,9 @@ describe("notifyStalledPullRequest", () => {
 			},
 			notice,
 		);
-		expect(texts(posted[0] as CardElement)).toContain("@alice-gh @carol ");
+		expect(texts(posted[0] as CardElement)).toBe(
+			"自動修正では直せませんでした。",
+		);
 	});
 
 	it("紐付いたチャンネルが無ければ PR を読まずに何も出さない", async () => {
@@ -753,7 +756,7 @@ describe("notifyStalledPullRequest", () => {
 });
 
 describe("stalledPullRequestCard", () => {
-	it("fork の PR にはボタンを出さず、作者も担当もいなければ呼びかけだけにする", () => {
+	it("fork の PR にはボタンを出さず、紐付いた人がいなければ呼びかけだけにする", () => {
 		const card = stalledPullRequestCard(
 			pull({
 				author: null,
@@ -767,26 +770,40 @@ describe("stalledPullRequestCard", () => {
 		expect(buttons(card)).toEqual([]);
 	});
 
-	it("作者と担当が同じ人なら1度だけ呼ぶ", () => {
+	it("作者が紐付いていれば作者だけを呼ぶ", () => {
 		const card = stalledPullRequestCard(
 			pull({
-				author: "Alice-GH",
-				assignees: ["alice-gh"],
+				author: "bob-gh",
+				reviewers: ["alice-gh"],
 				mergeable: "conflicting",
 			}),
-			{},
+			{ "alice-gh": [alice], "bob-gh": [bob] },
 			"ja",
 		);
-		expect(texts(card)).toContain("@Alice-GH 自動修正では直せませんでした。");
+		expect(texts(card)).toBe("<@U2> 自動修正では直せませんでした。");
+	});
+
+	it("作者が紐付いていなければレビュアーと担当を呼び、同じ人なら1度だけ呼ぶ", () => {
+		const card = stalledPullRequestCard(
+			pull({
+				author: "omni-stove-agent",
+				reviewers: ["Alice-GH"],
+				assignees: ["alice-gh", "carol"],
+				mergeable: "conflicting",
+			}),
+			{ "alice-gh": [alice] },
+			"ja",
+		);
+		expect(texts(card)).toBe("<@U1> 自動修正では直せませんでした。");
 	});
 
 	it("英語のチャンネルには英語の呼びかけとボタンで出す", () => {
 		const card = stalledPullRequestCard(
-			pull({ author: "alice-gh", mergeable: "conflicting" }),
-			{},
+			pull({ reviewers: ["alice-gh"], mergeable: "conflicting" }),
+			{ "alice-gh": [alice] },
 			"en",
 		);
-		expect(texts(card)).toBe("@alice-gh Autofix could not fix this.");
+		expect(texts(card)).toBe("<@U1> Autofix could not fix this.");
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"Redo the fix",
 		]);
@@ -984,7 +1001,7 @@ describe("handleRefixAction", () => {
 		);
 		expect(handled).toBe(true);
 		expect(posted).toEqual([
-			`🔄 PR #12 の修正をやり直します（<@${alice.userId}>）。CI と自動修正が走り直します: https://github.com/${repo}/pull/12`,
+			`🔄 PR #12 の修正をやり直します（<@${alice.userId}>）: https://github.com/${repo}/pull/12`,
 		]);
 	});
 
@@ -1020,7 +1037,7 @@ describe("handleRefixAction", () => {
 			"en",
 		);
 		expect(started.posted).toEqual([
-			`🔄 Redoing the fix of PR #12 (<@${alice.userId}>). CI and autofix will run again: https://github.com/${repo}/pull/12`,
+			`🔄 Redoing the fix of PR #12 (<@${alice.userId}>): https://github.com/${repo}/pull/12`,
 		]);
 
 		const failed = event("pulls:refix:12", value);

@@ -447,8 +447,8 @@ export interface OpenPullRequest {
 	/** The GitHub logins assigned to it, at most 10. */
 	assignees: string[];
 	/**
-	 * The GitHub logins asked to review it who have not reviewed since, at most 10. Team requests are left out,
-	 * as a team cannot be mentioned in chat.
+	 * The GitHub logins asked to review it, then those who have reviewed it (at most 10 of each), without
+	 * duplicates. Teams and bots are left out, as they cannot be mentioned in chat.
 	 */
 	reviewers: string[];
 	draft: boolean;
@@ -1108,7 +1108,7 @@ export interface GeneratedImagesPost {
  *   posted message with `ThreadSession.rememberCard`.
  * - `decision`: the card of a `needs_decision` (build it with `decisionCard(decision)`); remember the posted
  *   message with `ThreadSession.rememberDecisionCard`.
- * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover)`); remember
+ * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover, threadId, locale)`); remember
  *   the posted message with `ThreadSession.rememberHandoverCard`.
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
@@ -1205,7 +1205,6 @@ interface ThreadGitHubEventBase {
  *
  * - `run_finished`: `workflow_run.completed` of a planner or issue-worker run, matched by its `display_title`.
  *   The start is not delivered: threads do not show it.
- * - `issue_labeled`: `issues.labeled` with a label the App itself set (the planner's filing, or unblock).
  * - `issue_closed`: `issues.closed`.
  * - `pull_request_merged`: `pull_request.closed` of a merged PR, once per issue the PR closes.
  * - `preview_ready`: a preview deployment of commit `sha`, the head of open PR `prNumber`, succeeded at
@@ -1224,7 +1223,6 @@ export type ThreadGitHubEvent =
 			runUrl: string;
 			conclusion: WorkflowRunConclusion;
 	  })
-	| (ThreadGitHubEventBase & { kind: "issue_labeled"; label: string })
 	| (ThreadGitHubEventBase & {
 			kind: "issue_closed";
 			closeReason: IssueCloseReason | null;

@@ -569,12 +569,12 @@ describe("run_reports", () => {
 	});
 });
 
-describe("merge_reports と ready_reports", () => {
+describe("merge_reports", () => {
 	beforeEach(() => {
 		migrateThreadSchema(run);
 	});
 
-	it("同じ PR の merge と同じ Issue の着手を重ねない", () => {
+	it("同じ PR の merge を重ねない", () => {
 		const merge = (repo: string) =>
 			run(
 				"INSERT INTO merge_reports (repo, pr_number, reported_at) VALUES (?, 110, 0)",
@@ -582,14 +582,5 @@ describe("merge_reports と ready_reports", () => {
 			);
 		merge("omni-stove/agent");
 		expect(() => merge("Omni-Stove/Agent")).toThrow(/UNIQUE/);
-
-		const ready = (announced: number) =>
-			run(
-				"INSERT INTO ready_reports (repo, issue_number, announced, reported_at) VALUES ('omni-stove/agent', 11, ?, 0)",
-				announced,
-			);
-		expect(() => ready(2)).toThrow(/CHECK/);
-		ready(1);
-		expect(() => ready(0)).toThrow(/UNIQUE/);
 	});
 });

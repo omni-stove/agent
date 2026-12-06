@@ -479,7 +479,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを PR #7 に書き、worker を再開しました",
+			"worker を再開しました",
 		);
 	});
 
@@ -505,7 +505,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 			answer: { optionId: "take-over", decidedBy: alice },
 		});
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを PR #7 に書き、Issue #43 から worker のラベル implementation を外しました。手元で続けてください",
+			"Issue #43 から worker のラベル implementation を外しました。手元で続けてください",
 		);
 	});
 
@@ -534,7 +534,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 		const outcome = await desk.ask(child, ciGateResult());
 		expect(outcome).toMatchObject({ kind: "rejected" });
 		expect(outcome.kind === "rejected" && outcome.reason).toMatch(
-			/#43 で worker を起動したラベルが分からない/,
+			/^PR #7 の自動修正で直りませんでした。確かめてください: /,
 		);
 		expect(store.open()).toEqual([]);
 	});
@@ -666,7 +666,7 @@ describe("worker が何も変更せずに終わった Issue", () => {
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを Issue #43 に書き、Issue #43 を閉じました",
+			"Issue #43 を閉じました",
 		);
 	});
 
@@ -765,7 +765,7 @@ describe("CI Gate が止めた PR", () => {
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを PR #7 に書き、自動修正をやり直させました",
+			"自動修正をやり直させました",
 		);
 	});
 
@@ -911,9 +911,7 @@ describe("カードのボタン", () => {
 		const card = result.card as CardElement;
 		expect(buttons(card)).toEqual([]);
 		expect(texts(card)).toContain("✅ 並べて残す（<@U1>）");
-		expect(texts(card)).toContain(
-			"決めたことを PR #7 に書き、worker を再開しました",
-		);
+		expect(texts(card)).toContain("worker を再開しました");
 	});
 
 	it("PR が無ければ Issue にコメントする", async () => {
@@ -926,7 +924,7 @@ describe("カードのボタン", () => {
 		);
 		expect(calls[0]?.input).toMatchObject({ issue: 43 });
 		expect(texts(result.card as CardElement)).toContain(
-			"決めたことを Issue #43 に書き、worker を再開しました",
+			"worker を再開しました",
 		);
 	});
 
@@ -1352,7 +1350,7 @@ describe("英語のスレッド", () => {
 		expect(texts(decisionCard(resuming, "en"))).toEqual(
 			expect.arrayContaining([
 				"✅ 置き換える (<@U1>, left to the agent)",
-				"Writing the decision to GitHub and resuming the worker",
+				"Resuming the worker",
 			]),
 		);
 		const other = await asked(desk, workerResult({ pr: undefined }, "101"));
@@ -1363,10 +1361,7 @@ describe("英語のスレッド", () => {
 			"en",
 		);
 		expect(texts(result.card as CardElement)).toEqual(
-			expect.arrayContaining([
-				"✅ 並べて残す (<@U2>)",
-				"Wrote the decision on Issue #43 and resumed the worker",
-			]),
+			expect.arrayContaining(["✅ 並べて残す (<@U2>)", "Resumed the worker"]),
 		);
 	});
 
@@ -1399,7 +1394,7 @@ describe("英語のスレッド", () => {
 			"en",
 		);
 		expect(texts(result.card as CardElement)).toContain(
-			"Wrote the decision on PR #7 and removed the worker label implementation from Issue #43. Please continue by hand",
+			"Removed the worker label implementation from Issue #43. Please continue by hand",
 		);
 		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain(DECISION_HEADING);
@@ -1418,7 +1413,7 @@ describe("英語のスレッド", () => {
 			noChange("The screen was already there"),
 		);
 		expect(recorded.reason).toBe(
-			"#43 has no PR because the worker finished without changing anything. Close it? To go another way, reply in the thread with instructions.\n\nThe worker's explanation: The screen was already there",
+			"#43 has no PR because the worker finished without changing anything. Close it?\n\nThe worker's explanation: The screen was already there",
 		);
 		expect(recorded.options).toEqual([
 			{
@@ -1433,19 +1428,17 @@ describe("英語のスレッド", () => {
 			alice,
 			"en",
 		);
-		expect(texts(result.card as CardElement)).toContain(
-			"Wrote the decision on Issue #43 and closed Issue #43",
-		);
+		expect(texts(result.card as CardElement)).toContain("Closed Issue #43");
 	});
 
 	it.each([
 		[
 			"conflict",
-			"PR #7 conflicts with its base, and the conflict couldn't be resolved automatically. How do you want to proceed? If you have instructions on how to fix it, reply in the thread.",
+			"PR #7 conflicts with its base, and the conflict couldn't be resolved automatically. How do you want to proceed?",
 		],
 		[
 			"fix_gave_up",
-			"Further autofixes didn't fix CI or the review comments on PR #7. How do you want to proceed? If you have instructions on how to fix it, reply in the thread.",
+			"Further autofixes didn't fix CI or the review comments on PR #7. How do you want to proceed?",
 		],
 	] as const)(
 		"CI Gate が止めた PR（%s）の判断を英語で記録する",
@@ -1550,10 +1543,10 @@ describe("英語のスレッド", () => {
 		const reasonOf = (outcome: { kind: string; reason?: string }) =>
 			outcome.kind === "rejected" ? outcome.reason : outcome.kind;
 		expect(reasonOf(await desk.ask(child, ciGateResult()))).toBe(
-			"The autofix couldn't fix PR #7, but the label that started the worker on #43 is unknown, so the agent can't ask whether to retry or take the PR over by hand. Check the PR: https://github.com/omni-stove/agent/pull/7",
+			"The autofix couldn't fix PR #7. Check the PR: https://github.com/omni-stove/agent/pull/7",
 		);
 		expect(reasonOf(await desk.askFromEvent(child, stalled()))).toBe(
-			"CI Gate stopped PR #7 without fixing it, but the label that started the worker on #43 is unknown, so the agent can't ask whether to redo the fix or take the PR over by hand. Check the PR: https://github.com/omni-stove/agent/pull/7",
+			"CI Gate stopped PR #7 without fixing it. Check the PR: https://github.com/omni-stove/agent/pull/7",
 		);
 		expect(
 			reasonOf(
@@ -1563,7 +1556,7 @@ describe("英語のスレッド", () => {
 				),
 			),
 		).toBe(
-			"#43 has no PR because the worker finished without changing anything. The label that started the worker is unknown, so the agent can't ask whether to close the issue or give new instructions. Check the issue: https://github.com/omni-stove/agent/issues/43\nThe worker's explanation: The screen was already there",
+			"#43 has no PR because the worker finished without changing anything. Check the issue: https://github.com/omni-stove/agent/issues/43\nThe worker's explanation: The screen was already there",
 		);
 		expect(
 			reasonOf(

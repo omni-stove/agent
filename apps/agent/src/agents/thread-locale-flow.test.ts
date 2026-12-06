@@ -332,8 +332,8 @@ function expectNoJapanese(value: unknown) {
 	expect(JSON.stringify(value)).not.toMatch(JAPANESE);
 }
 
-/** Expects the card posted last to be titled `title` and to contain `said`. */
-function expectCard(t: Harness, title: string, said: string) {
+/** Expects the card posted last to be titled `title` (`undefined` for an untitled card) and to contain `said`. */
+function expectCard(t: Harness, title: string | undefined, said: string) {
 	const { card } = t.shown();
 	expect(card.title).toBe(title);
 	expect(JSON.stringify(card)).toContain(said);
@@ -515,11 +515,7 @@ describe("英語の投稿で始めたスレッド", () => {
 		});
 		expectCard(t, "A decision is needed", "Migrate (recommended)");
 		await t.press(ALICE, "Let the agent decide");
-		expectCard(
-			t,
-			"A decision is needed",
-			"Wrote the decision on Issue #13 and resumed the worker",
-		);
+		expectCard(t, "A decision is needed", "Resumed the worker");
 
 		await gitHub(t, {
 			kind: "worker_no_change",
@@ -600,10 +596,10 @@ describe("英語の投稿で始めたスレッド", () => {
 			toolUse("generate_image", { use: "character" }),
 			text("Please fill in the card"),
 		);
-		expectCard(t, "I'll draw a character image", "Fill in details");
-		await t.press(MALLORY, "Fill in details");
+		expectCard(t, undefined, "Enter image details");
+		await t.press(MALLORY, "Enter image details");
 		expectLast(t, "ephemeral", "Only the person who asked");
-		const modal = await t.press(ALICE, "Fill in details");
+		const modal = await t.press(ALICE, "Enter image details");
 		expect(modal).toMatchObject({
 			title: "Character image",
 			submitLabel: "Draw",

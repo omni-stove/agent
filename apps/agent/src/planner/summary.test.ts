@@ -114,13 +114,14 @@ describe("plannerSummary", () => {
 		expect(text).not.toContain("通知の設定を1つの画面にまとめる");
 	});
 
-	it("未決の点があればカードで答えるよう促し、親 Issue のリンクは repo から作る", () => {
+	it("未決の点があれば後のカードに任せて何も促さず、親 Issue のリンクは repo から作る", () => {
 		const text = plannerSummary(
 			webhook({ result: { ...result, questions: twoQuestions } }),
 			{},
 			"ja",
 		);
-		expect(text).toContain("決めてほしい点が 2 件あります");
+		expect(text).not.toContain("2 件");
+		expect(text).not.toContain("まだ起票していません");
 		expect(text).toContain(
 			"親 Issue: [#42](https://github.com/omni-stove/agent/issues/42)",
 		);
@@ -201,7 +202,7 @@ describe("英語の plannerSummary", () => {
 		);
 	});
 
-	it("未決の点・任された点・まだ起票していないことを、件数に合わせた英語で出す", () => {
+	it("任された点・まだ起票していないことを、件数に合わせた英語で出す", () => {
 		const asked = (count: number, delegated: boolean) =>
 			plannerSummary(
 				webhook({
@@ -210,10 +211,7 @@ describe("英語の plannerSummary", () => {
 				{ delegated },
 				"en",
 			);
-		expect(asked(2, false)).toContain(
-			"2 points need your decision. Answer on the card below. No issues are filed until every answer is in.",
-		);
-		expect(asked(1, false)).toContain("1 point needs your decision.");
+		expect(asked(2, false)).not.toContain("decision");
 		expect(asked(2, true)).toContain(
 			"2 points were left open. All of them were left to the agent, so they were answered with the recommended options.",
 		);

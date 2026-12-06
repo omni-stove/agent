@@ -28,16 +28,12 @@ function request(
 }
 
 describe("英語のスレッドの画像のカードとモーダル", () => {
-	it("内容を待つカードは、用途と頼み方を英語で示す", () => {
-		const modal = imageRequestCard(request({ use: "item" }), "en");
-		expect(modal).toMatchObject({ title: "I'll draw an item image" });
-		const text = JSON.stringify(modal);
-		expect(text).toContain("Fill in what is missing and I'll draw it");
-		expect(text).toContain("Fill in details");
+	it("内容を待つカードは、題も説明もなく、画像の詳細を入力するボタンだけを英語で示す", () => {
+		const card = imageRequestCard(request({ use: "item" }), "en");
+		expect(card.title).toBeUndefined();
+		const text = JSON.stringify(card);
+		expect(text).toContain("Enter image details");
 		expect(text).not.toMatch(JAPANESE);
-		expect(imageRequestCard(request({ use: null }), "en")).toMatchObject({
-			title: "What kind of image should I draw?",
-		});
 	});
 
 	it("内容が決まった後のカードは、描いているか・描いたか・描けなかったかを英語で示す", () => {

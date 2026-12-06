@@ -19,10 +19,6 @@ interface ImageWords {
 		imageOf: (use: string | null) => string;
 		redraw: string;
 		fillIn: string;
-		askUse: string;
-		willDraw: (use: string) => string;
-		/** `mention` is the requester's mention, as the platform writes it. */
-		fillInPrompt: (mention: string) => string;
 	};
 	modal: {
 		title: (use: string | null) => string;
@@ -86,10 +82,6 @@ function noun(label: string): string {
 	return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
-function withArticle(word: string): string {
-	return `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}`;
-}
-
 /**
  * The words of image requests in each locale.
  *
@@ -123,10 +115,7 @@ export const imageWords = dictionary<ImageWords>({
 			failed: (label) => `${label}を描けませんでした`,
 			imageOf: (use) => `${use ?? ""}の画像`,
 			redraw: "描き直す",
-			fillIn: "内容を決める",
-			askUse: "どんな画像を描きますか",
-			willDraw: (use) => `${use}の画像を描きます`,
-			fillInPrompt: (mention) => `${mention} 足りない内容を決めると描きます`,
+			fillIn: "画像の詳細を入力",
 		},
 		modal: {
 			title: (use) => (use === null ? "画像" : `${use}の画像`),
@@ -216,11 +205,7 @@ export const imageWords = dictionary<ImageWords>({
 			failed: (label) => `Could not draw the ${noun(label)}`,
 			imageOf: (use) => (use === null ? "Image" : `${use} image`),
 			redraw: "Redraw",
-			fillIn: "Fill in details",
-			askUse: "What kind of image should I draw?",
-			willDraw: (use) => `I'll draw ${withArticle(noun(use))} image`,
-			fillInPrompt: (mention) =>
-				`${mention} Fill in what is missing and I'll draw it`,
+			fillIn: "Enter image details",
 		},
 		modal: {
 			title: (use) => (use === null ? "Image" : `${use} image`),

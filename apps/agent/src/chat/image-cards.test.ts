@@ -179,7 +179,7 @@ afterEach(() => {
 describe("画像の目的を選ぶカード", () => {
 	it("モーダルを開くボタンを出す", () => {
 		const card = JSON.stringify(imageRequestCard(awaiting(alice), "ja"));
-		expect(card).toContain("内容を決める");
+		expect(card).toContain("画像の詳細を入力");
 		expect(card).not.toContain("三面図");
 	});
 
@@ -199,7 +199,13 @@ describe("画像の目的を選ぶカード", () => {
 		expect(t.log).toEqual([
 			{
 				posted: expect.objectContaining({
-					title: "キャラクターの画像を描きます",
+					children: [
+						expect.objectContaining({
+							children: [
+								expect.objectContaining({ label: "画像の詳細を入力" }),
+							],
+						}),
+					],
 				}),
 			},
 			{ remembered: 1, messageId: "SENT" },
@@ -208,7 +214,7 @@ describe("画像の目的を選ぶカード", () => {
 });
 
 describe("ChatIngress の画像のボタンとモーダル", () => {
-	it("Slack で頼んだ人が「内容を決める」を押すと、目的のモーダルを開く", async () => {
+	it("Slack で頼んだ人が「画像の詳細を入力」を押すと、目的のモーダルを開く", async () => {
 		const t = setup(awaiting(alice));
 		const p = press("slack", "U1", "image:open", {
 			kind: "open",

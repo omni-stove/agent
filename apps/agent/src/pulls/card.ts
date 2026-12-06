@@ -147,8 +147,8 @@ function jstMoment(at: number): JstMoment {
 
 /**
  * Builds the card telling a bound channel that CI Gate left `pull` for a person, for a PR no thread follows (one
- * opened by hand, for example): a line mentioning its author and assignees (registered ones as chat mentions,
- * others as `@login`), then the PR's title as a link to it, with 「修正をやり直す」 when the App can push to it.
+ * opened by hand, for example): a line mentioning its author when their GitHub account is linked to a chat user,
+ * otherwise its reviewers and assignees whose account is (the others are left out), then the PR's title as a link to it, with 「修正をやり直す」 when the App can push to it.
  * Posted by `notifyStalledPullRequest`; a press is handled as on {@link pullRequestsCard}.
  *
  * @param mentions The registered chat users of each GitHub login, keyed by the lowercased login.
@@ -160,22 +160,21 @@ export function stalledPullRequestCard(
 	locale: Locale,
 ): CardElement {
 	const words = pullsWords(locale);
-	const owners: string[] = [];
-	for (const login of [
-		...(pull.author === null ? [] : [pull.author]),
-		...pull.assignees,
-	]) {
-		// GitHub logins are case-insensitive.
-		if (!owners.some((owner) => owner.toLowerCase() === login.toLowerCase())) {
-			owners.push(login);
-		}
-	}
+	// An `@login` of an unlinked account notifies no one in chat, and an author the agent itself is never linked.
+	const linked = (logins: readonly string[]) => [
+		...new Set(
+			logins.flatMap((login) =>
+				(mentions[login.toLowerCase()] ?? []).map(mention),
+			),
+		),
+	];
+	const author = linked(pull.author === null ? [] : [pull.author]);
+	const to =
+		author.length > 0 ? author : linked([...pull.reviewers, ...pull.assignees]);
 	const failed = words.autofixFailed;
 	return Card({
 		children: [
-			CardText(
-				owners.length === 0 ? failed : `${people(owners, mentions)} ${failed}`,
-			),
+			CardText(to.length === 0 ? failed : `${to.join(" ")} ${failed}`),
 			pullLink(pull),
 			...refixParts(canRefix(pull) ? [pull] : [], () => words.refix),
 		],
@@ -217,16 +216,6 @@ function refixLabel(pull: OpenPullRequest, locale: Locale): string {
 			? `${title.slice(0, MAX_BUTTON_TITLE).join("")}…`
 			: pull.title;
 	return pullsWords(locale).refixTitled(shown);
-}
-
-// `@login` rather than the bare login, so that a reader can tell it is a GitHub account and not a chat user.
-function people(logins: readonly string[], mentions: Mentions): string {
-	return logins
-		.map((login) => {
-			const users: ChatUser[] = mentions[login.toLowerCase()] ?? [];
-			return users.length === 0 ? `@${login}` : users.map(mention).join(" ");
-		})
-		.join(" ");
 }
 
 /**

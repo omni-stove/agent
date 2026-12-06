@@ -65,6 +65,7 @@ export async function notifyStalledPullRequest(
 	}
 	const logins = [
 		...(pull.author === null ? [] : [pull.author]),
+		...pull.reviewers,
 		...pull.assignees,
 	];
 	let channels = 0;

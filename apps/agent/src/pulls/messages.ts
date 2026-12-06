@@ -68,7 +68,7 @@ export const pullsWords = dictionary({
 		refixFailed: (pull: number, reason: string) =>
 			`PR #${pull} の修正をやり直せませんでした: ${reason}`,
 		refixStarted: (pull: number, by: string, url: string) =>
-			`🔄 PR #${pull} の修正をやり直します（${by}）。CI と自動修正が走り直します: ${url}`,
+			`🔄 PR #${pull} の修正をやり直します（${by}）: ${url}`,
 		otherRepo: (pull: string, repo: string) =>
 			`${pull} はこのチャンネルの repo（${repo}）の PR ではないため、やり直せません`,
 		closed: (pull: string) => `${pull} はもう閉じています`,
@@ -109,7 +109,7 @@ export const pullsWords = dictionary({
 		refixFailed: (pull: number, reason: string) =>
 			`Could not redo the fix of PR #${pull}: ${reason}`,
 		refixStarted: (pull: number, by: string, url: string) =>
-			`🔄 Redoing the fix of PR #${pull} (${by}). CI and autofix will run again: ${url}`,
+			`🔄 Redoing the fix of PR #${pull} (${by}): ${url}`,
 		otherRepo: (pull: string, repo: string) =>
 			`${pull} is not a pull request of this channel's repo (${repo}), so its fix cannot be redone`,
 		closed: (pull: string) => `${pull} is already closed`,

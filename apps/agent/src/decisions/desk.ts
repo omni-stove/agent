@@ -221,7 +221,6 @@ export class DecisionDesk {
 				kind: "rejected",
 				reason: words.stalledWithoutLabel(
 					event.prNumber,
-					issue.issueNumber,
 					`https://github.com/${issue.repo}/pull/${event.prNumber}`,
 				),
 			};
@@ -299,7 +298,6 @@ export class DecisionDesk {
 				kind: "rejected",
 				reason: this.#words().autofixGaveUpWithoutLabel(
 					result.pr,
-					issue.issueNumber,
 					`https://github.com/${issue.repo}/pull/${result.pr}`,
 				),
 			};

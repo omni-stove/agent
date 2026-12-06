@@ -566,7 +566,7 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles a button press on an image request's card: 「内容を決める」 opens the modal of its details, and a purpose's
+	 * Handles a button press on an image request's card: 「画像の詳細を入力」 opens the modal of its details, and a purpose's
 	 * button (on an older card) takes that purpose and draws the image. 「描き直す」 draws it again
 	 * with the details it has. A press the requester may not make is told only to the presser.
 	 *
@@ -936,7 +936,7 @@ export class ChatIngress {
 				case "handover": {
 					const sent = await poster.postMessage(
 						threadId,
-						handoverCard(post.handover, locale),
+						handoverCard(post.handover, threadId, locale),
 					);
 					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
