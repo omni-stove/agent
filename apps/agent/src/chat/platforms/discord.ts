@@ -1,4 +1,5 @@
 import { OPEN_ACTION, UPLOAD_FIELD } from "../../images/fields";
+import { PREVIEW_LOGIN_OPEN_ACTION } from "../../preview/login-card";
 import {
 	GATEWAY_TOKEN_HEADER,
 	verifyDiscordSignature,
@@ -45,7 +46,10 @@ export const discordPlatform: ChatPlatform = {
 				publicKey: env.DISCORD_PUBLIC_KEY ?? "",
 				applicationId: env.DISCORD_APPLICATION_ID ?? "",
 			},
-			{ actions: [OPEN_ACTION], files: [UPLOAD_FIELD] },
+			{
+				actions: [OPEN_ACTION, PREVIEW_LOGIN_OPEN_ACTION],
+				files: [UPLOAD_FIELD],
+			},
 		);
 	},
 
