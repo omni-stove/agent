@@ -8,8 +8,8 @@ import type { RepoName } from "../types";
 export type RunOutcome = "pull_request" | "decision" | "failed";
 
 /**
- * The record of what a thread has told of its runs and merges, over its SQLite (`run_reports`,
- * `merge_reports` and `ready_reports`, schema in src/agents/thread-schema.ts), so that the same fact delivered
+ * The record of what a thread has told of its runs and merges, over its SQLite (`run_reports`
+ * and `merge_reports`, schema in src/agents/thread-schema.ts), so that the same fact delivered
  * twice, or by both a workflow's result and GitHub's event, is posted once.
  *
  * Every method runs synchronously and both checks and records, so a caller that posts only on `true` posts once

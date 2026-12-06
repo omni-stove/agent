@@ -26,8 +26,8 @@ export type StalledNoticeOutcome =
 
 /**
  * Tells the channels bound to the PR's repo that CI Gate left it for a person, with `stalledPullRequestCard` in the
- * channel's `locale` at the top level of each, mentioning its author and assignees who are registered on the channel's platform. It is
- * for PRs no thread follows, whose stall would otherwise reach no one until the next morning's list.
+ * channel's `locale` at the top level of each, mentioning its author if registered on the channel's platform, and otherwise its reviewers and assignees who
+ * are registered. It is for PRs no thread follows, whose stall would otherwise reach no one until the next morning's list.
  *
  * The PR is read again from GitHub first, as the card shows where it stands now; one that is closed or no longer
  * stuck is not posted. Called by the ingress Agent for the GitHub webhook, which keeps a notice from being posted
