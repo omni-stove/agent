@@ -1,5 +1,5 @@
-import type { PreviewLogin } from "../types";
-import { PreviewLoginsError, previewLoginFor } from "./logins";
+import type { PreviewLogin, RepoName } from "../types";
+import { PreviewLoginsError } from "./logins";
 import type { PreviewTarget } from "./store";
 
 /**
@@ -73,7 +73,7 @@ export const MAX_PREVIEW_SHOTS = 10;
  * the bucket at `previews/<repo>/<pr>/<sha>/<n>.png`, `n` being the path's position (from 1) among the paths
  * asked, duplicates removed.
  *
- * When `logins` (the `PREVIEW_LOGINS` secret) has an entry for the repo, it first opens the entry's `loginPath`
+ * When `login` finds a sign-in for the repo, it first opens its `loginPath`
  * on the preview, types each of its `fields` and presses `submit`. The values are typed only into a page on the
  * preview's own origin, and are masked in whatever this logs; nothing returned carries them.
  *
@@ -81,14 +81,14 @@ export const MAX_PREVIEW_SHOTS = 10;
  * {@link MAX_PREVIEW_SHOTS} of them. No browser is started when no path is on the preview.
  *
  * @param deps `launch` starts a browser session (closed before returning); `bucket` is the `SNAPSHOTS` bucket;
- *   `logins` is the `PREVIEW_LOGINS` secret, if set.
+ *   `login` finds a repo's sign-in (`PreviewLoginStore.find`); without it, previews are shot signed out.
  * @returns What became of each path. Never throws: every failure is reported per path.
  */
 export async function shootPreview(
 	deps: {
 		launch: () => Promise<PreviewBrowser>;
 		bucket: PreviewBucket;
-		logins?: string;
+		login?: (repo: RepoName) => Promise<PreviewLogin | null>;
 	},
 	target: PreviewTarget,
 ): Promise<PreviewShots> {
@@ -124,13 +124,13 @@ export async function shootPreview(
 
 	let login: PreviewLogin | null;
 	try {
-		login = previewLoginFor(deps.logins, target.repo);
+		login = (await deps.login?.(target.repo)) ?? null;
 	} catch (error) {
-		if (error instanceof PreviewLoginsError) {
-			console.error(`${label}: ${error.message}`);
-			return failAll("login");
-		}
-		throw error;
+		console.error(
+			`${label}: could not read the sign-in`,
+			error instanceof PreviewLoginsError ? error.message : redact(error, []),
+		);
+		return failAll("login");
 	}
 	const secrets = login === null ? [] : Object.values(login.fields);
 	const describe = (error: unknown) => redact(error, secrets);

@@ -1,5 +1,5 @@
 import type { Locale } from "../i18n/locale";
-import type { ScreenshotsPost } from "../types";
+import type { PreviewLogin, RepoName, ScreenshotsPost } from "../types";
 import { previewWords } from "./messages";
 import {
 	MAX_PREVIEW_SHOTS,
@@ -71,7 +71,7 @@ export async function capturePreview(
 	deps: {
 		launch: () => Promise<PreviewBrowser>;
 		bucket: PreviewBucket;
-		logins?: string;
+		login?: (repo: RepoName) => Promise<PreviewLogin | null>;
 	},
 	target: PreviewTarget,
 	prUrl: string,

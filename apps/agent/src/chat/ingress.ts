@@ -43,6 +43,15 @@ import {
 	purposeRefusal,
 } from "../images/store";
 import type { PlannerWebhook } from "../planner/types";
+import {
+	FIRST_FIELD,
+	parsePreviewLoginAction,
+	parsePreviewLoginSubmit,
+	previewLoginCard,
+	previewLoginModal,
+} from "../preview/login-card";
+import { previewLoginWords } from "../preview/login-messages";
+import type { PreviewLoginDraft } from "../preview/logins";
 import { handleHandoverAction } from "../progress/actions";
 import {
 	type HandoverActionPayload,
@@ -70,11 +79,13 @@ import type {
 	GeneratedImagesPost,
 	IssueThreadLink,
 	Platform,
+	RepoName,
 	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
 	WorkflowResultEnvelope,
 } from "../types";
+import type { Outcome } from "../users/access";
 import { parsePlatform } from "../users/registry";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
@@ -175,6 +186,25 @@ export type RefixPullRequest = (
 	},
 	locale: Locale,
 ) => Promise<RefixOutcome>;
+
+/**
+ * The preview sign-ins whose values are typed into a modal: `open` reads the draft whose card's button `user`
+ * pressed, and `submit` saves the values they typed (`openLogin` and `submitLogin`). Either refuses with a reason
+ * to show `user` alone.
+ */
+export interface PreviewLoginModals {
+	open(
+		draftId: string,
+		user: ChatUser,
+		locale: Locale,
+	): Promise<Outcome<{ draft: PreviewLoginDraft }>>;
+	submit(
+		draftId: string,
+		user: ChatUser,
+		values: readonly string[],
+		locale: Locale,
+	): Promise<Outcome<{ repo: RepoName }>>;
+}
 
 /**
  * Tells whether `user` may use the agent in the thread at `location`, e.g. whether they are a member of the
@@ -309,6 +339,7 @@ export class ChatIngress {
 	readonly #membership: MembershipCheck | null;
 	readonly #background: ((task: Promise<unknown>) => void) | null;
 	readonly #channelLocale: (channel: ChatChannel) => Promise<Locale | null>;
+	readonly #previewLogins: PreviewLoginModals | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -320,6 +351,7 @@ export class ChatIngress {
 		membership?: MembershipCheck;
 		background?: (task: Promise<unknown>) => void;
 		channelLocale?: (channel: ChatChannel) => Promise<Locale | null>;
+		previewLogins?: PreviewLoginModals;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -330,6 +362,7 @@ export class ChatIngress {
 		this.#membership = deps.membership ?? null;
 		this.#background = deps.background ?? null;
 		this.#channelLocale = deps.channelLocale ?? (async () => null);
+		this.#previewLogins = deps.previewLogins ?? null;
 	}
 
 	/**
@@ -377,6 +410,9 @@ export class ChatIngress {
 			}
 		}
 		if (await this.#handleRefix(event)) {
+			return;
+		}
+		if (await this.#handlePreviewLogin(event)) {
 			return;
 		}
 		// The thread's Agent is reached only for a thread card's button, so that a stray button does not create one.
@@ -747,6 +783,110 @@ export class ChatIngress {
 		}
 	}
 
+	/**
+	 * Handles 「値を入力する」 on a preview sign-in's card: opens the modal of its values for an admin, and tells anyone
+	 * else, or a platform without modals, why not, to the presser alone.
+	 *
+	 * @returns `false` if the action is not that button or sign-ins are not handled here.
+	 */
+	async #handlePreviewLogin(event: ImageActionEvent): Promise<boolean> {
+		const draftId = parsePreviewLoginAction(event.actionId, event.value);
+		const platform = parsePlatform(event.adapter.name);
+		if (draftId === null || platform === null || this.#previewLogins === null) {
+			return false;
+		}
+		const thread = await this.#threads(event.threadId);
+		const locale = await thread.locale();
+		const words = previewLoginWords(locale);
+		const user = { platform, userId: event.user.userId };
+		const tell = (message: string) =>
+			event.thread.postEphemeral(user.userId, message, {
+				// Discord shows nothing to one user alone here, and the presser would otherwise not be told.
+				fallbackToDM: true,
+			});
+		const opened = await this.#previewLogins.open(draftId, user, locale);
+		if (!opened.ok) {
+			await tell(opened.reason);
+			return true;
+		}
+		if (event.openModal === undefined) {
+			await tell(words.noModal);
+			return true;
+		}
+		try {
+			await event.openModal(
+				previewLoginModal(opened.draft, event.threadId, locale),
+			);
+		} catch (error) {
+			const { code, details } = modalError(error);
+			console.error("opening the preview sign-in modal failed", {
+				code,
+				details,
+			});
+			await tell(words.modalFailed(code));
+		}
+		return true;
+	}
+
+	/**
+	 * Handles the submit of the modal in which an admin types a preview sign-in's values (`onModalSubmit` of
+	 * `PREVIEW_LOGIN_MODAL`): saves them and tells the card's thread, without the values.
+	 *
+	 * @returns The error to show in the modal when they are not saved; nothing closes it.
+	 */
+	async submitPreviewLogin(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+	}): Promise<
+		{ action: "errors"; errors: Record<string, string> } | undefined
+	> {
+		const submitted = parsePreviewLoginSubmit(
+			event.privateMetadata,
+			event.values,
+		);
+		const location =
+			submitted === null ? null : parseThreadId(submitted.threadId);
+		if (
+			submitted === null ||
+			location === null ||
+			this.#previewLogins === null
+		) {
+			console.info(
+				"a preview sign-in modal without its thread was submitted; ignored",
+			);
+			return undefined;
+		}
+		if (
+			!(await this.#mayUse(event.user.userId, location, submitted.threadId))
+		) {
+			return undefined;
+		}
+		const thread = await this.#threads(submitted.threadId);
+		const locale = await thread.locale();
+		const saved = await this.#previewLogins.submit(
+			submitted.draftId,
+			{ platform: location.channel.platform, userId: event.user.userId },
+			submitted.values,
+			locale,
+		);
+		if (!saved.ok) {
+			return { action: "errors", errors: { [FIRST_FIELD]: saved.reason } };
+		}
+		try {
+			const poster = await this.#posterOf(submitted.threadId);
+			await poster.postMessage(submitted.threadId, {
+				markdown: previewLoginWords(locale).saved(saved.repo),
+			});
+		} catch (error) {
+			console.warn(
+				`could not tell ${submitted.threadId} that the sign-in of ${saved.repo} was saved`,
+				error,
+			);
+		}
+		return undefined;
+	}
+
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
 		const refix = this.#refix;
 		const location = parseThreadId(event.threadId);
@@ -803,6 +943,12 @@ export class ChatIngress {
 				}
 				case "pull_requests":
 					await poster.postMessage(threadId, pullRequestsCard(post, locale));
+					break;
+				case "preview_login":
+					await poster.postMessage(
+						threadId,
+						previewLoginCard(post.draft, locale),
+					);
 					break;
 				case "booking":
 					await this.#publishBooking(

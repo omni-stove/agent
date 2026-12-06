@@ -5,6 +5,7 @@ import type { Locale } from "./i18n/locale";
 import type { ImageUse } from "./images/purposes";
 import type { ImageRequestRecord } from "./images/store";
 import type { PlannerResult } from "./planner/types";
+import type { PreviewLoginDraft } from "./preview/logins";
 import type {
 	CiGateResult,
 	IssueWorkerResult,
@@ -130,13 +131,13 @@ export interface Env extends CloudflareBindings {
 	/** Auth token for the Sentry API, used for the projects named on the channel bindings. Unset means Sentry is not read. */
 	SENTRY_TOKEN?: string;
 	/**
-	 * How to sign in to each repo's preview deployment before taking screenshots, as JSON keyed by `owner/name`
-	 * (the shape of {@link PreviewLogins}). Unset, or a repo missing from it, means its previews are shot signed out.
+	 * 32 random bytes in base64: the key that encrypts the values the repos' preview sign-ins type
+	 * (`PreviewLoginStore`). Unset means no sign-in can be set or used; replacing it makes every one be set again.
 	 */
-	PREVIEW_LOGINS?: string;
+	PREVIEW_LOGIN_KEY?: string;
 }
 
-/** How to sign in to one repo's preview deployment, as an entry of the `PREVIEW_LOGINS` secret. */
+/** How to sign in to one repo's preview deployment, as `PreviewLoginStore` keeps it. */
 export interface PreviewLogin {
 	/** The sign-in page's path on the preview's origin, e.g. `/login`. */
 	loginPath: string;
@@ -145,9 +146,6 @@ export interface PreviewLogin {
 	/** The CSS selector of the button that submits the form. */
 	submit: string;
 }
-
-/** The parsed `PREVIEW_LOGINS` secret: {@link PreviewLogin}s keyed by `owner/name`. */
-export type PreviewLogins = Record<string, PreviewLogin>;
 
 /**
  * A chat platform the agent may talk on. Matches the Chat SDK adapter name and the thread ID prefix. Only those
@@ -1130,7 +1128,17 @@ export type ThreadPost =
 	| ScreenshotsPost
 	| GeneratedImagesPost
 	| ImageRequestPost
-	| BookingPost;
+	| BookingPost
+	| PreviewLoginPost;
+
+/**
+ * A sign-in `set_preview_login` was asked for, posted as `previewLoginCard(post.draft)`, whose button opens the
+ * modal in which its values are typed.
+ */
+export interface PreviewLoginPost {
+	kind: "preview_login";
+	draft: PreviewLoginDraft;
+}
 
 /**
  * The open pull requests of a repo as `list_pull_requests` read them, posted as `pullRequestsCard(post)`, which

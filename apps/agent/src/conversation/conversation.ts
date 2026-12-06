@@ -13,6 +13,7 @@ import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ThreadImage } from "../images/thread-images";
+import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
 import {
 	type AnswerQuestion,
 	answerQuestionTool,
@@ -97,6 +98,10 @@ import {
 	type LinkedGoogleAccounts,
 	prepareBookingTool,
 } from "./tools/prepare-booking";
+import {
+	removePreviewLoginTool,
+	setPreviewLoginTool,
+} from "./tools/preview-login";
 import { proposePlanTool } from "./tools/propose-plan";
 import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readTreeTool } from "./tools/read-tree";
@@ -159,6 +164,8 @@ export type ConversationToolName =
 	| "set_access"
 	| "set_disabled_tools"
 	| "show_settings"
+	| "set_preview_login"
+	| "remove_preview_login"
 	| "connect_google"
 	| "connect_freee"
 	| "create_freee_expense"
@@ -237,6 +244,8 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"unlink_channel",
 	"set_access",
 	"set_disabled_tools",
+	"set_preview_login",
+	"remove_preview_login",
 ] satisfies ConversationToolName[]);
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
@@ -412,7 +421,8 @@ export interface ConversationDeps {
 	users: UserRegistry;
 	/**
 	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`register_user` for
-	 * someone else, `unregister_user`, `link_channel`, `unlink_channel` and `set_disabled_tools`); defaults to
+	 * someone else, `unregister_user`, `link_channel`, `unlink_channel`, `set_disabled_tools` and the preview
+	 * sign-ins); defaults to
 	 * `anyAdmin` over {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
 	 */
 	admins?: AdminCheck;
@@ -431,6 +441,11 @@ export interface ConversationDeps {
 	 * `settingsStoreFor(env)`, D1's.
 	 */
 	settings?: SettingsStore;
+	/**
+	 * Where `set_preview_login` keeps a sign-in's draft and `remove_preview_login` removes one; defaults to
+	 * `previewLoginsFor(env)`, D1's.
+	 */
+	previewLogins?: PreviewLoginStore;
 	github: GitHubOperations;
 	/** The thread's SQLite: the request and its questions, and where `propose_plan` opens a request. */
 	store: ThreadStore;
@@ -546,7 +561,7 @@ export interface ConversationDeps {
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
- * the channel, change or show who may use the agent and which tools are turned off, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
+ * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, search the posts of the Slack workspace or the Discord server,
@@ -778,6 +793,14 @@ export class Conversation {
 			}),
 		);
 		offer(showSettingsTool({ settings, channel: turn.channel }));
+		const previewLogins = {
+			users: deps.users,
+			admins,
+			store: deps.previewLogins ?? previewLoginsFor(deps.env),
+			repo: bound.ok ? bound.repo : null,
+		};
+		offer(setPreviewLoginTool(previewLogins));
+		offer(removePreviewLoginTool(previewLogins));
 		if (turn.origin !== undefined) {
 			offer(connectGoogleTool({ origin: turn.origin }));
 			offer(connectFreeeTool({ origin: turn.origin }));
