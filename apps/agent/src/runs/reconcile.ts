@@ -1,10 +1,6 @@
 import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
-import {
-	notStartedMessage,
-	parentClosedMessage,
-	runMissingMessage,
-} from "../progress/messages";
+import { notStartedMessage, parentClosedMessage } from "../progress/messages";
 import type {
 	GitHubOperations,
 	IssueThreadLink,
@@ -40,8 +36,6 @@ export type ReconciledRunFinished = Extract<
  * - `message`: Markdown to post to the thread, written by `text` in the thread's language.
  *   - `not_started`: `workflow` did not start within {@link START_DEADLINE_MS} of the agent's label. Told once per
  *     label.
- *   - `run_missing`: a `running` run is gone from GitHub (deleted, or the App lost the repo), so it was taken as
- *     `finished` without a conclusion.
  *   - `parent_closed`: the manual issue `issue` was closed on GitHub, and the agent closed its parent issue.
  */
 export type ReconcileNotice =
@@ -52,7 +46,7 @@ export type ReconcileNotice =
 	  }
 	| {
 			kind: "message";
-			reason: "not_started" | "run_missing" | "parent_closed";
+			reason: "not_started" | "parent_closed";
 			issue: IssueThreadLink;
 			text: (locale: Locale) => string;
 	  };
@@ -97,7 +91,7 @@ export interface ReconcileDeps {
  *
  * - A `running` run that GitHub reports completed is made `finished` with its conclusion and attempt, and a
  *   `run_finished` notice is returned whatever the conclusion (the thread tells only failures). A run GitHub no
- *   longer has (404) is made `finished` without a conclusion, with a `run_missing` message.
+ *   longer has (404) is made `finished` without a conclusion, and nothing is told.
  * - An `expected` run whose label is {@link START_DEADLINE_MS} old or older gets a `not_started` message and is
  *   marked so that it is told once and no longer counts as active (see {@link RunLedger.markStalled}). If its
  *   issue is closed or gone from GitHub (404), it is marked the same way without a message: the user stopped it.
@@ -166,7 +160,6 @@ async function reconcileRun(
 		return null;
 	}
 	const runId = run.runId;
-	const runUrl = `https://github.com/${run.repo}/actions/runs/${runId}`;
 	let state: WorkflowRunState;
 	try {
 		state = await deps.github.getWorkflowRun({ repo: run.repo, runId });
@@ -174,34 +167,17 @@ async function reconcileRun(
 		if (!isNotFound(error)) {
 			throw error;
 		}
-		const link = await deps.links.find(run);
-		const finished = await deps.ledger.finish({
+		await deps.ledger.finish({
 			repo: run.repo,
 			issueNumber: run.issueNumber,
 			workflow: run.workflow,
 			runId,
 		});
+		// Not told to the thread: no one there can act on a run that is gone.
 		console.warn(
 			`reconcile: run ${runId} of ${run.repo}#${run.issueNumber} is not on GitHub; taken as finished`,
 		);
-		if (link === null || finished.status !== "finished") {
-			return null;
-		}
-		return {
-			kind: "message",
-			reason: "run_missing",
-			issue: link,
-			text: (locale) =>
-				runMissingMessage(
-					{
-						repo: link.repo,
-						issue: link.issueNumber,
-						workflow: run.workflow,
-						runUrl,
-					},
-					locale,
-				),
-		};
+		return null;
 	}
 	if (state.status !== "completed" || state.conclusion === null) {
 		return null;

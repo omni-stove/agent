@@ -46,7 +46,10 @@ export function plannerSummary(
 				? [result.goal.trim(), words.doneWhen(result.done_when.trim())]
 				: [options.gist];
 		blocks.push([`**${result.title}**`, ...plan, parent].join("\n"));
-		blocks.push(nextStep(webhook, result, options.delegated === true, locale));
+		const next = nextStep(webhook, result, options.delegated === true, locale);
+		if (next !== null) {
+			blocks.push(next);
+		}
 	}
 	if (webhook.truncated_references.length > 0) {
 		blocks.push(
@@ -70,7 +73,7 @@ function nextStep(
 	result: NonNullable<PlannerWebhook["result"]>,
 	delegated: boolean,
 	locale: Locale,
-): string {
+): string | null {
 	const words = plannerWords(locale);
 	const { filed } = webhook;
 	if (filed !== null) {
@@ -90,8 +93,9 @@ function nextStep(
 	if (result.questions.length > 0 && delegated) {
 		return words.delegated(result.questions.length);
 	}
+	// The question card follows, and says itself what is open.
 	if (result.questions.length > 0) {
-		return words.questions(result.questions.length);
+		return null;
 	}
 	return words.notFiled;
 }

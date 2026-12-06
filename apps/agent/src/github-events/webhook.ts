@@ -73,7 +73,7 @@ type Outcome =
  *   run and attempt, with the thread when there is one; recording it is a side matter whose failure is logged
  *   and does not change the answer.
  * - `issues.labeled` with a label that starts the planner or issue-worker, added by the App itself: the issue's
- *   run becomes `expected` in `runs`, and `issue_labeled` is passed on. Labels added by anyone else start no
+ *   run becomes `expected` in `runs`; threads are not told, since the run tells its own outcome. Labels added by anyone else start no
  *   workflow, so nothing waits for them.
  * - `issues.closed`: passed on as `issue_closed`.
  * - `pull_request.closed` of a merged PR: the issues the PR closes are read from GitHub, and
@@ -398,17 +398,7 @@ async function handleLabeled(
 		console.error(`${label}: recording the expected run failed`, error);
 		return { status: 500, body: { error: "the run could not be recorded" } };
 	}
-	return deliver(
-		[link],
-		(issue) => ({
-			kind: "issue_labeled",
-			deliveryId: context.deliveryId,
-			repo: issue.repo,
-			issueNumber: issue.issueNumber,
-			label: event.label,
-		}),
-		{ context, label },
-	);
+	return { status: 200, body: { status: "recorded" } };
 }
 
 async function handleClosed(

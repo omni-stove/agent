@@ -102,6 +102,10 @@ export const slackPlatform: ChatPlatform = {
 		return `<@${userId}>`;
 	},
 
+	cardLink(label, url) {
+		return `<${url}|${label}>`;
+	},
+
 	mentionedUserId(text) {
 		return MENTION.exec(text)?.[1] ?? null;
 	},

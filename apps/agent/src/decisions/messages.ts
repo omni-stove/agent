@@ -36,24 +36,23 @@ export const decisionWords = dictionary({
 				close: "Issue を閉じています",
 				refix: "自動修正をやり直させています",
 			};
-			return `決めたことを GitHub に書き、${doing[action]}`;
+			return doing[action];
 		},
 		resumed: (input: {
 			action: ResumeAction;
-			target: string;
 			issue: number;
 			label: string;
 		}): string => {
-			const { target, issue, label } = input;
+			const { issue, label } = input;
 			switch (input.action) {
 				case "relabel":
-					return `決めたことを ${target} に書き、worker を再開しました`;
+					return "worker を再開しました";
 				case "unlabel":
-					return `決めたことを ${target} に書き、Issue #${issue} から worker のラベル ${label} を外しました。手元で続けてください`;
+					return `Issue #${issue} から worker のラベル ${label} を外しました。手元で続けてください`;
 				case "close":
-					return `決めたことを ${target} に書き、Issue #${issue} を閉じました`;
+					return `Issue #${issue} を閉じました`;
 				case "refix":
-					return `決めたことを ${target} に書き、自動修正をやり直させました`;
+					return "自動修正をやり直させました";
 			}
 		},
 		unregisteredPresser:
@@ -78,11 +77,11 @@ export const decisionWords = dictionary({
 			`「${recorded}」と記録しましたが、GitHub に書けませんでした: ${reason}`,
 		workerNote: (message: string) => `worker の説明: ${message}`,
 		noChangeWithoutLabel: (issue: number, url: string) =>
-			`#${issue} は、worker が何も変更せずに終わったため PR がありません。worker を起動したラベルが分からないため、閉じるか指示し直すかを聞けません。Issue を確かめてください: ${url}`,
-		stalledWithoutLabel: (pr: number, issue: number, url: string) =>
-			`PR #${pr} を CI Gate が直せずに止めましたが、#${issue} で worker を起動したラベルが分からないため、やり直すか手元で引き取るかを聞けません。PR を確かめてください: ${url}`,
-		autofixGaveUpWithoutLabel: (pr: number, issue: number, url: string) =>
-			`PR #${pr} の自動修正が直りませんでしたが、#${issue} で worker を起動したラベルが分からないため、再試行するか手元で引き取るかを聞けません。PR を確かめてください: ${url}`,
+			`#${issue} は、worker が何も変更せずに終わったため PR がありません。確かめてください: ${url}`,
+		stalledWithoutLabel: (pr: number, url: string) =>
+			`PR #${pr} を CI Gate が直せずに止めました。確かめてください: ${url}`,
+		autofixGaveUpWithoutLabel: (pr: number, url: string) =>
+			`PR #${pr} の自動修正で直りませんでした。確かめてください: ${url}`,
 		askNotAccepted: (input: {
 			issue: number;
 			run: string;
@@ -119,7 +118,7 @@ export const decisionWords = dictionary({
 				"worker のラベルを外し、以降は手元で PR を直す（worker は動かさない）",
 		},
 		noChangeReason: (issue: number) =>
-			`#${issue} は、worker が何も変更せずに終わったため PR がありません。閉じますか？ 別のやり方で進めるなら、スレッドに指示を返信してください。`,
+			`#${issue} は、worker が何も変更せずに終わったため PR がありません。閉じますか？`,
 		closeIssue: {
 			label: "Issue を閉じる",
 			description: "やることが残っていないものとして Issue を閉じる",
@@ -129,7 +128,7 @@ export const decisionWords = dictionary({
 				stall === "conflict"
 					? `PR #${pr} が base とコンフリクトし、自動では解消できませんでした。`
 					: `PR #${pr} の自動修正を続けても、CI かレビューの指摘が直りませんでした。`;
-			return `${why}どう進めますか？ 直し方の指示があれば、スレッドに返信してください。`;
+			return `${why}どう進めますか？`;
 		},
 		refix: {
 			label: "修正をやり直す",
@@ -161,29 +160,28 @@ export const decisionWords = dictionary({
 		},
 		resuming: (action: ResumeAction): string => {
 			const doing: Record<ResumeAction, string> = {
-				relabel: "resuming the worker",
-				unlabel: "removing the worker's label",
-				close: "closing the issue",
-				refix: "rerunning the autofix",
+				relabel: "Resuming the worker",
+				unlabel: "Removing the worker's label",
+				close: "Closing the issue",
+				refix: "Rerunning the autofix",
 			};
-			return `Writing the decision to GitHub and ${doing[action]}`;
+			return doing[action];
 		},
 		resumed: (input: {
 			action: ResumeAction;
-			target: string;
 			issue: number;
 			label: string;
 		}): string => {
-			const { target, issue, label } = input;
+			const { issue, label } = input;
 			switch (input.action) {
 				case "relabel":
-					return `Wrote the decision on ${target} and resumed the worker`;
+					return "Resumed the worker";
 				case "unlabel":
-					return `Wrote the decision on ${target} and removed the worker label ${label} from Issue #${issue}. Please continue by hand`;
+					return `Removed the worker label ${label} from Issue #${issue}. Please continue by hand`;
 				case "close":
-					return `Wrote the decision on ${target} and closed Issue #${issue}`;
+					return `Closed Issue #${issue}`;
 				case "refix":
-					return `Wrote the decision on ${target} and reran the autofix`;
+					return "Reran the autofix";
 			}
 		},
 		unregisteredPresser:
@@ -209,11 +207,11 @@ export const decisionWords = dictionary({
 			`Recorded "${recorded}", but couldn't write it to GitHub: ${reason}`,
 		workerNote: (message: string) => `The worker's explanation: ${message}`,
 		noChangeWithoutLabel: (issue: number, url: string) =>
-			`#${issue} has no PR because the worker finished without changing anything. The label that started the worker is unknown, so the agent can't ask whether to close the issue or give new instructions. Check the issue: ${url}`,
-		stalledWithoutLabel: (pr: number, issue: number, url: string) =>
-			`CI Gate stopped PR #${pr} without fixing it, but the label that started the worker on #${issue} is unknown, so the agent can't ask whether to redo the fix or take the PR over by hand. Check the PR: ${url}`,
-		autofixGaveUpWithoutLabel: (pr: number, issue: number, url: string) =>
-			`The autofix couldn't fix PR #${pr}, but the label that started the worker on #${issue} is unknown, so the agent can't ask whether to retry or take the PR over by hand. Check the PR: ${url}`,
+			`#${issue} has no PR because the worker finished without changing anything. Check the issue: ${url}`,
+		stalledWithoutLabel: (pr: number, url: string) =>
+			`CI Gate stopped PR #${pr} without fixing it. Check the PR: ${url}`,
+		autofixGaveUpWithoutLabel: (pr: number, url: string) =>
+			`The autofix couldn't fix PR #${pr}. Check the PR: ${url}`,
 		askNotAccepted: (input: {
 			issue: number;
 			run: string;
@@ -250,7 +248,7 @@ export const decisionWords = dictionary({
 				"Remove the worker's label and fix the PR by hand from now on (the worker won't run)",
 		},
 		noChangeReason: (issue: number) =>
-			`#${issue} has no PR because the worker finished without changing anything. Close it? To go another way, reply in the thread with instructions.`,
+			`#${issue} has no PR because the worker finished without changing anything. Close it?`,
 		closeIssue: {
 			label: "Close the issue",
 			description: "Close the issue, as nothing is left to do",
@@ -260,7 +258,7 @@ export const decisionWords = dictionary({
 				stall === "conflict"
 					? `PR #${pr} conflicts with its base, and the conflict couldn't be resolved automatically.`
 					: `Further autofixes didn't fix CI or the review comments on PR #${pr}.`;
-			return `${why} How do you want to proceed? If you have instructions on how to fix it, reply in the thread.`;
+			return `${why} How do you want to proceed?`;
 		},
 		refix: {
 			label: "Redo the fix",

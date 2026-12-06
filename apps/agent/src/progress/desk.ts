@@ -28,7 +28,6 @@ import {
 	pullRequestMessage,
 	pullUrl,
 	type RunFailure,
-	readyMessage,
 } from "./messages";
 import type { ProgressReports } from "./reports";
 import type { HandoverStore } from "./store";
@@ -38,7 +37,7 @@ import type { HandoverStore } from "./store";
  * boundary.
  *
  * - `markdown`: a message in Markdown.
- * - `handover`: the handover's card (build it with `handoverCard(handover, locale)`); remember the posted message with
+ * - `handover`: the handover's card (build it with `handoverCard(handover, threadId, locale)`); remember the posted message with
  *   {@link ProgressDesk.rememberCard}.
  * - `screenshots`: a message in Markdown with images attached (see {@link ScreenshotsPost}).
  */
@@ -226,7 +225,6 @@ export class ProgressDesk {
 		const runId = envelope.run_id;
 		const jobFailure = jobFailureOf(envelope.job_result);
 		if (envelope.kind === "issue-worker") {
-			this.#reports.runSeen(repo, issue.issueNumber);
 			const result = envelope.result;
 			if (result?.needs_decision !== undefined) {
 				this.#reports.resultArrived(repo, runId, "decision");
@@ -311,9 +309,6 @@ export class ProgressDesk {
 	 * - `pull_request_merged`: that the PR was merged, once per PR.
 	 * - `issue_closed`: the handover, when it closed the last open child (see {@link issueClosed}). A parent issue
 	 *   closed as `not_planned` (a cancelled request) tells nothing.
-	 * - `issue_labeled`: that a child can now be worked on, once per issue, when the label is unblock's: another
-	 *   child of the request is closed on GitHub, and the issue has had no run (a label on a fresh filing or on a
-	 *   resumed decision tells nothing).
 	 * - `preview_ready`: the preview's URL and the screenshots of the pages the PR's issue-worker result named,
 	 *   once per commit, when that result has arrived (otherwise when it arrives, see {@link receivePreviewPaths}).
 	 *
@@ -326,9 +321,6 @@ export class ProgressDesk {
 		const repo = issue.repo;
 		switch (event.kind) {
 			case "run_finished": {
-				if (event.workflow === "issue-worker") {
-					this.#reports.runSeen(repo, issue.issueNumber);
-				}
 				const failure = failureOf(event.conclusion);
 				const tell = this.#reports.runCompleted(
 					repo,
@@ -378,8 +370,6 @@ export class ProgressDesk {
 					return [];
 				}
 				return this.issueClosed(issue);
-			case "issue_labeled":
-				return this.#issueLabeled(issue);
 			case "preview_ready": {
 				if (this.#previews === null) {
 					return [];
@@ -539,49 +529,6 @@ export class ProgressDesk {
 	/** Remembers `messageId` as the handover's card (see `HandoverStore.rememberCard`). */
 	rememberCard(handoverId: number, messageId: string): void {
 		this.#store.rememberCard(handoverId, messageId);
-	}
-
-	async #issueLabeled(issue: IssueThreadLink): Promise<ProgressPost[]> {
-		const { repo, issueNumber, parentIssueNumber } = issue;
-		if (
-			issue.kind !== "child" ||
-			this.#reports.readySettled(repo, issueNumber)
-		) {
-			return [];
-		}
-		const linked = await this.#links.children({ repo, parentIssueNumber });
-		const siblings = linked.filter(
-			(child) => child.kind === "child" && child.issueNumber !== issueNumber,
-		);
-		let unblocked: boolean;
-		try {
-			const states = await Promise.all(
-				siblings.map(async (child) => {
-					const read = await this.#github.getIssue({
-						repo,
-						issue: child.issueNumber,
-					});
-					return read.state;
-				}),
-			);
-			unblocked = states.some((state) => state === "closed");
-		} catch (error) {
-			if (error instanceof GitHubError) {
-				// Readiness is a courtesy: a label is not worth a message saying it could not be checked, and the
-				// issue's run will tell its own outcome.
-				console.warn(
-					`could not tell whether ${repo}#${issueNumber} was unblocked: ${error.reason}`,
-				);
-				return [];
-			}
-			throw error;
-		}
-		if (!unblocked) {
-			return [];
-		}
-		return this.#reports.readyArrived(repo, issueNumber)
-			? markdown(readyMessage(repo, issueNumber, this.#locale()))
-			: [];
 	}
 
 	/** Returns `text` led by a mention of who made the request `issue` belongs to, or as is if none is known. */

@@ -167,7 +167,6 @@ function resumeFooter(decision: DecisionRecord, locale: Locale): CardPart[] {
 				CardText(
 					words.resumed({
 						action,
-						target: targetName(decision),
 						issue: decision.issueNumber,
 						label: decision.resumeLabel,
 					}),

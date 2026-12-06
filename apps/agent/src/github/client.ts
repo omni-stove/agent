@@ -1174,6 +1174,7 @@ const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository me
   author { login }
   assignees(first: 10) { nodes { login } }
   reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } } } }
+  latestReviews(first: 10) { nodes { author { __typename login } } }
   commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
   comments(last: 30) { nodes { body updatedAt author { __typename } } }`;
 
@@ -1213,6 +1214,11 @@ interface PullRequestNode {
 						| null;
 			  } | null)[]
 			| null;
+	};
+	latestReviews: {
+		nodes:
+			| ({ author: { __typename: string; login: string } | null } | null)[]
+			| null;
 	} | null;
 	commits: {
 		nodes:
@@ -1250,6 +1256,17 @@ interface OpenPullRequestData {
 	repository: { pullRequest: PullRequestNode | null } | null;
 }
 
+// GitHub logins are case-insensitive.
+function uniqueLogins(logins: readonly string[]): string[] {
+	const unique: string[] = [];
+	for (const login of logins) {
+		if (!unique.some((seen) => seen.toLowerCase() === login.toLowerCase())) {
+			unique.push(login);
+		}
+	}
+	return unique;
+}
+
 function openPullRequestOf(
 	repo: RepoName,
 	node: PullRequestNode,
@@ -1278,11 +1295,17 @@ function openPullRequestOf(
 		assignees: (node.assignees.nodes ?? []).flatMap((assignee) =>
 			assignee === null ? [] : [assignee.login],
 		),
-		reviewers: (node.reviewRequests?.nodes ?? []).flatMap((request) =>
-			request?.requestedReviewer?.__typename === "User"
-				? [request.requestedReviewer.login]
-				: [],
-		),
+		reviewers: uniqueLogins([
+			...(node.reviewRequests?.nodes ?? []).flatMap((request) =>
+				request?.requestedReviewer?.__typename === "User"
+					? [request.requestedReviewer.login]
+					: [],
+			),
+			// A reviewer leaves `reviewRequests` once they review, yet is still who the PR waits on.
+			...(node.latestReviews?.nodes ?? []).flatMap((review) =>
+				review?.author?.__typename === "User" ? [review.author.login] : [],
+			),
+		]),
 		draft: node.isDraft,
 		crossRepository: node.isCrossRepository,
 		mergeable:

@@ -62,6 +62,12 @@ export interface ChatPlatform {
 	/** Returns how a chat message mentions the user `userId`. */
 	mention(userId: string): string;
 	/**
+	 * Writes a link labelled `label` to `url` inside a card's text.
+	 *
+	 * The Chat SDK passes a card's text to the platform as it is, so the link must be in the platform's own markup.
+	 */
+	cardLink(label: string, url: string): string;
+	/**
 	 * Reads the user ID out of a mention as the platform writes it in a message's text.
 	 *
 	 * @returns The ID, or `null` if `text` (already trimmed) is not one of the platform's mentions.

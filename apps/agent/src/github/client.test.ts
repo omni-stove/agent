@@ -1477,6 +1477,14 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 				{ requestedReviewer: null },
 			],
 		},
+		latestReviews: {
+			nodes: [
+				{ author: { __typename: "User", login: "Hubot" } },
+				{ author: { __typename: "User", login: "carol" } },
+				{ author: { __typename: "Bot", login: "copilot" } },
+				null,
+			],
+		},
 		commits: {
 			nodes: [
 				{
@@ -1550,7 +1558,7 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 					url: "https://github.com/acme/app/pull/7",
 					author: "omni-stove-agent",
 					assignees: ["octocat"],
-					reviewers: ["hubot"],
+					reviewers: ["hubot", "carol"],
 					draft: false,
 					crossRepository: false,
 					mergeable: "conflicting",

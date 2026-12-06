@@ -70,7 +70,7 @@ const EN_WORKFLOWS: Record<ProgressWorkflow, string> = {
  * passed in as Markdown links or `#123 <url>`, and a mention `to` as `<mention> ` or `""`.
  *
  * @example
- *   progressWords(locale).ready("[#12](https://github.com/acme/app/issues/12)");
+ *   progressWords(locale).merged("[#12](https://github.com/acme/app/issues/12)", "[#20](https://github.com/acme/app/pull/20)");
  */
 export const progressWords = dictionary({
 	ja: {
@@ -78,22 +78,16 @@ export const progressWords = dictionary({
 			`${issue} の PR を作りました: ${pr}`,
 		merged: (issue: string, pr: string) =>
 			`${issue} の PR ${pr} を merge しました。`,
-		ready: (issue: string) => `${issue} に着手できるようになりました。`,
 		failed: (issue: string, workflow: ProgressWorkflow) =>
 			`${issue} の${JA_WORKFLOWS[workflow]}が止まりました。`,
 		reason: (reason: string) => `理由: ${reason}`,
 		runLog: "実行の記録",
 		notStarted: (issue: string, workflow: RunWorkflow, minutes: number) =>
-			`${issue} にラベルを付けてから${minutes}分たちましたが、${JA_WORKFLOWS[workflow]}の workflow が起動していません。`,
-		notStartedHint:
-			"repo の Actions が有効か、ラベルで起動する workflow が置かれているかを確かめてください。ラベルを付け直すと、もう一度待ちます。",
-		runMissing: (issue: string, workflow: RunWorkflow) =>
-			`${issue} の${JA_WORKFLOWS[workflow]}の run が GitHub で見つからないため、終わったものとして扱います。`,
+			`${issue} の${JA_WORKFLOWS[workflow]}が${minutes}分たっても起動しません。Actions が有効か、workflow が置かれているかを確かめてください（ラベルを付け直すともう一度待ちます）`,
 		parentClosed: (manual: string, parent: string) =>
 			`manual Issue ${manual} が GitHub で閉じられたので、親 Issue ${parent} を閉じました。`,
 		failures: {
-			failure:
-				"run が失敗で終わりました。実行の記録で失敗した step を確かめてください",
+			failure: "失敗した step があります",
 			cancelled: "run が取り消されました",
 			timed_out: "run が時間切れで止まりました",
 			startup_failure:
@@ -107,14 +101,14 @@ export const progressWords = dictionary({
 		parentClosedDone: (to: string, parent: string) =>
 			`✅ ${to}親 Issue ${parent} が閉じ、この依頼は完了しました`,
 		completedParent: (by: string, parent: string) =>
-			`✅ 完了にしました（${by}）。親 Issue ${parent} を閉じました`,
+			`✅ ${parent} を閉じました（${by}）`,
 		completedManualAndParent: (by: string, manual: string, parent: string) =>
-			`✅ 完了にしました（${by}）。manual Issue ${manual} と親 Issue ${parent} を閉じました`,
+			`✅ ${manual} と ${parent} を閉じました（${by}）`,
 		implementedTitle: "実装が終わりました",
 		childrenClosed: (to: string, parent: string) =>
 			`${to}子 Issue がすべて閉じました。「完了にする」を押すと親 Issue ${parent} を閉じます`,
-		childrenClosedButManual: (to: string, manual: string, parent: string) =>
-			`${to}manual 以外の子 Issue がすべて閉じました。残りはあなたの作業です: ${manual}\n終わったら「完了にする」を押してください。manual Issue と親 Issue ${parent} を閉じます`,
+		childrenClosedButManual: (to: string, manual: string) =>
+			`${to}manual 以外の子 Issue がすべて閉じました。残りは手作業です: ${manual}\n終わったら「完了にする」を押してください`,
 		closingIssues: "Issue を閉じています…",
 		unregistered:
 			"登録されていないため完了にできません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
@@ -131,21 +125,16 @@ export const progressWords = dictionary({
 			`Opened a pull request for ${issue}: ${pr}`,
 		merged: (issue: string, pr: string) =>
 			`Merged pull request ${pr} for ${issue}.`,
-		ready: (issue: string) => `${issue} can now be worked on.`,
 		failed: (issue: string, workflow: ProgressWorkflow) =>
 			`The ${EN_WORKFLOWS[workflow]} run for ${issue} stopped.`,
 		reason: (reason: string) => `Reason: ${reason}`,
 		runLog: "Run log",
 		notStarted: (issue: string, workflow: RunWorkflow, minutes: number) =>
-			`${minutes === 1 ? "A minute has" : `${minutes} minutes have`} passed since ${issue} was labeled, but the ${EN_WORKFLOWS[workflow]} workflow has not started.`,
-		notStartedHint:
-			"Check that Actions is enabled for the repo and that the repo has the workflow the label starts. Labeling the issue again waits for it once more.",
-		runMissing: (issue: string, workflow: RunWorkflow) =>
-			`The ${EN_WORKFLOWS[workflow]} run for ${issue} is no longer found on GitHub, so it is treated as finished.`,
+			`The ${EN_WORKFLOWS[workflow]} for ${issue} has not started ${minutes === 1 ? "a minute" : `${minutes} minutes`} after the label. Check that Actions is enabled and the workflow is in the repo (labeling again waits once more)`,
 		parentClosed: (manual: string, parent: string) =>
 			`Manual issue ${manual} was closed on GitHub, so parent issue ${parent} was closed.`,
 		failures: {
-			failure: "The run failed. Check the failed step in the run log",
+			failure: "A step failed",
 			cancelled: "The run was cancelled",
 			timed_out: "The run timed out",
 			startup_failure: "The run could not start. Check the workflow's settings",
@@ -158,14 +147,14 @@ export const progressWords = dictionary({
 		parentClosedDone: (to: string, parent: string) =>
 			`✅ ${to}Parent issue ${parent} closed, so this request is done`,
 		completedParent: (by: string, parent: string) =>
-			`✅ Marked as done (${by}). Closed parent issue ${parent}`,
+			`✅ Closed ${parent} (${by})`,
 		completedManualAndParent: (by: string, manual: string, parent: string) =>
-			`✅ Marked as done (${by}). Closed manual issue ${manual} and parent issue ${parent}`,
+			`✅ Closed ${manual} and ${parent} (${by})`,
 		implementedTitle: "Implementation finished",
 		childrenClosed: (to: string, parent: string) =>
 			`${to}All child issues are closed. Press "Mark as done" to close parent issue ${parent}`,
-		childrenClosedButManual: (to: string, manual: string, parent: string) =>
-			`${to}All child issues but the manual one are closed. The rest is your work: ${manual}\nWhen you are done, press "Mark as done" to close the manual issue and parent issue ${parent}`,
+		childrenClosedButManual: (to: string, manual: string) =>
+			`${to}All child issues but the manual one are closed. The rest is manual work: ${manual}\nWhen you are done, press "Mark as done"`,
 		closingIssues: "Closing the issues…",
 		unregistered:
 			"You are not registered, so you cannot mark this as done. Tell the agent your GitHub username in the thread to link it",
@@ -216,18 +205,6 @@ export function mergedMessage(
 }
 
 /**
- * The message that `repo`#`issue` can now be worked on (the issue it waited for closed), in the thread's
- * `locale`.
- */
-export function readyMessage(
-	repo: RepoName,
-	issue: number,
-	locale: Locale,
-): string {
-	return progressWords(locale).ready(issueLink(repo, issue));
-}
-
-/**
  * The message that a run for `repo`#`issue` stopped: which workflow, why, the PR when known, and the run's link
  * to find the failed step from, in the thread's `locale`.
  */
@@ -265,35 +242,11 @@ export function notStartedMessage(
 	},
 	locale: Locale,
 ): string {
-	const words = progressWords(locale);
-	return [
-		words.notStarted(
-			issueLink(input.repo, input.issue),
-			input.workflow,
-			input.minutes,
-		),
-		words.notStartedHint,
-	].join("\n");
-}
-
-/**
- * The message that the run `runUrl` of `workflow` on `repo`#`issue` is no longer found on GitHub (deleted, or the
- * App lost access to the repo), so the agent stopped waiting for it, in the thread's `locale`.
- */
-export function runMissingMessage(
-	input: {
-		repo: RepoName;
-		issue: number;
-		workflow: RunWorkflow;
-		runUrl: string;
-	},
-	locale: Locale,
-): string {
-	const words = progressWords(locale);
-	return [
-		words.runMissing(issueLink(input.repo, input.issue), input.workflow),
-		`[${words.runLog}](${input.runUrl})`,
-	].join("\n");
+	return progressWords(locale).notStarted(
+		issueLink(input.repo, input.issue),
+		input.workflow,
+		input.minutes,
+	);
 }
 
 /**

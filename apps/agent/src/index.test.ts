@@ -52,11 +52,7 @@ import { estimateCostUsd } from "./metrics/pricing";
 import { NotionApiPageWriter } from "./notion/writer";
 import type { PlannerResult, PlannerWebhook } from "./planner/types";
 import type { PreviewTarget } from "./preview/store";
-import {
-	mergedMessage,
-	pullRequestMessage,
-	readyMessage,
-} from "./progress/messages";
+import { mergedMessage, pullRequestMessage } from "./progress/messages";
 import { postMergedPullRequests } from "./pulls/digest";
 import { ANSWERS_HEADING } from "./questions/comment";
 import { ThreadStore } from "./questions/store";
@@ -947,9 +943,6 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(asked.status).toBe(200);
 		expect(await asked.json()).toEqual({ status: "delivered" });
 		expect(texts(t.slack.outbound)).toHaveLength(2);
-		expect(texts(t.slack.outbound)[1]).toContain(
-			"決めてほしい点が 2 件あります",
-		);
 		expect(t.request()?.status).toBe("waiting");
 		const posted = currentCard(t.slack.outbound);
 
@@ -1748,14 +1741,12 @@ describe("スレッドから Notion と Google に作る", () => {
 });
 
 describe("起票から完了の受け渡しまで", () => {
-	it("ラベル → workflow_run → result → merge → 子のクローズ → 着手できる知らせ → 最後の子のクローズで manual の受け渡し → 完了にする", async () => {
+	it("ラベル → workflow_run → result → merge → 子のクローズ → 最後の子のクローズで manual の受け渡し → 完了にする", async () => {
 		const t = await filedThread();
 		const status = async (res: Response | Promise<Response>) =>
 			((await (await res).json()) as { status: string }).status;
 
-		expect(await status(t.gitHubEvent("issues", labeled(13)))).toBe(
-			"delivered",
-		);
+		expect(await status(t.gitHubEvent("issues", labeled(13)))).toBe("recorded");
 		expect(t.runStatuses()).toEqual(["expected"]);
 		expect(t.watchRuns()).toBeGreaterThan(0);
 		expect(
@@ -1774,7 +1765,7 @@ describe("起票から完了の受け渡しまで", () => {
 		t.close(13);
 		await t.gitHubEvent("issues", closed(13));
 
-		// unblock labels #15 once #13 is closed; its result arrives before its workflow_run.
+		// unblock labels #15 once #13 is closed, which tells nothing; its result arrives before its workflow_run.
 		await t.gitHubEvent("issues", labeled(15));
 		await t.result(workerResult(15, 502, { result: { pr: 22 } }));
 		await t.gitHubEvent("workflow_run", workflowRun("requested", 15, 502));
@@ -1785,11 +1776,10 @@ describe("起票から完了の受け渡しまで", () => {
 		expect(texts(t.slack.outbound).slice(t.posted)).toEqual([
 			`<@U0ALICE> ${pullRequestMessage("acme/app", 13, 21, "ja")}`,
 			`<@U0ALICE> ${mergedMessage("acme/app", 13, 21, "ja")}`,
-			readyMessage("acme/app", 15, "ja"),
 			`<@U0ALICE> ${pullRequestMessage("acme/app", 15, 22, "ja")}`,
 			`<@U0ALICE> ${mergedMessage("acme/app", 15, 22, "ja")}`,
 		]);
-		expect(texts(t.slack.outbound).at(-5)).toContain(
+		expect(texts(t.slack.outbound).at(-4)).toContain(
 			"https://github.com/acme/app/pull/21",
 		);
 		expect(t.runStatuses()).toEqual(["finished", "finished"]);
@@ -1798,7 +1788,7 @@ describe("起票から完了の受け渡しまで", () => {
 		await t.gitHubEvent("issues", closed(15), "close-15");
 		const handover = currentCard(t.slack.outbound);
 		expect(cardTexts(handover.card).join("\n")).toContain(
-			"#14 https://github.com/acme/app/issues/14",
+			"<https://github.com/acme/app/issues/14|#14>",
 		);
 		await t.gitHubEvent("issues", closed(15), "close-15");
 		expect(currentCard(t.slack.outbound).messageId).toBe(handover.messageId);
@@ -1822,7 +1812,7 @@ describe("起票から完了の受け渡しまで", () => {
 		);
 		await t.slack.settled();
 		expect(cardTexts(currentCard(t.slack.outbound).card).join("\n")).toContain(
-			`✅ 完了にしました（<@${ALICE}>）`,
+			`を閉じました（<@${ALICE}>）`,
 		);
 		expect(t.github.issues.get("acme/app#14")?.state).toBe("closed");
 		expect(t.github.issues.get("acme/app#12")?.state).toBe("closed");
@@ -1961,9 +1951,7 @@ describe("起票から完了の受け渡しまで", () => {
 		});
 		const decided = cardTexts(currentCard(t.slack.outbound).card);
 		expect(decided).toContain(`✅ 置き換える（<@${ALICE}>）`);
-		expect(decided).toContain(
-			"決めたことを PR #21 に書き、worker を再開しました",
-		);
+		expect(decided).toContain("worker を再開しました");
 		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
 	});
 
@@ -2056,7 +2044,7 @@ describe("起票から完了の受け渡しまで", () => {
 		]);
 		expect(t.github.issues.get("acme/app#13")?.state).toBe("closed");
 		expect(cardTexts(currentCard(t.slack.outbound).card)).toContain(
-			"決めたことを Issue #13 に書き、Issue #13 を閉じました",
+			"Issue #13 を閉じました",
 		);
 	});
 

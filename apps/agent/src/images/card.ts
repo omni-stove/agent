@@ -11,7 +11,6 @@ import {
 	TextInput,
 } from "chat";
 import type { Locale } from "../i18n/locale";
-import { mention } from "../questions/card";
 import type { Platform } from "../types";
 import { orderLabel } from "./draw";
 import {
@@ -72,8 +71,8 @@ export type ImageActionPayload =
 /**
  * Builds the card of an image request, and the card that replaces it as the request moves on.
  *
- * While awaiting its details, the card asks the requester for them with 「内容を決める」, which opens
- * {@link purposeModal}. Once complete, it says the
+ * While awaiting its details, the card is only the button 「画像の詳細を入力」 (and the number of reference images, if
+ * any), which opens {@link purposeModal}. Once complete, it says the
  * image is being drawn, was posted, or could not be drawn, and unless it was posted offers 「描き直す」, which
  * `ImageRequestStore.retry` takes when the drawing failed or stalled.
  *
@@ -113,17 +112,12 @@ export function imageRequestCard(
 			],
 		}) as CardElement;
 	}
+	// Only the requester asked and only they can fill it in, so a title and a prompt would only repeat the button.
 	return Card({
-		title: use === null ? words.card.askUse : words.card.willDraw(use),
 		children: [
-			CardText(words.card.fillInPrompt(mention(request.requestedBy))),
 			...(request.references.length === 0
 				? []
-				: [
-						CardText(
-							imageWords(locale).referenceCount(request.references.length),
-						),
-					]),
+				: [CardText(words.referenceCount(request.references.length))]),
 			Actions([
 				Button({
 					id: OPEN_ACTION,

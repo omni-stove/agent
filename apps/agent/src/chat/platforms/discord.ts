@@ -112,6 +112,10 @@ export const discordPlatform: ChatPlatform = {
 		return `<@${userId}>`;
 	},
 
+	cardLink(label, url) {
+		return `[${label}](${url})`;
+	},
+
 	mentionedUserId(text) {
 		return MENTION.exec(text)?.[1] ?? null;
 	},

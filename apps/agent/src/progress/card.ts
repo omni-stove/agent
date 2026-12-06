@@ -1,4 +1,5 @@
 import { Actions, Button, Card, type CardElement, CardText } from "chat";
+import { platformOfThread } from "../chat/platforms";
 import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { HandoverRecord } from "../types";
@@ -21,20 +22,29 @@ export interface HandoverActionPayload {
  * - `completed`: which issues were closed and who completed it; for a request without children, that its
  *   parent issue closed and the request is done.
  *
- * Links are bare URLs, which Slack turns into links inside a card's text.
+ * Issues are written as `#123` linked to their page.
  *
+ * @param threadId The thread the card is posted in, whose platform the links are written for.
  * @param locale The thread's language, which the card's own words are in.
  */
 export function handoverCard(
 	handover: HandoverRecord,
+	threadId: string,
 	locale: Locale,
 ): CardElement {
 	const words = progressWords(locale);
-	const parent = `#${handover.parentIssueNumber} ${issueUrl(handover.repo, handover.parentIssueNumber)}`;
+	const platform = platformOfThread(threadId);
+	const issue = (number: number) => {
+		const url = issueUrl(handover.repo, number);
+		return platform === null
+			? `#${number} ${url}`
+			: platform.cardLink(`#${number}`, url);
+	};
+	const parent = issue(handover.parentIssueNumber);
 	const manual =
 		handover.manualIssueNumber === null
 			? null
-			: `#${handover.manualIssueNumber} ${issueUrl(handover.repo, handover.manualIssueNumber)}`;
+			: issue(handover.manualIssueNumber);
 	const to =
 		handover.requestedBy === null ? "" : `${mention(handover.requestedBy)} `;
 	if (handover.status === "completed") {
@@ -56,7 +66,7 @@ export function handoverCard(
 	const lead =
 		manual === null
 			? words.childrenClosed(to, parent)
-			: words.childrenClosedButManual(to, manual, parent);
+			: words.childrenClosedButManual(to, manual);
 	if (handover.status === "closing") {
 		return Card({
 			title: words.implementedTitle,

@@ -8,8 +8,8 @@ import type { RepoName } from "../types";
 export type RunOutcome = "pull_request" | "decision" | "failed";
 
 /**
- * The record of what a thread has told of its runs, merges and ready issues, over its SQLite (`run_reports`,
- * `merge_reports` and `ready_reports`, schema in src/agents/thread-schema.ts), so that the same fact delivered
+ * The record of what a thread has told of its runs and merges, over its SQLite (`run_reports`
+ * and `merge_reports`, schema in src/agents/thread-schema.ts), so that the same fact delivered
  * twice, or by both a workflow's result and GitHub's event, is posted once.
  *
  * Every method runs synchronously and both checks and records, so a caller that posts only on `true` posts once
@@ -149,44 +149,6 @@ export class ProgressReports {
 			RETURNING pr_number`,
 			repo,
 			pr,
-			this.#now(),
-		);
-		return rows.length > 0;
-	}
-
-	/** Returns whether `repo`#`issue`'s readiness is no longer to be told (told already, or it has had a run). */
-	readySettled(repo: RepoName, issue: number): boolean {
-		const rows = this.#run(
-			"SELECT 1 FROM ready_reports WHERE repo = ? AND issue_number = ?",
-			repo,
-			issue,
-		);
-		return rows.length > 0;
-	}
-
-	/** Records that `repo`#`issue` has had a run, so that a later label (a resume) is not told as readiness. */
-	runSeen(repo: RepoName, issue: number): void {
-		this.#run(
-			`INSERT INTO ready_reports (repo, issue_number, announced, reported_at) VALUES (?, ?, 0, ?)
-			ON CONFLICT (repo, issue_number) DO NOTHING`,
-			repo,
-			issue,
-			this.#now(),
-		);
-	}
-
-	/**
-	 * Records that `repo`#`issue` is told to be ready to be worked on.
-	 *
-	 * @returns `true` if it is to be told, `false` if it was told already or has had a run.
-	 */
-	readyArrived(repo: RepoName, issue: number): boolean {
-		const rows = this.#run(
-			`INSERT INTO ready_reports (repo, issue_number, announced, reported_at) VALUES (?, ?, 1, ?)
-			ON CONFLICT (repo, issue_number) DO NOTHING
-			RETURNING issue_number`,
-			repo,
-			issue,
 			this.#now(),
 		);
 		return rows.length > 0;

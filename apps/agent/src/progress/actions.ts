@@ -59,7 +59,7 @@ export async function handleHandoverAction(
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover, locale),
+				handoverCard(outcome.handover, event.threadId, locale),
 			);
 			await tell(
 				outcome.handover.status === "closing"
@@ -71,14 +71,14 @@ export async function handleHandoverAction(
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover, locale),
+				handoverCard(outcome.handover, event.threadId, locale),
 			);
 			return true;
 		case "failed":
 			await event.adapter.editMessage(
 				event.threadId,
 				event.messageId,
-				handoverCard(outcome.handover, locale),
+				handoverCard(outcome.handover, event.threadId, locale),
 			);
 			await event.thread.post(words.pressAgain(outcome.reason));
 			return true;

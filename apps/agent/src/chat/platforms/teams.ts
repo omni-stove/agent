@@ -135,6 +135,9 @@ export const teamsPlatform: ChatPlatform = {
 		// ID is replaced with the user's display name when the post is sent (see `withDisplayNames`).
 		return userId;
 	},
+	cardLink(label, url) {
+		return `[${label}](${url})`;
+	},
 
 	mentionedUserId(text) {
 		return USER_ID.exec(text)?.[1] ?? null;
