@@ -305,7 +305,7 @@ make eval-conversation ARGS="--model claude-haiku-5-5 --model claude-sonnet-5-5 
 
 運用で起きた失敗はケースにする。
 
-1. `make eval-case-conversation <name> <aspect>` で雛形を作り、何が起きたかと、本来どうすべきだったかを書く。aspect は `apps/agent/evals/conversation/aspects.json` の観点から選ぶ。空のままだと eval 全体が動かない。
+1. `make eval-case-conversation <name> <aspect>` で雛形を作り、何が起きたかと、本来どうすべきだったかを書く。aspect はそのケースで見る観点で、省くと eval が動かない（知らない値を渡すと選べる観点が出る）。
 2. `make eval-conversation ARGS="--case <name> --repeat 3"` で今のプロンプトで落ちることを確かめてから、プロンプトを直す。
 
 ## 運用指標
