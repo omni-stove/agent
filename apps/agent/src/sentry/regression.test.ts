@@ -92,7 +92,7 @@ describe("compareErrorsSinceMerge", () => {
 
 		expect(await compare()).toBe(
 			[
-				"Sentry（acme/web）: merge から 6 時間のエラーは 120 件で、直前の同じ長さの期間（80 件）より 40 件増えました（+50%）。",
+				"Sentry: merge 前後 6 時間のエラー 80 → 120 件（+50%）",
 				"merge 後に初めて出た issue:",
 				"- [TypeError: Cannot read properties of undefined (reading 'total')](https://acme.sentry.io/issues/11/)（12 件）",
 				"- [Error: \\[checkout\\] \\*payment\\* failed](https://acme.sentry.io/issues/12/)（5 件）",
@@ -134,7 +134,7 @@ describe("compareErrorsSinceMerge", () => {
 		});
 
 		expect(await compare()).toBe(
-			"Sentry（acme/web）: merge から 6 時間のエラーは 30 件で、直前の同じ長さの期間（40 件）より 10 件減りました（-25%）。\nmerge 後に初めて出た issue はありません。",
+			"Sentry: merge 前後 6 時間のエラー 40 → 30 件（-25%）",
 		);
 	});
 
@@ -143,9 +143,7 @@ describe("compareErrorsSinceMerge", () => {
 			counts: { [mergedAt.toISOString()]: 7, [before]: 7 },
 		});
 
-		expect(await compare()).toBe(
-			"Sentry（acme/web）: merge から 6 時間のエラーは 7 件で、直前の同じ長さの期間（7 件）と同じでした。\nmerge 後に初めて出た issue はありません。",
-		);
+		expect(await compare()).toBe("Sentry: merge 前後 6 時間のエラー 7 → 7 件");
 	});
 
 	it("直前が 0 件なら割合を出さず、新しい issue を返す", async () => {
@@ -156,7 +154,7 @@ describe("compareErrorsSinceMerge", () => {
 
 		expect(await compare()).toBe(
 			[
-				"Sentry（acme/web）: merge から 6 時間のエラーは 3 件で、直前の同じ長さの期間（0 件）より 3 件増えました。",
+				"Sentry: merge 前後 6 時間のエラー 0 → 3 件",
 				"merge 後に初めて出た issue:",
 				"- [RangeError: Invalid time value](https://acme.sentry.io/issues/13/)（1 件）",
 			].join("\n"),
@@ -171,7 +169,7 @@ describe("compareErrorsSinceMerge", () => {
 				mergedAt,
 				now: new Date("2026-12-03T05:30:00.000Z"),
 			}),
-		).toContain("merge から 2 日 5 時間のエラーは 0 件");
+		).toContain("merge 前後 2 日 5 時間のエラー 0 → 0 件");
 	});
 
 	it.each([
@@ -195,14 +193,14 @@ describe("compareErrorsSinceMerge", () => {
 				mergedAt,
 				now: new Date("2026-12-01T01:00:00.000Z"),
 			}),
-		).toContain("merge から 1 時間のエラーは 0 件");
+		).toContain("merge 前後 1 時間のエラー 0 → 0 件");
 	});
 
 	it.each([
 		[
 			"project が無い",
 			{ "projects/acme/web/": () => Response.json({}, { status: 404 }) },
-			"merge 前後のエラーを比べられませんでした（Sentry に project acme/web が見つかりませんでした）。",
+			"merge 前後のエラーを比べられず（Sentry に project acme/web が見つかりませんでした）",
 		],
 		[
 			"token が通らない",
@@ -210,7 +208,7 @@ describe("compareErrorsSinceMerge", () => {
 				"organizations/acme/events/": () =>
 					Response.json({ detail: "Invalid token" }, { status: 401 }),
 			},
-			"merge 前後のエラーを比べられませんでした（Sentry が SENTRY_TOKEN を受け付けませんでした）。",
+			"merge 前後のエラーを比べられず（Sentry が SENTRY_TOKEN を受け付けませんでした）",
 		],
 		[
 			"上限に達した",
@@ -218,7 +216,7 @@ describe("compareErrorsSinceMerge", () => {
 				"organizations/acme/issues/": () =>
 					Response.json({ detail: "slow down" }, { status: 429 }),
 			},
-			"merge 前後のエラーを比べられませんでした（Sentry の API の呼び出し回数の上限に達しました）。",
+			"merge 前後のエラーを比べられず（Sentry の API の呼び出し回数の上限に達しました）",
 		],
 		[
 			"Sentry が落ちている",
@@ -226,7 +224,7 @@ describe("compareErrorsSinceMerge", () => {
 				"organizations/acme/events/": () =>
 					new Response("<html>bad gateway</html>", { status: 502 }),
 			},
-			"merge 前後のエラーを比べられませんでした（Sentry から読めませんでした（502））。",
+			"merge 前後のエラーを比べられず（Sentry から読めませんでした（502））",
 		],
 		[
 			"件数が読めない",
@@ -235,7 +233,7 @@ describe("compareErrorsSinceMerge", () => {
 					data: [{ "count()": "many" }],
 				}),
 			},
-			"merge 前後のエラーを比べられませんでした（Sentry の API が応答しませんでした（200））。",
+			"merge 前後のエラーを比べられず（Sentry の API が応答しませんでした（200））",
 		],
 	])(
 		"Sentry が失敗したら理由の一文を返す: %s",
@@ -256,16 +254,14 @@ describe("compareErrorsSinceMerge", () => {
 
 		expect(
 			await compareErrorsSinceMerge({ api }, { project, mergedAt, now }, "ja"),
-		).toBe(
-			"merge 前後のエラーを比べられませんでした（Sentry に接続できませんでした）。",
-		);
+		).toBe("merge 前後のエラーを比べられず（Sentry に接続できませんでした）");
 	});
 
 	it("SENTRY_TOKEN が無ければ呼ばずに理由を返す", async () => {
 		const { compare, calls } = fakeSentry({ token: "" });
 
 		expect(await compare()).toBe(
-			"merge 前後のエラーを比べられませんでした（Sentry はまだ設定されていません（SENTRY_TOKEN が未設定です））。",
+			"merge 前後のエラーを比べられず（Sentry はまだ設定されていません（SENTRY_TOKEN が未設定です））",
 		);
 		expect(calls).toEqual([]);
 	});
@@ -280,7 +276,7 @@ describe("英語の compareErrorsSinceMerge", () => {
 
 		expect(await compare(undefined, "en")).toBe(
 			[
-				"Sentry (acme/web): 120 errors in the 6 hours since the merge, 40 more than the 80 in the same length of time just before it (+50%).",
+				"Sentry: errors in the 6 hours before and after the merge: 80 → 120 (+50%)",
 				"Issues first seen after the merge:",
 				"- [Error: \\[checkout\\] \\*payment\\* failed](https://acme.sentry.io/issues/12/) (5 events)",
 				"- [RangeError: Invalid time value](https://acme.sentry.io/issues/13/) (1 event)",
@@ -293,14 +289,14 @@ describe("英語の compareErrorsSinceMerge", () => {
 			counts: { [mergedAt.toISOString()]: 1, [before]: 4 },
 		});
 		expect(await fewer.compare(undefined, "en")).toBe(
-			"Sentry (acme/web): 1 error in the 6 hours since the merge, 3 fewer than the 4 in the same length of time just before it (-75%).\nNo issue was first seen after the merge.",
+			"Sentry: errors in the 6 hours before and after the merge: 4 → 1 (-75%)",
 		);
 
 		const same = fakeSentry({
 			counts: { [mergedAt.toISOString()]: 7, [before]: 7 },
 		});
 		expect(await same.compare(undefined, "en")).toBe(
-			"Sentry (acme/web): 7 errors in the 6 hours since the merge, the same as the 7 in the same length of time just before it.\nNo issue was first seen after the merge.",
+			"Sentry: errors in the 6 hours before and after the merge: 7 → 7",
 		);
 
 		const long = fakeSentry({ counts: {} });
@@ -309,7 +305,7 @@ describe("英語の compareErrorsSinceMerge", () => {
 				{ mergedAt, now: new Date("2026-12-02T01:00:00.000Z") },
 				"en",
 			),
-		).toContain("0 errors in the 1 day 1 hour since the merge");
+		).toContain("errors in the 1 day 1 hour before and after the merge: 0 → 0");
 	});
 
 	it("比べられないときの理由を英語で返す", async () => {
@@ -325,12 +321,12 @@ describe("英語の compareErrorsSinceMerge", () => {
 			},
 		});
 		expect(await missing.compare(undefined, "en")).toBe(
-			"Could not compare the errors before and after the merge (Project acme/web was not found in Sentry).",
+			"Could not compare the errors around the merge (Project acme/web was not found in Sentry)",
 		);
 
 		const unconfigured = fakeSentry({ token: "" });
 		expect(await unconfigured.compare(undefined, "en")).toBe(
-			"Could not compare the errors before and after the merge (Sentry is not set up yet (SENTRY_TOKEN is not set)).",
+			"Could not compare the errors around the merge (Sentry is not set up yet (SENTRY_TOKEN is not set))",
 		);
 	});
 });

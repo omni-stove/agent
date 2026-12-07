@@ -15,7 +15,7 @@ const allDay = (first: string, last: string): BusyInterval => ({
 });
 
 const handoverUntil = (day: string) =>
-	`${day}まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください`;
+	`${day}まで不在らしい。引き継ぐなら『@誰々 に引き継いで』と返信`;
 
 /** Judges for a Japanese thread. */
 const judge = (input: Parameters<typeof judgeAbsence>[0]) =>
@@ -171,7 +171,7 @@ describe("judgeAbsence", () => {
 		expect(judgement).toEqual({
 			postponeTo: jst("2026-12-03T09:00"),
 			handover:
-				'They seem to be away until Wed, Dec 2, 2026. To hand this over, reply "hand it over to @name".',
+				'Away until Wed, Dec 2, 2026. To hand this over, reply "hand it over to @name"',
 		});
 	});
 });

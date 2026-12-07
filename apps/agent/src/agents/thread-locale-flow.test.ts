@@ -453,16 +453,16 @@ describe("英語の投稿で始めたスレッド", () => {
 
 		t.script.push(text("A single page for the notification settings."));
 		await t.ingress.deliverPlannerResult(THREAD_ID, planned);
-		expectCard(t, "Some points are still open", "Replace it (recommended)");
+		expectCard(t, "Open points", "Replace it (recommended)");
 		await t.press(MALLORY, "Keep both");
 		expectLast(t, "ephemeral", "you aren't registered");
 		await t.press(ALICE, "Keep both");
-		expectCard(t, "Some points are still open", `Keep both (<@${ALICE}>)`);
+		expectCard(t, "Open points", `Keep both (<@${ALICE}>)`);
 
 		// The thread's language must hold for what is drawn after a post in another language, too.
 		await t.say("残りは任せます", text("OK, press the button for that"));
 		await t.press(ALICE, "Let the agent decide the rest");
-		expectCard(t, "Some points are still open", "re-planning");
+		expectCard(t, "Open points", "re-planning");
 
 		t.script.push(text("Builds the page, then checks it in production."));
 		await t.links.link({
@@ -513,9 +513,9 @@ describe("英語の投稿で始めたスレッド", () => {
 				},
 			},
 		});
-		expectCard(t, "A decision is needed", "Migrate (recommended)");
+		expectCard(t, undefined, "Migrate (recommended)");
 		await t.press(ALICE, "Let the agent decide");
-		expectCard(t, "A decision is needed", "Resumed the worker");
+		expectCard(t, undefined, "Resumed the worker");
 
 		await gitHub(t, {
 			kind: "worker_no_change",
@@ -523,7 +523,7 @@ describe("英語の投稿で始めたスレッド", () => {
 			runUrl: "https://github.com/acme/app/actions/runs/2002",
 			message: "Nothing to change",
 		});
-		expectCard(t, "A decision is needed", "Nothing to change");
+		expectCard(t, undefined, "Nothing to change");
 
 		await gitHub(t, {
 			kind: "run_finished",
@@ -533,7 +533,7 @@ describe("英語の投稿で始めたスレッド", () => {
 			runUrl: "https://github.com/acme/app/actions/runs/2003",
 			conclusion: "failure",
 		});
-		expectLast(t, "post", "implementation (issue-worker)");
+		expectLast(t, "post", "The implementation of");
 		await t.ingress.deliverResult(child, {
 			...workerResult,
 			run_id: "2004",
@@ -553,11 +553,11 @@ describe("英語の投稿で始めたスレッド", () => {
 		expectLast(t, "post", "https://github.com/acme/app/pull/21");
 
 		await gitHub(t, { kind: "issue_closed", closeReason: "completed" });
-		expectCard(t, "Implementation finished", "/issues/14");
+		expectCard(t, undefined, "/issues/14");
 		await t.press(MALLORY, "Mark as done");
 		expectLast(t, "ephemeral", "registered");
 		await t.press(ALICE, "Mark as done");
-		expectCard(t, "Request done", `<@${ALICE}>`);
+		expectCard(t, undefined, `<@${ALICE}>`);
 		expect(t.github.issues.get(`${REPO}#1`)?.state).toBe("closed");
 
 		expectNoJapanese(t.slack.outbound);

@@ -5,10 +5,10 @@ import type { PlannerWebhook } from "./types";
 /**
  * Builds the message posted to the thread when the planner's result arrives (the webhook's body), in Markdown.
  *
- * - succeeded: the plan's title, `gist` (or, without one, how the request was read and when it is done), a
- *   link to the parent issue, and either the filed issues, a pointer to the question card, or a note that
+ * - succeeded: the parent issue's link and the plan's title, `gist` (or, without one, how the request was read
+ *   and when it is done), and either the filed issues, a pointer to the question card, or a note that
  *   nothing was filed yet.
- * - failed: the planner's reason and the run's URL, with the parent issue's link.
+ * - failed: the parent issue's link with the planner's reason, and the run's URL.
  * - either way, the materials that went over the size limit, and how much of each the planner got.
  *
  * The questions themselves are not listed: they go on the card ({@link questionCard}).
@@ -27,17 +27,15 @@ export function plannerSummary(
 	const parentUrl =
 		webhook.filed?.parent.url ??
 		`https://github.com/${webhook.repo}/issues/${webhook.issue}`;
-	const parent = words.parent(`[#${webhook.issue}](${parentUrl})`);
+	const parent = `[#${webhook.issue}](${parentUrl})`;
 	const blocks: string[] = [];
 	const { result } = webhook;
 	if (webhook.status === "failed" || result === null) {
 		const reason = webhook.error.trim() || words.noReason;
 		blocks.push(
 			[
-				words.failed,
-				words.reason(reason),
+				words.failed(parent, reason),
 				`[${words.runLog}](${webhook.run_url})`,
-				parent,
 			].join("\n"),
 		);
 	} else {
@@ -45,7 +43,7 @@ export function plannerSummary(
 			options.gist == null
 				? [result.goal.trim(), words.doneWhen(result.done_when.trim())]
 				: [options.gist];
-		blocks.push([`**${result.title}**`, ...plan, parent].join("\n"));
+		blocks.push([words.title(parent, result.title), ...plan].join("\n"));
 		const next = nextStep(webhook, result, options.delegated === true, locale);
 		if (next !== null) {
 			blocks.push(next);

@@ -234,7 +234,7 @@ function completed(
 	};
 }
 
-const prLink = `[#10](https://github.com/${repo}/issues/10) の PR を作りました: [#110](https://github.com/${repo}/pull/110)`;
+const prLink = `[#10](https://github.com/${repo}/issues/10) の PR を作成: [#110](https://github.com/${repo}/pull/110)`;
 
 function handoverOf(posts: ProgressPost[]) {
 	const found = posts.filter((post) => post.kind === "handover");
@@ -315,8 +315,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 		expect(resultFirst.receiveResult(child10, failed)).toEqual(
 			text(
 				[
-					`[#10](https://github.com/${repo}/issues/10) の実装（issue-worker）が止まりました。`,
-					"理由: 失敗した step があります",
+					`[#10](https://github.com/${repo}/issues/10) の実装が停止（step が失敗）`,
 					`[実行の記録](${runUrl})`,
 				].join("\n"),
 			),
@@ -328,9 +327,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 		const completedFirst = twoChildrenAndManual().desk;
 		expect(
 			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
-		).toEqual(
-			text(expect.stringContaining("理由: run が時間切れで止まりました")),
-		);
+		).toEqual(text(expect.stringContaining("が停止（時間切れ）")));
 		expect(completedFirst.receiveResult(child10, failed)).toEqual([]);
 		expect(
 			await completedFirst.receiveGitHubEvent(child10, completed("timed_out")),
@@ -347,7 +344,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 		expect(posts).toEqual(
 			text(
 				expect.stringContaining(
-					`[#3](https://github.com/${repo}/issues/3) の計画（planner）が止まりました。`,
+					`[#3](https://github.com/${repo}/issues/3) の計画が停止（`,
 				),
 			),
 		);
@@ -384,7 +381,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 		};
 		expect(
 			await requested().receiveGitHubEvent(child10, completed("failure")),
-		).toEqual(text(expect.stringMatching(/^<@U9> .*止まりました/)));
+		).toEqual(text(expect.stringMatching(/^<@U9> .*が停止/)));
 		const desk = requested();
 		expect(desk.receiveResult(child10, workerResult({ pr: 110 }))).toEqual(
 			text(`<@U9> ${prLink}`),
@@ -398,7 +395,7 @@ describe("ProgressDesk の result と workflow_run", () => {
 				prNumber: 110,
 				prUrl: `https://github.com/${repo}/pull/110`,
 			}),
-		).toEqual(text(expect.stringMatching(/^<@U9> .*merge しました/)));
+		).toEqual(text(expect.stringMatching(/^<@U9> .*を merge$/)));
 	});
 
 	it("PR の無い成功は何も出さず、needs_decision は completed の失敗ごと出さない", async () => {
@@ -428,10 +425,8 @@ describe("ProgressDesk の result と workflow_run", () => {
 		expect(failed.receiveResult(child10, result)).toEqual(
 			text(
 				[
-					`[#10](https://github.com/${repo}/issues/10) の CI Gate が止まりました。`,
-					"理由: レビューか CI が通りませんでした。PR を確かめてください",
-					`PR: [#110](https://github.com/${repo}/pull/110)`,
-					`[実行の記録](https://github.com/${repo}/actions/runs/888)`,
+					`[#10](https://github.com/${repo}/issues/10) の CI Gate が停止（レビューか CI が不合格）`,
+					`PR [#110](https://github.com/${repo}/pull/110) · [実行の記録](https://github.com/${repo}/actions/runs/888)`,
 				].join("\n"),
 			),
 		);
@@ -452,7 +447,7 @@ describe("ProgressDesk の merge とラベル", () => {
 		};
 		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual(
 			text(
-				`[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge しました。`,
+				`[#10](https://github.com/${repo}/issues/10) の PR [#110](https://github.com/${repo}/pull/110) を merge`,
 			),
 		);
 		expect(await desk.receiveGitHubEvent(child10, merged)).toEqual([]);
@@ -595,7 +590,7 @@ describe("ProgressDesk の完了の受け渡し", () => {
 			throw new Error("the card was not redrawn");
 		}
 		expect(buttons(edited)).toEqual([]);
-		expect(texts(edited)).toContain("を閉じました（<@U1>）");
+		expect(texts(edited)).toContain("を閉じた（<@U1>）");
 		expect(done.ephemerals).toEqual([]);
 
 		const again = await press(desk, card, alice);
@@ -706,7 +701,7 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		});
 		const card = handoverCard(handover, thread, "ja");
 		expect(buttons(card)).toEqual([]);
-		expect(texts(card)).toContain("この依頼は完了しました");
+		expect(texts(card)).toContain("が閉じ、依頼完了");
 		expect(texts(card)).not.toContain("<@");
 		expect(
 			texts(handoverCard({ ...handover, requestedBy: alice }, thread, "ja")),
@@ -925,10 +920,8 @@ describe("英語のスレッドの進捗", () => {
 		).toEqual(
 			text(
 				[
-					`The CI Gate run for ${issue10} stopped.`,
-					"Reason: The review or CI did not pass. Check the pull request",
-					`PR: ${pull110}`,
-					`[Run log](https://github.com/${repo}/actions/runs/888)`,
+					`The CI Gate of ${issue10} stopped (the review or CI did not pass)`,
+					`PR ${pull110} · [Run log](https://github.com/${repo}/actions/runs/888)`,
 				].join("\n"),
 			),
 		);
@@ -941,7 +934,7 @@ describe("英語のスレッドの進捗", () => {
 				prNumber: 110,
 				prUrl: `https://github.com/${repo}/pull/110`,
 			}),
-		).toEqual(text(`Merged pull request ${pull110} for ${issue10}.`));
+		).toEqual(text(`Merged pull request ${pull110} for ${issue10}`));
 	});
 
 	it("result の失敗を英語の理由と run のリンクで出す", () => {
@@ -949,8 +942,7 @@ describe("英語のスレッドの進捗", () => {
 		expect(desk.receiveResult(child10, workerResult({}, "failure"))).toEqual(
 			text(
 				[
-					`The implementation (issue-worker) run for ${issue10} stopped.`,
-					"Reason: A step failed",
+					`The implementation of ${issue10} stopped (a step failed)`,
 					`[Run log](${runUrl})`,
 				].join("\n"),
 			),
@@ -962,7 +954,7 @@ describe("英語のスレッドの進捗", () => {
 		await close(10);
 		const card = handoverCard(handoverOf(await close(11)), thread, "en");
 		expect(texts(card)).toBe(
-			`All child issues but the manual one are closed. The rest is manual work: <https://github.com/${repo}/issues/12|#12>\nWhen you are done, press "Mark as done"`,
+			`All child issues but the manual one done. Manual work left: <https://github.com/${repo}/issues/12|#12>\nThen press "Mark as done"`,
 		);
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"Mark as done",
@@ -999,7 +991,7 @@ describe("英語のスレッドの進捗", () => {
 			`The planning (planner) for ${issue10} has not started 15 minutes after the label. Check that Actions is enabled and the workflow is in the repo (labeling again waits once more)`,
 		);
 		expect(parentClosedMessage(repo, 12, 3, "en")).toBe(
-			`Manual issue [#12](https://github.com/${repo}/issues/12) was closed on GitHub, so parent issue [#3](https://github.com/${repo}/issues/3) was closed.`,
+			`Manual issue [#12](https://github.com/${repo}/issues/12) closed, so parent issue [#3](https://github.com/${repo}/issues/3) was closed too`,
 		);
 	});
 });

@@ -22,18 +22,16 @@ export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
  * the PR over by hand. There is no recommendation, so the card has no 「任せる」: CI Gate already retried as
  * often as it was allowed, and which way to go is the user's call.
  *
- * @param pr The PR CI Gate gave up on.
  * @param resumeLabel The label that starts issue-worker on the PR's issue.
  * @param locale The thread's language, which the reason and options are written and kept in.
  */
 export function ciGateDecision(
-	pr: number,
 	resumeLabel: string,
 	locale: Locale,
 ): NeedsDecision {
 	const words = decisionWords(locale);
 	return {
-		reason: words.ciGateReason(pr),
+		reason: words.ciGateReason,
 		options: [
 			{ id: RETRY_OPTION, ...words.retry },
 			{ id: TAKE_OVER_OPTION, ...words.takeOverAfterGiveUp },

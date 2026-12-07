@@ -208,7 +208,6 @@ export class DecisionDesk {
 				origin: "no-change",
 				decision: noChangeDecision(
 					{
-						issue: issue.issueNumber,
 						message: event.message,
 						resumeLabel: label,
 					},
@@ -233,7 +232,6 @@ export class DecisionDesk {
 			origin: "stuck-pr",
 			decision: stuckPullRequestDecision(
 				{
-					pr: event.prNumber,
 					stall: event.stall,
 					resumeLabel: label,
 				},
@@ -308,7 +306,7 @@ export class DecisionDesk {
 			requestId: request.id,
 			prNumber: result.pr,
 			origin: "ci-gate",
-			decision: ciGateDecision(result.pr, label, this.#locale()),
+			decision: ciGateDecision(label, this.#locale()),
 		});
 	}
 

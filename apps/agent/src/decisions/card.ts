@@ -40,7 +40,7 @@ export type DecisionActionPayload =
 /**
  * Builds the card that asks a `needs_decision`, and that replaces itself once it is decided.
  *
- * While open, the card shows the reason, a link to the PR or issue, each option's description, a button per option (the
+ * While open, the card shows a link to the PR or issue, the reason, each option's description, a button per option (the
  * recommended one labelled 「（推奨）」), 「任せる」 when there is a recommendation, and a note that other ideas
  * can be replied in the thread. Once decided it shows the answer and who gave it, followed by where handing
  * it back to GitHub got (see `resumeAction`: resuming the worker, taking its label off, closing the issue, or
@@ -56,9 +56,10 @@ export function decisionCard(
 	locale: Locale,
 ): CardElement {
 	const words = decisionWords(locale);
+	// The link leads the card in place of a title, so the PR or issue is named once.
 	const children: CardPart[] = [
-		CardText(`🤔 ${decision.reason}`),
 		CardLink({ label: targetName(decision), url: targetUrl(decision) }),
+		CardText(`🤔 ${decision.reason}`),
 	];
 	const descriptions = decision.options
 		.filter((option) => option.description.trim() !== "")
@@ -77,7 +78,7 @@ export function decisionCard(
 		children.push(...resumeFooter(decision, locale));
 	}
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
-	return Card({ title: words.cardTitle, children }) as CardElement;
+	return Card({ children }) as CardElement;
 }
 
 /**

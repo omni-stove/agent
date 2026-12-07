@@ -243,7 +243,7 @@ describe("reconcile: 終わりの通知が来ない run", () => {
 });
 
 describe("reconcile: 起動しない workflow", () => {
-	it("ラベルから11分たった expected は「起動しません」を返す", async () => {
+	it("ラベルから11分たった expected は「起動しない」を返す", async () => {
 		await label(4);
 		now += 11 * MINUTE;
 
@@ -261,7 +261,7 @@ describe("reconcile: 起動しない workflow", () => {
 				],
 			},
 		]);
-		expect(messageText(report, "ja")).toContain("分たっても起動しません");
+		expect(messageText(report, "ja")).toContain("分たっても起動しない");
 		expect(messageText(report, "en")).not.toMatch(/[ぁ-ん]/);
 		expect(report.idle).toBe(true);
 	});

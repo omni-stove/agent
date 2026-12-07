@@ -2,14 +2,9 @@ import { dictionary } from "../i18n/locale";
 
 /** The counts a comparison of a project's errors around a merge reports; `length` is already written out. */
 export interface ErrorComparison {
-	project: string;
 	length: string;
 	after: number;
 	before: number;
-}
-
-function enErrors(count: number): string {
-	return count === 1 ? "1 error" : `${count} errors`;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -40,7 +35,7 @@ export const sentryWords = dictionary({
 			`Sentry から読めませんでした（${status}${detail === undefined ? "" : `: ${detail}`}）`,
 		tooSoon: "まだ比べられるほど時間がたっていません",
 		uncompared: (reason: string) =>
-			`merge 前後のエラーを比べられませんでした（${reason}）。`,
+			`merge 前後のエラーを比べられず（${reason}）`,
 		unreadable: "Sentry の応答を読めませんでした",
 		projectNotFound: (project: string) =>
 			`Sentry に project ${project} が見つかりませんでした`,
@@ -55,16 +50,12 @@ export const sentryWords = dictionary({
 			change: number,
 			rate: number | null,
 		) => {
-			const head = `Sentry（${counts.project}）: merge から ${counts.length}のエラーは ${counts.after} 件で、直前の同じ長さの期間（${counts.before} 件）`;
-			if (change === 0) {
-				return `${head}と同じでした。`;
-			}
-			const verb = change > 0 ? "増えました" : "減りました";
 			const percent =
-				rate === null ? "" : `（${change > 0 ? "+" : "-"}${rate}%）`;
-			return `${head}より ${Math.abs(change)} 件${verb}${percent}。`;
+				rate === null || change === 0
+					? ""
+					: `（${change > 0 ? "+" : "-"}${rate}%）`;
+			return `Sentry: merge 前後 ${counts.length}のエラー ${counts.before} → ${counts.after} 件${percent}`;
 		},
-		noNewIssues: "merge 後に初めて出た issue はありません。",
 		newIssuesHeading: "merge 後に初めて出た issue:",
 		untitled: "無題",
 		events: (count: number) => `（${count} 件）`,
@@ -83,7 +74,7 @@ export const sentryWords = dictionary({
 			`Could not read from Sentry (${status}${detail === undefined ? "" : `: ${detail}`})`,
 		tooSoon: "Not enough time has passed since the merge to compare",
 		uncompared: (reason: string) =>
-			`Could not compare the errors before and after the merge (${reason}).`,
+			`Could not compare the errors around the merge (${reason})`,
 		unreadable: "Could not read Sentry's response",
 		projectNotFound: (project: string) =>
 			`Project ${project} was not found in Sentry`,
@@ -98,16 +89,12 @@ export const sentryWords = dictionary({
 			change: number,
 			rate: number | null,
 		) => {
-			const head = `Sentry (${counts.project}): ${enErrors(counts.after)} in the ${counts.length} since the merge`;
-			const before = `${counts.before} in the same length of time just before it`;
-			if (change === 0) {
-				return `${head}, the same as the ${before}.`;
-			}
 			const percent =
-				rate === null ? "" : ` (${change > 0 ? "+" : "-"}${rate}%)`;
-			return `${head}, ${Math.abs(change)} ${change > 0 ? "more" : "fewer"} than the ${before}${percent}.`;
+				rate === null || change === 0
+					? ""
+					: ` (${change > 0 ? "+" : "-"}${rate}%)`;
+			return `Sentry: errors in the ${counts.length} before and after the merge: ${counts.before} → ${counts.after}${percent}`;
 		},
-		noNewIssues: "No issue was first seen after the merge.",
 		newIssuesHeading: "Issues first seen after the merge:",
 		untitled: "Untitled",
 		events: (count: number) => ` (${plural(count, "event", "events")})`,

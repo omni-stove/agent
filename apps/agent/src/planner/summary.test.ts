@@ -72,19 +72,18 @@ const filed: PlannerWebhook["filed"] = {
 describe("plannerSummary", () => {
 	it("起票されたら計画の要約・親 Issue のリンク・子 Issue の一覧を出す", () => {
 		const text = plannerSummary(webhook({ filed }), {}, "ja");
-		expect(text).toContain("**通知設定を新しい画面にする**");
+		expect(text).toContain(
+			"[#42](https://github.com/omni-stove/agent/issues/42) **通知設定を新しい画面にする**",
+		);
 		expect(text).toContain("通知の設定を1つの画面にまとめる");
 		expect(text).toContain("完了条件: 新しい画面で通知を設定できる");
-		expect(text).toContain(
-			"親 Issue: [#42](https://github.com/omni-stove/agent/issues/42)",
-		);
 		expect(text).toContain(
 			"• [#43](https://github.com/omni-stove/agent/issues/43) 新しい通知設定画面を作る",
 		);
 		expect(text).toContain(
 			"• [#44](https://github.com/omni-stove/agent/issues/44) 本番で確かめる",
 		);
-		expect(text).not.toContain("この範囲だけ渡します");
+		expect(text).not.toContain("planner に渡した範囲");
 	});
 
 	it("子を作らず親で進めるときはそう伝える", () => {
@@ -98,7 +97,7 @@ describe("plannerSummary", () => {
 			{},
 			"ja",
 		);
-		expect(text).toContain("子 Issue は作らず、親 Issue で進めます。");
+		expect(text).toContain("子 Issue は作らず親 Issue で進める");
 	});
 
 	it("要約があれば、goal と完了条件の代わりに要約を出す", () => {
@@ -108,7 +107,7 @@ describe("plannerSummary", () => {
 			"ja",
 		);
 		expect(text).toContain(
-			"**通知設定を新しい画面にする**\n通知設定の画面を新しく作ります。\n親 Issue:",
+			"[#42](https://github.com/omni-stove/agent/issues/42) **通知設定を新しい画面にする**\n通知設定の画面を新しく作ります。",
 		);
 		expect(text).not.toContain("完了条件");
 		expect(text).not.toContain("通知の設定を1つの画面にまとめる");
@@ -121,9 +120,9 @@ describe("plannerSummary", () => {
 			"ja",
 		);
 		expect(text).not.toContain("2 件");
-		expect(text).not.toContain("まだ起票していません");
+		expect(text).not.toContain("まだ起票していない");
 		expect(text).toContain(
-			"親 Issue: [#42](https://github.com/omni-stove/agent/issues/42)",
+			"[#42](https://github.com/omni-stove/agent/issues/42) **",
 		);
 	});
 
@@ -133,13 +132,11 @@ describe("plannerSummary", () => {
 			{ delegated: true },
 			"ja",
 		);
-		expect(text).toContain(
-			"未決の点が 2 件ありましたが、全部任されているので推奨案で答えました。",
-		);
+		expect(text).toContain("未決の点 2 件は任されたので推奨案で回答");
 		expect(text).not.toContain("下のカードで答えてください");
 	});
 
-	it("切り詰めた判断材料があれば「この範囲だけ渡します」と伝える", () => {
+	it("切り詰めた判断材料があれば planner に渡した範囲を伝える", () => {
 		const text = plannerSummary(
 			webhook({
 				truncated_references: [
@@ -150,11 +147,9 @@ describe("plannerSummary", () => {
 			{},
 			"ja",
 		);
-		expect(text).toContain("この範囲だけ渡します");
-		expect(text).toContain(
-			"• 仕様書: 途中までを渡しました（元の大きさ 878.9 KB）",
-		);
-		expect(text).toContain("• 画面.png: 渡していません（元の大きさ 2.0 KB）");
+		expect(text).toContain("判断材料が大きすぎるため、planner に渡した範囲:");
+		expect(text).toContain("• 仕様書: 途中まで（元 878.9 KB）");
+		expect(text).toContain("• 画面.png: 渡さず（元 2.0 KB）");
 	});
 
 	it("失敗なら理由と run の URL を出す", () => {
@@ -163,12 +158,12 @@ describe("plannerSummary", () => {
 			{},
 			"ja",
 		);
-		expect(text).toContain("計画を立てられませんでした。");
-		expect(text).toContain("理由: timeout");
-		expect(text).toContain(
-			"[実行の記録](https://github.com/omni-stove/agent/actions/runs/7)",
+		expect(text).toBe(
+			[
+				"[#42](https://github.com/omni-stove/agent/issues/42) の計画を立てられず（timeout）",
+				"[実行の記録](https://github.com/omni-stove/agent/actions/runs/7)",
+			].join("\n"),
 		);
-		expect(text).toContain("親 Issue: [#42]");
 	});
 });
 
@@ -190,12 +185,11 @@ describe("英語の plannerSummary", () => {
 	it("起票された計画を英語の見出しで出す", () => {
 		expect(plannerSummary(webhook({ result: english, filed }), {}, "en")).toBe(
 			[
-				"**Move notification settings to a new screen**",
+				"[#42](https://github.com/omni-stove/agent/issues/42) **Move notification settings to a new screen**",
 				"Gather the notification settings on one screen",
 				"Done when: Notifications can be set on the new screen",
-				"Parent issue: [#42](https://github.com/omni-stove/agent/issues/42)",
 				"",
-				"Here is how it will go:",
+				"The plan:",
 				"• [#43](https://github.com/omni-stove/agent/issues/43) Build the notification settings screen",
 				"• [#44](https://github.com/omni-stove/agent/issues/44) Check it in production",
 			].join("\n"),
@@ -213,12 +207,12 @@ describe("英語の plannerSummary", () => {
 			);
 		expect(asked(2, false)).not.toContain("decision");
 		expect(asked(2, true)).toContain(
-			"2 points were left open. All of them were left to the agent, so they were answered with the recommended options.",
+			"2 open points were left to the agent and answered with the recommended options",
 		);
 		expect(asked(1, true)).toContain(
-			"1 point was left open. It was left to the agent, so it was answered with the recommended option.",
+			"1 open point was left to the agent and answered with the recommended option",
 		);
-		expect(asked(0, false)).toContain("No issues have been filed yet.");
+		expect(asked(0, false)).toContain("Nothing filed yet");
 	});
 
 	it("失敗と切り詰めた判断材料を英語で出す", () => {
@@ -238,14 +232,12 @@ describe("英語の plannerSummary", () => {
 			),
 		).toBe(
 			[
-				"Could not make a plan.",
-				"Reason: No reason was given",
+				"Could not plan [#42](https://github.com/omni-stove/agent/issues/42) (no reason given)",
 				"[Run log](https://github.com/omni-stove/agent/actions/runs/7)",
-				"Parent issue: [#42](https://github.com/omni-stove/agent/issues/42)",
 				"",
-				"The materials were too large, so the planner gets only this much of them:",
-				"• Spec: passed up to where it was cut (originally 878.9 KB)",
-				"• screen.png: not passed (originally 100 B)",
+				"The materials were too large; the planner got only:",
+				"• Spec: up to a cut (originally 878.9 KB)",
+				"• screen.png: nothing (originally 100 B)",
 			].join("\n"),
 		);
 	});

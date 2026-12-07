@@ -40,16 +40,16 @@ export const remindersWords = dictionary({
 		time: (date: string, hour: number, minutes: string) =>
 			`${date} ${hour}:${minutes}`,
 		awayUntil: (date: string) =>
-			`${date}まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください`,
+			`${date}まで不在らしい。引き継ぐなら『@誰々 に引き継いで』と返信`,
 		unansweredQuestions: (to: string, count: number, card: string) =>
-			`${to} 未回答の質問が ${count} 件あります。[質問カード](${card})のボタンか、このスレッドへの返信で答えてください`,
+			`${to} 未回答の質問 ${count} 件: [質問カード](${card})`,
 		waitingDecision: (
 			to: string,
 			where: string,
 			waiting: number,
 			card: string,
 		) =>
-			`${to} ${where} の作業が判断を待って止まっています（未回答の判断 ${waiting} 件）。[判断のカード](${card})で選んでください`,
+			`${to} ${where} が判断待ちで停止（未回答 ${waiting} 件）: [判断のカード](${card})`,
 	},
 	en: {
 		date: (at: JstDay) =>
@@ -57,15 +57,15 @@ export const remindersWords = dictionary({
 		time: (date: string, hour: number, minutes: string) =>
 			`${date}, ${hour}:${minutes} JST`,
 		awayUntil: (date: string) =>
-			`They seem to be away until ${date}. To hand this over, reply "hand it over to @name".`,
+			`Away until ${date}. To hand this over, reply "hand it over to @name"`,
 		unansweredQuestions: (to: string, count: number, card: string) =>
-			`${to} ${count === 1 ? "1 question is" : `${count} questions are`} still unanswered. Answer with the buttons on the [question card](${card}) or by replying in this thread.`,
+			`${to} ${count === 1 ? "1 unanswered question" : `${count} unanswered questions`}: [question card](${card})`,
 		waitingDecision: (
 			to: string,
 			where: string,
 			waiting: number,
 			card: string,
 		) =>
-			`${to} Work on ${where} is on hold until a decision is made (${waiting === 1 ? "1 decision" : `${waiting} decisions`} unanswered). Choose on the [decision card](${card}).`,
+			`${to} ${where} is on hold for a decision (${waiting} unanswered): [decision card](${card})`,
 	},
 });

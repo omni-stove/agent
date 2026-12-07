@@ -1735,7 +1735,7 @@ describe("Conversation: needs_decision への回答", () => {
 		const reply = await conversation().reply(turn(["2つ目の案で"]));
 
 		expect(reply.text).toBe(
-			"「並べて残す（設定から隠す）」と記録し、worker を再開しました",
+			"「並べて残す（設定から隠す）」と記録し、worker を再開",
 		);
 		const [first, second] = api.requests;
 		expect(first?.tools).toContainEqual(
@@ -1763,7 +1763,7 @@ describe("Conversation: needs_decision への回答", () => {
 			},
 		]);
 		expect(JSON.parse(String(toolResult(second)?.content))).toEqual({
-			reply: "「並べて残す（設定から隠す）」と記録し、worker を再開しました",
+			reply: "「並べて残す（設定から隠す）」と記録し、worker を再開",
 			recorded: "並べて残す（設定から隠す）",
 			done: "relabel",
 			error: null,
@@ -1798,8 +1798,7 @@ describe("Conversation: needs_decision への回答", () => {
 		);
 
 		expect(reply.toolCalls[0]?.output).toEqual({
-			reply:
-				"「両方残して、古い画面は来月消す」と記録し、worker を再開しました",
+			reply: "「両方残して、古い画面は来月消す」と記録し、worker を再開",
 			recorded: "両方残して、古い画面は来月消す",
 			done: "relabel",
 			error: null,
