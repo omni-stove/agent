@@ -9,32 +9,31 @@ import type { ResumeAction } from "./github-asks";
  * written to GitHub (`decisionComment`, `refixRequest`), which stays in Japanese.
  *
  * @example
- *   decisionWords(locale).cardTitle;
+ *   decisionWords(locale).delegate;
  */
 export const decisionWords = dictionary({
 	ja: {
-		cardTitle: "判断が必要です",
 		recommended: (label: string) => `${label}（推奨）`,
 		delegate: "任せる",
-		replyOtherIdea: "※ 別の案があればスレッドに返信してください",
+		replyOtherIdea: "※ 別案はスレッドに返信",
 		resend: "送り直す",
 		decided: (chosen: string, by: string, delegated: boolean) =>
 			delegated ? `${chosen}（${by}・agent に任せた）` : `${chosen}（${by}）`,
 		resumeFailed: (action: ResumeAction): string => {
 			const failed: Record<ResumeAction, string> = {
-				relabel: "worker を再開できませんでした",
-				unlabel: "worker のラベルを外せませんでした",
-				close: "Issue を閉じられませんでした",
-				refix: "自動修正をやり直させられませんでした",
+				relabel: "worker を再開できなかった",
+				unlabel: "worker のラベルを外せなかった",
+				close: "Issue を閉じられなかった",
+				refix: "自動修正をやり直させられなかった",
 			};
-			return `決めたことを GitHub に書けなかったか、${failed[action]}。送り直してください`;
+			return `決めたことを GitHub に書けなかったか、${failed[action]}。送り直して`;
 		},
 		resuming: (action: ResumeAction): string => {
 			const doing: Record<ResumeAction, string> = {
-				relabel: "worker を再開しています",
-				unlabel: "worker のラベルを外しています",
-				close: "Issue を閉じています",
-				refix: "自動修正をやり直させています",
+				relabel: "worker を再開中…",
+				unlabel: "worker のラベルを外し中…",
+				close: "Issue を閉じ中…",
+				refix: "自動修正をやり直し中…",
 			};
 			return doing[action];
 		},
@@ -46,13 +45,13 @@ export const decisionWords = dictionary({
 			const { issue, label } = input;
 			switch (input.action) {
 				case "relabel":
-					return "worker を再開しました";
+					return "worker を再開";
 				case "unlabel":
-					return `Issue #${issue} から worker のラベル ${label} を外しました。手元で続けてください`;
+					return `Issue #${issue} から worker のラベル ${label} を外した。続きは手元で`;
 				case "close":
-					return `Issue #${issue} を閉じました`;
+					return `Issue #${issue} を閉じた`;
 				case "refix":
-					return "自動修正をやり直させました";
+					return "自動修正をやり直し";
 			}
 		},
 		unregisteredPresser:
@@ -66,10 +65,10 @@ export const decisionWords = dictionary({
 			`${label}（${description}）`,
 		recordedAndDone: (recorded: string, action: ResumeAction): string => {
 			const done: Record<ResumeAction, string> = {
-				relabel: "worker を再開しました",
-				unlabel: "PR を手で引き取るので worker を止めました",
-				close: "Issue を閉じました",
-				refix: "PR の自動修正をもう一度動かしました",
+				relabel: "worker を再開",
+				unlabel: "PR を手で引き取るので worker を停止",
+				close: "Issue を閉じた",
+				refix: "PR の自動修正を再実行",
 			};
 			return `「${recorded}」と記録し、${done[action]}`;
 		},
@@ -77,18 +76,18 @@ export const decisionWords = dictionary({
 			`「${recorded}」と記録しましたが、GitHub に書けませんでした: ${reason}`,
 		workerNote: (message: string) => `worker の説明: ${message}`,
 		noChangeWithoutLabel: (issue: number, url: string) =>
-			`#${issue} は、worker が何も変更せずに終わったため PR がありません。確かめてください: ${url}`,
+			`#${issue} は worker が何も変更せず終了（PR なし）: ${url}`,
 		stalledWithoutLabel: (pr: number, url: string) =>
-			`PR #${pr} を CI Gate が直せずに止めました。確かめてください: ${url}`,
+			`PR #${pr} は CI Gate が直せず停止: ${url}`,
 		autofixGaveUpWithoutLabel: (pr: number, url: string) =>
-			`PR #${pr} の自動修正で直りませんでした。確かめてください: ${url}`,
+			`PR #${pr} は自動修正で直らず: ${url}`,
 		askNotAccepted: (input: {
 			issue: number;
 			run: string;
 			error: string;
 			url: string;
 		}) =>
-			`#${input.issue} の ${input.run} が求めた判断を受け取れませんでした: ${input.error}。run を確かめてください: ${input.url}`,
+			`#${input.issue} の ${input.run} が求めた判断を受け取れず（${input.error}）: ${input.url}`,
 		decisionNotInThread: "この判断はこのスレッドにありません",
 		unknownOption: (optionId: string, known: string) =>
 			`この判断に選択肢 ${optionId} はありません（選択肢: ${known}）`,
@@ -105,47 +104,37 @@ export const decisionWords = dictionary({
 			`判断の選択肢 ID ${optionId} が重複しています`,
 		recommendationNotAnOption: (recommended: string) =>
 			`判断の推奨案 ${recommended} が選択肢にありません`,
-		ciGateReason: (pr: number) =>
-			`PR #${pr} の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？`,
+		ciGateReason: "自動修正を規定回数試しても直らない",
 		retry: {
 			label: "再試行する",
-			description:
-				"worker のラベルを付け直して worker をもう一度動かし、PR を直させる",
+			description: "worker のラベルを付け直し、worker に PR を直させる",
 		},
 		takeOverAfterGiveUp: {
 			label: "手元で引き取る",
-			description:
-				"worker のラベルを外し、以降は手元で PR を直す（worker は動かさない）",
+			description: "worker のラベルを外し、手元で直す",
 		},
-		noChangeReason: (issue: number) =>
-			`#${issue} は、worker が何も変更せずに終わったため PR がありません。閉じますか？`,
+		noChangeReason: "worker が何も変更せず終了し、PR が無い。閉じる？",
 		closeIssue: {
 			label: "Issue を閉じる",
-			description: "やることが残っていないものとして Issue を閉じる",
+			description: "やることは残っていないとして閉じる",
 		},
-		stuckReason: (pr: number, stall: PullRequestStall) => {
-			const why =
-				stall === "conflict"
-					? `PR #${pr} が base とコンフリクトし、自動では解消できませんでした。`
-					: `PR #${pr} の自動修正を続けても、CI かレビューの指摘が直りませんでした。`;
-			return `${why}どう進めますか？`;
-		},
+		stuckReason: (stall: PullRequestStall): string =>
+			stall === "conflict"
+				? "base とコンフリクトし、自動では解消できない"
+				: "自動修正を続けても CI かレビューの指摘が直らない",
 		refix: {
 			label: "修正をやり直す",
-			description:
-				"自動修正をもう一度走らせ、コンフリクトの解消と CI・レビュー指摘の修正を試させる",
+			description: "自動修正をもう一度走らせる",
 		},
 		takeOverStuck: {
 			label: "手元で引き取る",
-			description:
-				"worker のラベルを外し、以降は手元で PR を直す（push すると自動修正も再開する）",
+			description: "worker のラベルを外し、手元で直す（push で自動修正も再開）",
 		},
 	},
 	en: {
-		cardTitle: "A decision is needed",
 		recommended: (label: string) => `${label} (recommended)`,
 		delegate: "Let the agent decide",
-		replyOtherIdea: "Have another idea? Reply in this thread",
+		replyOtherIdea: "Other ideas: reply in the thread",
 		resend: "Resend",
 		decided: (chosen: string, by: string, delegated: boolean) =>
 			delegated ? `${chosen} (${by}, left to the agent)` : `${chosen} (${by})`,
@@ -156,7 +145,7 @@ export const decisionWords = dictionary({
 				close: "close the issue",
 				refix: "rerun the autofix",
 			};
-			return `Couldn't write the decision to GitHub or ${failed[action]}. Please resend it`;
+			return `Couldn't write the decision to GitHub or ${failed[action]}. Resend it`;
 		},
 		resuming: (action: ResumeAction): string => {
 			const doing: Record<ResumeAction, string> = {
@@ -177,7 +166,7 @@ export const decisionWords = dictionary({
 				case "relabel":
 					return "Resumed the worker";
 				case "unlabel":
-					return `Removed the worker label ${label} from Issue #${issue}. Please continue by hand`;
+					return `Removed the worker label ${label} from Issue #${issue}. Continue by hand`;
 				case "close":
 					return `Closed Issue #${issue}`;
 				case "refix":
@@ -207,18 +196,18 @@ export const decisionWords = dictionary({
 			`Recorded "${recorded}", but couldn't write it to GitHub: ${reason}`,
 		workerNote: (message: string) => `The worker's explanation: ${message}`,
 		noChangeWithoutLabel: (issue: number, url: string) =>
-			`#${issue} has no PR because the worker finished without changing anything. Check the issue: ${url}`,
+			`#${issue}: the worker changed nothing (no PR): ${url}`,
 		stalledWithoutLabel: (pr: number, url: string) =>
-			`CI Gate stopped PR #${pr} without fixing it. Check the PR: ${url}`,
+			`CI Gate stopped PR #${pr} unfixed: ${url}`,
 		autofixGaveUpWithoutLabel: (pr: number, url: string) =>
-			`The autofix couldn't fix PR #${pr}. Check the PR: ${url}`,
+			`The autofix couldn't fix PR #${pr}: ${url}`,
 		askNotAccepted: (input: {
 			issue: number;
 			run: string;
 			error: string;
 			url: string;
 		}) =>
-			`Couldn't take the decision that ${input.run} asked for on #${input.issue}: ${input.error}. Check the run: ${input.url}`,
+			`Couldn't take the decision ${input.run} asked for on #${input.issue} (${input.error}): ${input.url}`,
 		decisionNotInThread: "This decision isn't in this thread",
 		unknownOption: (optionId: string, known: string) =>
 			`This decision has no option ${optionId} (options: ${known})`,
@@ -235,40 +224,32 @@ export const decisionWords = dictionary({
 			`The decision uses option ID ${optionId} more than once`,
 		recommendationNotAnOption: (recommended: string) =>
 			`The decision's recommended option ${recommended} isn't one of its options`,
-		ciGateReason: (pr: number) =>
-			`The autofix tried PR #${pr} as many times as allowed but couldn't fix it. How do you want to proceed?`,
+		ciGateReason: "The autofix ran as often as allowed and couldn't fix it",
 		retry: {
 			label: "Retry",
-			description:
-				"Put the worker's label back on so the worker runs again and fixes the PR",
+			description: "Put the worker's label back so the worker fixes the PR",
 		},
 		takeOverAfterGiveUp: {
 			label: "Take it over",
-			description:
-				"Remove the worker's label and fix the PR by hand from now on (the worker won't run)",
+			description: "Remove the worker's label and fix it by hand",
 		},
-		noChangeReason: (issue: number) =>
-			`#${issue} has no PR because the worker finished without changing anything. Close it?`,
+		noChangeReason: "The worker changed nothing, so there is no PR. Close it?",
 		closeIssue: {
 			label: "Close the issue",
-			description: "Close the issue, as nothing is left to do",
+			description: "Nothing is left to do",
 		},
-		stuckReason: (pr: number, stall: PullRequestStall) => {
-			const why =
-				stall === "conflict"
-					? `PR #${pr} conflicts with its base, and the conflict couldn't be resolved automatically.`
-					: `Further autofixes didn't fix CI or the review comments on PR #${pr}.`;
-			return `${why} How do you want to proceed?`;
-		},
+		stuckReason: (stall: PullRequestStall): string =>
+			stall === "conflict"
+				? "Conflicts with its base and couldn't be resolved automatically"
+				: "Further autofixes didn't fix CI or the review comments",
 		refix: {
 			label: "Redo the fix",
-			description:
-				"Run the autofix again to resolve the conflicts and fix CI and the review comments",
+			description: "Run the autofix again",
 		},
 		takeOverStuck: {
 			label: "Take it over",
 			description:
-				"Remove the worker's label and fix the PR by hand from now on (pushing restarts the autofix too)",
+				"Remove the worker's label and fix it by hand (pushing restarts the autofix too)",
 		},
 	},
 });

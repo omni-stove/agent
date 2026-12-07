@@ -10,22 +10,21 @@ import type { RequestStatus } from "../types";
  */
 export const questionWords = dictionary({
 	ja: {
-		cardTitle: "未決の点があります",
+		cardTitle: "未決の点",
 		recommended: (label: string) => `${label}（推奨）`,
 		delegate: "任せる",
 		delegateRest: "残りは全部任せる",
-		replyOtherIdea: "※ 別の案があればスレッドに返信してください",
-		answersNotPosted:
-			"回答はそろいましたが、親 Issue に書けませんでした。送り直してください",
+		replyOtherIdea: "※ 別案はスレッドに返信",
+		answersNotPosted: "回答はそろったが、親 Issue に書けなかった。送り直して",
 		resend: "送り直す",
 		closedNote: (status: RequestStatus): string => {
 			switch (status) {
 				case "cancelled":
-					return "この依頼は取り消されました";
+					return "依頼は取り消し済み";
 				case "filed":
-					return "回答をもとに起票しました";
+					return "回答をもとに起票済み";
 				default:
-					return "回答を親 Issue に書き、計画し直しています";
+					return "回答を親 Issue に書き、計画し直し中…";
 			}
 		},
 		answered: (chosen: string, by: string, delegated: boolean) =>
@@ -65,13 +64,13 @@ export const questionWords = dictionary({
 				: `「${recorded}」と記録しました`,
 	},
 	en: {
-		cardTitle: "Some points are still open",
+		cardTitle: "Open points",
 		recommended: (label: string) => `${label} (recommended)`,
 		delegate: "Let the agent decide",
 		delegateRest: "Let the agent decide the rest",
-		replyOtherIdea: "Have another idea? Reply in this thread",
+		replyOtherIdea: "Other ideas: reply in the thread",
 		answersNotPosted:
-			"All questions are answered, but the answers couldn't be posted to the parent issue. Please resend them",
+			"All answered, but the answers couldn't be posted to the parent issue. Resend them",
 		resend: "Resend",
 		closedNote: (status: RequestStatus): string => {
 			switch (status) {

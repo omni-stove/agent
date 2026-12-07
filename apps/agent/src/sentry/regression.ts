@@ -23,7 +23,7 @@ interface SentryIssueSummary {
  *
  * @param deps `api` is the Sentry API with `SENTRY_TOKEN`.
  * @param input `project` by its slugs, `mergedAt` the first merge of the task, `now` the end of the period.
- * @returns Markdown: the two counts and how they changed, with up to three issues first seen since the merge
+ * @returns Markdown: the two counts and how they changed, then up to three issues first seen since the merge
  *   (most events first) as links. That it is too soon to compare when less than an hour has passed since the merge. When
  *   Sentry is not set up or fails, one sentence saying why the counts could not be compared. Never throws for
  *   Sentry's failures.
@@ -63,7 +63,6 @@ export async function compareErrorsSinceMerge(
 		]);
 		return render(
 			{
-				project,
 				length,
 				afterCount,
 				beforeCount,
@@ -113,7 +112,6 @@ async function countErrors(
 
 function render(
 	result: {
-		project: SentryProject;
 		length: number;
 		afterCount: number;
 		beforeCount: number;
@@ -122,11 +120,10 @@ function render(
 	locale: Locale,
 ): string {
 	const words = sentryWords(locale);
-	const { project, length, afterCount, beforeCount, newIssues } = result;
+	const { length, afterCount, beforeCount, newIssues } = result;
 	const diff = afterCount - beforeCount;
 	const comparison = words.comparison(
 		{
-			project: `${project.org}/${project.project}`,
 			length: formatLength(length, locale),
 			after: afterCount,
 			before: beforeCount,
@@ -135,7 +132,7 @@ function render(
 		beforeCount === 0 ? null : Math.round((Math.abs(diff) / beforeCount) * 100),
 	);
 	if (newIssues.length === 0) {
-		return `${comparison}\n${words.noNewIssues}`;
+		return comparison;
 	}
 	const items = newIssues.map((issue) => {
 		const title = linkText(

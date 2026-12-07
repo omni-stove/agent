@@ -65,7 +65,7 @@ export function resumeAction(decision: DecisionRecord): ResumeAction {
 }
 
 /**
- * Builds the decision the agent asks when issue-worker ended without changing anything on issue `issue`: close
+ * Builds the decision the agent asks when issue-worker ended without changing anything on an issue: close
  * the issue, or reply in the thread with what to do instead (which resumes the worker with it). There is no
  * recommendation, so the card has no 「任せる」.
  *
@@ -75,7 +75,6 @@ export function resumeAction(decision: DecisionRecord): ResumeAction {
  */
 export function noChangeDecision(
 	input: {
-		issue: number;
 		message: string;
 		resumeLabel: string;
 	},
@@ -83,7 +82,7 @@ export function noChangeDecision(
 ): NeedsDecision {
 	const words = decisionWords(locale);
 	const reason = [
-		words.noChangeReason(input.issue),
+		words.noChangeReason,
 		...(input.message === "" ? [] : ["", words.workerNote(input.message)]),
 	].join("\n");
 	return {
@@ -94,7 +93,7 @@ export function noChangeDecision(
 }
 
 /**
- * Builds the decision the agent asks when CI Gate left PR `pr` for a person: run its autofix again, or take the
+ * Builds the decision the agent asks when CI Gate left a PR for a person: run its autofix again, or take the
  * PR over by hand. A reply in the thread is commented on the PR and runs the fix again with the reply as its
  * instructions. There is no recommendation, so the card has no 「任せる」.
  *
@@ -103,7 +102,6 @@ export function noChangeDecision(
  */
 export function stuckPullRequestDecision(
 	input: {
-		pr: number;
 		stall: PullRequestStall;
 		resumeLabel: string;
 	},
@@ -111,7 +109,7 @@ export function stuckPullRequestDecision(
 ): NeedsDecision {
 	const words = decisionWords(locale);
 	return {
-		reason: words.stuckReason(input.pr, input.stall),
+		reason: words.stuckReason(input.stall),
 		options: [
 			{ id: REFIX_OPTION, ...words.refix },
 			{ id: TAKE_OVER_OPTION, ...words.takeOverStuck },

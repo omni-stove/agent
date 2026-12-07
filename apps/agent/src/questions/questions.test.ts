@@ -123,7 +123,7 @@ describe("質問カード", () => {
 			"任せる",
 			"残りは全部任せる",
 		]);
-		expect(texts(card)).toContain("※ 別の案があればスレッドに返信してください");
+		expect(texts(card)).toContain("※ 別案はスレッドに返信");
 		const ids = buttons(card).map((button) => button.id);
 		expect(new Set(ids).size).toBe(ids.length);
 	});
@@ -208,7 +208,7 @@ describe("ボタンでの回答", () => {
 		}
 		expect(buttons(second.card)).toEqual([]);
 		expect(texts(second.card)).toContain(
-			"回答を親 Issue に書き、計画し直しています",
+			"回答を親 Issue に書き、計画し直し中…",
 		);
 	});
 
@@ -511,7 +511,7 @@ describe("英語のスレッド", () => {
 	it("カードの文言とボタンを英語で出し、planner の質問と選択肢はそのまま出す", async () => {
 		const { asked } = await deskWithQuestions("en");
 		const card = questionCard(asked.request, asked.questions, "en");
-		expect(card).toMatchObject({ title: "Some points are still open" });
+		expect(card).toMatchObject({ title: "Open points" });
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"置き換える (recommended)",
 			"並べて残す",
@@ -522,7 +522,7 @@ describe("英語のスレッド", () => {
 			"Let the agent decide the rest",
 		]);
 		expect(texts(card)).toContain("❓ 既存の通知設定画面はどうしますか？");
-		expect(texts(card)).toContain("Have another idea? Reply in this thread");
+		expect(texts(card)).toContain("Other ideas: reply in the thread");
 	});
 
 	it("ボタンの ID と値は日本語のスレッドと同じ", async () => {
@@ -585,7 +585,7 @@ describe("英語のスレッド", () => {
 			throw new Error("the card was not redrawn");
 		}
 		expect(texts(failed.card)).toContain(
-			"All questions are answered, but the answers couldn't be posted to the parent issue. Please resend them",
+			"All answered, but the answers couldn't be posted to the parent issue. Resend them",
 		);
 		expect(buttons(failed.card).map((button) => button.label)).toEqual([
 			"Resend",

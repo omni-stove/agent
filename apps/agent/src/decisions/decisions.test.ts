@@ -433,9 +433,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 			"再試行する",
 			"手元で引き取る",
 		]);
-		expect(texts(card)).toContain(
-			"🤔 PR #7 の自動修正を規定回数試しましたが、直りませんでした。どう進めますか？",
-		);
+		expect(texts(card)).toContain("🤔 自動修正を規定回数試しても直らない");
 		expect(card.children).toContainEqual({
 			type: "link",
 			label: "PR #7",
@@ -478,9 +476,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 			labels: ["implementation"],
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
-		expect(texts(result.card as CardElement)).toContain(
-			"worker を再開しました",
-		);
+		expect(texts(result.card as CardElement)).toContain("worker を再開");
 	});
 
 	it("「手元で引き取る」を押すと、PR に決めたことを書き、ラベルを外したまま worker を動かさない", async () => {
@@ -505,7 +501,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 			answer: { optionId: "take-over", decidedBy: alice },
 		});
 		expect(texts(result.card as CardElement)).toContain(
-			"Issue #43 から worker のラベル implementation を外しました。手元で続けてください",
+			"Issue #43 から worker のラベル implementation を外した。続きは手元で",
 		);
 	});
 
@@ -534,7 +530,7 @@ describe("CI Gate の autofix_given_up を受ける", () => {
 		const outcome = await desk.ask(child, ciGateResult());
 		expect(outcome).toMatchObject({ kind: "rejected" });
 		expect(outcome.kind === "rejected" && outcome.reason).toMatch(
-			/^PR #7 の自動修正で直りませんでした。確かめてください: /,
+			/^PR #7 は自動修正で直らず: /,
 		);
 		expect(store.open()).toEqual([]);
 	});
@@ -665,9 +661,7 @@ describe("worker が何も変更せずに終わった Issue", () => {
 			reason: "completed",
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
-		expect(texts(result.card as CardElement)).toContain(
-			"Issue #43 を閉じました",
-		);
+		expect(texts(result.card as CardElement)).toContain("Issue #43 を閉じた");
 	});
 
 	it("自由入力の指示は Issue に書き、worker のラベルを付け直して再開する", async () => {
@@ -717,14 +711,8 @@ describe("worker が何も変更せずに終わった Issue", () => {
 
 describe("CI Gate が止めた PR", () => {
 	it.each([
-		[
-			"fix_gave_up",
-			"PR #7 の自動修正を続けても、CI かレビューの指摘が直りませんでした。",
-		],
-		[
-			"conflict",
-			"PR #7 が base とコンフリクトし、自動では解消できませんでした。",
-		],
+		["fix_gave_up", "🤔 自動修正を続けても CI かレビューの指摘が直らない"],
+		["conflict", "🤔 base とコンフリクトし、自動では解消できない"],
 	] as const)(
 		"%s なら、やり直すか引き取るかのカードを返す",
 		async (stall, why) => {
@@ -764,9 +752,7 @@ describe("CI Gate が止めた PR", () => {
 				"base とのコンフリクトがあれば解消し、CI の失敗と未解決のレビュー指摘が残っていれば直す。",
 		});
 		expect(store.find(recorded.id)?.resume).toBe("resumed");
-		expect(texts(result.card as CardElement)).toContain(
-			"自動修正をやり直させました",
-		);
+		expect(texts(result.card as CardElement)).toContain("自動修正をやり直し");
 	});
 
 	it("自由入力の指示は PR に書き、修正の依頼にも添える", async () => {
@@ -849,7 +835,7 @@ describe("CI Gate が止めた PR", () => {
 		expect(
 			texts(decisionCard(store.find(recorded.id) ?? recorded, "ja")),
 		).toContain(
-			"決めたことを GitHub に書けなかったか、自動修正をやり直させられませんでした。送り直してください",
+			"決めたことを GitHub に書けなかったか、自動修正をやり直させられなかった。送り直して",
 		);
 		const resent = await flaky.resend({ decisionId: recorded.id, user: alice });
 		expect(resent.kind).toBe("resumed");
@@ -911,7 +897,7 @@ describe("カードのボタン", () => {
 		const card = result.card as CardElement;
 		expect(buttons(card)).toEqual([]);
 		expect(texts(card)).toContain("✅ 並べて残す（<@U1>）");
-		expect(texts(card)).toContain("worker を再開しました");
+		expect(texts(card)).toContain("worker を再開");
 	});
 
 	it("PR が無ければ Issue にコメントする", async () => {
@@ -923,9 +909,7 @@ describe("カードのボタン", () => {
 			alice,
 		);
 		expect(calls[0]?.input).toMatchObject({ issue: 43 });
-		expect(texts(result.card as CardElement)).toContain(
-			"worker を再開しました",
-		);
+		expect(texts(result.card as CardElement)).toContain("worker を再開");
 	});
 
 	it("「任せる」は推奨案を選んだものとして記録する", async () => {
@@ -1146,7 +1130,7 @@ describe("answer_decision", () => {
 			context(),
 		);
 		expect(output).toEqual({
-			reply: "「両方残して、古い方は来月消す」と記録し、worker を再開しました",
+			reply: "「両方残して、古い方は来月消す」と記録し、worker を再開",
 			recorded: "両方残して、古い方は来月消す",
 			done: "relabel",
 			error: null,
@@ -1326,14 +1310,15 @@ describe("英語のスレッド", () => {
 		const { desk } = setup("en");
 		const recorded = await asked(desk);
 		const card = decisionCard(recorded, "en");
-		expect(card).toMatchObject({ title: "A decision is needed" });
+		expect(card.title).toBeUndefined();
+		expect(card.children[0]).toMatchObject({ type: "link", label: "PR #7" });
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"置き換える (recommended)",
 			"並べて残す",
 			"Let the agent decide",
 		]);
 		expect(texts(card)).toContain(`🤔 ${decision.reason}`);
-		expect(texts(card)).toContain("Have another idea? Reply in this thread");
+		expect(texts(card)).toContain("Other ideas: reply in the thread");
 		const strip = (drawn: CardElement) =>
 			buttons(drawn).map(({ id, value }) => ({ id, value }));
 		expect(strip(card)).toEqual(strip(decisionCard(recorded, "ja")));
@@ -1370,20 +1355,17 @@ describe("英語のスレッド", () => {
 		await desk.ask(child, workerResult({ needs_decision: undefined }));
 		const recorded = await asked(desk, ciGateResult());
 		expect(store.find(recorded.id)).toMatchObject({
-			reason:
-				"The autofix tried PR #7 as many times as allowed but couldn't fix it. How do you want to proceed?",
+			reason: "The autofix ran as often as allowed and couldn't fix it",
 			options: [
 				{
 					id: "retry",
 					label: "Retry",
-					description:
-						"Put the worker's label back on so the worker runs again and fixes the PR",
+					description: "Put the worker's label back so the worker fixes the PR",
 				},
 				{
 					id: "take-over",
 					label: "Take it over",
-					description:
-						"Remove the worker's label and fix the PR by hand from now on (the worker won't run)",
+					description: "Remove the worker's label and fix it by hand",
 				},
 			],
 		});
@@ -1394,7 +1376,7 @@ describe("英語のスレッド", () => {
 			"en",
 		);
 		expect(texts(result.card as CardElement)).toContain(
-			"Removed the worker label implementation from Issue #43. Please continue by hand",
+			"Removed the worker label implementation from Issue #43. Continue by hand",
 		);
 		const body = (calls[0]?.input as { body: string } | undefined)?.body;
 		expect(body).toContain(DECISION_HEADING);
@@ -1413,13 +1395,13 @@ describe("英語のスレッド", () => {
 			noChange("The screen was already there"),
 		);
 		expect(recorded.reason).toBe(
-			"#43 has no PR because the worker finished without changing anything. Close it?\n\nThe worker's explanation: The screen was already there",
+			"The worker changed nothing, so there is no PR. Close it?\n\nThe worker's explanation: The screen was already there",
 		);
 		expect(recorded.options).toEqual([
 			{
 				id: "close",
 				label: "Close the issue",
-				description: "Close the issue, as nothing is left to do",
+				description: "Nothing is left to do",
 			},
 		]);
 		const result = await press(
@@ -1434,12 +1416,9 @@ describe("英語のスレッド", () => {
 	it.each([
 		[
 			"conflict",
-			"PR #7 conflicts with its base, and the conflict couldn't be resolved automatically. How do you want to proceed?",
+			"Conflicts with its base and couldn't be resolved automatically",
 		],
-		[
-			"fix_gave_up",
-			"Further autofixes didn't fix CI or the review comments on PR #7. How do you want to proceed?",
-		],
+		["fix_gave_up", "Further autofixes didn't fix CI or the review comments"],
 	] as const)(
 		"CI Gate が止めた PR（%s）の判断を英語で記録する",
 		async (stall, reason) => {
@@ -1480,7 +1459,7 @@ describe("英語のスレッド", () => {
 		});
 		const card = decisionCard(store.find(recorded.id) ?? recorded, "en");
 		expect(texts(card)).toContain(
-			"Couldn't write the decision to GitHub or rerun the autofix. Please resend it",
+			"Couldn't write the decision to GitHub or rerun the autofix. Resend it",
 		);
 		expect(buttons(card).map((button) => button.label)).toEqual(["Resend"]);
 		const resent = await desk.resend({ decisionId: recorded.id, user: alice });
@@ -1543,10 +1522,10 @@ describe("英語のスレッド", () => {
 		const reasonOf = (outcome: { kind: string; reason?: string }) =>
 			outcome.kind === "rejected" ? outcome.reason : outcome.kind;
 		expect(reasonOf(await desk.ask(child, ciGateResult()))).toBe(
-			"The autofix couldn't fix PR #7. Check the PR: https://github.com/omni-stove/agent/pull/7",
+			"The autofix couldn't fix PR #7: https://github.com/omni-stove/agent/pull/7",
 		);
 		expect(reasonOf(await desk.askFromEvent(child, stalled()))).toBe(
-			"CI Gate stopped PR #7 without fixing it. Check the PR: https://github.com/omni-stove/agent/pull/7",
+			"CI Gate stopped PR #7 unfixed: https://github.com/omni-stove/agent/pull/7",
 		);
 		expect(
 			reasonOf(
@@ -1556,7 +1535,7 @@ describe("英語のスレッド", () => {
 				),
 			),
 		).toBe(
-			"#43 has no PR because the worker finished without changing anything. Check the issue: https://github.com/omni-stove/agent/issues/43\nThe worker's explanation: The screen was already there",
+			"#43: the worker changed nothing (no PR): https://github.com/omni-stove/agent/issues/43\nThe worker's explanation: The screen was already there",
 		);
 		expect(
 			reasonOf(
@@ -1568,7 +1547,7 @@ describe("英語のスレッド", () => {
 				),
 			),
 		).toBe(
-			"Couldn't take the decision that issue-worker asked for on #43: The decision's recommended option other isn't one of its options. Check the run: https://github.com/omni-stove/agent/actions/runs/100",
+			"Couldn't take the decision issue-worker asked for on #43 (The decision's recommended option other isn't one of its options): https://github.com/omni-stove/agent/actions/runs/100",
 		);
 
 		const { recommended: _, ...withoutRecommendation } = decision;

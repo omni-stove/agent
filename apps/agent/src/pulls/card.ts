@@ -97,8 +97,9 @@ export interface MergedPullRequestsPost {
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /**
- * Builds the card summing up what was merged into a repo in a window: the window in JST (weekly only), the gist, and
- * a link to GitHub's list of the pull requests merged in it. Posted by `postMergedPullRequests`.
+ * Builds the card summing up what was merged into a repo in a window: the count as a link to GitHub's list of the
+ * pull requests merged in it, the window in JST (weekly only), and the gist. The repo is not named, as the channel
+ * is bound to it. Posted by `postMergedPullRequests`.
  *
  * @param locale The channel's language, which the card's own words are in.
  */
@@ -111,8 +112,11 @@ export function mergedPullRequestsCard(
 	const query = `is:pr is:merged merged:${searchTime(post.since)}..${searchTime(post.until - 1000)}`;
 	const list = `https://github.com/${post.repo}/pulls?q=${encodeURIComponent(query)}`;
 	return Card({
-		title: words.mergedTitle(post.repo, post.period, post.totalCount),
 		children: [
+			CardLink({
+				label: words.mergedLink(post.period, post.totalCount),
+				url: list,
+			}),
 			...(post.period === "weekly"
 				? [
 						CardText(
@@ -124,7 +128,6 @@ export function mergedPullRequestsCard(
 					]
 				: []),
 			CardText(post.gist ?? words.noGist),
-			CardLink({ label: words.list, url: list }),
 		],
 	}) as CardElement;
 }

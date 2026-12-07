@@ -290,6 +290,6 @@ describe("hand_over_request", () => {
 		}
 		expect(handover.requestedBy).toEqual(bob);
 		const card = JSON.stringify(handoverCard(handover, "slack:C1:1.0", "ja"));
-		expect(card).toContain("<@U2> 子 Issue がすべて閉じました");
+		expect(card).toContain("✅ <@U2> 子 Issue がすべて完了");
 	});
 });

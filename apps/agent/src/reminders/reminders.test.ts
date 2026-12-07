@@ -86,7 +86,7 @@ describe("Reminders: 質問カード", () => {
 		const outcome = await reminders.remind(target, post);
 		expect(outcome.kind).toBe("sent");
 		expect(posted).toEqual([
-			`<@U1> 未回答の質問が 2 件あります。[質問カード](${CARD_URL})のボタンか、このスレッドへの返信で答えてください`,
+			`<@U1> 未回答の質問 2 件: [質問カード](${CARD_URL})`,
 		]);
 		expect(
 			run("SELECT reminders_sent FROM questions ORDER BY position").map(
@@ -140,7 +140,7 @@ describe("Reminders: 質問カード", () => {
 			user: alice,
 		});
 		await reminders.remind(target, post);
-		expect(posted[0]).toContain("未回答の質問が 1 件あります");
+		expect(posted[0]).toContain("未回答の質問 1 件");
 	});
 
 	it("回答した後に起きた予約は何も送らない", async () => {
@@ -198,7 +198,7 @@ describe("Reminders: 質問カード", () => {
 		await reminders.remind(next, async (markdown) => {
 			posted.push(markdown);
 		});
-		expect(posted[0]).toContain("未回答の質問が 2 件あります");
+		expect(posted[0]).toContain("未回答の質問 2 件");
 		expect(
 			run(
 				"SELECT question_id, reminders_sent FROM questions ORDER BY position",
@@ -302,7 +302,7 @@ describe("Reminders: needs_decision のカード", () => {
 		]);
 		expect((await reminders.remind(target, post)).kind).toBe("sent");
 		expect(posted).toEqual([
-			`<@U1> omni-stove/agent#51 の作業が判断を待って止まっています（未回答の判断 2 件）。[判断のカード](${CARD_URL})で選んでください`,
+			`<@U1> omni-stove/agent#51 が判断待ちで停止（未回答 2 件）: [判断のカード](${CARD_URL})`,
 		]);
 		expect(decisions.find(7)?.remindersSent).toBe(1);
 		expect(decisions.find(8)?.remindersSent).toBe(0);
@@ -322,7 +322,7 @@ describe("Reminders: needs_decision のカード", () => {
 			decision({ prNumber: null }),
 		]);
 		await reminders.remind(target, post);
-		expect(posted[0]).toContain("omni-stove/agent#43 の作業");
+		expect(posted[0]).toContain("omni-stove/agent#43 が判断待ち");
 	});
 
 	it("回答済みなら何も送らない", async () => {
@@ -381,22 +381,22 @@ describe("Reminders: 英語のスレッド", () => {
 		const { reminders, target, posted, post } = await questionSetup("en");
 		await reminders.remind(target, post);
 		expect(posted).toEqual([
-			`<@U1> 2 questions are still unanswered. Answer with the buttons on the [question card](${CARD_URL}) or by replying in this thread.`,
+			`<@U1> 2 unanswered questions: [question card](${CARD_URL})`,
 		]);
 	});
 
-	it("判断のカードのリマインダーを、判断の数に合わせた英語で送る", async () => {
+	it("判断のカードのリマインダーを、未回答の判断の数を添えて英語で送る", async () => {
 		const one = decisionSetup([decision()], "en");
 		await one.reminders.remind({ kind: "decision", decisionId: 7 }, one.post);
 		expect(one.posted).toEqual([
-			`<@U1> Work on omni-stove/agent#51 is on hold until a decision is made (1 decision unanswered). Choose on the [decision card](${CARD_URL}).`,
+			`<@U1> omni-stove/agent#51 is on hold for a decision (1 unanswered): [decision card](${CARD_URL})`,
 		]);
 		const two = decisionSetup(
 			[decision(), decision({ id: 8, runId: "124" })],
 			"en",
 		);
 		await two.reminders.remind({ kind: "decision", decisionId: 7 }, two.post);
-		expect(two.posted[0]).toContain("(2 decisions unanswered)");
+		expect(two.posted[0]).toContain("(2 unanswered)");
 	});
 });
 
@@ -498,8 +498,8 @@ describe("Reminders: 停止・延期", () => {
 		expect(outcome.kind).toBe("sent");
 		expect(posted).toEqual([
 			[
-				`<@U1> 未回答の質問が 2 件あります。[質問カード](${CARD_URL})のボタンか、このスレッドへの返信で答えてください`,
-				`<@U1> omni-stove/agent#51 の作業が判断を待って止まっています（未回答の判断 1 件）。[判断のカード](${CARD_URL})で選んでください`,
+				`<@U1> 未回答の質問 2 件: [質問カード](${CARD_URL})`,
+				`<@U1> omni-stove/agent#51 が判断待ちで停止（未回答 1 件）: [判断のカード](${CARD_URL})`,
 			].join("\n"),
 		]);
 		expect(sentCounts()).toEqual([1, 1]);
@@ -544,7 +544,7 @@ describe("Reminders: 停止・延期", () => {
 		expect(outcome.kind).toBe("sent");
 		expect(posted).toHaveLength(1);
 		expect(posted[0]).not.toContain("未回答の質問");
-		expect(posted[0]).toContain("判断を待って止まっています");
+		expect(posted[0]).toContain("判断待ちで停止");
 	});
 
 	it("延期を止め直したり解除したりすると、前の延期の予約は何も送らない", async () => {
@@ -612,7 +612,7 @@ describe("Reminders: 依頼の引き継ぎ", () => {
 			requestedBy: bob,
 		});
 		await reminders.remind(target, post);
-		expect(posted[0]).toMatch(/^<@U2> 未回答の質問が 2 件あります/);
+		expect(posted[0]).toMatch(/^<@U2> 未回答の質問 2 件/);
 	});
 });
 
@@ -688,9 +688,9 @@ describe("Reminders: 依頼者の不在", () => {
 		expect(scheduled).toHaveLength(1);
 		expect(posted).toHaveLength(1);
 		const [sent] = posted;
-		expect(sent).toMatch(/^<@U1> 未回答の質問が 2 件あります。/);
+		expect(sent).toMatch(/^<@U1> 未回答の質問 2 件: /);
 		expect(sent).toMatch(
-			/\n.*まで不在のようです。引き継ぐなら『@誰々 に引き継いで』と返信してください$/,
+			/\n.*まで不在らしい。引き継ぐなら『@誰々 に引き継いで』と返信$/,
 		);
 	});
 
@@ -702,7 +702,7 @@ describe("Reminders: 依頼者の不在", () => {
 		await reminders.remind(target, post);
 		await reminders.remind(target, post);
 		expect(posted).toEqual([
-			`<@U1> 2 questions are still unanswered. Answer with the buttons on the [question card](${CARD_URL}) or by replying in this thread.\nThey seem to be away until Thu, Dec 3, 2026. To hand this over, reply "hand it over to @name".`,
+			`<@U1> 2 unanswered questions: [question card](${CARD_URL})\nAway until Thu, Dec 3, 2026. To hand this over, reply "hand it over to @name"`,
 		]);
 	});
 

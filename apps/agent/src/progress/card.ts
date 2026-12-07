@@ -59,7 +59,6 @@ export function handoverCard(
 							parent,
 						);
 		return Card({
-			title: words.completedTitle,
 			children: [CardText(text)],
 		}) as CardElement;
 	}
@@ -69,13 +68,11 @@ export function handoverCard(
 			: words.childrenClosedButManual(to, manual);
 	if (handover.status === "closing") {
 		return Card({
-			title: words.implementedTitle,
 			children: [CardText(lead), CardText(words.closingIssues)],
 		}) as CardElement;
 	}
 	const payload: HandoverActionPayload = { handover: handover.id };
 	return Card({
-		title: words.implementedTitle,
 		children: [
 			CardText(lead),
 			Actions([

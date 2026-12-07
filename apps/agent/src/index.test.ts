@@ -990,7 +990,7 @@ describe("Slack のスレッドから起票まで", () => {
 		);
 		expect(replanned[2]?.body).toEqual({ labels: ["planning"] });
 		expect(cardTexts(currentCard(t.slack.outbound).card)).toContain(
-			"回答を親 Issue に書き、計画し直しています",
+			"回答を親 Issue に書き、計画し直し中…",
 		);
 		expect(t.request()?.status).toBe("planning");
 
@@ -998,10 +998,9 @@ describe("Slack のスレッドから起票まで", () => {
 		expect(done.status).toBe(200);
 		const summary = texts(t.slack.outbound).at(-1);
 		expect(summary).toContain(
-			"**通知設定を新しい画面にする**\n新しい通知設定画面を作り、本番で確かめます。\n",
+			`[#12](${PARENT_URL}) **通知設定を新しい画面にする**\n新しい通知設定画面を作り、本番で確かめます。\n`,
 		);
 		expect(summary).not.toContain("完了条件");
-		expect(summary).toContain(`親 Issue: [#12](${PARENT_URL})`);
 		expect(summary).toContain(
 			"• [#13](https://github.com/acme/app/issues/13) 新しい通知設定画面を作る",
 		);
@@ -1045,7 +1044,7 @@ describe("Slack のスレッドから起票まで", () => {
 		const res = await t.planner(withQuestions);
 		expect(res.status).toBe(200);
 		expect(texts(t.slack.outbound).at(-1)).toContain(
-			"全部任されているので推奨案で答えました",
+			"任されたので推奨案で回答",
 		);
 		const { card, messageId } = currentCard(t.slack.outbound);
 		// Every question is answered already, so the card gets no reminders.
@@ -1056,7 +1055,7 @@ describe("Slack のスレッドから起票まで", () => {
 			expect.arrayContaining([
 				`✅ 置き換える（<@${ALICE}>・agent に任せた）`,
 				`✅ Slack（<@${ALICE}>・agent に任せた）`,
-				"回答を親 Issue に書き、計画し直しています",
+				"回答を親 Issue に書き、計画し直し中…",
 			]),
 		);
 		const comment = t
@@ -1130,7 +1129,7 @@ describe("Slack のスレッドから起票まで", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(texts(t.slack.outbound).at(-1)).toContain(
-			"planner の質問を受け取れませんでした",
+			"planner の質問を受け取れず",
 		);
 		expect(t.slack.outbound.some((entry) => isCard(entry.message))).toBe(false);
 		expect(t.request()?.status).toBe("planning");
@@ -1150,7 +1149,9 @@ describe("Slack のスレッドから起票まで", () => {
 			result: null,
 			error: "timeout",
 		});
-		expect(texts(t.slack.outbound).at(-1)).toContain("理由: timeout");
+		expect(texts(t.slack.outbound).at(-1)).toContain(
+			"の計画を立てられず（timeout）",
+		);
 		expect(t.request()?.status).toBe("planning");
 	});
 });
@@ -1812,7 +1813,7 @@ describe("起票から完了の受け渡しまで", () => {
 		);
 		await t.slack.settled();
 		expect(cardTexts(currentCard(t.slack.outbound).card).join("\n")).toContain(
-			`を閉じました（<@${ALICE}>）`,
+			`を閉じた（<@${ALICE}>）`,
 		);
 		expect(t.github.issues.get("acme/app#14")?.state).toBe("closed");
 		expect(t.github.issues.get("acme/app#12")?.state).toBe("closed");
@@ -1880,7 +1881,7 @@ describe("起票から完了の受け渡しまで", () => {
 		}
 		const told = texts(t.slack.outbound).slice(t.posted);
 		expect(told).toHaveLength(1);
-		expect(told[0]).toContain("実装（issue-worker）が止まりました");
+		expect(told[0]).toContain("の実装が停止（step が失敗）");
 		expect(told[0]).toContain("https://github.com/acme/app/actions/runs/501");
 		expect(t.runStatuses()).toEqual(["finished"]);
 	});
@@ -1951,7 +1952,7 @@ describe("起票から完了の受け渡しまで", () => {
 		});
 		const decided = cardTexts(currentCard(t.slack.outbound).card);
 		expect(decided).toContain(`✅ 置き換える（<@${ALICE}>）`);
-		expect(decided).toContain("worker を再開しました");
+		expect(decided).toContain("worker を再開");
 		expect(await remind()).toEqual({ kind: "skipped", reason: "answered" });
 	});
 
@@ -2044,7 +2045,7 @@ describe("起票から完了の受け渡しまで", () => {
 		]);
 		expect(t.github.issues.get("acme/app#13")?.state).toBe("closed");
 		expect(cardTexts(currentCard(t.slack.outbound).card)).toContain(
-			"Issue #13 を閉じました",
+			"Issue #13 を閉じた",
 		);
 	});
 

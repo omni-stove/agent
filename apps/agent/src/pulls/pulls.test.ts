@@ -501,13 +501,11 @@ describe("postMergedPullRequests", () => {
 		expect(posted.map(([c]) => c.channelId)).toEqual(["C1", "C2"]);
 		expect(messages.asked).toEqual(["- PR 2\n- 通知設定をまとめる"]);
 		const card = posted[0]?.[1] as CardElement;
-		expect(JSON.stringify(card)).toContain(
-			`${repo} の前回からの merge（2 件）`,
-		);
+		expect(card.title).toBeUndefined();
 		expect(texts(card).split("\n")).toEqual(["• 通知の設定を1か所にまとめた"]);
-		expect(card.children.at(-1)).toEqual({
+		expect(card.children[0]).toEqual({
 			type: "link",
-			label: "一覧",
+			label: "前回からの merge（2 件）",
 			url: `https://github.com/${repo}/pulls?q=${encodeURIComponent("is:pr is:merged merged:2026-11-30T23:00:00Z..2026-12-01T22:59:59Z")}`,
 		});
 		expect(
@@ -613,7 +611,7 @@ describe("postMergedPullRequests", () => {
 		expect(posted).toEqual(["C3"]);
 	});
 
-	it("週次は今週の merge と見出しを付け、期間も出す", () => {
+	it("週次は今週の merge の件数をリンクにし、期間も出す", () => {
 		const card = mergedPullRequestsCard(
 			{
 				...window,
@@ -624,28 +622,29 @@ describe("postMergedPullRequests", () => {
 			},
 			"ja",
 		);
-		expect(JSON.stringify(card)).toContain(`${repo} の今週の merge（45 件）`);
+		expect(card.children[0]).toMatchObject({ label: "今週の merge（45 件）" });
 		expect(texts(card)).toContain("12/1（火）8:00 〜 12/2（水）8:00");
 	});
 
-	it("英語のチャンネルには英語の見出し・期間・リンクで出す", () => {
+	it("英語のチャンネルには英語のリンク・期間で出す", () => {
 		const weekly = mergedPullRequestsCard(
 			{ ...window, period: "weekly", repo, totalCount: 45, gist: null },
 			"en",
 		);
-		expect(weekly.title).toBe(`${repo}: 45 pull requests merged this week`);
+		expect(weekly.children[0]).toMatchObject({
+			label: "45 pull requests merged this week",
+		});
 		expect(texts(weekly).split("\n")).toEqual([
 			"Tue, Dec 1, 8:00 JST – Wed, Dec 2, 8:00 JST",
 			"Could not summarize what changed",
 		]);
-		expect(weekly.children.at(-1)).toMatchObject({ label: "List" });
 		const daily = mergedPullRequestsCard(
 			{ ...window, repo, totalCount: 1, gist: "• Fixed it" },
 			"en",
 		);
-		expect(daily.title).toBe(
-			`${repo}: 1 pull request merged since the last post`,
-		);
+		expect(daily.children[0]).toMatchObject({
+			label: "1 pull request merged since the last post",
+		});
 	});
 
 	it("言語の違うチャンネルには、同じ repo でもそれぞれの言語で要約を作らせる", async () => {
@@ -683,10 +682,12 @@ describe("postMergedPullRequests", () => {
 		expect(
 			calls.filter((call) => call.method === "listMergedPullRequests"),
 		).toHaveLength(1);
-		expect(posted.map((card) => card.title)).toEqual([
-			`${repo} の前回からの merge（1 件）`,
-			`${repo}: 1 pull request merged since the last post`,
-			`${repo}: 1 pull request merged since the last post`,
+		expect(
+			posted.map((card) => (card.children[0] as { label: string }).label),
+		).toEqual([
+			"前回からの merge（1 件）",
+			"1 pull request merged since the last post",
+			"1 pull request merged since the last post",
 		]);
 	});
 });

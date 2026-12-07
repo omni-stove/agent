@@ -53,13 +53,12 @@ export const pullsWords = dictionary({
 		} satisfies Record<PullRequestCondition, string>,
 		noOpen: (repo: string) => `${repo} に open な PR はありません`,
 		omitted: (count: number) => `ほか ${count} 件は更新が古いため省きました`,
-		mergedTitle: (repo: string, period: "daily" | "weekly", count: number) =>
-			`${repo} の${period === "weekly" ? "今週の merge" : "前回からの merge"}（${count} 件）`,
+		mergedLink: (period: "daily" | "weekly", count: number) =>
+			`${period === "weekly" ? "今週の merge" : "前回からの merge"}（${count} 件）`,
 		moment: (at: JstMoment) =>
 			`${at.month}/${at.day}（${JA_WEEKDAYS[at.weekday]}）${at.hour}:${at.minutes}`,
 		range: (from: string, to: string) => `${from} 〜 ${to}`,
 		noGist: "内容の要約は作れませんでした",
-		list: "一覧",
 		autofixFailed: (pull: string) => `自動修正できず: ${pull}`,
 		refix: "修正をやり直す",
 		refixTitled: (title: string) => `修正をやり直す: ${title}`,
@@ -102,13 +101,12 @@ export const pullsWords = dictionary({
 		noOpen: (repo: string) => `${repo} has no open pull requests`,
 		omitted: (count: number) =>
 			`${count === 1 ? "1 more was" : `${count} more were`} left out as not recently updated`,
-		mergedTitle: (repo: string, period: "daily" | "weekly", count: number) =>
-			`${repo}: ${enPulls(count)} merged ${period === "weekly" ? "this week" : "since the last post"}`,
+		mergedLink: (period: "daily" | "weekly", count: number) =>
+			`${enPulls(count)} merged ${period === "weekly" ? "this week" : "since the last post"}`,
 		moment: (at: JstMoment) =>
 			`${EN_WEEKDAYS[at.weekday]}, ${EN_MONTHS[at.month - 1]} ${at.day}, ${at.hour}:${at.minutes} JST`,
 		range: (from: string, to: string) => `${from} – ${to}`,
 		noGist: "Could not summarize what changed",
-		list: "List",
 		autofixFailed: (pull: string) => `Autofix failed: ${pull}`,
 		refix: "Redo the fix",
 		refixTitled: (title: string) => `Redo the fix: ${title}`,

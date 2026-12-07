@@ -11,13 +11,13 @@ const MAX_POINTS = 3;
 const BULLET = "• ";
 
 function instructions(locale: Locale): string {
-	return `Summarize, from the titles of merged pull requests, only the biggest changes that people using the product would notice. Do not try to cover everything: leave out small fixes, refactoring, and changes only developers would see. Say what users can now do or what now works differently; do not enumerate features (for example, do not write "search hotels, shops, the web and past posts"). Leave out pull request numbers, authors, and every name the implementation uses: functions, files, environment variables, tool names, internal components such as the planner, and the README. Use only what the titles say.
+	return `Summarize, from the titles of merged pull requests, only the biggest changes that people using the product would notice. Do not try to cover everything: leave out small fixes, refactoring, and changes only developers would see. Say what changed for users; do not enumerate features (for example, do not write "search hotels, shops, the web and past posts"). Leave out pull request numbers, authors, and every name the implementation uses: functions, files, environment variables, tool names, internal components such as the planner, and the README. Use only what the titles say.
 
-Write at most ${MAX_POINTS} points in ${LANGUAGES[locale]}, each one short sentence (about 40 characters in Japanese, about 15 words in English), one per line, each starting with "${BULLET}". Plain text, no Markdown. Reply with the points alone, without a preface.`;
+Write at most ${MAX_POINTS} points in ${LANGUAGES[locale]}, each a terse phrase rather than a sentence (about 25 characters in Japanese, about 8 words in English), one per line, each starting with "${BULLET}". In Japanese, end each with a noun or a plain verb, never with a polite or roundabout ending such as 「〜ようになります」「〜できるようになりました」「〜します」; write 「予約の取り消しに対応」, not 「予約を取り消せるようになります」. In English, write a headline such as "Bookings can be cancelled", not "You will now be able to cancel bookings". Plain text, no Markdown. Reply with the points alone, without a preface.`;
 }
 
 /**
- * Asks the conversation model to sum up, in at most three short lines of 「• 」, the main changes users would notice
+ * Asks the conversation model to sum up, in at most three terse lines of 「• 」, the main changes users would notice
  * in the pull requests in `pulls`, from their titles. Used by `postMergedPullRequests` for the card of merged pull
  * requests, in place of listing them.
  *

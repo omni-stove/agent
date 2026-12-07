@@ -53,14 +53,14 @@ export function failureOf(
 }
 
 const JA_WORKFLOWS: Record<ProgressWorkflow, string> = {
-	planner: "計画（planner）",
-	"issue-worker": "実装（issue-worker）",
+	planner: "計画",
+	"issue-worker": "実装",
 	"ci-gate": " CI Gate ",
 };
 
 const EN_WORKFLOWS: Record<ProgressWorkflow, string> = {
-	planner: "planning (planner)",
-	"issue-worker": "implementation (issue-worker)",
+	planner: "planning",
+	"issue-worker": "implementation",
 	"ci-gate": "CI Gate",
 };
 
@@ -74,42 +74,35 @@ const EN_WORKFLOWS: Record<ProgressWorkflow, string> = {
  */
 export const progressWords = dictionary({
 	ja: {
-		pullRequest: (issue: string, pr: string) =>
-			`${issue} の PR を作りました: ${pr}`,
-		merged: (issue: string, pr: string) =>
-			`${issue} の PR ${pr} を merge しました。`,
-		failed: (issue: string, workflow: ProgressWorkflow) =>
-			`${issue} の${JA_WORKFLOWS[workflow]}が止まりました。`,
-		reason: (reason: string) => `理由: ${reason}`,
+		pullRequest: (issue: string, pr: string) => `${issue} の PR を作成: ${pr}`,
+		merged: (issue: string, pr: string) => `${issue} の PR ${pr} を merge`,
+		failed: (issue: string, workflow: ProgressWorkflow, reason: string) =>
+			`${issue} の${JA_WORKFLOWS[workflow]}が停止（${reason}）`,
 		runLog: "実行の記録",
 		notStarted: (issue: string, workflow: RunWorkflow, minutes: number) =>
-			`${issue} の${JA_WORKFLOWS[workflow]}が${minutes}分たっても起動しません。Actions が有効か、workflow が置かれているかを確かめてください（ラベルを付け直すともう一度待ちます）`,
+			`${issue} の${JA_WORKFLOWS[workflow]}（${workflow}）が${minutes}分たっても起動しない。Actions の有効化と workflow の配置を確認（ラベルを付け直すと再度待つ）`,
 		parentClosed: (manual: string, parent: string) =>
-			`manual Issue ${manual} が GitHub で閉じられたので、親 Issue ${parent} を閉じました。`,
+			`manual Issue ${manual} が閉じたので親 Issue ${parent} も閉じた`,
 		failures: {
-			failure: "失敗した step があります",
-			cancelled: "run が取り消されました",
-			timed_out: "run が時間切れで止まりました",
-			startup_failure:
-				"run を始められませんでした。workflow の設定を確かめてください",
-			action_required:
-				"run を動かすには承認が要ります。実行の記録から承認してください",
-			ci_failed: "レビューか CI が通りませんでした。PR を確かめてください",
+			failure: "step が失敗",
+			cancelled: "run が取り消された",
+			timed_out: "時間切れ",
+			startup_failure: "run を開始できず。workflow の設定を確認",
+			action_required: "承認待ち。実行の記録から承認",
+			ci_failed: "レビューか CI が不合格",
 		} satisfies Record<RunFailure, string>,
 		completeButton: "完了にする",
-		completedTitle: "依頼が完了しました",
 		parentClosedDone: (to: string, parent: string) =>
-			`✅ ${to}親 Issue ${parent} が閉じ、この依頼は完了しました`,
+			`✅ ${to}親 Issue ${parent} が閉じ、依頼完了`,
 		completedParent: (by: string, parent: string) =>
-			`✅ ${parent} を閉じました（${by}）`,
+			`✅ ${parent} を閉じた（${by}）`,
 		completedManualAndParent: (by: string, manual: string, parent: string) =>
-			`✅ ${manual} と ${parent} を閉じました（${by}）`,
-		implementedTitle: "実装が終わりました",
+			`✅ ${manual} と ${parent} を閉じた（${by}）`,
 		childrenClosed: (to: string, parent: string) =>
-			`${to}子 Issue がすべて閉じました。「完了にする」を押すと親 Issue ${parent} を閉じます`,
+			`✅ ${to}子 Issue がすべて完了。「完了にする」で親 Issue ${parent} を閉じる`,
 		childrenClosedButManual: (to: string, manual: string) =>
-			`${to}manual 以外の子 Issue がすべて閉じました。残りは手作業です: ${manual}\n終わったら「完了にする」を押してください`,
-		closingIssues: "Issue を閉じています…",
+			`${to}manual 以外の子 Issue がすべて完了。残りの手作業: ${manual}\n終わったら「完了にする」`,
+		closingIssues: "Issue を閉じている…",
 		unregistered:
 			"登録されていないため完了にできません。スレッドで agent に GitHub のユーザー名を伝えて連携してください",
 		beingCompleted: "ほかの人が完了にしているところです",
@@ -124,37 +117,33 @@ export const progressWords = dictionary({
 		pullRequest: (issue: string, pr: string) =>
 			`Opened a pull request for ${issue}: ${pr}`,
 		merged: (issue: string, pr: string) =>
-			`Merged pull request ${pr} for ${issue}.`,
-		failed: (issue: string, workflow: ProgressWorkflow) =>
-			`The ${EN_WORKFLOWS[workflow]} run for ${issue} stopped.`,
-		reason: (reason: string) => `Reason: ${reason}`,
+			`Merged pull request ${pr} for ${issue}`,
+		failed: (issue: string, workflow: ProgressWorkflow, reason: string) =>
+			`The ${EN_WORKFLOWS[workflow]} of ${issue} stopped (${reason})`,
 		runLog: "Run log",
 		notStarted: (issue: string, workflow: RunWorkflow, minutes: number) =>
-			`The ${EN_WORKFLOWS[workflow]} for ${issue} has not started ${minutes === 1 ? "a minute" : `${minutes} minutes`} after the label. Check that Actions is enabled and the workflow is in the repo (labeling again waits once more)`,
+			`The ${EN_WORKFLOWS[workflow]} (${workflow}) for ${issue} has not started ${minutes === 1 ? "a minute" : `${minutes} minutes`} after the label. Check that Actions is enabled and the workflow is in the repo (labeling again waits once more)`,
 		parentClosed: (manual: string, parent: string) =>
-			`Manual issue ${manual} was closed on GitHub, so parent issue ${parent} was closed.`,
+			`Manual issue ${manual} closed, so parent issue ${parent} was closed too`,
 		failures: {
-			failure: "A step failed",
-			cancelled: "The run was cancelled",
-			timed_out: "The run timed out",
-			startup_failure: "The run could not start. Check the workflow's settings",
-			action_required:
-				"The run needs approval to go on. Approve it from the run log",
-			ci_failed: "The review or CI did not pass. Check the pull request",
+			failure: "a step failed",
+			cancelled: "the run was cancelled",
+			timed_out: "timed out",
+			startup_failure: "the run could not start; check the workflow's settings",
+			action_required: "awaiting approval; approve it from the run log",
+			ci_failed: "the review or CI did not pass",
 		},
 		completeButton: "Mark as done",
-		completedTitle: "Request done",
 		parentClosedDone: (to: string, parent: string) =>
-			`✅ ${to}Parent issue ${parent} closed, so this request is done`,
+			`✅ ${to}Parent issue ${parent} closed; request done`,
 		completedParent: (by: string, parent: string) =>
 			`✅ Closed ${parent} (${by})`,
 		completedManualAndParent: (by: string, manual: string, parent: string) =>
 			`✅ Closed ${manual} and ${parent} (${by})`,
-		implementedTitle: "Implementation finished",
 		childrenClosed: (to: string, parent: string) =>
-			`${to}All child issues are closed. Press "Mark as done" to close parent issue ${parent}`,
+			`✅ ${to}All child issues done. "Mark as done" closes parent issue ${parent}`,
 		childrenClosedButManual: (to: string, manual: string) =>
-			`${to}All child issues but the manual one are closed. The rest is manual work: ${manual}\nWhen you are done, press "Mark as done"`,
+			`${to}All child issues but the manual one done. Manual work left: ${manual}\nThen press "Mark as done"`,
 		closingIssues: "Closing the issues…",
 		unregistered:
 			"You are not registered, so you cannot mark this as done. Tell the agent your GitHub username in the thread to link it",
@@ -222,10 +211,15 @@ export function failedMessage(
 	const { repo, pr } = input;
 	const words = progressWords(locale);
 	return [
-		words.failed(issueLink(repo, input.issue), input.workflow),
-		words.reason(words.failures[input.failure]),
-		...(pr === undefined ? [] : [`PR: ${pullLink(repo, pr)}`]),
-		`[${words.runLog}](${input.runUrl})`,
+		words.failed(
+			issueLink(repo, input.issue),
+			input.workflow,
+			words.failures[input.failure],
+		),
+		[
+			...(pr === undefined ? [] : [`PR ${pullLink(repo, pr)}`]),
+			`[${words.runLog}](${input.runUrl})`,
+		].join(" · "),
 	].join("\n");
 }
 
