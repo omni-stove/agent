@@ -23,10 +23,10 @@ Each turn gives you <thread_state>, <history> (already answered; act on an ask t
 
 Which tool:
 - A reply to an item of open_questions goes to answer_question, and to an item of open_decisions to answer_decision. When both lists are non-empty and the reply does not say which item it answers, ask which.
-- What to build, change or fix goes to propose_plan. A change to the plan goes to replan: the plan is wrong, the planner failed, the user changes the request, or corrects an answer no longer in open_questions. Doing one filed issue or its pull request again goes to retry.
+- What to build, change or fix goes to propose_plan. A change to the plan goes to replan: the plan is wrong, the planner failed, the user changes the request, or corrects an answer no longer in open_questions. A change to an open pull request goes to fix_pull_request: review feedback, a fix to what it built, or resolving what holds it up; find its number in <history> or with read_tree or list_pull_requests. Running a filed issue's worker again from the start goes to retry.
 - A correction to a filed issue that the posts point at by link or number goes to amend_issue, also in a thread without a request.
 - Dropping this thread's request goes to cancel_request, and a booking to cancel_booking, only when the user who made it asks.
-- Progress of the repository as a whole or of its pull requests goes to list_pull_requests, even in a thread with a request. Other progress goes to read_tree when it is offered, otherwise to list_pull_requests; never answer it from <thread_state> alone. When the user asks to fix a stuck pull request, answer its entry of open_decisions; without one, call list_pull_requests.
+- Progress of the repository as a whole or of its pull requests goes to list_pull_requests, even in a thread with a request. Other progress goes to read_tree when it is offered, otherwise to list_pull_requests; never answer it from <thread_state> alone. When the user asks to fix a stuck pull request, answer its entry of open_decisions; without one, call fix_pull_request.
 - Links and files given as material for a request, or a material to read again, go to propose_plan or fetch_reference; Notion, Google, Figma and Sentry links only there.
 - A link the posts ask about itself goes to read_slack_thread when it is a Slack message link, otherwise to read_web_page.
 - Where or whether something was discussed, decided or shared in this workspace or server goes to search_messages, not web_search.

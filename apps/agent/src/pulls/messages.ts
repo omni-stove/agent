@@ -78,6 +78,14 @@ export const pullsWords = dictionary({
 			`${pull} はもう修正をやり直しています。終わるまで待ってください`,
 		notStuck: (pull: string, condition: string) =>
 			`${pull} は今は止まっていません（${condition}）`,
+		fixOtherRepo: (pull: string, repo: string) =>
+			`${pull} はこのチャンネルの repo（${repo}）の PR ではないため、直せません`,
+		fixRunning: (pull: string, workflow: string, url: string) =>
+			`${pull} では ${workflow} が実行中です（${url}）。終わってから頼んでください`,
+		fixAwaitingStart: (pull: string, workflow: string) =>
+			`${pull} は ${workflow} の起動を待っています。終わってから頼んでください`,
+		fixStarted: (pull: string, url: string) =>
+			`🔄 ${pull} を指示どおりに直します: ${url}`,
 	},
 	en: {
 		conditions: {
@@ -119,5 +127,13 @@ export const pullsWords = dictionary({
 			`${pull} is already redoing its fix. Wait until it finishes`,
 		notStuck: (pull: string, condition: string) =>
 			`${pull} is not stuck now (${condition})`,
+		fixOtherRepo: (pull: string, repo: string) =>
+			`${pull} is not a pull request of this channel's repo (${repo}), so it cannot be fixed`,
+		fixRunning: (pull: string, workflow: string, url: string) =>
+			`${workflow} is running on ${pull} (${url}). Ask again once it finishes`,
+		fixAwaitingStart: (pull: string, workflow: string) =>
+			`${pull} is waiting for ${workflow} to start. Ask again once it finishes`,
+		fixStarted: (pull: string, url: string) =>
+			`🔄 Fixing ${pull} as asked: ${url}`,
 	},
 });

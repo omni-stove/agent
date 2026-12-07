@@ -84,6 +84,7 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
+import { fixPullRequestTool } from "./tools/fix-pull-request";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
@@ -153,6 +154,7 @@ export type ConversationToolName =
 	| "propose_plan"
 	| "amend_issue"
 	| "list_pull_requests"
+	| "fix_pull_request"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
@@ -235,6 +237,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"propose_plan",
 	"amend_issue",
 	"list_pull_requests",
+	"fix_pull_request",
 	"answer_question",
 	"answer_decision",
 	"unregister_user",
@@ -559,7 +562,7 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
- * tools that file a request, correct a filed issue, list the channel's open pull requests, record an answer, re-plan,
+ * tools that file a request, correct a filed issue, list the channel's open pull requests or have one changed, record an answer, re-plan,
  * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
  * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
@@ -570,7 +573,7 @@ export interface ConversationDeps {
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, the tools on the
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `list_pull_requests` and `fix_pull_request` need the channel to be bound, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
@@ -693,6 +696,14 @@ export class Conversation {
 				listPullRequestsTool({
 					github: deps.github,
 					users: deps.users,
+					repo: bound.repo,
+				}),
+			);
+			offer(
+				fixPullRequestTool({
+					github: deps.github,
+					users: deps.users,
+					runs: deps.runs,
 					repo: bound.repo,
 				}),
 			);

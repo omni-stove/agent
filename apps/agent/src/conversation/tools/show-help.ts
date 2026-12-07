@@ -45,6 +45,7 @@ export const HELP_ENTRIES = {
 	remove_reference: { sameLineAs: "fetch_reference" },
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
+	fix_pull_request: { section: "dev" },
 	amend_issue: { section: "dev" },
 	retry: { section: "dev" },
 	pause_reminders: { section: "dev" },

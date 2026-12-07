@@ -774,6 +774,7 @@ describe("Conversation: 依頼", () => {
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
 			"list_pull_requests",
+			"fix_pull_request",
 			"amend_issue",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
