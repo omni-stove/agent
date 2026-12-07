@@ -17,7 +17,7 @@ function plural(count: number, one: string, many: string): string {
  * (negative) errors there were, and `rate` as the change's percentage or `null` when there were none before.
  *
  * @example
- *   sentryWords(locale).noNewIssues;
+ *   sentryWords(locale).newIssuesHeading;
  */
 export const sentryWords = dictionary({
 	ja: {
