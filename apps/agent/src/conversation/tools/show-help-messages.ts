@@ -47,6 +47,8 @@ export const helpWords = dictionary<HelpWords>({
 			read_tree: "依頼の進み具合を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
+			fix_pull_request:
+				"open な PR を指示どおりに直す（「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
 			amend_issue: "起票済みの Issue の誤りを直す（「#43 の前提が違う」）",
 			retry: "Issue の worker をやり直す",
 			pause_reminders:
@@ -117,6 +119,8 @@ export const helpWords = dictionary<HelpWords>({
 			read_tree: 'Tell how a request is going ("Where are we now?")',
 			list_pull_requests:
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
+			fix_pull_request:
+				'Change an open pull request as you ask ("Right-align the button in #120", "Resolve the conflicts of this PR")',
 			amend_issue:
 				'Fix a mistake in a filed issue ("The premise of #43 is wrong")',
 			retry: "Rerun the worker on an issue",

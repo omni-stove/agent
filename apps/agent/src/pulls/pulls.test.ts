@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatChannel } from "../channels/resolver";
 import type { MessagesClient } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
+import { fixPullRequestTool } from "../conversation/tools/fix-pull-request";
 import { listPullRequestsTool } from "../conversation/tools/list-pull-requests";
-import { refixRequest } from "../decisions/github-asks";
+import { pullFixRequest, refixRequest } from "../decisions/github-asks";
 import { readBotComment } from "../github-events/bot-comments";
 import type { Locale } from "../i18n/locale";
 import type { QuestionActionEvent } from "../questions/actions";
@@ -24,6 +25,7 @@ import type {
 	OpenPullRequest,
 	PullRequestsPost,
 	RepoName,
+	RunRecord,
 	ToolContext,
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
@@ -273,6 +275,92 @@ describe("list_pull_requests", () => {
 		} as ToolContext);
 		await expect(listing).rejects.toThrow(ToolError);
 		await expect(listing).rejects.toThrow(NOT_REGISTERED_REASON);
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("fix_pull_request", () => {
+	const context = { user: alice, locale: "ja" } as ToolContext;
+	const instruction = "保存ボタンを右寄せにする";
+
+	function setup(pulls: OpenPullRequest[], active: RunRecord[] = []) {
+		const fake = fakeGitHubOperations();
+		fake.repoPulls.set(repo, pulls);
+		for (const p of pulls) {
+			fake.pulls.set(`${repo}#${p.number}`, [{ repo, number: 7 }]);
+		}
+		const tool = fixPullRequestTool({
+			github: fake.github,
+			users: fakeUsers(),
+			runs: {
+				async activeOn(input) {
+					return active.filter((run) => run.issueNumber === input.issueNumber);
+				},
+			},
+			repo,
+		});
+		new ToolRegistry().register(tool);
+		return { ...fake, tool };
+	}
+
+	it("指示と依頼者を添えて fix-request.yml に PR の修正を頼む", async () => {
+		const { tool, calls } = setup([pull()]);
+		const output = await tool.run(
+			{ repo: null, pull_number: 12, instruction },
+			context,
+		);
+		expect(output.reply).toContain("PR #12");
+		expect(calls.at(-1)).toEqual({
+			method: "requestFix",
+			input: {
+				repo,
+				pull: 12,
+				request: pullFixRequest(instruction, "alice-gh"),
+			},
+		});
+	});
+
+	it.each([
+		["閉じた PR", [], "もう閉じています"],
+		["fork の PR", [pull({ crossRepository: true })], "fork"],
+		[
+			"修正中の PR",
+			[pull({ fixRequested: true })],
+			"もう修正をやり直しています",
+		],
+	])("%s は頼まずに断る", async (_, pulls, reason) => {
+		const { tool, calls } = setup(pulls);
+		const run = tool.run({ repo: null, pull_number: 12, instruction }, context);
+		await expect(run).rejects.toThrow(ToolError);
+		await expect(run).rejects.toThrow(reason);
+		expect(calls.map((c) => c.method)).not.toContain("requestFix");
+	});
+
+	it("閉じる Issue で worker が実行中なら断る", async () => {
+		const running = {
+			repo,
+			issueNumber: 7,
+			workflow: "issue-worker",
+			runId: "99",
+			status: "running",
+		} as RunRecord;
+		const { tool, calls } = setup([pull()], [running]);
+		const run = tool.run({ repo: null, pull_number: 12, instruction }, context);
+		await expect(run).rejects.toThrow("issue-worker が実行中");
+		expect(calls.map((c) => c.method)).not.toContain("requestFix");
+	});
+
+	it("ほかの repo の PR と未登録のユーザーは、GitHub を読まずに断る", async () => {
+		const { tool, calls } = setup([pull()]);
+		await expect(
+			tool.run({ repo: "acme/other", pull_number: 12, instruction }, context),
+		).rejects.toThrow("このチャンネルの repo");
+		await expect(
+			tool.run({ repo: null, pull_number: 12, instruction }, {
+				user: mallory,
+				locale: "ja",
+			} as ToolContext),
+		).rejects.toThrow(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
 	});
 });

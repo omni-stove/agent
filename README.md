@@ -96,6 +96,18 @@ flowchart TD
     C -- ない --> F["一覧だけ"]
 ```
 
+## PR の修正を頼む
+
+```mermaid
+flowchart TD
+    A["repo に紐付いたチャンネルのスレッドで<br/>@agent #120 のボタンを右寄せにして"] --> B{"直せる PR か"}
+    B -- "閉じている / fork / 修正中 /<br/>worker が実行中" --> C["理由を返す"]
+    B -- はい --> D["fix-request.yml が指示どおりに<br/>PR のブランチへ commit する"]
+    D --> E["PR が更新され、CI が走り直す"]
+```
+
+依頼のスレッドや PR の通知への返信なら、PR 番号を書かなくても、スレッドに出た PR から探す。
+
 ## ドキュメントの作成
 
 ```mermaid
