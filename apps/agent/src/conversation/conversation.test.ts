@@ -1567,6 +1567,84 @@ describe("Conversation: Web 検索", () => {
 
 		expect(read).toEqual(["https://nodejs.org/en/blog/release"]);
 	});
+
+	it("リンク先が PDF なら、JSON の代わりに document ブロックでモデルに渡す", async () => {
+		const { api, conversation, turn } = setup();
+		const pdf = new TextEncoder().encode("%PDF-1.7\n");
+		api.respond(
+			toolUse("read_web_page", { url: "https://example.com/report.pdf" }),
+			toolUse(
+				"read_web_page",
+				{ url: "https://example.com/linked-from-pdf" },
+				"toolu_2",
+			),
+			text("要約です"),
+		);
+		const reply = await conversation({
+			webPages: {
+				async read(url) {
+					return { url, pdf };
+				},
+			},
+		}).reply(turn(["この PDF を要約して https://example.com/report.pdf"]));
+
+		expect(reply.text).toBe("要約です");
+		expect(toolResult(api.requests[1])?.content).toEqual([
+			{ type: "text", text: '{"url":"https://example.com/report.pdf"}' },
+			{
+				type: "document",
+				title: "https://example.com/report.pdf",
+				source: {
+					type: "base64",
+					media_type: "application/pdf",
+					data: Buffer.from(pdf).toString("base64"),
+				},
+			},
+		]);
+		expect(reply.toolCalls[1]?.error).toMatch(/出ていないリンク/);
+	});
+
+	it("API が PDF を断ったら、読めなかったと tool に返して答え直す", async () => {
+		const { api, conversation, turn } = setup();
+		const sent: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
+		api.respond(
+			toolUse("read_web_page", { url: "https://example.com/big.pdf" }),
+			text("PDF は読めませんでした"),
+		);
+		const reply = await conversation({
+			webPages: {
+				async read(url) {
+					return { url, pdf: new TextEncoder().encode("%PDF-1.7\n") };
+				},
+			},
+			messages: {
+				async create(params) {
+					sent.push(structuredClone(params));
+					if (sent.length === 2) {
+						throw new Anthropic.BadRequestError(
+							400,
+							undefined,
+							"A maximum of 100 PDF pages may be provided.",
+							new Headers(),
+						);
+					}
+					return api.client.create(params);
+				},
+			},
+		}).reply(turn(["この PDF を要約して https://example.com/big.pdf"]));
+
+		expect(reply.text).toBe("PDF は読めませんでした");
+		expect(toolResult(sent[2])).toMatchObject({
+			content: expect.stringContaining(
+				"読んだ PDF を会話のモデルに渡せませんでした",
+			),
+			is_error: true,
+		});
+		expect(reply.toolCalls[0]).toMatchObject({
+			output: null,
+			error: expect.stringContaining("会話のモデルに渡せませんでした"),
+		});
+	});
 });
 
 describe("Conversation: 未登録の人", () => {

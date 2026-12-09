@@ -1440,6 +1440,22 @@ export interface ToolContext {
 	locale: Locale;
 }
 
+/** A block a tool gives the model as its result, e.g. a PDF it read. */
+export type ToolResultBlock =
+	| Anthropic.Messages.TextBlockParam
+	| Anthropic.Messages.ImageBlockParam
+	| Anthropic.Messages.DocumentBlockParam;
+
+/**
+ * The output of a tool whose result is content the model reads itself (a PDF, an image) rather than JSON.
+ *
+ * The conversation gives the model `resultBlocks` as the tool result's content, and its other fields are not
+ * shown to the model.
+ */
+export interface ToolBlocksOutput {
+	resultBlocks: ToolResultBlock[];
+}
+
 /**
  * A tool the conversation model can call.
  *
@@ -1456,6 +1472,9 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	strict?: boolean;
 	/** The model for the reply after this tool's result. Omit to keep the registry's default. */
 	model?: ModelId;
-	/** Runs the tool. A thrown error is returned to the model as an error result. */
+	/**
+	 * Runs the tool. Its output is given to the model as JSON, or as its blocks when it is a
+	 * {@link ToolBlocksOutput}. A thrown error is returned to the model as an error result.
+	 */
 	run(input: Input, context: ToolContext): Promise<Output>;
 }
