@@ -454,7 +454,8 @@ export class ThreadSession {
 				channel: () => this.#boundChannel(),
 				locale: this.#locale,
 				calendar:
-					deps.freeBusy ?? googleCalendarFor(deps.env, { locale: this.#locale }),
+					deps.freeBusy ??
+					googleCalendarFor(deps.env, { locale: this.#locale }),
 				now: deps.now,
 			}),
 		);
