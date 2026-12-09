@@ -487,7 +487,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
  *   NULL once nothing is left to send), and when it was cancelled and created.
  * - `meeting_proposals`: the meetings the thread was asked to find a time for — who asked, the title, the length in
- *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end),
+ *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end;
+ *   once scheduled, the chosen slot alone),
  *   the chat message ID of its card, the status (`proposed` / `scheduled` / `cancelled`) and, once scheduled, the
  *   calendar event's ID and link.
  *
