@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import { DiscordThreadHistory } from "../../chat-history/discord";
+import { SlackThreadHistory } from "../../chat-history/slack";
+import { ChatHistoryError } from "../../chat-history/types";
+import type { ChatUser, ToolContext } from "../../types";
+import { toolErrorMessage } from "../errors";
+import { readThisThreadTool } from "./read-this-thread";
+
+const slackUser: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const discordUser: ChatUser = { platform: "discord", userId: "100" };
+
+const context = (threadId: string, user: ChatUser) =>
+	({ threadId, user, locale: "ja" }) as unknown as ToolContext;
+
+const json = (body: unknown, status = 200) =>
+	new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+
+/** A fake Slack API whose thread holds `count` posts by alice, oldest first, in one page. */
+function fakeSlack(count: number, text = (index: number) => `post ${index}`) {
+	return (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input));
+		if (url.pathname === "/api/users.info") {
+			return json({ ok: true, user: { profile: { display_name: "Alice" } } });
+		}
+		if (url.pathname === "/api/conversations.replies") {
+			return json({
+				ok: true,
+				messages: Array.from({ length: count }, (_, index) => ({
+					ts: `${1795000000 + index * 60}.000100`,
+					user: "U0ALICE",
+					text: text(index),
+				})),
+			});
+		}
+		throw new Error(`unexpected ${url}`);
+	}) as typeof fetch;
+}
+
+/** A fake Discord API whose thread `500` holds `count` posts by Bob, listed newest first as Discord does. */
+function fakeDiscord(count: number) {
+	return (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input));
+		if (url.pathname !== "/api/v10/channels/500/messages") {
+			throw new Error(`unexpected ${url}`);
+		}
+		const after = BigInt(url.searchParams.get("after") ?? "0");
+		const limit = Number(url.searchParams.get("limit"));
+		const page = Array.from({ length: count }, (_, index) => ({
+			id: String(1000 + index),
+			type: 0,
+			content: `post ${index}`,
+			timestamp: new Date(Date.UTC(2026, 10, 20, 3, index)).toISOString(),
+			author: { id: "200", username: "bob", global_name: "Bob" },
+		}))
+			.filter((message) => BigInt(message.id) > after)
+			.slice(0, limit)
+			.reverse();
+		return json(page);
+	}) as typeof fetch;
+}
+
+describe("read_this_thread", () => {
+	it("Slack のスレッドの投稿を古い順に、投稿者の名前と JST の時刻で返す", async () => {
+		const tool = readThisThreadTool({
+			reader: new SlackThreadHistory({
+				botToken: "xoxb",
+				fetch: fakeSlack(2),
+				locale: () => "ja",
+			}),
+		});
+
+		const output = await tool.run(
+			{},
+			context("slack:C0DEV:1795000000.000100", slackUser),
+		);
+
+		expect(output).toEqual({
+			messages: [
+				{
+					author: "Alice",
+					text: "post 0",
+					posted_at: jstMinuteOf(1795000000),
+				},
+				{
+					author: "Alice",
+					text: "post 1",
+					posted_at: jstMinuteOf(1795000060),
+				},
+			],
+			truncated: false,
+		});
+	});
+
+	it("100件を超える Slack のスレッドは古い100件にして truncated を立てる", async () => {
+		const tool = readThisThreadTool({
+			reader: new SlackThreadHistory({
+				botToken: "xoxb",
+				fetch: fakeSlack(150),
+				locale: () => "ja",
+			}),
+		});
+
+		const output = await tool.run(
+			{},
+			context("slack:C0DEV:1795000000.000100", slackUser),
+		);
+
+		expect(output.messages).toHaveLength(100);
+		expect(output.messages[0].text).toBe("post 0");
+		expect(output.messages[99].text).toBe("post 99");
+		expect(output.truncated).toBe(true);
+	});
+
+	it("長すぎる投稿は 3000 文字で切って truncated を立てる", async () => {
+		const tool = readThisThreadTool({
+			reader: new SlackThreadHistory({
+				botToken: "xoxb",
+				fetch: fakeSlack(2, (index) =>
+					index === 0 ? "あ".repeat(3001) : "短い",
+				),
+				locale: () => "ja",
+			}),
+		});
+
+		const output = await tool.run(
+			{},
+			context("slack:C0DEV:1795000000.000100", slackUser),
+		);
+
+		expect(output.messages[0].text).toBe(`${"あ".repeat(3000)}…`);
+		expect(output.messages[1].text).toBe("短い");
+		expect(output.truncated).toBe(true);
+	});
+
+	it("Discord のスレッドの投稿を古い順に返し、100件を超えると切って truncated を立てる", async () => {
+		const short = readThisThreadTool({
+			reader: new DiscordThreadHistory({
+				botToken: "bot",
+				fetch: fakeDiscord(3),
+				locale: () => "ja",
+			}),
+		});
+		const long = readThisThreadTool({
+			reader: new DiscordThreadHistory({
+				botToken: "bot",
+				fetch: fakeDiscord(250),
+				locale: () => "ja",
+			}),
+		});
+		const threadId = "discord:900:300:500";
+
+		const first = await short.run({}, context(threadId, discordUser));
+		expect(first).toEqual({
+			messages: [
+				{ author: "Bob", text: "post 0", posted_at: "2026-11-20 12:00" },
+				{ author: "Bob", text: "post 1", posted_at: "2026-11-20 12:01" },
+				{ author: "Bob", text: "post 2", posted_at: "2026-11-20 12:02" },
+			],
+			truncated: false,
+		});
+		const output = await long.run({}, context(threadId, discordUser));
+		expect(output.messages.map((message) => message.text)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `post ${index}`),
+		);
+		expect(output.truncated).toBe(true);
+	});
+
+	it("読めないスレッドでは、理由をそのままモデルに返す", async () => {
+		const tool = readThisThreadTool({
+			reader: new SlackThreadHistory({
+				botToken: "xoxb",
+				fetch: fakeSlack(0),
+				locale: () => "ja",
+			}),
+		});
+
+		const error = await tool
+			.run({}, context("slack:D0DM:", slackUser))
+			.catch((thrown: unknown) => thrown);
+
+		expect(error).toBeInstanceOf(ChatHistoryError);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message: "このスレッドの投稿はプラットフォームから読めません",
+			expected: true,
+		});
+	});
+});
+
+function jstMinuteOf(seconds: number): string {
+	return new Date(seconds * 1000 + 9 * 60 * 60 * 1000)
+		.toISOString()
+		.slice(0, 16)
+		.replace("T", " ");
+}

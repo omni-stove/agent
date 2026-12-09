@@ -1,3 +1,4 @@
+import { ChatHistoryError } from "../chat-history/types";
 import { ChatSearchError } from "../chat-search/types";
 import { DocumentWriteError } from "../documents/types";
 import { GitHubError } from "../github/errors";
@@ -16,7 +17,7 @@ export class ToolError extends Error {
 
 /**
  * Returns what the model is told about a tool's thrown error: the user-facing reason of a {@link ToolError},
- * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError}, {@link ChatSearchError} or {@link GitHubError}, otherwise
+ * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError}, {@link ChatSearchError}, {@link ChatHistoryError} or {@link GitHubError}, otherwise
  * `conversationWords(locale).internalToolError`.
  *
  * @param locale The thread's language, which the internal error is told in; the other errors carry their reason
@@ -38,7 +39,8 @@ export function toolErrorMessage(
 		error instanceof QuestionError ||
 		error instanceof ReferenceReadError ||
 		error instanceof DocumentWriteError ||
-		error instanceof ChatSearchError
+		error instanceof ChatSearchError ||
+		error instanceof ChatHistoryError
 	) {
 		return { message: error.message, expected: true };
 	}

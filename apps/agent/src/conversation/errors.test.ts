@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ChatHistoryError } from "../chat-history/types";
 import { DocumentWriteError } from "../documents/types";
 import { ReferenceReadError } from "../references/types";
 import { ToolError, toolErrorMessage } from "./errors";
@@ -8,6 +9,7 @@ describe("toolErrorMessage", () => {
 		new ToolError("ツールの理由"),
 		new ReferenceReadError("読めない理由"),
 		new DocumentWriteError("作れない理由"),
+		new ChatHistoryError("スレッドを読めない理由"),
 	])("$name の理由はそのまま伝える", (error) => {
 		expect(toolErrorMessage(error, "en")).toEqual({
 			message: error.message,
