@@ -440,8 +440,8 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 	[
 		"ALTER TABLE meeting_proposals ADD COLUMN minutes_doc INTEGER NOT NULL DEFAULT 0 CHECK (minutes_doc IN (0, 1))",
 		"ALTER TABLE meeting_proposals ADD COLUMN minutes_url TEXT CHECK (minutes_url IS NULL OR minutes_url <> '')",
-		"ALTER TABLE meeting_proposals ADD COLUMN minutes_start INTEGER",
-		"ALTER TABLE meeting_proposals ADD COLUMN minutes_end INTEGER",
+		"ALTER TABLE meeting_proposals ADD COLUMN minutes_start INTEGER CHECK (minutes_start IS NULL OR minutes_url IS NOT NULL)",
+		"ALTER TABLE meeting_proposals ADD COLUMN minutes_end INTEGER CHECK (minutes_end IS NULL OR minutes_url IS NOT NULL)",
 		"ALTER TABLE meeting_proposals ADD COLUMN meet_url TEXT CHECK (meet_url IS NULL OR meet_url <> '')",
 	],
 ];
@@ -504,7 +504,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end;
  *   once scheduled, the chosen slot alone),
  *   the chat message ID of its card, the status (`proposed` / `scheduled` / `cancelled`), whether the requester
- *   asked for a minutes document (`minutes_doc`, 0 or 1) and its link once created, and, once scheduled, the
+ *   asked for a minutes document (`minutes_doc`, 0 or 1) and its link once created together with the start and end of the candidate it was written for
+ *   (`minutes_start` / `minutes_end`), and, once scheduled, the
  *   calendar event's ID and link and its Google Meet link.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
