@@ -3152,7 +3152,9 @@ describe("Conversation: Issue だけ作る・スレッドを読む・日程調�
 		const reply = await conversation().reply(turn(["これ Issue にしといて"]));
 
 		expect(toolNames(api.requests[0])).toContain("file_issue");
-		expect(reply.toolCalls).toMatchObject([{ name: "file_issue", error: null }]);
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "file_issue", error: null },
+		]);
 		expect(calls).toEqual([
 			{
 				method: "createIssue",

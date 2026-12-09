@@ -87,13 +87,6 @@ import {
 } from "../images/generators";
 import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
-import type { MeetingActionPayload } from "../meetings/card";
-import {
-	MeetingDesk,
-	type MeetingEvents,
-	type MeetingOutcome,
-} from "../meetings/desk";
-import { MeetingStore } from "../meetings/store";
 import { findTarget, type ImageUse } from "../images/purposes";
 import {
 	checkReferences,
@@ -114,6 +107,13 @@ import {
 } from "../images/store";
 import { ThreadImageStore } from "../images/thread-images";
 import { translateDescription } from "../images/translate";
+import type { MeetingActionPayload } from "../meetings/card";
+import {
+	MeetingDesk,
+	type MeetingEvents,
+	type MeetingOutcome,
+} from "../meetings/desk";
+import { MeetingStore } from "../meetings/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { handleNotice, NOTICE_KIND } from "../notices/notices";

@@ -709,9 +709,7 @@ export class Conversation {
 			...(threadReaderFor(deps, turn.user.platform) === null
 				? (["read_this_thread"] as const)
 				: []),
-			...(deps.meetings === undefined
-				? (["find_meeting_slots"] as const)
-				: []),
+			...(deps.meetings === undefined ? (["find_meeting_slots"] as const) : []),
 			...(deps.notices === undefined ? REMINDER_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
