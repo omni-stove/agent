@@ -5,6 +5,7 @@ import type {
 	ConversationReply,
 	ConversationTurn,
 } from "../conversation/conversation";
+import type { MeetingProposal } from "../meetings/store";
 import type { QuestionActionEvent } from "../questions/actions";
 import type {
 	Env,
@@ -162,6 +163,7 @@ const idleThread: ThreadHandle = {
 	rememberDecisionCard: () => undefined,
 	rememberHandoverCard: () => undefined,
 	rememberBookingCard: () => undefined,
+	rememberMeetingCard: () => undefined,
 	rememberImageCard: () => undefined,
 	rememberImages: () => undefined,
 	imageRequest: () => null,
@@ -172,6 +174,7 @@ const idleThread: ThreadHandle = {
 	pressDecisionButton: async () => ({ kind: "unregistered" }),
 	pressHandoverButton: async () => ({ kind: "unregistered" }),
 	pressBookingButton: async () => ({ kind: "rejected", reason: "not used" }),
+	pressMeetingButton: async () => ({ kind: "rejected", reason: "not used" }),
 	receivePlannerResult: async () => [],
 	receiveResult: async () => [],
 	receiveGitHubEvent: async () => [],
@@ -688,6 +691,105 @@ describe("ChatIngress", () => {
 		expect(remembered).toEqual([
 			{ requestId: request.id, messageId: "1700000100.000003" },
 		]);
+	});
+
+	describe("日程調整のカード", () => {
+		const start = Date.UTC(2026, 11, 10, 1, 0);
+		const proposal: MeetingProposal = {
+			id: 7,
+			requestedBy: { platform: "slack", userId: "U1" },
+			title: "定例",
+			durationMinutes: 60,
+			attendees: [{ platform: "slack", userId: "U2" }],
+			candidates: [{ start, end: start + 60 * 60 * 1000 }],
+			cardMessageId: null,
+			status: "proposed",
+			scheduledSlot: null,
+			calendarEventId: null,
+			calendarUrl: null,
+			createdAt: 0,
+			updatedAt: 0,
+		};
+
+		it("find_meeting_slots が返したカードを投稿し、スレッドに覚えさせる", async () => {
+			const sent: unknown[] = [];
+			const remembered: { proposalId: number; messageId: string }[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					converse: async () => ({
+						text: null,
+						ephemeral: null,
+						posts: [{ kind: "meeting", proposal, notes: {} }],
+						toolCalls: [],
+						card: null,
+					}),
+					rememberMeetingCard: (proposalId, messageId) => {
+						remembered.push({ proposalId, messageId });
+					},
+				}),
+				poster: () => ({
+					postMessage: async (_to, message) => {
+						sent.push(message);
+						return { id: "1700000100.000001" };
+					},
+					editMessage: async () => undefined,
+					openDM: async (userId) => `slack:D${userId}:`,
+				}),
+			});
+			const thread: ChatThread = {
+				id: threadId,
+				post: async () => undefined,
+				postEphemeral: async () => null,
+				subscribe: async () => undefined,
+				adapter: { addReaction: async () => undefined },
+			};
+			await ingress.message(thread, post("U1", "来週 U2 と1時間取りたい"));
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).not.toHaveProperty("markdown");
+			expect(remembered).toEqual([
+				{ proposalId: 7, messageId: "1700000100.000001" },
+			]);
+		});
+
+		it("meeting: のボタンはスレッドの pressMeetingButton に回し、カードを書き換える", async () => {
+			const pressed: { payload: unknown; userId: string }[] = [];
+			const edited: string[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					async pressMeetingButton(payload, user) {
+						pressed.push({ payload, userId: user.userId });
+						return { kind: "cancelled", proposal, notes: {} };
+					},
+				}),
+				poster: () => {
+					throw new Error("no poster in this test");
+				},
+			});
+			const event: QuestionActionEvent = {
+				actionId: "meeting:abort",
+				value: JSON.stringify({ kind: "abort", proposalId: 7 }),
+				user: { userId: "U1" },
+				threadId,
+				messageId: "1700000100.000001",
+				adapter: {
+					name: "slack",
+					editMessage: async (_threadId, messageId) => {
+						edited.push(messageId);
+					},
+				},
+				thread: {
+					post: async () => undefined,
+					postEphemeral: async () => undefined,
+				},
+			};
+			await ingress.action(event);
+			expect(pressed).toEqual([
+				{ payload: { kind: "abort", proposalId: 7 }, userId: "U1" },
+			]);
+			expect(edited).toEqual(["1700000100.000001"]);
+		});
 	});
 
 	it("カードを書き換えられなくても、返事は投稿してターンを終える", async () => {

@@ -35,6 +35,7 @@ export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
  */
 export const HELP_ENTRIES = {
 	propose_plan: { section: "dev" },
+	file_issue: { section: "dev" },
 	answer_question: { section: "dev" },
 	answer_decision: { sameLineAs: "answer_question" },
 	replan: { section: "dev" },
@@ -60,6 +61,10 @@ export const HELP_ENTRIES = {
 	cancel_booking: { sameLineAs: "search_booking_slots" },
 	search_restaurants: { section: "errands" },
 	search_hotels: { section: "errands" },
+	find_meeting_slots: { section: "errands" },
+	set_reminder: { section: "errands" },
+	list_reminders: { sameLineAs: "set_reminder" },
+	cancel_reminder: { sameLineAs: "set_reminder" },
 	register_user: { section: "settings" },
 	unregister_user: { sameLineAs: "register_user" },
 	grant_admin: { section: "settings" },
@@ -74,6 +79,7 @@ export const HELP_ENTRIES = {
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
 	read_slack_thread: { section: "documents" },
+	read_this_thread: { section: "documents" },
 	search_messages: { section: "documents" },
 	web_search: { section: "documents" },
 	read_web_page: { sameLineAs: "web_search" },

@@ -42,6 +42,13 @@ import {
 	type ImageRequestRecord,
 	purposeRefusal,
 } from "../images/store";
+import { handleMeetingAction } from "../meetings/actions";
+import {
+	type MeetingActionPayload,
+	meetingCard,
+	parseMeetingAction,
+} from "../meetings/card";
+import type { MeetingOutcome } from "../meetings/desk";
 import type { PlannerWebhook } from "../planner/types";
 import {
 	FIRST_FIELD,
@@ -128,6 +135,7 @@ export interface ThreadHandle {
 	rememberDecisionCard(decisionId: number, messageId: string): unknown;
 	rememberHandoverCard(handoverId: number, messageId: string): unknown;
 	rememberBookingCard(bookingId: string, messageId: string): unknown;
+	rememberMeetingCard(proposalId: number, messageId: string): unknown;
 	rememberImageCard(requestId: number, messageId: string): unknown;
 	rememberImages(
 		files: readonly ThreadFile[],
@@ -163,6 +171,10 @@ export interface ThreadHandle {
 		user: ChatUser,
 		origin: string | null,
 	): Promise<BookingOutcome>;
+	pressMeetingButton(
+		payload: MeetingActionPayload,
+		user: ChatUser,
+	): Promise<MeetingOutcome>;
 	receivePlannerResult(webhook: PlannerWebhook): Promise<ThreadPost[]>;
 	receiveResult(
 		issue: IssueThreadLink,
@@ -301,8 +313,8 @@ export interface ThreadPoster {
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content. A turn the
  *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`.
- * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton` or
- *   `pressBookingButton` (with the Worker's origin, for the card's screenshots) by the card it is on (no model
+ * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton`,
+ *   `pressBookingButton` (with the Worker's origin, for the card's screenshots) or `pressMeetingButton` by the card it is on (no model
  *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; other
  *   buttons are ignored.
  * - Cards, modals and what is posted here are written in the thread's language (`ThreadHandle.locale`), which the
@@ -442,6 +454,11 @@ export class ChatIngress {
 				event,
 				(payload, user) =>
 					thread.pressBookingButton(payload, user, this.#origin()),
+				locale,
+			)) ||
+			(await handleMeetingAction(
+				event,
+				(payload, user) => thread.pressMeetingButton(payload, user),
 				locale,
 			)) ||
 			(await this.#handleImage(event, thread, locale));
@@ -962,6 +979,14 @@ export class ChatIngress {
 						locale,
 					);
 					break;
+				case "meeting": {
+					const sent = await poster.postMessage(
+						threadId,
+						meetingCard(post.proposal, locale, post.notes),
+					);
+					await thread.rememberMeetingCard(post.proposal.id, sent.id);
+					break;
+				}
 				case "screenshots":
 					await poster.postMessage(
 						threadId,
@@ -1419,7 +1444,10 @@ function modalError(error: unknown): { code: string; details: unknown } {
 	};
 }
 
-/** Whether `event` is a button of a question, decision, handover, booking or image card, which its thread answers. */
+/**
+ * Whether `event` is a button of a question, decision, handover, booking, meeting or image card, which its thread
+ * answers.
+ */
 function isThreadCardAction(event: QuestionActionEvent): boolean {
 	const { actionId, value } = event;
 	return (
@@ -1427,6 +1455,7 @@ function isThreadCardAction(event: QuestionActionEvent): boolean {
 		parseDecisionAction(actionId, value) !== null ||
 		parseHandoverAction(actionId, value) !== null ||
 		parseBookingAction(actionId, value) !== null ||
+		parseMeetingAction(actionId, value) !== null ||
 		parseImageAction(actionId, value) !== null
 	);
 }

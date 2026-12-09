@@ -1,8 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { NoticePayload } from "../agents/thread-session";
 import { ConfigChannelResolver } from "../channels/resolver";
 import { D1ChannelBindings } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
+import type { ThreadHistoryReader } from "../chat-history/types";
 import type { ChatSearchQuery, MessageSearcher } from "../chat-search/types";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
@@ -12,7 +14,9 @@ import { FreeeAccounting } from "../freee/accounting";
 import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
 import type { Locale } from "../i18n/locale";
+import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
+import { NoticeStore } from "../notices/store";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
 import {
@@ -773,6 +777,7 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
+			"file_issue",
 			"list_pull_requests",
 			"fix_pull_request",
 			"amend_issue",
@@ -2904,6 +2909,7 @@ describe("Conversation: 宿の空室", () => {
 		);
 		expect(threadState(api.requests[0])).toMatchObject({
 			today: "2026-12-01 (火)",
+			time: "00:00",
 		});
 	});
 
@@ -3099,5 +3105,166 @@ describe("Conversation: ワークスペースの投稿を検索する", () => {
 			disabledTools: new Set(["chat_search"]),
 		}).reply({ ...turn(["リリースの話どこだっけ"]), slackActionToken: "a" });
 		expect(toolNames(api.requests[0])).not.toContain("search_messages");
+	});
+});
+
+describe("Conversation: Issue だけ作る・スレッドを読む・日程調整・リマインダー", () => {
+	const reader = (posts: string[]): ThreadHistoryReader => ({
+		async readThread() {
+			return {
+				posts: posts.map((text) => ({
+					authorId: "U0BOB",
+					authorName: "bob",
+					text,
+					postedAt: "2026-12-01T01:00:00Z",
+				})),
+				truncated: false,
+			};
+		},
+	});
+
+	function notices(run: ReturnType<typeof threadDatabase>) {
+		const store = new NoticeStore(run, () => 1_000);
+		const scheduledNotices: { at: Date; payload: NoticePayload }[] = [];
+		return {
+			store,
+			scheduledNotices,
+			deps: {
+				store,
+				scheduleNotice: async (at: Date, payload: NoticePayload) => {
+					scheduledNotices.push({ at, payload });
+					return `schedule-${scheduledNotices.length}`;
+				},
+				cancelNotice: async () => true,
+			},
+		};
+	}
+
+	it("「Issue にしといて」は file_issue でラベル無しの Issue を作り、依頼は作らない", async () => {
+		const { api, conversation, turn, calls, store } = setup();
+		api.respond(
+			toolUse("file_issue", {
+				title: "CSV の文字化け",
+				body: "Excel で開くと文字化けする",
+			}),
+			text("…"),
+		);
+		const reply = await conversation().reply(turn(["これ Issue にしといて"]));
+
+		expect(toolNames(api.requests[0])).toContain("file_issue");
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "file_issue", error: null },
+		]);
+		expect(calls).toEqual([
+			{
+				method: "createIssue",
+				input: expect.objectContaining({ repo: "acme/app", labels: [] }),
+			},
+		]);
+		expect(store.latestRequest()).toBe(null);
+		expect(reply.text).toContain("acme/app#1 を起票しました");
+	});
+
+	it("file_issue は紐付いていないチャンネルと未登録の人には渡さない", async () => {
+		const unbound = setup({ bound: false });
+		unbound.api.respond(text("…"));
+		await unbound.conversation().reply(unbound.turn(["Issue にしといて"]));
+		expect(toolNames(unbound.api.requests[0])).not.toContain("file_issue");
+
+		const bound = setup();
+		bound.api.respond(text("…"));
+		await bound.conversation().reply(bound.turn(["Issue にしといて"], mallory));
+		expect(toolNames(bound.api.requests[0])).not.toContain("file_issue");
+		expect(userText(bound.api.requests[0])).toContain(
+			`"file_issue": "${NOT_REGISTERED_REASON}"`,
+		);
+	});
+
+	it("read_this_thread は読み手のあるプラットフォームで渡し、スレッドの投稿を model に返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("read_this_thread", {}), text("要約です"));
+		const reply = await conversation({
+			threadHistory: { slack: reader(["金曜に出す", "bob が担当"]) },
+		}).reply(turn(["このスレッド要約して"]));
+
+		expect(toolNames(api.requests[0])).toContain("read_this_thread");
+		expect(reply.toolCalls[0]?.output).toMatchObject({
+			messages: [
+				{ author: "bob", text: "金曜に出す" },
+				{ author: "bob", text: "bob が担当" },
+			],
+			truncated: false,
+		});
+		expect(reply.text).toBe("要約です");
+	});
+
+	it("Teams のスレッドと読み手の無いプラットフォームには read_this_thread を渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"), text("…"));
+		await conversation({
+			threadHistory: { slack: reader([]) },
+		}).reply(turn(["要約して"], { platform: "teams", userId: "29:abc" }));
+		await conversation({
+			threadHistory: { discord: reader([]) },
+		}).reply(turn(["要約して"]));
+
+		expect(toolNames(api.requests[0])).not.toContain("read_this_thread");
+		expect(toolNames(api.requests[1])).not.toContain("read_this_thread");
+	});
+
+	it("リマインダーの tool は未登録の人にも渡し、set_reminder で記録して送る時刻を予約する", async () => {
+		const { api, conversation, turn, run } = setup();
+		const reminders = notices(run);
+		api.respond(
+			toolUse("set_reminder", { text: "請求書を送る", at: "2099-01-05T10:00" }),
+			text("…"),
+		);
+		const reply = await conversation({ notices: reminders.deps }).reply(
+			turn(["2099-01-05 10時に請求書を送るって言って"], mallory),
+		);
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining([
+				"set_reminder",
+				"list_reminders",
+				"cancel_reminder",
+			]),
+		);
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "set_reminder", error: null },
+		]);
+		expect(reminders.store.active()).toMatchObject([
+			{ text: "請求書を送る", createdBy: mallory, scheduleId: "schedule-1" },
+		]);
+		expect(reminders.scheduledNotices).toEqual([
+			{
+				at: new Date(Date.UTC(2099, 0, 5, 1, 0)),
+				payload: { kind: "notice", id: 1 },
+			},
+		]);
+	});
+
+	it("find_meeting_slots は MeetingDesk があれば渡し、止めたグループの日程調整とリマインダーは渡さない", async () => {
+		const { api, conversation, turn, run } = setup();
+		const desk = {} as MeetingDesk;
+		api.respond(text("…"), text("…"));
+		await conversation({ meetings: desk, notices: notices(run).deps }).reply(
+			turn(["来週 @bob と1時間取りたい"]),
+		);
+		await conversation({
+			meetings: desk,
+			notices: notices(run).deps,
+			disabledTools: new Set(["meetings", "reminders"]),
+		}).reply(turn(["来週 @bob と1時間取りたい"]));
+
+		expect(toolNames(api.requests[0])).toContain("find_meeting_slots");
+		for (const name of [
+			"find_meeting_slots",
+			"set_reminder",
+			"list_reminders",
+			"cancel_reminder",
+		]) {
+			expect(toolNames(api.requests[1])).not.toContain(name);
+		}
 	});
 });

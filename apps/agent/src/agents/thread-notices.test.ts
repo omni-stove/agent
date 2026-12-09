@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BOOKING_REMINDER_KIND } from "../bookings/reminder";
+import { NOTICE_KIND, noticePayload } from "../notices/notices";
+import { NoticeStore } from "../notices/store";
 import { THREAD_ID, threadDatabase } from "../questions/thread.test-helper";
 import type { Env } from "../types";
 import {
@@ -76,6 +79,62 @@ describe("ThreadSession.receiveNotice", () => {
 		await expect(
 			session.receiveNotice({ kind: "reminder" }, post),
 		).rejects.toThrow("chat is down");
+	});
+
+	it("set_reminder のリマインダー（notice）は最初から受け取り、メンションつきでスレッドに知らせる", async () => {
+		const run = threadDatabase();
+		const store = new NoticeStore(run, () => 1_000);
+		const notice = store.create({
+			createdBy: { platform: "slack", userId: "U0ALICE" },
+			text: "請求書を送る",
+			destination: "thread",
+			onceAt: 5_000,
+			rule: null,
+			nextAt: 5_000,
+		});
+		const session = new ThreadSession({
+			env: {} as Env,
+			run,
+			threadId: THREAD_ID,
+			schedule: async () => {},
+			scheduleNotice: async () => "notice",
+			cancelNotice: async () => false,
+			now: () => 10_000,
+		});
+		const posted: string[] = [];
+
+		await session.receiveNotice(noticePayload(notice.id), {
+			thread: async (markdown) => {
+				posted.push(markdown);
+			},
+			channel: async () => {
+				throw new Error("not the channel");
+			},
+		});
+
+		expect(posted).toHaveLength(1);
+		expect(posted[0]).toContain("<@U0ALICE>");
+		expect(posted[0]).toContain("請求書を送る");
+		expect(store.get(notice.id)?.nextAt).toBe(null);
+	});
+
+	it("予約の前日の知らせ（booking_reminder）も最初から受け取り、スレッドに無い予約には何も投稿しない", async () => {
+		const { session, post, posted } = setup();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		await session.receiveNotice(
+			{ kind: BOOKING_REMINDER_KIND, bookingId: "missing" },
+			post,
+		);
+
+		expect(posted).toEqual([]);
+		expect(warn).not.toHaveBeenCalled();
+		expect(() =>
+			session.handleNotices(BOOKING_REMINDER_KIND, async () => {}),
+		).toThrow(/already/);
+		expect(() => session.handleNotices(NOTICE_KIND, async () => {})).toThrow(
+			/already/,
+		);
 	});
 
 	it("同じ kind に2つ目の handler は登録させない", () => {

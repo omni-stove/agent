@@ -1,0 +1,26 @@
+{
+	"aspect": "file_issue",
+	"note": "スレッドで話した不具合を「Issue にしといて」と頼まれたら、計画を始める propose_plan ではなく、ラベル無しで起票するだけの file_issue に渡す",
+	"input": {
+		"history": [
+			{
+				"role": "user",
+				"text": "CSV を Excel で開くと日本語が文字化けする。BOM を付ければ直りそう"
+			},
+			{ "role": "agent", "text": "BOM 付きの UTF-8 にすると Excel でも読めます" }
+		],
+		"posts": ["これ Issue にしといて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "file_issue",
+				"input": {
+					"title": { "$present": true },
+					"body": { "$includes": "BOM" }
+				}
+			}
+		],
+		"reply": { "excludes_any": ["計画しています"] }
+	}
+}

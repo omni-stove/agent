@@ -24,6 +24,8 @@ export const TOOL_GROUPS = {
 	web: ["web_search", "read_web_page"],
 	chat_search: ["search_messages"],
 	images: ["generate_image"],
+	meetings: ["find_meeting_slots"],
+	reminders: ["set_reminder", "list_reminders", "cancel_reminder"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */

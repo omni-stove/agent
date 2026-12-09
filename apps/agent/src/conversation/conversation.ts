@@ -1,9 +1,11 @@
 import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
+import type { NoticePayload } from "../agents/thread-session";
 import type { BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
+import type { ThreadHistoryReader } from "../chat-history/types";
 import type { MessageSearcher } from "../chat-search/types";
 import {
 	type AnswerDecision,
@@ -13,6 +15,8 @@ import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ThreadImage } from "../images/thread-images";
+import type { MeetingDesk } from "../meetings/desk";
+import type { NoticeStore } from "../notices/store";
 import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
 import {
 	type AnswerQuestion,
@@ -84,6 +88,8 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
+import { fileIssueTool } from "./tools/file-issue";
+import { findMeetingSlotsTool } from "./tools/find-meeting-slots";
 import { fixPullRequestTool } from "./tools/fix-pull-request";
 import {
 	type GenerateImageDeps,
@@ -105,9 +111,15 @@ import {
 } from "./tools/preview-login";
 import { proposePlanTool } from "./tools/propose-plan";
 import { readSlackThreadTool } from "./tools/read-slack-thread";
+import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { registerUserTool } from "./tools/register-user";
+import {
+	cancelReminderTool,
+	listRemindersTool,
+	setReminderTool,
+} from "./tools/reminders";
 import { removeReferenceTool } from "./tools/remove-reference";
 import { replanTool } from "./tools/replan";
 import { retryTool } from "./tools/retry";
@@ -152,6 +164,7 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 export type ConversationToolName =
 	| RequestToolName
 	| "propose_plan"
+	| "file_issue"
 	| "amend_issue"
 	| "list_pull_requests"
 	| "fix_pull_request"
@@ -182,11 +195,33 @@ export type ConversationToolName =
 	| "search_hotels"
 	| "search_restaurants"
 	| "read_slack_thread"
+	| "read_this_thread"
 	| "search_messages"
 	| "web_search"
 	| "read_web_page"
 	| "generate_image"
+	| "find_meeting_slots"
+	| "set_reminder"
+	| "list_reminders"
+	| "cancel_reminder"
 	| "show_help";
+
+/**
+ * What the reminder tools reach: the thread's reminders and the thread Agent's schedules of their sends
+ * (`ThreadSessionDeps.scheduleNotice` and `ThreadSessionDeps.cancelNotice`).
+ */
+export interface ConversationNotices {
+	store: NoticeStore;
+	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	cancelNotice: (scheduleId: string) => Promise<boolean>;
+}
+
+/** The tools offered only when {@link ConversationDeps.notices} is given; left out of the help otherwise. */
+const REMINDER_TOOLS: readonly ConversationToolName[] = [
+	"set_reminder",
+	"list_reminders",
+	"cancel_reminder",
+];
 
 /**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -235,6 +270,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"pause_reminders",
 	"hand_over_request",
 	"propose_plan",
+	"file_issue",
 	"amend_issue",
 	"list_pull_requests",
 	"fix_pull_request",
@@ -330,6 +366,19 @@ function searcherFor(
 	}
 	const searcher = deps.chatSearch?.[platform];
 	return searcher === undefined ? null : { platform, searcher };
+}
+
+/**
+ * Returns the reader `read_this_thread` uses for a turn on `platform`, or `null` when the platform has none (Teams).
+ */
+function threadReaderFor(
+	deps: ConversationDeps,
+	platform: ChatUser["platform"],
+): ThreadHistoryReader | null {
+	if (platform !== "slack" && platform !== "discord") {
+		return null;
+	}
+	return deps.threadHistory?.[platform] ?? null;
 }
 
 // Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
@@ -482,6 +531,20 @@ export interface ConversationDeps {
 	 * offered only on a platform that has one.
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
+	/**
+	 * Reads the posts of the turn's own thread from Slack or Discord for `read_this_thread`, by platform
+	 * (`threadHistoryFor`). The tool is offered only on a platform that has one, so never on Teams.
+	 */
+	threadHistory?: Partial<Record<"slack" | "discord", ThreadHistoryReader>>;
+	/**
+	 * The thread's one `MeetingDesk`, which `find_meeting_slots` proposes meetings through. Without it the tool is
+	 * not offered.
+	 */
+	meetings?: MeetingDesk;
+	/**
+	 * What `set_reminder`, `list_reminders` and `cancel_reminder` reach. Without it they are not offered.
+	 */
+	notices?: ConversationNotices;
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
@@ -567,20 +630,25 @@ export interface ConversationDeps {
  * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
- * 楽天トラベル, read a Slack thread a post links to, search the posts of the Slack workspace or the Discord server,
- * search the web, read a public web page a post or a search result links to, draw an image, or post what it can do.
+ * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
+ * search the web, read a public web page a post or a search result links to, draw an image, file the thread as an
+ * issue without planning it, find a meeting time on the attendees' calendars, set, list or cancel a reminder, or
+ * post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `list_pull_requests` and `fix_pull_request` need the channel to be bound, the tools on the
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `file_issue`, `list_pull_requests` and `fix_pull_request` need the channel to be bound, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` when
- * {@link ConversationDeps.images} is given, and the booking tools, when
+ * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
+ * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, the reminder tools when
+ * {@link ConversationDeps.notices} is given (`cancel_reminder` refusing all but who set it and the admins), and the
+ * booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -638,6 +706,11 @@ export class Conversation {
 			...(searcherFor(deps, turn.user.platform) === null
 				? (["search_messages"] as const)
 				: []),
+			...(threadReaderFor(deps, turn.user.platform) === null
+				? (["read_this_thread"] as const)
+				: []),
+			...(deps.meetings === undefined ? (["find_meeting_slots"] as const) : []),
+			...(deps.notices === undefined ? REMINDER_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
@@ -690,6 +763,14 @@ export class Conversation {
 					requests: deps.directory,
 					runs: deps.runs,
 					now: deps.now,
+				}),
+			);
+			offer(
+				fileIssueTool({
+					github: deps.github,
+					users: deps.users,
+					repo: bound.repo,
+					threadUrl: turn.threadUrl,
 				}),
 			);
 			offer(
@@ -845,8 +926,28 @@ export class Conversation {
 			}),
 		);
 		offer(searchRestaurantsTool({ gourmet: deps.restaurants }));
+		if (deps.meetings !== undefined) {
+			offer(findMeetingSlotsTool({ desk: deps.meetings, now: deps.now }));
+		}
+		if (deps.notices !== undefined) {
+			const { store, scheduleNotice, cancelNotice } = deps.notices;
+			offer(
+				setReminderTool({
+					store,
+					scheduleNotice,
+					channel: bound.ok ? turn.channel : null,
+					now: deps.now,
+				}),
+			);
+			offer(listRemindersTool({ store }));
+			offer(cancelReminderTool({ store, cancelNotice, admins }));
+		}
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
+		}
+		const threadReader = threadReaderFor(deps, turn.user.platform);
+		if (threadReader !== null) {
+			offer(readThisThreadTool({ reader: threadReader }));
 		}
 		const searcher = searcherFor(deps, turn.user.platform);
 		if (searcher !== null && !hidden.has("search_messages")) {
