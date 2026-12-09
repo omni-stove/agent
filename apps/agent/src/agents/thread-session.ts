@@ -13,6 +13,10 @@ import {
 	bookingGoogleGrants,
 	bookingGoogleLinksFor,
 } from "../bookings/google";
+import {
+	BOOKING_REMINDER_KIND,
+	handleBookingReminder,
+} from "../bookings/reminder";
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
 import { channelLocale } from "../channels/locale";
@@ -28,6 +32,8 @@ import {
 } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
+import { threadHistoryFor } from "../chat-history/readers";
+import type { ThreadHistoryReader } from "../chat-history/types";
 import { SlackActionTokens } from "../chat-search/action-tokens";
 import { chatSearchFor } from "../chat-search/searchers";
 import type { MessageSearcher } from "../chat-search/types";
@@ -81,6 +87,13 @@ import {
 } from "../images/generators";
 import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
+import type { MeetingActionPayload } from "../meetings/card";
+import {
+	MeetingDesk,
+	type MeetingEvents,
+	type MeetingOutcome,
+} from "../meetings/desk";
+import { MeetingStore } from "../meetings/store";
 import { findTarget, type ImageUse } from "../images/purposes";
 import {
 	checkReferences,
@@ -103,6 +116,8 @@ import { ThreadImageStore } from "../images/thread-images";
 import { translateDescription } from "../images/translate";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
+import { handleNotice, NOTICE_KIND } from "../notices/notices";
+import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
@@ -285,6 +300,16 @@ export interface ThreadSessionDeps {
 	 * {@link chatSearchFor} over the env.
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
+	/**
+	 * Reads the posts of the thread itself from Slack or Discord for `read_this_thread`; defaults to
+	 * {@link threadHistoryFor} over the env.
+	 */
+	threadHistory?: Partial<Record<"slack" | "discord", ThreadHistoryReader>>;
+	/**
+	 * Adds a meeting the requester picked to their calendar with invitations; defaults to
+	 * `googleCalendarEventsFor(env)`.
+	 */
+	meetingEvents?: MeetingEvents;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
 	notionWriter?: NotionPageWriter;
 	/**
@@ -356,7 +381,8 @@ export interface ThreadSessionDeps {
 /**
  * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
  * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
- * decision, handover and booking cards, and the reminders about unanswered cards.
+ * decision, handover, booking and meeting cards, the reminders about unanswered cards, and the scheduled notices:
+ * the reminders users set (`notice`) and a booking's reminder the day before (`booking_reminder`).
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -374,6 +400,9 @@ export class ThreadSession {
 	readonly #slackActionTokens: SlackActionTokens;
 	readonly #imageRequests: ImageRequestStore;
 	readonly #threadImages: ThreadImageStore;
+	readonly #notices: NoticeStore;
+	readonly #meetings: MeetingStore;
+	#meetingDesk: MeetingDesk | undefined;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -399,6 +428,25 @@ export class ThreadSession {
 			deps.run,
 			deps.now,
 			this.#locale,
+		);
+		this.#notices = new NoticeStore(deps.run, deps.now);
+		this.#meetings = new MeetingStore(deps.run, deps.now);
+		this.handleNotices(
+			NOTICE_KIND,
+			handleNotice({
+				store: this.#notices,
+				scheduleNotice: deps.scheduleNotice,
+				channel: () => this.#boundChannel(),
+				locale: this.#locale,
+				now: deps.now,
+			}),
+		);
+		this.handleNotices(BOOKING_REMINDER_KIND, (payload, post) =>
+			handleBookingReminder(
+				{ store: this.#bookings, locale: this.#locale },
+				payload,
+				post,
+			),
 		);
 	}
 
@@ -546,6 +594,15 @@ export class ThreadSession {
 				}),
 			chatSearch:
 				this.#deps.chatSearch ?? chatSearchFor(this.#deps.env, this.#locale),
+			threadHistory:
+				this.#deps.threadHistory ??
+				threadHistoryFor(this.#deps.env, this.#locale),
+			meetings: this.#meetingDeskOf(),
+			notices: {
+				store: this.#notices,
+				scheduleNotice: this.#deps.scheduleNotice,
+				cancelNotice: this.#deps.cancelNotice,
+			},
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
@@ -717,6 +774,23 @@ export class ThreadSession {
 	 */
 	rememberBookingCard(bookingId: string, messageId: string): void {
 		this.#bookings.rememberCard(bookingId, messageId);
+	}
+
+	/** Remembers `messageId` as the card of meeting proposal `proposalId` (see `MeetingStore.rememberCard`). */
+	rememberMeetingCard(proposalId: number, messageId: string): void {
+		this.#meetings.rememberCard(proposalId, messageId);
+	}
+
+	/**
+	 * Does what a pressed meeting card button asks for (see `MeetingDesk.press`): a candidate is checked again
+	 * against everyone's free/busy and added to the requester's calendar with invitations; 「やめる」 stops the
+	 * proposal. Pass it to `handleMeetingAction`.
+	 */
+	pressMeetingButton(
+		payload: MeetingActionPayload,
+		user: ChatUser,
+	): Promise<MeetingOutcome> {
+		return this.#meetingDeskOf().press(payload, user);
 	}
 
 	/** Remembers the message of image request `requestId`'s card, so that it is redrawn as the request moves on. */
@@ -1309,7 +1383,51 @@ export class ThreadSession {
 				googleCalendarEventsFor(env, { locale: this.#locale }),
 			grants: bookingGoogleGrants(this.#googleLinksOf()),
 			locale: this.#locale,
+			scheduleNotice: this.#deps.scheduleNotice,
+			now: this.#deps.now,
 		};
+	}
+
+	/**
+	 * Returns the thread's one {@link MeetingDesk}, made on first use: the desk refuses a second press on a proposal
+	 * while the first is handled only for presses that reach the same desk.
+	 */
+	#meetingDeskOf(): MeetingDesk {
+		const { env } = this.#deps;
+		this.#meetingDesk ??= new MeetingDesk({
+			store: this.#meetings,
+			calendar:
+				this.#deps.freeBusy ?? googleCalendarFor(env, { locale: this.#locale }),
+			events:
+				this.#deps.meetingEvents ??
+				googleCalendarEventsFor(env, { locale: this.#locale }),
+			links: this.#googleLinksOf(),
+			locale: this.#locale,
+			now: this.#deps.now,
+		});
+		return this.#meetingDesk;
+	}
+
+	/**
+	 * Returns the thread's channel while it is bound to a repo, where the reminders meant for the channel are posted;
+	 * `null` when it is not bound, or the thread ID names no channel.
+	 *
+	 * @throws If the bindings cannot be read, so that the notice's schedule retries rather than post to the thread.
+	 */
+	async #boundChannel(): Promise<ChatChannel | null> {
+		const location =
+			platformOfThread(this.#deps.threadId)?.parseThreadId(
+				this.#deps.threadId,
+			) ?? null;
+		if (location === null) {
+			return null;
+		}
+		const channels =
+			this.#deps.channels ??
+			new ConfigChannelResolver(await this.#bindings().load());
+		return repoForChannel(channels, location.channel, this.locale()).ok
+			? location.channel
+			: null;
 	}
 
 	/**

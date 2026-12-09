@@ -15,6 +15,7 @@ const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 
 const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
+	"file_issue",
 	"answer_question",
 	"answer_decision",
 	"replan",
@@ -103,6 +104,24 @@ describe("show_help", () => {
 		const unlinked = without(["connect_google", "connect_freee"]);
 		expect(unlinked).not.toContain("アカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");
+	});
+
+	it("Issue だけ作る・スレッドの要約・日程調整・リマインダーの行を出し、Teams で読めないスレッドの行は外す", () => {
+		const text = helpText(full, "ja");
+		expect(text).toContain("計画も実装もせずに Issue だけ作る");
+		expect(text).toContain("このスレッドの投稿を読んで");
+		expect(text).toContain("会議の候補を出し");
+		expect(text).toContain("リマインダーの設定・一覧・取り消し");
+		const onTeams = helpText(
+			{ ...full, hidden: new Set(["read_this_thread"]) },
+			"ja",
+		);
+		expect(onTeams).not.toContain("このスレッドの投稿を読んで");
+		const noReminders = helpText(
+			{ ...full, hidden: new Set(["set_reminder", "list_reminders"]) },
+			"ja",
+		);
+		expect(noReminders).toContain("リマインダーの設定・一覧・取り消し");
 	});
 
 	it("GitHub の連携が要る行に印を付け、節の行がすべてそうなら節の見出しに付ける", () => {

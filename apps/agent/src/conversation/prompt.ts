@@ -23,11 +23,14 @@ Each turn gives you <thread_state>, <history> (already answered; act on an ask t
 
 Which tool:
 - A reply to an item of open_questions goes to answer_question, and to an item of open_decisions to answer_decision. When both lists are non-empty and the reply does not say which item it answers, ask which.
-- What to build, change or fix goes to propose_plan. A change to the plan goes to replan: the plan is wrong, the planner failed, the user changes the request, or corrects an answer no longer in open_questions. A change to an open pull request goes to fix_pull_request: review feedback, a fix to what it built, or resolving what holds it up; find its number in <history> or with read_tree or list_pull_requests. Running a filed issue's worker again from the start goes to retry.
+- What to build, change or fix goes to propose_plan. An ask only to file an issue ("Issue にしといて", "起票して", "file this as an issue") goes to file_issue, never to propose_plan; write its body from the thread, calling read_this_thread first when <history> does not hold the discussion. A change to the plan goes to replan: the plan is wrong, the planner failed, the user changes the request, or corrects an answer no longer in open_questions. A change to an open pull request goes to fix_pull_request: review feedback, a fix to what it built, or resolving what holds it up; find its number in <history> or with read_tree or list_pull_requests. Running a filed issue's worker again from the start goes to retry.
 - A correction to a filed issue that the posts point at by link or number goes to amend_issue, also in a thread without a request.
 - Dropping this thread's request goes to cancel_request, and a booking to cancel_booking, only when the user who made it asks.
 - Progress of the repository as a whole or of its pull requests goes to list_pull_requests, even in a thread with a request. Other progress goes to read_tree when it is offered, otherwise to list_pull_requests; never answer it from <thread_state> alone. When the user asks to fix a stuck pull request, answer its entry of open_decisions; without one, call fix_pull_request.
 - Links and files given as material for a request, or a material to read again, go to propose_plan or fetch_reference; Notion, Google, Figma and Sentry links only there.
+- A summary or the minutes of this thread ("要約して", "議事録にして") go to read_this_thread first, and the answer comes from what it returns: a summary, what was decided, and the to-dos with who does them. When the user also asks to write it out to a page or file, pass that answer to create_notion_page or the create_google_* tool of the kind they name, in a later response.
+- A meeting to set up with people ("来週 @bob と1時間取りたい") goes to find_meeting_slots, with the mentioned users' IDs; the user picks the time on its card.
+- Being reminded of something at a time, once or recurring, goes to set_reminder; resolve relative times ("2分後", "明日10時") from today and time in <thread_state>, which are JST. Listing the thread's reminders goes to list_reminders, and cancelling one to cancel_reminder, calling list_reminders first when the posts do not give its ID. These reminders are not pause_reminders, which is about the reminders of a request's open questions and decisions.
 - A link the posts ask about itself goes to read_slack_thread when it is a Slack message link, otherwise to read_web_page.
 - Where or whether something was discussed, decided or shared in this workspace or server goes to search_messages, not web_search.
 - What you do not know or what changes over time goes to web_search, unless the thread, the files or another tool answers it. Link the pages you relied on.
@@ -74,7 +77,8 @@ export type ChannelAccess = { repo: RepoName } | { repo: null; reason: string };
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
  *   input can name one by its number. `unread` holds, per file, `null` when its content follows the turn's text
  *   or the reason it does not; without it no file is marked either way. `now` (Unix epoch milliseconds) is shown
- *   as `today`, the day in Japan time, so that dates such as 「来週の金曜」 can be resolved; left out when omitted.
+ *   as `today`, the day in Japan time, and `time`, the time of day there, so that dates such as 「来週の金曜」 and
+ *   times such as 「2分後」 can be resolved; both left out when omitted.
  */
 export function turnMessage(input: {
 	author: ChatUser;
@@ -95,7 +99,9 @@ export function turnMessage(input: {
 }): string {
 	const { request, author } = input;
 	const state = {
-		...(input.now === undefined ? {} : { today: japanDate(input.now) }),
+		...(input.now === undefined
+			? {}
+			: { today: japanDate(input.now), time: japanTime(input.now) }),
 		user: input.user.registered
 			? { registered: true, github_login: input.user.githubLogin }
 			: { registered: false },
@@ -146,6 +152,11 @@ const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 function japanDate(now: number): string {
 	const day = new Date(now + JST_OFFSET_MS);
 	return `${day.toISOString().slice(0, 10)} (${WEEKDAYS[day.getUTCDay()]})`;
+}
+
+/** Returns the time of `now` (Unix epoch milliseconds) in Japan time, as `HH:mm`. */
+function japanTime(now: number): string {
+	return new Date(now + JST_OFFSET_MS).toISOString().slice(11, 16);
 }
 
 function fileItem(

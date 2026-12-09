@@ -33,12 +33,14 @@ export const helpWords = dictionary<HelpWords>({
 		sectionTitles: {
 			dev: "開発の依頼",
 			documents: "資料づくり",
-			errands: "経費・予約・宿",
+			errands: "経費・予約・宿・日程・リマインダー",
 			settings: "設定",
 		},
 		lines: {
 			propose_plan:
 				"作りたい・直したいことを頼むと、planner が計画して Issue にします（「通知設定の画面を作り直したい」）",
+			file_issue:
+				"スレッドの話をまとめて、計画も実装もせずに Issue だけ作る（「これ Issue にしといて」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
 			replan:
@@ -63,6 +65,10 @@ export const helpWords = dictionary<HelpWords>({
 				"ホットペッパーグルメで飲食店を探す（「新宿で個室のある焼き鳥屋」）",
 			search_hotels:
 				"楽天トラベルで空室のある宿を探す（予約は予約ページでご自身で）",
+			find_meeting_slots:
+				"参加者の Google カレンダーの空きから会議の候補を出し、選んだ候補で招待付きの予定を入れる（「来週 @bob と1時間取りたい」）",
+			set_reminder:
+				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「リマインダー一覧」）",
 			register_user:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
 			grant_admin:
@@ -79,6 +85,8 @@ export const helpWords = dictionary<HelpWords>({
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
 			read_slack_thread:
 				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
+			read_this_thread:
+				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる（「このスレッド要約して」「議事録にして」）",
 			search_messages:
 				"このワークスペース・サーバーの過去の投稿を検索して、リンクを添えて答える（「先月のリリースの話どこだっけ」）",
 			web_search:
@@ -104,12 +112,14 @@ export const helpWords = dictionary<HelpWords>({
 		sectionTitles: {
 			dev: "Development requests",
 			documents: "Documents",
-			errands: "Expenses, bookings and hotels",
+			errands: "Expenses, bookings, hotels, meetings and reminders",
 			settings: "Settings",
 		},
 		lines: {
 			propose_plan:
 				'Ask for something to build or fix, and the planner plans it and files it as issues ("I want to rebuild the notification settings screen")',
+			file_issue:
+				'Sum up the thread and file it as an issue, without planning or building it ("File this as an issue")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
 			replan:
@@ -136,6 +146,10 @@ export const helpWords = dictionary<HelpWords>({
 				'Find restaurants on Hot Pepper Gourmet ("A yakitori place with private rooms in Shinjuku")',
 			search_hotels:
 				"Find hotels with vacancies on Rakuten Travel (you book them yourself on the booking page)",
+			find_meeting_slots:
+				'Find meeting times from the attendees\' Google Calendars, and add the one you pick with invitations ("Find an hour with @bob next week")',
+			set_reminder:
+				'Set, list and cancel reminders, once or every week or day ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "List the reminders")',
 			register_user:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
 			grant_admin:
@@ -152,6 +166,8 @@ export const helpWords = dictionary<HelpWords>({
 			connect_freee: 'Link your freee account ("Link my freee account")',
 			read_slack_thread:
 				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
+			read_this_thread:
+				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes ("Summarize this thread", "Write the minutes")',
 			search_messages:
 				'Search past posts in this workspace or server, and answer with links to them ("Where did we talk about the release last month?")',
 			web_search:

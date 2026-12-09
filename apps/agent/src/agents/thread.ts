@@ -12,6 +12,8 @@ import type {
 	ImageForm,
 	ImageRequestRecord,
 } from "../images/store";
+import type { MeetingActionPayload } from "../meetings/card";
+import type { MeetingOutcome } from "../meetings/desk";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
@@ -112,6 +114,19 @@ export class ThreadAgent extends Agent<Env> {
 		origin: string | null,
 	): Promise<BookingOutcome> {
 		return this.#threadSession().pressBookingButton(payload, user, origin);
+	}
+
+	/** See {@link ThreadSession.rememberMeetingCard}. */
+	rememberMeetingCard(proposalId: number, messageId: string): void {
+		this.#threadSession().rememberMeetingCard(proposalId, messageId);
+	}
+
+	/** See {@link ThreadSession.pressMeetingButton}. */
+	pressMeetingButton(
+		payload: MeetingActionPayload,
+		user: ChatUser,
+	): Promise<MeetingOutcome> {
+		return this.#threadSession().pressMeetingButton(payload, user);
 	}
 
 	/** See {@link ThreadSession.rememberImageCard}. */

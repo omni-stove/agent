@@ -4,6 +4,7 @@ import type { BookingPost } from "./bookings/card";
 import type { Locale } from "./i18n/locale";
 import type { ImageUse } from "./images/purposes";
 import type { ImageRequestRecord } from "./images/store";
+import type { MeetingPost } from "./meetings/card";
 import type { PlannerResult } from "./planner/types";
 import type { PreviewLoginDraft } from "./preview/logins";
 import type {
@@ -1118,6 +1119,8 @@ export interface GeneratedImagesPost {
  * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
  *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with
  *   `ThreadSession.rememberBookingCard`.
+ * - `meeting`: the card of a meeting proposal (build it with `meetingCard(proposal, locale, notes)`); remember the
+ *   posted message with `ThreadSession.rememberMeetingCard`.
  */
 export type ThreadPost =
 	| { kind: "markdown"; text: string }
@@ -1129,6 +1132,7 @@ export type ThreadPost =
 	| GeneratedImagesPost
 	| ImageRequestPost
 	| BookingPost
+	| MeetingPost
 	| PreviewLoginPost;
 
 /**

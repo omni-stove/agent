@@ -28,6 +28,8 @@ import type {
 	ImageForm,
 	ImageRequestRecord,
 } from "../images/store";
+import type { MeetingActionPayload } from "../meetings/card";
+import type { MeetingOutcome } from "../meetings/desk";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import type { PlannerWebhook } from "../planner/types";
@@ -428,6 +430,8 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberHandoverCard(handoverId, messageId) as Promise<void>,
 			rememberBookingCard: (bookingId: string, messageId: string) =>
 				thread.rememberBookingCard(bookingId, messageId) as Promise<void>,
+			rememberMeetingCard: (proposalId: number, messageId: string) =>
+				thread.rememberMeetingCard(proposalId, messageId) as Promise<void>,
 			rememberImageCard: (requestId: number, messageId: string) =>
 				thread.rememberImageCard(requestId, messageId) as Promise<void>,
 			rememberImages: (files, drawn) =>
@@ -470,6 +474,8 @@ export class IngressAgent extends Agent<Env> {
 					user,
 					origin,
 				) as Promise<BookingOutcome>,
+			pressMeetingButton: (payload: MeetingActionPayload, user: ChatUser) =>
+				thread.pressMeetingButton(payload, user) as Promise<MeetingOutcome>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
 				thread.receivePlannerResult(webhook) as Promise<ThreadPost[]>,
 			receiveResult: (issue, envelope) =>
