@@ -34,12 +34,13 @@ export type MeetingActionPayload =
 
 /**
  * What a meeting card shows besides its proposal, which the table does not keep: the attendees whose
- * availability is not known (while proposed), those who could not be invited (once scheduled), and why the card
- * was drawn again.
+ * availability is not known (while proposed), those who could not be invited and whether the minutes document
+ * asked for could not be prepared (once scheduled), and why the card was drawn again.
  */
 export interface MeetingCardNotes {
 	unknown?: readonly ChatUser[];
 	uninvited?: readonly ChatUser[];
+	minutesFailed?: boolean;
 	notice?: string;
 }
 
@@ -57,8 +58,10 @@ export interface MeetingPost {
  * Builds the card of a meeting proposal, and the card that replaces it as the proposal moves on.
  *
  * Every card shows the title, the length and who attends. While proposed, one button per candidate and
- * 「やめる」, which only the requester may press, and who the candidates could not take into account; once
- * scheduled, the slot, the event's link and who was not invited; once cancelled, that the requester stopped it.
+ * 「やめる」, which only the requester may press, who the candidates could not take into account, and that a minutes
+ * document will be created if one was asked for; once scheduled, the slot, the links to the event, its Google Meet
+ * and its minutes document, who was not invited and whether the minutes document could not be prepared; once
+ * cancelled, that the requester stopped it.
  *
  * Button action IDs start with {@link MEETING_ACTION_PREFIX}; the value is a {@link MeetingActionPayload} (read
  * it with {@link parseMeetingAction}).
@@ -154,6 +157,9 @@ function statusParts(
 			if (unknown.length > 0) {
 				parts.push(CardText(words.unknownLine(unknown.map(mention).join(" "))));
 			}
+			if (proposal.minutesDoc) {
+				parts.push(CardText(words.minutesPlanned));
+			}
 			if (proposal.candidates.length === 0) {
 				parts.push(CardText(words.noCandidatesLeft));
 			} else {
@@ -199,9 +205,18 @@ function statusParts(
 					? words.noEventLink
 					: words.eventLink(proposal.calendarUrl),
 			);
+			if (proposal.meetUrl !== null) {
+				lines.push(words.meetLink(proposal.meetUrl));
+			}
+			if (proposal.minutesUrl !== null) {
+				lines.push(words.minutesLink(proposal.minutesUrl));
+			}
 			const uninvited = notes.uninvited ?? [];
 			if (uninvited.length > 0) {
 				lines.push(words.uninvitedLine(uninvited.map(mention).join(" ")));
+			}
+			if (notes.minutesFailed === true) {
+				lines.push(words.minutesFailed);
 			}
 			return [CardText(lines.join("\n"))];
 		}

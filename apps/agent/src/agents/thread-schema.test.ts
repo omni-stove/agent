@@ -43,6 +43,7 @@ const BEFORE_DECISION_ORIGINS = 10;
 const BEFORE_IMAGE_DETAILS = 18;
 const BEFORE_THREAD_LOCALE = 19;
 const BEFORE_NOTICES = 23;
+const BEFORE_MEETING_LINKS = 24;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -195,6 +196,23 @@ describe("migrateThreadSchema", () => {
 		expect(run("SELECT * FROM meeting_proposals")).toEqual([]);
 		expect(run("SELECT version FROM thread_schema_version")).toEqual([
 			{ version: THREAD_SCHEMA_VERSION },
+		]);
+	});
+
+	it("議事録と Meet の列を持つ前の版は、日程調整を残したまま議事録を頼んでいない扱いで上がる", () => {
+		migrateThreadSchema(run, BEFORE_MEETING_LINKS);
+		run(
+			"INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, status, created_at, updated_at) VALUES ('slack', 'U1', '定例', 30, '[]', '[]', 'proposed', 0, 0)",
+		);
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_MEETING_LINKS);
+
+		expect(
+			run(
+				"SELECT title, minutes_doc, minutes_url, meet_url FROM meeting_proposals",
+			),
+		).toEqual([
+			{ title: "定例", minutes_doc: 0, minutes_url: null, meet_url: null },
 		]);
 	});
 
@@ -708,5 +726,14 @@ describe("meeting_proposals", () => {
 		["知らない状態", { status: "done" }],
 	])("%s は拒む", (_, proposal) => {
 		expect(() => insert(proposal)).toThrow(/CHECK/);
+	});
+
+	it.each<[string, string]>([
+		["0/1 でない議事録の要否", "UPDATE meeting_proposals SET minutes_doc = 2"],
+		["空の議事録のリンク", "UPDATE meeting_proposals SET minutes_url = ''"],
+		["空の Meet のリンク", "UPDATE meeting_proposals SET meet_url = ''"],
+	])("%s は拒む", (_, update) => {
+		insert();
+		expect(() => run(update)).toThrow(/CHECK/);
 	});
 });

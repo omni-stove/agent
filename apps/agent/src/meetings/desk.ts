@@ -14,6 +14,7 @@ import {
 import { meetingWords } from "./messages";
 import {
 	freeSlots,
+	formatJstDate,
 	type MeetingRange,
 	type MeetingSlot,
 	overlapsAny,
@@ -58,12 +59,31 @@ export interface MeetingGoogleLinks {
 	find(user: ChatUser): Promise<{ googleEmail: string } | null>;
 }
 
+/** Creates a meeting's minutes document in the requester's Drive: `GoogleDriveFileWriter` (src/google/writer.ts). */
+export interface MeetingMinutes {
+	/**
+	 * Creates a Google Docs file titled `input.title` from `input.markdown` in `requester`'s Drive.
+	 *
+	 * @returns The created file's link.
+	 * @throws When the file could not be created, for whatever reason (including no Google link).
+	 */
+	createDocument(
+		input: { title: string; markdown: string },
+		requester: ChatUser,
+	): Promise<{ url: string }>;
+}
+
 /** What {@link MeetingDesk} works with. */
 export interface MeetingDeskDeps {
 	store: MeetingStore;
 	calendar: MeetingCalendar;
 	events: MeetingEvents;
 	links: MeetingGoogleLinks;
+	/**
+	 * Creates the minutes documents asked for with {@link MeetingRequest.minutesDoc}. Without it none is created,
+	 * and the scheduled card says the document could not be prepared.
+	 */
+	minutes?: MeetingMinutes;
 	/** The thread's language, which the reasons and notices are written in. */
 	locale: LocaleSource;
 	/** Defaults to `Date.now`; tests pass a fixed clock. */
@@ -86,6 +106,8 @@ export interface MeetingRequest {
 	/** The others to meet; the requester is left out if listed. */
 	attendees: readonly ChatUser[];
 	range: MeetingRange;
+	/** Whether the requester asked for a minutes document to go with the event; defaults to `false`. */
+	minutesDoc?: boolean;
 }
 
 /**
@@ -164,6 +186,7 @@ export class MeetingDesk {
 			durationMinutes: request.durationMinutes,
 			attendees,
 			candidates,
+			minutesDoc: request.minutesDoc === true,
 		});
 		return { proposal, candidates, unknown };
 	}
@@ -171,8 +194,10 @@ export class MeetingDesk {
 	/**
 	 * Carries out a press of a meeting card's button by `user`. Only the requester may press. 「やめる」 cancels the
 	 * proposal. A candidate is checked again against everyone's free/busy: if it was taken, the candidates still free
-	 * are kept and the rest dropped; if not, it is added to the requester's calendar, inviting the attendees who
-	 * linked Google at their linked address.
+	 * are kept and the rest dropped; if not, it is added to the requester's calendar with a Google Meet conference,
+	 * inviting the attendees who linked Google at their linked address. When a minutes document was asked for, it is
+	 * created in the requester's Drive first and linked from the event's description; if it cannot be, the event is
+	 * added all the same and the card says so.
 	 */
 	async press(
 		payload: MeetingActionPayload,
@@ -258,15 +283,23 @@ export class MeetingDesk {
 						},
 					};
 		}
-		const { emails, uninvited } = await this.#addresses(attendees);
+		const { emails, uninvited, found } = await this.#addresses(attendees);
+		const minutes = proposal.minutesDoc
+			? await this.#minutesDocument(proposal, chosen, found)
+			: null;
+		const event: NewCalendarEvent = {
+			title: proposal.title,
+			start: chosen.start,
+			end: chosen.end,
+			attendees: emails,
+			meet: true,
+		};
+		if (minutes !== null) {
+			event.description = words.minutesDescription(minutes);
+		}
 		let added: AddedCalendarEvent | null;
 		try {
-			added = await this.#deps.events.addEvent(requestedBy, {
-				title: proposal.title,
-				start: chosen.start,
-				end: chosen.end,
-				attendees: emails,
-			});
+			added = await this.#deps.events.addEvent(requestedBy, event);
 		} catch (error) {
 			console.error(
 				`adding the event of meeting proposal ${proposal.id} failed`,
@@ -280,6 +313,7 @@ export class MeetingDesk {
 		const scheduled = this.#deps.store.schedule(proposal.id, chosen, {
 			id: added.id,
 			url: added.htmlLink ?? null,
+			meetUrl: added.meetUrl ?? null,
 		});
 		if (scheduled === null) {
 			// Only another desk over the same thread could have moved it; the event stays, as the invitations went out.
@@ -288,7 +322,84 @@ export class MeetingDesk {
 			);
 			return this.#closed(proposal.id);
 		}
-		return { kind: "scheduled", proposal: scheduled, notes: { uninvited } };
+		return {
+			kind: "scheduled",
+			proposal: scheduled,
+			notes: {
+				uninvited,
+				...(proposal.minutesDoc && minutes === null
+					? { minutesFailed: true }
+					: {}),
+			},
+		};
+	}
+
+	/**
+	 * Returns the link of `proposal`'s minutes document, creating it in the requester's Drive unless an earlier press
+	 * already did (and its event could not be added then). The document holds the headings of the date and time,
+	 * the attendees and the agenda, the first two filled in.
+	 *
+	 * @param found The attendees with their linked addresses, which the document lists them by.
+	 * @returns `null` when there is no way to create it, or creating it failed (logged).
+	 */
+	async #minutesDocument(
+		proposal: MeetingProposal,
+		chosen: MeetingSlot,
+		found: readonly { user: ChatUser; email: string | undefined }[],
+	): Promise<string | null> {
+		if (proposal.minutesUrl !== null) {
+			return proposal.minutesUrl;
+		}
+		const writer = this.#deps.minutes;
+		if (writer === undefined) {
+			return null;
+		}
+		const locale = this.#deps.locale();
+		const words = meetingWords(locale);
+		const requester = await this.#lookUp([proposal.requestedBy]);
+		const names = [...requester, ...found].map(({ user, email }) =>
+			email === undefined || email === ""
+				? `${user.platform} ${user.userId}`
+				: email,
+		);
+		const headings = words.minutesHeadings;
+		const markdown = [
+			`## ${headings.when}`,
+			"",
+			formatSlot(chosen, locale),
+			"",
+			`## ${headings.attendees}`,
+			"",
+			...names.map((name) => `- ${name}`),
+			"",
+			`## ${headings.agenda}`,
+			"",
+		].join("\n");
+		let url: string;
+		try {
+			({ url } = await writer.createDocument(
+				{
+					title: words.minutesTitle(
+						proposal.title,
+						formatJstDate(chosen.start),
+					),
+					markdown,
+				},
+				proposal.requestedBy,
+			));
+		} catch (error) {
+			console.error(
+				`creating the minutes document of meeting proposal ${proposal.id} failed`,
+				error,
+			);
+			return null;
+		}
+		if (this.#deps.store.rememberMinutes(proposal.id, url) === null) {
+			console.error(
+				`meeting proposal ${proposal.id} was no longer proposed once its minutes document was created`,
+			);
+		}
+		return url;
 	}
 
 	#closed(proposalId: number): MeetingOutcome {
@@ -336,24 +447,16 @@ export class MeetingDesk {
 		return { busy, unknown };
 	}
 
-	/** Looks up the attendees' linked addresses; who has none, or whose link cannot be read, is `uninvited`. */
-	async #addresses(
-		attendees: readonly ChatUser[],
-	): Promise<{ emails: string[]; uninvited: ChatUser[] }> {
-		const found = await Promise.all(
-			attendees.map(async (user) => {
-				try {
-					const link = await this.#deps.links.find(user);
-					return { user, email: link?.googleEmail };
-				} catch (error) {
-					console.error(
-						`reading the Google link of ${user.platform}:${user.userId} for an invitation failed`,
-						error,
-					);
-					return { user, email: undefined };
-				}
-			}),
-		);
+	/**
+	 * Looks up the attendees' linked addresses; who has none, or whose link cannot be read, is `uninvited`. `found`
+	 * is every attendee with their address, if any, in the order given.
+	 */
+	async #addresses(attendees: readonly ChatUser[]): Promise<{
+		emails: string[];
+		uninvited: ChatUser[];
+		found: { user: ChatUser; email: string | undefined }[];
+	}> {
+		const found = await this.#lookUp(attendees);
 		const emails: string[] = [];
 		const uninvited: ChatUser[] = [];
 		for (const { user, email } of found) {
@@ -363,7 +466,27 @@ export class MeetingDesk {
 				emails.push(email);
 			}
 		}
-		return { emails, uninvited };
+		return { emails, uninvited, found };
+	}
+
+	/** Reads each user's linked address; `undefined` when they have none or it cannot be read (logged). */
+	#lookUp(
+		users: readonly ChatUser[],
+	): Promise<{ user: ChatUser; email: string | undefined }[]> {
+		return Promise.all(
+			users.map(async (user) => {
+				try {
+					const link = await this.#deps.links.find(user);
+					return { user, email: link?.googleEmail };
+				} catch (error) {
+					console.error(
+						`reading the Google link of ${user.platform}:${user.userId} failed`,
+						error,
+					);
+					return { user, email: undefined };
+				}
+			}),
+		);
 	}
 }
 

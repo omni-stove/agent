@@ -31,6 +31,15 @@ export interface MeetingProposal {
 	calendarEventId: string | null;
 	/** The event's page in Google Calendar, when Google answered one. */
 	calendarUrl: string | null;
+	/** The event's Google Meet link, when Google answered one. */
+	meetUrl: string | null;
+	/** Whether the requester asked for a minutes document to go with the event. */
+	minutesDoc: boolean;
+	/**
+	 * The minutes document's link once it was created; it can be set while still `proposed`, when the document was
+	 * created but the event could not be added, so that the next press uses it rather than creating another.
+	 */
+	minutesUrl: string | null;
 	/** Unix epoch milliseconds. */
 	createdAt: number;
 	updatedAt: number;
@@ -43,6 +52,8 @@ export interface NewMeetingProposal {
 	durationMinutes: number;
 	attendees: readonly ChatUser[];
 	candidates: readonly MeetingSlot[];
+	/** Whether to create a minutes document when the event is added; defaults to `false`. */
+	minutesDoc?: boolean;
 }
 
 /**
@@ -64,14 +75,15 @@ export class MeetingStore {
 	create(proposal: NewMeetingProposal): MeetingProposal {
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, status, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'proposed', ?, ?) RETURNING *`,
+			`INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, minutes_doc, status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?) RETURNING *`,
 			proposal.requestedBy.platform,
 			proposal.requestedBy.userId,
 			proposal.title,
 			proposal.durationMinutes,
 			JSON.stringify(proposal.attendees.map(chatUser)),
 			JSON.stringify(proposal.candidates.map(slot)),
+			proposal.minutesDoc === true ? 1 : 0,
 			now,
 			now,
 		);
@@ -116,20 +128,38 @@ export class MeetingStore {
 	}
 
 	/**
+	 * Remembers `url` as the minutes document of a proposal still `proposed`, before its event is added.
+	 *
+	 * @returns The proposal as it is now, or `null` if it is not `proposed` (or not there).
+	 */
+	rememberMinutes(id: number, url: string): MeetingProposal | null {
+		const [row] = this.#run(
+			"UPDATE meeting_proposals SET minutes_url = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
+			url,
+			this.#now(),
+			id,
+		);
+		return row === undefined ? null : toProposal(row);
+	}
+
+	/**
 	 * Marks a proposal still `proposed` as `scheduled` at `chosen`, with the event added for it.
 	 *
+	 * @param event The added event's ID, its page in Google Calendar and its Google Meet link, each URL `null` when
+	 *   Google answered none.
 	 * @returns The proposal as it is now, or `null` if it is not `proposed` (or not there).
 	 */
 	schedule(
 		id: number,
 		chosen: MeetingSlot,
-		event: { id: string; url: string | null },
+		event: { id: string; url: string | null; meetUrl?: string | null },
 	): MeetingProposal | null {
 		const [row] = this.#run(
-			"UPDATE meeting_proposals SET status = 'scheduled', candidates = ?, calendar_event_id = ?, calendar_url = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
+			"UPDATE meeting_proposals SET status = 'scheduled', candidates = ?, calendar_event_id = ?, calendar_url = ?, meet_url = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
 			JSON.stringify([slot(chosen)]),
 			event.id,
 			event.url,
+			event.meetUrl ?? null,
 			this.#now(),
 			id,
 		);
@@ -181,6 +211,9 @@ function toProposal(row: Row): MeetingProposal {
 		scheduledSlot: status === "scheduled" ? (candidates[0] ?? null) : null,
 		calendarEventId: nullableString(row.calendar_event_id),
 		calendarUrl: nullableString(row.calendar_url),
+		meetUrl: nullableString(row.meet_url),
+		minutesDoc: Number(row.minutes_doc) === 1,
+		minutesUrl: nullableString(row.minutes_url),
 		createdAt: Number(row.created_at),
 		updatedAt: Number(row.updated_at),
 	};
