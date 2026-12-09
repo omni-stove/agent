@@ -75,7 +75,9 @@ describe("file_issue", () => {
 		expect(issue?.labels).toEqual([]);
 		expect(issue?.body.startsWith(body.trimEnd())).toBe(true);
 		expect(
-			issue?.body.trimEnd().endsWith(`- スレッド: ${threadUrl}\n- 依頼者: alice-gh`),
+			issue?.body
+				.trimEnd()
+				.endsWith(`- スレッド: ${threadUrl}\n- 依頼者: alice-gh`),
 		).toBe(true);
 		expect(issue?.body).not.toContain("@alice-gh");
 		expect(output).toEqual({
