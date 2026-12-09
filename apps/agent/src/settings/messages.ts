@@ -41,8 +41,9 @@ export const settingsWords = dictionary({
 			web: "Web 検索",
 			chat_search: "過去の投稿の検索",
 			images: "画像",
-			meetings: "日程調整",
+			meetings: "日程調整・予定の確認",
 			reminders: "リマインダー",
+			mail: "メールの返信の下書き（Gmail）",
 		} satisfies Record<ToolGroup, string>,
 		notRootAdmin:
 			"誰が使えるか・誰が管理者かの設定は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけが変えられます",
@@ -90,8 +91,9 @@ export const settingsWords = dictionary({
 			web: "web search",
 			chat_search: "search of past posts",
 			images: "images",
-			meetings: "meeting scheduling",
+			meetings: "meeting scheduling and calendar",
 			reminders: "reminders",
+			mail: "email reply drafts (Gmail)",
 		},
 		notRootAdmin:
 			"Only the workspace's admins and owners on Slack, or those who can manage the server on Discord, can change who may use the agent and who is an admin.",

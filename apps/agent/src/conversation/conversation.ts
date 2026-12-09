@@ -13,6 +13,8 @@ import {
 } from "../decisions/answer-decision-tool";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
+import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
+import type { GoogleGmailDrafts } from "../google/gmail-drafts";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
@@ -97,9 +99,14 @@ import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
+import {
+	draftGmailReplyTool,
+	findGmailMessagesTool,
+} from "./tools/gmail-reply";
 import { grantAdminTool, revokeAdminTool } from "./tools/grant-admin";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
+import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import { listReferencesTool } from "./tools/list-references";
 import { pauseRemindersTool } from "./tools/pause-reminders";
@@ -206,6 +213,9 @@ export type ConversationToolName =
 	| "set_reminder"
 	| "list_reminders"
 	| "cancel_reminder"
+	| "list_calendar_events"
+	| "find_gmail_messages"
+	| "draft_gmail_reply"
 	| "show_help";
 
 /**
@@ -224,6 +234,22 @@ const REMINDER_TOOLS: readonly ConversationToolName[] = [
 	"list_reminders",
 	"cancel_reminder",
 ];
+
+/** The tools offered only when {@link ConversationDeps.gmail} is given. */
+const GMAIL_TOOLS: readonly ConversationToolName[] = [
+	"find_gmail_messages",
+	"draft_gmail_reply",
+];
+
+/**
+ * The tools whose output is written by someone outside the thread (a web page, an email). Their output is not a
+ * source of the links `read_web_page` may read, so that a link in it cannot lead the model on to a page its author
+ * chose.
+ */
+const UNTRUSTED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
+	"read_web_page",
+	...GMAIL_TOOLS,
+]);
 
 /**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -547,6 +573,16 @@ export interface ConversationDeps {
 	 * What `set_reminder`, `list_reminders` and `cancel_reminder` reach. Without it they are not offered.
 	 */
 	notices?: ConversationNotices;
+	/**
+	 * Reads the requester's own Google Calendar for `list_calendar_events` (`googleCalendarAgendaFor`). Without it
+	 * the tool is not offered.
+	 */
+	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
+	/**
+	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
+	 * `draft_gmail_reply` (`googleGmailDraftsFor`). Without it they are not offered.
+	 */
+	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
@@ -634,8 +670,9 @@ export interface ConversationDeps {
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
  * search the web, read a public web page a post or a search result links to, draw an image, file the thread as an
- * issue without planning it, find a meeting time on the attendees' calendars, set, list or cancel a reminder, or
- * post what it can do.
+ * issue without planning it, find a meeting time on the attendees' calendars, set, list or cancel a reminder, read
+ * the user's own calendar, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
+ * do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
@@ -649,8 +686,10 @@ export interface ConversationDeps {
  * nothing, `web_search`, `read_web_page`, `generate_image` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
  * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, the reminder tools when
- * {@link ConversationDeps.notices} is given (`cancel_reminder` refusing all but who set it and the admins), and the
- * booking tools, when
+ * {@link ConversationDeps.notices} is given (`cancel_reminder` refusing all but who set it and the admins),
+ * `list_calendar_events` when {@link ConversationDeps.calendarAgenda} is given, `find_gmail_messages` and
+ * `draft_gmail_reply` when {@link ConversationDeps.gmail} is given (what they return is never a source of the links
+ * `read_web_page` reads), and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -713,6 +752,10 @@ export class Conversation {
 				: []),
 			...(deps.meetings === undefined ? (["find_meeting_slots"] as const) : []),
 			...(deps.notices === undefined ? REMINDER_TOOLS : []),
+			...(deps.calendarAgenda === undefined
+				? (["list_calendar_events"] as const)
+				: []),
+			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
@@ -943,6 +986,15 @@ export class Conversation {
 			);
 			offer(listRemindersTool({ store }));
 			offer(cancelReminderTool({ store, cancelNotice, admins }));
+		}
+		if (deps.calendarAgenda !== undefined) {
+			offer(
+				listCalendarEventsTool({ agenda: deps.calendarAgenda, now: deps.now }),
+			);
+		}
+		if (deps.gmail !== undefined) {
+			offer(findGmailMessagesTool({ gmail: deps.gmail }));
+			offer(draftGmailReplyTool({ gmail: deps.gmail }));
 		}
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
@@ -1184,8 +1236,7 @@ export class Conversation {
 					}
 				}
 				toolCalls.push(call);
-				// A page's own links are left out, so that a page cannot lead the model on to another it chose.
-				if (call.output !== null && use.name !== "read_web_page") {
+				if (call.output !== null && !UNTRUSTED_OUTPUT_TOOLS.has(use.name)) {
 					sources.add(JSON.stringify(call.output));
 				}
 				const blocks = call.error === null ? resultBlocksOf(call.output) : null;

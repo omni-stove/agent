@@ -33,7 +33,7 @@ export const helpWords = dictionary<HelpWords>({
 		sectionTitles: {
 			dev: "開発の依頼",
 			documents: "資料づくり",
-			errands: "経費・予約・宿・日程・リマインダー",
+			errands: "経費・予約・宿・日程・リマインダー・メール",
 			settings: "設定",
 		},
 		lines: {
@@ -66,9 +66,13 @@ export const helpWords = dictionary<HelpWords>({
 			search_hotels:
 				"楽天トラベルで空室のある宿を探す（予約は予約ページでご自身で）",
 			find_meeting_slots:
-				"参加者の Google カレンダーの空きから会議の候補を出し、選んだ候補で招待付きの予定を入れる（「来週 @bob と1時間取りたい」）",
+				"参加者の Google カレンダーの空きから会議の候補を出し、選んだ候補で Google Meet と招待付きの予定を入れる。頼めば議事録のドキュメントも作ってリンクする（「来週 @bob と1時間取りたい」「議事録も用意して」）",
+			list_calendar_events:
+				"自分の Google カレンダーの予定を読んで答える（「明日の予定は？」「今週の予定を教えて」）",
 			set_reminder:
-				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「リマインダー一覧」）",
+				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「リマインダー一覧」）",
+			find_gmail_messages:
+				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
 			register_user:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
 			grant_admin:
@@ -112,7 +116,7 @@ export const helpWords = dictionary<HelpWords>({
 		sectionTitles: {
 			dev: "Development requests",
 			documents: "Documents",
-			errands: "Expenses, bookings, hotels, meetings and reminders",
+			errands: "Expenses, bookings, hotels, meetings, reminders and email",
 			settings: "Settings",
 		},
 		lines: {
@@ -147,9 +151,13 @@ export const helpWords = dictionary<HelpWords>({
 			search_hotels:
 				"Find hotels with vacancies on Rakuten Travel (you book them yourself on the booking page)",
 			find_meeting_slots:
-				'Find meeting times from the attendees\' Google Calendars, and add the one you pick with invitations ("Find an hour with @bob next week")',
+				'Find meeting times from the attendees\' Google Calendars, and add the one you pick with Google Meet and invitations, with a minutes document linked when you ask ("Find an hour with @bob next week", "Prepare the minutes too")',
+			list_calendar_events:
+				'Read your own Google Calendar and tell your events ("What\'s on my calendar tomorrow?", "What do I have this week?")',
 			set_reminder:
-				'Set, list and cancel reminders, once or every week or day ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "List the reminders")',
+				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "List the reminders")',
+			find_gmail_messages:
+				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
 			register_user:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
 			grant_admin:

@@ -20,10 +20,18 @@ describe("toolsOf", () => {
 		expect(toolsOf(new Set(["meetings", "reminders"]))).toEqual(
 			new Set([
 				"find_meeting_slots",
+				"list_calendar_events",
 				"set_reminder",
 				"list_reminders",
 				"cancel_reminder",
 			]),
+		);
+	});
+
+	it("Gmail の検索と返信の下書きは mail グループにある", () => {
+		expect(isToolGroup("mail")).toBe(true);
+		expect(toolsOf(new Set(["mail"]))).toEqual(
+			new Set(["find_gmail_messages", "draft_gmail_reply"]),
 		);
 	});
 });

@@ -124,6 +124,29 @@ describe("show_help", () => {
 		expect(noReminders).toContain("リマインダーの設定・一覧・取り消し");
 	});
 
+	it("予定の確認・Meet と議事録・担当へのリマインダー・Gmail の返信の下書きの行を出し、止めたものの行は外す", () => {
+		const text = helpText(full, "ja");
+		expect(text).toContain("自分の Google カレンダーの予定");
+		expect(text).toContain("Google Meet");
+		expect(text).toContain("議事録のドキュメント");
+		expect(text).toContain("TODO を担当ごとに知らせる");
+		expect(text).toContain("返信を下書きに保存する");
+		const noMail = helpText(
+			{
+				...full,
+				hidden: new Set(["find_gmail_messages", "draft_gmail_reply"]),
+			},
+			"ja",
+		);
+		expect(noMail).not.toContain("返信を下書きに保存する");
+		const noAgenda = helpText(
+			{ ...full, hidden: new Set(["list_calendar_events"]) },
+			"ja",
+		);
+		expect(noAgenda).not.toContain("自分の Google カレンダーの予定");
+		expect(noAgenda).toContain("会議の候補を出し");
+	});
+
 	it("GitHub の連携が要る行に印を付け、節の行がすべてそうなら節の見出しに付ける", () => {
 		const marked = helpText(full, "ja")
 			.split("\n")

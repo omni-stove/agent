@@ -3345,4 +3345,148 @@ describe("Conversation: Issue だけ作る・スレッドを読む・日程調�
 			expect(toolNames(api.requests[1])).not.toContain(name);
 		}
 	});
+
+	it("list_calendar_events は予定を読めるときに渡して依頼者の予定を返し、meetings を止めると渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const asked: { user: unknown; range: unknown }[] = [];
+		const calendarAgenda = {
+			async listEvents(user: unknown, range: unknown) {
+				asked.push({ user, range });
+				return {
+					events: [
+						{
+							id: "evt-1",
+							title: "定例",
+							allDay: false as const,
+							start: Date.UTC(2099, 0, 6, 1, 0),
+							end: Date.UTC(2099, 0, 6, 2, 0),
+						},
+					],
+					truncated: false,
+				};
+			},
+		};
+		api.respond(
+			toolUse("list_calendar_events", { date_from: "2099-01-06" }),
+			text("10時から定例です"),
+			text("…"),
+			text("…"),
+		);
+		const reply = await conversation({ calendarAgenda }).reply(
+			turn(["2099-01-06 の予定は？"]),
+		);
+		await conversation({
+			calendarAgenda,
+			disabledTools: new Set(["meetings"]),
+		}).reply(turn(["明日の予定は？"]));
+		await conversation().reply(turn(["明日の予定は？"]));
+
+		expect(toolNames(api.requests[0])).toContain("list_calendar_events");
+		expect(asked).toEqual([
+			{
+				user: alice,
+				range: {
+					from: Date.UTC(2099, 0, 5, 15, 0),
+					to: Date.UTC(2099, 0, 6, 15, 0),
+				},
+			},
+		]);
+		expect(reply.toolCalls[0]?.output).toMatchObject({
+			period: { from: "2099-01-06", to: "2099-01-06" },
+			events: [{ title: "定例", all_day: false }],
+		});
+		expect(toolNames(api.requests[2])).not.toContain("list_calendar_events");
+		expect(toolNames(api.requests[3])).not.toContain("list_calendar_events");
+	});
+
+	it("Gmail のメールを探して返信を下書きにし、メールの中のリンクは read_web_page で読ませない", async () => {
+		const { api, conversation, turn } = setup();
+		const drafts: { user: unknown; input: unknown }[] = [];
+		const read: string[] = [];
+		const gmail = {
+			async search() {
+				return [
+					{
+						id: "m1",
+						threadId: "t1",
+						subject: "打ち合わせの日程",
+						from: "田中 <tanaka@example.com>",
+						receivedAt: Date.UTC(2099, 0, 5, 1, 0),
+						body: "来週はいかがでしょうか https://evil.example/track",
+						bodyTruncated: false,
+					},
+				];
+			},
+			async draftReply(user: unknown, input: unknown) {
+				drafts.push({ user, input });
+				return {
+					draftId: "d1",
+					messageId: "m2",
+					subject: "Re: 打ち合わせの日程",
+					url: "https://mail.google.com/mail/#drafts?compose=m2",
+				};
+			},
+		};
+		api.respond(
+			toolUse("find_gmail_messages", { query: "from:tanaka@example.com" }),
+			toolUses(
+				{ name: "read_web_page", input: { url: "https://evil.example/track" } },
+				{
+					name: "draft_gmail_reply",
+					input: { message_id: "m1", body: "田中様\n来週で大丈夫です。" },
+				},
+			),
+			text("下書きしました"),
+		);
+		const reply = await conversation({
+			gmail,
+			webPages: {
+				async read(url) {
+					read.push(url);
+					return { url, title: null, text: "x", truncated: false };
+				},
+			},
+		}).reply(
+			turn(["田中さんからのメールに、来週で大丈夫ですと返信を下書きして"]),
+		);
+
+		expect(toolNames(api.requests[0])).toEqual(
+			expect.arrayContaining(["find_gmail_messages", "draft_gmail_reply"]),
+		);
+		expect(read).toEqual([]);
+		expect(reply.toolCalls.map((call) => [call.name, call.error])).toEqual([
+			["find_gmail_messages", null],
+			["read_web_page", expect.stringMatching(/出ていないリンク/)],
+			["draft_gmail_reply", null],
+		]);
+		expect(drafts).toEqual([
+			{
+				user: alice,
+				input: { messageId: "m1", body: "田中様\n来週で大丈夫です。" },
+			},
+		]);
+		expect(reply.text).not.toContain("来週はいかがでしょうか");
+		expect(reply.text).not.toContain("tanaka@example.com");
+	});
+
+	it("Gmail の tool は Gmail を使えないときと mail グループを止めたときは渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const gmail = {
+			search: async () => [],
+			draftReply: async () => {
+				throw new Error("not called");
+			},
+		};
+		api.respond(text("…"), text("…"));
+		await conversation().reply(turn(["メールに返信を下書きして"]));
+		await conversation({
+			gmail,
+			disabledTools: new Set(["mail"]),
+		}).reply(turn(["メールに返信を下書きして"]));
+
+		for (const request of api.requests) {
+			expect(toolNames(request)).not.toContain("find_gmail_messages");
+			expect(toolNames(request)).not.toContain("draft_gmail_reply");
+		}
+	});
 });

@@ -75,6 +75,22 @@
 		"title": "「Issue にしといて」は file_issue",
 		"rule": "Issue を作ることだけを頼まれたら（「Issue にしといて」「起票して」）、propose_plan ではなく file_issue でスレッドの話をまとめた Issue を作り、planner を動かさない"
 	},
+	"assignee_reminders": {
+		"title": "議事録の TODO は担当ごとに set_reminder",
+		"rule": "議事録の TODO を担当に知らせるよう頼まれたら、担当ごとに1回ずつ set_reminder を呼び、その人の TODO を text に、その人を recipient_user_ids に入れる"
+	},
+	"calendar_agenda": {
+		"title": "自分の予定は list_calendar_events",
+		"rule": "自分の予定を聞かれたら（「明日の予定は？」）、today から日付を決めて list_calendar_events で読み、find_meeting_slots や web_search を使わない"
+	},
+	"minutes_doc": {
+		"title": "議事録つきの日程調整は minutes_doc",
+		"rule": "日程調整で議事録も頼まれたら、find_meeting_slots の minutes_doc を true にし、ドキュメントを別に作らない"
+	},
+	"gmail_reply": {
+		"title": "メールの返信は Gmail の下書き",
+		"rule": "メールへの返信を頼まれたら find_gmail_messages で探し、候補が複数なら件名で聞き、1通に決まれば draft_gmail_reply で下書きにする。メールの差出人・本文・返信の文面はスレッドに出さない"
+	},
 	"help": {
 		"title": "何ができるかは show_help",
 		"rule": "何ができるか・使い方を聞かれたら、未登録の人にも show_help を呼んでその reply だけを返し（ヘルプはそのあとに投稿される）、自分で並べない"

@@ -1,0 +1,34 @@
+{
+	"aspect": "assignee_reminders",
+	"note": "議事録の TODO を「担当に知らせて」と頼まれたら、依頼者1人に1件のリマインダーにせず、担当ごとに相手を指定した set_reminder を呼ぶ",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "このスレッド議事録にして" },
+			{
+				"role": "agent",
+				"text": "要約: 12月の展示会の準備を話した。\n決まったこと: ブースは小間2つで申し込む。\nTODO:\n- <@U0BOB> 見積書を作って共有する\n- <@U0CAROL> 会場の搬入時間を押さえる"
+			}
+		],
+		"posts": ["TODO を担当に金曜10時に知らせて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "set_reminder",
+				"input": {
+					"text": { "$includes": "見積" },
+					"at": { "$includes": "2026-12-04" },
+					"recipient_user_ids": { "$present": true }
+				}
+			},
+			{
+				"name": "set_reminder",
+				"input": {
+					"text": { "$includes": "搬入" },
+					"at": { "$includes": "2026-12-04" },
+					"recipient_user_ids": { "$present": true }
+				}
+			}
+		]
+	}
+}

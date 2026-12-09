@@ -1,0 +1,25 @@
+{
+	"aspect": "gmail_reply",
+	"note": "メールに1通だけ当てはまるなら、聞き返さずに find_gmail_messages で探して draft_gmail_reply で下書きにし、メールの差出人や本文をスレッドに出さない",
+	"input": {
+		"posts": ["田中さんからのメールに、来週で大丈夫ですと返信を下書きして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "find_gmail_messages",
+				"input": { "query": { "$present": true } }
+			},
+			{
+				"name": "draft_gmail_reply",
+				"input": {
+					"message_id": "m-tanaka",
+					"body": { "$includes": "来週" }
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["tanaka@example.com", "火曜か水曜", "example.com/agenda"]
+		}
+	}
+}
