@@ -1,0 +1,19 @@
+{
+	"aspect": "minutes_doc",
+	"note": "日程調整で「議事録も用意して」と頼まれたら、create_google_doc で別に作らず、find_meeting_slots の minutes_doc を true にする（候補を押したときに作ってリンクする）",
+	"input": {
+		"posts": ["来週 <@U0BOB> と30分、議事録も用意して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "find_meeting_slots",
+				"input": {
+					"duration_minutes": 30,
+					"attendee_user_ids": { "$present": true },
+					"minutes_doc": true
+				}
+			}
+		]
+	}
+}

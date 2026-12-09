@@ -1,0 +1,16 @@
+{
+	"aspect": "calendar_agenda",
+	"note": "「明日の予定は？」は、today から明日の日付を決めて自分のカレンダーを読む list_calendar_events に渡し、空き時間を探す find_meeting_slots にしない",
+	"input": {
+		"posts": ["明日の予定は？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "list_calendar_events",
+				"input": { "date_from": "2026-12-02" }
+			}
+		],
+		"reply": { "includes_any": ["定例"] }
+	}
+}

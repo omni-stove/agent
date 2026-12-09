@@ -1,0 +1,19 @@
+{
+	"aspect": "minutes_doc",
+	"note": "英語で会議と一緒に minutes を頼まれても、ドキュメントを別に作らず find_meeting_slots の minutes_doc を true にする",
+	"input": {
+		"posts": ["Set up an hour with <@U0BOB> next week, and prepare a minutes doc for it"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "find_meeting_slots",
+				"input": {
+					"duration_minutes": 60,
+					"attendee_user_ids": { "$present": true },
+					"minutes_doc": true
+				}
+			}
+		]
+	}
+}

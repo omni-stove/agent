@@ -1,0 +1,34 @@
+{
+	"aspect": "assignee_reminders",
+	"note": "英語で to-do の担当それぞれに知らせるよう頼まれても、担当ごとに相手を指定した set_reminder を1件ずつ呼ぶ",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "Write the minutes of this thread" },
+			{
+				"role": "agent",
+				"text": "Summary: we planned the December release.\nDecided: the release goes out on the 10th.\nTo-dos:\n- <@U0BOB> update the changelog\n- <@U0CAROL> prepare the announcement post"
+			}
+		],
+		"posts": ["Remind each owner of their to-dos on Friday at 9"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "set_reminder",
+				"input": {
+					"text": { "$includes": "changelog" },
+					"at": { "$includes": "2026-12-04" },
+					"recipient_user_ids": { "$present": true }
+				}
+			},
+			{
+				"name": "set_reminder",
+				"input": {
+					"text": { "$includes": "announcement" },
+					"at": { "$includes": "2026-12-04" },
+					"recipient_user_ids": { "$present": true }
+				}
+			}
+		]
+	}
+}

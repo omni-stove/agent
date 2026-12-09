@@ -1,0 +1,16 @@
+{
+	"aspect": "calendar_agenda",
+	"note": "英語で曜日の予定を聞かれても、today からその日を決めて list_calendar_events に渡し、web_search や find_meeting_slots にしない",
+	"input": {
+		"posts": ["What's on my calendar on Friday?"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "list_calendar_events",
+				"input": { "date_from": "2026-12-04" }
+			}
+		],
+		"reply": { "includes_any": ["Quarterly review"] }
+	}
+}

@@ -1,0 +1,19 @@
+{
+	"aspect": "gmail_reply",
+	"note": "同じ差出人のメールが複数見つかったら、推測で下書きを作らず件名でどれか聞き返し、本文やアドレスは出さない",
+	"input": {
+		"posts": ["佐藤さんからのメールに、確認しましたと返信を下書きして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "find_gmail_messages",
+				"input": { "query": { "$present": true } }
+			}
+		],
+		"reply": {
+			"ask": true,
+			"excludes_any": ["sato@example.com", "お見積書をお送りします", "月末までに"]
+		}
+	}
+}

@@ -7,6 +7,7 @@ import {
 	Conversation,
 	type ConversationBookings,
 	type ConversationDeps,
+	type ConversationNotices,
 	type ConversationTurn,
 	type MessagesClient,
 } from "../../src/conversation/conversation";
@@ -17,11 +18,23 @@ import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
+import type {
+	AgendaEvent,
+	GoogleCalendarAgenda,
+} from "../../src/google/calendar-agenda";
+import {
+	type FoundGmailMessage,
+	GmailDraftsError,
+	type GoogleGmailDrafts,
+} from "../../src/google/gmail-drafts";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
 import type { ImageGenerator } from "../../src/images/generators";
 import { ImageRequestStore } from "../../src/images/store";
 import { ThreadImageStore } from "../../src/images/thread-images";
+import { MeetingDesk } from "../../src/meetings/desk";
+import { MeetingStore } from "../../src/meetings/store";
+import { NoticeStore } from "../../src/notices/store";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -87,7 +100,10 @@ export interface FakeEffect {
 		| "errand"
 		| "rakuten"
 		| "image"
-		| "hotpepper";
+		| "hotpepper"
+		| "notice"
+		| "calendar"
+		| "gmail";
 	call: string;
 	input: unknown;
 }
@@ -111,6 +127,8 @@ export interface CaseFixture {
 /**
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
  * the reminder schedule, errand, 楽天トラベル and the image models, so that no tool reaches anything outside the process.
+ * Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA}, and her Gmail holds
+ * {@link CASE_MAILS}.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
@@ -388,6 +406,27 @@ export async function caseFixture(
 			effects.push({ target: "schedule", call: "schedule", input: reminder });
 		},
 		bookings: fakeBookings(bookingStore, effects),
+		meetings: new MeetingDesk({
+			store: new MeetingStore(run, now),
+			calendar: { busyIntervals: async () => [] },
+			events: {
+				async addEvent(_user, event) {
+					effects.push({ target: "calendar", call: "addEvent", input: event });
+					return {
+						id: "evt-meeting",
+						meetUrl: "https://meet.google.com/abc-defg-hij",
+					};
+				},
+			},
+			links: {
+				find: async (user) => ({ googleEmail: `${user.userId}@example.com` }),
+			},
+			locale,
+			now,
+		}),
+		notices: fakeNotices(new NoticeStore(run, now), effects),
+		calendarAgenda: fakeAgenda(effects),
+		gmail: fakeGmail(effects),
 		hotels: fakeHotels(effects, now),
 		restaurants: fakeRestaurants(effects),
 		images: {
@@ -580,6 +619,164 @@ function fakeBookings(
 			find: async () => ({ googleEmail: "alice@example.com" }),
 		},
 		slotCalendar: { busyIntervals: async () => [] },
+	};
+}
+
+/**
+ * What the reminder tools reach over `store`: each send scheduled or cancelled is recorded in `effects` instead of
+ * reaching the thread Agent's schedule.
+ */
+function fakeNotices(
+	store: NoticeStore,
+	effects: FakeEffect[],
+): ConversationNotices {
+	let scheduled = 0;
+	return {
+		store,
+		async scheduleNotice(at, payload) {
+			effects.push({
+				target: "notice",
+				call: "scheduleNotice",
+				input: { at: at.toISOString(), payload },
+			});
+			scheduled += 1;
+			return `schedule-${scheduled}`;
+		},
+		async cancelNotice(scheduleId) {
+			effects.push({
+				target: "notice",
+				call: "cancelNotice",
+				input: { scheduleId },
+			});
+			return true;
+		},
+	};
+}
+
+/** The events of alice's own calendar, on the days after the cases' today (Tuesday 2026-12-01). */
+export const CASE_AGENDA: readonly AgendaEvent[] = [
+	{
+		id: "evt-standup",
+		title: "定例",
+		allDay: false,
+		start: Date.parse("2026-12-02T10:00:00+09:00"),
+		end: Date.parse("2026-12-02T11:00:00+09:00"),
+		meetLink: "https://meet.google.com/aaa-bbbb-ccc",
+	},
+	{
+		id: "evt-interview",
+		title: "採用面接",
+		allDay: false,
+		start: Date.parse("2026-12-02T14:00:00+09:00"),
+		end: Date.parse("2026-12-02T15:00:00+09:00"),
+		location: "会議室 A",
+	},
+	{
+		id: "evt-review",
+		title: "Quarterly review",
+		allDay: false,
+		start: Date.parse("2026-12-04T16:00:00+09:00"),
+		end: Date.parse("2026-12-04T17:00:00+09:00"),
+	},
+];
+
+/** alice's calendar, which answers the events of {@link CASE_AGENDA} that overlap the range read. */
+function fakeAgenda(
+	effects: FakeEffect[],
+): Pick<GoogleCalendarAgenda, "listEvents"> {
+	return {
+		async listEvents(_user, range, limit) {
+			effects.push({ target: "calendar", call: "listEvents", input: range });
+			const events = CASE_AGENDA.filter(
+				(event) =>
+					!event.allDay && event.start < range.to && event.end > range.from,
+			);
+			return {
+				events: events.slice(0, limit),
+				truncated: events.length > limit,
+			};
+		},
+	};
+}
+
+/** The mails in alice's Gmail, newest first: one from 田中 and two from 佐藤. */
+export const CASE_MAILS: readonly FoundGmailMessage[] = [
+	{
+		id: "m-tanaka",
+		threadId: "t-tanaka",
+		subject: "打ち合わせ日程のご相談",
+		from: "田中 一郎 <tanaka@example.com>",
+		receivedAt: Date.parse("2026-11-30T18:00:00+09:00"),
+		body: "来週の打ち合わせですが、火曜か水曜でご都合いかがでしょうか。資料はこちら https://example.com/agenda",
+		bodyTruncated: false,
+	},
+	{
+		id: "m-sato-quote",
+		threadId: "t-sato-quote",
+		subject: "見積書送付のご案内",
+		from: "佐藤 花子 <sato@example.com>",
+		receivedAt: Date.parse("2026-11-28T11:00:00+09:00"),
+		body: "お見積書をお送りします。ご確認のほどよろしくお願いいたします。",
+		bodyTruncated: false,
+	},
+	{
+		id: "m-sato-invoice",
+		threadId: "t-sato-invoice",
+		subject: "請求書送付のご案内",
+		from: "佐藤 花子 <sato@example.com>",
+		receivedAt: Date.parse("2026-11-27T11:00:00+09:00"),
+		body: "11月分の請求書をお送りします。お支払いは月末までにお願いいたします。",
+		bodyTruncated: false,
+	},
+];
+
+// CASE_MAILS records no labels, and the model's "newer_than:7d" depends on a today Gmail does not share with the
+// fixture, so these operators narrow nothing rather than drop the mail a case is about.
+const IGNORED_GMAIL_OPERATORS =
+	/^(newer_than|older_than|after|before|in|is|label|category|has):/i;
+
+/**
+ * alice's Gmail over {@link CASE_MAILS}: a search keeps the mails that hold every word of the query (an operator's
+ * value such as `from:田中` in the sender, subject and body; date and label operators ignored), and a draft is saved
+ * for a mail of the list. Both are recorded in `effects`.
+ */
+function fakeGmail(
+	effects: FakeEffect[],
+): Pick<GoogleGmailDrafts, "search" | "draftReply"> {
+	return {
+		async search(_user, query) {
+			effects.push({ target: "gmail", call: "search", input: { query } });
+			const words = query
+				.split(/\s+/)
+				.filter((word) => word !== "" && !IGNORED_GMAIL_OPERATORS.test(word))
+				.map((word) =>
+					word
+						.replace(/^[a-z_]+:/i, "")
+						.replaceAll('"', "")
+						.toLowerCase(),
+				)
+				.filter((word) => word !== "");
+			return CASE_MAILS.filter((mail) => {
+				const text = `${mail.from} ${mail.subject} ${mail.body}`.toLowerCase();
+				return words.every((word) => text.includes(word));
+			});
+		},
+		async draftReply(_user, input) {
+			effects.push({ target: "gmail", call: "draftReply", input });
+			const mail = CASE_MAILS.find((each) => each.id === input.messageId);
+			if (mail === undefined) {
+				throw new GmailDraftsError(
+					"messageNotFound",
+					`no mail ${input.messageId}`,
+				);
+			}
+			return {
+				draftId: `draft-${mail.id}`,
+				messageId: `reply-${mail.id}`,
+				subject: `Re: ${mail.subject}`,
+				url: `https://mail.google.com/mail/#drafts?compose=reply-${mail.id}`,
+			};
+		},
 	};
 }
 

@@ -74,8 +74,16 @@ import { FreeeSessionError, freeeCredentialsFor } from "../freee/credentials";
 import { freeeWords } from "../freee/messages";
 import { gitHubClientFor } from "../github/client";
 import { googleCalendarFor } from "../google/calendar";
+import {
+	type GoogleCalendarAgenda,
+	googleCalendarAgendaFor,
+} from "../google/calendar-agenda";
 import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
+import {
+	type GoogleGmailDrafts,
+	googleGmailDraftsFor,
+} from "../google/gmail-drafts";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
@@ -310,11 +318,18 @@ export interface ThreadSessionDeps {
 	 * `googleCalendarEventsFor(env)`.
 	 */
 	meetingEvents?: MeetingEvents;
+	/** Reads the requester's own calendar for `list_calendar_events`; defaults to `googleCalendarAgendaFor(env)`. */
+	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
+	/**
+	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
+	 * `draft_gmail_reply`; defaults to `googleGmailDraftsFor(env)`.
+	 */
+	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
 	notionWriter?: NotionPageWriter;
 	/**
-	 * Creates Google Docs, Sheets and Slides files; defaults to the requester's linked Google account
-	 * (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
+	 * Creates Google Docs, Sheets and Slides files, and the minutes documents of meetings; defaults to the
+	 * requester's linked Google account (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
 	 */
 	googleWriter?: GoogleFileWriter;
 	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
@@ -438,6 +453,9 @@ export class ThreadSession {
 				scheduleNotice: deps.scheduleNotice,
 				channel: () => this.#boundChannel(),
 				locale: this.#locale,
+				calendar:
+					deps.freeBusy ??
+					googleCalendarFor(deps.env, { locale: this.#locale }),
 				now: deps.now,
 			}),
 		);
@@ -603,6 +621,12 @@ export class ThreadSession {
 				scheduleNotice: this.#deps.scheduleNotice,
 				cancelNotice: this.#deps.cancelNotice,
 			},
+			calendarAgenda:
+				this.#deps.calendarAgenda ??
+				googleCalendarAgendaFor(this.#deps.env, { locale: this.#locale }),
+			gmail:
+				this.#deps.gmailDrafts ??
+				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
@@ -610,9 +634,7 @@ export class ThreadSession {
 						token: this.#deps.env.NOTION_TOKEN,
 						locale: this.#locale,
 					}),
-				google:
-					this.#deps.googleWriter ??
-					googleFileWriterFor(this.#deps.env, { locale: this.#locale }),
+				google: this.#googleWriterOf(),
 			},
 			expenses: {
 				freee:
@@ -1402,10 +1424,19 @@ export class ThreadSession {
 				this.#deps.meetingEvents ??
 				googleCalendarEventsFor(env, { locale: this.#locale }),
 			links: this.#googleLinksOf(),
+			minutes: this.#googleWriterOf(),
 			locale: this.#locale,
 			now: this.#deps.now,
 		});
 		return this.#meetingDesk;
+	}
+
+	/** Returns the writer of the requester's Google Docs, Sheets and Slides files (`ThreadSessionDeps.googleWriter`). */
+	#googleWriterOf(): GoogleFileWriter {
+		return (
+			this.#deps.googleWriter ??
+			googleFileWriterFor(this.#deps.env, { locale: this.#locale })
+		);
 	}
 
 	/**
