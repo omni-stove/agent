@@ -211,9 +211,7 @@ describe("GoogleCalendarEvents.addEvent", () => {
 		expect(body.conferenceData?.createRequest?.conferenceSolutionKey).toEqual({
 			type: "hangoutsMeet",
 		});
-		expect(typeof body.conferenceData?.createRequest?.requestId).toBe(
-			"string",
-		);
+		expect(typeof body.conferenceData?.createRequest?.requestId).toBe("string");
 	});
 
 	it("hangoutLink が無ければ会議の video の入り口を Meet のリンクにする", async () => {

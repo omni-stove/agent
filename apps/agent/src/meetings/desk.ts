@@ -13,8 +13,8 @@ import {
 } from "./card";
 import { meetingWords } from "./messages";
 import {
-	freeSlots,
 	formatJstDate,
+	freeSlots,
 	type MeetingRange,
 	type MeetingSlot,
 	overlapsAny,
