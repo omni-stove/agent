@@ -44,7 +44,9 @@ import type {
 	RequestRecord,
 	ThreadFile,
 	ThreadPost,
+	ToolBlocksOutput,
 	ToolContext,
+	ToolResultBlock,
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
@@ -1061,6 +1063,11 @@ export class Conversation {
 		let withFiles = attachments !== null && attachments.blocks.length > 0;
 		const toolCalls: ToolCallRecord[] = [];
 		const earlierCalls = new Map<string, Promise<ToolCallRecord>>();
+		// The results given as blocks since the API last answered: the ones to blame when it refuses the request.
+		const blockResults = new Map<
+			Anthropic.Messages.ToolResultBlockParam,
+			ToolCallRecord
+		>();
 		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
 		const threadPosts: ThreadPost[] = [];
@@ -1092,6 +1099,23 @@ export class Conversation {
 					...(tools.length > 0 ? { tools } : {}),
 				});
 			} catch (error) {
+				// A PDF the API cannot take (too many pages, encrypted, corrupt) fails the whole request; the turn
+				// goes on with the tool told it failed rather than ending with no answer.
+				if (
+					blockResults.size > 0 &&
+					error instanceof Anthropic.BadRequestError
+				) {
+					console.warn("the Messages API refused a tool's result", error);
+					for (const [result, call] of blockResults) {
+						result.content = words.unreadableToolResult;
+						result.is_error = true;
+						call.output = null;
+						call.error = words.unreadableToolResult;
+					}
+					blockResults.clear();
+					round--;
+					continue;
+				}
 				// An image the API cannot take (too many pixels, a corrupt file) fails the whole request; the turn
 				// is answered again without the files rather than not at all.
 				if (withFiles && error instanceof Anthropic.BadRequestError) {
@@ -1108,6 +1132,7 @@ export class Conversation {
 				return done(replyAfterTools(words.modelUnavailable, toolCalls, words));
 			}
 			addUsage(usage, response);
+			blockResults.clear();
 			if (response.stop_reason === "refusal") {
 				return done(words.refused);
 			}
@@ -1163,12 +1188,22 @@ export class Conversation {
 				if (call.output !== null && use.name !== "read_web_page") {
 					sources.add(JSON.stringify(call.output));
 				}
-				results.push({
+				const blocks = call.error === null ? resultBlocksOf(call.output) : null;
+				const result: Anthropic.Messages.ToolResultBlockParam = {
 					type: "tool_result",
 					tool_use_id: use.id,
-					content: call.error ?? JSON.stringify(call.output),
+					content: call.error ?? blocks ?? JSON.stringify(call.output),
 					...(call.error === null ? {} : { is_error: true }),
-				});
+				};
+				if (blocks !== null) {
+					blockResults.set(result, call);
+					// The blocks are resent every round through `messages`; the record is returned to the caller, which
+					// must not carry the file's base64 as well.
+					const { resultBlocks: _blocks, ...rest } =
+						call.output as ToolBlocksOutput;
+					call.output = rest;
+				}
+				results.push(result);
 			}
 			messages.push({ role: "user", content: results });
 			model = registry.modelAfter(
@@ -1231,6 +1266,23 @@ async function callTool(
 			posts: [],
 		};
 	}
+}
+
+/**
+ * Returns the blocks a tool's output gives the model in place of JSON ({@link ToolBlocksOutput}), or `null` when
+ * the output is to be sent as JSON.
+ */
+function resultBlocksOf(output: unknown): ToolResultBlock[] | null {
+	if (
+		typeof output !== "object" ||
+		output === null ||
+		!("resultBlocks" in output) ||
+		!Array.isArray(output.resultBlocks) ||
+		output.resultBlocks.length === 0
+	) {
+		return null;
+	}
+	return (output as ToolBlocksOutput).resultBlocks;
 }
 
 function splitOutput(output: unknown): {

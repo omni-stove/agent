@@ -16,7 +16,10 @@ export const webPageWords = dictionary({
 		notHttp: "http か https の URL しか読めません",
 		credentials: "認証情報の入った URL は読めません",
 		privateHost: "公開されていないホストのページは読めません",
-		pdf: "PDF はリンクからは読めません。ファイルとして送ってください",
+		pdfTooLarge: (limit: string) =>
+			`PDF が ${limit} を超えているため読めません。必要なページだけを抜き出して、ファイルとして送ってください`,
+		notPdf:
+			"PDF として返されたファイルの中身が PDF ではありませんでした。ファイルとして送ってください",
 		unsupportedType: (mimeType: string) => `${mimeType} のページは読めません`,
 		noText:
 			"ページに本文が見つかりませんでした。JavaScript で表示するページかもしれません。本文を貼るか、PDF などのファイルで送ってください",
@@ -38,7 +41,9 @@ export const webPageWords = dictionary({
 		notHttp: "Only http and https URLs can be read",
 		credentials: "URLs that contain credentials can't be read",
 		privateHost: "Pages on hosts that aren't public can't be read",
-		pdf: "PDFs can't be read from a link. Send it as a file",
+		pdfTooLarge: (limit: string) =>
+			`The PDF is over ${limit}, so it couldn't be read. Send just the pages you need as a file`,
+		notPdf: "The file sent as a PDF wasn't a PDF. Send it as a file",
 		unsupportedType: (mimeType: string) =>
 			`Pages of type ${mimeType} can't be read`,
 		noText:
