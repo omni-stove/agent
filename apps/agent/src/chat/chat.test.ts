@@ -707,6 +707,10 @@ describe("ChatIngress", () => {
 			scheduledSlot: null,
 			calendarEventId: null,
 			calendarUrl: null,
+			meetUrl: null,
+			minutesDoc: false,
+			minutesUrl: null,
+			minutesSlot: null,
 			createdAt: 0,
 			updatedAt: 0,
 		};

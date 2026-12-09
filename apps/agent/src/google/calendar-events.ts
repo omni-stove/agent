@@ -34,6 +34,11 @@ export interface NewCalendarEvent {
 	 * no one is invited and nothing is sent.
 	 */
 	attendees?: readonly string[];
+	/**
+	 * Whether Google is asked to attach a new Google Meet conference to the event. Off unless set, since an event
+	 * such as a restaurant booking has no use for one.
+	 */
+	meet?: boolean;
 }
 
 /** An event added to the primary calendar. */
@@ -42,6 +47,11 @@ export interface AddedCalendarEvent {
 	id: string;
 	/** The event's page in Google Calendar, when Google answers one. */
 	htmlLink?: string;
+	/**
+	 * The Google Meet link of the conference asked for with {@link NewCalendarEvent.meet}; absent when none was
+	 * asked for, or Google answered the event before the conference was created.
+	 */
+	meetUrl?: string;
 }
 
 /** Raised when an event could not be written for a reason other than a missing link or scope. */
@@ -56,6 +66,10 @@ export class GoogleCalendarEventsError extends Error {
 interface InsertedEvent {
 	id?: string;
 	htmlLink?: string;
+	hangoutLink?: string;
+	conferenceData?: {
+		entryPoints?: { entryPointType?: string; uri?: string }[];
+	};
 }
 
 /**
@@ -77,7 +91,9 @@ export class GoogleCalendarEvents {
 	}
 
 	/**
-	 * Adds `event` to `user`'s primary calendar, at the instants given (shown in the calendar's own time zone).
+	 * Adds `event` to `user`'s primary calendar, at the instants given (shown in the calendar's own time zone). With
+	 * {@link NewCalendarEvent.meet}, Google is also asked (`conferenceDataVersion=1`) to attach a new Google Meet
+	 * conference, whose link is returned as `meetUrl`.
 	 *
 	 * Not idempotent: calling it again after a failure that happened once Google had stored the event (e.g. the
 	 * connection dropped before the answer) adds a second event.
@@ -123,6 +139,17 @@ export class GoogleCalendarEvents {
 		}
 		const url = new URL(GOOGLE_PRIMARY_EVENTS_URL);
 		url.searchParams.set("sendUpdates", attendees.length > 0 ? "all" : "none");
+		if (event.meet === true) {
+			body.conferenceData = {
+				createRequest: {
+					// Google creates one conference per request ID, so each event needs its own.
+					requestId: crypto.randomUUID(),
+					conferenceSolutionKey: { type: "hangoutsMeet" },
+				},
+			};
+			// Without it Google ignores conferenceData and adds the event without a conference.
+			url.searchParams.set("conferenceDataVersion", "1");
+		}
 		const response = await this.#call(url, token, "events.insert", {
 			method: "POST",
 			headers: { "Content-Type": "application/json; charset=UTF-8" },
@@ -146,9 +173,15 @@ export class GoogleCalendarEvents {
 				"Google Calendar API events.insert answered without the event's id",
 			);
 		}
-		return inserted.htmlLink === undefined
-			? { id: inserted.id }
-			: { id: inserted.id, htmlLink: inserted.htmlLink };
+		const added: AddedCalendarEvent = { id: inserted.id };
+		if (inserted.htmlLink !== undefined) {
+			added.htmlLink = inserted.htmlLink;
+		}
+		const meetUrl = meetLinkOf(inserted);
+		if (meetUrl !== undefined) {
+			added.meetUrl = meetUrl;
+		}
+		return added;
 	}
 
 	/**
@@ -266,6 +299,19 @@ export function googleCalendarEventsFor(
 		},
 		fetch: deps.fetch,
 	});
+}
+
+/** The Meet link of an inserted event: its `hangoutLink`, or else its conference's video entry point. */
+function meetLinkOf(inserted: InsertedEvent): string | undefined {
+	if (typeof inserted.hangoutLink === "string" && inserted.hangoutLink !== "") {
+		return inserted.hangoutLink;
+	}
+	const video = inserted.conferenceData?.entryPoints?.find(
+		(entry) => entry?.entryPointType === "video",
+	);
+	return typeof video?.uri === "string" && video.uri !== ""
+		? video.uri
+		: undefined;
 }
 
 /** Whether the space-separated `scopes` of a Google link include one that writes calendar events. */

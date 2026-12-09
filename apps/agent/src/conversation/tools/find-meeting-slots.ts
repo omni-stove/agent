@@ -36,6 +36,8 @@ export interface FindMeetingSlotsInput {
 	/** `YYYY-MM-DD` in JST, inclusive. */
 	date_from?: string;
 	date_to?: string;
+	/** `true` only when the requester asked for meeting minutes. */
+	minutes_doc?: boolean;
 }
 
 /** An attendee whose availability the candidates do not take into account, as the model is told. */
@@ -74,8 +76,9 @@ export type FindMeetingSlotsOutput =
 /**
  * Builds the conversation tool `find_meeting_slots`, with which a user has the agent find times when they and the
  * users they mention are all free (weekdays 10:00–19:00 JST, holidays left out, on a 30-minute step), and post them
- * as a card whose buttons the requester presses to add the meeting to their Google Calendar with invitations
- * (`MeetingDesk`, `handleMeetingAction`).
+ * as a card whose buttons the requester presses to add the meeting to their Google Calendar with invitations and a
+ * Google Meet link, and, when `minutes_doc` is set, a minutes document in their Drive (`MeetingDesk`,
+ * `handleMeetingAction`).
  *
  * @param deps `desk` is the thread's one `MeetingDesk`; `now` defaults to `Date.now`.
  */
@@ -88,7 +91,7 @@ export function findMeetingSlotsTool(deps: {
 		name: "find_meeting_slots",
 		description: [
 			"Find times when the user and the people they mention are all free, from their Google Calendars,",
-			"and post a card of the options; the user picks one there, which adds the meeting to their calendar and invites the others.",
+			"and post a card of the options; the user picks one there, which adds the meeting with a Google Meet link to their calendar and invites the others.",
 			"The card shows the options and who could not be checked, so do not list them again.",
 		].join(" "),
 		inputSchema: {
@@ -117,6 +120,11 @@ export function findMeetingSlotsTool(deps: {
 					type: "string",
 					description: "YYYY-MM-DD (JST), inclusive.",
 				},
+				minutes_doc: {
+					type: "boolean",
+					description:
+						"true only when the user asked for meeting minutes (議事録): a Google Doc for them is then created in the user's Drive and linked from the event. Omit otherwise.",
+				},
 			},
 			required: ["title", "duration_minutes"],
 			additionalProperties: false,
@@ -144,6 +152,8 @@ export function findMeetingSlotsTool(deps: {
 				attendees,
 				// Google is not asked about the part of today that has passed.
 				range: { from: Math.max(range.from, at), to: range.to },
+				// Only a literal true counts, so that a string the model sends does not create documents no one asked for.
+				minutesDoc: input.minutes_doc === true,
 			});
 			const period = {
 				from: formatJstDate(range.from),

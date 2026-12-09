@@ -81,11 +81,16 @@ type BusyAnswer = BusyInterval[] | null | Error;
 
 /**
  * A desk over a fresh thread database, a fake Calendar whose free/busy answers `busy` by user ID (a user not in it
- * has not linked), a fake events.insert, and Google links where alice and bob linked.
+ * has not linked), a fake events.insert, Google links where alice and bob linked, and a fake Drive that creates
+ * minutes documents (`minutes: null` leaves it out of the desk; an Error makes it fail).
  */
 function setup(
 	busy: Record<string, BusyAnswer> = {},
-	options: { added?: AddedCalendarEvent | null | Error; now?: number } = {},
+	options: {
+		added?: AddedCalendarEvent | null | Error;
+		minutes?: Error | null;
+		now?: number;
+	} = {},
 ) {
 	let now = options.now ?? NOW;
 	const answers = { ...busy };
@@ -104,7 +109,11 @@ function setup(
 		addEvent: vi.fn(async (_user: ChatUser, _event: NewCalendarEvent) => {
 			const added =
 				options.added === undefined
-					? { id: "evt1", htmlLink: "https://calendar.google.com/evt1" }
+					? {
+							id: "evt1",
+							htmlLink: "https://calendar.google.com/evt1",
+							meetUrl: "https://meet.google.com/abc-defg-hij",
+						}
 					: options.added;
 			if (added instanceof Error) {
 				throw added;
@@ -123,6 +132,16 @@ function setup(
 				: { googleEmail: emails[user.userId] },
 		),
 	};
+	const minutes = {
+		createDocument: vi.fn(
+			async (_input: { title: string; markdown: string }, _user: ChatUser) => {
+				if (options.minutes instanceof Error) {
+					throw options.minutes;
+				}
+				return { url: "https://docs.google.com/document/d/doc1/edit" };
+			},
+		),
+	};
 	const store = new MeetingStore(threadDatabase(), () => now);
 	let locale: Locale = "ja";
 	const desk = new MeetingDesk({
@@ -130,6 +149,7 @@ function setup(
 		calendar,
 		events,
 		links,
+		...(options.minutes === null ? {} : { minutes }),
 		locale: () => locale,
 		now: () => now,
 	});
@@ -139,6 +159,7 @@ function setup(
 		calendar,
 		events,
 		links,
+		minutes,
 		answers,
 		setNow(value: number) {
 			now = value;
@@ -275,6 +296,7 @@ describe("find_meeting_slots", () => {
 			durationMinutes: 30,
 			attendees: [bob],
 			status: "proposed",
+			minutesDoc: false,
 		});
 		expect(stored?.candidates).toHaveLength(5);
 
@@ -294,6 +316,31 @@ describe("find_meeting_slots", () => {
 			),
 		).toBe(true);
 		expect(cardText(card)).toContain("押せるのは <@U1> さんだけです");
+		expect(cardText(card)).not.toContain("議事録");
+	});
+
+	it("議事録を頼まれたら minutes_doc を記録し、カードに作ることを書く", async () => {
+		const { desk, store } = setup({ U1: [], U2: [] });
+		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+
+		const output = await tool.run(
+			{
+				title: "定例",
+				duration_minutes: 30,
+				attendee_user_ids: ["U2"],
+				minutes_doc: true,
+			},
+			context(),
+		);
+
+		if (output.status !== "proposed") {
+			throw new Error("expected candidates");
+		}
+		expect(store.get(output.proposal_id)?.minutesDoc).toBe(true);
+		const [post] = output.posts;
+		expect(cardText(meetingCard(post.proposal, "ja", post.notes))).toContain(
+			"議事録のドキュメントも作ります",
+		);
 	});
 
 	it("連携していない人と読めなかった人は候補から外さず、名前で返してカードに書く", async () => {
@@ -488,6 +535,7 @@ describe("handleMeetingAction", () => {
 			slotAt("2026-12-10T11:00"),
 		],
 		attendees: ChatUser[] = [bob, carol],
+		minutesDoc = false,
 	) {
 		return harness.store.create({
 			requestedBy: alice,
@@ -495,7 +543,24 @@ describe("handleMeetingAction", () => {
 			durationMinutes: 30,
 			attendees,
 			candidates,
+			minutesDoc,
 		});
+	}
+
+	function pick(harness: ReturnType<typeof setup>, proposalId: number) {
+		const pressed = event({
+			kind: "pick",
+			proposalId,
+			start: jst("2026-12-10T10:30"),
+		});
+		return {
+			...pressed,
+			done: handleMeetingAction(
+				pressed.actionEvent,
+				(payload, user) => harness.desk.press(payload, user),
+				"ja",
+			),
+		};
 	}
 
 	it("日程調整のカードのボタンでなければ false を返し、何もしない", async () => {
@@ -508,7 +573,7 @@ describe("handleMeetingAction", () => {
 		expect(press).not.toHaveBeenCalled();
 	});
 
-	it("空いていれば依頼者の予定に attendees 付きで入れ、カードを予定のリンクに書き換える", async () => {
+	it("空いていれば依頼者の予定に attendees と Meet 付きで入れ、カードを予定と Meet のリンクに書き換える", async () => {
 		const harness = setup({ U1: [], U2: [], U3: [] });
 		const proposal = proposed(harness);
 		const { actionEvent, edits, ephemerals } = event({
@@ -531,13 +596,19 @@ describe("handleMeetingAction", () => {
 			start: jst("2026-12-10T10:30"),
 			end: jst("2026-12-10T11:00"),
 			attendees: ["bob@example.com"],
+			meet: true,
 		});
+		expect(harness.minutes.createDocument).not.toHaveBeenCalled();
 		expect(ephemerals).toEqual([]);
 		expect(edits).toHaveLength(1);
 		expect(cardTitle(edits[0])).toBe("予定を入れました");
 		const text = cardText(edits[0]);
 		expect(text).toContain("12/10（木）10:30〜11:00");
 		expect(text).toContain("https://calendar.google.com/evt1");
+		expect(text).toContain(
+			"🎥 Google Meet: https://meet.google.com/abc-defg-hij",
+		);
+		expect(text).not.toContain("議事録");
 		expect(text).toContain(
 			"<@U3> は Google を連携していないので招待を送れませんでした",
 		);
@@ -546,8 +617,122 @@ describe("handleMeetingAction", () => {
 			status: "scheduled",
 			calendarEventId: "evt1",
 			calendarUrl: "https://calendar.google.com/evt1",
+			meetUrl: "https://meet.google.com/abc-defg-hij",
 			scheduledSlot: slotAt("2026-12-10T10:30"),
 		});
+	});
+
+	it("議事録を頼まれていれば依頼者の Drive にドキュメントを作り、予定の説明とカードにリンクを入れる", async () => {
+		const harness = setup({ U1: [], U2: [], U3: [] });
+		const proposal = proposed(harness, undefined, undefined, true);
+
+		const { edits, ephemerals, done } = pick(harness, proposal.id);
+		await done;
+
+		expect(harness.minutes.createDocument).toHaveBeenCalledOnce();
+		const [input, requester] = harness.minutes.createDocument.mock.calls[0];
+		expect(requester).toEqual(alice);
+		expect(input.title).toBe("定例 議事録 2026-12-10");
+		expect(input.markdown).toBe(
+			[
+				"## 日時",
+				"",
+				"12/10（木）10:30〜11:00",
+				"",
+				"## 参加者",
+				"",
+				"- alice@example.com",
+				"- bob@example.com",
+				"- slack U3",
+				"",
+				"## アジェンダ",
+				"",
+			].join("\n"),
+		);
+		expect(harness.events.addEvent).toHaveBeenCalledWith(alice, {
+			title: "定例",
+			start: jst("2026-12-10T10:30"),
+			end: jst("2026-12-10T11:00"),
+			attendees: ["bob@example.com"],
+			meet: true,
+			description: "議事録: https://docs.google.com/document/d/doc1/edit",
+		});
+		expect(ephemerals).toEqual([]);
+		const text = cardText(edits[0]);
+		expect(text).toContain(
+			"📝 議事録: https://docs.google.com/document/d/doc1/edit",
+		);
+		expect(text).toContain("https://meet.google.com/abc-defg-hij");
+		expect(text).not.toContain("用意できませんでした");
+		expect(harness.store.get(proposal.id)).toMatchObject({
+			status: "scheduled",
+			minutesUrl: "https://docs.google.com/document/d/doc1/edit",
+		});
+	});
+
+	it("議事録のドキュメントを作れなくても予定は入れ、カードに作れなかったことを出す", async () => {
+		const harness = setup(
+			{ U1: [], U2: [], U3: [] },
+			{ minutes: new Error("drive.file not granted") },
+		);
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const proposal = proposed(harness, undefined, undefined, true);
+
+		const { edits, ephemerals, done } = pick(harness, proposal.id);
+		await done;
+
+		expect(harness.minutes.createDocument).toHaveBeenCalledOnce();
+		expect(harness.events.addEvent).toHaveBeenCalledOnce();
+		expect(harness.events.addEvent.mock.calls[0][1]).not.toHaveProperty(
+			"description",
+		);
+		expect(ephemerals).toEqual([]);
+		expect(cardTitle(edits[0])).toBe("予定を入れました");
+		expect(cardText(edits[0])).toContain(
+			"議事録のドキュメントは用意できませんでした",
+		);
+		expect(harness.store.get(proposal.id)).toMatchObject({
+			status: "scheduled",
+			minutesUrl: null,
+		});
+	});
+
+	it("ドキュメントを作る口が無ければ作らずに予定を入れ、カードに作れなかったことを出す", async () => {
+		const harness = setup({ U1: [], U2: [], U3: [] }, { minutes: null });
+		const proposal = proposed(harness, undefined, undefined, true);
+
+		const { edits, done } = pick(harness, proposal.id);
+		await done;
+
+		expect(harness.minutes.createDocument).not.toHaveBeenCalled();
+		expect(harness.store.get(proposal.id)?.status).toBe("scheduled");
+		expect(cardText(edits[0])).toContain(
+			"議事録のドキュメントは用意できませんでした",
+		);
+	});
+
+	it("ドキュメントを作った後に予定を入れられなければ、押し直したときは同じドキュメントを使う", async () => {
+		const harness = setup({ U1: [], U2: [], U3: [] });
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		harness.events.addEvent.mockRejectedValueOnce(new Error("503"));
+		const proposal = proposed(harness, undefined, undefined, true);
+
+		const first = pick(harness, proposal.id);
+		await first.done;
+		expect(first.ephemerals[0]).toContain("入れられませんでした");
+		expect(harness.store.get(proposal.id)).toMatchObject({
+			status: "proposed",
+			minutesUrl: "https://docs.google.com/document/d/doc1/edit",
+		});
+
+		const second = pick(harness, proposal.id);
+		await second.done;
+		expect(harness.minutes.createDocument).toHaveBeenCalledOnce();
+		expect(harness.events.addEvent).toHaveBeenCalledTimes(2);
+		expect(harness.events.addEvent.mock.calls[1][1].description).toBe(
+			"議事録: https://docs.google.com/document/d/doc1/edit",
+		);
+		expect(harness.store.get(proposal.id)?.status).toBe("scheduled");
 	});
 
 	it("押した候補が埋まっていたら、まだ空いている残りの候補でカードを出し直し、予定は入れない", async () => {
@@ -630,6 +815,7 @@ describe("handleMeetingAction", () => {
 			start: jst("2026-12-10T10:00"),
 			end: jst("2026-12-10T10:30"),
 			attendees: [],
+			meet: true,
 		});
 		expect(edits).toEqual([]);
 		expect(ephemerals[0]).toContain("連携し直して");

@@ -182,6 +182,71 @@ describe("GoogleCalendarEvents.addEvent", () => {
 		expect(calls[0].body).not.toHaveProperty("attendees");
 	});
 
+	it("meet なら conferenceData の createRequest を送り、返った Meet のリンクを返す", async () => {
+		const { events, calls } = fakeCalendar(() => ({
+			...inserted,
+			hangoutLink: "https://meet.google.com/abc-defg-hij",
+		}));
+		await expect(
+			events.addEvent(alice, {
+				title: "定例",
+				start: EVENT.start,
+				end: EVENT.end,
+				meet: true,
+			}),
+		).resolves.toEqual({
+			id: "evt0123",
+			htmlLink: inserted.htmlLink,
+			meetUrl: "https://meet.google.com/abc-defg-hij",
+		});
+		expect(calls[0].url.searchParams.get("conferenceDataVersion")).toBe("1");
+		const body = calls[0].body as {
+			conferenceData?: {
+				createRequest?: {
+					requestId?: unknown;
+					conferenceSolutionKey?: unknown;
+				};
+			};
+		};
+		expect(body.conferenceData?.createRequest?.conferenceSolutionKey).toEqual({
+			type: "hangoutsMeet",
+		});
+		expect(typeof body.conferenceData?.createRequest?.requestId).toBe("string");
+	});
+
+	it("hangoutLink が無ければ会議の video の入り口を Meet のリンクにする", async () => {
+		const { events } = fakeCalendar(() => ({
+			id: "evt0123",
+			conferenceData: {
+				entryPoints: [
+					{ entryPointType: "phone", uri: "tel:+81-3-0000-0000" },
+					{
+						entryPointType: "video",
+						uri: "https://meet.google.com/abc-defg-hij",
+					},
+				],
+			},
+		}));
+		await expect(
+			events.addEvent(alice, {
+				title: "定例",
+				start: EVENT.start,
+				end: EVENT.end,
+				meet: true,
+			}),
+		).resolves.toEqual({
+			id: "evt0123",
+			meetUrl: "https://meet.google.com/abc-defg-hij",
+		});
+	});
+
+	it("meet でなければ conferenceData を送らない", async () => {
+		const { events, calls } = fakeCalendar(() => inserted);
+		await events.addEvent(alice, EVENT);
+		expect(calls[0].url.searchParams.has("conferenceDataVersion")).toBe(false);
+		expect(calls[0].body).not.toHaveProperty("conferenceData");
+	});
+
 	it("紐付けていない人は null で、Google を呼ばない", async () => {
 		const { events, calls, links } = fakeCalendar(() => inserted);
 		await expect(events.addEvent(bob, EVENT)).resolves.toBeNull();

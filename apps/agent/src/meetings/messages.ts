@@ -54,6 +54,18 @@ export const meetingWords = dictionary({
 		scheduledLine: (slot: string) => `*日時*: ${slot}`,
 		eventLink: (url: string) => `📅 カレンダーの予定: ${url}`,
 		noEventLink: "カレンダーの予定のリンクは返ってきませんでした",
+		meetLink: (url: string) => `🎥 Google Meet: ${url}`,
+		minutesLink: (url: string) => `📝 議事録: ${url}`,
+		minutesPlanned: "📝 予定を入れるときに、議事録のドキュメントも作ります",
+		minutesFailed:
+			"⚠️ 議事録のドキュメントは用意できませんでした。必要なら別に作ってください",
+		minutesTitle: (title: string, date: string) => `${title} 議事録 ${date}`,
+		minutesHeadings: {
+			when: "日時",
+			attendees: "参加者",
+			agenda: "アジェンダ",
+		},
+		minutesDescription: (url: string) => `議事録: ${url}`,
 		uninvitedLine: (names: string) =>
 			`${names} は Google を連携していないので招待を送れませんでした。予定を直接伝えてください`,
 		cancelled: (requester: string) => `${requester} さんが日程調整をやめました`,
@@ -116,6 +128,19 @@ export const meetingWords = dictionary({
 		scheduledLine: (slot) => `*When*: ${slot}`,
 		eventLink: (url) => `📅 The event in Calendar: ${url}`,
 		noEventLink: "Google did not return a link to the event",
+		meetLink: (url) => `🎥 Google Meet: ${url}`,
+		minutesLink: (url) => `📝 Minutes: ${url}`,
+		minutesPlanned:
+			"📝 A minutes document will also be created when the event is added",
+		minutesFailed:
+			"⚠️ Could not prepare the minutes document. Please create one separately if needed",
+		minutesTitle: (title, date) => `${title} Minutes ${date}`,
+		minutesHeadings: {
+			when: "When",
+			attendees: "Attendees",
+			agenda: "Agenda",
+		},
+		minutesDescription: (url) => `Minutes: ${url}`,
 		uninvitedLine: (names) =>
 			`${names} could not be invited, as they have not connected Google. Please tell them directly`,
 		cancelled: (requester) => `${requester} stopped scheduling this meeting`,
