@@ -56,13 +56,14 @@ export const meetingWords = dictionary({
 		noEventLink: "カレンダーの予定のリンクは返ってきませんでした",
 		uninvitedLine: (names: string) =>
 			`${names} は Google を連携していないので招待を送れませんでした。予定を直接伝えてください`,
-		cancelled: (requester: string) =>
-			`${requester} さんが日程調整をやめました`,
+		cancelled: (requester: string) => `${requester} さんが日程調整をやめました`,
 		notRequester: (requester: string) =>
 			`この日程調整のボタンを押せるのは ${requester} さんだけです`,
 		unknownProposal: "この日程調整はもうありません",
-		staleSlot: "その候補はもう出していません。カードの今の候補から選んでください",
-		pressing: "この日程調整はいま処理しています。少し待ってから見直してください",
+		staleSlot:
+			"その候補はもう出していません。カードの今の候補から選んでください",
+		pressing:
+			"この日程調整はいま処理しています。少し待ってから見直してください",
 		closed: {
 			proposed: "この日程調整はまだ候補を出しています",
 			scheduled: "この日程調整はもう予定を入れました",

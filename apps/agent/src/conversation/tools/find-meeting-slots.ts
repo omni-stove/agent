@@ -135,11 +135,7 @@ export function findMeetingSlotsTool(deps: {
 					words.durationInvalid(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES),
 				);
 			}
-			const attendees = requireAttendees(
-				user,
-				input.attendee_user_ids,
-				locale,
-			);
+			const attendees = requireAttendees(user, input.attendee_user_ids, locale);
 			const at = now();
 			const range = requireRange(input, at, locale);
 			const result = await deps.desk.propose(user, {

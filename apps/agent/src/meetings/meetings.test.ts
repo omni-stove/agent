@@ -1,15 +1,15 @@
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findMeetingSlotsTool } from "../conversation/tools/find-meeting-slots";
+import type { BusyInterval } from "../google/calendar";
 import type {
 	AddedCalendarEvent,
 	NewCalendarEvent,
 } from "../google/calendar-events";
-import type { BusyInterval } from "../google/calendar";
 import type { Locale } from "../i18n/locale";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { ChatUser, Env, ToolContext } from "../types";
-import { type MeetingActionEvent, handleMeetingAction } from "./actions";
+import { handleMeetingAction, type MeetingActionEvent } from "./actions";
 import {
 	MEETING_ACTION_PREFIX,
 	type MeetingActionPayload,
@@ -401,9 +401,7 @@ describe("find_meeting_slots", () => {
 	])("%s は断り、Calendar を読まない", async (_, input, reason) => {
 		const { desk, calendar } = setup();
 		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
-		await expect(
-			tool.run(input as never, context()),
-		).rejects.toThrow(reason);
+		await expect(tool.run(input as never, context())).rejects.toThrow(reason);
 		expect(calendar.busyIntervals).not.toHaveBeenCalled();
 	});
 });
@@ -451,7 +449,9 @@ describe("handleMeetingAction", () => {
 	function event(
 		payload: MeetingActionPayload | string,
 		userId = alice.userId,
-		actionId = typeof payload === "string" ? payload : `meeting:${payload.kind}`,
+		actionId = typeof payload === "string"
+			? payload
+			: `meeting:${payload.kind}`,
 	) {
 		const edits: CardElement[] = [];
 		const ephemerals: string[] = [];
@@ -538,7 +538,9 @@ describe("handleMeetingAction", () => {
 		const text = cardText(edits[0]);
 		expect(text).toContain("12/10（木）10:30〜11:00");
 		expect(text).toContain("https://calendar.google.com/evt1");
-		expect(text).toContain("<@U3> は Google を連携していないので招待を送れませんでした");
+		expect(text).toContain(
+			"<@U3> は Google を連携していないので招待を送れませんでした",
+		);
 		expect(buttons(edits[0])).toEqual([]);
 		expect(harness.store.get(proposal.id)).toMatchObject({
 			status: "scheduled",
@@ -574,7 +576,9 @@ describe("handleMeetingAction", () => {
 		});
 		expect(edits).toHaveLength(1);
 		expect(cardTitle(edits[0])).toBe("日程の候補");
-		expect(cardText(edits[0])).toContain("12/10（木）10:30〜11:00 は埋まっていました");
+		expect(cardText(edits[0])).toContain(
+			"12/10（木）10:30〜11:00 は埋まっていました",
+		);
 		expect(buttons(edits[0]).map((button) => button.label)).toEqual([
 			"12/10（木）10:00〜10:30",
 			"やめる",

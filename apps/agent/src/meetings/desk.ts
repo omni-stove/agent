@@ -1,8 +1,8 @@
+import type { BusyInterval } from "../google/calendar";
 import type {
 	AddedCalendarEvent,
 	NewCalendarEvent,
 } from "../google/calendar-events";
-import type { BusyInterval } from "../google/calendar";
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
