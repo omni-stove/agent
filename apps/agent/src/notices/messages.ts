@@ -2,8 +2,8 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the reminders users ask for: the notice posted when one is due (`handleNotice`), and the replies and
- * refusals (`ToolError`) of `set_reminder`, `list_reminders` and `cancel_reminder`. A mention `to` is passed as a
- * chat mention, and times as `jstLabel` writes them.
+ * refusals (`ToolError`) of `set_reminder`, `list_reminders` and `cancel_reminder`. `to` is passed as the recipients'
+ * chat mentions joined by spaces, and times as `jstLabel` writes them.
  *
  * @example
  *   noticeWords(locale).notice(mention(user), "経費の締め");
@@ -13,10 +13,16 @@ export const noticeWords = dictionary({
 		notice: (to: string, text: string) => `${to} リマインダー: ${text}`,
 		where: (destination: "thread" | "channel"): string =>
 			destination === "channel" ? "チャンネル" : "このスレッド",
-		setOnce: (id: number, at: string, where: string) =>
-			`リマインダー #${id}: ${at} に${where}でお知らせします`,
-		setRecurring: (id: number, rule: string, next: string, where: string) =>
-			`リマインダー #${id}: \`${rule}\`（JST）ごとに${where}でお知らせします。次は ${next} です`,
+		setOnce: (id: number, at: string, where: string, to: string | null) =>
+			`リマインダー #${id}: ${at} に${where}で${to === null ? "" : `${to} に`}お知らせします`,
+		setRecurring: (
+			id: number,
+			rule: string,
+			next: string,
+			where: string,
+			to: string | null,
+		) =>
+			`リマインダー #${id}: \`${rule}\`（JST）ごとに${where}で${to === null ? "" : `${to} に`}お知らせします。次は ${next} です`,
 		emptyText: "お知らせする内容が空です",
 		textTooLong: (max: number) =>
 			`お知らせする内容が長すぎます。${max} 文字以内にしてください`,
@@ -38,6 +44,10 @@ export const noticeWords = dictionary({
 			"このスレッドのチャンネルは repo に紐付いていないので、チャンネルには送れません。スレッドに送るなら送り先を指定せずに頼んでください",
 		unknownDestination: (given: string) =>
 			`送り先 ${given} がわかりません。thread か channel を指定してください`,
+		recipientInvalid: (given: string) =>
+			`${given} を知らせる相手のユーザー ID として読めません`,
+		tooManyRecipients: (max: number) =>
+			`知らせる相手が多すぎます。${max} 人以内にしてください`,
 		noneActive: "このスレッドに有効なリマインダーはありません",
 		listed: (count: number) =>
 			`このスレッドの有効なリマインダーは ${count} 件です`,
@@ -47,8 +57,9 @@ export const noticeWords = dictionary({
 			next: string,
 			rule: string | null,
 			where: string,
+			to: string,
 		) =>
-			`- #${id} ${text}: 次は ${next}${rule === null ? "" : `（\`${rule}\` ごと）`}、${where}へ`,
+			`- #${id} ${text}: 次は ${next}${rule === null ? "" : `（\`${rule}\` ごと）`}、${where}の ${to} へ`,
 		unreadableId: (given: string) =>
 			`${given} はリマインダーの番号として読めません。list_reminders の id を渡してください`,
 		notFound: (id: number) =>
@@ -62,10 +73,10 @@ export const noticeWords = dictionary({
 		notice: (to, text) => `${to} Reminder: ${text}`,
 		where: (destination) =>
 			destination === "channel" ? "the channel" : "this thread",
-		setOnce: (id, at, where) =>
-			`Reminder #${id}: I'll post in ${where} at ${at}`,
-		setRecurring: (id, rule, next, where) =>
-			`Reminder #${id}: I'll post in ${where} on \`${rule}\` (JST). The next one is ${next}`,
+		setOnce: (id, at, where, to) =>
+			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} at ${at}`,
+		setRecurring: (id, rule, next, where, to) =>
+			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} on \`${rule}\` (JST). The next one is ${next}`,
 		emptyText: "There is nothing to remind of",
 		textTooLong: (max) =>
 			`The reminder is too long. Keep it within ${max} characters`,
@@ -86,13 +97,17 @@ export const noticeWords = dictionary({
 			"This thread's channel is not bound to a repo, so I can't post to the channel. Ask without a destination to be reminded in the thread",
 		unknownDestination: (given) =>
 			`I don't know the destination ${given}. Use thread or channel`,
+		recipientInvalid: (given) =>
+			`${given} is not a user ID I can remind`,
+		tooManyRecipients: (max) =>
+			`Too many people to remind. Keep them within ${max}`,
 		noneActive: "This thread has no active reminders",
 		listed: (count) =>
 			count === 1
 				? "This thread has 1 active reminder"
 				: `This thread has ${count} active reminders`,
-		listLine: (id, text, next, rule, where) =>
-			`- #${id} ${text}: next ${next}${rule === null ? "" : ` (every \`${rule}\`)`}, in ${where}`,
+		listLine: (id, text, next, rule, where, to) =>
+			`- #${id} ${text}: next ${next}${rule === null ? "" : ` (every \`${rule}\`)`}, for ${to} in ${where}`,
 		unreadableId: (given) =>
 			`${given} is not a reminder number. Pass an id from list_reminders`,
 		notFound: (id) => `This thread has no reminder #${id} to cancel`,

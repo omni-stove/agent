@@ -431,6 +431,12 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (calendar_url IS NULL OR calendar_event_id IS NOT NULL)
 		)`,
 	],
+	[
+		// SQLite checks an added column's CHECK against the rows already there, which hold the default, so the default
+		// has to pass it and the rows are filled in afterwards.
+		"ALTER TABLE notices ADD COLUMN recipients TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(recipients) AND json_type(recipients) = 'array')",
+		`UPDATE notices SET recipients = json_array(json_object('platform', created_by_platform, 'userId', created_by_user_id))`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -482,7 +488,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (which then has its use and description) — where the file is read again from, and when it was posted.
  * - `thread_locale`: the language the thread's cards and notices are shown in (`ja` / `en`), at most one row; none
  *   until it is decided.
- * - `notices`: the reminders the thread's users asked for — who asked, the text, where it goes (`thread`, or the
+ * - `notices`: the reminders the thread's users asked for — who asked, whom it mentions (`recipients`, a JSON array of
+ *   `ChatUser`; who asked, for the ones made before it could be chosen), the text, where it goes (`thread`, or the
  *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
  *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
  *   NULL once nothing is left to send), and when it was cancelled and created.
