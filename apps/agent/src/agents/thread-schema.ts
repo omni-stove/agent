@@ -394,6 +394,43 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE image_requests ADD COLUMN offered_images TEXT NOT NULL DEFAULT '[]'",
 	],
 	["DROP TABLE ready_reports"],
+	[
+		// A recurring rule is not handed to the Agents SDK's cron, which runs in UTC and knows no holidays: each send
+		// works out the next time in JST and schedules it once, so `next_at` and `schedule_id` follow that schedule.
+		`CREATE TABLE notices (
+			id INTEGER PRIMARY KEY,
+			created_by_platform TEXT NOT NULL CHECK (created_by_platform <> ''),
+			created_by_user_id TEXT NOT NULL CHECK (created_by_user_id <> ''),
+			text TEXT NOT NULL CHECK (text <> ''),
+			destination TEXT NOT NULL CHECK (destination IN ('thread', 'channel')),
+			once_at INTEGER,
+			rule TEXT CHECK (rule IS NULL OR rule <> ''),
+			next_at INTEGER,
+			schedule_id TEXT CHECK (schedule_id IS NULL OR schedule_id <> ''),
+			cancelled_at INTEGER,
+			created_at INTEGER NOT NULL,
+			CHECK ((once_at IS NULL) <> (rule IS NULL)),
+			CHECK (schedule_id IS NULL OR next_at IS NOT NULL)
+		)`,
+		"CREATE INDEX notices_pending ON notices (next_at) WHERE next_at IS NOT NULL AND cancelled_at IS NULL",
+		`CREATE TABLE meeting_proposals (
+			id INTEGER PRIMARY KEY,
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			title TEXT NOT NULL CHECK (title <> ''),
+			duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0),
+			attendees TEXT NOT NULL CHECK (json_valid(attendees) AND json_type(attendees) = 'array'),
+			candidates TEXT NOT NULL CHECK (json_valid(candidates) AND json_type(candidates) = 'array'),
+			card_message_id TEXT CHECK (card_message_id IS NULL OR card_message_id <> ''),
+			status TEXT NOT NULL CHECK (status IN ('proposed', 'scheduled', 'cancelled')),
+			calendar_event_id TEXT CHECK (calendar_event_id IS NULL OR calendar_event_id <> ''),
+			calendar_url TEXT CHECK (calendar_url IS NULL OR calendar_url <> ''),
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			CHECK ((status = 'scheduled') = (calendar_event_id IS NOT NULL)),
+			CHECK (calendar_url IS NULL OR calendar_event_id IS NOT NULL)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -445,6 +482,14 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (which then has its use and description) — where the file is read again from, and when it was posted.
  * - `thread_locale`: the language the thread's cards and notices are shown in (`ja` / `en`), at most one row; none
  *   until it is decided.
+ * - `notices`: the reminders the thread's users asked for — who asked, the text, where it goes (`thread`, or the
+ *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
+ *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
+ *   NULL once nothing is left to send), and when it was cancelled and created.
+ * - `meeting_proposals`: the meetings the thread was asked to find a time for — who asked, the title, the length in
+ *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end),
+ *   the chat message ID of its card, the status (`proposed` / `scheduled` / `cancelled`) and, once scheduled, the
+ *   calendar event's ID and link.
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

@@ -240,6 +240,8 @@ function setup(options: { scopes?: string } = {}) {
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		github: fakeGitHubOperations().github,
 		messages: api.client,
 		users: fakeUsers(),

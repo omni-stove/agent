@@ -46,6 +46,8 @@ function setup(channel: Locale | null) {
 		run: threadDatabase(),
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		github: fakeGitHubOperations().github,
 		messages: refusingMessages(),
 		users: fakeUsers(),
