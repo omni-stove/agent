@@ -106,6 +106,8 @@ export const bookingWords = dictionary({
 			at: string,
 			party: string,
 		) => `✅ ${requester} ${venue} ${at} ${party}の予約が確定しました`,
+		reminder: (requester: string, venue: string, at: string, party: string) =>
+			`🔔 ${requester} 明日は ${venue} の予約の日です（${at} ${party}）`,
 		bookingNumber: (number: string | null) =>
 			number === null
 				? "予約番号: 予約サイトに表示されませんでした"
@@ -342,6 +344,8 @@ export const bookingWords = dictionary({
 			party: string,
 		) =>
 			`✅ ${requester} Your booking at ${venue} on ${at} for ${party} is confirmed.`,
+		reminder: (requester: string, venue: string, at: string, party: string) =>
+			`🔔 ${requester} Your booking at ${venue} is tomorrow: ${at}, ${party}.`,
 		bookingNumber: (number: string | null) =>
 			number === null
 				? "Booking number: not shown on the booking site"
