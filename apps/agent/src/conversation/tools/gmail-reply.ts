@@ -1,9 +1,9 @@
-import type { Locale } from "../../i18n/locale";
 import {
 	GmailDraftsError,
 	type GoogleGmailDrafts,
 } from "../../google/gmail-drafts";
 import { gmailDraftsWords } from "../../google/gmail-drafts-messages";
+import type { Locale } from "../../i18n/locale";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import { jstMinute } from "./search-messages";

@@ -149,7 +149,9 @@ describe("GoogleGmailDrafts.search", () => {
 						headers: [
 							{ name: "Content-Type", value: 'text/plain; charset="UTF-8"' },
 						],
-						body: { data: base64url("お世話になっております。\n見積をお送りします。") },
+						body: {
+							data: base64url("お世話になっております。\n見積をお送りします。"),
+						},
 					},
 					{ mimeType: "text/html", body: { data: base64url("<p>html</p>") } },
 				],

@@ -129,7 +129,8 @@ describe("draft_gmail_reply", () => {
 	it("下書きを作り、件名と下書きのリンクだけを返して、本文は出さない", async () => {
 		const draftReply = vi.fn(async () => drafted);
 		const tool = draftGmailReplyTool({ gmail: { draftReply } });
-		const body = "田中様\n\nお見積りありがとうございます。1,234,000 円で承知しました。";
+		const body =
+			"田中様\n\nお見積りありがとうございます。1,234,000 円で承知しました。";
 
 		const output = await tool.run({ message_id: " m2 ", body }, context());
 
@@ -177,7 +178,9 @@ describe("draft_gmail_reply", () => {
 				{ message_id: "m2", body: "a".repeat(MAX_REPLY_LENGTH + 1) },
 				context(),
 			),
-		).rejects.toThrow(`返信の本文は ${MAX_REPLY_LENGTH} 文字までにしてください`);
+		).rejects.toThrow(
+			`返信の本文は ${MAX_REPLY_LENGTH} 文字までにしてください`,
+		);
 		await expect(
 			tool.run({ message_id: "", body: "x" }, context()),
 		).rejects.toBeInstanceOf(ToolError);

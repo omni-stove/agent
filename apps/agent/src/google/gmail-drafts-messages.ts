@@ -17,7 +17,8 @@ export const gmailDraftsWords = dictionary({
 		drafted: (subject: string, url: string) =>
 			`返信を下書きに保存しました（まだ送っていません）。Gmail で確かめてから送ってください\n件名: ${subject || "（件名なし）"}\n${url}`,
 		emptyQuery: "Gmail の検索式が空です",
-		queryTooLong: (max: number) => `Gmail の検索式は ${max} 文字までにしてください`,
+		queryTooLong: (max: number) =>
+			`Gmail の検索式は ${max} 文字までにしてください`,
 		emptyBody: "返信の本文が空です",
 		bodyTooLong: (max: number) => `返信の本文は ${max} 文字までにしてください`,
 		failure: {
@@ -37,8 +38,7 @@ export const gmailDraftsWords = dictionary({
 				"Google Cloud のプロジェクトで Gmail API が有効になっていません。管理者に Gmail API を有効にしてもらってください",
 			unreachable:
 				"Google に接続できませんでした。しばらくしてからやり直してください",
-			failed:
-				"Gmail でエラーが起きました。しばらくしてからやり直してください",
+			failed: "Gmail でエラーが起きました。しばらくしてからやり直してください",
 		} satisfies Record<GmailDraftsFailure, string>,
 	},
 	en: {

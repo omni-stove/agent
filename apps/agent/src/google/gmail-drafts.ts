@@ -124,9 +124,7 @@ export class GmailDraftsError extends Error {
 /** The linked Google accounts Gmail is used with: `D1GoogleCredentials` in the Worker, a fake in tests. */
 export interface GmailLinks {
 	/** Returns the address and the granted scopes (space-separated) of `user`'s link, or `null` without one. */
-	find(
-		user: ChatUser,
-	): Promise<{ googleEmail: string; scopes: string } | null>;
+	find(user: ChatUser): Promise<{ googleEmail: string; scopes: string } | null>;
 	/**
 	 * Returns a fresh access token for `user`, or `null` when they have not linked.
 	 *
@@ -514,10 +512,7 @@ export function grantsMailCompose(scopes: string): boolean {
  * Returns the URL that opens the draft whose message is `messageId` in Gmail, signed in as `googleEmail` so that a
  * browser signed in to several Google accounts opens the linked one.
  */
-export function gmailDraftUrl(
-	googleEmail: string,
-	messageId: string,
-): string {
+export function gmailDraftUrl(googleEmail: string, messageId: string): string {
 	const url = new URL("https://mail.google.com/mail/");
 	url.searchParams.set("authuser", googleEmail);
 	url.hash = `drafts?compose=${encodeURIComponent(messageId)}`;
@@ -587,10 +582,7 @@ export function replyMime(headers: ReplyHeaders, body: string): string {
 	return lines.join("\r\n");
 }
 
-function foundMessage(
-	id: string,
-	message: MessageResponse,
-): FoundGmailMessage {
+function foundMessage(id: string, message: MessageResponse): FoundGmailMessage {
 	const headers = message.payload?.headers ?? [];
 	const header = (name: string) =>
 		headers.find((entry) => entry.name?.toLowerCase() === name.toLowerCase())
