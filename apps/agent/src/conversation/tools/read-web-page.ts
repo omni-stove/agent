@@ -3,6 +3,8 @@ import { type PageReader, WebPageError } from "../../web/page-reader";
 import { ToolError } from "../errors";
 import { readWebPageWords } from "./lookup-messages";
 
+const MAX_TURN_PDF_BYTES = 20 * 1024 * 1024;
+
 /** The input of `read_web_page`, as the model sends it. */
 export interface ReadWebPageInput {
 	url: string;
@@ -37,10 +39,23 @@ export type ReadWebPageOutput = ReadWebPageText | ReadWebPagePdf;
  */
 export class PageSources {
 	readonly #texts: string[] = [];
+	#pdfBytes = 0;
 
 	/** Adds a text whose URLs may be read. */
 	add(text: string): void {
 		this.#texts.push(text);
+	}
+
+	/**
+	 * Reserves `bytes` of the turn's PDF budget, and returns whether they fit. The PDFs given to the model are
+	 * resent on every round of the turn, so their sum is bounded as well as each one.
+	 */
+	reservePdf(bytes: number): boolean {
+		if (this.#pdfBytes + bytes > MAX_TURN_PDF_BYTES) {
+			return false;
+		}
+		this.#pdfBytes += bytes;
+		return true;
 	}
 
 	/** Returns whether `url` appears in one of the texts, also with `&` escaped as Slack sends it. */
@@ -93,6 +108,9 @@ export function readWebPageTool(deps: {
 					blockedHosts: deps.blockedHosts,
 				});
 				if ("pdf" in page) {
+					if (!deps.sources.reservePdf(page.pdf.byteLength)) {
+						throw new ToolError(words.pdfTooMuch);
+					}
 					return {
 						url: page.url,
 						resultBlocks: [

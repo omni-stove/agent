@@ -1197,6 +1197,11 @@ export class Conversation {
 				};
 				if (blocks !== null) {
 					blockResults.set(result, call);
+					// The blocks are resent every round through `messages`; the record is returned to the caller, which
+					// must not carry the file's base64 as well.
+					const { resultBlocks: _blocks, ...rest } =
+						call.output as ToolBlocksOutput;
+					call.output = rest;
 				}
 				results.push(result);
 			}

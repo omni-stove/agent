@@ -51,11 +51,15 @@ export const readWebPageWords = dictionary({
 		emptyLink: "ページのリンクが空です",
 		notInSources:
 			"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
+		pdfTooMuch:
+			"このやり取りで読んだ PDF の合計が 20 MB を超えるため、この PDF は読めません",
 	},
 	en: {
 		emptyLink: "The page link is empty",
 		notInSources:
 			"Only links in the posts or search results can be read. Paste the link of the page to read",
+		pdfTooMuch:
+			"The PDFs read in this turn would exceed 20 MB in total, so this PDF cannot be read",
 	},
 });
 
