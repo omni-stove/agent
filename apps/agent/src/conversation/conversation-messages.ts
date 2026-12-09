@@ -30,6 +30,8 @@ export const conversationWords = dictionary({
 		tooManyRounds:
 			"やり取りが長くなりすぎたため、途中で止めました。もう一度お願いします",
 		unreadableFile: "このファイルは会話のモデルに渡せませんでした",
+		unreadableToolResult:
+			"読んだ PDF を会話のモデルに渡せませんでした（ページが多すぎる、暗号化されているなど）。必要なページだけを抜き出して、ファイルとして送ってください",
 		toolUnavailable: (name: string) => `${name} はこのターンでは使えません`,
 		toolsDone: (names: readonly string[]) =>
 			`${names.join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`,
@@ -59,6 +61,8 @@ export const conversationWords = dictionary({
 		tooManyRounds:
 			"The exchange got too long, so I stopped partway. Please ask again",
 		unreadableFile: "This file couldn't be passed to the conversation model",
+		unreadableToolResult:
+			"The PDF that was read couldn't be passed to the conversation model (too many pages, encrypted, or similar). Send just the pages you need as a file",
 		toolUnavailable: (name: string) => `${name} can't be used in this turn`,
 		toolsDone: (names: readonly string[]) =>
 			`${names.join(", ")} ${names.length === 1 ? "was" : "were"} done. Only writing the reply failed, so there is no need to ask again`,

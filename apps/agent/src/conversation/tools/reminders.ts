@@ -13,13 +13,17 @@ import type {
 	NoticeDestination,
 	NoticeStore,
 } from "../../notices/store";
+import { mention } from "../../questions/card";
 import { jstLabel, parseJstTime } from "../../reminders/schedule";
-import type { ConversationTool } from "../../types";
+import type { ChatUser, ConversationTool } from "../../types";
 import type { AdminCheck } from "../../users/admins";
+import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
 // A reminder is posted as one chat message, together with a mention.
 const MAX_TEXT_LENGTH = 1000;
+// Each recipient costs one free/busy call every time the reminder is due.
+export const MAX_RECIPIENTS = 20;
 
 /** The input of `set_reminder`, as the model sends it. Exactly one of `at` and `cron` is given. */
 export interface SetReminderInput {
@@ -31,6 +35,8 @@ export interface SetReminderInput {
 	cron?: string;
 	/** `thread` (the default), or `channel` only when the user asked to post to the channel. */
 	destination?: NoticeDestination;
+	/** The chat user IDs of whom to remind; left out or empty, the user who asked. */
+	recipient_user_ids?: string[];
 }
 
 /** A reminder as the reminder tools return it to the model. */
@@ -44,6 +50,8 @@ export interface ReminderSummary {
 	next_at: string;
 	/** The chat user ID of who set it. */
 	created_by: string;
+	/** The chat user IDs of whom it mentions. */
+	recipients: string[];
 }
 
 /** What `set_reminder` returns to the model. */
@@ -75,8 +83,9 @@ export interface CancelReminderOutput {
 }
 
 /**
- * Builds the conversation tool `set_reminder`, with which a user asks to be reminded of something in the thread, or
- * at the top level of the thread's channel, once at a time or on a recurring rule.
+ * Builds the conversation tool `set_reminder`, with which a user asks for themself or the people they name to be
+ * reminded of something in the thread, or at the top level of the thread's channel, once at a time or on a recurring
+ * rule. The people named are taken on the user's platform; who set it is not added to them unless named too.
  *
  * The model passes times in JST: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
  * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`; holidays are not skipped). A time already passed, a
@@ -88,7 +97,8 @@ export interface CancelReminderOutput {
  *   `channel` is the thread's channel while it is bound to a repo, else `null`; `now` (Unix epoch milliseconds)
  *   defaults to `Date.now`.
  * @returns A tool whose reply tells when the reminder is sent (next), in the thread's language.
- * @throws {ToolError} From `run`, when the input is refused as above, or is empty or unreadable.
+ * @throws {ToolError} From `run`, when the input is refused as above, is empty or unreadable, or names more than
+ *   {@link MAX_RECIPIENTS} people.
  */
 export function setReminderTool(deps: {
 	store: NoticeStore;
@@ -100,10 +110,11 @@ export function setReminderTool(deps: {
 	return {
 		name: "set_reminder",
 		description: [
-			"Remind the user of something at a time, once or recurring. Give `at` for a one-time reminder or `cron` for",
-			"a recurring one, never both, both in JST. Weekdays are `1-5` in the cron's weekday field; holidays are not",
-			"skipped. Set `destination` to `channel` only when the user asks to be reminded in the channel. Tell the user",
-			"the reply, which says when it is sent next.",
+			"Remind the user, or the people they name, of something at a time, once or recurring. Give `at` for a one-time",
+			"reminder or `cron` for a recurring one, never both, both in JST. Weekdays are `1-5` in the cron's weekday",
+			"field; holidays are not skipped. Set `destination` to `channel` only when the user asks to be reminded in the",
+			"channel. Give `recipient_user_ids` only when the user asks to remind someone else. Tell the user the reply,",
+			"which says when it is sent next.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -128,6 +139,12 @@ export function setReminderTool(deps: {
 					description:
 						"Where to post: `thread` (default), or `channel` only if the user asked for the channel.",
 				},
+				recipient_user_ids: {
+					type: "array",
+					items: { type: "string" },
+					description:
+						"The chat user IDs of the people mentioned to remind, including the user only if they are to be reminded too. Omit to remind the user.",
+				},
 			},
 			required: ["text"],
 			additionalProperties: false,
@@ -146,6 +163,11 @@ export function setReminderTool(deps: {
 			if (destination === "channel" && deps.channel === null) {
 				throw new ToolError(words.unboundChannel);
 			}
+			const recipients = readRecipients(
+				context.user,
+				input.recipient_user_ids,
+				locale,
+			);
 			const at = given(input.at);
 			const cron = given(input.cron);
 			if (at === null && cron === null) {
@@ -183,6 +205,7 @@ export function setReminderTool(deps: {
 			}
 			const notice = deps.store.create({
 				createdBy: context.user,
+				recipients,
 				text,
 				destination,
 				onceAt: rule === null ? nextAt : null,
@@ -202,11 +225,12 @@ export function setReminderTool(deps: {
 			deps.store.scheduled(notice.id, nextAt, scheduleId);
 			const label = jstLabel(nextAt, locale);
 			const where = words.where(destination);
+			const to = onlyRequester(notice, context.user) ? null : mentions(notice);
 			return {
 				reply:
 					rule === null
-						? words.setOnce(notice.id, label, where)
-						: words.setRecurring(notice.id, rule, label, where),
+						? words.setOnce(notice.id, label, where, to)
+						: words.setRecurring(notice.id, rule, label, where, to),
 				reminder: summary({ ...notice, nextAt }, locale),
 			};
 		},
@@ -215,7 +239,8 @@ export function setReminderTool(deps: {
 
 /**
  * Builds the conversation tool `list_reminders`, which lists the thread's reminders that are not cancelled and have
- * a time left to send, the soonest first, each with when it is sent next. Anyone in the thread may call it.
+ * a time left to send, the soonest first, each with whom it mentions and when it is sent next. Anyone in the thread
+ * may call it.
  * Register it in the turn's `ToolRegistry`.
  *
  * @param deps `store` holds the thread's reminders.
@@ -226,7 +251,7 @@ export function listRemindersTool(deps: {
 	return {
 		name: "list_reminders",
 		description:
-			"List the thread's active reminders with their IDs and when each is sent next.",
+			"List the thread's active reminders with their IDs, whom each reminds and when each is sent next.",
 		inputSchema: {
 			type: "object",
 			properties: {},
@@ -235,22 +260,22 @@ export function listRemindersTool(deps: {
 		async run(_input, context) {
 			const { locale } = context;
 			const words = noticeWords(locale);
-			const reminders = deps.store
-				.active()
-				.map((notice) => summary(notice, locale));
+			const notices = deps.store.active();
+			const reminders = notices.map((notice) => summary(notice, locale));
 			if (reminders.length === 0) {
 				return { reply: words.noneActive, reminders };
 			}
 			return {
 				reply: [
 					words.listed(reminders.length),
-					...reminders.map((reminder) =>
+					...notices.map((notice) =>
 						words.listLine(
-							reminder.id,
-							reminder.text,
-							reminder.next_at,
-							reminder.cron,
-							words.where(reminder.destination),
+							notice.id,
+							notice.text,
+							nextAtLabel(notice, locale),
+							notice.rule,
+							words.where(notice.destination),
+							mentions(notice),
 						),
 					),
 				].join("\n"),
@@ -349,13 +374,65 @@ function readDestination(value: unknown, locale: Locale): NoticeDestination {
 	);
 }
 
+/**
+ * Reads the chat user IDs (or mentions) the model gave as the people to remind, on `requester`'s platform, without
+ * repeats; none given means `requester`.
+ */
+function readRecipients(
+	requester: ChatUser,
+	value: unknown,
+	locale: Locale,
+): ChatUser[] {
+	const words = noticeWords(locale);
+	if (value === undefined || value === null) {
+		return [requester];
+	}
+	if (!Array.isArray(value)) {
+		throw new ToolError(words.recipientInvalid(JSON.stringify(value)));
+	}
+	const seen = new Set<string>();
+	const recipients: ChatUser[] = [];
+	for (const raw of value) {
+		const userId = mentionedUserId(requester.platform, raw);
+		if (!isPlatformId(userId)) {
+			throw new ToolError(words.recipientInvalid(JSON.stringify(raw)));
+		}
+		if (!seen.has(userId)) {
+			seen.add(userId);
+			recipients.push({ platform: requester.platform, userId });
+		}
+	}
+	if (recipients.length > MAX_RECIPIENTS) {
+		throw new ToolError(words.tooManyRecipients(MAX_RECIPIENTS));
+	}
+	return recipients.length === 0 ? [requester] : recipients;
+}
+
+function onlyRequester(notice: Notice, requester: ChatUser): boolean {
+	const [only, ...rest] = notice.recipients;
+	return (
+		rest.length === 0 &&
+		only?.platform === requester.platform &&
+		only.userId === requester.userId
+	);
+}
+
+function mentions(notice: Notice): string {
+	return notice.recipients.map(mention).join(" ");
+}
+
+function nextAtLabel(notice: Notice, locale: Locale): string {
+	return notice.nextAt === null ? "" : jstLabel(notice.nextAt, locale);
+}
+
 function summary(notice: Notice, locale: Locale): ReminderSummary {
 	return {
 		id: notice.id,
 		text: notice.text,
 		destination: notice.destination,
 		cron: notice.rule,
-		next_at: notice.nextAt === null ? "" : jstLabel(notice.nextAt, locale),
+		next_at: nextAtLabel(notice, locale),
 		created_by: notice.createdBy.userId,
+		recipients: notice.recipients.map((user) => user.userId),
 	};
 }

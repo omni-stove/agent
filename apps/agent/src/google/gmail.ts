@@ -278,8 +278,12 @@ const NAMED_ENTITIES: Record<string, string> = {
 	nbsp: " ",
 };
 
-// Gmail's snippet is HTML-escaped (`&#39;`, `&amp;`…) even for plain-text mail.
-function decodeEntities(text: string): string {
+/**
+ * Returns `text` with its HTML character references (`&#39;`, `&#x3042;`, `&amp;`…) decoded, for Gmail's snippet,
+ * which is HTML-escaped even for plain-text mail, and for the text of an HTML body. Unknown named references are
+ * left as they are.
+ */
+export function decodeEntities(text: string): string {
 	return text.replace(
 		/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi,
 		(entity, name: string) => {

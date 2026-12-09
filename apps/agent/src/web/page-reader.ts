@@ -13,13 +13,25 @@ export interface WebPage {
 	truncated: boolean;
 }
 
+/** A PDF as {@link WebPageReader.read} returns it, for the model to read itself. */
+export interface WebPdf {
+	/** The URL the PDF was read from, after redirects. */
+	url: string;
+	/** The whole file, at most {@link MAX_PDF_BYTES} bytes. */
+	pdf: Uint8Array;
+}
+
 /** Reads public web pages; {@link WebPageReader} is the real one. */
 export interface PageReader {
 	/**
 	 * @param options `blockedHosts` are hostnames never fetched, also when a redirect leads there.
+	 * @returns The page's text, or the PDF's bytes when the URL serves a PDF.
 	 * @throws {WebPageError} When the page cannot be read, with the reason to tell the user.
 	 */
-	read(url: string, options?: { blockedHosts?: string[] }): Promise<WebPage>;
+	read(
+		url: string,
+		options?: { blockedHosts?: string[] },
+	): Promise<WebPage | WebPdf>;
 }
 
 /** A page that cannot be read; the message is in the thread's language, for the thread. */
@@ -36,13 +48,16 @@ export const PAGE_READER_USER_AGENT =
 
 /** The most characters of a page's text given to the model; about 20,000 tokens of Japanese at most. */
 export const MAX_TEXT_LENGTH = 20_000;
+/** The largest PDF read; the same limit as a PDF sent to the thread as a file. */
+export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 // A page over this is cut before it is decoded; the text kept from it is far shorter anyway.
 const MAX_BODY_BYTES = 3_000_000;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 10_000;
 
 /**
- * Reads a public web page over HTTP(S) and extracts its text, for the conversation tool `read_web_page`.
+ * Reads a public web page over HTTP(S) and extracts its text, or returns a PDF's bytes whole, for the conversation
+ * tool `read_web_page`.
  *
  * It reads only what a person asked for, one page at a time, so robots.txt is not consulted, as with other
  * user-triggered fetchers; it says what it is in {@link PAGE_READER_USER_AGENT} and gives up on a page that refuses
@@ -65,7 +80,7 @@ export class WebPageReader implements PageReader {
 	async read(
 		url: string,
 		options: { blockedHosts?: string[] } = {},
-	): Promise<WebPage> {
+	): Promise<WebPage | WebPdf> {
 		const words = webPageWords(this.#locale());
 		const blocked = new Set((options.blockedHosts ?? []).map(normalizeHost));
 		let target = checkUrl(url, blocked, words);
@@ -78,7 +93,7 @@ export class WebPageReader implements PageReader {
 					headers: {
 						"User-Agent": PAGE_READER_USER_AGENT,
 						Accept:
-							"text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+							"text/html,application/xhtml+xml,text/plain;q=0.9,application/pdf;q=0.8,*/*;q=0.1",
 						"Accept-Language": "ja,en;q=0.8",
 					},
 					signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -145,7 +160,7 @@ async function pageOf(
 	response: Response,
 	url: URL,
 	words: WebPageWords,
-): Promise<WebPage> {
+): Promise<WebPage | WebPdf> {
 	if (!response.ok) {
 		throw new WebPageError(statusMessage(response, words));
 	}
@@ -155,7 +170,7 @@ async function pageOf(
 	const mime = contentType.split(";")[0]?.trim() ?? "";
 	const html = mime === "text/html" || mime === "application/xhtml+xml";
 	if (mime === "application/pdf") {
-		throw new WebPageError(words.pdf);
+		return await pdfOf(response, url, words);
 	}
 	if (
 		!html &&
@@ -168,7 +183,7 @@ async function pageOf(
 	) {
 		throw new WebPageError(words.unsupportedType(mime));
 	}
-	const { bytes, cut } = await readBody(response);
+	const { bytes, cut } = await readBody(response, MAX_BODY_BYTES);
 	const decoded = decode(bytes, charsetOf(contentType, bytes, html), words);
 	const extracted = html
 		? htmlText(decoded)
@@ -183,6 +198,31 @@ async function pageOf(
 		text: extracted.text.slice(0, MAX_TEXT_LENGTH),
 		truncated,
 	};
+}
+
+async function pdfOf(
+	response: Response,
+	url: URL,
+	words: WebPageWords,
+): Promise<WebPdf> {
+	const tooLarge = words.pdfTooLarge(`${MAX_PDF_BYTES / (1024 * 1024)} MB`);
+	const length = Number(response.headers.get("Content-Length") ?? "");
+	if (Number.isFinite(length) && length > MAX_PDF_BYTES) {
+		await response.body?.cancel();
+		throw new WebPageError(tooLarge);
+	}
+	// One byte past the limit tells a file of exactly the limit from a longer one.
+	const { bytes, cut } = await readBody(response, MAX_PDF_BYTES + 1);
+	if (cut) {
+		throw new WebPageError(tooLarge);
+	}
+	// The Messages API fails the whole request on a document that is not a PDF, such as an error page sent as
+	// application/pdf; the PDF format lets the header come anywhere in the first 1024 bytes.
+	const head = new TextDecoder("latin1").decode(bytes.subarray(0, 1024));
+	if (!head.includes("%PDF-")) {
+		throw new WebPageError(words.notPdf);
+	}
+	return { url: url.toString(), pdf: bytes };
 }
 
 function statusMessage(response: Response, words: WebPageWords): string {
@@ -201,8 +241,14 @@ function statusMessage(response: Response, words: WebPageWords): string {
 	return words.failed(status);
 }
 
+/**
+ * Reads `response`'s body, stopping once it reaches `maxBytes`.
+ *
+ * @returns At most `maxBytes` bytes, and whether the body was cut there.
+ */
 async function readBody(
 	response: Response,
+	maxBytes: number,
 ): Promise<{ bytes: Uint8Array; cut: boolean }> {
 	const reader = response.body?.getReader();
 	if (reader === undefined) {
@@ -218,7 +264,7 @@ async function readBody(
 		}
 		chunks.push(value);
 		size += value.byteLength;
-		if (size >= MAX_BODY_BYTES) {
+		if (size >= maxBytes) {
 			cut = true;
 			await reader.cancel();
 			break;
@@ -230,7 +276,7 @@ async function readBody(
 		bytes.set(chunk, offset);
 		offset += chunk.byteLength;
 	}
-	return { bytes: bytes.subarray(0, MAX_BODY_BYTES), cut };
+	return { bytes: bytes.subarray(0, maxBytes), cut };
 }
 
 function charsetOf(

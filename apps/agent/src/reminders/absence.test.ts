@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BusyInterval } from "../google/calendar";
-import { absenceWindow, judgeAbsence } from "./absence";
+import { absenceWindow, judgeAbsence, judgeSharedAbsence } from "./absence";
 
 // 2026-12-01 is a Tuesday; 2026-12-05 and 06 are the weekend.
 const jst = (iso: string) => Date.parse(`${iso}+09:00`);
@@ -173,6 +173,52 @@ describe("judgeAbsence", () => {
 			handover:
 				'Away until Wed, Dec 2, 2026. To hand this over, reply "hand it over to @name"',
 		});
+	});
+});
+
+describe("judgeSharedAbsence", () => {
+	const dueAt = jst("2026-12-01T10:00");
+	const now = jst("2026-12-01T10:00");
+
+	it("全員が不在の日だけを不在として、誰かが戻る営業日の 9:00 に延びる", () => {
+		expect(
+			judgeSharedAbsence({
+				busy: [
+					[allDay("2026-12-01", "2026-12-03")],
+					[allDay("2026-12-01", "2026-12-01")],
+				],
+				dueAt,
+				now,
+			}),
+		).toBe(jst("2026-12-02T09:00"));
+	});
+
+	it("予定時刻の日に一人でも居れば延ばさない", () => {
+		expect(
+			judgeSharedAbsence({
+				busy: [
+					[allDay("2026-12-01", "2026-12-03")],
+					[busy("2026-12-01T09:00", "2026-12-01T12:00")],
+				],
+				dueAt,
+				now,
+			}),
+		).toBeNull();
+	});
+
+	it("一人だけなら judgeAbsence と同じ日に延びる", () => {
+		const busyIntervals = [allDay("2026-12-04", "2026-12-07")];
+		const due = jst("2026-12-04T15:00");
+		expect(judgeSharedAbsence({ busy: [busyIntervals], dueAt: due, now })).toBe(
+			judge({ busy: busyIntervals, dueAt: due, now }).postponeTo,
+		);
+		expect(judgeSharedAbsence({ busy: [busyIntervals], dueAt: due, now })).toBe(
+			jst("2026-12-08T09:00"),
+		);
+	});
+
+	it("カレンダーを読めた人が一人もいなければ延ばさない", () => {
+		expect(judgeSharedAbsence({ busy: [], dueAt, now })).toBeNull();
 	});
 });
 

@@ -6,6 +6,7 @@ import { CALENDAR_FREEBUSY_SCOPE } from "./calendar";
 import { CALENDAR_EVENTS_SCOPE } from "./calendar-events";
 import { D1GoogleCredentials } from "./credentials";
 import { GMAIL_READONLY_SCOPE } from "./gmail";
+import { GMAIL_COMPOSE_SCOPE } from "./gmail-drafts";
 import {
 	encodeBase64Url,
 	type GoogleConfig,
@@ -37,7 +38,8 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * Slides files in the account's Drive (`drive.file`, which reaches only the files the agent created), and, for a
  * booking, searching Gmail for the site's confirmation mail (`gmail.readonly`) and adding the booking to and
  * removing it from the primary calendar (`calendar.events`), and, before a reminder is sent, reading when the
- * account is busy (`calendar.freebusy`) to hold it while they are away.
+ * account is busy (`calendar.freebusy`) to hold it while they are away. Gmail is also read to find a mail to answer,
+ * and a reply to it is saved as a draft, never sent (`gmail.compose`).
  */
 export const GOOGLE_SCOPES = [
 	"openid",
@@ -46,13 +48,15 @@ export const GOOGLE_SCOPES = [
 	SHEETS_SCOPE,
 	DRIVE_FILE_SCOPE,
 	GMAIL_READONLY_SCOPE,
+	GMAIL_COMPOSE_SCOPE,
 	CALENDAR_EVENTS_SCOPE,
 	CALENDAR_FREEBUSY_SCOPE,
 ];
 
 // Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
 // The others are not among them so that a user who unchecks one keeps reading: creating a file then fails with a
-// reason that asks them to link again, and a booking skips its mail check and calendar event and says the same.
+// reason that asks them to link again, and a booking skips its mail check and calendar event and says the same, as
+// does a Gmail draft.
 const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 
 // The PKCE verifier must not travel with the code through the redirect, or whoever intercepts the redirect
