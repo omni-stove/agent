@@ -1,0 +1,363 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { NoticePayload } from "../../agents/thread-session";
+import type { ChatChannel } from "../../channels/resolver";
+import type { Locale } from "../../i18n/locale";
+import { NOTICE_KIND } from "../../notices/notices";
+import { NoticeStore } from "../../notices/store";
+import {
+	alice,
+	bob,
+	mallory,
+	threadDatabase,
+} from "../../questions/thread.test-helper";
+import { ToolRegistry } from "../../tools";
+import type { ChatUser, ToolContext } from "../../types";
+import { ToolError } from "../errors";
+import {
+	cancelReminderTool,
+	listRemindersTool,
+	type SetReminderInput,
+	setReminderTool,
+} from "./reminders";
+
+/** Unix epoch milliseconds of a JST wall-clock time. */
+function jst(
+	year: number,
+	month: number,
+	day: number,
+	hour = 0,
+	minute = 0,
+): number {
+	return Date.UTC(year, month - 1, day, hour - 9, minute);
+}
+
+const channel: ChatChannel = { platform: "slack", channelId: "C1" };
+// Tuesday, December 8, 2026, 10:00 JST.
+const NOW = jst(2026, 12, 8, 10);
+
+function setup(
+	input: { channel?: ChatChannel | null; admins?: ChatUser[] } = {},
+) {
+	const store = new NoticeStore(threadDatabase(), () => NOW);
+	const scheduled: { at: number; payload: NoticePayload }[] = [];
+	const scheduleNotice = vi.fn(async (at: Date, payload: NoticePayload) => {
+		scheduled.push({ at: at.getTime(), payload });
+		return `schedule-${scheduled.length}`;
+	});
+	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
+	const admins = input.admins ?? [];
+	const set = setReminderTool({
+		store,
+		scheduleNotice,
+		channel: input.channel === undefined ? channel : input.channel,
+		now: () => NOW,
+	});
+	const list = listRemindersTool({ store });
+	const cancel = cancelReminderTool({
+		store,
+		cancelNotice,
+		admins: async (user) =>
+			admins.some(
+				(admin) =>
+					admin.platform === user.platform && admin.userId === user.userId,
+			),
+	});
+	const context = (user: ChatUser = alice, locale: Locale = "ja") =>
+		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+	return {
+		store,
+		scheduled,
+		scheduleNotice,
+		cancelNotice,
+		set,
+		list,
+		cancel,
+		context,
+	};
+}
+
+async function refusal(promise: Promise<unknown>): Promise<string> {
+	const error = await promise.then(
+		() => null,
+		(e: unknown) => e,
+	);
+	expect(error).toBeInstanceOf(ToolError);
+	return (error as ToolError).message;
+}
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+describe("set_reminder", () => {
+	it("内容だけを必須の入力とする tool として登録できる", () => {
+		const { set, list, cancel } = setup();
+		const definitions = new ToolRegistry()
+			.register(set)
+			.register(list)
+			.register(cancel)
+			.definitions();
+		expect(definitions.map((definition) => definition.name)).toEqual([
+			"set_reminder",
+			"list_reminders",
+			"cancel_reminder",
+		]);
+		expect(definitions[0]).toMatchObject({
+			input_schema: { required: ["text"], additionalProperties: false },
+		});
+	});
+
+	it("一度きりのものを JST の日時で記録して予約し、その日時を返事に出す", async () => {
+		const { set, context, store, scheduled } = setup();
+		const output = await set.run(
+			{ text: "経費の締め", at: "2026-12-11T17:00" },
+			context(),
+		);
+
+		const [notice] = store.active();
+		expect(notice).toMatchObject({
+			createdBy: alice,
+			text: "経費の締め",
+			destination: "thread",
+			onceAt: jst(2026, 12, 11, 17),
+			rule: null,
+			nextAt: jst(2026, 12, 11, 17),
+			scheduleId: "schedule-1",
+		});
+		expect(scheduled).toEqual([
+			{
+				at: jst(2026, 12, 11, 17),
+				payload: { kind: NOTICE_KIND, id: notice?.id },
+			},
+		]);
+		expect(output.reply).toBe(
+			`リマインダー #${notice?.id}: 2026年12月11日(金) 17:00 にこのスレッドでお知らせします`,
+		);
+		expect(output.reminder).toEqual({
+			id: notice?.id,
+			text: "経費の締め",
+			destination: "thread",
+			cron: null,
+			next_at: "2026年12月11日(金) 17:00",
+			created_by: "U1",
+		});
+	});
+
+	it("定期のものは最初に送る日時を返事に出す", async () => {
+		const { set, context, store, scheduled } = setup();
+		const output = await set.run(
+			{ text: "週報", cron: "0  17 * * 5" },
+			context(alice, "en"),
+		);
+
+		expect(store.active()[0]).toMatchObject({
+			onceAt: null,
+			rule: "0 17 * * 5",
+			nextAt: jst(2026, 12, 11, 17),
+		});
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 11, 17)]);
+		expect(output.reply).toContain("`0 17 * * 5`");
+		expect(output.reply).toContain("Fri, Dec 11, 2026, 17:00 JST");
+	});
+
+	it("「チャンネルに」と頼まれたらチャンネル宛てに記録する", async () => {
+		const { set, context, store } = setup();
+		const output = await set.run(
+			{ text: "経費の締め", at: "2026-12-11T17:00", destination: "channel" },
+			context(),
+		);
+		expect(store.active()[0]?.destination).toBe("channel");
+		expect(output.reply).toContain("チャンネルで");
+	});
+
+	it("チャンネルが repo に紐付いていなければ、チャンネル宛ては断る", async () => {
+		const { set, context, store, scheduled } = setup({ channel: null });
+		const message = await refusal(
+			set.run(
+				{ text: "経費の締め", at: "2026-12-11T17:00", destination: "channel" },
+				context(),
+			),
+		);
+		expect(message).toContain("紐付いていない");
+		expect(store.active()).toEqual([]);
+		expect(scheduled).toEqual([]);
+	});
+
+	it.each<[string, SetReminderInput, string]>([
+		["過ぎた日時", { text: "x", at: "2026-12-08T09:59" }, "過ぎています"],
+		["今ちょうど", { text: "x", at: "2026-12-08T10:00" }, "過ぎています"],
+		["読めない日時", { text: "x", at: "来週" }, "日時として読めません"],
+		["1時間より短い間隔", { text: "x", cron: "*/30 * * * *" }, "1時間より短い"],
+		[
+			"読めない規則",
+			{ text: "x", cron: "毎週金曜" },
+			"cron の規則として読めません",
+		],
+		[
+			"一度も来ない規則",
+			{ text: "x", cron: "0 9 31 2 *" },
+			"当てはまる日時がありません",
+		],
+		["時刻が無い", { text: "x" }, "いつ知らせるか"],
+		[
+			"日時と規則の両方",
+			{ text: "x", at: "2026-12-11T17:00", cron: "0 17 * * 5" },
+			"両方",
+		],
+		["空の内容", { text: "  ", at: "2026-12-11T17:00" }, "空です"],
+		[
+			"長すぎる内容",
+			{ text: "あ".repeat(1001), at: "2026-12-11T17:00" },
+			"長すぎます",
+		],
+		[
+			"知らない送り先",
+			{ text: "x", at: "2026-12-11T17:00", destination: "dm" as "thread" },
+			"送り先",
+		],
+	])("%s は理由を返して断る", async (_, input, reason) => {
+		const { set, context, store, scheduled } = setup();
+		expect(await refusal(set.run(input, context()))).toContain(reason);
+		expect(store.active()).toEqual([]);
+		expect(scheduled).toEqual([]);
+	});
+
+	it("ちょうど1時間おきの定期は受ける", async () => {
+		const { set, context, store } = setup();
+		await set.run({ text: "水を飲む", cron: "0 9-18 * * 1-5" }, context());
+		expect(store.active()[0]?.nextAt).toBe(jst(2026, 12, 8, 11));
+	});
+
+	it("予約できなかったら記録を消して投げる", async () => {
+		const { set, context, store, scheduleNotice } = setup();
+		const failure = new Error("storage is down");
+		scheduleNotice.mockRejectedValueOnce(failure);
+		await expect(
+			set.run({ text: "週報", cron: "0 17 * * 5" }, context()),
+		).rejects.toBe(failure);
+		expect(store.active()).toEqual([]);
+	});
+});
+
+describe("list_reminders", () => {
+	it("スレッドの有効なものを次の時刻の早い順に返す", async () => {
+		const { set, list, cancel, context } = setup();
+		await set.run({ text: "週報", cron: "0 17 * * 5" }, context());
+		const once = await set.run(
+			{ text: "経費の締め", at: "2026-12-09T09:00" },
+			context(bob),
+		);
+		const gone = await set.run(
+			{ text: "消すもの", at: "2026-12-10T09:00" },
+			context(),
+		);
+		await cancel.run({ id: gone.reminder.id }, context());
+
+		const output = await list.run({}, context());
+
+		expect(output.reminders.map((reminder) => reminder.text)).toEqual([
+			"経費の締め",
+			"週報",
+		]);
+		expect(output.reminders[0]).toEqual(once.reminder);
+		expect(output.reply).toBe(
+			[
+				"このスレッドの有効なリマインダーは 2 件です",
+				`- #${once.reminder.id} 経費の締め: 次は 2026年12月9日(水) 9:00、このスレッドへ`,
+				`- #${output.reminders[1]?.id} 週報: 次は 2026年12月11日(金) 17:00（\`0 17 * * 5\` ごと）、このスレッドへ`,
+			].join("\n"),
+		);
+	});
+
+	it("無ければそう返す", async () => {
+		const { list, context } = setup();
+		expect(await list.run({}, context(alice, "en"))).toEqual({
+			reply: "This thread has no active reminders",
+			reminders: [],
+		});
+	});
+});
+
+describe("cancel_reminder", () => {
+	it("作った人は取り消せて、予約も取り消す", async () => {
+		const { set, cancel, context, store, cancelNotice } = setup();
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+
+		const output = await cancel.run({ id: reminder.id }, context());
+
+		expect(output.reply).toBe(
+			`リマインダー #${reminder.id}「週報」を取り消しました`,
+		);
+		expect(cancelNotice).toHaveBeenCalledWith("schedule-1");
+		expect(store.get(reminder.id)).toMatchObject({
+			cancelledAt: NOW,
+			nextAt: null,
+			scheduleId: null,
+		});
+		expect(store.active()).toEqual([]);
+	});
+
+	it("管理者は他の人のものも取り消せる", async () => {
+		const { set, cancel, context, store } = setup({ admins: [bob] });
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+		await cancel.run({ id: reminder.id }, context(bob));
+		expect(store.active()).toEqual([]);
+	});
+
+	it("作った人でも管理者でもない人は取り消せない", async () => {
+		const { set, cancel, context, store, cancelNotice } = setup({
+			admins: [bob],
+		});
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+
+		const message = await refusal(
+			cancel.run({ id: reminder.id }, context(mallory)),
+		);
+
+		expect(message).toContain("作った人と agent の管理者だけ");
+		expect(cancelNotice).not.toHaveBeenCalled();
+		expect(store.active()).toHaveLength(1);
+	});
+
+	it("無いものや取り消し済みのものは断る", async () => {
+		const { set, cancel, context } = setup();
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+		await cancel.run({ id: reminder.id }, context());
+
+		expect(await refusal(cancel.run({ id: reminder.id }, context()))).toContain(
+			"ありません",
+		);
+		expect(await refusal(cancel.run({ id: 99 }, context()))).toContain(
+			"ありません",
+		);
+		expect(
+			await refusal(cancel.run({ id: "1" as unknown as number }, context())),
+		).toContain("番号として読めません");
+	});
+
+	it("予約の取り消しに失敗しても、記録は取り消したままにする", async () => {
+		const { set, cancel, context, store, cancelNotice } = setup();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+		cancelNotice.mockRejectedValueOnce(new Error("storage is down"));
+
+		await cancel.run({ id: reminder.id }, context());
+
+		expect(store.active()).toEqual([]);
+	});
+});
