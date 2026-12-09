@@ -45,6 +45,8 @@ it("フォームで内容を決めたあとも、スレッドの画像を取得�
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		threadFiles: {
 			download: async (file) => ({
 				bytes: new TextEncoder().encode(file.fileId),

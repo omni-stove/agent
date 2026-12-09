@@ -43,6 +43,8 @@ function setup(max: number) {
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		imageGenerators: {
 			character: {
 				references: { max },

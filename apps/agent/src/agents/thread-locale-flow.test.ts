@@ -135,6 +135,8 @@ async function setup() {
 		run: threadDatabase(),
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		github: github.github,
 		messages,
 		users: fakeUsers(),

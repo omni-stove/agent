@@ -4,7 +4,7 @@ import { Chat } from "chat";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import { channelLocale } from "../channels/locale";
-import { ConfigChannelResolver } from "../channels/resolver";
+import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { channelBindingsFor } from "../channels/store";
 import {
 	ChatIngress,
@@ -139,7 +139,7 @@ type Bot = ReturnType<typeof createBot>;
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
  * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
- * its reminders.
+ * its reminders and notices, and `postToChannel` for its notices to the channel.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -241,6 +241,16 @@ export class IngressAgent extends Agent<Env> {
 	/** Posts Markdown to the thread `threadId`; a `ThreadAgent` sends its reminders through this. */
 	async postToThread(threadId: string, markdown: string): Promise<void> {
 		await this.#chatIngress().post(threadId, markdown);
+	}
+
+	/**
+	 * Posts Markdown at the top level of `channel`, outside of any thread; a `ThreadAgent` sends the notices meant
+	 * for its bound channel through this.
+	 *
+	 * @throws See `ChatIngress.postToChannel`.
+	 */
+	async postToChannel(channel: ChatChannel, markdown: string): Promise<void> {
+		await this.#chatIngress().postToChannel(channel, { markdown });
 	}
 
 	/**

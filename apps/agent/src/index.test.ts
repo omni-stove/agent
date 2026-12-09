@@ -469,6 +469,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					schedule: async (at, target) => {
 						scheduled.push({ at, target });
 					},
+					scheduleNotice: async () => "notice",
+					cancelNotice: async () => false,
 					freeBusy: { busyIntervals: async () => calendar.busy },
 					chatSearch: {
 						slack: {
@@ -2556,6 +2558,8 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 					run: threadDatabase(),
 					threadId,
 					schedule: async () => {},
+					scheduleNotice: async () => "notice",
+					cancelNotice: async () => false,
 					github: client,
 					messages: api.client,
 					channels,
