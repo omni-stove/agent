@@ -316,9 +316,9 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 		["0 件", RANGE, 0],
 	])("%s は RangeError で、Google を呼ばない", async (_, range, limit) => {
 		const { agenda, calls } = fakeCalendar(() => DAY);
-		await expect(
-			agenda.listEvents(alice, range, limit),
-		).rejects.toBeInstanceOf(RangeError);
+		await expect(agenda.listEvents(alice, range, limit)).rejects.toBeInstanceOf(
+			RangeError,
+		);
 		expect(calls).toEqual([]);
 	});
 
