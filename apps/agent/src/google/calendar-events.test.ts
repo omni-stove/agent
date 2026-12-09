@@ -153,6 +153,35 @@ describe("GoogleCalendarEvents.addEvent", () => {
 		});
 	});
 
+	it("参加者があれば attendees に入れ、招待を送らせる", async () => {
+		const { events, calls } = fakeCalendar(() => inserted);
+		await events.addEvent(alice, {
+			title: "定例",
+			start: EVENT.start,
+			end: EVENT.end,
+			attendees: ["bob@example.com", "carol@example.com"],
+		});
+		expect(calls[0].url.searchParams.get("sendUpdates")).toBe("all");
+		expect(calls[0].body).toEqual({
+			summary: "定例",
+			start: { dateTime: "2026-12-05T10:00:00.000Z" },
+			end: { dateTime: "2026-12-05T12:00:00.000Z" },
+			attendees: [{ email: "bob@example.com" }, { email: "carol@example.com" }],
+		});
+	});
+
+	it("参加者が空なら attendees を送らず、招待も送らせない", async () => {
+		const { events, calls } = fakeCalendar(() => inserted);
+		await events.addEvent(alice, {
+			title: "定例",
+			start: EVENT.start,
+			end: EVENT.end,
+			attendees: [],
+		});
+		expect(calls[0].url.searchParams.get("sendUpdates")).toBe("none");
+		expect(calls[0].body).not.toHaveProperty("attendees");
+	});
+
 	it("紐付けていない人は null で、Google を呼ばない", async () => {
 		const { events, calls, links } = fakeCalendar(() => inserted);
 		await expect(events.addEvent(bob, EVENT)).resolves.toBeNull();

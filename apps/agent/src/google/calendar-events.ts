@@ -29,6 +29,11 @@ export interface NewCalendarEvent {
 	end: number;
 	location?: string;
 	description?: string;
+	/**
+	 * The email addresses to invite. When there is any, Google sends them the invitation; when absent or empty,
+	 * no one is invited and nothing is sent.
+	 */
+	attendees?: readonly string[];
 }
 
 /** An event added to the primary calendar. */
@@ -55,7 +60,8 @@ interface InsertedEvent {
 
 /**
  * Adds events to and deletes them from the primary calendar of the Google account a user linked, with
- * Calendar's `events.insert` and `events.delete`. No attendees are added and no invitations are sent.
+ * Calendar's `events.insert` and `events.delete`. Invitations are sent only to the attendees an added event names
+ * ({@link NewCalendarEvent.attendees}); deleting sends no update.
  *
  * Needs {@link CALENDAR_EVENTS_SCOPE} (or the full Calendar scope) on the link and the Calendar API enabled on
  * the Google Cloud project.
@@ -111,8 +117,12 @@ export class GoogleCalendarEvents {
 		if (event.description !== undefined) {
 			body.description = event.description;
 		}
+		const attendees = event.attendees ?? [];
+		if (attendees.length > 0) {
+			body.attendees = attendees.map((email) => ({ email }));
+		}
 		const url = new URL(GOOGLE_PRIMARY_EVENTS_URL);
-		url.searchParams.set("sendUpdates", "none");
+		url.searchParams.set("sendUpdates", attendees.length > 0 ? "all" : "none");
 		const response = await this.#call(url, token, "events.insert", {
 			method: "POST",
 			headers: { "Content-Type": "application/json; charset=UTF-8" },
