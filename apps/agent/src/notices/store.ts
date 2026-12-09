@@ -9,6 +9,8 @@ export type NoticeDestination = "thread" | "channel";
 export interface Notice {
 	id: number;
 	createdBy: ChatUser;
+	/** Who is mentioned when it is sent, at least one: who asked unless they named others. */
+	recipients: ChatUser[];
 	/** What the user asked to be reminded of. */
 	text: string;
 	destination: NoticeDestination;
@@ -44,20 +46,32 @@ export class NoticeStore {
 	/**
 	 * Records a reminder due at `nextAt`, with no schedule yet ({@link scheduled} records it once made).
 	 *
-	 * @param input Exactly one of `onceAt` and `rule`.
+	 * @param input Exactly one of `onceAt` and `rule`. `recipients` defaults to `createdBy` alone when left out or
+	 *   empty.
 	 */
 	create(input: {
 		createdBy: ChatUser;
+		recipients?: readonly ChatUser[];
 		text: string;
 		destination: NoticeDestination;
 		onceAt: number | null;
 		rule: string | null;
 		nextAt: number;
 	}): Notice {
+		const recipients =
+			input.recipients === undefined || input.recipients.length === 0
+				? [input.createdBy]
+				: input.recipients;
 		const [row] = this.#run(
-			"INSERT INTO notices (created_by_platform, created_by_user_id, text, destination, once_at, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, destination, once_at, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 			input.createdBy.platform,
 			input.createdBy.userId,
+			JSON.stringify(
+				recipients.map((user) => ({
+					platform: user.platform,
+					userId: user.userId,
+				})),
+			),
 			input.text,
 			input.destination,
 			input.onceAt,
@@ -134,9 +148,15 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 			`notice ${row.id} was asked on an unknown platform ${row.created_by_platform}`,
 		);
 	}
+	const createdBy: ChatUser = {
+		platform,
+		userId: String(row.created_by_user_id),
+	};
+	const recipients = parseUsers(row.recipients);
 	return {
 		id: Number(row.id),
-		createdBy: { platform, userId: String(row.created_by_user_id) },
+		createdBy,
+		recipients: recipients.length === 0 ? [createdBy] : recipients,
 		text: String(row.text),
 		destination: row.destination === "channel" ? "channel" : "thread",
 		onceAt: nullableNumber(row.once_at),
@@ -146,6 +166,28 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 		cancelledAt: nullableNumber(row.cancelled_at),
 		createdAt: Number(row.created_at),
 	};
+}
+
+function parseUsers(value: SqlValue | undefined): ChatUser[] {
+	let items: unknown;
+	try {
+		items = JSON.parse(String(value));
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(items)) {
+		return [];
+	}
+	return items.flatMap((item): ChatUser[] => {
+		if (typeof item !== "object" || item === null) {
+			return [];
+		}
+		const { platform, userId } = item as Record<string, unknown>;
+		const parsed = parsePlatform(String(platform));
+		return parsed === null || typeof userId !== "string" || userId === ""
+			? []
+			: [{ platform: parsed, userId }];
+	});
 }
 
 function nullableNumber(value: SqlValue | undefined): number | null {

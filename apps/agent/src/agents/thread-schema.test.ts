@@ -43,6 +43,7 @@ const BEFORE_DECISION_ORIGINS = 10;
 const BEFORE_IMAGE_DETAILS = 18;
 const BEFORE_THREAD_LOCALE = 19;
 const BEFORE_NOTICES = 23;
+const BEFORE_NOTICE_RECIPIENTS = 24;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -195,6 +196,20 @@ describe("migrateThreadSchema", () => {
 		expect(run("SELECT * FROM meeting_proposals")).toEqual([]);
 		expect(run("SELECT version FROM thread_schema_version")).toEqual([
 			{ version: THREAD_SCHEMA_VERSION },
+		]);
+	});
+
+	it("相手を持つ前の版のリマインダーは、頼んだ本人を相手として残る", () => {
+		migrateThreadSchema(run, BEFORE_NOTICE_RECIPIENTS);
+		run(
+			"INSERT INTO notices (created_by_platform, created_by_user_id, text, destination, once_at, next_at, created_at) VALUES ('slack', 'U1', '経費を出す', 'thread', 1000, 1000, 0)",
+		);
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_NOTICE_RECIPIENTS);
+
+		const [row] = run("SELECT recipients FROM notices");
+		expect(JSON.parse(String(row?.recipients))).toEqual([
+			{ platform: "slack", userId: "U1" },
 		]);
 	});
 
@@ -652,6 +667,13 @@ describe("notices", () => {
 		["空の規則", { onceAt: null, rule: "" }],
 	])("%s は拒む", (_, notice) => {
 		expect(() => insert(notice)).toThrow(/CHECK/);
+	});
+
+	it.each(["{}", '"U1"'])("相手が JSON の配列でない %s は拒む", (value) => {
+		insert();
+		expect(() => run("UPDATE notices SET recipients = ?", value)).toThrow(
+			/CHECK/,
+		);
 	});
 });
 

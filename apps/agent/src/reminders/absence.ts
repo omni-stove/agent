@@ -66,21 +66,9 @@ export function judgeAbsence(
 	},
 	locale: Locale,
 ): AbsenceJudgement {
-	const horizon = input.dueAt + ABSENCE_HORIZON_MS;
 	const absent = (day: BusinessDay) =>
-		day.closes <= horizon &&
-		input.busy.some(
-			(interval) => interval.start <= day.opens && interval.end >= day.closes,
-		);
-
-	let postponeTo: number | null = null;
-	let day = businessDay(input.dueAt);
-	if (absent(day)) {
-		do {
-			day = nextBusinessDay(day);
-		} while (absent(day));
-		postponeTo = day.opens;
-	}
+		awayOn(day, input.busy, input.dueAt + ABSENCE_HORIZON_MS);
+	const postponeTo = firstDayBack(input.dueAt, absent);
 
 	let away = 0;
 	let lastAway: BusinessDay | null = null;
@@ -95,6 +83,63 @@ export function judgeAbsence(
 			: null;
 
 	return { postponeTo, handover };
+}
+
+/**
+ * Decides whether a reminder for several people should wait until one of them is back: the same as
+ * {@link judgeAbsence}'s `postponeTo`, except that a business day is an absence only when every one of them is away
+ * on it.
+ *
+ * @param input `busy` holds each person's busy intervals over at least {@link absenceWindow}, one array per person
+ *   whose calendar could be read; people without a calendar are left out. `dueAt` and `now` in Unix epoch
+ *   milliseconds.
+ * @returns 9:00 JST (Unix epoch milliseconds) of the first business day after the absence the due time falls in, or
+ *   `null` when someone is present on the due time's day or `busy` is empty.
+ */
+export function judgeSharedAbsence(input: {
+	busy: readonly (readonly BusyInterval[])[];
+	dueAt: number;
+	now: number;
+}): number | null {
+	if (input.busy.length === 0) {
+		return null;
+	}
+	const horizon = input.dueAt + ABSENCE_HORIZON_MS;
+	return firstDayBack(input.dueAt, (day) =>
+		input.busy.every((busy) => awayOn(day, busy, horizon)),
+	);
+}
+
+/** Whether one busy interval covers all of `day`; days ending after `horizon` are not known and count as present. */
+function awayOn(
+	day: BusinessDay,
+	busy: readonly BusyInterval[],
+	horizon: number,
+): boolean {
+	return (
+		day.closes <= horizon &&
+		busy.some(
+			(interval) => interval.start <= day.opens && interval.end >= day.closes,
+		)
+	);
+}
+
+/**
+ * Returns the opening of the first business day after the absence that `dueAt`'s business day falls in, or `null`
+ * when that day is not an absence.
+ */
+function firstDayBack(
+	dueAt: number,
+	absent: (day: BusinessDay) => boolean,
+): number | null {
+	let day = businessDay(dueAt);
+	if (!absent(day)) {
+		return null;
+	}
+	do {
+		day = nextBusinessDay(day);
+	} while (absent(day));
+	return day.opens;
 }
 
 function nextBusinessDay(day: BusinessDay): BusinessDay {
