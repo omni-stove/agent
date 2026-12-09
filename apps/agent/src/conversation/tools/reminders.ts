@@ -225,9 +225,7 @@ export function setReminderTool(deps: {
 			deps.store.scheduled(notice.id, nextAt, scheduleId);
 			const label = jstLabel(nextAt, locale);
 			const where = words.where(destination);
-			const to = onlyRequester(notice, context.user)
-				? null
-				: mentions(notice);
+			const to = onlyRequester(notice, context.user) ? null : mentions(notice);
 			return {
 				reply:
 					rule === null

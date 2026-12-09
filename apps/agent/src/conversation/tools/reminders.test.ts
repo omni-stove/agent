@@ -425,11 +425,17 @@ describe("cancel_reminder", () => {
 	it("知らせる相手でも、作った人でも管理者でもなければ取り消せない", async () => {
 		const { set, cancel, context, store } = setup();
 		const { reminder } = await set.run(
-			{ text: "資料を送る", at: "2026-12-11T17:00", recipient_user_ids: ["U2"] },
+			{
+				text: "資料を送る",
+				at: "2026-12-11T17:00",
+				recipient_user_ids: ["U2"],
+			},
 			context(),
 		);
 
-		const message = await refusal(cancel.run({ id: reminder.id }, context(bob)));
+		const message = await refusal(
+			cancel.run({ id: reminder.id }, context(bob)),
+		);
 
 		expect(message).toContain("作った人と agent の管理者だけ");
 		expect(store.active()).toHaveLength(1);

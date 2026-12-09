@@ -97,8 +97,7 @@ export const noticeWords = dictionary({
 			"This thread's channel is not bound to a repo, so I can't post to the channel. Ask without a destination to be reminded in the thread",
 		unknownDestination: (given) =>
 			`I don't know the destination ${given}. Use thread or channel`,
-		recipientInvalid: (given) =>
-			`${given} is not a user ID I can remind`,
+		recipientInvalid: (given) => `${given} is not a user ID I can remind`,
 		tooManyRecipients: (max) =>
 			`Too many people to remind. Keep them within ${max}`,
 		noneActive: "This thread has no active reminders",
