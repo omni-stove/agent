@@ -140,7 +140,78 @@ describe("set_reminder", () => {
 			cron: null,
 			next_at: "2026年12月11日(金) 17:00",
 			created_by: "U1",
+			recipients: ["U1"],
 		});
+		expect(notice?.recipients).toEqual([alice]);
+	});
+
+	it("相手を言われたら、その人たちを相手に記録し、返事に相手を出す", async () => {
+		const { set, context, store } = setup();
+		const output = await set.run(
+			{
+				text: "資料を送る",
+				at: "2026-12-08T10:02",
+				recipient_user_ids: ["U2", "<@U9>", "U2"],
+			},
+			context(),
+		);
+
+		const [notice] = store.active();
+		expect(notice).toMatchObject({
+			createdBy: alice,
+			recipients: [bob, mallory],
+		});
+		expect(output.reply).toBe(
+			`リマインダー #${notice?.id}: 2026年12月8日(火) 10:02 にこのスレッドで<@U2> <@U9> にお知らせします`,
+		);
+		expect(output.reminder).toMatchObject({
+			created_by: "U1",
+			recipients: ["U2", "U9"],
+		});
+	});
+
+	it("相手が空の配列なら頼んだ本人に知らせる", async () => {
+		const { set, context, store } = setup();
+		const output = await set.run(
+			{ text: "週報", cron: "0 17 * * 5", recipient_user_ids: [] },
+			context(alice, "en"),
+		);
+		expect(store.active()[0]?.recipients).toEqual([alice]);
+		expect(output.reply).not.toContain(" for ");
+	});
+
+	it("英語のスレッドでは、相手を英語の返事に出す", async () => {
+		const { set, context } = setup();
+		const output = await set.run(
+			{ text: "Send the deck", cron: "0 17 * * 5", recipient_user_ids: ["U2"] },
+			context(alice, "en"),
+		);
+		expect(output.reply).toContain("in this thread for <@U2> on `0 17 * * 5`");
+	});
+
+	it.each<[string, unknown, string]>([
+		["配列でない相手", "U2", "ユーザー ID として読めません"],
+		["ユーザー ID でない相手", ["bob さん"], "ユーザー ID として読めません"],
+		[
+			"多すぎる相手",
+			Array.from({ length: 21 }, (_, index) => `U${100 + index}`),
+			"20 人以内",
+		],
+	])("%s は断る", async (_, recipients, reason) => {
+		const { set, context, store, scheduled } = setup();
+		const message = await refusal(
+			set.run(
+				{
+					text: "x",
+					at: "2026-12-11T17:00",
+					recipient_user_ids: recipients as string[],
+				},
+				context(),
+			),
+		);
+		expect(message).toContain(reason);
+		expect(store.active()).toEqual([]);
+		expect(scheduled).toEqual([]);
 	});
 
 	it("定期のものは最初に送る日時を返事に出す", async () => {
@@ -263,9 +334,32 @@ describe("list_reminders", () => {
 		expect(output.reply).toBe(
 			[
 				"このスレッドの有効なリマインダーは 2 件です",
-				`- #${once.reminder.id} 経費の締め: 次は 2026年12月9日(水) 9:00、このスレッドへ`,
-				`- #${output.reminders[1]?.id} 週報: 次は 2026年12月11日(金) 17:00（\`0 17 * * 5\` ごと）、このスレッドへ`,
+				`- #${once.reminder.id} 経費の締め: 次は 2026年12月9日(水) 9:00、このスレッドの <@U2> へ`,
+				`- #${output.reminders[1]?.id} 週報: 次は 2026年12月11日(金) 17:00（\`0 17 * * 5\` ごと）、このスレッドの <@U1> へ`,
 			].join("\n"),
+		);
+	});
+
+	it("相手を選んだものは、その相手を返す", async () => {
+		const { set, list, context } = setup();
+		await set.run(
+			{
+				text: "資料を送る",
+				at: "2026-12-08T10:02",
+				destination: "channel",
+				recipient_user_ids: ["U2", "U9"],
+			},
+			context(),
+		);
+
+		const output = await list.run({}, context(alice, "en"));
+
+		expect(output.reminders[0]).toMatchObject({
+			created_by: "U1",
+			recipients: ["U2", "U9"],
+		});
+		expect(output.reply).toContain(
+			"資料を送る: next Tue, Dec 8, 2026, 10:02 JST, for <@U2> <@U9> in the channel",
 		);
 	});
 
@@ -326,6 +420,27 @@ describe("cancel_reminder", () => {
 		expect(message).toContain("作った人と agent の管理者だけ");
 		expect(cancelNotice).not.toHaveBeenCalled();
 		expect(store.active()).toHaveLength(1);
+	});
+
+	it("知らせる相手でも、作った人でも管理者でもなければ取り消せない", async () => {
+		const { set, cancel, context, store } = setup();
+		const { reminder } = await set.run(
+			{
+				text: "資料を送る",
+				at: "2026-12-11T17:00",
+				recipient_user_ids: ["U2"],
+			},
+			context(),
+		);
+
+		const message = await refusal(
+			cancel.run({ id: reminder.id }, context(bob)),
+		);
+
+		expect(message).toContain("作った人と agent の管理者だけ");
+		expect(store.active()).toHaveLength(1);
+		await cancel.run({ id: reminder.id }, context());
+		expect(store.active()).toEqual([]);
 	});
 
 	it("無いものや取り消し済みのものは断る", async () => {

@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload, NoticePoster } from "../agents/thread-session";
 import type { ChatChannel } from "../channels/resolver";
+import type { BusyInterval } from "../google/calendar";
 import type { Locale } from "../i18n/locale";
-import { alice, threadDatabase } from "../questions/thread.test-helper";
+import {
+	alice,
+	bob,
+	mallory,
+	threadDatabase,
+} from "../questions/thread.test-helper";
+import type { ChatUser } from "../types";
 import { handleNotice, NOTICE_KIND, noticePayload } from "./notices";
 import { NoticeStore } from "./store";
 
@@ -13,7 +20,35 @@ function jst(year: number, month: number, day: number, hour = 0): number {
 
 const channel: ChatChannel = { platform: "slack", channelId: "C1" };
 
-function setup(input: { bound?: boolean; locale?: Locale; now?: number } = {}) {
+/** An all-day event on the JST day `day` of December 2026, as freeBusy reports it. */
+function allDay(day: number): BusyInterval {
+	return { start: jst(2026, 12, day), end: jst(2026, 12, day + 1) };
+}
+
+/**
+ * A calendar where each user ID in `busy` is linked with those busy intervals, `"fails"` cannot be read, and
+ * everyone else has no Google link.
+ */
+function calendarOf(busy: Record<string, BusyInterval[] | "fails">) {
+	return {
+		busyIntervals: vi.fn(async (user: ChatUser) => {
+			const entry = busy[user.userId];
+			if (entry === "fails") {
+				throw new Error("Google is down");
+			}
+			return entry ?? null;
+		}),
+	};
+}
+
+function setup(
+	input: {
+		bound?: boolean;
+		locale?: Locale;
+		now?: number;
+		calendar?: ReturnType<typeof calendarOf>;
+	} = {},
+) {
 	let now = input.now ?? jst(2026, 12, 11, 17);
 	const store = new NoticeStore(threadDatabase(), () => now);
 	const scheduled: { at: number; payload: NoticePayload }[] = [];
@@ -36,6 +71,7 @@ function setup(input: { bound?: boolean; locale?: Locale; now?: number } = {}) {
 		scheduleNotice,
 		channel: async () => (input.bound === false ? null : channel),
 		locale: () => input.locale ?? "ja",
+		calendar: input.calendar,
 		now: () => now,
 	});
 	const deliver = (id: number) => handler(noticePayload(id), post);
@@ -81,6 +117,121 @@ describe("handleNotice", () => {
 			nextAt: null,
 			scheduleId: null,
 		});
+		expect(store.active()).toEqual([]);
+	});
+
+	it("相手を選んだものは、相手全員をメンションして送る", async () => {
+		const { store, deliver, posted } = setup();
+		const at = jst(2026, 12, 11, 17);
+		const notice = store.create({
+			createdBy: alice,
+			recipients: [bob, mallory],
+			text: "資料を送る",
+			destination: "thread",
+			onceAt: at,
+			rule: null,
+			nextAt: at,
+		});
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "<@U2> <@U9> リマインダー: 資料を送る" },
+		]);
+	});
+
+	it("Google と連携している相手が全員不在なら送らず、誰かが戻る営業日の 9:00 に持ち越す", async () => {
+		const calendar = calendarOf({ U2: [allDay(11)], U9: [allDay(11)] });
+		const { store, deliver, posted, scheduled, setNow } = setup({ calendar });
+		const at = jst(2026, 12, 11, 17);
+		const notice = store.create({
+			createdBy: alice,
+			recipients: [bob, mallory, alice],
+			text: "資料を送る",
+			destination: "thread",
+			onceAt: at,
+			rule: null,
+			nextAt: at,
+		});
+		store.scheduled(notice.id, at, "schedule-0");
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([]);
+		expect(calendar.busyIntervals).toHaveBeenCalledTimes(3);
+		expect(scheduled).toEqual([
+			{
+				at: jst(2026, 12, 14, 9),
+				payload: { kind: NOTICE_KIND, id: notice.id },
+			},
+		]);
+		expect(store.get(notice.id)).toMatchObject({
+			nextAt: jst(2026, 12, 14, 9),
+			scheduleId: "schedule-1",
+		});
+
+		setNow(jst(2026, 12, 14, 9));
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{
+				to: "thread",
+				markdown: "<@U2> <@U9> <@U1> リマインダー: 資料を送る",
+			},
+		]);
+		expect(store.active()).toEqual([]);
+	});
+
+	it("持ち越した定期のものは、送った後は規則どおりの次の時刻を予約する", async () => {
+		const calendar = calendarOf({ U2: [allDay(11)] });
+		const { store, deliver, posted, scheduled, setNow } = setup({ calendar });
+		const first = jst(2026, 12, 11, 17);
+		const notice = store.create({
+			createdBy: alice,
+			recipients: [bob],
+			text: "週報",
+			destination: "thread",
+			onceAt: null,
+			rule: "0 17 * * 5",
+			nextAt: first,
+		});
+
+		await deliver(notice.id);
+		setNow(jst(2026, 12, 14, 9));
+		await deliver(notice.id);
+
+		expect(posted).toHaveLength(1);
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2026, 12, 14, 9),
+			jst(2026, 12, 18, 17),
+		]);
+	});
+
+	it.each<[string, Record<string, BusyInterval[] | "fails">]>([
+		["連携している相手の一人でも居れば", { U2: [allDay(11)], U9: [] }],
+		["連携している相手が一人もいなければ", {}],
+		["読めないカレンダーがあれば", { U2: [allDay(11)], U9: "fails" }],
+	])("%s、持ち越さずに送る", async (_, busy) => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const calendar = calendarOf(busy);
+		const { store, deliver, posted, scheduled } = setup({ calendar });
+		const at = jst(2026, 12, 11, 17);
+		const notice = store.create({
+			createdBy: alice,
+			recipients: [bob, mallory],
+			text: "資料を送る",
+			destination: "thread",
+			onceAt: at,
+			rule: null,
+			nextAt: at,
+		});
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "<@U2> <@U9> リマインダー: 資料を送る" },
+		]);
+		expect(scheduled).toEqual([]);
 		expect(store.active()).toEqual([]);
 	});
 

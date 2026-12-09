@@ -2,11 +2,29 @@ import { describe, expect, it, vi } from "vitest";
 import type { Locale } from "../i18n/locale";
 import { htmlText } from "./html-text";
 import {
+	MAX_PDF_BYTES,
 	MAX_TEXT_LENGTH,
 	PAGE_READER_USER_AGENT,
+	type WebPage,
 	WebPageError,
 	WebPageReader,
 } from "./page-reader";
+
+async function readText(reader: WebPageReader, url: string): Promise<WebPage> {
+	const page = await reader.read(url);
+	if ("pdf" in page) {
+		throw new Error(`${url} was read as a PDF`);
+	}
+	return page;
+}
+
+const PDF_HEAD = new TextEncoder().encode("%PDF-1.7\n");
+
+function pdfOfSize(size: number): Uint8Array {
+	const bytes = new Uint8Array(size);
+	bytes.set(PDF_HEAD);
+	return bytes;
+}
 
 function respond(
 	body: BodyInit | null,
@@ -137,12 +155,66 @@ describe("WebPageReader", () => {
 		);
 	});
 
-	it("PDF はファイルで送るよう伝える", async () => {
+	it("PDF はバイト列のまま、転送後の URL と返す", async () => {
+		const pdf = pdfOfSize(64);
+		const { reader, requests } = readerFor(
+			respond(null, { status: 302, headers: { Location: "/files/a.pdf" } }),
+			respond(pdf, { headers: { "Content-Type": "application/pdf" } }),
+		);
+		const page = await reader.read("https://example.com/a");
+
+		expect(page).toEqual({ url: "https://example.com/files/a.pdf", pdf });
+		expect(new Headers(requests[0]?.init?.headers).get("Accept")).toContain(
+			"application/pdf",
+		);
+	});
+
+	it("ちょうど 10 MB の PDF は読む", async () => {
 		const { reader } = readerFor(
-			respond("%PDF", { headers: { "Content-Type": "application/pdf" } }),
+			respond(pdfOfSize(MAX_PDF_BYTES), {
+				headers: { "Content-Type": "application/pdf" },
+			}),
+		);
+		const page = await reader.read("https://example.com/a.pdf");
+
+		expect("pdf" in page && page.pdf.byteLength).toBe(MAX_PDF_BYTES);
+	});
+
+	it("10 MB を超える PDF は、Content-Length が無くても理由を返す", async () => {
+		const { reader } = readerFor(
+			respond(pdfOfSize(MAX_PDF_BYTES + 1), {
+				headers: { "Content-Type": "application/pdf" },
+			}),
 		);
 		await expect(reader.read("https://example.com/a.pdf")).rejects.toThrow(
-			/ファイルとして送って/,
+			new WebPageError(
+				"PDF が 10 MB を超えているため読めません。必要なページだけを抜き出して、ファイルとして送ってください",
+			),
+		);
+	});
+
+	it("Content-Length が 10 MB を超える PDF は本文を読まずに断る", async () => {
+		const { reader } = readerFor(
+			respond(PDF_HEAD, {
+				headers: {
+					"Content-Type": "application/pdf",
+					"Content-Length": String(MAX_PDF_BYTES + 1),
+				},
+			}),
+		);
+		await expect(reader.read("https://example.com/a.pdf")).rejects.toThrow(
+			/10 MB を超えている/,
+		);
+	});
+
+	it("application/pdf でも中身が PDF でなければ断る", async () => {
+		const { reader } = readerFor(
+			respond("<html>Not Found</html>", {
+				headers: { "Content-Type": "application/pdf" },
+			}),
+		);
+		await expect(reader.read("https://example.com/a.pdf")).rejects.toThrow(
+			/中身が PDF ではありません/,
 		);
 	});
 
@@ -156,7 +228,9 @@ describe("WebPageReader", () => {
 		const { reader } = readerFor(
 			respond(bytes, { headers: { "Content-Type": "text/html" } }),
 		);
-		expect((await reader.read("https://example.com/sjis")).text).toBe("あ");
+		expect((await readText(reader, "https://example.com/sjis")).text).toBe(
+			"あ",
+		);
 	});
 
 	it("長い本文は切って truncated にする", async () => {
@@ -165,7 +239,7 @@ describe("WebPageReader", () => {
 				headers: { "Content-Type": "text/plain" },
 			}),
 		);
-		const page = await reader.read("https://example.com/long.txt");
+		const page = await readText(reader, "https://example.com/long.txt");
 		expect(page.text).toHaveLength(MAX_TEXT_LENGTH);
 		expect(page.truncated).toBe(true);
 	});
