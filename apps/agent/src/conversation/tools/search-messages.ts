@@ -138,7 +138,11 @@ function dayOf(
 	return value;
 }
 
-function jstMinute(instant: string): string {
+/**
+ * Returns the ISO 8601 instant `instant` as a minute in JST (`YYYY-MM-DD HH:mm`), for the times tools show the
+ * model; empty when `instant` is not a time.
+ */
+export function jstMinute(instant: string): string {
 	const at = Date.parse(instant);
 	if (Number.isNaN(at)) {
 		return "";
