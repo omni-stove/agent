@@ -11,7 +11,7 @@ import { dictionary } from "../i18n/locale";
 export const noticeWords = dictionary({
 	ja: {
 		notice: (to: string, text: string) => `${to} リマインダー: ${text}`,
-		where: (destination: "thread" | "channel") =>
+		where: (destination: "thread" | "channel"): string =>
 			destination === "channel" ? "チャンネル" : "このスレッド",
 		setOnce: (id: number, at: string, where: string) =>
 			`リマインダー #${id}: ${at} に${where}でお知らせします`,
