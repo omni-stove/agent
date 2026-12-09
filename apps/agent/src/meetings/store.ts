@@ -152,7 +152,8 @@ export class MeetingStore {
 	}
 
 	/**
-	 * Marks a proposal still `proposed` as `scheduled` at `chosen`, with the event added for it.
+	 * Marks a proposal still `proposed` as `scheduled` at `chosen`, with the event added for it. A minutes document
+	 * remembered for another slot is dropped, as the event does not link it.
 	 *
 	 * @param event The added event's ID, its page in Google Calendar and its Google Meet link, each URL `null` when
 	 *   Google answered none.
@@ -164,11 +165,17 @@ export class MeetingStore {
 		event: { id: string; url: string | null; meetUrl?: string | null },
 	): MeetingProposal | null {
 		const [row] = this.#run(
-			"UPDATE meeting_proposals SET status = 'scheduled', candidates = ?, calendar_event_id = ?, calendar_url = ?, meet_url = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
+			"UPDATE meeting_proposals SET status = 'scheduled', candidates = ?, calendar_event_id = ?, calendar_url = ?, meet_url = ?, minutes_url = CASE WHEN minutes_start = ? AND minutes_end = ? THEN minutes_url END, minutes_end = CASE WHEN minutes_start = ? AND minutes_end = ? THEN minutes_end END, minutes_start = CASE WHEN minutes_start = ? AND minutes_end = ? THEN minutes_start END, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
 			JSON.stringify([slot(chosen)]),
 			event.id,
 			event.url,
 			event.meetUrl ?? null,
+			chosen.start,
+			chosen.end,
+			chosen.start,
+			chosen.end,
+			chosen.start,
+			chosen.end,
 			this.#now(),
 			id,
 		);
