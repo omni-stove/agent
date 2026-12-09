@@ -31,6 +31,8 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
+		scheduleNotice: async () => "notice",
+		cancelNotice: async () => false,
 		imageGenerators: {
 			character: { generate },
 		},

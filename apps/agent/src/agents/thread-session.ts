@@ -198,8 +198,34 @@ export interface ThreadReply extends Omit<ConversationReply, "usage"> {
 }
 
 /**
- * What {@link ThreadSession} works with. Every dependency but `env`, `run`, `threadId` and `schedule` defaults
- * to the real one.
+ * What a scheduled notice carries to {@link ThreadSession.receiveNotice}: `kind` picks the handler, and the rest is
+ * the handler's own. It is stored in the Agent's schedule table as JSON, so it must be plain data.
+ */
+export interface NoticePayload {
+	kind: string;
+	[key: string]: unknown;
+}
+
+/** Where a notice's handler posts: the thread itself, or the top level of a channel. */
+export interface NoticePoster {
+	/** Posts Markdown to the thread. */
+	thread(markdown: string): Promise<void>;
+	/** Posts Markdown at the top level of `channel`, outside of any thread. */
+	channel(channel: ChatChannel, markdown: string): Promise<void>;
+}
+
+/**
+ * Handles one kind of notice when its schedule wakes up. A throw leaves the schedule to retry the notice, so a
+ * handler must post at most once per notice it has recorded as sent.
+ */
+export type NoticeHandler = (
+	payload: NoticePayload,
+	post: NoticePoster,
+) => Promise<void>;
+
+/**
+ * What {@link ThreadSession} works with. Every dependency but `env`, `run`, `threadId`, `schedule`,
+ * `scheduleNotice` and `cancelNotice` defaults to the real one.
  */
 export interface ThreadSessionDeps {
 	env: Env;
@@ -212,6 +238,19 @@ export interface ThreadSessionDeps {
 	 * conversation's `pause_reminders` uses it for the end of a postponement.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
+	/**
+	 * Schedules `payload` to reach {@link ThreadSession.receiveNotice} at `at` (the thread Agent's
+	 * `this.schedule(at, "sendNotice", payload)`).
+	 *
+	 * @returns The schedule's ID, for {@link ThreadSessionDeps.cancelNotice}.
+	 */
+	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	/**
+	 * Cancels a schedule {@link ThreadSessionDeps.scheduleNotice} made.
+	 *
+	 * @returns `false` if there was no such schedule (it has run already, or was cancelled).
+	 */
+	cancelNotice: (scheduleId: string) => Promise<boolean>;
 	github?: GitHubOperations;
 	messages?: MessagesClient;
 	users?: UserRegistry;
@@ -342,6 +381,7 @@ export class ThreadSession {
 	#googleLinks: BookingGoogleLinks | undefined;
 	readonly #locales: ThreadLocaleStore;
 	readonly #locale: LocaleSource = () => this.locale();
+	readonly #noticeHandlers = new Map<string, NoticeHandler>();
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
@@ -368,6 +408,43 @@ export class ThreadSession {
 	 */
 	locale(): Locale {
 		return this.#locales.get() ?? DEFAULT_LOCALE;
+	}
+
+	/**
+	 * Registers the handler that {@link receiveNotice} gives the notices of `kind` to.
+	 *
+	 * @throws If `kind` already has a handler, since the notices scheduled for it would reach only one of them.
+	 */
+	handleNotices(kind: string, handler: NoticeHandler): void {
+		if (this.#noticeHandlers.has(kind)) {
+			throw new Error(`notices of kind ${kind} already have a handler`);
+		}
+		this.#noticeHandlers.set(kind, handler);
+	}
+
+	/**
+	 * Gives a notice whose schedule ({@link ThreadSessionDeps.scheduleNotice}) woke up to the handler registered for
+	 * its kind ({@link handleNotices}). A payload without a kind, or of a kind no handler takes (one scheduled by a
+	 * release that had it), is logged and dropped rather than thrown, which would only have it retried.
+	 *
+	 * @throws What the handler throws, so that the schedule retries the notice.
+	 */
+	async receiveNotice(payload: unknown, post: NoticePoster): Promise<void> {
+		const kind =
+			typeof payload === "object" &&
+			payload !== null &&
+			"kind" in payload &&
+			typeof payload.kind === "string"
+				? payload.kind
+				: null;
+		const handler = kind === null ? undefined : this.#noticeHandlers.get(kind);
+		if (handler === undefined) {
+			console.warn(
+				`notice in ${this.#deps.threadId} dropped: no handler takes ${JSON.stringify(payload)}`,
+			);
+			return;
+		}
+		await handler(payload as NoticePayload, post);
 	}
 
 	/**

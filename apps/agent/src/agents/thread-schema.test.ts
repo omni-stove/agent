@@ -42,6 +42,7 @@ const BEFORE_REMINDER_PAUSE = 9;
 const BEFORE_DECISION_ORIGINS = 10;
 const BEFORE_IMAGE_DETAILS = 18;
 const BEFORE_THREAD_LOCALE = 19;
+const BEFORE_NOTICES = 23;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -175,6 +176,26 @@ describe("migrateThreadSchema", () => {
 		expect(() =>
 			empty("INSERT INTO thread_locale (id, locale) VALUES (2, 'ja')"),
 		).toThrow(/CHECK/);
+	});
+
+	it("リマインダーと日程調整の表を持つ前の版は、依頼を残したまま2表を足した版に上がる", () => {
+		migrateThreadSchema(run, BEFORE_NOTICES);
+		run(
+			"INSERT INTO requests (repo, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 'planning', 'slack', 'U1', 0, 0)",
+		);
+		expect(() => run("SELECT * FROM notices")).toThrow();
+		expect(() => run("SELECT * FROM meeting_proposals")).toThrow();
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_NOTICES);
+
+		expect(run("SELECT status FROM requests")).toEqual([
+			{ status: "planning" },
+		]);
+		expect(run("SELECT * FROM notices")).toEqual([]);
+		expect(run("SELECT * FROM meeting_proposals")).toEqual([]);
+		expect(run("SELECT version FROM thread_schema_version")).toEqual([
+			{ version: THREAD_SCHEMA_VERSION },
+		]);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {
@@ -582,5 +603,109 @@ describe("merge_reports", () => {
 			);
 		merge("omni-stove/agent");
 		expect(() => merge("Omni-Stove/Agent")).toThrow(/UNIQUE/);
+	});
+});
+
+describe("notices", () => {
+	interface Notice {
+		destination?: string;
+		onceAt?: number | null;
+		rule?: string | null;
+		nextAt?: number | null;
+		scheduleId?: string | null;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(notice: Notice = {}) {
+		return run(
+			"INSERT INTO notices (created_by_platform, created_by_user_id, text, destination, once_at, rule, next_at, schedule_id, created_at) VALUES ('slack', 'U1', '経費を出す', ?, ?, ?, ?, ?, 0)",
+			notice.destination ?? "thread",
+			notice.onceAt === undefined ? 1000 : notice.onceAt,
+			notice.rule ?? null,
+			notice.nextAt === undefined ? 1000 : notice.nextAt,
+			notice.scheduleId === undefined ? "s1" : notice.scheduleId,
+		);
+	}
+
+	it.each<[string, Notice]>([
+		["一度きりのスレッド宛て", {}],
+		[
+			"定期のチャンネル宛て",
+			{ destination: "channel", onceAt: null, rule: "0 9 * * 1-5" },
+		],
+		["送り終えた一度きり", { nextAt: null, scheduleId: null }],
+	])("%s を持てる", (_, notice) => {
+		insert(notice);
+		expect(run("SELECT cancelled_at FROM notices")).toEqual([
+			{ cancelled_at: null },
+		]);
+	});
+
+	it.each<[string, Notice]>([
+		["時刻も規則も無い", { onceAt: null }],
+		["時刻と規則の両方", { rule: "0 9 * * *" }],
+		["知らない送り先", { destination: "dm" }],
+		["次の時刻の無い予約", { nextAt: null }],
+		["空の規則", { onceAt: null, rule: "" }],
+	])("%s は拒む", (_, notice) => {
+		expect(() => insert(notice)).toThrow(/CHECK/);
+	});
+});
+
+describe("meeting_proposals", () => {
+	interface Proposal {
+		status?: string;
+		eventId?: string | null;
+		url?: string | null;
+		duration?: number;
+		attendees?: string;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(proposal: Proposal = {}) {
+		return run(
+			"INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, status, calendar_event_id, calendar_url, created_at, updated_at) VALUES ('slack', 'U1', '定例', ?, ?, ?, ?, ?, ?, 0, 0)",
+			proposal.duration ?? 30,
+			proposal.attendees ?? JSON.stringify([{ platform: "slack", userId: "U2" }]),
+			JSON.stringify([{ start: 0, end: 1_800_000 }]),
+			proposal.status ?? "proposed",
+			proposal.eventId ?? null,
+			proposal.url ?? null,
+		);
+	}
+
+	it.each<[string, Proposal]>([
+		["提案中", {}],
+		[
+			"予定を入れた",
+			{
+				status: "scheduled",
+				eventId: "e1",
+				url: "https://calendar.google.com/e1",
+			},
+		],
+		["取り消した", { status: "cancelled" }],
+	])("%s を持てる", (_, proposal) => {
+		insert(proposal);
+		expect(run("SELECT card_message_id FROM meeting_proposals")).toEqual([
+			{ card_message_id: null },
+		]);
+	});
+
+	it.each<[string, Proposal]>([
+		["予定の無い scheduled", { status: "scheduled" }],
+		["予定のある提案中", { eventId: "e1" }],
+		["予定の無いリンク", { status: "cancelled", url: "https://example.com" }],
+		["0 分", { duration: 0 }],
+		["配列でない参加者", { attendees: "{}" }],
+		["知らない状態", { status: "done" }],
+	])("%s は拒む", (_, proposal) => {
+		expect(() => insert(proposal)).toThrow(/CHECK/);
 	});
 });
