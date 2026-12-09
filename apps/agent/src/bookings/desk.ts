@@ -13,6 +13,11 @@ import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import type { BookingActionPayload } from "./card";
 import { type BookingWords, bookingWords } from "./messages";
+import {
+	BOOKING_REMINDER_KIND,
+	type BookingNoticeScheduler,
+	bookingReminderAt,
+} from "./reminder";
 import type {
 	BookingCalendarEntry,
 	BookingMailCheck,
@@ -160,6 +165,13 @@ export interface BookingDeskDeps {
 	 * writes are in it.
 	 */
 	locale: LocaleSource;
+	/**
+	 * Schedules the reminder of a booked booking for 12:00 JST the day before the visit (`handleBookingReminder`
+	 * receives it). Without it, or once that time has passed, no reminder is scheduled.
+	 */
+	scheduleNotice?: BookingNoticeScheduler;
+	/** Unix epoch milliseconds, against which the reminder's time is checked; defaults to `Date.now`. */
+	now?: () => number;
 }
 
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
@@ -182,7 +194,8 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  * When the slot changed since the card was posted, nothing is submitted: errand prepares the nearest free slot
  * again and the same card asks for approval of that. Once booked, the requester's Gmail is searched for the
  * site's confirmation mail and the booking is put on their Google Calendar; neither undoes the booking when it
- * fails, and each is skipped (`unavailable`) when the requester's Google link lacks its scope.
+ * fails, and each is skipped (`unavailable`) when the requester's Google link lacks its scope. A reminder for the
+ * day before the visit is scheduled too, when the desk was given `scheduleNotice`.
  *
  * It also hands errand the confirmation code the requester replied in the thread ({@link submitCode}) and
  * cancels a booking on the requester's word ({@link cancel}), claiming the booking the same way first.
@@ -195,6 +208,8 @@ export class BookingDesk {
 	readonly #calendar: BookingCalendar;
 	readonly #grants: BookingGoogleGrants | null;
 	readonly #locale: LocaleSource;
+	readonly #scheduleNotice: BookingNoticeScheduler | null;
+	readonly #now: () => number;
 
 	/** @param deps See {@link BookingDeskDeps}. */
 	constructor(deps: BookingDeskDeps) {
@@ -205,6 +220,8 @@ export class BookingDesk {
 		this.#calendar = deps.calendar;
 		this.#grants = deps.grants ?? null;
 		this.#locale = deps.locale;
+		this.#scheduleNotice = deps.scheduleNotice ?? null;
+		this.#now = deps.now ?? Date.now;
 	}
 
 	// Read at each use rather than once, since a desk may be built before the thread's language is decided.
@@ -571,6 +588,7 @@ export class BookingDesk {
 			confirmationNumber: confirmed.confirmationNumber,
 			screenshotUrl,
 		});
+		await this.#scheduleReminder(booked);
 		const granted = await this.#granted(booked);
 		const mail: BookingMailCheck = granted.mail
 			? await this.#checkMail(booked)
@@ -581,6 +599,28 @@ export class BookingDesk {
 		return updated(
 			this.#store.noteFollowUp(booked.bookingId, { mail, calendar }),
 		);
+	}
+
+	// The reminder only helps; failing to schedule it must not undo or hide a booking the site has confirmed.
+	async #scheduleReminder(booking: BookingRecord): Promise<void> {
+		if (this.#scheduleNotice === null) {
+			return;
+		}
+		const at = bookingReminderAt(booking.details.startsAt);
+		if (at === null || at <= this.#now()) {
+			return;
+		}
+		try {
+			await this.#scheduleNotice(new Date(at), {
+				kind: BOOKING_REMINDER_KIND,
+				bookingId: booking.bookingId,
+			});
+		} catch (error) {
+			console.error(
+				`scheduling the reminder of booking ${booking.bookingId} failed`,
+				error,
+			);
+		}
 	}
 
 	// A link that cannot be read is left to the mailbox and the calendar, which fail on it in their own way.
