@@ -60,9 +60,7 @@ describe("ThreadSession.receiveNotice", () => {
 		session.handleNotices("reminder", handler);
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-		await expect(session.receiveNotice(payload, post)).resolves.toBe(
-			undefined,
-		);
+		await expect(session.receiveNotice(payload, post)).resolves.toBe(undefined);
 
 		expect(handler).not.toHaveBeenCalled();
 		expect(posted).toEqual([]);

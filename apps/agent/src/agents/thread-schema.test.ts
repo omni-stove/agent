@@ -672,7 +672,8 @@ describe("meeting_proposals", () => {
 		return run(
 			"INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, status, calendar_event_id, calendar_url, created_at, updated_at) VALUES ('slack', 'U1', '定例', ?, ?, ?, ?, ?, ?, 0, 0)",
 			proposal.duration ?? 30,
-			proposal.attendees ?? JSON.stringify([{ platform: "slack", userId: "U2" }]),
+			proposal.attendees ??
+				JSON.stringify([{ platform: "slack", userId: "U2" }]),
 			JSON.stringify([{ start: 0, end: 1_800_000 }]),
 			proposal.status ?? "proposed",
 			proposal.eventId ?? null,
