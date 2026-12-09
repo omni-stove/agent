@@ -235,9 +235,9 @@ export function listRemindersTool(deps: {
 		async run(_input, context) {
 			const { locale } = context;
 			const words = noticeWords(locale);
-			const reminders = deps.store.active().map((notice) =>
-				summary(notice, locale),
-			);
+			const reminders = deps.store
+				.active()
+				.map((notice) => summary(notice, locale));
 			if (reminders.length === 0) {
 				return { reply: words.noneActive, reminders };
 			}

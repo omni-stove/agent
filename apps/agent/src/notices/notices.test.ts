@@ -13,9 +13,7 @@ function jst(year: number, month: number, day: number, hour = 0): number {
 
 const channel: ChatChannel = { platform: "slack", channelId: "C1" };
 
-function setup(
-	input: { bound?: boolean; locale?: Locale; now?: number } = {},
-) {
+function setup(input: { bound?: boolean; locale?: Locale; now?: number } = {}) {
 	let now = input.now ?? jst(2026, 12, 11, 17);
 	const store = new NoticeStore(threadDatabase(), () => now);
 	const scheduled: { at: number; payload: NoticePayload }[] = [];

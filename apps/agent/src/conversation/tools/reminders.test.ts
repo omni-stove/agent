@@ -155,9 +155,7 @@ describe("set_reminder", () => {
 			rule: "0 17 * * 5",
 			nextAt: jst(2026, 12, 11, 17),
 		});
-		expect(scheduled.map((entry) => entry.at)).toEqual([
-			jst(2026, 12, 11, 17),
-		]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 11, 17)]);
 		expect(output.reply).toContain("`0 17 * * 5`");
 		expect(output.reply).toContain("Fri, Dec 11, 2026, 17:00 JST");
 	});
@@ -189,11 +187,7 @@ describe("set_reminder", () => {
 		["過ぎた日時", { text: "x", at: "2026-12-08T09:59" }, "過ぎています"],
 		["今ちょうど", { text: "x", at: "2026-12-08T10:00" }, "過ぎています"],
 		["読めない日時", { text: "x", at: "来週" }, "日時として読めません"],
-		[
-			"1時間より短い間隔",
-			{ text: "x", cron: "*/30 * * * *" },
-			"1時間より短い",
-		],
+		["1時間より短い間隔", { text: "x", cron: "*/30 * * * *" }, "1時間より短い"],
 		[
 			"読めない規則",
 			{ text: "x", cron: "毎週金曜" },

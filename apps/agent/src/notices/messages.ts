@@ -39,7 +39,8 @@ export const noticeWords = dictionary({
 		unknownDestination: (given: string) =>
 			`送り先 ${given} がわかりません。thread か channel を指定してください`,
 		noneActive: "このスレッドに有効なリマインダーはありません",
-		listed: (count: number) => `このスレッドの有効なリマインダーは ${count} 件です`,
+		listed: (count: number) =>
+			`このスレッドの有効なリマインダーは ${count} 件です`,
 		listLine: (
 			id: number,
 			text: string,
@@ -61,7 +62,8 @@ export const noticeWords = dictionary({
 		notice: (to, text) => `${to} Reminder: ${text}`,
 		where: (destination) =>
 			destination === "channel" ? "the channel" : "this thread",
-		setOnce: (id, at, where) => `Reminder #${id}: I'll post in ${where} at ${at}`,
+		setOnce: (id, at, where) =>
+			`Reminder #${id}: I'll post in ${where} at ${at}`,
 		setRecurring: (id, rule, next, where) =>
 			`Reminder #${id}: I'll post in ${where} on \`${rule}\` (JST). The next one is ${next}`,
 		emptyText: "There is nothing to remind of",
