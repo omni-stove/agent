@@ -336,7 +336,7 @@ export class MeetingDesk {
 
 	/**
 	 * Returns the link of `proposal`'s minutes document, creating it in the requester's Drive unless an earlier press
-	 * already did (and its event could not be added then). The document holds the headings of the date and time,
+	 * already did for the same `chosen` slot (and its event could not be added then). The document holds the headings of the date and time,
 	 * the attendees and the agenda, the first two filled in.
 	 *
 	 * @param found The attendees with their linked addresses, which the document lists them by.
@@ -347,7 +347,11 @@ export class MeetingDesk {
 		chosen: MeetingSlot,
 		found: readonly { user: ChatUser; email: string | undefined }[],
 	): Promise<string | null> {
-		if (proposal.minutesUrl !== null) {
+		if (
+			proposal.minutesUrl !== null &&
+			proposal.minutesSlot?.start === chosen.start &&
+			proposal.minutesSlot.end === chosen.end
+		) {
 			return proposal.minutesUrl;
 		}
 		const writer = this.#deps.minutes;
@@ -394,7 +398,7 @@ export class MeetingDesk {
 			);
 			return null;
 		}
-		if (this.#deps.store.rememberMinutes(proposal.id, url) === null) {
+		if (this.#deps.store.rememberMinutes(proposal.id, url, chosen) === null) {
 			console.error(
 				`meeting proposal ${proposal.id} was no longer proposed once its minutes document was created`,
 			);

@@ -40,6 +40,8 @@ export interface MeetingProposal {
 	 * created but the event could not be added, so that the next press uses it rather than creating another.
 	 */
 	minutesUrl: string | null;
+	/** The slot the minutes document was written for; `null` while there is no document. */
+	minutesSlot: MeetingSlot | null;
 	/** Unix epoch milliseconds. */
 	createdAt: number;
 	updatedAt: number;
@@ -128,14 +130,21 @@ export class MeetingStore {
 	}
 
 	/**
-	 * Remembers `url` as the minutes document of a proposal still `proposed`, before its event is added.
+	 * Remembers `url` as the minutes document of a proposal still `proposed`, written for `chosen`, before its event
+	 * is added.
 	 *
 	 * @returns The proposal as it is now, or `null` if it is not `proposed` (or not there).
 	 */
-	rememberMinutes(id: number, url: string): MeetingProposal | null {
+	rememberMinutes(
+		id: number,
+		url: string,
+		chosen: MeetingSlot,
+	): MeetingProposal | null {
 		const [row] = this.#run(
-			"UPDATE meeting_proposals SET minutes_url = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
+			"UPDATE meeting_proposals SET minutes_url = ?, minutes_start = ?, minutes_end = ?, updated_at = ? WHERE id = ? AND status = 'proposed' RETURNING *",
 			url,
+			chosen.start,
+			chosen.end,
 			this.#now(),
 			id,
 		);
@@ -214,6 +223,13 @@ function toProposal(row: Row): MeetingProposal {
 		meetUrl: nullableString(row.meet_url),
 		minutesDoc: Number(row.minutes_doc) === 1,
 		minutesUrl: nullableString(row.minutes_url),
+		minutesSlot:
+			row.minutes_start === null ||
+			row.minutes_start === undefined ||
+			row.minutes_end === null ||
+			row.minutes_end === undefined
+				? null
+				: { start: Number(row.minutes_start), end: Number(row.minutes_end) },
 		createdAt: Number(row.created_at),
 		updatedAt: Number(row.updated_at),
 	};

@@ -440,6 +440,8 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 	[
 		"ALTER TABLE meeting_proposals ADD COLUMN minutes_doc INTEGER NOT NULL DEFAULT 0 CHECK (minutes_doc IN (0, 1))",
 		"ALTER TABLE meeting_proposals ADD COLUMN minutes_url TEXT CHECK (minutes_url IS NULL OR minutes_url <> '')",
+		"ALTER TABLE meeting_proposals ADD COLUMN minutes_start INTEGER",
+		"ALTER TABLE meeting_proposals ADD COLUMN minutes_end INTEGER",
 		"ALTER TABLE meeting_proposals ADD COLUMN meet_url TEXT CHECK (meet_url IS NULL OR meet_url <> '')",
 	],
 ];

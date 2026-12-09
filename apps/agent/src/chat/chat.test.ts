@@ -710,6 +710,7 @@ describe("ChatIngress", () => {
 			meetUrl: null,
 			minutesDoc: false,
 			minutesUrl: null,
+			minutesSlot: null,
 			createdAt: 0,
 			updatedAt: 0,
 		};
