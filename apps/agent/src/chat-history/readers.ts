@@ -15,8 +15,7 @@ export function threadHistoryFor(
 	env: Readonly<Partial<Env>>,
 	locale: LocaleSource,
 ): Partial<Record<"slack" | "discord", ThreadHistoryReader>> {
-	const readers: Partial<Record<"slack" | "discord", ThreadHistoryReader>> =
-		{};
+	const readers: Partial<Record<"slack" | "discord", ThreadHistoryReader>> = {};
 	const slackToken = env.SLACK_BOT_TOKEN?.trim() ?? "";
 	if (slackToken !== "") {
 		readers.slack = new SlackThreadHistory({ botToken: slackToken, locale });

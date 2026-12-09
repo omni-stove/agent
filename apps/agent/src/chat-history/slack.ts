@@ -66,10 +66,7 @@ export class SlackThreadHistory implements ThreadHistoryReader {
 	 *
 	 * @throws {ChatHistoryError} When `threadId` is not a Slack thread, or Slack refuses or fails.
 	 */
-	async readThread(
-		threadId: string,
-		maxPosts: number,
-	): Promise<ThreadHistory> {
+	async readThread(threadId: string, maxPosts: number): Promise<ThreadHistory> {
 		const match = THREAD_ID.exec(threadId);
 		if (match === null) {
 			throw new ChatHistoryError(chatHistoryWords(this.#locale()).notThread);

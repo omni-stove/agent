@@ -59,10 +59,7 @@ export class DiscordThreadHistory implements ThreadHistoryReader {
 	 *
 	 * @throws {ChatHistoryError} When `threadId` is not a Discord thread, or Discord refuses or fails.
 	 */
-	async readThread(
-		threadId: string,
-		maxPosts: number,
-	): Promise<ThreadHistory> {
+	async readThread(threadId: string, maxPosts: number): Promise<ThreadHistory> {
 		const match = THREAD_ID.exec(threadId);
 		if (match === null) {
 			throw new ChatHistoryError(chatHistoryWords(this.#locale()).notThread);
