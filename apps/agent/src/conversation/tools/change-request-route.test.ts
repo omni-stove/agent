@@ -317,15 +317,14 @@ describe("changeRequest の振り分け", () => {
 	});
 
 	describe("依頼の親 Issue", () => {
-		it.each([
-			"held",
-			"planning",
-			"waiting",
-		] as const)("対象なしで依頼が %s なら、計画のやり直しだけに渡す", async (status) => {
-			const { deps } = setup(status);
-			const { called } = await routed(deps, null);
-			expect(called).toEqual([{ step: "replan", with: null }]);
-		});
+		it.each(["held", "planning", "waiting"] as const)(
+			"対象なしで依頼が %s なら、計画のやり直しだけに渡す",
+			async (status) => {
+				const { deps } = setup(status);
+				const { called } = await routed(deps, null);
+				expect(called).toEqual([{ step: "replan", with: null }]);
+			},
+		);
 
 		it("親 Issue を指しても、計画のやり直しに渡す", async () => {
 			const { deps } = setup("planning");
@@ -430,7 +429,10 @@ describe("changeRequest の振り分け", () => {
 		it("worker のラベルがあって PR が無ければ、worker の再実行だけに渡す", async () => {
 			const { deps, child } = setup();
 			child(50, { labels: ["implementation"] });
-			const { called } = await routed(deps, `https://github.com/${repo}/issues/50`);
+			const { called } = await routed(
+				deps,
+				`https://github.com/${repo}/issues/50`,
+			);
 			expect(called).toEqual([{ step: "retry", with: { repo, number: 50 } }]);
 		});
 

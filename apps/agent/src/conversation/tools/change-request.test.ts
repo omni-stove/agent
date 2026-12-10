@@ -28,7 +28,10 @@ import type {
 	ToolContext,
 } from "../../types";
 import { ToolError } from "../errors";
-import { type ChangeRequestToolDeps, changeRequestTool } from "./change-request";
+import {
+	type ChangeRequestToolDeps,
+	changeRequestTool,
+} from "./change-request";
 import {
 	changeRequestWords,
 	REPLAN_WITHOUT_INSTRUCTION,
@@ -171,8 +174,7 @@ function setup(
 								request.answer.kind === "option"
 									? request.answer.optionId
 									: null,
-							text:
-								request.answer.kind === "text" ? request.answer.text : null,
+							text: request.answer.kind === "text" ? request.answer.text : null,
 							decidedBy: request.user,
 							delegated: false,
 							decidedAt: 0,
