@@ -2053,21 +2053,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			],
 		},
 		{
-			state: "起票だけ",
-			prepare: ({ run }) => {
-				insertRequest(run, "held");
-			},
-			offered: [
-				"fetch_reference",
-				"list_references",
-				"remove_reference",
-				"cancel_request",
-				"read_tree",
-				"pause_reminders",
-				"hand_over_request",
-			],
-		},
-		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");

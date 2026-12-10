@@ -349,8 +349,7 @@ export function requestToolReasons(
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
-	const unfiled =
-		status === "held" || status === "planning" || status === "waiting";
+	const unfiled = status === "planning" || status === "waiting";
 	return {
 		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),

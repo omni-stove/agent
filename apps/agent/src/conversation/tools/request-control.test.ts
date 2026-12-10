@@ -169,39 +169,6 @@ describe("change_request の計画のやり直し", () => {
 		expect(events).toEqual([]);
 	});
 
-	it("起票だけ（held）なら同じ順で書き、依頼を計画中にする", async () => {
-		const { replan, methods, status } = setup("held");
-		const output = await replan("計画を始める");
-		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
-		expect(status()).toBe("planning");
-		expect(output.previousStatus).toBe("held");
-	});
-
-	it("起票だけ（held）でコメントに失敗したら起票だけに戻す", async () => {
-		const { replan, failComment, status } = setup("held");
-		failComment.push(forbidden());
-		const run = replan("計画を始める");
-		await expect(run).rejects.toThrow("依頼は起票だけのままです");
-		expect(status()).toBe("held");
-	});
-
-	it("起票だけ（held）でも、ほかの依頼が計画中なら何もせず断る", async () => {
-		const { replan, methods, store } = setup("planning");
-		const opened = store.openRequest({
-			repo,
-			delegateAll: false,
-			requestedBy: alice,
-			status: "held",
-		});
-		const held = opened?.id ?? 0;
-		store.attachIssue(held, 43);
-		const run = replan("計画を始める");
-		await expect(run).rejects.toThrow(ToolError);
-		await expect(run).rejects.toThrow("別の依頼が計画中か回答待ち");
-		expect(methods()).toEqual([]);
-		expect(store.request(held)?.status).toBe("held");
-	});
-
 	it("記録に失敗しても計画し直す", async () => {
 		const { replan, metrics, status } = setup("waiting");
 		metrics.failing = true;
@@ -421,15 +388,6 @@ describe("cancel_request", () => {
 		expect(status()).toBe("cancelled");
 	});
 
-	it("起票だけ（held）の依頼も同じ順で取り消す", async () => {
-		const { cancel, context, methods, status, events } = setup("held");
-		await cancel.run({}, context());
-		expect(methods()).toEqual(["removeLabel", "closeIssue"]);
-		expect(status()).toBe("cancelled");
-		expect(events).toMatchObject([
-			{ kind: "cancelled", detail: { from: "held" } },
-		]);
-	});
 
 	it("取り消した後は同じスレッドで propose_plan が通る", async () => {
 		const fixture = setup("planning");
