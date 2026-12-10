@@ -5,7 +5,8 @@ import { DocumentWriteError } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import { QuestionError } from "../questions/errors";
 import { ReferenceReadError } from "../references/types";
-import { ToolError, toolErrorMessage } from "./errors";
+import { invalidInput } from "../users/access";
+import { refusalError, ToolError, toolErrorMessage } from "./errors";
 
 describe("toolErrorMessage", () => {
 	it.each([
@@ -65,6 +66,22 @@ describe("toolErrorMessage", () => {
 				"An internal error in the agent kept this from being done. Try again in a while",
 			expected: false,
 			final: true,
+		});
+	});
+});
+
+describe("refusalError", () => {
+	it("断られた理由は final にし、入力の書き方の誤りだけはモデルに返す", () => {
+		const denied = refusalError({ ok: false, reason: "管理者だけができます" });
+		expect(denied).toBeInstanceOf(ToolError);
+		expect(denied).toMatchObject({
+			message: "管理者だけができます",
+			final: true,
+		});
+		const misread = refusalError(invalidInput("repo として読めません"));
+		expect(misread).toMatchObject({
+			message: "repo として読めません",
+			final: false,
 		});
 	});
 });

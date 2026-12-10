@@ -27,11 +27,13 @@ export function refused(reason: string): Refused {
 /**
  * Returns what an accepting {@link Checked} carries, for an action that goes on after its check.
  *
- * @throws {ToolError} With the reason, when `checked` refuses.
+ * @throws {ToolError} With the reason, `final`, when `checked` refuses.
  */
 export function accepted<T extends object>(checked: Checked<T>): T {
 	if (!checked.ok) {
-		throw new ToolError(checked.reason);
+		// The actions are reached only through `change_request`, whose route hands them a target it has already
+		// read, so what is left to refuse is the target's state on GitHub or in the thread, not how it was written.
+		throw new ToolError(checked.reason, { final: true });
 	}
 	return checked;
 }

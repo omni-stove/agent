@@ -17,6 +17,7 @@ import type { ReminderTarget } from "../../reminders/reminders";
 import { jstLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
+import { postedRejection } from "../posted-error.test-helper";
 import { handOverComment, handOverRequestTool } from "./hand-over-request";
 import { pauseRemindersTool } from "./pause-reminders";
 
@@ -105,7 +106,7 @@ describe("pause_request_reminders", () => {
 		expect(output).toMatchObject({ state: "resumed", until: null });
 		expect(store.reminderPause(requestId)).toBe(null);
 		const again = pause.run({ action: "resume" }, context());
-		await expect(again).rejects.toThrow(
+		await expect(postedRejection(again)).resolves.toBe(
 			`${REQUEST}のリマインダーは止まっていません`,
 		);
 	});
@@ -118,32 +119,40 @@ describe("pause_request_reminders", () => {
 		const { pause, store, requestId, scheduled } = setup();
 		const paused = pause.run({ action: "pause", until }, context());
 		await expect(paused).rejects.toThrow(reason);
+		await expect(postedRejection(paused)).resolves.toBeNull();
 		expect(store.reminderPause(requestId)).toBe(null);
 		expect(scheduled).toEqual([]);
 	});
 
-	it("未登録のユーザー・取り消された依頼・無い親 Issue は断る", async () => {
+	it("未登録のユーザー・取り消された依頼・無い親 Issue は断り、理由をそのまま投稿する", async () => {
 		const byMallory = setup().pause.run({ action: "pause" }, context(mallory));
-		await expect(byMallory).rejects.toThrow(NOT_REGISTERED);
+		await expect(postedRejection(byMallory)).resolves.toMatch(NOT_REGISTERED);
 		const cancelled = setup("cancelled").pause;
-		await expect(cancelled.run({ action: "pause" }, context())).rejects.toThrow(
-			`${REQUEST}は取り消されています`,
-		);
+		await expect(
+			postedRejection(cancelled.run({ action: "pause" }, context())),
+		).resolves.toBe(`${REQUEST}は取り消されています`);
 		const missing = { action: "pause", issue_number: 7 } as const;
-		await expect(setup().pause.run(missing, context())).rejects.toThrow(
-			"#7 を親 Issue とする依頼はこのスレッドにありません",
-		);
+		await expect(
+			postedRejection(setup().pause.run(missing, context())),
+		).resolves.toBe("#7 を親 Issue とする依頼はこのスレッドにありません");
 	});
 
-	it("依頼の無いスレッドでは断る", async () => {
+	it("読めない親 Issue の番号は、理由をモデルに返す", async () => {
+		const unreadable = { action: "pause", issue_number: 0 } as const;
+		await expect(
+			postedRejection(setup().pause.run(unreadable, context())),
+		).resolves.toBeNull();
+	});
+
+	it("依頼の無いスレッドでは断り、理由をそのまま投稿する", async () => {
 		const tool = pauseRemindersTool({
 			store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
 			users: fakeUsers(),
 			schedule: async () => {},
 		});
-		await expect(tool.run({ action: "pause" }, context())).rejects.toThrow(
-			"このスレッドにはまだ依頼がありません",
-		);
+		await expect(
+			postedRejection(tool.run({ action: "pause" }, context())),
+		).resolves.toBe("このスレッドにはまだ依頼がありません");
 	});
 
 	it("英語のスレッドでは返事も断る理由も英語で書く", async () => {
@@ -214,33 +223,51 @@ describe("hand_over_request", () => {
 	it("未登録の相手への引き継ぎは断り、何も変えない", async () => {
 		const { handOver, store, requestId, calls } = setup();
 		const handed = handOver.run({ user_id: "U9" }, context());
-		await expect(handed).rejects.toThrow(
-			"<@U9> は登録されていないため、依頼を引き継げません",
+		await expect(postedRejection(handed)).resolves.toMatch(
+			/^<@U9> は登録されていないため、依頼を引き継げません/,
 		);
 		expect(store.request(requestId)?.requestedBy).toEqual(alice);
 		expect(calls).toEqual([]);
 	});
 
-	it("今の依頼者への引き継ぎ・分からない相手・未登録の人からの引き継ぎは断る", async () => {
+	it("今の依頼者への引き継ぎ・未登録の人からの引き継ぎは断り、理由をそのまま投稿する", async () => {
 		const { handOver } = setup();
-		await expect(handOver.run({ user_id: "U1" }, context())).rejects.toThrow(
-			`<@U1> はすでに${REQUEST}の依頼者です`,
-		);
-		await expect(handOver.run({ user_id: "" }, context())).rejects.toThrow(
-			"引き継ぐ相手が分かりませんでした",
-		);
+		await expect(
+			postedRejection(handOver.run({ user_id: "U1" }, context())),
+		).resolves.toBe(`<@U1> はすでに${REQUEST}の依頼者です`);
 		const byMallory = handOver.run({ user_id: "U2" }, context(mallory));
-		await expect(byMallory).rejects.toThrow(NOT_REGISTERED);
+		await expect(postedRejection(byMallory)).resolves.toMatch(NOT_REGISTERED);
 	});
 
-	it("親 Issue にコメントできなければ依頼者を替えない", async () => {
+	it("分からない相手への引き継ぎは断り、理由はモデルに返す", async () => {
+		const { handOver } = setup();
+		const handed = handOver.run({ user_id: "" }, context());
+		await expect(handed).rejects.toThrow("引き継ぐ相手が分かりませんでした");
+		await expect(postedRejection(handed)).resolves.toBeNull();
+	});
+
+	it("親 Issue にコメントできなければ依頼者を替えず、理由をそのまま投稿する", async () => {
 		const { handOver, store, requestId, failComment } = setup();
 		failComment.push(forbidden());
 		const handed = handOver.run({ user_id: "U2" }, context());
-		await expect(handed).rejects.toThrow(
+		await expect(postedRejection(handed)).resolves.toBe(
 			`親 Issue にコメントできなかったため、依頼者は替えていません: ${forbidden().reason}`,
 		);
 		expect(store.request(requestId)?.requestedBy).toEqual(alice);
+	});
+
+	it("引き継ぐ間に依頼者が替わっていれば、理由をそのまま投稿する", async () => {
+		const { handOver, store, requestId, github } = setup();
+		const comment = github.commentOnIssue.bind(github);
+		github.commentOnIssue = async (input) => {
+			const posted = await comment(input);
+			store.changeRequester(requestId, alice, mallory);
+			return posted;
+		};
+		const handed = handOver.run({ user_id: "U2" }, context());
+		await expect(postedRejection(handed)).resolves.toMatch(
+			/^引き継いでいる間に依頼 omni-stove\/agent#42 の依頼者がほかの操作で替わった/,
+		);
 	});
 
 	it("英語のスレッドでは返事も断る理由も英語で書き、親 Issue のコメントは日本語のまま", async () => {

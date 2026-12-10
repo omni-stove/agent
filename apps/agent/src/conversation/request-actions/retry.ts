@@ -189,6 +189,7 @@ export async function retry(
 				labelRemoved,
 				error,
 			}),
+			{ final: true },
 		);
 	}
 	await deps.events.record({

@@ -158,7 +158,7 @@ export function changeRequestTool(
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const instruction =
 				typeof input.instruction === "string" && input.instruction.trim() !== ""
@@ -231,10 +231,13 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 		},
 		async amend(issue) {
 			if (instruction === null) {
+				// Final though it is the input that lacks the instruction: it is null when the user only asked to
+				// redo, so the model has nothing to fill it with until the user says what to change.
 				throw new ToolError(
 					changeRequestWords(locale).correctionNeeded(
 						`${issue.repo}#${issue.number}`,
 					),
+					{ final: true },
 				);
 			}
 			const result = await amendIssue(deps, {
@@ -297,10 +300,11 @@ async function answerStuckPull(
 		case "rejected":
 			throw new ToolError(outcome.reason);
 		case "unregistered":
-			throw new ToolError(words.unregisteredAnswerer);
+			throw new ToolError(words.unregisteredAnswerer, { final: true });
 		case "closed":
 			throw new ToolError(
 				words.alreadyDecidedAs(recordedAs(outcome.decision, locale)),
+				{ final: true },
 			);
 		case "resumed":
 			return {

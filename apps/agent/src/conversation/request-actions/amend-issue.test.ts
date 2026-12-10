@@ -7,6 +7,7 @@ import type {
 	RunRecord,
 } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { requestWords } from "../tools/request-messages";
 import {
 	AMEND_HEADING,
@@ -218,7 +219,7 @@ describe("amendIssue", () => {
 			locale: "ja",
 		}).catch((e) => e);
 		expect(error).toBeInstanceOf(ToolError);
-		expect(error.message).toBe(words.amendClosed(`${repo}#136`));
+		expect(postedReason(error)).toBe(words.amendClosed(`${repo}#136`));
 		expect(writes()).toEqual([]);
 	});
 });

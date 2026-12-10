@@ -1,7 +1,7 @@
 import { parseRepoName } from "../channels/resolver";
 import type { Locale } from "../i18n/locale";
 import type { ChatUser, RepoName, UserRegistry } from "../types";
-import { checkAdmin, type Outcome } from "../users/access";
+import { checkAdmin, invalidInput, type Outcome } from "../users/access";
 import type { AdminCheck } from "../users/admins";
 import { previewLoginWords } from "./login-messages";
 import {
@@ -55,29 +55,27 @@ export async function prepareLogin(
 	const repo =
 		input.repo === null ? input.fallbackRepo : parseRepoName(input.repo);
 	if (repo === null) {
-		return {
-			ok: false,
-			reason:
-				input.repo === null ? words.noRepo : words.invalidRepo(input.repo),
-		};
+		return invalidInput(
+			input.repo === null ? words.noRepo : words.invalidRepo(input.repo),
+		);
 	}
 	const loginPath = input.loginPath.trim();
 	if (!isLoginPath(loginPath)) {
-		return { ok: false, reason: words.invalidLoginPath(input.loginPath) };
+		return invalidInput(words.invalidLoginPath(input.loginPath));
 	}
 	const selectors = input.selectors.map((selector) => selector.trim());
 	if (selectors.length === 0 || selectors.length > MAX_LOGIN_FIELDS) {
-		return { ok: false, reason: words.noFields(MAX_LOGIN_FIELDS) };
+		return invalidInput(words.noFields(MAX_LOGIN_FIELDS));
 	}
 	if (selectors.includes("")) {
-		return { ok: false, reason: words.blankSelector };
+		return invalidInput(words.blankSelector);
 	}
 	if (new Set(selectors).size !== selectors.length) {
-		return { ok: false, reason: words.duplicateSelectors };
+		return invalidInput(words.duplicateSelectors);
 	}
 	const submit = input.submit.trim();
 	if (submit === "") {
-		return { ok: false, reason: words.noSubmit };
+		return invalidInput(words.noSubmit);
 	}
 	const draft = { repo, loginPath, submit, selectors };
 	const id = await deps.store.createDraft(draft);
@@ -173,11 +171,9 @@ export async function removeLogin(
 	const repo =
 		input.repo === null ? input.fallbackRepo : parseRepoName(input.repo);
 	if (repo === null) {
-		return {
-			ok: false,
-			reason:
-				input.repo === null ? words.noRepo : words.invalidRepo(input.repo),
-		};
+		return invalidInput(
+			input.repo === null ? words.noRepo : words.invalidRepo(input.repo),
+		);
 	}
 	return (await deps.store.remove(repo))
 		? { ok: true, repo }

@@ -7,6 +7,7 @@ import type { ChatUser, ToolContext } from "../../types";
 import { type AdminCheck, D1AdminRoster } from "../../users/admins";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
+import { postedRejection } from "../posted-error.test-helper";
 import { grantAdminTool, revokeAdminTool } from "./grant-admin";
 import { linkChannelTool } from "./link-channel";
 import { registerUserTool } from "./register-user";
@@ -94,7 +95,7 @@ describe("管理者でない登録済みの人", () => {
 		];
 		for (const run of runs) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
-			await expect(run).rejects.toThrow(/管理者/);
+			await expect(postedRejection(run)).resolves.toMatch(/管理者/);
 		}
 		await expect(users.find(mallory)).resolves.toBeNull();
 		await expect(users.find(alice)).resolves.not.toBeNull();
@@ -112,6 +113,20 @@ describe("管理者でない登録済みの人", () => {
 			github_login: "bob-new",
 			previous_login: "bob-gh",
 		});
+	});
+
+	it("読めない GitHub login や相手は、理由をモデルに返す", async () => {
+		const { users, admins, context } = await setup();
+		const tool = registerUserTool({ users, admins });
+		const login = tool.run({ github_login: "bob new" }, context(bob));
+		await expect(login).rejects.toBeInstanceOf(ToolError);
+		await expect(postedRejection(login)).resolves.toBeNull();
+		const user = tool.run(
+			{ user_id: "", github_login: "someone" },
+			context(alice),
+		);
+		await expect(user).rejects.toBeInstanceOf(ToolError);
+		await expect(postedRejection(user)).resolves.toBeNull();
 	});
 });
 
@@ -156,7 +171,7 @@ describe("unregister_user", () => {
 		for (const [caller, userId, reason] of refusals) {
 			const run = tool.run({ user_id: userId }, context(caller));
 			await expect(run).rejects.toBeInstanceOf(ToolError);
-			await expect(run).rejects.toThrow(reason);
+			await expect(postedRejection(run)).resolves.toMatch(reason);
 		}
 		await expect(users.find(alice)).resolves.not.toBeNull();
 		await expect(users.find(bob)).resolves.not.toBeNull();
@@ -209,7 +224,20 @@ describe("link_channel / unlink_channel", () => {
 		const tool = unlinkChannelTool({ ...deps, channel: general });
 		const run = tool.run({}, context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
-		await expect(run).rejects.toThrow(/どの repo にも紐付いていない/);
+		await expect(postedRejection(run)).resolves.toMatch(
+			/どの repo にも紐付いていない/,
+		);
+	});
+
+	it("もう紐付いている repo は理由をそのまま投稿し、読めない repo は理由をモデルに返す", async () => {
+		const { context, deps } = await bound();
+		const tool = linkChannelTool({ ...deps, channel: dev });
+		await expect(
+			postedRejection(tool.run({ repo: "acme/app" }, context(alice))),
+		).resolves.toMatch(/既に acme\/app に紐付いています/);
+		await expect(
+			postedRejection(tool.run({ repo: "acme" }, context(alice))),
+		).resolves.toBeNull();
 	});
 
 	it("紐付けと付け替えをその場で行い、そう伝える", async () => {
@@ -294,7 +322,7 @@ describe("grant_admin / revoke_admin", () => {
 			revoke.run({ user_id: "<@U0CAROL>" }, context(bob)),
 		]) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
-			await expect(run).rejects.toThrow(/任命と解任は/);
+			await expect(postedRejection(run)).resolves.toMatch(/任命と解任は/);
 		}
 		await expect(roster.find(carol)).resolves.not.toBeNull();
 		await expect(roster.find(mallory)).resolves.toBeNull();
@@ -311,8 +339,15 @@ describe("grant_admin / revoke_admin", () => {
 		];
 		for (const [run, reason] of refusals) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
-			await expect(run).rejects.toThrow(reason);
+			await expect(postedRejection(run)).resolves.toMatch(reason);
 		}
+	});
+
+	it("読めない相手は、理由をモデルに返す", async () => {
+		const { context, grant } = await adminSetup();
+		const run = grant.run({ user_id: "" }, context(alice));
+		await expect(run).rejects.toBeInstanceOf(ToolError);
+		await expect(postedRejection(run)).resolves.toBeNull();
 	});
 
 	it("ルートの管理者を任命しようとすると、任命しなくても管理者だと伝える", async () => {
@@ -320,14 +355,16 @@ describe("grant_admin / revoke_admin", () => {
 		const roster = new D1AdminRoster({ db: fakeD1().db });
 		const grant = grantAdminTool({ users, roster, root: async () => true });
 		const run = grant.run({ user_id: "<@U0BOB>" }, context(alice));
-		await expect(run).rejects.toThrow(/任命しなくても/);
+		await expect(postedRejection(run)).resolves.toMatch(/任命しなくても/);
 		await expect(roster.find(bob)).resolves.toBeNull();
 	});
 
 	it("未登録の人には、先に GitHub との連携を求める", async () => {
 		const { roster, context, grant } = await adminSetup();
 		const run = grant.run({ user_id: "<@U0BOB>" }, context(mallory));
-		await expect(run).rejects.toThrow(/GitHub との連携が要ります/);
+		await expect(postedRejection(run)).resolves.toMatch(
+			/GitHub との連携が要ります/,
+		);
 		await expect(roster.find(bob)).resolves.toBeNull();
 	});
 });

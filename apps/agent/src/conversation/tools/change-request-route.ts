@@ -53,7 +53,8 @@ export interface TargetCandidate {
  * - `amend`: the correction is appended to the body of an issue the worker has not started on (`amendIssue`).
  * - `retry`: the worker runs again on the issue (`retry`).
  * - `ask_target`: the thread's request has several child issues the worker works on; ask which one is meant.
- * - `refused`: nothing can be done; `reason` is for the user, in the thread's language.
+ * - `refused`: nothing can be done; `reason` is for the user, in the thread's language. `final` is `false` only
+ *   when the target as written could not be read, which the model can fix by writing it again.
  */
 export type ChangeRequestRoute =
 	| { kind: "answer_decision"; decision: DecisionRecord }
@@ -62,7 +63,7 @@ export type ChangeRequestRoute =
 	| { kind: "amend"; issue: ChangeTarget }
 	| { kind: "retry"; issue: ChangeTarget }
 	| { kind: "ask_target"; candidates: TargetCandidate[] }
-	| { kind: "refused"; reason: string };
+	| { kind: "refused"; reason: string; final: boolean };
 
 /**
  * Tells, only reading the thread and GitHub, which step a change the user asks for goes to, so that the model
@@ -95,10 +96,10 @@ export async function routeChangeRequest(
 	const words = changeRequestWords(locale);
 	const parsed = parseTarget(text, deps.repo);
 	if (parsed === "unknown") {
-		return refused(words.unknownTarget(text));
+		return misread(words.unknownTarget(text));
 	}
 	if (parsed === "no_repo") {
-		return refused(words.unknownTargetRepo);
+		return misread(words.unknownTargetRepo);
 	}
 	const kind = await deps.github.issueOrPullRequest(parsed);
 	return kind === "pull_request"
@@ -124,7 +125,8 @@ export type ChangeRequestOutcome<Result> =
  * Routes a change with {@link routeChangeRequest} and hands it to the one step it goes to, returning what that
  * step returned. Nothing is called for `ask_target`, whose candidates are returned to be asked about.
  *
- * @throws {ToolError} When the route refuses, with its reason; and whatever the step throws.
+ * @throws {ToolError} When the route refuses, with its reason, `final` unless the target could not be read; and
+ *   whatever the step throws.
  */
 export async function changeRequest<Result>(
 	deps: ChangeRequestRouteDeps,
@@ -134,7 +136,7 @@ export async function changeRequest<Result>(
 	const route = await routeChangeRequest(deps, input);
 	switch (route.kind) {
 		case "refused":
-			throw new ToolError(route.reason);
+			throw new ToolError(route.reason, { final: route.final });
 		case "ask_target":
 			return { status: "ask_target", candidates: route.candidates };
 		case "answer_decision":
@@ -340,7 +342,11 @@ function workerLabel(labels: readonly string[]): string | undefined {
 }
 
 function refused(reason: string): ChangeRequestRoute {
-	return { kind: "refused", reason };
+	return { kind: "refused", reason, final: true };
+}
+
+function misread(reason: string): ChangeRequestRoute {
+	return { kind: "refused", reason, final: false };
 }
 
 // GitHub treats label and repo names case-insensitively.

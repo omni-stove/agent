@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatChannel } from "../channels/resolver";
 import type { MessagesClient } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import {
 	type FixPullRequestDeps,
 	fixPullRequest,
@@ -277,7 +278,7 @@ describe("list_pull_requests", () => {
 			locale: "ja",
 		} as ToolContext);
 		await expect(listing).rejects.toThrow(ToolError);
-		await expect(listing).rejects.toThrow(NOT_REGISTERED_REASON);
+		await expect(postedRejection(listing)).resolves.toBe(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
 	});
 });
@@ -337,7 +338,7 @@ describe("change_request の PR の修正", () => {
 		const { fix, calls } = setup(pulls);
 		const run = fix(null);
 		await expect(run).rejects.toThrow(ToolError);
-		await expect(run).rejects.toThrow(reason);
+		await expect(postedRejection(run)).resolves.toMatch(reason);
 		expect(calls.map((c) => c.method)).not.toContain("requestFix");
 	});
 

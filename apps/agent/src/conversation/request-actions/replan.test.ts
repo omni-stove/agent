@@ -8,6 +8,7 @@ import {
 } from "../../questions/thread.test-helper";
 import type { RepoName } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { requestWords } from "../tools/request-messages";
 import { checkReplan, REPLAN_HEADING, replan } from "./replan";
 
@@ -134,7 +135,7 @@ describe("replan()", () => {
 			locale: "ja",
 		}).catch((e) => e);
 		expect(error).toBeInstanceOf(ToolError);
-		expect(error.message).toBe(words.replanNonManualChildren(["#50"]));
+		expect(postedReason(error)).toBe(words.replanNonManualChildren(["#50"]));
 		expect(writes()).toEqual([]);
 		expect(status()).toBe("filed");
 		expect(events).toEqual([]);

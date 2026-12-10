@@ -4,7 +4,7 @@ import { registerUser } from "../../users/access";
 import type { AdminCheck } from "../../users/admins";
 import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** The input of `register_user`, as the model sends it. */
 export interface RegisterUserInput {
@@ -72,7 +72,7 @@ export function registerUserTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			const words = userWords(context.locale);
 			const who = mention(outcome.user);

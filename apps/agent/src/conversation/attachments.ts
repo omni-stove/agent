@@ -132,7 +132,8 @@ export async function readAttachments(
  * @param number The file's number in `<files>`, as the model passed it.
  * @param locale The thread's language, which the error's reason is in.
  * @returns The material to register with `ReferenceLedger.add`.
- * @throws {ToolError} When no file has that number, or the file cannot be downloaded or is over the limit.
+ * @throws {ToolError} When no file has that number, or the file cannot be downloaded or is over the limit; all
+ *   but a number out of the turn's files are `final`.
  */
 export async function attachmentSnapshot(
 	downloader: ThreadFileDownloader,
@@ -143,11 +144,10 @@ export async function attachmentSnapshot(
 	const file = Number.isInteger(number) ? files[number - 1] : undefined;
 	if (file === undefined) {
 		const words = attachmentWords(locale);
-		throw new ToolError(
-			files.length === 0
-				? words.noFiles
-				: words.noSuchFile(number, files.length),
-		);
+		if (files.length === 0) {
+			throw new ToolError(words.noFiles, { final: true });
+		}
+		throw new ToolError(words.noSuchFile(number, files.length));
 	}
 	try {
 		const downloaded = await downloader.download(file, {
@@ -162,7 +162,7 @@ export async function attachmentSnapshot(
 		};
 	} catch (error) {
 		if (error instanceof ThreadFileError) {
-			throw new ToolError(error.message);
+			throw new ToolError(error.message, { final: true });
 		}
 		throw error;
 	}

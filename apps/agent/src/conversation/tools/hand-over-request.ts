@@ -74,7 +74,7 @@ export function handOverRequestTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const words = requestWords(context.locale);
 			const request = requestToActOn(
@@ -90,11 +90,15 @@ export function handOverRequestTool(deps: {
 			const to: ChatUser = { platform: context.user.platform, userId };
 			const from = request.requestedBy;
 			if (from.platform === to.platform && from.userId === to.userId) {
-				throw new ToolError(words.alreadyRequester(mention(to), name));
+				throw new ToolError(words.alreadyRequester(mention(to), name), {
+					final: true,
+				});
 			}
 			const successor = await deps.users.find(to);
 			if (successor === null) {
-				throw new ToolError(words.successorUnregistered(mention(to)));
+				throw new ToolError(words.successorUnregistered(mention(to)), {
+					final: true,
+				});
 			}
 			const predecessor = await deps.users.find(from);
 			let commentUrl: string | null = null;
@@ -112,13 +116,17 @@ export function handOverRequestTool(deps: {
 					commentUrl = comment.url;
 				} catch (error) {
 					if (error instanceof GitHubError) {
-						throw new ToolError(words.handOverCommentFailed(error.reason));
+						throw new ToolError(words.handOverCommentFailed(error.reason), {
+							final: true,
+						});
 					}
 					throw error;
 				}
 			}
 			if (deps.store.changeRequester(request.id, from, to) === null) {
-				throw new ToolError(words.requesterChangedMeanwhile(name));
+				throw new ToolError(words.requesterChangedMeanwhile(name), {
+					final: true,
+				});
 			}
 			return {
 				reply: words.handedOver(name, mention(to)),

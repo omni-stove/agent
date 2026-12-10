@@ -8,7 +8,7 @@ import type {
 	UserRegistry,
 } from "../../types";
 import type { AdminCheck } from "../../users/admins";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** The input of `set_preview_login`, as the model sends it. */
 export interface SetPreviewLoginInput {
@@ -96,7 +96,7 @@ export function setPreviewLoginTool(
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: previewLoginWords(context.locale).prepared(outcome.draft.repo),
@@ -139,7 +139,7 @@ export function removePreviewLoginTool(
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return { reply: previewLoginWords(context.locale).removed(outcome.repo) };
 		},

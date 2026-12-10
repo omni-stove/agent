@@ -23,6 +23,7 @@ import type {
 	ToolContext,
 } from "../../types";
 import { ToolError } from "../errors";
+import { postedRejection } from "../posted-error.test-helper";
 import { REPLAN_HEADING, replan } from "../request-actions/replan";
 import { cancelRequestTool } from "./cancel-request";
 import { proposePlanTool } from "./propose-plan";
@@ -164,9 +165,29 @@ describe("change_request の計画のやり直し", () => {
 		await expect(run).rejects.toThrow("済んだ操作はありません");
 		await expect(run).rejects.toThrow(forbidden().reason);
 		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
+		await expect(postedRejection(run)).resolves.toContain(forbidden().reason);
 		expect(methods()).toEqual(["commentOnIssue"]);
 		expect(status()).toBe("waiting");
 		expect(events).toEqual([]);
+	});
+
+	it("回答待ちから計画中に移せなければ、状態が変わったことをそのまま投稿する", async () => {
+		const { replan, store, methods } = setup("waiting");
+		const request = store.latestRequest();
+		if (request === null) {
+			throw new Error("no request");
+		}
+		const latestRequest = store.latestRequest.bind(store);
+		store.latestRequest = () => {
+			const read = latestRequest();
+			// Another turn moves the request on right after this one has read it.
+			store.transition(request.id, "waiting", "cancelled");
+			return read;
+		};
+		await expect(postedRejection(replan("やり直し"))).resolves.toBe(
+			requestWords("ja").changedMeanwhile,
+		);
+		expect(methods()).toEqual([]);
 	});
 
 	it("記録に失敗しても計画し直す", async () => {
@@ -238,9 +259,30 @@ describe("change_request の計画のやり直し", () => {
 		await expect(run).rejects.toThrow(ToolError);
 		await expect(run).rejects.toThrow("manual 以外のもの（#51）");
 		await expect(run).rejects.toThrow("新しいスレッドで依頼し直して");
+		await expect(postedRejection(run)).resolves.toContain(
+			"manual 以外のもの（#51）",
+		);
 		expect(fixture.methods()).toEqual(["getIssue", "listSubIssues"]);
 		expect(fixture.unlinked).toEqual([]);
 		expect(fixture.status()).toBe("filed");
+	});
+
+	it("起票済みから計画中に移せなければ、状態が変わったことをそのまま投稿する", async () => {
+		const fixture = filed([]);
+		const request = fixture.store.latestRequest();
+		if (request === null) {
+			throw new Error("no request");
+		}
+		const latestRequest = fixture.store.latestRequest.bind(fixture.store);
+		fixture.store.latestRequest = () => {
+			const read = latestRequest();
+			fixture.store.transition(request.id, "filed", "cancelled");
+			return read;
+		};
+		await expect(postedRejection(fixture.replan("やり直し"))).resolves.toBe(
+			requestWords("ja").changedMeanwhile,
+		);
+		expect(fixture.methods()).toEqual([]);
 	});
 
 	it("起票済みで親に issue-worker のラベルがあれば断り、GitHub に何も書かない", async () => {
@@ -263,10 +305,10 @@ describe("change_request の計画のやり直し", () => {
 		expect(fixture.status()).toBe("filed");
 	});
 
-	it("取り消し済みの依頼は計画し直さない", async () => {
+	it("取り消し済みの依頼は計画し直さず、理由をそのまま投稿する", async () => {
 		const { replan, methods } = setup("cancelled");
-		await expect(replan("やり直し")).rejects.toThrow(
-			"計画し直せる依頼がありません",
+		await expect(postedRejection(replan("やり直し"))).resolves.toBe(
+			requestWords("ja").nothingToReplan,
 		);
 		expect(methods()).toEqual([]);
 	});
@@ -392,8 +434,8 @@ describe("cancel_request", () => {
 		const fixture = setup("planning");
 		const input = { title: "CSV 出力", delegate_all: false };
 		await expect(
-			proposePlan(fixture).run(input, fixture.context()),
-		).rejects.toThrow("まだ計画中か回答待ち");
+			postedRejection(proposePlan(fixture).run(input, fixture.context())),
+		).resolves.toBe(requestWords("ja").unfinishedRequest);
 		await fixture.cancel.run({}, fixture.context());
 		const output = await proposePlan(fixture).run(input, fixture.context());
 		expect(output).toMatchObject({
@@ -411,16 +453,50 @@ describe("cancel_request", () => {
 		expect(fixture.status()).toBe("cancelled");
 	});
 
-	it("起票済みの依頼は断り、GitHub に何も書かない", async () => {
+	it("起票済みの依頼は断り、GitHub に何も書かず、理由をそのまま投稿する", async () => {
 		const { cancel, context, methods, status } = setup("filed");
-		await expect(cancel.run({}, context())).rejects.toThrow(
-			"起票済みの依頼は取り消せません",
+		await expect(postedRejection(cancel.run({}, context()))).resolves.toBe(
+			requestWords("ja").filedCannotCancel,
 		);
 		expect(methods()).toEqual([]);
 		expect(status()).toBe("filed");
 	});
 
-	it("親 Issue を閉じられなければ依頼をそのままにし、済んだ操作を返す", async () => {
+	it("依頼が無いか取り消し済みのスレッドでは、取り消せない理由をそのまま投稿する", async () => {
+		const empty = setup("planning");
+		const bare = cancelRequestTool({
+			store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
+			github: empty.github,
+			users: empty.users,
+			events: empty.metrics.eventLog,
+		});
+		await expect(
+			postedRejection(bare.run({}, empty.context())),
+		).resolves.toBe(requestWords("ja").nothingToCancel);
+		const cancelled = setup("cancelled");
+		await expect(
+			postedRejection(cancelled.cancel.run({}, cancelled.context())),
+		).resolves.toBe(requestWords("ja").nothingToCancel);
+		expect(cancelled.methods()).toEqual([]);
+	});
+
+	it("親 Issue を作っている途中の依頼は、待つよう理由をそのまま投稿する", async () => {
+		const run = threadDatabase();
+		const store = new ThreadStore(run, undefined, () => "ja");
+		store.openRequest({ repo, delegateAll: false, requestedBy: alice });
+		const fixture = setup("planning");
+		const cancel = cancelRequestTool({
+			store,
+			github: fixture.github,
+			users: fixture.users,
+			events: fixture.metrics.eventLog,
+		});
+		await expect(
+			postedRejection(cancel.run({}, fixture.context())),
+		).resolves.toBe(requestWords("ja").parentBeingCreated);
+	});
+
+	it("親 Issue を閉じられなければ依頼をそのままにし、済んだ操作をそのまま投稿する", async () => {
 		const { cancel, context, github, status, events } = setup("waiting");
 		github.closeIssue = async () => {
 			throw forbidden();
@@ -428,8 +504,25 @@ describe("cancel_request", () => {
 		const run = cancel.run({}, context());
 		await expect(run).rejects.toThrow("済んだ操作: planning を外した。");
 		await expect(run).rejects.toThrow("依頼は回答待ちのままです");
+		await expect(postedRejection(run)).resolves.toContain(forbidden().reason);
 		expect(status()).toBe("waiting");
 		expect(events).toEqual([]);
+	});
+
+	it("取り消す間に planner が子 Issue を起票していたら、そのことをそのまま投稿する", async () => {
+		const { cancel, context, store, github } = setup("waiting");
+		const request = store.latestRequest();
+		if (request === null) {
+			throw new Error("no request");
+		}
+		const closeIssue = github.closeIssue.bind(github);
+		github.closeIssue = async (input) => {
+			store.transition(request.id, "waiting", "filed");
+			await closeIssue(input);
+		};
+		await expect(postedRejection(cancel.run({}, context()))).resolves.toBe(
+			requestWords("ja").filedWhileCancelling(parentUrl),
+		);
 	});
 
 	it("取り消し済みの依頼をもう一度取り消しても、二重に記録しない", async () => {
@@ -542,11 +635,11 @@ describe("cancel_request", () => {
 		);
 	});
 
-	it("未登録の人の取り消しは受け付けない", async () => {
+	it("未登録の人の取り消しは受け付けず、理由をそのまま投稿する", async () => {
 		const { cancel, context, methods, status } = setup("planning");
-		await expect(cancel.run({}, context(mallory))).rejects.toThrow(
-			"GitHub との連携が要ります",
-		);
+		await expect(
+			postedRejection(cancel.run({}, context(mallory))),
+		).resolves.toMatch("GitHub との連携が要ります");
 		expect(methods()).toEqual([]);
 		expect(status()).toBe("planning");
 	});

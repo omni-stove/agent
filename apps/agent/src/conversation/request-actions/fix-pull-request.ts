@@ -118,7 +118,7 @@ export async function fixPullRequest(
 		return { name, pullUrl: pull.url };
 	} catch (error) {
 		if (error instanceof GitHubError) {
-			throw new ToolError(error.reason);
+			throw new ToolError(error.reason, { final: true });
 		}
 		throw error;
 	}

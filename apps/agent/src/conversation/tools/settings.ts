@@ -4,7 +4,7 @@ import { settingsWords, type ToolSettingScope } from "../../settings/messages";
 import type { SettingsStore } from "../../settings/store";
 import type { ConversationTool, UserRegistry } from "../../types";
 import type { AdminCheck } from "../../users/admins";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 import { TOOL_GROUPS } from "../tool-groups";
 
 /** What every settings tool returns to the model. */
@@ -71,7 +71,7 @@ export function setAccessTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: settingsWords(context.locale).accessSet(
@@ -153,7 +153,7 @@ export function setDisabledToolsTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply:

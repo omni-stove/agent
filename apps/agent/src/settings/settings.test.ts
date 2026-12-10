@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import {
 	setAccessTool,
 	setDisabledToolsTool,
@@ -185,35 +186,39 @@ describe("set_access", () => {
 		});
 	});
 
-	it.each<[string, ChatUser, Record<string, unknown>, RegExp]>([
+	it.each<[string, ChatUser, Record<string, unknown>, RegExp, boolean]>([
 		[
 			"任命された管理者",
 			bob,
 			{ allow_guests: true },
 			/ワークスペースの管理者か/,
+			true,
 		],
-		["未登録の人", mallory, { allow_guests: true }, /GitHub との連携/],
+		["未登録の人", mallory, { allow_guests: true }, /GitHub との連携/, true],
 		[
 			"Slack でロールを指定",
 			alice,
 			{ admin_roles: ["1"] },
 			/admin_roles は Slack では/,
+			false,
 		],
 		[
 			"Discord でゲストを指定",
 			dave,
 			{ allow_guests: true },
 			/allow_guests は Discord では/,
+			false,
 		],
 		[
 			"ロールでないもの",
 			dave,
 			{ admin_roles: ["@運営"] },
 			/"@運営" は Discord のロール ID/,
+			false,
 		],
-		["何も指定しない", alice, {}, /変える設定が指定されていません/],
-		["Teams", terry, { allow_guests: true }, /Teams には/],
-	])("%sは断り、何も変えない", async (_, user, input, reason) => {
+		["何も指定しない", alice, {}, /変える設定が指定されていません/, false],
+		["Teams", terry, { allow_guests: true }, /Teams には/, true],
+	])("%sは断り、何も変えない", async (_, user, input, reason, posted) => {
 		const { settings, users, root, context } = setup();
 		const run = setAccessTool({ users, root, settings }).run(
 			input,
@@ -221,6 +226,12 @@ describe("set_access", () => {
 		);
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(reason);
+		const asIs = await postedRejection(run);
+		if (posted) {
+			expect(asIs).toMatch(reason);
+		} else {
+			expect(asIs).toBeNull();
+		}
 		await expect(settings.access()).resolves.toEqual(DEFAULT_ACCESS);
 	});
 });
@@ -305,17 +316,24 @@ describe("set_disabled_tools", () => {
 			{ scope: "channel", follow_deployment: true, turn_off: ["web"] },
 			/一緒に指定できません/,
 		],
-		[
-			"もう従っている",
-			{ scope: "channel", follow_deployment: true },
-			/すでに全体の設定に従っています/,
-		],
-	])("%sは断る", async (_, input, reason) => {
+	])("%sは断り、理由はモデルに返す", async (_, input, reason) => {
 		const { set, settings, context } = tools();
 		const run = set.run(input as never, context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(reason);
+		await expect(postedRejection(run)).resolves.toBeNull();
 		await expect(settings.disabledTools()).resolves.toEqual({});
+	});
+
+	it("もう全体の設定に従っているチャンネルは、理由をそのまま投稿して断る", async () => {
+		const { set, context } = tools();
+		const run = set.run(
+			{ scope: "channel", follow_deployment: true },
+			context(alice),
+		);
+		await expect(postedRejection(run)).resolves.toBe(
+			settingsWords("ja").alreadyFollowing,
+		);
 	});
 
 	it("管理者でない人は変えられないが、設定を見ることはできる", async () => {
@@ -331,6 +349,7 @@ describe("set_disabled_tools", () => {
 			t.context(bob),
 		);
 		await expect(run).rejects.toThrow(/管理者/);
+		await expect(postedRejection(run)).resolves.toMatch(/管理者/);
 		const reply = settingsWords("ja").shown(
 			await toolSettingsView(t.settings, channel),
 			await t.settings.access(),

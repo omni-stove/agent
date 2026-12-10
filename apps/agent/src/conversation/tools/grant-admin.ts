@@ -4,7 +4,7 @@ import { grantAdmin, revokeAdmin } from "../../users/access";
 import type { AdminCheck, AdminRoster } from "../../users/admins";
 import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** The input of `grant_admin` and `revoke_admin`, as the model sends it. */
 export interface AdminChangeInput {
@@ -46,7 +46,7 @@ export function grantAdminTool(
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: userWords(context.locale).adminGranted(mention(user)),
@@ -75,7 +75,7 @@ export function revokeAdminTool(
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: userWords(context.locale).adminRevoked(mention(user)),

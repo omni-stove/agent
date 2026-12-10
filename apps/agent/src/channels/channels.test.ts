@@ -349,7 +349,7 @@ describe("bindChannelTo", () => {
 		expect(events()).toEqual([]);
 	});
 
-	it("repo として読めなければ断る", async () => {
+	it("repo として読めなければ、入力の書き方の誤りとして断る", async () => {
 		const { deps } = setup();
 		const result = await bindChannelTo(
 			deps,
@@ -360,6 +360,7 @@ describe("bindChannelTo", () => {
 			ok: false,
 			reason:
 				'"acme" は repo として読めませんでした。owner/name の形で指定してください',
+			input: true,
 		});
 	});
 

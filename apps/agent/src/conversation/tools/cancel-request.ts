@@ -57,18 +57,18 @@ export function cancelRequestTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const words = requestWords(context.locale);
 			const request = deps.store.latestRequest();
 			if (request === null || request.status === "cancelled") {
-				throw new ToolError(words.nothingToCancel);
+				throw new ToolError(words.nothingToCancel, { final: true });
 			}
 			if (request.status === "filed") {
-				throw new ToolError(words.filedCannotCancel);
+				throw new ToolError(words.filedCannotCancel, { final: true });
 			}
 			if (request.issueNumber === null) {
-				throw new ToolError(words.parentBeingCreated);
+				throw new ToolError(words.parentBeingCreated, { final: true });
 			}
 			const { repo } = request;
 			const status = request.status;
@@ -93,7 +93,7 @@ export function cancelRequestTool(deps: {
 				deps.store.transition(request.id, "planning", "cancelled") ||
 				deps.store.transition(request.id, "waiting", "cancelled");
 			if (!moved && deps.store.request(request.id)?.status !== "cancelled") {
-				throw new ToolError(words.filedWhileCancelling(url));
+				throw new ToolError(words.filedWhileCancelling(url), { final: true });
 			}
 			// A call that found the request already cancelled by another turn adds nothing to count.
 			if (moved) {

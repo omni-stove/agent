@@ -19,7 +19,7 @@ export const ISSUE_NUMBER_PROPERTY = {
  * @param issueNumber The tool's `issue_number` input as the model sent it.
  * @param locale The thread's language, which a refusal is written in.
  * @throws {ToolError} If the thread has no such request, `issueNumber` is not a positive integer, or the
- *   request is cancelled.
+ *   request is cancelled; `final` but for the number that is not one.
  */
 export function requestToActOn(
 	store: ThreadStore,
@@ -31,7 +31,7 @@ export function requestToActOn(
 	if (issueNumber === undefined || issueNumber === null) {
 		request = store.latestRequest();
 		if (request === null) {
-			throw new ToolError(words.noRequestYet);
+			throw new ToolError(words.noRequestYet, { final: true });
 		}
 	} else {
 		if (
@@ -43,11 +43,15 @@ export function requestToActOn(
 		}
 		request = store.requestForIssueNumber(issueNumber);
 		if (request === null) {
-			throw new ToolError(words.noRequestForIssue(issueNumber));
+			throw new ToolError(words.noRequestForIssue(issueNumber), {
+				final: true,
+			});
 		}
 	}
 	if (request.status === "cancelled") {
-		throw new ToolError(words.requestCancelled(requestName(request)));
+		throw new ToolError(words.requestCancelled(requestName(request)), {
+			final: true,
+		});
 	}
 	return request;
 }

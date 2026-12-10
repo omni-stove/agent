@@ -41,7 +41,7 @@ export function connectFreeeTool(deps: {
 			);
 			const words = freeeWords(context.locale);
 			if (url === null) {
-				throw new ToolError(words.notConfigured);
+				throw new ToolError(words.notConfigured, { final: true });
 			}
 			return { ephemeral: words.connectLink(url), reply: words.linkSent };
 		},

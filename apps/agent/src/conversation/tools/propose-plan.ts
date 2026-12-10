@@ -231,13 +231,13 @@ export function proposePlanTool(deps: {
 			}
 			const actor = await checkRegistered(deps.users, context.user, locale);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const latest = deps.store.latestRequest();
 			// Checked before the related requests are looked up, so that the model is not walked through weighing
 			// them for a request this thread cannot take.
 			if (latest?.status === "planning" || latest?.status === "waiting") {
-				throw new ToolError(words.unfinishedRequest);
+				throw new ToolError(words.unfinishedRequest, { final: true });
 			}
 			const urls = referenceUrls(input.reference_urls);
 			if (urls.length + fileNumbers.length > MAX_REFERENCES) {
@@ -292,7 +292,7 @@ export function proposePlanTool(deps: {
 				requestedBy: context.user,
 			});
 			if (opened === null) {
-				throw new ToolError(words.unfinishedRequest);
+				throw new ToolError(words.unfinishedRequest, { final: true });
 			}
 			let issue: IssueRef;
 			try {
@@ -339,7 +339,9 @@ export function proposePlanTool(deps: {
 				} catch (error) {
 					console.error("failed to start the planner on", issue.url, error);
 					deps.store.transition(opened.id, "planning", "cancelled");
-					throw new ToolError(words.plannerNotStarted(issue.url));
+					throw new ToolError(words.plannerNotStarted(issue.url), {
+						final: true,
+					});
 				}
 			}
 			try {
@@ -389,7 +391,7 @@ export function proposePlanTool(deps: {
  * followed, no material is given, and every followed request's work is settled on GitHub now.
  *
  * @throws {ToolError} Naming, in `words`' language, what stops it; a followed request that cannot be read stops
- *   it too.
+ *   it too. `final` for what the followed requests are on GitHub, which the input cannot change.
  */
 async function checkFollowUp(
 	deps: Pick<Parameters<typeof proposePlanTool>[0], "github" | "runs" | "repo">,
@@ -413,10 +415,10 @@ async function checkFollowUp(
 			followed = await describeRequest(deps, deps.repo, issueNumber);
 		} catch (error) {
 			console.error("failed to read the followed request", url, error);
-			throw new ToolError(words.followedUnreadable(url));
+			throw new ToolError(words.followedUnreadable(url), { final: true });
 		}
 		if (!workSettled(followed)) {
-			throw new ToolError(words.followedUnsettled(url));
+			throw new ToolError(words.followedUnsettled(url), { final: true });
 		}
 	}
 }

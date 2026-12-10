@@ -4,7 +4,7 @@ import type { ChatChannel } from "../../channels/resolver";
 import type { ChannelBindingStore } from "../../channels/store";
 import type { ConversationTool, RepoName, UserRegistry } from "../../types";
 import type { AdminCheck } from "../../users/admins";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** `unlink_channel` takes no input; the channel is the turn's. */
 export type UnlinkChannelInput = Record<string, never>;
@@ -46,7 +46,7 @@ export function unlinkChannelTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: channelWords(context.locale).unbound(outcome),

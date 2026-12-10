@@ -29,8 +29,8 @@ export class Steps {
 	}
 
 	/**
-	 * Builds the {@link ToolError} for `error`, thrown by a step: `heading`, what finished (or that nothing did),
-	 * why the step failed, and `next` (where the request is left and what to do).
+	 * Builds the `final` {@link ToolError} for `error`, thrown by a step: `heading`, what finished (or that nothing
+	 * did), why the step failed, and `next` (where the request is left and what to do).
 	 *
 	 * An error without a user-facing reason (a bug, D1 failing) is logged with `heading` and reported as an
 	 * internal error.
@@ -43,6 +43,8 @@ export class Steps {
 		const words = requestWords(this.#locale);
 		const done =
 			this.#done.length === 0 ? words.nothingDone : words.done(this.#done);
-		return new ToolError(words.stepsFailed(heading, done, message, next));
+		return new ToolError(words.stepsFailed(heading, done, message, next), {
+			final: true,
+		});
 	}
 }

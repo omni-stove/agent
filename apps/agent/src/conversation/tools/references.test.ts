@@ -11,6 +11,7 @@ import type { ChatUser, Env, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
+import { postedRejection } from "../posted-error.test-helper";
 import { fetchReferenceTool } from "./fetch-reference";
 import { removeReferenceTool } from "./remove-reference";
 
@@ -127,6 +128,7 @@ describe("remove_reference", () => {
 		await expect(removing).rejects.toThrow(
 			"https://z.example はこの依頼の判断材料に登録されていないため外せません",
 		);
+		await expect(postedRejection(removing)).resolves.toBeNull();
 		expect(rows()).toHaveLength(1);
 	});
 
@@ -149,12 +151,22 @@ describe("remove_reference", () => {
 
 		const empty = remove.run({ url: "  " }, context());
 		await expect(empty).rejects.toThrow("外す資料のリンクが空です");
+		await expect(postedRejection(empty)).resolves.toBeNull();
 		const unregistered = remove.run(
 			{ url: "https://a.example/1" },
 			context(mallory),
 		);
-		await expect(unregistered).rejects.toThrow(NOT_REGISTERED_REASON);
+		await expect(postedRejection(unregistered)).resolves.toBe(
+			NOT_REGISTERED_REASON,
+		);
 		expect(rows()).toHaveLength(1);
+	});
+
+	it("未登録のユーザーの資料の追加は、理由をそのまま投稿して断る", async () => {
+		const { fetch, context, rows } = setup();
+		const adding = fetch.run({ url: "https://a.example/1" }, context(mallory));
+		await expect(postedRejection(adding)).resolves.toBe(NOT_REGISTERED_REASON);
+		expect(rows()).toEqual([]);
 	});
 });
 

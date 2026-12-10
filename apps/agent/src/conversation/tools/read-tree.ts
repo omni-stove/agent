@@ -77,11 +77,13 @@ export function readTreeTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const request = deps.store.latestRequestWithIssue();
 			if (request === null || request.issueNumber === null) {
-				throw new ToolError(requestWords(context.locale).noFiledRequest);
+				throw new ToolError(requestWords(context.locale).noFiledRequest, {
+					final: true,
+				});
 			}
 			const { issueNumber } = request;
 			const [tree, references] = await Promise.all([

@@ -3,11 +3,13 @@ import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { ThreadStore } from "../../questions/store";
 import {
 	fakeGitHubOperations,
+	forbidden,
 	insertRequest,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { RepoName } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { requestWords } from "../tools/request-messages";
 import { checkRetry, RETRY_HEADING, retry } from "./retry";
 
@@ -153,8 +155,24 @@ describe("retry", () => {
 			locale: "ja",
 		}).catch((e) => e);
 		expect(error).toBeInstanceOf(ToolError);
-		expect(error.message).toBe(words.retryManual("#50"));
+		expect(postedReason(error)).toBe(words.retryManual("#50"));
 		expect(writes()).toEqual([]);
+		expect(events).toEqual([]);
+	});
+
+	it("GitHub に断られたら、どこまで済んだかをそのまま投稿する", async () => {
+		const { deps, failComment, writes, events } = setup();
+		failComment.push(forbidden());
+		const error = await retry(deps, {
+			issueNumber: 50,
+			instruction: "テストも足す",
+			login: "alice-gh",
+			threadId,
+			locale: "ja",
+		}).catch((e) => e);
+		expect(error).toBeInstanceOf(ToolError);
+		expect(postedReason(error)).toContain(forbidden().reason);
+		expect(writes().map((call) => call.method)).toEqual(["commentOnIssue"]);
 		expect(events).toEqual([]);
 	});
 });

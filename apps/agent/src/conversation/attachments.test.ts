@@ -3,6 +3,7 @@ import { ThreadFileError } from "../chat/files";
 import type { ThreadFile } from "../types";
 import { attachmentSnapshot, readAttachments } from "./attachments";
 import { ToolError } from "./errors";
+import { postedRejection } from "./posted-error.test-helper";
 import type { ThreadFileDownloader } from "./tools/create-freee-expense";
 
 const MB = 1024 * 1024;
@@ -232,6 +233,20 @@ describe("attachmentSnapshot", () => {
 		await expect(
 			attachmentSnapshot(files, [file("a.png")], 1, "ja"),
 		).rejects.toBeInstanceOf(ToolError);
+	});
+
+	it("ファイルが無いこととダウンロードの失敗は理由をそのまま投稿し、無い番号はモデルに返す", async () => {
+		const { files } = downloader({});
+
+		await expect(
+			postedRejection(attachmentSnapshot(files, [], 1, "ja")),
+		).resolves.toMatch(/^この投稿にはファイルが付いていません/);
+		await expect(
+			postedRejection(attachmentSnapshot(files, [file("a.png")], 1, "ja")),
+		).resolves.toBe("「a.png」を Slack から読めませんでした");
+		await expect(
+			postedRejection(attachmentSnapshot(files, [file("a.png")], 2, "ja")),
+		).resolves.toBeNull();
 	});
 
 	it("英語のスレッドでは理由を英語で返し、件数で単数と複数を分ける", async () => {

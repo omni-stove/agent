@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import { connectFreeeTool } from "../conversation/tools/connect-freee";
 import { fakeD1 } from "../d1.test-helper";
 import {
@@ -653,7 +654,9 @@ describe("connect_freee", () => {
 		const tool = connectFreeeTool({ origin: ORIGIN });
 		const failure = tool.run({}, context(alice));
 		await expect(failure).rejects.toThrow(ToolError);
-		await expect(failure).rejects.toThrow("まだ設定されていません");
+		await expect(postedRejection(failure)).resolves.toMatch(
+			"まだ設定されていません",
+		);
 	});
 
 	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {
