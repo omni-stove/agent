@@ -470,9 +470,9 @@ describe("cancel_request", () => {
 			users: empty.users,
 			events: empty.metrics.eventLog,
 		});
-		await expect(
-			postedRejection(bare.run({}, empty.context())),
-		).resolves.toBe(requestWords("ja").nothingToCancel);
+		await expect(postedRejection(bare.run({}, empty.context()))).resolves.toBe(
+			requestWords("ja").nothingToCancel,
+		);
 		const cancelled = setup("cancelled");
 		await expect(
 			postedRejection(cancelled.cancel.run({}, cancelled.context())),
