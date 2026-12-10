@@ -198,7 +198,11 @@ describe("amendIssue", () => {
 		});
 		expect(issues.get(`${repo}#136`)?.body).toContain("- 依頼者: alice-gh");
 		expect(
-			requestWords("en").amended(result.name, result.issueUrl, result.ranBefore),
+			requestWords("en").amended(
+				result.name,
+				result.issueUrl,
+				result.ranBefore,
+			),
 		).toBe(
 			`Added the correction to the body of ${repo}#136: ${issueUrl}\nTo run the worker again, ask for a retry in that request's thread`,
 		);

@@ -339,10 +339,7 @@ describe("change_request の worker のやり直し", () => {
 		});
 		active.length = 0;
 		openPulls.set(`${REPO}#43`, [{ repo: REPO, number: 50 }]);
-		const output = await retry(
-			43,
-			"  権限を直したので、もう一度読み直して  ",
-		);
+		const output = await retry(43, "  権限を直したので、もう一度読み直して  ");
 		const body = [
 			RETRY_HEADING,
 			"",
