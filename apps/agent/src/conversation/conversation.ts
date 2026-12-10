@@ -1388,9 +1388,7 @@ function replyAfterTools(
 	if (ran.length === 0 && posted.length === 0) {
 		return fallback;
 	}
-	const replies = calls.flatMap((call) =>
-		failed.includes(call) ? [] : (replyOf(call) ?? []),
-	);
+	const replies = uniquePosted(calls, (call) => failed.includes(call));
 	const notes =
 		done.length === 0
 			? [fallback]
@@ -1438,8 +1436,9 @@ function turnText(
 	calls: readonly ToolCallRecord[],
 	answered: WeakSet<ToolCallRecord>,
 ): string | null {
-	const replies = calls.flatMap((call) =>
-		call.repeated === true ? [] : (replyOf(call) ?? []),
+	const replies = uniquePosted(
+		calls.filter((call) => call.repeated !== true),
+		() => false,
 	);
 	const byTools = calls.length > 0 && calls.every((call) => answered.has(call));
 	const parts =
@@ -1459,6 +1458,30 @@ function replyOf(call: ToolCallRecord): string | null {
 	return typeof output?.reply === "string" && output.reply.trim() !== ""
 		? output.reply
 		: null;
+}
+
+/**
+ * Collects {@link replyOf} of each call in order, skipping calls for which `skip` is true. A posted reason that an
+ * earlier call already contributed is dropped, since a final error repeats verbatim when the input changes.
+ */
+function uniquePosted(
+	calls: readonly ToolCallRecord[],
+	skip: (call: ToolCallRecord) => boolean,
+): string[] {
+	const seen = new Set<string>();
+	return calls.flatMap((call) => {
+		const reply = skip(call) ? null : replyOf(call);
+		if (reply === null) {
+			return [];
+		}
+		if (call.error !== null) {
+			if (seen.has(reply)) {
+				return [];
+			}
+			seen.add(reply);
+		}
+		return [reply];
+	});
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {
