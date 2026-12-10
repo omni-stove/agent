@@ -54,8 +54,8 @@ export function fileIssueTool(deps: {
 		name: "file_issue",
 		description: [
 			"File the thread's discussion as a GitHub issue in the channel's repo, without planning or implementing it.",
-			"Use it only when the user explicitly asks not to plan or build it (\"計画はしないで Issue だけ作って\", \"just file it, don't plan it\").",
-			"An ordinary ask to file an issue (\"Issue にしといて\", \"file this as an issue\") goes to propose_plan.",
+			'Use it only when the user explicitly asks not to plan or build it ("計画はしないで Issue だけ作って", "just file it, don\'t plan it").',
+			'An ordinary ask to file an issue ("Issue にしといて", "file this as an issue") goes to propose_plan.',
 		].join(" "),
 		strict: true,
 		inputSchema: {
