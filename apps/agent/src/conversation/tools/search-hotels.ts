@@ -171,7 +171,7 @@ export function searchHotelsTool(deps: {
 			const words = searchHotelsWords(context.locale);
 			const travel = deps.travel;
 			if (travel === null) {
-				throw new ToolError(words.notConfigured);
+				throw new ToolError(words.notConfigured, { final: true });
 			}
 			const checkin = requireDate(input.checkin_date, "checkin", words);
 			const checkout = requireDate(input.checkout_date, "checkout", words);
@@ -234,16 +234,16 @@ async function call<T>(run: () => Promise<T>, words: Words): Promise<T> {
 		}
 		switch (error.kind) {
 			case "rate_limited":
-				throw new ToolError(words.rateLimited);
+				throw new ToolError(words.rateLimited, { final: true });
 			case "unauthorized":
-				throw new ToolError(words.unauthorized);
+				throw new ToolError(words.unauthorized, { final: true });
 			case "bad_request":
 				throw new ToolError(words.badRequest(error.description));
 			case "unavailable":
 			case "unreachable":
 			case "invalid_response":
 				console.error("searching Rakuten Travel failed", error);
-				throw new ToolError(words.unavailable);
+				throw new ToolError(words.unavailable, { final: true });
 		}
 	}
 }

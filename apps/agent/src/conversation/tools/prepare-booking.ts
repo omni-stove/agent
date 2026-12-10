@@ -182,7 +182,7 @@ export function prepareBookingTool(deps: {
 				result = await deps.errand.prepareBooking(details, locale);
 			} catch (error) {
 				console.error(`preparing a booking at ${storeUrl} failed`, error);
-				throw new ToolError(words.prepareUnreachable);
+				throw new ToolError(words.prepareUnreachable, { final: true });
 			}
 			switch (result.kind) {
 				case "ok": {
@@ -243,7 +243,9 @@ export function prepareBookingTool(deps: {
 					};
 				}
 				case "failed":
-					throw new ToolError(words.prepareFailed(result.reason));
+					throw new ToolError(words.prepareFailed(result.reason), {
+						final: true,
+					});
 			}
 		},
 	};

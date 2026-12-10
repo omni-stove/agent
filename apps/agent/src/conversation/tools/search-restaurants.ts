@@ -120,7 +120,7 @@ export function searchRestaurantsTool(deps: {
 			const words = searchRestaurantsWords(context.locale);
 			const gourmet = deps.gourmet;
 			if (gourmet === null) {
-				throw new ToolError(words.notConfigured);
+				throw new ToolError(words.notConfigured, { final: true });
 			}
 			const keyword =
 				typeof input.keyword === "string" ? input.keyword.trim() : "";
@@ -159,14 +159,14 @@ function toolError(error: unknown, words: Words): unknown {
 	}
 	switch (error.kind) {
 		case "unauthorized":
-			return new ToolError(words.unauthorized);
+			return new ToolError(words.unauthorized, { final: true });
 		case "bad_request":
 			return new ToolError(words.badRequest(error.description));
 		case "unavailable":
 		case "unreachable":
 		case "invalid_response":
 			console.error("searching Hot Pepper Gourmet failed", error);
-			return new ToolError(words.unavailable);
+			return new ToolError(words.unavailable, { final: true });
 	}
 }
 
