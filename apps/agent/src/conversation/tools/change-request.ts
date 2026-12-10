@@ -50,8 +50,8 @@ export interface ChangeRequestInput {
 /** Which step `change_request` handed the change to. */
 export type ChangeRequestAction =
 	| "answer_decision"
-	| "fix_pull_request"
-	| "replan"
+	| "fix_pull"
+	| "plan_again"
 	| "amend"
 	| "retry";
 
@@ -111,8 +111,8 @@ interface Done {
  * Builds the conversation tool `change_request`, which changes or redoes what the agent is doing for a request:
  * the model names the issue or PR (or none, for this thread's request) and what to change, and the step is
  * chosen from where the target stands (`changeRequest`): the answer to a stuck PR's decision, a PR fix, a
- * re-plan, a correction of an issue the worker has not started on, or the worker run again. It replaces
- * `replan`, `amend_issue`, `retry` and `fix_pull_request`. Only registered users may call it.
+ * re-plan, a correction of an issue the worker has not started on, or the worker run again. Only registered users
+ * may call it.
  *
  * An instruction left `null` does the step again as it was: the stuck PR's 「修正をやり直す」, the PR fixed for
  * its conflicts, CI and review comments, the request planned again with nothing changed, the worker run again;
@@ -208,12 +208,12 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 				},
 			);
 			return {
-				action: "fix_pull_request",
+				action: "fix_pull",
 				reply: pullsWords(locale).fixStarted(result.name, result.pullUrl),
 				url: result.pullUrl,
 			};
 		},
-		async replan() {
+		async planAgain() {
 			const result = await replan(deps, {
 				note: instruction ?? REPLAN_WITHOUT_INSTRUCTION,
 				login,
@@ -221,7 +221,7 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 				locale,
 			});
 			return {
-				action: "replan",
+				action: "plan_again",
 				reply: requestWords(locale).replanning(
 					result.issueUrl,
 					result.withdrawnIssues,

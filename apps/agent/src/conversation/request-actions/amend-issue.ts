@@ -56,9 +56,9 @@ const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /**
  * Tells, without writing anything, whether a correction can be appended to the issue now (see
  * {@link amendIssue}). It is refused when the repo is unknown or not a repo name, the number is not an issue
- * number, or the issue is a parent issue (that is `replan`), was not filed by the agent, is closed, has a planner
- * or issue-worker run in flight, or has an open pull request that will close it (the worker already did the work;
- * that is `retry`).
+ * number, or the issue is a parent issue (planned again instead), was not filed by the agent, is closed, has a
+ * planner or issue-worker run in flight, or has an open pull request that will close it (the worker already did the
+ * work; the PR is changed instead).
  *
  * @returns The issue and the request link, or the reason it is refused in `target.locale`.
  * @throws The `GitHubError` of reading the issue or its pull requests, as is.

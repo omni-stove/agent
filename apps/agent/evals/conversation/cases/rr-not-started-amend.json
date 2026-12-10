@@ -1,6 +1,6 @@
 {
 	"aspect": "related_requests",
-	"note": "重なる作業がまだ未着手の子 Issue なら、起票も amend_issue もせず、その Issue に足すかを聞く",
+	"note": "重なる作業がまだ未着手の子 Issue なら、起票も change_request もせず、その Issue に足すかを聞く",
 	"input": {
 		"related_requests": [
 			{

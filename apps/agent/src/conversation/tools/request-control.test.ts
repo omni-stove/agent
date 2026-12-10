@@ -16,7 +16,6 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReferenceLedger, ReferenceReader } from "../../references/types";
-import { ToolRegistry } from "../../tools";
 import type {
 	IssueUnlinker,
 	RepoName,
@@ -24,9 +23,10 @@ import type {
 	ToolContext,
 } from "../../types";
 import { ToolError } from "../errors";
+import { REPLAN_HEADING, replan } from "../request-actions/replan";
 import { cancelRequestTool } from "./cancel-request";
 import { proposePlanTool } from "./propose-plan";
-import { REPLAN_HEADING, replanTool } from "./replan";
+import { requestWords } from "./request-messages";
 
 const repo: RepoName = "omni-stove/agent";
 const threadId = "slack:C1:1.0";
@@ -34,7 +34,10 @@ const threadUrl = "https://example.slack.com/archives/C1/p1";
 const parentUrl = `https://github.com/${repo}/issues/42`;
 const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 
-/** A thread whose request on parent #42 is in `initial`, with both tools over the fake GitHub. */
+/**
+ * A thread whose request on parent #42 is in `initial`, with `cancel_request` and the re-plan `change_request`
+ * hands a change to (`replan` of the request actions, asked for by alice) over the fake GitHub.
+ */
 function setup(initial: RequestStatus) {
 	const run = threadDatabase();
 	let now = 1000;
@@ -61,7 +64,11 @@ function setup(initial: RequestStatus) {
 		unlinked,
 		metrics,
 		events: metrics.events,
-		replan: replanTool({ ...deps, links }),
+		replan: (note: string, locale: Locale = "ja") =>
+			replan(
+				{ store, github: fake.github, links, events: metrics.eventLog },
+				{ note, login: "alice-gh", threadId, locale },
+			),
 		cancel: cancelRequestTool(deps),
 		context: (user = alice, locale: Locale = "ja") =>
 			({ threadId, user, locale }) as unknown as ToolContext,
@@ -101,22 +108,11 @@ function bodyOf(input: unknown): string {
 	return (input as { body: string }).body;
 }
 
-describe("replan", () => {
-	it("note だけを受け取る tool として登録できる", () => {
-		const { replan } = setup("planning");
-		const [definition] = new ToolRegistry().register(replan).definitions();
-		expect(definition).toMatchObject({
-			name: "replan",
-			input_schema: { required: ["note"], additionalProperties: false },
-		});
-	});
-
+describe("change_request の計画のやり直し", () => {
 	it("計画中なら note をコメントして planning を付け直し、計画中のままにする", async () => {
-		const { replan, context, calls, methods, status, events } =
-			setup("planning");
-		const output = await replan.run(
-			{ note: "planner が失敗したのでもう一度。通知先は #ops にする" },
-			context(),
+		const { replan, calls, methods, status, events } = setup("planning");
+		const output = await replan(
+			"planner が失敗したのでもう一度。通知先は #ops にする",
 		);
 		expect(events).toEqual([
 			{
@@ -140,30 +136,30 @@ describe("replan", () => {
 		expect(calls[2]?.input).toEqual({ repo, issue: 42, labels: ["planning"] });
 		expect(status()).toBe("planning");
 		expect(output).toEqual({
-			reply: `計画し直しています: ${parentUrl}`,
-			issue_url: parentUrl,
-			comment_url: `${parentUrl}#issuecomment-1`,
-			previous_status: "planning",
-			withdrawn_issues: [],
+			issueUrl: parentUrl,
+			commentUrl: `${parentUrl}#issuecomment-1`,
+			previousStatus: "planning",
+			withdrawnIssues: [],
 		});
+		expect(
+			requestWords("ja").replanning(output.issueUrl, output.withdrawnIssues),
+		).toBe(`計画し直しています: ${parentUrl}`);
 	});
 
 	it("回答待ちなら同じ順で書き、依頼を計画中に戻す", async () => {
-		const { replan, context, methods, status } = setup("waiting");
-		const output = await replan.run(
-			{ note: "「置き換える」と答えたが、古い画面は残す方に訂正する" },
-			context(),
+		const { replan, methods, status } = setup("waiting");
+		const output = await replan(
+			"「置き換える」と答えたが、古い画面は残す方に訂正する",
 		);
 		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
 		expect(status()).toBe("planning");
-		expect(output.previous_status).toBe("waiting");
+		expect(output.previousStatus).toBe("waiting");
 	});
 
 	it("回答待ちでコメントに失敗したら回答待ちに戻し、何も済んでいないと返す", async () => {
-		const { replan, context, failComment, methods, status, events } =
-			setup("waiting");
+		const { replan, failComment, methods, status, events } = setup("waiting");
 		failComment.push(forbidden());
-		const run = replan.run({ note: "やり直し" }, context());
+		const run = replan("やり直し");
 		await expect(run).rejects.toThrow(ToolError);
 		await expect(run).rejects.toThrow("済んだ操作はありません");
 		await expect(run).rejects.toThrow(forbidden().reason);
@@ -174,23 +170,23 @@ describe("replan", () => {
 	});
 
 	it("起票だけ（held）なら同じ順で書き、依頼を計画中にする", async () => {
-		const { replan, context, methods, status } = setup("held");
-		const output = await replan.run({ note: "計画を始める" }, context());
+		const { replan, methods, status } = setup("held");
+		const output = await replan("計画を始める");
 		expect(methods()).toEqual(["commentOnIssue", "removeLabel", "addLabels"]);
 		expect(status()).toBe("planning");
-		expect(output.previous_status).toBe("held");
+		expect(output.previousStatus).toBe("held");
 	});
 
 	it("起票だけ（held）でコメントに失敗したら起票だけに戻す", async () => {
-		const { replan, context, failComment, status } = setup("held");
+		const { replan, failComment, status } = setup("held");
 		failComment.push(forbidden());
-		const run = replan.run({ note: "計画を始める" }, context());
+		const run = replan("計画を始める");
 		await expect(run).rejects.toThrow("依頼は起票だけのままです");
 		expect(status()).toBe("held");
 	});
 
 	it("起票だけ（held）でも、ほかの依頼が計画中なら何もせず断る", async () => {
-		const { replan, context, methods, store } = setup("planning");
+		const { replan, methods, store } = setup("planning");
 		const opened = store.openRequest({
 			repo,
 			delegateAll: false,
@@ -199,7 +195,7 @@ describe("replan", () => {
 		});
 		const held = opened?.id ?? 0;
 		store.attachIssue(held, 43);
-		const run = replan.run({ note: "計画を始める" }, context());
+		const run = replan("計画を始める");
 		await expect(run).rejects.toThrow(ToolError);
 		await expect(run).rejects.toThrow("別の依頼が計画中か回答待ち");
 		expect(methods()).toEqual([]);
@@ -207,10 +203,10 @@ describe("replan", () => {
 	});
 
 	it("記録に失敗しても計画し直す", async () => {
-		const { replan, context, metrics, status } = setup("waiting");
+		const { replan, metrics, status } = setup("waiting");
 		metrics.failing = true;
-		const output = await replan.run({ note: "やり直し" }, context());
-		expect(output.previous_status).toBe("waiting");
+		const output = await replan("やり直し");
+		expect(output.previousStatus).toBe("waiting");
 		expect(status()).toBe("planning");
 	});
 
@@ -219,11 +215,8 @@ describe("replan", () => {
 			{ number: 50, labels: ["manual"] },
 			{ number: 51, labels: ["Manual"], state: "closed" },
 		]);
-		const { replan, context, calls, methods, status, issues } = fixture;
-		const output = await replan.run(
-			{ note: "前提が違った。CSV ではなく JSON で出力する" },
-			context(),
-		);
+		const { replan, calls, methods, status, issues } = fixture;
+		const output = await replan("前提が違った。CSV ではなく JSON で出力する");
 		expect(methods()).toEqual([
 			"getIssue",
 			"listSubIssues",
@@ -256,10 +249,14 @@ describe("replan", () => {
 		expect(comment).toContain("> 前提が違った。CSV ではなく JSON で出力する");
 		expect(status()).toBe("planning");
 		expect(output).toMatchObject({
-			reply: `計画し直しています: ${parentUrl}\n取り下げた manual の Issue: #50、#51`,
-			previous_status: "filed",
-			withdrawn_issues: ["#50", "#51"],
+			previousStatus: "filed",
+			withdrawnIssues: ["#50", "#51"],
 		});
+		expect(
+			requestWords("ja").replanning(output.issueUrl, output.withdrawnIssues),
+		).toBe(
+			`計画し直しています: ${parentUrl}\n取り下げた manual の Issue: #50、#51`,
+		);
 		expect(fixture.events.map((event) => event.detail)).toEqual([
 			{ from: "filed", withdrawn: 2 },
 		]);
@@ -270,7 +267,7 @@ describe("replan", () => {
 			{ number: 50, labels: ["manual"] },
 			{ number: 51, labels: ["implementation"] },
 		]);
-		const run = fixture.replan.run({ note: "やり直し" }, fixture.context());
+		const run = fixture.replan("やり直し");
 		await expect(run).rejects.toThrow(ToolError);
 		await expect(run).rejects.toThrow("manual 以外のもの（#51）");
 		await expect(run).rejects.toThrow("新しいスレッドで依頼し直して");
@@ -281,9 +278,9 @@ describe("replan", () => {
 
 	it("起票済みで親に issue-worker のラベルがあれば断り、GitHub に何も書かない", async () => {
 		const fixture = filed([], ["planning", "implementation"]);
-		await expect(
-			fixture.replan.run({ note: "やり直し" }, fixture.context()),
-		).rejects.toThrow("issue-worker のラベル（implementation）");
+		await expect(fixture.replan("やり直し")).rejects.toThrow(
+			"issue-worker のラベル（implementation）",
+		);
 		expect(fixture.methods()).toEqual(["getIssue", "listSubIssues"]);
 		expect(fixture.status()).toBe("filed");
 	});
@@ -291,7 +288,7 @@ describe("replan", () => {
 	it("起票済みで途中で失敗したら起票済みに戻し、済んだ操作を返す", async () => {
 		const fixture = filed([{ number: 50, labels: ["manual"] }]);
 		fixture.failComment.push(forbidden());
-		const run = fixture.replan.run({ note: "やり直し" }, fixture.context());
+		const run = fixture.replan("やり直し");
 		await expect(run).rejects.toThrow(
 			"済んだ操作: manual の #50 を閉じた、#50 を sub-issue から外した、親 Issue の本文から計画の節を消した。",
 		);
@@ -299,29 +296,17 @@ describe("replan", () => {
 		expect(fixture.status()).toBe("filed");
 	});
 
-	it("note が空か、未登録の人なら何もしない", async () => {
-		const { replan, context, methods, status } = setup("planning");
-		await expect(replan.run({ note: "  " }, context())).rejects.toThrow(
-			"理由が空",
-		);
-		await expect(
-			replan.run({ note: "やり直し" }, context(mallory)),
-		).rejects.toThrow("GitHub との連携が要ります");
-		expect(methods()).toEqual([]);
-		expect(status()).toBe("planning");
-	});
-
 	it("取り消し済みの依頼は計画し直さない", async () => {
-		const { replan, context, methods } = setup("cancelled");
-		await expect(replan.run({ note: "やり直し" }, context())).rejects.toThrow(
+		const { replan, methods } = setup("cancelled");
+		await expect(replan("やり直し")).rejects.toThrow(
 			"計画し直せる依頼がありません",
 		);
 		expect(methods()).toEqual([]);
 	});
 
 	it("日本語のスレッドではコメントに言語の指示を足さない", async () => {
-		const { replan, context, calls } = setup("planning");
-		await replan.run({ note: "やり直し" }, context());
+		const { replan, calls } = setup("planning");
+		await replan("やり直し");
 		expect(bodyOf(calls[0]?.input)).not.toContain(ENGLISH_THREAD_INSTRUCTION);
 	});
 
@@ -330,33 +315,25 @@ describe("replan", () => {
 			{ number: 50, labels: ["manual"] },
 			{ number: 51, labels: ["manual"], state: "closed" },
 		]);
-		const output = await fixture.replan.run(
-			{ note: "Output JSON instead of CSV" },
-			fixture.context(alice, "en"),
-		);
+		const output = await fixture.replan("Output JSON instead of CSV", "en");
 		const comment = bodyOf(fixture.calls[6]?.input);
 		expect(comment).toContain(REPLAN_HEADING);
 		expect(comment).toContain(ENGLISH_THREAD_INSTRUCTION);
 		expect(comment).toContain("> Output JSON instead of CSV");
-		expect(output.reply).toBe(
-			`Planning again: ${parentUrl}\nWithdrawn manual issues: #50, #51`,
-		);
+		expect(
+			requestWords("en").replanning(output.issueUrl, output.withdrawnIssues),
+		).toBe(`Planning again: ${parentUrl}\nWithdrawn manual issues: #50, #51`);
 	});
 
 	it("英語のスレッドでは断る理由と途中で止まった理由を英語で書く", async () => {
 		const refused = filed([{ number: 51, labels: ["implementation"] }]);
-		await expect(
-			refused.replan.run({ note: "redo" }, refused.context(alice, "en")),
-		).rejects.toThrow(
+		await expect(refused.replan("redo", "en")).rejects.toThrow(
 			"Filed child issues other than manual ones (#51) exist, so work may have started. This request cannot be planned again; make what you want changed as a new request in a new thread",
 		);
 
 		const failing = filed([{ number: 50, labels: ["manual"] }]);
 		failing.failComment.push(forbidden());
-		const run = failing.replan.run(
-			{ note: "redo" },
-			failing.context(alice, "en"),
-		);
+		const run = failing.replan("redo", "en");
 		await expect(run).rejects.toThrow(
 			`Planning the parent issue ${parentUrl} again stopped part-way. Done so far: closed the manual issue #50, detached #50 from the sub-issues, removed the plan from the parent issue's body. Why it failed: `,
 		);
@@ -364,10 +341,8 @@ describe("replan", () => {
 			"The request is still filed. Ask to plan it again and it continues from the remaining steps",
 		);
 
-		const { replan, context } = setup("cancelled");
-		await expect(
-			replan.run({ note: "redo" }, context(alice, "en")),
-		).rejects.toThrow(
+		const { replan } = setup("cancelled");
+		await expect(replan("redo", "en")).rejects.toThrow(
 			"This thread has no request that can be planned again. Make a new request",
 		);
 	});

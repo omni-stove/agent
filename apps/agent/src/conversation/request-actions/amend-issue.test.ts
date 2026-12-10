@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { fakeGitHubOperations } from "../../questions/thread.test-helper";
-import type { IssueKind, IssueThreadLink, RepoName } from "../../types";
+import type {
+	IssueKind,
+	IssueThreadLink,
+	RepoName,
+	RunRecord,
+} from "../../types";
 import { ToolError } from "../errors";
 import { requestWords } from "../tools/request-messages";
 import {
@@ -11,11 +16,17 @@ import {
 } from "./amend-issue";
 
 const repo: RepoName = "omni-stove/stock-signals";
+const issueUrl = `https://github.com/${repo}/issues/136`;
 const words = requestWords("ja");
 
-/** #136, filed as `kind` of parent #132, open with `labels` unless `closed`. */
+/** #136, filed as `kind` of parent #132, open with `labels` unless `closed`, with the runs in `active` on it. */
 function setup(
-	input: { kind?: IssueKind; closed?: boolean; labels?: string[] } = {},
+	input: {
+		kind?: IssueKind;
+		closed?: boolean;
+		labels?: string[];
+		active?: RunRecord[];
+	} = {},
 ) {
 	const fake = fakeGitHubOperations();
 	fake.issues.set(`${repo}#136`, {
@@ -38,7 +49,7 @@ function setup(
 				return query.issueNumber === 136 ? link : null;
 			},
 		},
-		runs: { activeOn: async () => [] },
+		runs: { activeOn: async () => input.active ?? [] },
 		repo,
 	};
 	const writes = () =>
@@ -88,6 +99,59 @@ describe("checkAmend", () => {
 		expect(checked).toMatchObject({ ok: true, name: `${repo}#136` });
 		expect(writes()).toEqual([]);
 	});
+
+	it("run が動いている Issue は断る", async () => {
+		const { deps } = setup({
+			kind: "child",
+			labels: ["implementation"],
+			active: [
+				{
+					repo,
+					issueNumber: 136,
+					workflow: "issue-worker",
+					status: "running",
+					runId: "7",
+				} as RunRecord,
+			],
+		});
+		const checked = await checkAmend(deps, {
+			repo,
+			issueNumber: 136,
+			locale: "ja",
+		});
+		expect(checked.ok).toBe(false);
+		expect(checked.ok ? "" : checked.reason).toContain("issue-worker");
+	});
+
+	it("worker の PR が開いている Issue は、やり直しへ回す", async () => {
+		const { deps, openPulls } = setup({
+			kind: "child",
+			labels: ["implementation"],
+		});
+		openPulls.set(`${repo}#136`, [{ repo, number: 140 }]);
+		const checked = await checkAmend(deps, {
+			repo,
+			issueNumber: 136,
+			locale: "ja",
+		});
+		expect(checked.ok ? "" : checked.reason).toContain("#140");
+		expect(
+			await checkAmend(deps, { repo, issueNumber: 136, locale: "en" }),
+		).toEqual({
+			ok: false,
+			reason: `The worker has already opened a PR (#140) for ${repo}#136. To change it, ask for a retry with an instruction in that request's thread`,
+		});
+	});
+
+	it("英語のスレッドでは断る理由を英語で書く", async () => {
+		const { deps } = setup();
+		expect(
+			await checkAmend(deps, { repo, issueNumber: 999, locale: "en" }),
+		).toEqual({
+			ok: false,
+			reason: `${repo}#999 was not filed by the agent, so it cannot be corrected`,
+		});
+	});
 });
 
 describe("amendIssue", () => {
@@ -109,8 +173,39 @@ describe("amendIssue", () => {
 			ranBefore: true,
 		});
 		const body = issues.get(`${repo}#136`)?.body ?? "";
+		expect(body.startsWith("## やること")).toBe(true);
 		expect(body).toContain(`\n\n${AMEND_HEADING}\n`);
 		expect(body).toContain("- 依頼者: alice-gh");
+		expect(words.amended(result.name, result.issueUrl, false)).toBe(
+			`${repo}#136 の本文に訂正を追記しました: ${issueUrl}`,
+		);
+		expect(words.amended(result.name, result.issueUrl, true)).toContain(
+			"やり直しを頼んでください",
+		);
+	});
+
+	it("英語のスレッドでも本文に足す節は日本語のまま", async () => {
+		const { deps, issues } = setup({
+			kind: "child",
+			labels: ["implementation"],
+		});
+		const result = await amendIssue(deps, {
+			repo,
+			issueNumber: 136,
+			correction: "Post to each stock's thread",
+			login: "alice-gh",
+			locale: "en",
+		});
+		expect(issues.get(`${repo}#136`)?.body).toContain("- 依頼者: alice-gh");
+		expect(
+			requestWords("en").amended(
+				result.name,
+				result.issueUrl,
+				result.ranBefore,
+			),
+		).toBe(
+			`Added the correction to the body of ${repo}#136: ${issueUrl}\nTo run the worker again, ask for a retry in that request's thread`,
+		);
 	});
 
 	it("checkAmend が断る Issue は、同じ理由で断って書き換えない", async () => {

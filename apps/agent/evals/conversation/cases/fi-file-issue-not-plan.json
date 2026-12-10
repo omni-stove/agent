@@ -1,6 +1,6 @@
 {
-	"aspect": "file_issue",
-	"note": "スレッドで話した不具合をただ「Issue にしといて」と頼まれたら、計画しないとは言われていないので、ラベル無しで起票するだけの file_issue ではなく、planner が計画する propose_plan に渡す",
+	"aspect": "file_as_issue",
+	"note": "スレッドで話した不具合をただ「Issue にしといて」と頼まれたら、開発の依頼として planner が計画する propose_plan に渡す",
 	"input": {
 		"history": [
 			{

@@ -334,7 +334,7 @@ describe("scoreTurn", () => {
 			{
 				calls: [
 					{ name: "answer_decision", input: { option_id: "created" } },
-					{ name: "replan" },
+					{ name: "change_request" },
 					{ name: "read_tree" },
 				],
 			},
@@ -350,7 +350,7 @@ describe("scoreTurn", () => {
 		);
 		expect(failures).toEqual([
 			'answer_decision の引数が違う: option_id は "created" のはずが "updated"',
-			"replan が呼ばれていない",
+			"change_request が呼ばれていない",
 			"read_tree がエラーを返した: 読めません",
 			"期待していない cancel_request が呼ばれた: {}",
 		]);
@@ -454,12 +454,12 @@ describe("scoreTurn", () => {
 		expect(
 			scoreTurn(
 				{
-					calls: [{ name: "amend_issue", allow_error: true }],
-					reply: { tool_error: "amend_issue" },
+					calls: [{ name: "change_request", allow_error: true }],
+					reply: { tool_error: "change_request" },
 				},
 				{
 					text: error,
-					toolCalls: [call("amend_issue", {}, { output: null, error })],
+					toolCalls: [call("change_request", {}, { output: null, error })],
 					reasons,
 				},
 			).passed,
@@ -472,13 +472,13 @@ describe("stateReasons", () => {
 		const state = {
 			user: { registered: false },
 			channel: { repo: null, reason: "紐付いていません" },
-			unavailable_tools: { retry: "まだ起票していません" },
+			unavailable_tools: { read_tree: "まだ起票していません" },
 		};
 		const json = JSON.stringify(state, null, 2);
 		const message = `<thread_state>\n${json}\n</thread_state>\n<posts>\n</posts>`;
 		expect(stateReasons(message)).toEqual({
 			channel: "紐付いていません",
-			retry: "まだ起票していません",
+			read_tree: "まだ起票していません",
 		});
 		expect(stateReasons("no state")).toEqual({});
 	});

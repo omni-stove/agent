@@ -39,20 +39,14 @@ export const helpWords = dictionary<HelpWords>({
 		lines: {
 			propose_plan:
 				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
-			file_issue:
-				"スレッドの話をまとめて、計画も実装もせずに Issue だけ作る（「計画はしないで Issue だけ作って」）",
+			change_request:
+				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。依頼の取り消し・依頼者の交代も（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
-			replan:
-				"依頼の計画のやり直し・取り消し・依頼者の交代（「この方針で計画し直して」）",
 			fetch_reference: "依頼の資料（リンク・ファイル）の追加・一覧・取り外し",
 			read_tree: "依頼の進み具合を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
-			fix_pull_request:
-				"open な PR を指示どおりに直す（「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
-			amend_issue: "起票済みの Issue の誤りを直す（「#43 の前提が違う」）",
-			retry: "Issue の worker をやり直す",
 			pause_reminders:
 				"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 			create_notion_page: "スレッドの内容から Notion のページを作る",
@@ -107,7 +101,7 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
 		notYetTitle: "まだできないこと",
 		notYet:
-			"既存の文書・ページの編集、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
+			"既存の文書・ページの編集、計画しないで Issue だけ作ること、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
 	},
 	en: {
 		lead: "Here is what I can do.",
@@ -122,22 +116,15 @@ export const helpWords = dictionary<HelpWords>({
 		lines: {
 			propose_plan:
 				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
-			file_issue:
-				'Sum up the thread and file it as an issue, without planning or building it ("File it without planning")',
+			change_request:
+				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Cancelling a request or handing it over to someone else too ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
-			replan:
-				'Replan or cancel a request, or hand it over to someone else ("Replan it with this approach")',
 			fetch_reference:
 				"Add, list and remove a request's materials (links and files)",
 			read_tree: 'Tell how a request is going ("Where are we now?")',
 			list_pull_requests:
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
-			fix_pull_request:
-				'Change an open pull request as you ask ("Right-align the button in #120", "Resolve the conflicts of this PR")',
-			amend_issue:
-				'Fix a mistake in a filed issue ("The premise of #43 is wrong")',
-			retry: "Rerun the worker on an issue",
 			pause_reminders:
 				'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 			create_notion_page: "Create a Notion page from the thread",
@@ -192,6 +179,6 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text} (${notes.join(", ")})`,
 		notYetTitle: "Not available yet",
 		notYet:
-			"Editing existing documents and pages, closing issues or turning pull requests back into drafts, and explaining past decisions",
+			"Editing existing documents and pages, filing an issue without planning it, closing issues or turning pull requests back into drafts, and explaining past decisions",
 	},
 });

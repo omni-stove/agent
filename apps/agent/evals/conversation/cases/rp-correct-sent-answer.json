@@ -1,13 +1,13 @@
 {
-	"aspect": "replan",
-	"note": "planner に送り済みの回答の訂正（もう open_questions に無い）は replan。propose_plan で起票し直さない",
+	"aspect": "change_plan",
+	"note": "planner に送り済みの回答の訂正（もう open_questions に無い）は、このスレッドの依頼への change_request。propose_plan で起票し直さない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["さっき通知の送り先はメールって答えたけど、やっぱり Slack にしてください"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "replan", "input": { "note": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$absent": true }, "instruction": { "$present": true } } }
 		]
 	}
 }

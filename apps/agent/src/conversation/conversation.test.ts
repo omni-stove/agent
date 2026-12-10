@@ -8,6 +8,7 @@ import type { ThreadHistoryReader } from "../chat-history/types";
 import type { ChatSearchQuery, MessageSearcher } from "../chat-search/types";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
+import { pullFixRequest } from "../decisions/github-asks";
 import { DecisionStore } from "../decisions/store";
 import { DocumentWriteError } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
@@ -777,10 +778,8 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
-			"file_issue",
 			"list_pull_requests",
-			"fix_pull_request",
-			"amend_issue",
+			"change_request",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -860,7 +859,7 @@ describe("Conversation: 依頼", () => {
 		await conversation().reply(turn(["通知設定を作り直したい"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
-			"amend_issue",
+			"change_request",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1355,7 +1354,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		}).reply(turn(["何ができる？"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
-			"amend_issue",
+			"change_request",
 			...ACCOUNT_TOOLS,
 			"create_freee_expense",
 			"search_restaurants",
@@ -1966,10 +1965,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		"fetch_reference",
 		"list_references",
 		"remove_reference",
-		"replan",
 		"cancel_request",
 		"read_tree",
-		"retry",
 		"pause_reminders",
 		"hand_over_request",
 	];
@@ -2021,7 +2018,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				"fetch_reference",
 				"list_references",
 				"remove_reference",
-				"replan",
 				"cancel_request",
 				"read_tree",
 				"pause_reminders",
@@ -2038,7 +2034,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				"list_references",
 				"remove_reference",
 				"answer_question",
-				"replan",
 				"cancel_request",
 				"read_tree",
 				"pause_reminders",
@@ -2052,9 +2047,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: [
 				"list_references",
-				"replan",
 				"read_tree",
-				"retry",
 				"pause_reminders",
 				"hand_over_request",
 			],
@@ -2068,7 +2061,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				"fetch_reference",
 				"list_references",
 				"remove_reference",
-				"replan",
 				"cancel_request",
 				"read_tree",
 				"pause_reminders",
@@ -2127,13 +2119,23 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const filed = await reasonsIn(inStatus("filed"));
 		expect(filed.cancel_request).toContain("起票済みの依頼は取り消せません");
 		expect(filed.fetch_reference).toContain("起票済み");
-		const planning = await reasonsIn(inStatus("planning"));
-		expect(planning.retry).toContain("起票されていません");
-		const held = await reasonsIn(inStatus("held"));
-		expect(held.retry).toContain("planner も worker も動かしていません");
 		const gone = await reasonsIn(inStatus("cancelled"));
-		expect(gone.replan).toBe(cancelled);
+		expect(gone.cancel_request).toBe(cancelled);
 		expect(gone.hand_over_request).toBe(cancelled);
+	});
+
+	it("change_request は依頼の状態によらず出し、出さない理由を状態に入れない", async () => {
+		for (const status of [null, "planning", "filed", "cancelled"] as const) {
+			const fixture = setup();
+			if (status !== null) {
+				insertRequest(fixture.run, status);
+			}
+			fixture.api.respond(text("…"));
+			await fixture.conversation().reply(fixture.turn(["直して"]));
+			const [request] = fixture.api.requests;
+			expect(toolNames(request), String(status)).toContain("change_request");
+			expect(unavailableTools(request)).not.toHaveProperty("change_request");
+		}
 	});
 
 	it("依頼 → 取り消し → 依頼 → やり直し → 進捗の確認 が1つのスレッドで通る", async () => {
@@ -2203,17 +2205,21 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		});
 
 		const note = "宛先は登録済みのメールアドレスだけにする";
-		api.respond(toolUse("replan", { note }), text("計画し直しています"));
+		api.respond(
+			toolUse("change_request", { target: null, instruction: note }),
+			text("計画し直しています"),
+		);
 		const replanned = await conversation().reply(
 			turn(["宛先は登録済みのメールアドレスだけにして、計画し直して"]),
 		);
 		expect(replanned.toolCalls).toMatchObject([
 			{
-				name: "replan",
+				name: "change_request",
 				error: null,
 				output: {
+					status: "done",
+					action: "plan_again",
 					reply: "計画し直しています: https://github.com/acme/app/issues/2",
-					previous_status: "planning",
 				},
 			},
 		]);
@@ -2263,23 +2269,149 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("回答待ちでは answer_question と replan の両方を出し、replan は依頼を計画中に戻す", async () => {
+	it("propose_plan で起票 → change_request で計画のやり直し → change_request で PR の修正 が1つのスレッドで通る", async () => {
+		const {
+			api,
+			conversation,
+			turn,
+			github,
+			calls,
+			store,
+			issues,
+			subIssues,
+			openPulls,
+			repoPulls,
+			pulls,
+		} = setup();
+		github.createIssue = async (input) => {
+			calls.push({ method: "createIssue", input });
+			return {
+				repo: input.repo,
+				number: 1,
+				url: `https://github.com/${input.repo}/issues/1`,
+			};
+		};
+		const methods = () => calls.map((call) => call.method);
+
+		api.respond(
+			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			text("計画しています"),
+		);
+		await conversation().reply(turn(["通知設定の画面を作り直したい"]));
+		const request = store.latestRequest();
+		expect(request).toMatchObject({ issueNumber: 1, status: "planning" });
+
+		const note = "通知はメールではなく Slack に送る";
+		api.respond(
+			toolUse("change_request", { target: null, instruction: note }),
+			text("計画し直しています"),
+		);
+		const replanned = await conversation().reply(
+			turn(["通知はメールじゃなくて Slack にして、計画し直して"]),
+		);
+		expect(replanned.toolCalls).toMatchObject([
+			{
+				name: "change_request",
+				error: null,
+				output: {
+					status: "done",
+					action: "plan_again",
+					reply: "計画し直しています: https://github.com/acme/app/issues/1",
+				},
+			},
+		]);
+		expect(methods().slice(-3)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		expect(calls.at(-3)?.input).toMatchObject({
+			repo: "acme/app",
+			issue: 1,
+			body: expect.stringContaining(`> ${note}`),
+		});
+		expect(store.latestRequest()?.status).toBe("planning");
+
+		// The planner files child #2, and the worker opens PR #7 for it.
+		expect(store.transition(request?.id ?? 0, "planning", "filed")).toBe(true);
+		issues.set("acme/app#1", { state: "open", closeReason: null, labels: [] });
+		issues.set("acme/app#2", {
+			state: "open",
+			closeReason: null,
+			labels: ["implementation"],
+		});
+		subIssues.set("acme/app#1", [{ repo: "acme/app", number: 2 }]);
+		openPulls.set("acme/app#2", [{ repo: "acme/app", number: 7 }]);
+		pulls.set("acme/app#7", [{ repo: "acme/app", number: 2 }]);
+		const pullUrl = "https://github.com/acme/app/pull/7";
+		repoPulls.set("acme/app", [
+			{
+				repo: "acme/app",
+				number: 7,
+				title: "通知設定の画面を作り直す",
+				url: pullUrl,
+				author: "agent",
+				assignees: [],
+				reviewers: [],
+				draft: false,
+				crossRepository: false,
+				mergeable: "mergeable",
+				reviewDecision: "review_required",
+				checks: "success",
+				headCommittedAt: 0,
+				stalled: null,
+				fixRequested: false,
+				updatedAt: 0,
+			},
+		]);
+
+		const instruction = "保存ボタンを右寄せにする";
+		api.respond(
+			toolUse("change_request", { target: null, instruction }),
+			text("PR を直しています"),
+		);
+		const fixed = await conversation().reply(
+			turn(["保存ボタンを右寄せにして"]),
+		);
+		expect(fixed.toolCalls).toMatchObject([
+			{
+				name: "change_request",
+				error: null,
+				output: { status: "done", action: "fix_pull", url: pullUrl },
+			},
+		]);
+		expect(fixed.text).toContain(pullUrl);
+		expect(calls.at(-1)).toEqual({
+			method: "requestFix",
+			input: {
+				repo: "acme/app",
+				pull: 7,
+				request: pullFixRequest(instruction, "alice-gh"),
+			},
+		});
+		expect(store.latestRequest()?.status).toBe("filed");
+	});
+
+	it("回答待ちでは answer_question と change_request の両方を出し、change_request は依頼を計画中に戻す", async () => {
 		const { api, conversation, turn, run, desk, store, calls, events } =
 			setup();
 		const requestId = insertRequest(run);
 		await desk.ask(requestId, twoQuestions);
 		const note = "通知の対象に管理者も含める";
-		api.respond(toolUse("replan", { note }), text("計画し直しています"));
+		api.respond(
+			toolUse("change_request", { target: null, instruction: note }),
+			text("計画し直しています"),
+		);
 		const reply = await conversation().reply(
 			turn(["質問とは別に、通知の対象に管理者も含めて計画し直して"]),
 		);
 
 		expect(toolNames(api.requests[0])).toEqual(
-			expect.arrayContaining(["answer_question", "replan"]),
+			expect.arrayContaining(["answer_question", "change_request"]),
 		);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
+			action: "plan_again",
 			reply: `計画し直しています: ${parentUrl}`,
-			previous_status: "waiting",
 		});
 		expect(store.request(requestId)?.status).toBe("planning");
 		expect(calls.map((call) => call.method)).toEqual([
@@ -2305,7 +2437,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("起票済みの依頼で retry を呼び、worker のラベルを付け直す", async () => {
+	it("起票済みで子の無い依頼に change_request を呼ぶと、親 Issue の worker のラベルを付け直す", async () => {
 		const { api, conversation, turn, run, issues, calls } = setup();
 		insertRequest(run, "filed");
 		issues.set("omni-stove/agent#42", {
@@ -2314,29 +2446,29 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			labels: ["implementation"],
 		});
 		api.respond(
-			toolUse("retry", { issue_number: 42, instruction: null }),
+			toolUse("change_request", { target: null, instruction: null }),
 			text("やり直します"),
 		);
-		const reply = await conversation().reply(turn(["#42 をもう一度動かして"]));
+		const reply = await conversation().reply(turn(["もう一度動かして"]));
 
 		expect(reply.toolCalls).toEqual([
 			{
-				name: "retry",
-				input: { issue_number: 42, instruction: null },
+				name: "change_request",
+				input: { target: null, instruction: null },
 				output: {
+					status: "done",
+					action: "retry",
 					reply: `#42 の worker をやり直します（implementation）: ${parentUrl}`,
-					issue_url: parentUrl,
-					label: "implementation",
-					comment_urls: [],
+					url: parentUrl,
 				},
 				error: null,
 			},
 		]);
-		expect(calls.filter((call) => call.method !== "getIssue")).toEqual([
-			{
-				method: "listSubIssues",
-				input: { repo: "omni-stove/agent", issue: 42 },
-			},
+		expect(
+			calls.filter((call) =>
+				["commentOnIssue", "removeLabel", "addLabels"].includes(call.method),
+			),
+		).toEqual([
 			{
 				method: "removeLabel",
 				input: {
@@ -3204,7 +3336,7 @@ describe("Conversation: ワークスペースの投稿を検索する", () => {
 	});
 });
 
-describe("Conversation: Issue だけ作る・スレッドを読む・日程調整・リマインダー", () => {
+describe("Conversation: 起票の tool・スレッドを読む・日程調整・リマインダー", () => {
 	const reader = (posts: string[]): ThreadHistoryReader => ({
 		async readThread() {
 			return {
@@ -3236,45 +3368,29 @@ describe("Conversation: Issue だけ作る・スレッドを読む・日程調�
 		};
 	}
 
-	it("「計画はしないで Issue だけ作って」は file_issue でラベル無しの Issue を作り、依頼は作らない", async () => {
-		const { api, conversation, turn, calls, store } = setup();
-		api.respond(
-			toolUse("file_issue", {
-				title: "CSV の文字化け",
-				body: "Excel で開くと文字化けする",
-			}),
-			text("…"),
-		);
-		const reply = await conversation().reply(
-			turn(["計画はしないで Issue だけ作って"]),
-		);
+	it("起票の tool は propose_plan だけで、紐付いていないチャンネルでは起票の tool を渡さない", async () => {
+		const bound = setup();
+		bound.api.respond(text("…"));
+		await bound.conversation().reply(bound.turn(["Issue にしといて"]));
+		expect(
+			toolNames(bound.api.requests[0])?.filter((name) =>
+				["propose_plan", "change_request"].includes(name ?? ""),
+			),
+		).toEqual(["propose_plan", "change_request"]);
 
-		expect(toolNames(api.requests[0])).toContain("file_issue");
-		expect(reply.toolCalls).toMatchObject([
-			{ name: "file_issue", error: null },
-		]);
-		expect(calls).toEqual([
-			{
-				method: "createIssue",
-				input: expect.objectContaining({ repo: "acme/app", labels: [] }),
-			},
-		]);
-		expect(store.latestRequest()).toBe(null);
-		expect(reply.text).toContain("acme/app#1 を起票しました");
-	});
-
-	it("file_issue は紐付いていないチャンネルと未登録の人には渡さない", async () => {
 		const unbound = setup({ bound: false });
 		unbound.api.respond(text("…"));
 		await unbound.conversation().reply(unbound.turn(["Issue にしといて"]));
-		expect(toolNames(unbound.api.requests[0])).not.toContain("file_issue");
+		expect(toolNames(unbound.api.requests[0])).not.toContain("propose_plan");
+	});
 
-		const bound = setup();
-		bound.api.respond(text("…"));
-		await bound.conversation().reply(bound.turn(["Issue にしといて"], mallory));
-		expect(toolNames(bound.api.requests[0])).not.toContain("file_issue");
-		expect(userText(bound.api.requests[0])).toContain(
-			`"file_issue": "${NOT_REGISTERED_REASON}"`,
+	it("change_request は未登録の人には渡さず、理由を状態に入れる", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation().reply(turn(["#42 を直して"], mallory));
+		expect(toolNames(api.requests[0])).not.toContain("change_request");
+		expect(userText(api.requests[0])).toContain(
+			`"change_request": "${NOT_REGISTERED_REASON}"`,
 		);
 	});
 

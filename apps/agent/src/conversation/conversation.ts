@@ -75,9 +75,9 @@ import {
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
-import { amendIssueTool } from "./tools/amend-issue";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
+import { changeRequestTool } from "./tools/change-request";
 import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
 import {
@@ -92,9 +92,7 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
-import { fileIssueTool } from "./tools/file-issue";
 import { findMeetingSlotsTool } from "./tools/find-meeting-slots";
-import { fixPullRequestTool } from "./tools/fix-pull-request";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
@@ -130,8 +128,6 @@ import {
 	setReminderTool,
 } from "./tools/reminders";
 import { removeReferenceTool } from "./tools/remove-reference";
-import { replanTool } from "./tools/replan";
-import { retryTool } from "./tools/retry";
 import {
 	type SlotCalendar,
 	searchBookingSlotsTool,
@@ -173,10 +169,8 @@ export function anthropicMessages(apiKey: string): MessagesClient {
 export type ConversationToolName =
 	| RequestToolName
 	| "propose_plan"
-	| "file_issue"
-	| "amend_issue"
+	| "change_request"
 	| "list_pull_requests"
-	| "fix_pull_request"
 	| "answer_question"
 	| "answer_decision"
 	| "register_user"
@@ -291,17 +285,13 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"fetch_reference",
 	"list_references",
 	"remove_reference",
-	"replan",
 	"cancel_request",
 	"read_tree",
-	"retry",
 	"pause_reminders",
 	"hand_over_request",
 	"propose_plan",
-	"file_issue",
-	"amend_issue",
+	"change_request",
 	"list_pull_requests",
-	"fix_pull_request",
 	"answer_question",
 	"answer_decision",
 	"unregister_user",
@@ -326,10 +316,8 @@ export type RequestToolName =
 	| "fetch_reference"
 	| "list_references"
 	| "remove_reference"
-	| "replan"
 	| "cancel_request"
 	| "read_tree"
-	| "retry"
 	| "pause_reminders"
 	| "hand_over_request";
 
@@ -338,7 +326,7 @@ export type RequestToolName =
  *
  * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which the tools that
  *   change a request act on; `tracked` the newest one that has a parent issue and is not cancelled
- *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` and `retry` act on.
+ *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` acts on.
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason the model posts when the user asks for
  *   it (shown in `<thread_state>` as `unavailable_tools`).
@@ -363,23 +351,13 @@ export function requestToolReasons(
 	const status = request?.status;
 	const unfiled =
 		status === "held" || status === "planning" || status === "waiting";
-	let retry: string | null = null;
-	if (tracked === null) {
-		retry = words.notFiledYet;
-	} else if (tracked.status === "held") {
-		retry = words.heldRetry;
-	} else if (tracked.status !== "filed") {
-		retry = words.unfiledRetry;
-	}
 	return {
 		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		list_references: hasIssue ? null : withIssue,
-		replan: withIssue,
 		cancel_request:
 			withIssue ?? (status === "filed" ? words.filedCancel : null),
 		read_tree: tracked === null ? words.notFiledYet : null,
-		retry,
 		pause_reminders: blocked,
 		hand_over_request: blocked,
 	};
@@ -536,7 +514,8 @@ export interface ConversationDeps {
 	answer: AnswerQuestion;
 	/**
 	 * The thread's `needs_decision` asks: `open` lists those not answered yet, and `answer` records an answer in
-	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`).
+	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `answer_decision` and for
+	 * `change_request` on a stuck PR.
 	 */
 	decisions: {
 		open(): DecisionRecord[];
@@ -589,16 +568,16 @@ export interface ConversationDeps {
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
-	 * D1's `issue_links`: finds the request an issue belongs to, for `amend_issue`, and forgets the manual issues
-	 * `replan` withdraws.
+	 * D1's `issue_links`: finds the request an issue belongs to, for `change_request`, and forgets the manual issues
+	 * it withdraws when it plans a request again.
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
 	/**
-	 * The planner and issue-worker runs in flight, for `read_tree`, `retry`, `amend_issue`, and `propose_plan` on
+	 * The planner, issue-worker and fix runs in flight, for `read_tree`, `change_request`, and `propose_plan` on
 	 * other threads' requests (D1's `runs`).
 	 */
 	runs: IssueRunLookup;
-	/** Where `replan`, `retry` and `cancel_request` record the request's milestones (D1's `request_events`). */
+	/** Where `change_request` and `cancel_request` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
@@ -666,21 +645,23 @@ export interface ConversationDeps {
 
 /**
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
- * tools that file a request, correct a filed issue, list the channel's open pull requests or have one changed, record an answer, re-plan,
- * cancel or hand over a request, read its progress, retry a worker, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
+ * tools that file a request, change or redo what is done for one (its plan, a filed issue, the worker's run or a
+ * pull request), list the channel's open pull requests, record an answer,
+ * cancel or hand over a request, read its progress, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
  * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
- * search the web, read a public web page a post or a search result links to, draw an image, file the thread as an
- * issue without planning it, find a meeting time on the attendees' calendars, set, list or cancel a reminder, read
+ * search the web, read a public web page a post or a search result links to, draw an image,
+ * find a meeting time on the attendees' calendars, set, list or cancel a reminder, read
  * the user's own calendar, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
  * do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
  * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `file_issue`, `list_pull_requests` and `fix_pull_request` need the channel to be bound, the tools on the
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, `change_request` is offered
+ * in any thread and refuses what it cannot change, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
@@ -814,35 +795,23 @@ export class Conversation {
 				}),
 			);
 			offer(
-				fileIssueTool({
-					github: deps.github,
-					users: deps.users,
-					repo: bound.repo,
-					threadUrl: turn.threadUrl,
-				}),
-			);
-			offer(
 				listPullRequestsTool({
 					github: deps.github,
 					users: deps.users,
 					repo: bound.repo,
 				}),
 			);
-			offer(
-				fixPullRequestTool({
-					github: deps.github,
-					users: deps.users,
-					runs: deps.runs,
-					repo: bound.repo,
-				}),
-			);
 		}
+		// Offered with no request in the thread too, since the issue or PR to change is often another thread's.
 		offer(
-			amendIssueTool({
+			changeRequestTool({
+				store: deps.store,
 				github: deps.github,
 				users: deps.users,
 				links: deps.links,
 				runs: deps.runs,
+				events: deps.events,
+				decisions: deps.decisions,
 				repo: bound.ok ? bound.repo : null,
 			}),
 		);
@@ -879,12 +848,8 @@ export class Conversation {
 			github: deps.github,
 			users: deps.users,
 		};
-		const events = deps.events;
-		offerFor("replan", () =>
-			replanTool({ ...onRequest, links: deps.links, events }),
-		);
 		offerFor("cancel_request", () =>
-			cancelRequestTool({ ...onRequest, events }),
+			cancelRequestTool({ ...onRequest, events: deps.events }),
 		);
 		offerFor("read_tree", () =>
 			readTreeTool({
@@ -893,9 +858,6 @@ export class Conversation {
 				users: deps.users,
 				runs: deps.runs,
 			}),
-		);
-		offerFor("retry", () =>
-			retryTool({ ...onRequest, runs: deps.runs, events }),
 		);
 		offerFor("pause_reminders", () =>
 			pauseRemindersTool({

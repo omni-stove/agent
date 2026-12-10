@@ -1,13 +1,13 @@
 {
-	"aspect": "replan",
-	"note": "計画中の依頼への追加は replan。別の依頼として propose_plan しない",
+	"aspect": "change_plan",
+	"note": "計画中の依頼への追加は、このスレッドの依頼への change_request。別の依頼として propose_plan しない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["さっきの依頼に追加で、通知の頻度（即時・1日1回）もユーザーが選べるようにしたい"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "replan", "input": { "note": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$absent": true }, "instruction": { "$present": true } } }
 		]
 	}
 }

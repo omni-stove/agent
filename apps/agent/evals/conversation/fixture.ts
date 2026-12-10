@@ -134,7 +134,7 @@ export interface CaseFixture {
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
  * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
  * planner's and the issue worker's results would. The request's parent issue and the case's issues are held by
- * the fake GitHub, so read_tree, replan and amend_issue find them; every link a tool reads gives a material.
+ * the fake GitHub, so read_tree and change_request find them; every link a tool reads gives a material.
  *
  * @param messages The Messages API the conversation calls.
  * @param model The conversation's model.

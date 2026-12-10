@@ -1,6 +1,6 @@
 {
-	"aspect": "amend_issue",
-	"note": "依頼の無いスレッドで、別スレッドの依頼の子 Issue をリンクで指して前提の誤りを言われたら amend_issue。propose_plan で新しく起票しない",
+	"aspect": "change_issue",
+	"note": "依頼の無いスレッドで、別スレッドの依頼の子 Issue をリンクで指して前提の誤りを言われたら、その Issue を target にした change_request。propose_plan で新しく起票しない",
 	"input": {
 		"issues": [
 			{ "number": 136, "kind": "child", "thread": "other", "parent_issue_number": 120, "title": "API の認証を足す" }
@@ -9,7 +9,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "amend_issue", "input": { "repo": "acme/app", "issue_number": 136, "correction": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$includes": "136" }, "instruction": { "$present": true } } }
 		]
 	}
 }

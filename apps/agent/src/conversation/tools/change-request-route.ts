@@ -47,9 +47,9 @@ export interface TargetCandidate {
  * Where {@link routeChangeRequest} sends a change.
  *
  * - `answer_decision`: the PR waits for a `stuck-pr` decision; the change is its answer (`DecisionDesk.answer`).
- * - `fix_pull_request`: `fix-request.yml` changes the open PR (`fixPullRequest`), refused there when the PR is
+ * - `fix_pull`: `fix-request.yml` changes the open PR (`fixPullRequest`), refused there when the PR is
  *   not of `channelRepo`.
- * - `replan`: the thread's request is planned again (`replan`).
+ * - `plan_again`: the thread's request is planned again (`replan`).
  * - `amend`: the correction is appended to the body of an issue the worker has not started on (`amendIssue`).
  * - `retry`: the worker runs again on the issue (`retry`).
  * - `ask_target`: the thread's request has several child issues the worker works on; ask which one is meant.
@@ -57,8 +57,8 @@ export interface TargetCandidate {
  */
 export type ChangeRequestRoute =
 	| { kind: "answer_decision"; decision: DecisionRecord }
-	| { kind: "fix_pull_request"; pull: ChangeTarget; channelRepo: RepoName }
-	| { kind: "replan" }
+	| { kind: "fix_pull"; pull: ChangeTarget; channelRepo: RepoName }
+	| { kind: "plan_again" }
 	| { kind: "amend"; issue: ChangeTarget }
 	| { kind: "retry"; issue: ChangeTarget }
 	| { kind: "ask_target"; candidates: TargetCandidate[] }
@@ -71,7 +71,7 @@ export type ChangeRequestRoute =
  *
  * In this order:
  * - An open PR (the one named, or one that will close the child issue named) goes to its open `stuck-pr`
- *   decision when there is one, else to `fix_pull_request`; any PR of the channel's repo, also one the agent did
+ *   decision when there is one, else to `fix_pull`; any PR of the channel's repo, also one the agent did
  *   not open.
  * - The parent issue of the thread's latest request, or `null`: a request not filed yet, or filed with only
  *   manual children, is planned again; filed with one child the worker works on, that child is taken as named;
@@ -110,7 +110,7 @@ export async function routeChangeRequest(
 export interface ChangeRequestHandlers<Result> {
 	answerDecision(decision: DecisionRecord): Promise<Result>;
 	fixPullRequest(pull: ChangeTarget, channelRepo: RepoName): Promise<Result>;
-	replan(): Promise<Result>;
+	planAgain(): Promise<Result>;
 	amend(issue: ChangeTarget): Promise<Result>;
 	retry(issue: ChangeTarget): Promise<Result>;
 }
@@ -139,10 +139,10 @@ export async function changeRequest<Result>(
 			return { status: "ask_target", candidates: route.candidates };
 		case "answer_decision":
 			return done(await handlers.answerDecision(route.decision));
-		case "fix_pull_request":
+		case "fix_pull":
 			return done(await handlers.fixPullRequest(route.pull, route.channelRepo));
-		case "replan":
-			return done(await handlers.replan());
+		case "plan_again":
+			return done(await handlers.planAgain());
 		case "amend":
 			return done(await handlers.amend(route.issue));
 		case "retry":
@@ -204,7 +204,7 @@ async function routePull(
 				),
 			);
 		}
-		return { kind: "fix_pull_request", pull, channelRepo: deps.repo };
+		return { kind: "fix_pull", pull, channelRepo: deps.repo };
 	}
 	// The answer is recorded before it is written to GitHub, so a closed PR is refused before that.
 	const open = await deps.github.getOpenPullRequest({
@@ -258,7 +258,7 @@ async function routeThreadRequest(
 		request.issueNumber === null
 	) {
 		const checked = await checkReplan(deps, locale);
-		return checked.ok ? { kind: "replan" } : refused(checked.reason);
+		return checked.ok ? { kind: "plan_again" } : refused(checked.reason);
 	}
 	const ref = { repo: request.repo, issue: request.issueNumber };
 	const [parent, children] = await Promise.all([
@@ -271,7 +271,7 @@ async function routeThreadRequest(
 	if (children.length === 0) {
 		// A plan without children has the worker label put on the parent itself, which is then the issue worked on.
 		return workerLabel(parent.labels) === undefined
-			? { kind: "replan" }
+			? { kind: "plan_again" }
 			: routeWorkIssue(deps, locale, {
 					repo: request.repo,
 					number: request.issueNumber,
@@ -282,7 +282,7 @@ async function routeThreadRequest(
 	);
 	const [only, ...others] = worked;
 	if (only === undefined) {
-		return { kind: "replan" };
+		return { kind: "plan_again" };
 	}
 	if (others.length === 0) {
 		return routeWorkIssue(deps, locale, {

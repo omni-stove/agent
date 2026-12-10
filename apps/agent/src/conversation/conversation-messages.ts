@@ -20,10 +20,6 @@ export const conversationWords = dictionary({
 			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
 		filedCancel:
 			"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
-		unfiledRetry:
-			"依頼はまだ計画中か回答待ちで、worker が動く Issue が起票されていません",
-		heldRetry:
-			"依頼は起票しただけで、planner も worker も動かしていません。やり直す作業がありません",
 		slackSearchNeedsMention:
 			"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください",
 		refused: "答えられませんでした",
@@ -53,10 +49,6 @@ export const conversationWords = dictionary({
 			"The request is already filed, so adding or removing materials won't change the plan",
 		filedCancel:
 			"A filed request can't be cancelled. Close its sub-issues or turn its pull requests back to drafts on GitHub",
-		unfiledRetry:
-			"The request is still being planned or waiting for answers, so no issue for a worker has been filed yet",
-		heldRetry:
-			"The request was only filed, and neither the planner nor a worker was started on it, so there is no work to retry",
 		slackSearchNeedsMention:
 			"Only someone who has mentioned @agent in this thread can search Slack. Mention @agent and ask again",
 		refused: "I couldn't answer that",
