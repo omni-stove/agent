@@ -221,7 +221,8 @@ export function createFreeeExpenseTool(
 				if (!(error instanceof ToolError)) {
 					throw error;
 				}
-				throw new ToolError(words.receiptLeft(error.message));
+				// Even a mistake the model could fix is left to the user, since calling again uploads the receipt again.
+				throw new ToolError(words.receiptLeft(error.message), { final: true });
 			}
 			return {
 				status: "created",
@@ -251,12 +252,12 @@ async function sessionOf(
 		session = await freee.session(user);
 	} catch (error) {
 		if (error instanceof FreeeSessionError) {
-			throw new ToolError(error.message);
+			throw new ToolError(error.message, { final: true });
 		}
 		throw error;
 	}
 	if (session === null) {
-		throw new ToolError(words.notLinked);
+		throw new ToolError(words.notLinked, { final: true });
 	}
 	return session;
 }
@@ -277,14 +278,15 @@ async function download(
 			throw error;
 		}
 		if (error.kind === "unsupported_type") {
-			throw new ToolError(words.notImageOrPdf(file.name));
+			throw new ToolError(words.notImageOrPdf(file.name), { final: true });
 		}
 		if (error.kind === "too_large") {
 			throw new ToolError(
 				words.tooLarge(file.name, MAX_RECEIPT_BYTES / 1024 / 1024),
+				{ final: true },
 			);
 		}
-		throw new ToolError(error.message);
+		throw new ToolError(error.message, { final: true });
 	}
 }
 
@@ -298,18 +300,18 @@ async function call<T>(run: () => Promise<T>, words: Words): Promise<T> {
 		}
 		switch (error.kind) {
 			case "unauthorized":
-				throw new ToolError(words.unauthorized);
+				throw new ToolError(words.unauthorized, { final: true });
 			case "forbidden":
-				throw new ToolError(words.forbidden(error.messages));
+				throw new ToolError(words.forbidden(error.messages), { final: true });
 			case "bad_request":
 				throw new ToolError(words.badRequest(error.messages));
 			case "rate_limited":
-				throw new ToolError(words.rateLimited);
+				throw new ToolError(words.rateLimited, { final: true });
 			case "unavailable":
 			case "unreachable":
 			case "invalid_response":
 				console.error("calling freee failed", error);
-				throw new ToolError(words.unavailable);
+				throw new ToolError(words.unavailable, { final: true });
 		}
 	}
 }
@@ -360,7 +362,7 @@ function requireFile(
 	words: Words,
 ): ThreadFile {
 	if (files.length === 0) {
-		throw new ToolError(words.noReceipt);
+		throw new ToolError(words.noReceipt, { final: true });
 	}
 	if (
 		typeof number !== "number" ||

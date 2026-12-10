@@ -12,7 +12,7 @@ import {
 } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { ToolError } from "../errors";
+import { ToolError, toolErrorMessage } from "../errors";
 import {
 	cancelReminderTool,
 	listRemindersTool,
@@ -76,13 +76,31 @@ function setup(
 	};
 }
 
+/**
+ * The message of the {@link ToolError} `promise` rejects with, checking that it goes back to the model to fix the
+ * call.
+ */
 async function refusal(promise: Promise<unknown>): Promise<string> {
+	return told(promise, false);
+}
+
+/** The message of the {@link ToolError} `promise` rejects with, checking that it is posted to the thread as is. */
+async function posted(promise: Promise<unknown>): Promise<string> {
+	return told(promise, true);
+}
+
+async function told(
+	promise: Promise<unknown>,
+	final: boolean,
+): Promise<string> {
 	const error = await promise.then(
 		() => null,
 		(e: unknown) => e,
 	);
 	expect(error).toBeInstanceOf(ToolError);
-	return (error as ToolError).message;
+	const { message, ...rest } = toolErrorMessage(error, "ja");
+	expect(rest).toEqual({ expected: true, final });
+	return message;
 }
 
 afterEach(() => {
@@ -243,13 +261,15 @@ describe("set_reminder", () => {
 
 	it("チャンネルが repo に紐付いていなければ、チャンネル宛ては断る", async () => {
 		const { set, context, store, scheduled } = setup({ channel: null });
-		const message = await refusal(
+		const message = await posted(
 			set.run(
 				{ text: "経費の締め", at: "2026-12-11T17:00", destination: "channel" },
 				context(),
 			),
 		);
-		expect(message).toContain("紐付いていない");
+		expect(message).toBe(
+			"このスレッドのチャンネルは repo に紐付いていないので、チャンネルには送れません。スレッドに送るなら送り先を指定せずに頼んでください",
+		);
 		expect(store.active()).toEqual([]);
 		expect(scheduled).toEqual([]);
 	});
@@ -413,11 +433,13 @@ describe("cancel_reminder", () => {
 			context(),
 		);
 
-		const message = await refusal(
+		const message = await posted(
 			cancel.run({ id: reminder.id }, context(mallory)),
 		);
 
-		expect(message).toContain("作った人と agent の管理者だけ");
+		expect(message).toBe(
+			`リマインダー #${reminder.id} を取り消せるのは、作った人と agent の管理者だけです`,
+		);
 		expect(cancelNotice).not.toHaveBeenCalled();
 		expect(store.active()).toHaveLength(1);
 	});
@@ -433,7 +455,7 @@ describe("cancel_reminder", () => {
 			context(),
 		);
 
-		const message = await refusal(
+		const message = await posted(
 			cancel.run({ id: reminder.id }, context(bob)),
 		);
 
@@ -451,15 +473,29 @@ describe("cancel_reminder", () => {
 		);
 		await cancel.run({ id: reminder.id }, context());
 
-		expect(await refusal(cancel.run({ id: reminder.id }, context()))).toContain(
-			"ありません",
+		expect(await posted(cancel.run({ id: reminder.id }, context()))).toBe(
+			`このスレッドに取り消せるリマインダー #${reminder.id} はありません`,
 		);
-		expect(await refusal(cancel.run({ id: 99 }, context()))).toContain(
-			"ありません",
+		expect(await posted(cancel.run({ id: 99 }, context()))).toBe(
+			"このスレッドに取り消せるリマインダー #99 はありません",
 		);
 		expect(
 			await refusal(cancel.run({ id: "1" as unknown as number }, context())),
 		).toContain("番号として読めません");
+	});
+
+	it("取り消す間に他で取り消されていれば、無いと伝える", async () => {
+		const { set, cancel, context, store, cancelNotice } = setup();
+		const { reminder } = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
+		vi.spyOn(store, "cancel").mockReturnValueOnce(null);
+
+		expect(await posted(cancel.run({ id: reminder.id }, context()))).toBe(
+			`このスレッドに取り消せるリマインダー #${reminder.id} はありません`,
+		);
+		expect(cancelNotice).not.toHaveBeenCalled();
 	});
 
 	it("予約の取り消しに失敗しても、記録は取り消したままにする", async () => {

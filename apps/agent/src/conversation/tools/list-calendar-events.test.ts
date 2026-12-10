@@ -98,10 +98,13 @@ function setup(
 	return { urls, tool: listCalendarEventsTool({ agenda, now: () => NOW }) };
 }
 
-const refusal = async (promise: Promise<unknown>) => {
+/** The message of the {@link ToolError} `promise` rejects with, checking that it is posted to the thread as is. */
+const posted = async (promise: Promise<unknown>) => {
 	const error = await promise.catch((caught: unknown) => caught);
 	expect(error).toBeInstanceOf(ToolError);
-	return (error as ToolError).message;
+	const told = toolErrorMessage(error, "ja");
+	expect(told.final).toBe(true);
+	return told.message;
 };
 
 describe("list_calendar_events", () => {
@@ -237,7 +240,15 @@ describe("list_calendar_events", () => {
 		],
 	])("%s は断り、Google を呼ばない", async (_, input, message) => {
 		const { tool, urls } = setup();
-		await expect(refusal(tool.run(input, context()))).resolves.toBe(message);
+		const error = await tool
+			.run(input, context())
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ToolError);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message,
+			expected: true,
+			final: false,
+		});
 		expect(urls).toEqual([]);
 	});
 
@@ -252,7 +263,7 @@ describe("list_calendar_events", () => {
 
 	it("Google を連携していない人には、連携を頼む", async () => {
 		const { tool, urls } = setup();
-		await expect(refusal(tool.run({}, context(bob)))).resolves.toBe(
+		await expect(posted(tool.run({}, context(bob)))).resolves.toBe(
 			"Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してから、もう一度頼んでください",
 		);
 		expect(urls).toEqual([]);
@@ -263,7 +274,7 @@ describe("list_calendar_events", () => {
 			() => DAY,
 			"openid email https://www.googleapis.com/auth/calendar.freebusy",
 		);
-		await expect(refusal(tool.run({}, context(alice, "en")))).resolves.toBe(
+		await expect(posted(tool.run({}, context(alice, "en")))).resolves.toBe(
 			"Can't read your Google Calendar. Connect Google with permission to read your calendar's events, then ask again",
 		);
 		expect(urls).toEqual([]);
@@ -281,7 +292,7 @@ describe("list_calendar_events", () => {
 				{ status: 403 },
 			),
 		);
-		await expect(refusal(tool.run({}, context()))).resolves.toBe(
+		await expect(posted(tool.run({}, context()))).resolves.toBe(
 			"Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してから、もう一度頼んでください",
 		);
 	});
@@ -289,7 +300,7 @@ describe("list_calendar_events", () => {
 	it("Google が失敗すれば、待ってから頼み直すよう伝える", async () => {
 		const { tool } = setup(() => new Response("oops", { status: 503 }));
 		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-		await expect(refusal(tool.run({}, context()))).resolves.toBe(
+		await expect(posted(tool.run({}, context()))).resolves.toBe(
 			"Google カレンダーの予定を読めませんでした。少し待ってからもう一度頼んでください",
 		);
 		expect(spy).toHaveBeenCalled();

@@ -186,6 +186,9 @@ async function relay<T>(call: () => Promise<T>, locale: Locale): Promise<T> {
 		if (error.kind === "failed" || error.kind === "unreachable") {
 			console.error("Gmail could not be used", error);
 		}
-		throw new ToolError(gmailDraftsWords(locale).failure[error.kind]);
+		// A message ID that is wrong or unknown is fixed by the model searching again and passing the right one.
+		throw new ToolError(gmailDraftsWords(locale).failure[error.kind], {
+			final: error.kind !== "messageNotFound",
+		});
 	}
 }

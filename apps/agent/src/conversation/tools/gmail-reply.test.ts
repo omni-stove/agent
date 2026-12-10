@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	type FoundGmailMessage,
 	GmailDraftsError,
+	type GmailDraftsFailure,
 	type GmailReplyDraft,
 } from "../../google/gmail-drafts";
 import type { ChatUser, ToolContext } from "../../types";
@@ -105,7 +106,7 @@ describe("find_gmail_messages", () => {
 		expect(search).not.toHaveBeenCalled();
 	});
 
-	it("gmail.readonly の無い連携には連携し直しを案内する", async () => {
+	it("gmail.readonly の無い連携には、連携し直す案内をそのまま投稿させる", async () => {
 		const tool = findGmailMessagesTool({
 			gmail: {
 				search: async () => {
@@ -121,8 +122,51 @@ describe("find_gmail_messages", () => {
 			message:
 				"Gmail を読む権限がありません。もう一度「Google と連携して」と頼み、Gmail の閲覧も許可してください",
 			expected: true,
-			final: false,
+			final: true,
 		});
+	});
+
+	it.each<[GmailDraftsFailure, string]>([
+		[
+			"notLinked",
+			"Gmail を使うには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
+		],
+		[
+			"unauthorized",
+			"Google の認証が通りませんでした。もう一度「Google と連携して」と頼んで Google アカウントを紐付け直してください",
+		],
+		[
+			"rateLimited",
+			"Google の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください",
+		],
+		[
+			"apiDisabled",
+			"Google Cloud のプロジェクトで Gmail API が有効になっていません。管理者に Gmail API を有効にしてもらってください",
+		],
+		[
+			"unreachable",
+			"Google に接続できませんでした。しばらくしてからやり直してください",
+		],
+		["failed", "Gmail でエラーが起きました。しばらくしてからやり直してください"],
+	])("%s の理由は、そのまま投稿させる", async (kind, message) => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const tool = findGmailMessagesTool({
+			gmail: {
+				search: async () => {
+					throw new GmailDraftsError(kind, "refused");
+				},
+			},
+		});
+
+		const error = await tool.run({ query: "x" }, context()).catch((e) => e);
+
+		expect(error).toBeInstanceOf(ToolError);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message,
+			expected: true,
+			final: true,
+		});
+		vi.restoreAllMocks();
 	});
 });
 
@@ -155,16 +199,41 @@ describe("draft_gmail_reply", () => {
 			},
 		});
 
-		await expect(
-			tool.run({ message_id: "m2", body: "x" }, context()),
-		).rejects.toThrow(
-			"Gmail に下書きを作る権限がありません。もう一度「Google と連携して」と頼み、Gmail の下書きの作成も許可してください",
-		);
+		const error = await tool
+			.run({ message_id: "m2", body: "x" }, context())
+			.catch((e) => e);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"Gmail に下書きを作る権限がありません。もう一度「Google と連携して」と頼み、Gmail の下書きの作成も許可してください",
+			expected: true,
+			final: true,
+		});
 		await expect(
 			tool.run({ message_id: "m2", body: "x" }, context("en")),
 		).rejects.toThrow(
 			'There is no permission to create Gmail drafts. Ask to "connect Google" again and allow creating Gmail drafts too',
 		);
+	});
+
+	it("返信するメールが無ければ、探し直させるためにモデルに返す", async () => {
+		const tool = draftGmailReplyTool({
+			gmail: {
+				draftReply: async () => {
+					throw new GmailDraftsError("messageNotFound", "no message");
+				},
+			},
+		});
+
+		const error = await tool
+			.run({ message_id: "m9", body: "x" }, context())
+			.catch((e) => e);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"返信するメールが見つかりませんでした。もう一度メールを探してからやり直してください",
+			expected: true,
+			final: false,
+		});
 	});
 
 	it("空の本文、長すぎる本文、空の ID は Gmail を呼ばずに断る", async () => {

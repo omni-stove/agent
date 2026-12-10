@@ -5,12 +5,13 @@ import {
 	type ImageGenerator,
 	type ImageRequest,
 } from "../../images/generators";
+import { ImageReferenceError } from "../../images/references";
 import { ImageRequestStore } from "../../images/store";
 import { ThreadImageStore } from "../../images/thread-images";
 import { alice, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ToolContext } from "../../types";
-import { ToolError } from "../errors";
+import { ToolError, toolErrorMessage } from "../errors";
 import { generateImageTool } from "./generate-image";
 
 const context = {
@@ -65,6 +66,20 @@ function setup(
 const image =
 	(mimeType = "image/png") =>
 	async () => ({ data: new TextEncoder().encode("art"), mimeType });
+
+/** What the conversation does with the {@link ToolError} `promise` rejects with. */
+async function told(promise: Promise<unknown>) {
+	const error = await promise.catch((thrown: unknown) => thrown);
+	expect(error).toBeInstanceOf(ToolError);
+	return toolErrorMessage(error, "ja");
+}
+
+/** `told` for `message`, posted to the thread as is. */
+const postedAsIs = (message: string) => ({
+	message,
+	expected: true,
+	final: true,
+});
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -254,10 +269,10 @@ describe("generate_image", () => {
 
 	it("モデルが設定されていない用途は、設定を頼むよう答える", async () => {
 		const t = setup(image());
-		await expect(
-			t.tool.run({ use: "item", description: "a sword" }, context),
-		).rejects.toThrow(
-			new ToolError(
+		expect(
+			await told(t.tool.run({ use: "item", description: "a sword" }, context)),
+		).toEqual(
+			postedAsIs(
 				"アイテムの画像を描くモデルが設定されていません。管理者に IMAGE_MODELS の設定を頼んでください",
 			),
 		);
@@ -268,30 +283,40 @@ describe("generate_image", () => {
 		const refused = setup(async () => {
 			throw new ImageGenerationError("refused", "blocked");
 		});
-		await expect(
-			refused.tool.run(
-				{ use: "character", purpose: "standing", description: "x" },
-				context,
+		expect(
+			await told(
+				refused.tool.run(
+					{ use: "character", purpose: "standing", description: "x" },
+					context,
+				),
 			),
-		).rejects.toThrow(
-			"立ち絵の生成を画像生成サービスに断られました。内容を変えて頼んでください",
+		).toEqual(
+			postedAsIs(
+				"立ち絵の生成を画像生成サービスに断られました。内容を変えて頼んでください",
+			),
 		);
 
 		const tooLarge = setup(async () => ({
 			data: new Uint8Array(MAX_IMAGE_BYTES + 1),
 			mimeType: "image/png",
 		}));
-		await expect(
-			tooLarge.tool.run({ use: "general", description: "x" }, context),
-		).rejects.toThrow(ToolError);
+		expect(
+			await told(
+				tooLarge.tool.run({ use: "general", description: "x" }, context),
+			),
+		).toMatchObject({ final: true });
 
 		const failed = setup(async () => {
 			throw new ImageGenerationError("failed", "down");
 		});
-		await expect(
-			failed.tool.run({ use: "general", description: "x" }, context),
-		).rejects.toThrow(
-			"イラストを生成できませんでした。しばらくしてからやり直してください",
+		expect(
+			await told(
+				failed.tool.run({ use: "general", description: "x" }, context),
+			),
+		).toEqual(
+			postedAsIs(
+				"イラストを生成できませんでした。しばらくしてからやり直してください",
+			),
 		);
 	});
 
@@ -415,18 +440,44 @@ describe("generate_image の参照画像", () => {
 				{ purpose: "standing", description: "x", references },
 				context,
 			);
-		await expect(run(undefined, subject)).rejects.toThrow(
-			"参照画像を使えません",
+		expect(await told(run(undefined, subject))).toEqual(
+			postedAsIs(
+				"立ち絵を描くモデルは参照画像を使えません。管理者に IMAGE_MODELS で参照画像用のモデル（<用途>+ref）の設定を頼んでください",
+			),
 		);
-		await expect(run({ max: 1 }, [...subject, ...subject])).rejects.toThrow(
-			"1 枚まで",
+		expect(await told(run({ max: 1 }, [...subject, ...subject]))).toEqual(
+			postedAsIs("立ち絵を描くモデルが使える参照画像は 1 枚までです"),
 		);
-		await expect(run({ max: 1, roles: ["edit"] }, subject)).rejects.toThrow(
-			ToolError,
-		);
-		await expect(run({ max: 4 }, [{ image: 9, role: "edit" }])).rejects.toThrow(
-			"9 番の画像はこのスレッドにありません",
-		);
+		expect(
+			await told(run({ max: 1, roles: ["edit"] }, subject)),
+		).toMatchObject({ final: true });
+		expect(await told(run({ max: 4 }, [{ image: 9, role: "edit" }]))).toEqual({
+			message:
+				"9 番の画像はこのスレッドにありません。参照する画像をもう一度投稿してください",
+			expected: true,
+			final: false,
+		});
+	});
+
+	it("参照画像を読めなければ、理由をそのまま投稿させる", async () => {
+		const tool = generateImageTool({
+			generators: { general: { references: { max: 4 }, generate: image() } },
+			toEnglish: async (text) => text,
+			requests: { create: () => ({}) as never },
+			images: setup(image()).images,
+			loadReference: async () => {
+				throw new ImageReferenceError("画像をダウンロードできませんでした");
+			},
+		});
+
+		expect(
+			await told(
+				tool.run(
+					{ use: "general", description: "x", references: subject },
+					context,
+				),
+			),
+		).toEqual(postedAsIs("画像をダウンロードできませんでした"));
 	});
 });
 

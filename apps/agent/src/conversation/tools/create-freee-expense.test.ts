@@ -14,7 +14,7 @@ import type { Locale } from "../../i18n/locale";
 import { alice } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ThreadFile, ToolContext } from "../../types";
-import { ToolError } from "../errors";
+import { ToolError, toolErrorMessage } from "../errors";
 import {
 	type CreateFreeeExpenseInput,
 	createFreeeExpenseTool,
@@ -93,6 +93,20 @@ function input(
 		...overrides,
 	};
 }
+
+/** What the conversation does with the {@link ToolError} `promise` rejects with. */
+async function told(promise: Promise<unknown>) {
+	const error = await promise.catch((thrown: unknown) => thrown);
+	expect(error).toBeInstanceOf(ToolError);
+	return toolErrorMessage(error, "ja");
+}
+
+/** `told` for a reason posted to the thread as is, whose message contains `part`. */
+const posted = (part: string) => ({
+	message: expect.stringContaining(part),
+	expected: true,
+	final: true,
+});
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -210,28 +224,39 @@ describe("create_freee_expense", () => {
 	it("ファイルが無ければ、上げるよう返す", async () => {
 		const env = setup();
 
-		await expect(env.tool.run(input(), env.context(alice, []))).rejects.toThrow(
-			"領収書のファイルが見当たりません",
+		expect(await told(env.tool.run(input(), env.context(alice, [])))).toEqual(
+			posted("領収書のファイルが見当たりません"),
 		);
 	});
 
-	it("無い番号のファイルは受け付けない", async () => {
+	it("無い番号のファイルは、モデルに直させる", async () => {
 		const env = setup();
 
-		await expect(
-			env.tool.run(input({ file_number: 2 }), env.context()),
-		).rejects.toThrow("ファイルの番号は 1 から 1");
+		expect(
+			await told(env.tool.run(input({ file_number: 2 }), env.context())),
+		).toMatchObject({
+			message: expect.stringContaining("ファイルの番号は 1 から 1"),
+			final: false,
+		});
 	});
 
-	it("日付と金額を確かめる", async () => {
+	it("日付と金額を確かめ、モデルに直させる", async () => {
 		const env = setup();
 
-		await expect(
-			env.tool.run(input({ transaction_date: "2026-02-30" }), env.context()),
-		).rejects.toThrow("2026-02-30 という日付はありません");
-		await expect(
-			env.tool.run(input({ amount_yen: 0 }), env.context()),
-		).rejects.toThrow("金額は 1 円以上の整数");
+		expect(
+			await told(
+				env.tool.run(input({ transaction_date: "2026-02-30" }), env.context()),
+			),
+		).toMatchObject({
+			message: expect.stringContaining("2026-02-30 という日付はありません"),
+			final: false,
+		});
+		expect(
+			await told(env.tool.run(input({ amount_yen: 0 }), env.context())),
+		).toMatchObject({
+			message: expect.stringContaining("金額は 1 円以上の整数"),
+			final: false,
+		});
 		expect(env.api.calls).toHaveLength(0);
 	});
 
@@ -244,8 +269,8 @@ describe("create_freee_expense", () => {
 			},
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"先に「freee と連携して」と頼んでください",
+		expect(await told(env.tool.run(input(), env.context()))).toEqual(
+			posted("先に「freee と連携して」と頼んでください"),
 		);
 	});
 
@@ -258,50 +283,89 @@ describe("create_freee_expense", () => {
 			},
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			FREEE_LINK_LOST_REASON,
+		expect(await told(env.tool.run(input(), env.context()))).toEqual(
+			posted(FREEE_LINK_LOST_REASON),
 		);
 	});
 
-	it("画像でも PDF でもないファイルは上げない", async () => {
+	it.each<[string, ThreadFileError, string]>([
+		[
+			"画像でも PDF でもないファイル",
+			new ThreadFileError("unsupported_type", "対応していません"),
+			"「receipt.jpg」は画像でも PDF でもない",
+		],
+		[
+			"大きすぎるファイル",
+			new ThreadFileError("too_large", "大きすぎます"),
+			"「receipt.jpg」は 20 MB を超えるため上げられません",
+		],
+		[
+			"読めないファイル",
+			new ThreadFileError("forbidden", "ファイルを読む権限がありません"),
+			"ファイルを読む権限がありません",
+		],
+	])("%s は上げず、理由をそのまま投稿させる", async (_, failure, part) => {
 		const env = setup({
 			files: {
 				async download() {
-					throw new ThreadFileError("unsupported_type", "対応していません");
+					throw failure;
 				},
 			},
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"「receipt.jpg」は画像でも PDF でもない",
+		expect(await told(env.tool.run(input(), env.context()))).toEqual(
+			posted(part),
 		);
 		expect(env.api.calls).toHaveLength(0);
 	});
 
 	it("下書きが作れなかったときは、領収書は上がっていると添える", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const env = setup({
 			answers: { expenses: () => freeeError(400, "発生日が不正です") },
 		});
 
-		const error = await env.tool
-			.run(input(), env.context())
-			.catch((thrown: unknown) => thrown);
+		const { message, final } = await told(
+			env.tool.run(input(), env.context()),
+		);
 
-		expect(error).toBeInstanceOf(ToolError);
-		expect((error as Error).message).toContain("（発生日が不正です）");
-		expect((error as Error).message).toContain(
+		expect(message).toContain("（発生日が不正です）");
+		expect(message).toContain(
 			"領収書は freee のファイルボックスに上がっています",
 		);
+		expect(final).toBe(true);
 	});
 
-	it("freee が断ったら、プランと権限を確かめるよう返す", async () => {
+	it("領収書を上げる前に freee が内容を受け付けなければ、モデルに直させる", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const env = setup({
-			answers: { receipts: () => freeeError(403, "権限がありません") },
+			answers: { receipts: () => freeeError(400, "発生日が不正です") },
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"事業所のプランで経費精算が使えるか",
+		expect(await told(env.tool.run(input(), env.context()))).toMatchObject({
+			message: expect.stringContaining("経費科目を見直してください"),
+			final: false,
+		});
+	});
+
+	it.each<[string, number, string]>([
+		["連携を受け付けない", 401, "もう一度「freee と連携して」"],
+		["断った", 403, "事業所のプランで経費精算が使えるか"],
+		["止めた", 429, "しばらくおいてからやり直してください"],
+		[
+			"答えない",
+			503,
+			"freee から答えが得られませんでした。しばらくしてからやり直してください",
+		],
+	])("freee が%sときは、そのまま投稿させる", async (_, status, part) => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const env = setup({
+			answers: { receipts: () => freeeError(status, "だめです") },
+		});
+
+		expect(await told(env.tool.run(input(), env.context()))).toEqual(
+			posted(part),
 		);
 	});
 
