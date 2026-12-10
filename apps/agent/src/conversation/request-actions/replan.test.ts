@@ -110,7 +110,9 @@ describe("replan", () => {
 			withdrawnIssues: ["#50"],
 		});
 		const comment = calls.find((call) => call.method === "commentOnIssue");
-		expect((comment?.input as { body: string }).body).toContain(REPLAN_HEADING);
+		expect((comment?.input as { body: string } | undefined)?.body).toContain(
+			REPLAN_HEADING,
+		);
 		expect(status()).toBe("planning");
 		expect(events).toEqual([
 			{

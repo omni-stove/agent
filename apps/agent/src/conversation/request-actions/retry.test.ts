@@ -129,9 +129,9 @@ describe("retry", () => {
 			"removeLabel",
 			"addLabels",
 		]);
-		expect((writes()[0]?.input as { body: string }).body).toContain(
-			RETRY_HEADING,
-		);
+		expect(
+			(writes()[0]?.input as { body: string } | undefined)?.body,
+		).toContain(RETRY_HEADING);
 		expect(events).toEqual([
 			{
 				threadId,
