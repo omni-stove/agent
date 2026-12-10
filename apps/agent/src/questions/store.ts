@@ -69,8 +69,8 @@ export class ThreadStore implements QuestionLog {
 	}
 
 	/**
-	 * Returns the thread's newest request that has a parent issue and is not cancelled (one in `held` included),
-	 * or `null` if there is none: the request whose issues the thread's progress is about.
+	 * Returns the thread's newest request that has a parent issue and is not cancelled, or `null` if there is
+	 * none: the request whose issues the thread's progress is about.
 	 */
 	latestRequestWithIssue(): RequestRecord | null {
 		const [row] = this.#run(
@@ -179,38 +179,31 @@ export class ThreadStore implements QuestionLog {
 	}
 
 	/**
-	 * Adds a request with no parent issue yet: in `planning` unless the thread already has one in `planning` or
-	 * `waiting`, or in `held` always (a request in `held` starts nothing, so it neither waits for nor blocks the
-	 * one being planned).
+	 * Adds a request in `planning` with no parent issue yet, unless the thread already has one in `planning` or
+	 * `waiting`.
 	 *
 	 * Call it before creating the parent issue, so that two requests arriving together create one issue; then
 	 * {@link attachIssue} on success, or move it to `cancelled` on failure.
 	 *
-	 * @param input `status` is the status to open it in; `planning` when omitted.
-	 * @returns The new request, or `null` if it was to be planned and another request of the thread is still
-	 *   being planned.
+	 * @returns The new request, or `null` if another request of the thread is still being planned.
 	 */
 	openRequest(input: {
 		repo: RepoName;
 		delegateAll: boolean;
 		requestedBy: ChatUser;
-		status?: "planning" | "held";
 	}): RequestRecord | null {
-		const status = input.status ?? "planning";
 		const now = this.#now();
 		const [row] = this.#run(
 			`INSERT INTO requests (repo, status, delegate_all, requested_by_platform, requested_by_user_id, created_at, updated_at)
-			SELECT ?, ?, ?, ?, ?, ?, ?
-			WHERE ? = 'held' OR NOT EXISTS (SELECT 1 FROM requests WHERE status IN ('planning', 'waiting'))
+			SELECT ?, 'planning', ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM requests WHERE status IN ('planning', 'waiting'))
 			RETURNING *`,
 			input.repo,
-			status,
 			input.delegateAll ? 1 : 0,
 			input.requestedBy.platform,
 			input.requestedBy.userId,
 			now,
 			now,
-			status,
 		);
 		return row === undefined ? null : toRequest(row);
 	}
@@ -231,39 +224,20 @@ export class ThreadStore implements QuestionLog {
 	}
 
 	/**
-	 * Moves a request from `from` to `to`, only if it is still in `from`. A request leaving `held` for `planning`
-	 * or `waiting` moves only while no other request of the thread is in either, as {@link openRequest} keeps
-	 * one request planned at a time.
+	 * Moves a request from `from` to `to`, only if it is still in `from`.
 	 *
-	 * @returns Whether the request moved. `false` means another event moved it first, another request is being
-	 *   planned (from `held`), or it does not exist, so the caller must not do what the transition guards.
+	 * @returns Whether the request moved. `false` means another event moved it first (or it does not exist),
+	 *   so the caller must not do what the transition guards.
 	 */
 	transition(id: number, from: RequestStatus, to: RequestStatus): boolean {
-		const exclusive =
-			from === "held" && (to === "planning" || to === "waiting");
 		const rows = this.#run(
-			`UPDATE requests SET status = ?, updated_at = ?
-			WHERE id = ? AND status = ?
-				AND (? = 0 OR NOT EXISTS (SELECT 1 FROM requests WHERE id <> ? AND status IN ('planning', 'waiting')))
-			RETURNING id`,
+			"UPDATE requests SET status = ?, updated_at = ? WHERE id = ? AND status = ? RETURNING id",
 			to,
 			this.#now(),
 			id,
 			from,
-			exclusive ? 1 : 0,
-			id,
 		);
 		return rows.length > 0;
-	}
-
-	/** Returns whether a request of the thread other than `id` is in `planning` or `waiting`. */
-	otherRequestPlanned(id: number): boolean {
-		return (
-			this.#run(
-				"SELECT 1 FROM requests WHERE id <> ? AND status IN ('planning', 'waiting') LIMIT 1",
-				id,
-			).length > 0
-		);
 	}
 
 	/**

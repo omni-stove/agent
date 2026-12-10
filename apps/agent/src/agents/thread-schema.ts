@@ -454,6 +454,15 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE requests DROP COLUMN status",
 		"ALTER TABLE requests RENAME COLUMN status_next TO status",
 	],
+	[
+		// The migration above may have run on deployed threads, so `held` is taken back by a new one rather than by
+		// removing it; the column is swapped for the same reason as there. Nothing can start a `held` request any
+		// more, so one left over is dropped as `cancelled`, which keeps the thread open to a new request.
+		"ALTER TABLE requests ADD COLUMN status_next TEXT NOT NULL DEFAULT 'planning' CHECK (status_next IN ('planning', 'waiting', 'filed', 'cancelled'))",
+		"UPDATE requests SET status_next = CASE status WHEN 'held' THEN 'cancelled' ELSE status END",
+		"ALTER TABLE requests DROP COLUMN status",
+		"ALTER TABLE requests RENAME COLUMN status_next TO status",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -464,7 +473,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
- *   (`held` / `planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
+ *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
  *   message ID of its latest question card; and, while its reminders are paused, since when and until when
  *   (`reminders_paused_until` is NULL for a pause without an end).
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the

@@ -177,65 +177,6 @@ describe("ThreadStore.openRequest", () => {
 		expect(store.openRequest(input)).toBe(null);
 		expect(store.latestRequest()?.id).toBe(second?.id);
 	});
-
-	it("held の依頼は計画中の依頼があっても作れ、その後の通常の依頼も止めない", () => {
-		const run = threadDatabase();
-		const store = new ThreadStore(
-			run,
-			() => 7,
-			() => "ja",
-		);
-		const held = store.openRequest({ ...input, status: "held" });
-		expect(held).toMatchObject({ status: "held", issueNumber: null });
-		const planned = store.openRequest(input);
-		expect(planned).toMatchObject({ status: "planning" });
-		expect(store.openRequest({ ...input, status: "held" })).toMatchObject({
-			status: "held",
-		});
-		expect(store.openRequest(input)).toBe(null);
-	});
-});
-
-describe("ThreadStore と held の依頼", () => {
-	function setupHeld() {
-		const run = threadDatabase();
-		const store = new ThreadStore(
-			run,
-			() => 5,
-			() => "ja",
-		);
-		return { run, store, held: insertRequest(run, "held") };
-	}
-
-	it("held から planning へは、ほかに計画中か回答待ちの依頼が無いときだけ移せる", () => {
-		const { run, store, held } = setupHeld();
-		const other = insertRequest(run, "waiting");
-		expect(store.otherRequestPlanned(held)).toBe(true);
-		expect(store.transition(held, "held", "planning")).toBe(false);
-		expect(store.request(held)?.status).toBe("held");
-
-		store.transition(other, "waiting", "filed");
-		expect(store.otherRequestPlanned(held)).toBe(false);
-		expect(store.transition(held, "held", "planning")).toBe(true);
-		expect(store.request(held)).toMatchObject({
-			status: "planning",
-			updatedAt: 5,
-		});
-		expect(store.transition(held, "planning", "held")).toBe(true);
-	});
-
-	it("held から取り消しへは、計画中の依頼があっても移せる", () => {
-		const { run, store, held } = setupHeld();
-		insertRequest(run, "planning");
-		expect(store.transition(held, "held", "cancelled")).toBe(true);
-	});
-
-	it("親 Issue のある held の依頼は、進み具合を読む依頼として返る", () => {
-		const { run, store, held } = setupHeld();
-		insertRequest(run, "cancelled");
-		expect(store.latestRequestWithIssue()?.id).toBe(held);
-		expect(store.latestRequestIn("held")?.id).toBe(held);
-	});
 });
 
 describe("ThreadStore.rememberCard", () => {

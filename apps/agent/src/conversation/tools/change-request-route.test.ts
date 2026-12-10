@@ -317,7 +317,7 @@ describe("changeRequest の振り分け", () => {
 	});
 
 	describe("依頼の親 Issue", () => {
-		it.each(["held", "planning", "waiting"] as const)(
+		it.each(["planning", "waiting"] as const)(
 			"対象なしで依頼が %s なら、計画のやり直しだけに渡す",
 			async (status) => {
 				const { deps } = setup(status);

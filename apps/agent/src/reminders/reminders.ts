@@ -50,8 +50,7 @@ export type ReminderTarget =
 /**
  * Why no reminder is due.
  *
- * - `answered`: nothing on the card is waiting for an answer any more (or the request no longer takes one, as a
- *   `held` one does not).
+ * - `answered`: nothing on the card is waiting for an answer any more (or the request no longer takes one).
  * - `exhausted`: {@link MAX_REMINDERS} were already sent.
  * - `paused`: the request's reminders are paused at the reminder's time.
  * - `stale`: the card was replaced by a newer one, or its request or decision is gone; for `postponed`, the pause
@@ -450,9 +449,6 @@ export class Reminders {
 		const request = this.#store.request(decision.requestId);
 		if (request === null) {
 			return { skipped: "stale" };
-		}
-		if (request.status === "held") {
-			return { skipped: "answered" };
 		}
 		if (this.#paused(request.id, pausedAt)) {
 			return { skipped: "paused" };
