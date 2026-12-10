@@ -135,8 +135,9 @@ import {
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
-import { showHelpTool } from "./tools/show-help";
+import { type HelpChannel, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
+import { unavailableTool } from "./tools/unavailable-tool";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
 import { webSearchTool } from "./tools/web-search";
@@ -293,6 +294,12 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"remove_preview_login",
 ] satisfies ConversationToolName[]);
 
+/** The tools that act on the channel's repository, offered only while the channel is bound to one. */
+const BOUND_TOOLS: readonly ConversationToolName[] = [
+	"propose_plan",
+	"list_pull_requests",
+];
+
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
 const LINKING_TOOLS: readonly ConversationToolName[] = [
 	"connect_google",
@@ -315,8 +322,8 @@ export type RequestToolName =
  *   change a request act on; `tracked` the newest one that has a parent issue and is not cancelled
  *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` acts on.
  * @param locale The language of the reasons.
- * @returns For each tool, `null` if it is offered, or else the reason the model posts when the user asks for
- *   it (shown in `<thread_state>` as `unavailable_tools`).
+ * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
+ *   tool's stand-in, `unavailableTool`, returns).
  */
 export function requestToolReasons(
 	input: {
@@ -642,8 +649,9 @@ export interface ConversationDeps {
  * the user's own calendar, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
  * do.
  *
- * Who may do what is decided before the model runs, by offering only the allowed tools, and the model is told the
- * reason to give for the rest. {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
+ * Who may do what is decided before the model runs, by offering only the allowed tools; each of the rest that is not
+ * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
+ * {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
  * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
@@ -701,7 +709,8 @@ export class Conversation {
 			? { registered: true, githubLogin: registered.user.githubLogin }
 			: { registered: false, reason: registered.reason };
 		const bound = repoForChannel(deps.channels, turn.channel, locale);
-		const channel: ChannelAccess = bound.ok
+		const channel: ChannelAccess = { repo: bound.ok ? bound.repo : null };
+		const helpChannel: HelpChannel = bound.ok
 			? { repo: bound.repo }
 			: { repo: null, reason: bound.reason };
 		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
@@ -786,6 +795,10 @@ export class Conversation {
 					repo: bound.repo,
 				}),
 			);
+		} else {
+			for (const name of BOUND_TOOLS) {
+				unavailable[name] = bound.reason;
+			}
 		}
 		// Offered with no request in the thread too, since the issue or PR to change is often another thread's.
 		offer(
@@ -1000,7 +1013,7 @@ export class Conversation {
 			showHelpTool(
 				{
 					user,
-					channel,
+					channel: helpChannel,
 					hidden,
 					needsGitHub: REGISTERED_TOOLS,
 				},
@@ -1008,18 +1021,30 @@ export class Conversation {
 			),
 		);
 		if (!registered.ok) {
-			// The reason sits on each held-back tool, not on the user, because a reason the model sees every turn
-			// ends up in replies that need no tool, such as a greeting.
+			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
+			// every turn ends up in replies that need no tool, such as a greeting.
 			for (const name of REGISTERED_TOOLS) {
-				if (!hidden.has(name)) {
-					unavailable[name] = registered.reason;
-				}
+				unavailable[name] = registered.reason;
+			}
+		}
+		for (const [name, reason] of Object.entries(unavailable)) {
+			if (
+				reason !== undefined &&
+				!hidden.has(name as ConversationToolName) &&
+				registry.get(name) === undefined
+			) {
+				registry.register(unavailableTool(name, reason));
 			}
 		}
 		const bookings: BookingRecord[] =
 			bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
+		const reminders =
+			deps.notices !== undefined &&
+			REMINDER_TOOLS.some((name) => !hidden.has(name))
+				? deps.notices.store.active()
+				: undefined;
 
 		const context: ToolContext = {
 			env: deps.env,
@@ -1045,7 +1070,7 @@ export class Conversation {
 				questions,
 				decisions,
 				bookings,
-				unavailable,
+				reminders,
 				history: turn.history ?? [],
 				files: context.files,
 				images: tools.some(({ name }) => name === "generate_image")
