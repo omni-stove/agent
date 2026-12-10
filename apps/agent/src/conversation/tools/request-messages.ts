@@ -18,6 +18,7 @@ function enRequest(name: RequestName): string {
 
 const ja = {
 	statuses: {
+		held: "起票のみ",
 		planning: "計画中",
 		waiting: "回答待ち",
 		filed: "起票済み",
@@ -95,6 +96,9 @@ const ja = {
 		"依頼は回答待ちのままです。もう一度やり直しを頼んでください",
 	replanStillPlanning:
 		"依頼は計画中のままです。もう一度やり直しを頼んでください",
+	replanStillHeld: "依頼は起票だけのままです。もう一度計画を頼んでください",
+	replanOtherPlanned:
+		"このスレッドでは別の依頼が計画中か回答待ちのため、この依頼の計画は始められません。その依頼が起票されるか取り消されてから、もう一度頼んでください",
 	replanParentUnread: (url: string) =>
 		`親 Issue ${url} の状態を読めなかったため、計画をやり直していません`,
 	stillFiled: "依頼は起票済みのままです",
@@ -118,8 +122,8 @@ const ja = {
 	closedNotPlanned: "親 Issue を not_planned で閉じた",
 	cancelStopped: (url: string) =>
 		`依頼（${url}）の取り消しは途中で止まりました`,
-	cancelStillOpen: (status: "planning" | "waiting") =>
-		`依頼は${status === "waiting" ? "回答待ち" : "計画中"}のままです。もう一度取り消しを頼んでください`,
+	cancelStillOpen: (status: "held" | "planning" | "waiting") =>
+		`依頼は${{ held: "起票だけ", planning: "計画中", waiting: "回答待ち" }[status]}のままです。もう一度取り消しを頼んでください`,
 	filedWhileCancelling: (url: string) =>
 		`親 Issue ${url} は閉じましたが、その間に planner が子 Issue を起票したため、依頼は起票済みになりました。子 Issue を閉じるのは GitHub で行ってください`,
 	cancelled: (url: string) => `依頼を取り消しました: ${url}`,
@@ -231,6 +235,7 @@ export const requestWords = dictionary<RequestWords>({
 	ja,
 	en: {
 		statuses: {
+			held: "filed only",
 			planning: "being planned",
 			waiting: "waiting for answers",
 			filed: "filed",
@@ -309,6 +314,10 @@ export const requestWords = dictionary<RequestWords>({
 			"The request is still waiting for answers. Ask to plan it again once more",
 		replanStillPlanning:
 			"The request is still being planned. Ask to plan it again once more",
+		replanStillHeld:
+			"The request is still filed only. Ask to plan it once more",
+		replanOtherPlanned:
+			"Another request in this thread is being planned or waiting for answers, so this one can't be planned yet. Ask again once that request is filed or cancelled",
 		replanParentUnread: (url) =>
 			`Could not read the parent issue ${url}, so it was not planned again`,
 		stillFiled: "The request is still filed",
@@ -332,7 +341,7 @@ export const requestWords = dictionary<RequestWords>({
 		closedNotPlanned: "closed the parent issue as not planned",
 		cancelStopped: (url) => `Cancelling the request (${url}) stopped part-way`,
 		cancelStillOpen: (status) =>
-			`The request is still ${status === "waiting" ? "waiting for answers" : "being planned"}. Ask to cancel it again`,
+			`The request is still ${{ held: "filed only", planning: "being planned", waiting: "waiting for answers" }[status]}. Ask to cancel it again`,
 		filedWhileCancelling: (url) =>
 			`Closed the parent issue ${url}, but the planner filed child issues meanwhile, so the request is now filed. Close the child issues on GitHub`,
 		cancelled: (url) => `Cancelled the request: ${url}`,

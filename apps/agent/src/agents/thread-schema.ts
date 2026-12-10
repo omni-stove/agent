@@ -444,6 +444,16 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE meeting_proposals ADD COLUMN minutes_end INTEGER CHECK (minutes_end IS NULL OR minutes_url IS NOT NULL)",
 		"ALTER TABLE meeting_proposals ADD COLUMN meet_url TEXT CHECK (meet_url IS NULL OR meet_url <> '')",
 	],
+	[
+		// Rebuilding `requests` would drop it, and with foreign keys enforced (as in Durable Object storage) that
+		// deletes the questions and decisions referring to it by ON DELETE CASCADE; a PRAGMA cannot turn them off
+		// inside the migration's transaction. The column has no index, trigger or table CHECK on it, so it is
+		// swapped instead.
+		"ALTER TABLE requests ADD COLUMN status_next TEXT NOT NULL DEFAULT 'planning' CHECK (status_next IN ('held', 'planning', 'waiting', 'filed', 'cancelled'))",
+		"UPDATE requests SET status_next = status",
+		"ALTER TABLE requests DROP COLUMN status",
+		"ALTER TABLE requests RENAME COLUMN status_next TO status",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -454,7 +464,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
- *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
+ *   (`held` / `planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
  *   message ID of its latest question card; and, while its reminders are paused, since when and until when
  *   (`reminders_paused_until` is NULL for a pause without an end).
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the

@@ -242,6 +242,7 @@ export class CaseError extends Error {
 }
 
 const STATUSES: readonly RequestStatus[] = [
+	"held",
 	"planning",
 	"waiting",
 	"filed",

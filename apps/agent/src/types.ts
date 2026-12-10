@@ -578,6 +578,11 @@ export interface ChannelResolver {
 
 /** A request's status in its thread. */
 export type RequestStatus =
+	/**
+	 * The parent issue was filed only: neither the planner nor a worker was started on it. Not counted as a
+	 * request being planned, so the thread can open others meanwhile.
+	 */
+	| "held"
 	/** The planner is running on the parent issue. */
 	| "planning"
 	/** The planner returned questions that are not all answered yet. */

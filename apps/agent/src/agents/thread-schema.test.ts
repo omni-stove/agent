@@ -45,6 +45,7 @@ const BEFORE_THREAD_LOCALE = 19;
 const BEFORE_NOTICES = 23;
 const BEFORE_NOTICE_RECIPIENTS = 24;
 const BEFORE_MEETING_LINKS = 25;
+const BEFORE_HELD_REQUESTS = 26;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -217,6 +218,41 @@ describe("migrateThreadSchema", () => {
 		]);
 	});
 
+	it("起票だけの状態を持つ前の版の依頼は、状態も質問も判断も保ったまま上がり、held も持てるようになる", () => {
+		migrateThreadSchema(run, BEFORE_HELD_REQUESTS);
+		const insertRequest = (status: string) =>
+			run(
+				"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at, card_message_id) VALUES ('omni-stove/agent', 42, ?, 'slack', 'U1', 0, 5, '1700000000.000200') RETURNING *",
+				status,
+			)[0];
+		const before = ["planning", "waiting", "filed", "cancelled"].map(
+			insertRequest,
+		);
+		expect(() => insertRequest("held")).toThrow(/CHECK/);
+		const [waiting, filed] = [before[1]?.id ?? null, before[2]?.id ?? null];
+		run(
+			"INSERT INTO questions (request_id, question_id, question, options, recommended, asked_at) VALUES (?, 'screen', '既存の画面は？', ?, 'replace', 0)",
+			waiting,
+			options,
+		);
+		run(
+			"INSERT INTO decisions (request_id, repo, issue_number, run_id, reason, options, resume_label, asked_at) VALUES (?, 'omni-stove/agent', 43, '1', '理由', '[]', 'implementation', 0)",
+			filed,
+		);
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_HELD_REQUESTS);
+
+		expect(run("SELECT * FROM requests ORDER BY id")).toEqual(before);
+		expect(run("SELECT request_id FROM questions")).toEqual([
+			{ request_id: waiting },
+		]);
+		expect(run("SELECT request_id FROM decisions")).toEqual([
+			{ request_id: filed },
+		]);
+		expect(insertRequest("held")).toMatchObject({ status: "held" });
+		expect(() => insertRequest("done")).toThrow(/CHECK/);
+	});
+
 	it("相手を持つ前の版のリマインダーは、頼んだ本人を相手として残る", () => {
 		migrateThreadSchema(run, BEFORE_NOTICE_RECIPIENTS);
 		run(
@@ -266,7 +302,7 @@ describe("スレッドのスキーマ", () => {
 		migrateThreadSchema(run);
 	});
 
-	const statuses = ["planning", "waiting", "filed", "cancelled"];
+	const statuses = ["held", "planning", "waiting", "filed", "cancelled"];
 	it.each(statuses)("依頼の状態 %s を持てる", (status) => {
 		expect(insertRequest(status)).toEqual(expect.any(Number));
 	});

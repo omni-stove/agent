@@ -23,6 +23,8 @@ export const questionWords = dictionary({
 					return "依頼は取り消し済み";
 				case "filed":
 					return "回答をもとに起票済み";
+				case "held":
+					return "依頼は起票だけにして、計画を止めている";
 				default:
 					return "回答を親 Issue に書き、計画し直し中…";
 			}
@@ -78,6 +80,8 @@ export const questionWords = dictionary({
 					return "This request was cancelled";
 				case "filed":
 					return "Filed the issues based on the answers";
+				case "held":
+					return "This request is filed only, and planning is stopped";
 				default:
 					return "Posted the answers to the parent issue and re-planning";
 			}

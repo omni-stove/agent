@@ -36,7 +36,7 @@ export interface ReplanOutput {
 	/** The comment on the parent issue that hands the note to the planner. */
 	comment_url: string;
 	/** The status the request was in, which it left for `planning`. */
-	previous_status: "planning" | "waiting" | "filed";
+	previous_status: "held" | "planning" | "waiting" | "filed";
 	/**
 	 * The manual issues detached from the parent issue (only after filing), as `#12`; those still open were closed
 	 * as not planned.
@@ -53,6 +53,8 @@ const MANUAL_LABEL = "manual";
  *
  * - `planning` (also after the planner failed) and `waiting`: the note is posted and `planning` is put on the
  *   parent issue again; a request waiting for answers goes back to `planning`.
+ * - `held`: the same, the request moving to `planning`; refused while another request of the thread is being
+ *   planned or waits for answers, as one request is planned at a time.
  * - `filed`: only when every sub-issue of the parent is labelled `manual` and the parent has no issue-worker
  *   label, and the parent is open. The manual issues are unlinked from the thread (so that the reconciliation
  *   does not close the parent after them), closed as not planned if open, and detached from the parent; the
@@ -61,7 +63,7 @@ const MANUAL_LABEL = "manual";
  *   the request goes back to `planning`. Otherwise it is refused before anything is written, telling the user
  *   to make the request again in a new thread.
  *
- * A `waiting` or `filed` request is moved to `planning` before GitHub is called, so that two calls do not both
+ * A `held`, `waiting` or `filed` request is moved to `planning` before GitHub is called, so that two calls do not both
  * re-plan it and a new request cannot be opened meanwhile; on a refusal or a failed step it is moved back, and a
  * failure names the steps done. Calling the tool again then picks up where it stopped (the note is posted again).
  *
@@ -163,15 +165,21 @@ type Deps = Parameters<typeof replanTool>[0];
 async function replanUnfiled(
 	deps: Deps,
 	target: Target,
-	status: "planning" | "waiting",
+	status: "held" | "planning" | "waiting",
 ): Promise<ReplanOutput> {
 	const { request } = target;
 	const words = requestWords(target.locale);
 	if (
-		status === "waiting" &&
-		!deps.store.transition(request.id, "waiting", "planning")
+		status !== "planning" &&
+		!deps.store.transition(request.id, status, "planning")
 	) {
-		throw new ToolError(words.changedMeanwhile);
+		throw new ToolError(
+			status === "held" &&
+				deps.store.request(request.id)?.status === "held" &&
+				deps.store.otherRequestPlanned(request.id)
+				? words.replanOtherPlanned
+				: words.changedMeanwhile,
+		);
 	}
 	const steps = new Steps(target.locale);
 	try {
@@ -184,15 +192,17 @@ async function replanUnfiled(
 			withdrawn_issues: [],
 		};
 	} catch (error) {
-		if (status === "waiting") {
-			deps.store.transition(request.id, "planning", "waiting");
+		if (status !== "planning") {
+			deps.store.transition(request.id, "planning", status);
 		}
 		throw steps.failed(
 			error,
 			words.replanStopped(target.url),
-			status === "waiting"
-				? words.replanStillWaiting
-				: words.replanStillPlanning,
+			{
+				held: words.replanStillHeld,
+				planning: words.replanStillPlanning,
+				waiting: words.replanStillWaiting,
+			}[status],
 		);
 	}
 }
