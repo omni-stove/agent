@@ -41,8 +41,7 @@ function setup(pulls: OpenPullRequest[], active: RunRecord[] = []) {
 		runs: { activeOn: async () => active },
 		repo,
 	};
-	const fixes = () =>
-		fake.calls.filter((call) => call.method === "requestFix");
+	const fixes = () => fake.calls.filter((call) => call.method === "requestFix");
 	return { ...fake, deps, fixes };
 }
 

@@ -189,10 +189,9 @@ describe("fileRequest", () => {
 
 	it("関連する依頼を挙げない follow_up は断る", async () => {
 		const { deps, store } = setup();
-		const error = await fileRequest(
-			deps,
-			planned({ mode: "follow_up" }),
-		).catch((e) => e);
+		const error = await fileRequest(deps, planned({ mode: "follow_up" })).catch(
+			(e) => e,
+		);
 		expect(error.message).toBe(requestWords("ja").followUpWithoutRelated);
 		expect(store.latestRequest()).toBeNull();
 	});
