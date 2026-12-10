@@ -255,6 +255,7 @@ describe("attachmentSnapshot", () => {
 		await expect(attachmentSnapshot(files, [], 1, "en")).rejects.toThrow(
 			new ToolError(
 				"No file is attached to this post. Attach the files for the materials to the same post as the request",
+				{ final: true },
 			),
 		);
 		await expect(
