@@ -212,6 +212,7 @@ export function generateImageTool(
 				const words = imageWords(context.locale);
 				throw new ToolError(
 					words.noModel(use === null ? null : words.uses[use]),
+					{ final: true },
 				);
 			}
 			const description = input.description?.trim() || null;
@@ -304,6 +305,7 @@ export function generateImageTool(
 						orderLabel(order, context.locale),
 						context.locale,
 					),
+					{ final: true },
 				);
 			}
 		},
@@ -312,7 +314,7 @@ export function generateImageTool(
 
 function asToolError(error: unknown): unknown {
 	return error instanceof ImageReferenceError
-		? new ToolError(error.message)
+		? new ToolError(error.message, { final: true })
 		: error;
 }
 

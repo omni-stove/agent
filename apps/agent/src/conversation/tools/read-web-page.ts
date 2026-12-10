@@ -109,7 +109,7 @@ export function readWebPageTool(deps: {
 				});
 				if ("pdf" in page) {
 					if (!deps.sources.reservePdf(page.pdf.byteLength)) {
-						throw new ToolError(words.pdfTooMuch);
+						throw new ToolError(words.pdfTooMuch, { final: true });
 					}
 					return {
 						url: page.url,
@@ -130,7 +130,8 @@ export function readWebPageTool(deps: {
 				return { ...page };
 			} catch (error) {
 				if (error instanceof WebPageError) {
-					throw new ToolError(error.message);
+					// Only a URL in the sources is read, so another URL cannot fix even a malformed one.
+					throw new ToolError(error.message, { final: true });
 				}
 				throw error;
 			}

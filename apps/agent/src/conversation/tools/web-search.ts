@@ -110,11 +110,11 @@ export function webSearchTool(
 						throw error;
 					}
 					console.error("web_search: the Messages API call failed", error);
-					throw new ToolError(words.failed);
+					throw new ToolError(words.failed, { final: true });
 				}
 				deps.onResponse(response);
 				if (response.stop_reason === "refusal") {
-					throw new ToolError(words.refused);
+					throw new ToolError(words.refused, { final: true });
 				}
 				collect(response.content, texts, sources);
 				if (response.stop_reason !== "pause_turn") {

@@ -105,10 +105,10 @@ export function listCalendarEventsTool(deps: {
 					throw error.cause;
 				}
 				console.error("reading the Google Calendar events failed", error);
-				throw new ToolError(words.failed);
+				throw new ToolError(words.failed, { final: true });
 			}
 			if (agenda === null) {
-				throw new ToolError(words.notLinked);
+				throw new ToolError(words.notLinked, { final: true });
 			}
 			return {
 				period: {
