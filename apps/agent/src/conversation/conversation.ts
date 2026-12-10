@@ -361,10 +361,13 @@ export function requestToolReasons(
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
-	const unfiled = status === "planning" || status === "waiting";
+	const unfiled =
+		status === "held" || status === "planning" || status === "waiting";
 	let retry: string | null = null;
 	if (tracked === null) {
 		retry = words.notFiledYet;
+	} else if (tracked.status === "held") {
+		retry = words.heldRetry;
 	} else if (tracked.status !== "filed") {
 		retry = words.unfiledRetry;
 	}

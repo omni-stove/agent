@@ -23,7 +23,7 @@ export interface CancelRequestOutput {
 
 /**
  * Builds the conversation tool `cancel_request`, which drops the thread's latest request while it is being
- * planned (also after the planner failed) or waits for answers: `planning` is removed from the parent issue, the
+ * planned (also after the planner failed), waits for answers, or was only filed (`held`): `planning` is removed from the parent issue, the
  * issue is closed as not planned, and the request becomes `cancelled`, which no longer keeps the thread from a
  * new request (see `ThreadStore.openRequest`).
  *
@@ -91,7 +91,8 @@ export function cancelRequestTool(deps: {
 			}
 			const moved =
 				deps.store.transition(request.id, "planning", "cancelled") ||
-				deps.store.transition(request.id, "waiting", "cancelled");
+				deps.store.transition(request.id, "waiting", "cancelled") ||
+				deps.store.transition(request.id, "held", "cancelled");
 			if (!moved && deps.store.request(request.id)?.status !== "cancelled") {
 				throw new ToolError(words.filedWhileCancelling(url));
 			}

@@ -18,6 +18,7 @@ import type {
 	PlannerQuestion,
 	PullRequestRef,
 	RegisteredUser,
+	RequestStatus,
 	UserRegistry,
 	WorkflowRunState,
 } from "../types";
@@ -41,7 +42,7 @@ export function threadDatabase(): SqlRun {
 /** Inserts a request on `omni-stove/agent` #42 and returns its ID. */
 export function insertRequest(
 	run: SqlRun,
-	status: "planning" | "waiting" | "filed" | "cancelled" = "planning",
+	status: RequestStatus = "planning",
 ): number {
 	const [row] = run(
 		"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 42, ?, 'slack', 'U1', 0, 0) RETURNING id",
