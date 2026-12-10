@@ -15,12 +15,7 @@ import {
 import { caseFixture } from "./fixture";
 import { parseEvalOptions } from "./options";
 import { displayWidth, type EvalReport, formatReport, table } from "./report";
-import {
-	matchInput,
-	scoreTurn,
-	standInNames,
-	standInReasons,
-} from "./score";
+import { matchInput, scoreTurn, standInNames, standInReasons } from "./score";
 import { meteredMessages, modelPrice, noUsage, usageCost } from "./usage";
 
 function call(

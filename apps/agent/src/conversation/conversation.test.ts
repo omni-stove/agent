@@ -893,7 +893,9 @@ describe("Conversation: 依頼", () => {
 			"show_help",
 		]);
 		expect(reply.text).toBe(channelWords("ja").notBound);
-		expect(userText(api.requests[0])).not.toContain(channelWords("ja").notBound);
+		expect(userText(api.requests[0])).not.toContain(
+			channelWords("ja").notBound,
+		);
 		expect(calls).toEqual([]);
 	});
 });
