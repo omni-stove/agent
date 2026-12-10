@@ -8,7 +8,7 @@ import type { Locale } from "../../i18n/locale";
 import { alice, mallory } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { ToolError } from "../errors";
+import { ToolError, toolErrorMessage } from "../errors";
 import {
 	type SearchRestaurantsInput,
 	searchRestaurantsTool,
@@ -130,25 +130,60 @@ describe("search_restaurants", () => {
 			.run(input(), env.context())
 			.catch((thrown: unknown) => thrown);
 
-		expect(error).toBeInstanceOf(ToolError);
-		expect((error as Error).message).toContain("（パラメータが不正です）");
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"ホットペッパーグルメが検索の条件を受け付けませんでした（パラメータが不正です）。場所と条件を見直してください",
+			expected: true,
+			final: false,
+		});
 	});
 
-	it("API キーが通らなければ、管理者に確かめてもらうよう返す", async () => {
+	it("API キーが通らなければ、管理者に確かめてもらうよう、そのまま投稿する文で返す", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const env = setup(() => hotPepperError(2000, "認証エラー"));
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"API キーを受け付けませんでした",
-		);
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"ホットペッパーグルメ Webサービスが API キーを受け付けませんでした。管理者にホットペッパーの設定を確かめるよう頼んでください",
+			expected: true,
+			final: true,
+		});
 	});
 
-	it("ホットペッパーの設定がなければ、そう返す", async () => {
+	it("ホットペッパーから答えが得られなければ、時間をおくよう、そのまま投稿する文で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const env = setup(() => new Response(null, { status: 503 }));
+
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"ホットペッパーグルメから答えが得られず、店を調べられませんでした。しばらくしてからやり直してください",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("ホットペッパーの設定がなければ、そのまま投稿する文でそう返す", async () => {
 		const tool = searchRestaurantsTool({ gourmet: null });
 
-		await expect(tool.run(input(), setup().context())).rejects.toThrow(
-			"ホットペッパーの設定がないため、店を探せません",
-		);
+		const error = await tool
+			.run(input(), setup().context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"ホットペッパーの設定がないため、店を探せません。管理者にホットペッパーグルメ Webサービスの API キーの設定を頼んでください",
+			expected: true,
+			final: true,
+		});
 	});
 
 	it("英語のスレッドでは断る理由を英語で返し、半径の候補を or でつなぐ", async () => {

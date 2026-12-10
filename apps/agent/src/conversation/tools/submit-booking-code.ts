@@ -84,7 +84,7 @@ export function submitBookingCodeTool(
 			}).submitCode(booking.bookingId, code, context.user);
 			switch (outcome.kind) {
 				case "rejected":
-					throw new ToolError(outcome.reason);
+					throw new ToolError(outcome.reason, { final: true });
 				case "closed":
 					throw notAwaiting(
 						deps.store.find(booking.bookingId) ?? booking,
@@ -124,6 +124,7 @@ function notAwaiting(booking: BookingRecord, locale: Locale): ToolError {
 			describeBooking(booking, locale),
 			words.status[booking.status],
 		),
+		{ final: true },
 	);
 }
 

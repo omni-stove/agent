@@ -15,6 +15,7 @@ import type { Locale } from "../../i18n/locale";
 import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
+import { toolErrorMessage } from "../errors";
 import { cancelBookingTool } from "./cancel-booking";
 import { prepareBookingTool } from "./prepare-booking";
 import { searchBookingSlotsTool } from "./search-booking-slots";
@@ -144,6 +145,17 @@ function setup() {
 }
 
 type Setup = ReturnType<typeof setup>;
+
+/** What the conversation makes of the error `run` rejects with, in a Japanese thread; fails when it resolves. */
+async function refusal(run: Promise<unknown>) {
+	const error = await run.then(
+		(output) => {
+			throw new Error(`resolved with ${JSON.stringify(output)}`);
+		},
+		(thrown: unknown) => thrown,
+	);
+	return toolErrorMessage(error, "ja");
+}
 
 /** Records booking `id` for alice, awaiting approval. */
 function prepared({ store }: Setup, id = "bk-1", requestedBy = alice) {
@@ -336,23 +348,62 @@ describe("search_booking_slots", () => {
 	});
 
 	it.each<[string, Partial<typeof input>, string]>([
-		["扱えないサイト", { store_url: "https://example.com/shop" }, "TableCheck"],
 		["日付の形", { date: "12/24" }, "YYYY-MM-DD"],
 		["無い日付", { date: "2026-02-30" }, "という日付はありません"],
 		["時刻の形", { time_from: "7pm" }, "HH:MM"],
 		["時間帯の順", { time_from: "21:00", time_to: "18:00" }, "より後"],
 		["人数", { party_size: 0 }, "人数"],
-	])("%s が正しくなければ errand を呼ばずに断る", async (_, patch, message) => {
+	])(
+		"%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る",
+		async (_, patch, message) => {
+			const env = setup();
+			const { search } = tool(env);
+
+			await expect(
+				refusal(search.run({ ...input, ...patch }, env.context())),
+			).resolves.toEqual({
+				message: expect.stringContaining(message),
+				expected: true,
+				final: false,
+			});
+			expect(env.errand.searchSlots).not.toHaveBeenCalled();
+		},
+	);
+
+	it("扱えないサイトは errand を呼ばずに、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		const { search } = tool(env);
 
 		await expect(
-			search.run({ ...input, ...patch }, env.context()),
-		).rejects.toThrow(message);
+			refusal(
+				search.run(
+					{ ...input, store_url: "https://example.com/shop" },
+					env.context(),
+				),
+			),
+		).resolves.toEqual({
+			message:
+				"example.com の空きは調べられません。今調べられる予約サイトは TableCheck だけです",
+			expected: true,
+			final: true,
+		});
 		expect(env.errand.searchSlots).not.toHaveBeenCalled();
 	});
 
-	it("handoff なら予約ページのリンクを返し、failed なら理由で断る", async () => {
+	it("errand に届かなければ、そのまま投稿する文で断る", async () => {
+		const env = setup();
+		env.errand.searchSlots.mockRejectedValueOnce(new Error("RPC failed"));
+		const { search } = tool(env);
+
+		await expect(refusal(search.run(input, env.context()))).resolves.toEqual({
+			message:
+				"予約サイトを操作する仕組みにつながらず、空きを調べられませんでした。しばらくしてからやり直してください",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("handoff なら予約ページのリンクを返し、failed なら理由をそのまま投稿する文で断る", async () => {
 		const env = setup();
 		const { search } = tool(env);
 		env.errand.searchSlots.mockResolvedValueOnce({
@@ -377,9 +428,11 @@ describe("search_booking_slots", () => {
 			booking: null,
 			screenshot: null,
 		});
-		await expect(search.run(input, env.context())).rejects.toThrow(
-			"店のページが見つかりません",
-		);
+		await expect(refusal(search.run(input, env.context()))).resolves.toEqual({
+			message: "空きを調べられませんでした: 店のページが見つかりません",
+			expected: true,
+			final: true,
+		});
 	});
 });
 
@@ -465,12 +518,18 @@ describe("prepare_booking", () => {
 		);
 	});
 
-	it("メールが渡されず Google も紐付いていなければ断る", async () => {
+	it("メールが渡されず Google も紐付いていなければ、メールを聞けるようモデルに断る", async () => {
 		const env = setup();
 
 		await expect(
-			tool(env, null).prepare.run(input, env.context()),
-		).rejects.toThrow("予約に使うメールアドレスが分かりません");
+			refusal(tool(env, null).prepare.run(input, env.context())),
+		).resolves.toEqual({
+			message: expect.stringContaining(
+				"予約に使うメールアドレスが分かりません",
+			),
+			expected: true,
+			final: false,
+		});
 		expect(env.errand.prepareBooking).not.toHaveBeenCalled();
 	});
 
@@ -480,17 +539,26 @@ describe("prepare_booking", () => {
 		["電話番号", { phone: "なし" }, "電話番号として読めません"],
 		["メール", { email: "hanako" }, "メールアドレスとして読めません"],
 		["名前", { name: " " }, "予約者の名前が空です"],
-	])("%s が正しくなければ errand を呼ばずに断る", async (_, patch, message) => {
-		const env = setup();
+	])(
+		"%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る",
+		async (_, patch, message) => {
+			const env = setup();
 
-		await expect(
-			tool(env).prepare.run(
-				{ ...input, ...patch } as typeof input,
-				env.context(),
-			),
-		).rejects.toThrow(message);
-		expect(env.errand.prepareBooking).not.toHaveBeenCalled();
-	});
+			await expect(
+				refusal(
+					tool(env).prepare.run(
+						{ ...input, ...patch } as typeof input,
+						env.context(),
+					),
+				),
+			).resolves.toEqual({
+				message: expect.stringContaining(message),
+				expected: true,
+				final: false,
+			});
+			expect(env.errand.prepareBooking).not.toHaveBeenCalled();
+		},
+	);
 
 	it("枠が埋まっていたら errand の予約を取りやめ、空いている枠を返す", async () => {
 		const env = setup();
@@ -576,14 +644,35 @@ describe("prepare_booking", () => {
 		]);
 	});
 
-	it("errand に届かなければ、言い直せる理由で断る", async () => {
+	it("errand に届かなければ、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		env.errand.prepareBooking.mockRejectedValueOnce(new Error("RPC failed"));
 		const { prepare } = tool(env);
 
-		await expect(prepare.run(input, env.context())).rejects.toThrow(
-			"予約サイトを操作する仕組みにつながらず",
-		);
+		await expect(refusal(prepare.run(input, env.context()))).resolves.toEqual({
+			message:
+				"予約サイトを操作する仕組みにつながらず、予約の準備ができませんでした。しばらくしてからやり直してください",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("errand が準備できなければ、その理由をそのまま投稿する文で断り、何も記録しない", async () => {
+		const env = setup();
+		env.errand.prepareBooking.mockResolvedValueOnce({
+			kind: "failed",
+			reason: "店のページが見つかりません",
+			booking: null,
+			screenshot: null,
+		});
+		const { prepare } = tool(env);
+
+		await expect(refusal(prepare.run(input, env.context()))).resolves.toEqual({
+			message: "予約の準備ができませんでした: 店のページが見つかりません",
+			expected: true,
+			final: true,
+		});
+		expect(env.store.inStatus(["awaiting_approval"])).toEqual([]);
 	});
 });
 
@@ -635,34 +724,71 @@ describe("submit_booking_code", () => {
 		expect(output.reply).toContain("「Google と連携して」");
 	});
 
-	it("awaiting_code でない予約へのコードは errand に送らずに断る", async () => {
+	it("awaiting_code でない予約へのコードは errand に送らずに、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		prepared(env);
 		const submit = submitBookingCodeTool(env.deskDeps);
 
 		await expect(
-			submit.run({ code: "123456", booking_id: "bk-1" }, env.context()),
-		).rejects.toThrow(
-			"確認コードを待っていません（カードの承認を待っています）",
-		);
-		await expect(submit.run({ code: "123456" }, env.context())).rejects.toThrow(
-			"確認コードを待っている予約はありません",
-		);
+			refusal(
+				submit.run({ code: "123456", booking_id: "bk-1" }, env.context()),
+			),
+		).resolves.toEqual({
+			message: expect.stringMatching(
+				/^予約 bk-1: .+ は確認コードを待っていません（カードの承認を待っています）$/,
+			),
+			expected: true,
+			final: true,
+		});
+		await expect(
+			refusal(submit.run({ code: "123456" }, env.context())),
+		).resolves.toEqual({
+			message: "このスレッドにあなたの確認コードを待っている予約はありません",
+			expected: true,
+			final: true,
+		});
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 		expect(env.store.find("bk-1")?.status).toBe("awaiting_approval");
 	});
 
-	it("依頼者でない人のコードは送らない", async () => {
+	it("スレッドに無い予約へのコードは、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		awaitingCode(env);
 		const submit = submitBookingCodeTool(env.deskDeps);
 
 		await expect(
-			submit.run({ code: "123456" }, env.context(bob)),
-		).rejects.toThrow("あなたの確認コードを待っている予約はありません");
+			refusal(
+				submit.run({ code: "123456", booking_id: "bk-9" }, env.context()),
+			),
+		).resolves.toEqual({
+			message: "予約 bk-9 はこのスレッドにありません",
+			expected: true,
+			final: true,
+		});
+		expect(env.errand.submitCode).not.toHaveBeenCalled();
+	});
+
+	it("依頼者でない人のコードは送らず、そのまま投稿する文で断る", async () => {
+		const env = setup();
+		awaitingCode(env);
+		const submit = submitBookingCodeTool(env.deskDeps);
+
 		await expect(
-			submit.run({ code: "123456", booking_id: "bk-1" }, env.context(bob)),
-		).rejects.toThrow("依頼した <@U1> だけ");
+			refusal(submit.run({ code: "123456" }, env.context(bob))),
+		).resolves.toEqual({
+			message: "このスレッドにあなたの確認コードを待っている予約はありません",
+			expected: true,
+			final: true,
+		});
+		await expect(
+			refusal(
+				submit.run({ code: "123456", booking_id: "bk-1" }, env.context(bob)),
+			),
+		).resolves.toEqual({
+			message: "この予約の確認コードを送れるのは、依頼した <@U1> だけです",
+			expected: true,
+			final: true,
+		});
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 	});
 
@@ -685,26 +811,34 @@ describe("submit_booking_code", () => {
 		expect(env.store.find("bk-1")?.status).toBe("awaiting_code");
 	});
 
-	it("コードを待つ予約が2件あれば、どれか聞くよう断る", async () => {
+	it("コードを待つ予約が2件あれば、どれか聞けるようモデルに断る", async () => {
 		const env = setup();
 		awaitingCode(env, "bk-1");
 		awaitingCode(env, "bk-2");
 		const submit = submitBookingCodeTool(env.deskDeps);
 
-		await expect(submit.run({ code: "123456" }, env.context())).rejects.toThrow(
-			"2 件あります",
-		);
+		await expect(
+			refusal(submit.run({ code: "123456" }, env.context())),
+		).resolves.toEqual({
+			message: expect.stringContaining("2 件あります"),
+			expected: true,
+			final: false,
+		});
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 	});
 
-	it("コードの形でなければ断る", async () => {
+	it("コードの形でなければ、モデルが直せるよう断る", async () => {
 		const env = setup();
 		awaitingCode(env);
 		const submit = submitBookingCodeTool(env.deskDeps);
 
 		await expect(
-			submit.run({ code: "コードは123456です" }, env.context()),
-		).rejects.toThrow("確認コードとして読めません");
+			refusal(submit.run({ code: "コードは123456です" }, env.context())),
+		).resolves.toEqual({
+			message: expect.stringContaining("確認コードとして読めません"),
+			expected: true,
+			final: false,
+		});
 		expect(env.errand.submitCode).not.toHaveBeenCalled();
 	});
 
@@ -795,22 +929,55 @@ describe("cancel_booking", () => {
 		expect(env.store.find("bk-1")?.status).toBe("booked");
 	});
 
-	it("取り消せる予約が無い、または依頼者でなければ断る", async () => {
+	it("取り消せる予約が無い、または依頼者でなければ、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		booked(env);
 		const cancel = cancelBookingTool(env.deskDeps);
 
-		await expect(cancel.run({}, env.context(bob))).rejects.toThrow(
-			"あなたの取り消せる予約はありません",
-		);
+		await expect(refusal(cancel.run({}, env.context(bob)))).resolves.toEqual({
+			message: "このスレッドにあなたの取り消せる予約はありません",
+			expected: true,
+			final: true,
+		});
 		await expect(
-			cancel.run({ booking_id: "bk-1" }, env.context(bob)),
-		).rejects.toThrow("依頼した <@U1> だけ");
+			refusal(cancel.run({ booking_id: "bk-1" }, env.context(bob))),
+		).resolves.toEqual({
+			message: "この予約を取り消せるのは、依頼した <@U1> だけです",
+			expected: true,
+			final: true,
+		});
+		await expect(
+			refusal(cancel.run({ booking_id: "bk-9" }, env.context())),
+		).resolves.toEqual({
+			message: "予約 bk-9 はこのスレッドにありません",
+			expected: true,
+			final: true,
+		});
 		await cancel.run({}, env.context());
 		await expect(
-			cancel.run({ booking_id: "bk-1" }, env.context()),
-		).rejects.toThrow("取り消せません（取り消し済みです）");
+			refusal(cancel.run({ booking_id: "bk-1" }, env.context())),
+		).resolves.toEqual({
+			message: expect.stringMatching(
+				/^予約 bk-1: .+ は取り消せません（取り消し済みです）$/,
+			),
+			expected: true,
+			final: true,
+		});
 		expect(env.errand.cancelBooking).toHaveBeenCalledOnce();
+	});
+
+	it("取り消せる予約が2件あれば、どれか聞けるようモデルに断る", async () => {
+		const env = setup();
+		prepared(env, "bk-1");
+		prepared(env, "bk-2");
+		const cancel = cancelBookingTool(env.deskDeps);
+
+		await expect(refusal(cancel.run({}, env.context()))).resolves.toEqual({
+			message: expect.stringContaining("取り消せる予約が 2 件あります"),
+			expected: true,
+			final: false,
+		});
+		expect(env.errand.cancelBooking).not.toHaveBeenCalled();
 	});
 });
 

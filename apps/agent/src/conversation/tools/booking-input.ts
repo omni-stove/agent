@@ -98,8 +98,8 @@ export function describeBooking(
  * @param what What the bookings in `statuses` are, for the refusal.
  * @param locale The thread's language, which the refusals are in.
  * @returns The booking; a named booking is returned whatever its status and requester, for the caller to judge.
- * @throws {ToolError} When the named booking is not in the thread, `user` has no such booking, or has more than
- *   one, which the error lists for the model to ask which.
+ * @throws {ToolError} When the named booking is not in the thread or `user` has no such booking (`final`, posted
+ *   as is), or `user` has more than one, which the error lists for the model to ask which.
  */
 export function pickBooking(
 	store: Pick<BookingStore, "find" | "inStatus">,
@@ -113,7 +113,9 @@ export function pickBooking(
 	if (typeof bookingId === "string" && bookingId.trim() !== "") {
 		const named = store.find(bookingId.trim());
 		if (named === null) {
-			throw new ToolError(words.namedNotInThread(bookingId.trim()));
+			throw new ToolError(words.namedNotInThread(bookingId.trim()), {
+				final: true,
+			});
 		}
 		return named;
 	}
@@ -122,7 +124,9 @@ export function pickBooking(
 		.filter((booking) => isRequester(booking, user));
 	const [only] = mine;
 	if (only === undefined) {
-		throw new ToolError(words.noneOfMine(words.pickTargets[what]));
+		throw new ToolError(words.noneOfMine(words.pickTargets[what]), {
+			final: true,
+		});
 	}
 	if (mine.length > 1) {
 		throw new ToolError(
