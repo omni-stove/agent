@@ -1,5 +1,3 @@
-import { pullFixRequest } from "../../decisions/github-asks";
-import { GitHubError } from "../../github/errors";
 import { pullsWords } from "../../pulls/messages";
 import type {
 	ConversationTool,
@@ -10,6 +8,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { fixPullRequest } from "../request-actions/fix-pull-request";
 
 /** The input of `fix_pull_request`, as the model sends it. */
 export interface FixPullRequestInput {
@@ -28,12 +27,8 @@ export interface FixPullRequestOutput {
 
 /**
  * Builds the conversation tool `fix_pull_request`, which has `fix-request.yml` change an open pull request of the
- * channel's repository as a user asked in the thread (`GitHubOperations.requestFix` with {@link pullFixRequest}).
- * The run commits to the PR's own branch, so the PR is updated rather than replaced.
- *
- * Refused before anything is asked of GitHub: a PR of another repo, a closed one, one whose branch is in a fork,
- * one already being fixed by `fix-request.yml`, and one whose closing issues have a planner or issue-worker run in
- * flight, which would push to the same branch. Only registered users may call it.
+ * channel's repository as a user asked in the thread (`fixPullRequest` of the request actions, which decides when
+ * it is refused). Only registered users may call it.
  *
  * Offer it in a bound channel, in the turn's `ToolRegistry`.
  *
@@ -82,56 +77,20 @@ export function fixPullRequestTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const words = pullsWords(context.locale);
-			const name = `PR #${input.pull_number}`;
-			if (
-				input.repo !== null &&
-				input.repo.toLowerCase() !== deps.repo.toLowerCase()
-			) {
-				throw new ToolError(
-					words.fixOtherRepo(`${input.repo}#${input.pull_number}`, deps.repo),
-				);
-			}
-			const ref = { repo: deps.repo, pull: input.pull_number };
-			try {
-				const pull = await deps.github.getOpenPullRequest(ref);
-				if (pull === null) {
-					throw new ToolError(words.closed(name));
-				}
-				if (pull.crossRepository) {
-					throw new ToolError(words.fork(name));
-				}
-				if (pull.fixRequested) {
-					throw new ToolError(words.refixing(name));
-				}
-				for (const issue of await deps.github.listClosingIssues(ref)) {
-					const [run] = await deps.runs.activeOn({
-						repo: issue.repo,
-						issueNumber: issue.number,
-					});
-					if (run !== undefined) {
-						throw new ToolError(
-							run.runId === null
-								? words.fixAwaitingStart(name, run.workflow)
-								: words.fixRunning(
-										name,
-										run.workflow,
-										`https://github.com/${run.repo}/actions/runs/${run.runId}`,
-									),
-						);
-					}
-				}
-				await deps.github.requestFix({
-					...ref,
-					request: pullFixRequest(input.instruction, actor.user.githubLogin),
-				});
-				return { reply: words.fixStarted(name, pull.url), pull_url: pull.url };
-			} catch (error) {
-				if (error instanceof GitHubError) {
-					throw new ToolError(error.reason);
-				}
-				throw error;
-			}
+			const result = await fixPullRequest(deps, {
+				repo: input.repo,
+				pullNumber: input.pull_number,
+				instruction: input.instruction,
+				login: actor.user.githubLogin,
+				locale: context.locale,
+			});
+			return {
+				reply: pullsWords(context.locale).fixStarted(
+					result.name,
+					result.pullUrl,
+				),
+				pull_url: result.pullUrl,
+			};
 		},
 	};
 }

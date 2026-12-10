@@ -1,21 +1,17 @@
-import { WORKER_MODES } from "../../decisions/ci-gate";
-import { GitHubError } from "../../github/errors";
 import type { ThreadStore } from "../../questions/store";
 import type {
 	ConversationTool,
 	GitHubOperations,
 	IssueRunLookup,
-	PullRequestRef,
-	RepoName,
 	RequestEventLog,
-	RequestRecord,
-	SubIssue,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
-import { type RequestWords, requestWords } from "./request-messages";
-import { issueName, MANUAL_LABEL } from "./request-tree";
+import { retry } from "../request-actions/retry";
+import { requestWords } from "./request-messages";
+
+export { RETRY_HEADING, retryComment } from "../request-actions/retry";
 
 /** The input of `retry`, as the model sends it. */
 export interface RetryInput {
@@ -34,24 +30,11 @@ export interface RetryOutput {
 	comment_urls: string[];
 }
 
-/** The heading of the comment that hands a retry's instruction to the worker. */
-export const RETRY_HEADING = "## やり直しの指示";
-
 /**
  * Builds the conversation tool `retry`, which starts issue-worker again on a child issue of the thread's request
- * (the parent issue when the request has no children) by taking its worker label off and putting it back on.
- *
- * An instruction, when given, is commented first on the issue and then on each open pull request that will close
- * it, where the worker reads it (`gh issue view` / `gh pr view`). The issue must be open, carry a worker label
- * (`bug` / `implementation` / `prototype` / `security`; an issue still waiting for its "blocked by" has none) and
- * have no planner or issue-worker run in flight; otherwise, and for an issue outside the thread's request, it is
- * refused before anything is written to GitHub. Only registered users may call it.
- *
- * The request is the thread's newest one that has a parent issue and is not cancelled. Register it in the turn's
- * `ToolRegistry`.
- *
- * A retry that put the label back on records a `retried` event for the request, with the issue, the label and
- * whether an instruction was given as `detail`.
+ * (the parent issue when the request has no children), with the user's instruction when given (`retry` of the
+ * request actions, which decides when it is refused). Only registered users may call it. Register it in the
+ * turn's `ToolRegistry`.
  *
  * @param deps `store` is the thread's SQLite; `runs` the run ledger (D1's `runs`); `events` where the event is
  *   recorded.
@@ -96,201 +79,24 @@ export function retryTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const words = requestWords(context.locale);
-			const request = deps.store.latestRequestWithIssue();
-			if (request === null || request.issueNumber === null) {
-				throw new ToolError(words.noFiledRequest);
-			}
-			const target = await targetOf(
-				deps.github,
-				words,
-				request,
-				input.issue_number,
-			);
-			const name = issueName(request.repo, target);
-			const ref = { repo: target.repo, issue: target.number };
-			const [issue, runs] = await Promise.all([
-				deps.github.getIssue(ref),
-				deps.runs.activeOn({ repo: target.repo, issueNumber: target.number }),
-			]);
-			if (issue.state === "closed") {
-				throw new ToolError(words.retryClosed(name));
-			}
-			const running = runs.find((run) => run.status === "running");
-			if (running !== undefined) {
-				throw new ToolError(
-					words.retryRunning(
-						name,
-						running.workflow,
-						`https://github.com/${running.repo}/actions/runs/${running.runId}`,
-					),
-				);
-			}
-			const expected = runs[0];
-			if (expected !== undefined) {
-				throw new ToolError(words.retryAwaitingStart(name, expected.workflow));
-			}
-			const modes: readonly string[] = WORKER_MODES;
-			const label = issue.labels.find((l) => modes.includes(l));
-			if (label === undefined) {
-				throw new ToolError(
-					await missingLabelReason(deps.github, words, name, ref, issue.labels),
-				);
-			}
-			const instruction = input.instruction?.trim() ?? "";
-			const pulls: PullRequestRef[] =
-				instruction === ""
-					? []
-					: await deps.github.listOpenPullRequestsClosing(ref);
-			const commentUrls: string[] = [];
-			let labelRemoved = false;
-			try {
-				if (instruction !== "") {
-					const body = retryComment(instruction, actor.user.githubLogin);
-					commentUrls.push(
-						(await deps.github.commentOnIssue({ ...ref, body })).url,
-					);
-					for (const pull of pulls) {
-						commentUrls.push(
-							(
-								await deps.github.commentOnIssue({
-									repo: pull.repo,
-									issue: pull.number,
-									body,
-								})
-							).url,
-						);
-					}
-				}
-				await deps.github.removeLabel({ ...ref, label });
-				labelRemoved = true;
-				await deps.github.addLabels({ ...ref, labels: [label] });
-			} catch (error) {
-				if (!(error instanceof GitHubError)) {
-					throw error;
-				}
-				throw new ToolError(
-					partialFailure(words, {
-						name,
-						label,
-						commentUrls,
-						labelRemoved,
-						error,
-					}),
-				);
-			}
-			await deps.events.record({
+			const result = await retry(deps, {
+				issueNumber: input.issue_number,
+				instruction: input.instruction,
+				login: actor.user.githubLogin,
 				threadId: context.threadId,
-				repo: request.repo,
-				issueNumber: request.issueNumber,
-				kind: "retried",
-				detail: {
-					issue: target.number,
-					label,
-					instructed: instruction !== "",
-				},
+				locale: context.locale,
 			});
 			return {
-				reply: words.retrying(name, label, issue.url, instruction !== ""),
-				issue_url: issue.url,
-				label,
-				comment_urls: commentUrls,
+				reply: requestWords(context.locale).retrying(
+					result.name,
+					result.label,
+					result.issueUrl,
+					result.instructed,
+				),
+				issue_url: result.issueUrl,
+				label: result.label,
+				comment_urls: result.commentUrls,
 			};
 		},
 	};
-}
-
-/**
- * Finds `issueNumber` among the request's sub-issues, or the parent issue itself for a request without them.
- * A number found in more than one repo is taken from the request's repo. A refusal is written in `words`.
- */
-async function targetOf(
-	github: GitHubOperations,
-	words: RequestWords,
-	request: RequestRecord,
-	issueNumber: number,
-): Promise<{ repo: RepoName; number: number }> {
-	const parent = request.issueNumber;
-	if (parent === null) {
-		throw new Error(`request ${request.id} has no parent issue`);
-	}
-	const children: SubIssue[] = await github.listSubIssues({
-		repo: request.repo,
-		issue: parent,
-	});
-	if (issueNumber === parent) {
-		if (children.length > 0) {
-			throw new ToolError(words.retryParentWithChildren(parent));
-		}
-		return { repo: request.repo, number: parent };
-	}
-	const matches = children.filter((child) => child.number === issueNumber);
-	const match =
-		matches.find(
-			(child) => child.repo.toLowerCase() === request.repo.toLowerCase(),
-		) ?? matches[0];
-	if (match === undefined) {
-		throw new ToolError(words.retryOutsideRequest(issueNumber, parent));
-	}
-	return { repo: match.repo, number: match.number };
-}
-
-async function missingLabelReason(
-	github: GitHubOperations,
-	words: RequestWords,
-	name: string,
-	ref: { repo: RepoName; issue: number },
-	labels: readonly string[],
-): Promise<string> {
-	if (labels.includes(MANUAL_LABEL)) {
-		return words.retryManual(name);
-	}
-	const waiting = (await github.listBlockedBy(ref)).filter(
-		(blocker) => blocker.state === "open",
-	);
-	if (waiting.length > 0) {
-		return words.retryBlocked(
-			name,
-			waiting.map((w) => issueName(ref.repo, w)),
-		);
-	}
-	return words.retryNoWorkerLabel(name, WORKER_MODES);
-}
-
-function partialFailure(
-	words: RequestWords,
-	input: {
-		name: string;
-		label: string;
-		commentUrls: readonly string[];
-		labelRemoved: boolean;
-		error: GitHubError;
-	},
-): string {
-	const { name, label, commentUrls, labelRemoved, error } = input;
-	if (labelRemoved) {
-		return words.retryLabelNotPutBack(name, label, error.reason);
-	}
-	if (commentUrls.length > 0) {
-		return words.retryAfterInstruction(commentUrls, error.reason);
-	}
-	return error.reason;
-}
-
-/**
- * Builds the comment that hands a retry's instruction to the worker.
- *
- * @param login The GitHub login of who asked, written without `@` so that asking does not notify them.
- */
-export function retryComment(instruction: string, login: string): string {
-	return [
-		RETRY_HEADING,
-		"",
-		"次の指示を前提に続けてください。",
-		"",
-		instruction.trim(),
-		"",
-		`- 依頼者: ${login}`,
-		"",
-	].join("\n");
 }
