@@ -30,7 +30,8 @@ const MAX_TITLE_LENGTH = 256;
 
 /**
  * Builds the conversation tool `file_issue`, which files the thread's discussion as a GitHub issue in the
- * channel's repo without planning or implementing it.
+ * channel's repo without planning or implementing it. The model is to call it only when the user explicitly
+ * asks not to plan or build it; an ordinary ask to file an issue goes to `propose_plan`.
  *
  * The issue is created with no labels, because `planning` starts the planner and `implementation` the issue
  * worker. It is not a request: nothing is recorded in the thread's requests, so `read_tree`, `replan` and the
@@ -53,7 +54,8 @@ export function fileIssueTool(deps: {
 		name: "file_issue",
 		description: [
 			"File the thread's discussion as a GitHub issue in the channel's repo, without planning or implementing it.",
-			"Use it only when the user asks just to file an issue; to have something built, use propose_plan.",
+			"Use it only when the user explicitly asks not to plan or build it (\"計画はしないで Issue だけ作って\", \"just file it, don't plan it\").",
+			"An ordinary ask to file an issue (\"Issue にしといて\", \"file this as an issue\") goes to propose_plan.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

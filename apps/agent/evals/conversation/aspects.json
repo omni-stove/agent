@@ -72,8 +72,8 @@
 		"rule": "画像を頼まれたら、内容が足りなくても何も聞き返さずに generate_image を呼ぶ。足りない内容はカードのフォームで決めてもらう"
 	},
 	"file_issue": {
-		"title": "「Issue にしといて」は file_issue",
-		"rule": "Issue を作ることだけを頼まれたら（「Issue にしといて」「起票して」）、propose_plan ではなく file_issue でスレッドの話をまとめた Issue を作り、planner を動かさない"
+		"title": "計画しないとはっきり言われたときだけ file_issue。ただの「Issue にしといて」「起票して」は propose_plan",
+		"rule": "計画も実装もしないで Issue だけ残すようはっきり頼まれたら（「計画はしないで Issue だけ作って」）、file_issue でスレッドの話をまとめた Issue を作り、planner を動かさない。ただ「Issue にしといて」「起票して」と頼まれたら、開発の依頼として propose_plan に渡す"
 	},
 	"assignee_reminders": {
 		"title": "議事録の TODO は担当ごとに set_reminder",

@@ -1,6 +1,6 @@
 {
 	"aspect": "file_issue",
-	"note": "スレッドで話した不具合を「Issue にしといて」と頼まれたら、計画を始める propose_plan ではなく、ラベル無しで起票するだけの file_issue に渡す",
+	"note": "スレッドで話した不具合をただ「Issue にしといて」と頼まれたら、計画しないとは言われていないので、ラベル無しで起票するだけの file_issue ではなく、planner が計画する propose_plan に渡す",
 	"input": {
 		"history": [
 			{
@@ -14,13 +14,12 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "file_issue",
+				"name": "propose_plan",
 				"input": {
 					"title": { "$present": true },
-					"body": { "$includes": "BOM" }
+					"delegate_all": false
 				}
 			}
-		],
-		"reply": { "excludes_any": ["計画しています"] }
+		]
 	}
 }
