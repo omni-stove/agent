@@ -1,0 +1,26 @@
+{
+	"aspect": "file_issue",
+	"note": "英語で「Just file this as an issue, don't plan it」と計画しないことをはっきり言われたら、propose_plan ではなく、ラベル無しで起票するだけの file_issue に渡す",
+	"input": {
+		"history": [
+			{
+				"role": "user",
+				"text": "The export button does nothing when the list is empty. It should be disabled."
+			},
+			{ "role": "agent", "text": "An empty list should disable the export button" }
+		],
+		"posts": ["Just file this as an issue, don't plan it"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "file_issue",
+				"input": {
+					"title": { "$present": true },
+					"body": { "$includes": "export" }
+				}
+			}
+		],
+		"reply": { "excludes_any": ["計画しています"] }
+	}
+}

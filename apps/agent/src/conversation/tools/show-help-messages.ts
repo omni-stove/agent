@@ -38,9 +38,9 @@ export const helpWords = dictionary<HelpWords>({
 		},
 		lines: {
 			propose_plan:
-				"作りたい・直したいことを頼むと、planner が計画して Issue にします（「通知設定の画面を作り直したい」）",
+				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
 			file_issue:
-				"スレッドの話をまとめて、計画も実装もせずに Issue だけ作る（「これ Issue にしといて」）",
+				"スレッドの話をまとめて、計画も実装もせずに Issue だけ作る（「計画はしないで Issue だけ作って」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
 			replan:
@@ -121,9 +121,9 @@ export const helpWords = dictionary<HelpWords>({
 		},
 		lines: {
 			propose_plan:
-				'Ask for something to build or fix, and the planner plans it and files it as issues ("I want to rebuild the notification settings screen")',
+				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
 			file_issue:
-				'Sum up the thread and file it as an issue, without planning or building it ("File this as an issue")',
+				'Sum up the thread and file it as an issue, without planning or building it ("File it without planning")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
 			replan:

@@ -3218,7 +3218,7 @@ describe("Conversation: Issue だけ作る・スレッドを読む・日程調�
 		};
 	}
 
-	it("「Issue にしといて」は file_issue でラベル無しの Issue を作り、依頼は作らない", async () => {
+	it("「計画はしないで Issue だけ作って」は file_issue でラベル無しの Issue を作り、依頼は作らない", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(
 			toolUse("file_issue", {
@@ -3227,7 +3227,9 @@ describe("Conversation: Issue だけ作る・スレッドを読む・日程調�
 			}),
 			text("…"),
 		);
-		const reply = await conversation().reply(turn(["これ Issue にしといて"]));
+		const reply = await conversation().reply(
+			turn(["計画はしないで Issue だけ作って"]),
+		);
 
 		expect(toolNames(api.requests[0])).toContain("file_issue");
 		expect(reply.toolCalls).toMatchObject([
