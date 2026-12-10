@@ -334,6 +334,7 @@ describe("generate_image", () => {
 		).rejects.toThrow(
 			new ToolError(
 				"No model is set up to draw item images. Ask an admin to set IMAGE_MODELS",
+					{ final: true },
 			),
 		);
 		const none = generateImageTool({
