@@ -9,20 +9,34 @@ import { conversationWords } from "./conversation-messages";
 
 /**
  * A tool call that was refused for a reason the user can act on. Thrown from a tool's `run`; its message is a
- * sentence in the thread's language that is returned to the model as is, for it to relay to the thread.
+ * sentence in the thread's language.
+ *
+ * Pass `{ final: true }` when calling the tool again with another input cannot change the outcome (no permission,
+ * no registration or link, the target is not found, an outside service refused, a limit is reached): the
+ * conversation then posts the message to the thread as is instead of handing it to the model to relay. Leave it
+ * out when the model can fix the call itself (a wrong number, a missing field), so that it calls again or asks.
  */
 export class ToolError extends Error {
 	override readonly name = "ToolError";
+	readonly final: boolean;
+
+	constructor(message: string, options?: ErrorOptions & { final?: boolean }) {
+		super(message, options);
+		this.final = options?.final === true;
+	}
 }
 
 /**
- * Returns what the model is told about a tool's thrown error: the user-facing reason of a {@link ToolError},
- * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError}, {@link ChatSearchError}, {@link ChatHistoryError} or {@link GitHubError}, otherwise
- * `conversationWords(locale).internalToolError`.
+ * Returns what a tool's thrown error tells: the user-facing reason of a {@link ToolError},
+ * {@link QuestionError}, {@link ReferenceReadError}, {@link DocumentWriteError}, {@link ChatSearchError},
+ * {@link ChatHistoryError} or {@link GitHubError}, otherwise `conversationWords(locale).internalToolError`.
  *
  * @param locale The thread's language, which the internal error is told in; the other errors carry their reason
  *   already written in it.
- * @returns `expected` is `false` for the errors that carry no user-facing reason, which the caller logs.
+ * @returns `expected` is `false` for the errors that carry no user-facing reason, which the caller logs. `final`
+ *   is `true` when calling again with another input would fail the same way, so the reason is to be posted to the
+ *   thread as is: a {@link ToolError} made with `final`, and every other error but a {@link QuestionError}, whose
+ *   reason (an option ID that does not exist, a question already answered) the model can fix by itself.
  */
 export function toolErrorMessage(
 	error: unknown,
@@ -30,22 +44,28 @@ export function toolErrorMessage(
 ): {
 	message: string;
 	expected: boolean;
+	final: boolean;
 } {
 	if (error instanceof GitHubError) {
-		return { message: error.reason, expected: true };
+		return { message: error.reason, expected: true, final: true };
+	}
+	if (error instanceof ToolError) {
+		return { message: error.message, expected: true, final: error.final };
+	}
+	if (error instanceof QuestionError) {
+		return { message: error.message, expected: true, final: false };
 	}
 	if (
-		error instanceof ToolError ||
-		error instanceof QuestionError ||
 		error instanceof ReferenceReadError ||
 		error instanceof DocumentWriteError ||
 		error instanceof ChatSearchError ||
 		error instanceof ChatHistoryError
 	) {
-		return { message: error.message, expected: true };
+		return { message: error.message, expected: true, final: true };
 	}
 	return {
 		message: conversationWords(locale).internalToolError,
 		expected: false,
+		final: true,
 	};
 }

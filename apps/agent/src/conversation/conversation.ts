@@ -435,6 +435,12 @@ export interface ToolCallRecord {
 	/** What the model was told about the failure; `null` if it succeeded. */
 	error: string | null;
 	/**
+	 * The reason of a failure that calling again with another input would not change (`toolErrorMessage`'s
+	 * `final`), posted to the thread as is in the place of a `reply`; `error` then tells the model it was posted.
+	 * Absent when the call succeeded or the model was left to deal with the failure.
+	 */
+	posted?: string;
+	/**
 	 * `true` when the same tool had already been called with the same input in the turn: the tool was not run
 	 * again, and the model was given the earlier call's `output` and `error`, copied here.
 	 */
@@ -444,7 +450,8 @@ export interface ToolCallRecord {
 /** The outcome of a turn. */
 export interface ConversationReply {
 	/**
-	 * The text to post to the thread: each tool's `reply`, then the model's own text (see {@link turnText});
+	 * The text to post to the thread: each tool's `reply` or posted reason ({@link ToolCallRecord.posted}), then the
+	 * model's own text (see {@link turnText});
 	 * `null` when neither has anything to say.
 	 */
 	text: string | null;
@@ -1284,17 +1291,27 @@ async function callTool(
 			posts,
 		};
 	} catch (error) {
-		const { message, expected } = toolErrorMessage(error, context.locale);
+		const { message, expected, final } = toolErrorMessage(
+			error,
+			context.locale,
+		);
 		if (!expected) {
 			console.error(`tool ${use.name} failed`, error);
 		} else if (error instanceof GitHubError) {
 			console.warn(`tool ${use.name}: ${error.message}`);
 		}
-		return {
-			call: { name: use.name, input: use.input, output: null, error: message },
-			ephemeral: null,
-			posts: [],
-		};
+		// A reason the model relays gets rephrased or said twice; one that no other input can change is posted as
+		// is, and the model is only told not to say it again.
+		const call: ToolCallRecord = final
+			? {
+					name: use.name,
+					input: use.input,
+					output: null,
+					error: words.postedToolError(message),
+					posted: message,
+				}
+			: { name: use.name, input: use.input, output: null, error: message };
+		return { call, ephemeral: null, posts: [] };
 	}
 }
 
@@ -1347,16 +1364,18 @@ function splitOutput(output: unknown): {
  * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
  * to redo what took effect. A call whose output carries a non-null `error` (e.g. answer_question recorded the
  * answer but could not restart the planner) is not counted as done; its reason is put in the reply instead.
- * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded or partly failed, and leads with it when none fully succeeded.
+ * The reason of each call that failed with a posted reason ({@link ToolCallRecord.posted}) is put among the
+ * replies, in the order the calls ran, since the model was told it was posted.
+ * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded, partly
+ * failed or failed with a posted reason, and puts it after the replies when none fully succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 	words: ConversationWords,
 ): string {
-	const ran = toolCalls.filter(
-		(call) => call.error === null && call.repeated !== true,
-	);
+	const calls = toolCalls.filter((call) => call.repeated !== true);
+	const ran = calls.filter((call) => call.error === null);
 	const partialError = (call: ToolCallRecord): string | null => {
 		const output = call.output as { error?: unknown } | null;
 		return typeof output?.error === "string" && output.error !== ""
@@ -1365,10 +1384,11 @@ function replyAfterTools(
 	};
 	const done = ran.filter((call) => partialError(call) === null);
 	const failed = ran.filter((call) => partialError(call) !== null);
-	if (ran.length === 0) {
+	const posted = calls.filter((call) => call.posted !== undefined);
+	if (ran.length === 0 && posted.length === 0) {
 		return fallback;
 	}
-	const replies = done.flatMap((call) => replyOf(call) ?? []);
+	const replies = uniquePosted(calls, (call) => failed.includes(call));
 	const notes =
 		done.length === 0
 			? [fallback]
@@ -1404,11 +1424,11 @@ function addUsage(
 }
 
 /**
- * Builds the text a turn posts once the model stops: each tool's `reply`, in the order the tools ran, then
- * `modelText`. The model's text is dropped when every call answered with a `reply` or `posts`, since they
- * already say what the turn did.
+ * Builds the text a turn posts once the model stops: each tool's `reply` or posted reason
+ * ({@link ToolCallRecord.posted}), in the order the tools ran, then `modelText`. The model's text is dropped when
+ * every call answered with a `reply`, `posts` or a posted reason, since they already say what the turn did.
  *
- * @param answered The calls whose output carried a `reply` or `posts`.
+ * @param answered The calls whose output carried a `reply` or `posts`, or that failed with a posted reason.
  * @returns `null` when there is nothing to post.
  */
 function turnText(
@@ -1416,8 +1436,9 @@ function turnText(
 	calls: readonly ToolCallRecord[],
 	answered: WeakSet<ToolCallRecord>,
 ): string | null {
-	const replies = calls.flatMap((call) =>
-		call.repeated === true ? [] : (replyOf(call) ?? []),
+	const replies = uniquePosted(
+		calls.filter((call) => call.repeated !== true),
+		() => false,
 	);
 	const byTools = calls.length > 0 && calls.every((call) => answered.has(call));
 	const parts =
@@ -1425,15 +1446,42 @@ function turnText(
 	return parts.length === 0 ? null : parts.join("\n\n");
 }
 
-/** Returns the `reply` of a call that succeeded, or `null` when it has none. */
+/**
+ * Returns what a call posts to the thread in its own words: the `reply` of a call that succeeded, or the posted
+ * reason of one that failed ({@link ToolCallRecord.posted}); `null` when it has neither.
+ */
 function replyOf(call: ToolCallRecord): string | null {
 	if (call.error !== null) {
-		return null;
+		return call.posted ?? null;
 	}
 	const output = call.output as { reply?: unknown } | null;
 	return typeof output?.reply === "string" && output.reply.trim() !== ""
 		? output.reply
 		: null;
+}
+
+/**
+ * Collects {@link replyOf} of each call in order, skipping calls for which `skip` is true. A posted reason that an
+ * earlier call already contributed is dropped, since a final error repeats verbatim when the input changes.
+ */
+function uniquePosted(
+	calls: readonly ToolCallRecord[],
+	skip: (call: ToolCallRecord) => boolean,
+): string[] {
+	const seen = new Set<string>();
+	return calls.flatMap((call) => {
+		const reply = skip(call) ? null : replyOf(call);
+		if (reply === null) {
+			return [];
+		}
+		if (call.error !== null) {
+			if (seen.has(reply)) {
+				return [];
+			}
+			seen.add(reply);
+		}
+		return [reply];
+	});
 }
 
 function replyText(response: Anthropic.Messages.Message): string | null {

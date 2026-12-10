@@ -82,6 +82,7 @@ const {
 	modelUnavailable: MODEL_UNAVAILABLE_REPLY,
 	refused: REFUSED_REPLY,
 	tooManyRounds: TOO_MANY_ROUNDS_REPLY,
+	postedToolError,
 } = conversationWords("ja");
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
@@ -843,7 +844,7 @@ describe("Conversation: 依頼", () => {
 		expect(store.latestRequest()?.delegateAll).toBe(true);
 	});
 
-	it("親 Issue を作れなければ依頼を取り消し、理由を model に返す", async () => {
+	it("親 Issue を作れなければ依頼を取り消し、GitHub の理由をそのまま1回だけ投稿して、model には投稿済みと返す", async () => {
 		const { api, conversation, turn, github, store } = setup();
 		github.createIssue = async () => {
 			throw forbidden();
@@ -851,16 +852,56 @@ describe("Conversation: 依頼", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		api.respond(
 			toolUse("propose_plan", { title: "x", delegate_all: false }),
-			text(forbidden().reason),
+			text("GitHub に断られたため、Issue を作れませんでした"),
 		);
 		const reply = await conversation().reply(turn(["x を直して"]));
 
-		expect(reply.toolCalls[0]?.error).toBe(forbidden().reason);
+		expect(reply.text).toBe(forbidden().reason);
+		expect(reply.toolCalls[0]).toMatchObject({
+			error: postedToolError(forbidden().reason),
+			posted: forbidden().reason,
+		});
 		expect(toolResult(api.requests[1])).toMatchObject({
 			is_error: true,
-			content: forbidden().reason,
+			content: postedToolError(forbidden().reason),
 		});
 		expect(store.latestRequest()?.status).toBe("cancelled");
+	});
+
+	it("同じ入力で呼び直しても、投稿済みの理由は1回だけ投稿する", async () => {
+		const { api, conversation, turn, github } = setup();
+		github.createIssue = async () => {
+			throw forbidden();
+		};
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const input = { title: "x", delegate_all: false };
+		api.respond(
+			toolUse("propose_plan", input),
+			toolUse("propose_plan", input, "toolu_2"),
+			text("権限がないため作れませんでした"),
+		);
+		const reply = await conversation().reply(turn(["x を直して"]));
+
+		expect(reply.toolCalls).toMatchObject([
+			{ posted: forbidden().reason },
+			{ posted: forbidden().reason, repeated: true },
+		]);
+		expect(reply.text).toBe(forbidden().reason);
+	});
+
+	it("ターンが途中で止まっても、投稿済みとモデルに伝えた理由は投稿する", async () => {
+		const { api, conversation, turn, github } = setup();
+		github.createIssue = async () => {
+			throw forbidden();
+		};
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		api.respond(toolUse("propose_plan", { title: "x", delegate_all: false }));
+		const reply = await conversation().reply(turn(["x を直して"]));
+
+		expect(reply.text).toBe(
+			`${forbidden().reason}\n${MODEL_UNAVAILABLE_REPLY}`,
+		);
 	});
 
 	it("計画中の依頼があるスレッドでは親 Issue を作らない", async () => {
@@ -1075,7 +1116,7 @@ describe("Conversation: 判断材料", () => {
 		expect(snapshots.get("references/ref1")).toBe(snapshot.body);
 	});
 
-	it("読めない資料があれば何も起票せず、理由を model に返す", async () => {
+	it("読めない資料があれば何も起票せず、理由をそのまま投稿する", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(
 			toolUse("propose_plan", {
@@ -1087,12 +1128,11 @@ describe("Conversation: 判断材料", () => {
 		);
 		const reply = await conversation().reply(turn([`これで ${slackUrl}`]));
 
+		const reason = "依頼した人が入っていない非公開チャンネルのため読めません";
 		expect(reply.toolCalls).toMatchObject([
-			{
-				name: "propose_plan",
-				error: "依頼した人が入っていない非公開チャンネルのため読めません",
-			},
+			{ name: "propose_plan", error: postedToolError(reason), posted: reason },
 		]);
+		expect(reply.text).toBe(reason);
 		expect(calls).toEqual([]);
 		expect(store.latestRequest()).toBeNull();
 	});
@@ -1806,6 +1846,29 @@ describe("Conversation: 質問への回答", () => {
 			text: "両方残して設定で切り替えられるようにする",
 			answeredBy: alice,
 		});
+	});
+
+	it("無い選択肢で答えたら、理由は投稿せずにモデルへ返し、モデルの聞き直しを投稿する", async () => {
+		const { api, conversation, turn, store, requestId } = await waiting();
+		api.respond(
+			toolUse("answer_question", {
+				question_id: "screen",
+				option_id: "nope",
+				custom_text: null,
+			}),
+			text("どの案にしますか？"),
+		);
+		const reply = await conversation().reply(turn(["nope で"]));
+
+		const error = reply.toolCalls[0]?.error;
+		expect(error).toEqual(expect.any(String));
+		expect(reply.toolCalls[0]?.posted).toBeUndefined();
+		expect(toolResult(api.requests[1])).toMatchObject({
+			is_error: true,
+			content: error,
+		});
+		expect(reply.text).toBe("どの案にしますか？");
+		expect(store.list(requestId)[0]?.answer).toBeNull();
 	});
 
 	it("質問待ちでなければ answer_question を渡さない", async () => {
@@ -2941,7 +3004,7 @@ describe("Conversation: Notion と Google の作成", () => {
 		]);
 	});
 
-	it("writer が作れなければ理由を model に返す", async () => {
+	it("writer が作れなければ理由をそのまま投稿し、model には投稿済みと返す", async () => {
 		const { api, conversation, turn, documents } = setup();
 		const reason =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
@@ -2963,9 +3026,10 @@ describe("Conversation: Notion と Google の作成", () => {
 
 		expect(toolResult(api.requests[1])).toMatchObject({
 			is_error: true,
-			content: reason,
+			content: postedToolError(reason),
 		});
-		expect(reply.toolCalls[0]?.error).toBe(reason);
+		expect(reply.toolCalls[0]?.posted).toBe(reason);
+		expect(reply.text).toBe(reason);
 	});
 
 	it("返答の生成に失敗しても、作ったファイルのリンクはスレッドに返す", async () => {
