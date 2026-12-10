@@ -161,7 +161,7 @@ export function setReminderTool(deps: {
 			}
 			const destination = readDestination(input.destination, locale);
 			if (destination === "channel" && deps.channel === null) {
-				throw new ToolError(words.unboundChannel);
+				throw new ToolError(words.unboundChannel, { final: true });
 			}
 			const recipients = readRecipients(
 				context.user,
@@ -324,17 +324,17 @@ export function cancelReminderTool(deps: {
 				notice.cancelledAt !== null ||
 				notice.nextAt === null
 			) {
-				throw new ToolError(words.notFound(id));
+				throw new ToolError(words.notFound(id), { final: true });
 			}
 			const own =
 				notice.createdBy.platform === context.user.platform &&
 				notice.createdBy.userId === context.user.userId;
 			if (!own && !(await deps.admins(context.user))) {
-				throw new ToolError(words.notAllowed(id));
+				throw new ToolError(words.notAllowed(id), { final: true });
 			}
 			const cancelled = deps.store.cancel(id);
 			if (cancelled === null) {
-				throw new ToolError(words.notFound(id));
+				throw new ToolError(words.notFound(id), { final: true });
 			}
 			if (cancelled.scheduleId !== null) {
 				try {

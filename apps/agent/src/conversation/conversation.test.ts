@@ -1538,8 +1538,9 @@ describe("Conversation: Web 検索", () => {
 		});
 	});
 
-	it("検索のモデルが断ったら web_search のエラーとして返す", async () => {
+	it("検索のモデルが断ったら、その理由をそのまま1回だけ投稿する", async () => {
 		const { api, conversation, turn } = setup();
+		const reason = "この内容は Web で調べられませんでした";
 		api.respond(
 			toolUse("web_search", { question: "x" }),
 			{ content: [], stop_reason: "refusal" } as unknown as Scripted,
@@ -1547,10 +1548,11 @@ describe("Conversation: Web 検索", () => {
 		);
 		const reply = await conversation().reply(turn(["x を調べて"]));
 
-		expect(reply.toolCalls[0]?.error).toBe(
-			"この内容は Web で調べられませんでした",
-		);
-		expect(reply.text).toBe("調べられませんでした");
+		expect(reply.toolCalls[0]).toMatchObject({
+			error: postedToolError(reason),
+			posted: reason,
+		});
+		expect(reply.text).toBe(reason);
 	});
 
 	it("tool group の web を切ると web_search を出さない", async () => {
@@ -3727,6 +3729,25 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		});
 		expect(toolNames(api.requests[2])).not.toContain("list_calendar_events");
 		expect(toolNames(api.requests[3])).not.toContain("list_calendar_events");
+	});
+
+	it("Google を連携していない人が予定を聞けば、連携を促す理由をそのまま1回だけ投稿する", async () => {
+		const { api, conversation, turn } = setup();
+		const reason =
+			"Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してから、もう一度頼んでください";
+		api.respond(
+			toolUse("list_calendar_events", { date_from: "2099-01-06" }),
+			text("Google を連携してください"),
+		);
+		const reply = await conversation({
+			calendarAgenda: { listEvents: async () => null },
+		}).reply(turn(["明日の予定は？"]));
+
+		expect(reply.toolCalls[0]).toMatchObject({
+			error: postedToolError(reason),
+			posted: reason,
+		});
+		expect(reply.text).toBe(reason);
 	});
 
 	it("Gmail のメールを探して返信を下書きにし、メールの中のリンクは read_web_page で読ませない", async () => {

@@ -1,0 +1,72 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ToolContext } from "../../types";
+import { type PageReader, WebPageError } from "../../web/page-reader";
+import { ToolError, toolErrorMessage } from "../errors";
+import { PageSources, readWebPageTool } from "./read-web-page";
+
+const PAGE = "https://example.com/news";
+const PDF = "https://example.com/report.pdf";
+
+const context = { locale: "ja" } as unknown as ToolContext;
+
+function setup(read: PageReader["read"]) {
+	const sources = new PageSources();
+	sources.add(`これを読んで ${PAGE} と ${PDF}`);
+	const reader = { read: vi.fn(read) };
+	return {
+		reader,
+		tool: readWebPageTool({ reader, sources, blockedHosts: [] }),
+	};
+}
+
+/** What the conversation does with the {@link ToolError} `promise` rejects with. */
+async function told(promise: Promise<unknown>) {
+	const error = await promise.catch((thrown: unknown) => thrown);
+	expect(error).toBeInstanceOf(ToolError);
+	return toolErrorMessage(error, "ja");
+}
+
+describe("read_web_page", () => {
+	it("投稿に無いリンクは読まず、モデルに返す", async () => {
+		const { tool, reader } = setup(async () => {
+			throw new Error("not read");
+		});
+
+		expect(
+			await told(tool.run({ url: "https://example.com/other" }, context)),
+		).toEqual({
+			message:
+				"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
+			expected: true,
+			final: false,
+		});
+		expect(reader.read).not.toHaveBeenCalled();
+	});
+
+	it("ページを読めなければ、理由をそのまま投稿させる", async () => {
+		const { tool } = setup(async () => {
+			throw new WebPageError("ページが見つかりませんでした（HTTP 404）");
+		});
+
+		expect(await told(tool.run({ url: PAGE }, context))).toEqual({
+			message: "ページが見つかりませんでした（HTTP 404）",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("このやり取りで読んだ PDF が多すぎれば、理由をそのまま投稿させる", async () => {
+		const { tool } = setup(async (url) => ({
+			url,
+			pdf: new Uint8Array(11 * 1024 * 1024),
+		}));
+		await tool.run({ url: PDF }, context);
+
+		expect(await told(tool.run({ url: PDF }, context))).toEqual({
+			message:
+				"このやり取りで読んだ PDF の合計が 20 MB を超えるため、この PDF は読めません",
+			expected: true,
+			final: true,
+		});
+	});
+});
