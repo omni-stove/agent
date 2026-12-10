@@ -2060,6 +2060,22 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			],
 		},
 		{
+			state: "起票だけ",
+			prepare: ({ run }) => {
+				insertRequest(run, "held");
+			},
+			offered: [
+				"fetch_reference",
+				"list_references",
+				"remove_reference",
+				"replan",
+				"cancel_request",
+				"read_tree",
+				"pause_reminders",
+				"hand_over_request",
+			],
+		},
+		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
@@ -2113,6 +2129,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(filed.fetch_reference).toContain("起票済み");
 		const planning = await reasonsIn(inStatus("planning"));
 		expect(planning.retry).toContain("起票されていません");
+		const held = await reasonsIn(inStatus("held"));
+		expect(held.retry).toContain("planner も worker も動かしていません");
 		const gone = await reasonsIn(inStatus("cancelled"));
 		expect(gone.replan).toBe(cancelled);
 		expect(gone.hand_over_request).toBe(cancelled);

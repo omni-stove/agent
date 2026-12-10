@@ -9,7 +9,7 @@ import {
 	insertRequest,
 	threadDatabase,
 } from "../questions/thread.test-helper";
-import type { DecisionRecord } from "../types";
+import type { DecisionRecord, RequestStatus } from "../types";
 import { messageLink } from "./link";
 import {
 	planReminders,
@@ -231,6 +231,17 @@ describe("Reminders: 質問カード", () => {
 		expect(posted).toEqual([]);
 	});
 
+	it("依頼が起票だけ（held）になっていれば何も送らない", async () => {
+		const { reminders, target, posted, post, store, requestId } =
+			await questionSetup();
+		store.transition(requestId, "waiting", "held");
+		expect(await reminders.remind(target, post)).toEqual({
+			kind: "skipped",
+			reason: "answered",
+		});
+		expect(posted).toEqual([]);
+	});
+
 	it("送るのに失敗したら数えず、次の予約で送り直せる", async () => {
 		const { reminders, target, run, events } = await questionSetup();
 		await expect(
@@ -270,9 +281,13 @@ function decision(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
 	};
 }
 
-function decisionSetup(records: DecisionRecord[], locale: Locale = "ja") {
+function decisionSetup(
+	records: DecisionRecord[],
+	locale: Locale = "ja",
+	status: RequestStatus = "filed",
+) {
 	const run = threadDatabase();
-	const requestId = insertRequest(run, "filed");
+	const requestId = insertRequest(run, status);
 	const decisions = fakeDecisions(
 		records.map((record) => ({ ...record, requestId })),
 	);
@@ -362,6 +377,19 @@ describe("Reminders: needs_decision のカード", () => {
 		expect(await reminders.remind(target, post)).toEqual({
 			kind: "skipped",
 			reason: "unlinkable",
+		});
+		expect(posted).toEqual([]);
+	});
+
+	it("依頼が起票だけ（held）なら何も送らない", async () => {
+		const { reminders, posted, post } = decisionSetup(
+			[decision()],
+			"ja",
+			"held",
+		);
+		expect(await reminders.remind(target, post)).toEqual({
+			kind: "skipped",
+			reason: "answered",
 		});
 		expect(posted).toEqual([]);
 	});
