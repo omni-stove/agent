@@ -1,13 +1,14 @@
 import { GitHubError } from "../../github/errors";
-import type { Locale } from "../../i18n/locale";
 import type {
 	ConversationTool,
 	GitHubOperations,
+	IssueRef,
 	RepoName,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { fileRequest } from "../request-actions/file-request";
 import { fileIssueWords } from "./file-issue-messages";
 
 /** The input of `file_issue`, as the model sends it. */
@@ -30,13 +31,12 @@ const MAX_TITLE_LENGTH = 256;
 
 /**
  * Builds the conversation tool `file_issue`, which files the thread's discussion as a GitHub issue in the
- * channel's repo without planning or implementing it. The model is to call it only when the user explicitly
- * asks not to plan or build it; an ordinary ask to file an issue goes to `propose_plan`.
+ * channel's repo without planning or implementing it (`fileRequest` with mode `none`). The model is to call it
+ * only when the user explicitly asks not to plan or build it; an ordinary ask to file an issue goes to
+ * `propose_plan`.
  *
- * The issue is created with no labels, because `planning` starts the planner and `implementation` the issue
- * worker. It is not a request: nothing is recorded in the thread's requests, so `read_tree`, `replan` and the
- * reminders do not see it. The body ends with a link to the thread and the GitHub login of who asked. Only
- * registered users may call it. Register it in the turn's `ToolRegistry`.
+ * It is not a request: nothing is recorded in the thread's requests, so `read_tree`, `replan` and the reminders
+ * do not see it. Only registered users may call it. Register it in the turn's `ToolRegistry`.
  *
  * @param deps `repo` is the channel's repo (`null` for an unbound channel, which is refused); `threadUrl` the
  *   thread's permalink.
@@ -98,19 +98,18 @@ export function fileIssueTool(deps: {
 			if (deps.repo === null) {
 				throw new ToolError(words.unboundChannel);
 			}
-			let issue: Awaited<ReturnType<GitHubOperations["createIssue"]>>;
+			let issue: IssueRef;
 			try {
-				issue = await deps.github.createIssue({
-					repo: deps.repo,
-					title,
-					body: filedIssueBody(
-						body,
-						deps.threadUrl,
-						actor.user.githubLogin,
-						context.locale,
-					),
-					labels: [],
-				});
+				({ issue } = await fileRequest(
+					{ github: deps.github, repo: deps.repo, threadUrl: deps.threadUrl },
+					{
+						mode: "none",
+						title,
+						request: body,
+						login: actor.user.githubLogin,
+						locale: context.locale,
+					},
+				));
 			} catch (error) {
 				if (error instanceof GitHubError) {
 					throw new ToolError(error.inLocale(context.locale).reason, {
@@ -126,27 +125,4 @@ export function fileIssueTool(deps: {
 			};
 		},
 	};
-}
-
-/**
- * Appends to a `file_issue` body a section with the thread's link and who asked.
- *
- * @param login The GitHub login of who asked, written without `@` so that filing does not notify them.
- */
-export function filedIssueBody(
-	body: string,
-	threadUrl: string,
-	login: string,
-	locale: Locale,
-): string {
-	const words = fileIssueWords(locale);
-	return [
-		body.trimEnd(),
-		"",
-		words.footerHeading,
-		"",
-		words.threadLine(threadUrl),
-		words.requesterLine(login),
-		"",
-	].join("\n");
 }

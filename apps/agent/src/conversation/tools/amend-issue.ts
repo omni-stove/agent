@@ -1,4 +1,3 @@
-import { WORKER_MODES } from "../../decisions/ci-gate";
 import type {
 	ConversationTool,
 	GitHubOperations,
@@ -9,8 +8,10 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
+import { amendIssue } from "../request-actions/amend-issue";
 import { requestWords } from "./request-messages";
-import { issueName } from "./request-tree";
+
+export { AMEND_HEADING, amendedBody } from "../request-actions/amend-issue";
 
 /** The input of `amend_issue`, as the model sends it. */
 export interface AmendIssueInput {
@@ -28,22 +29,11 @@ export interface AmendIssueOutput {
 	issue_url: string;
 }
 
-/** The heading of the section `amend_issue` appends to an issue's body. */
-export const AMEND_HEADING = "## 訂正";
-
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 /**
  * Builds the conversation tool `amend_issue`, which appends a correction to the body of a child or manual issue
- * the agent filed for any thread's request, so that whoever works on it next (the user for a manual issue, the
- * issue worker for a child) reads it.
- *
- * The issue may belong to another thread's request: the user often points at an issue from a new thread. The
- * correction is appended as a {@link AMEND_HEADING} section rather than written into the body, because the
- * model never sees the body and cannot rewrite it. It is refused before anything is written when the issue is a
- * parent issue (that is `replan`), was not filed by the agent, is closed, has a planner or issue-worker run in
- * flight, or has an open pull request that will close it (the worker already did the work; that is `retry`).
- * Only registered users may call it. Register it in the turn's `ToolRegistry`.
+ * the agent filed for any thread's request (`amendIssue` of the request actions, which decides when it is
+ * refused). The issue may belong to another thread's request: the user often points at an issue from a new
+ * thread. Only registered users may call it. Register it in the turn's `ToolRegistry`.
  *
  * @param deps `repo` is the channel's repo, used when the input names none (`null` for an unbound channel);
  *   `links` finds the issue's request (D1's `issue_links`); `runs` the run ledger (D1's `runs`).
@@ -97,80 +87,17 @@ export function amendIssueTool(deps: {
 			if (!actor.ok) {
 				throw new ToolError(actor.reason);
 			}
-			const repo = input.repo?.trim() || deps.repo;
-			if (repo === null) {
-				throw new ToolError(words.unknownRepo);
-			}
-			if (!REPO_PATTERN.test(repo)) {
-				throw new ToolError(words.notRepoName(repo));
-			}
-			const issueNumber = input.issue_number;
-			if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
-				throw new ToolError(words.unknownIssueNumber);
-			}
-			const link = await deps.links.find({ repo, issueNumber });
-			if (link === null) {
-				throw new ToolError(words.notFiledByAgent(`${repo}#${issueNumber}`));
-			}
-			const name = `${link.repo}#${link.issueNumber}`;
-			if (link.kind === "parent") {
-				throw new ToolError(words.amendParent(name));
-			}
-			const ref = { repo: link.repo, issue: link.issueNumber };
-			const [issue, runs, pulls] = await Promise.all([
-				deps.github.getIssue(ref),
-				deps.runs.activeOn({ repo: link.repo, issueNumber: link.issueNumber }),
-				deps.github.listOpenPullRequestsClosing(ref),
-			]);
-			if (issue.state === "closed") {
-				throw new ToolError(words.amendClosed(name));
-			}
-			const run = runs[0];
-			if (run !== undefined) {
-				throw new ToolError(words.amendRunActive(name, run.workflow));
-			}
-			if (pulls.length > 0) {
-				throw new ToolError(
-					words.amendPullsOpen(
-						name,
-						pulls.map((pull) => issueName(link.repo, pull)),
-					),
-				);
-			}
-			await deps.github.updateIssueBody({
-				...ref,
-				body: amendedBody(issue.body, correction, actor.user.githubLogin),
+			const result = await amendIssue(deps, {
+				repo: input.repo,
+				issueNumber: input.issue_number,
+				correction,
+				login: actor.user.githubLogin,
+				locale: context.locale,
 			});
-			const modes: readonly string[] = WORKER_MODES;
-			const ranBefore = issue.labels.some((label) => modes.includes(label));
 			return {
-				reply: words.amended(name, issue.url, ranBefore),
-				issue_url: issue.url,
+				reply: words.amended(result.name, result.issueUrl, result.ranBefore),
+				issue_url: result.issueUrl,
 			};
 		},
 	};
-}
-
-/**
- * Appends a correction section to an issue's body.
- *
- * @param login The GitHub login of who asked, written without `@` so that asking does not notify them.
- */
-export function amendedBody(
-	body: string,
-	correction: string,
-	login: string,
-): string {
-	const section = [
-		AMEND_HEADING,
-		"",
-		"次の訂正が上の内容と食い違うところは、訂正を優先してください。",
-		"",
-		correction.trim(),
-		"",
-		`- 依頼者: ${login}`,
-		"",
-	].join("\n");
-	const trimmed = body.trimEnd();
-	return trimmed === "" ? section : `${trimmed}\n\n${section}`;
 }
