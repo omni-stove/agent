@@ -227,7 +227,8 @@ async function targetOf(
 		repo: request.repo,
 		issue: parent,
 	});
-	const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+	const sameRepo = (a: string, b: string) =>
+		a.toLowerCase() === b.toLowerCase();
 	if (
 		issueNumber === parent &&
 		(repo === undefined || sameRepo(repo, request.repo))
