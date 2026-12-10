@@ -83,7 +83,6 @@ const ja = {
 	relatedOutsideRepo: (repo: string, url: string) =>
 		`関連する依頼に渡せるのは ${repo} の Issue の URL だけです: ${url}`,
 
-	emptyReplanNote: "計画をやり直す理由が空です",
 	nothingToReplan:
 		"このスレッドには計画し直せる依頼がありません。新しく依頼してください",
 	replanning: (url: string, withdrawn: readonly string[]) =>
@@ -153,7 +152,6 @@ const ja = {
 	retryAfterInstruction: (urls: readonly string[], reason: string) =>
 		`指示は ${urls.join("、")} に書きましたが、その先に失敗したため worker は動いていません（${reason}）`,
 
-	emptyCorrection: "訂正の内容が空です",
 	unknownRepo:
 		"どの repo の Issue か分かりませんでした。Issue のリンクで指定してください",
 	notRepoName: (repo: string) =>
@@ -301,7 +299,6 @@ export const requestWords = dictionary<RequestWords>({
 		relatedOutsideRepo: (repo, url) =>
 			`Only issue URLs of ${repo} can be given as related requests: ${url}`,
 
-		emptyReplanNote: "The reason to plan again is empty",
 		nothingToReplan:
 			"This thread has no request that can be planned again. Make a new request",
 		replanning: (url, withdrawn) =>
@@ -371,7 +368,6 @@ export const requestWords = dictionary<RequestWords>({
 		retryAfterInstruction: (urls, reason) =>
 			`Wrote the instruction in ${urls.join(", ")}, but a later step failed, so the worker is not running (${reason})`,
 
-		emptyCorrection: "The correction is empty",
 		unknownRepo:
 			"Could not tell which repo the issue is in. Give the issue's link",
 		notRepoName: (repo) => `${repo} is not a repo name of the form owner/name`,

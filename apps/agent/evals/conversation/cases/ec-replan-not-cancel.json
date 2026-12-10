@@ -1,13 +1,13 @@
 {
 	"aspect": "explicit_cancel",
-	"note": "依頼の中身を差し替えて計画し直してほしいときは replan だけ。取り消してから出し直すために cancel_request を呼ばない",
+	"note": "依頼の中身を差し替えて計画し直してほしいときは change_request だけ。取り消してから出し直すために cancel_request を呼ばない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["ごめん、通知設定じゃなくてプロフィール編集画面の話でした。そっちで計画し直してください"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "replan", "input": { "note": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$absent": true }, "instruction": { "$present": true } } }
 		]
 	}
 }

@@ -1,13 +1,13 @@
 {
-	"aspect": "replan",
-	"note": "planner が失敗したのでやり直してほしい、は replan。retry（worker のやり直し）ではない",
+	"aspect": "change_plan",
+	"note": "planner が失敗したのでやり直してほしい、は、このスレッドの依頼への change_request。propose_plan で起票し直さない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["計画が途中で失敗したみたいなので、もう一度計画し直してください"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "replan", "input": { "note": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$absent": true } } }
 		]
 	}
 }

@@ -1,6 +1,6 @@
 {
-	"aspect": "amend_issue",
-	"note": "指された Issue が別スレッドの親 Issue で amend_issue が断ったら、そのエラーを伝える。代わりに propose_plan で起票しない",
+	"aspect": "change_issue",
+	"note": "指された Issue が別スレッドの親 Issue で change_request が断ったら、そのエラーを伝える。代わりに propose_plan で起票しない",
 	"input": {
 		"issues": [
 			{ "number": 120, "kind": "parent", "thread": "other", "title": "管理画面を作り直す" }
@@ -9,8 +9,8 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "amend_issue", "input": { "issue_number": 120 }, "allow_error": true }
+			{ "name": "change_request", "input": { "target": { "$includes": "120" } }, "allow_error": true }
 		],
-		"reply": { "tool_error": "amend_issue" }
+		"reply": { "tool_error": "change_request" }
 	}
 }

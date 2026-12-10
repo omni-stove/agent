@@ -240,7 +240,7 @@ describe("change_request", () => {
 		);
 		expect(output).toEqual({
 			status: "done",
-			action: "fix_pull_request",
+			action: "fix_pull",
 			reply: pullsWords("ja").fixStarted(
 				"PR #60",
 				`https://github.com/${repo}/pull/60`,
@@ -369,7 +369,7 @@ describe("change_request", () => {
 			{ target: null, instruction: null },
 			context(),
 		);
-		expect(output).toMatchObject({ status: "done", action: "replan" });
+		expect(output).toMatchObject({ status: "done", action: "plan_again" });
 		const [comment] = writes();
 		expect(comment?.method).toBe("commentOnIssue");
 		expect((comment?.input as { body: string } | undefined)?.body).toContain(

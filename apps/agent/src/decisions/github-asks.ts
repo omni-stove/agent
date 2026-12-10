@@ -24,7 +24,7 @@ export function refixRequest(note: string | null): string {
 
 /**
  * Returns the request `fix-request.yml` is given when someone asks in a thread to change an open pull request
- * (`fix_pull_request`): their instruction, then who asked.
+ * (`change_request`): their instruction, then who asked.
  *
  * @param instruction What to change, as the conversation model wrote it from the posts.
  * @param login The GitHub login of who asked, written without `@` so that the request does not notify them.

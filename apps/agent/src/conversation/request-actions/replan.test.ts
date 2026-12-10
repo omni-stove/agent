@@ -94,7 +94,7 @@ describe("checkReplan", () => {
 	});
 });
 
-describe("replan", () => {
+describe("replan()", () => {
 	it("起票済みの manual を取り下げ、note を添えて planning を付け直す", async () => {
 		const { deps, calls, status, events } = filed(["manual"]);
 		const result = await replan(deps, {

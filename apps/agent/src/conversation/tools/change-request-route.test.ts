@@ -170,9 +170,9 @@ function spyHandlers() {
 			called.push({ step: "fixPullRequest", with: { pull, channelRepo } });
 			return "fixPullRequest";
 		},
-		async replan() {
-			called.push({ step: "replan", with: null });
-			return "replan";
+		async planAgain() {
+			called.push({ step: "planAgain", with: null });
+			return "planAgain";
 		},
 		async amend(issue) {
 			called.push({ step: "amend", with: issue });
@@ -322,21 +322,21 @@ describe("changeRequest の振り分け", () => {
 			async (status) => {
 				const { deps } = setup(status);
 				const { called } = await routed(deps, null);
-				expect(called).toEqual([{ step: "replan", with: null }]);
+				expect(called).toEqual([{ step: "planAgain", with: null }]);
 			},
 		);
 
 		it("親 Issue を指しても、計画のやり直しに渡す", async () => {
 			const { deps } = setup("planning");
 			const { called } = await routed(deps, "#42");
-			expect(called).toEqual([{ step: "replan", with: null }]);
+			expect(called).toEqual([{ step: "planAgain", with: null }]);
 		});
 
 		it("起票済みで子が manual だけなら、計画のやり直しに渡す", async () => {
 			const { deps, child } = setup("filed");
 			child(50, { labels: ["manual"], kind: "manual" });
 			const { called } = await routed(deps, null);
-			expect(called).toEqual([{ step: "replan", with: null }]);
+			expect(called).toEqual([{ step: "planAgain", with: null }]);
 		});
 
 		it("起票済みで worker が動く子が1つだけなら、その子 Issue として振り分ける", async () => {

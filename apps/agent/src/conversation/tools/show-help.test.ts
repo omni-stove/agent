@@ -15,20 +15,16 @@ const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 
 const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
-	"file_issue",
-	"answer_question",
-	"answer_decision",
-	"replan",
+	"change_request",
 	"cancel_request",
 	"hand_over_request",
+	"answer_question",
+	"answer_decision",
 	"fetch_reference",
 	"list_references",
 	"remove_reference",
 	"read_tree",
 	"list_pull_requests",
-	"fix_pull_request",
-	"amend_issue",
-	"retry",
 	"pause_reminders",
 ];
 
@@ -106,9 +102,22 @@ describe("show_help", () => {
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
-	it("Issue だけ作る・スレッドの要約・日程調整・リマインダーの行を出し、Teams で読めないスレッドの行は外す", () => {
+	it("開発の節の起票と修正は propose_plan と change_request の2行にまとめる", () => {
+		const words = helpWords("ja");
+		const lines = helpText(full, "ja").split("\n");
+		const dev = lines.slice(
+			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
+		);
+		expect(dev.slice(0, 2)).toEqual([
+			`- ${words.lines.propose_plan}`,
+			`- ${words.lines.change_request}`,
+		]);
+		expect(words.lines.change_request).toContain("依頼の取り消し");
+		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
+	});
+
+	it("スレッドの要約・日程調整・リマインダーの行を出し、Teams で読めないスレッドの行は外す", () => {
 		const text = helpText(full, "ja");
-		expect(text).toContain("計画も実装もせずに Issue だけ作る");
 		expect(text).toContain("このスレッドの投稿を読んで");
 		expect(text).toContain("会議の候補を出し");
 		expect(text).toContain("リマインダーの設定・一覧・取り消し");

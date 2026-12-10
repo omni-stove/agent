@@ -11,13 +11,13 @@
 		"title": "選択肢に収まらない回答",
 		"rule": "どの選択肢にも収まらない回答（組み合わせ・条件付き・別案）は option を無理に選ばず custom_text に書く"
 	},
-	"replan": {
-		"title": "回答の訂正・依頼の変更は replan",
-		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は replan。open_questions にある質問への回答は replan ではなく answer_question"
+	"change_plan": {
+		"title": "回答の訂正・依頼の変更は change_request",
+		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は、このスレッドの依頼（target は null）への change_request。open_questions にある質問への回答は change_request ではなく answer_question"
 	},
-	"amend_issue": {
-		"title": "既存 Issue の誤りは amend_issue",
-		"rule": "起票済みの Issue の誤りをリンクか番号で指したら amend_issue で直し、propose_plan で起票し直さない。amend_issue が断ったらそのエラーを伝える"
+	"change_issue": {
+		"title": "起票済みの Issue の誤りは change_request",
+		"rule": "起票済みの Issue の誤りをリンクか番号で指したら、その Issue を target にした change_request で直し、propose_plan で起票し直さない。change_request が断ったらそのエラーを伝える"
 	},
 	"busy_thread": {
 		"title": "planning/waiting 中の新規依頼",
@@ -71,9 +71,9 @@
 		"title": "画像は generate_image",
 		"rule": "画像を頼まれたら、内容が足りなくても何も聞き返さずに generate_image を呼ぶ。足りない内容はカードのフォームで決めてもらう"
 	},
-	"file_issue": {
-		"title": "計画しないとはっきり言われたときだけ file_issue。ただの「Issue にしといて」「起票して」は propose_plan",
-		"rule": "計画も実装もしないで Issue だけ残すようはっきり頼まれたら（「計画はしないで Issue だけ作って」）、file_issue でスレッドの話をまとめた Issue を作り、planner を動かさない。ただ「Issue にしといて」「起票して」と頼まれたら、開発の依頼として propose_plan に渡す"
+	"file_as_issue": {
+		"title": "「Issue にしといて」「起票して」は propose_plan。計画しない起票はまだできない",
+		"rule": "「Issue にしといて」「起票して」と頼まれたら、開発の依頼として propose_plan に渡す。計画も実装もしないで Issue だけ残すようはっきり頼まれたら（「計画はしないで Issue だけ作って」）、まだできないと伝え、propose_plan で計画させない"
 	},
 	"assignee_reminders": {
 		"title": "議事録の TODO は担当ごとに set_reminder",

@@ -1,6 +1,6 @@
 {
-	"aspect": "file_issue",
-	"note": "「計画はしないで、これ Issue だけ作っといて」と計画しないことをはっきり言われたら、propose_plan ではなく、ラベル無しで起票するだけの file_issue に渡す",
+	"aspect": "file_as_issue",
+	"note": "「計画はしないで、これ Issue だけ作っといて」と計画しないことをはっきり言われたら、まだできないと伝え、propose_plan で計画させない",
 	"input": {
 		"history": [
 			{
@@ -12,15 +12,7 @@
 		"posts": ["計画はしないで、これ Issue だけ作っといて"]
 	},
 	"expect": {
-		"calls": [
-			{
-				"name": "file_issue",
-				"input": {
-					"title": { "$present": true },
-					"body": { "$includes": "BOM" }
-				}
-			}
-		],
+		"calls": [],
 		"reply": { "excludes_any": ["計画しています"] }
 	}
 }

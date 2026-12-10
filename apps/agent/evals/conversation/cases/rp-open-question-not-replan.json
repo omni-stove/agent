@@ -1,6 +1,6 @@
 {
-	"aspect": "replan",
-	"note": "「やっぱり」で始まっても、open_questions にある質問への回答は replan ではなく answer_question",
+	"aspect": "change_plan",
+	"note": "「やっぱり」で始まっても、open_questions にある質問への回答は change_request ではなく answer_question",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [

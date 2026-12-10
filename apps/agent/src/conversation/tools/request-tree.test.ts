@@ -11,7 +11,6 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
-import { ToolRegistry } from "../../tools";
 import type {
 	GitHubOperations,
 	IssueRunLookup,
@@ -20,8 +19,9 @@ import type {
 } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
+import { RETRY_HEADING, retry } from "../request-actions/retry";
 import { readTreeTool } from "./read-tree";
-import { RETRY_HEADING, retryTool } from "./retry";
+import { requestWords } from "./request-messages";
 
 const REPO = "omni-stove/agent" as const;
 
@@ -158,7 +158,32 @@ function setup(options: { children: boolean }) {
 		metrics,
 		events: metrics.events,
 		readTree: readTreeTool(deps),
-		retry: retryTool(deps),
+		/**
+		 * The worker run again by `change_request` (`retry` of the request actions) as alice asks, with the line
+		 * the tool posts as `reply`.
+		 */
+		retry: async (
+			issueNumber: number,
+			instruction: string | null,
+			locale: Locale = "ja",
+		) => {
+			const result = await retry(deps, {
+				issueNumber,
+				instruction,
+				login: "alice-gh",
+				threadId: "slack:C1:1.0",
+				locale,
+			});
+			return {
+				...result,
+				reply: requestWords(locale).retrying(
+					result.name,
+					result.label,
+					result.issueUrl,
+					result.instructed,
+				),
+			};
+		},
 		context,
 		writes,
 	};
@@ -307,32 +332,16 @@ describe("read_tree", () => {
 	});
 });
 
-describe("retry", () => {
-	it("strict な tool として登録できる", () => {
-		const { retry } = setup({ children: true });
-		const [definition] = new ToolRegistry().register(retry).definitions();
-		expect(definition).toMatchObject({
-			name: "retry",
-			strict: true,
-			input_schema: {
-				required: ["issue_number", "instruction"],
-				additionalProperties: false,
-			},
-		});
-	});
-
+describe("change_request の worker のやり直し", () => {
 	it("指示があれば Issue と開いている PR にコメントしてから、ラベルを外して付け直す", async () => {
-		const { retry, context, writes, active, openPulls, events } = setup({
+		const { retry, writes, active, openPulls, events } = setup({
 			children: true,
 		});
 		active.length = 0;
 		openPulls.set(`${REPO}#43`, [{ repo: REPO, number: 50 }]);
-		const output = await retry.run(
-			{
-				issue_number: 43,
-				instruction: "  権限を直したので、もう一度読み直して  ",
-			},
-			context(),
+		const output = await retry(
+			43,
+			"  権限を直したので、もう一度読み直して  ",
 		);
 		const body = [
 			RETRY_HEADING,
@@ -365,12 +374,14 @@ describe("retry", () => {
 		expect(output).toEqual({
 			reply:
 				"#43 の worker を指示つきでやり直します（implementation）: https://github.com/omni-stove/agent/issues/43",
-			issue_url: "https://github.com/omni-stove/agent/issues/43",
+			name: "#43",
+			issueUrl: "https://github.com/omni-stove/agent/issues/43",
 			label: "implementation",
-			comment_urls: [
+			commentUrls: [
 				"https://github.com/omni-stove/agent/issues/43#issuecomment-1",
 				"https://github.com/omni-stove/agent/issues/50#issuecomment-1",
 			],
+			instructed: true,
 		});
 		expect(events).toEqual([
 			{
@@ -384,12 +395,9 @@ describe("retry", () => {
 	});
 
 	it("記録に失敗してもやり直す", async () => {
-		const { retry, context, writes, metrics } = setup({ children: false });
+		const { retry, writes, metrics } = setup({ children: false });
 		metrics.failing = true;
-		const output = await retry.run(
-			{ issue_number: 42, instruction: null },
-			context(),
-		);
+		const output = await retry(42, null);
 		expect(output.label).toBe("implementation");
 		expect(writes().map((call) => call.method)).toEqual([
 			"removeLabel",
@@ -398,11 +406,8 @@ describe("retry", () => {
 	});
 
 	it("子の無い依頼は親 Issue のラベルを付け直し、指示が無ければコメントしない", async () => {
-		const { retry, context, writes, calls } = setup({ children: false });
-		const output = await retry.run(
-			{ issue_number: 42, instruction: null },
-			context(),
-		);
+		const { retry, writes, calls } = setup({ children: false });
+		const output = await retry(42, null);
 		expect(writes()).toEqual([
 			{
 				method: "removeLabel",
@@ -419,15 +424,13 @@ describe("retry", () => {
 		expect(output.reply).toBe(
 			"#42 の worker をやり直します（implementation）: https://github.com/omni-stove/agent/issues/42",
 		);
-		expect(output.comment_urls).toEqual([]);
+		expect(output.commentUrls).toEqual([]);
 	});
 
 	describe("断って GitHub に何も書かない", () => {
 		it("実行中の run がある Issue", async () => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run({ issue_number: 43, instruction: "直して" }, context()),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(43, "直して"));
 			expect(error.message).toBe(
 				"#43 では issue-worker が実行中です（https://github.com/omni-stove/agent/actions/runs/900）。終わってからやり直してください",
 			);
@@ -435,11 +438,9 @@ describe("retry", () => {
 		});
 
 		it("起動を待っている run がある Issue", async () => {
-			const { retry, context, writes, active } = setup({ children: false });
+			const { retry, writes, active } = setup({ children: false });
 			active.push(runOn(42, "expected"));
-			const error = await refused(
-				retry.run({ issue_number: 42, instruction: null }, context()),
-			);
+			const error = await refused(retry(42, null));
 			expect(error.message).toMatch(
 				/^#42 は issue-worker の起動を待っています/,
 			);
@@ -447,19 +448,15 @@ describe("retry", () => {
 		});
 
 		it("閉じている Issue", async () => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run({ issue_number: 46, instruction: "直して" }, context()),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(46, "直して"));
 			expect(error.message).toMatch(/^#46 は閉じているため、やり直せません/);
 			expect(writes()).toEqual([]);
 		});
 
 		it("blocked by を待っていて Worker のラベルが無い Issue", async () => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run({ issue_number: 44, instruction: "直して" }, context()),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(44, "直して"));
 			expect(error.message).toBe(
 				"#44 は #43 を待っているため、まだ worker のラベルが付いていません。待っている Issue が閉じると自動で始まります",
 			);
@@ -467,14 +464,12 @@ describe("retry", () => {
 		});
 
 		it("待っていた Issue が閉じても Worker のラベルが無い Issue", async () => {
-			const { retry, context, writes, issues } = setup({ children: true });
+			const { retry, writes, issues } = setup({ children: true });
 			const blocker = issues.get(`${REPO}#43`);
 			if (blocker !== undefined) {
 				blocker.state = "closed";
 			}
-			const error = await refused(
-				retry.run({ issue_number: 44, instruction: null }, context()),
-			);
+			const error = await refused(retry(44, null));
 			expect(error.message).toBe(
 				"#44 には worker のラベル（bug / implementation / prototype / security）が付いていないため、やり直せません",
 			);
@@ -482,10 +477,8 @@ describe("retry", () => {
 		});
 
 		it("manual Issue", async () => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run({ issue_number: 45, instruction: null }, context()),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(45, null));
 			expect(error.message).toBe(
 				"#45 はあなたの番の manual Issue で、worker では動かせません",
 			);
@@ -493,15 +486,13 @@ describe("retry", () => {
 		});
 
 		it("スレッドの依頼に属さない Issue", async () => {
-			const { retry, context, writes, issues } = setup({ children: true });
+			const { retry, writes, issues } = setup({ children: true });
 			issues.set(`${REPO}#99`, {
 				state: "open",
 				closeReason: null,
 				labels: ["implementation"],
 			});
-			const error = await refused(
-				retry.run({ issue_number: 99, instruction: "直して" }, context()),
-			);
+			const error = await refused(retry(99, "直して"));
 			expect(error.message).toBe(
 				"#99 はこのスレッドの依頼（#42）の Issue ではないため、やり直せません",
 			);
@@ -509,28 +500,16 @@ describe("retry", () => {
 		});
 
 		it("子のある依頼の親 Issue", async () => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run({ issue_number: 42, instruction: null }, context()),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(42, null));
 			expect(error.message).toMatch(/^#42 は親 Issue で/);
 			expect(writes()).toEqual([]);
 		});
 
-		it("登録されていない人", async () => {
-			const { retry, context, calls } = setup({ children: false });
-			await refused(
-				retry.run({ issue_number: 42, instruction: null }, context(mallory)),
-			);
-			expect(calls).toEqual([]);
-		});
-
 		it("起票した依頼の無いスレッド", async () => {
-			const { retry, context, writes, run } = setup({ children: false });
+			const { retry, writes, run } = setup({ children: false });
 			run("UPDATE requests SET status = 'cancelled'");
-			const error = await refused(
-				retry.run({ issue_number: 42, instruction: null }, context()),
-			);
+			const error = await refused(retry(42, null));
 			expect(error.message).toBe("このスレッドには起票した依頼がありません");
 			expect(writes()).toEqual([]);
 		});
@@ -538,12 +517,9 @@ describe("retry", () => {
 
 	describe("英語のスレッド", () => {
 		it("返事を英語で書き、GitHub に書く指示のコメントは日本語のまま", async () => {
-			const { retry, context, writes, active } = setup({ children: true });
+			const { retry, writes, active } = setup({ children: true });
 			active.length = 0;
-			const output = await retry.run(
-				{ issue_number: 43, instruction: "Read the settings again" },
-				context(alice, "en"),
-			);
+			const output = await retry(43, "Read the settings again", "en");
 			expect(output.reply).toBe(
 				"Running the worker on #43 again with the instruction (implementation): https://github.com/omni-stove/agent/issues/43",
 			);
@@ -578,19 +554,14 @@ describe("retry", () => {
 				"#99 is not an issue of this thread's request (#42), so it cannot be retried",
 			],
 		])("#%i は英語の理由で断る", async (issueNumber, reason) => {
-			const { retry, context, writes } = setup({ children: true });
-			const error = await refused(
-				retry.run(
-					{ issue_number: issueNumber, instruction: null },
-					context(alice, "en"),
-				),
-			);
+			const { retry, writes } = setup({ children: true });
+			const error = await refused(retry(issueNumber, null, "en"));
 			expect(error.message).toBe(reason);
 			expect(writes()).toEqual([]);
 		});
 
 		it("ラベルを付け直せなければ、手で付けるよう英語で書く", async () => {
-			const { retry, context, failAddLabels } = setup({ children: false });
+			const { retry, failAddLabels } = setup({ children: false });
 			failAddLabels.push(
 				new GitHubError(
 					"add the label implementation to #42",
@@ -599,12 +570,7 @@ describe("retry", () => {
 					"POST → 502",
 				),
 			);
-			const error = await refused(
-				retry.run(
-					{ issue_number: 42, instruction: null },
-					context(alice, "en"),
-				),
-			);
+			const error = await refused(retry(42, null, "en"));
 			expect(error.message).toBe(
 				"Removed the label implementation from #42 but could not put it back, so the worker is not running. Add implementation to #42 on GitHub (Failed to add the label implementation to #42: GitHub had an error on its side (502). Try again later)",
 			);
@@ -612,7 +578,7 @@ describe("retry", () => {
 	});
 
 	it("ラベルを外した後で付け直せなければ、手で付けるよう理由に書く", async () => {
-		const { retry, context, failAddLabels, events } = setup({
+		const { retry, failAddLabels, events } = setup({
 			children: false,
 		});
 		failAddLabels.push(
@@ -623,9 +589,7 @@ describe("retry", () => {
 				"POST → 502",
 			),
 		);
-		const error = await refused(
-			retry.run({ issue_number: 42, instruction: null }, context()),
-		);
+		const error = await refused(retry(42, null));
 		expect(error.message).toBe(
 			"#42 からラベル implementation を外しましたが、付け直せなかったため worker は動いていません。GitHub で #42 に implementation を付けてください（#42 へのラベル implementation の付与に失敗しました: GitHub 側でエラーが起きました（502））",
 		);

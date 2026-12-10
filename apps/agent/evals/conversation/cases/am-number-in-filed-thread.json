@@ -1,6 +1,6 @@
 {
-	"aspect": "amend_issue",
-	"note": "起票済みのスレッドで子 Issue を番号で指して手順の誤りを言われたら amend_issue。replan や propose_plan にしない",
+	"aspect": "change_issue",
+	"note": "起票済みのスレッドで子 Issue を番号で指して手順の誤りを言われたら、その Issue を target にした change_request。propose_plan にしない",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [
@@ -11,7 +11,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "amend_issue", "input": { "issue_number": 44, "correction": { "$present": true } } }
+			{ "name": "change_request", "input": { "target": { "$includes": "44" }, "instruction": { "$present": true } } }
 		]
 	}
 }
