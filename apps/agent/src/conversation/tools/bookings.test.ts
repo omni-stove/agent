@@ -353,19 +353,22 @@ describe("search_booking_slots", () => {
 		["時刻の形", { time_from: "7pm" }, "HH:MM"],
 		["時間帯の順", { time_from: "21:00", time_to: "18:00" }, "より後"],
 		["人数", { party_size: 0 }, "人数"],
-	])("%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る", async (_, patch, message) => {
-		const env = setup();
-		const { search } = tool(env);
+	])(
+		"%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る",
+		async (_, patch, message) => {
+			const env = setup();
+			const { search } = tool(env);
 
-		await expect(
-			refusal(search.run({ ...input, ...patch }, env.context())),
-		).resolves.toEqual({
-			message: expect.stringContaining(message),
-			expected: true,
-			final: false,
-		});
-		expect(env.errand.searchSlots).not.toHaveBeenCalled();
-	});
+			await expect(
+				refusal(search.run({ ...input, ...patch }, env.context())),
+			).resolves.toEqual({
+				message: expect.stringContaining(message),
+				expected: true,
+				final: false,
+			});
+			expect(env.errand.searchSlots).not.toHaveBeenCalled();
+		},
+	);
 
 	it("扱えないサイトは errand を呼ばずに、そのまま投稿する文で断る", async () => {
 		const env = setup();
@@ -521,7 +524,9 @@ describe("prepare_booking", () => {
 		await expect(
 			refusal(tool(env, null).prepare.run(input, env.context())),
 		).resolves.toEqual({
-			message: expect.stringContaining("予約に使うメールアドレスが分かりません"),
+			message: expect.stringContaining(
+				"予約に使うメールアドレスが分かりません",
+			),
 			expected: true,
 			final: false,
 		});
@@ -534,23 +539,26 @@ describe("prepare_booking", () => {
 		["電話番号", { phone: "なし" }, "電話番号として読めません"],
 		["メール", { email: "hanako" }, "メールアドレスとして読めません"],
 		["名前", { name: " " }, "予約者の名前が空です"],
-	])("%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る", async (_, patch, message) => {
-		const env = setup();
+	])(
+		"%s が正しくなければ errand を呼ばずに、モデルが直せるよう断る",
+		async (_, patch, message) => {
+			const env = setup();
 
-		await expect(
-			refusal(
-				tool(env).prepare.run(
-					{ ...input, ...patch } as typeof input,
-					env.context(),
+			await expect(
+				refusal(
+					tool(env).prepare.run(
+						{ ...input, ...patch } as typeof input,
+						env.context(),
+					),
 				),
-			),
-		).resolves.toEqual({
-			message: expect.stringContaining(message),
-			expected: true,
-			final: false,
-		});
-		expect(env.errand.prepareBooking).not.toHaveBeenCalled();
-	});
+			).resolves.toEqual({
+				message: expect.stringContaining(message),
+				expected: true,
+				final: false,
+			});
+			expect(env.errand.prepareBooking).not.toHaveBeenCalled();
+		},
+	);
 
 	it("枠が埋まっていたら errand の予約を取りやめ、空いている枠を返す", async () => {
 		const env = setup();
