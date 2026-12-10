@@ -3,7 +3,8 @@ import { dictionary } from "../i18n/locale";
 /**
  * What a conversation turn tells the thread without the model's words: why a request tool is not offered (what its
  * stand-in returns when called), the fixed replies of a turn the model could not finish,
- * and what the model is told of a tool it cannot call or that failed without a reason meant for users.
+ * and what the model is told of a tool it cannot call, that failed without a reason meant for users, or whose
+ * reason was posted to the thread without it.
  *
  * @example
  *   conversationWords(locale).toolsDone(["propose_plan"]);
@@ -35,6 +36,8 @@ export const conversationWords = dictionary({
 			`${names.join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`,
 		toolPartlyFailed: (name: string, reason: string) =>
 			`${name} は途中で失敗しました: ${reason}`,
+		postedToolError: (reason: string) =>
+			`次の理由はもうそのままスレッドに投稿しました。同じ理由を繰り返したり言い換えたりしないでください: ${reason}`,
 		internalToolError:
 			"agent の内部でエラーが起きたため、この操作はできませんでした。しばらくしてからやり直してください",
 	},
@@ -64,6 +67,8 @@ export const conversationWords = dictionary({
 			`${names.join(", ")} ${names.length === 1 ? "was" : "were"} done. Only writing the reply failed, so there is no need to ask again`,
 		toolPartlyFailed: (name: string, reason: string) =>
 			`${name} failed partway: ${reason}`,
+		postedToolError: (reason: string) =>
+			`This reason was already posted to the thread as is. Do not repeat or rephrase it: ${reason}`,
 		internalToolError:
 			"An internal error in the agent kept this from being done. Try again in a while",
 	},

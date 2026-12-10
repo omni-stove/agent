@@ -36,6 +36,7 @@ import {
 import { ChatIngress, type ThreadPoster } from "./chat/ingress";
 import { chatPlatform } from "./chat/platforms";
 import type { MessagesClient } from "./conversation/conversation";
+import { conversationWords } from "./conversation/conversation-messages";
 import { fakeD1, registerUsersIn } from "./d1.test-helper";
 import { GitHubClient } from "./github/client";
 import {
@@ -1478,7 +1479,7 @@ describe("Notion と Google の資料から起票まで", () => {
 		await t.slack.settled();
 		expect(lastToolResult(t.api.requests)).toMatchObject({
 			is_error: true,
-			content: NOT_LINKED,
+			content: conversationWords("ja").postedToolError(NOT_LINKED),
 		});
 		expect(texts(t.slack.outbound)).toEqual([NOT_LINKED]);
 		expect(t.gitHubOperations()).toEqual([]);
@@ -1565,7 +1566,7 @@ describe("Notion と Google の資料から起票まで", () => {
 		await t.slack.settled();
 		expect(lastToolResult(t.api.requests)).toMatchObject({
 			is_error: true,
-			content: NOT_SHARED,
+			content: conversationWords("ja").postedToolError(NOT_SHARED),
 		});
 		expect(t.gitHubOperations()).toEqual([]);
 		expect(t.request()).toBe(null);
@@ -1620,7 +1621,7 @@ describe("スレッドから Notion と Google に作る", () => {
 		await t.slack.settled();
 		expect(lastToolResult(t.api.requests)).toMatchObject({
 			is_error: true,
-			content: NOT_SHARED,
+			content: conversationWords("ja").postedToolError(NOT_SHARED),
 		});
 		expect(texts(t.slack.outbound)).toEqual([NOT_SHARED]);
 		expect(t.sources.created.notion).toEqual([]);
@@ -1678,7 +1679,7 @@ describe("スレッドから Notion と Google に作る", () => {
 		await t.slack.settled();
 		expect(lastToolResult(t.api.requests)).toMatchObject({
 			is_error: true,
-			content: NOT_LINKED,
+			content: conversationWords("ja").postedToolError(NOT_LINKED),
 		});
 		expect(texts(t.slack.outbound)).toEqual([NOT_LINKED]);
 		expect(t.sources.created.google).toEqual([]);

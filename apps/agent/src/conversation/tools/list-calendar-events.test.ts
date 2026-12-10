@@ -315,6 +315,7 @@ describe("list_calendar_events", () => {
 		expect(toolErrorMessage(error, "ja")).toEqual({
 			message: "Google の連携が切れました",
 			expected: true,
+			final: true,
 		});
 	});
 });

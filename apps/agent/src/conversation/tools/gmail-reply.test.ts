@@ -121,6 +121,7 @@ describe("find_gmail_messages", () => {
 			message:
 				"Gmail を読む権限がありません。もう一度「Google と連携して」と頼み、Gmail の閲覧も許可してください",
 			expected: true,
+			final: false,
 		});
 	});
 });

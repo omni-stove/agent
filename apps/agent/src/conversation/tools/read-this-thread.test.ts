@@ -185,6 +185,7 @@ describe("read_this_thread", () => {
 		expect(toolErrorMessage(error, "ja")).toEqual({
 			message: "このスレッドの投稿はプラットフォームから読めません",
 			expected: true,
+			final: true,
 		});
 	});
 });
