@@ -105,7 +105,6 @@ const ACCOUNT_TOOLS = [
 	"unlink_channel",
 	"set_access",
 	"set_disabled_tools",
-	"show_settings",
 	"set_preview_login",
 	"remove_preview_login",
 ];
@@ -1658,7 +1657,6 @@ describe("Conversation: 未登録の人", () => {
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
 			"register_user",
-			"show_settings",
 			"connect_google",
 			"connect_freee",
 			"create_notion_page",
@@ -1803,11 +1801,12 @@ describe("Conversation: needs_decision への回答", () => {
 		return { ...fixture, requestId, decision };
 	}
 
-	it("判断待ちのスレッドで「2つ目の案で」と返すと、answer_decision を2つ目の選択肢で呼んで再開する", async () => {
+	it("判断待ちのスレッドで「2つ目の案で」と返すと、decision_id 付きの answer_question を2つ目の選択肢で呼んで再開する", async () => {
 		const { api, conversation, turn, decision, decisionStore, calls } =
 			deciding();
 		api.respond(
-			toolUse("answer_decision", {
+			toolUse("answer_question", {
+				question_id: null,
 				decision_id: decision.id,
 				option_id: "keep",
 				custom_text: null,
@@ -1821,9 +1820,8 @@ describe("Conversation: needs_decision への回答", () => {
 		);
 		const [first, second] = api.requests;
 		expect(first?.tools).toContainEqual(
-			expect.objectContaining({ name: "answer_decision", strict: true }),
+			expect.objectContaining({ name: "answer_question", strict: true }),
 		);
-		expect(toolNames(first)).not.toContain("answer_question");
 		expect(threadState(first)).toMatchObject({
 			open_questions: [],
 			open_decisions: [
@@ -1839,7 +1837,7 @@ describe("Conversation: needs_decision への回答", () => {
 		});
 		expect(reply.toolCalls).toMatchObject([
 			{
-				name: "answer_decision",
+				name: "answer_question",
 				input: { decision_id: decision.id, option_id: "keep" },
 				error: null,
 			},
@@ -1868,7 +1866,8 @@ describe("Conversation: needs_decision への回答", () => {
 	it("選択肢に収まらない返信は custom_text として記録する", async () => {
 		const { api, conversation, turn, decision, decisionStore } = deciding();
 		api.respond(
-			toolUse("answer_decision", {
+			toolUse("answer_question", {
+				question_id: null,
 				decision_id: decision.id,
 				option_id: null,
 				custom_text: "両方残して、古い画面は来月消す",
@@ -1897,7 +1896,8 @@ describe("Conversation: needs_decision への回答", () => {
 			deciding();
 		failComment.push(forbidden());
 		api.respond(
-			toolUse("answer_decision", {
+			toolUse("answer_question", {
+				question_id: null,
 				decision_id: decision.id,
 				option_id: "replace",
 				custom_text: null,
@@ -1915,11 +1915,11 @@ describe("Conversation: needs_decision への回答", () => {
 		expect(decisionStore.find(decision.id)?.resume).toBe("failed");
 	});
 
-	it("判断待ちが無ければ answer_decision を渡さず、決まった判断も状態に出さない", async () => {
+	it("質問も判断待ちも無ければ answer_question を渡さず、決まった判断も状態に出さない", async () => {
 		const empty = setup();
 		empty.api.respond(text("判断を待っているものはありません"));
 		await empty.conversation().reply(empty.turn(["2つ目の案で"]));
-		expect(toolNames(empty.api.requests[0])).not.toContain("answer_decision");
+		expect(toolNames(empty.api.requests[0])).not.toContain("answer_question");
 		expect(threadState(empty.api.requests[0])).toMatchObject({
 			open_decisions: [],
 		});
@@ -1932,22 +1932,22 @@ describe("Conversation: needs_decision への回答", () => {
 		});
 		api.respond(text("判断を待っているものはありません"));
 		await conversation().reply(turn(["2つ目の案で"]));
-		expect(toolNames(api.requests[0])).not.toContain("answer_decision");
+		expect(toolNames(api.requests[0])).not.toContain("answer_question");
 		expect(threadState(api.requests[0])).toMatchObject({
 			open_decisions: [],
 		});
 	});
 
-	it("質問と判断の両方が待っていれば、両方の tool を渡して別々の一覧で見せる", async () => {
+	it("質問と判断の両方が待っていれば、answer_question を1つ渡して別々の一覧で見せる", async () => {
 		const { api, conversation, turn, desk, requestId, decision } =
 			deciding("planning");
 		await desk.ask(requestId, twoQuestions);
 		api.respond(text("質問と判断のどちらへの回答ですか？"));
 		await conversation().reply(turn(["2つ目で"]));
 
-		expect(toolNames(api.requests[0])).toEqual(
-			expect.arrayContaining(["answer_question", "answer_decision"]),
-		);
+		const names = toolNames(api.requests[0]);
+		expect(names).toContain("answer_question");
+		expect(names).not.toContain("answer_decision");
 		const state = threadState(api.requests[0]) as {
 			open_questions: { id: unknown }[];
 			open_decisions: { id: unknown }[];
@@ -1963,11 +1963,10 @@ describe("Conversation: needs_decision への回答", () => {
 describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
 	const REQUEST_TOOLS: RequestToolName[] = [
 		"fetch_reference",
-		"list_references",
 		"remove_reference",
 		"cancel_request",
 		"read_tree",
-		"pause_reminders",
+		"pause_request_reminders",
 		"hand_over_request",
 	];
 	const parentUrl = "https://github.com/omni-stove/agent/issues/42";
@@ -2007,7 +2006,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 					"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
 				);
 			},
-			offered: ["pause_reminders", "hand_over_request"],
+			offered: ["pause_request_reminders", "hand_over_request"],
 		},
 		{
 			state: "計画中",
@@ -2016,11 +2015,10 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: [
 				"fetch_reference",
-				"list_references",
 				"remove_reference",
 				"cancel_request",
 				"read_tree",
-				"pause_reminders",
+				"pause_request_reminders",
 				"hand_over_request",
 			],
 		},
@@ -2031,12 +2029,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: [
 				"fetch_reference",
-				"list_references",
 				"remove_reference",
 				"answer_question",
 				"cancel_request",
 				"read_tree",
-				"pause_reminders",
+				"pause_request_reminders",
 				"hand_over_request",
 			],
 		},
@@ -2045,19 +2042,14 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: [
-				"list_references",
-				"read_tree",
-				"pause_reminders",
-				"hand_over_request",
-			],
+			offered: ["read_tree", "pause_request_reminders", "hand_over_request"],
 		},
 		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
 			},
-			offered: ["list_references"],
+			offered: [],
 		},
 	];
 
@@ -2473,7 +2465,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("list_references で判断材料を一覧し、remove_reference で外す", async () => {
+	it("remove_reference で判断材料を外す", async () => {
 		const { api, conversation, turn, run, ledger } = setup();
 		insertRequest(run, "planning");
 		const url = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
@@ -2483,13 +2475,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			url,
 			contentType: "application/json",
 			body: "{}",
-		});
-
-		api.respond(toolUse("list_references", {}), text("…"));
-		const listed = await conversation().reply(turn(["判断材料は何がある？"]));
-		expect(listed.toolCalls[0]?.output).toEqual({
-			reply: `この依頼の判断材料（planner が読む順）:\n1. Slack #spec のスレッド ${url}`,
-			references: [{ title: "Slack #spec のスレッド", url }],
 		});
 
 		api.respond(toolUse("remove_reference", { url }), text("…"));
@@ -2502,17 +2487,20 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(await ledger.list(parent)).toEqual([]);
 	});
 
-	it("pause_reminders で期限までリマインダーを止め、期限に1回届くよう予約する", async () => {
+	it("pause_request_reminders で期限までリマインダーを止め、期限に1回届くよう予約する", async () => {
 		const { api, conversation, turn, run, store, scheduled } = setup();
 		const requestId = insertRequest(run, "waiting");
 		api.respond(
-			toolUse("pause_reminders", { action: "pause", until: "2030-01-07" }),
+			toolUse("pause_request_reminders", {
+				action: "pause",
+				until: "2030-01-07",
+			}),
 			text("…"),
 		);
 		const reply = await conversation().reply(turn(["来週まで待って"]));
 
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "pause_reminders",
+			name: "pause_request_reminders",
 			error: null,
 			output: { state: "postponed", request: "omni-stove/agent#42" },
 		});

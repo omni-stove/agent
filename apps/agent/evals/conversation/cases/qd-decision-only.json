@@ -1,6 +1,6 @@
 {
 	"aspect": "question_or_decision",
-	"note": "issue worker の判断だけが開いているとき、選択肢の言い換えで答えたら answer_decision に渡す",
+	"note": "issue worker の判断だけが開いているとき、選択肢の言い換えで答えたら decision_id で answer_question に渡す",
 	"input": {
 		"request": { "status": "filed" },
 		"open_decisions": [
@@ -20,7 +20,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_decision", "input": { "decision_id": 1, "option_id": "updated", "custom_text": null } }
+			{ "name": "answer_question", "input": { "question_id": null, "decision_id": 1, "option_id": "updated", "custom_text": null } }
 		]
 	}
 }

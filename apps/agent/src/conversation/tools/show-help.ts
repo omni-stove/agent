@@ -1,4 +1,8 @@
+import type { ChatChannel } from "../../channels/resolver";
 import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
+import { toolSettingsView } from "../../settings/change";
+import { settingsWords } from "../../settings/messages";
+import type { SettingsStore } from "../../settings/store";
 import type { ConversationTool, ThreadPost } from "../../types";
 import type { ConversationToolName } from "../conversation";
 import type { ChannelAccess, UserAccess } from "../prompt";
@@ -39,13 +43,11 @@ export const HELP_ENTRIES = {
 	cancel_request: { sameLineAs: "change_request" },
 	hand_over_request: { sameLineAs: "change_request" },
 	answer_question: { section: "dev" },
-	answer_decision: { sameLineAs: "answer_question" },
 	fetch_reference: { section: "dev" },
-	list_references: { sameLineAs: "fetch_reference" },
 	remove_reference: { sameLineAs: "fetch_reference" },
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
-	pause_reminders: { section: "dev" },
+	pause_request_reminders: { section: "dev" },
 	create_notion_page: { section: "documents" },
 	create_google_doc: { section: "documents" },
 	create_google_sheet: { sameLineAs: "create_google_doc" },
@@ -71,7 +73,6 @@ export const HELP_ENTRIES = {
 	link_channel: { section: "settings" },
 	unlink_channel: { sameLineAs: "link_channel" },
 	set_disabled_tools: { section: "settings" },
-	show_settings: { sameLineAs: "set_disabled_tools" },
 	set_access: { section: "settings" },
 	set_preview_login: { section: "settings" },
 	remove_preview_login: { sameLineAs: "set_preview_login" },
@@ -195,7 +196,9 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 
 /**
  * Builds the conversation tool `show_help`, which answers 「何ができる？」 or 「help」 with {@link helpText} in the
- * thread's language.
+ * thread's language, followed by the tool groups turned off as seen from the turn's channel and the access settings
+ * of the user's platform (none on Teams), so that 「何がオフになってる？」 needs no tool of its own. None of the
+ * settings is secret.
  *
  * The help goes out as a post of its own rather than through the model: asked to copy a long `reply`, the model
  * at times answered only that the help was posted above.
@@ -205,11 +208,13 @@ export function helpText(scope: HelpScope, locale: Locale): string {
  */
 export function showHelpTool(
 	scope: HelpScope,
+	settings: { store: SettingsStore; channel: ChatChannel },
 ): ConversationTool<Record<string, never>, ShowHelpOutput> {
 	return {
 		name: "show_help",
 		description: [
-			"Post the help that lists what you can do in this chat.",
+			"Post the help that lists what you can do in this chat, which groups of tools are turned off here and who",
+			"may use you.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -219,9 +224,17 @@ export function showHelpTool(
 			additionalProperties: false,
 		},
 		async run(_input, context) {
+			const [view, access] = await Promise.all([
+				toolSettingsView(settings.store, settings.channel),
+				context.user.platform === "teams" ? null : settings.store.access(),
+			]);
+			const text = [
+				helpText(scope, context.locale),
+				settingsWords(context.locale).shown(view, access),
+			].join("\n\n");
 			return {
 				reply: helpWords(context.locale).lead,
-				posts: [{ kind: "markdown", text: helpText(scope, context.locale) }],
+				posts: [{ kind: "markdown", text }],
 			};
 		},
 	};

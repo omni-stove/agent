@@ -57,7 +57,7 @@ const NOTICE_CALLBACK = "sendNotice";
  * they take and return plain data, since they cross an RPC boundary.
  *
  * Remembering a question or decision card schedules its reminders here (`this.schedule`, kept in the Agent's
- * SQLite across restarts), and so does the conversation's `pause_reminders` for the end of a postponement. When
+ * SQLite across restarts), and so does the conversation's `pause_request_reminders` for the end of a postponement. When
  * one wakes up, {@link sendReminder} posts it through the ingress Agent, which owns the chat adapter. Notices
  * other than those reminders are scheduled through `ThreadSessionDeps.scheduleNotice` and reach
  * {@link sendNotice} the same way.

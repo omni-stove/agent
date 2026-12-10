@@ -333,7 +333,7 @@ describe("scoreTurn", () => {
 		const { failures } = scoreTurn(
 			{
 				calls: [
-					{ name: "answer_decision", input: { option_id: "created" } },
+					{ name: "answer_question", input: { option_id: "created" } },
 					{ name: "change_request" },
 					{ name: "read_tree" },
 				],
@@ -341,7 +341,7 @@ describe("scoreTurn", () => {
 			{
 				text: "進めます",
 				toolCalls: [
-					call("answer_decision", { option_id: "updated" }),
+					call("answer_question", { option_id: "updated" }),
 					call("read_tree", {}, { output: null, error: "読めません" }),
 					call("cancel_request", {}),
 				],
@@ -349,7 +349,7 @@ describe("scoreTurn", () => {
 			},
 		);
 		expect(failures).toEqual([
-			'answer_decision の引数が違う: option_id は "created" のはずが "updated"',
+			'answer_question の引数が違う: option_id は "created" のはずが "updated"',
 			"change_request が呼ばれていない",
 			"read_tree がエラーを返した: 読めません",
 			"期待していない cancel_request が呼ばれた: {}",

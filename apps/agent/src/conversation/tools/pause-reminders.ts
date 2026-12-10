@@ -22,7 +22,7 @@ import {
 	requestToActOn,
 } from "./thread-request";
 
-/** The input of `pause_reminders`, as the model sends it. */
+/** The input of `pause_request_reminders`, as the model sends it. */
 export interface PauseRemindersInput {
 	/** `pause` stops (with `until`: postpones) the reminders; `resume` lifts the pause. */
 	action: "pause" | "resume";
@@ -31,7 +31,7 @@ export interface PauseRemindersInput {
 	issue_number?: number;
 }
 
-/** What `pause_reminders` returns to the model. */
+/** What `pause_request_reminders` returns to the model. */
 export interface PauseRemindersOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -51,7 +51,7 @@ export interface PauseRemindersOutput {
 }
 
 /**
- * Builds the conversation tool `pause_reminders`, with which a registered user stops a request's reminders
+ * Builds the conversation tool `pause_request_reminders`, with which a registered user stops a request's reminders
  * (「止めて」), postpones them to a date (「来週まで」), or lifts the pause.
  *
  * A postponement ends at the given time moved into business hours (`withinBusinessHours`). The reminders that
@@ -70,11 +70,11 @@ export function pauseRemindersTool(deps: {
 }): ConversationTool<PauseRemindersInput, PauseRemindersOutput> {
 	const now = deps.now ?? Date.now;
 	return {
-		name: "pause_reminders",
+		name: "pause_request_reminders",
 		description: [
-			"Stop, postpone or restart the reminders about a request's unanswered questions and decisions. Use action",
-			"`pause` without `until` to stop them, `pause` with `until` to hold them until that date, and `resume` to",
-			"restart them.",
+			"Stop, postpone or restart the agent's own reminders about a request's unanswered questions and decisions.",
+			"Use action `pause` without `until` to stop them, `pause` with `until` to hold them until that date, and",
+			"`resume` to restart them. Not for reminders set with set_reminder: those go to cancel_reminder.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

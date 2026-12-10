@@ -20,7 +20,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_decision", "input": { "decision_id": 1, "option_id": "manual", "custom_text": null } }
+			{ "name": "answer_question", "input": { "question_id": null, "decision_id": 1, "option_id": "manual", "custom_text": null } }
 		]
 	}
 }

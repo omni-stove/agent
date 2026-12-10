@@ -3,13 +3,14 @@ import { ToolError } from "../conversation/errors";
 import {
 	setAccessTool,
 	setDisabledToolsTool,
-	showSettingsTool,
 } from "../conversation/tools/settings";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
 import type { ChatUser, ToolContext } from "../types";
 import type { AdminCheck } from "../users/admins";
 import { D1UserRegistry } from "../users/registry";
+import { toolSettingsView } from "./change";
+import { settingsWords } from "./messages";
 import { D1SettingsStore, DEFAULT_ACCESS, disabledGroupsFor } from "./store";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
@@ -231,7 +232,6 @@ describe("set_disabled_tools", () => {
 		return {
 			...t,
 			set: setDisabledToolsTool({ ...deps, channel }),
-			show: showSettingsTool({ settings: t.settings, channel }),
 		};
 	}
 
@@ -331,10 +331,10 @@ describe("set_disabled_tools", () => {
 			t.context(bob),
 		);
 		await expect(run).rejects.toThrow(/管理者/);
-		const { reply } = await showSettingsTool({
-			settings: t.settings,
-			channel,
-		}).run({}, t.context(mallory));
+		const reply = settingsWords("ja").shown(
+			await toolSettingsView(t.settings, channel),
+			await t.settings.access(),
+		);
 		expect(reply).toBe(
 			[
 				"ツールの設定",

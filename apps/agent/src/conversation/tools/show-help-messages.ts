@@ -43,11 +43,11 @@ export const helpWords = dictionary<HelpWords>({
 				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。依頼の取り消し・依頼者の交代も（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
-			fetch_reference: "依頼の資料（リンク・ファイル）の追加・一覧・取り外し",
-			read_tree: "依頼の進み具合を知らせる（「今どうなってる？」）",
+			fetch_reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
+			read_tree: "依頼の進み具合と資料の一覧を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
-			pause_reminders:
+			pause_request_reminders:
 				"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 			create_notion_page: "スレッドの内容から Notion のページを作る",
 			create_google_doc:
@@ -74,7 +74,7 @@ export const helpWords = dictionary<HelpWords>({
 			link_channel:
 				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」。管理者だけ）",
 			set_disabled_tools:
-				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」「設定を見せて」。変えるのは管理者だけ）",
+				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」。変えるのは管理者だけ）",
 			set_access:
 				"誰が使えるか・誰が管理者かの設定（「ゲストも使えるようにして」「@運営 ロールを管理者にして」。Slack・Discord の管理者だけ）",
 			set_preview_login:
@@ -120,12 +120,12 @@ export const helpWords = dictionary<HelpWords>({
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Cancelling a request or handing it over to someone else too ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
-			fetch_reference:
-				"Add, list and remove a request's materials (links and files)",
-			read_tree: 'Tell how a request is going ("Where are we now?")',
+			fetch_reference: "Add and remove a request's materials (links and files)",
+			read_tree:
+				'Tell how a request is going and list its materials ("Where are we now?")',
 			list_pull_requests:
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
-			pause_reminders:
+			pause_request_reminders:
 				'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 			create_notion_page: "Create a Notion page from the thread",
 			create_google_doc: "Create a Google Doc, Sheet or Slides from the thread",
@@ -152,7 +152,7 @@ export const helpWords = dictionary<HelpWords>({
 			link_channel:
 				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only)',
 			set_disabled_tools:
-				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel", "Show the settings"; only admins change them)',
+				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel"; only admins change them)',
 			set_access:
 				'Set who may use the agent and who is an admin ("Let guests use it", "Make the @staff role admins"; Slack and Discord admins only)',
 			set_preview_login:

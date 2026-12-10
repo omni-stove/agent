@@ -1,4 +1,5 @@
 import type { ThreadStore } from "../../questions/store";
+import type { ReferenceLedger } from "../../references/types";
 import type {
 	ConversationTool,
 	GitHubOperations,
@@ -34,31 +35,35 @@ export interface ReadTreeOutput {
 		/** The open issues it is "blocked by". */
 		waiting_for: string[];
 	}[];
+	/** The materials on the parent issue, in the order the planner reads them. */
+	materials: { title: string; url: string }[];
 }
 
 /**
  * Builds the conversation tool `read_tree`, which reads how the thread's request is going: its parent issue
  * and sub-issues (state and close reason, labels, the planner or issue-worker runs in flight, the issues each
- * waits for), as read from GitHub and the run ledger at the time of the call. A request without children gives
- * the parent alone.
+ * waits for), as read from GitHub and the run ledger at the time of the call, and the materials on its parent
+ * issue. A request without children gives the parent alone.
  *
  * The request is the thread's newest one that has a parent issue and is not cancelled. It reads the repo, so
  * only a registered user may call it; an unregistered caller is refused. Register it in the turn's
  * `ToolRegistry`.
  *
  * @param deps `store` is the thread's SQLite; `users` the registry the caller is checked in; `runs` the run
- *   ledger (D1's `runs`).
+ *   ledger (D1's `runs`); `ledger` the materials of the requests' parent issues.
  */
 export function readTreeTool(deps: {
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
 	runs: IssueRunLookup;
+	ledger: ReferenceLedger;
 }): ConversationTool<Record<string, never>, ReadTreeOutput> {
 	return {
 		name: "read_tree",
 		description: [
-			"Read how this thread's request is going. Answer follow-up questions from `issues`.",
+			"Read how this thread's request is going and what materials it has. Answer follow-up questions from",
+			"`issues` and `materials`.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -75,10 +80,14 @@ export function readTreeTool(deps: {
 				throw new ToolError(actor.reason);
 			}
 			const request = deps.store.latestRequestWithIssue();
-			if (request === null) {
+			if (request === null || request.issueNumber === null) {
 				throw new ToolError(requestWords(context.locale).noFiledRequest);
 			}
-			const tree = await readRequestTree(deps, request);
+			const { issueNumber } = request;
+			const [tree, references] = await Promise.all([
+				readRequestTree(deps, request),
+				deps.ledger.list({ repo: request.repo, issueNumber }),
+			]);
 			const all = [tree.parent, ...tree.children];
 			return {
 				reply: formatRequestTree(tree, context.locale),
@@ -98,6 +107,7 @@ export function readTreeTool(deps: {
 					),
 					waiting_for: issue.waitingFor.map((w) => issueName(request.repo, w)),
 				})),
+				materials: references.map(({ title, url }) => ({ title, url })),
 			};
 		},
 	};

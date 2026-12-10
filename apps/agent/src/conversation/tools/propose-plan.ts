@@ -165,7 +165,8 @@ export function proposePlanTool(deps: {
 		name: "propose_plan",
 		description: [
 			"Start planning the user's request to change the channel's repository. Pass every link and file the user",
-			"gives as material for the request.",
+			"gives as material for the request. Changing or redoing a request, issue or pull request that already",
+			"exists goes to change_request instead.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

@@ -7,10 +7,7 @@ import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
 import type { MessageSearcher } from "../chat-search/types";
-import {
-	type AnswerDecision,
-	answerDecisionTool,
-} from "../decisions/answer-decision-tool";
+import type { AnswerDecision } from "../decisions/answer-decision-tool";
 import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
@@ -106,7 +103,6 @@ import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
-import { listReferencesTool } from "./tools/list-references";
 import { pauseRemindersTool } from "./tools/pause-reminders";
 import {
 	type LinkedGoogleAccounts,
@@ -138,11 +134,7 @@ import {
 	type RestaurantSearch,
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
-import {
-	setAccessTool,
-	setDisabledToolsTool,
-	showSettingsTool,
-} from "./tools/settings";
+import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { unlinkChannelTool } from "./tools/unlink-channel";
@@ -172,7 +164,6 @@ export type ConversationToolName =
 	| "change_request"
 	| "list_pull_requests"
 	| "answer_question"
-	| "answer_decision"
 	| "register_user"
 	| "unregister_user"
 	| "grant_admin"
@@ -181,7 +172,6 @@ export type ConversationToolName =
 	| "unlink_channel"
 	| "set_access"
 	| "set_disabled_tools"
-	| "show_settings"
 	| "set_preview_login"
 	| "remove_preview_login"
 	| "connect_google"
@@ -283,17 +273,15 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = [
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"fetch_reference",
-	"list_references",
 	"remove_reference",
 	"cancel_request",
 	"read_tree",
-	"pause_reminders",
+	"pause_request_reminders",
 	"hand_over_request",
 	"propose_plan",
 	"change_request",
 	"list_pull_requests",
 	"answer_question",
-	"answer_decision",
 	"unregister_user",
 	"grant_admin",
 	"revoke_admin",
@@ -314,11 +302,10 @@ const LINKING_TOOLS: readonly ConversationToolName[] = [
 /** The tools offered to a registered user or not depending on the thread's requests. */
 export type RequestToolName =
 	| "fetch_reference"
-	| "list_references"
 	| "remove_reference"
 	| "cancel_request"
 	| "read_tree"
-	| "pause_reminders"
+	| "pause_request_reminders"
 	| "hand_over_request";
 
 /**
@@ -353,11 +340,10 @@ export function requestToolReasons(
 	return {
 		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
-		list_references: hasIssue ? null : withIssue,
 		cancel_request:
 			withIssue ?? (status === "filed" ? words.filedCancel : null),
 		read_tree: tracked === null ? words.notFiledYet : null,
-		pause_reminders: blocked,
+		pause_request_reminders: blocked,
 		hand_over_request: blocked,
 	};
 }
@@ -497,7 +483,7 @@ export interface ConversationDeps {
 	/** Where `link_channel` and `unlink_channel` change the bindings `channels` resolves from. */
 	bindings: ChannelBindingStore;
 	/**
-	 * Where `set_access` and `set_disabled_tools` change the settings and `show_settings` reads them; defaults to
+	 * Where `set_access` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
 	 * `settingsStoreFor(env)`, D1's.
 	 */
 	settings?: SettingsStore;
@@ -513,7 +499,7 @@ export interface ConversationDeps {
 	answer: AnswerQuestion;
 	/**
 	 * The thread's `needs_decision` asks: `open` lists those not answered yet, and `answer` records an answer in
-	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `answer_decision` and for
+	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `answer_question` and for
 	 * `change_request` on a stuck PR.
 	 */
 	decisions: {
@@ -580,7 +566,7 @@ export interface ConversationDeps {
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
-	 * a postponement by `pause_reminders`.
+	 * a postponement by `pause_request_reminders`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
@@ -662,7 +648,7 @@ export interface ConversationDeps {
  * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
- * waiting for answers and `answer_decision` an open decision, and `connect_google` and `connect_freee` a turn that
+ * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
@@ -826,21 +812,22 @@ export class Conversation {
 						issue: parent,
 					}),
 		);
-		offerFor("list_references", () =>
-			parent === null
-				? null
-				: listReferencesTool({ ledger, users: deps.users, issue: parent }),
-		);
 		offerFor("remove_reference", () =>
 			parent === null
 				? null
 				: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
 		);
-		if (request?.status === "waiting" && questions.length > 0) {
-			offer(answerQuestionTool(deps.answer));
-		}
-		if (decisions.length > 0) {
-			offer(answerDecisionTool((input) => deps.decisions.answer(input)));
+		const questionsOpen = request?.status === "waiting" && questions.length > 0;
+		if (questionsOpen || decisions.length > 0) {
+			offer(
+				answerQuestionTool({
+					questions: questionsOpen ? deps.answer : null,
+					decisions:
+						decisions.length > 0
+							? (input) => deps.decisions.answer(input)
+							: null,
+				}),
+			);
 		}
 		const onRequest = {
 			store: deps.store,
@@ -856,9 +843,10 @@ export class Conversation {
 				github: deps.github,
 				users: deps.users,
 				runs: deps.runs,
+				ledger,
 			}),
 		);
-		offerFor("pause_reminders", () =>
+		offerFor("pause_request_reminders", () =>
 			pauseRemindersTool({
 				store: deps.store,
 				users: deps.users,
@@ -893,7 +881,6 @@ export class Conversation {
 				channel: turn.channel,
 			}),
 		);
-		offer(showSettingsTool({ settings, channel: turn.channel }));
 		const previewLogins = {
 			users: deps.users,
 			admins,
@@ -1010,12 +997,15 @@ export class Conversation {
 			}),
 		);
 		offer(
-			showHelpTool({
-				user,
-				channel,
-				hidden,
-				needsGitHub: REGISTERED_TOOLS,
-			}),
+			showHelpTool(
+				{
+					user,
+					channel,
+					hidden,
+					needsGitHub: REGISTERED_TOOLS,
+				},
+				{ store: settings, channel: turn.channel },
+			),
 		);
 		if (!registered.ok) {
 			// The reason sits on each held-back tool, not on the user, because a reason the model sees every turn

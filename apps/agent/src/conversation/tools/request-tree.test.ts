@@ -11,6 +11,7 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
+import type { ListedReference, ReferenceLedger } from "../../references/types";
 import type {
 	GitHubOperations,
 	IssueRunLookup,
@@ -64,7 +65,20 @@ function runOn(
  * #43 (implementation, issue-worker running), #44 (no label, blocked by #43), #45 (manual, blocked by #43 and
  * #44) and #46 (bug, closed as completed). Without, #42 itself carries `implementation`.
  */
-function setup(options: { children: boolean }) {
+/** A ledger whose only parent issue, #42, has `materials`; it records nothing. */
+function fakeLedger(
+	materials: Pick<ListedReference, "title" | "url">[] = [],
+): ReferenceLedger {
+	return {
+		list: async (issue: { issueNumber: number }) =>
+			(issue.issueNumber === 42 ? materials : []) as ListedReference[],
+	} as unknown as ReferenceLedger;
+}
+
+function setup(options: {
+	children: boolean;
+	materials?: Pick<ListedReference, "title" | "url">[];
+}) {
 	const run = threadDatabase();
 	const store = new ThreadStore(run, undefined, () => "ja");
 	insertRequest(run, "filed");
@@ -145,6 +159,7 @@ function setup(options: { children: boolean }) {
 		runs,
 		users: fakeUsers(),
 		events: metrics.eventLog,
+		ledger: fakeLedger(options.materials),
 	};
 	const context = (user = alice, locale: Locale = "ja") =>
 		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
@@ -251,6 +266,17 @@ describe("read_tree", () => {
 		expect(output.issues).toHaveLength(1);
 	});
 
+	it("親 Issue の判断材料を materials に返す", async () => {
+		const { readTree, context } = setup({
+			children: false,
+			materials: [{ title: "仕様", url: "https://a.example/1" }],
+		});
+		const output = await readTree.run({}, context());
+		expect(output.materials).toEqual([
+			{ title: "仕様", url: "https://a.example/1" },
+		]);
+	});
+
 	it("manual Issue が無ければ「あなたの番: なし」と書く", async () => {
 		const { readTree, context, subIssues } = setup({ children: true });
 		subIssues.set(`${REPO}#42`, [{ repo: REPO, number: 43 }]);
@@ -269,6 +295,7 @@ describe("read_tree", () => {
 			github: fake.github,
 			users: fakeUsers(),
 			runs: { activeOn: async () => [] },
+			ledger: fakeLedger(),
 		});
 		const error = await refused(
 			tool.run({}, { user: alice, locale: "ja" } as unknown as ToolContext),

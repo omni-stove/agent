@@ -1,9 +1,5 @@
 import type { ChatChannel } from "../../channels/resolver";
-import {
-	changeAccess,
-	changeToolSettings,
-	toolSettingsView,
-} from "../../settings/change";
+import { changeAccess, changeToolSettings } from "../../settings/change";
 import { settingsWords, type ToolSettingScope } from "../../settings/messages";
 import type { SettingsStore } from "../../settings/store";
 import type { ConversationTool, UserRegistry } from "../../types";
@@ -43,7 +39,7 @@ export function setAccessTool(deps: {
 	return {
 		name: "set_access",
 		description:
-			"Change who may use the agent and who is its root admin, on the user's platform. Give only the settings to change.",
+			"Change the platform-wide access rules: whether Slack guests may use the agent, and which Discord roles may use it or are its root admins. Give only the settings to change. Making one person an admin goes to grant_admin, and letting one person use it to register_user.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -165,35 +161,6 @@ export function setDisabledToolsTool(deps: {
 						? words.channelFollowing(outcome.view)
 						: words.toolsSet(input.scope, outcome.view),
 			};
-		},
-	};
-}
-
-/**
- * Builds the conversation tool `show_settings`, which posts the tool groups turned off as seen from the turn's
- * channel and the access settings of the user's platform. Anyone may ask: none of it is secret.
- *
- * @param deps `channel` is the channel of the thread the turn is in.
- */
-export function showSettingsTool(deps: {
-	settings: SettingsStore;
-	channel: ChatChannel;
-}): ConversationTool<Record<string, never>, SettingsOutput> {
-	return {
-		name: "show_settings",
-		description:
-			"Show which groups of tools are turned off here and who may use the agent on the user's platform.",
-		inputSchema: {
-			type: "object",
-			properties: {},
-			additionalProperties: false,
-		},
-		async run(_input, context) {
-			const [view, access] = await Promise.all([
-				toolSettingsView(deps.settings, deps.channel),
-				context.user.platform === "teams" ? null : deps.settings.access(),
-			]);
-			return { reply: settingsWords(context.locale).shown(view, access) };
 		},
 	};
 }

@@ -212,8 +212,6 @@ const ja = {
 	emptyReferenceLink: "資料のリンクが空です",
 	referenceAdded: (title: string, refreshed: boolean) =>
 		`${refreshed ? "読み直しました" : "判断材料に足しました"}: ${title}\nplanner は次に計画するときにこの資料を読みます`,
-	noReferences: "この依頼の判断材料はまだありません",
-	referencesHeading: "この依頼の判断材料（planner が読む順）:",
 	emptyRemovedLink: "外す資料のリンクが空です",
 	referenceNotRegistered: (url: string) =>
 		`${url} はこの依頼の判断材料に登録されていないため外せません。判断材料の一覧にあるリンクで指定してください`,
@@ -418,9 +416,6 @@ export const requestWords = dictionary<RequestWords>({
 		emptyReferenceLink: "The material's link is empty",
 		referenceAdded: (title, refreshed) =>
 			`${refreshed ? "Read again" : "Added to the materials"}: ${title}\nThe planner reads it the next time it plans`,
-		noReferences: "This request has no materials yet",
-		referencesHeading:
-			"This request's materials (in the order the planner reads them):",
 		emptyRemovedLink: "The link of the material to remove is empty",
 		referenceNotRegistered: (url) =>
 			`${url} is not one of this request's materials, so it cannot be removed. Give a link from the list of materials`,

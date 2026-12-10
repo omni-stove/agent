@@ -6,7 +6,7 @@ import type { AccessSettings } from "./store";
 /** Where `set_disabled_tools` changes the groups turned off, as the model names it. */
 export type ToolSettingScope = "channel" | "platform" | "everywhere";
 
-/** What `show_settings` and the setters show of the tool groups turned off. */
+/** What `show_help` and the setters show of the tool groups turned off. */
 export interface ToolSettingsView {
 	everywhere: readonly ToolGroup[];
 	/** The actor's platform and the groups turned off on it alone. */
@@ -25,7 +25,7 @@ const PLATFORM_NAMES: Record<Platform, string> = {
 
 /**
  * The words of the settings the admins change in chat, in each language: the reasons a change is refused, and the
- * lines `set_access`, `set_disabled_tools` and `show_settings` post.
+ * lines `set_access`, `set_disabled_tools` and `show_help` post.
  *
  * @example
  *   settingsWords(locale).toolsView(view);
