@@ -131,7 +131,12 @@ export function answerDecisionTool(
 	};
 }
 
-function recordedAs(decision: DecisionRecord, locale: Locale): string {
+/**
+ * Returns a decided decision's answer as the thread is told it was recorded: the free text, or the chosen
+ * option's label with its description, in `locale`. Used by `answer_decision` and `change_request` in their
+ * replies; `""` for a decision not decided yet.
+ */
+export function recordedAs(decision: DecisionRecord, locale: Locale): string {
 	const { answer } = decision;
 	if (answer === null) {
 		return "";

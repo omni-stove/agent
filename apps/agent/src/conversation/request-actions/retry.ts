@@ -67,7 +67,7 @@ export const RETRY_HEADING = "## やり直しの指示";
  */
 export async function checkRetry(
 	deps: Pick<RetryDeps, "store" | "github" | "runs">,
-	input: { issueNumber: number; locale: Locale },
+	input: { issueNumber: number; repo?: RepoName; locale: Locale },
 ): Promise<Checked<RetryableIssue>> {
 	const words = requestWords(input.locale);
 	const latest = deps.store.latestRequestWithIssue();
@@ -81,6 +81,7 @@ export async function checkRetry(
 		words,
 		request,
 		input.issueNumber,
+		input.repo,
 	);
 	if (!located.ok) {
 		return located;
@@ -135,6 +136,8 @@ export async function retry(
 	deps: RetryDeps,
 	input: {
 		issueNumber: number;
+		/** The repo of `issueNumber`; when omitted, any repo of the request's sub-issues matches. */
+		repo?: RepoName;
 		instruction: string | null;
 		login: string;
 		threadId: string;
@@ -217,23 +220,31 @@ async function targetOf(
 	words: RequestWords,
 	request: RequestRecord & { issueNumber: number },
 	issueNumber: number,
+	repo?: RepoName,
 ): Promise<Checked<{ repo: RepoName; number: number }>> {
 	const parent = request.issueNumber;
 	const children: SubIssue[] = await github.listSubIssues({
 		repo: request.repo,
 		issue: parent,
 	});
-	if (issueNumber === parent) {
+	const sameRepo = (a: string, b: string) =>
+		a.toLowerCase() === b.toLowerCase();
+	if (
+		issueNumber === parent &&
+		(repo === undefined || sameRepo(repo, request.repo))
+	) {
 		if (children.length > 0) {
 			return refused(words.retryParentWithChildren(parent));
 		}
 		return { ok: true, repo: request.repo, number: parent };
 	}
-	const matches = children.filter((child) => child.number === issueNumber);
+	const matches = children.filter(
+		(child) =>
+			child.number === issueNumber &&
+			(repo === undefined || sameRepo(child.repo, repo)),
+	);
 	const match =
-		matches.find(
-			(child) => child.repo.toLowerCase() === request.repo.toLowerCase(),
-		) ?? matches[0];
+		matches.find((child) => sameRepo(child.repo, request.repo)) ?? matches[0];
 	if (match === undefined) {
 		return refused(words.retryOutsideRequest(issueNumber, parent));
 	}

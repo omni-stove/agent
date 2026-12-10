@@ -117,6 +117,8 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * {@link GitHubOperations} that records every call. `failComment` makes the next `commentOnIssue` calls throw
  * a {@link GitHubError} (one per entry, popped in order).
  *
+ * `issueOrPullRequest` answers `pull_request` for a number in `pulls` or `repoPulls`, else `issue` for one in
+ * `issues`, else throws a 404 {@link GitHubError}.
  * `getIssue`, `updateIssueBody`, `getWorkflowRun` and `listClosingIssues` answer from `issues` (keyed
  * `owner/name#number`), `runs` (keyed `owner/name/runId`) and `pulls` (keyed `owner/name#number`, holding the
  * closing issues), which tests fill; others throw a 404 {@link GitHubError}. `listSubIssues` and
@@ -219,6 +221,22 @@ export function fakeGitHubOperations() {
 				body: issue.body ?? "",
 				url: `https://github.com/${input.repo}/issues/${input.issue}`,
 			};
+		},
+		async issueOrPullRequest(input) {
+			calls.push({ method: "issueOrPullRequest", input });
+			const key = `${input.repo}#${input.number}`;
+			if (
+				pulls.has(key) ||
+				(repoPulls.get(input.repo) ?? []).some(
+					(pull) => pull.number === input.number,
+				)
+			) {
+				return "pull_request";
+			}
+			if (issues.has(key)) {
+				return "issue";
+			}
+			throw notFound(`#${input.number} の状態の取得`);
 		},
 		async updateIssueBody(input) {
 			calls.push({ method: "updateIssueBody", input });
