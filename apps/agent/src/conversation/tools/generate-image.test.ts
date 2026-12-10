@@ -349,6 +349,7 @@ describe("generate_image", () => {
 		await expect(none.run({}, english)).rejects.toThrow(
 			new ToolError(
 				"No model is set up to draw images. Ask an admin to set IMAGE_MODELS",
+				{ final: true },
 			),
 		);
 
