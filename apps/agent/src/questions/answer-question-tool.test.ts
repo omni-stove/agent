@@ -14,7 +14,10 @@ import {
 
 async function setup(locale: Locale = "ja") {
 	const fixture = await deskWithQuestions(locale);
-	const tool = answerQuestionTool((input) => fixture.desk.answerWaiting(input));
+	const tool = answerQuestionTool({
+		questions: (input) => fixture.desk.answerWaiting(input),
+		decisions: null,
+	});
 	const context = (user = alice) =>
 		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
 	return { ...fixture, tool, context };
@@ -28,7 +31,7 @@ describe("answer_question", () => {
 			name: "answer_question",
 			strict: true,
 			input_schema: {
-				required: ["question_id", "option_id", "custom_text"],
+				required: ["question_id", "decision_id", "option_id", "custom_text"],
 				additionalProperties: false,
 			},
 		});
@@ -37,7 +40,12 @@ describe("answer_question", () => {
 	it("選択肢を選んだ回答を記録し、選んだものと残りの数を返す", async () => {
 		const { tool, context, store, requestId } = await setup();
 		const output = await tool.run(
-			{ question_id: "screen", option_id: "keep", custom_text: null },
+			{
+				question_id: "screen",
+				decision_id: null,
+				option_id: "keep",
+				custom_text: null,
+			},
 			context(),
 		);
 		expect(output).toEqual({
@@ -53,11 +61,21 @@ describe("answer_question", () => {
 	it("自由な文の回答で全部そろえば計画し直す", async () => {
 		const { tool, context, calls } = await setup();
 		await tool.run(
-			{ question_id: "screen", option_id: null, custom_text: "両方残す" },
+			{
+				question_id: "screen",
+				decision_id: null,
+				option_id: null,
+				custom_text: "両方残す",
+			},
 			context(),
 		);
 		const output = await tool.run(
-			{ question_id: "channel", option_id: null, custom_text: "Teams に送る" },
+			{
+				question_id: "channel",
+				decision_id: null,
+				option_id: null,
+				custom_text: "Teams に送る",
+			},
 			context(),
 		);
 		expect(output).toEqual({
@@ -78,11 +96,21 @@ describe("answer_question", () => {
 		const { tool, context, failComment } = await setup();
 		failComment.push(forbidden());
 		await tool.run(
-			{ question_id: "screen", option_id: "keep", custom_text: null },
+			{
+				question_id: "screen",
+				decision_id: null,
+				option_id: "keep",
+				custom_text: null,
+			},
 			context(),
 		);
 		const output = await tool.run(
-			{ question_id: "channel", option_id: "email", custom_text: null },
+			{
+				question_id: "channel",
+				decision_id: null,
+				option_id: "email",
+				custom_text: null,
+			},
 			context(),
 		);
 		expect(output).toMatchObject({
@@ -95,13 +123,23 @@ describe("answer_question", () => {
 		const { tool, context } = await setup();
 		await expect(
 			tool.run(
-				{ question_id: "screen", option_id: "keep", custom_text: "x" },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: "keep",
+					custom_text: "x",
+				},
 				context(),
 			),
 		).rejects.toThrow(/どちらか一方/);
 		await expect(
 			tool.run(
-				{ question_id: "screen", option_id: null, custom_text: " " },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: null,
+					custom_text: " ",
+				},
 				context(),
 			),
 		).rejects.toThrow(/どちらか一方/);
@@ -111,7 +149,12 @@ describe("answer_question", () => {
 		const { tool, context, store, requestId } = await setup();
 		await expect(
 			tool.run(
-				{ question_id: "screen", option_id: "keep", custom_text: null },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: "keep",
+					custom_text: null,
+				},
 				context(mallory),
 			),
 		).rejects.toThrow(/登録されていない/);
@@ -122,7 +165,12 @@ describe("answer_question", () => {
 		it("記録したものと残りの数を英語で返し、残り1件は単数にする", async () => {
 			const { tool, context } = await setup("en");
 			const output = await tool.run(
-				{ question_id: "screen", option_id: "keep", custom_text: null },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: "keep",
+					custom_text: null,
+				},
 				context(),
 			);
 			expect(output).toMatchObject({
@@ -143,7 +191,12 @@ describe("answer_question", () => {
 				},
 			]);
 			const output = await tool.run(
-				{ question_id: "timing", option_id: "now", custom_text: null },
+				{
+					question_id: "timing",
+					decision_id: null,
+					option_id: "now",
+					custom_text: null,
+				},
 				context(),
 			);
 			expect(output.reply).toBe('Recorded "すぐ" (2 questions left)');
@@ -152,13 +205,23 @@ describe("answer_question", () => {
 		it("全部そろえば計画し直すことを、書けなければ理由を英語で返す", async () => {
 			const replanned = await setup("en");
 			await replanned.tool.run(
-				{ question_id: "screen", option_id: null, custom_text: "Keep both" },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: null,
+					custom_text: "Keep both",
+				},
 				replanned.context(),
 			);
 			expect(
 				(
 					await replanned.tool.run(
-						{ question_id: "channel", option_id: "email", custom_text: null },
+						{
+							question_id: "channel",
+							decision_id: null,
+							option_id: "email",
+							custom_text: null,
+						},
 						replanned.context(),
 					)
 				).reply,
@@ -176,13 +239,23 @@ describe("answer_question", () => {
 				),
 			);
 			await failing.tool.run(
-				{ question_id: "screen", option_id: "keep", custom_text: null },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: "keep",
+					custom_text: null,
+				},
 				failing.context(),
 			);
 			expect(
 				(
 					await failing.tool.run(
-						{ question_id: "channel", option_id: "email", custom_text: null },
+						{
+							question_id: "channel",
+							decision_id: null,
+							option_id: "email",
+							custom_text: null,
+						},
 						failing.context(),
 					)
 				).reply,
@@ -195,23 +268,43 @@ describe("answer_question", () => {
 			const { tool, context } = await setup("en");
 			await expect(
 				tool.run(
-					{ question_id: "screen", option_id: "keep", custom_text: null },
+					{
+						question_id: "screen",
+						decision_id: null,
+						option_id: "keep",
+						custom_text: null,
+					},
 					context(mallory),
 				),
 			).rejects.toThrow(
 				"This person isn't registered, so their answer can't be recorded",
 			);
 			await tool.run(
-				{ question_id: "screen", option_id: "keep", custom_text: null },
+				{
+					question_id: "screen",
+					decision_id: null,
+					option_id: "keep",
+					custom_text: null,
+				},
 				context(),
 			);
 			await tool.run(
-				{ question_id: "channel", option_id: "email", custom_text: null },
+				{
+					question_id: "channel",
+					decision_id: null,
+					option_id: "email",
+					custom_text: null,
+				},
 				context(),
 			);
 			await expect(
 				tool.run(
-					{ question_id: "screen", option_id: "replace", custom_text: null },
+					{
+						question_id: "screen",
+						decision_id: null,
+						option_id: "replace",
+						custom_text: null,
+					},
 					context(),
 				),
 			).rejects.toThrow("No question in this thread is waiting for an answer");

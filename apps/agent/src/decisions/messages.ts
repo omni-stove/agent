@@ -3,7 +3,7 @@ import type { PullRequestStall } from "../types";
 import type { ResumeAction } from "./github-asks";
 
 /**
- * The words of the decision card, its button handler, `DecisionDesk`, `DecisionStore`, `answer_decision`, and
+ * The words of the decision card, its button handler, `DecisionDesk`, `DecisionStore`, `answer_question`, and
  * the decisions the agent itself asks (`ciGateDecision`, `noChangeDecision`, `stuckPullRequestDecision`), by the
  * thread's language. A worker's reason and options are shown as written and are not here; nor is what is
  * written to GitHub (`decisionComment`, `refixRequest`), which stays in Japanese.

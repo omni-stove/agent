@@ -7,13 +7,11 @@ import {
 	type SnapshotBucket,
 } from "../../references/ledger";
 import type { ReferenceSnapshot } from "../../references/types";
-import { ToolRegistry } from "../../tools";
 import type { ChatUser, Env, ToolContext } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { fetchReferenceTool } from "./fetch-reference";
-import { listReferencesTool } from "./list-references";
 import { removeReferenceTool } from "./remove-reference";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
@@ -58,7 +56,6 @@ function setup() {
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
 	]);
 	const users = new D1UserRegistry({ db });
-	const list = listReferencesTool({ ledger, users, issue });
 	const remove = removeReferenceTool({ ledger, users, issue });
 	const fetch = fetchReferenceTool({
 		reader: { read: async (url) => snapshot(url, "Spec") },
@@ -89,61 +86,8 @@ function setup() {
 		const body = (await res.json()) as { references: { url: string }[] };
 		return body.references.map((reference) => reference.url);
 	};
-	return { ledger, objects, list, remove, fetch, context, rows, planned };
+	return { ledger, objects, remove, fetch, context, rows, planned };
 }
-
-describe("list_references", () => {
-	it("入力を取らない tool として登録できる", () => {
-		const { list } = setup();
-		const [definition] = new ToolRegistry().register(list).definitions();
-		expect(definition).toMatchObject({
-			name: "list_references",
-			input_schema: { type: "object", properties: {} },
-		});
-	});
-
-	it("親 Issue の判断材料を登録順にタイトルと URL で返す", async () => {
-		const { ledger, list, context } = setup();
-		await ledger.add(issue, snapshot("https://b.example/2", "仕様"));
-		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
-		await ledger.add(
-			{ ...issue, issueNumber: 4 },
-			snapshot("https://c.example", "別の依頼"),
-		);
-
-		const output = await list.run({}, context());
-
-		expect(output).toEqual({
-			reply: [
-				"この依頼の判断材料（planner が読む順）:",
-				"1. 仕様 https://b.example/2",
-				"2. 議事録 https://a.example/1",
-			].join("\n"),
-			references: [
-				{ title: "仕様", url: "https://b.example/2" },
-				{ title: "議事録", url: "https://a.example/1" },
-			],
-		});
-	});
-
-	it("判断材料が無ければそう返す", async () => {
-		const { list, context } = setup();
-		expect(await list.run({}, context())).toEqual({
-			reply: "この依頼の判断材料はまだありません",
-			references: [],
-		});
-	});
-
-	it("未登録のユーザーには判断材料を返さずに断る", async () => {
-		const { ledger, list, context } = setup();
-		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
-
-		const listing = list.run({}, context(mallory));
-
-		await expect(listing).rejects.toThrow(ToolError);
-		await expect(listing).rejects.toThrow(NOT_REGISTERED_REASON);
-	});
-});
 
 describe("remove_reference", () => {
 	it("URL で指定した資料の行と原文を消し、planner の一覧から外す", async () => {
@@ -215,8 +159,8 @@ describe("remove_reference", () => {
 });
 
 describe("英語のスレッドの判断材料の tool", () => {
-	it("足す・読み直す・一覧・外すの返事を英語で書く", async () => {
-		const { fetch, list, remove, context } = setup();
+	it("足す・読み直す・外すの返事を英語で書く", async () => {
+		const { fetch, remove, context } = setup();
 		const english = context(alice, "en");
 
 		expect(
@@ -227,18 +171,9 @@ describe("英語のスレッドの判断材料の tool", () => {
 		expect(
 			(await fetch.run({ url: "https://a.example/1" }, english)).reply,
 		).toBe("Read again: Spec\nThe planner reads it the next time it plans");
-		expect((await list.run({}, english)).reply).toBe(
-			[
-				"This request's materials (in the order the planner reads them):",
-				"1. Spec https://a.example/1",
-			].join("\n"),
-		);
 		expect(
 			(await remove.run({ url: "https://a.example/1" }, english)).reply,
 		).toBe("Removed from the materials: Spec\nThe next plan will not use it");
-		expect((await list.run({}, english)).reply).toBe(
-			"This request has no materials yet",
-		);
 	});
 
 	it("断る理由を英語で書く", async () => {

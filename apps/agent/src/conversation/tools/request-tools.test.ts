@@ -55,12 +55,12 @@ function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	return { run, store, requestId, scheduled, pause, handOver, ...fake };
 }
 
-describe("pause_reminders", () => {
+describe("pause_request_reminders", () => {
 	it("tool として登録できる", () => {
 		const { pause, handOver } = setup();
 		const registry = new ToolRegistry().register(pause).register(handOver);
 		const names = registry.definitions().map((tool) => tool.name);
-		expect(names).toEqual(["pause_reminders", "hand_over_request"]);
+		expect(names).toEqual(["pause_request_reminders", "hand_over_request"]);
 	});
 
 	it("期限なしで止め、何も予約しない", async () => {

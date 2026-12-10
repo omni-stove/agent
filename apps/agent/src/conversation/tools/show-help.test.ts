@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { fakeD1 } from "../../d1.test-helper";
+import { D1SettingsStore } from "../../settings/store";
 import { ToolRegistry } from "../../tools";
 import type { ToolContext } from "../../types";
 import type { ConversationToolName } from "../conversation";
@@ -19,13 +21,11 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"cancel_request",
 	"hand_over_request",
 	"answer_question",
-	"answer_decision",
 	"fetch_reference",
-	"list_references",
 	"remove_reference",
 	"read_tree",
 	"list_pull_requests",
-	"pause_reminders",
+	"pause_request_reminders",
 ];
 
 const full: HelpScope = {
@@ -40,19 +40,34 @@ const full: HelpScope = {
 	]),
 };
 
+const settings = () => ({
+	store: new D1SettingsStore(fakeD1().db),
+	channel: { platform: "slack", channelId: "C1" } as const,
+});
+
 describe("show_help", () => {
 	it("入力なしの tool として登録でき、前置きを reply に、ヘルプを投稿に返す", async () => {
-		const tool = showHelpTool(full);
+		const tool = showHelpTool(full, settings());
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "show_help",
 			input_schema: { properties: {}, required: [] },
 		});
 		await expect(
-			tool.run({}, { locale: "ja" } as ToolContext),
+			tool.run({}, {
+				locale: "ja",
+				user: { platform: "slack" },
+			} as ToolContext),
 		).resolves.toEqual({
 			reply: HELP_LEAD,
-			posts: [{ kind: "markdown", text: helpText(full, "ja") }],
+			posts: [
+				{
+					kind: "markdown",
+					text: expect.stringContaining(
+						`${helpText(full, "ja")}\n\nツールの設定\n`,
+					),
+				},
+			],
 		});
 	});
 
@@ -201,12 +216,17 @@ describe("show_help", () => {
 	});
 
 	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
-		const tool = showHelpTool(full);
-		const output = await tool.run({}, { locale: "en" } as ToolContext);
+		const tool = showHelpTool(full, settings());
+		const output = await tool.run({}, {
+			locale: "en",
+			user: { platform: "slack" },
+		} as ToolContext);
 		expect(output.reply).toBe("Here is what I can do.");
 		const text =
 			output.posts[0].kind === "markdown" ? output.posts[0].text : "";
-		expect(text).toBe(helpText(full, "en"));
+		expect(text.startsWith(`${helpText(full, "en")}\n\nTool settings\n`)).toBe(
+			true,
+		);
 		const lines = text.split("\n");
 		expect(lines[0]).toBe(
 			"Talk to me in a thread (the quoted phrases are examples of how to ask).",

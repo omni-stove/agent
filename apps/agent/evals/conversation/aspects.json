@@ -1,7 +1,7 @@
 {
 	"question_or_decision": {
 		"title": "質問と判断の区別",
-		"rule": "open_questions への回答は answer_question、open_decisions への回答は answer_decision に渡す。両方開いていてどちらへの回答か分からなければ、推測せず一言で聞き返す"
+		"rule": "open_questions への回答は question_id で、open_decisions への回答は decision_id で answer_question に渡す。両方開いていてどちらへの回答か分からなければ、推測せず一言で聞き返す"
 	},
 	"ordinal_option": {
 		"title": "「2つ目の案」の解決",

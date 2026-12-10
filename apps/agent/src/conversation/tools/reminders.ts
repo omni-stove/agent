@@ -303,7 +303,7 @@ export function cancelReminderTool(deps: {
 	return {
 		name: "cancel_reminder",
 		description:
-			"Cancel one of the thread's reminders by the ID list_reminders or set_reminder gave. Only who set it or an admin may.",
+			"Cancel one of the thread's reminders by the ID list_reminders or set_reminder gave. Only who set it or an admin may. Not for the reminders about a request's open questions and decisions: those go to pause_request_reminders.",
 		inputSchema: {
 			type: "object",
 			properties: {

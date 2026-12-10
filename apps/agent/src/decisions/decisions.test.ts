@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
+import { answerQuestionTool } from "../questions/answer-question-tool";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -28,7 +29,6 @@ import type {
 	WorkflowResultEnvelope,
 } from "../types";
 import { type DecisionActionEvent, handleDecisionAction } from "./actions";
-import { answerDecisionTool } from "./answer-decision-tool";
 import { decisionCard, parseDecisionAction } from "./card";
 import { DECISION_HEADING } from "./comment";
 import { DecisionDesk } from "./desk";
@@ -1098,9 +1098,12 @@ describe("GitHub への書き込みの失敗", () => {
 	});
 });
 
-describe("answer_decision", () => {
+describe("answer_question の判断への回答", () => {
 	function tool(desk: DecisionDesk) {
-		return answerDecisionTool((input) => desk.answer(input));
+		return answerQuestionTool({
+			questions: null,
+			decisions: (input) => desk.answer(input),
+		});
 	}
 	const context = (user = alice, locale: Locale = "ja") =>
 		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
@@ -1109,10 +1112,10 @@ describe("answer_decision", () => {
 		const { desk } = setup();
 		const [definition] = new ToolRegistry().register(tool(desk)).definitions();
 		expect(definition).toMatchObject({
-			name: "answer_decision",
+			name: "answer_question",
 			strict: true,
 			input_schema: {
-				required: ["decision_id", "option_id", "custom_text"],
+				required: ["question_id", "decision_id", "option_id", "custom_text"],
 				additionalProperties: false,
 			},
 		});
@@ -1123,6 +1126,7 @@ describe("answer_decision", () => {
 		const recorded = await asked(desk);
 		const output = await tool(desk).run(
 			{
+				question_id: null,
 				decision_id: recorded.id,
 				option_id: null,
 				custom_text: "  両方残して、古い方は来月消す ",
@@ -1148,7 +1152,12 @@ describe("answer_decision", () => {
 		const { desk } = setup();
 		const recorded = await asked(desk);
 		const output = await tool(desk).run(
-			{ decision_id: recorded.id, option_id: "keep", custom_text: null },
+			{
+				question_id: null,
+				decision_id: recorded.id,
+				option_id: "keep",
+				custom_text: null,
+			},
 			context(),
 		);
 		expect(output.recorded).toBe("並べて残す（設定から隠す）");
@@ -1159,7 +1168,12 @@ describe("answer_decision", () => {
 		const recorded = await asked(desk);
 		failComment.push(forbidden());
 		const output = await tool(desk).run(
-			{ decision_id: recorded.id, option_id: "keep", custom_text: null },
+			{
+				question_id: null,
+				decision_id: recorded.id,
+				option_id: "keep",
+				custom_text: null,
+			},
 			context(),
 		);
 		expect(output).toEqual({
@@ -1178,7 +1192,10 @@ describe("answer_decision", () => {
 		const { desk, calls } = setup();
 		const recorded = await asked(desk);
 		await expect(
-			tool(desk).run({ decision_id: recorded.id, ...fields }, context()),
+			tool(desk).run(
+				{ question_id: null, decision_id: recorded.id, ...fields },
+				context(),
+			),
 		).rejects.toThrow(message);
 		expect(calls).toEqual([]);
 	});
@@ -1187,6 +1204,7 @@ describe("answer_decision", () => {
 		const { desk } = setup();
 		const recorded = await asked(desk);
 		const input = {
+			question_id: null,
 			decision_id: recorded.id,
 			option_id: "keep",
 			custom_text: null,
@@ -1204,6 +1222,7 @@ describe("answer_decision", () => {
 		const { desk } = setup("en");
 		const recorded = await asked(desk);
 		const input = {
+			question_id: null,
 			decision_id: recorded.id,
 			option_id: "keep",
 			custom_text: null,
@@ -1234,7 +1253,12 @@ describe("answer_decision", () => {
 			),
 		);
 		const output = await tool(desk).run(
-			{ decision_id: recorded.id, option_id: null, custom_text: "Keep both" },
+			{
+				question_id: null,
+				decision_id: recorded.id,
+				option_id: null,
+				custom_text: "Keep both",
+			},
 			context(alice, "en"),
 		);
 		expect(output.reply).toBe(

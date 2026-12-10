@@ -196,7 +196,7 @@ export async function changeToolSettings(
 
 /**
  * Reads the tool groups turned off as seen from `channel`: everywhere, on its platform, in it alone, and in it
- * as things stand. `show_settings` shows it, and the setters return it.
+ * as things stand. `show_help` shows it, and the setters return it.
  */
 export async function toolSettingsView(
 	settings: SettingsStore,
