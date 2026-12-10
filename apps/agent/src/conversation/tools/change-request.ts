@@ -257,6 +257,7 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 		async retry(issue) {
 			const result = await retry(deps, {
 				issueNumber: issue.number,
+				repo: issue.repo,
 				instruction,
 				login,
 				threadId,

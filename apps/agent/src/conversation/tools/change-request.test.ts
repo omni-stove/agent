@@ -372,7 +372,7 @@ describe("change_request", () => {
 		expect(output).toMatchObject({ status: "done", action: "replan" });
 		const [comment] = writes();
 		expect(comment?.method).toBe("commentOnIssue");
-		expect((comment?.input as { body: string }).body).toContain(
+		expect((comment?.input as { body: string } | undefined)?.body).toContain(
 			REPLAN_WITHOUT_INSTRUCTION,
 		);
 	});
