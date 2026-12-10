@@ -9,7 +9,7 @@ import {
 import { fakeRakuten, rakutenError } from "../../rakuten/travel.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { ToolError } from "../errors";
+import { ToolError, toolErrorMessage } from "../errors";
 import { type SearchHotelsInput, searchHotelsTool } from "./search-hotels";
 
 const NOW = Date.parse("2026-12-01T10:00:00+09:00");
@@ -289,54 +289,98 @@ describe("search_hotels", () => {
 		});
 	});
 
-	it("利用制限に当たったら投げ直さず、時間をおくよう返す", async () => {
+	it("利用制限に当たったら投げ直さず、時間をおくよう、そのまま投稿する文で返す", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const env = setup({
 			vacant: () => new Response("Too Many Requests", { status: 429 }),
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			new ToolError(
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
 				"楽天トラベルへの問い合わせが短い間に重なったため、楽天に止められました。1分ほどおいてからやり直してください",
-			),
-		);
+			expected: true,
+			final: true,
+		});
 		expect(env.rakuten.calls("VacantHotelSearch")).toHaveLength(1);
 	});
 
-	it("地区コードの一覧が取れなければ、空室を調べられないと返す", async () => {
+	it("地区コードの一覧が取れなければ、空室を調べられないと、そのまま投稿する文で返す", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const env = setup({
 			areas: () => rakutenError(503, "service_unavailable", "maintenance"),
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"楽天トラベルから答えが得られず",
-		);
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"楽天トラベルから答えが得られず、空室を調べられませんでした。しばらくしてからやり直してください",
+			expected: true,
+			final: true,
+		});
 	});
 
-	it("楽天が条件を受け付けなければ、その理由を添えて返す", async () => {
+	it("楽天がアプリ ID かアクセスキーを受け付けなければ、管理者に頼むよう、そのまま投稿する文で返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const env = setup({
+			vacant: () => rakutenError(401, "not_authorized", "access denied"),
+		});
+
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"楽天ウェブサービスがアプリ ID かアクセスキーを受け付けませんでした。管理者に楽天の設定を確かめるよう頼んでください",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("楽天が条件を受け付けなければ、その理由を添えて、条件を直せるようモデルに返す", async () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const env = setup({
 			vacant: () =>
 				rakutenError(400, "wrong_parameter", "checkinDate is out of range"),
 		});
 
-		await expect(env.tool.run(input(), env.context())).rejects.toThrow(
-			"楽天トラベルが検索の条件を受け付けませんでした（checkinDate is out of range）",
-		);
+		const error = await env.tool
+			.run(input(), env.context())
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"楽天トラベルが検索の条件を受け付けませんでした（checkinDate is out of range）。日付・人数・場所を見直してください",
+			expected: true,
+			final: false,
+		});
 	});
 
-	it("楽天の設定がなければ、そう返す", async () => {
+	it("楽天の設定がなければ、そのまま投稿する文でそう返す", async () => {
 		const tool = searchHotelsTool({ travel: null });
 
-		await expect(
-			tool.run(input(), {
+		const error = await tool
+			.run(input(), {
 				threadId: "slack:C0DEV:1.0",
 				user: alice,
 				locale: "ja",
-			} as unknown as ToolContext),
-		).rejects.toThrow("楽天の設定がないため、宿を探せません");
+			} as unknown as ToolContext)
+			.catch((thrown: unknown) => thrown);
+
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"楽天の設定がないため、宿を探せません。管理者に楽天ウェブサービスのアプリ ID とアクセスキーの設定を頼んでください",
+			expected: true,
+			final: true,
+		});
 	});
 
 	it("英語のスレッドでは一覧・食事・断る理由を英語にし、金額を英語の書き方にする", async () => {
@@ -432,9 +476,13 @@ describe("search_hotels", () => {
 		async (_label, overrides, message) => {
 			const env = setup();
 
-			await expect(
-				env.tool.run(input(overrides), env.context()),
-			).rejects.toThrow(message);
+			const error = await env.tool
+				.run(input(overrides), env.context())
+				.catch((thrown: unknown) => thrown);
+
+			expect(error).toBeInstanceOf(ToolError);
+			expect((error as ToolError).message).toContain(message);
+			expect((error as ToolError).final).toBe(false);
 			expect(env.rakuten.urls).toHaveLength(0);
 		},
 	);

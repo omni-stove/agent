@@ -135,7 +135,9 @@ export function searchBookingSlotsTool(deps: {
 			const partySize = requirePartySize(input.party_size, locale);
 			const site = bookingSite(storeUrl);
 			if (site === null) {
-				throw new ToolError(words.unsupportedSite(storeUrl.hostname));
+				throw new ToolError(words.unsupportedSite(storeUrl.hostname), {
+					final: true,
+				});
 			}
 			let result: SearchSlotsResult;
 			try {
@@ -151,7 +153,7 @@ export function searchBookingSlotsTool(deps: {
 				);
 			} catch (error) {
 				console.error(`searching the slots of ${storeUrl} failed`, error);
-				throw new ToolError(words.searchUnreachable);
+				throw new ToolError(words.searchUnreachable, { final: true });
 			}
 			switch (result.kind) {
 				case "ok":
@@ -169,7 +171,9 @@ export function searchBookingSlotsTool(deps: {
 						url: result.url,
 					};
 				case "failed":
-					throw new ToolError(words.searchFailed(result.reason));
+					throw new ToolError(words.searchFailed(result.reason), {
+						final: true,
+					});
 			}
 		},
 	};

@@ -85,13 +85,14 @@ function output(
 	const words = bookingWords(locale);
 	switch (outcome.kind) {
 		case "rejected":
-			throw new ToolError(outcome.reason);
+			throw new ToolError(outcome.reason, { final: true });
 		case "closed":
 			throw new ToolError(
 				words.notCancellable(
 					describeBooking(outcome.booking, locale),
 					words.status[outcome.booking.status],
 				),
+				{ final: true },
 			);
 		case "cancelled": {
 			const { booking } = outcome;
