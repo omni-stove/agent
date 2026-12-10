@@ -388,7 +388,6 @@ describe("cancel_request", () => {
 		expect(status()).toBe("cancelled");
 	});
 
-
 	it("取り消した後は同じスレッドで propose_plan が通る", async () => {
 		const fixture = setup("planning");
 		const input = { title: "CSV 出力", delegate_all: false };
