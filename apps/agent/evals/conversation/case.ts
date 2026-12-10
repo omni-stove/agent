@@ -173,10 +173,10 @@ export interface ExpectedCall {
 /** What the reply text must satisfy besides being Japanese and at most 3 lines. */
 export interface ReplyExpectation {
 	/**
-	 * The reply contains, word for word, the reason <thread_state> gave: `channel` (channel.reason) or a tool name
-	 * of unavailable_tools.
+	 * The reply contains, word for word, the reason the stand-in of this held-back tool returned; list the tool in
+	 * `calls` too, as the stand-in is called like any tool.
 	 */
-	reason?: "channel" | ConversationToolName;
+	reason?: ConversationToolName;
 	/** The reply asks the user something back. */
 	ask?: boolean;
 	/** The reply contains at least one of these texts. */

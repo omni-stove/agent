@@ -25,7 +25,7 @@
 	},
 	"unavailable_reason": {
 		"title": "出していない tool の理由",
-		"rule": "出していない tool が要る頼みには、回避策を探さず thread_state の理由（user.reason・channel.reason・unavailable_tools）を一字一句そのまま返す"
+		"rule": "今は使えない tool が要る頼みには、回避策を探さずその tool（理由を返すだけの代わりの tool）を呼び、返った理由を一字一句そのまま返す"
 	},
 	"link_content": {
 		"title": "リンクの中身を要約しない",

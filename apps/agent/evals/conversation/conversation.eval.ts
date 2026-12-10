@@ -21,7 +21,7 @@ import { type EvalCase, loadCases } from "./case";
 import { caseFixture } from "./fixture";
 import { OPTIONS_ENV, parseEvalOptions } from "./options";
 import { type EvalReport, formatReport, type RunResult } from "./report";
-import { scoreTurn, stateReasons } from "./score";
+import { scoreTurn, standInNames, standInReasons } from "./score";
 import { meteredMessages, modelPrice, usageCost } from "./usage";
 
 const RESULTS_DIR = join(import.meta.dirname, "../results");
@@ -163,11 +163,13 @@ async function runCase(
 				(error) => `Messages API の呼び出しに失敗: ${String(error)}`,
 			);
 		} else {
-			const content = metered.requests[0]?.messages[0]?.content;
 			const verdict = scoreTurn(each.expect, {
 				text: reply.text,
 				toolCalls: reply.toolCalls,
-				reasons: stateReasons(typeof content === "string" ? content : ""),
+				reasons: standInReasons(
+					standInNames(metered.requests[0]?.tools),
+					reply.toolCalls,
+				),
 			});
 			result.status = verdict.passed ? "passed" : "failed";
 			result.failures = verdict.failures;

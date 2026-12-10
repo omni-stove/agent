@@ -3,9 +3,9 @@ import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
 import { toolSettingsView } from "../../settings/change";
 import { settingsWords } from "../../settings/messages";
 import type { SettingsStore } from "../../settings/store";
-import type { ConversationTool, ThreadPost } from "../../types";
+import type { ConversationTool, RepoName, ThreadPost } from "../../types";
 import type { ConversationToolName } from "../conversation";
-import type { ChannelAccess, UserAccess } from "../prompt";
+import type { UserAccess } from "../prompt";
 import { helpWords } from "./show-help-messages";
 
 /** The line, in Japanese, the model posts before the help. */
@@ -99,10 +99,13 @@ function hasOwnLine(name: ConversationToolName): name is HelpLineTool {
 	return entry !== null && "section" in entry;
 }
 
+/** The channel's binding as the help shows it: the bound repository, or the reason to give for an unbound channel. */
+export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
+
 /** What decides which parts of the help apply to the turn. */
 export interface HelpScope {
 	user: UserAccess;
-	channel: ChannelAccess;
+	channel: HelpChannel;
 	/**
 	 * The tools this deployment never offers (the booking tools without errand, `connect_*` without the Worker's
 	 * origin). A line is left out when every tool on it is here. Tools held back only by the thread's state stay

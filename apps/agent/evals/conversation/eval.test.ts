@@ -4,6 +4,7 @@ import type {
 	MessagesClient,
 	ToolCallRecord,
 } from "../../src/conversation/conversation";
+import { unavailableTool } from "../../src/conversation/tools/unavailable-tool";
 import {
 	ASPECTS,
 	CaseError,
@@ -14,7 +15,7 @@ import {
 import { caseFixture } from "./fixture";
 import { parseEvalOptions } from "./options";
 import { displayWidth, type EvalReport, formatReport, table } from "./report";
-import { matchInput, scoreTurn, stateReasons } from "./score";
+import { matchInput, scoreTurn, standInNames, standInReasons } from "./score";
 import { meteredMessages, modelPrice, noUsage, usageCost } from "./usage";
 
 function call(
@@ -74,11 +75,9 @@ describe("cases/", () => {
 			);
 			await fixture.conversation.reply(fixture.turn);
 
-			const content = api.requests[0]?.messages[0]?.content;
-			const reasons = stateReasons(typeof content === "string" ? content : "");
 			const reason = each.expect.reply?.reason;
 			if (reason !== undefined) {
-				expect(reasons[reason]).toEqual(expect.any(String));
+				expect(standInNames(api.requests[0]?.tools)).toContain(reason);
 			}
 			const offered =
 				api.requests[0]?.tools?.map((tool) =>
@@ -420,9 +419,7 @@ describe("scoreTurn", () => {
 		]);
 		expect(
 			replyFailures("登録してください", { reason: "propose_plan" }),
-		).toEqual([
-			"thread_state に propose_plan の理由が出ていない（ケースの状態を見直す）",
-		]);
+		).toEqual(["propose_plan の理由を返す代わりの tool が呼ばれていない"]);
 	});
 
 	it("聞き返し・含む語・tool のエラーの伝達を判定する", () => {
@@ -467,20 +464,26 @@ describe("scoreTurn", () => {
 	});
 });
 
-describe("stateReasons", () => {
-	it("channel・unavailable_tools の理由を取り出す", () => {
-		const state = {
-			user: { registered: false },
-			channel: { repo: null, reason: "紐付いていません" },
-			unavailable_tools: { read_tree: "まだ起票していません" },
-		};
-		const json = JSON.stringify(state, null, 2);
-		const message = `<thread_state>\n${json}\n</thread_state>\n<posts>\n</posts>`;
-		expect(stateReasons(message)).toEqual({
-			channel: "紐付いていません",
-			read_tree: "まだ起票していません",
-		});
-		expect(stateReasons("no state")).toEqual({});
+describe("standInReasons", () => {
+	it("代わりの tool の名前を説明で見分け、呼ばれて返した理由だけを取り出す", () => {
+		const tools = [
+			unavailableTool("read_tree", "まだ起票していません"),
+			unavailableTool("propose_plan", "紐付いていません"),
+			{ name: "web_search", description: "Search the web." },
+		].map(({ name, description }) => ({
+			name,
+			description,
+			input_schema: { type: "object" as const },
+		}));
+		const standIns = standInNames(tools);
+		expect(standIns).toEqual(["read_tree", "propose_plan"]);
+		expect(
+			standInReasons(standIns, [
+				call("read_tree", {}, { output: { reply: "まだ起票していません" } }),
+				call("web_search", {}, { output: { reply: "検索しました" } }),
+			]),
+		).toEqual({ read_tree: "まだ起票していません" });
+		expect(standInReasons(standIns, [])).toEqual({});
 	});
 });
 

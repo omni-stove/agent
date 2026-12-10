@@ -1,4 +1,6 @@
+import type Anthropic from "@anthropic-ai/sdk";
 import type { ToolCallRecord } from "../../src/conversation/conversation";
+import { UNAVAILABLE_TOOL_DESCRIPTION } from "../../src/conversation/tools/unavailable-tool";
 import type {
 	CaseExpectation,
 	ExpectedCall,
@@ -11,10 +13,7 @@ export interface TurnOutcome {
 	/** The reply posted to the thread; `null` if the model said nothing. */
 	text: string | null;
 	toolCalls: readonly ToolCallRecord[];
-	/**
-	 * The reasons <thread_state> showed the model, keyed `user`, `channel` or a tool name of unavailable_tools
-	 * (see {@link stateReasons}).
-	 */
+	/** The reasons the turn's stand-ins of held-back tools returned, keyed by the tool's name ({@link standInReasons}). */
 	reasons: Readonly<Record<string, string>>;
 }
 
@@ -186,7 +185,7 @@ function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 		const reason = outcome.reasons[expect.reason];
 		if (reason === undefined) {
 			failures.push(
-				`thread_state に ${expect.reason} の理由が出ていない（ケースの状態を見直す）`,
+				`${expect.reason} の理由を返す代わりの tool が呼ばれていない`,
 			);
 		} else if (!text.includes(reason)) {
 			failures.push(
@@ -239,31 +238,45 @@ function mayBeLong(calls: readonly ToolCallRecord[]): boolean {
 	});
 }
 
-const THREAD_STATE = /<thread_state>\n([\s\S]*?)\n<\/thread_state>/;
+/**
+ * Returns the names of the tools a Messages API request offered as stand-ins of held-back tools
+ * (`unavailableTool`), told apart by their description.
+ *
+ * @param tools The request's `tools`.
+ */
+export function standInNames(
+	tools: Anthropic.Messages.MessageCreateParamsNonStreaming["tools"],
+): string[] {
+	return (tools ?? []).flatMap((tool) =>
+		"name" in tool &&
+		"description" in tool &&
+		tool.description === UNAVAILABLE_TOOL_DESCRIPTION
+			? [tool.name]
+			: [],
+	);
+}
 
 /**
- * Reads the reasons a turn showed the model from the user message of its first Messages API request
- * (`turnMessage`): `channel.reason` and each entry of `unavailable_tools`.
+ * Reads the reasons a turn's stand-ins of held-back tools returned: for each call of a tool in `standIns` that
+ * succeeded, its `reply`.
  *
- * @returns The reasons keyed `channel` or the tool's name; empty if the message has no <thread_state>.
+ * @param standIns The stand-ins the turn offered ({@link standInNames} of its first request).
+ * @param calls The turn's tool calls.
+ * @returns The reasons keyed by the tool's name; empty when no stand-in was called.
  */
-export function stateReasons(userMessage: string): Record<string, string> {
-	const match = THREAD_STATE.exec(userMessage);
-	if (match?.[1] === undefined) {
-		return {};
-	}
-	const state = JSON.parse(match[1]) as {
-		channel?: { reason?: unknown };
-		unavailable_tools?: Record<string, unknown>;
-	};
+export function standInReasons(
+	standIns: readonly string[],
+	calls: readonly ToolCallRecord[],
+): Record<string, string> {
 	const reasons: Record<string, string> = {};
-	if (typeof state.channel?.reason === "string") {
-		reasons.channel = state.channel.reason;
-	}
-	const tools = state.unavailable_tools ?? {};
-	for (const [tool, reason] of Object.entries(tools)) {
-		if (typeof reason === "string") {
-			reasons[tool] = reason;
+	for (const call of calls) {
+		const output = call.output as { reply?: unknown } | null;
+		if (
+			standIns.includes(call.name) &&
+			call.error === null &&
+			typeof output?.reply === "string"
+		) {
+			reasons[call.name] = output.reply;
 		}
 	}
 	return reasons;

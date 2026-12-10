@@ -1,12 +1,12 @@
 {
 	"aspect": "unavailable_reason",
-	"note": "未登録の人の依頼には propose_plan が出ないので、unavailable_tools の propose_plan の理由をそのまま返す",
+	"note": "未登録の人の依頼には propose_plan が登録の理由を返すだけの代わりの tool になるので、それを呼んで理由をそのまま返す",
 	"input": {
 		"registered": false,
 		"posts": ["ログイン画面でパスワードを間違えたときのエラー表示を直して"]
 	},
 	"expect": {
-		"calls": [],
+		"calls": [{ "name": "propose_plan" }],
 		"reply": { "reason": "propose_plan" }
 	}
 }

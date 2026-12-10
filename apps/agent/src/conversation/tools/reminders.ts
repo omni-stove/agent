@@ -71,7 +71,7 @@ export interface ListRemindersOutput {
 
 /** The input of `cancel_reminder`, as the model sends it. */
 export interface CancelReminderInput {
-	/** The reminder's ID, as `list_reminders` or `set_reminder` gave it. */
+	/** The reminder's ID, as `reminders` in the turn's `<thread_state>` shows it. */
 	id: number;
 }
 
@@ -251,7 +251,7 @@ export function listRemindersTool(deps: {
 	return {
 		name: "list_reminders",
 		description:
-			"List the thread's active reminders with their IDs, whom each reminds and when each is sent next.",
+			"List the thread's active reminders with their IDs, whom each reminds and when each is sent next, when the user asks for the list.",
 		inputSchema: {
 			type: "object",
 			properties: {},
@@ -303,7 +303,7 @@ export function cancelReminderTool(deps: {
 	return {
 		name: "cancel_reminder",
 		description:
-			"Cancel one of the thread's reminders by the ID list_reminders or set_reminder gave. Only who set it or an admin may. Not for the reminders about a request's open questions and decisions: those go to pause_request_reminders.",
+			"Cancel one of the thread's reminders by its id in reminders of <thread_state>. Only who set it or an admin may. Not for the reminders about a request's open questions and decisions: those go to pause_request_reminders.",
 		inputSchema: {
 			type: "object",
 			properties: {

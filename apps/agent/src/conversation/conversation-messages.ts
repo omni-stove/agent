@@ -1,8 +1,8 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * What a conversation turn tells the thread without the model's words: why a request tool is not offered (shown
- * to the model as `unavailable_tools`, for it to relay), the fixed replies of a turn the model could not finish,
+ * What a conversation turn tells the thread without the model's words: why a request tool is not offered (what its
+ * stand-in returns when called), the fixed replies of a turn the model could not finish,
  * and what the model is told of a tool it cannot call or that failed without a reason meant for users.
  *
  * @example
