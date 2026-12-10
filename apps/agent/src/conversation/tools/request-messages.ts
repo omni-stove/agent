@@ -96,8 +96,7 @@ const ja = {
 		"依頼は回答待ちのままです。もう一度やり直しを頼んでください",
 	replanStillPlanning:
 		"依頼は計画中のままです。もう一度やり直しを頼んでください",
-	replanStillHeld:
-		"依頼は起票だけのままです。もう一度計画を頼んでください",
+	replanStillHeld: "依頼は起票だけのままです。もう一度計画を頼んでください",
 	replanOtherPlanned:
 		"このスレッドでは別の依頼が計画中か回答待ちのため、この依頼の計画は始められません。その依頼が起票されるか取り消されてから、もう一度頼んでください",
 	replanParentUnread: (url: string) =>
