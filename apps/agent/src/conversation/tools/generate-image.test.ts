@@ -448,9 +448,9 @@ describe("generate_image の参照画像", () => {
 		expect(await told(run({ max: 1 }, [...subject, ...subject]))).toEqual(
 			postedAsIs("立ち絵を描くモデルが使える参照画像は 1 枚までです"),
 		);
-		expect(
-			await told(run({ max: 1, roles: ["edit"] }, subject)),
-		).toMatchObject({ final: true });
+		expect(await told(run({ max: 1, roles: ["edit"] }, subject))).toMatchObject(
+			{ final: true },
+		);
 		expect(await told(run({ max: 4 }, [{ image: 9, role: "edit" }]))).toEqual({
 			message:
 				"9 番の画像はこのスレッドにありません。参照する画像をもう一度投稿してください",

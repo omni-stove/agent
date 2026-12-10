@@ -147,7 +147,10 @@ describe("find_gmail_messages", () => {
 			"unreachable",
 			"Google に接続できませんでした。しばらくしてからやり直してください",
 		],
-		["failed", "Gmail でエラーが起きました。しばらくしてからやり直してください"],
+		[
+			"failed",
+			"Gmail でエラーが起きました。しばらくしてからやり直してください",
+		],
 	])("%s の理由は、そのまま投稿させる", async (kind, message) => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const tool = findGmailMessagesTool({

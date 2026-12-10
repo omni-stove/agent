@@ -325,9 +325,7 @@ describe("create_freee_expense", () => {
 			answers: { expenses: () => freeeError(400, "発生日が不正です") },
 		});
 
-		const { message, final } = await told(
-			env.tool.run(input(), env.context()),
-		);
+		const { message, final } = await told(env.tool.run(input(), env.context()));
 
 		expect(message).toContain("（発生日が不正です）");
 		expect(message).toContain(

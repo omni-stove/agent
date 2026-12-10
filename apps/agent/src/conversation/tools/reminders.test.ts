@@ -455,9 +455,7 @@ describe("cancel_reminder", () => {
 			context(),
 		);
 
-		const message = await posted(
-			cancel.run({ id: reminder.id }, context(bob)),
-		);
+		const message = await posted(cancel.run({ id: reminder.id }, context(bob)));
 
 		expect(message).toContain("作った人と agent の管理者だけ");
 		expect(store.active()).toHaveLength(1);
