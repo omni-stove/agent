@@ -15,6 +15,7 @@ import type {
 	RequestStatus,
 } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { changeRequestWords } from "./change-request-messages";
 import {
 	type ChangeRequestHandlers,
@@ -195,17 +196,18 @@ async function routed(deps: ChangeRequestRouteDeps, target: string | null) {
 	return { outcome, called };
 }
 
+/** Routes a change that is to be refused; `reason` is the refusal as posted to the thread as is. */
 async function refusedWith(
 	deps: ChangeRequestRouteDeps,
 	target: string | null,
-): Promise<{ reason: string; called: unknown[] }> {
+): Promise<{ reason: string | null; called: unknown[] }> {
 	const { handlers, called } = spyHandlers();
 	const error = await changeRequest(deps, handlers, {
 		target,
 		locale: "ja",
 	}).catch((e: unknown) => e);
 	expect(error).toBeInstanceOf(ToolError);
-	return { reason: (error as ToolError).message, called };
+	return { reason: postedReason(error), called };
 }
 
 describe("parseTarget", () => {
@@ -465,11 +467,32 @@ describe("changeRequest の振り分け", () => {
 		});
 	});
 
-	it("番号として読めない対象は、GitHub を読まずに断る", async () => {
+	it("番号として読めない対象は、GitHub を読まずに断り、理由はモデルに返す", async () => {
 		const { deps, calls } = setup();
-		const { reason, called } = await refusedWith(deps, "ログイン画面");
-		expect(reason).toBe(changeRequestWords("ja").unknownTarget("ログイン画面"));
+		const { handlers, called } = spyHandlers();
+		const error = await changeRequest(deps, handlers, {
+			target: "ログイン画面",
+			locale: "ja",
+		}).catch((e: unknown) => e);
+		expect(error).toBeInstanceOf(ToolError);
+		expect((error as ToolError).message).toBe(
+			changeRequestWords("ja").unknownTarget("ログイン画面"),
+		);
+		expect(postedReason(error)).toBeNull();
 		expect(called).toEqual([]);
 		expect(calls).toEqual([]);
+	});
+
+	it("repo の無いチャンネルで番号だけの対象は、理由をモデルに返す", async () => {
+		const { deps } = setup();
+		const { handlers } = spyHandlers();
+		const error = await changeRequest({ ...deps, repo: null }, handlers, {
+			target: "#60",
+			locale: "ja",
+		}).catch((e: unknown) => e);
+		expect((error as ToolError).message).toBe(
+			changeRequestWords("ja").unknownTargetRepo,
+		);
+		expect(postedReason(error)).toBeNull();
 	});
 });

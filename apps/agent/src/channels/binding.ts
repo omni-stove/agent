@@ -1,6 +1,6 @@
 import type { Locale } from "../i18n/locale";
 import type { ChatUser, RepoName, UserRegistry } from "../types";
-import { checkAdmin, type Outcome } from "../users/access";
+import { checkAdmin, invalidInput, type Outcome } from "../users/access";
 import type { AdminCheck } from "../users/admins";
 import { isPlatformId } from "../users/registry";
 import { channelWords } from "./messages";
@@ -32,7 +32,7 @@ export async function bindChannelTo(
 	}
 	const repo = parseRepoName(input.repo);
 	if (repo === null) {
-		return { ok: false, reason: channelWords(locale).invalidRepo(input.repo) };
+		return invalidInput(channelWords(locale).invalidRepo(input.repo));
 	}
 	if (!isPlatformId(input.channel.channelId)) {
 		throw new Error(

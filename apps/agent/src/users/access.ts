@@ -8,7 +8,28 @@ import { isPlatformId, parseGitHubLogin } from "./registry";
  * The result of an operation that may be refused for a reason the user can act on. `reason` is a sentence, in the
  * language the operation was given, to post to the thread as is.
  */
-export type Outcome<T> = ({ ok: true } & T) | { ok: false; reason: string };
+export type Outcome<T> = ({ ok: true } & T) | Refusal;
+
+/**
+ * A refused {@link Outcome}. `input` is `true` when the reason is how the input is written (a value that cannot
+ * be read, nothing named), so that the same operation with the input written again may go through; without it,
+ * any input is refused the same way (no permission, no registration, nothing to act on).
+ */
+export interface Refusal {
+	ok: false;
+	reason: string;
+	input?: true;
+}
+
+/**
+ * Builds the {@link Refusal} of an input that is not written as it should be.
+ *
+ * @example
+ *   if (githubLogin === null) return invalidInput(words.invalidLogin(input.githubLogin));
+ */
+export function invalidInput(reason: string): Refusal {
+	return { ok: false, reason, input: true };
+}
 
 /**
  * The reason, in Japanese, given to a user who has not registered a GitHub login, for an operation that needs one;
@@ -87,10 +108,10 @@ export async function registerUser(
 	}
 	const githubLogin = parseGitHubLogin(input.githubLogin);
 	if (githubLogin === null) {
-		return { ok: false, reason: words.invalidLogin(input.githubLogin) };
+		return invalidInput(words.invalidLogin(input.githubLogin));
 	}
 	if (!isPlatformId(input.user.userId)) {
-		return { ok: false, reason: words.unknownUserToRegister };
+		return invalidInput(words.unknownUserToRegister);
 	}
 	const previous = await users.find(input.user);
 	const user = await users.register({
@@ -130,7 +151,7 @@ export async function unregisterUser(
 		return { ok: false, reason: words.cannotUnregisterSelf };
 	}
 	if (!isPlatformId(input.user.userId)) {
-		return { ok: false, reason: words.unknownUserToUnregister };
+		return invalidInput(words.unknownUserToUnregister);
 	}
 	const user = await users.find(input.user);
 	if (user === null) {
@@ -227,7 +248,7 @@ async function checkRootAdmin(
 		return { ok: false, reason: words.cannotChangeOwnAdmin };
 	}
 	if (!isPlatformId(input.user.userId)) {
-		return { ok: false, reason: words.unknownAdmin };
+		return invalidInput(words.unknownAdmin);
 	}
 	return { ok: true };
 }

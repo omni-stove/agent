@@ -2,7 +2,7 @@ import type { ChatChannel } from "../channels/resolver";
 import { isToolGroup, type ToolGroup } from "../conversation/tool-groups";
 import type { Locale } from "../i18n/locale";
 import type { ChatUser, UserRegistry } from "../types";
-import { checkAdmin, type Outcome } from "../users/access";
+import { checkAdmin, invalidInput, type Outcome } from "../users/access";
 import type { AdminCheck } from "../users/admins";
 import { userWords } from "../users/messages";
 import {
@@ -67,19 +67,19 @@ export async function changeAccess(
 		...(adminRoles === undefined ? [] : (["admin_roles"] as const)),
 	];
 	if (given.length === 0) {
-		return { ok: false, reason: words.nothingToChange };
+		return invalidInput(words.nothingToChange);
 	}
 	const foreign = given.filter(
 		(field) => (field === "allow_guests") !== (platform === "slack"),
 	);
 	if (foreign.length > 0) {
-		return { ok: false, reason: words.notOnPlatform(platform, foreign) };
+		return invalidInput(words.notOnPlatform(platform, foreign));
 	}
 	const invalid = [...(allowedRoles ?? []), ...(adminRoles ?? [])].filter(
 		(role) => roleIdOf(role) === null,
 	);
 	if (invalid.length > 0) {
-		return { ok: false, reason: words.invalidRoles(invalid) };
+		return invalidInput(words.invalidRoles(invalid));
 	}
 	const ids = (roles: readonly string[]) => [
 		...new Set(roles.map((role) => roleIdOf(role) as string)),
@@ -134,22 +134,22 @@ export async function changeToolSettings(
 	const { scope, turnOff = [], turnOn = [], followDeployment } = input.change;
 	const unknown = [...turnOff, ...turnOn].filter((each) => !isToolGroup(each));
 	if (unknown.length > 0) {
-		return { ok: false, reason: words.unknownGroups(unknown) };
+		return invalidInput(words.unknownGroups(unknown));
 	}
 	const off = turnOff as ToolGroup[];
 	const on = turnOn as ToolGroup[];
 	const both = off.filter((group) => on.includes(group));
 	if (both.length > 0) {
-		return { ok: false, reason: words.bothOnAndOff(both) };
+		return invalidInput(words.bothOnAndOff(both));
 	}
 	const { settings } = deps;
 	const login = actor.user.githubLogin;
 	if (followDeployment === true) {
 		if (scope !== "channel") {
-			return { ok: false, reason: words.followOnlyChannel };
+			return invalidInput(words.followOnlyChannel);
 		}
 		if (off.length > 0 || on.length > 0) {
-			return { ok: false, reason: words.followWithChanges };
+			return invalidInput(words.followWithChanges);
 		}
 		if ((await settings.channelDisabledTools(input.channel)) === null) {
 			return { ok: false, reason: words.alreadyFollowing };
@@ -161,7 +161,7 @@ export async function changeToolSettings(
 		};
 	}
 	if (off.length === 0 && on.length === 0) {
-		return { ok: false, reason: words.nothingToChange };
+		return invalidInput(words.nothingToChange);
 	}
 	const apply = (groups: readonly ToolGroup[]) => [
 		...groups.filter((group) => !on.includes(group)),

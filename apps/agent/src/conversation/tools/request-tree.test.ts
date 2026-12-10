@@ -20,6 +20,7 @@ import type {
 } from "../../types";
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { RETRY_HEADING, retry } from "../request-actions/retry";
 import { readTreeTool } from "./read-tree";
 import { requestWords } from "./request-messages";
@@ -204,6 +205,7 @@ function setup(options: {
 	};
 }
 
+/** Awaits a refused call and returns its error, whose reason is to be posted to the thread as is. */
 async function refused(promise: Promise<unknown>): Promise<ToolError> {
 	const error = await promise.then(
 		() => {
@@ -212,6 +214,7 @@ async function refused(promise: Promise<unknown>): Promise<ToolError> {
 		(e: unknown) => e,
 	);
 	expect(error).toBeInstanceOf(ToolError);
+	expect(postedReason(error)).toBe((error as ToolError).message);
 	return error as ToolError;
 }
 

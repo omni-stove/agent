@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { pullFixRequest } from "../../decisions/github-asks";
 import { pullsWords } from "../../pulls/messages";
-import { fakeGitHubOperations } from "../../questions/thread.test-helper";
+import {
+	fakeGitHubOperations,
+	forbidden,
+} from "../../questions/thread.test-helper";
 import type { OpenPullRequest, RepoName, RunRecord } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import { checkPullRequestFix, fixPullRequest } from "./fix-pull-request";
 
 const repo: RepoName = "omni-stove/agent";
@@ -153,7 +157,24 @@ describe("fixPullRequest", () => {
 			locale: "ja",
 		}).catch((e) => e);
 		expect(error).toBeInstanceOf(ToolError);
-		expect(error.message).toBe(words.refixing("PR #12"));
+		expect(postedReason(error)).toBe(words.refixing("PR #12"));
 		expect(fixes()).toEqual([]);
+	});
+
+	it("修正を頼めなければ、GitHub の理由をそのまま投稿する", async () => {
+		const { deps, github } = setup([pull()]);
+		const refused = forbidden();
+		github.requestFix = async () => {
+			throw refused;
+		};
+		const error = await fixPullRequest(deps, {
+			repo: null,
+			pullNumber: 12,
+			instruction: "直す",
+			login: "alice-gh",
+			locale: "ja",
+		}).catch((e) => e);
+		expect(error).toBeInstanceOf(ToolError);
+		expect(postedReason(error)).toBe(refused.reason);
 	});
 });

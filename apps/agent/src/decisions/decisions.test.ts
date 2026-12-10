@@ -1,5 +1,6 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
@@ -1200,7 +1201,22 @@ describe("answer_question の判断への回答", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it("未登録の人の回答と、決まった判断への回答は断る", async () => {
+	it("知らない選択肢での回答は、理由をモデルに返す", async () => {
+		const { desk } = setup();
+		const recorded = await asked(desk);
+		const run = tool(desk).run(
+			{
+				question_id: null,
+				decision_id: recorded.id,
+				option_id: "other",
+				custom_text: null,
+			},
+			context(),
+		);
+		await expect(postedRejection(run)).resolves.toBeNull();
+	});
+
+	it("未登録の人の回答と、決まった判断への回答は断り、理由をそのまま投稿する", async () => {
 		const { desk } = setup();
 		const recorded = await asked(desk);
 		const input = {
@@ -1209,13 +1225,13 @@ describe("answer_question の判断への回答", () => {
 			option_id: "keep",
 			custom_text: null,
 		};
-		await expect(tool(desk).run(input, context(mallory))).rejects.toThrow(
-			/登録されていない/,
-		);
+		await expect(
+			postedRejection(tool(desk).run(input, context(mallory))),
+		).resolves.toMatch(/登録されていない/);
 		await tool(desk).run(input, context());
-		await expect(tool(desk).run(input, context(bob))).rejects.toThrow(
-			/もう決まっています/,
-		);
+		await expect(
+			postedRejection(tool(desk).run(input, context(bob))),
+		).resolves.toMatch(/もう決まっています/);
 	});
 
 	it("英語のスレッドでは、記録したものと結果を英語で返す", async () => {

@@ -59,7 +59,7 @@ export function removeReferenceTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const removed = await deps.ledger.remove(deps.issue, url);
 			if (removed === null) {

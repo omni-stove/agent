@@ -96,7 +96,7 @@ export function pauseRemindersTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const { locale } = context;
 			const words = requestWords(locale);
@@ -104,7 +104,7 @@ export function pauseRemindersTool(deps: {
 			const name = requestName(request);
 			if (input.action === "resume") {
 				if (deps.store.liftReminderPause(request.id) === null) {
-					throw new ToolError(words.remindersNotPaused(name));
+					throw new ToolError(words.remindersNotPaused(name), { final: true });
 				}
 				return {
 					reply: words.remindersResumed(name),

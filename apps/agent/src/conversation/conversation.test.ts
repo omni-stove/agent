@@ -58,6 +58,7 @@ import {
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
+import { requestWords } from "./tools/request-messages";
 import { HELP_LEAD } from "./tools/show-help";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
@@ -913,8 +914,28 @@ describe("Conversation: 依頼", () => {
 		);
 		const reply = await conversation().reply(turn(["別件もお願い"]));
 
-		expect(reply.toolCalls[0]?.error).toMatch(/計画中か回答待ち/);
+		expect(reply.toolCalls[0]?.posted).toMatch(/計画中か回答待ち/);
+		expect(reply.text).toBe(reply.toolCalls[0]?.posted);
 		expect(calls).toEqual([]);
+	});
+
+	it("親 Issue を閉じられず取り消せなければ、どこまで済んだかをそのまま1回だけ投稿する", async () => {
+		const { api, conversation, turn, run, github, store } = setup();
+		insertRequest(run, "planning");
+		github.closeIssue = async () => {
+			throw forbidden();
+		};
+		api.respond(
+			toolUse("cancel_request", {}),
+			text("GitHub に断られたため、取り消せませんでした"),
+		);
+		const reply = await conversation().reply(turn(["この依頼を取り消して"]));
+
+		const posted = reply.toolCalls[0]?.posted;
+		expect(posted).toContain(forbidden().reason);
+		expect(reply.toolCalls[0]?.error).toBe(postedToolError(posted ?? ""));
+		expect(reply.text).toBe(posted);
+		expect(store.latestRequest()?.status).toBe("planning");
 	});
 
 	it("チャンネルが紐付いていなければ propose_plan を渡さず、呼ばれたら紐付けの理由だけを返す", async () => {
@@ -1163,9 +1184,10 @@ describe("Conversation: 判断材料", () => {
 			},
 		}).reply(turn([`これで ${slackUrl}`]));
 
-		expect(reply.toolCalls[0]?.error).toContain(
-			"親 Issue https://github.com/x/y/1 は作りましたが",
+		expect(reply.toolCalls[0]?.posted).toBe(
+			requestWords("ja").plannerNotStarted("https://github.com/x/y/1"),
 		);
+		expect(reply.text).toBe(reply.toolCalls[0]?.posted);
 		expect(calls.map((call) => call.method)).toEqual(["createIssue"]);
 		expect(store.latestRequest()?.status).toBe("cancelled");
 	});
@@ -1786,7 +1808,7 @@ describe("Conversation: 未登録の人", () => {
 		});
 	});
 
-	it("ほかの人を登録しようとしても断る", async () => {
+	it("ほかの人を登録しようとしても断り、理由をそのまま1回だけ投稿する", async () => {
 		const { api, conversation, turn, users } = setup();
 		api.respond(
 			toolUse("register_user", { user_id: "<@U0BOB>", github_login: "bob-gh" }),
@@ -1797,8 +1819,13 @@ describe("Conversation: 未登録の人", () => {
 		);
 
 		expect(reply.toolCalls).toMatchObject([
-			{ name: "register_user", error: NOT_REGISTERED_REASON },
+			{
+				name: "register_user",
+				error: postedToolError(NOT_REGISTERED_REASON),
+				posted: NOT_REGISTERED_REASON,
+			},
 		]);
+		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(await users.find(bob)).toBe(null);
 	});
 });
@@ -2836,7 +2863,7 @@ describe("Conversation: Google との連携", () => {
 		expect(reply.ephemeral).toContain(START);
 	});
 
-	it("Google の secret が無ければ理由を model に返し、本人向けには何も出さない", async () => {
+	it("Google の secret が無ければ理由をそのまま投稿し、本人向けには何も出さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(toolUse("connect_google", {}), text("…"));
 		const reply = await conversation().reply({
@@ -2845,7 +2872,8 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(reply.ephemeral).toBe(null);
-		expect(reply.toolCalls[0]?.error).toMatch(/まだ設定されていません/);
+		expect(reply.toolCalls[0]?.posted).toMatch(/まだ設定されていません/);
+		expect(reply.text).toBe(reply.toolCalls[0]?.posted);
 	});
 
 	it("Worker の origin が分からないターンには connect_google を渡さない", async () => {

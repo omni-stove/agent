@@ -41,7 +41,7 @@ export function connectGoogleTool(deps: {
 			);
 			const words = googleWords(context.locale);
 			if (url === null) {
-				throw new ToolError(words.connectNotConfigured);
+				throw new ToolError(words.connectNotConfigured, { final: true });
 			}
 			return { ephemeral: words.connectLink(url), reply: words.linkSent };
 		},

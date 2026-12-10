@@ -42,7 +42,8 @@ export type AnswerDecision = (input: {
  * @param input The decision and the answer, already checked to be one option or a non-empty text.
  * @param context The turn's; the reply and the reasons thrown are in its `locale`.
  * @returns What was recorded and done, for the model.
- * @throws {ToolError} When the decision cannot be answered by the user or was decided already.
+ * @throws {ToolError} When the decision cannot be answered by the user or was decided already, which is `final`,
+ *   or the answer is refused (no such decision or option, a blank text), which the model can fix.
  */
 export async function answerDecision(
 	record: AnswerDecision,
@@ -56,10 +57,11 @@ export async function answerDecision(
 		case "rejected":
 			throw new ToolError(outcome.reason);
 		case "unregistered":
-			throw new ToolError(words.unregisteredAnswerer);
+			throw new ToolError(words.unregisteredAnswerer, { final: true });
 		case "closed":
 			throw new ToolError(
 				words.alreadyDecidedAs(recordedAs(outcome.decision, locale)),
+				{ final: true },
 			);
 		case "resumed": {
 			const recorded = recordedAs(outcome.decision, locale);

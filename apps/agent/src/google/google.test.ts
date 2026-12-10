@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToolError } from "../conversation/errors";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import { connectGoogleTool } from "../conversation/tools/connect-google";
 import { fakeD1 } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
@@ -773,7 +774,9 @@ describe("connect_google", () => {
 		const tool = connectGoogleTool({ origin: ORIGIN });
 		const failure = tool.run({}, context(alice));
 		await expect(failure).rejects.toThrow(ToolError);
-		await expect(failure).rejects.toThrow("まだ設定されていません");
+		await expect(postedRejection(failure)).resolves.toMatch(
+			"まだ設定されていません",
+		);
 	});
 
 	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {

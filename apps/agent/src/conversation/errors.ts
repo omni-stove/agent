@@ -5,6 +5,7 @@ import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
 import { QuestionError } from "../questions/errors";
 import { ReferenceReadError } from "../references/types";
+import type { Refusal } from "../users/access";
 import { conversationWords } from "./conversation-messages";
 
 /**
@@ -24,6 +25,17 @@ export class ToolError extends Error {
 		super(message, options);
 		this.final = options?.final === true;
 	}
+}
+
+/**
+ * Builds the {@link ToolError} a tool throws for an operation's {@link Refusal}: `final` unless the refusal is of
+ * how the input is written, which the model can fix by calling again.
+ *
+ * @example
+ *   if (!outcome.ok) throw refusalError(outcome);
+ */
+export function refusalError(refusal: Refusal): ToolError {
+	return new ToolError(refusal.reason, { final: refusal.input !== true });
 }
 
 /**

@@ -74,7 +74,7 @@ export function fetchReferenceTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const snapshot =
 				file === undefined

@@ -4,7 +4,7 @@ import type { ChatChannel } from "../../channels/resolver";
 import type { ChannelBindingStore } from "../../channels/store";
 import type { ConversationTool, RepoName, UserRegistry } from "../../types";
 import type { AdminCheck } from "../../users/admins";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** The input of `link_channel`, as the model sends it. */
 export interface LinkChannelInput {
@@ -58,7 +58,7 @@ export function linkChannelTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: channelWords(context.locale).bound(outcome),

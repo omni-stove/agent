@@ -28,6 +28,7 @@ import type {
 	ToolContext,
 } from "../../types";
 import { ToolError } from "../errors";
+import { postedReason } from "../posted-error.test-helper";
 import {
 	type ChangeRequestToolDeps,
 	changeRequestTool,
@@ -88,6 +89,20 @@ function stuckDecision(): DecisionRecord {
 	};
 }
 
+/** The stuck PR's decision as answered already, with 「手元で引き取る」. */
+function decidedDecision(): DecisionRecord {
+	return {
+		...stuckDecision(),
+		answer: {
+			optionId: "take_over",
+			text: null,
+			decidedBy: alice,
+			delegated: false,
+			decidedAt: 0,
+		},
+	};
+}
+
 /**
  * The tool over a thread whose request (in `status`) has parent #42; the filed request has child #50 with
  * `labels`, closed by PR #60 when `pullOpen`.
@@ -99,6 +114,8 @@ function setup(
 		pullOpen?: boolean;
 		stuck?: boolean;
 		active?: RunRecord[];
+		/** What answering the stuck PR's decision comes to, when it is not recorded. */
+		answered?: "unregistered" | "closed";
 	} = {},
 ) {
 	const run = threadDatabase();
@@ -165,6 +182,12 @@ function setup(
 					answer: request.answer,
 				});
 				const decision = stuckDecision();
+				if (input.answered === "unregistered") {
+					return { kind: "unregistered" };
+				}
+				if (input.answered === "closed") {
+					return { kind: "closed", decision: decidedDecision() };
+				}
 				return {
 					kind: "resumed",
 					decision: {
@@ -202,13 +225,14 @@ function setup(
 	return { ...fake, tool, context, writes, answers, events: metrics.events };
 }
 
-async function refusal(promise: Promise<unknown>): Promise<string> {
+/** Awaits a refused call and returns its reason as posted to the thread as is; `null` if it goes to the model. */
+async function refusal(promise: Promise<unknown>): Promise<string | null> {
 	const error = await promise.then(
 		() => null,
 		(e: unknown) => e,
 	);
 	expect(error).toBeInstanceOf(ToolError);
-	return (error as ToolError).message;
+	return postedReason(error);
 }
 
 describe("change_request", () => {
@@ -224,12 +248,45 @@ describe("change_request", () => {
 		});
 	});
 
-	it("登録されていない人は断り、GitHub を読まない", async () => {
+	it("登録されていない人は断り、GitHub を読まず、理由をそのまま投稿する", async () => {
 		const { tool, context, calls } = setup();
-		await refusal(
-			tool.run({ target: "#50", instruction: "直す" }, context(mallory)),
-		);
+		expect(
+			await refusal(
+				tool.run({ target: "#50", instruction: "直す" }, context(mallory)),
+			),
+		).toMatch(/GitHub との連携が要ります/);
 		expect(calls).toEqual([]);
+	});
+
+	it("登録されていない人の stuck-pr の判断への回答は、理由をそのまま投稿する", async () => {
+		const { tool, context } = setup({
+			pullOpen: true,
+			stuck: true,
+			answered: "unregistered",
+		});
+		expect(
+			await refusal(tool.run({ target: "#60", instruction: null }, context())),
+		).toBe(decisionWords("ja").unregisteredAnswerer);
+	});
+
+	it("もう答えられた stuck-pr の判断は、その答えをそのまま投稿して断る", async () => {
+		const { tool, context } = setup({
+			pullOpen: true,
+			stuck: true,
+			answered: "closed",
+		});
+		expect(
+			await refusal(tool.run({ target: "#60", instruction: null }, context())),
+		).toBe(decisionWords("ja").alreadyDecidedAs("手元で引き取る"));
+	});
+
+	it("読めない対象は、理由をモデルに返す", async () => {
+		const { tool, context } = setup();
+		expect(
+			await refusal(
+				tool.run({ target: "ログイン画面", instruction: "直す" }, context()),
+			),
+		).toBeNull();
 	});
 
 	it("開いている PR がある子 Issue は、ラベルを付け直さず PR の修正を頼む", async () => {

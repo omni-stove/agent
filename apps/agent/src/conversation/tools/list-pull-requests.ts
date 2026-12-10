@@ -71,7 +71,7 @@ export function listPullRequestsTool(deps: {
 				context.locale,
 			);
 			if (!actor.ok) {
-				throw new ToolError(actor.reason);
+				throw new ToolError(actor.reason, { final: true });
 			}
 			const read = await deps.github.listOpenPullRequests({
 				repo: deps.repo,

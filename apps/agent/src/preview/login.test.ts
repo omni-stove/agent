@@ -6,6 +6,7 @@ import {
 	type ThreadPoster,
 } from "../chat/ingress";
 import { ToolError } from "../conversation/errors";
+import { postedRejection } from "../conversation/posted-error.test-helper";
 import {
 	removePreviewLoginTool,
 	setPreviewLoginTool,
@@ -113,7 +114,7 @@ describe("set_preview_login", () => {
 		["同じセレクター", { fields: ["#a", "#a"] }, /2回指定/],
 		["送信ボタンなし", { submit: " " }, /送信ボタン/],
 		["読めない repo", { repo: "not a repo" }, /repo として読めませんでした/],
-	])("%sは断る", async (_, change, reason) => {
+	])("%sは断り、理由はモデルに返す", async (_, change, reason) => {
 		const t = setup();
 		const run = setPreviewLoginTool(t.deps).run(
 			{ ...INPUT, ...change } as typeof INPUT,
@@ -121,23 +122,30 @@ describe("set_preview_login", () => {
 		);
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(reason);
+		await expect(postedRejection(run)).resolves.toBeNull();
 	});
 
-	it("管理者でない人、鍵の無いデプロイ、紐付いていないチャンネルでの repo 無しは断る", async () => {
+	it("管理者でない人と鍵の無いデプロイは、理由をそのまま投稿して断る", async () => {
 		const t = setup();
 		await expect(
-			setPreviewLoginTool(t.deps).run(INPUT, t.context(bob)),
-		).rejects.toThrow(/管理者/);
+			postedRejection(setPreviewLoginTool(t.deps).run(INPUT, t.context(bob))),
+		).resolves.toMatch(/管理者/);
 		const keyless = setup({ key: "" });
 		await expect(
-			setPreviewLoginTool(keyless.deps).run(INPUT, t.context(alice)),
-		).rejects.toThrow(/PREVIEW_LOGIN_KEY/);
-		await expect(
-			setPreviewLoginTool({ ...t.deps, repo: null }).run(
-				INPUT,
-				t.context(alice),
+			postedRejection(
+				setPreviewLoginTool(keyless.deps).run(INPUT, t.context(alice)),
 			),
-		).rejects.toThrow(/owner\/name で指定/);
+		).resolves.toMatch(/PREVIEW_LOGIN_KEY/);
+	});
+
+	it("紐付いていないチャンネルで repo を省けば断り、理由はモデルに返す", async () => {
+		const t = setup();
+		const run = setPreviewLoginTool({ ...t.deps, repo: null }).run(
+			INPUT,
+			t.context(alice),
+		);
+		await expect(run).rejects.toThrow(/owner\/name で指定/);
+		await expect(postedRejection(run)).resolves.toBeNull();
 	});
 });
 
@@ -212,8 +220,8 @@ describe("値の入力と保存", () => {
 				"Removed the preview sign-in of acme/app. Its next previews are shot signed out.",
 		});
 		await expect(
-			remove.run({ repo: "acme/app" }, t.context(alice)),
-		).rejects.toThrow(/ログイン情報がありません/);
+			postedRejection(remove.run({ repo: "acme/app" }, t.context(alice))),
+		).resolves.toMatch(/ログイン情報がありません/);
 	});
 });
 

@@ -4,7 +4,7 @@ import { unregisterUser } from "../../users/access";
 import type { AdminCheck } from "../../users/admins";
 import { userWords } from "../../users/messages";
 import { mentionedUserId } from "../../users/registry";
-import { ToolError } from "../errors";
+import { refusalError } from "../errors";
 
 /** The input of `unregister_user`, as the model sends it. */
 export interface UnregisterUserInput {
@@ -56,7 +56,7 @@ export function unregisterUserTool(deps: {
 				context.locale,
 			);
 			if (!outcome.ok) {
-				throw new ToolError(outcome.reason);
+				throw refusalError(outcome);
 			}
 			return {
 				reply: userWords(context.locale).unregistered(

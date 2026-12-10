@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../../d1.test-helper";
 import {
 	ENGLISH_THREAD_INSTRUCTION,
@@ -10,6 +10,7 @@ import {
 	alice,
 	fakeGitHubOperations,
 	fakeUsers,
+	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReferenceLedger, ReferenceReader } from "../../references/types";
@@ -19,9 +20,12 @@ import type {
 	RunWorkflow,
 	ToolContext,
 } from "../../types";
+import { NOT_REGISTERED_REASON } from "../../users/access";
+import { postedRejection } from "../posted-error.test-helper";
 import { D1ThreadDirectory, type RequestDirectory } from "../thread-directory";
 import { proposePlanTool, RELATED_NEXT } from "./propose-plan";
 import { findRelatedRequests, RELATED_WINDOW_MS } from "./related-requests";
+import { requestWords } from "./request-messages";
 
 const REPO = "omni-stove/agent" as const;
 const THIS_THREAD = "slack:C1:9.0";
@@ -377,9 +381,40 @@ describe("propose_plan と似た依頼", () => {
 		const { tool, context, store, created } = setup({ related: [10] });
 		store.openRequest({ repo: REPO, delegateAll: false, requestedBy: alice });
 		await expect(
-			tool.run({ title: "通知を減らす", delegate_all: false }, context),
-		).rejects.toThrow("このスレッドの依頼はまだ計画中か回答待ちです");
+			postedRejection(
+				tool.run({ title: "通知を減らす", delegate_all: false }, context),
+			),
+		).resolves.toMatch(/^このスレッドの依頼はまだ計画中か回答待ちです/);
 		expect(created()).toEqual([]);
+	});
+
+	it("確かめた後に別の依頼が開かれていたら、計画中の理由をそのまま投稿する", async () => {
+		const { tool, context, store, created } = setup({ related: [] });
+		store.openRequest({ repo: REPO, delegateAll: false, requestedBy: alice });
+		store.latestRequest = () => null;
+		const input = {
+			title: "通知を減らす",
+			delegate_all: false,
+			related_checked: true,
+		};
+		await expect(postedRejection(tool.run(input, context))).resolves.toBe(
+			requestWords("ja").unfinishedRequest,
+		);
+		expect(created()).toEqual([]);
+	});
+
+	it("未登録のユーザーは、理由をそのまま投稿して断る", async () => {
+		const { tool, context, store, created } = setup({ related: [] });
+		await expect(
+			postedRejection(
+				tool.run(
+					{ title: "通知を減らす", delegate_all: false },
+					{ ...context, user: mallory },
+				),
+			),
+		).resolves.toBe(NOT_REGISTERED_REASON);
+		expect(created()).toEqual([]);
+		expect(store.latestRequest()).toBeNull();
 	});
 
 	it("related_checked なら探さずに起票し、related_issue_urls を本文に書く", async () => {
@@ -404,18 +439,20 @@ describe("propose_plan と似た依頼", () => {
 		});
 	});
 
-	it("ほかの repo の Issue は related_issue_urls に渡せない", async () => {
+	it("ほかの repo の Issue は related_issue_urls に渡せず、理由はモデルに返す", async () => {
 		const { tool, context, created } = setup({ related: [] });
-		await expect(
-			tool.run(
-				{
-					title: "通知を減らす",
-					delegate_all: false,
-					related_issue_urls: ["https://github.com/omni-stove/other/issues/1"],
-				},
-				context,
-			),
-		).rejects.toThrow("omni-stove/agent の Issue の URL だけです");
+		const run = tool.run(
+			{
+				title: "通知を減らす",
+				delegate_all: false,
+				related_issue_urls: ["https://github.com/omni-stove/other/issues/1"],
+			},
+			context,
+		);
+		await expect(run).rejects.toThrow(
+			"omni-stove/agent の Issue の URL だけです",
+		);
+		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(created()).toEqual([]);
 	});
 
@@ -486,56 +523,83 @@ describe("propose_plan と似た依頼", () => {
 			expect(store.latestRequest()?.status).toBe("filed");
 		});
 
-		it("続きにする依頼に終わっていない作業があれば断り、何も起票しない", async () => {
+		it("続きにする依頼に終わっていない作業があれば断り、何も起票せず、理由をそのまま投稿する", async () => {
 			const { tool, context, store, created } = setup({
 				related: [],
 				prepare: filedWithChild("open"),
 			});
 			await expect(
-				tool.run(
-					{
-						title: "出来高の乖離を知らせる",
-						delegate_all: false,
-						related_checked: true,
-						related_issue_urls: [url],
-						follow_up: true,
-					},
-					context,
+				postedRejection(
+					tool.run(
+						{
+							title: "出来高の乖離を知らせる",
+							delegate_all: false,
+							related_checked: true,
+							related_issue_urls: [url],
+							follow_up: true,
+						},
+						context,
+					),
 				),
-			).rejects.toThrow("まだ終わっていない作業があります");
+			).resolves.toBe(requestWords("ja").followedUnsettled(url));
 			expect(created()).toEqual([]);
 			expect(store.latestRequest()).toBeNull();
 		});
 
-		it("続きにする依頼が無いか、資料があれば断る", async () => {
+		it("続きにする依頼の状態を読めなければ断り、何も起票せず、理由をそのまま投稿する", async () => {
+			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+			const { tool, context, store, created } = setup({ related: [] });
+			await expect(
+				postedRejection(
+					tool.run(
+						{
+							title: "出来高の乖離を知らせる",
+							delegate_all: false,
+							related_checked: true,
+							related_issue_urls: [url],
+							follow_up: true,
+						},
+						context,
+					),
+				),
+			).resolves.toBe(requestWords("ja").followedUnreadable(url));
+			expect(created()).toEqual([]);
+			expect(store.latestRequest()).toBeNull();
+			expect(logged).toHaveBeenCalled();
+			logged.mockRestore();
+		});
+
+		it("続きにする依頼が無いか、資料があれば断り、理由はモデルに返す", async () => {
 			const { tool, context, created } = setup({
 				related: [],
 				prepare: filedWithChild("closed"),
 			});
-			await expect(
-				tool.run(
-					{
-						title: "出来高の乖離を知らせる",
-						delegate_all: false,
-						related_checked: true,
-						follow_up: true,
-					},
-					context,
-				),
-			).rejects.toThrow("既存の依頼の続きだけです");
-			await expect(
-				tool.run(
-					{
-						title: "出来高の乖離を知らせる",
-						delegate_all: false,
-						related_checked: true,
-						related_issue_urls: [url],
-						reference_urls: ["https://example.notion.site/page"],
-						follow_up: true,
-					},
-					context,
-				),
-			).rejects.toThrow("資料つきの依頼は planner を通します");
+			const noRelated = tool.run(
+				{
+					title: "出来高の乖離を知らせる",
+					delegate_all: false,
+					related_checked: true,
+					follow_up: true,
+				},
+				context,
+			);
+			await expect(noRelated).rejects.toThrow("既存の依頼の続きだけです");
+			await expect(postedRejection(noRelated)).resolves.toBeNull();
+			const withMaterials = tool.run(
+				{
+					title: "出来高の乖離を知らせる",
+					delegate_all: false,
+					related_checked: true,
+					related_issue_urls: [url],
+					reference_urls: ["https://example.notion.site/page"],
+					follow_up: true,
+				},
+				context,
+			);
+			await expect(withMaterials).rejects.toThrow(
+				"資料つきの依頼は planner を通します",
+			);
+			await expect(postedRejection(withMaterials)).resolves.toBeNull();
 			expect(created()).toEqual([]);
 		});
 

@@ -176,7 +176,7 @@ async function replanUnfiled(
 		status === "waiting" &&
 		!deps.store.transition(request.id, "waiting", "planning")
 	) {
-		throw new ToolError(words.changedMeanwhile);
+		throw new ToolError(words.changedMeanwhile, { final: true });
 	}
 	const steps = new Steps(target.locale);
 	try {
@@ -208,7 +208,7 @@ async function replanFiled(
 	const { request, repo, issue } = target;
 	const words = requestWords(target.locale);
 	if (!deps.store.transition(request.id, "filed", "planning")) {
-		throw new ToolError(words.changedMeanwhile);
+		throw new ToolError(words.changedMeanwhile, { final: true });
 	}
 	const steps = new Steps(target.locale);
 	const restore = () => deps.store.transition(request.id, "planning", "filed");
@@ -228,7 +228,7 @@ async function replanFiled(
 	const refusal = filedRefusal(words, parent, children, repo);
 	if (refusal !== null) {
 		restore();
-		throw new ToolError(refusal);
+		throw new ToolError(refusal, { final: true });
 	}
 	const detached: string[] = [];
 	try {
