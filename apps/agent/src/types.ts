@@ -218,6 +218,17 @@ export interface GitHubOperations {
 	}): Promise<WorkflowRunState>;
 	/** Returns whether an issue is open or closed, why it was closed, its labels and its body. */
 	getIssue(input: { repo: RepoName; issue: number }): Promise<IssueState>;
+	/**
+	 * Tells whether `number` of `repo` is an issue or a pull request, which share one sequence of numbers, so that
+	 * a number the user gives without saying which can be taken as the right one. A transferred issue is told by
+	 * its new place, as GitHub follows the redirect.
+	 *
+	 * @throws {GitHubError} With status 404 when neither exists.
+	 */
+	issueOrPullRequest(input: {
+		repo: RepoName;
+		number: number;
+	}): Promise<"issue" | "pull_request">;
 	/** Replaces an issue's body with `body`, leaving its title, state and labels as they are. */
 	updateIssueBody(input: {
 		repo: RepoName;

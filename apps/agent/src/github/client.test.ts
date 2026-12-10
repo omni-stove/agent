@@ -631,6 +631,47 @@ describe("GitHubClient", () => {
 		});
 	});
 
+	describe("issueOrPullRequest", () => {
+		it("issues の答えに pull_request があれば PR、なければ Issue とする", async () => {
+			const { github, client, apiRequests } = setup({
+				"GET /repos/acme/app/issues/5": {
+					status: 200,
+					body: {
+						number: 5,
+						state: "open",
+						pull_request: {
+							url: `${API_URL}/repos/acme/app/pulls/5`,
+						},
+					},
+				},
+			});
+			github.issues.set("acme/app#3", {
+				state: "open",
+				state_reason: null,
+				labels: [],
+			});
+			await expect(
+				client.issueOrPullRequest({ repo: "acme/app", number: 5 }),
+			).resolves.toBe("pull_request");
+			await expect(
+				client.issueOrPullRequest({ repo: "acme/app", number: 3 }),
+			).resolves.toBe("issue");
+			expect(apiRequests()).toEqual([
+				{ method: "GET", path: "/repos/acme/app/issues/5" },
+				{ method: "GET", path: "/repos/acme/app/issues/3" },
+			]);
+		});
+
+		it("どちらも無ければ理由つきで失敗する", async () => {
+			const { client } = setup({});
+			const error = await caught(
+				client.issueOrPullRequest({ repo: "acme/app", number: 99 }),
+			);
+			expect(error.status).toBe(404);
+			expect(error.reason).toMatch(/^#99 の状態の取得に失敗しました: /);
+		});
+	});
+
 	describe("closeIssue", () => {
 		it("既定では完了として閉じる", async () => {
 			const { github, client, apiRequests } = setup({});

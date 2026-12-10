@@ -337,6 +337,23 @@ export class GitHubClient implements GitHubOperations {
 		};
 	}
 
+	async issueOrPullRequest(input: {
+		repo: RepoName;
+		number: number;
+	}): Promise<"issue" | "pull_request"> {
+		// The issues endpoint answers for pull requests too, marking them with `pull_request`; the pulls endpoint
+		// would answer 404 for an issue, which could not be told from a number that does not exist.
+		const response = await this.#send(input.repo, {
+			operation: (words) => words.readIssue(input.number),
+			method: "GET",
+			path: `/repos/${repoPath(input.repo)}/issues/${input.number}`,
+		});
+		const issue = (await response.json()) as { pull_request?: unknown };
+		return issue.pull_request === undefined || issue.pull_request === null
+			? "issue"
+			: "pull_request";
+	}
+
 	async updateIssueBody(input: {
 		repo: RepoName;
 		issue: number;
