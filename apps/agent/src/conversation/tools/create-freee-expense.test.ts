@@ -386,7 +386,7 @@ describe("create_freee_expense", () => {
 		await expect(env.tool.run(input(), en())).rejects.toThrow(
 			new ToolError(
 				"freee didn't accept the details (発生日が不正です). Check the date, amount and expense category (The receipt is already in freee's file box. Trying again uploads the same receipt once more)",
-					{ final: true },
+				{ final: true },
 			),
 		);
 	});
