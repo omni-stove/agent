@@ -6,11 +6,28 @@ import {
 	googleCredentialsFor,
 } from "./credentials";
 
-/** Calendar's `events` collection of the linked account's primary calendar; `delete` is `/{eventId}` under it. */
-export const GOOGLE_PRIMARY_EVENTS_URL =
-	"https://www.googleapis.com/calendar/v3/calendars/primary/events";
+/** The id that names a Google account's own calendar; the default of every `calendarId` here. */
+export const PRIMARY_CALENDAR_ID = "primary";
 
-/** The narrowest OAuth scope that lets `events.insert` and `events.delete` write the primary calendar. */
+const GOOGLE_CALENDARS_URL = "https://www.googleapis.com/calendar/v3/calendars";
+
+/**
+ * Returns the URL of Calendar's `events` collection of the calendar `calendarId`, under which an event is
+ * `/{eventId}`.
+ *
+ * @throws {RangeError} When `calendarId` is empty.
+ */
+export function calendarEventsUrl(calendarId: string): string {
+	if (calendarId === "") {
+		throw new RangeError("the calendar id is empty");
+	}
+	return `${GOOGLE_CALENDARS_URL}/${encodeURIComponent(calendarId)}/events`;
+}
+
+/** Calendar's `events` collection of the linked account's primary calendar. */
+export const GOOGLE_PRIMARY_EVENTS_URL = calendarEventsUrl(PRIMARY_CALENDAR_ID);
+
+/** The narrowest OAuth scope that lets `events.insert` and `events.delete` write the user's calendars. */
 export const CALENDAR_EVENTS_SCOPE =
 	"https://www.googleapis.com/auth/calendar.events";
 
@@ -20,7 +37,7 @@ const EVENTS_SCOPES = new Set([
 	"https://www.googleapis.com/auth/calendar",
 ]);
 
-/** An event to add to the primary calendar. */
+/** An event to add to a calendar. */
 export interface NewCalendarEvent {
 	/** The event's title (`summary`). */
 	title: string;
@@ -41,7 +58,7 @@ export interface NewCalendarEvent {
 	meet?: boolean;
 }
 
-/** An event added to the primary calendar. */
+/** An event added to a calendar. */
 export interface AddedCalendarEvent {
 	/** Calendar's event id, for {@link GoogleCalendarEvents.deleteEvent}. */
 	id: string;
@@ -73,7 +90,8 @@ interface InsertedEvent {
 }
 
 /**
- * Adds events to and deletes them from the primary calendar of the Google account a user linked, with
+ * Adds events to and deletes them from a calendar (the primary one unless another is named) of the Google account
+ * a user linked, with
  * Calendar's `events.insert` and `events.delete`. Invitations are sent only to the attendees an added event names
  * ({@link NewCalendarEvent.attendees}); deleting sends no update.
  *
@@ -91,16 +109,18 @@ export class GoogleCalendarEvents {
 	}
 
 	/**
-	 * Adds `event` to `user`'s primary calendar, at the instants given (shown in the calendar's own time zone). With
+	 * Adds `event` to `user`'s calendar `calendarId`, at the instants given (shown in the calendar's own time zone). With
 	 * {@link NewCalendarEvent.meet}, Google is also asked (`conferenceDataVersion=1`) to attach a new Google Meet
 	 * conference, whose link is returned as `meetUrl`.
 	 *
 	 * Not idempotent: calling it again after a failure that happened once Google had stored the event (e.g. the
 	 * connection dropped before the answer) adds a second event.
 	 *
+	 * @param calendarId The calendar's id; defaults to {@link PRIMARY_CALENDAR_ID}.
 	 * @returns The added event, or `null` when `user` has not linked a Google account, or the link lacks a scope
 	 *   that writes events (also when Google says so though the stored scopes include one).
-	 * @throws {RangeError} When `start` or `end` is not a finite time or `start` is not before `end`.
+	 * @throws {RangeError} When `start` or `end` is not a finite time or `start` is not before `end`, or
+	 *   `calendarId` is empty.
 	 * @throws {GoogleCalendarEventsError} When the link or its access token cannot be read, the Calendar API
 	 *   cannot be reached, refuses for another reason, or answers something that cannot be read; the original
 	 *   error, if any, is its `cause`.
@@ -108,6 +128,7 @@ export class GoogleCalendarEvents {
 	async addEvent(
 		user: ChatUser,
 		event: NewCalendarEvent,
+		calendarId: string = PRIMARY_CALENDAR_ID,
 	): Promise<AddedCalendarEvent | null> {
 		if (
 			!Number.isFinite(event.start) ||
@@ -118,6 +139,7 @@ export class GoogleCalendarEvents {
 				`not an event's time range: ${event.start} – ${event.end}`,
 			);
 		}
+		const collection = calendarEventsUrl(calendarId);
 		const token = await this.#token(user);
 		if (token === null) {
 			return null;
@@ -137,7 +159,7 @@ export class GoogleCalendarEvents {
 		if (attendees.length > 0) {
 			body.attendees = attendees.map((email) => ({ email }));
 		}
-		const url = new URL(GOOGLE_PRIMARY_EVENTS_URL);
+		const url = new URL(collection);
 		url.searchParams.set("sendUpdates", attendees.length > 0 ? "all" : "none");
 		if (event.meet === true) {
 			body.conferenceData = {
@@ -185,24 +207,28 @@ export class GoogleCalendarEvents {
 	}
 
 	/**
-	 * Deletes the event `eventId` from `user`'s primary calendar.
+	 * Deletes the event `eventId` from `user`'s calendar `calendarId`.
 	 *
+	 * @param calendarId The calendar's id; defaults to {@link PRIMARY_CALENDAR_ID}.
 	 * @returns `true` when it was deleted, `false` when it was already gone (deleted before, or never there), and
 	 *   `null` when `user` has not linked a Google account, or the link lacks a scope that writes events.
-	 * @throws {RangeError} When `eventId` is empty.
+	 * @throws {RangeError} When `eventId` or `calendarId` is empty.
 	 * @throws {GoogleCalendarEventsError} As for {@link addEvent}.
 	 */
-	async deleteEvent(user: ChatUser, eventId: string): Promise<boolean | null> {
+	async deleteEvent(
+		user: ChatUser,
+		eventId: string,
+		calendarId: string = PRIMARY_CALENDAR_ID,
+	): Promise<boolean | null> {
 		if (eventId === "") {
 			throw new RangeError("the event id to delete is empty");
 		}
+		const collection = calendarEventsUrl(calendarId);
 		const token = await this.#token(user);
 		if (token === null) {
 			return null;
 		}
-		const url = new URL(
-			`${GOOGLE_PRIMARY_EVENTS_URL}/${encodeURIComponent(eventId)}`,
-		);
+		const url = new URL(`${collection}/${encodeURIComponent(eventId)}`);
 		url.searchParams.set("sendUpdates", "none");
 		const response = await this.#call(url, token, "events.delete", {
 			method: "DELETE",

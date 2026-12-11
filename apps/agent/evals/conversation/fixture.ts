@@ -657,6 +657,9 @@ function fakeNotices(
 export const CASE_AGENDA: readonly AgendaEvent[] = [
 	{
 		id: "evt-standup",
+		calendarId: "primary",
+		organizerSelf: true,
+		attendeeCount: 0,
 		title: "定例",
 		allDay: false,
 		start: Date.parse("2026-12-02T10:00:00+09:00"),
@@ -665,6 +668,9 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 	},
 	{
 		id: "evt-interview",
+		calendarId: "primary",
+		organizerSelf: true,
+		attendeeCount: 0,
 		title: "採用面接",
 		allDay: false,
 		start: Date.parse("2026-12-02T14:00:00+09:00"),
@@ -673,6 +679,9 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 	},
 	{
 		id: "evt-review",
+		calendarId: "primary",
+		organizerSelf: true,
+		attendeeCount: 0,
 		title: "Quarterly review",
 		allDay: false,
 		start: Date.parse("2026-12-04T16:00:00+09:00"),

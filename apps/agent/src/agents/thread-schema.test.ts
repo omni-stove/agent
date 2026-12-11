@@ -47,6 +47,7 @@ const BEFORE_NOTICE_RECIPIENTS = 24;
 const BEFORE_MEETING_LINKS = 25;
 const BEFORE_HELD_REQUESTS = 26;
 const BEFORE_DROPPED_HELD = 27;
+const BEFORE_CALENDAR_CHANGES = 28;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -305,6 +306,21 @@ describe("migrateThreadSchema", () => {
 		expect(JSON.parse(String(row?.recipients))).toEqual([
 			{ platform: "slack", userId: "U1" },
 		]);
+	});
+
+	it("予定の変更と送る中身を持つ前の版のリマインダーは、文面を送るものとして残り、予定の変更の表が足される", () => {
+		migrateThreadSchema(run, BEFORE_CALENDAR_CHANGES);
+		run(
+			"INSERT INTO notices (created_by_platform, created_by_user_id, text, destination, once_at, next_at, created_at) VALUES ('slack', 'U1', '経費を出す', 'thread', 1000, 1000, 0)",
+		);
+		expect(() => run("SELECT * FROM calendar_changes")).toThrow();
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_CALENDAR_CHANGES);
+
+		expect(run("SELECT text, content FROM notices")).toEqual([
+			{ text: "経費を出す", content: "text" },
+		]);
+		expect(run("SELECT * FROM calendar_changes")).toEqual([]);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {
@@ -768,6 +784,73 @@ describe("notices", () => {
 		expect(() => run("UPDATE notices SET recipients = ?", value)).toThrow(
 			/CHECK/,
 		);
+	});
+
+	it("送る中身は文面か予定表に限る", () => {
+		insert();
+		expect(run("SELECT content FROM notices")).toEqual([{ content: "text" }]);
+		run("UPDATE notices SET content = 'agenda'");
+		expect(() => run("UPDATE notices SET content = 'tasks'")).toThrow(/CHECK/);
+	});
+});
+
+describe("calendar_changes", () => {
+	interface Change {
+		operation?: string;
+		calendarId?: string;
+		eventId?: string | null;
+		changes?: string;
+		status?: string;
+		decidedAt?: number | null;
+		cardMessageId?: string | null;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insert(change: Change = {}) {
+		return run(
+			"INSERT INTO calendar_changes (created_by_platform, created_by_user_id, operation, calendar_id, event_id, changes, status, card_message_id, created_at, decided_at) VALUES ('slack', 'U1', ?, ?, ?, ?, ?, ?, 0, ?)",
+			change.operation ?? "update",
+			change.calendarId ?? "primary",
+			change.eventId === undefined ? "evt1" : change.eventId,
+			change.changes ?? JSON.stringify({ title: "定例" }),
+			change.status ?? "pending",
+			change.cardMessageId ?? null,
+			change.decidedAt ?? null,
+		);
+	}
+
+	it.each<[string, Change]>([
+		["変更の提案中", {}],
+		["まだ作っていない予定の作成", { operation: "create", eventId: null }],
+		["作った予定の作成", { operation: "create", status: "done", decidedAt: 5 }],
+		[
+			"削除の取り消し",
+			{ operation: "delete", status: "cancelled", decidedAt: 5 },
+		],
+		["出欠の失敗", { operation: "respond", status: "failed", decidedAt: 5 }],
+		["カードのある提案", { cardMessageId: "1700000000.000100" }],
+	])("%s を持てる", (_, change) => {
+		insert(change);
+		expect(run("SELECT count(*) AS n FROM calendar_changes")).toEqual([
+			{ n: 1 },
+		]);
+	});
+
+	it.each<[string, Change]>([
+		["知らない操作", { operation: "move" }],
+		["予定の無い変更", { eventId: null }],
+		["空の予定 ID", { eventId: "" }],
+		["空のカレンダー", { calendarId: "" }],
+		["オブジェクトでない変更内容", { changes: "[]" }],
+		["知らない状態", { status: "approved", decidedAt: 5 }],
+		["決めた時刻のある提案中", { decidedAt: 5 }],
+		["決めた時刻の無い完了", { status: "done" }],
+		["空のカード", { cardMessageId: "" }],
+	])("%s は拒む", (_, change) => {
+		expect(() => insert(change)).toThrow(/CHECK/);
 	});
 });
 

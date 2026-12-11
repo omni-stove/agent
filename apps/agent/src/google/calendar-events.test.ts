@@ -137,6 +137,22 @@ describe("GoogleCalendarEvents.addEvent", () => {
 		});
 	});
 
+	it("カレンダーを指せば、そのカレンダーに入れる", async () => {
+		const { events, calls } = fakeCalendar(() => inserted);
+		await events.addEvent(alice, EVENT, "team@group.calendar.google.com");
+		expect(`${calls[0]?.url.origin}${calls[0]?.url.pathname}`).toBe(
+			"https://www.googleapis.com/calendar/v3/calendars/team%40group.calendar.google.com/events",
+		);
+	});
+
+	it("空のカレンダーは RangeError で、Google を呼ばない", async () => {
+		const { events, calls } = fakeCalendar(() => inserted);
+		await expect(events.addEvent(alice, EVENT, "")).rejects.toBeInstanceOf(
+			RangeError,
+		);
+		expect(calls).toEqual([]);
+	});
+
 	it("場所と説明が無ければ送らない", async () => {
 		const { events, calls } = fakeCalendar(() => ({ id: "evt0123" }));
 		await expect(
@@ -386,15 +402,33 @@ describe("GoogleCalendarEvents.deleteEvent", () => {
 		await expect(events.deleteEvent(alice, "evt0123")).resolves.toBeNull();
 	});
 
-	it("空の id は RangeError で、Google を呼ばない", async () => {
+	it("カレンダーを指せば、そのカレンダーから消す", async () => {
 		const { events, calls } = fakeCalendar(
 			() => new Response(null, { status: 204 }),
 		);
-		await expect(events.deleteEvent(alice, "")).rejects.toBeInstanceOf(
-			RangeError,
+		await expect(
+			events.deleteEvent(alice, "evt0123", "team@group.calendar.google.com"),
+		).resolves.toBe(true);
+		expect(calls[0]?.url.pathname).toBe(
+			"/calendar/v3/calendars/team%40group.calendar.google.com/events/evt0123",
 		);
-		expect(calls).toEqual([]);
 	});
+
+	it.each([
+		["空の id", "", "primary"],
+		["空のカレンダー", "evt0123", ""],
+	])(
+		"%s は RangeError で、Google を呼ばない",
+		async (_, eventId, calendarId) => {
+			const { events, calls } = fakeCalendar(
+				() => new Response(null, { status: 204 }),
+			);
+			await expect(
+				events.deleteEvent(alice, eventId, calendarId),
+			).rejects.toBeInstanceOf(RangeError);
+			expect(calls).toEqual([]);
+		},
+	);
 
 	it.each(failures)("%s は GoogleCalendarEventsError", async (_, answer) => {
 		const { events } = fakeCalendar(answer);

@@ -1,7 +1,7 @@
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
 import type { CalendarLinks } from "./calendar";
-import { GOOGLE_PRIMARY_EVENTS_URL } from "./calendar-events";
+import { calendarEventsUrl, PRIMARY_CALENDAR_ID } from "./calendar-events";
 import {
 	type GoogleCredentialsDeps,
 	googleCredentialsFor,
@@ -21,12 +21,41 @@ const MAX_PAGE_SIZE = 250;
 // Bounds the calls one read makes, whatever `limit` is given.
 const MAX_PAGES = 10;
 
+/** A user's answer to an invitation, as Calendar's `attendees[].responseStatus` gives it. */
+export type AttendeeResponse =
+	| "accepted"
+	| "declined"
+	| "tentative"
+	| "needsAction";
+
+const RESPONSES: ReadonlySet<unknown> = new Set<AttendeeResponse>([
+	"accepted",
+	"declined",
+	"tentative",
+	"needsAction",
+]);
+
+function isAttendeeResponse(value: unknown): value is AttendeeResponse {
+	return RESPONSES.has(value);
+}
+
 /** What an event of the primary calendar has besides its times, as {@link GoogleCalendarAgenda} reads it. */
 interface AgendaEventBase {
 	/** Calendar's event id; one per occurrence of a recurring event. */
 	id: string;
+	/** The id of the calendar the event was read from, which, with `id`, names it to change it. */
+	calendarId: string;
 	/** The event's title (`summary`); empty when it has none. */
 	title: string;
+	/** Whether the user is the event's organizer, who alone may change it for everyone. */
+	organizerSelf: boolean;
+	/**
+	 * The user's answer to the event's invitation; absent when the event is not an invitation to them (they organize
+	 * it, or are not among its attendees).
+	 */
+	myResponse?: AttendeeResponse;
+	/** The number of the event's guests as Google lists them, the user among them; 0 for an event without guests. */
+	attendeeCount: number;
 	location?: string;
 	/** The Google Meet link, when the event has one. */
 	meetLink?: string;
@@ -83,6 +112,8 @@ interface EventsListResponse {
 		};
 		start?: EventTime;
 		end?: EventTime;
+		organizer?: { self?: boolean };
+		attendees?: { self?: boolean; responseStatus?: string }[];
 	}[];
 	nextPageToken?: string;
 }
@@ -191,7 +222,7 @@ export class GoogleCalendarAgenda {
 		range: { from: number; to: number },
 		options: { size: number; pageToken: string | undefined },
 	): Promise<EventsListResponse | null> {
-		const url = new URL(GOOGLE_PRIMARY_EVENTS_URL);
+		const url = new URL(calendarEventsUrl(PRIMARY_CALENDAR_ID));
 		url.searchParams.set("timeMin", new Date(range.from).toISOString());
 		url.searchParams.set("timeMax", new Date(range.to).toISOString());
 		url.searchParams.set("singleEvents", "true");
@@ -258,10 +289,20 @@ function readEvent(
 	) {
 		return null;
 	}
+	const organizerSelf = item.organizer?.self === true;
+	const attendees = Array.isArray(item.attendees) ? item.attendees : [];
 	const base: AgendaEventBase = {
 		id: item.id,
+		calendarId: PRIMARY_CALENDAR_ID,
 		title: typeof item.summary === "string" ? item.summary : "",
+		organizerSelf,
+		attendeeCount: attendees.length,
 	};
+	const me = attendees.find((attendee) => attendee?.self === true);
+	const response = me?.responseStatus;
+	if (!organizerSelf && isAttendeeResponse(response)) {
+		base.myResponse = response;
+	}
 	if (typeof item.location === "string" && item.location !== "") {
 		base.location = item.location;
 	}
