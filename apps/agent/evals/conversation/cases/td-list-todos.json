@@ -1,0 +1,15 @@
+{
+	"aspect": "tasks",
+	"note": "「ToDo を見せて」は、change_task ではなく list_tasks で Google Tasks の一覧を読む",
+	"input": {
+		"posts": ["ToDo を見せて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "list_tasks",
+				"input": {}
+			}
+		]
+	}
+}
