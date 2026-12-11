@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload, NoticePoster } from "../agents/thread-session";
 import type { ChatChannel } from "../channels/resolver";
 import type { BusyInterval } from "../google/calendar";
+import {
+	type AgendaEvent,
+	GoogleCalendarAgendaError,
+} from "../google/calendar-agenda";
+import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
 import {
 	alice,
@@ -10,12 +15,85 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { ChatUser } from "../types";
+import type { AgendaCalendar, AgendaTasks } from "./agenda";
 import { handleNotice, NOTICE_KIND, noticePayload } from "./notices";
 import { NoticeStore } from "./store";
 
 /** Unix epoch milliseconds of a JST wall-clock time. */
-function jst(year: number, month: number, day: number, hour = 0): number {
-	return Date.UTC(year, month - 1, day, hour - 9);
+function jst(
+	year: number,
+	month: number,
+	day: number,
+	hour = 0,
+	minute = 0,
+): number {
+	return Date.UTC(year, month - 1, day, hour - 9, minute);
+}
+
+/** A timed event of December 2026 between two JST times, as `listEvents` returns it. */
+function timed(
+	title: string,
+	start: number,
+	end: number,
+	extra: Partial<AgendaEvent> = {},
+): AgendaEvent {
+	return {
+		id: title,
+		calendarId: "primary",
+		title,
+		organizerSelf: true,
+		attendeeCount: 0,
+		...extra,
+		allDay: false,
+		start,
+		end,
+	} as AgendaEvent;
+}
+
+function allDayEvent(title: string, startDate: string, endDate: string) {
+	return {
+		id: title,
+		calendarId: "primary",
+		title,
+		organizerSelf: true,
+		attendeeCount: 0,
+		allDay: true,
+		startDate,
+		endDate,
+	} satisfies AgendaEvent;
+}
+
+/** A calendar that returns `events` to everyone, or `null` (no Google link) when given `null`. */
+function agendaOf(events: AgendaEvent[] | null, truncated = false) {
+	return {
+		listEvents: vi.fn(
+			async (
+				_user: ChatUser,
+				_range: { from: number; to: number },
+				_limit: number,
+			) => (events === null ? null : { events, truncated }),
+		),
+	};
+}
+
+function task(title: string, due: string, completed = false): TaskItem {
+	return { id: title, taskListId: "list", title, due, completed };
+}
+
+/** Records a morning agenda of alice's at 8:30 JST on weekdays, due at `at`. */
+function agendaNotice(store: NoticeStore, at: number) {
+	const notice = store.create({
+		createdBy: alice,
+		recipients: [alice],
+		text: "朝の予定まとめ",
+		content: "agenda",
+		destination: "thread",
+		onceAt: null,
+		rule: "30 8 * * 1-5",
+		nextAt: at,
+	});
+	store.scheduled(notice.id, at, "schedule-0");
+	return notice;
 }
 
 const channel: ChatChannel = { platform: "slack", channelId: "C1" };
@@ -47,6 +125,8 @@ function setup(
 		locale?: Locale;
 		now?: number;
 		calendar?: ReturnType<typeof calendarOf>;
+		agenda?: AgendaCalendar;
+		tasks?: AgendaTasks;
 	} = {},
 ) {
 	let now = input.now ?? jst(2026, 12, 11, 17);
@@ -72,6 +152,8 @@ function setup(
 		channel: async () => (input.bound === false ? null : channel),
 		locale: () => input.locale ?? "ja",
 		calendar: input.calendar,
+		agenda: input.agenda,
+		tasks: input.tasks,
 		now: () => now,
 	});
 	const deliver = (id: number) => handler(noticePayload(id), post);
@@ -435,5 +517,243 @@ describe("handleNotice", () => {
 
 		expect(posted).toEqual([]);
 		expect(warn).toHaveBeenCalledOnce();
+	});
+});
+
+describe("handleNotice の朝の予定まとめ", () => {
+	// Friday, December 11, 2026, 8:30 JST.
+	const FRIDAY = jst(2026, 12, 11, 8, 30);
+
+	it("その日の予定を終日のものから時間順に、Meet のリンクと重なりの印をつけて本人へのメンションつきで送る", async () => {
+		const agenda = agendaOf([
+			timed("レビュー", jst(2026, 12, 11, 13), jst(2026, 12, 11, 14)),
+			timed("1on1", jst(2026, 12, 11, 10, 30), jst(2026, 12, 11, 11, 30)),
+			timed("定例", jst(2026, 12, 11, 10), jst(2026, 12, 11, 11), {
+				meetLink: "https://meet.google.com/abc-defg-hij",
+			}),
+			allDayEvent("休暇", "2026-12-11", "2026-12-12"),
+			timed("断った会議", jst(2026, 12, 11, 15), jst(2026, 12, 11, 16), {
+				myResponse: "declined",
+			}),
+		]);
+		const { store, deliver, posted, scheduled } = setup({
+			now: FRIDAY,
+			agenda,
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(agenda.listEvents).toHaveBeenCalledWith(
+			alice,
+			{ from: jst(2026, 12, 11), to: jst(2026, 12, 12) },
+			50,
+		);
+		expect(posted).toEqual([
+			{
+				to: "thread",
+				markdown: [
+					"<@U1> 2026年12月11日(金) の予定です",
+					"- 終日 休暇",
+					"- 10:00–11:00 定例（Meet: https://meet.google.com/abc-defg-hij） ⚠️ 重なりあり",
+					"- 10:30–11:30 1on1 ⚠️ 重なりあり",
+					"- 13:00–14:00 レビュー",
+				].join("\n"),
+			},
+		]);
+		expect(scheduled).toEqual([
+			{
+				at: jst(2026, 12, 14, 8, 30),
+				payload: { kind: NOTICE_KIND, id: notice.id },
+			},
+		]);
+		expect(store.get(notice.id)).toMatchObject({
+			nextAt: jst(2026, 12, 14, 8, 30),
+			scheduleId: "schedule-1",
+		});
+	});
+
+	it("日本の休日には送らず、次の営業日の回を予約し直す", async () => {
+		// Tuesday, December 29, 2026, in the year-end break that lasts to January 3.
+		const at = jst(2026, 12, 29, 8, 30);
+		const agenda = agendaOf([]);
+		const { store, deliver, posted, scheduled } = setup({ now: at, agenda });
+		const notice = agendaNotice(store, at);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([]);
+		expect(agenda.listEvents).not.toHaveBeenCalled();
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2027, 1, 4, 8, 30),
+		]);
+		expect(store.get(notice.id)).toMatchObject({
+			nextAt: jst(2027, 1, 4, 8, 30),
+			scheduleId: "schedule-1",
+		});
+	});
+
+	it("営業日の後が休日なら、その休日を飛ばして予約する", async () => {
+		// Friday, January 8, 2027; Monday the 11th is Coming of Age Day.
+		const at = jst(2027, 1, 8, 8, 30);
+		const { store, deliver, scheduled } = setup({
+			now: at,
+			agenda: agendaOf([]),
+		});
+		const notice = agendaNotice(store, at);
+
+		await deliver(notice.id);
+
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2027, 1, 12, 8, 30),
+		]);
+	});
+
+	it("予定がない日は「今日の予定はありません」とだけ送る", async () => {
+		const { store, deliver, posted } = setup({
+			now: FRIDAY,
+			agenda: agendaOf([]),
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "<@U1> 今日の予定はありません" },
+		]);
+	});
+
+	it("Google と連携していない人には、予定の代わりに連携の案内を送り、次の回も予約する", async () => {
+		const tasks = { dueTasks: vi.fn(async () => [task("週報", "2026-12-11")]) };
+		const { store, deliver, posted, scheduled } = setup({
+			now: FRIDAY,
+			agenda: agendaOf(null),
+			tasks,
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{
+				to: "thread",
+				markdown:
+					"<@U1> 朝の予定まとめをお送りする時刻ですが、Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してください（「Google と連携して」と頼めます）",
+			},
+		]);
+		expect(tasks.dueTasks).not.toHaveBeenCalled();
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2026, 12, 14, 8, 30),
+		]);
+	});
+
+	it("tasks があれば、期限が今日以前で終わっていない ToDo を期限順に後ろへ並べる", async () => {
+		const tasks = {
+			dueTasks: vi.fn(async () => [
+				task("週報", "2026-12-11"),
+				task("来週の準備", "2026-12-14"),
+				task("済んだもの", "2026-12-01", true),
+				task("経費精算", "2026-12-10"),
+			]),
+		};
+		const { store, deliver, posted } = setup({
+			now: FRIDAY,
+			agenda: agendaOf([
+				timed("定例", jst(2026, 12, 11, 10), jst(2026, 12, 11, 11)),
+			]),
+			tasks,
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(tasks.dueTasks).toHaveBeenCalledWith(alice, "2026-12-11");
+		expect(posted.map((entry) => entry.markdown)).toEqual([
+			[
+				"<@U1> 2026年12月11日(金) の予定です",
+				"- 10:00–11:00 定例",
+				"",
+				"ToDo",
+				"- 経費精算（期限 12/10）",
+				"- 週報（期限 12/11）",
+			].join("\n"),
+		]);
+	});
+
+	it("ToDo が読めなければ予定だけを送る", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { store, deliver, posted } = setup({
+			now: FRIDAY,
+			agenda: agendaOf([]),
+			tasks: {
+				dueTasks: async () => {
+					throw new Error("Google Tasks is down");
+				},
+			},
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(posted.map((entry) => entry.markdown)).toEqual([
+			"<@U1> 今日の予定はありません",
+		]);
+	});
+
+	it("カレンダーが読めなければその旨を送り、次の回を予約する", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { store, deliver, posted, scheduled } = setup({
+			now: FRIDAY,
+			agenda: {
+				listEvents: async () => {
+					throw new GoogleCalendarAgendaError("Google is down");
+				},
+			},
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(posted.map((entry) => entry.markdown)).toEqual([
+			"<@U1> Google カレンダーの予定を読めませんでした。今日の予定は Google カレンダーで確かめてください",
+		]);
+		expect(scheduled).toHaveLength(1);
+	});
+
+	it("不在の判定では持ち越さず、その日の予定を送る", async () => {
+		const calendar = calendarOf({ U1: [allDay(11)] });
+		const { store, deliver, posted, scheduled } = setup({
+			now: FRIDAY,
+			calendar,
+			agenda: agendaOf([allDayEvent("休暇", "2026-12-11", "2026-12-12")]),
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(calendar.busyIntervals).not.toHaveBeenCalled();
+		expect(posted.map((entry) => entry.markdown)).toEqual([
+			"<@U1> 2026年12月11日(金) の予定です\n- 終日 休暇",
+		]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2026, 12, 14, 8, 30),
+		]);
+	});
+
+	it("英語のスレッドでは英語で送る", async () => {
+		const { store, deliver, posted } = setup({
+			now: FRIDAY,
+			locale: "en",
+			agenda: agendaOf([
+				timed("Standup", jst(2026, 12, 11, 9), jst(2026, 12, 11, 9, 15)),
+			]),
+		});
+		const notice = agendaNotice(store, FRIDAY);
+
+		await deliver(notice.id);
+
+		expect(posted.map((entry) => entry.markdown)).toEqual([
+			"<@U1> Your agenda for Fri, Dec 11, 2026\n- 09:00–09:15 Standup",
+		]);
 	});
 });

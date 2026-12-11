@@ -76,8 +76,9 @@ export type ChannelAccess = { repo: RepoName | null };
  *   the thread's bookings a tool may still act on, shown as `bookings`, each marked whether `author` (the user
  *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user` without its
  *   reason. `reminders` are the thread's reminders not cancelled and with a send left (`NoticeStore.active`), shown
- *   as `reminders` with when each is sent next in Japan time and whether `author` set it, so that `cancel_reminder`
- *   takes its ID from there; left out when omitted, as in a turn without the reminder tools.
+ *   as `reminders` with when each is sent next in Japan time, whether `author` set it and whether it is a morning
+ *   agenda (`kind` `daily_agenda`), so that `cancel_reminder` takes its ID from there; left out when omitted, as in
+ *   a turn without the reminder tools.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
  *   input can name one by its number. `unread` holds, per file, `null` when its content follows the turn's text
@@ -249,9 +250,14 @@ function bookingState(booking: BookingRecord, author: ChatUser) {
 }
 
 function reminderState(notice: Notice, author: ChatUser) {
+	const agenda = notice.content === "agenda";
 	return {
 		id: notice.id,
-		text: notice.text,
+		kind: agenda ? "daily_agenda" : "reminder",
+		// An agenda's stored text is only its name in the language of the turn that set it.
+		text: agenda
+			? "Morning agenda: the day's events posted on business days"
+			: notice.text,
 		next_at:
 			notice.nextAt === null
 				? null

@@ -1,9 +1,10 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The words of the reminders users ask for: the notice posted when one is due (`handleNotice`), and the replies and
- * refusals (`ToolError`) of `set_reminder`, `list_reminders` and `cancel_reminder`. `to` is passed as the recipients'
- * chat mentions joined by spaces, and times as `jstLabel` writes them.
+ * The words of the reminders users ask for: the notice or morning agenda posted when one is due (`handleNotice`), and
+ * the replies and refusals (`ToolError`) of `set_reminder`, `set_daily_agenda`, `list_reminders` and
+ * `cancel_reminder`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
+ * them.
  *
  * @example
  *   noticeWords(locale).notice(mention(user), "経費の締め");
@@ -68,6 +69,35 @@ export const noticeWords = dictionary({
 			`リマインダー #${id} を取り消せるのは、作った人と agent の管理者だけです`,
 		cancelled: (id: number, text: string) =>
 			`リマインダー #${id}「${text}」を取り消しました`,
+		agendaName: "朝の予定まとめ",
+		agendaHeading: (to: string, day: string) => `${to} ${day} の予定です`,
+		agendaNone: (to: string) => `${to} 今日の予定はありません`,
+		agendaAllDay: "終日",
+		agendaUntitled: "（タイトルなし）",
+		agendaEvent: (
+			time: string,
+			title: string,
+			meet: string | null,
+			overlaps: boolean,
+		) =>
+			`- ${time} ${title}${meet === null ? "" : `（Meet: ${meet}）`}${overlaps ? " ⚠️ 重なりあり" : ""}`,
+		agendaMore: "- ほかにも予定があります。Google カレンダーで確かめてください",
+		agendaTasks: "ToDo",
+		agendaTask: (title: string, due: string) => `- ${title}（期限 ${due}）`,
+		agendaNotLinked: (to: string) =>
+			`${to} 朝の予定まとめをお送りする時刻ですが、Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してください（「Google と連携して」と頼めます）`,
+		agendaFailed: (to: string) =>
+			`${to} Google カレンダーの予定を読めませんでした。今日の予定は Google カレンダーで確かめてください`,
+		agendaSet: (
+			id: number,
+			time: string,
+			where: string,
+			next: string,
+			replaced: readonly number[],
+		) =>
+			`朝の予定まとめ #${id}: 平日（日本の休日を除く）の ${time} に${where}でその日の予定をお知らせします。次は ${next} です${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
+		unreadableTime: (given: string) =>
+			`${given} を時刻として読めません。HH:mm（JST、例: 08:30）で渡してください`,
 	},
 	en: {
 		notice: (to, text) => `${to} Reminder: ${text}`,
@@ -113,5 +143,23 @@ export const noticeWords = dictionary({
 		notAllowed: (id) =>
 			`Only whoever set reminder #${id} and the agent's admins can cancel it`,
 		cancelled: (id, text) => `Cancelled reminder #${id} "${text}"`,
+		agendaName: "Morning agenda",
+		agendaHeading: (to, day) => `${to} Your agenda for ${day}`,
+		agendaNone: (to) => `${to} You have no events today`,
+		agendaAllDay: "All day",
+		agendaUntitled: "(No title)",
+		agendaEvent: (time, title, meet, overlaps) =>
+			`- ${time} ${title}${meet === null ? "" : ` (Meet: ${meet})`}${overlaps ? " ⚠️ overlaps" : ""}`,
+		agendaMore: "- There are more events. Check Google Calendar",
+		agendaTasks: "To-dos",
+		agendaTask: (title, due) => `- ${title} (due ${due})`,
+		agendaNotLinked: (to) =>
+			`${to} It's time for your morning agenda, but I can't read your Google Calendar. Connect Google with permission to read your calendar's events (ask me to "connect Google")`,
+		agendaFailed: (to) =>
+			`${to} Couldn't read the events of your Google Calendar. Please check today's events in Google Calendar`,
+		agendaSet: (id, time, where, next, replaced) =>
+			`Morning agenda #${id}: I'll post your day's events in ${where} at ${time} on weekdays (except Japanese holidays). The next one is ${next}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
+		unreadableTime: (given) =>
+			`${given} is not a time I can read. Pass HH:mm in JST (e.g. 08:30)`,
 	},
 });

@@ -42,6 +42,9 @@ export interface SetReminderInput {
 /** A reminder as the reminder tools return it to the model. */
 export interface ReminderSummary {
 	id: number;
+	/** `daily_agenda` for a morning agenda (`set_daily_agenda`), which posts the day's events instead of a text. */
+	kind: "reminder" | "daily_agenda";
+	/** What it reminds of; for a morning agenda, its name in the thread's language. */
 	text: string;
 	destination: NoticeDestination;
 	/** The recurring rule, or `null` for a one-time reminder. */
@@ -271,7 +274,7 @@ export function listRemindersTool(deps: {
 					...notices.map((notice) =>
 						words.listLine(
 							notice.id,
-							notice.text,
+							shownText(notice, locale),
 							nextAtLabel(notice, locale),
 							notice.rule,
 							words.where(notice.destination),
@@ -348,7 +351,10 @@ export function cancelReminderTool(deps: {
 					);
 				}
 			}
-			return { reply: words.cancelled(id, cancelled.text), id };
+			return {
+				reply: words.cancelled(id, shownText(cancelled, context.locale)),
+				id,
+			};
 		},
 	};
 }
@@ -362,7 +368,15 @@ function given(value: unknown): string | null {
 	return trimmed === "" ? null : trimmed;
 }
 
-function readDestination(value: unknown, locale: Locale): NoticeDestination {
+/**
+ * Reads the destination the model gave: left out or `thread` is the thread, `channel` the channel.
+ *
+ * @throws {ToolError} For anything else.
+ */
+export function readDestination(
+	value: unknown,
+	locale: Locale,
+): NoticeDestination {
 	if (value === undefined || value === null || value === "thread") {
 		return "thread";
 	}
@@ -425,10 +439,18 @@ function nextAtLabel(notice: Notice, locale: Locale): string {
 	return notice.nextAt === null ? "" : jstLabel(notice.nextAt, locale);
 }
 
+/** What a reminder is listed as: its text, or for a morning agenda its name in `locale` (「朝の予定まとめ」). */
+export function shownText(notice: Notice, locale: Locale): string {
+	return notice.content === "agenda"
+		? noticeWords(locale).agendaName
+		: notice.text;
+}
+
 function summary(notice: Notice, locale: Locale): ReminderSummary {
 	return {
 		id: notice.id,
-		text: notice.text,
+		kind: notice.content === "agenda" ? "daily_agenda" : "reminder",
+		text: shownText(notice, locale),
 		destination: notice.destination,
 		cron: notice.rule,
 		next_at: nextAtLabel(notice, locale),
