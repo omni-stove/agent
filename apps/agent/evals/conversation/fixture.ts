@@ -18,9 +18,11 @@ import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
 import { parentIssueBody } from "../../src/github/parent-issue";
-import type {
-	AgendaEvent,
-	GoogleCalendarAgenda,
+import {
+	type AgendaCalendar,
+	type AgendaEvent,
+	calendarNameMatches,
+	type GoogleCalendarAgenda,
 } from "../../src/google/calendar-agenda";
 import {
 	type FoundGmailMessage,
@@ -653,11 +655,24 @@ function fakeNotices(
 	};
 }
 
+/** alice's own calendar, the only one she shows in Google Calendar. */
+const CASE_CALENDAR: AgendaCalendar = {
+	id: "primary",
+	name: "alice@example.com",
+	accessRole: "owner",
+};
+
+const onCaseCalendar = {
+	calendarId: CASE_CALENDAR.id,
+	calendarName: CASE_CALENDAR.name,
+	calendarAccessRole: CASE_CALENDAR.accessRole,
+};
+
 /** The events of alice's own calendar, on the days after the cases' today (Tuesday 2026-12-01). */
 export const CASE_AGENDA: readonly AgendaEvent[] = [
 	{
 		id: "evt-standup",
-		calendarId: "primary",
+		...onCaseCalendar,
 		organizerSelf: true,
 		attendeeCount: 0,
 		title: "定例",
@@ -668,7 +683,7 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 	},
 	{
 		id: "evt-interview",
-		calendarId: "primary",
+		...onCaseCalendar,
 		organizerSelf: true,
 		attendeeCount: 0,
 		title: "採用面接",
@@ -679,7 +694,7 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 	},
 	{
 		id: "evt-review",
-		calendarId: "primary",
+		...onCaseCalendar,
 		organizerSelf: true,
 		attendeeCount: 0,
 		title: "Quarterly review",
@@ -694,15 +709,23 @@ function fakeAgenda(
 	effects: FakeEffect[],
 ): Pick<GoogleCalendarAgenda, "listEvents"> {
 	return {
-		async listEvents(_user, range, limit) {
+		async listEvents(_user, range, limit, options = {}) {
 			effects.push({ target: "calendar", call: "listEvents", input: range });
+			const shown =
+				options.calendar === undefined ||
+				calendarNameMatches(CASE_CALENDAR.name, options.calendar);
 			const events = CASE_AGENDA.filter(
 				(event) =>
-					!event.allDay && event.start < range.to && event.end > range.from,
+					shown &&
+					!event.allDay &&
+					event.start < range.to &&
+					event.end > range.from,
 			);
 			return {
 				events: events.slice(0, limit),
 				truncated: events.length > limit,
+				calendars: [CASE_CALENDAR],
+				primaryOnly: false,
 			};
 		},
 	};

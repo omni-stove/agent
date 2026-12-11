@@ -3759,6 +3759,8 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 						{
 							id: "evt-1",
 							calendarId: "primary",
+							calendarName: "alice@example.com",
+							calendarAccessRole: "owner" as const,
 							title: "定例",
 							organizerSelf: false,
 							myResponse: "accepted" as const,
@@ -3769,6 +3771,14 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 						},
 					],
 					truncated: false,
+					calendars: [
+						{
+							id: "primary",
+							name: "alice@example.com",
+							accessRole: "owner" as const,
+						},
+					],
+					primaryOnly: false,
 				};
 			},
 		};

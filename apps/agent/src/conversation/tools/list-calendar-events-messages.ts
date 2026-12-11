@@ -1,8 +1,8 @@
 import { dictionary } from "../../i18n/locale";
 
 /**
- * The words `list_calendar_events` shows: the reasons a read is refused or failed (`ToolError`), and the title of
- * an event that has none.
+ * The words `list_calendar_events` shows: the reasons a read is refused or failed (`ToolError`), the title of an
+ * event that has none, and the note asking to link Google again when only the primary calendar could be read.
  *
  * @example
  *   listCalendarEventsWords(locale).rangeTooLong(31);
@@ -20,6 +20,16 @@ export const listCalendarEventsWords = dictionary({
 		failed:
 			"Google カレンダーの予定を読めませんでした。少し待ってからもう一度頼んでください",
 		untitled: "（タイトルなし）",
+		calendarInvalid: (value: string) =>
+			`カレンダーは名前の一部を文字列で指定してください: ${value}`,
+		calendarNotFound: (query: string, names: readonly string[]) =>
+			names.length === 0
+				? `「${query}」という名前のカレンダーはありません。読めるカレンダーがありません`
+				: `「${query}」という名前のカレンダーはありません。読めるカレンダー: ${names.join("、")}`,
+		calendarPrimaryOnly: (query: string) =>
+			`「${query}」という名前のカレンダーを読めません。いまはメインのカレンダーしか読めないので、共有カレンダーなどほかのカレンダーも読むには、Google との連携をやり直してから、もう一度頼んでください`,
+		primaryOnly:
+			"メインのカレンダーの予定だけを読みました。共有カレンダーなどほかのカレンダーの予定も読むには、Google との連携をやり直してください",
 	},
 	en: {
 		dateInvalid: (value) => `Give the date as YYYY-MM-DD: ${value}`,
@@ -32,5 +42,15 @@ export const listCalendarEventsWords = dictionary({
 		failed:
 			"Couldn't read the events of your Google Calendar. Please ask again in a moment",
 		untitled: "(No title)",
+		calendarInvalid: (value) =>
+			`Give the calendar as part of its name: ${value}`,
+		calendarNotFound: (query, names) =>
+			names.length === 0
+				? `There is no calendar named "${query}". No calendar can be read`
+				: `There is no calendar named "${query}". The calendars that can be read: ${names.join(", ")}`,
+		calendarPrimaryOnly: (query) =>
+			`Can't read a calendar named "${query}". Only your main calendar can be read for now; to read your other calendars too, such as shared ones, connect Google again, then ask again`,
+		primaryOnly:
+			"Only the events of your main calendar were read. To read the events of your other calendars too, such as shared ones, connect Google again",
 	},
 });
