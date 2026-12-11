@@ -5,14 +5,21 @@ import { parsePlatform } from "../users/registry";
 /** Where a notice is posted: the thread it was asked in, or the top level of that thread's bound channel. */
 export type NoticeDestination = "thread" | "channel";
 
+/**
+ * What a notice sends: `text`, the text the user asked to be reminded of; `agenda`, the day's events (and due
+ * to-dos) read from the calendar of who asked (`set_daily_agenda`).
+ */
+export type NoticeContent = "text" | "agenda";
+
 /** A reminder a thread's user asked for, as the thread Agent's SQLite table `notices` holds it. */
 export interface Notice {
 	id: number;
 	createdBy: ChatUser;
 	/** Who is mentioned when it is sent, at least one: who asked unless they named others. */
 	recipients: ChatUser[];
-	/** What the user asked to be reminded of. */
+	/** What the user asked to be reminded of; for an `agenda`, the name it was listed by when it was set. */
 	text: string;
+	content: NoticeContent;
 	destination: NoticeDestination;
 	/** When a one-time notice is sent (Unix epoch milliseconds); `null` for a recurring one. */
 	onceAt: number | null;
@@ -47,12 +54,13 @@ export class NoticeStore {
 	 * Records a reminder due at `nextAt`, with no schedule yet ({@link scheduled} records it once made).
 	 *
 	 * @param input Exactly one of `onceAt` and `rule`. `recipients` defaults to `createdBy` alone when left out or
-	 *   empty.
+	 *   empty; `content` defaults to `text`.
 	 */
 	create(input: {
 		createdBy: ChatUser;
 		recipients?: readonly ChatUser[];
 		text: string;
+		content?: NoticeContent;
 		destination: NoticeDestination;
 		onceAt: number | null;
 		rule: string | null;
@@ -63,7 +71,7 @@ export class NoticeStore {
 				? [input.createdBy]
 				: input.recipients;
 		const [row] = this.#run(
-			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, destination, once_at, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 			input.createdBy.platform,
 			input.createdBy.userId,
 			JSON.stringify(
@@ -73,6 +81,7 @@ export class NoticeStore {
 				})),
 			),
 			input.text,
+			input.content ?? "text",
 			input.destination,
 			input.onceAt,
 			input.rule,
@@ -158,6 +167,7 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 		createdBy,
 		recipients: recipients.length === 0 ? [createdBy] : recipients,
 		text: String(row.text),
+		content: row.content === "agenda" ? "agenda" : "text",
 		destination: row.destination === "channel" ? "channel" : "thread",
 		onceAt: nullableNumber(row.once_at),
 		rule: row.rule === null ? null : String(row.rule),

@@ -153,6 +153,7 @@ describe("set_reminder", () => {
 		);
 		expect(output.reminder).toEqual({
 			id: notice?.id,
+			kind: "reminder",
 			text: "経費の締め",
 			destination: "thread",
 			cron: null,
