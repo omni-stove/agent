@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
 import { channelWords } from "../channels/messages";
 import { ConfigChannelResolver } from "../channels/resolver";
+import { D1SettingsStore } from "../settings/store";
 import { D1ChannelBindings } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -312,6 +313,7 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 			admins: async (user) => user.userId === alice.userId,
 			channels,
 			bindings,
+			settings: new D1SettingsStore(db, now),
 			github: fake.github,
 			store,
 			answer: (input) => desk.answerWaiting(input),
