@@ -825,18 +825,12 @@ describe("calendar_changes", () => {
 	it.each<[string, Change]>([
 		["変更の提案中", {}],
 		["まだ作っていない予定の作成", { operation: "create", eventId: null }],
-		[
-			"作った予定の作成",
-			{ operation: "create", status: "done", decidedAt: 5 },
-		],
+		["作った予定の作成", { operation: "create", status: "done", decidedAt: 5 }],
 		[
 			"削除の取り消し",
 			{ operation: "delete", status: "cancelled", decidedAt: 5 },
 		],
-		[
-			"出欠の失敗",
-			{ operation: "respond", status: "failed", decidedAt: 5 },
-		],
+		["出欠の失敗", { operation: "respond", status: "failed", decidedAt: 5 }],
 		["カードのある提案", { cardMessageId: "1700000000.000100" }],
 	])("%s を持てる", (_, change) => {
 		insert(change);

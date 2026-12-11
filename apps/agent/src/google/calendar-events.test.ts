@@ -417,15 +417,18 @@ describe("GoogleCalendarEvents.deleteEvent", () => {
 	it.each([
 		["空の id", "", "primary"],
 		["空のカレンダー", "evt0123", ""],
-	])("%s は RangeError で、Google を呼ばない", async (_, eventId, calendarId) => {
-		const { events, calls } = fakeCalendar(
-			() => new Response(null, { status: 204 }),
-		);
-		await expect(
-			events.deleteEvent(alice, eventId, calendarId),
-		).rejects.toBeInstanceOf(RangeError);
-		expect(calls).toEqual([]);
-	});
+	])(
+		"%s は RangeError で、Google を呼ばない",
+		async (_, eventId, calendarId) => {
+			const { events, calls } = fakeCalendar(
+				() => new Response(null, { status: 204 }),
+			);
+			await expect(
+				events.deleteEvent(alice, eventId, calendarId),
+			).rejects.toBeInstanceOf(RangeError);
+			expect(calls).toEqual([]);
+		},
+	);
 
 	it.each(failures)("%s は GoogleCalendarEventsError", async (_, answer) => {
 		const { events } = fakeCalendar(answer);

@@ -4,7 +4,11 @@ import type { ChatUser } from "../types";
  * What a proposed change does to a Google Calendar event: add a new one, change, delete, or answer the invitation
  * of an existing one.
  */
-export type CalendarChangeOperation = "create" | "update" | "delete" | "respond";
+export type CalendarChangeOperation =
+	| "create"
+	| "update"
+	| "delete"
+	| "respond";
 
 /**
  * Where a proposed change stands: `pending` while its card waits for the requester, then `done` once Google made
