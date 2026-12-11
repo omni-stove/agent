@@ -4,10 +4,15 @@ import {
 	GoogleCalendarAgendaError,
 } from "../../google/calendar-agenda";
 import { CALENDAR_EVENTS_SCOPE } from "../../google/calendar-events";
+import {
+	CALENDAR_LIST_SCOPE,
+	GOOGLE_CALENDAR_LIST_URL,
+} from "../../google/calendar-list";
 import { ReferenceReadError } from "../../references/types";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
 import {
+	type ListCalendarEventsInput,
 	listCalendarEventsTool,
 	MAX_EVENTS,
 	MAX_RANGE_DAYS,
@@ -17,6 +22,8 @@ const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
 
 const jst = (iso: string) => Date.parse(`${iso}+09:00`);
+const PRIMARY_ONLY_NOTE =
+	"メインのカレンダーの予定だけを読みました。共有カレンダーなどほかのカレンダーの予定も読むには、Google との連携をやり直してください";
 // 2026-12-10 (Thu) 08:30 JST.
 const NOW = jst("2026-12-10T08:30");
 
@@ -31,6 +38,8 @@ const context = (user: ChatUser = alice, locale: "ja" | "en" = "ja") =>
 /** An `events.list` answer for 2026-12-10 (JST), as Google gives it. */
 const DAY = {
 	kind: "calendar#events",
+	summary: "alice@example.com",
+	accessRole: "owner",
 	items: [
 		{
 			id: "offsite",
@@ -92,8 +101,8 @@ const DAY = {
 };
 
 /**
- * The tool over a Calendar API whose `events.list` answers with `answer`. Alice has linked Google with `scopes`;
- * Bob has not.
+ * The tool over a Calendar API that answers each call with `answer`. Alice has linked Google with `scopes`, by
+ * default without the one that reads the calendar list, so that only her primary calendar is read; Bob has not.
  */
 function setup(
 	answer: (url: URL) => Response | object = () => DAY,
@@ -135,6 +144,8 @@ describe("list_calendar_events", () => {
 				{
 					id: "offsite",
 					calendar_id: "primary",
+					calendar: "alice@example.com",
+					can_edit: true,
 					title: "合宿",
 					start: "2026-12-10",
 					end: "2026-12-11",
@@ -146,6 +157,8 @@ describe("list_calendar_events", () => {
 				{
 					id: "holiday",
 					calendar_id: "primary",
+					calendar: "alice@example.com",
+					can_edit: true,
 					title: "有給",
 					start: "2026-12-10",
 					end: "2026-12-10",
@@ -156,6 +169,8 @@ describe("list_calendar_events", () => {
 				{
 					id: "standup_20261210T010000Z",
 					calendar_id: "primary",
+					calendar: "alice@example.com",
+					can_edit: true,
 					title: "朝会",
 					start: "2026-12-10T10:00:00+09:00",
 					end: "2026-12-10T10:15:00+09:00",
@@ -169,6 +184,8 @@ describe("list_calendar_events", () => {
 				{
 					id: "client",
 					calendar_id: "primary",
+					calendar: "alice@example.com",
+					can_edit: true,
 					title: "A 社と打ち合わせ",
 					start: "2026-12-10T15:00:00+09:00",
 					end: "2026-12-10T16:00:00+09:00",
@@ -180,6 +197,8 @@ describe("list_calendar_events", () => {
 				{
 					id: "busy",
 					calendar_id: "primary",
+					calendar: "alice@example.com",
+					can_edit: true,
 					title: "（タイトルなし）",
 					start: "2026-12-10T18:00:00+09:00",
 					end: "2026-12-10T19:00:00+09:00",
@@ -189,6 +208,7 @@ describe("list_calendar_events", () => {
 				},
 			],
 			truncated: false,
+			note: PRIMARY_ONLY_NOTE,
 		});
 		expect(urls).toHaveLength(1);
 		expect(urls[0].searchParams.get("timeMin")).toBe(
@@ -215,6 +235,7 @@ describe("list_calendar_events", () => {
 			period: { from: "2026-12-14", to: "2026-12-18" },
 			events: [],
 			truncated: false,
+			note: PRIMARY_ONLY_NOTE,
 		});
 		expect(urls[0].searchParams.get("timeMin")).toBe(
 			"2026-12-13T15:00:00.000Z",
@@ -367,5 +388,154 @@ describe("list_calendar_events", () => {
 			expected: true,
 			final: true,
 		});
+	});
+});
+
+const TEAM_ID = "team0123@group.calendar.google.com";
+const HOLIDAY_ID = "ja.japanese#holiday@group.v.calendar.google.com";
+const WITH_LIST = `openid email ${CALENDAR_EVENTS_SCOPE} ${CALENDAR_LIST_SCOPE}`;
+
+/** The id of the calendar `url` reads the events of, or `"calendarList"` for `calendarList.list`. */
+function target(url: URL): string {
+	if (url.pathname === new URL(GOOGLE_CALENDAR_LIST_URL).pathname) {
+		return "calendarList";
+	}
+	return decodeURIComponent(url.pathname.split("/")[4] ?? "");
+}
+
+/** Alice shows her own calendar, her team's, which she writes to, and the holidays, which she only reads. */
+const CALENDARS: Record<string, object> = {
+	calendarList: {
+		items: [
+			{
+				id: TEAM_ID,
+				summary: "チーム",
+				accessRole: "writer",
+				selected: true,
+			},
+			{
+				id: "alice@example.com",
+				summary: "alice@example.com",
+				accessRole: "owner",
+				primary: true,
+				selected: true,
+			},
+			{
+				id: HOLIDAY_ID,
+				summary: "日本の祝日",
+				accessRole: "reader",
+				selected: true,
+			},
+		],
+	},
+	primary: { ...DAY, items: [DAY.items[2], DAY.items[3]] },
+	[TEAM_ID]: {
+		timeZone: "Asia/Tokyo",
+		items: [
+			{
+				id: "review",
+				status: "confirmed",
+				summary: "週次レビュー",
+				organizer: { email: "lead@example.com" },
+				start: { dateTime: "2026-12-10T12:00:00+09:00" },
+				end: { dateTime: "2026-12-10T13:00:00+09:00" },
+			},
+		],
+	},
+	[HOLIDAY_ID]: {
+		timeZone: "Asia/Tokyo",
+		items: [
+			{
+				id: "20261210_holiday",
+				status: "confirmed",
+				summary: "記念日",
+				start: { date: "2026-12-10" },
+				end: { date: "2026-12-11" },
+			},
+		],
+	},
+};
+
+const byCalendar = (url: URL) =>
+	CALENDARS[target(url)] ??
+	Response.json({ error: { code: 404 } }, { status: 404 });
+
+describe("list_calendar_events（表示中のカレンダーすべて）", () => {
+	it("表示中のカレンダーの予定を開始順に混ぜ、カレンダーの名前と変えられるかを添える", async () => {
+		const { tool } = setup(byCalendar, WITH_LIST);
+		const output = await tool.run({}, context());
+		expect(
+			output.events.map((event) => [
+				event.id,
+				event.calendar_id,
+				event.calendar,
+				event.can_edit,
+			]),
+		).toEqual([
+			["20261210_holiday", HOLIDAY_ID, "日本の祝日", false],
+			["standup_20261210T010000Z", "primary", "alice@example.com", true],
+			["review", TEAM_ID, "チーム", true],
+			["client", "primary", "alice@example.com", true],
+		]);
+		expect(output.truncated).toBe(false);
+		expect(output).not.toHaveProperty("note");
+	});
+
+	it("calendar を渡せば、名前にそれを含むカレンダーだけを読む", async () => {
+		const { tool, urls } = setup(byCalendar, WITH_LIST);
+		const output = await tool.run({ calendar: " 祝日 " }, context());
+		expect(output.events.map((event) => event.id)).toEqual([
+			"20261210_holiday",
+		]);
+		expect(urls.map(target)).toEqual(["calendarList", HOLIDAY_ID]);
+	});
+
+	it("calendar に合うカレンダーが無ければ、読めるカレンダーの名前を添えて断る", async () => {
+		const { tool } = setup(byCalendar, WITH_LIST);
+		const error = await tool
+			.run({ calendar: "営業" }, context())
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ToolError);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				"「営業」という名前のカレンダーはありません。読めるカレンダー: alice@example.com、チーム、日本の祝日",
+			expected: true,
+			final: false,
+		});
+	});
+
+	it("文字列でない calendar は断り、Google を呼ばない", async () => {
+		const { tool, urls } = setup(byCalendar, WITH_LIST);
+		const error = await tool
+			.run({ calendar: 3 } as unknown as ListCalendarEventsInput, context())
+			.catch((caught: unknown) => caught);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message: "カレンダーは名前の一部を文字列で指定してください: 3",
+			expected: true,
+			final: false,
+		});
+		expect(urls).toEqual([]);
+	});
+
+	it("一覧を読む scope が無ければ primary だけを読み、連携のやり直しを note で案内する", async () => {
+		const { tool, urls } = setup(byCalendar);
+		const output = await tool.run({}, context(alice, "en"));
+		expect(output.events.map((event) => event.id)).toEqual([
+			"standup_20261210T010000Z",
+			"client",
+		]);
+		expect(output.note).toBe(
+			"Only the events of your main calendar were read. To read the events of your other calendars too, such as shared ones, connect Google again",
+		);
+		expect(urls.map(target)).toEqual(["primary"]);
+	});
+
+	it("primary だけを読めるときに別のカレンダーを指せば、連携のやり直しを頼む", async () => {
+		const { tool } = setup(byCalendar);
+		await expect(
+			posted(tool.run({ calendar: "チーム" }, context())),
+		).resolves.toBe(
+			"「チーム」という名前のカレンダーを読めません。いまはメインのカレンダーしか読めないので、共有カレンダーなどほかのカレンダーも読むには、Google との連携をやり直してから、もう一度頼んでください",
+		);
 	});
 });

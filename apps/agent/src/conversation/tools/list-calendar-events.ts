@@ -1,9 +1,12 @@
 import {
+	type Agenda,
 	type AgendaEvent,
 	type AttendeeResponse,
+	calendarNameMatches,
 	type GoogleCalendarAgenda,
 	GoogleCalendarAgendaError,
 } from "../../google/calendar-agenda";
+import { canEditCalendar } from "../../google/calendar-list";
 import type { Locale } from "../../i18n/locale";
 import {
 	formatJstDate,
@@ -28,6 +31,8 @@ export interface ListCalendarEventsInput {
 	/** `YYYY-MM-DD` in JST, inclusive. */
 	date_from?: string;
 	date_to?: string;
+	/** Part of the name of the calendar to read; every calendar when absent. */
+	calendar?: string;
 }
 
 /**
@@ -40,6 +45,10 @@ export interface ShownCalendarEvent {
 	/** Calendar's event id, which with `calendar_id` names the event to the tools that change it. */
 	id: string;
 	calendar_id: string;
+	/** The name of the calendar the event is on. */
+	calendar: string;
+	/** Whether the user may change the events of that calendar (they write to or own it). */
+	can_edit: boolean;
 	title: string;
 	start: string;
 	end: string;
@@ -64,14 +73,21 @@ export interface ListCalendarEventsOutput {
 	events: ShownCalendarEvent[];
 	/** `true` when the period has more events than are shown. */
 	truncated: boolean;
+	/**
+	 * Present when only the primary calendar could be read: it asks the user to link Google again to read their
+	 * other calendars too.
+	 */
+	note?: string;
 }
 
 /**
  * Builds the conversation tool `list_calendar_events`, with which a user has the agent read the events of their
- * own primary Google Calendar over a span of JST days (today when none is given). It reads only the requester's
- * calendar; finding times others are free is `find_meeting_slots`'s.
+ * own Google Calendars over a span of JST days (today when none is given): every calendar they show in Google
+ * Calendar, or the one whose name contains `calendar`. While their link may not read the calendar list, only the
+ * primary calendar is read and the output's `note` asks them to link Google again. It reads only the requester's
+ * calendars; finding times others are free is `find_meeting_slots`'s.
  *
- * @param deps `agenda` reads the calendar (`googleCalendarAgendaFor`); `now` defaults to `Date.now`.
+ * @param deps `agenda` reads the calendars (`googleCalendarAgendaFor`); `now` defaults to `Date.now`.
  */
 export function listCalendarEventsTool(deps: {
 	agenda: Pick<GoogleCalendarAgenda, "listEvents">;
@@ -81,8 +97,10 @@ export function listCalendarEventsTool(deps: {
 	return {
 		name: "list_calendar_events",
 		description: [
-			"Read the events of the user's own Google Calendar over a span of days (JST): title, start and end, whether all-day, place, Meet link and the event's link.",
-			"Only the user's calendar is read; to find times when several people are free, use find_meeting_slots instead.",
+			"Read the events of the user's own Google Calendars over a span of days (JST): title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
+			"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
+			"When the output has a note, tell it to the user.",
+			"Only the user's calendars are read; to find times when several people are free, use find_meeting_slots instead.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -96,6 +114,11 @@ export function listCalendarEventsTool(deps: {
 					type: "string",
 					description: `YYYY-MM-DD (JST), inclusive; given alone, the period starts today. At most ${MAX_RANGE_DAYS} days.`,
 				},
+				calendar: {
+					type: "string",
+					description:
+						'Part of the name of the one calendar to read, as the user calls it ("チーム", "Holidays"). Omit to read every calendar.',
+				},
 			},
 			additionalProperties: false,
 		},
@@ -103,9 +126,15 @@ export function listCalendarEventsTool(deps: {
 			const { locale, user } = context;
 			const words = listCalendarEventsWords(locale);
 			const range = requireRange(input, now(), locale);
-			let agenda: Awaited<ReturnType<GoogleCalendarAgenda["listEvents"]>>;
+			const calendar = requireCalendar(input.calendar, locale);
+			let agenda: Agenda | null;
 			try {
-				agenda = await deps.agenda.listEvents(user, range, MAX_EVENTS);
+				agenda = await deps.agenda.listEvents(
+					user,
+					range,
+					MAX_EVENTS,
+					calendar === undefined ? {} : { calendar },
+				);
 			} catch (error) {
 				if (!(error instanceof GoogleCalendarAgendaError)) {
 					throw error;
@@ -120,7 +149,26 @@ export function listCalendarEventsTool(deps: {
 			if (agenda === null) {
 				throw new ToolError(words.notLinked, { final: true });
 			}
-			return {
+			if (
+				calendar !== undefined &&
+				!agenda.calendars.some((each) =>
+					calendarNameMatches(each.name, calendar),
+				)
+			) {
+				// Only the primary calendar could be looked at; another name will not match until the user links again.
+				if (agenda.primaryOnly) {
+					throw new ToolError(words.calendarPrimaryOnly(calendar), {
+						final: true,
+					});
+				}
+				throw new ToolError(
+					words.calendarNotFound(
+						calendar,
+						agenda.calendars.map((each) => each.name),
+					),
+				);
+			}
+			const output: ListCalendarEventsOutput = {
 				period: {
 					from: formatJstDate(range.from),
 					to: formatJstDate(range.to - 1),
@@ -128,6 +176,10 @@ export function listCalendarEventsTool(deps: {
 				events: agenda.events.map((event) => showEvent(event, locale)),
 				truncated: agenda.truncated,
 			};
+			if (agenda.primaryOnly) {
+				output.note = words.primaryOnly;
+			}
+			return output;
 		},
 	};
 }
@@ -136,6 +188,8 @@ function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
 	const about = {
 		id: event.id,
 		calendar_id: event.calendarId,
+		calendar: event.calendarName,
+		can_edit: canEditCalendar(event.calendarAccessRole),
 		title: event.title,
 		organizer_self: event.organizerSelf,
 		attendee_count: event.attendeeCount,
@@ -189,6 +243,19 @@ function requireDate(value: unknown, locale: Locale): number | null {
 		);
 	}
 	return day;
+}
+
+function requireCalendar(value: unknown, locale: Locale): string | undefined {
+	const blank = typeof value === "string" && value.trim() === "";
+	if (value === undefined || blank) {
+		return undefined;
+	}
+	if (typeof value !== "string") {
+		throw new ToolError(
+			listCalendarEventsWords(locale).calendarInvalid(JSON.stringify(value)),
+		);
+	}
+	return value.trim();
 }
 
 function requireRange(

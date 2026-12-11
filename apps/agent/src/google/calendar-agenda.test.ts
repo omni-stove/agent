@@ -5,11 +5,17 @@ import {
 	GoogleCalendarAgenda,
 	GoogleCalendarAgendaError,
 	googleCalendarAgendaFor,
+	MAX_CALENDARS,
 } from "./calendar-agenda";
 import {
 	CALENDAR_EVENTS_SCOPE,
 	GOOGLE_PRIMARY_EVENTS_URL,
 } from "./calendar-events";
+import {
+	CALENDAR_LIST_SCOPE,
+	GOOGLE_CALENDAR_LIST_URL,
+	GoogleCalendarListError,
+} from "./calendar-list";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -21,6 +27,8 @@ const RANGE = { from: jst("2026-12-10T00:00"), to: jst("2026-12-11T00:00") };
 /** An `events.list` answer for 2026-12-10 (JST), as Google gives it. */
 const DAY = {
 	kind: "calendar#events",
+	summary: "alice@example.com",
+	accessRole: "owner",
 	timeZone: "Asia/Tokyo",
 	items: [
 		{
@@ -167,6 +175,8 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				{
 					id: "holiday1",
 					calendarId: "primary",
+					calendarName: "alice@example.com",
+					calendarAccessRole: "owner",
 					title: "社内イベント週間",
 					organizerSelf: false,
 					attendeeCount: 0,
@@ -178,6 +188,8 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				{
 					id: "standup_20261210T010000Z",
 					calendarId: "primary",
+					calendarName: "alice@example.com",
+					calendarAccessRole: "owner",
 					title: "朝会",
 					organizerSelf: false,
 					myResponse: "tentative",
@@ -191,6 +203,8 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				{
 					id: "client",
 					calendarId: "primary",
+					calendarName: "alice@example.com",
+					calendarAccessRole: "owner",
 					title: "A 社と打ち合わせ",
 					organizerSelf: true,
 					attendeeCount: 2,
@@ -203,6 +217,8 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				{
 					id: "private",
 					calendarId: "primary",
+					calendarName: "alice@example.com",
+					calendarAccessRole: "owner",
 					title: "",
 					organizerSelf: true,
 					attendeeCount: 0,
@@ -212,6 +228,10 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				},
 			],
 			truncated: false,
+			calendars: [
+				{ id: "primary", name: "alice@example.com", accessRole: "owner" },
+			],
+			primaryOnly: true,
 		});
 		expect(calls).toHaveLength(1);
 		const [call] = calls;
@@ -291,6 +311,8 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 		await expect(agenda.listEvents(alice, RANGE, 100)).resolves.toEqual({
 			events: [],
 			truncated: false,
+			calendars: [{ id: "primary", name: "primary", accessRole: "owner" }],
+			primaryOnly: true,
 		});
 	});
 
@@ -413,6 +435,292 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 		});
 		await expect(agenda.listEvents(alice, RANGE, 100)).rejects.toBeInstanceOf(
 			GoogleCalendarAgendaError,
+		);
+	});
+});
+
+const TEAM_ID = "team0123@group.calendar.google.com";
+const HOLIDAY_ID = "ja.japanese#holiday@group.v.calendar.google.com";
+const WITH_LIST = `openid email ${CALENDAR_EVENTS_SCOPE} ${CALENDAR_LIST_SCOPE}`;
+
+/** A `calendarList.list` answer, as Google gives it: Google lists the calendars in no particular order. */
+const CALENDAR_LIST = {
+	kind: "calendar#calendarList",
+	items: [
+		{
+			id: TEAM_ID,
+			summary: "チーム",
+			accessRole: "writer",
+			selected: true,
+		},
+		{
+			id: "alice@example.com",
+			summary: "alice@example.com",
+			accessRole: "owner",
+			primary: true,
+			selected: true,
+		},
+		{
+			id: HOLIDAY_ID,
+			summary: "日本の祝日",
+			summaryOverride: "祝日",
+			accessRole: "reader",
+			selected: true,
+		},
+		{
+			id: "boss@example.com",
+			summary: "boss@example.com",
+			accessRole: "freeBusyReader",
+			selected: true,
+		},
+		{
+			id: "old0123@group.calendar.google.com",
+			summary: "旧プロジェクト",
+			accessRole: "owner",
+		},
+	],
+};
+
+const TEAM_DAY = {
+	kind: "calendar#events",
+	summary: "チーム",
+	accessRole: "writer",
+	timeZone: "Asia/Tokyo",
+	items: [
+		{
+			id: "early",
+			status: "confirmed",
+			summary: "早朝リリース",
+			start: { dateTime: "2026-12-10T08:00:00+09:00" },
+			end: { dateTime: "2026-12-10T08:30:00+09:00" },
+		},
+		{
+			id: "review",
+			status: "confirmed",
+			summary: "週次レビュー",
+			start: { dateTime: "2026-12-10T12:00:00+09:00" },
+			end: { dateTime: "2026-12-10T13:00:00+09:00" },
+		},
+	],
+};
+
+const HOLIDAY_DAY = {
+	kind: "calendar#events",
+	summary: "日本の祝日",
+	accessRole: "reader",
+	timeZone: "Asia/Tokyo",
+	items: [
+		{
+			id: "20261210_holiday",
+			status: "confirmed",
+			summary: "記念日",
+			start: { date: "2026-12-10" },
+			end: { date: "2026-12-11" },
+		},
+	],
+};
+
+const PRIMARY_DAY = { ...DAY, items: [DAY.items[1], DAY.items[3]] };
+
+const notFound = () =>
+	Response.json(
+		{ error: { code: 404, errors: [{ reason: "notFound" }] } },
+		{ status: 404 },
+	);
+
+/** The id of the calendar whose `events.list` `call` is, or `"calendarList"` for `calendarList.list`. */
+function target(call: Call): string {
+	if (call.url.pathname === new URL(GOOGLE_CALENDAR_LIST_URL).pathname) {
+		return "calendarList";
+	}
+	return decodeURIComponent(call.url.pathname.split("/")[4] ?? "");
+}
+
+/** Answers each call with `answers[target(call)]`, or 404 for a calendar without one. */
+function route(answers: Record<string, (call: Call) => Response | object>) {
+	return (call: Call) => answers[target(call)]?.(call) ?? notFound();
+}
+
+const EVERY_CALENDAR = {
+	calendarList: () => CALENDAR_LIST,
+	primary: () => PRIMARY_DAY,
+	[TEAM_ID]: () => TEAM_DAY,
+	[HOLIDAY_ID]: () => HOLIDAY_DAY,
+};
+
+describe("GoogleCalendarAgenda.listEvents（表示中のカレンダーすべて）", () => {
+	it("表示中のカレンダーの予定を、開始順に混ぜてカレンダーの名前と権限付きで返す", async () => {
+		const { agenda, calls } = fakeCalendar(route(EVERY_CALENDAR), WITH_LIST);
+
+		const read = await agenda.listEvents(alice, RANGE, 100);
+
+		expect(
+			read?.events.map((event) => [
+				event.id,
+				event.calendarId,
+				event.calendarName,
+				event.calendarAccessRole,
+			]),
+		).toEqual([
+			["20261210_holiday", HOLIDAY_ID, "祝日", "reader"],
+			["early", TEAM_ID, "チーム", "writer"],
+			["standup_20261210T010000Z", "primary", "alice@example.com", "owner"],
+			["review", TEAM_ID, "チーム", "writer"],
+			["client", "primary", "alice@example.com", "owner"],
+		]);
+		expect(read?.truncated).toBe(false);
+		expect(read?.primaryOnly).toBe(false);
+		expect(read?.calendars).toEqual([
+			{ id: "primary", name: "alice@example.com", accessRole: "owner" },
+			{ id: TEAM_ID, name: "チーム", accessRole: "writer" },
+			{ id: HOLIDAY_ID, name: "祝日", accessRole: "reader" },
+		]);
+		expect(calls.map(target).sort()).toEqual(
+			["calendarList", "primary", TEAM_ID, HOLIDAY_ID].sort(),
+		);
+		for (const call of calls) {
+			expect(call.authorization).toBe("Bearer ya29.alice");
+		}
+		const teamCall = calls.find((call) => target(call) === TEAM_ID);
+		expect(teamCall?.url.searchParams.get("timeMin")).toBe(
+			"2026-12-09T15:00:00.000Z",
+		);
+		expect(teamCall?.url.searchParams.get("maxResults")).toBe("101");
+	});
+
+	it("混ぜた予定が limit を超えれば、開始の早いものから残して truncated にする", async () => {
+		const { agenda } = fakeCalendar(route(EVERY_CALENDAR), WITH_LIST);
+		const read = await agenda.listEvents(alice, RANGE, 3);
+		expect(read?.events.map((event) => event.id)).toEqual([
+			"20261210_holiday",
+			"early",
+			"standup_20261210T010000Z",
+		]);
+		expect(read?.truncated).toBe(true);
+	});
+
+	it("calendar を渡せば、名前にそれを含むカレンダーだけを読む", async () => {
+		const { agenda, calls } = fakeCalendar(route(EVERY_CALENDAR), WITH_LIST);
+		const read = await agenda.listEvents(alice, RANGE, 100, {
+			calendar: "ﾁｰﾑ",
+		});
+		expect(read?.events.map((event) => event.id)).toEqual(["early", "review"]);
+		expect(read?.calendars).toHaveLength(3);
+		expect(calls.map(target)).toEqual(["calendarList", TEAM_ID]);
+	});
+
+	it("どのカレンダーの名前にも合わなければ、予定は読まずに空", async () => {
+		const { agenda, calls } = fakeCalendar(route(EVERY_CALENDAR), WITH_LIST);
+		const read = await agenda.listEvents(alice, RANGE, 100, {
+			calendar: "存在しない",
+		});
+		expect(read?.events).toEqual([]);
+		expect(read?.truncated).toBe(false);
+		expect(calls.map(target)).toEqual(["calendarList"]);
+	});
+
+	it("消えたか共有が外れたカレンダーは飛ばしてほかを読む", async () => {
+		const { agenda } = fakeCalendar(
+			route({ ...EVERY_CALENDAR, [TEAM_ID]: notFound }),
+			WITH_LIST,
+		);
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.events.map((event) => event.id)).toEqual([
+			"20261210_holiday",
+			"standup_20261210T010000Z",
+			"client",
+		]);
+	});
+
+	it("primary を読めなければ GoogleCalendarAgendaError", async () => {
+		const { agenda } = fakeCalendar(
+			route({ ...EVERY_CALENDAR, primary: notFound }),
+			WITH_LIST,
+		);
+		await expect(agenda.listEvents(alice, RANGE, 100)).rejects.toBeInstanceOf(
+			GoogleCalendarAgendaError,
+		);
+	});
+
+	it("どれかのカレンダーで予定を読む scope が無いと答えられれば null", async () => {
+		const { agenda } = fakeCalendar(
+			route({ ...EVERY_CALENDAR, [HOLIDAY_ID]: scopeInsufficient }),
+			WITH_LIST,
+		);
+		await expect(agenda.listEvents(alice, RANGE, 100)).resolves.toBeNull();
+	});
+
+	it("カレンダーの一覧を読む scope が無い連携は、一覧を呼ばず primary だけを読んで primaryOnly にする", async () => {
+		const { agenda, calls } = fakeCalendar(route(EVERY_CALENDAR));
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.primaryOnly).toBe(true);
+		expect(read?.events.map((event) => event.calendarId)).toEqual([
+			"primary",
+			"primary",
+		]);
+		expect(calls.map(target)).toEqual(["primary"]);
+	});
+
+	it("一覧の scope を保存していても、Google が scope 不足と答えれば primary だけを読む", async () => {
+		const { agenda, calls } = fakeCalendar(
+			route({ ...EVERY_CALENDAR, calendarList: scopeInsufficient }),
+			WITH_LIST,
+		);
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.primaryOnly).toBe(true);
+		expect(read?.calendars).toEqual([
+			{ id: "primary", name: "alice@example.com", accessRole: "owner" },
+		]);
+		expect(calls.map(target)).toEqual(["calendarList", "primary"]);
+	});
+
+	it("primary だけを読むときも、calendar に合わなければ予定は空", async () => {
+		const { agenda } = fakeCalendar(route(EVERY_CALENDAR));
+		const read = await agenda.listEvents(alice, RANGE, 100, {
+			calendar: "チーム",
+		});
+		expect(read?.events).toEqual([]);
+		expect(read?.primaryOnly).toBe(true);
+	});
+
+	it("カレンダーの一覧を読めなければ、それを cause にした GoogleCalendarAgendaError", async () => {
+		const { agenda } = fakeCalendar(
+			route({
+				...EVERY_CALENDAR,
+				calendarList: () => new Response("oops", { status: 503 }),
+			}),
+			WITH_LIST,
+		);
+		const error = await agenda
+			.listEvents(alice, RANGE, 100)
+			.catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(GoogleCalendarAgendaError);
+		expect((error as GoogleCalendarAgendaError).cause).toBeInstanceOf(
+			GoogleCalendarListError,
+		);
+	});
+
+	it(`表示中のカレンダーが ${MAX_CALENDARS} を超えれば、primary から ${MAX_CALENDARS} 個だけ読んで truncated にする`, async () => {
+		const shared = Array.from({ length: MAX_CALENDARS }, (_, index) => ({
+			id: `shared${index}@group.calendar.google.com`,
+			summary: `共有 ${index}`,
+			accessRole: "reader",
+			selected: true,
+		}));
+		const { agenda, calls } = fakeCalendar((call) => {
+			const id = target(call);
+			if (id === "calendarList") {
+				return { items: [...shared, CALENDAR_LIST.items[1]] };
+			}
+			return { items: [] };
+		}, WITH_LIST);
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.truncated).toBe(true);
+		const readIds = calls.map(target).filter((id) => id !== "calendarList");
+		expect(readIds).toHaveLength(MAX_CALENDARS);
+		expect(readIds).toContain("primary");
+		expect(readIds).not.toContain(
+			`shared${MAX_CALENDARS - 1}@group.calendar.google.com`,
 		);
 	});
 });

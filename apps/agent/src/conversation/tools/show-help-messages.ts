@@ -62,7 +62,7 @@ export const helpWords = dictionary<HelpWords>({
 			find_meeting_slots:
 				"参加者の Google カレンダーの空きから会議の候補を出し、選んだ候補で Google Meet と招待付きの予定を入れる。頼めば議事録のドキュメントも作ってリンクする（「来週 @bob と1時間取りたい」「議事録も用意して」）",
 			list_calendar_events:
-				"自分の Google カレンダーの予定を読んで答える（「明日の予定は？」「今週の予定を教えて」）",
+				"自分の Google カレンダーの予定を読んで答える。共有カレンダーなど表示中のカレンダーもあわせて読む（「明日の予定は？」「今週のチームカレンダーの予定を教えて」）",
 			create_calendar_event:
 				"Google カレンダーへの予定の追加・変更・削除と、招待への出欠の返事。カードで確かめてから入れる（「金曜15時に歯医者を入れて」「明日の定例を30分後ろにずらして」「A 社の打ち合わせは欠席で返して」）",
 			set_reminder:
@@ -144,7 +144,7 @@ export const helpWords = dictionary<HelpWords>({
 			find_meeting_slots:
 				'Find meeting times from the attendees\' Google Calendars, and add the one you pick with Google Meet and invitations, with a minutes document linked when you ask ("Find an hour with @bob next week", "Prepare the minutes too")',
 			list_calendar_events:
-				'Read your own Google Calendar and tell your events ("What\'s on my calendar tomorrow?", "What do I have this week?")',
+				'Read your own Google Calendars, shared ones you show included, and tell your events ("What\'s on my calendar tomorrow?", "What\'s on the team calendar this week?")',
 			create_calendar_event:
 				'Add, change and delete events on your own Google Calendar and answer invitations, after you confirm on a card ("Add the dentist on Friday at 15:00", "Move tomorrow\'s weekly meeting 30 minutes later", "Decline the meeting with Company A")',
 			set_reminder:

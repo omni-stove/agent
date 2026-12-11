@@ -54,6 +54,8 @@ function allDayEvent(title: string, startDate: string, endDate: string) {
 	return {
 		id: title,
 		calendarId: "primary",
+		calendarName: "primary",
+		calendarAccessRole: "owner",
 		title,
 		organizerSelf: true,
 		attendeeCount: 0,
@@ -71,7 +73,10 @@ function agendaOf(events: AgendaEvent[] | null, truncated = false) {
 				_user: ChatUser,
 				_range: { from: number; to: number },
 				_limit: number,
-			) => (events === null ? null : { events, truncated }),
+			) =>
+				events === null
+					? null
+					: { events, truncated, calendars: [], primaryOnly: false },
 		),
 	};
 }
