@@ -256,7 +256,10 @@ function statusParts(
 }
 
 /** Who Google will email once the change is made, which the card always states before it is confirmed. */
-function notifyLine(change: CalendarChange, words: CalendarChangeWords): string {
+function notifyLine(
+	change: CalendarChange,
+	words: CalendarChangeWords,
+): string {
 	switch (change.operation) {
 		case "create":
 			return words.notifyNoOne;

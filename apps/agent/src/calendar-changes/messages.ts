@@ -113,7 +113,8 @@ export const calendarChangeWords = dictionary({
 		notRequester: (requester: string) =>
 			`このカードのボタンを押せるのは ${requester} さんだけです`,
 		unknownChange: "この予定の変更はもうありません",
-		pressing: "この予定の変更はいま処理しています。少し待ってから見直してください",
+		pressing:
+			"この予定の変更はいま処理しています。少し待ってから見直してください",
 		closed: {
 			pending: "この予定の変更はまだ確認を待っています",
 			done: "この予定の変更はもう済んでいます",
@@ -143,8 +144,7 @@ export const calendarChangeWords = dictionary({
 			"始まりと終わりは、どちらも日時（YYYY-MM-DDTHH:mm）か、どちらも日付（YYYY-MM-DD）にしてください",
 		timeReversed: (start: string, end: string) =>
 			`終わり ${end} が始まり ${start} より前です`,
-		timeIncomplete:
-			"日時を変えるときは、start と end を両方指定してください",
+		timeIncomplete: "日時を変えるときは、start と end を両方指定してください",
 		timeTooLong: (days: number) =>
 			`予定が長すぎます。${days} 日以内にしてください`,
 		timeInPast: (start: string) =>
@@ -222,8 +222,7 @@ export const calendarChangeWords = dictionary({
 				"The event is no longer in the calendar. Please check it and ask again",
 			not_attendee:
 				"You are no longer invited to the event. Please check it and ask again",
-			failed:
-				"Google Calendar did not take it. Please ask again in a moment",
+			failed: "Google Calendar did not take it. Please ask again in a moment",
 		},
 		cancelled: (requester) => `${requester} stopped it`,
 		notRequester: (requester) =>
@@ -261,8 +260,7 @@ export const calendarChangeWords = dictionary({
 			"Give both the start and the end as times (YYYY-MM-DDTHH:mm), or both as dates (YYYY-MM-DD)",
 		timeReversed: (start, end) => `The end ${end} is before the start ${start}`,
 		timeIncomplete: "To change the time, give both start and end",
-		timeTooLong: (days) =>
-			`The event is too long. Keep it within ${days} days`,
+		timeTooLong: (days) => `The event is too long. Keep it within ${days} days`,
 		timeInPast: (start) =>
 			`${start} has already passed. Give a time from now on`,
 		nothingToChange:

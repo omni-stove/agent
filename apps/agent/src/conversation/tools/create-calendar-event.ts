@@ -97,9 +97,7 @@ export function createCalendarEventTool(deps: {
 					event: {
 						title,
 						time,
-						...(location === undefined || location === ""
-							? {}
-							: { location }),
+						...(location === undefined || location === "" ? {} : { location }),
 						...(description === undefined || description === ""
 							? {}
 							: { description }),

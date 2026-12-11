@@ -371,9 +371,9 @@ describe("create_calendar_event", () => {
 		expect(postOf(allDay).change).toMatchObject({
 			event: { time: { startDate: "2026-12-10", endDate: "2026-12-12" } },
 		});
-		expect(
-			cardText(calendarChangeCard(postOf(allDay).change, "ja")),
-		).toContain("*日時*: 12/10（木）〜12/11（金） 終日");
+		expect(cardText(calendarChangeCard(postOf(allDay).change, "ja"))).toContain(
+			"*日時*: 12/10（木）〜12/11（金） 終日",
+		);
 
 		const oneHour = await tool.run(
 			{ title: "面談", start: "2026-12-10T15:00:00+09:00" },
@@ -792,9 +792,7 @@ describe("handleCalendarChangeAction", () => {
 		const [card] = edits;
 		expect(cardTitle(card)).toBe("予定を変更できませんでした");
 		expect(buttons(card)).toEqual([]);
-		expect(cardText(card)).toContain(
-			"Google カレンダーが受け付けませんでした",
-		);
+		expect(cardText(card)).toContain("Google カレンダーが受け付けませんでした");
 	});
 
 	it("実行するときに連携が無くなっていれば、連携の案内をカードに出す", async () => {

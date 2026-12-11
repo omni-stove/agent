@@ -8,11 +8,7 @@ import { calendarChangeWords } from "../../calendar-changes/messages";
 import type { CalendarChangeTime } from "../../calendar-changes/store";
 import { PRIMARY_CALENDAR_ID } from "../../google/calendar-events";
 import type { Locale } from "../../i18n/locale";
-import {
-	formatJstDate,
-	jstDayStart,
-	parseJstDate,
-} from "../../meetings/slots";
+import { formatJstDate, jstDayStart, parseJstDate } from "../../meetings/slots";
 import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 
@@ -58,8 +54,7 @@ const INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::00)?(?:\+09:00)?$/;
  */
 function requireTime(value: unknown, locale: Locale): ParsedTime {
 	const words = calendarChangeWords(locale);
-	const invalid = () =>
-		new ToolError(words.timeInvalid(JSON.stringify(value)));
+	const invalid = () => new ToolError(words.timeInvalid(JSON.stringify(value)));
 	if (typeof value !== "string") {
 		throw invalid();
 	}
