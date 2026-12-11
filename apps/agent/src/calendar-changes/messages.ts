@@ -106,6 +106,8 @@ export const calendarChangeWords = dictionary({
 				"この予定はもうカレンダーにありません。予定を確かめてからもう一度頼んでください",
 			not_attendee:
 				"この予定にはもう招待されていません。予定を確かめてからもう一度頼んでください",
+			in_past:
+				"予定の日時がもう過ぎています。日時を決め直してからもう一度頼んでください",
 			failed:
 				"Google カレンダーが受け付けませんでした。少し待ってからもう一度頼んでください",
 		} satisfies Record<CalendarChangeFailure, string>,
@@ -222,6 +224,8 @@ export const calendarChangeWords = dictionary({
 				"The event is no longer in the calendar. Please check it and ask again",
 			not_attendee:
 				"You are no longer invited to the event. Please check it and ask again",
+			in_past:
+				"The event's time has already passed. Please pick a new time and ask again",
 			failed: "Google Calendar did not take it. Please ask again in a moment",
 		},
 		cancelled: (requester) => `${requester} stopped it`,

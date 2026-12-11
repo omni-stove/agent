@@ -9,6 +9,7 @@ import {
 	GoogleCalendarNotAttendeeError,
 	grantsCalendarEvents,
 } from "../google/calendar-events";
+import { startsInPast } from "../conversation/tools/calendar-change-input";
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import { ReferenceReadError } from "../references/types";
@@ -49,6 +50,8 @@ export interface CalendarChangeDeskDeps {
 	links: CalendarChangeLinks;
 	/** The thread's language, which the reasons told to a presser are written in. */
 	locale: LocaleSource;
+	/** The current time in Unix epoch milliseconds; `Date.now` when omitted. */
+	now?: () => number;
 }
 
 /** A change to propose with {@link CalendarChangeDesk.propose}; the event is named by its id and calendar's id. */
@@ -256,6 +259,9 @@ export class CalendarChangeDesk {
 			switch (change.operation) {
 				case "create": {
 					const { event } = change;
+					if (startsInPast(event.time, (this.#deps.now ?? Date.now)())) {
+						return failed("in_past");
+					}
 					const added = await events.addEvent(
 						user,
 						{

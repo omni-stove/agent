@@ -24,12 +24,14 @@ export type CalendarChangeStatus = "pending" | "done" | "cancelled" | "failed";
 /**
  * Why a confirmed change could not be made, which its card shows: `not_linked` when the requester's Google link
  * is gone or does not write events, `not_found` when the event is no longer in the calendar, `not_attendee` when
- * the requester is no longer invited to it, `failed` when Google could not be reached or refused.
+ * the requester is no longer invited to it, `in_past` when a create was confirmed after its start had passed,
+ * `failed` when Google could not be reached or refused.
  */
 export type CalendarChangeFailure =
 	| "not_linked"
 	| "not_found"
 	| "not_attendee"
+	| "in_past"
 	| "failed";
 
 /**
@@ -136,6 +138,7 @@ const FAILURES: ReadonlySet<string> = new Set<CalendarChangeFailure>([
 	"not_linked",
 	"not_found",
 	"not_attendee",
+	"in_past",
 	"failed",
 ]);
 
@@ -288,7 +291,7 @@ function withOptional<T extends object>(
 	base: T,
 	optional: Record<string, unknown>,
 ): T {
-	const out: Record<string, unknown> = { ...base };
+	const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
 	for (const [key, value] of Object.entries(optional)) {
 		if (value !== undefined) {
 			out[key] = value;
