@@ -593,8 +593,8 @@ export interface ConversationDeps {
 	 */
 	calendarChanges?: CalendarChangeDesk;
 	/**
-	 * Reads and writes the requester's Google Tasks for `list_tasks`, `add_task`, `update_task` and `delete_task`.
-	 * Those tools are not built yet, so it is not read.
+	 * Reads and writes the requester's Google Tasks for `list_tasks`, `add_task`, `update_task` and `delete_task`
+	 * (`googleTasksFor`). Those tools are not offered yet, so it is not read.
 	 */
 	tasks?: GoogleTasksClient;
 	/**

@@ -1469,7 +1469,9 @@ describe("Conversation: 無効にした tool のグループ", () => {
 				},
 			},
 			tasks: {
+				listTaskLists: async () => null,
 				listTasks: async () => null,
+				dueTasks: async () => null,
 				addTask: async () => null,
 				updateTask: async () => null,
 				deleteTask: async () => null,
