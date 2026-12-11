@@ -451,10 +451,7 @@ export class GoogleCalendarEvents {
 		if (read === "gone") {
 			return false;
 		}
-		url.searchParams.set(
-			"sendUpdates",
-			hasGuests(read.event) ? "all" : "none",
-		);
+		url.searchParams.set("sendUpdates", hasGuests(read.event) ? "all" : "none");
 		const response = await this.#call(url, token, "events.delete", {
 			method: "DELETE",
 		});
@@ -693,9 +690,12 @@ const EVENT_RESPONSES: ReadonlySet<string> = new Set<EventResponse>([
 	"tentative",
 ]);
 
-const RESPONSE_STATUSES: ReadonlySet<string> = new Set<AttendeeResponseStatus>(
-	["needsAction", "declined", "tentative", "accepted"],
-);
+const RESPONSE_STATUSES: ReadonlySet<string> = new Set<AttendeeResponseStatus>([
+	"needsAction",
+	"declined",
+	"tentative",
+	"accepted",
+]);
 
 /**
  * Returns the URL of the event `eventId` of the calendar `calendarId`.
@@ -845,10 +845,7 @@ function timeBody(
 }
 
 /** Reads `event`, as `method` answered it, into a {@link CalendarEventDetail}. */
-function detailOf(
-	event: IdentifiedEvent,
-	method: string,
-): CalendarEventDetail {
+function detailOf(event: IdentifiedEvent, method: string): CalendarEventDetail {
 	const attendees = (event.attendees ?? [])
 		.filter((attendee) => attendee !== null && typeof attendee === "object")
 		.map(attendeeOf);

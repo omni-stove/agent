@@ -591,9 +591,7 @@ describe("GoogleCalendarEvents.getEvent", () => {
 
 	it("空の id は RangeError", async () => {
 		const { events, calls } = fakeEvent(alone);
-		await expect(events.getEvent(alice, "")).rejects.toBeInstanceOf(
-			RangeError,
-		);
+		await expect(events.getEvent(alice, "")).rejects.toBeInstanceOf(RangeError);
 		expect(calls).toEqual([]);
 	});
 });
@@ -926,9 +924,9 @@ describe("GoogleCalendarEvents.deleteEvent", () => {
 		"消すのが %s なら GoogleCalendarEventsError",
 		async (_, answer) => {
 			const { events } = fakeEvent(alone, answer);
-			await expect(
-				events.deleteEvent(alice, "evt0123"),
-			).rejects.toBeInstanceOf(GoogleCalendarEventsError);
+			await expect(events.deleteEvent(alice, "evt0123")).rejects.toBeInstanceOf(
+				GoogleCalendarEventsError,
+			);
 		},
 	);
 });
