@@ -222,11 +222,13 @@ function setup(
 		),
 	};
 	const store = new CalendarChangeStore(threadDatabase(), () => NOW);
+	const clock = { now: NOW };
 	const desk = new CalendarChangeDesk({
 		store,
 		events,
 		links,
 		locale: () => "ja",
+		now: () => clock.now,
 	});
 	const writes = () => [
 		...events.addEvent.mock.calls,
@@ -234,7 +236,7 @@ function setup(
 		...events.deleteEvent.mock.calls,
 		...events.respondToEvent.mock.calls,
 	];
-	return { desk, store, events, links, writes };
+	return { desk, store, events, links, writes, clock };
 }
 
 function context(user: ChatUser = alice, locale: Locale = "ja"): ToolContext {
@@ -710,6 +712,21 @@ describe("handleCalendarChangeAction", () => {
 		expect(cardText(card)).toContain(
 			"📅 カレンダーの予定: https://calendar.google.com/new1",
 		);
+	});
+
+	it("押した時には予定の日時が過ぎていたら、何も書き込まず failed にする", async () => {
+		const harness = setup();
+		const changeId = await proposedCreate(harness);
+		harness.clock.now = jst("2026-12-10T10:30");
+
+		const { edits } = await press(harness, { kind: "confirm", changeId });
+
+		expect(harness.writes()).toEqual([]);
+		expect(harness.store.get(changeId)).toMatchObject({
+			status: "failed",
+			failure: "in_past",
+		});
+		expect(cardText(edits[0])).toContain("予定の日時がもう過ぎています");
 	});
 
 	it("変更・削除・返事をそれぞれ実行し、カードを書き換える", async () => {
