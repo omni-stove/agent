@@ -1457,7 +1457,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 	});
 
 	it("まだ作っていない予定の変更・毎朝の予定・ToDo の tool は、desk を渡しても渡さず、ヘルプにも出さない", async () => {
-		const { api, conversation, turn } = setup();
+		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
 		const reply = await conversation({
 			calendarAgenda: { listEvents: async () => null },
