@@ -30,7 +30,8 @@ export const tasksWords = dictionary({
 			`ToDo のメモが長すぎます。${max} 文字以内にしてください`,
 		idInvalid: (value: string) =>
 			`ToDo の id ${value} が正しくありません。list_tasks が返す id で指定してください`,
-		nothingToChange: "変更する項目（タイトル・メモ・期限・完了）を指定してください",
+		nothingToChange:
+			"変更する項目（タイトル・メモ・期限・完了）を指定してください",
 		dueConflict: "期限の指定と期限を外す指定は同時にできません",
 		listNotFound: (name: string, names: string[]) =>
 			names.length === 0

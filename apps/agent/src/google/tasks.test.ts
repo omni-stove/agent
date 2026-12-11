@@ -49,19 +49,22 @@ function fakeTasks(
 	scopes = `openid email ${FREEBUSY} ${TASKS_SCOPE}`,
 ) {
 	const calls: Call[] = [];
-	const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-		const headers = new Headers(init?.headers);
-		const call: Call = {
-			url: new URL(String(input)),
-			method: init?.method ?? "GET",
-			authorization: headers.get("Authorization"),
-			contentType: headers.get("Content-Type"),
-			body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
-		};
-		calls.push(call);
-		const body = answer(call);
-		return body instanceof Response ? body : Response.json(body);
-	}) as unknown as typeof fetch;
+	const fetcher = vi.fn(
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const headers = new Headers(init?.headers);
+			const call: Call = {
+				url: new URL(String(input)),
+				method: init?.method ?? "GET",
+				authorization: headers.get("Authorization"),
+				contentType: headers.get("Content-Type"),
+				body:
+					typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+			};
+			calls.push(call);
+			const body = answer(call);
+			return body instanceof Response ? body : Response.json(body);
+		},
+	) as unknown as typeof fetch;
 	const links = {
 		find: vi.fn(async (user: ChatUser) =>
 			user.userId === alice.userId ? { scopes } : null,
@@ -491,9 +494,9 @@ describe("GoogleTasks: 連携と失敗", () => {
 				throw new TypeError("network down");
 			}) as typeof fetch,
 		});
-		await expect(
-			tasks.addTask(alice, { title: "x" }),
-		).rejects.toBeInstanceOf(GoogleTasksError);
+		await expect(tasks.addTask(alice, { title: "x" })).rejects.toBeInstanceOf(
+			GoogleTasksError,
+		);
 	});
 });
 

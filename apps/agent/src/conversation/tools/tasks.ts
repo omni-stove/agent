@@ -318,8 +318,7 @@ export function shownTaskId(task: TaskRef): string {
 function showTask(task: TaskItem, locale: Locale): ShownTask {
 	const shown: ShownTask = {
 		id: shownTaskId({ taskListId: task.taskListId, taskId: task.id }),
-		title:
-			task.title.trim() === "" ? tasksWords(locale).untitled : task.title,
+		title: task.title.trim() === "" ? tasksWords(locale).untitled : task.title,
 	};
 	if (task.notes !== undefined) {
 		shown.notes = task.notes;
@@ -362,7 +361,10 @@ function optionalNotes(value: unknown, locale: Locale): string | undefined {
 }
 
 function optionalDue(value: unknown, locale: Locale): string | undefined {
-	if (value === undefined || (typeof value === "string" && value.trim() === "")) {
+	if (
+		value === undefined ||
+		(typeof value === "string" && value.trim() === "")
+	) {
 		return undefined;
 	}
 	if (typeof value !== "string" || parseJstDate(value) === null) {

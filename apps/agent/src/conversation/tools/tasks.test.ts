@@ -58,7 +58,8 @@ function setup(
 			const call: Call = {
 				url: new URL(String(input)),
 				method: init?.method ?? "GET",
-				body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+				body:
+					typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
 			};
 			calls.push(call);
 			const body =
@@ -140,14 +141,14 @@ describe("list_tasks", () => {
 
 	it("無いリストの名前は、あるリストを挙げて断る", async () => {
 		const { list } = setup(() => undefined);
-		await expect(refused(list.run({ list: "仕事" }, context()))).resolves.toEqual(
-			{
-				message:
-					"ToDo のリスト「仕事」が見つかりません。あるのは「マイタスク」「Shopping」です",
-				expected: true,
-				final: false,
-			},
-		);
+		await expect(
+			refused(list.run({ list: "仕事" }, context())),
+		).resolves.toEqual({
+			message:
+				"ToDo のリスト「仕事」が見つかりません。あるのは「マイタスク」「Shopping」です",
+			expected: true,
+			final: false,
+		});
 	});
 });
 
@@ -281,7 +282,9 @@ describe("update_task", () => {
 			Response.json({ error: { code: 404 } }, { status: 404 }),
 		);
 		await expect(
-			refused(update.run({ id: "@default:dGFzazE", completed: true }, context())),
+			refused(
+				update.run({ id: "@default:dGFzazE", completed: true }, context()),
+			),
 		).resolves.toEqual({
 			message:
 				"その ToDo が見つかりません。消されたかもしれないので、list_tasks で一覧を取り直してください",
@@ -305,7 +308,9 @@ describe("delete_task", () => {
 		const { remove } = setup(() =>
 			Response.json({ error: { code: 404 } }, { status: 404 }),
 		);
-		const told = await refused(remove.run({ id: "TGlzdDE:dGFzazE" }, context()));
+		const told = await refused(
+			remove.run({ id: "TGlzdDE:dGFzazE" }, context()),
+		);
 		expect(told.final).toBe(false);
 	});
 });
@@ -322,8 +327,7 @@ describe("ToDo の tool: 連携と失敗", () => {
 		for (const run of [
 			() => list.run({}, context()),
 			() => add.run({ title: "x" }, context()),
-			() =>
-				update.run({ id: "@default:dGFzazE", completed: true }, context()),
+			() => update.run({ id: "@default:dGFzazE", completed: true }, context()),
 			() => remove.run({ id: "@default:dGFzazE" }, context()),
 		]) {
 			await expect(refused(run())).resolves.toEqual({
@@ -391,7 +395,9 @@ describe("ToDo の tool: 連携と失敗", () => {
 				},
 			},
 		});
-		const error = await tool.run({}, context()).catch((caught: unknown) => caught);
+		const error = await tool
+			.run({}, context())
+			.catch((caught: unknown) => caught);
 		expect(error).toBe(lost);
 	});
 });
