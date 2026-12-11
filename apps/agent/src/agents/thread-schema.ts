@@ -548,7 +548,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   calendar event's ID and link and its Google Meet link.
  * - `calendar_changes`: the changes to a Google Calendar event proposed on a card for its requester to confirm — who
  *   asked, the operation (`create` / `update` / `delete` / `respond`), the calendar and the event (NULL for `create`
- *   until it is created), what to change (`changes`, a JSON object), the status (`pending` / `done` / `cancelled` /
+ *   until it is created), what to change (`changes`, a JSON object that also keeps the event as it was read when
+ *   proposed, and once decided the event's link or why it failed), the status (`pending` / `done` / `cancelled` /
  *   `failed`), the chat message ID of its card, and when it was proposed and decided (NULL while `pending`).
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
