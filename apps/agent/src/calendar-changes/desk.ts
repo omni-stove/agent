@@ -1,3 +1,4 @@
+import { startsInPast } from "../conversation/tools/calendar-change-input";
 import {
 	type CalendarEventDetail,
 	type CalendarEventPatch,
@@ -9,7 +10,6 @@ import {
 	GoogleCalendarNotAttendeeError,
 	grantsCalendarEvents,
 } from "../google/calendar-events";
-import { startsInPast } from "../conversation/tools/calendar-change-input";
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import { ReferenceReadError } from "../references/types";
