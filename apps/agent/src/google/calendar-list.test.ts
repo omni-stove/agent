@@ -69,7 +69,11 @@ const LIST = {
 			selected: true,
 			deleted: true,
 		},
-		{ id: "odd@group.calendar.google.com", accessRole: "admin", selected: true },
+		{
+			id: "odd@group.calendar.google.com",
+			accessRole: "admin",
+			selected: true,
+		},
 		{ summary: "id なし", accessRole: "owner", selected: true },
 		{
 			id: "untitled@group.calendar.google.com",

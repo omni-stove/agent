@@ -415,10 +415,7 @@ export class GoogleCalendarAgenda {
 		if (!response.ok) {
 			const reason = await errorReason(response);
 			const failure = classifyGoogleFailure(response.status, reason);
-			if (
-				failure === "insufficientScope" ||
-				failure === "forbiddenOrMissing"
-			) {
+			if (failure === "insufficientScope" || failure === "forbiddenOrMissing") {
 				return failure;
 			}
 			throw new GoogleCalendarAgendaError(
