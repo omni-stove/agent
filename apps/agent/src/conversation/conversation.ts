@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
 import type { BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
-import type { CalendarChangeDesk } from "../calendar/changes";
+import type { CalendarChangeDesk } from "../calendar-changes/desk";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -232,8 +232,8 @@ const REMINDER_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * The tools that have a name, a tool group and a place in the help but are not built yet, so are never offered;
- * kept hidden so that the help does not list what cannot be asked for.
+ * The tools that have a name, a tool group and a place in the help but are not built or not wired to their cards
+ * yet, so are never offered; kept hidden so that the help does not list what cannot be asked for.
  */
 const UNBUILT_TOOLS: readonly ConversationToolName[] = [
 	"create_calendar_event",
@@ -589,9 +589,9 @@ export interface ConversationDeps {
 	/**
 	 * The thread's desk of changes to the requester's calendar events, each confirmed on a card, for
 	 * `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` and `respond_to_calendar_event`.
-	 * Those tools are not built yet, so it is not read.
+	 * Those tools are not offered until their cards' buttons are wired, so it is not read.
 	 */
-	calendarChanges?: CalendarChangeDesk;
+	calendarChanges?: Pick<CalendarChangeDesk, "propose">;
 	/**
 	 * Reads and writes the requester's Google Tasks for `list_tasks`, `add_task`, `update_task` and `delete_task`
 	 * (`googleTasksFor`). Those tools are not offered yet, so it is not read.
