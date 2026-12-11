@@ -1,5 +1,6 @@
 import {
 	type AgendaEvent,
+	type AttendeeResponse,
 	type GoogleCalendarAgenda,
 	GoogleCalendarAgendaError,
 } from "../../google/calendar-agenda";
@@ -36,6 +37,9 @@ export interface ListCalendarEventsInput {
  * as the first and the last day (`YYYY-MM-DD`, both inclusive).
  */
 export interface ShownCalendarEvent {
+	/** Calendar's event id, which with `calendar_id` names the event to the tools that change it. */
+	id: string;
+	calendar_id: string;
 	title: string;
 	start: string;
 	end: string;
@@ -44,6 +48,12 @@ export interface ShownCalendarEvent {
 	meet_link?: string;
 	/** The event's page in Google Calendar. */
 	link?: string;
+	/** Whether the user organizes the event. */
+	organizer_self: boolean;
+	/** The user's answer to the event's invitation; absent when it is not an invitation to them. */
+	my_response?: AttendeeResponse;
+	/** The number of guests, the user among them. */
+	attendee_count: number;
 }
 
 /** What `list_calendar_events` returns to the model. */
@@ -123,15 +133,22 @@ export function listCalendarEventsTool(deps: {
 }
 
 function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
+	const about = {
+		id: event.id,
+		calendar_id: event.calendarId,
+		title: event.title,
+		organizer_self: event.organizerSelf,
+		attendee_count: event.attendeeCount,
+	};
 	const shown: ShownCalendarEvent = event.allDay
 		? {
-				title: event.title,
+				...about,
 				start: event.startDate,
 				end: lastDay(event.endDate),
 				all_day: true,
 			}
 		: {
-				title: event.title,
+				...about,
 				start: formatJstDateTime(event.start),
 				end: formatJstDateTime(event.end),
 				all_day: false,
@@ -147,6 +164,9 @@ function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
 	}
 	if (event.htmlLink !== undefined) {
 		shown.link = event.htmlLink;
+	}
+	if (event.myResponse !== undefined) {
+		shown.my_response = event.myResponse;
 	}
 	return shown;
 }

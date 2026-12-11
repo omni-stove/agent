@@ -21,10 +21,22 @@ describe("toolsOf", () => {
 			new Set([
 				"find_meeting_slots",
 				"list_calendar_events",
+				"create_calendar_event",
+				"update_calendar_event",
+				"delete_calendar_event",
+				"respond_to_calendar_event",
 				"set_reminder",
 				"list_reminders",
 				"cancel_reminder",
+				"set_daily_agenda",
 			]),
+		);
+	});
+
+	it("Google Tasks の ToDo は tasks グループにある", () => {
+		expect(isToolGroup("tasks")).toBe(true);
+		expect(toolsOf(new Set(["tasks"]))).toEqual(
+			new Set(["list_tasks", "add_task", "update_task", "delete_task"]),
 		);
 	});
 

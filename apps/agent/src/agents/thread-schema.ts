@@ -463,6 +463,25 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE requests DROP COLUMN status",
 		"ALTER TABLE requests RENAME COLUMN status_next TO status",
 	],
+	[
+		// A new event has no id until it is created, which is then kept in `event_id`; the other operations act on one.
+		`CREATE TABLE calendar_changes (
+			id INTEGER PRIMARY KEY,
+			created_by_platform TEXT NOT NULL CHECK (created_by_platform <> ''),
+			created_by_user_id TEXT NOT NULL CHECK (created_by_user_id <> ''),
+			operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete', 'respond')),
+			calendar_id TEXT NOT NULL CHECK (calendar_id <> ''),
+			event_id TEXT CHECK (event_id IS NULL OR event_id <> ''),
+			changes TEXT NOT NULL CHECK (json_valid(changes) AND json_type(changes) = 'object'),
+			status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'cancelled', 'failed')),
+			card_message_id TEXT CHECK (card_message_id IS NULL OR card_message_id <> ''),
+			created_at INTEGER NOT NULL,
+			decided_at INTEGER,
+			CHECK (operation = 'create' OR event_id IS NOT NULL),
+			CHECK ((status = 'pending') = (decided_at IS NULL))
+		)`,
+		"ALTER TABLE notices ADD COLUMN content TEXT NOT NULL DEFAULT 'text' CHECK (content IN ('text', 'agenda'))",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -518,7 +537,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   `ChatUser`; who asked, for the ones made before it could be chosen), the text, where it goes (`thread`, or the
  *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
  *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
- *   NULL once nothing is left to send), and when it was cancelled and created.
+ *   NULL once nothing is left to send), when it was cancelled and created, and what it sends (`content`: the text
+ *   itself, `text`, or the day's agenda read from the calendar of who asked, `agenda`).
  * - `meeting_proposals`: the meetings the thread was asked to find a time for — who asked, the title, the length in
  *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end;
  *   once scheduled, the chosen slot alone),
@@ -526,6 +546,10 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   asked for a minutes document (`minutes_doc`, 0 or 1) and its link once created together with the start and end of the candidate it was written for
  *   (`minutes_start` / `minutes_end`), and, once scheduled, the
  *   calendar event's ID and link and its Google Meet link.
+ * - `calendar_changes`: the changes to a Google Calendar event proposed on a card for its requester to confirm — who
+ *   asked, the operation (`create` / `update` / `delete` / `respond`), the calendar and the event (NULL for `create`
+ *   until it is created), what to change (`changes`, a JSON object), the status (`pending` / `done` / `cancelled` /
+ *   `failed`), the chat message ID of its card, and when it was proposed and decided (NULL while `pending`).
  *
  * Idempotent: versions already applied are skipped, so it is called on every start. The caller must run it
  * inside one transaction so that a failed version leaves nothing half-applied.

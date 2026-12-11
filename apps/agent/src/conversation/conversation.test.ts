@@ -1455,6 +1455,46 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		expect(markdown).not.toContain("楽天トラベル");
 		expect(markdown).not.toContain("Web で調べ");
 	});
+
+	it("まだ作っていない予定の変更・毎朝の予定・ToDo の tool は、desk を渡しても渡さず、ヘルプにも出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
+		const reply = await conversation({
+			calendarAgenda: { listEvents: async () => null },
+			calendarChanges: {
+				propose: async () => {
+					throw new Error("not built yet");
+				},
+			},
+			tasks: {
+				listTasks: async () => null,
+				addTask: async () => null,
+				updateTask: async () => null,
+				deleteTask: async () => null,
+			},
+		}).reply(turn(["何ができる？"]));
+
+		const offered = toolNames(api.requests[0]);
+		expect(offered).toContain("list_calendar_events");
+		for (const name of [
+			"create_calendar_event",
+			"update_calendar_event",
+			"delete_calendar_event",
+			"respond_to_calendar_event",
+			"set_daily_agenda",
+			"list_tasks",
+			"add_task",
+			"update_task",
+			"delete_task",
+		]) {
+			expect(offered).not.toContain(name);
+		}
+		const [help] = reply.posts;
+		const markdown = help?.kind === "markdown" ? help.text : "";
+		expect(markdown).toContain("自分の Google カレンダーの予定を読んで答える");
+		expect(markdown).not.toContain("招待への出欠の返事");
+		expect(markdown).not.toContain("Google Tasks");
+	});
 });
 
 describe("Conversation: Web 検索", () => {
@@ -3716,7 +3756,11 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 					events: [
 						{
 							id: "evt-1",
+							calendarId: "primary",
 							title: "定例",
+							organizerSelf: false,
+							myResponse: "accepted" as const,
+							attendeeCount: 3,
 							allDay: false as const,
 							start: Date.UTC(2099, 0, 6, 1, 0),
 							end: Date.UTC(2099, 0, 6, 2, 0),
@@ -3753,7 +3797,17 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		]);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			period: { from: "2099-01-06", to: "2099-01-06" },
-			events: [{ title: "定例", all_day: false }],
+			events: [
+				{
+					id: "evt-1",
+					calendar_id: "primary",
+					title: "定例",
+					all_day: false,
+					organizer_self: false,
+					my_response: "accepted",
+					attendee_count: 3,
+				},
+			],
 		});
 		expect(toolNames(api.requests[2])).not.toContain("list_calendar_events");
 		expect(toolNames(api.requests[3])).not.toContain("list_calendar_events");

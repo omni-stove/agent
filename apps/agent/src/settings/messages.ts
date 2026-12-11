@@ -43,6 +43,7 @@ export const settingsWords = dictionary({
 			images: "画像",
 			meetings: "日程調整・予定の確認",
 			reminders: "リマインダー",
+			tasks: "ToDo（Google Tasks）",
 			mail: "メールの返信の下書き（Gmail）",
 		} satisfies Record<ToolGroup, string>,
 		notRootAdmin:
@@ -93,6 +94,7 @@ export const settingsWords = dictionary({
 			images: "images",
 			meetings: "meeting scheduling and calendar",
 			reminders: "reminders",
+			tasks: "to-dos (Google Tasks)",
 			mail: "email reply drafts (Gmail)",
 		},
 		notRootAdmin:

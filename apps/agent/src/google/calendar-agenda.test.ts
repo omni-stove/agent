@@ -40,6 +40,20 @@ const DAY = {
 			htmlLink: "https://www.google.com/calendar/event?eid=c3RhbmR1cA",
 			hangoutLink: "https://meet.google.com/abc-defg-hij",
 			recurringEventId: "standup",
+			organizer: { email: "lead@example.com" },
+			attendees: [
+				{
+					email: "lead@example.com",
+					organizer: true,
+					responseStatus: "accepted",
+				},
+				{
+					email: "alice@example.com",
+					self: true,
+					responseStatus: "tentative",
+				},
+				{ email: "bob@example.com", responseStatus: "needsAction" },
+			],
 			start: { dateTime: "2026-12-10T10:00:00+09:00", timeZone: "Asia/Tokyo" },
 			end: { dateTime: "2026-12-10T10:15:00+09:00", timeZone: "Asia/Tokyo" },
 		},
@@ -57,6 +71,16 @@ const DAY = {
 			status: "confirmed",
 			summary: "A 社と打ち合わせ",
 			location: "東京都千代田区丸の内1-1-1",
+			organizer: { email: "alice@example.com", self: true },
+			attendees: [
+				{
+					email: "alice@example.com",
+					self: true,
+					organizer: true,
+					responseStatus: "accepted",
+				},
+				{ email: "client@example.com", responseStatus: "accepted" },
+			],
 			conferenceData: {
 				entryPoints: [
 					{ entryPointType: "phone", uri: "tel:+81-3-0000-0000" },
@@ -73,6 +97,7 @@ const DAY = {
 			kind: "calendar#event",
 			id: "private",
 			status: "confirmed",
+			organizer: { email: "alice@example.com", self: true },
 			start: { dateTime: "2026-12-10T18:00:00+09:00" },
 			end: { dateTime: "2026-12-10T19:00:00+09:00" },
 		},
@@ -141,7 +166,10 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 			events: [
 				{
 					id: "holiday1",
+					calendarId: "primary",
 					title: "社内イベント週間",
+					organizerSelf: false,
+					attendeeCount: 0,
 					htmlLink: "https://www.google.com/calendar/event?eid=aG9saWRheTE",
 					allDay: true,
 					startDate: "2026-12-09",
@@ -149,7 +177,11 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				},
 				{
 					id: "standup_20261210T010000Z",
+					calendarId: "primary",
 					title: "朝会",
+					organizerSelf: false,
+					myResponse: "tentative",
+					attendeeCount: 3,
 					htmlLink: "https://www.google.com/calendar/event?eid=c3RhbmR1cA",
 					meetLink: "https://meet.google.com/abc-defg-hij",
 					allDay: false,
@@ -158,7 +190,10 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				},
 				{
 					id: "client",
+					calendarId: "primary",
 					title: "A 社と打ち合わせ",
+					organizerSelf: true,
+					attendeeCount: 2,
 					location: "東京都千代田区丸の内1-1-1",
 					meetLink: "https://meet.google.com/xyz-uvwx-rst",
 					allDay: false,
@@ -167,7 +202,10 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 				},
 				{
 					id: "private",
+					calendarId: "primary",
 					title: "",
+					organizerSelf: true,
+					attendeeCount: 0,
 					allDay: false,
 					start: jst("2026-12-10T18:00"),
 					end: jst("2026-12-10T19:00"),
@@ -189,6 +227,20 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 			orderBy: "startTime",
 			maxResults: "101",
 		});
+	});
+
+	it("知らない出欠の答えは、招待でない予定と同じく出欠なしにする", async () => {
+		const { agenda } = fakeCalendar(() => ({
+			items: [
+				{
+					...DAY.items[1],
+					attendees: [{ self: true, responseStatus: "maybe" }],
+				},
+			],
+		}));
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.events[0]).not.toHaveProperty("myResponse");
+		expect(read?.events[0]?.attendeeCount).toBe(1);
 	});
 
 	it("次のページがあれば pageToken で続けて読む", async () => {

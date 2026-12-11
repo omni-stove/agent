@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
 import type { BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
+import type { CalendarChangeDesk } from "../calendar/changes";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -12,6 +13,7 @@ import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
 import type { GoogleGmailDrafts } from "../google/gmail-drafts";
+import type { GoogleTasksClient } from "../google/tasks";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
@@ -199,6 +201,15 @@ export type ConversationToolName =
 	| "list_reminders"
 	| "cancel_reminder"
 	| "list_calendar_events"
+	| "create_calendar_event"
+	| "update_calendar_event"
+	| "delete_calendar_event"
+	| "respond_to_calendar_event"
+	| "set_daily_agenda"
+	| "list_tasks"
+	| "add_task"
+	| "update_task"
+	| "delete_task"
 	| "find_gmail_messages"
 	| "draft_gmail_reply"
 	| "show_help";
@@ -218,6 +229,22 @@ const REMINDER_TOOLS: readonly ConversationToolName[] = [
 	"set_reminder",
 	"list_reminders",
 	"cancel_reminder",
+];
+
+/**
+ * The tools that have a name, a tool group and a place in the help but are not built yet, so are never offered;
+ * kept hidden so that the help does not list what cannot be asked for.
+ */
+const UNBUILT_TOOLS: readonly ConversationToolName[] = [
+	"create_calendar_event",
+	"update_calendar_event",
+	"delete_calendar_event",
+	"respond_to_calendar_event",
+	"set_daily_agenda",
+	"list_tasks",
+	"add_task",
+	"update_task",
+	"delete_task",
 ];
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
@@ -560,6 +587,17 @@ export interface ConversationDeps {
 	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
 	/**
+	 * The thread's desk of changes to the requester's calendar events, each confirmed on a card, for
+	 * `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` and `respond_to_calendar_event`.
+	 * Those tools are not built yet, so it is not read.
+	 */
+	calendarChanges?: CalendarChangeDesk;
+	/**
+	 * Reads and writes the requester's Google Tasks for `list_tasks`, `add_task`, `update_task` and `delete_task`.
+	 * Those tools are not built yet, so it is not read.
+	 */
+	tasks?: GoogleTasksClient;
+	/**
 	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
 	 * `draft_gmail_reply` (`googleGmailDraftsFor`). Without it they are not offered.
 	 */
@@ -724,6 +762,7 @@ export class Conversation {
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const hidden = new Set<ConversationToolName>([
 			...toolsOf(disabled),
+			...UNBUILT_TOOLS,
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
