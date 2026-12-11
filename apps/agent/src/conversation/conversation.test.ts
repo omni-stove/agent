@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
 import { channelWords } from "../channels/messages";
 import { ConfigChannelResolver } from "../channels/resolver";
-import { D1SettingsStore } from "../settings/store";
 import { D1ChannelBindings } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -37,6 +36,7 @@ import {
 	type ReferenceSnapshot,
 } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
+import { D1SettingsStore } from "../settings/store";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type {
 	ChatUser,
