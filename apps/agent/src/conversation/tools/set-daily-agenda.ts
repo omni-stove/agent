@@ -8,7 +8,7 @@ import type { NoticeDestination, NoticeStore } from "../../notices/store";
 import { jstLabel } from "../../reminders/schedule";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import { readDestination, type ReminderSummary } from "./reminders";
+import { type ReminderSummary, readDestination } from "./reminders";
 
 /** The time the agenda is posted at when the user names none. */
 export const DEFAULT_AGENDA_TIME = "08:30";

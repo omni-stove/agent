@@ -90,8 +90,7 @@ export async function agendaMarkdown(input: {
 					words.agendaHeading(to, jstDateLabel(input.now, input.locale)),
 					...events.map((event) =>
 						words.agendaEvent(
-							event.allDay ||
-								(event.start <= dayStart && event.end >= dayEnd)
+							event.allDay || (event.start <= dayStart && event.end >= dayEnd)
 								? words.agendaAllDay
 								: timeRange(event.start, event.end, dayStart, dayEnd),
 							event.title.trim() === "" ? words.agendaUntitled : event.title,

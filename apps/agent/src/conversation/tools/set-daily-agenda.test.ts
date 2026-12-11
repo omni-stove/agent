@@ -119,9 +119,7 @@ describe("set_daily_agenda", () => {
 
 		await set.run({ time: "9:05" }, context());
 
-		expect(scheduled.map((entry) => entry.at)).toEqual([
-			jst(2027, 1, 4, 9, 5),
-		]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2027, 1, 4, 9, 5)]);
 	});
 
 	it("同じ人がもう一度頼むと、新しいものを予約してから前のものを取り消して置き換える", async () => {
