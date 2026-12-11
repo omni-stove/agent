@@ -3,6 +3,8 @@ import { createChatSdkState } from "agents/chat-sdk";
 import { Chat } from "chat";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
+import type { CalendarChangeActionPayload } from "../calendar-changes/card";
+import type { CalendarChangeOutcome } from "../calendar-changes/desk";
 import { channelLocale } from "../channels/locale";
 import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { channelBindingsFor } from "../channels/store";
@@ -432,6 +434,8 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberBookingCard(bookingId, messageId) as Promise<void>,
 			rememberMeetingCard: (proposalId: number, messageId: string) =>
 				thread.rememberMeetingCard(proposalId, messageId) as Promise<void>,
+			rememberCalendarChangeCard: (changeId: number, messageId: string) =>
+				thread.rememberCalendarChangeCard(changeId, messageId) as Promise<void>,
 			rememberImageCard: (requestId: number, messageId: string) =>
 				thread.rememberImageCard(requestId, messageId) as Promise<void>,
 			rememberImages: (files, drawn) =>
@@ -476,6 +480,14 @@ export class IngressAgent extends Agent<Env> {
 				) as Promise<BookingOutcome>,
 			pressMeetingButton: (payload: MeetingActionPayload, user: ChatUser) =>
 				thread.pressMeetingButton(payload, user) as Promise<MeetingOutcome>,
+			pressCalendarChangeButton: (
+				payload: CalendarChangeActionPayload,
+				user: ChatUser,
+			) =>
+				thread.pressCalendarChangeButton(
+					payload,
+					user,
+				) as Promise<CalendarChangeOutcome>,
 			receivePlannerResult: (webhook: PlannerWebhook) =>
 				thread.receivePlannerResult(webhook) as Promise<ThreadPost[]>,
 			receiveResult: (issue, envelope) =>

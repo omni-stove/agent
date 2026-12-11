@@ -1,10 +1,7 @@
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
-import { createCalendarEventTool } from "../conversation/tools/create-calendar-event";
-import { deleteCalendarEventTool } from "../conversation/tools/delete-calendar-event";
-import { respondToCalendarEventTool } from "../conversation/tools/respond-to-calendar-event";
-import { updateCalendarEventTool } from "../conversation/tools/update-calendar-event";
+import { changeCalendarEventTool } from "../conversation/tools/change-calendar-event";
 import {
 	type AddedCalendarEvent,
 	CALENDAR_EVENTS_SCOPE,
@@ -236,7 +233,8 @@ function setup(
 		...events.deleteEvent.mock.calls,
 		...events.respondToEvent.mock.calls,
 	];
-	return { desk, store, events, links, writes, clock };
+	const tool = changeCalendarEventTool({ desk, now: () => NOW });
+	return { desk, store, events, links, writes, clock, tool };
 }
 
 function context(user: ChatUser = alice, locale: Locale = "ja"): ToolContext {
@@ -302,16 +300,14 @@ async function press(
 	return { ...pressed, handled };
 }
 
-describe("create_calendar_event", () => {
+describe("change_calendar_event: create", () => {
 	it("すぐには書き込まず提案を記録し、内容と通知の有無を書いたカードを返す", async () => {
 		const harness = setup();
-		const tool = createCalendarEventTool({
-			desk: harness.desk,
-			now: () => NOW,
-		});
+		const { tool } = harness;
 
 		const output = await tool.run(
 			{
+				operation: "create",
 				title: "歯医者",
 				start: "2026-12-10T10:00",
 				end: "2026-12-10T11:00",
@@ -361,13 +357,15 @@ describe("create_calendar_event", () => {
 
 	it("終日の予定は終わりの日を含めて受け、終わりが無ければ 1 時間・1 日にする", async () => {
 		const harness = setup();
-		const tool = createCalendarEventTool({
-			desk: harness.desk,
-			now: () => NOW,
-		});
+		const { tool } = harness;
 
 		const allDay = await tool.run(
-			{ title: "出張", start: "2026-12-10", end: "2026-12-11" },
+			{
+				operation: "create",
+				title: "出張",
+				start: "2026-12-10",
+				end: "2026-12-11",
+			},
 			context(),
 		);
 		expect(postOf(allDay).change).toMatchObject({
@@ -378,7 +376,11 @@ describe("create_calendar_event", () => {
 		);
 
 		const oneHour = await tool.run(
-			{ title: "面談", start: "2026-12-10T15:00:00+09:00" },
+			{
+				operation: "create",
+				title: "面談",
+				start: "2026-12-10T15:00:00+09:00",
+			},
 			context(),
 		);
 		expect(postOf(oneHour).change).toMatchObject({
@@ -392,7 +394,7 @@ describe("create_calendar_event", () => {
 
 		// 今日の終日の予定は、もう始まっていても作れる。
 		const today = await tool.run(
-			{ title: "在宅", start: "2026-12-09" },
+			{ operation: "create", title: "在宅", start: "2026-12-09" },
 			context(),
 		);
 		expect(postOf(today).change).toMatchObject({
@@ -417,11 +419,9 @@ describe("create_calendar_event", () => {
 		],
 	])("%s は断り、何も記録しない", async (_, input, reason) => {
 		const harness = setup();
-		const tool = createCalendarEventTool({
-			desk: harness.desk,
-			now: () => NOW,
-		});
-		await expect(tool.run(input as never, context())).rejects.toThrow(reason);
+		await expect(
+			harness.tool.run({ operation: "create", ...input } as never, context()),
+		).rejects.toThrow(reason);
 		expect(harness.links.find).not.toHaveBeenCalled();
 		expect(harness.store.get(1)).toBeNull();
 	});
@@ -432,12 +432,11 @@ describe("create_calendar_event", () => {
 			"https://www.googleapis.com/auth/calendar.readonly",
 		]) {
 			const harness = setup({ scopes });
-			const tool = createCalendarEventTool({
-				desk: harness.desk,
-				now: () => NOW,
-			});
-			const error = await tool
-				.run({ title: "歯医者", start: "2026-12-10T10:00" }, context())
+			const error = await harness.tool
+				.run(
+					{ operation: "create", title: "歯医者", start: "2026-12-10T10:00" },
+					context(),
+				)
 				.catch((caught: unknown) => caught);
 			expect(error).toBeInstanceOf(ToolError);
 			expect((error as ToolError).message).toBe(
@@ -453,23 +452,51 @@ describe("create_calendar_event", () => {
 		harness.links.find.mockRejectedValueOnce(
 			new ReferenceReadError("Google の連携が切れました"),
 		);
-		const tool = createCalendarEventTool({
-			desk: harness.desk,
-			now: () => NOW,
-		});
 		await expect(
-			tool.run({ title: "歯医者", start: "2026-12-10T10:00" }, context()),
+			harness.tool.run(
+				{ operation: "create", title: "歯医者", start: "2026-12-10T10:00" },
+				context(),
+			),
 		).rejects.toThrow("Google の連携が切れました");
 	});
 });
 
-describe("update_calendar_event", () => {
+describe("change_calendar_event: operation", () => {
+	it.each<[string, Record<string, unknown>, RegExp]>([
+		[
+			"operation が無い",
+			{ title: "歯医者" },
+			/create・update・delete・respond/,
+		],
+		[
+			"知らない operation",
+			{ operation: "move", event_id: "evt1" },
+			/create・update・delete・respond/,
+		],
+		[
+			"respond で返事が無い",
+			{ operation: "respond", event_id: "evt1" },
+			/accepted・declined・tentative/,
+		],
+		["delete で予定 ID が無い", { operation: "delete" }, /event_id/],
+	])("%s は断り、予定を読まない", async (_, input, reason) => {
+		const harness = setup();
+		await expect(harness.tool.run(input as never, context())).rejects.toThrow(
+			reason,
+		);
+		expect(harness.links.find).not.toHaveBeenCalled();
+		expect(harness.events.getEvent).not.toHaveBeenCalled();
+	});
+});
+
+describe("change_calendar_event: update", () => {
 	it("今の予定を読み、変更前と変更後を並べ、参加者全員に通知が届くことを書く", async () => {
 		const harness = setup();
-		const tool = updateCalendarEventTool({ desk: harness.desk });
+		const { tool } = harness;
 
 		const output = await tool.run(
 			{
+				operation: "update",
 				event_id: "evt1",
 				calendar_id: "primary",
 				title: "週次定例",
@@ -509,10 +536,8 @@ describe("update_calendar_event", () => {
 				selfResponse: null,
 			}),
 		});
-		const tool = updateCalendarEventTool({ desk: harness.desk });
-
-		const output = await tool.run(
-			{ event_id: "evt1", location: "" },
+		const output = await harness.tool.run(
+			{ operation: "update", event_id: "evt1", location: "" },
 			context(),
 		);
 
@@ -523,10 +548,12 @@ describe("update_calendar_event", () => {
 
 	it("自分が主催者でない予定の変更は、欠席の返事を案内して final で断る", async () => {
 		const harness = setup({ event: invitation() });
-		const tool = updateCalendarEventTool({ desk: harness.desk });
 
-		const error = await tool
-			.run({ event_id: "evt1", title: "別の件名" }, context())
+		const error = await harness.tool
+			.run(
+				{ operation: "update", event_id: "evt1", title: "別の件名" },
+				context(),
+			)
 			.catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(ToolError);
@@ -541,10 +568,11 @@ describe("update_calendar_event", () => {
 		const harness = setup({
 			event: new GoogleCalendarEventNotFoundError("gone"),
 		});
-		const tool = updateCalendarEventTool({ desk: harness.desk });
-
-		const error = await tool
-			.run({ event_id: "evt9", title: "別の件名" }, context())
+		const error = await harness.tool
+			.run(
+				{ operation: "update", event_id: "evt9", title: "別の件名" },
+				context(),
+			)
 			.catch((caught: unknown) => caught);
 
 		expect(error).toBeInstanceOf(ToolError);
@@ -558,18 +586,21 @@ describe("update_calendar_event", () => {
 		["予定 ID が無い", { event_id: " ", title: "x" }, /event_id/],
 	])("%s は断り、予定を読まない", async (_, input, reason) => {
 		const harness = setup();
-		const tool = updateCalendarEventTool({ desk: harness.desk });
-		await expect(tool.run(input as never, context())).rejects.toThrow(reason);
+		await expect(
+			harness.tool.run({ operation: "update", ...input } as never, context()),
+		).rejects.toThrow(reason);
 		expect(harness.events.getEvent).not.toHaveBeenCalled();
 	});
 });
 
-describe("delete_calendar_event", () => {
+describe("change_calendar_event: delete", () => {
 	it("消す予定と、参加者に取り消しの通知が届くことを書く", async () => {
 		const harness = setup();
-		const tool = deleteCalendarEventTool({ desk: harness.desk });
 
-		const output = await tool.run({ event_id: "evt1" }, context());
+		const output = await harness.tool.run(
+			{ operation: "delete", event_id: "evt1" },
+			context(),
+		);
 
 		const card = calendarChangeCard(postOf(output).change, "ja");
 		expect(cardTitle(card)).toBe("予定を削除しますか？");
@@ -582,10 +613,9 @@ describe("delete_calendar_event", () => {
 
 	it("自分が主催者でない予定の削除は final で断る", async () => {
 		const harness = setup({ event: invitation() });
-		const tool = deleteCalendarEventTool({ desk: harness.desk });
 
-		const error = await tool
-			.run({ event_id: "evt1" }, context())
+		const error = await harness.tool
+			.run({ operation: "delete", event_id: "evt1" }, context())
 			.catch((caught: unknown) => caught);
 
 		expect((error as ToolError).message).toContain("削除できません");
@@ -594,13 +624,12 @@ describe("delete_calendar_event", () => {
 	});
 });
 
-describe("respond_to_calendar_event", () => {
+describe("change_calendar_event: respond", () => {
 	it("招待された予定への返事を、主催者に届くと書いたカードにする", async () => {
 		const harness = setup({ event: invitation() });
-		const tool = respondToCalendarEventTool({ desk: harness.desk });
 
-		const output = await tool.run(
-			{ event_id: "evt1", response: "declined" },
+		const output = await harness.tool.run(
+			{ operation: "respond", event_id: "evt1", response: "declined" },
 			context(),
 		);
 
@@ -614,8 +643,8 @@ describe("respond_to_calendar_event", () => {
 	it("自分が主催する予定と、招待されていない予定には返事できない", async () => {
 		const own = setup();
 		await expect(
-			respondToCalendarEventTool({ desk: own.desk }).run(
-				{ event_id: "evt1", response: "accepted" },
+			own.tool.run(
+				{ operation: "respond", event_id: "evt1", response: "accepted" },
 				context(),
 			),
 		).rejects.toThrow("自分が主催している");
@@ -629,8 +658,8 @@ describe("respond_to_calendar_event", () => {
 			}),
 		});
 		await expect(
-			respondToCalendarEventTool({ desk: other.desk }).run(
-				{ event_id: "evt1", response: "accepted" },
+			other.tool.run(
+				{ operation: "respond", event_id: "evt1", response: "accepted" },
 				context(),
 			),
 		).rejects.toThrow("招待されていない");
@@ -639,10 +668,10 @@ describe("respond_to_calendar_event", () => {
 
 describe("handleCalendarChangeAction", () => {
 	async function proposedCreate(harness: ReturnType<typeof setup>) {
-		const output = await createCalendarEventTool({
-			desk: harness.desk,
-			now: () => NOW,
-		}).run({ title: "歯医者", start: "2026-12-10T10:00" }, context());
+		const output = await harness.tool.run(
+			{ operation: "create", title: "歯医者", start: "2026-12-10T10:00" },
+			context(),
+		);
 		return output.change_id;
 	}
 
@@ -731,8 +760,9 @@ describe("handleCalendarChangeAction", () => {
 
 	it("変更・削除・返事をそれぞれ実行し、カードを書き換える", async () => {
 		const harness = setup();
-		const updated = await updateCalendarEventTool({ desk: harness.desk }).run(
+		const updated = await harness.tool.run(
 			{
+				operation: "update",
 				event_id: "evt1",
 				title: "週次定例",
 				start: "2026-12-10",
@@ -755,8 +785,8 @@ describe("handleCalendarChangeAction", () => {
 			"https://calendar.google.com/evt1",
 		);
 
-		const deleted = await deleteCalendarEventTool({ desk: harness.desk }).run(
-			{ event_id: "evt1" },
+		const deleted = await harness.tool.run(
+			{ operation: "delete", event_id: "evt1" },
 			context(),
 		);
 		const removed = await press(harness, {
@@ -771,9 +801,10 @@ describe("handleCalendarChangeAction", () => {
 		expect(cardTitle(removed.edits[0])).toBe("削除しました");
 
 		harness.events.getEvent.mockResolvedValueOnce(invitation());
-		const responded = await respondToCalendarEventTool({
-			desk: harness.desk,
-		}).run({ event_id: "evt1", response: "declined" }, context());
+		const responded = await harness.tool.run(
+			{ operation: "respond", event_id: "evt1", response: "declined" },
+			context(),
+		);
 		const answered = await press(harness, {
 			kind: "confirm",
 			changeId: responded.change_id,
@@ -792,8 +823,8 @@ describe("handleCalendarChangeAction", () => {
 		const harness = setup({
 			updated: new GoogleCalendarEventsError("events.patch failed: 403"),
 		});
-		const output = await updateCalendarEventTool({ desk: harness.desk }).run(
-			{ event_id: "evt1", title: "週次定例" },
+		const output = await harness.tool.run(
+			{ operation: "update", event_id: "evt1", title: "週次定例" },
 			context(),
 		);
 
@@ -894,8 +925,8 @@ describe("parseCalendarChangeAction", () => {
 describe("calendarChangeCard (en)", () => {
 	it("英語のスレッドでは英語で書く", async () => {
 		const harness = setup();
-		const output = await updateCalendarEventTool({ desk: harness.desk }).run(
-			{ event_id: "evt1", title: "Weekly" },
+		const output = await harness.tool.run(
+			{ operation: "update", event_id: "evt1", title: "Weekly" },
 			context(alice, "en"),
 		);
 		const card = calendarChangeCard(postOf(output).change, "en");

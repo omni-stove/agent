@@ -1,0 +1,20 @@
+{
+	"aspect": "morning_agenda",
+	"note": "「平日の朝9時に予定を教えて」は、ふつうのリマインダーにせず、set_reminder を agenda で呼び、言われた時刻と曜日を cron で渡す",
+	"input": {
+		"posts": ["平日の朝9時にその日の予定を教えて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "set_reminder",
+				"input": {
+					"agenda": true,
+					"text": { "$absent": true },
+					"at": { "$absent": true },
+					"cron": "0 9 * * 1-5"
+				}
+			}
+		]
+	}
+}

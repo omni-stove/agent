@@ -1,0 +1,19 @@
+{
+	"aspect": "tasks",
+	"note": "「牛乳を買うを ToDo に」は、リマインダーにせず change_task の add で Google Tasks にすぐ入れ、期限は言われていないので付けない",
+	"input": {
+		"posts": ["牛乳を買うを ToDo に入れて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "change_task",
+				"input": {
+					"operation": "add",
+					"title": { "$includes": "牛乳" },
+					"due": { "$absent": true }
+				}
+			}
+		]
+	}
+}

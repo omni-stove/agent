@@ -1,0 +1,20 @@
+{
+	"aspect": "morning_agenda",
+	"note": "「毎朝予定を教えて」は、今日の予定を読む list_calendar_events や文面を送るふつうのリマインダーにせず、set_reminder を agenda で呼び、時刻を言われていないので cron は既定に任せる",
+	"input": {
+		"posts": ["毎朝予定を教えて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "set_reminder",
+				"input": {
+					"agenda": true,
+					"text": { "$absent": true },
+					"at": { "$absent": true },
+					"cron": { "$absent": true }
+				}
+			}
+		]
+	}
+}

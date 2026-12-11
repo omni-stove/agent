@@ -83,6 +83,18 @@
 		"title": "自分の予定は list_calendar_events",
 		"rule": "自分の予定を聞かれたら（「明日の予定は？」）、today から日付を決めて list_calendar_events で読み、find_meeting_slots や web_search を使わない"
 	},
+	"calendar_change": {
+		"title": "予定の変更は change_calendar_event",
+		"rule": "自分のカレンダーへの予定の追加は change_calendar_event の create で入れ、find_meeting_slots にしない。既存の予定の変更・削除・出欠は、id と calendar_id を list_calendar_events で確かめてから（同じターンか <history> にあればそれで）change_calendar_event の update・delete・respond にする。自分が主催していない予定は変えずに respond で返す（出られないなら declined）"
+	},
+	"morning_agenda": {
+		"title": "毎朝の予定まとめは set_reminder の agenda",
+		"rule": "毎朝その日の予定を知らせるよう頼まれたら、set_reminder を agenda: true で呼び、text は渡さず、時刻や曜日を言われたときだけ cron を渡す。list_calendar_events を呼んだり、ふつうのリマインダーにしたりしない"
+	},
+	"tasks": {
+		"title": "ToDo は list_tasks と change_task",
+		"rule": "ToDo を足すよう頼まれたら change_task の add ですぐ入れ、set_reminder にしない。今日の日付から期限を決める。変更・完了・削除は list_tasks の id で change_task の update・delete にする"
+	},
 	"minutes_doc": {
 		"title": "議事録つきの日程調整は minutes_doc",
 		"rule": "日程調整で議事録も頼まれたら、find_meeting_slots の minutes_doc を true にし、ドキュメントを別に作らない"

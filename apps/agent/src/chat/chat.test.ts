@@ -1,6 +1,8 @@
 import { createHmac } from "node:crypto";
 import { Card, type CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { calendarChangeCard } from "../calendar-changes/card";
+import type { CalendarChange } from "../calendar-changes/store";
 import type {
 	ConversationReply,
 	ConversationTurn,
@@ -164,6 +166,7 @@ const idleThread: ThreadHandle = {
 	rememberHandoverCard: () => undefined,
 	rememberBookingCard: () => undefined,
 	rememberMeetingCard: () => undefined,
+	rememberCalendarChangeCard: () => undefined,
 	rememberImageCard: () => undefined,
 	rememberImages: () => undefined,
 	imageRequest: () => null,
@@ -175,6 +178,10 @@ const idleThread: ThreadHandle = {
 	pressHandoverButton: async () => ({ kind: "unregistered" }),
 	pressBookingButton: async () => ({ kind: "rejected", reason: "not used" }),
 	pressMeetingButton: async () => ({ kind: "rejected", reason: "not used" }),
+	pressCalendarChangeButton: async () => ({
+		kind: "rejected",
+		reason: "not used",
+	}),
 	receivePlannerResult: async () => [],
 	receiveResult: async () => [],
 	receiveGitHubEvent: async () => [],
@@ -793,6 +800,111 @@ describe("ChatIngress", () => {
 				{ payload: { kind: "abort", proposalId: 7 }, userId: "U1" },
 			]);
 			expect(edited).toEqual(["1700000100.000001"]);
+		});
+	});
+
+	describe("予定の変更のカード", () => {
+		const change: CalendarChange = {
+			id: 3,
+			operation: "create",
+			event: {
+				title: "歯医者",
+				time: {
+					start: Date.parse("2026-12-11T15:00+09:00"),
+					end: Date.parse("2026-12-11T16:00+09:00"),
+				},
+			},
+			createdBy: { platform: "slack", userId: "U1" },
+			calendarId: "primary",
+			eventId: null,
+			status: "pending",
+			link: null,
+			failure: null,
+			cardMessageId: null,
+			createdAt: 0,
+			decidedAt: null,
+		};
+
+		it("change_calendar_event が返したカードを投稿し、スレッドに覚えさせる", async () => {
+			const sent: unknown[] = [];
+			const remembered: { changeId: number; messageId: string }[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					converse: async () => ({
+						text: null,
+						ephemeral: null,
+						posts: [{ kind: "calendar_change", change }],
+						toolCalls: [],
+						card: null,
+					}),
+					rememberCalendarChangeCard: (changeId, messageId) => {
+						remembered.push({ changeId, messageId });
+					},
+				}),
+				poster: () => ({
+					postMessage: async (_to, message) => {
+						sent.push(message);
+						return { id: "1700000100.000002" };
+					},
+					editMessage: async () => undefined,
+					openDM: async (userId) => `slack:D${userId}:`,
+				}),
+			});
+			const thread: ChatThread = {
+				id: threadId,
+				post: async () => undefined,
+				postEphemeral: async () => null,
+				subscribe: async () => undefined,
+				adapter: { addReaction: async () => undefined },
+			};
+			await ingress.message(thread, post("U1", "金曜15時に歯医者を入れて"));
+			expect(sent).toEqual([calendarChangeCard(change, "ja")]);
+			expect(remembered).toEqual([
+				{ changeId: 3, messageId: "1700000100.000002" },
+			]);
+		});
+
+		it("calendar_change: のボタンはスレッドの pressCalendarChangeButton に回し、カードを書き換える", async () => {
+			const pressed: { payload: unknown; userId: string }[] = [];
+			const edited: string[] = [];
+			const ingress = new ChatIngress({
+				threads: async () => ({
+					...idleThread,
+					async pressCalendarChangeButton(payload, user) {
+						pressed.push({ payload, userId: user.userId });
+						return {
+							kind: "cancelled",
+							change: { ...change, status: "cancelled", decidedAt: 1 },
+						};
+					},
+				}),
+				poster: () => {
+					throw new Error("no poster in this test");
+				},
+			});
+			const event: QuestionActionEvent = {
+				actionId: "calendar_change:abort",
+				value: JSON.stringify({ kind: "abort", changeId: 3 }),
+				user: { userId: "U1" },
+				threadId,
+				messageId: "1700000100.000002",
+				adapter: {
+					name: "slack",
+					editMessage: async (_threadId, messageId) => {
+						edited.push(messageId);
+					},
+				},
+				thread: {
+					post: async () => undefined,
+					postEphemeral: async () => undefined,
+				},
+			};
+			await ingress.action(event);
+			expect(pressed).toEqual([
+				{ payload: { kind: "abort", changeId: 3 }, userId: "U1" },
+			]);
+			expect(edited).toEqual(["1700000100.000002"]);
 		});
 	});
 

@@ -21,7 +21,7 @@ export const MAX_NOTES_LENGTH = 8192;
 
 /** A to-do as the model is shown it. */
 export interface ShownTask {
-	/** Names the to-do to `update_task` and `delete_task`: its task list and its own id. */
+	/** Names the to-do to `change_task`: its task list and its own id. */
 	id: string;
 	title: string;
 	notes?: string;
@@ -44,49 +44,49 @@ export interface ListTasksOutput {
 	truncated: boolean;
 }
 
-/** The input of `add_task`, as the model sends it. */
-export interface AddTaskInput {
-	title: string;
-	notes?: string;
-	due?: string;
-	list?: string;
-}
+/** What `change_task` does to a to-do: add a new one, or change or delete an existing one. */
+export type TaskOperation = "add" | "update" | "delete";
 
-/** The input of `update_task`, as the model sends it. */
-export interface UpdateTaskInput {
-	id: string;
+const OPERATIONS: readonly TaskOperation[] = ["add", "update", "delete"];
+
+/**
+ * The input of `change_task`, as the model sends it. Which fields are read depends on `operation`: `add` reads
+ * `title` and the optional `notes`, `due` and `list`; `update` reads `id` and the fields it changes; `delete` reads
+ * `id`.
+ */
+export interface ChangeTaskInput {
+	operation: TaskOperation;
+	/** For `update` and `delete`: the `id` of the to-do from `list_tasks` or an earlier `add`. */
+	id?: string;
 	title?: string;
 	notes?: string;
 	due?: string;
+	/** For `update`: `true` to remove the due date. */
 	remove_due?: boolean;
+	/** For `update`: mark it done or not done. */
 	completed?: boolean;
+	/** For `add`: the title of a task list; the default list when absent. */
+	list?: string;
 }
 
-/** The input of `delete_task`, as the model sends it. */
-export interface DeleteTaskInput {
-	id: string;
-}
-
-/** What `add_task` and `update_task` return to the model: the line posted to the thread, and the to-do. */
+/** What `change_task` returns to the model on `add` and `update`: the line posted to the thread, and the to-do. */
 export interface TaskWriteOutput extends ShownTask {
 	reply: string;
 	completed: boolean;
 }
 
-/** What `delete_task` returns to the model. */
+/** What `change_task` returns to the model on `delete`. */
 export interface DeleteTaskOutput {
 	reply: string;
 }
+
+/** What `change_task` returns to the model. */
+export type ChangeTaskOutput = TaskWriteOutput | DeleteTaskOutput;
 
 const LIST_PROPERTY = {
 	type: "string",
 	description:
 		"The title of one of the user's task lists. Omit for the default list unless the user names another.",
-} as const;
-
-const ID_PROPERTY = {
-	type: "string",
-	description: "The `id` of the to-do from list_tasks or add_task.",
 } as const;
 
 /**
@@ -102,7 +102,7 @@ export function listTasksTool(deps: {
 		name: "list_tasks",
 		description: [
 			"List the open to-dos of the user's own Google Tasks, with their notes and due dates (YYYY-MM-DD, JST).",
-			"Use the returned `id` to change or delete one with update_task or delete_task.",
+			"Use the returned `id` to change or delete one with change_task.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -136,178 +136,189 @@ export function listTasksTool(deps: {
 }
 
 /**
- * Builds the conversation tool `add_task`, with which a user has the agent add a to-do to their own Google Tasks at
- * once, without a card to confirm, as it touches no one else.
+ * Builds the conversation tool `change_task`, with which a user has the agent add a to-do to their own Google Tasks
+ * (`operation` `add`), change one's title, notes or due date or mark it done or not done (`update`), or delete one
+ * (`delete`). Each is made at once, without a card to confirm, as it touches no one else, and its result is posted
+ * as the tool's `reply`.
  *
  * @param deps `tasks` reaches the requester's Google Tasks (`googleTasksFor`).
+ * @throws {ToolError} From `run`, when the input cannot be read for its operation, the list or the to-do is not
+ *   found, the requester's link does not reach Google Tasks (final), or Google fails (final).
  */
-export function addTaskTool(deps: {
-	tasks: Pick<GoogleTasksClient, "listTaskLists" | "addTask">;
-}): ConversationTool<AddTaskInput, TaskWriteOutput> {
+export function changeTaskTool(deps: {
+	tasks: Pick<
+		GoogleTasksClient,
+		"listTaskLists" | "addTask" | "updateTask" | "deleteTask"
+	>;
+}): ConversationTool<ChangeTaskInput, ChangeTaskOutput> {
 	return {
-		name: "add_task",
+		name: "change_task",
 		description: [
-			"Add a to-do to the user's own Google Tasks right away, with a title, optional notes and an optional due date (YYYY-MM-DD, JST).",
+			"Add, change or delete a to-do in the user's own Google Tasks right away.",
+			"add takes a title, optional notes, an optional due date (YYYY-MM-DD, JST) and an optional list.",
+			"update and delete name the to-do by the `id` from list_tasks or an earlier add; update takes only what changes, and marks it done with completed: true (to mark one done, use update, not delete).",
 			"Post `reply` as the result.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
-				title: { type: "string", description: "What is to be done." },
-				notes: { type: "string", description: "Details, if any." },
-				due: { type: "string", description: "YYYY-MM-DD (JST)." },
-				list: LIST_PROPERTY,
-			},
-			required: ["title"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale, user } = context;
-			const words = tasksWords(locale);
-			const title = requireTitle(input.title, locale);
-			const notes = optionalNotes(input.notes, locale);
-			const due = optionalDue(input.due, locale);
-			const list = await resolveList(deps.tasks, input.list, context);
-			const added = notLinkedIfNull(
-				await relay(
-					() =>
-						deps.tasks.addTask(
-							user,
-							{
-								title,
-								...(notes === undefined || notes === "" ? {} : { notes }),
-								...(due === undefined ? {} : { due }),
-							},
-							list?.id,
-						),
-					locale,
-				),
-				locale,
-			);
-			const shown = showTask(added, locale);
-			return {
-				reply: words.added(shown.title, shown.due),
-				...shown,
-				completed: added.completed,
-			};
-		},
-	};
-}
-
-/**
- * Builds the conversation tool `update_task`, with which a user has the agent change the title, notes or due date of
- * a to-do of their own Google Tasks, or mark it done or not done, at once, without a card to confirm.
- *
- * @param deps `tasks` reaches the requester's Google Tasks (`googleTasksFor`).
- */
-export function updateTaskTool(deps: {
-	tasks: Pick<GoogleTasksClient, "updateTask">;
-}): ConversationTool<UpdateTaskInput, TaskWriteOutput> {
-	return {
-		name: "update_task",
-		description: [
-			"Change a to-do of the user's own Google Tasks right away: its title, notes or due date (YYYY-MM-DD, JST), or mark it done (completed: true) or not done.",
-			"Give only what changes. Post `reply` as the result.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				id: ID_PROPERTY,
-				title: { type: "string" },
+				operation: {
+					type: "string",
+					enum: [...OPERATIONS],
+					description:
+						"add: a new to-do; update: change one or mark it done; delete: remove one.",
+				},
+				id: {
+					type: "string",
+					description:
+						"For update and delete: the `id` of the to-do from list_tasks or an earlier add.",
+				},
+				title: {
+					type: "string",
+					description:
+						"What is to be done. Required for add; for update, only to change it.",
+				},
 				notes: {
 					type: "string",
-					description: "Replaces the notes; an empty string removes them.",
+					description:
+						"Details, if any. On update, replaces the notes; an empty string removes them.",
 				},
 				due: { type: "string", description: "YYYY-MM-DD (JST)." },
 				remove_due: {
 					type: "boolean",
-					description: "true to remove the due date.",
+					description: "For update: true to remove the due date.",
 				},
-				completed: { type: "boolean" },
+				completed: {
+					type: "boolean",
+					description: "For update: true to mark it done, false not done.",
+				},
+				list: {
+					...LIST_PROPERTY,
+					description: `For add: ${LIST_PROPERTY.description}`,
+				},
 			},
-			required: ["id"],
+			required: ["operation"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const { locale, user } = context;
-			const words = tasksWords(locale);
-			const ref = requireTaskRef(input.id, locale);
-			const changes: TaskChanges = {};
-			if (input.title !== undefined) {
-				changes.title = requireTitle(input.title, locale);
+			const operation = OPERATIONS.find((value) => value === input.operation);
+			if (operation === undefined) {
+				throw new ToolError(
+					tasksWords(context.locale).operationInvalid(
+						String(JSON.stringify(input.operation)),
+					),
+				);
 			}
-			const notes = optionalNotes(input.notes, locale);
-			if (notes !== undefined) {
-				changes.notes = notes;
+			switch (operation) {
+				case "add":
+					return addTask(deps.tasks, input, context);
+				case "update":
+					return updateTask(deps.tasks, input, context);
+				case "delete":
+					return deleteTask(deps.tasks, input, context);
 			}
-			const due = optionalDue(input.due, locale);
-			if (input.remove_due === true) {
-				if (due !== undefined) {
-					throw new ToolError(words.dueConflict);
-				}
-				changes.due = null;
-			} else if (due !== undefined) {
-				changes.due = due;
-			}
-			if (typeof input.completed === "boolean") {
-				changes.completed = input.completed;
-			}
-			if (Object.keys(changes).length === 0) {
-				throw new ToolError(words.nothingToChange);
-			}
-			const updated = notLinkedIfNull(
-				await relay(() => deps.tasks.updateTask(user, ref, changes), locale),
-				locale,
-			);
-			const shown = showTask(updated, locale);
-			let reply: string;
-			if (changes.completed === true) {
-				reply = words.completed(shown.title);
-			} else if (changes.completed === false) {
-				reply = words.reopened(shown.title);
-			} else {
-				reply = words.updated(shown.title, shown.due);
-			}
-			return { reply, ...shown, completed: updated.completed };
 		},
 	};
 }
 
-/**
- * Builds the conversation tool `delete_task`, with which a user has the agent delete a to-do of their own Google
- * Tasks at once, without a card to confirm.
- *
- * @param deps `tasks` reaches the requester's Google Tasks (`googleTasksFor`).
- */
-export function deleteTaskTool(deps: {
-	tasks: Pick<GoogleTasksClient, "deleteTask">;
-}): ConversationTool<DeleteTaskInput, DeleteTaskOutput> {
+async function addTask(
+	tasks: Pick<GoogleTasksClient, "listTaskLists" | "addTask">,
+	input: ChangeTaskInput,
+	context: { user: ChatUser; locale: Locale },
+): Promise<TaskWriteOutput> {
+	const { locale, user } = context;
+	const words = tasksWords(locale);
+	const title = requireTitle(input.title, locale);
+	const notes = optionalNotes(input.notes, locale);
+	const due = optionalDue(input.due, locale);
+	const list = await resolveList(tasks, input.list, context);
+	const added = notLinkedIfNull(
+		await relay(
+			() =>
+				tasks.addTask(
+					user,
+					{
+						title,
+						...(notes === undefined || notes === "" ? {} : { notes }),
+						...(due === undefined ? {} : { due }),
+					},
+					list?.id,
+				),
+			locale,
+		),
+		locale,
+	);
+	const shown = showTask(added, locale);
 	return {
-		name: "delete_task",
-		description: [
-			"Delete a to-do of the user's own Google Tasks right away. To mark one done, use update_task instead.",
-			"Post `reply` as the result.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: { id: ID_PROPERTY },
-			required: ["id"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale, user } = context;
-			const words = tasksWords(locale);
-			const ref = requireTaskRef(input.id, locale);
-			const deleted = notLinkedIfNull(
-				await relay(() => deps.tasks.deleteTask(user, ref), locale),
-				locale,
-			);
-			if (!deleted) {
-				throw new ToolError(words.notFound);
-			}
-			return { reply: words.deleted };
-		},
+		reply: words.added(shown.title, shown.due),
+		...shown,
+		completed: added.completed,
 	};
+}
+
+async function updateTask(
+	tasks: Pick<GoogleTasksClient, "updateTask">,
+	input: ChangeTaskInput,
+	context: { user: ChatUser; locale: Locale },
+): Promise<TaskWriteOutput> {
+	const { locale, user } = context;
+	const words = tasksWords(locale);
+	const ref = requireTaskRef(input.id, locale);
+	const changes: TaskChanges = {};
+	if (input.title !== undefined) {
+		changes.title = requireTitle(input.title, locale);
+	}
+	const notes = optionalNotes(input.notes, locale);
+	if (notes !== undefined) {
+		changes.notes = notes;
+	}
+	const due = optionalDue(input.due, locale);
+	if (input.remove_due === true) {
+		if (due !== undefined) {
+			throw new ToolError(words.dueConflict);
+		}
+		changes.due = null;
+	} else if (due !== undefined) {
+		changes.due = due;
+	}
+	if (typeof input.completed === "boolean") {
+		changes.completed = input.completed;
+	}
+	if (Object.keys(changes).length === 0) {
+		throw new ToolError(words.nothingToChange);
+	}
+	const updated = notLinkedIfNull(
+		await relay(() => tasks.updateTask(user, ref, changes), locale),
+		locale,
+	);
+	const shown = showTask(updated, locale);
+	let reply: string;
+	if (changes.completed === true) {
+		reply = words.completed(shown.title);
+	} else if (changes.completed === false) {
+		reply = words.reopened(shown.title);
+	} else {
+		reply = words.updated(shown.title, shown.due);
+	}
+	return { reply, ...shown, completed: updated.completed };
+}
+
+async function deleteTask(
+	tasks: Pick<GoogleTasksClient, "deleteTask">,
+	input: ChangeTaskInput,
+	context: { user: ChatUser; locale: Locale },
+): Promise<DeleteTaskOutput> {
+	const { locale, user } = context;
+	const words = tasksWords(locale);
+	const ref = requireTaskRef(input.id, locale);
+	const deleted = notLinkedIfNull(
+		await relay(() => tasks.deleteTask(user, ref), locale),
+		locale,
+	);
+	if (!deleted) {
+		throw new ToolError(words.notFound);
+	}
+	return { reply: words.deleted };
 }
 
 /** Writes the id the model is given for a to-do: its task list's id and its own, which Google needs both of. */
@@ -332,7 +343,9 @@ function showTask(task: TaskItem, locale: Locale): ShownTask {
 function requireTaskRef(value: unknown, locale: Locale): TaskRef {
 	const parts = typeof value === "string" ? value.trim().split(":") : [];
 	if (parts.length !== 2 || !parts.every(isTaskId) || parts[1] === "@default") {
-		throw new ToolError(tasksWords(locale).idInvalid(JSON.stringify(value)));
+		throw new ToolError(
+			tasksWords(locale).idInvalid(String(JSON.stringify(value))),
+		);
 	}
 	return { taskListId: parts[0], taskId: parts[1] };
 }

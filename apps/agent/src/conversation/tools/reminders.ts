@@ -7,7 +7,7 @@ import {
 	parseCron,
 } from "../../notices/cron";
 import { noticeWords } from "../../notices/messages";
-import { noticePayload } from "../../notices/notices";
+import { nextBusinessCronTime, noticePayload } from "../../notices/notices";
 import type {
 	Notice,
 	NoticeDestination,
@@ -25,14 +25,23 @@ const MAX_TEXT_LENGTH = 1000;
 // Each recipient costs one free/busy call every time the reminder is due.
 export const MAX_RECIPIENTS = 20;
 
-/** The input of `set_reminder`, as the model sends it. Exactly one of `at` and `cron` is given. */
+/** The rule of a morning agenda when the user names no time or days: 8:30 JST on weekdays. */
+export const DEFAULT_AGENDA_CRON = "30 8 * * 1-5";
+
+/**
+ * The input of `set_reminder`, as the model sends it. For a reminder, `text` and exactly one of `at` and `cron` are
+ * given; for a morning agenda (`agenda`), neither `text` nor `at` nor `recipient_user_ids`, and `cron` only when the
+ * user names a time or days.
+ */
 export interface SetReminderInput {
-	/** What to remind of, in the user's words. */
-	text: string;
+	/** What to remind of, in the user's words; not for an agenda. */
+	text?: string;
 	/** A one-time reminder's time: ISO 8601, JST unless an offset is given. */
 	at?: string;
-	/** A recurring reminder's five-field cron rule in JST, e.g. `0 17 * * 5`. */
+	/** A recurring reminder's five-field cron rule in JST, e.g. `0 17 * * 5`; an agenda's defaults to {@link DEFAULT_AGENDA_CRON}. */
 	cron?: string;
+	/** `true` to post the user's own events of the day (and their due to-dos) instead of a text. */
+	agenda?: boolean;
 	/** `thread` (the default), or `channel` only when the user asked to post to the channel. */
 	destination?: NoticeDestination;
 	/** The chat user IDs of whom to remind; left out or empty, the user who asked. */
@@ -42,7 +51,7 @@ export interface SetReminderInput {
 /** A reminder as the reminder tools return it to the model. */
 export interface ReminderSummary {
 	id: number;
-	/** `daily_agenda` for a morning agenda (`set_daily_agenda`), which posts the day's events instead of a text. */
+	/** `daily_agenda` for a morning agenda (`set_reminder` with `agenda`), which posts the day's events instead of a text. */
 	kind: "reminder" | "daily_agenda";
 	/** What it reminds of; for a morning agenda, its name in the thread's language. */
 	text: string;
@@ -62,6 +71,8 @@ export interface SetReminderOutput {
 	/** The line to post to the thread, which tells when the reminder is sent (next). */
 	reply: string;
 	reminder: ReminderSummary;
+	/** For an agenda: the IDs of the user's earlier agendas in the thread that it replaced, now cancelled. */
+	replaced?: number[];
 }
 
 /** What `list_reminders` returns to the model. */
@@ -96,10 +107,21 @@ export interface CancelReminderOutput {
  * refused. The reminder is recorded in `notices` and its first send scheduled with a `NOTICE_KIND` payload, which
  * `handleNotice` handles. Anyone in the thread may call it. Register it in the turn's `ToolRegistry`.
  *
+ * With `deps.agenda` it also sets a morning agenda (`agenda` `true`): a recurring notice (`content` `agenda`) whose
+ * only recipient is the user, which posts that day's events of their own Google Calendar (and their due to-dos)
+ * instead of a text. It takes no text, no one-time time and no one else; its rule is `cron`, or
+ * {@link DEFAULT_AGENDA_CRON} when left out, and each send, the first included, falls on a day that is not a Japanese
+ * day off (`nextBusinessCronTime`). A user who sets one again in the same thread replaces their earlier agenda: the
+ * new one is made first, then the earlier ones are cancelled, so that a failure leaves the earlier one in place.
+ * Without `deps.agenda`, `agenda` is neither in the input schema nor accepted.
+ *
  * @param deps `store` holds the thread's reminders; `scheduleNotice` is `ThreadSessionDeps.scheduleNotice`;
- *   `channel` is the thread's channel while it is bound to a repo, else `null`; `now` (Unix epoch milliseconds)
- *   defaults to `Date.now`.
- * @returns A tool whose reply tells when the reminder is sent (next), in the thread's language.
+ *   `channel` is the thread's channel while it is bound to a repo, else `null`; `agenda` is given while the user's
+ *   calendar can be read for the agendas (`ConversationDeps.calendarAgenda`), with `cancelNotice`
+ *   (`ThreadSessionDeps.cancelNotice`) that cancels the schedule of an agenda it replaces; `now` (Unix epoch
+ *   milliseconds) defaults to `Date.now`.
+ * @returns A tool whose reply tells when the reminder is sent (next), in the thread's language, and for an agenda
+ *   which earlier ones it replaced.
  * @throws {ToolError} From `run`, when the input is refused as above, is empty or unreadable, or names more than
  *   {@link MAX_RECIPIENTS} people.
  */
@@ -107,9 +129,11 @@ export function setReminderTool(deps: {
 	store: NoticeStore;
 	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
 	channel: ChatChannel | null;
+	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
 	now?: () => number;
 }): ConversationTool<SetReminderInput, SetReminderOutput> {
 	const now = deps.now ?? Date.now;
+	const withAgenda = deps.agenda !== undefined;
 	return {
 		name: "set_reminder",
 		description: [
@@ -118,13 +142,22 @@ export function setReminderTool(deps: {
 			"field; holidays are not skipped. Set `destination` to `channel` only when the user asks to be reminded in the",
 			"channel. Give `recipient_user_ids` only when the user asks to remind someone else. Tell the user the reply,",
 			"which says when it is sent next.",
+			...(withAgenda
+				? [
+						"With `agenda: true` it instead posts the user's own calendar events of the day (and their due to-dos) to them on a recurring",
+						`\`cron\` (default \`${DEFAULT_AGENDA_CRON}\`), skipping Japanese holidays; give no text, at or recipients then.`,
+						"Setting an agenda again replaces the user's earlier one in this thread.",
+					]
+				: []),
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
 				text: {
 					type: "string",
-					description: "What to remind of, in the user's language.",
+					description: withAgenda
+						? "What to remind of, in the user's language. Required unless agenda is true."
+						: "What to remind of, in the user's language.",
 				},
 				at: {
 					type: "string",
@@ -133,9 +166,19 @@ export function setReminderTool(deps: {
 				},
 				cron: {
 					type: "string",
-					description:
-						"For a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
+					description: withAgenda
+						? `For a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON}.`
+						: "For a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
 				},
+				...(withAgenda
+					? {
+							agenda: {
+								type: "boolean",
+								description:
+									"true to post the user's own events of the day instead of a text, as a morning agenda.",
+							},
+						}
+					: {}),
 				destination: {
 					type: "string",
 					enum: ["thread", "channel"],
@@ -149,12 +192,22 @@ export function setReminderTool(deps: {
 						"The chat user IDs of the people mentioned to remind, including the user only if they are to be reminded too. Omit to remind the user.",
 				},
 			},
-			required: ["text"],
+			required: withAgenda ? [] : ["text"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
 			const { locale } = context;
 			const words = noticeWords(locale);
+			if (input.agenda === true) {
+				if (deps.agenda === undefined) {
+					throw new ToolError(words.agendaUnavailable, { final: true });
+				}
+				return setAgenda(
+					{ ...deps, cancelNotice: deps.agenda.cancelNotice, now },
+					input,
+					context,
+				);
+			}
 			const text = typeof input.text === "string" ? input.text.trim() : "";
 			if (text === "") {
 				throw new ToolError(words.emptyText);
@@ -237,6 +290,115 @@ export function setReminderTool(deps: {
 				reminder: summary({ ...notice, nextAt }, locale),
 			};
 		},
+	};
+}
+
+/**
+ * Sets a morning agenda for `set_reminder` with `agenda` (see {@link setReminderTool}).
+ *
+ * @throws {ToolError} When `at`, or someone other than the user, is given, the rule is unreadable, fires more than
+ *   hourly or never, or the channel is asked for while the thread's channel is not bound (final).
+ */
+async function setAgenda(
+	deps: {
+		store: NoticeStore;
+		scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+		cancelNotice: (scheduleId: string) => Promise<boolean>;
+		channel: ChatChannel | null;
+		now: () => number;
+	},
+	input: SetReminderInput,
+	context: { user: ChatUser; locale: Locale },
+): Promise<SetReminderOutput> {
+	const { locale, user } = context;
+	const words = noticeWords(locale);
+	if (given(input.at) !== null) {
+		throw new ToolError(words.agendaAt);
+	}
+	const recipients = readRecipients(user, input.recipient_user_ids, locale);
+	if (
+		recipients.some(
+			(each) => each.platform !== user.platform || each.userId !== user.userId,
+		)
+	) {
+		throw new ToolError(words.agendaOthers, { final: true });
+	}
+	const destination = readDestination(input.destination, locale);
+	if (destination === "channel" && deps.channel === null) {
+		throw new ToolError(words.unboundChannel, { final: true });
+	}
+	const rule = (given(input.cron) ?? DEFAULT_AGENDA_CRON).replace(/\s+/g, " ");
+	const parsed = parseCron(rule);
+	if (parsed === null) {
+		throw new ToolError(words.unreadableRule(JSON.stringify(rule)));
+	}
+	if (firesMoreThanHourly(parsed)) {
+		throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
+	}
+	const nextAt = nextBusinessCronTime(parsed, deps.now());
+	if (nextAt === null) {
+		throw new ToolError(words.neverDue(JSON.stringify(rule)));
+	}
+	const earlier = deps.store
+		.active()
+		.filter(
+			(notice) =>
+				notice.content === "agenda" &&
+				notice.createdBy.platform === user.platform &&
+				notice.createdBy.userId === user.userId,
+		);
+	const notice = deps.store.create({
+		createdBy: user,
+		recipients: [user],
+		text: words.agendaName,
+		content: "agenda",
+		destination,
+		onceAt: null,
+		rule,
+		nextAt,
+	});
+	let scheduleId: string;
+	try {
+		scheduleId = await deps.scheduleNotice(
+			new Date(nextAt),
+			noticePayload(notice.id),
+		);
+	} catch (error) {
+		deps.store.remove(notice.id);
+		throw error;
+	}
+	deps.store.scheduled(notice.id, nextAt, scheduleId);
+	const replaced: number[] = [];
+	for (const old of earlier) {
+		const cancelled = deps.store.cancel(old.id);
+		if (cancelled === null) {
+			continue;
+		}
+		replaced.push(old.id);
+		if (cancelled.scheduleId !== null) {
+			try {
+				await deps.cancelNotice(cancelled.scheduleId);
+			} catch (error) {
+				// It is cancelled in `notices` already, and the handler drops a cancelled one when its schedule fires, so a
+				// schedule left behind posts nothing.
+				console.error(
+					`could not cancel the schedule ${cancelled.scheduleId} of agenda ${old.id}`,
+					error,
+				);
+			}
+		}
+	}
+	const next = jstLabel(nextAt, locale);
+	return {
+		reply: words.agendaSet(
+			notice.id,
+			rule,
+			words.where(destination),
+			next,
+			replaced,
+		),
+		reminder: summary({ ...notice, nextAt }, locale),
+		replaced,
 	};
 }
 

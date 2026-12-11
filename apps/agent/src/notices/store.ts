@@ -7,7 +7,7 @@ export type NoticeDestination = "thread" | "channel";
 
 /**
  * What a notice sends: `text`, the text the user asked to be reminded of; `agenda`, the day's events (and due
- * to-dos) read from the calendar of who asked (`set_daily_agenda`).
+ * to-dos) read from the calendar of who asked (`set_reminder` with `agenda`).
  */
 export type NoticeContent = "text" | "agenda";
 

@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
+import type { CalendarChangePost } from "./calendar-changes/card";
 import type { Locale } from "./i18n/locale";
 import type { ImageUse } from "./images/purposes";
 import type { ImageRequestRecord } from "./images/store";
@@ -1132,6 +1133,8 @@ export interface GeneratedImagesPost {
  *   `ThreadSession.rememberBookingCard`.
  * - `meeting`: the card of a meeting proposal (build it with `meetingCard(proposal, locale, notes)`); remember the
  *   posted message with `ThreadSession.rememberMeetingCard`.
+ * - `calendar_change`: the card of a proposed change to a calendar event (build it with
+ *   `calendarChangeCard(change, locale)`); remember the posted message with `ThreadSession.rememberCalendarChangeCard`.
  */
 export type ThreadPost =
 	| { kind: "markdown"; text: string }
@@ -1144,6 +1147,7 @@ export type ThreadPost =
 	| ImageRequestPost
 	| BookingPost
 	| MeetingPost
+	| CalendarChangePost
 	| PreviewLoginPost;
 
 /**

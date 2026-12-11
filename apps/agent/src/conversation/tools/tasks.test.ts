@@ -8,12 +8,7 @@ import {
 import { ReferenceReadError } from "../../references/types";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
-import {
-	addTaskTool,
-	deleteTaskTool,
-	listTasksTool,
-	updateTaskTool,
-} from "./tasks";
+import { type ChangeTaskInput, changeTaskTool, listTasksTool } from "./tasks";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -68,12 +63,18 @@ function setup(
 			return body instanceof Response ? body : Response.json(body);
 		}) as typeof fetch,
 	});
+	const change = changeTaskTool({ tasks });
+	const operation =
+		(name: ChangeTaskInput["operation"]) =>
+		(input: Omit<ChangeTaskInput, "operation">, at: ToolContext) =>
+			change.run({ operation: name, ...input }, at);
 	return {
 		calls,
+		change,
 		list: listTasksTool({ tasks }),
-		add: addTaskTool({ tasks }),
-		update: updateTaskTool({ tasks }),
-		remove: deleteTaskTool({ tasks }),
+		add: { run: operation("add") },
+		update: { run: operation("update") },
+		remove: { run: operation("delete") },
 	};
 }
 
@@ -152,7 +153,7 @@ describe("list_tasks", () => {
 	});
 });
 
-describe("add_task", () => {
+describe("change_task: add", () => {
 	it("タイトル・メモ・期限を送り、結果を一行で返す", async () => {
 		const { add, calls } = setup(echo);
 		await expect(
@@ -207,7 +208,7 @@ describe("add_task", () => {
 	});
 });
 
-describe("update_task", () => {
+describe("change_task: update", () => {
 	it("期限を変えて PATCH し、結果を一行で返す", async () => {
 		const { update, calls } = setup((call) => ({
 			id: "dGFzazE",
@@ -294,7 +295,27 @@ describe("update_task", () => {
 	});
 });
 
-describe("delete_task", () => {
+describe("change_task: operation", () => {
+	it("知らない operation は断り、Google を呼ばない", async () => {
+		const { change, calls } = setup(echo);
+		await expect(
+			refused(
+				change.run(
+					{ operation: "complete", id: "@default:dGFzazE" } as never,
+					context(),
+				),
+			),
+		).resolves.toEqual({
+			message:
+				'operation は add・update・delete のどれかで指定してください: "complete"',
+			expected: true,
+			final: false,
+		});
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("change_task: delete", () => {
 	it("DELETE して、結果を一行で返す", async () => {
 		const { remove, calls } = setup(() => new Response(null, { status: 204 }));
 		await expect(

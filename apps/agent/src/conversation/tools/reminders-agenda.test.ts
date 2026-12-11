@@ -5,10 +5,14 @@ import type { Locale } from "../../i18n/locale";
 import { NOTICE_KIND } from "../../notices/notices";
 import { NoticeStore } from "../../notices/store";
 import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
+import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
-import { cancelReminderTool, listRemindersTool } from "./reminders";
-import { setDailyAgendaTool } from "./set-daily-agenda";
+import {
+	cancelReminderTool,
+	listRemindersTool,
+	setReminderTool,
+} from "./reminders";
 
 /** Unix epoch milliseconds of a JST wall-clock time. */
 function jst(
@@ -25,7 +29,9 @@ const channel: ChatChannel = { platform: "slack", channelId: "C1" };
 // Tuesday, December 8, 2026, 10:00 JST.
 const NOW = jst(2026, 12, 8, 10);
 
-function setup(input: { channel?: ChatChannel | null; now?: number } = {}) {
+function setup(
+	input: { channel?: ChatChannel | null; now?: number; agenda?: boolean } = {},
+) {
 	const now = input.now ?? NOW;
 	const store = new NoticeStore(threadDatabase(), () => now);
 	const scheduled: { at: number; payload: NoticePayload }[] = [];
@@ -34,11 +40,11 @@ function setup(input: { channel?: ChatChannel | null; now?: number } = {}) {
 		return `schedule-${scheduled.length}`;
 	});
 	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
-	const set = setDailyAgendaTool({
+	const set = setReminderTool({
 		store,
 		scheduleNotice,
-		cancelNotice,
 		channel: input.channel === undefined ? channel : input.channel,
+		...(input.agenda === false ? {} : { agenda: { cancelNotice } }),
 		now: () => now,
 	});
 	const list = listRemindersTool({ store });
@@ -78,11 +84,34 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("set_daily_agenda", () => {
-	it("時刻を省くと平日 8:30 の朝の予定まとめを、頼んだ人だけを宛先にして記録し予約する", async () => {
+describe("set_reminder: agenda", () => {
+	it("予定を読めるときだけ agenda を入力に持ち、text を必須にしない", () => {
+		const [withAgenda] = new ToolRegistry().register(setup().set).definitions();
+		expect(withAgenda?.input_schema).toMatchObject({
+			properties: { agenda: { type: "boolean" } },
+			required: [],
+		});
+
+		const [without] = new ToolRegistry()
+			.register(setup({ agenda: false }).set)
+			.definitions();
+		expect(without?.input_schema).toMatchObject({ required: ["text"] });
+		expect(without?.input_schema).not.toHaveProperty("properties.agenda");
+	});
+
+	it("予定を読めないときの agenda は断ってそのまま伝え、何も記録しない", async () => {
+		const { set, context, store } = setup({ agenda: false });
+
+		const { final } = await told(set.run({ agenda: true }, context()));
+
+		expect(final).toBe(true);
+		expect(store.active()).toEqual([]);
+	});
+
+	it("cron を省くと平日 8:30 の朝の予定まとめを、頼んだ人だけを宛先にして記録し予約する", async () => {
 		const { set, context, store, scheduled } = setup();
 
-		const output = await set.run({}, context());
+		const output = await set.run({ agenda: true }, context());
 
 		const [notice] = store.active();
 		expect(notice).toMatchObject({
@@ -102,7 +131,7 @@ describe("set_daily_agenda", () => {
 			},
 		]);
 		expect(output.reply).toBe(
-			`朝の予定まとめ #${notice?.id}: 平日（日本の休日を除く）の 08:30 にこのスレッドでその日の予定をお知らせします。次は 2026年12月9日(水) 8:30 です`,
+			`朝の予定まとめ #${notice?.id}: \`30 8 * * 1-5\`（JST、日本の休日を除く）ごとにこのスレッドでその日の予定をお知らせします。次は 2026年12月9日(水) 8:30 です`,
 		);
 		expect(output.reminder).toMatchObject({
 			kind: "daily_agenda",
@@ -113,21 +142,31 @@ describe("set_daily_agenda", () => {
 		expect(output.replaced).toEqual([]);
 	});
 
-	it("最初の回は日本の休日を飛ばした営業日に予約する", async () => {
+	it("最初の回は日本の休日を飛ばした日に予約する", async () => {
 		// Monday, December 28, 2026: the year-end break runs from the 29th to January 3.
 		const { set, context, scheduled } = setup({ now: jst(2026, 12, 28, 10) });
 
-		await set.run({ time: "9:05" }, context());
+		await set.run({ agenda: true, cron: "5 9 * * 1-5" }, context());
 
 		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2027, 1, 4, 9, 5)]);
 	});
 
+	it("text を添えられても読まず、朝の予定まとめとして記録する", async () => {
+		const { set, context, store } = setup();
+
+		await set.run({ agenda: true, text: "予定を教えて" }, context());
+
+		expect(store.active()).toMatchObject([
+			{ content: "agenda", text: "朝の予定まとめ" },
+		]);
+	});
+
 	it("同じ人がもう一度頼むと、新しいものを予約してから前のものを取り消して置き換える", async () => {
 		const { set, context, store, cancelNotice } = setup();
-		const first = await set.run({}, context());
+		const first = await set.run({ agenda: true }, context());
 
 		const second = await set.run(
-			{ time: "07:45", destination: "channel" },
+			{ agenda: true, cron: "45 7 * * 1-5", destination: "channel" },
 			context(),
 		);
 
@@ -148,17 +187,13 @@ describe("set_daily_agenda", () => {
 
 	it("ほかの人の朝の予定まとめと、ふつうのリマインダーは置き換えない", async () => {
 		const { set, context, store } = setup();
-		const bobs = await set.run({}, context(bob));
-		const reminder = store.create({
-			createdBy: alice,
-			text: "週報",
-			destination: "thread",
-			onceAt: null,
-			rule: "0 17 * * 5",
-			nextAt: jst(2026, 12, 11, 17),
-		});
+		const bobs = await set.run({ agenda: true }, context(bob));
+		const reminder = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			context(),
+		);
 
-		const output = await set.run({}, context());
+		const output = await set.run({ agenda: true }, context());
 
 		expect(output.replaced).toEqual([]);
 		expect(
@@ -166,50 +201,49 @@ describe("set_daily_agenda", () => {
 				.active()
 				.map(({ id }) => id)
 				.sort(),
-		).toEqual([bobs.reminder.id, reminder.id, output.reminder.id].sort());
+		).toEqual(
+			[bobs.reminder.id, reminder.reminder.id, output.reminder.id].sort(),
+		);
 	});
 
 	it("予約できなければ記録を消して投げ、前のものは残す", async () => {
 		const { set, context, store, scheduleNotice } = setup();
-		const first = await set.run({}, context());
+		const first = await set.run({ agenda: true }, context());
 		scheduleNotice.mockRejectedValueOnce(new Error("storage is down"));
 
-		await expect(set.run({ time: "09:00" }, context())).rejects.toThrow(
-			"storage is down",
-		);
+		await expect(
+			set.run({ agenda: true, cron: "0 9 * * 1-5" }, context()),
+		).rejects.toThrow("storage is down");
 
 		expect(store.active().map(({ id }) => id)).toEqual([first.reminder.id]);
 	});
 
-	it.each(["8時半", "24:00", "08:60", "0830"])(
-		"読めない時刻 %s は直せるように断る",
-		async (time) => {
-			const { set, context, store } = setup();
-
-			const { message, final } = await told(set.run({ time }, context()));
-
-			expect(message).toBe(
-				`${JSON.stringify(time)} を時刻として読めません。HH:mm（JST、例: 08:30）で渡してください`,
-			);
-			expect(final).toBe(false);
-			expect(store.active()).toEqual([]);
-		},
-	);
-
-	it("チャンネルが repo に紐付いていなければ、チャンネル宛ては断ってそのまま伝える", async () => {
+	it.each<[string, Record<string, unknown>, boolean]>([
+		["一度きりの日時", { at: "2026-12-09T08:30" }, false],
+		["読めない規則", { cron: "8時半" }, false],
+		["1時間より短い間隔", { cron: "*/30 * * * 1-5" }, false],
+		["ほかの人", { recipient_user_ids: ["U2"] }, true],
+		["repo に紐付いていないチャンネル", { destination: "channel" }, true],
+	])("%s は断り、何も記録しない", async (_, input, final) => {
 		const { set, context, store } = setup({ channel: null });
 
-		const { final } = await told(
-			set.run({ destination: "channel" }, context()),
-		);
+		const refusal = await told(set.run({ agenda: true, ...input }, context()));
 
-		expect(final).toBe(true);
+		expect(refusal.final).toBe(final);
 		expect(store.active()).toEqual([]);
+	});
+
+	it("自分だけを宛先にするのは受け付ける", async () => {
+		const { set, context, store } = setup();
+
+		await set.run({ agenda: true, recipient_user_ids: ["U1"] }, context());
+
+		expect(store.active()).toMatchObject([{ recipients: [alice] }]);
 	});
 
 	it("list_reminders では朝の予定まとめとして出て、cancel_reminder で取り消せる", async () => {
 		const { set, list, cancel, context, store } = setup();
-		const { reminder } = await set.run({}, context());
+		const { reminder } = await set.run({ agenda: true }, context());
 
 		const listed = await list.run({}, context());
 		expect(listed.reply).toBe(

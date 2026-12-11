@@ -317,6 +317,7 @@ describe("ChatIngress につないだとき", () => {
 			rememberHandoverCard: () => undefined,
 			rememberBookingCard: () => undefined,
 			rememberMeetingCard: () => undefined,
+			rememberCalendarChangeCard: () => undefined,
 			rememberImageCard: () => undefined,
 			rememberImages: () => undefined,
 			imageRequest: () => null,
@@ -328,6 +329,10 @@ describe("ChatIngress につないだとき", () => {
 			pressHandoverButton: async () => ({ kind: "unregistered" }),
 			pressBookingButton: async () => ({ kind: "rejected", reason: "unused" }),
 			pressMeetingButton: async () => ({ kind: "rejected", reason: "unused" }),
+			pressCalendarChangeButton: async () => ({
+				kind: "rejected",
+				reason: "unused",
+			}),
 			receivePlannerResult: async () => [],
 			receiveResult: async () => [],
 			receiveGitHubEvent: async () => [],

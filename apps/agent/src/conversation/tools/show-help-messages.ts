@@ -63,10 +63,10 @@ export const helpWords = dictionary<HelpWords>({
 				"参加者の Google カレンダーの空きから会議の候補を出し、選んだ候補で Google Meet と招待付きの予定を入れる。頼めば議事録のドキュメントも作ってリンクする（「来週 @bob と1時間取りたい」「議事録も用意して」）",
 			list_calendar_events:
 				"自分の Google カレンダーの予定を読んで答える。共有カレンダーなど表示中のカレンダーもあわせて読む（「明日の予定は？」「今週のチームカレンダーの予定を教えて」）",
-			create_calendar_event:
+			change_calendar_event:
 				"Google カレンダーへの予定の追加・変更・削除と、招待への出欠の返事。カードで確かめてから入れる（「金曜15時に歯医者を入れて」「明日の定例を30分後ろにずらして」「A 社の打ち合わせは欠席で返して」）",
 			set_reminder:
-				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「リマインダー一覧」）",
+				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」）",
 			list_tasks:
 				"Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			find_gmail_messages:
@@ -145,10 +145,10 @@ export const helpWords = dictionary<HelpWords>({
 				'Find meeting times from the attendees\' Google Calendars, and add the one you pick with Google Meet and invitations, with a minutes document linked when you ask ("Find an hour with @bob next week", "Prepare the minutes too")',
 			list_calendar_events:
 				'Read your own Google Calendars, shared ones you show included, and tell your events ("What\'s on my calendar tomorrow?", "What\'s on the team calendar this week?")',
-			create_calendar_event:
+			change_calendar_event:
 				'Add, change and delete events on your own Google Calendar and answer invitations, after you confirm on a card ("Add the dentist on Friday at 15:00", "Move tomorrow\'s weekly meeting 30 minutes later", "Decline the meeting with Company A")',
 			set_reminder:
-				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "List the reminders")',
+				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders")',
 			list_tasks:
 				'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			find_gmail_messages:
