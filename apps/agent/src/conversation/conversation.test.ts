@@ -3777,7 +3777,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 
 		const schemaOf = (index: number) =>
 			(
-				api.requests[index]?.tools?.find(
+				(api.requests[index]?.tools ?? []).find(
 					(tool) => "name" in tool && tool.name === "set_reminder",
 				) as { input_schema: { properties: Record<string, unknown> } }
 			).input_schema.properties;

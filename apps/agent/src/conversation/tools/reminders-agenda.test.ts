@@ -96,10 +96,7 @@ describe("set_reminder: agenda", () => {
 			.register(setup({ agenda: false }).set)
 			.definitions();
 		expect(without?.input_schema).toMatchObject({ required: ["text"] });
-		expect(
-			(without?.input_schema as { properties: Record<string, unknown> })
-				.properties.agenda,
-		).toBeUndefined();
+		expect(without?.input_schema).not.toHaveProperty("properties.agenda");
 	});
 
 	it("予定を読めないときの agenda は断ってそのまま伝え、何も記録しない", async () => {
