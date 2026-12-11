@@ -1,7 +1,7 @@
 import { dictionary } from "../../i18n/locale";
 
 /**
- * The words `list_tasks`, `add_task`, `update_task` and `delete_task` show: the one-line results posted to the
+ * The words `list_tasks` and `change_task` show: the one-line results posted to the
  * thread, the reasons a call is refused or failed (`ToolError`), and the title of a to-do that has none.
  *
  * @example
@@ -33,6 +33,8 @@ export const tasksWords = dictionary({
 		nothingToChange:
 			"変更する項目（タイトル・メモ・期限・完了）を指定してください",
 		dueConflict: "期限の指定と期限を外す指定は同時にできません",
+		operationInvalid: (value: string) =>
+			`operation は add・update・delete のどれかで指定してください: ${value}`,
 		listNotFound: (name: string, names: string[]) =>
 			names.length === 0
 				? `ToDo のリスト「${name}」が見つかりません`
@@ -68,6 +70,8 @@ export const tasksWords = dictionary({
 		nothingToChange:
 			"Say what to change: the title, the notes, the due date or whether it is done",
 		dueConflict: "A due date cannot be set and removed at once",
+		operationInvalid: (value) =>
+			`Give the operation as add, update or delete: ${value}`,
 		listNotFound: (name, names) =>
 			names.length === 0
 				? `There is no to-do list "${name}"`

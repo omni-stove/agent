@@ -76,6 +76,7 @@ import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
+import { changeCalendarEventTool } from "./tools/change-calendar-event";
 import { changeRequestTool } from "./tools/change-request";
 import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
@@ -139,6 +140,7 @@ import {
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { type HelpChannel, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
+import { changeTaskTool, listTasksTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
 import { unlinkChannelTool } from "./tools/unlink-channel";
 import { unregisterUserTool } from "./tools/unregister-user";
@@ -201,15 +203,9 @@ export type ConversationToolName =
 	| "list_reminders"
 	| "cancel_reminder"
 	| "list_calendar_events"
-	| "create_calendar_event"
-	| "update_calendar_event"
-	| "delete_calendar_event"
-	| "respond_to_calendar_event"
-	| "set_daily_agenda"
+	| "change_calendar_event"
 	| "list_tasks"
-	| "add_task"
-	| "update_task"
-	| "delete_task"
+	| "change_task"
 	| "find_gmail_messages"
 	| "draft_gmail_reply"
 	| "show_help";
@@ -231,20 +227,10 @@ const REMINDER_TOOLS: readonly ConversationToolName[] = [
 	"cancel_reminder",
 ];
 
-/**
- * The tools that have a name, a tool group and a place in the help but are not built or not wired to their cards
- * yet, so are never offered; kept hidden so that the help does not list what cannot be asked for.
- */
-const UNBUILT_TOOLS: readonly ConversationToolName[] = [
-	"create_calendar_event",
-	"update_calendar_event",
-	"delete_calendar_event",
-	"respond_to_calendar_event",
-	"set_daily_agenda",
+/** The tools offered only when {@link ConversationDeps.tasks} is given. */
+const TASK_TOOLS: readonly ConversationToolName[] = [
 	"list_tasks",
-	"add_task",
-	"update_task",
-	"delete_task",
+	"change_task",
 ];
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
@@ -583,18 +569,18 @@ export interface ConversationDeps {
 	notices?: ConversationNotices;
 	/**
 	 * Reads the requester's own Google Calendar for `list_calendar_events` (`googleCalendarAgendaFor`). Without it
-	 * the tool is not offered.
+	 * the tool is not offered, and `set_reminder` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
 	/**
-	 * The thread's desk of changes to the requester's calendar events, each confirmed on a card, for
-	 * `create_calendar_event`, `update_calendar_event`, `delete_calendar_event` and `respond_to_calendar_event`.
-	 * Those tools are not offered until their cards' buttons are wired, so it is not read.
+	 * The thread's one desk of changes to the requester's calendar events, each confirmed on a card, for
+	 * `change_calendar_event`; the cards' buttons must reach the same desk (`ThreadSession.pressCalendarChangeButton`).
+	 * Without it the tool is not offered.
 	 */
 	calendarChanges?: Pick<CalendarChangeDesk, "propose">;
 	/**
-	 * Reads and writes the requester's Google Tasks for `list_tasks`, `add_task`, `update_task` and `delete_task`
-	 * (`googleTasksFor`). Those tools are not offered yet, so it is not read.
+	 * Reads and writes the requester's Google Tasks for `list_tasks` and `change_task` (`googleTasksFor`). Without it
+	 * they are not offered.
 	 */
 	tasks?: GoogleTasksClient;
 	/**
@@ -690,8 +676,9 @@ export interface ConversationDeps {
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
  * search the web, read a public web page a post or a search result links to, draw an image,
- * find a meeting time on the attendees' calendars, set, list or cancel a reminder, read
- * the user's own calendar, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
+ * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, read
+ * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
+ * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
  * do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools; each of the rest that is not
@@ -709,7 +696,10 @@ export interface ConversationDeps {
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
  * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, the reminder tools when
  * {@link ConversationDeps.notices} is given (`cancel_reminder` refusing all but who set it and the admins),
- * `list_calendar_events` when {@link ConversationDeps.calendarAgenda} is given, `find_gmail_messages` and
+ * `list_calendar_events` (and `set_reminder`'s `agenda`) when {@link ConversationDeps.calendarAgenda} is given,
+ * `change_calendar_event` when {@link ConversationDeps.calendarChanges} is given (an event is written only by its
+ * requester's press of 「実行する」 on its card), `list_tasks` and `change_task` when
+ * {@link ConversationDeps.tasks} is given, `find_gmail_messages` and
  * `draft_gmail_reply` when {@link ConversationDeps.gmail} is given (what they return is never a source of the links
  * `read_web_page` reads), and the booking tools, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
@@ -762,7 +752,6 @@ export class Conversation {
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const hidden = new Set<ConversationToolName>([
 			...toolsOf(disabled),
-			...UNBUILT_TOOLS,
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
@@ -779,6 +768,10 @@ export class Conversation {
 			...(deps.calendarAgenda === undefined
 				? (["list_calendar_events"] as const)
 				: []),
+			...(deps.calendarChanges === undefined
+				? (["change_calendar_event"] as const)
+				: []),
+			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
@@ -991,6 +984,9 @@ export class Conversation {
 					store,
 					scheduleNotice,
 					channel: bound.ok ? turn.channel : null,
+					...(deps.calendarAgenda === undefined
+						? {}
+						: { agenda: { cancelNotice } }),
 					now: deps.now,
 				}),
 			);
@@ -1001,6 +997,15 @@ export class Conversation {
 			offer(
 				listCalendarEventsTool({ agenda: deps.calendarAgenda, now: deps.now }),
 			);
+		}
+		if (deps.calendarChanges !== undefined) {
+			offer(
+				changeCalendarEventTool({ desk: deps.calendarChanges, now: deps.now }),
+			);
+		}
+		if (deps.tasks !== undefined) {
+			offer(listTasksTool({ tasks: deps.tasks }));
+			offer(changeTaskTool({ tasks: deps.tasks }));
 		}
 		if (deps.gmail !== undefined) {
 			offer(findGmailMessagesTool({ gmail: deps.gmail }));

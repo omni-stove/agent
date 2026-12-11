@@ -19,6 +19,13 @@ import {
 } from "../bookings/reminder";
 import { R2BookingScreenshots } from "../bookings/screenshots";
 import { BookingStore } from "../bookings/store";
+import type { CalendarChangeActionPayload } from "../calendar-changes/card";
+import {
+	CalendarChangeDesk,
+	type CalendarChangeEvents,
+	type CalendarChangeOutcome,
+} from "../calendar-changes/desk";
+import { CalendarChangeStore } from "../calendar-changes/store";
 import { channelLocale } from "../channels/locale";
 import {
 	type ChatChannel,
@@ -84,6 +91,7 @@ import {
 	type GoogleGmailDrafts,
 	googleGmailDraftsFor,
 } from "../google/gmail-drafts";
+import { type GoogleTasksClient, googleTasksFor } from "../google/tasks";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
@@ -321,8 +329,21 @@ export interface ThreadSessionDeps {
 	 * `googleCalendarEventsFor(env)`.
 	 */
 	meetingEvents?: MeetingEvents;
-	/** Reads the requester's own calendar for `list_calendar_events`; defaults to `googleCalendarAgendaFor(env)`. */
+	/**
+	 * Reads the requester's own calendar for `list_calendar_events` and the morning agendas; defaults to
+	 * `googleCalendarAgendaFor(env)`.
+	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
+	/**
+	 * Reads, creates, changes, deletes and answers the requester's events once they confirm a calendar change card
+	 * (`change_calendar_event`); defaults to `googleCalendarEventsFor(env)`.
+	 */
+	calendarChangeEvents?: CalendarChangeEvents;
+	/**
+	 * Reads and writes the requester's Google Tasks for `list_tasks`, `change_task` and the to-dos of the morning
+	 * agendas; defaults to `googleTasksFor(env)`.
+	 */
+	tasks?: GoogleTasksClient;
 	/**
 	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
 	 * `draft_gmail_reply`; defaults to `googleGmailDraftsFor(env)`.
@@ -399,7 +420,7 @@ export interface ThreadSessionDeps {
 /**
  * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
  * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
- * decision, handover, booking and meeting cards, the reminders about unanswered cards, and the scheduled notices:
+ * decision, handover, booking, meeting and calendar change cards, the reminders about unanswered cards, and the scheduled notices:
  * the reminders users set (`notice`) and a booking's reminder the day before (`booking_reminder`).
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
@@ -421,6 +442,10 @@ export class ThreadSession {
 	readonly #notices: NoticeStore;
 	readonly #meetings: MeetingStore;
 	#meetingDesk: MeetingDesk | undefined;
+	readonly #calendarChanges: CalendarChangeStore;
+	#calendarChangeDesk: CalendarChangeDesk | undefined;
+	#calendarAgenda: Pick<GoogleCalendarAgenda, "listEvents"> | undefined;
+	#tasks: GoogleTasksClient | undefined;
 	#github: GitHubOperations | undefined;
 	#messages: MessagesClient | undefined;
 	#users: UserRegistry | undefined;
@@ -449,6 +474,7 @@ export class ThreadSession {
 		);
 		this.#notices = new NoticeStore(deps.run, deps.now);
 		this.#meetings = new MeetingStore(deps.run, deps.now);
+		this.#calendarChanges = new CalendarChangeStore(deps.run, deps.now);
 		this.handleNotices(
 			NOTICE_KIND,
 			handleNotice({
@@ -459,6 +485,8 @@ export class ThreadSession {
 				calendar:
 					deps.freeBusy ??
 					googleCalendarFor(deps.env, { locale: this.#locale }),
+				agenda: this.#calendarAgendaOf(),
+				tasks: this.#tasksOf(),
 				now: deps.now,
 			}),
 		);
@@ -624,9 +652,9 @@ export class ThreadSession {
 				scheduleNotice: this.#deps.scheduleNotice,
 				cancelNotice: this.#deps.cancelNotice,
 			},
-			calendarAgenda:
-				this.#deps.calendarAgenda ??
-				googleCalendarAgendaFor(this.#deps.env, { locale: this.#locale }),
+			calendarAgenda: this.#calendarAgendaOf(),
+			calendarChanges: this.#calendarChangeDeskOf(),
+			tasks: this.#tasksOf(),
 			gmail:
 				this.#deps.gmailDrafts ??
 				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
@@ -816,6 +844,23 @@ export class ThreadSession {
 		user: ChatUser,
 	): Promise<MeetingOutcome> {
 		return this.#meetingDeskOf().press(payload, user);
+	}
+
+	/** Remembers `messageId` as the card of calendar change `changeId` (see `CalendarChangeStore.rememberCard`). */
+	rememberCalendarChangeCard(changeId: number, messageId: string): void {
+		this.#calendarChanges.rememberCard(changeId, messageId);
+	}
+
+	/**
+	 * Does what a pressed calendar change card button asks for (see `CalendarChangeDesk.press`): 「実行する」 makes
+	 * the change in the requester's Google Calendar; 「やめる」 stops it without writing. Pass it to
+	 * `handleCalendarChangeAction`.
+	 */
+	pressCalendarChangeButton(
+		payload: CalendarChangeActionPayload,
+		user: ChatUser,
+	): Promise<CalendarChangeOutcome> {
+		return this.#calendarChangeDeskOf().press(payload, user);
 	}
 
 	/** Remembers the message of image request `requestId`'s card, so that it is redrawn as the request moves on. */
@@ -1432,6 +1477,41 @@ export class ThreadSession {
 			now: this.#deps.now,
 		});
 		return this.#meetingDesk;
+	}
+
+	/**
+	 * Returns the thread's one {@link CalendarChangeDesk}, made on first use: the desk refuses a second press on a
+	 * change while the first is handled only for presses that reach the same desk, and the conversation's
+	 * `change_calendar_event` proposes through the same one.
+	 */
+	#calendarChangeDeskOf(): CalendarChangeDesk {
+		const { env } = this.#deps;
+		this.#calendarChangeDesk ??= new CalendarChangeDesk({
+			store: this.#calendarChanges,
+			events:
+				this.#deps.calendarChangeEvents ??
+				googleCalendarEventsFor(env, { locale: this.#locale }),
+			links: this.#googleLinksOf(),
+			locale: this.#locale,
+			now: this.#deps.now,
+		});
+		return this.#calendarChangeDesk;
+	}
+
+	/** Returns the reader of the requester's own calendar (`ThreadSessionDeps.calendarAgenda`), made on first use. */
+	#calendarAgendaOf(): Pick<GoogleCalendarAgenda, "listEvents"> {
+		this.#calendarAgenda ??=
+			this.#deps.calendarAgenda ??
+			googleCalendarAgendaFor(this.#deps.env, { locale: this.#locale });
+		return this.#calendarAgenda;
+	}
+
+	/** Returns the requester's Google Tasks (`ThreadSessionDeps.tasks`), made on first use. */
+	#tasksOf(): GoogleTasksClient {
+		this.#tasks ??=
+			this.#deps.tasks ??
+			googleTasksFor(this.#deps.env, { locale: this.#locale });
+		return this.#tasks;
 	}
 
 	/** Returns the writer of the requester's Google Docs, Sheets and Slides files (`ThreadSessionDeps.googleWriter`). */

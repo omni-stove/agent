@@ -1,6 +1,8 @@
 import { Agent, getAgentByName } from "agents";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
+import type { CalendarChangeActionPayload } from "../calendar-changes/card";
+import type { CalendarChangeOutcome } from "../calendar-changes/desk";
 import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
@@ -127,6 +129,19 @@ export class ThreadAgent extends Agent<Env> {
 		user: ChatUser,
 	): Promise<MeetingOutcome> {
 		return this.#threadSession().pressMeetingButton(payload, user);
+	}
+
+	/** See {@link ThreadSession.rememberCalendarChangeCard}. */
+	rememberCalendarChangeCard(changeId: number, messageId: string): void {
+		this.#threadSession().rememberCalendarChangeCard(changeId, messageId);
+	}
+
+	/** See {@link ThreadSession.pressCalendarChangeButton}. */
+	pressCalendarChangeButton(
+		payload: CalendarChangeActionPayload,
+		user: ChatUser,
+	): Promise<CalendarChangeOutcome> {
+		return this.#threadSession().pressCalendarChangeButton(payload, user);
 	}
 
 	/** See {@link ThreadSession.rememberImageCard}. */

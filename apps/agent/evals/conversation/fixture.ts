@@ -1,5 +1,7 @@
 import type { Booking, ErrandService } from "@agent/errand-contract";
 import { BookingStore } from "../../src/bookings/store";
+import { CalendarChangeDesk } from "../../src/calendar-changes/desk";
+import { CalendarChangeStore } from "../../src/calendar-changes/store";
 import { ConfigChannelResolver } from "../../src/channels/resolver";
 import { D1ChannelBindings } from "../../src/channels/store";
 import { ThreadFileError } from "../../src/chat/files";
@@ -25,10 +27,16 @@ import {
 	type GoogleCalendarAgenda,
 } from "../../src/google/calendar-agenda";
 import {
+	CALENDAR_EVENTS_SCOPE,
+	type CalendarEventDetail,
+	GoogleCalendarEventNotFoundError,
+} from "../../src/google/calendar-events";
+import {
 	type FoundGmailMessage,
 	GmailDraftsError,
 	type GoogleGmailDrafts,
 } from "../../src/google/gmail-drafts";
+import type { GoogleTasksClient, TaskItem } from "../../src/google/tasks";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
 import type { ImageGenerator } from "../../src/images/generators";
@@ -105,6 +113,7 @@ export interface FakeEffect {
 		| "hotpepper"
 		| "notice"
 		| "calendar"
+		| "tasks"
 		| "gmail";
 	call: string;
 	input: unknown;
@@ -129,8 +138,8 @@ export interface CaseFixture {
 /**
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
  * the reminder schedule, errand, 楽天トラベル and the image models, so that no tool reaches anything outside the process.
- * Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA}, and her Gmail holds
- * {@link CASE_MAILS}.
+ * Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
+ * presses), her Google Tasks hold {@link CASE_TASKS}, and her Gmail holds {@link CASE_MAILS}.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
@@ -428,6 +437,8 @@ export async function caseFixture(
 		}),
 		notices: fakeNotices(new NoticeStore(run, now), effects),
 		calendarAgenda: fakeAgenda(effects),
+		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
+		tasks: fakeTasks(effects),
 		gmail: fakeGmail(effects),
 		hotels: fakeHotels(effects, now),
 		restaurants: fakeRestaurants(effects),
@@ -693,6 +704,17 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 		location: "会議室 A",
 	},
 	{
+		id: "evt-vendor",
+		...onCaseCalendar,
+		organizerSelf: false,
+		myResponse: "needsAction",
+		attendeeCount: 3,
+		title: "A 社との打ち合わせ",
+		allDay: false,
+		start: Date.parse("2026-12-03T13:00:00+09:00"),
+		end: Date.parse("2026-12-03T14:00:00+09:00"),
+	},
+	{
 		id: "evt-review",
 		...onCaseCalendar,
 		organizerSelf: true,
@@ -703,6 +725,152 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 		end: Date.parse("2026-12-04T17:00:00+09:00"),
 	},
 ];
+
+/**
+ * The desk of changes to alice's calendar, over {@link CASE_AGENDA}: alice has linked Google with the scope that
+ * writes events, an event is read from the agenda (the one she does not organize is an invitation from
+ * vendor@example.com), and nothing is written, as a change waits for a press of its card that no case makes. Each
+ * read is recorded in `effects`.
+ */
+function fakeCalendarChanges(
+	run: ReturnType<typeof threadDatabase>,
+	effects: FakeEffect[],
+	locale: () => "ja",
+	now: () => number,
+): CalendarChangeDesk {
+	const notWritten = async (): Promise<never> => {
+		throw new Error("a case's calendar change is never confirmed");
+	};
+	return new CalendarChangeDesk({
+		store: new CalendarChangeStore(run, now),
+		links: {
+			find: async () => ({ scopes: CALENDAR_EVENTS_SCOPE }),
+		},
+		events: {
+			async getEvent(_user, eventId, calendarId) {
+				effects.push({
+					target: "calendar",
+					call: "getEvent",
+					input: { eventId, calendarId },
+				});
+				const event = CASE_AGENDA.find((each) => each.id === eventId);
+				if (event === undefined || event.allDay) {
+					throw new GoogleCalendarEventNotFoundError(`no event ${eventId}`);
+				}
+				const self = {
+					email: "alice@example.com",
+					self: true,
+					optional: false,
+				};
+				return {
+					id: event.id,
+					allDay: false,
+					start: event.start,
+					end: event.end,
+					title: event.title,
+					...(event.location === undefined ? {} : { location: event.location }),
+					organizerIsSelf: event.organizerSelf,
+					organizer: {
+						email: event.organizerSelf
+							? "alice@example.com"
+							: "vendor@example.com",
+					},
+					attendees: event.organizerSelf
+						? []
+						: [
+								{
+									email: "vendor@example.com",
+									responseStatus: "accepted",
+									self: false,
+									organizer: true,
+									optional: false,
+								},
+								{
+									...self,
+									responseStatus: "needsAction",
+									organizer: false,
+								},
+							],
+					selfResponse: event.organizerSelf ? null : "needsAction",
+				} as CalendarEventDetail;
+			},
+			addEvent: notWritten,
+			updateEvent: notWritten,
+			deleteEvent: notWritten,
+			respondToEvent: notWritten,
+		},
+		locale,
+		now,
+	});
+}
+
+/** alice's to-dos in Google Tasks: one open to-do in the default list. */
+export const CASE_TASKS: readonly TaskItem[] = [
+	{
+		id: "dGFzazE",
+		taskListId: "@default",
+		title: "請求書を送る",
+		due: "2026-12-04",
+		completed: false,
+	},
+];
+
+/**
+ * alice's Google Tasks over {@link CASE_TASKS}: lists read them, and an added, changed or deleted to-do is answered
+ * as if Google had taken it. Each call is recorded in `effects`.
+ */
+function fakeTasks(effects: FakeEffect[]): GoogleTasksClient {
+	const record = (call: string, input: unknown) => {
+		effects.push({ target: "tasks", call, input });
+	};
+	return {
+		async listTaskLists() {
+			record("listTaskLists", {});
+			return [{ id: "@default", title: "マイタスク" }];
+		},
+		async listTasks(_user, options) {
+			record("listTasks", options);
+			return { tasks: [...CASE_TASKS], truncated: false };
+		},
+		async dueTasks(_user, day) {
+			record("dueTasks", { day });
+			return CASE_TASKS.filter((task) => (task.due ?? "") <= day);
+		},
+		async addTask(_user, task, taskListId) {
+			record("addTask", { task, taskListId });
+			return {
+				id: "dGFzazI",
+				taskListId: taskListId ?? "@default",
+				completed: false,
+				...task,
+			};
+		},
+		async updateTask(_user, ref, changes) {
+			record("updateTask", { ref, changes });
+			const found: TaskItem = CASE_TASKS.find(
+				(task) => task.id === ref.taskId,
+			) ?? {
+				id: ref.taskId,
+				taskListId: ref.taskListId,
+				title: "",
+				completed: false,
+			};
+			const { due, ...rest } = changes;
+			const { due: before, ...kept } = found;
+			const after = due === undefined ? before : (due ?? undefined);
+			return {
+				...kept,
+				taskListId: ref.taskListId,
+				...rest,
+				...(after === undefined ? {} : { due: after }),
+			};
+		},
+		async deleteTask(_user, ref) {
+			record("deleteTask", { ref });
+			return CASE_TASKS.some((task) => task.id === ref.taskId);
+		},
+	};
+}
 
 /** alice's calendar, which answers the events of {@link CASE_AGENDA} that overlap the range read. */
 function fakeAgenda(

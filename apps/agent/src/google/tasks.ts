@@ -116,7 +116,7 @@ interface ApiPage<Item> {
 
 /**
  * Reads and writes the to-dos of the Google account a user linked, with the Tasks API, for the conversation's
- * `list_tasks`, `add_task`, `update_task` and `delete_task`, and for the morning summary ({@link dueTasks}).
+ * `list_tasks` and `change_task`, and for the morning summary ({@link dueTasks}).
  *
  * Every method answers `null` when the user has not linked a Google account or the link lacks a scope that reaches
  * Google Tasks (also when Google says so though the stored scopes include one, e.g. after the user revoked it).

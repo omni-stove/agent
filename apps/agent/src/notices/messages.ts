@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the reminders users ask for: the notice or morning agenda posted when one is due (`handleNotice`), and
- * the replies and refusals (`ToolError`) of `set_reminder`, `set_daily_agenda`, `list_reminders` and
+ * the replies and refusals (`ToolError`) of `set_reminder` (with or without `agenda`), `list_reminders` and
  * `cancel_reminder`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
  * them.
  *
@@ -90,14 +90,18 @@ export const noticeWords = dictionary({
 			`${to} Google カレンダーの予定を読めませんでした。今日の予定は Google カレンダーで確かめてください`,
 		agendaSet: (
 			id: number,
-			time: string,
+			rule: string,
 			where: string,
 			next: string,
 			replaced: readonly number[],
 		) =>
-			`朝の予定まとめ #${id}: 平日（日本の休日を除く）の ${time} に${where}でその日の予定をお知らせします。次は ${next} です${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
-		unreadableTime: (given: string) =>
-			`${given} を時刻として読めません。HH:mm（JST、例: 08:30）で渡してください`,
+			`朝の予定まとめ #${id}: \`${rule}\`（JST、日本の休日を除く）ごとに${where}でその日の予定をお知らせします。次は ${next} です${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
+		agendaUnavailable:
+			"いまは朝の予定まとめを設定できません。Google カレンダーを読めるようになってから、もう一度頼んでください",
+		agendaAt:
+			"朝の予定まとめは繰り返しで送るものなので、日時ではなく cron の規則で渡してください（省けば平日 8:30）",
+		agendaOthers:
+			"朝の予定まとめは、頼んだ人自身のカレンダーの予定を本人に送るものです。ほかの人の分は、その人から頼んでもらってください",
 	},
 	en: {
 		notice: (to, text) => `${to} Reminder: ${text}`,
@@ -157,9 +161,13 @@ export const noticeWords = dictionary({
 			`${to} It's time for your morning agenda, but I can't read your Google Calendar. Connect Google with permission to read your calendar's events (ask me to "connect Google")`,
 		agendaFailed: (to) =>
 			`${to} Couldn't read the events of your Google Calendar. Please check today's events in Google Calendar`,
-		agendaSet: (id, time, where, next, replaced) =>
-			`Morning agenda #${id}: I'll post your day's events in ${where} at ${time} on weekdays (except Japanese holidays). The next one is ${next}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
-		unreadableTime: (given) =>
-			`${given} is not a time I can read. Pass HH:mm in JST (e.g. 08:30)`,
+		agendaSet: (id, rule, where, next, replaced) =>
+			`Morning agenda #${id}: I'll post your day's events in ${where} on \`${rule}\` (JST, except Japanese holidays). The next one is ${next}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
+		agendaUnavailable:
+			"I can't set a morning agenda right now. Please ask again once your Google Calendar can be read",
+		agendaAt:
+			"A morning agenda recurs, so pass a cron rule rather than a date and time (or omit it for weekdays at 8:30)",
+		agendaOthers:
+			"A morning agenda posts the events of the calendar of whoever asks for it to them. For someone else's, ask them to set it",
 	},
 });

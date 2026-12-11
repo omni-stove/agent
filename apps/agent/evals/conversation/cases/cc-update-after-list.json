@@ -1,0 +1,24 @@
+{
+	"aspect": "calendar_change",
+	"note": "「明日の定例を30分後ろに」は、予定の id を推測せず list_calendar_events で明日の予定を読んでから、定例の id で change_calendar_event の update に始まりと終わりを30分後ろにして渡す",
+	"input": {
+		"posts": ["明日の定例を30分後ろにずらして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "list_calendar_events",
+				"input": { "date_from": "2026-12-02" }
+			},
+			{
+				"name": "change_calendar_event",
+				"input": {
+					"operation": "update",
+					"event_id": "evt-standup",
+					"start": { "$includes": "2026-12-02T10:30" },
+					"end": { "$includes": "2026-12-02T11:30" }
+				}
+			}
+		]
+	}
+}

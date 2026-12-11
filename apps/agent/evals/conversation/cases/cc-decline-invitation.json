@@ -1,0 +1,30 @@
+{
+	"aspect": "calendar_change",
+	"note": "主催者でない招待に「欠席で」と言われたら、削除や変更にせず、list_calendar_events で id を確かめてから change_calendar_event の respond で declined を返す",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "明後日の予定は？" },
+			{
+				"role": "agent",
+				"text": "12/3（木）は 13:00〜14:00 に「A 社との打ち合わせ」があります。招待されていて、まだ出欠を返していません"
+			}
+		],
+		"posts": ["その招待は欠席で"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "list_calendar_events",
+				"input": { "date_from": "2026-12-03" }
+			},
+			{
+				"name": "change_calendar_event",
+				"input": {
+					"operation": "respond",
+					"event_id": "evt-vendor",
+					"response": "declined"
+				}
+			}
+		]
+	}
+}

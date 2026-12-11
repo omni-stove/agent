@@ -27,18 +27,10 @@ export const TOOL_GROUPS = {
 	meetings: [
 		"find_meeting_slots",
 		"list_calendar_events",
-		"create_calendar_event",
-		"update_calendar_event",
-		"delete_calendar_event",
-		"respond_to_calendar_event",
+		"change_calendar_event",
 	],
-	reminders: [
-		"set_reminder",
-		"list_reminders",
-		"cancel_reminder",
-		"set_daily_agenda",
-	],
-	tasks: ["list_tasks", "add_task", "update_task", "delete_task"],
+	reminders: ["set_reminder", "list_reminders", "cancel_reminder"],
+	tasks: ["list_tasks", "change_task"],
 	mail: ["find_gmail_messages", "draft_gmail_reply"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 

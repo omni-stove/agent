@@ -1458,46 +1458,79 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		expect(markdown).not.toContain("Web で調べ");
 	});
 
-	it("まだ作っていない予定の変更・毎朝の予定・ToDo の tool は、desk を渡しても渡さず、ヘルプにも出さない", async () => {
+	const tasksClient = {
+		listTaskLists: async () => null,
+		listTasks: async () => null,
+		dueTasks: async () => null,
+		addTask: async () => null,
+		updateTask: async () => null,
+		deleteTask: async () => null,
+	};
+
+	it("予定の変更の desk と ToDo を渡せば change_calendar_event・list_tasks・change_task を渡し、ヘルプにも出す", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
 		const reply = await conversation({
 			calendarAgenda: { listEvents: async () => null },
 			calendarChanges: {
-				propose: async () => {
-					throw new Error("not built yet");
-				},
+				propose: async () => ({ kind: "refused", refusal: "not_linked" }),
 			},
-			tasks: {
-				listTaskLists: async () => null,
-				listTasks: async () => null,
-				dueTasks: async () => null,
-				addTask: async () => null,
-				updateTask: async () => null,
-				deleteTask: async () => null,
-			},
+			tasks: tasksClient,
 		}).reply(turn(["何ができる？"]));
 
 		const offered = toolNames(api.requests[0]);
-		expect(offered).toContain("list_calendar_events");
+		for (const name of [
+			"list_calendar_events",
+			"change_calendar_event",
+			"list_tasks",
+			"change_task",
+		]) {
+			expect(offered).toContain(name);
+		}
 		for (const name of [
 			"create_calendar_event",
-			"update_calendar_event",
-			"delete_calendar_event",
 			"respond_to_calendar_event",
 			"set_daily_agenda",
-			"list_tasks",
 			"add_task",
-			"update_task",
-			"delete_task",
 		]) {
 			expect(offered).not.toContain(name);
 		}
 		const [help] = reply.posts;
 		const markdown = help?.kind === "markdown" ? help.text : "";
 		expect(markdown).toContain("自分の Google カレンダーの予定を読んで答える");
+		expect(markdown).toContain("招待への出欠の返事");
+		expect(markdown).toContain("Google Tasks");
+	});
+
+	it("予定の変更の desk と ToDo が無ければ、その tool を渡さずヘルプにも出さない", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
+		const reply = await conversation({
+			calendarAgenda: { listEvents: async () => null },
+		}).reply(turn(["何ができる？"]));
+
+		const offered = toolNames(api.requests[0]);
+		expect(offered).toContain("list_calendar_events");
+		for (const name of ["change_calendar_event", "list_tasks", "change_task"]) {
+			expect(offered).not.toContain(name);
+		}
+		const [help] = reply.posts;
+		const markdown = help?.kind === "markdown" ? help.text : "";
 		expect(markdown).not.toContain("招待への出欠の返事");
 		expect(markdown).not.toContain("Google Tasks");
+	});
+
+	it("tasks のグループを止めれば、ToDo を渡しても list_tasks・change_task を渡さない", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(text("はい"));
+		await conversation({
+			tasks: tasksClient,
+			disabledTools: new Set(["tasks"]),
+		}).reply(turn(["ToDo は？"]));
+
+		const offered = toolNames(api.requests[0]);
+		expect(offered).not.toContain("list_tasks");
+		expect(offered).not.toContain("change_task");
 	});
 });
 
@@ -3724,6 +3757,98 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}).reply(turn(["リマインダー消して"]));
 		expect(threadState(api.requests[0])).not.toHaveProperty("reminders");
 		expect(threadState(api.requests[1])).not.toHaveProperty("reminders");
+	});
+
+	it("予定を読めるときだけ set_reminder に agenda を渡し、agenda で朝の予定まとめを記録する", async () => {
+		const { api, conversation, turn, run } = setup();
+		const reminders = notices(run);
+		api.respond(
+			text("…"),
+			toolUse("set_reminder", { agenda: true }),
+			text("…"),
+		);
+		await conversation({ notices: reminders.deps }).reply(
+			turn(["毎朝予定を教えて"]),
+		);
+		const reply = await conversation({
+			notices: reminders.deps,
+			calendarAgenda: { listEvents: async () => null },
+		}).reply(turn(["毎朝予定を教えて"]));
+
+		const schemaOf = (index: number) =>
+			(
+				api.requests[index]?.tools?.find(
+					(tool) => "name" in tool && tool.name === "set_reminder",
+				) as { input_schema: { properties: Record<string, unknown> } }
+			).input_schema.properties;
+		expect(schemaOf(0)).not.toHaveProperty("agenda");
+		expect(schemaOf(1)).toHaveProperty("agenda");
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "set_reminder", error: null },
+		]);
+		expect(reminders.store.active()).toMatchObject([
+			{ content: "agenda", rule: "30 8 * * 1-5", recipients: [alice] },
+		]);
+	});
+
+	it("change_calendar_event は desk に提案して、カードを posts で返す", async () => {
+		const { api, conversation, turn } = setup();
+		const proposed: unknown[] = [];
+		const change = {
+			id: 5,
+			operation: "create",
+			event: {
+				title: "歯医者",
+				time: {
+					start: Date.UTC(2099, 0, 9, 6, 0),
+					end: Date.UTC(2099, 0, 9, 7, 0),
+				},
+			},
+			createdBy: alice,
+			calendarId: "primary",
+			eventId: null,
+			status: "pending",
+			link: null,
+			failure: null,
+			cardMessageId: null,
+			createdAt: 0,
+			decidedAt: null,
+		} as const;
+		api.respond(
+			toolUse("change_calendar_event", {
+				operation: "create",
+				title: "歯医者",
+				start: "2099-01-09T15:00",
+			}),
+			text("…"),
+		);
+		const reply = await conversation({
+			calendarChanges: {
+				propose: async (user, input) => {
+					proposed.push({ user, input });
+					return { kind: "proposed", change };
+				},
+			},
+		}).reply(turn(["2099年1月9日15時に歯医者を入れて"]));
+
+		expect(proposed).toEqual([
+			{
+				user: alice,
+				input: {
+					operation: "create",
+					calendarId: "primary",
+					event: {
+						title: "歯医者",
+						time: {
+							start: Date.UTC(2099, 0, 9, 6, 0),
+							end: Date.UTC(2099, 0, 9, 7, 0),
+						},
+					},
+				},
+			},
+		]);
+		expect(reply.posts).toEqual([{ kind: "calendar_change", change }]);
+		expect(reply.toolCalls[0]?.output).not.toHaveProperty("posts");
 	});
 
 	it("find_meeting_slots は MeetingDesk があれば渡し、止めたグループの日程調整とリマインダーは渡さない", async () => {

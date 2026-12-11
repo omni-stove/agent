@@ -4,6 +4,7 @@ import { DEFAULT_LOCALE, type Locale } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 import { CALENDAR_FREEBUSY_SCOPE } from "./calendar";
 import { CALENDAR_EVENTS_SCOPE } from "./calendar-events";
+import { CALENDAR_LIST_SCOPE } from "./calendar-list";
 import { D1GoogleCredentials } from "./credentials";
 import { GMAIL_READONLY_SCOPE } from "./gmail";
 import { GMAIL_COMPOSE_SCOPE } from "./gmail-drafts";
@@ -19,6 +20,7 @@ import {
 } from "./keys";
 import { GOOGLE_OAUTH_CALLBACK_PATH, GOOGLE_OAUTH_START_PATH } from "./link";
 import { googleWords } from "./messages";
+import { TASKS_SCOPE } from "./tasks";
 import {
 	type ExchangedCode,
 	GoogleTokenEndpoint,
@@ -39,7 +41,12 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * booking, searching Gmail for the site's confirmation mail (`gmail.readonly`) and adding the booking to and
  * removing it from the primary calendar (`calendar.events`), and, before a reminder is sent, reading when the
  * account is busy (`calendar.freebusy`) to hold it while they are away. Gmail is also read to find a mail to answer,
- * and a reply to it is saved as a draft, never sent (`gmail.compose`).
+ * and a reply to it is saved as a draft, never sent (`gmail.compose`). `calendar.events` also reads the events for
+ * `list_calendar_events` and the morning agenda, and creates, changes, deletes and answers the events the user
+ * confirms on a card (`change_calendar_event`); which calendars the user shows is read (`calendar.calendarlist.readonly`)
+ * so that their shared calendars' events are read too, and their Google Tasks are read and written
+ * (`list_tasks`, `change_task` and the to-dos of the morning agenda; `tasks`). A link made before a scope was added
+ * lacks it until the user links again.
  */
 export const GOOGLE_SCOPES = [
 	"openid",
@@ -51,12 +58,14 @@ export const GOOGLE_SCOPES = [
 	GMAIL_COMPOSE_SCOPE,
 	CALENDAR_EVENTS_SCOPE,
 	CALENDAR_FREEBUSY_SCOPE,
+	CALENDAR_LIST_SCOPE,
+	TASKS_SCOPE,
 ];
 
 // Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
 // The others are not among them so that a user who unchecks one keeps reading: creating a file then fails with a
 // reason that asks them to link again, and a booking skips its mail check and calendar event and says the same, as
-// does a Gmail draft.
+// do a Gmail draft, a calendar change and a to-do.
 const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 
 // The PKCE verifier must not travel with the code through the redirect, or whoever intercepts the redirect
