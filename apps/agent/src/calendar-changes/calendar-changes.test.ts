@@ -463,7 +463,11 @@ describe("change_calendar_event: create", () => {
 
 describe("change_calendar_event: operation", () => {
 	it.each<[string, Record<string, unknown>, RegExp]>([
-		["operation が無い", { title: "歯医者" }, /create・update・delete・respond/],
+		[
+			"operation が無い",
+			{ title: "歯医者" },
+			/create・update・delete・respond/,
+		],
 		[
 			"知らない operation",
 			{ operation: "move", event_id: "evt1" },

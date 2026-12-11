@@ -86,9 +86,7 @@ afterEach(() => {
 
 describe("set_reminder: agenda", () => {
 	it("予定を読めるときだけ agenda を入力に持ち、text を必須にしない", () => {
-		const [withAgenda] = new ToolRegistry()
-			.register(setup().set)
-			.definitions();
+		const [withAgenda] = new ToolRegistry().register(setup().set).definitions();
 		expect(withAgenda?.input_schema).toMatchObject({
 			properties: { agenda: { type: "boolean" } },
 			required: [],
