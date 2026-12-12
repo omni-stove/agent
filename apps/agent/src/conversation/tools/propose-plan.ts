@@ -33,6 +33,8 @@ import { type RequestWords, requestWords } from "./request-messages";
 /** The input of `propose_plan`, as the model sends it. */
 export interface ProposePlanInput {
 	title: string;
+	/** The decided proposal of the thread, written as the issue body; see {@link REQUEST_DESCRIPTION}. */
+	request: string;
 	delegate_all: boolean;
 	/** Links to materials for the planner, as the user wrote them; omitted or empty when there are none. */
 	reference_urls?: string[];
@@ -101,23 +103,36 @@ export const RELATED_NEXT = [
 const MAX_TITLE_LENGTH = 256;
 // Each material is read in full while the user waits for the reply; more than this belongs in a follow-up.
 const MAX_REFERENCES = 5;
-/** The issue body of a request made only of attached files, which the planner reads as materials. */
-const FILES_ONLY_REQUEST =
-	"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。";
+/**
+ * What the model is told to write in `request`. The parent issue is on GitHub, often in a public repo, and the
+ * planner cannot open the chat thread, so it has to stand alone and leave out who the customers are.
+ */
+export const REQUEST_DESCRIPTION = [
+	"The request as the thread decided it, in the user's language, written as the issue body the planner reads",
+	"as the request. Write the decided proposal, not what was said: what to build or change and why, the option",
+	"the user picked, their answers, and what the files given as material are. Drop the options the user turned",
+	"down or passed over and talk unrelated to the request, so the planner does not take them for candidates. The",
+	'planner cannot see the thread, so do not point to it ("the last one", "as above"); say what it is. Add no way',
+	"to build it the user did not ask for; the planner decides that. Leave out personal and customer details: names",
+	"of people and companies outside the team, email addresses, phone numbers, addresses, and figures that",
+	'identify a customer; write their role instead ("a customer", "the person in charge").',
+].join(" ");
 const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
 
 /**
  * Builds the conversation tool `propose_plan`, which files the user's request as a parent issue labelled
  * `planning` on the channel's repo, so the planner starts on it.
  *
- * The issue body is the user's posts as written (the planner reads it as the request); the
- * model only writes the title and says whether everything is left to the agent. The request is stored in the
+ * The issue body is the decided proposal the model writes in `request` ({@link REQUEST_DESCRIPTION}), not the
+ * posts themselves: the planner cannot open the chat thread, so the option the user picked has to be written out
+ * and the ones they turned down left out, and the issue may be in a public repo, so customer details are left out of it. The model
+ * also writes the title and says whether everything is left to the agent. The request is stored in the
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
  *
  * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, and the
  * turn's files named in `reference_files` downloaded, so an unreadable one stops the request with its reason. A
- * request whose posts have no text but whose files are given is filed with a body that points at them. They are then registered on the issue before the
+ * request made only of files is written out like any other. They are then registered on the issue before the
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
@@ -140,10 +155,9 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * In an English thread the parent issue also asks the planner and the issue worker to write what the user reads
  * in English (`openParentIssue`).
  *
- * @param deps `repo` is the channel's repo; `posts` the user's posts that make the request (the turn's, after
- *   their earlier ones in the thread since its latest request); `threadUrl` the thread's permalink for
- *   the issue body; `requests` and `runs` where other threads' requests and the runs on their issues are read;
- *   `now` Unix epoch milliseconds, defaulting to `Date.now`.
+ * @param deps `repo` is the channel's repo; `threadUrl` the thread's permalink, put at the end of the issue
+ *   body for `findRelatedRequests` to send users back to the thread; `requests` and `runs` where other threads'
+ *   requests and the runs on their issues are read; `now` Unix epoch milliseconds, defaulting to `Date.now`.
  */
 export function proposePlanTool(deps: {
 	store: ThreadStore;
@@ -156,7 +170,6 @@ export function proposePlanTool(deps: {
 	repo: RepoName;
 	threadId: string;
 	threadUrl: string;
-	posts: readonly string[];
 	requests: RequestDirectory;
 	runs: IssueRunLookup;
 	now?: () => number;
@@ -171,6 +184,10 @@ export function proposePlanTool(deps: {
 		inputSchema: {
 			type: "object",
 			properties: {
+				request: {
+					type: "string",
+					description: REQUEST_DESCRIPTION,
+				},
 				title: {
 					type: "string",
 					description:
@@ -209,7 +226,7 @@ export function proposePlanTool(deps: {
 						"Whether to hand it to the issue worker without the planner, as an addition to the requests in related_issue_urls. Only when the user chose that.",
 				},
 			},
-			required: ["title", "delegate_all"],
+			required: ["title", "request", "delegate_all"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
@@ -220,12 +237,8 @@ export function proposePlanTool(deps: {
 				throw new ToolError(words.emptyTitle);
 			}
 			const fileNumbers = referenceFiles(input.reference_files);
-			const written = deps.posts
-				.map((post) => post.trim())
-				.filter((post) => post !== "")
-				.join("\n\n");
 			const request =
-				written === "" && fileNumbers.length > 0 ? FILES_ONLY_REQUEST : written;
+				typeof input.request === "string" ? input.request.trim() : "";
 			if (request === "") {
 				throw new ToolError(words.emptyRequest);
 			}

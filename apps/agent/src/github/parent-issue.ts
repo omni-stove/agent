@@ -7,10 +7,11 @@ export const PLANNING_LABEL = "planning";
 /**
  * Files a request as a parent issue labelled {@link PLANNING_LABEL}, which starts the planner on it.
  *
- * The planner reads the issue body as the request, so the body is the request's text as the user wrote it,
- * followed by a link back to the thread, and for an English thread by {@link ENGLISH_THREAD_INSTRUCTION}.
+ * The planner reads the issue body as the request, so the body is the proposal the thread decided (see
+ * `REQUEST_DESCRIPTION` in propose-plan.ts), followed by a link back to the thread for people and for
+ * `findRelatedRequests`, and for an English thread by {@link ENGLISH_THREAD_INSTRUCTION}.
  *
- * @param input `title` is the issue title; `request` the request's text; `threadUrl` the permalink of the
+ * @param input `title` is the issue title; `request` the decided proposal; `threadUrl` the permalink of the
  *   chat thread it came from; `related` the URLs of other requests' issues it overlaps or follows, listed under
  *   the request for the planner; `locale` the thread's language. With `startPlanner: false` the issue is created
  *   without the label, so that materials can be registered on it before the planner reads them; then call

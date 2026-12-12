@@ -740,7 +740,11 @@ describe("Conversation: 依頼", () => {
 			throw new Error("assign failed");
 		};
 		api.respond(
-			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "通知設定",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		);
 		const reply = await conversation().reply(turn(["通知設定を作り直したい"]));
@@ -762,6 +766,7 @@ describe("Conversation: 依頼", () => {
 		const { api, conversation, turn, calls, store, sqlite } = setup();
 		api.respond(
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: false,
 			}),
@@ -827,7 +832,11 @@ describe("Conversation: 依頼", () => {
 	it("連続投稿は1回で答え、「全部任せて」なら全部任せるとして記録する", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(
-			toolUse("propose_plan", { title: "CSV 出力", delegate_all: true }),
+			toolUse("propose_plan", {
+				request: "一覧を CSV で出せるようにする。細かいところは任せる",
+				title: "CSV 出力",
+				delegate_all: true,
+			}),
 			text("計画しています: https://github.com/x/y/1"),
 		);
 		await conversation().reply(
@@ -840,7 +849,7 @@ describe("Conversation: 依頼", () => {
 		);
 		expect(calls[0]?.input).toMatchObject({
 			body: parentIssueBody(
-				"一覧を CSV で出せるようにしたい\n\n細かいところは全部任せて",
+				"一覧を CSV で出せるようにする。細かいところは任せる",
 				threadUrl,
 			),
 		});
@@ -854,7 +863,11 @@ describe("Conversation: 依頼", () => {
 		};
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		api.respond(
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("GitHub に断られたため、Issue を作れませんでした"),
 		);
 		const reply = await conversation().reply(turn(["x を直して"]));
@@ -877,7 +890,7 @@ describe("Conversation: 依頼", () => {
 			throw forbidden();
 		};
 		vi.spyOn(console, "warn").mockImplementation(() => {});
-		const input = { title: "x", delegate_all: false };
+		const input = { request: "x を直す", title: "x", delegate_all: false };
 		api.respond(
 			toolUse("propose_plan", input),
 			toolUse("propose_plan", input, "toolu_2"),
@@ -899,7 +912,13 @@ describe("Conversation: 依頼", () => {
 		};
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		api.respond(toolUse("propose_plan", { title: "x", delegate_all: false }));
+		api.respond(
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
+		);
 		const reply = await conversation().reply(turn(["x を直して"]));
 
 		expect(reply.text).toBe(
@@ -911,7 +930,11 @@ describe("Conversation: 依頼", () => {
 		const { api, conversation, turn, run, calls } = setup();
 		insertRequest(run, "planning");
 		api.respond(
-			toolUse("propose_plan", { title: "別件", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "別件",
+				delegate_all: false,
+			}),
 			text("新しいスレッドでお願いします"),
 		);
 		const reply = await conversation().reply(turn(["別件もお願い"]));
@@ -943,7 +966,11 @@ describe("Conversation: 依頼", () => {
 	it("チャンネルが紐付いていなければ propose_plan を渡さず、呼ばれたら紐付けの理由だけを返す", async () => {
 		const { api, conversation, turn, calls } = setup({ bound: false });
 		api.respond(
-			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "通知設定",
+				delegate_all: false,
+			}),
 			text("紐付けてください"),
 		);
 		const reply = await conversation().reply(turn(["通知設定を作り直したい"]));
@@ -1014,55 +1041,57 @@ describe("Conversation: スレッドの履歴", () => {
 		expect(userText(without)).not.toContain("<files>");
 	});
 
-	it("propose_plan の本文には、最新の依頼より後の同じ人の投稿を今回の投稿の前に入れる", async () => {
-		const { api, conversation, turn, calls, store } = setup();
-		const old = store.openRequest({
-			repo: "acme/app",
-			delegateAll: false,
-			requestedBy: alice,
-		});
-		if (old === null) {
-			throw new Error("request not opened");
-		}
-		store.transition(old.id, "planning", "cancelled");
+	it("propose_plan の本文は投稿や履歴ではなく、モデルが書いた決定案にする", async () => {
+		const { api, conversation, turn, calls } = setup();
+		const summary =
+			"議事録を取る方法を整理する。agent が挙げた案のうち、会議の文字起こしから議事録を作る案を進める";
 		api.respond(
 			toolUse("propose_plan", {
-				title: "通知設定の画面を作り直す",
+				request: summary,
+				title: "議事録の取り方を整理する",
 				delegate_all: false,
 			}),
 			text("計画しています"),
 		);
 		await conversation().reply({
-			...turn(["acme/app で"]),
+			...turn(["とりあえず planner に投げておいて"]),
 			history: [
-				{ role: "user", user: alice, text: "前の依頼", at: old.createdAt - 1 },
 				{
 					role: "user",
 					user: alice,
-					text: "通知設定の画面を作り直したい",
-					at: old.createdAt + 10,
+					text: "山田商事の yamada@example.com との会議の議事録を取りたい",
+					at: 1,
 				},
-				{
-					role: "agent",
-					text: "どのリポジトリですか？",
-					at: old.createdAt + 10,
-				},
-				{ role: "user", user: bob, text: "横から失礼", at: old.createdAt + 11 },
+				{ role: "agent", text: "1. 会議の文字起こしから作る", at: 2 },
 			],
 		});
 
 		expect(calls).toMatchObject([
 			{
 				method: "createIssue",
-				input: {
-					body: parentIssueBody(
-						"通知設定の画面を作り直したい\n\nacme/app で",
-						threadUrl,
-					),
-				},
+				input: { body: parentIssueBody(summary, threadUrl) },
 			},
 			{ method: "addAssignees" },
 		]);
+	});
+
+	it("propose_plan の決定案が空なら起票せず、モデルに書き直させる", async () => {
+		const { api, conversation, turn, calls } = setup();
+		api.respond(
+			toolUse("propose_plan", {
+				request: "  ",
+				title: "x",
+				delegate_all: false,
+			}),
+			text("書き直します"),
+		);
+		await conversation().reply(turn(["x を直して"]));
+
+		expect(toolResult(api.requests[1])).toMatchObject({
+			is_error: true,
+			content: requestWords("ja").emptyRequest,
+		});
+		expect(calls).toEqual([]);
 	});
 });
 
@@ -1089,6 +1118,7 @@ describe("Conversation: 判断材料", () => {
 		readable.set(slackUrl, snapshot);
 		api.respond(
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: false,
 				reference_urls: [slackUrl, ` ${slackUrl} `],
@@ -1143,6 +1173,7 @@ describe("Conversation: 判断材料", () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定",
 				delegate_all: false,
 				reference_urls: [slackUrl],
@@ -1165,6 +1196,7 @@ describe("Conversation: 判断材料", () => {
 		readable.set(slackUrl, snapshot);
 		api.respond(
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定",
 				delegate_all: false,
 				reference_urls: [slackUrl],
@@ -1362,10 +1394,11 @@ describe("Conversation: 添付ファイル", () => {
 		);
 	});
 
-	it("propose_plan の reference_files の添付を判断材料に登録し、本文が無ければ添付を指す本文で起票する", async () => {
+	it("propose_plan の reference_files の添付を判断材料に登録し、投稿に文が無くても決定案を本文にして起票する", async () => {
 		const { api, conversation, turn, calls, sqlite, snapshots } = setup();
 		api.respond(
 			toolUse("propose_plan", {
+				request: "添付のスクリーンショットに出ているエラーを直す",
 				title: "エラーを直す",
 				delegate_all: false,
 				reference_files: [1],
@@ -1387,8 +1420,9 @@ describe("Conversation: 添付ファイル", () => {
 		expect(calls[0]).toMatchObject({
 			method: "createIssue",
 			input: {
-				body: expect.stringContaining(
-					"依頼の内容は、判断材料に足したチャットの添付ファイルにあります。",
+				body: parentIssueBody(
+					"添付のスクリーンショットに出ているエラーを直す",
+					threadUrl,
 				),
 			},
 		});
@@ -1818,7 +1852,10 @@ describe("Conversation: 未登録の人", () => {
 	it("GitHub の連携が要る repo と依頼の tool 以外を使え、連携の理由は出さない tool が返し user には載せない", async () => {
 		const { api, conversation, turn, calls, store } = setup();
 		api.respond(
-			toolUse("propose_plan", { title: "通知設定を作り直す" }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "通知設定を作り直す",
+			}),
 			text("登録してください"),
 		);
 		const reply = await conversation().reply({
@@ -2343,7 +2380,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const methods = () => calls.map((call) => call.method);
 
 		api.respond(
-			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "通知設定",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		);
 		await conversation().reply(turn(["通知設定を作り直したい"]));
@@ -2380,6 +2421,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 		api.respond(
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知をメールで送る",
 				delegate_all: false,
 			}),
@@ -2483,7 +2525,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const methods = () => calls.map((call) => call.method);
 
 		api.respond(
-			toolUse("propose_plan", { title: "通知設定", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "通知設定",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		);
 		await conversation().reply(turn(["通知設定の画面を作り直したい"]));
@@ -3158,7 +3204,11 @@ describe("Conversation: モデル", () => {
 	it("tool ごとに、その結果の後の応答のモデルを差し替えられる", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		);
 		await conversation({
@@ -3589,7 +3639,10 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 
 		const unbound = setup({ bound: false });
 		unbound.api.respond(
-			toolUse("propose_plan", { title: "x" }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+			}),
 			text("紐付けてください"),
 		);
 		const reply = await unbound
@@ -3619,7 +3672,13 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 
 	it("未登録の人の紐付いていないチャンネルでは、propose_plan は登録の理由を返す", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
-		api.respond(toolUse("propose_plan", { title: "x" }), text("…"));
+		api.respond(
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+			}),
+			text("…"),
+		);
 		const reply = await conversation().reply(turn(["Issue 立てて"], mallory));
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 	});
