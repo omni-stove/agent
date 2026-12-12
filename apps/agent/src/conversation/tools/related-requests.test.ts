@@ -335,7 +335,6 @@ describe("propose_plan と似た依頼", () => {
 			repo: REPO,
 			threadId: THIS_THREAD,
 			threadUrl: "https://example.slack.com/archives/C1/p9000",
-			posts: ["通知を減らしたい"],
 			requests: {
 				async recentRequests() {
 					if (options.failLookup === true) {
@@ -365,7 +364,11 @@ describe("propose_plan と似た依頼", () => {
 	it("ほかのスレッドに最近の依頼があれば起票せず、related として返す", async () => {
 		const { tool, context, store, created } = setup({ related: [10] });
 		const output = await tool.run(
-			{ title: "通知を減らす", delegate_all: false },
+			{
+				request: "通知を減らしたい",
+				title: "通知を減らす",
+				delegate_all: false,
+			},
 			context,
 		);
 		expect(output).toMatchObject({
@@ -382,7 +385,14 @@ describe("propose_plan と似た依頼", () => {
 		store.openRequest({ repo: REPO, delegateAll: false, requestedBy: alice });
 		await expect(
 			postedRejection(
-				tool.run({ title: "通知を減らす", delegate_all: false }, context),
+				tool.run(
+					{
+						request: "通知を減らしたい",
+						title: "通知を減らす",
+						delegate_all: false,
+					},
+					context,
+				),
 			),
 		).resolves.toMatch(/^このスレッドの依頼はまだ計画中か回答待ちです/);
 		expect(created()).toEqual([]);
@@ -393,6 +403,7 @@ describe("propose_plan と似た依頼", () => {
 		store.openRequest({ repo: REPO, delegateAll: false, requestedBy: alice });
 		store.latestRequest = () => null;
 		const input = {
+			request: "通知を減らしたい",
 			title: "通知を減らす",
 			delegate_all: false,
 			related_checked: true,
@@ -408,7 +419,11 @@ describe("propose_plan と似た依頼", () => {
 		await expect(
 			postedRejection(
 				tool.run(
-					{ title: "通知を減らす", delegate_all: false },
+					{
+						request: "通知を減らしたい",
+						title: "通知を減らす",
+						delegate_all: false,
+					},
 					{ ...context, user: mallory },
 				),
 			),
@@ -422,6 +437,7 @@ describe("propose_plan と似た依頼", () => {
 		const url = `https://github.com/${REPO}/issues/10`;
 		const output = await tool.run(
 			{
+				request: "通知を減らしたい",
 				title: "通知を減らす",
 				delegate_all: false,
 				related_checked: true,
@@ -443,6 +459,7 @@ describe("propose_plan と似た依頼", () => {
 		const { tool, context, created } = setup({ related: [] });
 		const run = tool.run(
 			{
+				request: "通知を減らしたい",
 				title: "通知を減らす",
 				delegate_all: false,
 				related_issue_urls: ["https://github.com/omni-stove/other/issues/1"],
@@ -459,7 +476,11 @@ describe("propose_plan と似た依頼", () => {
 	it("似た依頼を探せなくても起票し、warning で知らせる", async () => {
 		const { tool, context, created } = setup({ related: [], failLookup: true });
 		const output = await tool.run(
-			{ title: "通知を減らす", delegate_all: false },
+			{
+				request: "通知を減らしたい",
+				title: "通知を減らす",
+				delegate_all: false,
+			},
 			context,
 		);
 		expect(output).toMatchObject({
@@ -499,6 +520,7 @@ describe("propose_plan と似た依頼", () => {
 			});
 			const output = await tool.run(
 				{
+					request: "通知を減らしたい",
 					title: "出来高の乖離を知らせる",
 					delegate_all: false,
 					related_checked: true,
@@ -532,6 +554,7 @@ describe("propose_plan と似た依頼", () => {
 				postedRejection(
 					tool.run(
 						{
+							request: "通知を減らしたい",
 							title: "出来高の乖離を知らせる",
 							delegate_all: false,
 							related_checked: true,
@@ -553,6 +576,7 @@ describe("propose_plan と似た依頼", () => {
 				postedRejection(
 					tool.run(
 						{
+							request: "通知を減らしたい",
 							title: "出来高の乖離を知らせる",
 							delegate_all: false,
 							related_checked: true,
@@ -576,6 +600,7 @@ describe("propose_plan と似た依頼", () => {
 			});
 			const noRelated = tool.run(
 				{
+					request: "通知を減らしたい",
 					title: "出来高の乖離を知らせる",
 					delegate_all: false,
 					related_checked: true,
@@ -587,6 +612,7 @@ describe("propose_plan と似た依頼", () => {
 			await expect(postedRejection(noRelated)).resolves.toBeNull();
 			const withMaterials = tool.run(
 				{
+					request: "通知を減らしたい",
 					title: "出来高の乖離を知らせる",
 					delegate_all: false,
 					related_checked: true,
@@ -610,6 +636,7 @@ describe("propose_plan と似た依頼", () => {
 			});
 			const output = await tool.run(
 				{
+					request: "通知を減らしたい",
 					title: "Warn about volume gaps",
 					delegate_all: false,
 					related_checked: true,
@@ -638,6 +665,7 @@ describe("propose_plan と似た依頼", () => {
 			await expect(
 				tool.run(
 					{
+						request: "通知を減らしたい",
 						title: "Warn about volume gaps",
 						delegate_all: false,
 						related_checked: true,
@@ -652,6 +680,7 @@ describe("propose_plan と似た依頼", () => {
 			await expect(
 				tool.run(
 					{
+						request: "通知を減らしたい",
 						title: "Warn about volume gaps",
 						delegate_all: false,
 						related_checked: true,
@@ -668,7 +697,11 @@ describe("propose_plan と似た依頼", () => {
 	it("英語のスレッドで似た依頼を探せなければ、warning を英語で書く", async () => {
 		const { tool, context } = setup({ related: [], failLookup: true });
 		const output = await tool.run(
-			{ title: "Fewer notices", delegate_all: false },
+			{
+				request: "通知を減らしたい",
+				title: "Fewer notices",
+				delegate_all: false,
+			},
 			{ ...context, locale: "en" },
 		);
 		expect(output).toMatchObject({

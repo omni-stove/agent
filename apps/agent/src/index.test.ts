@@ -905,6 +905,7 @@ describe("Slack のスレッドから起票まで", () => {
 	it("メンション → 親 Issue と planning → 質問つきの結果 → カード → ボタン → 回答と planning の付け直し → filed の結果 → 子 Issue の一覧", async () => {
 		const t = setup([
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: false,
 			}),
@@ -1036,6 +1037,7 @@ describe("Slack のスレッドから起票まで", () => {
 	it("依頼で全部任されていれば、質問は推奨案で答えてすぐ計画し直す", async () => {
 		const t = setup([
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: true,
 			}),
@@ -1073,6 +1075,7 @@ describe("Slack のスレッドから起票まで", () => {
 	it("質問に言葉で答えると、記録した回答でカードを書き換える", async () => {
 		const t = setup([
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: false,
 			}),
@@ -1105,7 +1108,11 @@ describe("Slack のスレッドから起票まで", () => {
 
 	it("planner の結果がこのスレッドの依頼に無い Issue のものなら、何も投稿しない", async () => {
 		const t = setup([
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		]);
 		await t.mention(ALICE, "通知設定の画面を作り直したい");
@@ -1119,7 +1126,11 @@ describe("Slack のスレッドから起票まで", () => {
 
 	it("planner の質問の推奨案が選択肢に無ければ、理由を出してカードは出さない", async () => {
 		const t = setup([
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		]);
 		await t.mention(ALICE, "通知設定の画面を作り直したい");
@@ -1140,7 +1151,11 @@ describe("Slack のスレッドから起票まで", () => {
 
 	it("planner が失敗したら理由をスレッドに出し、依頼は planning のままにする", async () => {
 		const t = setup([
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		]);
 		await t.mention(ALICE, "通知設定の画面を作り直したい");
@@ -1282,6 +1297,7 @@ function workerResult(
 async function filedThread() {
 	const t = setup([
 		toolUse("propose_plan", {
+			request: "通知設定の画面を作り直したい",
 			title: "通知設定の画面を作り直す",
 			delegate_all: false,
 		}),
@@ -1366,6 +1382,7 @@ describe("会話のトークン使用量", () => {
 	it("起票したターンは、モデルごとの合計を親 Issue とコストつきで llm_usage に記録する", async () => {
 		const t = setup([
 			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
 				title: "通知設定の画面を作り直す",
 				delegate_all: false,
 			}),
@@ -1462,6 +1479,7 @@ describe("Notion と Google の資料から起票まで", () => {
 
 	it("Google のリンク付きの依頼は、連携前は理由を返し、本人にだけ届いたリンクで連携すると親 Issue に原文が付いて planner が読める", async () => {
 		const proposed = {
+			request: "通知設定の画面を作り直したい",
 			title: "返金の期限を直す",
 			delegate_all: false,
 			reference_urls: [GOOGLE_DOC_URL],
@@ -1551,6 +1569,7 @@ describe("Notion と Google の資料から起票まで", () => {
 
 	it("Notion のリンク付きの依頼は、integration に共有されていなければ理由を返し、共有後は親 Issue に原文が付いて planner が読める", async () => {
 		const proposed = {
+			request: "通知設定の画面を作り直したい",
 			title: "通知の回数を仕様に合わせる",
 			delegate_all: false,
 			reference_urls: [NOTION_URL],
@@ -2054,7 +2073,11 @@ describe("起票から完了の受け渡しまで", () => {
 
 	it("質問カードを覚えると、回答待ちの間だけリマインダーの対象を返す", async () => {
 		const t = setup([
-			toolUse("propose_plan", { title: "x", delegate_all: false }),
+			toolUse("propose_plan", {
+				request: "通知設定の画面を作り直したい",
+				title: "x",
+				delegate_all: false,
+			}),
 			text("計画しています"),
 		]);
 		await t.mention(ALICE, "通知設定の画面を作り直したい");
@@ -2637,6 +2660,7 @@ describe.each([slackCase, teamsCase, discordCase])(
 		it("メンションに返事して起票し、質問カードのボタンで回答を記録し、チャンネル直下にも投稿する", async () => {
 			const t = platformFlow(c, [
 				toolUse("propose_plan", {
+					request: "通知設定の画面を作り直したい",
 					title: "通知設定の画面を作り直す",
 					delegate_all: false,
 				}),

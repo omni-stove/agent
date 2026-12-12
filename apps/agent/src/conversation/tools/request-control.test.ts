@@ -390,7 +390,6 @@ describe("cancel_request", () => {
 			repo,
 			threadId,
 			threadUrl,
-			posts: ["CSV 出力を足して"],
 			requests: { recentRequests: async () => [] },
 			runs: { activeOn: async () => [] },
 		});
@@ -432,7 +431,11 @@ describe("cancel_request", () => {
 
 	it("取り消した後は同じスレッドで propose_plan が通る", async () => {
 		const fixture = setup("planning");
-		const input = { title: "CSV 出力", delegate_all: false };
+		const input = {
+			request: "CSV 出力を足して",
+			title: "CSV 出力",
+			delegate_all: false,
+		};
 		await expect(
 			postedRejection(proposePlan(fixture).run(input, fixture.context())),
 		).resolves.toBe(requestWords("ja").unfinishedRequest);
@@ -581,7 +584,7 @@ describe("cancel_request", () => {
 	it("英語のスレッドの propose_plan は、英語で書くよう求める一文を親 Issue に足す", async () => {
 		const fixture = setup("cancelled");
 		const output = await proposePlan(fixture).run(
-			{ title: "CSV export", delegate_all: false },
+			{ request: "CSV 出力を足して", title: "CSV export", delegate_all: false },
 			fixture.context(alice, "en"),
 		);
 		expect(output).toMatchObject({
@@ -597,7 +600,7 @@ describe("cancel_request", () => {
 	it("日本語のスレッドの propose_plan は親 Issue に言語の指示を足さない", async () => {
 		const fixture = setup("cancelled");
 		await proposePlan(fixture).run(
-			{ title: "CSV 出力", delegate_all: false },
+			{ request: "CSV 出力を足して", title: "CSV 出力", delegate_all: false },
 			fixture.context(),
 		);
 		const created = fixture.calls.find((call) => call.method === "createIssue");
@@ -610,11 +613,18 @@ describe("cancel_request", () => {
 		const fixture = setup("planning");
 		const english = fixture.context(alice, "en");
 		await expect(
-			proposePlan(fixture).run({ title: " ", delegate_all: false }, english),
+			proposePlan(fixture).run(
+				{ request: "CSV 出力を足して", title: " ", delegate_all: false },
+				english,
+			),
 		).rejects.toThrow("The issue title is empty");
 		await expect(
 			proposePlan(fixture).run(
-				{ title: "CSV export", delegate_all: false },
+				{
+					request: "CSV 出力を足して",
+					title: "CSV export",
+					delegate_all: false,
+				},
 				english,
 			),
 		).rejects.toThrow(
@@ -624,6 +634,7 @@ describe("cancel_request", () => {
 		await expect(
 			proposePlan(cancelled).run(
 				{
+					request: "CSV 出力を足して",
 					title: "CSV export",
 					delegate_all: false,
 					related_issue_urls: ["https://github.com/acme/other/issues/1"],

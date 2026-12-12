@@ -405,7 +405,7 @@ const MAX_TOKENS = 8192;
 export interface ConversationTurn {
 	/** The Chat SDK thread ID. */
 	threadId: string;
-	/** The thread's permalink, written into a parent issue. */
+	/** The thread's permalink, written at the end of a parent issue for the agent to find the thread again. */
 	threadUrl: string;
 	/** The channel the thread is in. */
 	channel: ChatChannel;
@@ -414,8 +414,7 @@ export interface ConversationTurn {
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
 	/**
-	 * The thread's earlier posts and replies, oldest first, shown to the model before `posts`. The author's posts
-	 * in it since the thread's latest request was made also go into the body of an issue `propose_plan` files.
+	 * The thread's earlier posts and replies, oldest first, shown to the model before `posts`.
 	 */
 	history?: readonly HistoryEntry[];
 	/**
@@ -821,7 +820,6 @@ export class Conversation {
 					repo: bound.repo,
 					threadId: turn.threadId,
 					threadUrl: turn.threadUrl,
-					posts: [...earlierPosts(turn, request), ...posts],
 					requests: deps.directory,
 					runs: deps.runs,
 					now: deps.now,
@@ -1537,25 +1535,4 @@ function replyText(response: Anthropic.Messages.Message): string | null {
 		.join("")
 		.trim();
 	return text === "" ? null : text;
-}
-
-/**
- * Returns the posts of `turn`'s author in its history made after `request` (all of them when there is none),
- * oldest first, except those tied to a request that was open when they were made (answers to it, words about it):
- * what led up to a request filed in this turn, such as the ask a 「それで作って」 continues.
- */
-function earlierPosts(
-	turn: ConversationTurn,
-	request: RequestRecord | null,
-): string[] {
-	const since = request?.createdAt ?? Number.NEGATIVE_INFINITY;
-	return (turn.history ?? []).flatMap((entry) =>
-		entry.role === "user" &&
-		entry.at > since &&
-		(entry.requestId ?? null) === null &&
-		entry.user.platform === turn.user.platform &&
-		entry.user.userId === turn.user.userId
-			? [entry.text]
-			: [],
-	);
 }

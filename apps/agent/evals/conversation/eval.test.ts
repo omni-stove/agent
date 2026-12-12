@@ -108,7 +108,11 @@ describe("caseFixture", () => {
 						type: "tool_use",
 						id: "toolu_1",
 						name: "propose_plan",
-						input: { title: "メール通知の切り替え", delegate_all: false },
+						input: {
+							request: "メール通知を切り替えられるようにしたい",
+							title: "メール通知の切り替え",
+							delegate_all: false,
+						},
 					},
 				],
 			},
