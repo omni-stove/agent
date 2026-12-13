@@ -1,4 +1,4 @@
-import type { ThreadHistoryReader } from "../../chat-history/types";
+import type { ThreadHistoryReader, ThreadPost } from "../../chat-history/types";
 import type { ConversationTool } from "../../types";
 import { jstMinute } from "./search-messages";
 
@@ -23,12 +23,19 @@ export interface ReadThisThreadOutput {
 // cost up and the posts out of the model's attention, so it is cut.
 const MAX_SHOWN_MESSAGES = 100;
 const MAX_TEXT_LENGTH = 3000;
+// A meeting's transcript is bounded by its whole length instead, as it splits into many more and more uneven
+// stretches than a thread has posts. An hour of talk is about 20,000 characters in Japanese and 55,000 in English;
+// this keeps an hour whole in either.
+const MAX_TRANSCRIPT_LENGTH = 60_000;
 
 /**
  * Builds the conversation tool `read_this_thread`, which reads the posts of the thread the turn is in from its
  * platform with `reader`, so that the model can summarize the thread or write minutes of it, including the posts
- * that did not mention the agent and so are not in the conversation's history. Writing the summary out to a
- * document is left to the document tools; this tool only reads.
+ * that did not mention the agent and so are not in the conversation's history. In a Teams meeting chat it reads the
+ * meeting's transcript instead, one entry per stretch spoken by one speaker. Writing the summary out to a document
+ * is left to the document tools; this tool only reads.
+ *
+ * Posts are cut at 100, each at 3,000 characters; a transcript at 60,000 characters in all.
  *
  * @param deps `reader` is the reader of the turn's platform (see `threadHistoryFor`); offer the tool only where
  *   there is one.
@@ -40,7 +47,8 @@ export function readThisThreadTool(deps: {
 		name: "read_this_thread",
 		description: [
 			"Read every post of the thread you are in, oldest first, including those that did not mention you.",
-			"Use it to summarize the thread or to write its minutes.",
+			"In a Teams meeting chat, read the meeting's transcript instead: one message per stretch a speaker spoke, author being the speaker.",
+			"Use it to summarize the thread or the meeting, or to write its minutes.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -52,6 +60,9 @@ export function readThisThreadTool(deps: {
 				context.threadId,
 				MAX_SHOWN_MESSAGES,
 			);
+			if (history.transcript === true) {
+				return shownTranscript(history.posts, history.truncated);
+			}
 			const shown = history.posts.slice(0, MAX_SHOWN_MESSAGES);
 			let cut = history.truncated || history.posts.length > shown.length;
 			const messages = shown.map((post) => {
@@ -71,4 +82,36 @@ export function readThisThreadTool(deps: {
 			return { messages, truncated: cut };
 		},
 	};
+}
+
+/**
+ * Shows a transcript's entries until {@link MAX_TRANSCRIPT_LENGTH} characters of text, cutting the entry that
+ * crosses it and leaving out the rest.
+ */
+function shownTranscript(
+	posts: ThreadPost[],
+	truncated: boolean,
+): ReadThisThreadOutput {
+	const messages: ShownThreadPost[] = [];
+	let left = MAX_TRANSCRIPT_LENGTH;
+	let cut = truncated;
+	for (const post of posts) {
+		if (left <= 0) {
+			cut = true;
+			break;
+		}
+		const chars = [...post.text];
+		const fits = chars.length <= left;
+		messages.push({
+			author: post.authorName ?? post.authorId,
+			text: fits ? post.text : `${chars.slice(0, left).join("")}…`,
+			posted_at: jstMinute(post.postedAt),
+		});
+		if (!fits) {
+			cut = true;
+			break;
+		}
+		left -= chars.length;
+	}
+	return { messages, truncated: cut };
 }

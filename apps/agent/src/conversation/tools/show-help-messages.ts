@@ -90,7 +90,7 @@ export const helpWords = dictionary<HelpWords>({
 			read_slack_thread:
 				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
 			read_this_thread:
-				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる（「このスレッド要約して」「議事録にして」）",
+				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる。Teams の会議チャットでは会議の文字起こしを読む（「このスレッド要約して」「この会議の議事録にして」）",
 			search_messages:
 				"このワークスペース・サーバーの過去の投稿を検索して、リンクを添えて答える（「先月のリリースの話どこだっけ」）",
 			web_search:
@@ -174,7 +174,7 @@ export const helpWords = dictionary<HelpWords>({
 			read_slack_thread:
 				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
 			read_this_thread:
-				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes ("Summarize this thread", "Write the minutes")',
+				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes; in a Teams meeting chat, read the meeting\'s transcript ("Summarize this thread", "Write the minutes of this meeting")',
 			search_messages:
 				'Search past posts in this workspace or server, and answer with links to them ("Where did we talk about the release last month?")',
 			web_search:

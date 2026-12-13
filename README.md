@@ -153,18 +153,25 @@ flowchart TD
 sequenceDiagram
     actor U as 依頼者
     participant A as agent
-    participant C as Slack / Discord
+    participant C as Slack / Discord / Teams
 
-    U->>A: @agent このスレッド要約して / 議事録にして
-    A->>C: このスレッドの投稿を読む（agent 宛てでない投稿も）
-    C-->>A: 投稿
+    U->>A: @agent このスレッド要約して / この会議の議事録にして
+    alt Slack・Discord のスレッド
+        A->>C: このスレッドの投稿を読む（agent 宛てでない投稿も）
+        C-->>A: 投稿
+    else Teams の会議チャット
+        A->>C: Microsoft Graph でこの会議の文字起こしを読む
+        C-->>A: 話者ごとの発言
+    end
     A-->>U: 要約・決まったこと・TODO（担当つき）
     opt Notion や Google ドキュメントへの書き出しも頼む
         A-->>U: 「ドキュメントの作成」でページ・ファイルを作り、リンクを返す
     end
 ```
 
-読むのはスレッドの先頭から100件まで。Teams ではスレッドを読めない。
+Slack・Discord で読むのはスレッドの先頭から100件まで。
+
+Teams では会議チャットだけで、スレッドの投稿ではなく会議の文字起こしを読む。読むのは文字起こしをオンにした会議だけで、いちばん新しい文字起こし（途中で止めて開き直した分も含む）の先頭から6万文字（1時間ほどの会議が丸ごと入る）まで。チャネル会議と他のテナントの会議は読めない。会議ではないチャネルやチャットでは、読めない理由を返す。Teams の管理者が会議ポリシーで Graph からの文字起こしの読み取りをオンにし、Teams アプリの権限（`OnlineMeetingTranscript.Read.Chat`・`OnlineMeeting.ReadBasic.Chat`・`ChatSettings.Read.Chat`）を会議チャットで許可しておく。話者名をオフにしたテナントでは話者のない文字起こしになる。
 
 ## 経費の申請
 

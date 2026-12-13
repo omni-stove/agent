@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LocaleSource } from "../i18n/locale";
+import type { MeetingTranscript } from "../microsoft/meeting-transcripts";
 import { DiscordThreadHistory } from "./discord";
 import { threadHistoryFor } from "./readers";
 import { SlackThreadHistory } from "./slack";
+import { TeamsThreadHistory } from "./teams";
 import { ChatHistoryError } from "./types";
 
 const ja: LocaleSource = () => "ja";
@@ -347,7 +349,145 @@ describe("DiscordThreadHistory", () => {
 	});
 });
 
+describe("TeamsThreadHistory", () => {
+	const teamsThreadId = (conversationId: string) => {
+		const part = (value: string) =>
+			Buffer.from(value, "utf8").toString("base64url");
+		return `teams:${part(conversationId)}:${part("https://smba.trafficmanager.net/jp/")}`;
+	};
+	const meetingThread = teamsThreadId("19:meeting_NjA0ZDQ3@thread.v2");
+	const transcript = (
+		id: string,
+		createdAt: string,
+		lines: [string | null, string][],
+	): MeetingTranscript => ({
+		id,
+		createdAt,
+		speakersShown: lines.every(([speaker]) => speaker !== null),
+		entries: lines.map(([speaker, text], index) => ({
+			speaker,
+			text,
+			offsetMs: index * 1000,
+			startedAt: new Date(Date.parse(createdAt) + index * 1000).toISOString(),
+		})),
+	});
+
+	it("会議チャットでは、同じ会議の文字起こしを古い順に話者ごとの投稿にして返す", async () => {
+		const asked: { threadId: string; maxTranscripts?: number }[] = [];
+		const reader = new TeamsThreadHistory({
+			transcripts: {
+				async readTranscripts(threadId, options) {
+					asked.push({ threadId, maxTranscripts: options?.maxTranscripts });
+					return [
+						transcript("t3", "2026-12-10T02:30:00Z", [
+							["Bob", "金曜までに見積もりを出します"],
+						]),
+						transcript("t2", "2026-12-10T01:00:00Z", [
+							["Alice", "今日は見積もりの件です"],
+							["Bob", "了解です"],
+						]),
+						transcript("t1", "2026-12-03T01:00:00Z", [["Alice", "先週の回"]]),
+					];
+				},
+			},
+		});
+
+		const history = await reader.readThread(meetingThread, 100);
+
+		expect(asked).toEqual([{ threadId: meetingThread, maxTranscripts: 3 }]);
+		expect(history).toEqual({
+			posts: [
+				{
+					authorId: null,
+					authorName: "Alice",
+					text: "今日は見積もりの件です",
+					postedAt: "2026-12-10T01:00:00.000Z",
+				},
+				{
+					authorId: null,
+					authorName: "Bob",
+					text: "了解です",
+					postedAt: "2026-12-10T01:00:01.000Z",
+				},
+				{
+					authorId: null,
+					authorName: "Bob",
+					text: "金曜までに見積もりを出します",
+					postedAt: "2026-12-10T02:30:00.000Z",
+				},
+			],
+			truncated: false,
+			transcript: true,
+		});
+	});
+
+	it("maxPosts では文字起こしを切らない", async () => {
+		const lines: [string, string][] = Array.from({ length: 150 }, (_, i) => [
+			i % 2 === 0 ? "Alice" : "Bob",
+			`発言 ${i}`,
+		]);
+		const reader = new TeamsThreadHistory({
+			transcripts: {
+				async readTranscripts() {
+					return [transcript("t1", "2026-12-10T01:00:00Z", lines)];
+				},
+			},
+		});
+
+		const history = await reader.readThread(meetingThread, 100);
+
+		expect(history.posts).toHaveLength(150);
+		expect(history.truncated).toBe(false);
+	});
+
+	it("会議チャットでない Teams のスレッドでは、Graph を呼ばずに読めない理由を返す", async () => {
+		const { fetcher, calls } = fakeFetch({});
+		const reader = new TeamsThreadHistory({
+			config: {
+				appId: "app-id",
+				appPassword: "secret",
+				tenantId: "11111111-2222-3333-4444-555555555555",
+			},
+			fetch: fetcher,
+			locale: ja,
+		});
+
+		const error = await reader
+			.readThread(teamsThreadId("19:abc@thread.tacv2;messageid=1"), 100)
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ChatHistoryError);
+		expect(error).toMatchObject({
+			kind: "notMeetingChat",
+			message:
+				"このスレッドは Teams の会議チャットではないため、会議の文字起こしを読めません",
+		});
+		expect(calls).toEqual([]);
+	});
+});
+
 describe("threadHistoryFor", () => {
+	it("Teams の Entra アプリがそろっていれば Teams の reader を作る", () => {
+		const readers = threadHistoryFor(
+			{
+				TEAMS_APP_ID: "app-id",
+				TEAMS_APP_PASSWORD: "secret",
+				TEAMS_APP_TENANT_ID: "tenant",
+			},
+			ja,
+		);
+		expect(Object.keys(readers)).toEqual(["teams"]);
+		expect(readers.teams).toBeInstanceOf(TeamsThreadHistory);
+		expect(
+			Object.keys(
+				threadHistoryFor(
+					{ TEAMS_APP_ID: "app-id", TEAMS_APP_PASSWORD: "x" },
+					ja,
+				),
+			),
+		).toEqual([]);
+	});
+
 	it("トークンのあるプラットフォームの reader だけを作る", () => {
 		expect(
 			Object.keys(threadHistoryFor({ SLACK_BOT_TOKEN: "xoxb" }, ja)),

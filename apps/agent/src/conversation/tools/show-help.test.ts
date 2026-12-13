@@ -132,16 +132,20 @@ describe("show_help", () => {
 		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
 	});
 
-	it("スレッドの要約・日程調整・リマインダーの行を出し、Teams で読めないスレッドの行は外す", () => {
+	it("スレッドの要約と会議の文字起こし・日程調整・リマインダーの行を出し、読み手の無いときはスレッドの行を外す", () => {
 		const text = helpText(full, "ja");
 		expect(text).toContain("このスレッドの投稿を読んで");
+		expect(text).toContain("Teams の会議チャットでは会議の文字起こしを読む");
+		expect(helpText(full, "en")).toContain(
+			"in a Teams meeting chat, read the meeting's transcript",
+		);
 		expect(text).toContain("会議の候補を出し");
 		expect(text).toContain("リマインダーの設定・一覧・取り消し");
-		const onTeams = helpText(
+		const unreadable = helpText(
 			{ ...full, hidden: new Set(["read_this_thread"]) },
 			"ja",
 		);
-		expect(onTeams).not.toContain("このスレッドの投稿を読んで");
+		expect(unreadable).not.toContain("このスレッドの投稿を読んで");
 		const noReminders = helpText(
 			{ ...full, hidden: new Set(["set_reminder", "list_reminders"]) },
 			"ja",

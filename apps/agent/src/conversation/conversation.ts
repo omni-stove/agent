@@ -390,15 +390,12 @@ function searcherFor(
 }
 
 /**
- * Returns the reader `read_this_thread` uses for a turn on `platform`, or `null` when the platform has none (Teams).
+ * Returns the reader `read_this_thread` uses for a turn on `platform`, or `null` when the deps give none for it.
  */
 function threadReaderFor(
 	deps: ConversationDeps,
 	platform: ChatUser["platform"],
 ): ThreadHistoryReader | null {
-	if (platform !== "slack" && platform !== "discord") {
-		return null;
-	}
 	return deps.threadHistory?.[platform] ?? null;
 }
 
@@ -560,10 +557,11 @@ export interface ConversationDeps {
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/**
-	 * Reads the posts of the turn's own thread from Slack or Discord for `read_this_thread`, by platform
-	 * (`threadHistoryFor`). The tool is offered only on a platform that has one, so never on Teams.
+	 * Reads the turn's own thread for `read_this_thread`, by platform (`threadHistoryFor`): the posts of a Slack or
+	 * Discord thread, or the transcript of the meeting of a Teams meeting chat. The tool is offered only on a
+	 * platform that has one.
 	 */
-	threadHistory?: Partial<Record<"slack" | "discord", ThreadHistoryReader>>;
+	threadHistory?: Partial<Record<ChatUser["platform"], ThreadHistoryReader>>;
 	/**
 	 * The thread's one `MeetingDesk`, which `find_meeting_slots` proposes meetings through. Without it the tool is
 	 * not offered.

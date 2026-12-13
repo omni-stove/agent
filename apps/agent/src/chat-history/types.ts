@@ -20,20 +20,29 @@ export interface ThreadPost {
 
 /** What {@link ThreadHistoryReader.readThread} returns. */
 export interface ThreadHistory {
-	/** The thread's posts, oldest first, at most the `maxPosts` asked for. */
+	/**
+	 * The thread's posts, oldest first, at most the `maxPosts` asked for; for a transcript, its stretches by one
+	 * speaker each, oldest first, not bounded by `maxPosts`.
+	 */
 	posts: ThreadPost[];
 	/** `true` when the thread has later posts than `posts` holds. */
 	truncated: boolean;
+	/**
+	 * `true` when `posts` are a meeting's transcript rather than a thread's posts, so that the caller bounds it by
+	 * its whole length: a meeting's stretches by one speaker are many more and of more uneven length than posts.
+	 */
+	transcript?: boolean;
 }
 
 /**
  * Reads the posts of a chat thread from its platform, beyond the turns that mentioned the agent, which are all the
- * conversation's history keeps.
+ * conversation's history keeps; in a Teams meeting chat, the transcript of the meeting instead.
  */
 export interface ThreadHistoryReader {
 	/**
 	 * @param threadId The Chat SDK thread ID of the thread to read; a reader refuses other platforms' threads.
-	 * @param maxPosts How many posts to return at most, from the oldest.
+	 * @param maxPosts How many posts to return at most, from the oldest. A transcript (`transcript: true`) is
+	 *   returned whole, and the caller cuts it by length.
 	 * @throws {ChatHistoryError} When the thread cannot be read for a reason the user can act on.
 	 */
 	readThread(threadId: string, maxPosts: number): Promise<ThreadHistory>;
