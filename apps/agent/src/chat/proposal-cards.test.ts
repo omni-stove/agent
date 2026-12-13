@@ -43,7 +43,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function press(kind: "adopt" | "reject", options: { subscribe?: boolean } = {}) {
+function press(
+	kind: "adopt" | "reject",
+	options: { subscribe?: boolean } = {},
+) {
 	const told: string[] = [];
 	const posts: string[] = [];
 	const edited: CardElement[] = [];
@@ -136,7 +139,9 @@ describe("ChatIngress: 提案のカードのボタン", () => {
 		expect(statusOf()).toEqual({ status: "rejecting", decided_by: "alice-gh" });
 		expect(p.subscribed()).toBe(1);
 		expect(p.posts).toHaveLength(1);
-		expect(p.posts[0]).toContain("不採用の理由をこのスレッドに返信してください");
+		expect(p.posts[0]).toContain(
+			"不採用の理由をこのスレッドに返信してください",
+		);
 	});
 
 	it("購読できないスレッドでも、不採用にして理由を頼み、ログに残す", async () => {

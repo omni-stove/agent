@@ -39,8 +39,8 @@ import { PREVIEW_LOGIN_MODAL } from "../preview/login-card";
 import { openLogin, submitLogin } from "../preview/login-desk";
 import { previewLoginsFor } from "../preview/logins";
 import type { HandoverActionPayload } from "../progress/card";
-import { proposalStoreFor } from "../proposals/store";
 import type { HandoverOutcome } from "../progress/desk";
+import { proposalStoreFor } from "../proposals/store";
 import {
 	type DigestReport,
 	type MergeWindow,

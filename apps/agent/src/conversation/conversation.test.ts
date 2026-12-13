@@ -4258,9 +4258,7 @@ describe("Conversation: 改善提案と設計で採らなかった案", () => {
 		await rebound
 			.conversation({ proposals: old })
 			.reply(rebound.turn(["こんにちは"]));
-		expect(threadState(rebound.api.requests[0])).not.toHaveProperty(
-			"proposal",
-		);
+		expect(threadState(rebound.api.requests[0])).not.toHaveProperty("proposal");
 	});
 
 	it("カードのスレッドに返した不採用の理由で、design-decisions.md に 1 行足す PR を出す", async () => {
@@ -4375,8 +4373,6 @@ describe("Conversation: 改善提案と設計で採らなかった案", () => {
 		);
 		const block =
 			/<design_decisions[^>]*>\n([\s\S]*?)\n<\/design_decisions>/.exec(message);
-		expect(block?.[1]?.length).toBeLessThanOrEqual(
-			MAX_DESIGN_DECISIONS_LENGTH,
-		);
+		expect(block?.[1]?.length).toBeLessThanOrEqual(MAX_DESIGN_DECISIONS_LENGTH);
 	});
 });

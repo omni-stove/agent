@@ -1511,7 +1511,9 @@ function isChatMessage(value: unknown): value is ChatMessage {
 type ImageActionEvent = QuestionActionEvent & {
 	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
 	/** The SDK's thread also subscribes, which a proposal's 「不採用」 needs to hear the reason without a mention. */
-	thread: QuestionActionEvent["thread"] & { subscribe?: () => Promise<unknown> };
+	thread: QuestionActionEvent["thread"] & {
+		subscribe?: () => Promise<unknown>;
+	};
 };
 
 /** Reads what the platform said of a modal it did not open: its error code, and Slack's details of it. */

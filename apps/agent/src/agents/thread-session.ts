@@ -132,8 +132,8 @@ import {
 import { MeetingStore } from "../meetings/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
-import { handleNotice, NOTICE_KIND } from "../notices/notices";
 import { DesignDecisions } from "../non-goals/design-decisions";
+import { handleNotice, NOTICE_KIND } from "../notices/notices";
 import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
