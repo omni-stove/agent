@@ -45,6 +45,7 @@ export const settingsWords = dictionary({
 			reminders: "リマインダー・朝の予定まとめ",
 			tasks: "ToDo（Google Tasks）",
 			mail: "メールの返信の下書き（Gmail）",
+			proposals: "毎朝の改善提案",
 		} satisfies Record<ToolGroup, string>,
 		notRootAdmin:
 			"誰が使えるか・誰が管理者かの設定は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけが変えられます",
@@ -96,6 +97,7 @@ export const settingsWords = dictionary({
 			reminders: "reminders and morning agendas",
 			tasks: "to-dos (Google Tasks)",
 			mail: "email reply drafts (Gmail)",
+			proposals: "weekday-morning improvement proposals",
 		},
 		notRootAdmin:
 			"Only the workspace's admins and owners on Slack, or those who can manage the server on Discord, can change who may use the agent and who is an admin.",

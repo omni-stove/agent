@@ -120,7 +120,9 @@ function describeUsage(usage: LlmUsage): string {
 	const where =
 		usage.source === "conversation"
 			? usage.threadId
-			: `${usage.repo}#${usage.issueNumber} run ${usage.runId}`;
+			: usage.source === "proposer"
+				? `${usage.repo} run ${usage.runId}`
+				: `${usage.repo}#${usage.issueNumber} run ${usage.runId}`;
 	return `${usage.source} ${where} ${usage.model} (in ${usage.inputTokens}, out ${usage.outputTokens}, cache read ${usage.cacheReadTokens}, cache write ${usage.cacheWriteTokens})`;
 }
 

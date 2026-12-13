@@ -156,6 +156,18 @@ describe("discordPlatform", () => {
 			} as Env),
 		).toThrow(/DISCORD_GUILD_ID/);
 	});
+
+	it("チャンネル直下の投稿への返信は、その投稿の ID のスレッドになる", () => {
+		expect(
+			discordPlatform.postThreadId(
+				"1300000000000000000",
+				"1400000000000000000",
+				env,
+			),
+		).toBe(
+			"discord:1200000000000000000:1300000000000000000:1400000000000000000",
+		);
+	});
 });
 
 describe("discordPlatform.verifyWebhook", () => {

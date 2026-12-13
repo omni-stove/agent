@@ -754,9 +754,86 @@ describe("llm_usage", () => {
 		["負のトークン数", { input: -1 }],
 		["負の費用", { cost: -1 }],
 		["空のモデル名", { model: "" }],
+		["Issue のある proposer", { source: "proposer" }],
+		[
+			"スレッドのある proposer",
+			{ source: "proposer", issue: null, threadId: "slack:C1:1.0" },
+		],
+		["repo のない proposer", { source: "proposer", issue: null, repo: null }],
 	])("%s は拒む", (_, values) => {
 		expect(() => insert(values)).toThrow(/CHECK/);
 	});
+
+	it("proposer の使用量は Issue もスレッドも無しに repo と run で持てる", () => {
+		insert({ source: "proposer", issue: null });
+		expect(
+			all(
+				"SELECT source, thread_id, repo, issue_number, run_id FROM llm_usage",
+			),
+		).toEqual([
+			{
+				source: "proposer",
+				thread_id: null,
+				repo: "omni-stove/agent",
+				issue_number: null,
+				run_id: "501",
+			},
+		]);
+	});
+});
+
+it("llm_usage を proposer のために作り直しても、行と ID と run の重複の防止は残る", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0018")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO llm_usage (id, source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, recorded_at, run_attempt) VALUES
+		(7, 'conversation', 'slack:C1:1.0', NULL, NULL, 'claude-sonnet-5-5', 1, 2, 3, 4, 0.5, NULL, 10, NULL),
+		(9, 'issue-worker', NULL, 'omni-stove/agent', 4, 'claude-sonnet-5-5', 5, 6, 7, 8, NULL, '501', 11, 1);`,
+	);
+	for (const file of files.filter((file) => file >= "0018")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(
+		old
+			.prepare(
+				"SELECT id, source, thread_id, repo, issue_number, cost_usd, run_id, run_attempt FROM llm_usage ORDER BY id",
+			)
+			.all(),
+	).toEqual([
+		{
+			id: 7,
+			source: "conversation",
+			thread_id: "slack:C1:1.0",
+			repo: null,
+			issue_number: null,
+			cost_usd: 0.5,
+			run_id: null,
+			run_attempt: null,
+		},
+		{
+			id: 9,
+			source: "issue-worker",
+			thread_id: null,
+			repo: "omni-stove/agent",
+			issue_number: 4,
+			cost_usd: null,
+			run_id: "501",
+			run_attempt: 1,
+		},
+	]);
+	expect(() =>
+		old.exec(
+			"INSERT INTO llm_usage (source, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at, run_attempt) VALUES ('issue-worker', 'omni-stove/agent', 4, 'm', 0, 0, 0, 0, '501', 12, 1)",
+		),
+	).toThrow(/UNIQUE/);
+	expect(
+		old
+			.prepare("SELECT name FROM sqlite_schema WHERE name = 'llm_usage_new'")
+			.all(),
+	).toEqual([]);
 });
 
 describe("request_events", () => {

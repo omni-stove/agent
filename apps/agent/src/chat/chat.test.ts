@@ -944,7 +944,7 @@ describe("ChatIngress", () => {
 		expect(console.warn).toHaveBeenCalled();
 	});
 
-	it("チャンネルへの投稿はスレッドの外、チャンネル直下に出す", async () => {
+	it("チャンネルへの投稿はスレッドの外、チャンネル直下に出し、その投稿への返信のスレッド ID を返す", async () => {
 		const sent: string[] = [];
 		const ingress = new ChatIngress({
 			threads: async () => idleThread,
@@ -958,11 +958,12 @@ describe("ChatIngress", () => {
 			}),
 			env: {} as Env,
 		});
-		await ingress.postToChannel(
+		const replies = await ingress.postToChannel(
 			{ platform: "slack", channelId: "C0DEV" },
 			Card({ title: "t", children: [] }) as CardElement,
 		);
 		expect(sent).toEqual(["slack:C0DEV:"]);
+		expect(replies).toBe("slack:C0DEV:1700000100.000001");
 	});
 
 	it("スレッド外からの投稿は、スレッド ID のプラットフォームのアダプタに頼み、表に無いものは断る", async () => {

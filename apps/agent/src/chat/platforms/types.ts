@@ -87,6 +87,18 @@ export interface ChatPlatform {
 	 */
 	channelThreadId(channelId: string, env: Readonly<Partial<Env>>): string;
 	/**
+	 * Returns the thread ID of the replies to `messageId`, a message posted at the top level of the channel
+	 * `channelId` (to {@link channelThreadId}), so that the thread can be linked to something before anyone replies.
+	 *
+	 * @param env As {@link channelThreadId} takes it.
+	 * @throws As {@link channelThreadId}.
+	 */
+	postThreadId(
+		channelId: string,
+		messageId: string,
+		env: Readonly<Partial<Env>>,
+	): string;
+	/**
 	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
 	 * download them on this platform.
 	 *

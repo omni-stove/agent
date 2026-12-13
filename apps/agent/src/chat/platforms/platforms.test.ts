@@ -255,6 +255,19 @@ describe("slackPlatform", () => {
 		expect(slackPlatform.channelThreadId("C0DEV", {})).toBe("slack:C0DEV:");
 	});
 
+	it("チャンネル直下の投稿への返信は、その投稿の ts をスレッド部分にした ID になる", () => {
+		const threadId = slackPlatform.postThreadId(
+			"C0DEV",
+			"1700000100.000001",
+			{},
+		);
+		expect(threadId).toBe("slack:C0DEV:1700000100.000001");
+		expect(slackPlatform.parseThreadId(threadId)?.channel).toEqual({
+			platform: "slack",
+			channelId: "C0DEV",
+		});
+	});
+
 	it("署名を確かめ、通らなければ 401 で断る", async () => {
 		const body = new TextEncoder().encode('{"type":"url_verification"}');
 		const timestamp = String(Math.floor(Date.now() / 1000));

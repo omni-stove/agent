@@ -5,6 +5,12 @@ import type { GitHubOperations, IssueRef, RepoName } from "../types";
 export const PLANNING_LABEL = "planning";
 
 /**
+ * The label of a parent issue filed from a proposer's proposal (omni-stove/.github's `install.sh --proposer`
+ * creates it), by which the proposer finds the proposals made before.
+ */
+export const PROPOSAL_LABEL = "proposal";
+
+/**
  * Files a request as a parent issue labelled {@link PLANNING_LABEL}, which starts the planner on it.
  *
  * The planner reads the issue body as the request, so the body is the proposal the thread decided (see
@@ -14,8 +20,9 @@ export const PLANNING_LABEL = "planning";
  * @param input `title` is the issue title; `request` the decided proposal; `threadUrl` the permalink of the
  *   chat thread it came from; `related` the URLs of other requests' issues it overlaps or follows, listed under
  *   the request for the planner; `locale` the thread's language. With `startPlanner: false` the issue is created
- *   without the label, so that materials can be registered on it before the planner reads them; then call
- *   {@link startPlanner}.
+ *   without the label, so that materials can be registered on it before the planner reads them (or, for a proposal,
+ *   until someone adopts it); then call {@link startPlanner}. `labels` are added besides, such as
+ *   {@link PROPOSAL_LABEL}.
  * @returns The created issue; store its number on the thread's request.
  * @throws {GitHubError} With a reason that can be posted to the thread.
  */
@@ -28,18 +35,36 @@ export function openParentIssue(
 		threadUrl: string;
 		related?: readonly string[];
 		startPlanner?: boolean;
+		labels?: readonly string[];
 		locale: Locale;
 	},
 ): Promise<IssueRef> {
 	return github.createIssue({
 		repo: input.repo,
 		title: input.title,
-		body: withLanguageInstruction(
-			parentIssueBody(input.request, input.threadUrl, input.related),
-			input.locale,
-		),
-		labels: input.startPlanner === false ? [] : [PLANNING_LABEL],
+		body: localizedParentIssueBody(input),
+		labels: [
+			...(input.startPlanner === false ? [] : [PLANNING_LABEL]),
+			...(input.labels ?? []),
+		],
 	});
+}
+
+/**
+ * Returns the whole body {@link openParentIssue} gives a parent issue: {@link parentIssueBody}, followed for an
+ * English thread by {@link ENGLISH_THREAD_INSTRUCTION}. Use it to rewrite the body of an issue opened before its
+ * thread existed, once the thread's link is known.
+ */
+export function localizedParentIssueBody(input: {
+	request: string;
+	threadUrl: string;
+	related?: readonly string[];
+	locale: Locale;
+}): string {
+	return withLanguageInstruction(
+		parentIssueBody(input.request, input.threadUrl, input.related),
+		input.locale,
+	);
 }
 
 /** The label that starts the issue worker on a follow-up opened by {@link openFollowUpIssue}. */

@@ -3,7 +3,11 @@ import plannerResultSchema from "./schemas/planner-result.schema.json";
 import plannerWebhookSchema from "./schemas/planner-webhook.schema.json";
 import type { AgentUsage, PlannerWebhook } from "./types";
 
-type Schema = { [keyword: string]: unknown };
+/** A JSON Schema, as imported from a schema file. */
+export type Schema = { [keyword: string]: unknown };
+
+/** The schema files a `$ref` may name, by file name. */
+export type SchemaFiles = Readonly<Record<string, Schema>>;
 
 // Keywords that only document the schema and never reject a value.
 const ANNOTATIONS = new Set(["$schema", "$id", "title", "description"]);
@@ -22,7 +26,7 @@ const ASSERTIONS = new Set([
 ]);
 
 // $ref in the copied schemas names a sibling file, as in omni-stove/.github's schemas/.
-const SCHEMAS_BY_FILE: Record<string, Schema> = {
+const SCHEMAS_BY_FILE: SchemaFiles = {
 	"agent-usage.schema.json": agentUsageSchema,
 	"planner-result.schema.json": plannerResultSchema,
 	"planner-webhook.schema.json": plannerWebhookSchema,
@@ -31,18 +35,26 @@ const SCHEMAS_BY_FILE: Record<string, Schema> = {
 /**
  * Checks `value` against a JSON Schema (2020-12) from src/planner/schemas/ and returns what is wrong with it.
  *
- * Only the keywords the planner and result schemas use are implemented (type, enum, pattern, properties,
- * required, additionalProperties, items, minItems, maxItems, anyOf, and $ref to a sibling schema file). Reaching a subschema that
+ * Only the keywords the planner, proposer and result schemas use are implemented (type, enum, pattern, properties,
+ * required, additionalProperties, items, minItems, maxItems, anyOf, and $ref to a sibling schema file, optionally
+ * with a JSON Pointer fragment such as `other.schema.json#/properties/items`). Reaching a subschema that
  * uses any other keyword throws instead of half-checking the value, so that a schema update copied from
  * omni-stove/.github that needs more of JSON Schema is noticed rather than silently accepted.
  *
+ * @param files The schema files a `$ref` may name; defaults to those of src/planner/schemas/. Another directory's
+ *   schemas (src/proposals/schemas/) pass their own, as their `agent-usage.schema.json` is a copy of their own.
  * @returns One message per violation, each starting with the JSON Pointer of the offending value (`/` for the
  *   root); an empty array when the value is valid.
- * @throws If the schema uses an unsupported keyword or a `$ref` that is not a known schema file.
+ * @throws If the schema uses an unsupported keyword, or a `$ref` that is not a known schema file or names a
+ *   fragment that is not in it.
  */
-export function schemaErrors(schema: Schema, value: unknown): string[] {
+export function schemaErrors(
+	schema: Schema,
+	value: unknown,
+	files: SchemaFiles = SCHEMAS_BY_FILE,
+): string[] {
 	const errors: string[] = [];
-	check(schema, value, "", errors);
+	check(schema, value, "", errors, files);
 	return errors;
 }
 
@@ -80,6 +92,7 @@ function check(
 	value: unknown,
 	path: string,
 	errors: string[],
+	files: SchemaFiles,
 ): void {
 	for (const keyword of Object.keys(schema)) {
 		if (!ANNOTATIONS.has(keyword) && !ASSERTIONS.has(keyword)) {
@@ -89,18 +102,14 @@ function check(
 	const at = path === "" ? "/" : path;
 
 	if (typeof schema.$ref === "string") {
-		const target = SCHEMAS_BY_FILE[schema.$ref];
-		if (target === undefined) {
-			throw new Error(`JSON Schema $ref ${schema.$ref} is not a known schema`);
-		}
-		check(target, value, path, errors);
+		check(resolveRef(schema.$ref, files), value, path, errors, files);
 	}
 
 	if (Array.isArray(schema.anyOf)) {
 		const branches = schema.anyOf as Schema[];
 		const failures = branches.map((branch) => {
 			const branchErrors: string[] = [];
-			check(branch, value, path, branchErrors);
+			check(branch, value, path, branchErrors, files);
 			return branchErrors;
 		});
 		if (failures.every((failure) => failure.length > 0)) {
@@ -147,7 +156,7 @@ function check(
 		if (isSchema(schema.items)) {
 			const items = schema.items;
 			value.forEach((item, index) => {
-				check(items, item, `${path}/${index}`, errors);
+				check(items, item, `${path}/${index}`, errors, files);
 			});
 		}
 	}
@@ -169,14 +178,51 @@ function check(
 				? properties[name]
 				: undefined;
 			if (propertySchema !== undefined) {
-				check(propertySchema, propertyValue, propertyPath, errors);
+				check(propertySchema, propertyValue, propertyPath, errors, files);
 			} else if (schema.additionalProperties === false) {
 				errors.push(`${propertyPath}: is not allowed`);
 			} else if (isSchema(schema.additionalProperties)) {
-				check(schema.additionalProperties, propertyValue, propertyPath, errors);
+				check(
+					schema.additionalProperties,
+					propertyValue,
+					propertyPath,
+					errors,
+					files,
+				);
 			}
 		}
 	}
+}
+
+/**
+ * Returns the schema `ref` names: a file of `files`, or the subschema at the JSON Pointer after its `#`.
+ *
+ * @throws If the file is not one of `files`, or the pointer leads to no schema in it.
+ */
+function resolveRef(ref: string, files: SchemaFiles): Schema {
+	const hash = ref.indexOf("#");
+	const file = hash === -1 ? ref : ref.slice(0, hash);
+	const pointer = hash === -1 ? "" : ref.slice(hash + 1);
+	let target: unknown = Object.hasOwn(files, file) ? files[file] : undefined;
+	if (target === undefined) {
+		throw new Error(`JSON Schema $ref ${ref} is not a known schema`);
+	}
+	if (pointer !== "") {
+		if (!pointer.startsWith("/")) {
+			throw new Error(`JSON Schema $ref ${ref} is not a JSON Pointer`);
+		}
+		for (const token of pointer.slice(1).split("/")) {
+			const name = token.replaceAll("~1", "/").replaceAll("~0", "~");
+			target =
+				isObject(target) && Object.hasOwn(target, name)
+					? target[name]
+					: undefined;
+		}
+	}
+	if (!isSchema(target)) {
+		throw new Error(`JSON Schema $ref ${ref} names no schema`);
+	}
+	return target;
 }
 
 function hasType(value: unknown, type: string): boolean {
