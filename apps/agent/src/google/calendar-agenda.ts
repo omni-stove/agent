@@ -85,6 +85,19 @@ interface AgendaEventBase {
 	meetLink?: string;
 	/** The event's page in Google Calendar. */
 	htmlLink?: string;
+	/**
+	 * The files attached to the event (Meet adds the Gemini notes and the transcript here after a meeting), in
+	 * Google's order; absent when it has none.
+	 */
+	attachments?: AgendaAttachment[];
+}
+
+/** A file attached to an event, as {@link GoogleCalendarAgenda} reads it. */
+export interface AgendaAttachment {
+	/** The file's title; its URL when Google gives none. */
+	title: string;
+	/** The file's page in Google Docs or Drive. */
+	url: string;
 }
 
 /**
@@ -154,6 +167,12 @@ interface EventsListResponse {
 		end?: EventTime;
 		organizer?: { self?: boolean };
 		attendees?: { self?: boolean; responseStatus?: string }[];
+		attachments?: {
+			fileUrl?: string;
+			fileId?: string;
+			title?: string;
+			mimeType?: string;
+		}[];
 	}[];
 	nextPageToken?: string;
 }
@@ -587,6 +606,15 @@ function readEvent(
 	if (typeof item.htmlLink === "string" && item.htmlLink !== "") {
 		base.htmlLink = item.htmlLink;
 	}
+	const attachments = (
+		Array.isArray(item.attachments) ? item.attachments : []
+	).flatMap((attachment) => {
+		const read = readAttachment(attachment);
+		return read === null ? [] : [read];
+	});
+	if (attachments.length > 0) {
+		base.attachments = attachments;
+	}
 	const startDate = item.start?.date;
 	const endDate = item.end?.date;
 	if (typeof startDate === "string" && typeof endDate === "string") {
@@ -604,6 +632,55 @@ function readEvent(
 		return null;
 	}
 	return { event: { ...base, allDay: false, start, end }, key: start };
+}
+
+const GOOGLE_DOCUMENT_MIME_TYPE = "application/vnd.google-apps.document";
+
+/**
+ * Reads one of an event's `attachments`: its `fileUrl`, or, when Google gives only the Drive `fileId`, the page of
+ * that file (in Google Docs for a document, in Drive otherwise).
+ *
+ * @returns `null` when it has neither an `https` `fileUrl` nor a `fileId`.
+ */
+function readAttachment(
+	attachment: NonNullable<
+		NonNullable<EventsListResponse["items"]>[number]["attachments"]
+	>[number],
+): AgendaAttachment | null {
+	if (attachment === null || typeof attachment !== "object") {
+		return null;
+	}
+	const url = httpsUrl(attachment.fileUrl) ?? driveFileUrl(attachment);
+	if (url === undefined) {
+		return null;
+	}
+	return { title: nonBlank(attachment.title)?.trim() ?? url, url };
+}
+
+// A link the model is shown and may pass on to the reading tools; another scheme is not a file's page.
+function httpsUrl(value: unknown): string | undefined {
+	if (typeof value !== "string") {
+		return undefined;
+	}
+	try {
+		return new URL(value).protocol === "https:" ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function driveFileUrl(attachment: {
+	fileId?: unknown;
+	mimeType?: unknown;
+}): string | undefined {
+	const id = nonBlank(attachment.fileId);
+	if (id === undefined) {
+		return undefined;
+	}
+	const encoded = encodeURIComponent(id);
+	return attachment.mimeType === GOOGLE_DOCUMENT_MIME_TYPE
+		? `https://docs.google.com/document/d/${encoded}/edit`
+		: `https://drive.google.com/file/d/${encoded}/view`;
 }
 
 /**

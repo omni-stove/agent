@@ -221,6 +221,49 @@ describe("list_calendar_events", () => {
 		expect(urls[0].searchParams.get("orderBy")).toBe("startTime");
 	});
 
+	it("会議のメモや文字起こしの添付を、タイトルとリンクで予定に添える（添付の無い予定には出さない）", async () => {
+		const { tool } = setup(() => ({
+			items: [
+				{
+					...DAY.items[2],
+					attachments: [
+						{
+							fileUrl:
+								"https://docs.google.com/document/d/1notes/edit?usp=meet_tnfm_calendar",
+							fileId: "1notes",
+							title: "朝会 - 2026/12/10 10:00 JST - Gemini によるメモ",
+							mimeType: "application/vnd.google-apps.document",
+						},
+						{
+							fileId: "1transcript",
+							title: "朝会 - 2026/12/10 10:00 JST - 文字起こし",
+							mimeType: "application/vnd.google-apps.document",
+						},
+					],
+				},
+				DAY.items[3],
+			],
+		}));
+		const output = await tool.run({}, context());
+		expect(output.events[0].attachments).toEqual([
+			{
+				title: "朝会 - 2026/12/10 10:00 JST - Gemini によるメモ",
+				url: "https://docs.google.com/document/d/1notes/edit?usp=meet_tnfm_calendar",
+			},
+			{
+				title: "朝会 - 2026/12/10 10:00 JST - 文字起こし",
+				url: "https://docs.google.com/document/d/1transcript/edit",
+			},
+		]);
+		expect(output.events[1]).not.toHaveProperty("attachments");
+	});
+
+	it("description は添付の URL をほかの Google のリンクと同じく扱うよう伝える", () => {
+		const { tool } = setup();
+		expect(tool.description).toMatch(/attachments/);
+		expect(tool.description).toMatch(/Gemini notes/);
+	});
+
 	it("英語のスレッドではタイトルの無い予定を英語で示す", async () => {
 		const { tool } = setup(() => ({ items: [DAY.items[4]] }));
 		const output = await tool.run({}, context(alice, "en"));
