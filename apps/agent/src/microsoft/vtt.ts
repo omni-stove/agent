@@ -63,8 +63,8 @@ export function parseVtt(vtt: string): TranscriptCue[] {
 }
 
 /**
- * Joins each run of cues that follow one another with the same speaker (two cues without a speaker count as the
- * same) into one cue at the run's first start, its texts separated by a space.
+ * Joins each run of cues that follow one another with the same speaker (cues without a speaker are never merged,
+ * as they may be different people) into one cue at the run's first start, its texts separated by a space.
  *
  * @returns New cues; `cues` is not changed.
  */
@@ -74,7 +74,7 @@ export function mergeSpeakerRuns(
 	const merged: TranscriptCue[] = [];
 	for (const cue of cues) {
 		const last = merged.at(-1);
-		if (last !== undefined && last.speaker === cue.speaker) {
+		if (last !== undefined && last.speaker !== null && last.speaker === cue.speaker) {
 			last.text = `${last.text} ${cue.text}`;
 		} else {
 			merged.push({ ...cue });
