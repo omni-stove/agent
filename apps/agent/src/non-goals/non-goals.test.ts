@@ -30,10 +30,7 @@ const EXISTING = [
 	"",
 ].join("\n");
 
-function setup(
-	files: Record<string, string> = {},
-	locale: Locale = "ja",
-) {
+function setup(files: Record<string, string> = {}, locale: Locale = "ja") {
 	const github = fakeGitHub({});
 	const repo = fakeRepo({ defaultBranch: "trunk", files });
 	github.repos.set("acme/app", repo);
@@ -139,9 +136,7 @@ describe("DesignDecisions.addNonGoal", () => {
 		expect(
 			repo.branches.get("non-goal/3")?.files.get(DESIGN_DECISIONS_PATH)
 				?.content,
-		).toBe(
-			`${EXISTING.trimEnd()}\n- **監査ログを残さない。** 理由\n`,
-		);
+		).toBe(`${EXISTING.trimEnd()}\n- **監査ログを残さない。** 理由\n`);
 	});
 
 	it("無い見出しはファイルの末尾に作って足す", async () => {
@@ -252,9 +247,9 @@ describe("withNonGoal", () => {
 	});
 
 	it("CRLF のファイルは CRLF のまま足す", () => {
-		expect(withNonGoal("# T\r\n\r\n## A\r\n\r\n- **a。** b\r\n", "A", "**n。** r")).toBe(
-			"# T\r\n\r\n## A\r\n\r\n- **a。** b\r\n- **n。** r\r\n",
-		);
+		expect(
+			withNonGoal("# T\r\n\r\n## A\r\n\r\n- **a。** b\r\n", "A", "**n。** r"),
+		).toBe("# T\r\n\r\n## A\r\n\r\n- **a。** b\r\n- **n。** r\r\n");
 	});
 
 	it("空のファイルは新しいファイルと同じに書く", () => {
