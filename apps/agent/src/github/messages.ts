@@ -47,6 +47,13 @@ const ja = {
 	noAppSlug: "GitHub の応答に App の slug がありませんでした",
 	noData: "GitHub の応答に結果がありませんでした",
 	runIdNotNumeric: "run ID が数字ではありません",
+	unsafePath:
+		"ファイルのパスに空の部分・. ・.. があるか、/ で始まるか終わっています",
+	notAFile:
+		"そのパスはファイルではありません（ディレクトリ・シンボリックリンク・サブモジュールなど）",
+	workflowNameInvalid:
+		"workflow の名前が .github/workflows の .yml か .yaml のファイル名ではありません",
+	unexpectedAnswer: "GitHub の応答の形が想定と違いました",
 	unexpectedTokenAnswer: "GitHub の応答の形が想定と違いました",
 	unreadableKey: "AGENT_GH_APP_PRIVATE_KEY を秘密鍵として読めませんでした",
 
@@ -80,6 +87,13 @@ const ja = {
 	listOpenPulls: (repo: string) => `${repo} の open な PR の取得`,
 	listMergedPulls: (repo: string) => `${repo} の merge された PR の取得`,
 	listFixRuns: (repo: string) => `${repo} の修正の依頼の実行状況の取得`,
+	readRepo: (repo: string) => `${repo} の情報の取得`,
+	readFile: (path: string) => `ファイル ${path} の読み取り`,
+	createBranch: (branch: string) => `ブランチ ${branch} の作成`,
+	commitFile: (path: string, branch: string) =>
+		`ブランチ ${branch} への ${path} の commit`,
+	createPull: (head: string) => `ブランチ ${head} の PR の作成`,
+	dispatchWorkflow: (workflow: string) => `workflow ${workflow} の起動`,
 	readApp: "GitHub App の情報の取得",
 	checkInstallation: (repo: string) =>
 		`${repo} の GitHub App のインストールの確認`,
@@ -135,6 +149,13 @@ export const githubWords = dictionary<GitHubWords>({
 		noAppSlug: "GitHub's answer had no App slug",
 		noData: "GitHub's answer had no result",
 		runIdNotNumeric: "The run ID is not a number",
+		unsafePath:
+			"The file path has an empty, . or .. part, or starts or ends with /",
+		notAFile:
+			"The path is not a file (it is a directory, a symlink, a submodule or the like)",
+		workflowNameInvalid:
+			"The workflow name is not a .yml or .yaml file name in .github/workflows",
+		unexpectedAnswer: "GitHub's answer was not in the expected form",
 		unexpectedTokenAnswer: "GitHub's answer was not in the expected form",
 		unreadableKey:
 			"AGENT_GH_APP_PRIVATE_KEY could not be read as a private key",
@@ -167,6 +188,12 @@ export const githubWords = dictionary<GitHubWords>({
 		listOpenPulls: (repo) => `read the open PRs of ${repo}`,
 		listMergedPulls: (repo) => `read the merged PRs of ${repo}`,
 		listFixRuns: (repo) => `read the fix request runs of ${repo}`,
+		readRepo: (repo) => `read the details of ${repo}`,
+		readFile: (path) => `read the file ${path}`,
+		createBranch: (branch) => `create the branch ${branch}`,
+		commitFile: (path, branch) => `commit ${path} to the branch ${branch}`,
+		createPull: (head) => `open a PR from the branch ${head}`,
+		dispatchWorkflow: (workflow) => `start the workflow ${workflow}`,
 		readApp: "read the GitHub App's details",
 		checkInstallation: (repo) =>
 			`check the GitHub App's installation on ${repo}`,

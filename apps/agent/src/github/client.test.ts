@@ -5,6 +5,7 @@ import {
 	API_URL,
 	type FakeResponse,
 	fakeGitHub,
+	fakeRepo,
 	generateAppKey,
 } from "./fake-github.test-helper";
 import {
@@ -1699,4 +1700,315 @@ describe("listMergedPullRequests", () => {
 			},
 		});
 	});
+});
+
+describe("readFile", () => {
+	it("既定ブランチのファイルを UTF-8 の文字列として、blob の SHA と返す", async () => {
+		const { github, client, apiRequests } = setup({});
+		const text = `# 設計で採らなかった案\n\n${"- **通知をまとめない。** 理由\n".repeat(10)}`;
+		github.repos.set(
+			"acme/app",
+			fakeRepo({
+				defaultBranch: "trunk",
+				files: { "docs/design-decisions.md": text },
+			}),
+		);
+		await expect(
+			client.readFile({ repo: "acme/app", path: "docs/design-decisions.md" }),
+		).resolves.toEqual({
+			path: "docs/design-decisions.md",
+			content: text,
+			sha: "b0-docs/design-decisions.md",
+		});
+		expect(apiRequests()).toEqual([
+			{
+				method: "GET",
+				path: "/repos/acme/app/contents/docs/design-decisions.md",
+			},
+		]);
+	});
+
+	it("ファイルが無ければ null を返す", async () => {
+		const { github, client } = setup({});
+		github.repos.set("acme/app", fakeRepo());
+		await expect(
+			client.readFile({ repo: "acme/app", path: "docs/design-decisions.md" }),
+		).resolves.toBeNull();
+	});
+
+	it("パスの各部分を URL に埋め込めるようにする", async () => {
+		const { github, client, apiRequests } = setup({});
+		github.repos.set(
+			"acme/app",
+			fakeRepo({ files: { "docs/設計 メモ#1.md": "x" } }),
+		);
+		await expect(
+			client.readFile({ repo: "acme/app", path: "docs/設計 メモ#1.md" }),
+		).resolves.toMatchObject({ content: "x" });
+		expect(apiRequests()[0].path).toBe(
+			`/repos/acme/app/contents/docs/${encodeURIComponent("設計 メモ#1.md")}`,
+		);
+	});
+
+	it("1 MB を超えて中身が省かれたファイルは blob から読む", async () => {
+		const { github, client, apiRequests } = setup({});
+		const repo = fakeRepo({ files: { "big.md": "大きい" } });
+		const file = repo.branches.get("main")?.files.get("big.md");
+		if (file !== undefined) {
+			file.large = true;
+		}
+		github.repos.set("acme/app", repo);
+		await expect(
+			client.readFile({ repo: "acme/app", path: "big.md" }),
+		).resolves.toEqual({
+			path: "big.md",
+			content: "大きい",
+			sha: "b0-big.md",
+		});
+		expect(apiRequests().map((r) => r.path)).toEqual([
+			"/repos/acme/app/contents/big.md",
+			"/repos/acme/app/git/blobs/b0-big.md",
+		]);
+	});
+
+	it("ディレクトリは読まずに失敗する", async () => {
+		const { github, client } = setup({});
+		github.repos.set("acme/app", fakeRepo({ files: { "docs/a.md": "x" } }));
+		const error = await caught(
+			client.readFile({ repo: "acme/app", path: "docs" }),
+		);
+		expect(error.reason).toBe(
+			"ファイル docs の読み取りに失敗しました: そのパスはファイルではありません（ディレクトリ・シンボリックリンク・サブモジュールなど）",
+		);
+	});
+
+	it.each(["../secrets", "docs//a.md", "/docs/a.md", "docs/./a.md", ""])(
+		"別の endpoint に届きうるパス %j は送らない",
+		async (path) => {
+			const { client, apiRequests } = setup({});
+			const error = await caught(client.readFile({ repo: "acme/app", path }));
+			expect(error.status).toBeNull();
+			expect(error.reason).toContain("ファイルのパスに空の部分");
+			expect(apiRequests()).toEqual([]);
+		},
+	);
+});
+
+describe("createBranch / commitFile / createPullRequest", () => {
+	const path = "docs/design-decisions.md";
+
+	it("既定ブランチから作ったブランチでファイルを書き換え、既定ブランチへの PR を作る", async () => {
+		const { github, client, apiRequests } = setup({});
+		const repo = fakeRepo({ defaultBranch: "trunk", files: { [path]: "前\n" } });
+		github.repos.set("acme/app", repo);
+
+		const read = await client.readFile({ repo: "acme/app", path });
+		await expect(
+			client.createBranch({ repo: "acme/app", branch: "non-goal/12" }),
+		).resolves.toEqual({ base: "trunk", sha: "c0" });
+		await expect(
+			client.commitFile({
+				repo: "acme/app",
+				branch: "non-goal/12",
+				path,
+				content: "前\n- **通知をまとめない。** 理由\n",
+				message: "non-goal を足す",
+				sha: read?.sha ?? null,
+			}),
+		).resolves.toEqual({ commitSha: "c1", blobSha: `b1-${path}` });
+		await expect(
+			client.createPullRequest({
+				repo: "acme/app",
+				head: "non-goal/12",
+				title: "non-goal を足す",
+				body: "Closes #12",
+			}),
+		).resolves.toEqual({
+			repo: "acme/app",
+			number: 101,
+			url: "https://github.com/acme/app/pull/101",
+		});
+
+		expect(repo.branches.get("non-goal/12")?.files.get(path)?.content).toBe(
+			"前\n- **通知をまとめない。** 理由\n",
+		);
+		expect(repo.branches.get("trunk")?.files.get(path)?.content).toBe("前\n");
+		expect(repo.openedPulls).toEqual([
+			{
+				number: 101,
+				title: "non-goal を足す",
+				body: "Closes #12",
+				head: "non-goal/12",
+				base: "trunk",
+			},
+		]);
+		expect(apiRequests().slice(1)).toEqual([
+			{ method: "GET", path: "/repos/acme/app" },
+			{ method: "GET", path: "/repos/acme/app/git/ref/heads/trunk" },
+			{
+				method: "POST",
+				path: "/repos/acme/app/git/refs",
+				body: { ref: "refs/heads/non-goal/12", sha: "c0" },
+			},
+			{
+				method: "PUT",
+				path: `/repos/acme/app/contents/${path}`,
+				body: {
+					message: "non-goal を足す",
+					content: Buffer.from(
+						"前\n- **通知をまとめない。** 理由\n",
+						"utf8",
+					).toString("base64"),
+					branch: "non-goal/12",
+					sha: `b0-${path}`,
+				},
+			},
+			{ method: "GET", path: "/repos/acme/app" },
+			{
+				method: "POST",
+				path: "/repos/acme/app/pulls",
+				body: {
+					title: "non-goal を足す",
+					body: "Closes #12",
+					head: "non-goal/12",
+					base: "trunk",
+				},
+			},
+		]);
+	});
+
+	it("sha を null にすると無いファイルを足す", async () => {
+		const { github, client, apiRequests } = setup({});
+		const repo = fakeRepo();
+		github.repos.set("acme/app", repo);
+		await client.createBranch({ repo: "acme/app", branch: "b" });
+		await client.commitFile({
+			repo: "acme/app",
+			branch: "b",
+			path,
+			content: "新しい\n",
+			message: "m",
+			sha: null,
+		});
+		expect(repo.branches.get("b")?.files.get(path)?.content).toBe("新しい\n");
+		expect(apiRequests().at(-1)?.body).not.toHaveProperty("sha");
+	});
+
+	it("既にあるブランチは作らずに失敗する", async () => {
+		const { github, client } = setup({});
+		github.repos.set("acme/app", fakeRepo());
+		await client.createBranch({ repo: "acme/app", branch: "b" });
+		const error = await caught(
+			client.createBranch({ repo: "acme/app", branch: "b" }),
+		);
+		expect(error.status).toBe(422);
+		expect(error.reason).toContain("ブランチ b の作成に失敗しました");
+	});
+
+	it("読んだ後にファイルが変わっていれば commit せずに失敗する", async () => {
+		const { github, client } = setup({});
+		const repo = fakeRepo({ files: { [path]: "前\n" } });
+		github.repos.set("acme/app", repo);
+		await client.createBranch({ repo: "acme/app", branch: "b" });
+		const error = await caught(
+			client.commitFile({
+				repo: "acme/app",
+				branch: "b",
+				path,
+				content: "後\n",
+				message: "m",
+				sha: "stale",
+			}),
+		);
+		expect(error.status).toBe(409);
+		expect(error.reason).toContain(
+			`ブランチ b への ${path} の commit に失敗しました`,
+		);
+		expect(repo.branches.get("b")?.files.get(path)?.content).toBe("前\n");
+	});
+
+	it("commit の無いブランチの PR は GitHub の理由を付けて失敗する", async () => {
+		const { github, client } = setup({});
+		github.repos.set("acme/app", fakeRepo());
+		await client.createBranch({ repo: "acme/app", branch: "b" });
+		const error = await caught(
+			client.createPullRequest({
+				repo: "acme/app",
+				head: "b",
+				title: "t",
+				body: "",
+			}),
+		);
+		expect(error.status).toBe(422);
+		expect(error.reason).toContain("ブランチ b の PR の作成に失敗しました");
+	});
+});
+
+describe("dispatchWorkflow", () => {
+	it("既定ブランチで workflow を inputs つきで起動する", async () => {
+		const { github, client, apiRequests } = setup({});
+		const repo = fakeRepo({
+			defaultBranch: "trunk",
+			workflows: ["proposer.yml"],
+		});
+		github.repos.set("acme/app", repo);
+		await expect(
+			client.dispatchWorkflow({
+				repo: "acme/app",
+				workflow: "proposer.yml",
+				inputs: { count: "3" },
+			}),
+		).resolves.toBe("dispatched");
+		expect(repo.dispatches).toEqual([
+			{ workflow: "proposer.yml", ref: "trunk", inputs: { count: "3" } },
+		]);
+		expect(apiRequests().at(-1)).toEqual({
+			method: "POST",
+			path: "/repos/acme/app/actions/workflows/proposer.yml/dispatches",
+			body: { ref: "trunk", inputs: { count: "3" } },
+		});
+	});
+
+	it("caller の無い repo は no_workflow を返す", async () => {
+		const { github, client } = setup({});
+		github.repos.set("acme/app", fakeRepo());
+		await expect(
+			client.dispatchWorkflow({
+				repo: "acme/app",
+				workflow: "proposer.yml",
+				inputs: {},
+			}),
+		).resolves.toBe("no_workflow");
+	});
+
+	it("404 以外の失敗は GitHub の理由を付けて投げる", async () => {
+		const { github, client } = setup({
+			"POST /repos/acme/app/actions/workflows/proposer.yml/dispatches": {
+				status: 422,
+				body: { message: "Unexpected inputs provided" },
+			},
+		});
+		github.repos.set("acme/app", fakeRepo({ workflows: ["proposer.yml"] }));
+		const error = await caught(
+			client.dispatchWorkflow({
+				repo: "acme/app",
+				workflow: "proposer.yml",
+				inputs: { x: "1" },
+			}),
+		);
+		expect(error.status).toBe(422);
+		expect(error.reason).toContain("workflow proposer.yml の起動に失敗しました");
+	});
+
+	it.each(["../../issues", "proposer", "sub/proposer.yml"])(
+		"workflow のファイル名でない %j は送らない",
+		async (workflow) => {
+			const { client, apiRequests } = setup({});
+			const error = await caught(
+				client.dispatchWorkflow({ repo: "acme/app", workflow, inputs: {} }),
+			);
+			expect(error.status).toBeNull();
+			expect(apiRequests()).toEqual([]);
+		},
+	);
 });

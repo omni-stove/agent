@@ -336,6 +336,77 @@ export interface GitHubOperations {
 		until: number;
 		limit: number;
 	}): Promise<{ pulls: MergedPullRequest[]; totalCount: number }>;
+	/**
+	 * Reads the text file at `path` (relative to the repo's root, `/`-separated) on the repo's default branch, as
+	 * UTF-8. Pass its `sha` to {@link commitFile} to replace it.
+	 *
+	 * @returns `null` when there is no file at `path` (or the repo is empty).
+	 * @throws {GitHubError} Also when `path` is a directory, a symlink or a submodule, or has an empty, `.` or `..`
+	 *   segment (nothing is sent then).
+	 */
+	readFile(input: { repo: RepoName; path: string }): Promise<RepoFile | null>;
+	/**
+	 * Creates branch `branch` at the head of the repo's default branch, and returns the default branch's name and
+	 * the commit the new branch starts at.
+	 *
+	 * @throws {GitHubError} Also when `branch` already exists (status 422).
+	 */
+	createBranch(input: {
+		repo: RepoName;
+		branch: string;
+	}): Promise<{ base: string; sha: string }>;
+	/**
+	 * Writes `content` (text, written as UTF-8) to the file at `path` on branch `branch` as one commit with
+	 * `message`. `sha` is the blob SHA of the file being replaced, as {@link readFile} returned it, or `null` to
+	 * add a file that is not there.
+	 *
+	 * @returns The new commit's SHA and the written file's blob SHA.
+	 * @throws {GitHubError} Also when `sha` is not the file's current blob (status 409), or `null` while the file
+	 *   exists (status 422), or `path` is not a safe path as {@link readFile} takes it.
+	 */
+	commitFile(input: {
+		repo: RepoName;
+		branch: string;
+		path: string;
+		content: string;
+		message: string;
+		sha: string | null;
+	}): Promise<{ commitSha: string; blobSha: string }>;
+	/**
+	 * Opens a pull request from branch `head` of the same repo into the repo's default branch.
+	 *
+	 * @throws {GitHubError} Also when `head` does not exist, has no commits beyond the default branch, or already
+	 *   has an open pull request (status 422).
+	 */
+	createPullRequest(input: {
+		repo: RepoName;
+		head: string;
+		title: string;
+		body: string;
+	}): Promise<PullRequestRef>;
+	/**
+	 * Dispatches the repo's workflow `.github/workflows/<workflow>` (`workflow_dispatch`) on the repo's default
+	 * branch with `inputs`. Returns once GitHub took the dispatch; the run starts shortly after.
+	 *
+	 * @param input `workflow` is the file name, such as `proposer.yml`.
+	 * @returns `dispatched`, or `no_workflow` when GitHub answers 404: the repo has no such workflow (its caller
+	 *   was not installed) or it does not take `workflow_dispatch`.
+	 * @throws {GitHubError} Also when `workflow` is not a bare `.yml` / `.yaml` file name (nothing is sent then).
+	 */
+	dispatchWorkflow(input: {
+		repo: RepoName;
+		workflow: string;
+		inputs: Record<string, string>;
+	}): Promise<"dispatched" | "no_workflow">;
+}
+
+/** A text file of a repo, as read by {@link GitHubOperations.readFile}. */
+export interface RepoFile {
+	path: string;
+	/** The file's text, decoded as UTF-8. */
+	content: string;
+	/** The file's blob SHA, which {@link GitHubOperations.commitFile} takes to replace it. */
+	sha: string;
 }
 
 /** A workflow run's `status` as GitHub reports it. Only `completed` means the run is over. */
