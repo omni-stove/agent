@@ -568,13 +568,15 @@ export class ChatIngress {
 	 * Posts `card`, or Markdown, at the top level of `channel`, outside of any thread, such as the daily list of
 	 * open pull requests. Pressing a button on it is handled in the thread of that post.
 	 *
+	 * @returns The thread ID of the replies to the post (`ChatPlatform.postThreadId`), e.g. to link a proposal's
+	 *   card thread to its issue.
 	 * @throws If the channel's platform is not one the agent talks on, it lacks a setting it addresses the channel
 	 *   with, or the chat platform fails.
 	 */
 	async postToChannel(
 		channel: ChatChannel,
 		card: CardElement | { markdown: string },
-	): Promise<void> {
+	): Promise<string> {
 		const platform = chatPlatform(channel.platform);
 		if (platform === null) {
 			throw new Error(
@@ -582,10 +584,11 @@ export class ChatIngress {
 			);
 		}
 		const poster = await this.#poster(platform.name);
-		await poster.postMessage(
+		const sent = await poster.postMessage(
 			platform.channelThreadId(channel.channelId, this.#env),
 			card,
 		);
+		return platform.postThreadId(channel.channelId, sent.id, this.#env);
 	}
 
 	/**

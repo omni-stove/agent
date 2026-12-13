@@ -180,6 +180,21 @@ describe("teamsPlatform", () => {
 		});
 	});
 
+	describe("postThreadId", () => {
+		it("チャンネル直下の投稿への返信は、その投稿を根にしたチャンネルのスレッドになる", () => {
+			const threadId = teamsPlatform.postThreadId(CHANNEL_ID, "1700000000001", {
+				TEAMS_SERVICE_URL: SERVICE_URL,
+			});
+			expect(threadId).toBe(
+				adapterThreadId(`${CHANNEL_ID};messageid=1700000000001`, SERVICE_URL),
+			);
+			expect(teamsPlatform.parseThreadId(threadId)?.channel).toEqual({
+				platform: "teams",
+				channelId: CHANNEL_ID,
+			});
+		});
+	});
+
 	describe("verifyWebhook", () => {
 		const activity = (
 			channelData: unknown,

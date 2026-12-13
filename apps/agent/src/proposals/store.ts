@@ -1,0 +1,263 @@
+import type { ChatChannel } from "../channels/resolver";
+import { parsePlatform } from "../chat/platforms";
+import type { Env, RepoName } from "../types";
+
+/**
+ * Where a proposal stands (migrations/0017_proposals.sql): `proposed` until someone answers it, then `adopted`
+ * (handed to the planner), `rejecting` (rejected, waiting for the reason in the thread) and later `rejected`, or
+ * `expired` (no answer in {@link PROPOSAL_EXPIRY_MS}, closed as undecided).
+ */
+export type ProposalStatus =
+	| "proposed"
+	| "adopted"
+	| "rejecting"
+	| "rejected"
+	| "expired";
+
+/** How long a proposal may stay unanswered before it expires: 7 days. */
+export const PROPOSAL_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A repo with this many unanswered proposals is not sent the proposer again. */
+export const MAX_UNANSWERED_PROPOSALS = 3;
+
+/** One proposal: its parent issue, and the card it was posted with. */
+export interface ProposalRecord {
+	repo: RepoName;
+	issueNumber: number;
+	/** The channel the card was posted to. */
+	channel: ChatChannel;
+	/** The Chat SDK thread ID of the card's thread, which is linked to the issue. */
+	threadId: string;
+	status: ProposalStatus;
+	/** Unix epoch milliseconds. */
+	createdAt: number;
+	/** When it left `proposed`, in Unix epoch milliseconds; `null` while proposed. */
+	decidedAt: number | null;
+	/** The GitHub login of who adopted or rejected it; `null` while proposed and once expired. */
+	decidedBy: string | null;
+}
+
+/** The answers a person gives a proposal with its card's buttons. */
+export type ProposalAnswer = "adopted" | "rejecting";
+
+/** The proposals posted to the channels, kept in D1's `proposals`. Get the Worker's with {@link proposalStoreFor}. */
+export interface ProposalStore {
+	/**
+	 * Records a proposal just posted, as `proposed` from now.
+	 *
+	 * @throws If `repo`#`issueNumber` is already recorded (in any spelling of `repo`).
+	 */
+	record(input: {
+		repo: RepoName;
+		issueNumber: number;
+		channel: ChatChannel;
+		threadId: string;
+	}): Promise<ProposalRecord>;
+	/** Returns the proposal of `repo`#`issueNumber` (`repo` matched case-insensitively), or `null`. */
+	find(repo: string, issueNumber: number): Promise<ProposalRecord | null>;
+	/** Returns how many of `repo`'s proposals (matched case-insensitively) are still `proposed`. */
+	unansweredCount(repo: string): Promise<number>;
+	/**
+	 * Moves a `proposed` proposal to `status`, answered by `decidedBy` now.
+	 *
+	 * @returns The proposal as it now is, or `null` (nothing changed) if it is not recorded or not `proposed`,
+	 *   e.g. someone else answered it first.
+	 */
+	answer(input: {
+		repo: string;
+		issueNumber: number;
+		status: ProposalAnswer;
+		decidedBy: string;
+	}): Promise<ProposalRecord | null>;
+	/**
+	 * Takes back an {@link answer} whose effect on GitHub failed: moves the proposal back to `proposed` if it is
+	 * still at `status` by `decidedBy`, so that it can be answered again.
+	 */
+	unanswer(input: {
+		repo: string;
+		issueNumber: number;
+		status: ProposalAnswer;
+		decidedBy: string;
+	}): Promise<void>;
+	/** Returns the proposals `proposed` since before `before` (Unix epoch milliseconds), oldest first. */
+	unansweredBefore(before: number): Promise<ProposalRecord[]>;
+	/**
+	 * Moves a `proposed` proposal to `expired` now.
+	 *
+	 * @returns Whether it moved; `false` if it was answered meanwhile.
+	 */
+	expire(repo: string, issueNumber: number): Promise<boolean>;
+	/** Takes back an {@link expire} whose close on GitHub failed: moves an `expired` proposal back to `proposed`. */
+	unexpire(repo: string, issueNumber: number): Promise<void>;
+}
+
+interface ProposalRow {
+	repo: string;
+	issue_number: number;
+	platform: string;
+	channel_id: string;
+	thread_id: string;
+	status: ProposalStatus;
+	created_at: number;
+	decided_at: number | null;
+	decided_by: string | null;
+}
+
+const COLUMNS =
+	"repo, issue_number, platform, channel_id, thread_id, status, created_at, decided_at, decided_by";
+
+/** {@link ProposalStore} over D1's `proposals` (migrations/0017_proposals.sql). */
+export class D1ProposalStore implements ProposalStore {
+	readonly #db: D1Database;
+	readonly #now: () => number;
+
+	/** @param now Unix epoch milliseconds; defaults to `Date.now`. */
+	constructor(db: D1Database, now: () => number = Date.now) {
+		this.#db = db;
+		this.#now = now;
+	}
+
+	async record(input: {
+		repo: RepoName;
+		issueNumber: number;
+		channel: ChatChannel;
+		threadId: string;
+	}): Promise<ProposalRecord> {
+		const row = await this.#db
+			.prepare(
+				`INSERT INTO proposals (repo, issue_number, platform, channel_id, thread_id, status, created_at)
+				VALUES (?, ?, ?, ?, ?, 'proposed', ?)
+				RETURNING ${COLUMNS}`,
+			)
+			.bind(
+				input.repo,
+				input.issueNumber,
+				input.channel.platform,
+				input.channel.channelId,
+				input.threadId,
+				this.#now(),
+			)
+			.first<ProposalRow>();
+		if (row === null) {
+			throw new Error(
+				`recording the proposal ${input.repo}#${input.issueNumber} returned no row`,
+			);
+		}
+		return recordOf(row);
+	}
+
+	async find(repo: string, issueNumber: number): Promise<ProposalRecord | null> {
+		const row = await this.#db
+			.prepare(
+				`SELECT ${COLUMNS} FROM proposals WHERE repo = ? AND issue_number = ?`,
+			)
+			.bind(repo, issueNumber)
+			.first<ProposalRow>();
+		return row === null ? null : recordOf(row);
+	}
+
+	async unansweredCount(repo: string): Promise<number> {
+		const count = await this.#db
+			.prepare(
+				"SELECT COUNT(*) AS unanswered FROM proposals WHERE repo = ? AND status = 'proposed'",
+			)
+			.bind(repo)
+			.first<number>("unanswered");
+		return count ?? 0;
+	}
+
+	async answer(input: {
+		repo: string;
+		issueNumber: number;
+		status: ProposalAnswer;
+		decidedBy: string;
+	}): Promise<ProposalRecord | null> {
+		// The status is checked in the same statement, so that two presses at once cannot both answer it.
+		const row = await this.#db
+			.prepare(
+				`UPDATE proposals SET status = ?, decided_at = ?, decided_by = ?
+				WHERE repo = ? AND issue_number = ? AND status = 'proposed'
+				RETURNING ${COLUMNS}`,
+			)
+			.bind(
+				input.status,
+				this.#now(),
+				input.decidedBy,
+				input.repo,
+				input.issueNumber,
+			)
+			.first<ProposalRow>();
+		return row === null ? null : recordOf(row);
+	}
+
+	async unanswer(input: {
+		repo: string;
+		issueNumber: number;
+		status: ProposalAnswer;
+		decidedBy: string;
+	}): Promise<void> {
+		await this.#db
+			.prepare(
+				`UPDATE proposals SET status = 'proposed', decided_at = NULL, decided_by = NULL
+				WHERE repo = ? AND issue_number = ? AND status = ? AND decided_by = ?`,
+			)
+			.bind(input.repo, input.issueNumber, input.status, input.decidedBy)
+			.run();
+	}
+
+	async unansweredBefore(before: number): Promise<ProposalRecord[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${COLUMNS} FROM proposals WHERE status = 'proposed' AND created_at < ?
+				ORDER BY created_at, repo, issue_number`,
+			)
+			.bind(before)
+			.all<ProposalRow>();
+		return results.map(recordOf);
+	}
+
+	async expire(repo: string, issueNumber: number): Promise<boolean> {
+		const result = await this.#db
+			.prepare(
+				`UPDATE proposals SET status = 'expired', decided_at = ?
+				WHERE repo = ? AND issue_number = ? AND status = 'proposed'`,
+			)
+			.bind(this.#now(), repo, issueNumber)
+			.run();
+		return (result.meta.changes ?? 0) > 0;
+	}
+
+	async unexpire(repo: string, issueNumber: number): Promise<void> {
+		await this.#db
+			.prepare(
+				`UPDATE proposals SET status = 'proposed', decided_at = NULL
+				WHERE repo = ? AND issue_number = ? AND status = 'expired'`,
+			)
+			.bind(repo, issueNumber)
+			.run();
+	}
+}
+
+function recordOf(row: ProposalRow): ProposalRecord {
+	const platform = parsePlatform(row.platform);
+	if (platform === null) {
+		throw new Error(
+			`the proposal ${row.repo}#${row.issue_number} names ${row.platform}, not a platform the agent talks on`,
+		);
+	}
+	return {
+		repo: row.repo as RepoName,
+		issueNumber: row.issue_number,
+		channel: { platform, channelId: row.channel_id },
+		threadId: row.thread_id,
+		status: row.status,
+		createdAt: row.created_at,
+		decidedAt: row.decided_at,
+		decidedBy: row.decided_by,
+	};
+}
+
+/** Returns the {@link ProposalStore} over the Worker's D1 database (`DB`). */
+export function proposalStoreFor(env: Pick<Env, "DB">): ProposalStore {
+	return new D1ProposalStore(env.DB);
+}

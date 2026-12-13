@@ -153,6 +153,12 @@ export const teamsPlatform: ChatPlatform = {
 		return `teams:${encodePart(channelId)}:${encodePart(serviceUrl)}`;
 	},
 
+	postThreadId(channelId, messageId, env) {
+		const serviceUrl =
+			env.TEAMS_SERVICE_URL?.trim() || DEFAULT_TEAMS_SERVICE_URL;
+		return `teams:${encodePart(`${channelId};messageid=${messageId}`)}:${encodePart(serviceUrl)}`;
+	},
+
 	uploadedFiles() {
 		return [];
 	},

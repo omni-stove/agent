@@ -135,6 +135,11 @@ export const discordPlatform: ChatPlatform = {
 		return `discord:${guildId}:${channelId}`;
 	},
 
+	postThreadId(channelId, messageId, env) {
+		// A thread started from a post takes that post's ID.
+		return `${discordPlatform.channelThreadId(channelId, env)}:${messageId}`;
+	},
+
 	uploadedFiles(sent) {
 		const raw = sent.raw as { attachments?: { url: string }[] } | undefined;
 		return (raw?.attachments ?? []).map(({ url }) => ({

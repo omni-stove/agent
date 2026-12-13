@@ -42,6 +42,23 @@ describe("schemaErrors", () => {
 		expect(() => schemaErrors({ maxLength: 3 }, "abcd")).toThrow(/maxLength/);
 		expect(() => schemaErrors({ $ref: "other.json" }, 1)).toThrow(/other/);
 	});
+
+	it("$ref は渡したファイルの JSON Pointer の先の schema で検証し、無い先は投げる", () => {
+		const files = {
+			"list.schema.json": {
+				properties: { "a/b": { type: "array", items: { type: "integer" } } },
+			},
+		};
+		const ref = { $ref: "list.schema.json#/properties/a~1b" };
+		expect(schemaErrors(ref, [1, 2], files)).toEqual([]);
+		expect(schemaErrors(ref, [1, "x"], files)).toEqual([
+			"/1: must be integer",
+		]);
+		expect(() =>
+			schemaErrors({ $ref: "list.schema.json#/properties/c" }, 1, files),
+		).toThrow(/names no schema/);
+		expect(() => schemaErrors(ref, 1)).toThrow(/not a known schema/);
+	});
 });
 
 describe("src/planner/schemas", () => {

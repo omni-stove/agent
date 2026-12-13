@@ -32,6 +32,9 @@ export const TOOL_GROUPS = {
 	reminders: ["set_reminder", "list_reminders", "cancel_reminder"],
 	tasks: ["list_tasks", "change_task"],
 	mail: ["find_gmail_messages", "draft_gmail_reply"],
+	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
+	// which is how a channel opts out of them without a setting of its own.
+	proposals: [],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */

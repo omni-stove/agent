@@ -119,6 +119,11 @@ export const slackPlatform: ChatPlatform = {
 		return `slack:${channelId}:`;
 	},
 
+	postThreadId(channelId, messageId) {
+		// A reply's `thread_ts` is the `ts` of the post it replies to.
+		return `slack:${channelId}:${messageId}`;
+	},
+
 	uploadedFiles(sent) {
 		const raw = sent.raw as { uploadedFileIds?: string[] } | undefined;
 		return (raw?.uploadedFileIds ?? []).map((fileId) => ({ url: "", fileId }));
