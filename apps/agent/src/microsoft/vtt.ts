@@ -74,7 +74,11 @@ export function mergeSpeakerRuns(
 	const merged: TranscriptCue[] = [];
 	for (const cue of cues) {
 		const last = merged.at(-1);
-		if (last !== undefined && last.speaker !== null && last.speaker === cue.speaker) {
+		if (
+			last !== undefined &&
+			last.speaker !== null &&
+			last.speaker === cue.speaker
+		) {
 			last.text = `${last.text} ${cue.text}`;
 		} else {
 			merged.push({ ...cue });
