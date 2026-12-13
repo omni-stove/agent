@@ -480,7 +480,10 @@ describe("threadHistoryFor", () => {
 		expect(readers.teams).toBeInstanceOf(TeamsThreadHistory);
 		expect(
 			Object.keys(
-				threadHistoryFor({ TEAMS_APP_ID: "app-id", TEAMS_APP_PASSWORD: "x" }, ja),
+				threadHistoryFor(
+					{ TEAMS_APP_ID: "app-id", TEAMS_APP_PASSWORD: "x" },
+					ja,
+				),
 			),
 		).toEqual([]);
 	});

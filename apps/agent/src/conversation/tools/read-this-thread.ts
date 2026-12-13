@@ -1,7 +1,4 @@
-import type {
-	ThreadHistoryReader,
-	ThreadPost,
-} from "../../chat-history/types";
+import type { ThreadHistoryReader, ThreadPost } from "../../chat-history/types";
 import type { ConversationTool } from "../../types";
 import { jstMinute } from "./search-messages";
 

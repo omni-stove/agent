@@ -1,5 +1,8 @@
 import type { LocaleSource } from "../i18n/locale";
-import type { GraphAppConfig, GraphTokenSource } from "../microsoft/graph-token";
+import type {
+	GraphAppConfig,
+	GraphTokenSource,
+} from "../microsoft/graph-token";
 import {
 	type MeetingTranscript,
 	TeamsMeetingTranscripts,
