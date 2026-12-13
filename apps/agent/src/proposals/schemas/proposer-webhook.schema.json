@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/proposer-webhook.schema.json",
+  "title": "ProposerWebhook",
+  "description": "proposer.yml が agent の webhook に POST する本文。X-Proposer-Signature ヘッダーに、本文の HMAC-SHA256 (鍵は AGENT_WEBHOOK_SECRET) を sha256=<hex> の形で付ける。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "repo",
+    "run_id",
+    "run_url",
+    "status",
+    "proposals",
+    "error",
+    "usage"
+  ],
+  "properties": {
+    "repo": {
+      "type": "string",
+      "description": "owner/name"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "run_url": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed"
+      ]
+    },
+    "proposals": {
+      "description": "status が succeeded のときの提案 (0 件もある)。failed なら空。",
+      "$ref": "proposer-result.schema.json#/properties/proposals"
+    },
+    "error": {
+      "type": "string",
+      "description": "status が failed のときの理由。succeeded なら空文字。"
+    },
+    "usage": {
+      "description": "proposer のエージェントの usage。取れなければ null。",
+      "anyOf": [
+        {
+          "$ref": "agent-usage.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}
