@@ -63,6 +63,8 @@ export interface ShownCalendarEvent {
 	my_response?: AttendeeResponse;
 	/** The number of guests, the user among them. */
 	attendee_count: number;
+	/** The files attached to the event, such as a meeting's notes and transcript; absent when it has none. */
+	attachments?: { title: string; url: string }[];
 }
 
 /** What `list_calendar_events` returns to the model. */
@@ -99,6 +101,7 @@ export function listCalendarEventsTool(deps: {
 		description: [
 			"Read the events of the user's own Google Calendars over a span of days (JST): title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
 			"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
+				"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
 			"When the output has a note, tell it to the user.",
 			"Only the user's calendars are read; to find times when several people are free, use find_meeting_slots instead.",
 		].join(" "),
@@ -221,6 +224,12 @@ function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
 	}
 	if (event.myResponse !== undefined) {
 		shown.my_response = event.myResponse;
+	}
+	if (event.attachments !== undefined && event.attachments.length > 0) {
+		shown.attachments = event.attachments.map(({ title, url }) => ({
+			title,
+			url,
+		}));
 	}
 	return shown;
 }
