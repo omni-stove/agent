@@ -767,7 +767,9 @@ describe("llm_usage", () => {
 	it("proposer の使用量は Issue もスレッドも無しに repo と run で持てる", () => {
 		insert({ source: "proposer", issue: null });
 		expect(
-			all("SELECT source, thread_id, repo, issue_number, run_id FROM llm_usage"),
+			all(
+				"SELECT source, thread_id, repo, issue_number, run_id FROM llm_usage",
+			),
 		).toEqual([
 			{
 				source: "proposer",

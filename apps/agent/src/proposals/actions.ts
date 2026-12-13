@@ -4,16 +4,12 @@ import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 import {
+	type ProposalCardView,
 	parseProposalAction,
 	proposalCard,
-	type ProposalCardView,
 	proposalSummary,
 } from "./card";
-import {
-	adoptProposal,
-	type ProposalDeskDeps,
-	rejectProposal,
-} from "./desk";
+import { adoptProposal, type ProposalDeskDeps, rejectProposal } from "./desk";
 import { proposalWords } from "./messages";
 import type { ProposalRecord } from "./store";
 

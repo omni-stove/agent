@@ -99,9 +99,8 @@ export function proposalSummary(body: string): string {
 		body
 			.split(/\n\s*\n/)
 			.map((part) => part.trim())
-			.find(
-				(part) => part !== "" && !part.startsWith("#") && part !== "---",
-			) ?? "";
+			.find((part) => part !== "" && !part.startsWith("#") && part !== "---") ??
+		"";
 	// Slack reads `<…>` in a card's text as a link or a mention, which a proposal's text is not meant to be.
 	const line = paragraph
 		.replace(/\s+/g, " ")

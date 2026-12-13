@@ -51,9 +51,7 @@ describe("schemaErrors", () => {
 		};
 		const ref = { $ref: "list.schema.json#/properties/a~1b" };
 		expect(schemaErrors(ref, [1, 2], files)).toEqual([]);
-		expect(schemaErrors(ref, [1, "x"], files)).toEqual([
-			"/1: must be integer",
-		]);
+		expect(schemaErrors(ref, [1, "x"], files)).toEqual(["/1: must be integer"]);
 		expect(() =>
 			schemaErrors({ $ref: "list.schema.json#/properties/c" }, 1, files),
 		).toThrow(/names no schema/);

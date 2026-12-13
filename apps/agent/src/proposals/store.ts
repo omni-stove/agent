@@ -146,7 +146,10 @@ export class D1ProposalStore implements ProposalStore {
 		return recordOf(row);
 	}
 
-	async find(repo: string, issueNumber: number): Promise<ProposalRecord | null> {
+	async find(
+		repo: string,
+		issueNumber: number,
+	): Promise<ProposalRecord | null> {
 		const row = await this.#db
 			.prepare(
 				`SELECT ${COLUMNS} FROM proposals WHERE repo = ? AND issue_number = ?`,

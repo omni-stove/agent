@@ -66,7 +66,6 @@ export const proposalWords = dictionary({
 			rejected: "This proposal has already been rejected.",
 			expired: "This proposal was closed as nobody answered it.",
 		},
-		adoptFailed: (reason) =>
-			`Could not adopt it (${reason}). Press it again.`,
+		adoptFailed: (reason) => `Could not adopt it (${reason}). Press it again.`,
 	},
 });

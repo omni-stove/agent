@@ -1,7 +1,10 @@
 import type { CardElement } from "chat";
 import { Hono } from "hono";
 import type { ChatChannel } from "../channels/resolver";
-import { channelBindingsFor, type ChannelBindingStore } from "../channels/store";
+import {
+	type ChannelBindingStore,
+	channelBindingsFor,
+} from "../channels/store";
 import { platformOfThread } from "../chat/platforms";
 import {
 	D1ThreadDirectory,
@@ -327,7 +330,11 @@ async function closeOrphan(
 	issueNumber: number,
 ): Promise<void> {
 	try {
-		await github.closeIssue({ repo, issue: issueNumber, reason: "not_planned" });
+		await github.closeIssue({
+			repo,
+			issue: issueNumber,
+			reason: "not_planned",
+		});
 	} catch (error) {
 		console.error(
 			`the proposal ${repo}#${issueNumber} has no card and could not be closed; close it by hand`,

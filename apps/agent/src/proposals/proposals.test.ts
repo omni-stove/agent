@@ -367,7 +367,11 @@ describe("POST /webhooks/proposals", () => {
 		const body = JSON.stringify(succeeded);
 		const res = await post(body, sign(body));
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ status: "posted", posted: 2, failed: 0 });
+		expect(await res.json()).toEqual({
+			status: "posted",
+			posted: 2,
+			failed: 0,
+		});
 
 		const created = fake.calls
 			.filter((call) => call.method === "createIssue")
@@ -489,14 +493,18 @@ describe("POST /webhooks/proposals", () => {
 			},
 			env,
 		);
-		expect(await res.json()).toEqual({ status: "posted", posted: 1, failed: 1 });
+		expect(await res.json()).toEqual({
+			status: "posted",
+			posted: 1,
+			failed: 1,
+		});
 		expect(fake.issues.get(`${REPO}#11`)).toMatchObject({
 			state: "closed",
 			closeReason: "not_planned",
 		});
-		expect(
-			sqlite.prepare("SELECT issue_number FROM proposals").all(),
-		).toEqual([{ issue_number: 12 }]);
+		expect(sqlite.prepare("SELECT issue_number FROM proposals").all()).toEqual([
+			{ issue_number: 12 },
+		]);
 	});
 
 	it("失敗した run はログに残すだけで、Issue もカードも出さない", async () => {
@@ -515,9 +523,9 @@ describe("POST /webhooks/proposals", () => {
 		expect(console.warn).toHaveBeenCalledWith(
 			expect.stringContaining("timeout"),
 		);
-		expect(
-			sqlite.prepare("SELECT source FROM llm_usage").all(),
-		).toEqual([{ source: "proposer" }]);
+		expect(sqlite.prepare("SELECT source FROM llm_usage").all()).toEqual([
+			{ source: "proposer" },
+		]);
 	});
 
 	it("repo に紐付いたチャンネルがすべて proposals を止めていれば何も出さない", async () => {
@@ -612,7 +620,9 @@ describe("提案のカードのボタン", () => {
 		expect(fake.calls.map((call) => call.method)).not.toContain("addLabels");
 		expect(subscribed()).toBe(true);
 		expect(posts).toHaveLength(1);
-		expect(posts[0]).toContain("<@U1> 不採用の理由をこのスレッドに返信してください");
+		expect(posts[0]).toContain(
+			"<@U1> 不採用の理由をこのスレッドに返信してください",
+		);
 		expect(buttons(edited[0] as CardElement)).toEqual([]);
 	});
 
@@ -644,9 +654,7 @@ describe("提案のカードのボタン", () => {
 		await handleProposalAction(press("reject").event, deps(), "ja");
 		const { event, told } = press("adopt");
 		await handleProposalAction(event, deps(), "ja");
-		expect(told).toEqual([
-			"この提案はすでに不採用にされ、理由を待っています",
-		]);
+		expect(told).toEqual(["この提案はすでに不採用にされ、理由を待っています"]);
 		expect(statusOf(11)).toMatchObject({ status: "rejecting" });
 		expect(fake.calls.map((call) => call.method)).not.toContain("addLabels");
 	});
@@ -742,9 +750,9 @@ describe("expireProposals", () => {
 
 describe("proposalSummary", () => {
 	it("見出しを飛ばした最初の段落を1行にし、長ければ切る", () => {
-		expect(proposalSummary("## 何を\n\n通知を\nまとめる。\n\n## なぜ\n\n重い")).toBe(
-			"通知を まとめる。",
-		);
+		expect(
+			proposalSummary("## 何を\n\n通知を\nまとめる。\n\n## なぜ\n\n重い"),
+		).toBe("通知を まとめる。");
 		expect(proposalSummary("<script> を消す")).toBe("＜script＞ を消す");
 		const long = proposalSummary("あ".repeat(400));
 		expect([...long]).toHaveLength(280);

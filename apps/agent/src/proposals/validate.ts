@@ -1,4 +1,4 @@
-import { schemaErrors, type SchemaFiles } from "../planner/validate";
+import { type SchemaFiles, schemaErrors } from "../planner/validate";
 import agentUsageSchema from "./schemas/agent-usage.schema.json";
 import proposerResultSchema from "./schemas/proposer-result.schema.json";
 import proposerWebhookSchema from "./schemas/proposer-webhook.schema.json";
