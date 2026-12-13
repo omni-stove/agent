@@ -301,6 +301,10 @@ describe("proposal reject", () => {
 		expect(output.pull_request_url).toBeUndefined();
 		expect(writes()).toEqual([
 			{
+				method: "closeIssue",
+				input: { repo: REPO, issue: 11, reason: "not_planned" },
+			},
+			{
 				method: "commentOnIssue",
 				input: {
 					repo: REPO,
@@ -308,16 +312,56 @@ describe("proposal reject", () => {
 					body: rejectionComment(existing, true),
 				},
 			},
-			{
-				method: "closeIssue",
-				input: { repo: REPO, issue: 11, reason: "not_planned" },
-			},
 		]);
 		expect(rowOf(11)).toEqual({
 			status: "rejected",
 			decided_at: NOW,
 			decided_by: "alice-gh",
 		});
+	});
+
+	it("すでにある non-goal を閉じたあとコメントに失敗しても rejected のままにし、手でコメントするよう返す", async () => {
+		insertProposal({ issue: 11 });
+		fake.failComment.push(
+			new GitHubError(
+				"コメント",
+				"コメントに失敗しました: 一時的なエラー",
+				502,
+				"commentOnIssue → 502",
+			),
+		);
+		const output = (await run({
+			operation: "reject",
+			issue: 11,
+			line: "**通知を既読にしない。** 既読は人が付ける",
+			already_recorded: true,
+		})) as AnswerProposalOutput;
+		expect(output.reply).toContain("Issue に理由をコメントできませんでした");
+		expect(rowOf(11)).toMatchObject({ status: "rejected" });
+	});
+
+	it("すでにある non-goal を閉じられなければ元の状態に戻し、コメントもしない", async () => {
+		insertProposal({ issue: 11 });
+		fake.github.closeIssue = async () => {
+			throw new GitHubError(
+				"Issue を閉じる",
+				"Issue を閉じられませんでした: 一時的なエラー",
+				502,
+				"closeIssue → 502",
+			);
+		};
+		await expect(
+			run({
+				operation: "reject",
+				issue: 11,
+				line: "**通知を既読にしない。** 既読は人が付ける",
+				already_recorded: true,
+			}),
+		).rejects.toBeInstanceOf(GitHubError);
+		expect(rowOf(11)).toMatchObject({ status: "proposed" });
+		expect(
+			fake.calls.filter((call) => call.method === "commentOnIssue"),
+		).toEqual([]);
 	});
 
 	it("PR を出せなければ元の状態に戻し、コメントもしない", async () => {
