@@ -192,6 +192,7 @@ import type {
 	IssueThreadLookup,
 	IssueUnlinker,
 	ModelTokens,
+	Platform,
 	QuestionRecord,
 	RepoName,
 	RequestEventLog,
@@ -324,10 +325,10 @@ export interface ThreadSessionDeps {
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/**
-	 * Reads the posts of the thread itself from Slack or Discord for `read_this_thread`; defaults to
-	 * {@link threadHistoryFor} over the env.
+	 * Reads the thread itself for `read_this_thread` (a Slack or Discord thread's posts, a Teams meeting chat's
+	 * transcript); defaults to {@link threadHistoryFor} over the env.
 	 */
-	threadHistory?: Partial<Record<"slack" | "discord", ThreadHistoryReader>>;
+	threadHistory?: Partial<Record<Platform, ThreadHistoryReader>>;
 	/**
 	 * Adds a meeting the requester picked to their calendar with invitations; defaults to
 	 * `googleCalendarEventsFor(env)`.

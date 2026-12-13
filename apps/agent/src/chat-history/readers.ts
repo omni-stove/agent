@@ -1,12 +1,15 @@
 import type { LocaleSource } from "../i18n/locale";
-import type { Env } from "../types";
+import { graphAppConfig } from "../microsoft/graph-token";
+import type { Env, Platform } from "../types";
 import { DiscordThreadHistory } from "./discord";
 import { SlackThreadHistory } from "./slack";
+import { TeamsThreadHistory } from "./teams";
 import type { ThreadHistoryReader } from "./types";
 
 /**
  * Builds the readers of `read_this_thread` from the env: Slack's when `SLACK_BOT_TOKEN` is set, Discord's when
- * `DISCORD_BOT_TOKEN` is. Teams has no reader, so its threads get no `read_this_thread`.
+ * `DISCORD_BOT_TOKEN` is, and Teams' (a meeting chat's transcript) when `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` and
+ * `TEAMS_APP_TENANT_ID` all are.
  *
  * @param locale The thread's language, which the readers' reasons are in.
  * @returns The readers by platform.
@@ -14,8 +17,8 @@ import type { ThreadHistoryReader } from "./types";
 export function threadHistoryFor(
 	env: Readonly<Partial<Env>>,
 	locale: LocaleSource,
-): Partial<Record<"slack" | "discord", ThreadHistoryReader>> {
-	const readers: Partial<Record<"slack" | "discord", ThreadHistoryReader>> = {};
+): Partial<Record<Platform, ThreadHistoryReader>> {
+	const readers: Partial<Record<Platform, ThreadHistoryReader>> = {};
 	const slackToken = env.SLACK_BOT_TOKEN?.trim() ?? "";
 	if (slackToken !== "") {
 		readers.slack = new SlackThreadHistory({ botToken: slackToken, locale });
@@ -26,6 +29,10 @@ export function threadHistoryFor(
 			botToken: discordToken,
 			locale,
 		});
+	}
+	const teams = graphAppConfig(env);
+	if (teams !== null) {
+		readers.teams = new TeamsThreadHistory({ config: teams, locale });
 	}
 	return readers;
 }

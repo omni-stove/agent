@@ -3705,7 +3705,41 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).toBe("要約です");
 	});
 
-	it("Teams のスレッドと読み手の無いプラットフォームには read_this_thread を渡さない", async () => {
+	it("Teams のスレッドでも、Teams の読み手があれば read_this_thread を渡して文字起こしを返す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(toolUse("read_this_thread", {}), text("議事録です"));
+		const reply = await conversation({
+			threadHistory: {
+				teams: {
+					async readThread() {
+						return {
+							posts: [
+								{
+									authorId: null,
+									authorName: "Alice",
+									text: "見積もりは Bob が金曜に出す",
+									postedAt: "2026-12-01T01:00:00Z",
+								},
+							],
+							truncated: false,
+							transcript: true,
+						};
+					},
+				},
+			},
+		}).reply(
+			turn(["この会議の議事録にして"], { platform: "teams", userId: "29:abc" }),
+		);
+
+		expect(toolNames(api.requests[0])).toContain("read_this_thread");
+		expect(reply.toolCalls[0]?.output).toMatchObject({
+			messages: [{ author: "Alice", text: "見積もりは Bob が金曜に出す" }],
+			truncated: false,
+		});
+		expect(reply.text).toBe("議事録です");
+	});
+
+	it("読み手の無いプラットフォームには read_this_thread を渡さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"), text("…"));
 		await conversation({

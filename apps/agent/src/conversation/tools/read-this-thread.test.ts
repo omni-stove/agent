@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DiscordThreadHistory } from "../../chat-history/discord";
 import { SlackThreadHistory } from "../../chat-history/slack";
+import { TeamsThreadHistory } from "../../chat-history/teams";
 import { ChatHistoryError } from "../../chat-history/types";
 import type { ChatUser, ToolContext } from "../../types";
 import { toolErrorMessage } from "../errors";
@@ -166,6 +167,133 @@ describe("read_this_thread", () => {
 			Array.from({ length: 100 }, (_, index) => `post ${index}`),
 		);
 		expect(output.truncated).toBe(true);
+	});
+
+	describe("Teams の会議チャット", () => {
+		const teamsUser: ChatUser = { platform: "teams", userId: "29:alice" };
+		const part = (value: string) =>
+			Buffer.from(value, "utf8").toString("base64url");
+		const teamsThread = (conversationId: string) =>
+			`teams:${part(conversationId)}:${part("https://smba.trafficmanager.net/jp/")}`;
+		const meetingThread = teamsThread("19:meeting_NjA0ZDQ3@thread.v2");
+		const config = {
+			appId: "app-id",
+			appPassword: "secret",
+			tenantId: "11111111-2222-3333-4444-555555555555",
+		};
+
+		/** A Teams reader over a fake meeting whose newest transcript has `entries` from 10:00 JST. */
+		const meetingReader = (entries: [string, string][]) =>
+			new TeamsThreadHistory({
+				transcripts: {
+					async readTranscripts() {
+						return [
+							{
+								id: "t1",
+								createdAt: "2026-12-10T01:00:00Z",
+								speakersShown: true,
+								entries: entries.map(([speaker, text], index) => ({
+									speaker,
+									text,
+									offsetMs: index * 60_000,
+									startedAt: new Date(
+										Date.parse("2026-12-10T01:00:00Z") + index * 60_000,
+									).toISOString(),
+								})),
+							},
+						];
+					},
+				},
+			});
+
+		it("会議の文字起こしを話者ごとに返す", async () => {
+			const tool = readThisThreadTool({
+				reader: meetingReader([
+					["Alice", "見積もりは金曜に出すことにします"],
+					["Bob", "では私が作ります"],
+				]),
+			});
+
+			const output = await tool.run({}, context(meetingThread, teamsUser));
+
+			expect(output).toEqual({
+				messages: [
+					{
+						author: "Alice",
+						text: "見積もりは金曜に出すことにします",
+						posted_at: "2026-12-10 10:00",
+					},
+					{
+						author: "Bob",
+						text: "では私が作ります",
+						posted_at: "2026-12-10 10:01",
+					},
+				],
+				truncated: false,
+			});
+		});
+
+		it("1時間ほどの会議の文字起こしは、100件・1件 3000 文字を超えても切らない", async () => {
+			const entries: [string, string][] = Array.from(
+				{ length: 400 },
+				(_, index) => [index % 2 === 0 ? "Alice" : "Bob", "あ".repeat(100)],
+			);
+			entries[0] = ["Alice", "い".repeat(4000)];
+			const tool = readThisThreadTool({ reader: meetingReader(entries) });
+
+			const output = await tool.run({}, context(meetingThread, teamsUser));
+
+			expect(output.messages).toHaveLength(400);
+			expect(output.messages[0].text).toBe("い".repeat(4000));
+			expect(output.truncated).toBe(false);
+		});
+
+		it("文字起こしは全体で 60000 文字までにして、超えたところで切って truncated を立てる", async () => {
+			const entries: [string, string][] = Array.from(
+				{ length: 70 },
+				(_, index) => [index % 2 === 0 ? "Alice" : "Bob", "あ".repeat(1000)],
+			);
+			entries[59] = ["Bob", "う".repeat(1500)];
+			const tool = readThisThreadTool({ reader: meetingReader(entries) });
+
+			const output = await tool.run({}, context(meetingThread, teamsUser));
+
+			expect(output.messages).toHaveLength(60);
+			expect(output.messages[59].text).toBe(`${"う".repeat(1000)}…`);
+			expect(
+				output.messages.reduce(
+					(sum, message) => sum + [...message.text.replace(/…$/, "")].length,
+					0,
+				),
+			).toBe(60_000);
+			expect(output.truncated).toBe(true);
+		});
+
+		it("会議チャットでない Teams のスレッドでは、読めない理由をそのままモデルに返す", async () => {
+			const tool = readThisThreadTool({
+				reader: new TeamsThreadHistory({
+					config,
+					fetch: (async () => {
+						throw new Error("Graph must not be called");
+					}) as typeof fetch,
+					locale: () => "ja",
+				}),
+			});
+
+			const error = await tool
+				.run(
+					{},
+					context(teamsThread("19:abc@thread.tacv2;messageid=1"), teamsUser),
+				)
+				.catch((thrown: unknown) => thrown);
+
+			expect(error).toBeInstanceOf(ChatHistoryError);
+			expect(toolErrorMessage(error, "ja")).toMatchObject({
+				message:
+					"このスレッドは Teams の会議チャットではないため、会議の文字起こしを読めません",
+				expected: true,
+			});
+		});
 	});
 
 	it("読めないスレッドでは、理由をそのままモデルに返す", async () => {
