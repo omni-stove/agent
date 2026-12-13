@@ -165,7 +165,7 @@ export function fakeGitHubOperations() {
 	const files = new Map<string, string>();
 	const missingWorkflows = new Set<string>();
 	let openedPulls = 0;
-	const held =(ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
+	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
 		const issue = issues.get(`${ref.repo}#${ref.number}`);
 		if (issue === undefined) {
 			throw new Error(

@@ -528,9 +528,7 @@ function repoAnswer(request: {
 				status: 422,
 				body: {
 					message: "Validation Failed",
-					errors: [
-						{ resource: "PullRequest", field: "head", code: "invalid" },
-					],
+					errors: [{ resource: "PullRequest", field: "head", code: "invalid" }],
 				},
 			};
 		}

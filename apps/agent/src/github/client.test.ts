@@ -1799,7 +1799,10 @@ describe("createBranch / commitFile / createPullRequest", () => {
 
 	it("既定ブランチから作ったブランチでファイルを書き換え、既定ブランチへの PR を作る", async () => {
 		const { github, client, apiRequests } = setup({});
-		const repo = fakeRepo({ defaultBranch: "trunk", files: { [path]: "前\n" } });
+		const repo = fakeRepo({
+			defaultBranch: "trunk",
+			files: { [path]: "前\n" },
+		});
 		github.repos.set("acme/app", repo);
 
 		const read = await client.readFile({ repo: "acme/app", path });
@@ -1997,7 +2000,9 @@ describe("dispatchWorkflow", () => {
 			}),
 		);
 		expect(error.status).toBe(422);
-		expect(error.reason).toContain("workflow proposer.yml の起動に失敗しました");
+		expect(error.reason).toContain(
+			"workflow proposer.yml の起動に失敗しました",
+		);
 	});
 
 	it.each(["../../issues", "proposer", "sub/proposer.yml"])(
