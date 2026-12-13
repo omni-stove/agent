@@ -216,7 +216,8 @@ describe("GraphTokenSource", () => {
 		let answer = json(
 			{
 				error: "invalid_client",
-				error_description: "AADSTS7000215: Invalid client secret provided.\nTrace ID: x",
+				error_description:
+					"AADSTS7000215: Invalid client secret provided.\nTrace ID: x",
 			},
 			401,
 		);
@@ -244,7 +245,11 @@ describe("GraphTokenSource", () => {
 describe("parseVtt", () => {
 	it("話者・本文・開始時刻の列にし、同じ話者が続く cue はまとめる", () => {
 		expect(parseVtt(VTT)).toEqual([
-			{ speaker: "佐藤 花子", text: "議題は3つです。 まず予算から。", startMs: 1500 },
+			{
+				speaker: "佐藤 花子",
+				text: "議題は3つです。 まず予算から。",
+				startMs: 1500,
+			},
 			{ speaker: "Bob Smith", text: "Budget is approved.", startMs: 62_000 },
 		]);
 	});
@@ -297,9 +302,9 @@ describe("parseVtt", () => {
 describe("meetingChatId", () => {
 	it("Teams の会議チャットのスレッド ID からだけ chat ID を取り出す", () => {
 		expect(meetingChatId(THREAD_ID)).toBe(CHAT_ID);
-		expect(meetingChatId(threadIdOf(`${CHAT_ID};messageid=1795000000000`))).toBe(
-			CHAT_ID,
-		);
+		expect(
+			meetingChatId(threadIdOf(`${CHAT_ID};messageid=1795000000000`)),
+		).toBe(CHAT_ID);
 		expect(
 			meetingChatId(threadIdOf("19:abc@thread.tacv2;messageid=1795000000000")),
 		).toBeNull();
@@ -378,9 +383,9 @@ describe("TeamsMeetingTranscripts", () => {
 			},
 		]);
 		const lookup = calls.find((call) => call.url.includes("$filter="));
-		expect(
-			new URL(lookup?.url ?? "").searchParams.get("$filter"),
-		).toBe(`JoinWebUrl eq '${JOIN_URL}'`);
+		expect(new URL(lookup?.url ?? "").searchParams.get("$filter")).toBe(
+			`JoinWebUrl eq '${JOIN_URL}'`,
+		);
 		const content = calls.find((call) => call.url.endsWith("/new/content"));
 		expect(content?.accept).toBe("text/vtt");
 		const graphCalls = calls.filter((call) => call.url.startsWith(GRAPH));
@@ -561,7 +566,8 @@ describe("TeamsMeetingTranscripts", () => {
 	});
 
 	it("403 SpeakerAttributionNotAllowed なら話者なしの形式で読み直し、次の文字起こしも話者なしで読む", async () => {
-		const withoutSpeakers = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n議題は3つです。\n";
+		const withoutSpeakers =
+			"WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n議題は3つです。\n";
 		const { reader: transcripts, calls } = reader(
 			meetingRoutes({
 				[`GET ${MEETING_PATH}/transcripts/new/content`]: (call) =>

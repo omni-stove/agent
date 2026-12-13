@@ -1,5 +1,5 @@
-import { ChatHistoryError, type ThreadPost } from "../chat-history/types";
 import { teamsThreadParts } from "../chat/platforms/teams";
+import { ChatHistoryError, type ThreadPost } from "../chat-history/types";
 import type { LocaleSource } from "../i18n/locale";
 import {
 	type GraphAppConfig,
@@ -15,7 +15,8 @@ export const GRAPH_API = "https://graph.microsoft.com/v1.0";
 const MEETING_CHAT = /^(19:meeting_[^\s/?#;]+@thread\.v2)(?:;.*)?$/;
 const VTT = "text/vtt";
 // What Graph serves a transcript as when speaker names are off in the tenant; it answers `text/vtt` with 403.
-const TRANSCRIPT_WITHOUT_SPEAKERS = "application/vnd.microsoft.graph.transcript+text";
+const TRANSCRIPT_WITHOUT_SPEAKERS =
+	"application/vnd.microsoft.graph.transcript+text";
 const DEFAULT_MAX_TRANSCRIPTS = 3;
 // Bounds the requests for a long recurring series, whose meeting chat may have gathered many pages of transcripts.
 const MAX_TRANSCRIPT_PAGES = 10;

@@ -15,8 +15,7 @@ export const meetingTranscriptWords = dictionary({
 			"この会議チャットが Microsoft Graph で見つかりません。Bot がこの会議に追加されているか確かめてください",
 		meetingNotFound:
 			"この会議チャットの会議が Microsoft Graph で見つかりません",
-		otherTenant:
-			"この会議は別のテナントの会議のため、文字起こしを読めません",
+		otherTenant: "この会議は別のテナントの会議のため、文字起こしを読めません",
 		noTranscript:
 			"この会議の文字起こしはまだありません。会議で文字起こしを開始し、会議が終わってからやり直してください",
 		transcriptsDisabled:
@@ -48,8 +47,7 @@ export const meetingTranscriptWords = dictionary({
 			"The bot has no permission to read the meeting's transcript. Ask an administrator to check that the Teams app's permissions (OnlineMeetingTranscript.Read.Chat, OnlineMeeting.ReadBasic.Chat, ChatSettings.Read.Chat) are granted in the meeting chat",
 		credentialsRejected:
 			"Couldn't connect to Microsoft Graph with the bot's credentials. Ask an administrator to check the Teams bot's Entra app",
-		unreachable:
-			"Couldn't connect to Microsoft Graph. Try again in a while",
+		unreachable: "Couldn't connect to Microsoft Graph. Try again in a while",
 		rateLimited:
 			"Microsoft Graph's rate limit was reached. Try again in a while",
 		failed: (status: number) =>
