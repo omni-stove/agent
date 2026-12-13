@@ -334,11 +334,6 @@ async function reject(
 	const comment = rejectionComment(line, alreadyRecorded);
 	if (alreadyRecorded) {
 		try {
-			await deps.github.commentOnIssue({
-				repo,
-				issue: issueNumber,
-				body: comment,
-			});
 			await deps.github.closeIssue({
 				repo,
 				issue: issueNumber,
@@ -347,6 +342,29 @@ async function reject(
 		} catch (error) {
 			await deps.store.unreject({ repo, issueNumber, to: from });
 			throw error;
+		}
+		// The issue is closed, so the rejection stands even if the comment fails; a person is asked to comment.
+		try {
+			await deps.github.commentOnIssue({
+				repo,
+				issue: issueNumber,
+				body: comment,
+			});
+		} catch (error) {
+			if (!(error instanceof GitHubError)) {
+				throw error;
+			}
+			console.error(
+				`commenting the rejection on the proposal ${repo}#${issueNumber} failed after closing it`,
+				error,
+			);
+			return {
+				reply: words.rejectedAsRecordedCommentFailed(
+					repo,
+					issueNumber,
+					error.inLocale(locale).reason,
+				),
+			};
 		}
 		return { reply: words.rejectedAsRecorded(repo, issueNumber) };
 	}

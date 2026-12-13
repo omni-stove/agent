@@ -23,6 +23,12 @@ export const proposalToolWords = dictionary({
 			`${repo}#${issue} の提案を不採用にし、設計で採らなかった案に理由を 1 行足す PR を出しました: ${url}。ただ、提案の Issue に理由をコメントできませんでした（${reason}）。PR を merge する前に、PR に書いた 1 行を Issue にコメントしてください`,
 		rejectedAsRecorded: (repo: RepoName, issue: number) =>
 			`${repo}#${issue} の提案を不採用にして閉じました。同じ理由が設計で採らなかった案にすでにあるので、PR は出していません`,
+		rejectedAsRecordedCommentFailed: (
+			repo: RepoName,
+			issue: number,
+			reason: string,
+		) =>
+			`${repo}#${issue} の提案を不採用にして閉じました。ただ、Issue に理由をコメントできませんでした（${reason}）。手で理由の 1 行を Issue にコメントしてください`,
 		operationInvalid: (value: string) =>
 			`operation は adopt・reject・list のどれかで指定してください: ${value}`,
 		issueInvalid: (value: string) =>
@@ -50,6 +56,8 @@ export const proposalToolWords = dictionary({
 			`Rejected the proposal ${repo}#${issue}, and opened a pull request that adds the reason to the design decisions not taken: ${url}. The reason could not be commented on the proposal's issue, though (${reason}). Before merging the pull request, comment its line on the issue.`,
 		rejectedAsRecorded: (repo, issue) =>
 			`Rejected and closed the proposal ${repo}#${issue}. The same reason is already among the design decisions not taken, so no pull request was opened.`,
+		rejectedAsRecordedCommentFailed: (repo, issue, reason) =>
+			`Rejected and closed the proposal ${repo}#${issue}. The reason could not be commented on the issue, though (${reason}). Comment the reason's line on the issue by hand.`,
 		operationInvalid: (value) =>
 			`Give operation as adopt, reject or list: ${value}`,
 		issueInvalid: (value) =>

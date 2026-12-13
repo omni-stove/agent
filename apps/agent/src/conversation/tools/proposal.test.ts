@@ -255,7 +255,7 @@ describe("proposal reject", () => {
 			"commentOnIssue",
 		]);
 		const commit = fake.calls.find((call) => call.method === "commitFile");
-		expect((commit?.input as { content: string }).content).toBe(
+		expect((commit?.input as { content: string } | undefined)?.content).toBe(
 			[
 				"# 設計で採らなかった案",
 				"",
@@ -267,7 +267,9 @@ describe("proposal reject", () => {
 			].join("\n"),
 		);
 		const pull = fake.calls.find((call) => call.method === "createPullRequest");
-		expect((pull?.input as { body: string }).body).toContain("Closes #11");
+		expect((pull?.input as { body: string } | undefined)?.body).toContain(
+			"Closes #11",
+		);
 		expect(fake.calls.at(-1)).toEqual({
 			method: "commentOnIssue",
 			input: { repo: REPO, issue: 11, body: rejectionComment(LINE, false) },
