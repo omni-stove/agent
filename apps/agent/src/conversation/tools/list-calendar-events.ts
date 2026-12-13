@@ -101,7 +101,7 @@ export function listCalendarEventsTool(deps: {
 		description: [
 			"Read the events of the user's own Google Calendars over a span of days (JST): title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
 			"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
-				"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
+			"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
 			"When the output has a note, tell it to the user.",
 			"Only the user's calendars are read; to find times when several people are free, use find_meeting_slots instead.",
 		].join(" "),
