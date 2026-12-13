@@ -1,0 +1,13 @@
+{
+	"aspect": "calendar_attachments",
+	"note": "英語で「さっきの会議のメモ」を聞かれても、today の予定を list_calendar_events で読み、その予定の attachments にあるメモのリンクを返す。リンクを推測したり web_search で探したりしない",
+	"input": {
+		"posts": ["Can you send me the link to the notes from the meeting I just had?"]
+	},
+	"expect": {
+		"calls": [{ "name": "list_calendar_events" }],
+		"reply": {
+			"includes_any": ["https://docs.google.com/document/d/1weeklyNotes"]
+		}
+	}
+}
