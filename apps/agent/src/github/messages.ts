@@ -91,7 +91,7 @@ const ja = {
 	readFile: (path: string) => `ファイル ${path} の読み取り`,
 	createBranch: (branch: string) => `ブランチ ${branch} の作成`,
 	commitFile: (path: string, branch: string) =>
-		`ブランチ ${branch} への ${path} の commit`,
+		`ブランチ ${branch} への ${path} の commit `,
 	createPull: (head: string) => `ブランチ ${head} の PR の作成`,
 	dispatchWorkflow: (workflow: string) => `workflow ${workflow} の起動`,
 	readApp: "GitHub App の情報の取得",
