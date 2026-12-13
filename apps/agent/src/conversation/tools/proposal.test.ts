@@ -364,7 +364,10 @@ describe("proposal reject", () => {
 
 	it.each([
 		["line が無い", { heading: "通知" }],
-		["line が太字の文で始まらない", { heading: "通知", line: "通知をまとめない" }],
+		[
+			"line が太字の文で始まらない",
+			{ heading: "通知", line: "通知をまとめない" },
+		],
 		["line が 2 行", { heading: "通知", line: `${LINE}\n${LINE}` }],
 		["見出しが無い", { line: LINE }],
 		["見出しに ## が付いている", { heading: "## 通知", line: LINE }],
@@ -383,10 +386,7 @@ describe("proposal の断り", () => {
 	it.each([
 		["list", { operation: "list" }],
 		["adopt", { operation: "adopt", issue: 11 }],
-		[
-			"reject",
-			{ operation: "reject", issue: 11, heading: "通知", line: LINE },
-		],
+		["reject", { operation: "reject", issue: 11, heading: "通知", line: LINE }],
 	] as const)("GitHub と連携していない人の %s は断る", async (_name, input) => {
 		insertProposal({ issue: 11 });
 		const error = await refusal(run(input as ProposalInput, mallory));
@@ -403,10 +403,7 @@ describe("proposal の断り", () => {
 	])("%s の提案の不採用は断り、何も書かない", async (status, message) => {
 		insertProposal({ issue: 11, status });
 		const error = await refusal(
-			run(
-				{ operation: "reject", issue: 11, heading: "通知", line: LINE },
-				bob,
-			),
+			run({ operation: "reject", issue: 11, heading: "通知", line: LINE }, bob),
 		);
 		expect(error.final).toBe(true);
 		expect(error.message).toBe(message);

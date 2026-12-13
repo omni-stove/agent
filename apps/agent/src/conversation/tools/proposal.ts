@@ -242,8 +242,7 @@ async function listProposals(
 			proposed_at: new Date(proposal.createdAt).toISOString(),
 		};
 	});
-	const truncated =
-		text !== null && text.length > MAX_DESIGN_DECISIONS_LENGTH;
+	const truncated = text !== null && text.length > MAX_DESIGN_DECISIONS_LENGTH;
 	return {
 		repo: deps.repo,
 		proposals: listed,
@@ -427,7 +426,8 @@ function requireIssue(value: unknown, locale: Locale): number {
  */
 function requireLine(value: unknown, locale: Locale): string {
 	const words = proposalToolWords(locale);
-	const line = typeof value === "string" ? value.trim().replace(/^-\s+/, "") : "";
+	const line =
+		typeof value === "string" ? value.trim().replace(/^-\s+/, "") : "";
 	if (line === "") {
 		throw new ToolError(words.lineMissing);
 	}

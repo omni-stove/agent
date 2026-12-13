@@ -30,8 +30,7 @@ export const proposalToolWords = dictionary({
 		notFound: (repo: RepoName, issue: number) =>
 			`${repo}#${issue} の提案は見つかりません。このチャンネルの repo の提案の番号で指定してください`,
 		adoptFailed: (reason: string) => `採用できませんでした（${reason}）`,
-		changedMeanwhile:
-			"提案の状態が途中で変わりました。もう一度呼んでください",
+		changedMeanwhile: "提案の状態が途中で変わりました。もう一度呼んでください",
 		lineMissing:
 			"不採用の理由を「**〜しない。** 理由」の 1 行で line に指定してください",
 		lineNotOneLine: "line は改行を含まない 1 行にしてください",
