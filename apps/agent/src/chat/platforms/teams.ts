@@ -328,12 +328,34 @@ interface ChannelThread {
 	rootId: string;
 }
 
-function channelThread(threadId: string): ChannelThread | null {
+/**
+ * Splits a Teams thread ID (`teams:<base64url conversation ID>:<base64url service URL>`) into its two parts.
+ *
+ * @returns The conversation ID and service URL as Teams gave them, or `null` when `threadId` is not a Teams thread
+ *   ID the adapter could have written.
+ * @example
+ *   teamsThreadParts(threadId)?.conversationId; // "19:meeting_…@thread.v2"
+ */
+export function teamsThreadParts(
+	threadId: string,
+): { conversationId: string; serviceUrl: string } | null {
 	const match = THREAD_ID.exec(threadId);
-	if (match === null || decodePart(match[2]) === null) {
+	if (match === null) {
 		return null;
 	}
-	const thread = CHANNEL_THREAD.exec(decodePart(match[1]) ?? "");
+	const conversationId = decodePart(match[1]);
+	const serviceUrl = decodePart(match[2]);
+	return conversationId === null || serviceUrl === null
+		? null
+		: { conversationId, serviceUrl };
+}
+
+function channelThread(threadId: string): ChannelThread | null {
+	const parts = teamsThreadParts(threadId);
+	if (parts === null) {
+		return null;
+	}
+	const thread = CHANNEL_THREAD.exec(parts.conversationId);
 	if (thread === null) {
 		return null;
 	}
