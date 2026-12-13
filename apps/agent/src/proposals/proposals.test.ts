@@ -296,6 +296,7 @@ describe("POST /webhooks/proposals", () => {
 
 	beforeEach(async () => {
 		posted = [];
+		sqlite.prepare("DELETE FROM channel_bindings WHERE repo = ?").run(REPO);
 		await new D1ChannelBindings(db, () => NOW).bind({
 			channel: CHANNEL,
 			repo: REPO,
