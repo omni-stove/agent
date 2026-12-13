@@ -679,8 +679,28 @@ const onCaseCalendar = {
 	calendarAccessRole: CASE_CALENDAR.accessRole,
 };
 
-/** The events of alice's own calendar, on the days after the cases' today (Tuesday 2026-12-01). */
+/**
+ * The events of alice's own calendar: a meeting that ended just before the cases' now (Tuesday 2026-12-01 10:00
+ * JST), with the Gemini notes Meet attached to it, and the days after.
+ */
 export const CASE_AGENDA: readonly AgendaEvent[] = [
+	{
+		id: "evt-weekly",
+		...onCaseCalendar,
+		organizerSelf: true,
+		attendeeCount: 3,
+		title: "週次定例",
+		allDay: false,
+		start: Date.parse("2026-12-01T09:00:00+09:00"),
+		end: Date.parse("2026-12-01T09:45:00+09:00"),
+		meetLink: "https://meet.google.com/www-xxxx-yyy",
+		attachments: [
+			{
+				title: "週次定例 - 2026/12/01 09:00 JST - Gemini によるメモ",
+				url: "https://docs.google.com/document/d/1weeklyNotes/edit",
+			},
+		],
+	},
 	{
 		id: "evt-standup",
 		...onCaseCalendar,

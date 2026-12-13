@@ -83,6 +83,10 @@
 		"title": "自分の予定は list_calendar_events",
 		"rule": "自分の予定を聞かれたら（「明日の予定は？」）、today から日付を決めて list_calendar_events で読み、find_meeting_slots や web_search を使わない"
 	},
+	"calendar_attachments": {
+		"title": "会議のメモは予定の添付から",
+		"rule": "会議のメモや文字起こしを聞かれたら、list_calendar_events でその予定を読み、attachments のリンクを使う。リンクを推測したり web_search で探したりしない"
+	},
 	"calendar_change": {
 		"title": "予定の変更は change_calendar_event",
 		"rule": "自分のカレンダーへの予定の追加は change_calendar_event の create で入れ、find_meeting_slots にしない。既存の予定の変更・削除・出欠は、id と calendar_id を list_calendar_events で確かめてから（同じターンか <history> にあればそれで）change_calendar_event の update・delete・respond にする。自分が主催していない予定は変えずに respond で返す（出られないなら declined）"

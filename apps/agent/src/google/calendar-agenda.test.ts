@@ -263,6 +263,68 @@ describe("GoogleCalendarAgenda.listEvents", () => {
 		expect(read?.events[0]?.attendeeCount).toBe(1);
 	});
 
+	it("予定の添付をタイトルとリンクで読み、fileUrl が無ければ fileId から Docs か Drive のページを作る", async () => {
+		const { agenda } = fakeCalendar(() => ({
+			items: [
+				{
+					...DAY.items[1],
+					attachments: [
+						{
+							fileUrl:
+								"https://docs.google.com/document/d/1notes/edit?usp=meet_tnfm_calendar",
+							fileId: "1notes",
+							title: "朝会 - Gemini によるメモ",
+							mimeType: "application/vnd.google-apps.document",
+						},
+						{
+							fileId: "1transcript",
+							title: "朝会 - 文字起こし",
+							mimeType: "application/vnd.google-apps.document",
+						},
+						{
+							fileId: "1recording",
+							title: "朝会 - 録画",
+							mimeType: "video/mp4",
+						},
+						{ fileId: "1untitled" },
+						{ title: "リンクの無い添付" },
+						{ fileUrl: "javascript:alert(1)", title: "https でない添付" },
+						null,
+					],
+				},
+				DAY.items[3],
+			],
+		}));
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.events[0]?.attachments).toEqual([
+			{
+				title: "朝会 - Gemini によるメモ",
+				url: "https://docs.google.com/document/d/1notes/edit?usp=meet_tnfm_calendar",
+			},
+			{
+				title: "朝会 - 文字起こし",
+				url: "https://docs.google.com/document/d/1transcript/edit",
+			},
+			{
+				title: "朝会 - 録画",
+				url: "https://drive.google.com/file/d/1recording/view",
+			},
+			{
+				title: "https://drive.google.com/file/d/1untitled/view",
+				url: "https://drive.google.com/file/d/1untitled/view",
+			},
+		]);
+		expect(read?.events[1]).not.toHaveProperty("attachments");
+	});
+
+	it("読める添付が1つも無い予定には attachments を付けない", async () => {
+		const { agenda } = fakeCalendar(() => ({
+			items: [{ ...DAY.items[1], attachments: [{ title: "リンクなし" }] }],
+		}));
+		const read = await agenda.listEvents(alice, RANGE, 100);
+		expect(read?.events[0]).not.toHaveProperty("attachments");
+	});
+
 	it("次のページがあれば pageToken で続けて読む", async () => {
 		const { agenda, calls } = fakeCalendar((call) =>
 			call.url.searchParams.get("pageToken") === "p2"
