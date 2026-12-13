@@ -132,6 +132,7 @@ import {
 import { MeetingStore } from "../meetings/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
+import { DesignDecisions } from "../non-goals/design-decisions";
 import { handleNotice, NOTICE_KIND } from "../notices/notices";
 import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
@@ -154,6 +155,7 @@ import {
 } from "../progress/desk";
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
+import { type ProposalStore, proposalStoreFor } from "../proposals/store";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";
@@ -293,6 +295,8 @@ export interface ThreadSessionDeps {
 	settings?: SettingsStore;
 	/** The repos' sign-ins to their previews; defaults to D1's (`previewLoginsFor`). */
 	previewLogins?: PreviewLoginStore;
+	/** The improvement proposals posted to the channels, for `proposal`; defaults to D1's (`proposalStoreFor`). */
+	proposals?: ProposalStore;
 	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
@@ -605,6 +609,12 @@ export class ThreadSession {
 			bindings: this.#bindings(),
 			settings: this.#settings(),
 			github: this.#gitHub(),
+			proposals: this.#deps.proposals ?? proposalStoreFor(this.#deps.env),
+			designDecisions: (repo) =>
+				new DesignDecisions({
+					github: this.#gitHub(),
+					locale: this.#locale,
+				}).read(repo),
 			store: this.#store,
 			answer: async (input) => {
 				const outcome = await desk.answerWaiting(input);

@@ -3,6 +3,7 @@ import { discordGatewayFor } from "./agents/discord-gateway-handle";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
 import type { PlannerWebhook } from "./planner/types";
+import { proposalJobsFor } from "./proposals/jobs";
 import { runScheduled } from "./scheduled";
 import type { AgentStatus } from "./status";
 import type { Env } from "./types";
@@ -25,6 +26,8 @@ async function ingressFor(env: Env): Promise<Ingress> {
 			agent.receiveGitHubEvent(issue, event),
 		notifyStalledPullRequest: (notice) =>
 			agent.notifyStalledPullRequest(notice),
+		postCardToChannel: (channel, card) =>
+			agent.postCardToChannel(channel, card),
 		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};
@@ -48,6 +51,7 @@ export default {
 				keepDiscordGateway: async () => {
 					await discordGatewayFor(env)?.ensureRunning();
 				},
+				...proposalJobsFor(env),
 			}),
 		);
 	},

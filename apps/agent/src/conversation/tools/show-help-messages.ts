@@ -47,6 +47,8 @@ export const helpWords = dictionary<HelpWords>({
 			read_tree: "依頼の進み具合と資料の一覧を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
+			proposal:
+				"平日の朝に届く改善提案のカードに答える。「採用」で planner が計画し、「不採用」なら理由をカードのスレッドに返信すると設計で採らなかった案として repo に 1 行足す PR を出す。会話でも採用・不採用・一覧ができる（「提案の一覧」「#58 は採用で」）",
 			pause_request_reminders:
 				"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 			create_notion_page: "スレッドの内容から Notion のページを作る",
@@ -129,6 +131,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Tell how a request is going and list its materials ("Where are we now?")',
 			list_pull_requests:
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
+			proposal:
+				'Answer the improvement proposals posted every weekday morning: "Adopt" hands one to the planner, and after "Reject", replying with the reason in the card\'s thread opens a pull request that adds it to the repo\'s design decisions not taken. Adopting, rejecting and listing them in words works too ("List the proposals", "Adopt #58")',
 			pause_request_reminders:
 				'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 			create_notion_page: "Create a Notion page from the thread",

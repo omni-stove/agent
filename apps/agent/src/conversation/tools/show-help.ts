@@ -47,6 +47,7 @@ export const HELP_ENTRIES = {
 	remove_reference: { sameLineAs: "fetch_reference" },
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
+	proposal: { section: "dev" },
 	pause_request_reminders: { section: "dev" },
 	create_notion_page: { section: "documents" },
 	create_google_doc: { section: "documents" },

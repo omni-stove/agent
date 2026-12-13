@@ -19,6 +19,7 @@ import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
 import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
+import type { ProposalRecord, ProposalStore } from "../proposals/store";
 import {
 	type AnswerQuestion,
 	answerQuestionTool,
@@ -41,6 +42,7 @@ import type {
 	IssueUnlinker,
 	ModelId,
 	ModelTokens,
+	RepoName,
 	RequestEventLog,
 	RequestRecord,
 	ThreadFile,
@@ -68,6 +70,7 @@ import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
 import {
 	type ChannelAccess,
+	type DesignDecisionsView,
 	SYSTEM_PROMPT,
 	turnMessage,
 	type UserAccess,
@@ -115,6 +118,7 @@ import {
 	removePreviewLoginTool,
 	setPreviewLoginTool,
 } from "./tools/preview-login";
+import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
 import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readThisThreadTool } from "./tools/read-this-thread";
@@ -168,6 +172,7 @@ export type ConversationToolName =
 	| "propose_plan"
 	| "change_request"
 	| "list_pull_requests"
+	| "proposal"
 	| "answer_question"
 	| "register_user"
 	| "unregister_user"
@@ -295,6 +300,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"propose_plan",
 	"change_request",
 	"list_pull_requests",
+	"proposal",
 	"answer_question",
 	"unregister_user",
 	"grant_admin",
@@ -311,6 +317,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 const BOUND_TOOLS: readonly ConversationToolName[] = [
 	"propose_plan",
 	"list_pull_requests",
+	"proposal",
 ];
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
@@ -587,6 +594,16 @@ export interface ConversationDeps {
 	 * `draft_gmail_reply` (`googleGmailDraftsFor`). Without it they are not offered.
 	 */
 	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	/**
+	 * D1's `proposals`: what `proposal` answers and lists, and where the turn finds whether its thread is a proposal
+	 * card's (shown to the model as `proposal`). Without it the tool is not offered and no thread is a proposal's.
+	 */
+	proposals?: ProposalStore;
+	/**
+	 * Reads the bound repo's `docs/design-decisions.md` (`DesignDecisions.read`), `null` when it has none, which a
+	 * registered user's turn in a bound channel shows the model as `<design_decisions>`. Without it nothing is read.
+	 */
+	designDecisions?: (repo: RepoName) => Promise<string | null>;
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
@@ -668,7 +685,7 @@ export interface ConversationDeps {
 /**
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, change or redo what is done for one (its plan, a filed issue, the worker's run or a
- * pull request), list the channel's open pull requests, record an answer,
+ * pull request), list the channel's open pull requests, adopt, reject or list the repo's improvement proposals, record an answer,
  * cancel or hand over a request, read its progress, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
  * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
@@ -684,7 +701,8 @@ export interface ConversationDeps {
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
  * {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan` and `list_pull_requests` need the channel to be bound, `change_request` is offered
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `list_pull_requests` and `proposal` (the latter only when
+ * {@link ConversationDeps.proposals} is given) need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
@@ -706,6 +724,10 @@ export interface ConversationDeps {
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
  * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
  * {@link ConversationReply.posts}).
+ * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
+ * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
+ * is answered; and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
+ * of a rejection goes to `proposal`.
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -773,6 +795,7 @@ export class Conversation {
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
+			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
@@ -832,6 +855,16 @@ export class Conversation {
 					repo: bound.repo,
 				}),
 			);
+			if (deps.proposals !== undefined) {
+				offer(
+					proposalTool({
+						store: deps.proposals,
+						github: deps.github,
+						users: deps.users,
+						repo: bound.repo,
+					}),
+				);
+			}
 		} else {
 			for (const name of BOUND_TOOLS) {
 				unavailable[name] = bound.reason;
@@ -1095,6 +1128,15 @@ export class Conversation {
 				? deps.notices.store.active()
 				: undefined;
 
+		const [threadProposal, designDecisions] = await Promise.all([
+			bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
+				? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
+				: null,
+			bound.ok && registered.ok && deps.designDecisions !== undefined
+				? designDecisionsOf(deps.designDecisions, bound.repo)
+				: null,
+		]);
+
 		const context: ToolContext = {
 			env: deps.env,
 			threadId: turn.threadId,
@@ -1120,6 +1162,8 @@ export class Conversation {
 				decisions,
 				bookings,
 				reminders,
+				proposal: threadProposal,
+				designDecisions,
 				history: turn.history ?? [],
 				files: context.files,
 				images: tools.some(({ name }) => name === "generate_image")
@@ -1293,6 +1337,54 @@ export class Conversation {
 		}
 		return done(replyAfterTools(words.tooManyRounds, toolCalls, words));
 	}
+}
+
+/**
+ * Returns the proposal whose card's thread is `threadId`, when it is of `repo`, the channel's repo that `proposal`
+ * acts on; `null` otherwise. A failure to read it is logged and read as none, as the turn can go on without it.
+ */
+async function threadProposalOf(
+	store: ProposalStore,
+	threadId: string,
+	repo: RepoName,
+): Promise<ProposalRecord | null> {
+	try {
+		const proposal = await store.findByThread(threadId);
+		return proposal !== null &&
+			proposal.repo.toLowerCase() === repo.toLowerCase()
+			? proposal
+			: null;
+	} catch (error) {
+		console.warn(`could not read whether ${threadId} is a proposal's`, error);
+		return null;
+	}
+}
+
+/**
+ * Reads `repo`'s design decisions for the turn, cut at {@link MAX_DESIGN_DECISIONS_LENGTH} characters, as every
+ * round of the turn resends them; `null` when it has none or they are blank. A failure to read them is logged and
+ * read as none, as they are only background for the model.
+ */
+async function designDecisionsOf(
+	read: (repo: RepoName) => Promise<string | null>,
+	repo: RepoName,
+): Promise<DesignDecisionsView | null> {
+	let text: string | null;
+	try {
+		text = await read(repo);
+	} catch (error) {
+		console.warn(`could not read the design decisions of ${repo}`, error);
+		return null;
+	}
+	if (text === null || text.trim() === "") {
+		return null;
+	}
+	const truncated = text.length > MAX_DESIGN_DECISIONS_LENGTH;
+	return {
+		repo,
+		text: truncated ? text.slice(0, MAX_DESIGN_DECISIONS_LENGTH) : text,
+		truncated,
+	};
 }
 
 /**

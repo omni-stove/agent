@@ -73,6 +73,12 @@ import {
 	parseHandoverAction,
 } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
+import {
+	handleProposalAction,
+	type ProposalActionEvent,
+} from "../proposals/actions";
+import { parseProposalAction } from "../proposals/card";
+import type { ProposalDeskDeps } from "../proposals/desk";
 import { handleRefixAction, type PressRefixButton } from "../pulls/actions";
 import { pullRequestsCard, type RefixActionPayload } from "../pulls/card";
 import type { RefixOutcome } from "../pulls/refix";
@@ -328,7 +334,8 @@ export interface ThreadPoster {
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton`,
  *   `pressBookingButton` (with the Worker's origin, for the card's screenshots), `pressMeetingButton` or
  *   `pressCalendarChangeButton` by the card it is on (no model
- *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; other
+ *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; 「採用」 and
+ *   「不採用」 on a proposal card go to `handleProposalAction` with `proposals`, in the channel's language; other
  *   buttons are ignored.
  * - Cards, modals and what is posted here are written in the thread's language (`ThreadHandle.locale`), which the
  *   thread's first turn decides; a pull request card's 「修正をやり直す」 is answered in the channel's
@@ -350,7 +357,9 @@ export interface ThreadPoster {
  *   platforms' defaults); `channelLocale` reads the language a channel's binding names (without it, none is
  *   named); `membership` is asked for each run of posts by one author and for the user who
  *   pressed a button, and a user it refuses is ignored: no reaction, no reply and no press is handled, and only
- *   the log tells (without it, everyone may use the agent).
+ *   the log tells (without it, everyone may use the agent); `proposals` returns where proposals are recorded,
+ *   GitHub and the registrations, with GitHub's reasons in the given language (without it, a proposal card's
+ *   buttons are ignored).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -365,6 +374,7 @@ export class ChatIngress {
 	readonly #background: ((task: Promise<unknown>) => void) | null;
 	readonly #channelLocale: (channel: ChatChannel) => Promise<Locale | null>;
 	readonly #previewLogins: PreviewLoginModals | null;
+	readonly #proposals: ((locale: Locale) => ProposalDeskDeps) | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -377,6 +387,7 @@ export class ChatIngress {
 		background?: (task: Promise<unknown>) => void;
 		channelLocale?: (channel: ChatChannel) => Promise<Locale | null>;
 		previewLogins?: PreviewLoginModals;
+		proposals?: (locale: Locale) => ProposalDeskDeps;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -388,6 +399,7 @@ export class ChatIngress {
 		this.#background = deps.background ?? null;
 		this.#channelLocale = deps.channelLocale ?? (async () => null);
 		this.#previewLogins = deps.previewLogins ?? null;
+		this.#proposals = deps.proposals ?? null;
 	}
 
 	/**
@@ -438,6 +450,9 @@ export class ChatIngress {
 			return;
 		}
 		if (await this.#handlePreviewLogin(event)) {
+			return;
+		}
+		if (await this.#handleProposal(event)) {
 			return;
 		}
 		// The thread's Agent is reached only for a thread card's button, so that a stray button does not create one.
@@ -926,6 +941,46 @@ export class ChatIngress {
 			);
 		}
 		return undefined;
+	}
+
+	/**
+	 * Handles 「採用」 and 「不採用」 on a proposal's card (`handleProposalAction`), in the language of the card's
+	 * channel.
+	 *
+	 * @returns `false` if the action is not a proposal card's button or proposals are not handled here.
+	 */
+	async #handleProposal(event: ImageActionEvent): Promise<boolean> {
+		const deps = this.#proposals;
+		const location = parseThreadId(event.threadId);
+		if (
+			deps === null ||
+			location === null ||
+			parseProposalAction(event.actionId, event.value) === null
+		) {
+			return false;
+		}
+		// The card is posted at the channel's top level, which has no thread Agent to ask for a language.
+		const locale =
+			(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
+		const { thread } = event;
+		const proposalEvent: ProposalActionEvent = {
+			...event,
+			thread: {
+				post: (message) => thread.post(message),
+				postEphemeral: (user, message, options) =>
+					thread.postEphemeral(user, message, options),
+				subscribe: async () => {
+					if (thread.subscribe === undefined) {
+						console.warn(
+							`thread ${event.threadId} cannot be subscribed; the reason of the rejection reaches it only with a mention`,
+						);
+						return;
+					}
+					await thread.subscribe();
+				},
+			},
+		};
+		return handleProposalAction(proposalEvent, deps(locale), locale);
 	}
 
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
@@ -1455,6 +1510,10 @@ function isChatMessage(value: unknown): value is ChatMessage {
  */
 type ImageActionEvent = QuestionActionEvent & {
 	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
+	/** The SDK's thread also subscribes, which a proposal's 「不採用」 needs to hear the reason without a mention. */
+	thread: QuestionActionEvent["thread"] & {
+		subscribe?: () => Promise<unknown>;
+	};
 };
 
 /** Reads what the platform said of a modal it did not open: its error code, and Slack's details of it. */

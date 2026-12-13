@@ -37,8 +37,29 @@ describe("isJapaneseDayOff", () => {
 });
 
 describe("runScheduled", () => {
-	function jobs(fail: { open?: Error; merged?: Error; gateway?: Error } = {}) {
+	function jobs(
+		fail: {
+			open?: Error;
+			merged?: Error;
+			gateway?: Error;
+			expire?: Error;
+			dispatch?: Error;
+		} = {},
+	) {
 		const windows: MergeWindow[] = [];
+		const order: string[] = [];
+		const expire = vi.fn(async () => {
+			order.push("expire");
+			if (fail.expire !== undefined) {
+				throw fail.expire;
+			}
+		});
+		const dispatch = vi.fn(async () => {
+			order.push("dispatch");
+			if (fail.dispatch !== undefined) {
+				throw fail.dispatch;
+			}
+		});
 		const open = vi.fn(async () => {
 			if (fail.open !== undefined) {
 				throw fail.open;
@@ -60,13 +81,65 @@ describe("runScheduled", () => {
 				postOpenPullRequests: open,
 				postMergedPullRequests: merged,
 				keepDiscordGateway: gateway,
+				expireProposals: expire,
+				dispatchProposers: dispatch,
 			},
 			open,
 			merged,
 			gateway,
+			expire,
+			dispatch,
+			order,
 			windows,
 		};
 	}
+
+	it("expires the unanswered proposals and then dispatches the proposers on a weekday morning", async () => {
+		const { jobs: run, order } = jobs();
+		await runScheduled(
+			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
+			run,
+		);
+		expect(order).toEqual(["expire", "dispatch"]);
+	});
+
+	it.each([
+		["a holiday in Japan", "2026-11-22T23:00:00Z"],
+		["Friday evening", "2026-12-04T09:00:00Z"],
+		["23:00 UTC Friday", "2026-12-04T23:00:00Z"],
+		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
+	])("neither expires nor dispatches proposals on %s", async (_, at) => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const { jobs: run, expire, dispatch } = jobs();
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
+		expect(expire).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalled();
+	});
+
+	it("still dispatches the proposers when the expiry fails, and logs it", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const { jobs: run, dispatch } = jobs({ expire: failure });
+		await expect(
+			runScheduled({ scheduledTime: Date.parse("2026-11-30T23:00:00Z") }, run),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("proposals"),
+			failure,
+		);
+		expect(dispatch).toHaveBeenCalledOnce();
+	});
+
+	it("still handles the proposals when the digests fail", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("the channel bindings are invalid");
+		const { jobs: run, order } = jobs({ open: failure, merged: failure });
+		await runScheduled(
+			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
+			run,
+		);
+		expect(order).toEqual(["expire", "dispatch"]);
+	});
 
 	it("is the cron wrangler.jsonc triggers", () => {
 		const text = readFileSync(
