@@ -3,7 +3,7 @@ import type { MergeWindow } from "./pulls/digest";
 
 /**
  * The one Cron Trigger: every 5 minutes. The Workers Free plan allows 5 cron triggers per account, so the Discord
- * Gateway's watch and the weekday-morning and Friday-evening digests share this one and {@link runScheduled} tells
+ * Gateway's watch, the weekday-morning digests and proposals, and the Friday-evening digest share this one and {@link runScheduled} tells
  * them apart by `scheduledTime`. It must equal the cron in wrangler.jsonc, which cannot import it.
  */
 export const SCHEDULED_CRON = "*/5 * * * *";
@@ -19,6 +19,10 @@ export interface ScheduledJobs {
 	postMergedPullRequests(window: MergeWindow): Promise<unknown>;
 	/** Connects to Discord's Gateway again if the connection is down; does nothing while Discord is off. */
 	keepDiscordGateway(): Promise<unknown>;
+	/** Closes the proposals left unanswered for 7 days (`expireProposals`). */
+	expireProposals(): Promise<unknown>;
+	/** Dispatches each bound repo's proposer.yml, whose proposals come back to the proposals webhook (`dispatchProposers`). */
+	dispatchProposers(): Promise<unknown>;
 }
 
 /**
@@ -28,7 +32,9 @@ export interface ScheduledJobs {
  *   stopped after Discord refused the bot, comes back within 5 minutes.
  * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
- *   then the open pull requests.
+ *   then the open pull requests, then closes the proposals left unanswered and dispatches the proposers. The
+ *   expiry comes before the dispatch, so that a repo whose unanswered proposals have just expired is sent the
+ *   proposer again the same morning.
  * - 9:00 UTC Friday (18:00 JST Friday): posts what was merged in the 7 days before `scheduledTime`, on a day off
  *   too, as that week would otherwise have no summary.
  *
@@ -86,6 +92,12 @@ async function postDigests(until: number, jobs: ScheduledJobs): Promise<void> {
 	);
 	await attempt("open pull requests: could not be posted", () =>
 		jobs.postOpenPullRequests(),
+	);
+	await attempt("proposals: the unanswered ones could not be expired", () =>
+		jobs.expireProposals(),
+	);
+	await attempt("proposals: the proposers could not be dispatched", () =>
+		jobs.dispatchProposers(),
 	);
 }
 

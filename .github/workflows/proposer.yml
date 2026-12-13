@@ -1,0 +1,14 @@
+name: Proposer
+
+on:
+  workflow_dispatch: # agent が平日の朝に dispatch する
+
+jobs:
+  propose:
+    uses: omni-stove/.github/.github/workflows/proposer.yml@main
+    permissions:
+      contents: read
+      issues: read
+    with:
+      webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/proposals
+    secrets: inherit

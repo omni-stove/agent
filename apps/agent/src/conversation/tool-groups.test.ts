@@ -36,6 +36,11 @@ describe("toolsOf", () => {
 		);
 	});
 
+	it("提案に答える proposal は proposals グループにある", () => {
+		expect(isToolGroup("proposals")).toBe(true);
+		expect(toolsOf(new Set(["proposals"]))).toEqual(new Set(["proposal"]));
+	});
+
 	it("Gmail の検索と返信の下書きは mail グループにある", () => {
 		expect(isToolGroup("mail")).toBe(true);
 		expect(toolsOf(new Set(["mail"]))).toEqual(

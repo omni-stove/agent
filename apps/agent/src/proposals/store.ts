@@ -58,6 +58,11 @@ export interface ProposalStore {
 	}): Promise<ProposalRecord>;
 	/** Returns the proposal of `repo`#`issueNumber` (`repo` matched case-insensitively), or `null`. */
 	find(repo: string, issueNumber: number): Promise<ProposalRecord | null>;
+	/**
+	 * Returns the proposal whose card's thread is `threadId`, or `null` when the thread is no proposal's, so that a
+	 * reply in the card's thread can be read as about that proposal.
+	 */
+	findByThread(threadId: string): Promise<ProposalRecord | null>;
 	/** Returns how many of `repo`'s proposals (matched case-insensitively) are still `proposed`. */
 	unansweredCount(repo: string): Promise<number>;
 	/** Returns up to `limit` of `repo`'s proposals (matched case-insensitively), newest first, in any status. */
@@ -182,6 +187,17 @@ export class D1ProposalStore implements ProposalStore {
 				`SELECT ${COLUMNS} FROM proposals WHERE repo = ? AND issue_number = ?`,
 			)
 			.bind(repo, issueNumber)
+			.first<ProposalRow>();
+		return row === null ? null : recordOf(row);
+	}
+
+	async findByThread(threadId: string): Promise<ProposalRecord | null> {
+		const row = await this.#db
+			.prepare(
+				`SELECT ${COLUMNS} FROM proposals WHERE thread_id = ?
+				ORDER BY created_at DESC, issue_number DESC LIMIT 1`,
+			)
+			.bind(threadId)
 			.first<ProposalRow>();
 		return row === null ? null : recordOf(row);
 	}

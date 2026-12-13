@@ -19,6 +19,7 @@ import type { Locale } from "../i18n/locale";
 import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { NoticeStore } from "../notices/store";
+import { D1ProposalStore } from "../proposals/store";
 import { QuestionDesk } from "../questions/desk";
 import { ThreadStore } from "../questions/store";
 import {
@@ -44,6 +45,7 @@ import type {
 	Env,
 	IssueUnlinker,
 	NeedsDecision,
+	RepoName,
 	RequestStatus,
 	RunRecord,
 	ThreadFile,
@@ -59,6 +61,7 @@ import {
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
+import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
 import { HELP_LEAD } from "./tools/show-help";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
@@ -375,6 +378,7 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 		posts,
 	});
 	return {
+		db,
 		sqlite,
 		bindings,
 		users,
@@ -4119,5 +4123,260 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			expect(toolNames(request)).not.toContain("find_gmail_messages");
 			expect(toolNames(request)).not.toContain("draft_gmail_reply");
 		}
+	});
+});
+
+describe("Conversation: 改善提案と設計で採らなかった案", () => {
+	const DECISIONS = [
+		"# 設計で採らなかった案",
+		"",
+		"## 通知",
+		"",
+		"- **通知をまとめない。** 1件ずつ見たいという声が多い",
+		"",
+	].join("\n");
+	const NON_GOAL = "**ダークモードを作らない。** 業務画面は明るさを揃える";
+
+	function withProposal(
+		t: ReturnType<typeof setup>,
+		input: { issue: number; thread?: string; repo?: string },
+	) {
+		const repo = input.repo ?? "acme/app";
+		t.sqlite
+			.prepare(
+				"INSERT INTO proposals (repo, issue_number, platform, channel_id, thread_id, status, created_at) VALUES (?, ?, 'slack', 'C0DEV', ?, 'proposed', 500)",
+			)
+			.run(repo, input.issue, input.thread ?? threadId);
+		t.issues.set(`${repo}#${input.issue}`, {
+			state: "open",
+			closeReason: null,
+			labels: ["proposal"],
+			title: `提案 ${input.issue}`,
+		});
+		return new D1ProposalStore(t.db);
+	}
+
+	function designDecisions(text: string | null) {
+		const reads: string[] = [];
+		return {
+			reads,
+			read: async (repo: RepoName) => {
+				reads.push(repo);
+				return text;
+			},
+		};
+	}
+
+	it("紐付いたチャンネルでは、GitHub と連携した人に proposal を渡す", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ proposals: new D1ProposalStore(t.db) })
+			.reply(t.turn(["提案の一覧を見せて"]));
+		expect(toolNames(t.api.requests[0])).toContain("proposal");
+	});
+
+	it("proposals を渡さなければ proposal は stand-in にもしない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation().reply(t.turn(["提案の一覧を見せて"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("proposal");
+		expect(standInNames(t.api.requests[0])).not.toContain("proposal");
+	});
+
+	it("紐付いていないチャンネルでは、紐付けの理由を返す stand-in にする", async () => {
+		const t = setup({ bound: false });
+		t.api.respond(
+			toolUse("proposal", { operation: "list" }),
+			text("紐付けてください"),
+		);
+		const reply = await t
+			.conversation({ proposals: new D1ProposalStore(t.db) })
+			.reply(t.turn(["提案の一覧を見せて"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("proposal");
+		expect(standInNames(t.api.requests[0])).toContain("proposal");
+		expect(reply.text).toBe(channelWords("ja").notBound);
+	});
+
+	it("GitHub と連携していない人には、登録の理由を返す stand-in にする", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ proposals: new D1ProposalStore(t.db) })
+			.reply(t.turn(["提案の一覧を見せて"], mallory));
+		expect(toolNames(t.api.requests[0])).not.toContain("proposal");
+		expect(standInNames(t.api.requests[0])).toContain("proposal");
+	});
+
+	it("proposals のグループを止めたチャンネルでは渡さず、カードのスレッドの提案も見せない", async () => {
+		const t = setup();
+		const proposals = withProposal(t, { issue: 58 });
+		t.api.respond(text("…"));
+		await t
+			.conversation({ proposals, disabledTools: new Set(["proposals"]) })
+			.reply(t.turn(["要らないからです"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("proposal");
+		expect(standInNames(t.api.requests[0])).not.toContain("proposal");
+		expect(threadState(t.api.requests[0])).not.toHaveProperty("proposal");
+	});
+
+	it("提案のカードのスレッドでは、その提案の Issue と状態を thread_state に出す", async () => {
+		const t = setup();
+		const proposals = withProposal(t, { issue: 58 });
+		await proposals.answer({
+			repo: "acme/app",
+			issueNumber: 58,
+			status: "rejecting",
+			decidedBy: "alice-gh",
+		});
+		t.api.respond(text("…"));
+		await t
+			.conversation({ proposals })
+			.reply(t.turn(["業務で使わないので要りません"]));
+		expect(threadState(t.api.requests[0])).toMatchObject({
+			proposal: {
+				issue: 58,
+				url: "https://github.com/acme/app/issues/58",
+				status: "rejecting",
+			},
+		});
+	});
+
+	it("ほかのスレッドの提案や、チャンネルの今の repo でない提案は thread_state に出さない", async () => {
+		const other = setup();
+		const proposals = withProposal(other, {
+			issue: 58,
+			thread: "slack:C0DEV:1700000000.000999",
+		});
+		other.api.respond(text("…"));
+		await other.conversation({ proposals }).reply(other.turn(["こんにちは"]));
+		expect(threadState(other.api.requests[0])).not.toHaveProperty("proposal");
+
+		const rebound = setup();
+		const old = withProposal(rebound, { issue: 7, repo: "acme/old" });
+		rebound.api.respond(text("…"));
+		await rebound
+			.conversation({ proposals: old })
+			.reply(rebound.turn(["こんにちは"]));
+		expect(threadState(rebound.api.requests[0])).not.toHaveProperty(
+			"proposal",
+		);
+	});
+
+	it("カードのスレッドに返した不採用の理由で、design-decisions.md に 1 行足す PR を出す", async () => {
+		const t = setup();
+		const proposals = withProposal(t, { issue: 58 });
+		await proposals.answer({
+			repo: "acme/app",
+			issueNumber: 58,
+			status: "rejecting",
+			decidedBy: "alice-gh",
+		});
+		t.files.set("acme/app:docs/design-decisions.md", DECISIONS);
+		t.api.respond(
+			toolUse("proposal", {
+				operation: "reject",
+				issue: 58,
+				heading: "見た目",
+				line: NON_GOAL,
+			}),
+			text("…"),
+		);
+		const reply = await t
+			.conversation({ proposals })
+			.reply(
+				t.turn(["業務画面は明るさを揃えたいので、ダークモードは作りません"]),
+			);
+		expect(reply.toolCalls).toMatchObject([{ name: "proposal", error: null }]);
+		expect(
+			t.calls.filter((call) => call.method === "createPullRequest"),
+		).toHaveLength(1);
+		expect(await proposals.find("acme/app", 58)).toMatchObject({
+			status: "rejected",
+			decidedBy: "alice-gh",
+		});
+	});
+
+	it("GitHub と連携した人の紐付いたチャンネルの会話では、repo の design-decisions.md を判断材料として渡す", async () => {
+		const t = setup();
+		const decisions = designDecisions(DECISIONS);
+		t.api.respond(text("…"));
+		await t
+			.conversation({ designDecisions: decisions.read })
+			.reply(t.turn(["通知を1日1回にまとめてほしい"]));
+		expect(decisions.reads).toEqual(["acme/app"]);
+		const message = userText(t.api.requests[0]);
+		expect(message).toContain(
+			`<design_decisions repo="acme/app">\n${DECISIONS.trim()}\n</design_decisions>`,
+		);
+		expect(message.indexOf("</thread_state>")).toBeLessThan(
+			message.indexOf("<design_decisions"),
+		);
+		expect(message.indexOf("</design_decisions>")).toBeLessThan(
+			message.indexOf("<posts>"),
+		);
+	});
+
+	it("未登録の人・紐付いていないチャンネル・ファイルの無い repo では design-decisions.md を渡さない", async () => {
+		const read = designDecisions(DECISIONS);
+		const unregistered = setup();
+		unregistered.api.respond(text("…"));
+		await unregistered
+			.conversation({ designDecisions: read.read })
+			.reply(unregistered.turn(["通知をまとめて"], mallory));
+		expect(userText(unregistered.api.requests[0])).not.toContain(
+			"<design_decisions",
+		);
+
+		const unbound = setup({ bound: false });
+		unbound.api.respond(text("…"));
+		await unbound
+			.conversation({ designDecisions: read.read })
+			.reply(unbound.turn(["通知をまとめて"]));
+		expect(read.reads).toEqual([]);
+
+		const empty = setup();
+		empty.api.respond(text("…"));
+		await empty
+			.conversation({ designDecisions: designDecisions(null).read })
+			.reply(empty.turn(["通知をまとめて"]));
+		expect(userText(empty.api.requests[0])).not.toContain("<design_decisions");
+	});
+
+	it("design-decisions.md を読めなくても、ログに残してそのまま答える", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const t = setup();
+		t.api.respond(text("承知しました"));
+		const reply = await t
+			.conversation({
+				designDecisions: async () => {
+					throw new Error("GitHub is down");
+				},
+			})
+			.reply(t.turn(["通知をまとめて"]));
+		expect(reply.text).toBe("承知しました");
+		expect(userText(t.api.requests[0])).not.toContain("<design_decisions");
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("design decisions"),
+			expect.any(Error),
+		);
+	});
+
+	it("長い design-decisions.md は切り詰め、切り詰めたことを示す", async () => {
+		const t = setup();
+		const long = `# 設計で採らなかった案\n\n${"- **x しない。** y\n".repeat(3000)}`;
+		t.api.respond(text("…"));
+		await t
+			.conversation({ designDecisions: designDecisions(long).read })
+			.reply(t.turn(["通知をまとめて"]));
+		const message = userText(t.api.requests[0]);
+		expect(message).toContain(
+			'<design_decisions repo="acme/app" truncated="true">',
+		);
+		const block =
+			/<design_decisions[^>]*>\n([\s\S]*?)\n<\/design_decisions>/.exec(message);
+		expect(block?.[1]?.length).toBeLessThanOrEqual(
+			MAX_DESIGN_DECISIONS_LENGTH,
+		);
 	});
 });

@@ -1,3 +1,4 @@
+import type { CardElement } from "chat";
 import { type Context, Hono } from "hono";
 import {
 	DISCORD_WEBHOOK_PATH,
@@ -5,23 +6,32 @@ import {
 	discordGatewayFor,
 } from "./agents/discord-gateway-handle";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
+import type { ChatChannel } from "./channels/resolver";
 import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
 import { chatPlatform } from "./chat/platforms";
 import { missingSecrets } from "./chat/platforms/types";
 import { botTeamId, slackRequestTeam } from "./chat/slack-team";
 import { type FreeeOAuthDeps, freeeOAuth } from "./freee/oauth";
+import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
+import { DEFAULT_LOCALE } from "./i18n/locale";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
 import { plannerWebhook } from "./planner/webhook";
+import {
+	d1ProposalsWebhookStores,
+	type ProposalsWebhookStores,
+	proposalsWebhook,
+} from "./proposals/webhook";
 import type { ActionsKeySource } from "./results/oidc";
 import { resultsWebhook } from "./results/webhook";
 import { watchedLedger } from "./runs/watch";
 import type { AgentStatus } from "./status";
 import type {
 	Env,
+	GitHubOperations,
 	IssueThreadLink,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
@@ -55,6 +65,11 @@ export interface Ingress {
 	): Promise<void>;
 	/** Tells the channels bound to the repo that CI Gate left a PR no thread follows for a person. */
 	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
+	/**
+	 * Posts `card` at the top level of `channel`, outside of any thread, and returns the thread ID of the replies to
+	 * it (`ChatIngress.postToChannel`); a proposal's card is posted through this.
+	 */
+	postCardToChannel(channel: ChatChannel, card: CardElement): Promise<string>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -77,6 +92,10 @@ export interface AppDeps {
 	 * to the `DISCORD_GATEWAY` binding's ({@link discordGatewayFor}).
 	 */
 	discordGateway?: (env: Env) => DiscordGatewayHandle | null;
+	/** What the proposals webhook files the proposals' issues with. Defaults to the agent App's `GitHubClient`. */
+	proposalsGitHubFor?: (env: Env) => GitHubOperations;
+	/** Where the proposals webhook reads and records. Defaults to D1 ({@link d1ProposalsWebhookStores}). */
+	proposalsStoresFor?: (env: Env) => ProposalsWebhookStores;
 }
 
 /**
@@ -97,6 +116,8 @@ export interface AppDeps {
  * - `POST /webhooks/results` ({@link resultsWebhook}) and `POST /webhooks/github` ({@link githubWebhook}),
  *   whose results and events go to the ingress Agent. A run they leave active in D1's `runs` starts the
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
+ * - `POST /webhooks/proposals` ({@link proposalsWebhook}): proposer.yml's proposals, whose cards are posted to the
+ *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
  * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
  *   their Google account from the link `connect_google` showed them alone.
  * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
@@ -189,12 +210,28 @@ export function createApp(
 			{ ledgerFor, githubFor: deps.githubFor },
 		),
 	);
+	app.route(
+		"/",
+		proposalsWebhook(
+			(env) => ({
+				github:
+					deps.proposalsGitHubFor?.(env) ??
+					gitHubClientFor(env, () => DEFAULT_LOCALE),
+				poster: {
+					async post(channel, card) {
+						return (await ingressFor(env)).postCardToChannel(channel, card);
+					},
+				},
+			}),
+			deps.proposalsStoresFor ?? d1ProposalsWebhookStores,
+		),
+	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
 
-	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results and
-	// github; added last, it only takes what they leave.
+	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github
+	// and proposals; added last, it only takes what they leave.
 	app.post(CHAT_WEBHOOK_PATH, async (c) => {
 		const platform = chatPlatform(c.req.param("platform"));
 		if (platform === null) {

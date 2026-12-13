@@ -524,6 +524,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			receiveGitHubEvent: (issue, event) =>
 				ingress.deliverGitHubEvent(issue, event),
 			notifyStalledPullRequest: async () => {},
+			postCardToChannel: (channel, card) =>
+				ingress.postToChannel(channel, card),
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
@@ -672,14 +674,16 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			env,
 		);
 	};
-	// The App's own authentication and login lookups are covered by github/auth.test.ts and client.test.ts.
+	// The App's own authentication and login lookups are covered by github/auth.test.ts and client.test.ts, and the
+	// read of the design decisions each turn in a bound channel makes by conversation.test.ts.
 	const gitHubOperations = () =>
 		github.requests
 			.filter(
 				(request) =>
 					request.path !== "/app" &&
 					!request.path.endsWith("/installation") &&
-					!request.path.startsWith("/app/installations/"),
+					!request.path.startsWith("/app/installations/") &&
+					!request.path.endsWith("/contents/docs/design-decisions.md"),
 			)
 			.map((request) => ({
 				method: request.method,
@@ -2610,6 +2614,8 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			receiveGitHubEvent: (issue, event) =>
 				ingress.deliverGitHubEvent(issue, event),
 			notifyStalledPullRequest: async () => {},
+			postCardToChannel: (channel, card) =>
+				ingress.postToChannel(channel, card),
 			watchRuns: async () => {},
 			status: async () => agentStatus("default", env),
 		}),

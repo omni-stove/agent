@@ -34,7 +34,7 @@ export const TOOL_GROUPS = {
 	mail: ["find_gmail_messages", "draft_gmail_reply"],
 	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
 	// which is how a channel opts out of them without a setting of its own.
-	proposals: [],
+	proposals: ["proposal"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */

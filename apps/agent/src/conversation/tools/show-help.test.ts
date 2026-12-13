@@ -25,6 +25,7 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"remove_reference",
 	"read_tree",
 	"list_pull_requests",
+	"proposal",
 	"pause_request_reminders",
 ];
 

@@ -145,6 +145,28 @@ function cardText(card: CardElement): string {
 	return JSON.stringify(card);
 }
 
+describe("D1ProposalStore.findByThread", () => {
+	it("カードのスレッドから提案を引き、提案のカードでないスレッドには null を返す", async () => {
+		insertProposal({ issue: 3, threadId: "slack:C1:1700000000.000300" });
+		insertProposal({
+			issue: 4,
+			status: "rejecting",
+			threadId: "slack:C1:1700000000.000400",
+		});
+		await expect(
+			store.findByThread("slack:C1:1700000000.000400"),
+		).resolves.toMatchObject({
+			repo: REPO,
+			issueNumber: 4,
+			status: "rejecting",
+			decidedBy: "bob-gh",
+		});
+		await expect(
+			store.findByThread("slack:C1:1700000000.000999"),
+		).resolves.toBeNull();
+	});
+});
+
 describe("dispatchProposers", () => {
 	it("紐付いた repo ごとに1回だけ proposer.yml を dispatch する", async () => {
 		const report = await dispatchProposers({

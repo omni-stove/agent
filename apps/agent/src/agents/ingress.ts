@@ -1,6 +1,6 @@
 import { Agent } from "agents";
 import { createChatSdkState } from "agents/chat-sdk";
-import { Chat } from "chat";
+import { type CardElement, Chat } from "chat";
 import type { BookingActionPayload } from "../bookings/card";
 import type { BookingOutcome } from "../bookings/desk";
 import type { CalendarChangeActionPayload } from "../calendar-changes/card";
@@ -39,6 +39,7 @@ import { PREVIEW_LOGIN_MODAL } from "../preview/login-card";
 import { openLogin, submitLogin } from "../preview/login-desk";
 import { previewLoginsFor } from "../preview/logins";
 import type { HandoverActionPayload } from "../progress/card";
+import { proposalStoreFor } from "../proposals/store";
 import type { HandoverOutcome } from "../progress/desk";
 import {
 	type DigestReport,
@@ -143,7 +144,8 @@ type Bot = ReturnType<typeof createBot>;
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
  * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
- * its reminders and notices, and `postToChannel` for its notices to the channel.
+ * its reminders and notices, and `postToChannel` for its notices to the channel; `postCardToChannel` from the
+ * proposals webhook.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -255,6 +257,20 @@ export class IngressAgent extends Agent<Env> {
 	 */
 	async postToChannel(channel: ChatChannel, markdown: string): Promise<void> {
 		await this.#chatIngress().postToChannel(channel, { markdown });
+	}
+
+	/**
+	 * Posts `card` at the top level of `channel`, outside of any thread; the proposals webhook posts each proposal's
+	 * card through this.
+	 *
+	 * @returns The thread ID of the replies to the card.
+	 * @throws See `ChatIngress.postToChannel`.
+	 */
+	async postCardToChannel(
+		channel: ChatChannel,
+		card: CardElement,
+	): Promise<string> {
+		return this.#chatIngress().postToChannel(channel, card);
 	}
 
 	/**
@@ -399,6 +415,11 @@ export class IngressAgent extends Agent<Env> {
 			channelLocale: async (channel) =>
 				channelLocale(channel, await channelBindingsFor(this.env).load()),
 			previewLogins: this.#previewLoginModals(),
+			proposals: (locale) => ({
+				store: proposalStoreFor(this.env),
+				github: gitHubClientFor(this.env, () => locale),
+				users: userRegistryFor(this.env),
+			}),
 		});
 		return this.#ingress;
 	}
