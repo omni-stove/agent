@@ -11,6 +11,7 @@ import type {
 	MergedPullRequestRef,
 	OpenPullRequest,
 	PullRequestRef,
+	RepoFile,
 	RepoName,
 	RunArtifact,
 	SubIssue,
@@ -824,6 +825,242 @@ export class GitHubClient implements GitHubOperations {
 		};
 	}
 
+	async readFile(input: {
+		repo: RepoName;
+		path: string;
+	}): Promise<RepoFile | null> {
+		const repo = repoPath(input.repo);
+		const operation: Operation = (words) => words.readFile(input.path);
+		const path = `/repos/${repo}/contents/${this.#filePath(operation, "GET", input.repo, input.path)}`;
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path,
+			// GitHub also answers 404 for an empty repo, which has no file at any path either.
+			accept: [404],
+		});
+		if (response.status === 404) {
+			return null;
+		}
+		const answer = (await response.json()) as
+			| { type?: string; encoding?: string; content?: string; sha?: string }
+			| unknown[];
+		if (
+			Array.isArray(answer) ||
+			answer.type !== "file" ||
+			typeof answer.sha !== "string"
+		) {
+			throw this.#error({
+				operation,
+				why: (words) => words.notAFile,
+				status: response.status,
+				message: `GET ${path} → not a file`,
+			});
+		}
+		let content = answer.content;
+		// The contents endpoint leaves out the content of a file over 1 MB (encoding `none`); the blobs endpoint
+		// serves up to 100 MB.
+		if (answer.encoding !== "base64") {
+			const blob = await this.#send(input.repo, {
+				operation,
+				method: "GET",
+				path: `/repos/${repo}/git/blobs/${answer.sha}`,
+			});
+			const read = (await blob.json()) as {
+				encoding?: string;
+				content?: string;
+			};
+			if (read.encoding !== "base64") {
+				throw this.#error({
+					operation,
+					why: (words) => words.unexpectedAnswer,
+					status: blob.status,
+					message: `GET /repos/${repo}/git/blobs/${answer.sha} → encoding ${read.encoding}`,
+				});
+			}
+			content = read.content;
+		}
+		return {
+			path: input.path,
+			content: utf8FromBase64(content ?? ""),
+			sha: answer.sha,
+		};
+	}
+
+	async createBranch(input: {
+		repo: RepoName;
+		branch: string;
+	}): Promise<{ base: string; sha: string }> {
+		const repo = repoPath(input.repo);
+		const operation: Operation = (words) => words.createBranch(input.branch);
+		const base = await this.#defaultBranch(input.repo);
+		const head = await this.#send(input.repo, {
+			operation,
+			method: "GET",
+			path: `/repos/${repo}/git/ref/heads/${base.split("/").map(encodeURIComponent).join("/")}`,
+		});
+		const ref = (await head.json()) as { object?: { sha?: string } };
+		const sha = ref.object?.sha;
+		if (typeof sha !== "string") {
+			throw this.#error({
+				operation,
+				why: (words) => words.unexpectedAnswer,
+				status: head.status,
+				message: `GET /repos/${repo}/git/ref/heads/${base} → no object SHA`,
+			});
+		}
+		await this.#send(input.repo, {
+			operation,
+			method: "POST",
+			path: `/repos/${repo}/git/refs`,
+			body: { ref: `refs/heads/${input.branch}`, sha },
+		});
+		return { base, sha };
+	}
+
+	async commitFile(input: {
+		repo: RepoName;
+		branch: string;
+		path: string;
+		content: string;
+		message: string;
+		sha: string | null;
+	}): Promise<{ commitSha: string; blobSha: string }> {
+		const operation: Operation = (words) =>
+			words.commitFile(input.path, input.branch);
+		const path = `/repos/${repoPath(input.repo)}/contents/${this.#filePath(operation, "PUT", input.repo, input.path)}`;
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "PUT",
+			path,
+			body: {
+				message: input.message,
+				content: base64FromUtf8(input.content),
+				branch: input.branch,
+				...(input.sha === null ? {} : { sha: input.sha }),
+			},
+		});
+		const answer = (await response.json()) as {
+			content?: { sha?: string } | null;
+			commit?: { sha?: string };
+		};
+		const commitSha = answer.commit?.sha;
+		const blobSha = answer.content?.sha;
+		if (typeof commitSha !== "string" || typeof blobSha !== "string") {
+			throw this.#error({
+				operation,
+				why: (words) => words.unexpectedAnswer,
+				status: response.status,
+				message: `PUT ${path} → no commit or content SHA`,
+			});
+		}
+		return { commitSha, blobSha };
+	}
+
+	async createPullRequest(input: {
+		repo: RepoName;
+		head: string;
+		title: string;
+		body: string;
+	}): Promise<PullRequestRef> {
+		const base = await this.#defaultBranch(input.repo);
+		const response = await this.#send(input.repo, {
+			operation: (words) => words.createPull(input.head),
+			method: "POST",
+			path: `/repos/${repoPath(input.repo)}/pulls`,
+			body: {
+				title: input.title,
+				body: input.body,
+				head: input.head,
+				base,
+			},
+		});
+		const pull = (await response.json()) as {
+			number: number;
+			html_url: string;
+		};
+		return { repo: input.repo, number: pull.number, url: pull.html_url };
+	}
+
+	async dispatchWorkflow(input: {
+		repo: RepoName;
+		workflow: string;
+		inputs: Record<string, string>;
+	}): Promise<"dispatched" | "no_workflow"> {
+		const operation: Operation = (words) =>
+			words.dispatchWorkflow(input.workflow);
+		const path = `/repos/${repoPath(input.repo)}/actions/workflows/${input.workflow}/dispatches`;
+		// The name goes into the path, where `/` or `..` would reach another endpoint.
+		if (!WORKFLOW_FILE.test(input.workflow)) {
+			throw this.#error({
+				operation,
+				why: (words) => words.workflowNameInvalid,
+				status: null,
+				message: `POST ${path} → not sent: not a workflow file name`,
+			});
+		}
+		const ref = await this.#defaultBranch(input.repo);
+		const response = await this.#send(input.repo, {
+			operation,
+			method: "POST",
+			path,
+			body: { ref, inputs: input.inputs },
+			accept: [404],
+		});
+		return response.status === 404 ? "no_workflow" : "dispatched";
+	}
+
+	/** Returns the name of `repo`'s default branch, read from GitHub each time. */
+	async #defaultBranch(repo: RepoName): Promise<string> {
+		const operation: Operation = (words) => words.readRepo(repo);
+		const response = await this.#send(repo, {
+			operation,
+			method: "GET",
+			path: `/repos/${repoPath(repo)}`,
+		});
+		const answer = (await response.json()) as { default_branch?: string };
+		if (
+			typeof answer.default_branch !== "string" ||
+			answer.default_branch === ""
+		) {
+			throw this.#error({
+				operation,
+				why: (words) => words.unexpectedAnswer,
+				status: response.status,
+				message: `GET /repos/${repoPath(repo)} → no default_branch`,
+			});
+		}
+		return answer.default_branch;
+	}
+
+	/**
+	 * Returns `path` (a file's path in a repo) escaped segment by segment for the contents endpoint.
+	 *
+	 * @throws {GitHubError} Saying the `method` request was not sent, if `path` has an empty, `.` or `..` segment:
+	 *   fetch resolves `..` even when escaped, which would reach another endpoint.
+	 */
+	#filePath(
+		operation: Operation,
+		method: string,
+		repo: RepoName,
+		path: string,
+	): string {
+		const segments = path.split("/");
+		if (
+			segments.some(
+				(segment) => segment === "" || segment === "." || segment === "..",
+			)
+		) {
+			throw this.#error({
+				operation,
+				why: (words) => words.unsafePath,
+				status: null,
+				message: `${method} /repos/${repoPath(repo)}/contents/${path} → not sent: unsafe path`,
+			});
+		}
+		return segments.map(encodeURIComponent).join("/");
+	}
+
 	/**
 	 * Returns the numbers of the pull requests of `repo` that a queued or running `fix-request.yml` run is fixing,
 	 * read from the runs' names (`fix-request #<number>`, the caller workflow's `run-name`). A repo without the
@@ -1172,6 +1409,28 @@ interface MergedPullRequestsData {
 // Search takes ISO 8601 without milliseconds.
 function searchTime(at: number): string {
 	return new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** A file name directly in `.github/workflows`, the only place GitHub reads workflows from. */
+const WORKFLOW_FILE = /^[A-Za-z0-9_.-]+\.ya?ml$/;
+
+// atob and btoa work on strings of bytes, not on text.
+function utf8FromBase64(base64: string): string {
+	// GitHub wraps the contents endpoint's base64 at 60 characters.
+	const bytes = atob(base64.replace(/\s/g, ""));
+	return new TextDecoder().decode(
+		Uint8Array.from(bytes, (byte) => byte.charCodeAt(0)),
+	);
+}
+
+function base64FromUtf8(text: string): string {
+	const bytes = new TextEncoder().encode(text);
+	let binary = "";
+	// String.fromCharCode takes its bytes as arguments, which overflow the stack for a large file in one call.
+	for (let start = 0; start < bytes.length; start += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+	}
+	return btoa(binary);
 }
 
 /** The workflow omni-stove/.github's install.sh writes to fix a pull request on request (`workflow_dispatch`). */

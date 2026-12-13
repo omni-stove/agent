@@ -824,6 +824,74 @@ describe("request_events", () => {
 	});
 });
 
+describe("proposals", () => {
+	function insert(values: {
+		repo?: string;
+		issue?: number;
+		status?: string;
+		createdAt?: number;
+		decidedAt?: number | null;
+		decidedBy?: string | null;
+	}) {
+		const row = {
+			repo: "omni-stove/agent",
+			issue: 3,
+			status: "proposed",
+			createdAt: 0,
+			decidedAt: null,
+			decidedBy: null,
+			...values,
+		};
+		return run(
+			"INSERT INTO proposals (repo, issue_number, platform, channel_id, thread_id, status, created_at, decided_at, decided_by) VALUES (?, ?, 'slack', 'C1', 'slack:C1:1.0', ?, ?, ?, ?)",
+			row.repo,
+			row.issue,
+			row.status,
+			row.createdAt,
+			row.decidedAt,
+			row.decidedBy,
+		);
+	}
+
+	it("どの状態も持て、返事のない提案を repo ごとに数えられる", () => {
+		insert({ issue: 1 });
+		insert({ issue: 2, repo: "Omni-Stove/Agent" });
+		let issue = 3;
+		for (const status of ["adopted", "rejecting", "rejected"]) {
+			insert({ issue, status, decidedAt: 1, decidedBy: "octocat" });
+			issue += 1;
+		}
+		insert({ issue: 6, status: "expired", decidedAt: 1 });
+		insert({ issue: 7, repo: "omni-stove/shooter" });
+		expect(
+			all(
+				"SELECT COUNT(*) AS unanswered FROM proposals WHERE repo = ? AND status = 'proposed'",
+				"omni-stove/agent",
+			),
+		).toEqual([{ unanswered: 2 }]);
+	});
+
+	it("同じ Issue の提案は repo の綴りが違っても1件だけ", () => {
+		insert({});
+		expect(() => insert({ repo: "Omni-Stove/Agent" })).toThrow(/UNIQUE/);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["知らない状態", { status: "pending" }],
+		["owner/name でない repo", { repo: "omni-stove/agent/x" }],
+		["0 番の Issue", { issue: 0 }],
+		["決めた時刻のある未判断", { decidedAt: 1 }],
+		["決めた時刻の無い採用", { status: "adopted", decidedBy: "octocat" }],
+		["決めた人の無い不採用", { status: "rejected", decidedAt: 1 }],
+		[
+			"決めた人のいる期限切れ",
+			{ status: "expired", decidedAt: 1, decidedBy: "octocat" },
+		],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
 it("運用指標の表を足しても、既存の表の行は残る", () => {
 	const old = new DatabaseSync(":memory:");
 	const files = readdirSync(migrationsDir).sort();

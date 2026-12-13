@@ -135,6 +135,10 @@ export type GitHubCall = { method: keyof GitHubOperations; input: unknown };
  * `listOpenPullRequests` and `getOpenPullRequest` answer from `repoPulls` (keyed by `owner/name`, in GitHub's
  * order), and `getOpenPullRequest` with `null` for a PR not in it. `listMergedPullRequests` answers with the pull
  * requests of `repoMerged` (keyed by `owner/name`) merged within the window, earliest first.
+ * `readFile` answers from `files` (keyed `owner/name:path`, holding the text; the blob SHA is `blob:<path>`), and
+ * with `null` for a path not in it. `createBranch`, `commitFile` and `createPullRequest` only record the call and
+ * answer as if GitHub took it (PR numbers from 101). `dispatchWorkflow` answers `no_workflow` for a workflow in
+ * `missingWorkflows` (keyed `owner/name/file`), else `dispatched`.
  */
 export function fakeGitHubOperations() {
 	const calls: GitHubCall[] = [];
@@ -158,6 +162,9 @@ export function fakeGitHubOperations() {
 	>();
 	const repoPulls = new Map<string, OpenPullRequest[]>();
 	const repoMerged = new Map<string, MergedPullRequest[]>();
+	const files = new Map<string, string>();
+	const missingWorkflows = new Set<string>();
+	let openedPulls = 0;
 	const held = (ref: Pick<IssueRef, "repo" | "number">): HeldIssue => {
 		const issue = issues.get(`${ref.repo}#${ref.number}`);
 		if (issue === undefined) {
@@ -363,8 +370,41 @@ export function fakeGitHubOperations() {
 				.sort((a, b) => a.mergedAt - b.mergedAt);
 			return { pulls: all.slice(0, input.limit), totalCount: all.length };
 		},
+		async readFile(input) {
+			calls.push({ method: "readFile", input });
+			const content = files.get(`${input.repo}:${input.path}`);
+			return content === undefined
+				? null
+				: { path: input.path, content, sha: `blob:${input.path}` };
+		},
+		async createBranch(input) {
+			calls.push({ method: "createBranch", input });
+			return { base: "main", sha: "c0" };
+		},
+		async commitFile(input) {
+			calls.push({ method: "commitFile", input });
+			return { commitSha: "c1", blobSha: `blob:${input.path}:1` };
+		},
+		async createPullRequest(input) {
+			calls.push({ method: "createPullRequest", input });
+			openedPulls += 1;
+			const number = 100 + openedPulls;
+			return {
+				repo: input.repo,
+				number,
+				url: `https://github.com/${input.repo}/pull/${number}`,
+			};
+		},
+		async dispatchWorkflow(input) {
+			calls.push({ method: "dispatchWorkflow", input });
+			return missingWorkflows.has(`${input.repo}/${input.workflow}`)
+				? "no_workflow"
+				: "dispatched";
+		},
 	};
 	return {
+		files,
+		missingWorkflows,
 		github,
 		calls,
 		failComment,
