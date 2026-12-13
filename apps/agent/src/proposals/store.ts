@@ -40,6 +40,9 @@ export interface ProposalRecord {
 /** The answers a person gives a proposal with its card's buttons. */
 export type ProposalAnswer = "adopted" | "rejecting";
 
+/** The statuses a proposal can be rejected from with its reason: unanswered, or rejected and waiting for the reason. */
+export type RejectableStatus = "proposed" | "rejecting";
+
 /** The proposals posted to the channels, kept in D1's `proposals`. Get the Worker's with {@link proposalStoreFor}. */
 export interface ProposalStore {
 	/**
@@ -57,6 +60,30 @@ export interface ProposalStore {
 	find(repo: string, issueNumber: number): Promise<ProposalRecord | null>;
 	/** Returns how many of `repo`'s proposals (matched case-insensitively) are still `proposed`. */
 	unansweredCount(repo: string): Promise<number>;
+	/** Returns up to `limit` of `repo`'s proposals (matched case-insensitively), newest first, in any status. */
+	listForRepo(repo: string, limit: number): Promise<ProposalRecord[]>;
+	/**
+	 * Moves a proposal that is still at `from` to `rejected`, once the reason is recorded. One coming from
+	 * `rejecting` keeps who pressed 「不採用」 and when; one coming from `proposed` is decided by `decidedBy` now.
+	 *
+	 * @returns The proposal as it now is, or `null` (nothing changed) if it is not recorded or no longer at `from`,
+	 *   e.g. someone else answered it first.
+	 */
+	reject(input: {
+		repo: string;
+		issueNumber: number;
+		from: RejectableStatus;
+		decidedBy: string;
+	}): Promise<ProposalRecord | null>;
+	/**
+	 * Takes back a {@link reject} whose effect on GitHub failed: moves a `rejected` proposal back to `to`, the
+	 * status {@link reject} moved it from (dropping who decided it and when, for `proposed`).
+	 */
+	unreject(input: {
+		repo: string;
+		issueNumber: number;
+		to: RejectableStatus;
+	}): Promise<void>;
 	/**
 	 * Moves a `proposed` proposal to `status`, answered by `decidedBy` now.
 	 *
@@ -167,6 +194,59 @@ export class D1ProposalStore implements ProposalStore {
 			.bind(repo)
 			.first<number>("unanswered");
 		return count ?? 0;
+	}
+
+	async listForRepo(repo: string, limit: number): Promise<ProposalRecord[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${COLUMNS} FROM proposals WHERE repo = ?
+				ORDER BY created_at DESC, issue_number DESC LIMIT ?`,
+			)
+			.bind(repo, limit)
+			.all<ProposalRow>();
+		return results.map(recordOf);
+	}
+
+	async reject(input: {
+		repo: string;
+		issueNumber: number;
+		from: RejectableStatus;
+		decidedBy: string;
+	}): Promise<ProposalRecord | null> {
+		// The status is checked in the same statement, so that a button pressed meanwhile cannot be overwritten.
+		const row = await this.#db
+			.prepare(
+				`UPDATE proposals
+				SET status = 'rejected', decided_at = COALESCE(decided_at, ?), decided_by = COALESCE(decided_by, ?)
+				WHERE repo = ? AND issue_number = ? AND status = ?
+				RETURNING ${COLUMNS}`,
+			)
+			.bind(
+				this.#now(),
+				input.decidedBy,
+				input.repo,
+				input.issueNumber,
+				input.from,
+			)
+			.first<ProposalRow>();
+		return row === null ? null : recordOf(row);
+	}
+
+	async unreject(input: {
+		repo: string;
+		issueNumber: number;
+		to: RejectableStatus;
+	}): Promise<void> {
+		const set =
+			input.to === "proposed"
+				? "status = 'proposed', decided_at = NULL, decided_by = NULL"
+				: "status = 'rejecting'";
+		await this.#db
+			.prepare(
+				`UPDATE proposals SET ${set} WHERE repo = ? AND issue_number = ? AND status = 'rejected'`,
+			)
+			.bind(input.repo, input.issueNumber)
+			.run();
 	}
 
 	async answer(input: {
