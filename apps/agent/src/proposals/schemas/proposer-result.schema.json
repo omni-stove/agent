@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/proposer-result.schema.json",
+  "title": "ProposerResult",
+  "description": "proposer が1つのリポジトリについて返す改善提案。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "proposals"
+  ],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "description": "改善提案。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "body",
+          "files"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "何をするかを「〜する」で終わる形で書く。"
+          },
+          "body": {
+            "type": "string",
+            "description": "何を変えるか、なぜ変える価値があるか、コードのどの辺りかを書いた Markdown。"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "提案が触るファイルやディレクトリ (repo からの相対パス)。"
+          }
+        }
+      }
+    }
+  }
+}
