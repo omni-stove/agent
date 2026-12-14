@@ -169,7 +169,11 @@ export function channelBindingTool(deps: {
  *   channel is already bound to it.
  */
 async function requestBinding(
-	deps: { admins: AdminCheck; bindings: ChannelBindingStore; channel: ChatChannel },
+	deps: {
+		admins: AdminCheck;
+		bindings: ChannelBindingStore;
+		channel: ChatChannel;
+	},
 	input: { requester: ChatUser; repo: string },
 	locale: Locale,
 ): Promise<Outcome<{

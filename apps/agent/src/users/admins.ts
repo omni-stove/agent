@@ -282,7 +282,9 @@ async function slackAdmins(
 	const admins: string[] = [];
 	let cursor = "";
 	for (let page = 0; page < SLACK_USERS_PAGES; page++) {
-		const params = new URLSearchParams({ limit: String(SLACK_USERS_PAGE_SIZE) });
+		const params = new URLSearchParams({
+			limit: String(SLACK_USERS_PAGE_SIZE),
+		});
 		if (cursor !== "") {
 			params.set("cursor", cursor);
 		}
@@ -475,9 +477,7 @@ async function discordMembers(
 		}
 		const pageMembers = body
 			.map(objectOf)
-			.filter(
-				(member): member is Record<string, unknown> => member !== null,
-			);
+			.filter((member): member is Record<string, unknown> => member !== null);
 		members.push(...pageMembers);
 		const last = objectOf(pageMembers.at(-1)?.user)?.id;
 		if (body.length < DISCORD_MEMBERS_PAGE_SIZE || typeof last !== "string") {
