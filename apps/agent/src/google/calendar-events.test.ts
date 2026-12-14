@@ -5,7 +5,9 @@ import {
 	CALENDAR_EVENTS_SCOPE,
 	type CalendarEventPatch,
 	type EventResponse,
+	calendarEventIdFor,
 	GOOGLE_PRIMARY_EVENTS_URL,
+	GoogleCalendarEventChangedError,
 	GoogleCalendarEventNotFoundError,
 	GoogleCalendarEvents,
 	GoogleCalendarEventsError,
@@ -31,6 +33,7 @@ interface Call {
 	url: URL;
 	method: string;
 	authorization: string | null;
+	ifMatch: string | null;
 	body: unknown;
 }
 
@@ -49,6 +52,7 @@ function fakeCalendar(
 				url: new URL(String(input)),
 				method: init?.method ?? "GET",
 				authorization: new Headers(init?.headers).get("Authorization"),
+				ifMatch: new Headers(init?.headers).get("If-Match"),
 				body: JSON.parse(String(init?.body ?? "null")),
 			};
 			calls.push(call);
@@ -148,6 +152,64 @@ describe("GoogleCalendarEvents.addEvent", () => {
 		expect(`${calls[0]?.url.origin}${calls[0]?.url.pathname}`).toBe(
 			"https://www.googleapis.com/calendar/v3/calendars/team%40group.calendar.google.com/events",
 		);
+	});
+
+	it("id を渡せば、その id で予定を作る", async () => {
+		const id = await calendarEventIdFor("calendar-change:slack:U0ALICE:1:0");
+		const { events, calls } = fakeCalendar(() => ({ ...inserted, id }));
+		await expect(events.addEvent(alice, { ...EVENT, id })).resolves.toEqual({
+			id,
+			htmlLink: inserted.htmlLink,
+		});
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.body).toMatchObject({ id });
+	});
+
+	it("その id の予定が既にあれば (409)、作り直さずにその予定を読んで返す", async () => {
+		const { events, calls } = fakeCalendar((call) =>
+			call.method === "POST"
+				? Response.json({ error: { code: 409 } }, { status: 409 })
+				: { ...alone, hangoutLink: "https://meet.google.com/abc-defg-hij" },
+		);
+		await expect(
+			events.addEvent(alice, { ...EVENT, id: "evt0123", meet: true }),
+		).resolves.toEqual({
+			id: "evt0123",
+			htmlLink: inserted.htmlLink,
+			meetUrl: "https://meet.google.com/abc-defg-hij",
+		});
+		expect(calls.map((call) => call.method)).toEqual(["POST", "GET"]);
+		expect(calls[1]?.url.pathname).toBe(
+			"/calendar/v3/calendars/primary/events/evt0123",
+		);
+	});
+
+	it("409 の予定がもう取り消されていれば GoogleCalendarEventsError", async () => {
+		const { events } = fakeCalendar((call) =>
+			call.method === "POST"
+				? Response.json({ error: { code: 409 } }, { status: 409 })
+				: { ...alone, status: "cancelled" },
+		);
+		await expect(
+			events.addEvent(alice, { ...EVENT, id: "evt0123" }),
+		).rejects.toBeInstanceOf(GoogleCalendarEventsError);
+	});
+
+	it("id を渡さなければ 409 は GoogleCalendarEventsError で、読みにいかない", async () => {
+		const { events, calls } = fakeCalendar(() =>
+			Response.json({ error: { code: 409 } }, { status: 409 }),
+		);
+		await expect(events.addEvent(alice, EVENT)).rejects.toBeInstanceOf(
+			GoogleCalendarEventsError,
+		);
+		expect(calls).toHaveLength(1);
+	});
+
+	it("calendarEventIdFor は同じ鍵に同じ、違う鍵に違う、Calendar の id に使える文字だけの id を返す", async () => {
+		const first = await calendarEventIdFor("meeting:a:1");
+		expect(first).toMatch(/^[0-9a-v]{5,1024}$/);
+		await expect(calendarEventIdFor("meeting:a:1")).resolves.toBe(first);
+		await expect(calendarEventIdFor("meeting:a:2")).resolves.not.toBe(first);
 	});
 
 	it("空のカレンダーは RangeError で、Google を呼ばない", async () => {
@@ -474,6 +536,7 @@ describe("GoogleCalendarEvents.getEvent", () => {
 			organizer: { email: "alice@example.com" },
 			attendees: [],
 			selfResponse: null,
+			etag: alone.etag,
 		});
 		expect(calls).toHaveLength(1);
 		expect(calls[0].method).toBe("GET");
@@ -706,6 +769,40 @@ describe("GoogleCalendarEvents.updateEvent", () => {
 			).rejects.toBeInstanceOf(GoogleCalendarEventsError);
 		},
 	);
+
+	it("ifMatch が今の版と同じなら、If-Match を付けて patch する", async () => {
+		const { events, calls } = fakeEvent(alone);
+		await expect(
+			events.updateEvent(alice, "evt0123", { title: "x" }, "primary", {
+				ifMatch: alone.etag,
+			}),
+		).resolves.toMatchObject({ title: "x" });
+		expect(calls.map((call) => [call.method, call.ifMatch])).toEqual([
+			["GET", null],
+			["PATCH", alone.etag],
+		]);
+	});
+
+	it("ifMatch のあとに予定が変わっていれば GoogleCalendarEventChangedError で、patch しない", async () => {
+		const { events, calls } = fakeEvent({ ...withGuests, etag: '"later"' });
+		await expect(
+			events.updateEvent(alice, "evt0123", { title: "x" }, "primary", {
+				ifMatch: alone.etag,
+			}),
+		).rejects.toBeInstanceOf(GoogleCalendarEventChangedError);
+		expect(calls.map((call) => call.method)).toEqual(["GET"]);
+	});
+
+	it("読んだあとに変わって Google が 412 と答えれば GoogleCalendarEventChangedError", async () => {
+		const { events } = fakeEvent(alone, () =>
+			Response.json({ error: { code: 412 } }, { status: 412 }),
+		);
+		await expect(
+			events.updateEvent(alice, "evt0123", { title: "x" }, "primary", {
+				ifMatch: alone.etag,
+			}),
+		).rejects.toBeInstanceOf(GoogleCalendarEventChangedError);
+	});
 });
 
 describe("GoogleCalendarEvents.respondToEvent", () => {
@@ -929,6 +1026,34 @@ describe("GoogleCalendarEvents.deleteEvent", () => {
 			);
 		},
 	);
+
+	it("ifMatch が今の版と同じなら、If-Match を付けて消す", async () => {
+		const { events, calls } = fakeEvent(alone);
+		await expect(
+			events.deleteEvent(alice, "evt0123", "primary", { ifMatch: alone.etag }),
+		).resolves.toBe(true);
+		expect(calls.map((call) => [call.method, call.ifMatch])).toEqual([
+			["GET", null],
+			["DELETE", alone.etag],
+		]);
+	});
+
+	it("ifMatch のあとにゲストが足されていれば GoogleCalendarEventChangedError で、消さない", async () => {
+		const { events, calls } = fakeEvent({ ...withGuests, etag: '"later"' });
+		await expect(
+			events.deleteEvent(alice, "evt0123", "primary", { ifMatch: alone.etag }),
+		).rejects.toBeInstanceOf(GoogleCalendarEventChangedError);
+		expect(calls.map((call) => call.method)).toEqual(["GET"]);
+	});
+
+	it("読んだあとに変わって Google が 412 と答えれば GoogleCalendarEventChangedError", async () => {
+		const { events } = fakeEvent(alone, () =>
+			Response.json({ error: { code: 412 } }, { status: 412 }),
+		);
+		await expect(
+			events.deleteEvent(alice, "evt0123", "primary", { ifMatch: alone.etag }),
+		).rejects.toBeInstanceOf(GoogleCalendarEventChangedError);
+	});
 });
 
 describe("googleCalendarEventsFor", () => {
