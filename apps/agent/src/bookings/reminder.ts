@@ -1,8 +1,9 @@
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
-import { formatStartsAt } from "./card";
+import type { ThreadPost } from "../types";
+import { bookingUpdatePosts, formatStartsAt } from "./card";
 import { bookingWords } from "./messages";
-import type { BookingStore } from "./store";
+import type { BookingRecord, BookingStore } from "./store";
 
 /** The `kind` of the notice that reminds the requester of a booked booking the day before. */
 export const BOOKING_REMINDER_KIND = "booking_reminder";
@@ -17,13 +18,25 @@ export type BookingReminderNotice = {
 	bookingId: string;
 };
 
+/** The `kind` of the notice that has a booking left `confirming` or `cancelling` matched to errand's state. */
+export const BOOKING_CHECK_KIND = "booking_check";
+
 /**
- * Schedules `payload` to be handed to {@link handleBookingReminder} at `at`; the thread's `scheduleNotice` satisfies
- * it.
+ * The notice `BookingDesk` schedules when a booking is claimed for errand, and {@link handleBookingCheck} receives.
+ * A type for the same reason as {@link BookingReminderNotice}.
+ */
+export type BookingCheckNotice = {
+	kind: typeof BOOKING_CHECK_KIND;
+	bookingId: string;
+};
+
+/**
+ * Schedules `payload` to be handed to {@link handleBookingReminder} or {@link handleBookingCheck} at `at`; the
+ * thread's `scheduleNotice` satisfies it.
  */
 export type BookingNoticeScheduler = (
 	at: Date,
-	payload: BookingReminderNotice,
+	payload: BookingReminderNotice | BookingCheckNotice,
 ) => Promise<unknown>;
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -102,12 +115,49 @@ export async function handleBookingReminder(
 	);
 }
 
+/** Where {@link handleBookingCheck} posts; the thread's `NoticePoster` satisfies it. */
+export interface BookingCheckPoster {
+	/** Posts to the thread, redrawing the card a `booking` post's booking already has. */
+	posts(posts: ThreadPost[]): Promise<void>;
+}
+
+/**
+ * Handles a {@link BookingCheckNotice} whose schedule woke up: has `reconcile` (`BookingDesk.reconcile`) match the
+ * booking to errand's state, and when that moved it, redraws its card and, once booked, posts the booked report.
+ * A booking settled since gets nothing, and a payload that is not a check is logged and dropped. Register it for
+ * {@link BOOKING_CHECK_KIND} with the thread's `handleNotices`.
+ *
+ * @param locale The thread's language, which the card and the report are in.
+ * @throws What `reconcile` and posting throw.
+ */
+export async function handleBookingCheck(
+	reconcile: (bookingId: string) => Promise<BookingRecord | null>,
+	locale: LocaleSource,
+	payload: unknown,
+	post: BookingCheckPoster,
+): Promise<void> {
+	const bookingId = noticeBookingId(BOOKING_CHECK_KIND, payload);
+	if (bookingId === null) {
+		console.warn(`booking check dropped: ${JSON.stringify(payload)}`);
+		return;
+	}
+	const booking = await reconcile(bookingId);
+	if (booking === null) {
+		return;
+	}
+	await post.posts(bookingUpdatePosts(booking, locale()));
+}
+
 function reminderBookingId(payload: unknown): string | null {
+	return noticeBookingId(BOOKING_REMINDER_KIND, payload);
+}
+
+function noticeBookingId(wanted: string, payload: unknown): string | null {
 	if (typeof payload !== "object" || payload === null) {
 		return null;
 	}
 	const { kind, bookingId } = payload as Record<string, unknown>;
-	return kind === BOOKING_REMINDER_KIND &&
+	return kind === wanted &&
 		typeof bookingId === "string" &&
 		bookingId !== ""
 		? bookingId

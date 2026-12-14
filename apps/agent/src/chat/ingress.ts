@@ -585,6 +585,16 @@ export class ChatIngress {
 	}
 
 	/**
+	 * Posts `posts` to the thread `threadId` outside of a chat event, as a turn's posts are: a booking's card that
+	 * the thread already has is redrawn rather than posted again.
+	 *
+	 * @throws If the thread or the chat platform fails.
+	 */
+	async publish(threadId: string, posts: readonly ThreadPost[]): Promise<void> {
+		await this.#publish(threadId, await this.#threads(threadId), posts);
+	}
+
+	/**
 	 * Posts `card`, or Markdown, at the top level of `channel`, outside of any thread, such as the daily list of
 	 * open pull requests. Pressing a button on it is handled in the thread of that post.
 	 *

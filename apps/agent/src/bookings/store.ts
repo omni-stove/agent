@@ -390,6 +390,53 @@ export class BookingStore {
 		return toBooking(row);
 	}
 
+	/**
+	 * Returns the thread's bookings whose outcome on errand may have been lost, the oldest first: those left
+	 * `confirming` or `cancelling` for `ageMs` or more, and those `failed` with one of `lostReasons`.
+	 *
+	 * @param bookingId When given, only that booking is looked at.
+	 */
+	unsettled(
+		ageMs: number,
+		lostReasons: readonly string[],
+		bookingId?: string,
+	): BookingRecord[] {
+		const lost =
+			lostReasons.length === 0
+				? "0"
+				: `(status = 'failed' AND reason IN (${lostReasons.map(() => "?").join(", ")}))`;
+		return this.#run(
+			`SELECT * FROM bookings
+			WHERE ((status IN ('confirming', 'cancelling') AND updated_at <= ?) OR ${lost})
+				AND (? IS NULL OR booking_id = ?)
+			ORDER BY created_at, booking_id`,
+			this.#now() - ageMs,
+			...lostReasons,
+			bookingId ?? null,
+			bookingId ?? null,
+		).map(toBooking);
+	}
+
+	/**
+	 * Claims a booking {@link unsettled} returned, before it is moved to where errand says it stands: a `failed`
+	 * booking becomes `confirming` again, and a `confirming` or `cancelling` one keeps its status. Either is
+	 * stamped anew, so that it is no longer unsettled.
+	 *
+	 * @returns The claimed booking, or `null` if it changed since `booking` was read (another call claimed it).
+	 */
+	reclaim(booking: BookingRecord): BookingRecord | null {
+		const [row] = this.#run(
+			`UPDATE bookings SET status = CASE status WHEN 'failed' THEN 'confirming' ELSE status END, updated_at = ?
+			WHERE booking_id = ? AND status = ? AND updated_at = ?
+			RETURNING *`,
+			this.#now(),
+			booking.bookingId,
+			booking.status,
+			booking.updatedAt,
+		);
+		return row === undefined ? null : toBooking(row);
+	}
+
 	/** Returns the thread's bookings whose status is one of `statuses`, the newest first. */
 	inStatus(statuses: readonly BookingStatus[]): BookingRecord[] {
 		if (statuses.length === 0) {

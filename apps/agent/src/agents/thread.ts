@@ -267,6 +267,9 @@ export class ThreadAgent extends Agent<Env> {
 			channel: async (channel, markdown) => {
 				await (await ingress()).postToChannel(channel, markdown);
 			},
+			posts: async (posts) => {
+				await (await ingress()).publishToThread(this.name, posts);
+			},
 		});
 	}
 

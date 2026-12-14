@@ -1,7 +1,8 @@
 import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
-import type { BookingDeskDeps } from "../bookings/desk";
+import { bookingUpdatePosts } from "../bookings/card";
+import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import type { CalendarChangeDesk } from "../calendar-changes/desk";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
@@ -1106,6 +1107,15 @@ export class Conversation {
 				registry.register(unavailableTool(name, reason));
 			}
 		}
+		// Matched before they are listed, so that the model is not shown a booking errand finished long ago as still
+		// being confirmed.
+		const reconciled: BookingRecord[] =
+			bookingDeps !== undefined
+				? await new BookingDesk({
+						...bookingDeps,
+						locale: () => locale,
+					}).reconcileAll()
+				: [];
 		const bookings: BookingRecord[] =
 			bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
@@ -1178,7 +1188,9 @@ export class Conversation {
 		>();
 		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
-		const threadPosts: ThreadPost[] = [];
+		const threadPosts: ThreadPost[] = reconciled.flatMap((booking) =>
+			bookingUpdatePosts(booking, locale),
+		);
 		const done = (text: string | null): ConversationReply => ({
 			text,
 			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),

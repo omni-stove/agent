@@ -150,6 +150,7 @@ function setup(
 		channel: async (to, markdown) => {
 			posted.push({ to: to.channelId, markdown });
 		},
+		posts: async () => {},
 	};
 	const handler = handleNotice({
 		store,
@@ -419,6 +420,7 @@ describe("handleNotice", () => {
 				store.cancel(notice.id);
 			},
 			channel: async () => {},
+			posts: async () => {},
 		});
 
 		expect(scheduleNotice).not.toHaveBeenCalled();
@@ -501,6 +503,7 @@ describe("handleNotice", () => {
 					throw new Error("chat is down");
 				},
 				channel: async () => {},
+				posts: async () => {},
 			}),
 		).rejects.toThrow("chat is down");
 
