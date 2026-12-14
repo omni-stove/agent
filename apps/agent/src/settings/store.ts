@@ -1,7 +1,7 @@
 import type { ChatChannel } from "../channels/resolver";
 import { PLATFORMS, parsePlatform } from "../chat/platforms";
 import { isToolGroup, type ToolGroup } from "../conversation/tool-groups";
-import type { Platform } from "../types";
+import type { ChannelBinding, Platform } from "../types";
 
 /** Who may use the agent and who is a root admin besides the platform's own admins. */
 export interface AccessSettings {
@@ -287,6 +287,39 @@ export function disabledGroupsFor(
 		...(deployment.everywhere ?? []),
 		...(platform === null ? [] : (deployment[platform] ?? [])),
 	]);
+}
+
+/**
+ * Returns the channels of `bindings` that have not turned `group` off (the channel's own setting, or else the
+ * deployment's for the channel's platform), in the order given. A feature that posts to a repo's channels on its own
+ * (the proposals, the release demos) posts only to these, which is how a channel opts out of it.
+ *
+ * @throws If the settings cannot be read.
+ */
+export async function channelsWithGroupOn(
+	settings: Pick<SettingsStore, "disabledTools" | "channelDisabledTools">,
+	bindings: readonly ChannelBinding[],
+	group: ToolGroup,
+): Promise<ChannelBinding[]> {
+	if (bindings.length === 0) {
+		return [];
+	}
+	const deployment = await settings.disabledTools();
+	const on: ChannelBinding[] = [];
+	for (const binding of bindings) {
+		const off = disabledGroupsFor(
+			deployment,
+			await settings.channelDisabledTools({
+				platform: binding.platform,
+				channelId: binding.channelId,
+			}),
+			binding.platform,
+		);
+		if (!off.has(group)) {
+			on.push(binding);
+		}
+	}
+	return on;
 }
 
 /** The scopes of {@link DisabledToolSettings}, in the order they are shown. */

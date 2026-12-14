@@ -1,0 +1,124 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://github.com/omni-stove/.github/schemas/release-demo-script.schema.json",
+	"title": "ReleaseDemoScript",
+	"description": "リリースのデモ動画の台本。利用者向けの変更を見せるシーンを、見せる順に並べたもの。",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["headline", "scenes"],
+	"properties": {
+		"headline": {
+			"type": "string",
+			"description": "このリリースで利用者にとって何が変わるかを一文で書く。動画の最初のカードに出る。scenes が空なら空文字。"
+		},
+		"scenes": {
+			"type": "array",
+			"description": "利用者向けの変更を見せるシーン。利用者向けの変更が無ければ空にする。",
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"required": [
+					"kind",
+					"title",
+					"caption",
+					"prs",
+					"surface",
+					"path",
+					"steps",
+					"highlight",
+					"points",
+					"diagram"
+				],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"enum": ["ui", "card"],
+						"description": "ui は surface の画面を操作して撮る。card は文字と図のカードで見せる。画面で見せられない効果は card にする。"
+					},
+					"title": {
+						"type": "string",
+						"description": "シーンの見出し。利用者の言葉で短く書く。"
+					},
+					"caption": {
+						"type": "string",
+						"description": "シーンの間ずっと出す字幕。何ができるようになったかを一文で書く。"
+					},
+					"prs": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "このシーンの元になった PR。owner/name#number の形。"
+					},
+					"surface": {
+						"type": "string",
+						"description": "ui のとき、撮影する surface の repo (owner/name)。card なら空文字。"
+					},
+					"path": {
+						"type": "string",
+						"description": "ui のとき、撮影を始める画面のパス (/ で始まり、surface の URL からの相対)。card なら空文字。"
+					},
+					"steps": {
+						"type": "array",
+						"maxItems": 10,
+						"description": "ui のとき、path を開いてから順に行う操作。card なら空。",
+						"items": {
+							"type": "object",
+							"additionalProperties": false,
+							"required": ["action", "selector", "value", "caption"],
+							"properties": {
+								"action": {
+									"type": "string",
+									"enum": [
+										"click",
+										"fill",
+										"press",
+										"hover",
+										"select",
+										"scroll",
+										"wait",
+										"goto"
+									],
+									"description": "click / hover / scroll は selector の要素に。fill は selector に value を入力する。select は selector の select で value の option を選ぶ。press は value のキー (Enter など) を押す。wait は value ミリ秒 (5000 まで) 待つ。goto は value のパス (/ で始まる) を開く。"
+								},
+								"selector": {
+									"type": "string",
+									"description": "操作する要素の Playwright のセレクター。コードから確かめたものを書く (text=、role=、data-testid など)。使わない操作では空文字。"
+								},
+								"value": {
+									"type": "string",
+									"description": "fill の文字、select の option、press のキー、wait のミリ秒、goto のパス。使わない操作では空文字。"
+								},
+								"caption": {
+									"type": "string",
+									"description": "この操作の間に出す字幕。空文字ならシーンの caption を出す。"
+								}
+							}
+						}
+					},
+					"highlight": {
+						"type": "string",
+						"description": "ui のとき、操作のあとで枠で囲む要素のセレクター。囲まないなら空文字。"
+					},
+					"points": {
+						"type": "array",
+						"minItems": 1,
+						"maxItems": 4,
+						"items": {
+							"type": "string"
+						},
+						"description": "カードに出す要点。card ではこれを見せ、ui では撮影に失敗したときにこれを見せる。"
+					},
+					"diagram": {
+						"type": "array",
+						"maxItems": 5,
+						"items": {
+							"type": "string"
+						},
+						"description": "カードに矢印でつないで出す流れ (例: 注文する → 在庫が減る → 通知が届く)。図が要らなければ空。"
+					}
+				}
+			}
+		}
+	}
+}

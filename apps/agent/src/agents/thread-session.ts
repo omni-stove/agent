@@ -169,6 +169,10 @@ import {
 } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
+	type ReleaseDemoStore,
+	releaseDemoStoreFor,
+} from "../release-demos/store";
+import {
 	type ReminderCard,
 	type ReminderOutcome,
 	Reminders,
@@ -298,6 +302,8 @@ export interface ThreadSessionDeps {
 	previewLogins?: PreviewLoginStore;
 	/** The improvement proposals posted to the channels, for `proposal`; defaults to D1's (`proposalStoreFor`). */
 	proposals?: ProposalStore;
+	/** The drafts of the release demo videos, for `release_demo`; defaults to D1's (`releaseDemoStoreFor`). */
+	releaseDemos?: ReleaseDemoStore;
 	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
@@ -611,6 +617,8 @@ export class ThreadSession {
 			settings: this.#settings(),
 			github: this.#gitHub(),
 			proposals: this.#deps.proposals ?? proposalStoreFor(this.#deps.env),
+			releaseDemos:
+				this.#deps.releaseDemos ?? releaseDemoStoreFor(this.#deps.env),
 			designDecisions: (repo) =>
 				new DesignDecisions({
 					github: this.#gitHub(),

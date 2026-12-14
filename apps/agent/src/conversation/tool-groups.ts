@@ -39,6 +39,8 @@ export const TOOL_GROUPS = {
 	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
 	// which is how a channel opts out of them without a setting of its own.
 	proposals: ["proposal"],
+	// Turning it off in every channel bound to a repo also keeps the cards of its release demos from being posted.
+	release_demos: ["release_demo"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */
