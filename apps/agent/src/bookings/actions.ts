@@ -78,7 +78,7 @@ export async function handleBookingAction(
 		await tell(closedNotice(outcome.booking.status, locale));
 		return true;
 	}
-	if (outcome.booking.status === "booked") {
+	if (outcome.booking.status === "booked" && outcome.restored !== true) {
 		await event.thread.post(bookedReport(outcome.booking, locale));
 	}
 	if (outcome.notice !== null) {

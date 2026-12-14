@@ -131,7 +131,9 @@ export interface BookingCheckPoster {
  * @throws What `reconcile` and posting throw.
  */
 export async function handleBookingCheck(
-	reconcile: (bookingId: string) => Promise<BookingRecord | null>,
+	reconcile: (
+		bookingId: string,
+	) => Promise<(BookingRecord & { restored?: true }) | null>,
 	locale: LocaleSource,
 	payload: unknown,
 	post: BookingCheckPoster,

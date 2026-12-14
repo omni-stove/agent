@@ -1133,7 +1133,7 @@ export class Conversation {
 		}
 		// Matched before they are listed, so that the model is not shown a booking errand finished long ago as still
 		// being confirmed.
-		const reconciled: BookingRecord[] =
+		const reconciled: (BookingRecord & { restored?: true })[] =
 			bookingDeps !== undefined
 				? await new BookingDesk({
 						...bookingDeps,

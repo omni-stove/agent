@@ -232,10 +232,10 @@ export function bookedReport(booking: BookingRecord, locale: Locale): string {
  * @param locale The thread's language.
  */
 export function bookingUpdatePosts(
-	booking: BookingRecord,
+	booking: BookingRecord & { restored?: true },
 	locale: Locale,
 ): ThreadPost[] {
-	return booking.status === "booked"
+	return booking.status === "booked" && booking.restored !== true
 		? [
 				{ kind: "booking", booking },
 				{ kind: "markdown", text: bookedReport(booking, locale) },

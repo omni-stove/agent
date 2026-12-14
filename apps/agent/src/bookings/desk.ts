@@ -42,7 +42,16 @@ import type {
 export type BookingOutcome =
 	| { kind: "rejected"; reason: string }
 	| { kind: "closed"; booking: BookingRecord }
-	| { kind: "updated"; booking: BookingRecord; notice: string | null };
+	| {
+			kind: "updated";
+			booking: BookingRecord;
+			notice: string | null;
+			/** Set when a cancellation that stopped midway was undone: the booking is booked again, not newly booked. */
+			restored?: true;
+	  };
+
+/** A booking {@link BookingDesk.reconcile} changed; `restored` is set when it is booked again after an unfinished cancellation. */
+export type ReconciledBooking = BookingRecord & { restored?: true };
 
 /** The part of errand's RPC that {@link BookingDesk} calls. The Service Binding satisfies it. */
 export type BookingErrand = Pick<
@@ -564,9 +573,14 @@ export class BookingDesk {
 	 * @returns The booking that now holds the card, to redraw it with; `null` when nothing was changed.
 	 * @throws Only for a fault of the thread's storage.
 	 */
-	async reconcile(bookingId: string): Promise<BookingRecord | null> {
+	async reconcile(bookingId: string): Promise<ReconciledBooking | null> {
 		const outcome = await this.#reconcile(bookingId);
-		return outcome?.kind === "updated" ? outcome.booking : null;
+		if (outcome?.kind !== "updated") {
+			return null;
+		}
+		return outcome.restored === true
+			? { ...outcome.booking, restored: true }
+			: outcome.booking;
 	}
 
 	/**
@@ -576,8 +590,8 @@ export class BookingDesk {
 	 * @returns The bookings that now hold the cards of those changed, to redraw them with.
 	 * @throws Only for a fault of the thread's storage.
 	 */
-	async reconcileAll(): Promise<BookingRecord[]> {
-		const changed: BookingRecord[] = [];
+	async reconcileAll(): Promise<ReconciledBooking[]> {
+		const changed: ReconciledBooking[] = [];
 		for (const booking of this.#store.unsettled(
 			BOOKING_UNSETTLED_MS,
 			LOST_REASONS,
@@ -649,7 +663,12 @@ export class BookingDesk {
 			return updated(cancelled);
 		}
 		if (wasBooked(booking)) {
-			return updated(this.#store.restoreBooked(id));
+			return {
+				kind: "updated",
+				booking: this.#store.restoreBooked(id),
+				notice: null,
+				restored: true,
+			};
 		}
 		if (known?.status === "booked") {
 			return this.#booked(booking, known, null);
