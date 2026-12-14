@@ -11,6 +11,8 @@ import type { Env, Platform } from "../types";
 import { type MembershipCache, membershipFor } from "./membership";
 
 const GUILD = "1200000000000000000";
+const TEAM = "T0HOME";
+const slackTeam = async () => TEAM;
 
 function location(platform: Platform): ThreadLocation {
 	return { channel: { platform, channelId: "C1" }, url: "https://example.com" };
@@ -34,6 +36,7 @@ function setup(
 	);
 	const check = membershipFor(env, {
 		access: async () => ({ ...DEFAULT_ACCESS, ...access }),
+		slackTeam,
 		fetch: fetcher as unknown as typeof fetch,
 		now: () => time,
 		cache,
@@ -56,7 +59,7 @@ afterEach(() => {
 describe("membershipFor", () => {
 	describe("Slack", () => {
 		const slackUser = (user: Record<string, unknown>) => () =>
-			json({ ok: true, user: { id: "U1", ...user } });
+			json({ ok: true, user: { id: "U1", team_id: TEAM, ...user } });
 
 		it("通常のメンバーは使える。users.info を bot トークンで呼ぶ", async () => {
 			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser({}));
@@ -77,6 +80,60 @@ describe("membershipFor", () => {
 				},
 			);
 			expect(await t.may("slack", "U1")).toBe(false);
+		});
+
+		it.each([
+			["別の workspace の人", { team_id: "T0OTHER" }],
+			["Slack が is_stranger とする人", { is_stranger: true }],
+			[
+				"別の組織の Enterprise Grid の人",
+				{
+					team_id: "T0OTHER",
+					enterprise_user: { enterprise_id: "E0OTHER", teams: ["T0OTHER"] },
+				},
+			],
+			["team_id の無い人", { team_id: undefined }],
+		])(
+			"%s（Slack Connect の社外の人）は、ゲストを許していても使えない",
+			async (_, flags) => {
+				const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags), {
+					slackAllowGuests: true,
+				});
+				expect(await t.may("slack", "U1")).toBe(false);
+			},
+		);
+
+		it("Enterprise Grid で、bot の workspace に入っている同じ組織の人は使える", async () => {
+			const t = setup(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				slackUser({
+					team_id: "T0SIBLING",
+					enterprise_user: {
+						enterprise_id: "E0HOME",
+						teams: ["T0SIBLING", TEAM],
+					},
+				}),
+			);
+			expect(await t.may("slack", "U1")).toBe(true);
+		});
+
+		it("bot の workspace が分からなければ使えず、ログに残して次で聞き直す", async () => {
+			const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+			const check = membershipFor(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				{
+					access: async () => DEFAULT_ACCESS,
+					slackTeam: async () => {
+						throw new Error("auth.test failed");
+					},
+					fetch: (async () => slackUser({})()) as unknown as typeof fetch,
+					cache: new Map(),
+				},
+			);
+			expect(
+				await check({ platform: "slack", userId: "U1" }, location("slack")),
+			).toBe(false);
+			expect(errors).toHaveBeenCalled();
 		});
 
 		it.each([
@@ -103,6 +160,7 @@ describe("membershipFor", () => {
 					access: async () => {
 						throw new Error("not to be read");
 					},
+					slackTeam,
 					fetch: (async () => slackUser({})()) as unknown as typeof fetch,
 					cache: new Map(),
 				},
@@ -120,6 +178,7 @@ describe("membershipFor", () => {
 					access: async () => {
 						throw new Error("D1 is down");
 					},
+					slackTeam,
 					fetch: (async () =>
 						slackUser({ is_restricted: true })()) as unknown as typeof fetch,
 					cache: new Map(),
@@ -243,7 +302,7 @@ describe("membershipFor", () => {
 	describe("キャッシュ", () => {
 		it("同じ人の答えは 5 分のあいだ API を呼ばずに返し、過ぎたら聞き直す", async () => {
 			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, () =>
-				json({ ok: true, user: { id: "U1" } }),
+				json({ ok: true, user: { id: "U1", team_id: TEAM } }),
 			);
 			expect(await t.may("slack", "U1")).toBe(true);
 			t.advance(5 * 60 * 1000 - 1);
@@ -275,7 +334,7 @@ describe("membershipFor", () => {
 
 		it("同時に来た同じ人の確認では API を一度だけ呼ぶ", async () => {
 			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, () =>
-				json({ ok: true, user: { id: "U1" } }),
+				json({ ok: true, user: { id: "U1", team_id: TEAM } }),
 			);
 			expect(
 				await Promise.all([t.may("slack", "U1"), t.may("slack", "U1")]),
@@ -344,6 +403,7 @@ describe("ChatIngress につないだとき", () => {
 			},
 			membership: membershipFor(env, {
 				access: async () => ({ ...DEFAULT_ACCESS, ...access }),
+				slackTeam,
 				fetch: (async (input: RequestInfo | URL) =>
 					answer(new URL(String(input)))) as unknown as typeof fetch,
 				cache: new Map(),
@@ -386,7 +446,7 @@ describe("ChatIngress につないだとき", () => {
 	describe("Slack", () => {
 		const threadId = "slack:C0DEV:1700000000.000100";
 		const slack = (user: Record<string, unknown>) => () =>
-			json({ ok: true, user: { id: "U1", ...user } });
+			json({ ok: true, user: { id: "U1", team_id: TEAM, ...user } });
 
 		it("通常のメンバーのメンションには返事をする", async () => {
 			const t = connected({ SLACK_BOT_TOKEN: "xoxb-1" }, threadId, slack({}));
@@ -408,6 +468,21 @@ describe("ChatIngress につないだとき", () => {
 			expect(t.posted).toEqual([]);
 			expect(t.reactions).toEqual([]);
 			expect(t.subscribed()).toBe(false);
+			expect(info).toHaveBeenCalledWith(expect.stringContaining("U1"));
+		});
+
+		it("Slack Connect の社外の人のメンションには、何も返さずログに残す", async () => {
+			const info = vi.spyOn(console, "info").mockImplementation(() => {});
+			const t = connected(
+				{ SLACK_BOT_TOKEN: "xoxb-1" },
+				threadId,
+				slack({ team_id: "T0OTHER", is_stranger: true }),
+				{ slackAllowGuests: true },
+			);
+			await t.mention("U1", "<@U0AGENT> 直して");
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([]);
+			expect(t.reactions).toEqual([]);
 			expect(info).toHaveBeenCalledWith(expect.stringContaining("U1"));
 		});
 

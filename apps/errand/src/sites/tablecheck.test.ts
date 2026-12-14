@@ -48,6 +48,8 @@ class FakeTab {
 	clicks: string[] = [];
 	selected = new Map<string, string>();
 	dialogAccepted = false;
+	/** Makes waiting for the page to settle time out, as a page that keeps loading does. */
+	loadTimesOut = false;
 	#dialog: ((dialog: FakeDialog) => void) | null = null;
 
 	/** Replaces the page with a copy of `elements`, so that what the adapter types stays on this page. */
@@ -69,7 +71,11 @@ class FakeTab {
 		return this.currentUrl;
 	}
 
-	async waitForLoadState() {}
+	async waitForLoadState() {
+		if (this.loadTimesOut) {
+			throw new Error("Timeout 30000ms exceeded.");
+		}
+	}
 
 	async screenshot() {
 		return PNG;
@@ -726,12 +732,56 @@ describe("submit", () => {
 		expect(tab.clicks).not.toContain(confirm.submit);
 	});
 
-	it("fails as a changed page when nothing it knows follows", async () => {
+	it("books when the completion page also offers to make an account or shows a card form", async () => {
+		tab.onClick.set(confirm.submit, () =>
+			tab.show({
+				...DONE_PAGE,
+				[blockers.login]: [{}],
+				[blockers.payment]: [{}],
+			}),
+		);
+
+		const result = await adapter.submit(tab.asPage());
+
+		expect(result).toMatchObject({
+			kind: "booked",
+			confirmationNumber: "AB12-3456",
+		});
+	});
+
+	it("is unsure, not handing off, when nothing it knows follows", async () => {
 		tab.onClick.set(confirm.submit, () => tab.show({}));
 
-		await expect(adapter.submit(tab.asPage())).rejects.toThrow(
-			new SiteChangedError("submit", "numberOrCodeField"),
+		const result = await adapter.submit(tab.asPage());
+
+		expect(result).toEqual({ kind: "unsure", screenshot: PNG });
+	});
+
+	it("is unsure, not handing off, when only a password field or a card form follows", async () => {
+		tab.onClick.set(confirm.submit, () =>
+			tab.show({ [blockers.login]: [{}], [blockers.payment]: [{}] }),
 		);
+
+		const result = await adapter.submit(tab.asPage());
+
+		expect(result).toEqual({ kind: "unsure", screenshot: PNG });
+	});
+
+	it("reads the page anyway when it does not settle after the press", async () => {
+		tab.loadTimesOut = true;
+
+		const result = await adapter.submit(tab.asPage());
+
+		expect(result).toMatchObject({ kind: "booked" });
+	});
+
+	it("is unsure, not handing off, when the page neither settles nor shows a result", async () => {
+		tab.loadTimesOut = true;
+		tab.onClick.set(confirm.submit, () => tab.show({ [blockers.login]: [{}] }));
+
+		const result = await adapter.submit(tab.asPage());
+
+		expect(result).toEqual({ kind: "unsure", screenshot: PNG });
 	});
 });
 
@@ -786,6 +836,25 @@ describe("enterCode", () => {
 		const result = await adapter.enterCode(tab.asPage(), "0000");
 
 		expect(result).toMatchObject({ kind: "needs_code" });
+	});
+
+	it("books when the completion page also offers to make an account", async () => {
+		tab.onClick.set(code.submit, () =>
+			tab.show({ ...DONE_PAGE, [blockers.login]: [{}] }),
+		);
+
+		const result = await adapter.enterCode(tab.asPage(), "1234");
+
+		expect(result).toMatchObject({ kind: "booked" });
+	});
+
+	it("is unsure, not handing off, when the page after the code shows no result", async () => {
+		tab.loadTimesOut = true;
+		tab.onClick.set(code.submit, () => tab.show({ [blockers.login]: [{}] }));
+
+		const result = await adapter.enterCode(tab.asPage(), "1234");
+
+		expect(result).toEqual({ kind: "unsure", screenshot: PNG });
 	});
 });
 
