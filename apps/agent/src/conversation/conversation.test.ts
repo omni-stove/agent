@@ -2222,6 +2222,7 @@ describe("Conversation: needs_decision への回答", () => {
 			issueNumber: 43,
 			prNumber: 7,
 			runId: "100",
+			runAttempt: 1,
 			origin: "issue-worker",
 			decision: needsDecision,
 		});

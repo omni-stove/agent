@@ -30,7 +30,7 @@ export const DECISION_ACTION_PREFIX = "decision:";
  *
  * - `option`: choose `option` for `decision`.
  * - `delegate`: leave `decision` to the agent (「任せる」), which takes the recommended option.
- * - `resend`: write the decision to GitHub and resume the worker again after that failed.
+ * - `resend`: write the decision to GitHub and resume the worker again after that failed or was cut off.
  */
 export type DecisionActionPayload =
 	| { kind: "option"; decision: number; option: string }
@@ -44,7 +44,8 @@ export type DecisionActionPayload =
  * recommended one labelled 「（推奨）」), 「任せる」 when there is a recommendation, and a note that other ideas
  * can be replied in the thread. Once decided it shows the answer and who gave it, followed by where handing
  * it back to GitHub got (see `resumeAction`: resuming the worker, taking its label off, closing the issue, or
- * running CI Gate's autofix again); if that failed, 「送り直す」.
+ * running CI Gate's autofix again); while it is under way or if it failed, 「送り直す」, which a decision under way
+ * takes only once it has been `resuming` for `STALE_RESUMING_MS`.
  *
  * Button action IDs start with {@link DECISION_ACTION_PREFIX} and are unique within the card, as Slack
  * requires; the button's value is a {@link DecisionActionPayload} (read it with {@link parseDecisionAction}).
@@ -176,18 +177,25 @@ function resumeFooter(decision: DecisionRecord, locale: Locale): CardPart[] {
 		case "failed":
 			return [
 				CardText(words.resumeFailed(action)),
-				Actions([
-					button(
-						"resend",
-						words.resend,
-						{ kind: "resend", decision: decision.id },
-						"primary",
-					),
-				]),
+				Actions([resendButton(decision, locale)]),
 			];
+		// The card is not redrawn when the Durable Object is evicted mid-call, so the button has to be there already.
 		default:
-			return [CardText(words.resuming(action))];
+			return [
+				CardText(words.resuming(action)),
+				CardText(words.resendIfStuck),
+				Actions([resendButton(decision, locale)]),
+			];
 	}
+}
+
+function resendButton(decision: DecisionRecord, locale: Locale) {
+	return button(
+		"resend",
+		decisionWords(locale).resend,
+		{ kind: "resend", decision: decision.id },
+		"primary",
+	);
 }
 
 function decisionButtons(decision: DecisionRecord, locale: Locale) {
