@@ -219,7 +219,8 @@ function readForModel(
 			...(readable.truncated
 				? {
 						note:
-							readable.text.length >= MAX_READABLE_LENGTH
+							// The cut backs off one unit when it would split a surrogate pair.
+							readable.text.length >= MAX_READABLE_LENGTH - 1
 								? referenceWords(context.locale).readable.truncated(
 										readable.text.length,
 									)
