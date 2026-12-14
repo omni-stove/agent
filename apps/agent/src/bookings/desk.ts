@@ -357,7 +357,7 @@ export class BookingDesk {
 			};
 		}
 		await this.#reconcile(bookingId);
-		const target = this.#store.find(bookingId) ?? booking;
+		const target = this.#store.current(bookingId) ?? booking;
 		const claimed = this.#store.claimCancel(target.bookingId);
 		if (claimed === null) {
 			return { kind: "closed", booking: target };
