@@ -527,6 +527,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
 				ingress.postToChannel(channel, card),
+			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
+			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
@@ -2644,6 +2646,8 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
 				ingress.postToChannel(channel, card),
+			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
+			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {},
 			status: async () => agentStatus("default", env),
 		}),

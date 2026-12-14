@@ -29,6 +29,10 @@ async function ingressFor(env: Env): Promise<Ingress> {
 		watchConflicts: (repo) => agent.watchConflicts(repo),
 		postCardToChannel: (channel, card) =>
 			agent.postCardToChannel(channel, card),
+		postCardToThread: (threadId, card) =>
+			agent.postCardToThread(threadId, card),
+		postToThread: (threadId, markdown) =>
+			agent.postToThread(threadId, markdown),
 		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};

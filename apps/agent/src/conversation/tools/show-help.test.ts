@@ -26,6 +26,7 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"read_tree",
 	"list_pull_requests",
 	"proposal",
+	"release_demo",
 ];
 
 const full: HelpScope = {
