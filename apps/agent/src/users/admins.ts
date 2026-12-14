@@ -1,18 +1,34 @@
 import { parsePlatform } from "../chat/platforms";
 import type { AccessSettings } from "../settings/store";
-import type { ChatUser, Env } from "../types";
+import type { ChatUser, Env, Platform } from "../types";
 import { accessFrom } from "./membership";
 
 const SLACK_API = "https://slack.com/api";
 const DISCORD_API = "https://discord.com/api/v10";
 const DISCORD_ADMINISTRATOR = 1n << 3n;
 const DISCORD_MANAGE_GUILD = 1n << 5n;
+// Listing admins reads only this many pages, so that a large workspace or server cannot hold the turn for long.
+const SLACK_USERS_PAGES = 20;
+const SLACK_USERS_PAGE_SIZE = 200;
+const DISCORD_MEMBERS_PAGES = 10;
+const DISCORD_MEMBERS_PAGE_SIZE = 1000;
+
+/**
+ * Lists the admins of a platform whom a message can mention, such as the ones to ask to bind a channel. It does
+ * not throw; admins it cannot get are left out, so an empty list means that none is known.
+ */
+export type AdminListing = (platform: Platform) => Promise<ChatUser[]>;
 
 /**
  * Tells whether a chat user is an admin of the agent: one who may change what is shared by everyone, such as
  * the channels' bindings and other people's registrations. It does not throw; an answer it cannot get is `false`.
+ *
+ * `list`, when present, lists the admins it answers `true` for (see {@link AdminListing}). The checks
+ * {@link anyAdmin} and {@link rootAdminCheckFor} build have it; a check without it knows no admin to mention.
  */
-export type AdminCheck = (user: ChatUser) => Promise<boolean>;
+export type AdminCheck = ((user: ChatUser) => Promise<boolean>) & {
+	readonly list?: AdminListing;
+};
 
 /** An admin appointed in chat, as {@link AdminRoster} keeps them. */
 export interface AppointedAdmin extends ChatUser {
@@ -32,6 +48,8 @@ export interface AdminRoster {
 	grant(input: { user: ChatUser; grantedBy: ChatUser }): Promise<boolean>;
 	/** Dismisses `user`. @returns `false` if they were not appointed. */
 	revoke(user: ChatUser): Promise<boolean>;
+	/** @returns The admins appointed on `platform`, the earliest appointed first. */
+	list(platform: Platform): Promise<ChatUser[]>;
 }
 
 interface AgentAdminRow {
@@ -110,6 +128,16 @@ export class D1AdminRoster implements AdminRoster {
 			.run();
 		return result.meta.changes > 0;
 	}
+
+	async list(platform: Platform): Promise<ChatUser[]> {
+		const { results } = await this.#db
+			.prepare(
+				"SELECT user_id FROM agent_admins WHERE platform = ? ORDER BY created_at, user_id",
+			)
+			.bind(platform)
+			.all<{ user_id: string }>();
+		return results.map((row) => ({ platform, userId: row.user_id }));
+	}
 }
 
 /** Returns the {@link D1AdminRoster} over the Worker's D1 database. */
@@ -122,10 +150,12 @@ export function adminRosterFor(env: Pick<Env, "DB">): AdminRoster {
  * and the root admins `root` tells. The roster is asked first, as it needs no call to the platform.
  *
  * @returns The check, which the conversation builds when `ConversationDeps.admins` is not given. It does not
- *   throw: a roster that cannot be read is logged, and then only `root` decides.
+ *   throw: a roster that cannot be read is logged, and then only `root` decides. Its `list` gives the appointed
+ *   admins first and then the root admins `root.list` gives, each once; a roster that cannot be read is logged
+ *   and left out.
  */
 export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
-	return async (user) => {
+	const check = async (user: ChatUser): Promise<boolean> => {
 		try {
 			if ((await roster.find(user)) !== null) {
 				return true;
@@ -138,6 +168,24 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
 		}
 		return root(user);
 	};
+	const list: AdminListing = async (platform) => {
+		const [appointed, roots] = await Promise.all([
+			roster.list(platform).catch((error: unknown): ChatUser[] => {
+				console.error(`could not list the appointed ${platform} admins`, error);
+				return [];
+			}),
+			root.list?.(platform) ?? Promise.resolve([]),
+		]);
+		const seen = new Set<string>();
+		return [...appointed, ...roots].filter((user) => {
+			if (seen.has(user.userId)) {
+				return false;
+			}
+			seen.add(user.userId);
+			return true;
+		});
+	};
+	return Object.assign(check, { list });
 }
 
 /**
@@ -154,6 +202,11 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
  * When the platform's API fails, answers something unexpected, or its settings are missing, the user is not an
  * admin and the reason is logged. Answers are not cached: only the few tools that change shared settings ask.
  *
+ * Its `list` lists the same root admins: on Slack the admins and owners `users.list` gives who are neither deleted
+ * nor bots; on Discord the guild's owner and, when the bot may list the guild's members (the Server Members
+ * intent), the other members who are admins by the rules above; on Teams `TEAMS_ADMINS`. Only the first pages of
+ * a large workspace or server are read. What it cannot get is logged and left out.
+ *
  * @param env The deployment's settings named above.
  * @param deps `access` reads the access settings, only for a Discord member, and defaults to D1's (`accessFrom`);
  *   `fetch` defaults to the global one; tests pass fakes.
@@ -165,7 +218,7 @@ export function rootAdminCheckFor(
 ): AdminCheck {
 	const access = deps.access ?? accessFrom(env);
 	const fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
-	return async (user) => {
+	const check = async (user: ChatUser): Promise<boolean> => {
 		try {
 			switch (user.platform) {
 				case "slack":
@@ -183,6 +236,25 @@ export function rootAdminCheckFor(
 			return false;
 		}
 	};
+	const list: AdminListing = async (platform) => {
+		try {
+			const userIds = await (async () => {
+				switch (platform) {
+					case "slack":
+						return await slackAdmins(env, fetcher);
+					case "discord":
+						return await discordAdmins(env, access, fetcher);
+					case "teams":
+						return listOf(env.TEAMS_ADMINS);
+				}
+			})();
+			return userIds.map((userId) => ({ platform, userId }));
+		} catch (error) {
+			console.error(`could not list the ${platform} admins`, error);
+			return [];
+		}
+	};
+	return Object.assign(check, { list });
 }
 
 async function slackAdmin(
@@ -190,46 +262,104 @@ async function slackAdmin(
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
-	const token = env.SLACK_BOT_TOKEN ?? "";
-	if (token === "") {
-		throw new Error("SLACK_BOT_TOKEN is not set");
-	}
-	const response = await fetcher(
-		`${SLACK_API}/users.info?${new URLSearchParams({ user: userId })}`,
-		{ headers: { Authorization: `Bearer ${token}` } },
+	const body = await slackGet(
+		env,
+		"users.info",
+		new URLSearchParams({ user: userId }),
+		fetcher,
 	);
-	if (!response.ok) {
-		await response.body?.cancel();
-		throw new Error(`Slack users.info answered HTTP ${response.status}`);
-	}
-	const body = objectOf(await response.json().catch(() => null));
-	if (body?.ok !== true) {
-		throw new Error(
-			`Slack users.info failed: ${String(body?.error ?? "unexpected response")}`,
-		);
-	}
 	const profile = objectOf(body.user);
 	if (profile === null) {
 		throw new Error("Slack users.info returned no user");
 	}
+	return slackProfileIsAdmin(profile);
+}
+
+async function slackAdmins(
+	env: Readonly<Partial<Env>>,
+	fetcher: typeof fetch,
+): Promise<string[]> {
+	const admins: string[] = [];
+	let cursor = "";
+	for (let page = 0; page < SLACK_USERS_PAGES; page++) {
+		const params = new URLSearchParams({ limit: String(SLACK_USERS_PAGE_SIZE) });
+		if (cursor !== "") {
+			params.set("cursor", cursor);
+		}
+		const body = await slackGet(env, "users.list", params, fetcher);
+		if (!Array.isArray(body.members)) {
+			throw new Error("Slack users.list returned no members");
+		}
+		for (const profile of body.members.map(objectOf)) {
+			if (
+				profile !== null &&
+				typeof profile.id === "string" &&
+				profile.is_bot !== true &&
+				slackProfileIsAdmin(profile)
+			) {
+				admins.push(profile.id);
+			}
+		}
+		const next = objectOf(body.response_metadata)?.next_cursor;
+		if (typeof next !== "string" || next === "") {
+			break;
+		}
+		cursor = next;
+	}
+	return admins;
+}
+
+function slackProfileIsAdmin(profile: Record<string, unknown>): boolean {
 	return (
 		profile.deleted !== true &&
 		(profile.is_admin === true || profile.is_owner === true)
 	);
 }
 
-async function discordAdmin(
+async function slackGet(
 	env: Readonly<Partial<Env>>,
-	access: () => Promise<AccessSettings>,
-	userId: string,
+	method: string,
+	params: URLSearchParams,
 	fetcher: typeof fetch,
-): Promise<boolean> {
+): Promise<Record<string, unknown>> {
+	const token = env.SLACK_BOT_TOKEN ?? "";
+	if (token === "") {
+		throw new Error("SLACK_BOT_TOKEN is not set");
+	}
+	const response = await fetcher(`${SLACK_API}/${method}?${params}`, {
+		headers: { Authorization: `Bearer ${token}` },
+	});
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new Error(`Slack ${method} answered HTTP ${response.status}`);
+	}
+	const body = objectOf(await response.json().catch(() => null));
+	if (body?.ok !== true) {
+		throw new Error(
+			`Slack ${method} failed: ${String(body?.error ?? "unexpected response")}`,
+		);
+	}
+	return body;
+}
+
+/**
+ * Returns the guild `DISCORD_GUILD_ID` and a reader of the Discord API's paths under it, with the bot's token.
+ * The reader returns `null` for a path that is not found.
+ */
+async function discordGuild(
+	env: Readonly<Partial<Env>>,
+	fetcher: typeof fetch,
+): Promise<{
+	guildId: string;
+	guildPath: string;
+	get: (path: string) => Promise<unknown>;
+}> {
 	const token = env.DISCORD_BOT_TOKEN ?? "";
 	const guildId = env.DISCORD_GUILD_ID?.trim() ?? "";
 	if (token === "" || guildId === "") {
 		throw new Error("DISCORD_BOT_TOKEN or DISCORD_GUILD_ID is not set");
 	}
-	const get = async (path: string): Promise<Record<string, unknown> | null> => {
+	const get = async (path: string): Promise<unknown> => {
 		const response = await fetcher(`${DISCORD_API}${path}`, {
 			headers: { Authorization: `Bot ${token}` },
 		});
@@ -241,22 +371,39 @@ async function discordAdmin(
 			await response.body?.cancel();
 			throw new Error(`Discord ${path} answered HTTP ${response.status}`);
 		}
-		const body = objectOf(await response.json().catch(() => null));
+		const body = await response.json().catch(() => null);
 		if (body === null) {
-			throw new Error(`Discord ${path} returned no object`);
+			throw new Error(`Discord ${path} returned no JSON`);
 		}
 		return body;
 	};
-	const guildPath = `/guilds/${encodeURIComponent(guildId)}`;
-	const [guild, member] = await Promise.all([
+	return { guildId, guildPath: `/guilds/${encodeURIComponent(guildId)}`, get };
+}
+
+async function discordAdmin(
+	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
+	userId: string,
+	fetcher: typeof fetch,
+): Promise<boolean> {
+	const { guildId, guildPath, get } = await discordGuild(env, fetcher);
+	const [guildBody, memberBody] = await Promise.all([
 		get(guildPath),
 		get(`${guildPath}/members/${encodeURIComponent(userId)}`),
 	]);
-	if (guild === null) {
+	if (guildBody === null) {
 		throw new Error(`Discord guild ${guildId} was not found`);
 	}
-	if (member === null) {
+	const guild = objectOf(guildBody);
+	if (guild === null) {
+		throw new Error(`Discord ${guildPath} returned no object`);
+	}
+	if (memberBody === null) {
 		return false;
+	}
+	const member = objectOf(memberBody);
+	if (member === null) {
+		throw new Error("Discord guild member lookup returned no object");
 	}
 	if (guild.owner_id === userId) {
 		return true;
@@ -266,6 +413,91 @@ async function discordAdmin(
 		throw new Error("Discord guild member lookup returned no roles");
 	}
 	const adminRoles = (await access()).discordAdminRoles;
+	return discordRolesAreAdmin(guild, guildId, memberRoles, adminRoles);
+}
+
+async function discordAdmins(
+	env: Readonly<Partial<Env>>,
+	access: () => Promise<AccessSettings>,
+	fetcher: typeof fetch,
+): Promise<string[]> {
+	const { guildId, guildPath, get } = await discordGuild(env, fetcher);
+	const guild = objectOf(await get(guildPath));
+	if (guild === null) {
+		throw new Error(`Discord guild ${guildId} was not found`);
+	}
+	const admins = typeof guild.owner_id === "string" ? [guild.owner_id] : [];
+	// Listing members needs the Server Members intent, which the bot may lack; the owner is known without it.
+	let members: Record<string, unknown>[];
+	try {
+		members = await discordMembers(guildPath, get);
+	} catch (error) {
+		console.error(
+			`could not list the members of Discord guild ${guildId}; mentioning only its owner`,
+			error,
+		);
+		return admins;
+	}
+	const adminRoles = (await access()).discordAdminRoles;
+	for (const member of members) {
+		const user = objectOf(member.user);
+		const roles = stringsOf(member.roles);
+		if (
+			user === null ||
+			typeof user.id !== "string" ||
+			user.bot === true ||
+			roles === null ||
+			admins.includes(user.id)
+		) {
+			continue;
+		}
+		if (discordRolesAreAdmin(guild, guildId, roles, adminRoles)) {
+			admins.push(user.id);
+		}
+	}
+	return admins;
+}
+
+async function discordMembers(
+	guildPath: string,
+	get: (path: string) => Promise<unknown>,
+): Promise<Record<string, unknown>[]> {
+	const members: Record<string, unknown>[] = [];
+	let after = "0";
+	for (let page = 0; page < DISCORD_MEMBERS_PAGES; page++) {
+		const params = new URLSearchParams({
+			limit: String(DISCORD_MEMBERS_PAGE_SIZE),
+			after,
+		});
+		const body = await get(`${guildPath}/members?${params}`);
+		if (!Array.isArray(body)) {
+			throw new Error("Discord guild members list returned no array");
+		}
+		const pageMembers = body
+			.map(objectOf)
+			.filter(
+				(member): member is Record<string, unknown> => member !== null,
+			);
+		members.push(...pageMembers);
+		const last = objectOf(pageMembers.at(-1)?.user)?.id;
+		if (body.length < DISCORD_MEMBERS_PAGE_SIZE || typeof last !== "string") {
+			break;
+		}
+		after = last;
+	}
+	return members;
+}
+
+/**
+ * Tells whether a member holding `memberRoles` in `guild` is an admin by role: one of `adminRoles`, or roles that
+ * grant Administrator or Manage Server. The guild's owner is told apart by the caller.
+ */
+function discordRolesAreAdmin(
+	guild: Record<string, unknown>,
+	guildId: string,
+	memberRoles: string[],
+	adminRoles: readonly string[],
+): boolean {
 	if (memberRoles.some((role) => adminRoles.includes(role))) {
 		return true;
 	}
