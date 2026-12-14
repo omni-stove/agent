@@ -157,9 +157,7 @@ function noticeBookingId(wanted: string, payload: unknown): string | null {
 		return null;
 	}
 	const { kind, bookingId } = payload as Record<string, unknown>;
-	return kind === wanted &&
-		typeof bookingId === "string" &&
-		bookingId !== ""
+	return kind === wanted && typeof bookingId === "string" && bookingId !== ""
 		? bookingId
 		: null;
 }

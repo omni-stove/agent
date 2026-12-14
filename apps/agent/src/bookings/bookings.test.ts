@@ -8,9 +8,9 @@ import type {
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
-import type { Locale } from "../i18n/locale";
 import { cancelBookingTool } from "../conversation/tools/cancel-booking";
 import { prepareBookingTool } from "../conversation/tools/prepare-booking";
+import type { Locale } from "../i18n/locale";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { ChatUser, Env } from "../types";
 import {
@@ -1565,9 +1565,7 @@ describe("途中で止まった予約の合わせ直し", () => {
 			booking: { status: "failed", reason: bookingWords("ja").confirmLost },
 		});
 
-		errand.getBooking.mockResolvedValueOnce(
-			booking({ status: "confirming" }),
-		);
+		errand.getBooking.mockResolvedValueOnce(booking({ status: "confirming" }));
 		await expect(desk.reconcileAll()).resolves.toEqual([]);
 
 		errand.getBooking.mockResolvedValueOnce(
@@ -1639,8 +1637,6 @@ describe("途中で止まった予約の合わせ直し", () => {
 
 		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
 		expect(store.find("bk-1")?.status).toBe("cancelled");
-		expect(posted).toEqual([
-			{ kind: "booking", booking: store.find("bk-1") },
-		]);
+		expect(posted).toEqual([{ kind: "booking", booking: store.find("bk-1") }]);
 	});
 });

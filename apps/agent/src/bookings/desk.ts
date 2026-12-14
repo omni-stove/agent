@@ -663,10 +663,10 @@ export class BookingDesk {
 			return;
 		}
 		try {
-			await this.#scheduleNotice(
-				new Date(this.#now() + BOOKING_UNSETTLED_MS),
-				{ kind: BOOKING_CHECK_KIND, bookingId },
-			);
+			await this.#scheduleNotice(new Date(this.#now() + BOOKING_UNSETTLED_MS), {
+				kind: BOOKING_CHECK_KIND,
+				bookingId,
+			});
 		} catch (error) {
 			console.error(
 				`scheduling the check of booking ${bookingId} failed`,
