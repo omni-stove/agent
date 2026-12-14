@@ -111,6 +111,8 @@ export const progressWords = dictionary({
 			`${reason}。もう一度「完了にする」を押してください`,
 		childrenUnreadable: (reason: string) =>
 			`子 Issue がすべて閉じたかを確かめられませんでした: ${reason}`,
+		parentUnclosed: (reason: string) =>
+			`手作業の Issue が閉じたが、親 Issue を閉じられなかった: ${reason}`,
 		noSuchHandover: "この完了の受け渡しはこのスレッドにありません",
 	},
 	en: {
@@ -152,6 +154,8 @@ export const progressWords = dictionary({
 		pressAgain: (reason: string) => `${reason}. Press "Mark as done" again`,
 		childrenUnreadable: (reason: string) =>
 			`Could not check whether all child issues are closed: ${reason}`,
+		parentUnclosed: (reason: string) =>
+			`The manual issue closed, but the parent issue could not be closed: ${reason}`,
 		noSuchHandover: "This handover is not in this thread",
 	},
 });

@@ -27,8 +27,16 @@ import { checkSlot, invalidDetails, type SlotSnapshot } from "./slots";
 /**
  * How long a booking waits in `awaiting_code` for the code, and the keep-alive of the browser session held for it.
  * Each `needs_code` restarts it, as the site's last action also restarts the session's keep-alive.
+ *
+ * Browser Run takes a `keep_alive` of at most 10 minutes, so the wait cannot be longer than that.
  */
-export const CODE_WAIT_MS = 20 * 60_000;
+export const CODE_WAIT_MS = 10 * 60_000;
+
+/**
+ * How long a booking's record (with the guest's name, phone, email and requests) is kept once the booking has
+ * ended, after which the alarm deletes it. See {@link BookingRecord.endedAt}.
+ */
+export const RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * How long a booking may stay `confirming` before the alarm takes the operation as lost (the object was evicted
@@ -53,6 +61,14 @@ export interface BookingRecord {
 	session: { id: string; expiresAt: number } | null;
 	/** The booking's page on the site, from the `booked` result, for cancelling it. `null` until booked. */
 	reservationUrl: string | null;
+	/**
+	 * When the booking ended, in epoch milliseconds; the record is deleted {@link RETENTION_MS} after it. For
+	 * `failed`, `cancelled` and `handed_off`, when it moved there; for `booked`, the visit (or when it was booked,
+	 * if that is later); for a `prepared` booking left by `slot_changed`, which is not to be confirmed again, when
+	 * the slot was found changed. `null` (or absent, on a record stored before this was kept) while the booking is
+	 * open.
+	 */
+	endedAt?: number | null;
 }
 
 /** Where {@link BookingFlow} keeps its record and schedules its alarm. The Durable Object's storage, or a fake. */
@@ -62,6 +78,8 @@ export interface BookingStore {
 	/** Schedules {@link BookingFlow.alarm} at `at` (epoch milliseconds), replacing any earlier one. */
 	setAlarm(at: number): Promise<void>;
 	deleteAlarm(): Promise<void>;
+	/** Deletes the record and the alarm, leaving the store as before {@link save} was first called. */
+	clear(): Promise<void>;
 }
 
 /** What {@link BookingFlow} needs. */
@@ -83,6 +101,9 @@ export interface BookingFlowDeps {
  * Only one operation that drives the site runs at a time: a second one that arrives meanwhile gets `unchanged`,
  * so that an approval pressed twice cannot book twice. Results that the site reports are never thrown; a method
  * throws only when storage does.
+ *
+ * {@link RETENTION_MS} after a booking ended (see {@link BookingRecord.endedAt}), the alarm deletes its record, and
+ * the booking is then not found.
  */
 export class BookingFlow {
 	readonly #deps: BookingFlowDeps;
@@ -103,7 +124,7 @@ export class BookingFlow {
 	 *
 	 * @param locale The language of the result's texts, kept with the booking for later texts.
 	 * @returns `ok` with the `prepared` booking and the confirmation page; `slot_changed` with the booking left
-	 *   `prepared` when the slot is not open; `handoff` (no booking when the site is not supported) or `failed`.
+	 *   `prepared` (until it is deleted) when the slot is not open; `handoff` (no booking when the site is not supported) or `failed`.
 	 */
 	async prepare(
 		id: string,
@@ -142,6 +163,7 @@ export class BookingFlow {
 			slot: null,
 			session: null,
 			reservationUrl: null,
+			endedAt: null,
 		};
 		this.#busy = true;
 		let session: BrowserSession | null = null;
@@ -168,6 +190,7 @@ export class BookingFlow {
 			}
 			if (check.kind === "changed") {
 				const screenshot = await capture(session.page);
+				record.endedAt = this.#deps.now();
 				await this.#save(record);
 				return {
 					kind: "slot_changed",
@@ -212,8 +235,9 @@ export class BookingFlow {
 	 *
 	 * @param locale The language of the result's texts; the booking's ({@link localeOf}) when omitted.
 	 * @returns `ok` with the `booked` booking; `needs_code`; `slot_changed` without submitting, leaving the
-	 *   booking `prepared`; `unchanged` unless the booking is `prepared` and no other operation runs; `handoff`;
-	 *   `failed`.
+	 *   booking `prepared` until it is deleted; `unchanged` unless the booking is `prepared` and no other operation
+	 *   runs; `handoff` only from before the button that books; `failed`, also when the site may have booked but
+	 *   its page does not say so.
 	 */
 	async confirm(locale?: ErrandLocale): Promise<CompleteBookingResult> {
 		const record = await this.#deps.store.load();
@@ -262,6 +286,7 @@ export class BookingFlow {
 			}
 			if (check.kind === "changed") {
 				const screenshot = await capture(page);
+				record.endedAt = this.#deps.now();
 				await this.#moveTo(record, "prepared");
 				return {
 					kind: "slot_changed",
@@ -310,7 +335,8 @@ export class BookingFlow {
 	 *
 	 * @param locale The language of the result's texts; the booking's ({@link localeOf}) when omitted.
 	 * @returns `ok` with the `booked` booking; `needs_code` again for a wrong code; `unchanged` unless the booking is
-	 *   `awaiting_code` and no other operation runs; `handoff`; `failed`.
+	 *   `awaiting_code` and no other operation runs; `failed`, also when the site may have booked but its page does
+	 *   not say so.
 	 */
 	async submitCode(
 		code: string,
@@ -415,8 +441,8 @@ export class BookingFlow {
 
 	/**
 	 * Runs when the alarm fires: fails a booking whose code did not come in time, closing its kept browser, and a
-	 * booking left `confirming` by an operation that is no longer running. Their `reason` is in the booking's
-	 * language.
+	 * booking left `confirming` by an operation that is no longer running, their `reason` in the booking's
+	 * language; and deletes the record of a booking that ended {@link RETENTION_MS} ago.
 	 */
 	async alarm(): Promise<void> {
 		const record = await this.#deps.store.load();
@@ -426,9 +452,8 @@ export class BookingFlow {
 		const { status } = record.booking;
 		const now = this.#deps.now();
 		if (this.#busy) {
-			if (status === "confirming") {
-				await this.#deps.store.setAlarm(now + CONFIRMING_WATCHDOG_MS);
-			}
+			// An operation that saves sets the alarm again, but a cancellation that fails on the site saves nothing.
+			await this.#deps.store.setAlarm(now + CONFIRMING_WATCHDOG_MS);
 			return;
 		}
 		if (status === "awaiting_code") {
@@ -445,6 +470,16 @@ export class BookingFlow {
 				await closeRemoteQuietly(this.#deps.browsers, record.session.id);
 			}
 			await this.#fail(record, errandWords(localeOf(record)).interrupted, null);
+			return;
+		}
+		const deleteAt = deleteAtOf(record);
+		if (deleteAt === null) {
+			return;
+		}
+		if (now >= deleteAt) {
+			await this.#deps.store.clear();
+		} else {
+			await this.#deps.store.setAlarm(deleteAt);
 		}
 	}
 
@@ -539,6 +574,12 @@ export class BookingFlow {
 					destination: outcome.destination,
 					screenshot: outcome.screenshot,
 				};
+			case "unsure":
+				return await this.#fail(
+					record,
+					errandWords(locale).outcomeUnread,
+					outcome.screenshot,
+				);
 			case "handoff":
 				return await this.#handOff(record, adapter, outcome, locale);
 		}
@@ -586,7 +627,10 @@ export class BookingFlow {
 		return failed(reason, record.booking, screenshot);
 	}
 
-	/** Sets the status, keeping `reason` only for the statuses that carry one. */
+	/**
+	 * Sets the status, keeping `reason` only for the statuses that carry one, and `endedAt` as
+	 * {@link BookingRecord.endedAt} describes. A `prepared` booking keeps the `endedAt` its caller set.
+	 */
 	async #moveTo(record: BookingRecord, status: BookingStatus): Promise<void> {
 		const keepsReason = status === "failed" || status === "handed_off";
 		record.booking = {
@@ -594,19 +638,39 @@ export class BookingFlow {
 			status,
 			reason: keepsReason ? record.booking.reason : null,
 		};
+		const now = this.#deps.now();
+		switch (status) {
+			case "booked": {
+				const visit = Date.parse(record.booking.details.startsAt);
+				record.endedAt = Number.isNaN(visit) ? now : Math.max(now, visit);
+				break;
+			}
+			case "failed":
+			case "cancelled":
+			case "handed_off":
+				record.endedAt = now;
+				break;
+			case "prepared":
+				break;
+			default:
+				record.endedAt = null;
+		}
 		await this.#save(record);
 	}
 
-	/** Stores `record` and points the alarm at whatever its status waits on. */
+	/** Stores `record` and points the alarm at whatever its status waits on, or at deleting it once ended. */
 	async #save(record: BookingRecord): Promise<void> {
 		await this.#deps.store.save(record);
 		const { status } = record.booking;
+		const deleteAt = deleteAtOf(record);
 		if (status === "confirming") {
 			await this.#deps.store.setAlarm(
 				this.#deps.now() + CONFIRMING_WATCHDOG_MS,
 			);
 		} else if (status === "awaiting_code" && record.session !== null) {
 			await this.#deps.store.setAlarm(record.session.expiresAt);
+		} else if (deleteAt !== null) {
+			await this.#deps.store.setAlarm(deleteAt);
 		} else {
 			await this.#deps.store.deleteAlarm();
 		}
@@ -623,6 +687,13 @@ export class BookingFlow {
  */
 function lostAdapterReason(locale: ErrandLocale): string {
 	return errandWords(locale).handoffReason.unsupported_site;
+}
+
+/** When the alarm deletes `record`: {@link RETENTION_MS} after it ended, or `null` while it is open. */
+function deleteAtOf(record: BookingRecord): number | null {
+	return record.endedAt === undefined || record.endedAt === null
+		? null
+		: record.endedAt + RETENTION_MS;
 }
 
 /** The language `record`'s booking was prepared in; {@link DEFAULT_LOCALE} for one stored without it. */
