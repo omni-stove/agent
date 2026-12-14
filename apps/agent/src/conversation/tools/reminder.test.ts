@@ -11,12 +11,17 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
+import type { ChatChannel } from "../../channels/resolver";
+import { fakeD1 } from "../../d1.test-helper";
+import type { RelayChannelVerdict } from "../../relays/channels";
+import { D1RelayStore } from "../../relays/store";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
 import type { RequestRemindersDeps } from "./pause-reminders";
 import { type ReminderNoticeDeps, reminderTool } from "./reminder";
 import type { SetReminderOutput } from "./reminders";
+import type { SendRelayDeps, SendRelayOutput } from "./send-relay";
 
 // Tuesday, December 8, 2026, 10:00 JST.
 const NOW = Date.parse("2026-12-08T10:00+09:00");
@@ -223,5 +228,153 @@ describe("reminder の権限", () => {
 		await expect(run).rejects.toThrow(
 			"reminder の list の id を渡してください",
 		);
+	});
+});
+
+const RELAYED = "slack:C0DST:1700000100.000200";
+
+function relays(verdict: RelayChannelVerdict = { ok: true }) {
+	const store = new D1RelayStore(fakeD1().db, () => NOW);
+	const post = vi.fn(async (_channel: ChatChannel, _markdown: string) => {
+		return RELAYED;
+	});
+	const check = vi.fn(async (_channel: ChatChannel) => verdict);
+	const deps: SendRelayDeps = { check, post, store };
+	return { deps, store, post, check };
+}
+
+describe("reminder の send", () => {
+	it("relays があるときだけ send と channel_id を出す", () => {
+		const without = reminderTool({ notices: notices(), requests: REASON });
+		expect(without.inputSchema.properties).not.toHaveProperty("channel_id");
+		expect(without.description).not.toMatch(/\bsend\b/);
+
+		const tool = reminderTool({ relays: relays().deps, requests: REASON });
+		const schema = tool.inputSchema as {
+			properties: Record<string, { enum?: string[] }>;
+		};
+		expect(schema.properties.operation?.enum).toEqual([
+			"send",
+			"pause_request",
+			"resume_request",
+		]);
+		expect(Object.keys(schema.properties).sort()).toEqual(
+			[
+				"channel_id",
+				"issue_number",
+				"operation",
+				"recipient_user_ids",
+				"text",
+				"until",
+			].sort(),
+		);
+	});
+
+	it("公開チャンネルの直下に、頼んだ人と元スレッドのリンクつきで届け、元スレッドと対応づける", async () => {
+		const { deps, store, post, check } = relays();
+		const tool = reminderTool({
+			notices: notices(),
+			relays: deps,
+			requests: REASON,
+		});
+
+		const output = (await tool.run(
+			{
+				operation: "send",
+				text: "リリースは来週の火曜に決まりました",
+				channel_id: "<#C0DST|release>",
+				recipient_user_ids: ["<@U2>", "U2"],
+			},
+			context(),
+		)) as SendRelayOutput;
+
+		const channel = { platform: "slack", channelId: "C0DST" };
+		expect(check).toHaveBeenCalledWith(channel);
+		expect(post).toHaveBeenCalledWith(
+			channel,
+			[
+				"<@U2>",
+				"リリースは来週の火曜に決まりました",
+				"",
+				"（<@U1> さんの依頼で agent が届けました: [元のスレッド](https://slack.com/archives/C1/p10)）",
+			].join("\n"),
+		);
+		expect(output).toEqual({
+			reply:
+				"<#C0DST> に[届けました](https://slack.com/archives/C0DST/p1700000100000200)。返信が付いたらこのスレッドでお知らせします",
+			channel_id: "C0DST",
+			url: "https://slack.com/archives/C0DST/p1700000100000200",
+		});
+		await expect(store.findByThread(RELAYED)).resolves.toMatchObject({
+			sourceThreadId: "slack:C1:1.0",
+			requestedBy: alice,
+			locale: "ja",
+		});
+	});
+
+	it("非公開チャンネルは理由を返して届けず、そのままスレッドに伝える", async () => {
+		const { deps, store, post } = relays({ ok: false, reason: "private" });
+		const tool = reminderTool({ relays: deps, requests: REASON });
+
+		await expect(
+			postedRejection(
+				tool.run(
+					{ operation: "send", text: "テストです", channel_id: "C0SECRET" },
+					context(),
+				),
+			),
+		).resolves.toBe(
+			"<#C0SECRET> は非公開のチャンネルなので届けません。届けられるのは公開チャンネルだけです",
+		);
+		expect(post).not.toHaveBeenCalled();
+		await expect(store.findByThread(RELAYED)).resolves.toBeNull();
+	});
+
+	it("チャンネルの名前や空の内容は、モデルに直させる理由で断る", async () => {
+		const { deps, check, post } = relays();
+		const tool = reminderTool({ relays: deps, requests: REASON });
+
+		const named = tool.run(
+			{ operation: "send", text: "テストです", channel_id: "#general" },
+			context(),
+		);
+		await expect(postedRejection(named)).resolves.toBeNull();
+		await expect(named).rejects.toThrow("チャンネルのメンションから ID");
+
+		const empty = tool.run(
+			{ operation: "send", text: " ", channel_id: "C0DST" },
+			context(),
+		);
+		await expect(postedRejection(empty)).resolves.toBeNull();
+		await expect(empty).rejects.toThrow("届ける内容が空です");
+
+		expect(check).not.toHaveBeenCalled();
+		expect(post).not.toHaveBeenCalled();
+	});
+
+	it("記録に失敗しても、届けたことは伝える", async () => {
+		const { deps, post } = relays();
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const tool = reminderTool({
+			relays: {
+				...deps,
+				store: {
+					record: async () => {
+						throw new Error("D1 is down");
+					},
+				},
+			},
+			requests: REASON,
+		});
+
+		await expect(
+			tool.run(
+				{ operation: "send", text: "テストです", channel_id: "C0DST" },
+				context(),
+			),
+		).resolves.toMatchObject({ channel_id: "C0DST" });
+		expect(post).toHaveBeenCalledTimes(1);
+		expect(errors).toHaveBeenCalledTimes(1);
+		errors.mockRestore();
 	});
 });

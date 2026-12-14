@@ -21,17 +21,25 @@ import {
 	type SetReminderOutput,
 	setReminder,
 } from "./reminders";
+import {
+	type SendRelayDeps,
+	type SendRelayInput,
+	type SendRelayOutput,
+	sendRelay,
+} from "./send-relay";
 import { ISSUE_NUMBER_PROPERTY } from "./thread-request";
 import type { UnavailableToolOutput } from "./unavailable-tool";
 
 /**
- * What `reminder` does. `set`, `list` and `cancel` act on the reminders users set in the thread; `pause_request` and
- * `resume_request` on the agent's own reminders about a request's open questions and decisions.
+ * What `reminder` does. `set`, `list` and `cancel` act on the reminders users set in the thread; `send` delivers to
+ * another channel at once; `pause_request` and `resume_request` act on the agent's own reminders about a request's
+ * open questions and decisions.
  */
 export type ReminderOperation =
 	| "set"
 	| "list"
 	| "cancel"
+	| "send"
 	| "pause_request"
 	| "resume_request";
 
@@ -40,6 +48,7 @@ const NOTICE_OPERATIONS: readonly ReminderOperation[] = [
 	"list",
 	"cancel",
 ];
+const RELAY_OPERATIONS: readonly ReminderOperation[] = ["send"];
 const REQUEST_OPERATIONS: readonly ReminderOperation[] = [
 	"pause_request",
 	"resume_request",
@@ -47,10 +56,10 @@ const REQUEST_OPERATIONS: readonly ReminderOperation[] = [
 
 /**
  * The input of `reminder`, as the model sends it. Which fields are read depends on `operation`: `set` reads those of
- * {@link SetReminderInput}; `list` reads nothing; `cancel` reads `id`; `pause_request` reads `until` and
- * `issue_number`; `resume_request` reads `issue_number`.
+ * {@link SetReminderInput}; `list` reads nothing; `cancel` reads `id`; `send` reads those of {@link SendRelayInput};
+ * `pause_request` reads `until` and `issue_number`; `resume_request` reads `issue_number`.
  */
-export interface ReminderInput extends SetReminderInput {
+export interface ReminderInput extends SetReminderInput, SendRelayInput {
 	operation: ReminderOperation;
 	/** For `cancel`: the reminder's ID. */
 	id?: number;
@@ -65,6 +74,7 @@ export type ReminderOutput =
 	| SetReminderOutput
 	| ListRemindersOutput
 	| CancelReminderOutput
+	| SendRelayOutput
 	| PauseRemindersOutput
 	| UnavailableToolOutput;
 
@@ -90,6 +100,8 @@ export interface ReminderNoticeDeps {
 export interface ReminderToolDeps {
 	/** Left out while the thread's reminders cannot be kept, which takes `set`, `list` and `cancel` away. */
 	notices?: ReminderNoticeDeps;
+	/** What `send` needs; left out, `send` is not offered. */
+	relays?: SendRelayDeps;
 	/**
 	 * What `pause_request` and `resume_request` need, or, while they cannot be used in this turn (no request in the
 	 * right state, the user has no GitHub link, ...), the reason to reply with, in the thread's language.
@@ -103,14 +115,16 @@ export interface ReminderToolDeps {
  * - `set` sets a reminder or a morning agenda (`setReminder`); anyone in the thread may.
  * - `list` lists the thread's active reminders (`listReminders`); anyone in the thread may.
  * - `cancel` cancels one by its ID (`cancelReminder`); only who set it and the agent's admins may.
+ * - `send` delivers a text at once to the top level of another public channel, and records it so that its first
+ *   reply can be told back to the thread (`sendRelay`); anyone in the thread may.
  * - `pause_request` stops, or with `until` postpones, the agent's own reminders about a request's open questions
  *   and decisions (`pauseRequestReminders`); only a registered user may.
  * - `resume_request` lifts that pause (`resumeRequestReminders`); only a registered user may.
  *
- * The input schema follows `deps`: without `deps.notices`, `operation` offers only `pause_request` and
- * `resume_request` and no field of the others is shown; without an agenda, `agenda` is not shown. While
- * `deps.requests` is a reason, `pause_request` and `resume_request` return it as `reply` and do nothing, as the
- * stand-in of a held-back tool does. Register it in the turn's `ToolRegistry`.
+ * The input schema follows `deps`: without `deps.notices`, `operation` offers neither `set`, `list` nor `cancel`,
+ * and without `deps.relays` not `send`, and no field only those read is shown; without an agenda, `agenda` is not
+ * shown. While `deps.requests` is a reason, `pause_request` and `resume_request` return it as `reply` and do
+ * nothing, as the stand-in of a held-back tool does. Register it in the turn's `ToolRegistry`.
  *
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an operation not offered (the model can fix it), or as the operation refuses
@@ -119,11 +133,12 @@ export interface ReminderToolDeps {
 export function reminderTool(
 	deps: ReminderToolDeps,
 ): ConversationTool<ReminderInput, ReminderOutput> {
-	const { notices, requests } = deps;
-	const operations =
-		notices === undefined
-			? REQUEST_OPERATIONS
-			: [...NOTICE_OPERATIONS, ...REQUEST_OPERATIONS];
+	const { notices, relays, requests } = deps;
+	const operations: readonly ReminderOperation[] = [
+		...(notices === undefined ? [] : NOTICE_OPERATIONS),
+		...(relays === undefined ? [] : RELAY_OPERATIONS),
+		...REQUEST_OPERATIONS,
+	];
 	const withAgenda = notices?.agenda === true;
 	return {
 		name: "reminder",
@@ -144,6 +159,13 @@ export function reminderTool(
 						"list returns the thread's active reminders with their ids, whom each reminds and when each is sent next.",
 						"cancel cancels one by its id from list or from reminders of <thread_state>; only who set it or an admin may.",
 					]),
+			...(relays === undefined
+				? []
+				: [
+						"send posts `text` right now at the top level of another public channel `channel_id`, in the agent's name with who asked and a link to this thread, when the user asks to send or share something there.",
+						"Write `text` from the thread's conclusion, give `channel_id` from the channel's mention in the post, and give `recipient_user_ids` only for the people the user asks to mention there.",
+						"Private channels and DMs are refused. When someone replies to the delivered post, this thread is told.",
+					]),
 			notices === undefined
 				? "pause_request and resume_request stop and restart the agent's own reminders about a request's unanswered questions and decisions."
 				: "pause_request and resume_request are not for those reminders: they stop and restart the agent's own reminders about a request's unanswered questions and decisions.",
@@ -156,20 +178,67 @@ export function reminderTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
-					description:
-						notices === undefined
+					description: [
+						...(notices === undefined
+							? []
+							: ["set, list, cancel: the users' reminders;"]),
+						...(relays === undefined
+							? []
+							: ["send: deliver to another channel now;"]),
+						notices === undefined && relays === undefined
 							? "pause_request: stop or postpone the agent's reminders about a request; resume_request: restart them."
-							: "set, list, cancel: the users' reminders; pause_request, resume_request: the agent's reminders about a request.",
+							: "pause_request, resume_request: the agent's reminders about a request.",
+					].join(" "),
 				},
-				...(notices === undefined
+				...(notices === undefined && relays === undefined
 					? {}
 					: {
 							text: {
 								type: "string",
-								description: withAgenda
-									? "For set: what to remind of, in the user's language. Required unless agenda is true."
-									: "For set: what to remind of, in the user's language.",
+								description: [
+									...(notices === undefined
+										? []
+										: [
+												withAgenda
+													? "For set: what to remind of, in the user's language. Required unless agenda is true."
+													: "For set: what to remind of, in the user's language.",
+											]),
+									...(relays === undefined
+										? []
+										: [
+												"For send: what to deliver, written from the thread's conclusion in the user's language.",
+											]),
+								].join(" "),
 							},
+							recipient_user_ids: {
+								type: "array",
+								items: { type: "string" },
+								description: [
+									...(notices === undefined
+										? []
+										: [
+												"For set: the chat user IDs of the people mentioned to remind, including the user only if they are to be reminded too. Omit to remind the user.",
+											]),
+									...(relays === undefined
+										? []
+										: [
+												"For send: the chat user IDs of the people to mention in the delivered post. Omit to mention no one.",
+											]),
+								].join(" "),
+							},
+						}),
+				...(relays === undefined
+					? {}
+					: {
+							channel_id: {
+								type: "string",
+								description:
+									"For send: the ID of the channel to deliver to, from the channel's mention in the post.",
+							},
+						}),
+				...(notices === undefined
+					? {}
+					: {
 							at: {
 								type: "string",
 								description:
@@ -195,12 +264,6 @@ export function reminderTool(
 								enum: ["thread", "channel"],
 								description:
 									"For set: where to post, `thread` (default), or `channel` only if the user asked for the channel.",
-							},
-							recipient_user_ids: {
-								type: "array",
-								items: { type: "string" },
-								description:
-									"For set: the chat user IDs of the people mentioned to remind, including the user only if they are to be reminded too. Omit to remind the user.",
 							},
 							id: {
 								type: "integer",
@@ -237,6 +300,12 @@ export function reminderTool(
 				return operation === "pause_request"
 					? pauseRequestReminders(requests, input, context)
 					: resumeRequestReminders(requests, input, context);
+			}
+			if (operation === "send") {
+				if (relays === undefined) {
+					throw new Error("the operation send is offered without the relays");
+				}
+				return sendRelay(relays, input, context);
 			}
 			if (notices === undefined) {
 				throw new Error(
