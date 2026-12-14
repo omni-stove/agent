@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
-import { displayNames, recordDisplayNames } from "./display-names";
+import { displayNames, knownName, recordDisplayNames } from "./display-names";
 
 function setup() {
 	const { db, sqlite } = fakeD1();
@@ -64,5 +64,36 @@ describe("recordDisplayNames / displayNames", () => {
 				.run(id, `name ${id}`);
 		}
 		expect((await displayNames(db, "teams", ids)).size).toBe(150);
+	});
+});
+
+describe("knownName", () => {
+	it("表示名があれば表示名、無ければ GitHub のログイン、未登録なら null を返す", async () => {
+		const { db } = setup();
+		await recordDisplayNames(db, "teams", [
+			{ userId: "29:alice", name: "山田 花子" },
+		]);
+
+		expect(
+			await knownName(db, { platform: "teams", userId: "29:alice" }),
+		).toBe("山田 花子");
+		expect(await knownName(db, { platform: "teams", userId: "29:bob" })).toBe(
+			"gh",
+		);
+		expect(
+			await knownName(db, { platform: "teams", userId: "29:stranger" }),
+		).toBe(null);
+	});
+
+	it("引けなければ null を返す", async () => {
+		const failing = {
+			prepare() {
+				throw new Error("D1 is down");
+			},
+		} as unknown as D1Database;
+
+		expect(
+			await knownName(failing, { platform: "slack", userId: "U1" }),
+		).toBe(null);
 	});
 });

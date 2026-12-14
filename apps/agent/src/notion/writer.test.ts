@@ -568,3 +568,218 @@ describe("NotionApiPageWriter", () => {
 		});
 	});
 });
+
+const THREAD_URL = "https://slack.com/archives/C0DEV/p1700000000000100";
+const origin = { requesterName: "alice-gh", threadUrl: THREAD_URL };
+
+/** The origin line as the writer turns it into a Notion paragraph. */
+const originParagraph = (head: string, thread = "元スレッド") => ({
+	type: "paragraph",
+	paragraph: {
+		rich_text: [
+			text(head, { annotations: { italic: true } }),
+			{
+				type: "text",
+				text: { content: thread, link: { url: THREAD_URL } },
+				annotations: { italic: true },
+			},
+		],
+	},
+});
+
+async function rejection(promise: Promise<unknown>): Promise<string> {
+	const error = await promise.then(
+		() => {
+			throw new Error("resolved");
+		},
+		(error: unknown) => error,
+	);
+	expect(error).toBeInstanceOf(DocumentWriteError);
+	return (error as DocumentWriteError).message;
+}
+
+describe("NotionApiPageWriter の出所の行", () => {
+	it("作るページの先頭に、agent が作成・依頼者・元スレッドのリンクの段落を入れる", async () => {
+		const { writer, calls } = fakeNotion({
+			[`GET pages/${parentUuid}`]: parentPage,
+			"POST pages": createdPage,
+		});
+
+		await writer.create(
+			{ parentUrl, title: "議事録", markdown: "本文" },
+			alice,
+			origin,
+		);
+
+		expect(calls[1].body?.children).toEqual([
+			originParagraph("agent が作成 · 依頼: alice-gh · "),
+			paragraph("本文"),
+		]);
+	});
+
+	it("名前が分からなければプラットフォームと ID で依頼者を書く", async () => {
+		const { writer, calls } = fakeNotion({
+			[`GET pages/${parentUuid}`]: parentPage,
+			"POST pages": createdPage,
+		});
+
+		await writer.create(
+			{ parentUrl, title: "議事録", markdown: "本文" },
+			alice,
+			{ requesterName: null, threadUrl: THREAD_URL },
+		);
+
+		expect(calls[1].body?.children).toEqual([
+			originParagraph("agent が作成 · 依頼: slack U0ALICE · "),
+			paragraph("本文"),
+		]);
+	});
+});
+
+describe("NotionApiPageWriter.append", () => {
+	const pageId = "11111111111111111111111111111111";
+	const pageUuid = "11111111-1111-1111-1111-111111111111";
+	const pageUrl = `https://www.notion.so/acme/Notes-${pageId}`;
+	const page = (extra: Record<string, unknown> = {}) => ({
+		object: "page",
+		id: pageUuid,
+		url: pageUrl,
+		properties: {
+			Name: {
+				type: "title",
+				title: [{ plain_text: "定例" }, { plain_text: "メモ" }],
+			},
+		},
+		...extra,
+	});
+	const append = (
+		writer: NotionApiPageWriter,
+		markdown: string,
+		url = pageUrl,
+	) => writer.append({ pageUrl: url, markdown }, alice, origin);
+
+	it("ページの末尾に、出所の行と本文のブロックを足し、タイトルとリンクを返す", async () => {
+		const { writer, calls } = fakeNotion({
+			[`GET pages/${pageUuid}`]: () => page(),
+			[`PATCH blocks/${pageUuid}/children`]: appended(pageUuid),
+		});
+
+		const result = await append(writer, "## 追記\n\n決まったこと");
+
+		expect(result).toEqual({ title: "定例メモ", url: pageUrl });
+		expect(calls.map((call) => call.route)).toEqual([
+			`GET pages/${pageUuid}`,
+			`PATCH blocks/${pageUuid}/children`,
+		]);
+		expect(calls[1].body).toEqual({
+			children: [
+				originParagraph("agent が追記 · 依頼: alice-gh · "),
+				{ type: "heading_2", heading_2: { rich_text: [text("追記")] } },
+				paragraph("決まったこと"),
+			],
+		});
+	});
+
+	it("100 ブロックを超える本文は何回かに分けて足す", async () => {
+		const { writer, calls } = fakeNotion({
+			[`GET pages/${pageUuid}`]: () => page(),
+			[`PATCH blocks/${pageUuid}/children`]: appended(pageUuid),
+		});
+		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join(
+			"\n\n",
+		);
+
+		await append(writer, markdown);
+
+		const appends = calls.filter((call) => call.route.startsWith("PATCH"));
+		expect(
+			appends.map((call) => (call.body?.children as unknown[]).length),
+		).toEqual([100, 51]);
+	});
+
+	it("途中で失敗したら、途中まで足したことをリンク付きで返す", async () => {
+		let n = 0;
+		const { writer } = fakeNotion({
+			[`GET pages/${pageUuid}`]: () => page(),
+			[`PATCH blocks/${pageUuid}/children`]: (body) =>
+				++n === 1
+					? appended(pageUuid)(body)
+					: notionError(429, "rate_limited"),
+		});
+		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join(
+			"\n\n",
+		);
+
+		expect(await rejection(append(writer, markdown))).toBe(
+			`途中までしか追記できませんでした。途中までの内容がページに残っています: ${pageUrl}\nNotion の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください`,
+		);
+	});
+
+	it("最初の書き込みで失敗したら、何も足していないので理由だけを返す", async () => {
+		const { writer } = fakeNotion({
+			[`GET pages/${pageUuid}`]: () => page(),
+			[`PATCH blocks/${pageUuid}/children`]: () =>
+				notionError(403, "restricted_resource"),
+		});
+
+		expect(await rejection(append(writer, "本文"))).toBe(
+			"Notion の integration にコンテンツを挿入する権限がありません。管理者に integration の「コンテンツを挿入」を有効にしてもらってください",
+		);
+	});
+
+	it("データベース・共有されていないページ・ゴミ箱のページ・空の本文・ID の無いリンクは断る", async () => {
+		const { writer: database, calls } = fakeNotion({
+			[`GET databases/${pageUuid}`]: () => ({
+				object: "database",
+				id: pageUuid,
+			}),
+		});
+		const { writer: unshared } = fakeNotion({});
+		const { writer: trashed } = fakeNotion({
+			[`GET pages/${pageUuid}`]: () => page({ in_trash: true }),
+		});
+
+		expect(await rejection(append(database, "本文"))).toBe(
+			"Notion のデータベースには追記できません。データベースの中のページのリンクを渡してください",
+		);
+		expect(calls.some((call) => call.route.startsWith("PATCH"))).toBe(false);
+		expect(await rejection(append(unshared, "本文"))).toBe(
+			"Notion の integration にそのページが共有されていません。ページの「接続」に agent を追加してください",
+		);
+		expect(await rejection(append(trashed, "本文"))).toBe(
+			"その Notion のページはゴミ箱にあるため、追記できません。Notion で元に戻してからやり直してください",
+		);
+		expect(await rejection(append(trashed, " \n"))).toBe(
+			"追記する内容が空です",
+		);
+		expect(
+			await rejection(append(trashed, "本文", "https://www.notion.so/acme")),
+		).toBe(
+			"追記する Notion のページのリンク（「リンクをコピー」で取れるもの）を渡してください",
+		);
+	});
+
+	it("英語のスレッドでは出所の行と理由を英語にする", async () => {
+		const { writer, calls } = fakeNotion(
+			{
+				[`GET pages/${pageUuid}`]: () => page(),
+				[`PATCH blocks/${pageUuid}/children`]: appended(pageUuid),
+			},
+			undefined,
+			"en",
+		);
+		const { writer: unshared } = fakeNotion({}, undefined, "en");
+
+		await append(writer, "Body");
+
+		expect((calls[1].body?.children as unknown[])[0]).toEqual(
+			originParagraph(
+				"Added by agent · Requested by alice-gh · ",
+				"Original thread",
+			),
+		);
+		expect(await rejection(append(unshared, "Body"))).toBe(
+			"The page isn't shared with the Notion integration. Add agent under the page's Connections",
+		);
+	});
+});

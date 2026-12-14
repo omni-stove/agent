@@ -1,3 +1,5 @@
+import { threadUrlOf } from "../documents/origin";
+import type { DocumentOrigin } from "../documents/types";
 import type { BusyInterval } from "../google/calendar";
 import type {
 	AddedCalendarEvent,
@@ -62,7 +64,8 @@ export interface MeetingGoogleLinks {
 /** Creates a meeting's minutes document in the requester's Drive: `GoogleDriveFileWriter` (src/google/writer.ts). */
 export interface MeetingMinutes {
 	/**
-	 * Creates a Google Docs file titled `input.title` from `input.markdown` in `requester`'s Drive.
+	 * Creates a Google Docs file titled `input.title` from `input.markdown` in `requester`'s Drive, headed by the
+	 * line of `origin`.
 	 *
 	 * @returns The created file's link.
 	 * @throws When the file could not be created, for whatever reason (including no Google link).
@@ -70,6 +73,7 @@ export interface MeetingMinutes {
 	createDocument(
 		input: { title: string; markdown: string },
 		requester: ChatUser,
+		origin: DocumentOrigin,
 	): Promise<{ url: string }>;
 }
 
@@ -84,6 +88,11 @@ export interface MeetingDeskDeps {
 	 * and the scheduled card says the document could not be prepared.
 	 */
 	minutes?: MeetingMinutes;
+	/**
+	 * The Chat SDK thread ID of the desk's thread, which the minutes document links back to. Without it the document
+	 * names who asked but not the thread.
+	 */
+	threadId?: string;
 	/** The thread's language, which the reasons and notices are written in. */
 	locale: LocaleSource;
 	/** Defaults to `Date.now`; tests pass a fixed clock. */
@@ -390,6 +399,13 @@ export class MeetingDesk {
 					markdown,
 				},
 				proposal.requestedBy,
+				{
+					requesterName: names[0] ?? null,
+					threadUrl:
+						this.#deps.threadId === undefined
+							? null
+							: threadUrlOf(this.#deps.threadId),
+				},
 			));
 		} catch (error) {
 			console.error(

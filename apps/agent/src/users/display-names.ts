@@ -1,4 +1,4 @@
-import type { Platform } from "../types";
+import type { ChatUser, Platform } from "../types";
 
 // D1 binds at most 100 parameters per statement; one goes to the platform.
 const IDS_PER_LOOKUP = 99;
@@ -43,6 +43,35 @@ export async function recordDisplayNames(
 				.bind(platform, userId, name),
 		),
 	);
+}
+
+/**
+ * Returns the name `user` is known by to the agent: their stored display name, else their GitHub login.
+ *
+ * Used to name the requester in the documents the agent writes (`documentOriginOf`).
+ *
+ * @returns `null` when `user` is not registered, or the lookup fails (logged), since the name is only a label.
+ */
+export async function knownName(
+	db: D1Database,
+	user: ChatUser,
+): Promise<string | null> {
+	try {
+		const row = await db
+			.prepare(
+				`SELECT display_name, github_login FROM user_links
+				WHERE platform = ?1 AND user_id = ?2`,
+			)
+			.bind(user.platform, user.userId)
+			.first<{ display_name: string | null; github_login: string }>();
+		return row === null ? null : (row.display_name ?? row.github_login);
+	} catch (error) {
+		console.warn(
+			`could not look up the name of ${user.platform} user ${user.userId}`,
+			error,
+		);
+		return null;
+	}
 }
 
 /**

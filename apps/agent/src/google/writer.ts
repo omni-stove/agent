@@ -6,8 +6,17 @@ import {
 	parseMarkdown,
 } from "../documents/markdown";
 import {
+	type DocumentWrite,
+	originBlock,
+	originText,
+	requesterLabel,
+} from "../documents/origin";
+import {
+	type CreatedDocument,
 	type CreatedGoogleFile,
+	type DocumentOrigin,
 	DocumentWriteError,
+	type GoogleDocAppender,
 	type GoogleFileWriter,
 } from "../documents/types";
 import type { LocaleSource } from "../i18n/locale";
@@ -18,12 +27,19 @@ import {
 	type GoogleCredentialsDeps,
 	googleAccessTokensFor,
 } from "./credentials";
+import {
+	appendRequests,
+	DOCUMENT_FIELDS,
+	type DocumentShape,
+	documentEnd,
+} from "./docs-append";
 import { type GoogleWriterWords, googleWriterWords } from "./writer-messages";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets";
 const SLIDES_API = "https://slides.googleapis.com/v1/presentations";
+const DOCS_API = "https://docs.googleapis.com/v1/documents";
 
 const DOCUMENT_MIME = "application/vnd.google-apps.document";
 
@@ -38,14 +54,31 @@ const CONSUMER_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 const LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const CELL_STYLE = "border:1px solid #000;padding:4px";
 
+// `/d/e/<token>` is a document published to the web, whose token is not its ID.
+const DOCUMENT_PATH = /^\/document\/d\/(?!e\/)([A-Za-z0-9_-]+)/;
+const OTHER_FILE_PATH = /^\/(spreadsheets|presentation)\/d\//;
+const DRIVE_FILE_PATH = /^\/file\/d\/([A-Za-z0-9_-]+)/;
+const FILE_ID = /^[A-Za-z0-9_-]+$/;
+
 /** The Google API a call goes to, for the messages that name it and for the logs. */
-type GoogleApi = "Drive API" | "Sheets API" | "Slides API";
+type GoogleApi = "Drive API" | "Sheets API" | "Slides API" | "Docs API";
+
+/** Whether a call is part of creating a file or of adding to an existing document, for the reason of a failure. */
+type WriteAction = "create" | "append";
 
 /** Drive's `files.create` with `fields=id,name,webViewLink`. */
 interface CreatedDriveFile {
 	id?: string;
 	name?: string;
 	webViewLink?: string;
+}
+
+/** A {@link DocumentOrigin} with the name its line gives the requester. */
+interface Named {
+	origin: DocumentOrigin;
+	label: string;
+	/** The linked account's address if it was read to name them: `null` when Google did not tell it. */
+	email: string | null | undefined;
 }
 
 /** Drive's `about.get` with `fields=user(emailAddress)`. */
@@ -82,10 +115,18 @@ interface CreatedPresentation {
  * Each file is then shared as reader with anyone in the linked account's Google Workspace domain who has the
  * link, without being listed in their search, because the thread the link is posted to is already open to them.
  *
- * Needs the OAuth scope `drive.file` on the linked account, and the Drive, Sheets and Slides APIs enabled on
- * the Google Cloud project.
+ * Who asked and the thread ({@link DocumentOrigin}) go into the body of a Docs file as its first line, and into the
+ * Drive description of a Sheets or Slides file, whose body has no place for a line.
+ *
+ * It also adds to the end of an existing Google Docs file the user can edit, with the Docs API's `batchUpdate`
+ * ({@link appendRequests}), leaving what is there as it is.
+ *
+ * Needs the OAuth scopes `drive.file` (creating) and `documents` (adding) on the linked account, and the Drive,
+ * Sheets, Slides and Docs APIs enabled on the Google Cloud project.
  */
-export class GoogleDriveFileWriter implements GoogleFileWriter {
+export class GoogleDriveFileWriter
+	implements GoogleFileWriter, GoogleDocAppender
+{
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
 	readonly #locale: LocaleSource;
@@ -109,8 +150,10 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	}
 
 	/**
-	 * Creates a Google Docs file titled `title` from `markdown`.
+	 * Creates a Google Docs file titled `title` from `markdown`, after the line of `origin` when given.
 	 *
+	 * @param origin Left out only by tests of the content itself; every caller of {@link GoogleFileWriter} passes
+	 *   it. Without its requester's name, the linked account's address names them.
 	 * @throws {DocumentWriteError} When `requester` has not linked a Google account, has not granted
 	 *   `drive.file`, or Google refuses or fails, with a reason for the thread.
 	 * @throws {ReferenceReadError} When the linked account's access token cannot be had.
@@ -118,15 +161,28 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async createDocument(
 		input: { title: string; markdown: string },
 		requester: ChatUser,
+		origin?: DocumentOrigin,
 	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
+		const named =
+			origin === undefined
+				? undefined
+				: await this.#named(origin, requester, token);
 		const boundary = multipartBoundary();
 		const metadata = JSON.stringify({
 			name: input.title,
 			mimeType: DOCUMENT_MIME,
 		});
-		// Drive converts uploaded HTML itself; the Docs API would need another API enabled and another scope.
-		const html = markdownToHtml(input.markdown, input.title);
+		// Drive converts uploaded HTML itself, which keeps creating within `drive.file`.
+		const html = htmlDocument(
+			[
+				...(named === undefined
+					? []
+					: [this.#originBlock("created", named)]),
+				...parseMarkdown(input.markdown),
+			],
+			input.title,
+		);
 		const body = [
 			`--${boundary}`,
 			"Content-Type: application/json; charset=UTF-8",
@@ -147,7 +203,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			})}`,
 			token,
 			body,
-			`multipart/related; boundary=${boundary}`,
+			{ contentType: `multipart/related; boundary=${boundary}` },
 		);
 		const id = requireId(file.id, "Drive API", this.#words());
 		return {
@@ -155,14 +211,16 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 			url:
 				file.webViewLink ??
 				`https://docs.google.com/document/d/${encodeURIComponent(id)}/edit`,
-			sharedDomain: await this.#shareWithOrganization(id, token),
+			sharedDomain: await this.#shareWithOrganization(id, token, named?.email),
 		};
 	}
 
 	/**
 	 * Creates a Google Sheets file titled `title` with one sheet per `sheets` entry, in order, each holding
-	 * `rows` from A1. Without entries the file has Google's one empty sheet.
+	 * `rows` from A1. Without entries the file has Google's one empty sheet. The line of `origin`, when given,
+	 * becomes the file's Drive description; a description Drive refuses is logged and the file kept without it.
 	 *
+	 * @param origin As for {@link createDocument}.
 	 * @throws {DocumentWriteError} As {@link createDocument}; when the rows cannot be written after the file was
 	 *   created, the reason also links the file that was left.
 	 * @throws {ReferenceReadError} As {@link createDocument}.
@@ -170,6 +228,7 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 	async createSpreadsheet(
 		input: { title: string; sheets: { title: string; rows: string[][] }[] },
 		requester: ChatUser,
+		origin?: DocumentOrigin,
 	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
 		const sheets = input.sheets.map((sheet, index) => ({
@@ -226,20 +285,28 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 		}
 		return {
 			...document,
-			sharedDomain: await this.#shareWithOrganization(id, token),
+			sharedDomain: await this.#describeAndShare(
+				id,
+				token,
+				requester,
+				origin,
+			),
 		};
 	}
 
 	/**
 	 * Creates a Google Slides file titled `title` with one `TITLE_AND_BODY` slide per `slides` entry, in order.
-	 * Without entries the file keeps Google's blank first slide.
+	 * Without entries the file keeps Google's blank first slide. The line of `origin` goes into its Drive
+	 * description as for {@link createSpreadsheet}.
 	 *
+	 * @param origin As for {@link createDocument}.
 	 * @throws {DocumentWriteError} As {@link createSpreadsheet}.
 	 * @throws {ReferenceReadError} As {@link createDocument}.
 	 */
 	async createPresentation(
 		input: { title: string; slides: { title: string; body: string }[] },
 		requester: ChatUser,
+		origin?: DocumentOrigin,
 	): Promise<CreatedGoogleFile> {
 		const token = await this.#token(requester);
 		const created = await this.#call<CreatedPresentation>(
@@ -274,34 +341,202 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 		}
 		return {
 			...document,
-			sharedDomain: await this.#shareWithOrganization(id, token),
+			sharedDomain: await this.#describeAndShare(
+				id,
+				token,
+				requester,
+				origin,
+			),
 		};
 	}
 
 	/**
-	 * Lets anyone in the token's account's Workspace domain read the file `fileId` through its link.
+	 * Adds the line of `origin` (when given) and `markdown` ({@link parseMarkdown}) at the end of the Google Docs
+	 * file `documentUrl` links to, in one Docs API `batchUpdate` ({@link appendRequests}) that Google applies whole
+	 * or not at all. It targets the revision it read, so edits others make meanwhile are merged rather than
+	 * shifting where it writes. Nothing already in the document is changed or removed, and its sharing is left as
+	 * it is.
 	 *
-	 * @returns The domain shared with, or `null` when the account is a personal one, or Drive refuses or fails
-	 *   (the domain's admin may forbid sharing outside named people); the file is kept unshared then.
+	 * @param origin As for {@link createDocument}.
+	 * @returns The document's title and its edit link.
+	 * @throws {DocumentWriteError} When the link is not a Google Docs or Drive file link, there is nothing to add,
+	 *   `requester` has not linked a Google account or has not granted `documents`, the file is not a Google Docs
+	 *   file they can edit, or Google refuses or fails, with a reason for the thread.
+	 * @throws {ReferenceReadError} When the linked account's access token cannot be had.
 	 */
-	async #shareWithOrganization(
+	async appendDocument(
+		input: { documentUrl: string; markdown: string },
+		requester: ChatUser,
+		origin?: DocumentOrigin,
+	): Promise<CreatedDocument> {
+		const words = this.#words();
+		const id = parseDocumentId(input.documentUrl, words);
+		const content = parseMarkdown(input.markdown);
+		if (content.length === 0) {
+			throw new DocumentWriteError(words.nothingToAppend);
+		}
+		const token = await this.#token(requester);
+		const options = { action: "append" } as const;
+		const document = await this.#call<DocumentShape>(
+			"Docs API",
+			`${DOCS_API}/${encodeURIComponent(id)}?${new URLSearchParams({
+				fields: DOCUMENT_FIELDS,
+			})}`,
+			token,
+			undefined,
+			options,
+		);
+		const end = documentEnd(document);
+		if (end === null) {
+			console.error(`Google Docs API answered document ${id} with no body`);
+			throw new DocumentWriteError(words.noDocumentBody);
+		}
+		const named =
+			origin === undefined
+				? undefined
+				: await this.#named(origin, requester, token);
+		const requests = appendRequests(
+			[
+				...(named === undefined
+					? []
+					: [this.#originBlock("appended", named)]),
+				...content,
+			],
+			end,
+		);
+		await this.#call(
+			"Docs API",
+			`${DOCS_API}/${encodeURIComponent(id)}:batchUpdate`,
+			token,
+			JSON.stringify({
+				requests,
+				...(document.revisionId === undefined
+					? {}
+					: { writeControl: { targetRevisionId: document.revisionId } }),
+			}),
+			options,
+		);
+		return {
+			title: document.title ?? "",
+			url: `https://docs.google.com/document/d/${encodeURIComponent(id)}/edit`,
+		};
+	}
+
+	/**
+	 * Names the requester for the line of `origin`: by `origin.requesterName`, else by the linked account's address,
+	 * which is read only then and handed on so that sharing does not read it again.
+	 *
+	 * @returns `email` is `undefined` when it was not read, `null` when Google did not tell it.
+	 */
+	async #named(
+		origin: DocumentOrigin,
+		requester: ChatUser,
+		token: string,
+	): Promise<Named> {
+		if (origin.requesterName !== null) {
+			return {
+				origin,
+				label: requesterLabel(origin, requester),
+				email: undefined,
+			};
+		}
+		const email = await this.#accountEmail(token);
+		return {
+			origin,
+			label: requesterLabel(origin, requester, email),
+			email,
+		};
+	}
+
+	#originBlock(write: DocumentWrite, named: Named): MarkdownBlock {
+		return originBlock(write, named.origin, named.label, this.#locale());
+	}
+
+	/**
+	 * Writes the line of `origin` into the Drive description of a Sheets or Slides file just created, then shares
+	 * it ({@link shareWithOrganization}).
+	 *
+	 * @returns As {@link shareWithOrganization}.
+	 */
+	async #describeAndShare(
 		fileId: string,
 		token: string,
+		requester: ChatUser,
+		origin: DocumentOrigin | undefined,
 	): Promise<string | null> {
+		if (origin === undefined) {
+			return this.#shareWithOrganization(fileId, token);
+		}
+		const named = await this.#named(origin, requester, token);
+		try {
+			await this.#call(
+				"Drive API",
+				`${DRIVE_API}/files/${encodeURIComponent(fileId)}?${new URLSearchParams({ fields: "id" })}`,
+				token,
+				JSON.stringify({
+					description: originText(
+						"created",
+						origin,
+						named.label,
+						this.#locale(),
+					),
+				}),
+				{ method: "PATCH" },
+			);
+		} catch (error) {
+			// The file is made and its link is what the user asked for; the refusal is logged by #call.
+			if (!(error instanceof DocumentWriteError)) {
+				throw error;
+			}
+		}
+		return this.#shareWithOrganization(fileId, token, named.email);
+	}
+
+	/**
+	 * Returns the linked account's address, from Drive's `about.get`.
+	 *
+	 * @returns `null` when Drive refuses or fails, or does not tell it.
+	 */
+	async #accountEmail(token: string): Promise<string | null> {
 		try {
 			const about = await this.#call<DriveAbout>(
 				"Drive API",
 				`${DRIVE_API}/about?${new URLSearchParams({ fields: "user(emailAddress)" })}`,
 				token,
 			);
-			const domain = about.user?.emailAddress?.split("@")[1]?.toLowerCase();
-			if (
-				domain === undefined ||
-				domain === "" ||
-				CONSUMER_DOMAINS.has(domain)
-			) {
+			return about.user?.emailAddress ?? null;
+		} catch (error) {
+			if (error instanceof DocumentWriteError) {
 				return null;
 			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Lets anyone in the token's account's Workspace domain read the file `fileId` through its link.
+	 *
+	 * @param email The account's address when it was already read ({@link accountEmail}); read here when
+	 *   `undefined`.
+	 * @returns The domain shared with, or `null` when the account is a personal one, or Drive refuses or fails
+	 *   (the domain's admin may forbid sharing outside named people); the file is kept unshared then.
+	 */
+	async #shareWithOrganization(
+		fileId: string,
+		token: string,
+		email?: string | null,
+	): Promise<string | null> {
+		const address =
+			email === undefined ? await this.#accountEmail(token) : email;
+		const domain = address?.split("@")[1]?.toLowerCase();
+		if (
+			domain === undefined ||
+			domain === "" ||
+			CONSUMER_DOMAINS.has(domain)
+		) {
+			return null;
+		}
+		try {
 			await this.#call(
 				"Drive API",
 				`${DRIVE_API}/files/${encodeURIComponent(fileId)}/permissions?${new URLSearchParams({ fields: "id" })}`,
@@ -348,12 +583,23 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 		}
 	}
 
+	/**
+	 * Calls a Google API with the requester's token: `GET` without `body`, else `options.method` (`POST` by default)
+	 * with `body` as `options.contentType` (JSON by default).
+	 *
+	 * @param options `action` picks the wording of a refusal (creating a file, or adding to a document).
+	 * @throws {DocumentWriteError} When the call fails or is refused, with a reason for the thread.
+	 */
 	async #call<T>(
 		api: GoogleApi,
 		url: string,
 		token: string,
 		body?: string,
-		contentType = "application/json; charset=UTF-8",
+		options: {
+			method?: "POST" | "PATCH";
+			contentType?: string;
+			action?: WriteAction;
+		} = {},
 	): Promise<T> {
 		const words = this.#words();
 		let response: Response;
@@ -363,10 +609,11 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				body === undefined
 					? { method: "GET", headers: { Authorization: `Bearer ${token}` } }
 					: {
-							method: "POST",
+							method: options.method ?? "POST",
 							headers: {
 								Authorization: `Bearer ${token}`,
-								"Content-Type": contentType,
+								"Content-Type":
+									options.contentType ?? "application/json; charset=UTF-8",
 							},
 							body,
 						},
@@ -381,7 +628,13 @@ export class GoogleDriveFileWriter implements GoogleFileWriter {
 				`Google ${api} ${new URL(url).pathname} failed: ${response.status} ${reason ?? ""}`.trim(),
 			);
 			throw new DocumentWriteError(
-				messageFor(api, response.status, reason, words),
+				messageFor(
+					api,
+					response.status,
+					reason,
+					words,
+					options.action ?? "create",
+				),
 			);
 		}
 		try {
@@ -421,14 +674,54 @@ export function googleFileWriterFor(
  * @returns A whole HTML document.
  */
 export function markdownToHtml(markdown: string, title: string): string {
+	return htmlDocument(parseMarkdown(markdown), title);
+}
+
+/** Returns `blocks` as a whole HTML document titled `title`, as {@link markdownToHtml} does. */
+function htmlDocument(blocks: MarkdownBlock[], title: string): string {
 	return [
 		"<!DOCTYPE html>",
 		'<html><head><meta charset="utf-8">',
 		`<title>${escapeHtml(title)}</title>`,
 		"</head><body>",
-		blocksToHtml(parseMarkdown(markdown)),
+		blocksToHtml(blocks),
 		"</body></html>",
 	].join("");
+}
+
+/**
+ * Returns the ID of the Google Docs file a link names: `docs.google.com/document/d/<id>`, or a Drive link
+ * (`drive.google.com/file/d/<id>`, `drive.google.com/open?id=<id>`), whose file the Docs API refuses if it is not
+ * a document.
+ *
+ * @throws {DocumentWriteError} If `url` is not a URL, links to a Sheets or Slides file, or is no such link.
+ */
+function parseDocumentId(url: string, words: GoogleWriterWords): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(url.trim());
+	} catch {
+		throw new DocumentWriteError(words.notDocumentUrl(url));
+	}
+	let id: string | null | undefined;
+	if (parsed.protocol === "https:" && parsed.hostname === "docs.google.com") {
+		if (OTHER_FILE_PATH.test(parsed.pathname)) {
+			throw new DocumentWriteError(words.notDocument);
+		}
+		id = DOCUMENT_PATH.exec(parsed.pathname)?.[1];
+	} else if (
+		parsed.protocol === "https:" &&
+		parsed.hostname === "drive.google.com"
+	) {
+		id =
+			parsed.pathname === "/open"
+				? parsed.searchParams.get("id")
+				: DRIVE_FILE_PATH.exec(parsed.pathname)?.[1];
+	}
+	if (id === null || id === undefined || !FILE_ID.test(id)) {
+		throw new DocumentWriteError(words.notDocumentLink);
+	}
+	return id;
 }
 
 function blocksToHtml(blocks: MarkdownBlock[]): string {
@@ -584,26 +877,37 @@ function messageFor(
 	status: number,
 	reason: string | undefined,
 	words: GoogleWriterWords,
+	action: WriteAction,
 ): string {
 	const detail = `${status}${reason === undefined ? "" : `: ${reason}`}`;
 	if (reason === "storageQuotaExceeded") {
 		return words.storageQuota;
 	}
+	const append = action === "append";
 	switch (classifyGoogleFailure(status, reason)) {
 		case "rateLimited":
 			return words.rateLimited;
 		case "apiDisabled":
-			return words.apiDisabled(api);
+			return append ? words.appendApiDisabled(api) : words.apiDisabled(api);
 		case "unauthorized":
 			return words.unauthorized;
 		case "insufficientScope":
-			return words.insufficientScope;
+			return append
+				? words.insufficientDocumentsScope
+				: words.insufficientScope;
 		case "forbiddenOrMissing":
-			return words.refused(detail);
+			return append
+				? words.cannotOpenDocument(detail)
+				: words.refused(detail);
 		case "tooLarge":
 		case "other":
-			return status >= 500
-				? words.serverError(detail)
+			if (status >= 500) {
+				return append
+					? words.appendServerError(detail)
+					: words.serverError(detail);
+			}
+			return append
+				? words.appendNotAccepted(detail)
 				: words.notAccepted(detail);
 	}
 }

@@ -1661,6 +1661,32 @@ describe("スレッドから Notion と Google に作る", () => {
 				},
 				children: [
 					{
+						type: "paragraph",
+						paragraph: {
+							rich_text: [
+								{
+									text: {
+										content: expect.stringMatching(
+											/^agent が作成 · 依頼: \S.* · $/,
+										),
+									},
+									annotations: { italic: true },
+								},
+								{
+									text: {
+										content: "元スレッド",
+										link: {
+											url: expect.stringMatching(
+												/^https:\/\/slack\.com\/archives\/[^/]+\/p\d+$/,
+											),
+										},
+									},
+									annotations: { italic: true },
+								},
+							],
+						},
+					},
+					{
 						type: "heading_1",
 						heading_1: { rich_text: [{ text: { content: "決まったこと" } }] },
 					},
@@ -1746,8 +1772,8 @@ describe("スレッドから Notion と Google に作る", () => {
 				mimeType: "application/vnd.google-apps.document",
 			}),
 		);
-		expect(upload?.body).toContain(
-			"<h1>決まったこと</h1><ul><li>画面は alice が作る</li></ul>",
+		expect(upload?.body).toMatch(
+			/<body><p><i>agent が作成 · 依頼: [^<]+ · <a href="https:\/\/slack\.com\/archives\/[^/"]+\/p\d+">元スレッド<\/a><\/i><\/p><h1>決まったこと<\/h1><ul><li>画面は alice が作る<\/li><\/ul>/,
 		);
 		expect(t.sources.created.permissions).toEqual([
 			{

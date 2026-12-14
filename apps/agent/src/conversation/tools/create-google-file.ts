@@ -1,8 +1,9 @@
+import { documentOriginOf } from "../../documents/origin";
 import type {
 	CreatedGoogleFile,
 	GoogleFileWriter,
 } from "../../documents/types";
-import type { ConversationTool } from "../../types";
+import type { ConversationTool, ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import {
 	createGoogleFileWords,
@@ -48,6 +49,16 @@ const TITLE_SCHEMA = {
 	description: "The name of the file.",
 } as const;
 
+/** The input schema's properties of creating a Google Docs file, shared by `create_google_doc` and `google_doc`. */
+export const CREATE_GOOGLE_DOC_PROPERTIES = {
+	title: TITLE_SCHEMA,
+	markdown: {
+		type: "string",
+		description:
+			"The document's content in Markdown, without the title as a first heading unless wanted.",
+	},
+} as const;
+
 /**
  * Builds the conversation tool `create_google_doc`, with which a user has a Google Docs file
  * written from Markdown in their own Drive.
@@ -63,31 +74,38 @@ export function createGoogleDocTool(
 		].join(" "),
 		inputSchema: {
 			type: "object",
-			properties: {
-				title: TITLE_SCHEMA,
-				markdown: {
-					type: "string",
-					description:
-						"The document's content in Markdown, without the title as a first heading unless wanted.",
-				},
-			},
+			properties: CREATE_GOOGLE_DOC_PROPERTIES,
 			required: ["title", "markdown"],
 			additionalProperties: false,
 		},
-		async run(input, context) {
-			const words = createGoogleFileWords(context.locale);
-			const title = requireTitle(input.title, words);
-			const markdown = typeof input.markdown === "string" ? input.markdown : "";
-			if (markdown.trim() === "") {
-				throw new ToolError(words.emptyDocument);
-			}
-			const created = await deps.writer.createDocument(
-				{ title, markdown },
-				context.user,
-			);
-			return output("document", created, words);
-		},
+		run: (input, context) => createGoogleDoc(deps.writer, input, context),
 	};
+}
+
+/**
+ * Creates the Google Docs file `input` asks for in the requester's Drive with `writer`, headed by the line of who
+ * asked in `context`'s thread (`documentOriginOf`), and returns the reply that links it.
+ *
+ * @throws {ToolError} When the title or the content is empty.
+ * @throws {DocumentWriteError} When the writer cannot create the file.
+ */
+export async function createGoogleDoc(
+	writer: GoogleFileWriter,
+	input: Partial<CreateGoogleDocInput>,
+	context: ToolContext,
+): Promise<CreateGoogleFileOutput> {
+	const words = createGoogleFileWords(context.locale);
+	const title = requireTitle(input.title, words);
+	const markdown = typeof input.markdown === "string" ? input.markdown : "";
+	if (markdown.trim() === "") {
+		throw new ToolError(words.emptyDocument);
+	}
+	const created = await writer.createDocument(
+		{ title, markdown },
+		context.user,
+		await documentOriginOf(context),
+	);
+	return output("document", created, words);
 }
 
 /**
@@ -137,6 +155,7 @@ export function createGoogleSheetTool(
 			const created = await deps.writer.createSpreadsheet(
 				{ title, sheets },
 				context.user,
+				await documentOriginOf(context),
 			);
 			return output("spreadsheet", created, words);
 		},
@@ -186,6 +205,7 @@ export function createGoogleSlidesTool(
 			const created = await deps.writer.createPresentation(
 				{ title, slides },
 				context.user,
+				await documentOriginOf(context),
 			);
 			return output("presentation", created, words);
 		},
