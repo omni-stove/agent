@@ -59,6 +59,8 @@ export const helpWords = dictionary<HelpWords>({
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
 			proposal:
 				"平日の朝に届く改善提案のカードに答える。「採用」で planner が計画し、「不採用」なら理由をカードのスレッドに返信すると設計で採らなかった案として repo に 1 行足す PR を出す。会話でも採用・不採用・一覧ができる（「提案の一覧」「#58 は採用で」）",
+			release_demo:
+				"リリースのたびに届くデモ動画の下書きのカードに答える。「公開する」でリリースノートに埋め込める URL に置き、「作り直す」なら直したいところをカードのスレッドに返信する。会話でも作成・一覧・公開・作り直し・破棄ができる（「デモ動画の一覧」「v1.4 のデモを作って」「2 つ目のシーンを外して作り直して」）",
 			create_notion_page: "スレッドの内容から Notion のページを作る",
 			create_google_doc:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る",
@@ -154,6 +156,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
 			proposal:
 				'Answer the improvement proposals posted every weekday morning: "Adopt" hands one to the planner, and after "Reject", replying with the reason in the card\'s thread opens a pull request that adds it to the repo\'s design decisions not taken. Adopting, rejecting and listing them in words works too ("List the proposals", "Adopt #58")',
+			release_demo:
+				'Answer the draft demo videos posted at each release: "Publish" puts one at a URL release notes can embed, and after "Remake", reply with what to change in the card\'s thread. Making, listing, publishing, remaking and discarding them in words works too ("List the demo videos", "Make the demo of v1.4", "Remake it without the second scene")',
 			create_notion_page: "Create a Notion page from the thread",
 			create_google_doc: "Create a Google Doc, Sheet or Slides from the thread",
 			create_freee_expense:
