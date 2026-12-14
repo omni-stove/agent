@@ -37,6 +37,7 @@ export const decisionWords = dictionary({
 			};
 			return doing[action];
 		},
+		resendIfStuck: "10 分たっても終わらなければ送り直して",
 		resumed: (input: {
 			action: ResumeAction;
 			issue: number;
@@ -156,6 +157,7 @@ export const decisionWords = dictionary({
 			};
 			return doing[action];
 		},
+		resendIfStuck: "If it hasn't finished in 10 minutes, resend it",
 		resumed: (input: {
 			action: ResumeAction;
 			issue: number;

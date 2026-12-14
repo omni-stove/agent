@@ -230,7 +230,9 @@ export class QuestionDesk {
 	}
 
 	/**
-	 * Posts the answers to the parent issue again after {@link answer} returned `replan_failed`.
+	 * Posts the answers to the parent issue again after {@link answer} returned `replan_failed`. If their comment
+	 * was posted and only putting `planning` back on failed, the comment is not posted again unless an answer
+	 * changed since.
 	 *
 	 * @returns `recorded` if questions are still unanswered (nothing is posted), otherwise as {@link answer}.
 	 */
@@ -271,7 +273,10 @@ export class QuestionDesk {
 				repo: request.repo,
 				issue: request.issueNumber,
 				comment,
+				postedUrl: this.#store.answersCommentUrl(requestId),
+				onPosted: (posted) => this.#store.noteAnswersComment(requestId, posted),
 			});
+			this.#store.noteAnswersComment(requestId, null);
 			return { kind: "replanned", request, questions, commentUrl: url };
 		} catch (error) {
 			this.#store.transition(requestId, "planning", "waiting");
