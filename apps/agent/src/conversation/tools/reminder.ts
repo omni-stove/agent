@@ -35,7 +35,11 @@ export type ReminderOperation =
 	| "pause_request"
 	| "resume_request";
 
-const NOTICE_OPERATIONS: readonly ReminderOperation[] = ["set", "list", "cancel"];
+const NOTICE_OPERATIONS: readonly ReminderOperation[] = [
+	"set",
+	"list",
+	"cancel",
+];
 const REQUEST_OPERATIONS: readonly ReminderOperation[] = [
 	"pause_request",
 	"resume_request",

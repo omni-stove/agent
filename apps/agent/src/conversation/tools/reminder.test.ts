@@ -14,8 +14,8 @@ import {
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
-import { type ReminderNoticeDeps, reminderTool } from "./reminder";
 import type { RequestRemindersDeps } from "./pause-reminders";
+import { type ReminderNoticeDeps, reminderTool } from "./reminder";
 import type { SetReminderOutput } from "./reminders";
 
 // Tuesday, December 8, 2026, 10:00 JST.
@@ -180,7 +180,10 @@ describe("reminder の権限", () => {
 
 		await expect(
 			postedRejection(
-				tool.run({ operation: "cancel", id: first.reminder.id }, context(mallory)),
+				tool.run(
+					{ operation: "cancel", id: first.reminder.id },
+					context(mallory),
+				),
 			),
 		).resolves.toBe(
 			`リマインダー #${first.reminder.id} を取り消せるのは、作った人と agent の管理者だけです`,
@@ -188,7 +191,10 @@ describe("reminder の権限", () => {
 		expect(deps.store.active()).toHaveLength(2);
 
 		await tool.run({ operation: "cancel", id: first.reminder.id }, context());
-		await tool.run({ operation: "cancel", id: second.reminder.id }, context(bob));
+		await tool.run(
+			{ operation: "cancel", id: second.reminder.id },
+			context(bob),
+		);
 		expect(deps.store.active()).toEqual([]);
 	});
 
@@ -196,7 +202,9 @@ describe("reminder の権限", () => {
 		const deps = requests();
 		const tool = reminderTool({ requests: deps });
 		await expect(
-			postedRejection(tool.run({ operation: "pause_request" }, context(mallory))),
+			postedRejection(
+				tool.run({ operation: "pause_request" }, context(mallory)),
+			),
 		).resolves.toMatch(/GitHub との連携が要ります/);
 		await expect(
 			postedRejection(
@@ -212,6 +220,8 @@ describe("reminder の権限", () => {
 			context(),
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
-		await expect(run).rejects.toThrow("reminder の list の id を渡してください");
+		await expect(run).rejects.toThrow(
+			"reminder の list の id を渡してください",
+		);
 	});
 });

@@ -544,7 +544,11 @@ export async function cancelReminder(
 		throw new ToolError(words.unreadableId(JSON.stringify(id)));
 	}
 	const notice = deps.store.get(id);
-	if (notice === null || notice.cancelledAt !== null || notice.nextAt === null) {
+	if (
+		notice === null ||
+		notice.cancelledAt !== null ||
+		notice.nextAt === null
+	) {
 		throw new ToolError(words.notFound(id), { final: true });
 	}
 	const own =
