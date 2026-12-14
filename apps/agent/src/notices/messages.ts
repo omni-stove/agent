@@ -62,7 +62,9 @@ export const noticeWords = dictionary({
 		) =>
 			`- #${id} ${text}: 次は ${next}${rule === null ? "" : `（\`${rule}\` ごと）`}、${where}の ${to} へ`,
 		unreadableId: (given: string) =>
-			`${given} はリマインダーの番号として読めません。list_reminders の id を渡してください`,
+			`${given} はリマインダーの番号として読めません。reminder の list の id を渡してください`,
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 		notFound: (id: number) =>
 			`このスレッドに取り消せるリマインダー #${id} はありません`,
 		notAllowed: (id: number) =>
@@ -142,7 +144,9 @@ export const noticeWords = dictionary({
 		listLine: (id, text, next, rule, where, to) =>
 			`- #${id} ${text}: next ${next}${rule === null ? "" : ` (every \`${rule}\`)`}, for ${to} in ${where}`,
 		unreadableId: (given) =>
-			`${given} is not a reminder number. Pass an id from list_reminders`,
+			`${given} is not a reminder number. Pass an id from the list of reminder`,
+		unknownOperation: (given, allowed) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 		notFound: (id) => `This thread has no reminder #${id} to cancel`,
 		notAllowed: (id) =>
 			`Only whoever set reminder #${id} and the agent's admins can cancel it`,

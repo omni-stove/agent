@@ -13,11 +13,12 @@ import {
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
-import {
-	cancelReminderTool,
-	listRemindersTool,
-	type SetReminderInput,
-	setReminderTool,
+import { reminderTool } from "./reminder";
+import type {
+	CancelReminderOutput,
+	ListRemindersOutput,
+	SetReminderInput,
+	SetReminderOutput,
 } from "./reminders";
 
 /** Unix epoch milliseconds of a JST wall-clock time. */
@@ -46,22 +47,40 @@ function setup(
 	});
 	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
 	const admins = input.admins ?? [];
-	const set = setReminderTool({
-		store,
-		scheduleNotice,
-		channel: input.channel === undefined ? channel : input.channel,
-		now: () => NOW,
+	const tool = reminderTool({
+		notices: {
+			store,
+			scheduleNotice,
+			cancelNotice,
+			channel: input.channel === undefined ? channel : input.channel,
+			admins: async (user) =>
+				admins.some(
+					(admin) =>
+						admin.platform === user.platform && admin.userId === user.userId,
+				),
+			agenda: false,
+			now: () => NOW,
+		},
+		requests: "依頼のリマインダーはこのテストでは使わない",
 	});
-	const list = listRemindersTool({ store });
-	const cancel = cancelReminderTool({
-		store,
-		cancelNotice,
-		admins: async (user) =>
-			admins.some(
-				(admin) =>
-					admin.platform === user.platform && admin.userId === user.userId,
-			),
-	});
+	const set = {
+		run: async (input: SetReminderInput, context: ToolContext) =>
+			(await tool.run(
+				{ operation: "set", ...input },
+				context,
+			)) as SetReminderOutput,
+	};
+	const list = {
+		run: async (_input: Record<string, never>, context: ToolContext) =>
+			(await tool.run({ operation: "list" }, context)) as ListRemindersOutput,
+	};
+	const cancel = {
+		run: async (input: { id: number }, context: ToolContext) =>
+			(await tool.run(
+				{ operation: "cancel", id: input.id },
+				context,
+			)) as CancelReminderOutput,
+	};
 	const context = (user: ChatUser = alice, locale: Locale = "ja") =>
 		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
 	return {
@@ -69,6 +88,7 @@ function setup(
 		scheduled,
 		scheduleNotice,
 		cancelNotice,
+		tool,
 		set,
 		list,
 		cancel,
@@ -107,21 +127,29 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("set_reminder", () => {
-	it("内容だけを必須の入力とする tool として登録できる", () => {
-		const { set, list, cancel } = setup();
-		const definitions = new ToolRegistry()
-			.register(set)
-			.register(list)
-			.register(cancel)
-			.definitions();
+describe("reminder: set", () => {
+	it("operation だけを必須の入力とする tool として登録でき、set・list・cancel の入力を持つ", () => {
+		const { tool } = setup();
+		const definitions = new ToolRegistry().register(tool).definitions();
 		expect(definitions.map((definition) => definition.name)).toEqual([
-			"set_reminder",
-			"list_reminders",
-			"cancel_reminder",
+			"reminder",
 		]);
 		expect(definitions[0]).toMatchObject({
-			input_schema: { required: ["text"], additionalProperties: false },
+			input_schema: {
+				properties: {
+					operation: {
+						enum: ["set", "list", "cancel", "pause_request", "resume_request"],
+					},
+					text: { type: "string" },
+					at: { type: "string" },
+					cron: { type: "string" },
+					destination: { enum: ["thread", "channel"] },
+					recipient_user_ids: { type: "array" },
+					id: { type: "integer" },
+				},
+				required: ["operation"],
+				additionalProperties: false,
+			},
 		});
 	});
 
@@ -331,7 +359,7 @@ describe("set_reminder", () => {
 	});
 });
 
-describe("list_reminders", () => {
+describe("reminder: list", () => {
 	it("スレッドの有効なものを次の時刻の早い順に返す", async () => {
 		const { set, list, cancel, context } = setup();
 		await set.run({ text: "週報", cron: "0 17 * * 5" }, context());
@@ -393,7 +421,7 @@ describe("list_reminders", () => {
 	});
 });
 
-describe("cancel_reminder", () => {
+describe("reminder: cancel", () => {
 	it("作った人は取り消せて、予約も取り消す", async () => {
 		const { set, cancel, context, store, cancelNotice } = setup();
 		const { reminder } = await set.run(
