@@ -109,6 +109,7 @@ export function listTasksTool(deps: {
 			properties: { list: LIST_PROPERTY },
 			additionalProperties: false,
 		},
+		readOnly: true,
 		async run(input, context) {
 			const { locale, user } = context;
 			const list = await resolveList(deps.tasks, input.list, context);

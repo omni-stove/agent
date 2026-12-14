@@ -139,6 +139,7 @@ export function resultsWebhook(
 			...parsed.envelope,
 			repo: claims.repository,
 			run_id: claims.runId,
+			run_attempt: claims.runAttempt,
 		};
 		const label = `${envelope.kind} result of run ${claims.runId} (attempt ${claims.runAttempt}) in ${claims.repository}`;
 		const key: ResultDeliveryKey = {

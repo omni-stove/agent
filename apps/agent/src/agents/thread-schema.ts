@@ -482,6 +482,68 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		)`,
 		"ALTER TABLE notices ADD COLUMN content TEXT NOT NULL DEFAULT 'text' CHECK (content IN ('text', 'agenda'))",
 	],
+	[
+		// A re-run keeps its run ID and raises the attempt, and its `needs_decision` is a new ask. SQLite cannot drop
+		// the column's UNIQUE in place, so the table is copied into one keyed by both; nothing refers to `decisions`.
+		// `resuming_since` lets a decision left `resuming` by an evicted Durable Object be claimed again; the rows
+		// already `resuming` count from when they were decided.
+		`CREATE TABLE decisions_next (
+			id INTEGER PRIMARY KEY,
+			request_id INTEGER NOT NULL REFERENCES requests (id) ON DELETE CASCADE,
+			repo TEXT NOT NULL CHECK (repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'),
+			issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+			pr_number INTEGER CHECK (pr_number > 0),
+			run_id TEXT NOT NULL CHECK (run_id <> ''),
+			run_attempt INTEGER NOT NULL DEFAULT 1 CHECK (run_attempt > 0),
+			origin TEXT NOT NULL DEFAULT 'issue-worker' CHECK (origin IN ('issue-worker', 'ci-gate', 'no-change', 'stuck-pr')),
+			reason TEXT NOT NULL,
+			options TEXT NOT NULL CHECK (json_valid(options) AND json_type(options) = 'array'),
+			recommended TEXT,
+			resume_label TEXT NOT NULL CHECK (resume_label <> ''),
+			chosen TEXT,
+			custom_text TEXT,
+			decided_by_platform TEXT,
+			decided_by_user_id TEXT,
+			delegated INTEGER NOT NULL DEFAULT 0 CHECK (delegated IN (0, 1)),
+			asked_at INTEGER NOT NULL,
+			decided_at INTEGER,
+			card_message_id TEXT CHECK (card_message_id <> ''),
+			reminders_sent INTEGER NOT NULL DEFAULT 0 CHECK (reminders_sent >= 0),
+			resume_state TEXT NOT NULL DEFAULT 'pending'
+				CHECK (resume_state IN ('pending', 'resuming', 'failed', 'resumed') AND (resume_state = 'pending' OR decided_at IS NOT NULL)),
+			resuming_since INTEGER CHECK (resuming_since IS NULL OR decided_at IS NOT NULL),
+			comment_url TEXT CHECK (comment_url IS NULL OR (comment_url <> '' AND decided_at IS NOT NULL)),
+			UNIQUE (run_id, run_attempt),
+			CHECK (
+				(
+					decided_at IS NULL
+					AND chosen IS NULL
+					AND custom_text IS NULL
+					AND decided_by_platform IS NULL
+					AND decided_by_user_id IS NULL
+					AND delegated = 0
+				)
+				OR (
+					decided_at IS NOT NULL
+					AND decided_by_platform IS NOT NULL
+					AND decided_by_user_id IS NOT NULL
+					AND (chosen IS NULL) <> (custom_text IS NULL)
+					AND (delegated = 0 OR (recommended IS NOT NULL AND chosen IS recommended))
+				)
+			)
+		)`,
+		`INSERT INTO decisions_next (id, request_id, repo, issue_number, pr_number, run_id, run_attempt, origin, reason, options, recommended, resume_label, chosen, custom_text, decided_by_platform, decided_by_user_id, delegated, asked_at, decided_at, card_message_id, reminders_sent, resume_state, resuming_since, comment_url)
+		SELECT id, request_id, repo, issue_number, pr_number, run_id, 1, origin, reason, options, recommended, resume_label, chosen, custom_text, decided_by_platform, decided_by_user_id, delegated, asked_at, decided_at, card_message_id, reminders_sent, resume_state,
+			CASE resume_state WHEN 'resuming' THEN decided_at ELSE NULL END,
+			comment_url
+		FROM decisions`,
+		"DROP TABLE decisions",
+		"ALTER TABLE decisions_next RENAME TO decisions",
+		"CREATE INDEX decisions_undecided ON decisions (request_id) WHERE decided_at IS NULL",
+		// A failure after the answers' comment was posted leaves the request `waiting`; 「送り直す」 then only puts the
+		// label back on. An answer recorded since clears it, as the comment no longer says what was answered.
+		"ALTER TABLE requests ADD COLUMN answers_comment_url TEXT CHECK (answers_comment_url IS NULL OR answers_comment_url <> '')",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -493,18 +555,20 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * Tables:
  * - `requests`: one row per request made in the thread — repo, parent issue, status
  *   (`planning` / `waiting` / `filed` / `cancelled`), whether everything is delegated, who asked, and the chat
- *   message ID of its latest question card; and, while its reminders are paused, since when and until when
- *   (`reminders_paused_until` is NULL for a pause without an end).
+ *   message ID of its latest question card; while its reminders are paused, since when and until when
+ *   (`reminders_paused_until` is NULL for a pause without an end); and the URL of the comment that posted its
+ *   current answers while restarting the planner after it is not done yet (`answers_comment_url`).
  * - `questions`: the planner's open points for a request — options (JSON), recommendation, position in the
  *   planner's latest result, the answer: the chosen option or free text, who answered, and whether they
  *   left it to the agent; and how many reminders were sent for it.
  * - `decisions`: the `needs_decision` asks of issue-worker runs, and the agent's asks for CI Gate runs that gave
- *   up their autofix, for worker runs that changed nothing and for PRs CI Gate left for a person, one per run —
- *   which of these (`origin`), the issue and PR, reason, options (JSON),
+ *   up their autofix, for worker runs that changed nothing and for PRs CI Gate left for a person, one per run
+ *   attempt (`run_id`, `run_attempt`) — which of these (`origin`), the issue and PR, reason, options (JSON),
  *   recommendation if any, the label that resumes the worker, the answer in the same form as a question's
  *   (`chosen` / `custom_text`), the chat message ID of its card, and how many reminders were sent; once
  *   decided, how far handing the answer back to GitHub got (`resume_state`: `pending` → `resuming` →
- *   `resumed` or `failed`) and the URL of the comment that wrote it down.
+ *   `resumed` or `failed`), when it last became `resuming` (`resuming_since`), and the URL of the comment that
+ *   wrote it down.
  * - `handovers`: the completion handed to the user once a parent issue's children (other than the manual one)
  *   are all closed, one per parent issue — the manual issue, status (`offered` / `closing` / `completed`), the
  *   chat message ID of its card, and who completed it and when.

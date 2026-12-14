@@ -1,0 +1,178 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://github.com/omni-stove/.github/schemas/release-demo-webhook.schema.json",
+	"title": "ReleaseDemoWebhook",
+	"description": "release-demo.yml が agent の webhook に POST する本文。X-Release-Demo-Signature ヘッダーに、本文の HMAC-SHA256 (鍵は AGENT_WEBHOOK_SECRET) を sha256=<hex> の形で付ける。",
+	"type": "object",
+	"additionalProperties": false,
+	"required": [
+		"repo",
+		"run_id",
+		"run_url",
+		"kind",
+		"mode",
+		"trigger",
+		"product",
+		"version",
+		"range",
+		"draft_id",
+		"previous_draft_id",
+		"urls",
+		"script",
+		"prs",
+		"fallbacks",
+		"error",
+		"usage"
+	],
+	"properties": {
+		"repo": {
+			"type": "string",
+			"description": "caller のある repo (owner/name)。dispatch し直すときの宛先。"
+		},
+		"run_id": {
+			"type": "string"
+		},
+		"run_url": {
+			"type": "string"
+		},
+		"kind": {
+			"type": "string",
+			"enum": ["drafted", "published", "no_changes", "discarded", "failed"],
+			"description": "drafted: 下書きを上げた (mode=draft)。published: 下書きを公開のパスにコピーした (mode=publish)。no_changes: 範囲に利用者向けの変更が無く、動画を作らなかった (mode=draft)。discarded: 下書きを消した (mode=discard)。failed: どこかで失敗した。"
+		},
+		"mode": {
+			"type": "string",
+			"enum": ["draft", "publish", "discard"],
+			"description": "この run の mode。自動の起動は draft。"
+		},
+		"trigger": {
+			"type": "string",
+			"enum": ["release", "deploy", "workflow", "tag"],
+			"description": "caller の型。"
+		},
+		"product": {
+			"type": "string",
+			"description": "置き場のパスの先頭 (<product>/<version>/)。分からなければ空文字。"
+		},
+		"version": {
+			"type": "string",
+			"description": "head に付いたタグ、無ければ YYYY-MM-DD-<sha7> (head のコミット日、UTC)。パスに使えない文字は - に置き換えてある。分からなければ空文字。"
+		},
+		"range": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["base", "head"],
+			"description": "動画にした範囲 (caller のある repo のコミット)。分からなければ空文字。",
+			"properties": {
+				"base": {
+					"type": "string",
+					"description": "前回の位置の commit SHA。"
+				},
+				"head": {
+					"type": "string",
+					"description": "今回の位置の commit SHA。"
+				}
+			}
+		},
+		"draft_id": {
+			"type": "string",
+			"description": "drafted なら新しく上げた下書きの id。published / discarded なら dispatch で渡された下書きの id。それ以外は空文字。"
+		},
+		"previous_draft_id": {
+			"type": "string",
+			"description": "作り直し (mode=draft で draft_id を渡した) のとき、渡された前の下書きの id。それ以外は空文字。"
+		},
+		"urls": {
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["video", "poster", "gif", "manifest"],
+			"description": "drafted なら下書きの URL (drafts/<draft_id>/)、published なら公開の URL (<product>/<version>/)。それ以外は空文字。",
+			"properties": {
+				"video": {
+					"type": "string",
+					"description": "demo.mp4"
+				},
+				"poster": {
+					"type": "string",
+					"description": "poster.jpg"
+				},
+				"gif": {
+					"type": "string",
+					"description": "demo.gif (動画の最初のシーンの数秒)"
+				},
+				"manifest": {
+					"type": "string",
+					"description": "manifest.json (product・version・range・script・prs・fallbacks)"
+				}
+			}
+		},
+		"script": {
+			"description": "台本。drafted と published では必ずあり、no_changes ではエージェントが書いたもの (scenes は空)。それ以外と、台本の前で止まったときは null。",
+			"anyOf": [
+				{
+					"$ref": "release-demo-script.schema.json"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"prs": {
+			"type": "array",
+			"description": "動画に載せた PR (台本のシーンが元にしたもの)。drafted と published のときだけ入る。",
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"required": ["repo", "number", "title", "url"],
+				"properties": {
+					"repo": {
+						"type": "string",
+						"description": "owner/name"
+					},
+					"number": {
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					},
+					"url": {
+						"type": "string"
+					}
+				}
+			}
+		},
+		"fallbacks": {
+			"type": "array",
+			"description": "撮影に失敗して文字のカードに差し替えた ui のシーン。drafted と published のときだけ入る。",
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"required": ["scene", "error"],
+				"properties": {
+					"scene": {
+						"type": "integer",
+						"description": "script.scenes の添字 (0 から)。"
+					},
+					"error": {
+						"type": "string"
+					}
+				}
+			}
+		},
+		"error": {
+			"type": "string",
+			"description": "failed のときの理由。それ以外は空文字。"
+		},
+		"usage": {
+			"description": "台本を書いたエージェントの usage。mode=draft でエージェントが動いたときだけ入り、それ以外は null。",
+			"anyOf": [
+				{
+					"$ref": "agent-usage.schema.json"
+				},
+				{
+					"type": "null"
+				}
+			]
+		}
+	}
+}

@@ -48,8 +48,8 @@ export type AskOutcome =
  * - `unregistered`: the user is not registered; nothing was recorded.
  * - `rejected`: the answer does not fit (no such decision, an unknown option, blank text, 「任せる」 without a
  *   recommendation); nothing was recorded. `reason` can be shown to the user.
- * - `closed`: the decision was already decided (or, for 「送り直す」, is not waiting for a retry); nothing was
- *   recorded.
+ * - `closed`: the decision was already decided (or, for 「送り直す」, is not waiting for a retry: neither failed
+ *   nor left `resuming` for `STALE_RESUMING_MS`); nothing was recorded.
  * - `resumed`: the answer was commented on the PR (or issue) and handed back as `resumeAction` says: the resume
  *   label put on again, taken off and left off (「手元で引き取る」), the issue closed, or `fix-request.yml`
  *   asked to fix the PR again.
@@ -120,7 +120,8 @@ export class DecisionDesk {
 	 *   issue's issue-worker results; failing that, the one issue-worker mode label (`bug`, `implementation`,
 	 *   `prototype`, `security`) on the issue on GitHub.
 	 *
-	 * The same result may be delivered again; a run's decision is recorded once.
+	 * The same result may be delivered again; each attempt of a run records its decision once, so a re-run's asks
+	 * again.
 	 *
 	 * @param issue The result's issue as found in `IssueThreadLookup`; for CI Gate, one of the issues its PR
 	 *   closes.
@@ -202,7 +203,7 @@ export class DecisionDesk {
 			}
 			return this.#record({
 				issue,
-				run: { id: event.runId, kind: "worker", url: event.runUrl },
+				run: { id: event.runId, attempt: 1, kind: "worker", url: event.runUrl },
 				requestId: request.id,
 				prNumber: null,
 				origin: "no-change",
@@ -226,7 +227,7 @@ export class DecisionDesk {
 		}
 		return this.#record({
 			issue,
-			run: { id: event.runId, kind: "CI Gate", url: event.runUrl },
+			run: { id: event.runId, attempt: 1, kind: "CI Gate", url: event.runUrl },
 			requestId: request.id,
 			prNumber: event.prNumber,
 			origin: "stuck-pr",
@@ -340,8 +341,7 @@ export class DecisionDesk {
 
 	#record(input: {
 		issue: IssueThreadLink;
-		/** The run that asked: its ID, what to call it in a rejection, and its page. */
-		run: { id: string; kind: string; url: string };
+		run: AskingRun;
 		requestId: number;
 		prNumber: number | null;
 		origin: DecisionOrigin;
@@ -356,6 +356,7 @@ export class DecisionDesk {
 				issueNumber: issue.issueNumber,
 				prNumber: input.prNumber,
 				runId: run.id,
+				runAttempt: run.attempt,
 				origin: input.origin,
 				decision: input.decision,
 			});
@@ -472,7 +473,8 @@ export class DecisionDesk {
 	}
 
 	/**
-	 * Writes a decision to GitHub and resumes the worker again after {@link answer} returned `resume_failed`.
+	 * Writes a decision to GitHub and resumes the worker again after {@link answer} returned `resume_failed`, or
+	 * after it was cut off (the Durable Object evicted) and left the decision `resuming` for `STALE_RESUMING_MS`.
 	 * A comment already posted is not posted again.
 	 *
 	 * @returns `closed` if the decision is not waiting for a retry, otherwise as {@link answer}.
@@ -491,7 +493,7 @@ export class DecisionDesk {
 				reason: this.#words().decisionNotInThread,
 			};
 		}
-		// Looked up before the claim: a throw after it would leave the decision `resuming` with no way to retry.
+		// Looked up before the claim: a throw after it would leave the decision `resuming`, closed to retries until stale.
 		const decider =
 			current.answer === null
 				? null
@@ -577,12 +579,24 @@ export class DecisionDesk {
 	}
 }
 
-function runOf(envelope: WorkflowResultEnvelope): {
+/**
+ * The run that asked a decision: its ID and attempt, which the decision is recorded once for, what to call it in a
+ * rejection, and its page. GitHub events that ask carry no attempt, so theirs is 1.
+ */
+interface AskingRun {
 	id: string;
+	attempt: number;
 	kind: string;
 	url: string;
-} {
-	return { id: envelope.run_id, kind: envelope.kind, url: envelope.run_url };
+}
+
+function runOf(envelope: WorkflowResultEnvelope): AskingRun {
+	return {
+		id: envelope.run_id,
+		attempt: envelope.run_attempt ?? 1,
+		kind: envelope.kind,
+		url: envelope.run_url,
+	};
 }
 
 function withoutResult(envelope: WorkflowResultEnvelope): AskOutcome {

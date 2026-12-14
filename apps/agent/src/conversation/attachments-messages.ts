@@ -14,6 +14,7 @@ export const attachmentWords = dictionary({
 		notFetched: (name: string) => `「${name}」を取得できませんでした`,
 		unreadableKind: "画像・PDF・テキスト以外のファイルは読めません",
 		overLimit: (limit: string) => `${limit} を超えるため読めません`,
+		empty: "中身が空のため読めません",
 		noFiles:
 			"この投稿にはファイルが付いていません。資料にするファイルは依頼と同じ投稿に付けてください",
 		noSuchFile: (number: number, count: number) =>
@@ -25,6 +26,7 @@ export const attachmentWords = dictionary({
 		notFetched: (name: string) => `Couldn't get "${name}"`,
 		unreadableKind: "Only images, PDFs and text files can be read",
 		overLimit: (limit: string) => `It's over ${limit}, so it can't be read`,
+		empty: "It's empty, so it can't be read",
 		noFiles:
 			"No file is attached to this post. Attach the files for the materials to the same post as the request",
 		noSuchFile: (number: number, count: number) =>

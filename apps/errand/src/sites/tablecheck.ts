@@ -27,7 +27,8 @@ import type {
  * Every selector the TableCheck adapter uses. When TableCheck changes its pages, this is the one place to update.
  *
  * Each `blockers` entry is a sign that the page needs a person, keyed by the `HandoffReason` it hands off with.
- * They are looked for first on each page, so that nothing is pressed past them.
+ * They are looked for first on each page up to the button that books, so that nothing is pressed past them, and
+ * not after it, where the booking may already be made.
  *
  * `reserve`, `availability` and `guest` are the English booking page (`/en/shops/<slug>/reserve`), which holds
  * the date, time, party size, guest details and the button to the confirmation page on one page.
@@ -328,8 +329,9 @@ const DEFAULT_TIMING: TableCheckTiming = { timeoutMs: 15_000, pollMs: 250 };
  *
  * `searchSlots` chooses each time in range on the shop's booking page and keeps those the site says are open.
  * `fill` chooses the time, enters the guest's details and stops on the confirmation page; `submit` presses the
- * button that books and reads the reservation number. A CAPTCHA, a card field or a login form on any page hands
- * off before anything more is pressed. A shop that wants a course or a seat category chosen fails with
+ * button that books and reads the reservation number, or gives `unsure` when the page after it shows neither the
+ * booking done nor it refused. A CAPTCHA, a card field or a login form on a page before that button hands off
+ * before anything more is pressed. A shop that wants a course or a seat category chosen fails with
  * {@link ChoiceRequiredError}, since `BookingDetails` names neither. Selectors are in {@link SELECTORS}; a page
  * without the one a step needs throws a {@link SiteChangedError}.
  */
@@ -485,18 +487,14 @@ export class TableCheckAdapter implements SiteAdapter {
 		}
 		const { confirm, done, code } = SELECTORS;
 		await this.#click(page, confirm.submit, step, "bookButton");
-		await page.waitForLoadState("networkidle");
-		const shown = await this.#waitFor(
-			page,
-			{
-				...SELECTORS.blockers,
-				done: done.number,
-				code: code.input,
-				rejected: confirm.error,
-			},
-			step,
-			"numberOrCodeField",
-		);
+		await settleQuietly(page);
+		// The blockers are not looked for here: a completion page may offer to make an account (a password field)
+		// or show a card form, and reading that as a handoff would send the person to book a second time.
+		const shown = await this.#poll(page, {
+			done: done.number,
+			code: code.input,
+			rejected: confirm.error,
+		});
 		switch (shown) {
 			case "done":
 				return await booked(page, step);
@@ -506,8 +504,8 @@ export class TableCheckAdapter implements SiteAdapter {
 				const message = await textOf(page, confirm.error);
 				throw siteError((words) => words.bookingRejected(message));
 			}
-			default:
-				return await handoff(page, shown);
+			case null:
+				return await unsure(page);
 		}
 	}
 
@@ -518,25 +516,23 @@ export class TableCheckAdapter implements SiteAdapter {
 		const staleError = await visible(page, selectors.error);
 		await this.#fill(page, selectors.input, code, step, "codeField");
 		await this.#click(page, selectors.submit, step, "codeSubmitButton");
-		await page.waitForLoadState("networkidle");
-		const outcomes = { ...SELECTORS.blockers, done: SELECTORS.done.number };
+		await settleQuietly(page);
+		// As in submit, the blockers are not looked for once the code is sent.
+		const outcomes = { done: SELECTORS.done.number };
 		const shown: keyof typeof outcomes | "wrong" | null = staleError
 			? await this.#poll(page, outcomes)
 			: await this.#poll(page, { ...outcomes, wrong: selectors.error });
 		if (shown === "done") {
 			return await booked(page, step);
 		}
-		if (shown === null) {
-			// A wrong code may leave the code page as it was, with no message.
-			if (await visible(page, selectors.input)) {
-				return await codePage(page);
-			}
-			throw new SiteChangedError(step, "numberOrCodeField");
-		}
 		if (shown === "wrong") {
 			return await codePage(page);
 		}
-		return await handoff(page, shown);
+		// A wrong code may leave the code page as it was, with no message.
+		if (await visible(page, selectors.input)) {
+			return await codePage(page);
+		}
+		return await unsure(page);
 	}
 
 	async cancel(
@@ -796,6 +792,22 @@ async function findBlocker(page: SitePage): Promise<Blocker | null> {
 
 async function handoff(page: SitePage, reason: Blocker): Promise<SiteHandoff> {
 	return { kind: "handoff", reason, screenshot: await captureQuietly(page) };
+}
+
+async function unsure(page: SitePage): Promise<SiteSubmitResult> {
+	return { kind: "unsure", screenshot: await captureQuietly(page) };
+}
+
+/**
+ * Waits for the page to stop loading after a press that may have booked. A page that keeps loading (a tracker,
+ * a long poll) times out here, and that alone tells nothing about the booking, so the page is read regardless.
+ */
+async function settleQuietly(page: SitePage): Promise<void> {
+	try {
+		await page.waitForLoadState("networkidle");
+	} catch (error) {
+		console.warn("errand: the page did not settle after the press", error);
+	}
 }
 
 /** The text of the first element `selector` finds, with spaces collapsed; `""` when there is none. */

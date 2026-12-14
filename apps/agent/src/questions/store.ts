@@ -262,11 +262,35 @@ export class ThreadStore implements QuestionLog {
 		return id === undefined || id === null ? null : String(id);
 	}
 
+	/**
+	 * Remembers `url` as the comment that posted the request's current answers to its parent issue, so that a retry
+	 * of the planner's restart does not post them again; `null` forgets it once the planner is restarted. Recording
+	 * questions or an answer forgets it as well, as the comment then no longer holds every answer.
+	 */
+	noteAnswersComment(requestId: number, url: string | null): void {
+		this.#run(
+			"UPDATE requests SET answers_comment_url = ? WHERE id = ?",
+			url,
+			requestId,
+		);
+	}
+
+	/** Returns the URL remembered by {@link noteAnswersComment}, or `null` if none is. */
+	answersCommentUrl(requestId: number): string | null {
+		const [row] = this.#run(
+			"SELECT answers_comment_url FROM requests WHERE id = ?",
+			requestId,
+		);
+		const url = row?.answers_comment_url;
+		return url === undefined || url === null ? null : String(url);
+	}
+
 	record(
 		requestId: number,
 		questions: readonly PlannerQuestion[],
 	): QuestionRecord[] {
 		validateQuestions(questions, this.#words());
+		this.noteAnswersComment(requestId, null);
 		const ids = JSON.stringify(questions.map((question) => question.id));
 		this.#run(
 			"DELETE FROM questions WHERE request_id = ? AND question_id NOT IN (SELECT value FROM json_each(?))",
@@ -363,6 +387,7 @@ export class ThreadStore implements QuestionLog {
 				`question ${input.questionId} of request ${input.requestId} vanished while being answered`,
 			);
 		}
+		this.noteAnswersComment(input.requestId, null);
 		return toQuestion(row);
 	}
 

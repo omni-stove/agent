@@ -24,13 +24,15 @@ export type CalendarChangeStatus = "pending" | "done" | "cancelled" | "failed";
 /**
  * Why a confirmed change could not be made, which its card shows: `not_linked` when the requester's Google link
  * is gone or does not write events, `not_found` when the event is no longer in the calendar, `not_attendee` when
- * the requester is no longer invited to it, `in_past` when a create was confirmed after its start had passed,
- * `failed` when Google could not be reached or refused.
+ * the requester is no longer invited to it, `changed` when the event was changed after the card was shown, so
+ * that the card no longer shows what an update or delete would do, `in_past` when a create was confirmed after its
+ * start had passed, `failed` when Google could not be reached or refused.
  */
 export type CalendarChangeFailure =
 	| "not_linked"
 	| "not_found"
 	| "not_attendee"
+	| "changed"
 	| "in_past"
 	| "failed";
 
@@ -52,6 +54,11 @@ export interface CalendarEventSnapshot {
 	link?: string;
 	/** The number of the event's guests besides the requester (the organizer among them when it is someone else). */
 	guests: number;
+	/**
+	 * The event's version (Calendar's `etag`) as it was read, which an update or delete is made only against; absent
+	 * when Google answered none, or for a change proposed before it was kept.
+	 */
+	etag?: string;
 }
 
 /** A new event, as `create` adds it. */
@@ -138,6 +145,7 @@ const FAILURES: ReadonlySet<string> = new Set<CalendarChangeFailure>([
 	"not_linked",
 	"not_found",
 	"not_attendee",
+	"changed",
 	"in_past",
 	"failed",
 ]);
@@ -264,7 +272,7 @@ function snapshotJson(snapshot: CalendarEventSnapshot): CalendarEventSnapshot {
 			time: timeJson(snapshot.time),
 			guests: snapshot.guests,
 		},
-		{ location: snapshot.location, link: snapshot.link },
+		{ location: snapshot.location, link: snapshot.link, etag: snapshot.etag },
 	);
 }
 
@@ -419,6 +427,7 @@ function readSnapshot(value: unknown): CalendarEventSnapshot | null {
 		{
 			location: optionalString(record.location),
 			link: optionalString(record.link),
+			etag: optionalString(record.etag),
 		},
 	);
 }

@@ -75,8 +75,8 @@ export interface ReconcileReport {
 export interface ReconcileDeps {
 	/** D1's `runs` (`D1RunLedger`). */
 	ledger: RunLedger;
-	/** D1's `issue_links` and `threads` (`D1IssueThreadLookup`). */
-	links: Pick<IssueThreadLookup, "find">;
+	/** D1's `issue_links` and `threads` (`D1IssueThreadLookup`); `children` tells a manual issue's siblings. */
+	links: Pick<IssueThreadLookup, "find" | "children">;
 	/** D1's `issue_links` (`D1ManualIssueWatch`). */
 	manuals: ManualIssueWatch;
 	/** The agent App's `GitHubClient`. */
@@ -95,9 +95,10 @@ export interface ReconcileDeps {
  * - An `expected` run whose label is {@link START_DEADLINE_MS} old or older gets a `not_started` message and is
  *   marked so that it is told once and no longer counts as active (see {@link RunLedger.markStalled}). If its
  *   issue is closed or gone from GitHub (404), it is marked the same way without a message: the user stopped it.
- * - A manual issue closed on GitHub whose parent issue is open has its parent closed (`not_planned` if the manual
- *   issue was, else `completed`), with a `parent_closed` message. Once the parent is found closed, the manual issue
- *   is no longer checked; a manual issue or parent gone from GitHub (404) is dropped the same way.
+ * - A manual issue closed on GitHub whose parent issue is open and whose other children are all closed has its
+ *   parent closed (`not_planned` if the manual issue was, else `completed`), with a `parent_closed` message. While
+ *   a child is open, nothing is done and the manual issue is checked again. Once the parent is found closed, the
+ *   manual issue is no longer checked; a manual issue or parent gone from GitHub (404) is dropped the same way.
  *
  * Runs and manual issues are checked one at a time; a failure of one (GitHub or D1) is logged and counted in
  * `failures`, and the rest are still checked. The state is written before the report is returned, so a notice the
@@ -301,6 +302,10 @@ async function reconcileManual(
 		await deps.manuals.settle({ repo, issueNumber });
 		return null;
 	}
+	// Left unsettled, so that it is checked again; the thread closes the parent when the last child closes.
+	if (await hasOpenChild(manual, deps)) {
+		return null;
+	}
 	await deps.github.closeIssue({
 		repo,
 		issue: parentIssueNumber,
@@ -314,6 +319,29 @@ async function reconcileManual(
 		text: (locale) =>
 			parentClosedMessage(repo, issueNumber, parentIssueNumber, locale),
 	};
+}
+
+async function hasOpenChild(
+	manual: IssueThreadLink,
+	deps: ReconcileDeps,
+): Promise<boolean> {
+	const linked = await deps.links.children({
+		repo: manual.repo,
+		parentIssueNumber: manual.parentIssueNumber,
+	});
+	for (const child of linked) {
+		if (child.kind !== "child") {
+			continue;
+		}
+		const state = await deps.github.getIssue({
+			repo: manual.repo,
+			issue: child.issueNumber,
+		});
+		if (state.state === "open") {
+			return true;
+		}
+	}
+	return false;
 }
 
 function isNotFound(error: unknown): boolean {

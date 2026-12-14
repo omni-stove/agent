@@ -27,7 +27,7 @@ export interface BrowserLauncher {
 	 * Starts a session and opens its tab.
 	 *
 	 * @param options.keepAliveMs How long Browser Run keeps the session after the last command, so that it can be
-	 *   detached and reattached. Browser Run's default (one minute) when left out.
+	 *   detached and reattached: 10 seconds to 10 minutes. Browser Run's default (one minute) when left out.
 	 * @throws If no session can be started (Browser Run is unavailable or its concurrency limit is reached).
 	 */
 	launch(options?: { keepAliveMs?: number }): Promise<BrowserSession>;

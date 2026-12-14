@@ -189,19 +189,34 @@ export function withoutPlannerPlan(body: string): string {
  * The planner starts on the `labeled` event, so {@link PLANNING_LABEL} is removed and added back even when it
  * is still on the issue. The comment goes first because the planner reads the issue's comments as its input.
  *
+ * @param input `postedUrl` is the URL of the same comment posted by an earlier call that failed afterwards; it
+ *   is then not posted again, and only the label is put back on. `onPosted` is told the URL of a comment posted
+ *   here before the label is touched, so that the caller can keep it for such a retry.
  * @returns The comment's URL.
  * @throws {GitHubError} With a reason that can be posted to the thread. If it is thrown after the comment was
  *   posted, the comment stays and the issue may be left without the label.
  */
 export async function replan(
 	github: GitHubOperations,
-	input: { repo: RepoName; issue: number; comment: string },
+	input: {
+		repo: RepoName;
+		issue: number;
+		comment: string;
+		postedUrl?: string | null;
+		onPosted?: (url: string) => void;
+	},
 ): Promise<{ url: string }> {
-	const comment = await github.commentOnIssue({
-		repo: input.repo,
-		issue: input.issue,
-		body: input.comment,
-	});
+	let comment: { url: string };
+	if (input.postedUrl === undefined || input.postedUrl === null) {
+		comment = await github.commentOnIssue({
+			repo: input.repo,
+			issue: input.issue,
+			body: input.comment,
+		});
+		input.onPosted?.(comment.url);
+	} else {
+		comment = { url: input.postedUrl };
+	}
 	await github.removeLabel({
 		repo: input.repo,
 		issue: input.issue,
