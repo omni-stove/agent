@@ -766,7 +766,7 @@ describe("GET /oauth/google/callback", () => {
 		expect(linked.html).toContain('<html lang="en">');
 		expect(linked.html).toContain("<title>Linking Google</title>");
 		expect(linked.html).toContain(
-			"<p>Your Google account is linked. Please go back to the thread.</p>",
+			"<p>Linked the Google account alice@example.com to U0ALICE's account on Slack. Please go back to the thread.</p>",
 		);
 
 		const declined = await english({ error: "access_denied" });
