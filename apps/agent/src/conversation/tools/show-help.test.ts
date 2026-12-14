@@ -148,12 +148,11 @@ describe("show_help", () => {
 	});
 
 	it("依頼のリマインドを止める・延ばす行は reminder が隠れていても開発の節に出し、GitHub の連携が要る印を付ける", () => {
-		const line = "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）";
+		const line =
+			"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）";
 		const devOf = (scope: HelpScope) => {
 			const lines = helpText(scope, "ja").split("\n");
-			const start = lines.findIndex((each) =>
-				each.startsWith("**開発の依頼"),
-			);
+			const start = lines.findIndex((each) => each.startsWith("**開発の依頼"));
 			const end = lines.indexOf("", start);
 			return lines.slice(start + 1, end);
 		};

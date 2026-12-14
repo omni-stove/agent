@@ -2394,10 +2394,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	it("未登録の人にも reminder を出し、pause_request は登録の理由を返事にして依頼のリマインダーを止めない", async () => {
 		const { api, conversation, turn, run, store } = setup();
 		const requestId = insertRequest(run, "waiting");
-		api.respond(
-			toolUse("reminder", { operation: "pause_request" }),
-			text("…"),
-		);
+		api.respond(toolUse("reminder", { operation: "pause_request" }), text("…"));
 		const reply = await conversation().reply(
 			turn(["リマインドを止めて"], mallory),
 		);
