@@ -159,9 +159,7 @@ describe("show_help", () => {
 		expect(devOf({ ...full, hidden: new Set(["reminder"]) }).at(-1)).toBe(
 			`- ${line}`,
 		);
-		expect(
-			devOf({ ...full, needsGitHub: new Set(["unregister_user"]) }),
-		).toContain(`- ${line}（${NEEDS_GITHUB}）`);
+		expect(devOf(full)).toContain(`- ${line}（${NEEDS_GITHUB}）`);
 		expect(helpText(full, "en")).toContain(
 			'- Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 		);
@@ -212,15 +210,15 @@ describe("show_help", () => {
 	});
 
 	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
-		const reminders = (needsGitHub: ConversationToolName[]) =>
+		const changes = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.includes("リマインダーの設定・一覧・取り消し"));
-		expect(reminders(["set_reminder", "list_reminders"])).not.toContain(
+				.find((line) => line.includes("頼んだことを直す・やり直す"));
+		expect(changes(["change_request", "cancel_request"])).not.toContain(
 			NEEDS_GITHUB,
 		);
 		expect(
-			reminders(["set_reminder", "list_reminders", "cancel_reminder"]),
+			changes(["change_request", "cancel_request", "hand_over_request"]),
 		).toContain(NEEDS_GITHUB);
 	});
 

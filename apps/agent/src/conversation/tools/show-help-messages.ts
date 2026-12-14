@@ -119,7 +119,9 @@ export const helpWords = dictionary<HelpWords>({
 				},
 			],
 			settings: [
-				"「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
+				{
+						text: "「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
+					},
 			],
 		},
 		needsGitHub: "GitHub の連携が要る",
@@ -212,7 +214,9 @@ export const helpWords = dictionary<HelpWords>({
 				},
 			],
 			settings: [
-				'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
+				{
+						text: 'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
+					},
 			],
 		},
 		needsGitHub: "GitHub link required",

@@ -28,7 +28,7 @@ type OwnLine = { section: HelpSection };
 
 /**
  * What the help says about one tool: a line of its own under a section (its words are in `helpWords`), a place on
- * another tool's line (for tools that only make sense together, such as `set_reminder` and `cancel_reminder`), or
+ * another tool's line (for tools that only make sense together, such as `list_tasks` and `change_task`), or
  * nothing (`null`).
  */
 export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
