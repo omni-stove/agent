@@ -34,6 +34,11 @@ export const conversationWords = dictionary({
 		toolUnavailable: (name: string) => `${name} はこのターンでは使えません`,
 		toolsDone: (names: readonly string[]) =>
 			`${names.join("、")} は実行済みです。返答の生成だけ失敗しました。同じ依頼をやり直す必要はありません`,
+		toolsRan: (names: readonly string[]) =>
+			`${names.join("、")} は実行済みです`,
+		tooLong:
+			"頼まれた内容が長すぎて、1 回では作れませんでした。何回かに分けて頼んでください",
+		cutOff: "（返答が長すぎたため、ここで切れています）",
 		toolPartlyFailed: (name: string, reason: string) =>
 			`${name} は途中で失敗しました: ${reason}`,
 		postedToolError: (reason: string) =>
@@ -65,6 +70,11 @@ export const conversationWords = dictionary({
 		toolUnavailable: (name: string) => `${name} can't be used in this turn`,
 		toolsDone: (names: readonly string[]) =>
 			`${names.join(", ")} ${names.length === 1 ? "was" : "were"} done. Only writing the reply failed, so there is no need to ask again`,
+		toolsRan: (names: readonly string[]) =>
+			`${names.join(", ")} ${names.length === 1 ? "was" : "were"} done`,
+		tooLong:
+			"What you asked for was too long to make in one go. Please ask for it in several parts",
+		cutOff: "(The reply was too long and was cut off here)",
 		toolPartlyFailed: (name: string, reason: string) =>
 			`${name} failed partway: ${reason}`,
 		postedToolError: (reason: string) =>

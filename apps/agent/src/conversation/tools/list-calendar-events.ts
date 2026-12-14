@@ -125,6 +125,7 @@ export function listCalendarEventsTool(deps: {
 			},
 			additionalProperties: false,
 		},
+		readOnly: true,
 		async run(input, context) {
 			const { locale, user } = context;
 			const words = listCalendarEventsWords(locale);
