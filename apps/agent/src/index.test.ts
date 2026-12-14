@@ -526,7 +526,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
@@ -2643,7 +2645,9 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			watchRuns: async () => {},
 			status: async () => agentStatus("default", env),
 		}),

@@ -24,7 +24,12 @@ import { dispatchProposers, PROPOSER_WORKFLOW } from "./dispatch";
 import { EXPIRY_COMMENT, expireProposals } from "./expire";
 import { D1ProposalStore, PROPOSAL_EXPIRY_MS } from "./store";
 import type { ProposerWebhook } from "./types";
-import { proposalsWebhook } from "./webhook";
+import {
+	d1ProposalsWebhookStores,
+	type ProposalCardPoster,
+	type ProposalsWebhookStores,
+	proposalsWebhook,
+} from "./webhook";
 
 const SECRET = "webhook-secret";
 const REPO: RepoName = "omni-stove/agent";
@@ -86,6 +91,7 @@ function insertProposal(values: {
 	issue: number;
 	status?: string;
 	createdAt?: number;
+	decidedAt?: number;
 	threadId?: string;
 }) {
 	const status = values.status ?? "proposed";
@@ -99,7 +105,7 @@ function insertProposal(values: {
 			values.threadId ?? `slack:C1:1700000000.00000${values.issue}`,
 			status,
 			values.createdAt ?? NOW,
-			status === "proposed" ? null : NOW,
+			status === "proposed" ? null : (values.decidedAt ?? NOW),
 			status === "proposed" || status === "expired" ? null : "bob-gh",
 		);
 }
@@ -251,6 +257,19 @@ describe("dispatchProposers", () => {
 		expect(report.dispatched).toEqual(["omni-stove/shooter"]);
 	});
 
+	it("理由待ちの rejecting も返事のない提案として数える", async () => {
+		insertProposal({ issue: 1 });
+		insertProposal({ issue: 2, status: "rejecting" });
+		insertProposal({ issue: 3, status: "rejecting" });
+		const report = await dispatchProposers({
+			github: fake.github,
+			channels: [binding(REPO, "C1")],
+			settings,
+			store,
+		});
+		expect(report.full).toEqual([REPO]);
+	});
+
 	it("caller の無い repo はログに残して飛ばし、失敗した repo があってもほかの repo は出す", async () => {
 		fake.missingWorkflows.add(`${REPO}/${PROPOSER_WORKFLOW}`);
 		const dispatch = fake.github.dispatchWorkflow;
@@ -315,9 +334,11 @@ describe("POST /webhooks/proposals", () => {
 	};
 
 	let posted: { channel: ChatChannel; card: CardElement }[];
+	let retracted: { channel: ChatChannel; messageId: string }[];
 
 	beforeEach(async () => {
 		posted = [];
+		retracted = [];
 		sqlite.prepare("DELETE FROM channel_bindings WHERE repo = ?").run(REPO);
 		await new D1ChannelBindings(db, () => NOW).bind({
 			channel: CHANNEL,
@@ -330,22 +351,35 @@ describe("POST /webhooks/proposals", () => {
 		return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 	}
 
-	function post(body: string, signature?: string) {
+	const poster: ProposalCardPoster = {
+		post: async (channel, card) => {
+			posted.push({ channel, card });
+			const messageId = `1700000000.00000${posted.length}`;
+			return {
+				threadId: `slack:${channel.channelId}:${messageId}`,
+				messageId,
+			};
+		},
+		retract: async (channel, messageId) => {
+			retracted.push({ channel, messageId });
+		},
+	};
+
+	function post(
+		body: string,
+		signature?: string,
+		storesFor: (env: Env) => ProposalsWebhookStores = d1ProposalsWebhookStores,
+	) {
 		const headers: Record<string, string> = {
 			"Content-Type": "application/json",
 		};
 		if (signature !== undefined) {
 			headers["X-Proposer-Signature"] = signature;
 		}
-		const app = proposalsWebhook(() => ({
-			github: fake.github,
-			poster: {
-				post: async (channel, card) => {
-					posted.push({ channel, card });
-					return `slack:${channel.channelId}:1700000000.00000${posted.length}`;
-				},
-			},
-		}));
+		const app = proposalsWebhook(
+			() => ({ github: fake.github, poster }),
+			storesFor,
+		);
 		return app.request(
 			"https://agent.example.com/webhooks/proposals",
 			{ method: "POST", headers, body },
@@ -394,6 +428,7 @@ describe("POST /webhooks/proposals", () => {
 			status: "posted",
 			posted: 2,
 			failed: 0,
+			skipped: 0,
 		});
 
 		const created = fake.calls
@@ -503,8 +538,12 @@ describe("POST /webhooks/proposals", () => {
 						throw new Error("Slack is down");
 					}
 					posted.push({ channel, card });
-					return "slack:C1:1700000000.000002";
+					return {
+						threadId: "slack:C1:1700000000.000002",
+						messageId: "1700000000.000002",
+					};
 				},
+				retract: poster.retract,
 			},
 		}));
 		const res = await app.request(
@@ -520,6 +559,7 @@ describe("POST /webhooks/proposals", () => {
 			status: "posted",
 			posted: 1,
 			failed: 1,
+			skipped: 0,
 		});
 		expect(fake.issues.get(`${REPO}#11`)).toMatchObject({
 			state: "closed",
@@ -558,6 +598,125 @@ describe("POST /webhooks/proposals", () => {
 		expect(await res.json()).toEqual({ status: "ignored" });
 		expect(fake.calls).toEqual([]);
 		expect(posted).toEqual([]);
+	});
+
+	it("同じ run の結果を 2 度受けても、Issue もカードも usage も増やさない", async () => {
+		const body = JSON.stringify(succeeded);
+		expect(await (await post(body, sign(body))).json()).toMatchObject({
+			status: "posted",
+			posted: 2,
+		});
+		const again = JSON.stringify({
+			...succeeded,
+			repo: "Omni-Stove/Agent",
+		});
+		const res = await post(again, sign(again));
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "duplicate" });
+		expect(
+			fake.calls.filter((call) => call.method === "createIssue"),
+		).toHaveLength(2);
+		expect(posted).toHaveLength(2);
+		expect(sqlite.prepare("SELECT issue_number FROM proposals").all()).toEqual(
+			[{ issue_number: 11 }, { issue_number: 12 }],
+		);
+		expect(sqlite.prepare("SELECT source FROM llm_usage").all()).toEqual([
+			{ source: "proposer" },
+		]);
+	});
+
+	it("別の run の結果は重複とみなさない", async () => {
+		const body = JSON.stringify(succeeded);
+		await post(body, sign(body));
+		const next = JSON.stringify({ ...succeeded, run_id: "7002" });
+		expect(await (await post(next, sign(next))).json()).toMatchObject({
+			status: "posted",
+		});
+	});
+
+	it("返事のない提案が上限に達している repo に届いた提案は、Issue にもカードにもしない", async () => {
+		insertProposal({ issue: 1 });
+		insertProposal({ issue: 2, status: "rejecting" });
+		insertProposal({ issue: 3 });
+		const body = JSON.stringify(succeeded);
+		const res = await post(body, sign(body));
+		expect(await res.json()).toEqual({
+			status: "posted",
+			posted: 0,
+			failed: 0,
+			skipped: 2,
+		});
+		expect(fake.calls).toEqual([]);
+		expect(posted).toEqual([]);
+	});
+
+	it("上限までの残りの数だけ提案を出し、残りは出さない", async () => {
+		insertProposal({ issue: 1 });
+		insertProposal({ issue: 2 });
+		const body = JSON.stringify(succeeded);
+		const res = await post(body, sign(body));
+		expect(await res.json()).toEqual({
+			status: "posted",
+			posted: 1,
+			failed: 0,
+			skipped: 1,
+		});
+		expect(posted).toHaveLength(1);
+		expect(
+			fake.calls
+				.filter((call) => call.method === "createIssue")
+				.map((call) => (call.input as { title: string }).title),
+		).toEqual(["通知の再送をまとめる"]);
+	});
+
+	it("記録できなかった提案はカードを取り下げ、Issue を not planned で閉じる", async () => {
+		const body = JSON.stringify({
+			...succeeded,
+			proposals: [succeeded.proposals[0]],
+		});
+		const res = await post(body, sign(body), (env) => {
+			const stores = d1ProposalsWebhookStores(env);
+			return {
+				...stores,
+				proposals: {
+					unansweredCount: (repo) => stores.proposals.unansweredCount(repo),
+					record: async () => {
+						throw new Error("D1 is down");
+					},
+				},
+			};
+		});
+		expect(await res.json()).toEqual({
+			status: "posted",
+			posted: 0,
+			failed: 1,
+			skipped: 0,
+		});
+		expect(retracted).toEqual([
+			{ channel: CHANNEL, messageId: "1700000000.000001" },
+		]);
+		expect(fake.issues.get(`${REPO}#11`)).toMatchObject({
+			state: "closed",
+			closeReason: "not_planned",
+		});
+		expect(sqlite.prepare("SELECT thread_id FROM threads").all()).toEqual([]);
+	});
+
+	it("チャンネルを読めず 500 で返した run は、送り直しを受ける", async () => {
+		const body = JSON.stringify(succeeded);
+		const failing = await post(body, sign(body), (env) => ({
+			...d1ProposalsWebhookStores(env),
+			channels: {
+				load: async () => {
+					throw new Error("D1 is down");
+				},
+			},
+		}));
+		expect(failing.status).toBe(500);
+		expect(await (await post(body, sign(body))).json()).toMatchObject({
+			status: "posted",
+			posted: 2,
+		});
 	});
 });
 
@@ -721,7 +880,13 @@ describe("expireProposals", () => {
 		insertProposal({
 			issue: 13,
 			createdAt: NOW - 30 * DAY_MS,
+			decidedAt: NOW - DAY_MS,
 			status: "rejecting",
+		});
+		insertProposal({
+			issue: 14,
+			createdAt: NOW - 30 * DAY_MS,
+			status: "rejected",
 		});
 		const report = await expireProposals({
 			github: fake.github,
@@ -745,6 +910,62 @@ describe("expireProposals", () => {
 		expect(statusOf(11)).toEqual({ status: "expired", decided_by: null });
 		expect(statusOf(12)).toMatchObject({ status: "proposed" });
 		expect(statusOf(13)).toMatchObject({ status: "rejecting" });
+		expect(statusOf(14)).toMatchObject({ status: "rejected" });
+	});
+
+	it("不採用を押して 7 日理由の来ない rejecting の提案も閉じ、誰が決めたかを外して expired にする", async () => {
+		insertProposal({
+			issue: 11,
+			createdAt: NOW - 9 * DAY_MS,
+			decidedAt: NOW - PROPOSAL_EXPIRY_MS - 1,
+			status: "rejecting",
+		});
+		const report = await expireProposals({
+			github: fake.github,
+			store,
+			now: () => NOW,
+		});
+		expect(report).toEqual({
+			expired: [{ repo: REPO, issueNumber: 11 }],
+			failed: [],
+		});
+		expect(fake.calls).toEqual([
+			{
+				method: "commentOnIssue",
+				input: { repo: REPO, issue: 11, body: EXPIRY_COMMENT },
+			},
+			{
+				method: "closeIssue",
+				input: { repo: REPO, issue: 11, reason: "not_planned" },
+			},
+		]);
+		expect(statusOf(11)).toEqual({ status: "expired", decided_by: null });
+	});
+
+	it("閉じられなかった rejecting の提案は、押した人と時刻ごと rejecting に戻す", async () => {
+		const decidedAt = NOW - 8 * DAY_MS;
+		insertProposal({
+			issue: 11,
+			createdAt: NOW - 9 * DAY_MS,
+			decidedAt,
+			status: "rejecting",
+		});
+		fake.github.closeIssue = async () => {
+			throw new GitHubError("close", "失敗しました", 500, "500");
+		};
+		const report = await expireProposals({
+			github: fake.github,
+			store,
+			now: () => NOW,
+		});
+		expect(report.failed).toEqual([{ repo: REPO, issueNumber: 11 }]);
+		expect(
+			sqlite
+				.prepare(
+					"SELECT status, decided_at, decided_by FROM proposals WHERE issue_number = 11",
+				)
+				.get(),
+		).toEqual({ status: "rejecting", decided_at: decidedAt, decided_by: "bob-gh" });
 	});
 
 	it("閉じられなかった提案は proposed に戻し、ほかの提案は閉じる", async () => {
