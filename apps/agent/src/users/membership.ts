@@ -1,4 +1,5 @@
 import type { MembershipCheck } from "../chat/ingress";
+import { botTeamId } from "../chat/slack-team";
 import { type AccessSettings, settingsStoreFor } from "../settings/store";
 import type { ChatUser, Env } from "../types";
 
@@ -24,8 +25,10 @@ class MembershipLookupError extends Error {}
 /**
  * Builds the check that tells whether a chat user may use the agent, for `ChatIngress`'s `membership`.
  *
- * - Slack: `users.info` with `SLACK_BOT_TOKEN` (scope `users:read`). A deleted user may not; a guest
- *   (`is_restricted` or `is_ultra_restricted`) may only when `AccessSettings.slackAllowGuests` is set.
+ * - Slack: `users.info` with `SLACK_BOT_TOKEN` (scope `users:read`). A deleted user may not, nor one who is not
+ *   of the bot's workspace (see {@link slackProfileIsOfWorkspace}), such as someone from another organization in a
+ *   Slack Connect channel, whose events arrive with the bot's workspace's `team_id`; a guest (`is_restricted` or
+ *   `is_ultra_restricted`) may only when `AccessSettings.slackAllowGuests` is set.
  * - Discord: `GET /guilds/{DISCORD_GUILD_ID}/members/{user}` with `DISCORD_BOT_TOKEN`. Someone who is not a
  *   member of the guild (404) may not, in DMs too; when `AccessSettings.discordAllowedRoles` has roles, only a
  *   member with one of them may.
@@ -37,14 +40,16 @@ class MembershipLookupError extends Error {}
  * failures are not kept.
  *
  * @param deps `access` reads the access settings, only for a guest or a Discord member, and defaults to D1's
- *   (`settingsStoreFor(env)`); `fetch` defaults to the global one and `now` to `Date.now`; tests pass fakes and
- *   their own `cache`.
+ *   (`settingsStoreFor(env)`); `slackTeam` gives the ID of the bot's Slack workspace and defaults to
+ *   {@link slackTeamFrom}; `fetch` defaults to the global one and `now` to `Date.now`; tests pass fakes and their
+ *   own `cache`.
  * @returns A {@link MembershipCheck}; it does not throw.
  */
 export function membershipFor(
 	env: Readonly<Partial<Env>>,
 	deps: {
 		access?: () => Promise<AccessSettings>;
+		slackTeam?: () => Promise<string>;
 		fetch?: typeof fetch;
 		now?: () => number;
 		cache?: MembershipCache;
@@ -52,6 +57,7 @@ export function membershipFor(
 ): MembershipCheck {
 	const access = deps.access ?? accessFrom(env);
 	const fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
+	const slackTeam = deps.slackTeam ?? slackTeamFrom(env, fetcher);
 	const now = deps.now ?? Date.now;
 	const cache = deps.cache ?? sharedCache;
 	return async (user) => {
@@ -71,7 +77,7 @@ export function membershipFor(
 				}
 			}
 		}
-		const allowed = lookUp(env, access, user, fetcher);
+		const allowed = lookUp(env, access, slackTeam, user, fetcher);
 		const entry = { expiresAt: at + TTL_MS, allowed };
 		cache.set(key, entry);
 		try {
@@ -97,12 +103,13 @@ export function membershipFor(
 async function lookUp(
 	env: Readonly<Partial<Env>>,
 	access: () => Promise<AccessSettings>,
+	slackTeam: () => Promise<string>,
 	user: ChatUser,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
 	switch (user.platform) {
 		case "slack":
-			return slackMayUse(env, access, user.userId, fetcher);
+			return slackMayUse(env, access, slackTeam, user.userId, fetcher);
 		case "discord":
 			return discordMayUse(env, access, user.userId, fetcher);
 		case "teams":
@@ -113,6 +120,7 @@ async function lookUp(
 async function slackMayUse(
 	env: Readonly<Partial<Env>>,
 	access: () => Promise<AccessSettings>,
+	slackTeam: () => Promise<string>,
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
@@ -144,6 +152,9 @@ async function slackMayUse(
 		throw new MembershipLookupError("Slack users.info returned no user");
 	}
 	if (profile.deleted === true) {
+		return false;
+	}
+	if (!slackProfileIsOfWorkspace(profile, await slackTeam())) {
 		return false;
 	}
 	if (profile.is_restricted === true || profile.is_ultra_restricted === true) {
@@ -194,6 +205,46 @@ async function discordMayUse(
 		allowedRoles.length === 0 ||
 		roles.some((role) => allowedRoles.includes(role))
 	);
+}
+
+/**
+ * Tells whether a Slack user, as `users.info` or `users.list` gives them, is of the workspace `teamId`: their
+ * `team_id` is it, or on Enterprise Grid their `enterprise_user.teams` has it. Someone Slack marks `is_stranger`
+ * is not, whatever their `team_id`. Used by {@link membershipFor} and `rootAdminCheckFor`, so that someone from
+ * another organization in a Slack Connect channel can neither use the agent nor count as its admin.
+ */
+export function slackProfileIsOfWorkspace(
+	profile: Readonly<Record<string, unknown>>,
+	teamId: string,
+): boolean {
+	if (profile.is_stranger === true) {
+		return false;
+	}
+	if (profile.team_id === teamId) {
+		return true;
+	}
+	const teams = objectOf(profile.enterprise_user)?.teams;
+	return Array.isArray(teams) && teams.includes(teamId);
+}
+
+/**
+ * Returns a reader of the ID of the workspace `SLACK_BOT_TOKEN` is installed in (`botTeamId`), as
+ * {@link membershipFor} and `rootAdminCheckFor` use when they are not given one.
+ *
+ * @returns A reader that throws when the token is not set or Slack refuses it, so that the user asked about is
+ *   refused.
+ */
+export function slackTeamFrom(
+	env: Readonly<Partial<Env>>,
+	fetcher: typeof fetch,
+): () => Promise<string> {
+	return async () => {
+		const token = env.SLACK_BOT_TOKEN ?? "";
+		if (token === "") {
+			throw new MembershipLookupError("SLACK_BOT_TOKEN is not set");
+		}
+		return botTeamId(token, fetcher);
+	};
 }
 
 /**

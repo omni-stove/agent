@@ -72,6 +72,8 @@ export const referenceWords = dictionary({
 				"DM のメッセージは読めません。チャンネルのスレッドのリンクを渡してください",
 			privateChannel:
 				"依頼した人が入っていない非公開チャンネルのため読めません",
+			guestNotMember:
+				"依頼した人はゲストで、このチャンネルに入っていないため読めません",
 			failed: (method: string, error: string) =>
 				`Slack から読めませんでした（${method}: ${error}）`,
 			notPermalink:
@@ -212,6 +214,8 @@ export const referenceWords = dictionary({
 				"Direct messages can't be read. Pass the link to a thread in a channel",
 			privateChannel:
 				"It's a private channel the requester isn't in, so it can't be read",
+			guestNotMember:
+				"The requester is a guest who isn't in this channel, so it can't be read",
 			failed: (method: string, error: string) =>
 				`Couldn't read from Slack (${method}: ${error})`,
 			notPermalink:
