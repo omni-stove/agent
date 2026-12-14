@@ -18,6 +18,13 @@ import { decisionWords } from "./messages";
 type Row = Record<string, SqlValue>;
 
 /**
+ * How long a decision may stay `resuming` before {@link DecisionStore.claimResume} takes it again. GitHub answers
+ * long before this, so a decision still `resuming` by then was left by a Durable Object evicted mid-call (as on
+ * every deploy), whose catch never ran.
+ */
+export const STALE_RESUMING_MS = 10 * 60 * 1000;
+
+/**
  * The thread's `needs_decision` asks and their answers, over its SQLite (schema in src/agents/thread-schema.ts).
  *
  * Every method runs synchronously, so a caller that reads whether a decision is open and then writes sees no
@@ -53,21 +60,23 @@ export class DecisionStore implements DecisionLog {
 		issueNumber: number;
 		prNumber: number | null;
 		runId: string;
+		runAttempt: number;
 		origin: DecisionOrigin;
 		decision: NeedsDecision;
 	}): DecisionRecord {
 		const { decision } = input;
 		validateDecision(decision, this.#words());
 		const [inserted] = this.#run(
-			`INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, origin, reason, options, recommended, resume_label, asked_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (run_id) DO NOTHING
+			`INSERT INTO decisions (request_id, repo, issue_number, pr_number, run_id, run_attempt, origin, reason, options, recommended, resume_label, asked_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (run_id, run_attempt) DO NOTHING
 			RETURNING *`,
 			input.requestId,
 			input.repo,
 			input.issueNumber,
 			input.prNumber,
 			input.runId,
+			input.runAttempt,
 			input.origin,
 			decision.reason.trim(),
 			JSON.stringify(decision.options),
@@ -79,11 +88,14 @@ export class DecisionStore implements DecisionLog {
 			return toDecision(inserted);
 		}
 		const [stored] = this.#run(
-			"SELECT * FROM decisions WHERE run_id = ?",
+			"SELECT * FROM decisions WHERE run_id = ? AND run_attempt = ?",
 			input.runId,
+			input.runAttempt,
 		);
 		if (stored === undefined) {
-			throw new Error(`decision of run ${input.runId} vanished while recorded`);
+			throw new Error(
+				`decision of run ${input.runId} (attempt ${input.runAttempt}) vanished while recorded`,
+			);
 		}
 		return toDecision(stored);
 	}
@@ -164,6 +176,7 @@ export class DecisionStore implements DecisionLog {
 				throw new DecisionError(words.blankText);
 			}
 		}
+		const now = this.#now();
 		const [row] = this.#run(
 			`UPDATE decisions SET
 				chosen = ?,
@@ -172,7 +185,8 @@ export class DecisionStore implements DecisionLog {
 				decided_by_user_id = ?,
 				delegated = ?,
 				decided_at = ?,
-				resume_state = 'resuming'
+				resume_state = 'resuming',
+				resuming_since = ?
 			WHERE id = ? AND decided_at IS NULL
 			RETURNING *`,
 			chosen,
@@ -180,7 +194,8 @@ export class DecisionStore implements DecisionLog {
 			input.decidedBy.platform,
 			input.decidedBy.userId,
 			answer.kind === "delegated" ? 1 : 0,
-			this.#now(),
+			now,
+			now,
 			input.id,
 		);
 		if (row === undefined) {
@@ -190,9 +205,17 @@ export class DecisionStore implements DecisionLog {
 	}
 
 	claimResume(id: number): DecisionRecord | null {
+		const now = this.#now();
 		const [row] = this.#run(
-			"UPDATE decisions SET resume_state = 'resuming' WHERE id = ? AND resume_state = 'failed' RETURNING *",
+			`UPDATE decisions SET resume_state = 'resuming', resuming_since = ?
+			WHERE id = ? AND (
+				resume_state = 'failed'
+				OR (resume_state = 'resuming' AND (resuming_since IS NULL OR resuming_since <= ?))
+			)
+			RETURNING *`,
+			now,
 			id,
+			now - STALE_RESUMING_MS,
 		);
 		return row === undefined ? null : toDecision(row);
 	}

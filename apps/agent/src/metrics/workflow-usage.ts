@@ -1,5 +1,10 @@
 import type { AgentUsage } from "../planner/types";
-import type { ModelTokens, ProposerUsage, WorkflowUsage } from "../types";
+import type {
+	ModelTokens,
+	ProposerUsage,
+	ReleaseDemoUsage,
+	WorkflowUsage,
+} from "../types";
 import { estimateCostUsd } from "./pricing";
 
 // llm_usage.model is NOT NULL, and agent-run reports no model when it could not tell which one ran.
@@ -17,16 +22,22 @@ export type ProposerRun = Pick<
 	"source" | "threadId" | "repo" | "issueNumber" | "runId" | "runAttempt"
 >;
 
+/** Where a release-demo run spent its usage, as {@link workflowUsage} takes it. */
+export type ReleaseDemoRun = Pick<
+	ReleaseDemoUsage,
+	"source" | "threadId" | "repo" | "issueNumber" | "runId" | "runAttempt"
+>;
+
 /**
  * Turns the `usage` a workflow sent (agent-usage.schema.json, from actions/agent-run) into the
- * {@link WorkflowUsage} (for the proposer, the {@link ProposerUsage}) that `UsageLedger.record` appends to
+ * {@link WorkflowUsage} (for the proposer, the {@link ProposerUsage}; for release-demo, the {@link ReleaseDemoUsage}) that `UsageLedger.record` appends to
  * `llm_usage`.
  *
  * A token count agent-run could not read is counted as 0 (Codex never reports cache writes). The cost is the
  * provider's when it reported one, else estimated from `MODEL_PRICES` (`null` for a model not listed there).
  *
- * @param run Where the usage was spent: the workflow, its repo and issue (none for the proposer), its run ID (and
- *   attempt, when known), and the issue's thread (`null` when no thread has the issue, and for the proposer).
+ * @param run Where the usage was spent: the workflow, its repo and issue (none for the proposer and release-demo), its run ID (and
+ *   attempt, when known), and the issue's thread (`null` when no thread has the issue, and for the proposer and release-demo).
  * @returns The usage to record, or `null` when agent-run read neither a token count nor a cost, as nothing was
  *   spent that it could tell of.
  */
@@ -40,8 +51,12 @@ export function workflowUsage(
 ): ProposerUsage | null;
 export function workflowUsage(
 	usage: AgentUsage,
-	run: WorkflowRun | ProposerRun,
-): WorkflowUsage | ProposerUsage | null {
+	run: ReleaseDemoRun,
+): ReleaseDemoUsage | null;
+export function workflowUsage(
+	usage: AgentUsage,
+	run: WorkflowRun | ProposerRun | ReleaseDemoRun,
+): WorkflowUsage | ProposerUsage | ReleaseDemoUsage | null {
 	const counts = [
 		usage.input_tokens,
 		usage.output_tokens,
@@ -64,5 +79,5 @@ export function workflowUsage(
 		...tokens,
 		...run,
 		costUsd: usage.cost_usd ?? estimateCostUsd(tokens),
-	} as WorkflowUsage | ProposerUsage;
+	} as WorkflowUsage | ProposerUsage | ReleaseDemoUsage;
 }

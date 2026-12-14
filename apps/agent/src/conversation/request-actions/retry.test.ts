@@ -107,6 +107,12 @@ describe("checkRetry", () => {
 		});
 		expect(writes()).toEqual([]);
 	});
+
+	it("worker のラベルは大文字小文字を区別せずに見て、付いているとおりの名前で返す", async () => {
+		const { deps } = setup({ labels: ["Bug"] });
+		const checked = await checkRetry(deps, { issueNumber: 50, locale: "ja" });
+		expect(checked).toMatchObject({ ok: true, name: "#50", label: "Bug" });
+	});
 });
 
 describe("retry", () => {

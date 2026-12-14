@@ -333,6 +333,11 @@ describe("reconcile: Issue の状態のずれ", () => {
 		return fake.calls.filter((call) => call.method === "closeIssue");
 	}
 
+	beforeEach(() => {
+		hold(4, "closed");
+		hold(5, "closed");
+	});
+
 	it("GitHub で閉じられた manual の親を閉じ、そのスレッドに知らせる", async () => {
 		hold(6, "closed");
 		hold(3, "open");
@@ -361,6 +366,25 @@ describe("reconcile: Issue の状態のずれ", () => {
 		fake.calls.length = 0;
 		expect((await reconcile(deps())).threads).toEqual([]);
 		expect(fake.calls).toEqual([]);
+	});
+
+	it("子 Issue が開いている間は manual が閉じても親を閉じず、子がすべて閉じたら閉じる", async () => {
+		hold(6, "closed");
+		hold(3, "open");
+		hold(5, "open");
+
+		expect((await reconcile(deps())).threads).toEqual([]);
+		expect(closes()).toEqual([]);
+
+		hold(5, "closed");
+		const report = await reconcile(deps());
+		expect(closes()).toEqual([
+			{
+				method: "closeIssue",
+				input: { repo: REPO, issue: 3, reason: "completed" },
+			},
+		]);
+		expect(report.threads).toHaveLength(1);
 	});
 
 	it("やめたとして閉じられた manual の親は、やめたとして閉じる", async () => {

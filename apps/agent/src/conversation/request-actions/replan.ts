@@ -33,7 +33,7 @@ export interface ReplanDeps {
 /** The status a request can be planned again from. */
 export type ReplannableStatus = "planning" | "waiting" | "filed";
 
-/** The thread's latest request, when it can be planned again. */
+/** The thread's request to plan again, when it can be. */
 export interface ReplanTarget {
 	request: RequestRecord & { status: ReplannableStatus; issueNumber: number };
 }
@@ -56,9 +56,10 @@ export interface ReplanResult {
 const MANUAL_LABEL = "manual";
 
 /**
- * Tells, without writing anything, whether the thread's latest request can be planned again now (see
- * {@link replan}): there is one that is not cancelled and has a parent issue, and, once filed, its parent is
- * open, carries no issue-worker label and has only manual sub-issues.
+ * Tells, without writing anything, whether the thread's request whose parent issue is `parentIssueNumber` (the
+ * thread's latest request when it is omitted) can be planned again now (see {@link replan}): there is one that is
+ * not cancelled and has a parent issue, and, once filed, its parent is open, carries no issue-worker label and has
+ * only manual sub-issues.
  *
  * @returns The request, or the reason it is refused in `locale`.
  * @throws The `GitHubError` of reading a filed request's parent issue and its sub-issues, as is.
@@ -66,8 +67,9 @@ const MANUAL_LABEL = "manual";
 export async function checkReplan(
 	deps: Pick<ReplanDeps, "store" | "github">,
 	locale: Locale,
+	parentIssueNumber?: number,
 ): Promise<Checked<ReplanTarget>> {
-	const target = replanTarget(deps.store, locale);
+	const target = replanTarget(deps.store, locale, parentIssueNumber);
 	if (!target.ok || target.request.status !== "filed") {
 		return target;
 	}
@@ -82,7 +84,7 @@ export async function checkReplan(
 }
 
 /**
- * Starts the planner over on the parent issue of the thread's latest request, with `note` (why, and what to
+ * Starts the planner over on the parent issue of one of the thread's requests, with `note` (why, and what to
  * change) as a comment it reads.
  *
  * - `planning` (also after the planner failed) and `waiting`: the note is posted and `planning` is put on the
@@ -102,14 +104,23 @@ export async function checkReplan(
  * what the user reads in English (`languageInstruction`).
  *
  * @param input `note` is the trimmed, non-empty note; `login` the GitHub login of who asked; `threadId` the
- *   thread the event is recorded under; `locale` the thread's language.
+ *   thread the event is recorded under; `locale` the thread's language; `issueNumber` the parent issue of the
+ *   thread's request to plan again, omitted for the thread's latest request.
  * @throws {ToolError} When it is refused or a step fails, with the reason in `locale`.
  */
 export async function replan(
 	deps: ReplanDeps,
-	input: { note: string; login: string; threadId: string; locale: Locale },
+	input: {
+		note: string;
+		login: string;
+		threadId: string;
+		locale: Locale;
+		issueNumber?: number;
+	},
 ): Promise<ReplanResult> {
-	const { request } = accepted(replanTarget(deps.store, input.locale));
+	const { request } = accepted(
+		replanTarget(deps.store, input.locale, input.issueNumber),
+	);
 	const target: Target = {
 		request,
 		repo: request.repo,
@@ -139,9 +150,13 @@ export async function replan(
 function replanTarget(
 	store: ThreadStore,
 	locale: Locale,
+	parentNumber: number | undefined,
 ): Checked<ReplanTarget> {
 	const words = requestWords(locale);
-	const request = store.latestRequest();
+	const request =
+		parentNumber === undefined
+			? store.latestRequest()
+			: store.requestForIssueNumber(parentNumber);
 	if (request === null || request.status === "cancelled") {
 		return refused(words.nothingToReplan);
 	}

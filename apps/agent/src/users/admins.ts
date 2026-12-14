@@ -1,7 +1,11 @@
 import { parsePlatform } from "../chat/platforms";
 import type { AccessSettings } from "../settings/store";
 import type { ChatUser, Env, Platform } from "../types";
-import { accessFrom } from "./membership";
+import {
+	accessFrom,
+	slackProfileIsOfWorkspace,
+	slackTeamFrom,
+} from "./membership";
 
 const SLACK_API = "https://slack.com/api";
 const DISCORD_API = "https://discord.com/api/v10";
@@ -193,7 +197,8 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
  * dismiss admins (see {@link AdminRoster}).
  *
  * - Slack: `users.info` with `SLACK_BOT_TOKEN` (scope `users:read`); a workspace admin or owner (`is_admin` or
- *   `is_owner`) who is not deleted is.
+ *   `is_owner`) who is not deleted and is of the bot's workspace (`slackProfileIsOfWorkspace`) is, so that an
+ *   admin of another organization in a Slack Connect channel is not.
  * - Discord: the guild `DISCORD_GUILD_ID` and its member, with `DISCORD_BOT_TOKEN`; the guild's owner, a member
  *   whose roles grant Administrator or Manage Server, and a member with one of the roles in
  *   `AccessSettings.discordAdminRoles` are.
@@ -209,20 +214,26 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
  *
  * @param env The deployment's settings named above.
  * @param deps `access` reads the access settings, only for a Discord member, and defaults to D1's (`accessFrom`);
- *   `fetch` defaults to the global one; tests pass fakes.
+ *   `slackTeam` gives the ID of the bot's Slack workspace and defaults to `slackTeamFrom`; `fetch` defaults to the
+ *   global one; tests pass fakes.
  * @returns The check, which the conversation takes as `ConversationDeps.rootAdmins` when none is given.
  */
 export function rootAdminCheckFor(
 	env: Readonly<Partial<Env>>,
-	deps: { access?: () => Promise<AccessSettings>; fetch?: typeof fetch } = {},
+	deps: {
+		access?: () => Promise<AccessSettings>;
+		slackTeam?: () => Promise<string>;
+		fetch?: typeof fetch;
+	} = {},
 ): AdminCheck {
 	const access = deps.access ?? accessFrom(env);
 	const fetcher = deps.fetch ?? ((input, init) => fetch(input, init));
+	const slackTeam = deps.slackTeam ?? slackTeamFrom(env, fetcher);
 	const check = async (user: ChatUser): Promise<boolean> => {
 		try {
 			switch (user.platform) {
 				case "slack":
-					return await slackAdmin(env, user.userId, fetcher);
+					return await slackAdmin(env, slackTeam, user.userId, fetcher);
 				case "discord":
 					return await discordAdmin(env, access, user.userId, fetcher);
 				case "teams":
@@ -241,7 +252,7 @@ export function rootAdminCheckFor(
 			const userIds = await (async () => {
 				switch (platform) {
 					case "slack":
-						return await slackAdmins(env, fetcher);
+						return await slackAdmins(env, slackTeam, fetcher);
 					case "discord":
 						return await discordAdmins(env, access, fetcher);
 					case "teams":
@@ -259,6 +270,7 @@ export function rootAdminCheckFor(
 
 async function slackAdmin(
 	env: Readonly<Partial<Env>>,
+	slackTeam: () => Promise<string>,
 	userId: string,
 	fetcher: typeof fetch,
 ): Promise<boolean> {
@@ -272,13 +284,15 @@ async function slackAdmin(
 	if (profile === null) {
 		throw new Error("Slack users.info returned no user");
 	}
-	return slackProfileIsAdmin(profile);
+	return slackProfileIsAdmin(profile, await slackTeam());
 }
 
 async function slackAdmins(
 	env: Readonly<Partial<Env>>,
+	slackTeam: () => Promise<string>,
 	fetcher: typeof fetch,
 ): Promise<string[]> {
+	const teamId = await slackTeam();
 	const admins: string[] = [];
 	let cursor = "";
 	for (let page = 0; page < SLACK_USERS_PAGES; page++) {
@@ -297,7 +311,7 @@ async function slackAdmins(
 				profile !== null &&
 				typeof profile.id === "string" &&
 				profile.is_bot !== true &&
-				slackProfileIsAdmin(profile)
+				slackProfileIsAdmin(profile, teamId)
 			) {
 				admins.push(profile.id);
 			}
@@ -311,9 +325,13 @@ async function slackAdmins(
 	return admins;
 }
 
-function slackProfileIsAdmin(profile: Record<string, unknown>): boolean {
+function slackProfileIsAdmin(
+	profile: Record<string, unknown>,
+	teamId: string,
+): boolean {
 	return (
 		profile.deleted !== true &&
+		slackProfileIsOfWorkspace(profile, teamId) &&
 		(profile.is_admin === true || profile.is_owner === true)
 	);
 }

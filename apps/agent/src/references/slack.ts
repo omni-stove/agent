@@ -64,12 +64,14 @@ interface SlackPage {
  *
  * The bot can read every channel it is in, so whether the requester can read the thread is checked
  * separately: a public channel is readable by every member of the workspace, a private one only by its
- * members. Direct messages are refused, because the bot cannot tell who else may read them. The snapshot is
- * Slack's own JSON (`application/json`: the channel's ID and name and `conversations.replies`' messages),
- * not a rendering of it, so nothing the planner might need is dropped.
+ * members, and any channel by a guest (`is_restricted` or `is_ultra_restricted`, who reaches here when
+ * `AccessSettings.slackAllowGuests` is set) only when they are its member, as a guest cannot open the public
+ * channels they were not invited to. Direct messages are refused, because the bot cannot tell who else may read
+ * them. The snapshot is Slack's own JSON (`application/json`: the channel's ID and name and
+ * `conversations.replies`' messages), not a rendering of it, so nothing the planner might need is dropped.
  *
- * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) on
- * top of `channels:history` and `groups:history`.
+ * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) and
+ * `users:read` (`users.info`) on top of `channels:history` and `groups:history`.
  */
 export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly #botToken: string;
@@ -130,7 +132,8 @@ export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	 * {@link read} and by the conversation's `read_slack_thread`.
 	 *
 	 * @throws {ReferenceReadError} When the URL is not a message permalink, `requester` is not a Slack user or
-	 *   cannot read the channel, the channel is a direct message, or Slack refuses or fails.
+	 *   cannot read the channel (a private one, or as a guest one they are not in), the channel is a direct
+	 *   message, or Slack refuses or fails.
 	 */
 	async readThread(url: string, requester: ChatUser): Promise<SlackThread> {
 		const words = this.#words().slack;
@@ -148,11 +151,15 @@ export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 		if (channel.is_im || channel.is_mpim) {
 			throw new ReferenceReadError(words.directMessage);
 		}
-		if (
-			channel.is_private &&
+		if (channel.is_private) {
+			if (!(await this.#isMember(channelId, requester.userId))) {
+				throw new ReferenceReadError(words.privateChannel);
+			}
+		} else if (
+			(await this.#isGuest(requester.userId)) &&
 			!(await this.#isMember(channelId, requester.userId))
 		) {
-			throw new ReferenceReadError(words.privateChannel);
+			throw new ReferenceReadError(words.guestNotMember);
 		}
 		const messages = await this.#replies(channelId, threadTs);
 		return {
@@ -162,6 +169,20 @@ export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 			messages,
 			truncated: messages.length >= MAX_MESSAGES,
 		};
+	}
+
+	async #isGuest(userId: string): Promise<boolean> {
+		const { user } = await this.#call<
+			SlackPage & {
+				user?: { is_restricted?: boolean; is_ultra_restricted?: boolean };
+			}
+		>("users.info", { user: userId });
+		// A user Slack did not describe is checked as a guest, so that a public channel is not read on no answer.
+		return (
+			user === undefined ||
+			user.is_restricted === true ||
+			user.is_ultra_restricted === true
+		);
 	}
 
 	async #isMember(channelId: string, userId: string): Promise<boolean> {

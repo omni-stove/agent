@@ -15,8 +15,20 @@ const en: LocaleSource = () => "en";
 
 type Handler = (params: URLSearchParams) => unknown;
 
-/** A Slack Web API that answers each method with its handler and records the calls. */
+const member: Handler = (params) => ({
+	ok: true,
+	user: { id: params.get("user") },
+});
+
+/**
+ * A Slack Web API that answers each method with its handler and records the calls. `users.info` answers a
+ * workspace member unless a handler is given for it.
+ */
 function fakeSlack(handlers: Record<string, Handler>, locale = ja) {
+	const answers: Record<string, Handler> = {
+		"users.info": member,
+		...handlers,
+	};
 	const calls: { method: string; params: Record<string, string> }[] = [];
 	const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(String(input));
@@ -25,7 +37,7 @@ function fakeSlack(handlers: Record<string, Handler>, locale = ja) {
 		expect(new Headers(init?.headers).get("Authorization")).toBe(
 			"Bearer xoxb-test",
 		);
-		const handler = handlers[method];
+		const handler = answers[method];
 		if (handler === undefined) {
 			return Response.json({ ok: false, error: "unknown_method" });
 		}
@@ -125,14 +137,56 @@ describe("SlackReferenceReader", () => {
 		});
 		expect(calls.map((call) => call.method)).toEqual([
 			"conversations.info",
+			"users.info",
 			"conversations.replies",
 			"conversations.replies",
 		]);
-		expect(calls[1]?.params).toMatchObject({
+		expect(calls[1]?.params).toEqual({ user: "U0ALICE" });
+		expect(calls[2]?.params).toMatchObject({
 			channel: "C0SPEC",
 			ts: "1700000000.000200",
 		});
-		expect(calls[2]?.params).toMatchObject({ cursor: "page2" });
+		expect(calls[3]?.params).toMatchObject({ cursor: "page2" });
+	});
+
+	it.each([
+		["マルチチャンネルゲスト", { is_restricted: true }],
+		["シングルチャンネルゲスト", { is_ultra_restricted: true }],
+	])(
+		"%sは、入っていない公開チャンネルのスレッドを読めない",
+		async (_, flags) => {
+			const { reader, calls } = fakeSlack({
+				"conversations.info": publicChannel,
+				"users.info": () => ({ ok: true, user: { id: "U0ALICE", ...flags } }),
+				"conversations.members": () => ({ ok: true, members: ["U0BOB"] }),
+			});
+
+			await expect(reader.read(permalink, alice)).rejects.toThrow(
+				"依頼した人はゲストで、このチャンネルに入っていないため読めません",
+			);
+			expect(calls.map((call) => call.method)).not.toContain(
+				"conversations.replies",
+			);
+		},
+	);
+
+	it("ゲストも、入っている公開チャンネルのスレッドは読める", async () => {
+		const { reader } = fakeSlack({
+			"conversations.info": publicChannel,
+			"users.info": () => ({
+				ok: true,
+				user: { id: "U0ALICE", is_restricted: true },
+			}),
+			"conversations.members": () => ({
+				ok: true,
+				members: ["U0BOB", "U0ALICE"],
+			}),
+			"conversations.replies": () => ({ ok: true, messages: [] }),
+		});
+
+		await expect(reader.read(permalink, alice)).resolves.toMatchObject({
+			title: "Slack #spec のスレッド",
+		});
 	});
 
 	it("非公開チャンネルは依頼した人がメンバーなら読む", async () => {

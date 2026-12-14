@@ -69,6 +69,48 @@ describe("checkAmend", () => {
 		).toEqual({ ok: false, reason: words.unknownRepo });
 	});
 
+	it("チャンネルに repo がなければ、名指しの Issue も GitHub を読まずに断る", async () => {
+		const { deps, calls } = setup();
+		expect(
+			await checkAmend(
+				{ ...deps, repo: null },
+				{ repo, issueNumber: 136, locale: "ja" },
+			),
+		).toEqual({
+			ok: false,
+			reason: words.amendWithoutChannelRepo(`${repo}#136`),
+		});
+		expect(calls).toEqual([]);
+	});
+
+	it("チャンネルとは別の repo の Issue は、GitHub を読まずに断る", async () => {
+		const { deps, calls } = setup();
+		const channelRepo: RepoName = "omni-stove/agent";
+		expect(
+			await checkAmend(
+				{ ...deps, repo: channelRepo },
+				{ repo, issueNumber: 136, locale: "ja" },
+			),
+		).toEqual({
+			ok: false,
+			reason: words.amendOtherRepo(`${repo}#136`, channelRepo),
+		});
+		expect(calls).toEqual([]);
+	});
+
+	it("チャンネルの repo の、ほかのスレッドの依頼の Issue は訂正できる（repo 名の大文字小文字は問わない）", async () => {
+		const { deps } = setup();
+		const checked = await checkAmend(deps, {
+			repo: repo.toUpperCase(),
+			issueNumber: 136,
+			locale: "ja",
+		});
+		expect(checked).toMatchObject({
+			ok: true,
+			link: { threadId: "slack:C1:other" },
+		});
+	});
+
 	it("agent が起票していない Issue は断る", async () => {
 		const { deps } = setup();
 		expect(

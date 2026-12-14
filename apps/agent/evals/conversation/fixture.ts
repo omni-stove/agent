@@ -1140,6 +1140,7 @@ async function setUpRequest(
 			issueNumber: decision.issue_number,
 			prNumber: decision.pr_number ?? null,
 			runId: String(100 + index),
+			runAttempt: 1,
 			origin: "issue-worker",
 			decision: {
 				reason: decision.reason,

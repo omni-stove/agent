@@ -144,6 +144,7 @@ export function fetchReferenceTool(
 				"Nothing is stored; the content is returned to you.",
 			].join(" "),
 			inputSchema: INPUT_SCHEMA_URL_ONLY,
+			readOnly: true,
 			async run(input, context) {
 				const { url, file } = parseInput(input, context);
 				if (file !== undefined) {

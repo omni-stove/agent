@@ -53,6 +53,7 @@ import { D1StallNoticeLog } from "../pulls/stall-notices";
 import { notifyStalledPullRequest } from "../pulls/stalled";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
+import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
 import { type AgentStatus, agentStatus } from "../status";
 import type {
@@ -160,7 +161,7 @@ type Bot = ReturnType<typeof createBot>;
  * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
  * to the channel; `postCardToChannel` from the
- * proposals webhook.
+ * proposals webhook and the release demos webhook.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -345,6 +346,16 @@ export class IngressAgent extends Agent<Env> {
 	}
 
 	/**
+	 * Posts `card` in the thread `threadId`; the release demos webhook posts a remade draft's card in its
+	 * predecessor's thread through this.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postCardToThread(threadId: string, card: CardElement): Promise<void> {
+		await this.#chatIngress().postCard(threadId, card);
+	}
+
+	/**
 	 * Starts {@link reconcileRuns} every {@link RECONCILE_INTERVAL_SECONDS} seconds. Calling it while the schedule
 	 * exists does nothing: `scheduleEvery` keeps one schedule per callback, interval and payload.
 	 */
@@ -490,6 +501,11 @@ export class IngressAgent extends Agent<Env> {
 			previewLogins: this.#previewLoginModals(),
 			proposals: (locale) => ({
 				store: proposalStoreFor(this.env),
+				github: gitHubClientFor(this.env, () => locale),
+				users: userRegistryFor(this.env),
+			}),
+			releaseDemos: (locale) => ({
+				store: releaseDemoStoreFor(this.env),
 				github: gitHubClientFor(this.env, () => locale),
 				users: userRegistryFor(this.env),
 			}),

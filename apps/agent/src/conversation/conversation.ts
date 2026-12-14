@@ -28,6 +28,10 @@ import {
 import type { ThreadStore } from "../questions/store";
 import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
+import type {
+	ReleaseDemoRecord,
+	ReleaseDemoStore,
+} from "../release-demos/store";
 import type { ReminderTarget } from "../reminders/reminders";
 import { type SettingsStore, settingsStoreFor } from "../settings/store";
 import { ToolRegistry } from "../tools";
@@ -121,6 +125,7 @@ import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
+import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
 import {
@@ -164,6 +169,7 @@ export type ConversationToolName =
 	| "change_request"
 	| "list_pull_requests"
 	| "proposal"
+	| "release_demo"
 	| "answer_question"
 	| "user_registration"
 	| "admin"
@@ -223,16 +229,6 @@ const GMAIL_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * The tools whose output is written by someone outside the thread (a web page, an email). Their output is not a
- * source of the links `read_web_page` may read, so that a link in it cannot lead the model on to a page its author
- * chose.
- */
-const UNTRUSTED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
-	"read_web_page",
-	...GMAIL_TOOLS,
-]);
-
-/**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
  * whole RPC (`searchSlots` too), the users' Google links that give the address to book with, and the calendar the
  * free slots are checked against. `screenshots` must make URLs on the origin of the turn it is built for.
@@ -279,6 +275,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"change_request",
 	"list_pull_requests",
 	"proposal",
+	"release_demo",
 	"answer_question",
 	"admin",
 	"channel_binding",
@@ -292,6 +289,7 @@ const BOUND_TOOLS: readonly ConversationToolName[] = [
 	"propose_plan",
 	"list_pull_requests",
 	"proposal",
+	"release_demo",
 ];
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
@@ -388,6 +386,9 @@ function threadReaderFor(
 const MAX_ROUNDS = 4;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
+// What a turn asks for once, after a tool call was cut off at MAX_TOKENS. Not the first limit, as every round's
+// output costs up to it in time, and within what every conversation model can write in one response.
+const RAISED_MAX_TOKENS = 32000;
 
 /** One turn of the thread: consecutive posts by one user, answered together. */
 export interface ConversationTurn {
@@ -582,6 +583,11 @@ export interface ConversationDeps {
 	 */
 	proposals?: ProposalStore;
 	/**
+	 * D1's `release_demos`: what `release_demo` lists and answers, and where the turn finds whether its thread is a
+	 * demo card's (shown to the model as `release_demo`). Without it the tool is not offered and no thread is a demo's.
+	 */
+	releaseDemos?: ReleaseDemoStore;
+	/**
 	 * Reads the bound repo's `docs/design-decisions.md` (`DesignDecisions.read`), `null` when it has none, which a
 	 * registered user's turn in a bound channel shows the model as `<design_decisions>`. Without it nothing is read.
 	 */
@@ -668,7 +674,8 @@ export interface ConversationDeps {
 /**
  * The conversation model of a thread: reads a turn's posts and the files attached to them with the thread's state and replies, calling the
  * tools that file a request, change or redo what is done for one (its plan, a filed issue, the worker's run or a
- * pull request), list the channel's open pull requests, adopt, reject or list the repo's improvement proposals, record an answer,
+ * pull request), list the channel's open pull requests, adopt, reject or list the repo's improvement proposals, make, list, publish,
+ * remake or discard the repo's release demo videos, record an answer,
  * cancel or hand over a request, read its progress, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
  * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
@@ -684,8 +691,8 @@ export interface ConversationDeps {
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
  * {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
- * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `list_pull_requests` and `proposal` (the latter only when
- * {@link ConversationDeps.proposals} is given) need the channel to be bound, `change_request` is offered
+ * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `list_pull_requests`, `proposal` and `release_demo` (the
+ * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
  * thread's request follow its status ({@link requestToolReasons}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
@@ -712,7 +719,8 @@ export interface ConversationDeps {
  * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
  * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
  * is answered; and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
- * of a rejection goes to `proposal`.
+ * of a rejection goes to `proposal`, and a turn in a release demo card's thread shows that draft, so that a reply
+ * there with what to change goes to `release_demo`.
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
  */
 export class Conversation {
@@ -726,8 +734,10 @@ export class Conversation {
 	 * Answers one turn. Post `text` to the thread when it is not `null` and then `posts`, and show `ephemeral` to
 	 * the author of the posts alone when it is not `null`.
 	 *
-	 * A refusal by the model, a failure of the Messages API, and a model that does not stop calling tools are
-	 * all turned into a fixed reply rather than thrown, so the thread always hears back.
+	 * A refusal by the model, a failure of the Messages API, a model that does not stop calling tools, and a tool
+	 * call too long to finish even at the raised output limit are all turned into a fixed reply, after what the
+	 * tools that ran did, rather than thrown, so the thread always hears back. A reply cut off at the output limit
+	 * is posted with a note that it was cut off.
 	 *
 	 * @throws If the registration or the thread's state cannot be read (D1 or SQLite failing).
 	 */
@@ -783,6 +793,7 @@ export class Conversation {
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? (["generate_image"] as const) : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
+			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
@@ -846,6 +857,16 @@ export class Conversation {
 				offer(
 					proposalTool({
 						store: deps.proposals,
+						github: deps.github,
+						users: deps.users,
+						repo: bound.repo,
+					}),
+				);
+			}
+			if (deps.releaseDemos !== undefined) {
+				offer(
+					releaseDemoTool({
+						store: deps.releaseDemos,
 						github: deps.github,
 						users: deps.users,
 						repo: bound.repo,
@@ -1061,9 +1082,12 @@ export class Conversation {
 			offer(generateImageTool(deps.images));
 		}
 		const sources = new PageSources();
+		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.
 		for (const text of [
 			...posts,
-			...(turn.history ?? []).map((entry) => entry.text),
+			...(turn.history ?? []).flatMap((entry) =>
+				entry.role === "user" ? [entry.text] : [],
+			),
 		]) {
 			sources.add(text);
 		}
@@ -1122,14 +1146,20 @@ export class Conversation {
 				: [];
 		const reminders = noticeDeps?.store.active();
 
-		const [threadProposal, designDecisions] = await Promise.all([
-			bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
-				? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
-				: null,
-			bound.ok && registered.ok && deps.designDecisions !== undefined
-				? designDecisionsOf(deps.designDecisions, bound.repo)
-				: null,
-		]);
+		const [threadProposal, threadReleaseDemo, designDecisions] =
+			await Promise.all([
+				bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
+					? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
+					: null,
+				bound.ok &&
+				deps.releaseDemos !== undefined &&
+				!hidden.has("release_demo")
+					? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
+					: null,
+				bound.ok && registered.ok && deps.designDecisions !== undefined
+					? designDecisionsOf(deps.designDecisions, bound.repo)
+					: null,
+			]);
 
 		const context: ToolContext = {
 			env: deps.env,
@@ -1157,6 +1187,7 @@ export class Conversation {
 				bookings,
 				reminders,
 				proposal: threadProposal,
+				releaseDemo: threadReleaseDemo,
 				designDecisions,
 				history: turn.history ?? [],
 				files: context.files,
@@ -1199,12 +1230,13 @@ export class Conversation {
 			usage: [...usage.values()],
 		});
 		let model = registry.defaultModel;
+		let maxTokens = MAX_TOKENS;
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			let response: Anthropic.Messages.Message;
 			try {
 				response = await deps.messages.create({
 					model,
-					max_tokens: MAX_TOKENS,
+					max_tokens: maxTokens,
 					// The tools and the system prompt are the same for every turn in the same thread state, and
 					// each round of a turn resends the whole turn so far, so both are cached.
 					system: [
@@ -1254,12 +1286,39 @@ export class Conversation {
 			addUsage(usage, response);
 			blockResults.clear();
 			if (response.stop_reason === "refusal") {
-				return done(words.refused);
+				return done(replyAfterTools(words.refused, toolCalls, words));
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
 					block.type === "tool_use",
 			);
+			if (response.stop_reason === "max_tokens") {
+				// A tool call cut off has an incomplete input, which must not run.
+				if (uses.length > 0) {
+					if (maxTokens < RAISED_MAX_TOKENS) {
+						console.warn(
+							`a tool call hit ${maxTokens} output tokens; asking again with ${RAISED_MAX_TOKENS}`,
+						);
+						maxTokens = RAISED_MAX_TOKENS;
+						round--;
+						continue;
+					}
+					console.warn(`a tool call hit ${maxTokens} output tokens again`);
+					return done(
+						replyAfterTools(words.tooLong, toolCalls, words, {
+							finished: false,
+						}),
+					);
+				}
+				const text = replyText(response);
+				return done(
+					turnText(
+						text === null ? words.cutOff : `${text}\n\n${words.cutOff}`,
+						toolCalls,
+						answered,
+					),
+				);
+			}
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
 				return done(turnText(replyText(response), toolCalls, answered));
 			}
@@ -1268,10 +1327,14 @@ export class Conversation {
 			// another to a later response; posts and replies still follow the response's order.
 			const runs = uses.map((use) => {
 				// The model sometimes calls a tool again to check what it just did; running it twice would file,
-				// post or write twice, so a repeat gets the first call's result instead.
+				// post or write twice, so a repeat gets the first call's result instead. A tool that only reads runs
+				// again, as the first result may be from before a write in between.
 				const key = `${use.name}\n${JSON.stringify(use.input)}`;
 				const earlier = earlierCalls.get(key);
-				if (earlier !== undefined) {
+				if (
+					earlier !== undefined &&
+					registry.get(use.name)?.readOnly !== true
+				) {
 					return { use, earlier };
 				}
 				const ran = callTool(registry, use, context, words);
@@ -1304,9 +1367,6 @@ export class Conversation {
 					}
 				}
 				toolCalls.push(call);
-				if (call.output !== null && !UNTRUSTED_OUTPUT_TOOLS.has(use.name)) {
-					sources.add(JSON.stringify(call.output));
-				}
 				const blocks = call.error === null ? resultBlocksOf(call.output) : null;
 				const result: Anthropic.Messages.ToolResultBlockParam = {
 					type: "tool_result",
@@ -1322,6 +1382,12 @@ export class Conversation {
 						call.output as ToolBlocksOutput;
 					call.output = rest;
 				}
+				const pageSources = registry.get(use.name)?.pageSources;
+				if (call.error === null && pageSources !== undefined) {
+					for (const text of pageSources(call.output)) {
+						sources.add(text);
+					}
+				}
 				results.push(result);
 			}
 			messages.push({ role: "user", content: results });
@@ -1332,6 +1398,27 @@ export class Conversation {
 			);
 		}
 		return done(replyAfterTools(words.tooManyRounds, toolCalls, words));
+	}
+}
+
+/**
+ * Returns the demo draft whose card's thread is `threadId`, when it is of `repo`, the channel's repo that
+ * `release_demo` acts on; `null` otherwise. A failure to read it is logged and read as none, as the turn can go on
+ * without it.
+ */
+async function threadReleaseDemoOf(
+	store: ReleaseDemoStore,
+	threadId: string,
+	repo: RepoName,
+): Promise<ReleaseDemoRecord | null> {
+	try {
+		const demo = await store.findByThread(threadId);
+		return demo !== null && demo.repo.toLowerCase() === repo.toLowerCase()
+			? demo
+			: null;
+	} catch (error) {
+		console.warn(`could not read whether ${threadId} is a demo card's`, error);
+		return null;
 	}
 }
 
@@ -1498,11 +1585,16 @@ function splitOutput(output: unknown): {
  * replies, in the order the calls ran, since the model was told it was posted.
  * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded, partly
  * failed or failed with a posted reason, and puts it after the replies when none fully succeeded.
+ *
+ * @param options `finished: false` when the turn did not do all it was asked (a tool call cut off for its
+ *   length), so that the note says which tools ran without telling the thread there is nothing to ask again, and
+ *   `fallback` follows it even when some succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 	words: ConversationWords,
+	options: { finished: boolean } = { finished: true },
 ): string {
 	const calls = toolCalls.filter((call) => call.repeated !== true);
 	const ran = calls.filter((call) => call.error === null);
@@ -1519,10 +1611,13 @@ function replyAfterTools(
 		return fallback;
 	}
 	const replies = uniquePosted(calls, (call) => failed.includes(call));
+	const names = done.map((call) => call.name);
 	const notes =
 		done.length === 0
 			? [fallback]
-			: [words.toolsDone(done.map((call) => call.name))];
+			: options.finished
+				? [words.toolsDone(names)]
+				: [words.toolsRan(names), fallback];
 	const failures = failed.map((call) =>
 		words.toolPartlyFailed(call.name, partialError(call) ?? ""),
 	);

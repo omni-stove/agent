@@ -7,6 +7,7 @@ import type {
 	ChatUser,
 	GitHubOperations,
 	HandoverRecord,
+	IssueCloseReason,
 	IssueThreadLink,
 	IssueThreadLookup,
 	RepoName,
@@ -37,8 +38,9 @@ import type { HandoverStore } from "./store";
  * boundary.
  *
  * - `markdown`: a message in Markdown.
- * - `handover`: the handover's card (build it with `handoverCard(handover, threadId, locale)`); remember the posted message with
- *   {@link ProgressDesk.rememberCard}.
+ * - `handover`: the handover's card (build it with `handoverCard(handover, threadId, locale)`). A handover whose
+ *   card is already in the thread (`cardMessageId`) has that card redrawn; otherwise remember the posted message
+ *   with {@link ProgressDesk.rememberCard}.
  * - `screenshots`: a message in Markdown with images attached (see {@link ScreenshotsPost}).
  */
 export type ProgressPost =
@@ -307,7 +309,8 @@ export class ProgressDesk {
 	 * - `run_finished`: the failure with the run's link, when the run did not succeed and its result has not told
 	 *   it already. A successful run tells nothing: its PR comes with the result.
 	 * - `pull_request_merged`: that the PR was merged, once per PR.
-	 * - `issue_closed`: the handover, when it closed the last open child (see {@link issueClosed}). A parent issue
+	 * - `issue_closed`: the handover, or the request's completion, when it closed the last open child or the
+	 *   manual issue (see {@link issueClosed}). A parent issue
 	 *   closed as `not_planned` (a cancelled request) tells nothing.
 	 * - `preview_ready`: the preview's URL and the screenshots of the pages the PR's issue-worker result named,
 	 *   once per commit, when that result has arrived (otherwise when it arrives, see {@link receivePreviewPaths}).
@@ -369,7 +372,7 @@ export class ProgressDesk {
 				if (issue.kind === "parent" && event.closeReason === "not_planned") {
 					return [];
 				}
-				return this.issueClosed(issue);
+				return this.issueClosed(issue, event.closeReason);
 			case "preview_ready": {
 				if (this.#previews === null) {
 					return [];
@@ -388,26 +391,37 @@ export class ProgressDesk {
 	}
 
 	/**
-	 * Hands the request's completion over if `issue`, now closed, was the last one to wait for.
+	 * Hands the request's completion over, or completes it, if `issue`, now closed, was the last one to wait for.
 	 *
-	 * - a child: GitHub is asked whether every other child but the manual one is closed (`issue` itself is taken
-	 *   as closed, since its `issues.closed` is what told so). If so, the handover card with the manual issue's
-	 *   link and 「完了にする」.
+	 * - a child or the manual issue: GitHub is asked whether every other child is closed (`issue` itself is taken
+	 *   as closed, since its `issues.closed` is what told so). If not, nothing. If so:
+	 *   - when the manual issue is closed too (`issue` itself, or read from GitHub), the parent issue is closed if
+	 *     open (`not_planned` if the manual issue was closed so, else `completed`) and the request is completed
+	 *     with no one as its completer: a new completed card, or, when the handover was already offered, its card
+	 *     redrawn as completed without 「完了にする」.
+	 *   - otherwise, the handover card with the manual issue's link (when there is one) and 「完了にする」.
 	 * - a parent issue without children: the request is done; a completed card with no button.
-	 * - a manual issue, or a parent issue with children: nothing (they close through the handover).
+	 * - a parent issue with children: nothing (it closes through the handover).
 	 *
-	 * Nothing is posted for a parent issue already handed over. When the repo's binding names a Sentry project,
-	 * the card is led by how the project's errors changed since the request's first merge.
+	 * Nothing is posted for a parent issue already handed over, except that the manual issue closing completes an
+	 * `offered` handover. When the repo's binding names a Sentry project, a new card is led by how the project's
+	 * errors changed since the request's first merge.
 	 *
-	 * @returns The posts: none, the handover card, or a message that the children's states could not be read.
+	 * @param closeReason How `issue` was closed, as its `issues.closed` told; `null` when unknown.
+	 * @returns The posts: none, a handover card, or a message that the issues' states could not be read or the
+	 *   parent issue could not be closed.
 	 * @throws If the thread's SQLite or the issue lookup fails, or GitHub fails in an unexpected way.
 	 */
-	async issueClosed(issue: IssueThreadLink): Promise<ProgressPost[]> {
-		if (issue.kind === "manual") {
-			return [];
-		}
+	async issueClosed(
+		issue: IssueThreadLink,
+		closeReason: IssueCloseReason | null = null,
+	): Promise<ProgressPost[]> {
 		const { repo, parentIssueNumber } = issue;
-		if (this.#store.forParent(repo, parentIssueNumber) !== null) {
+		const existing = this.#store.forParent(repo, parentIssueNumber);
+		if (
+			existing !== null &&
+			!(issue.kind === "manual" && existing.status === "offered")
+		) {
 			return [];
 		}
 		const linked = await this.#links.children({ repo, parentIssueNumber });
@@ -422,6 +436,7 @@ export class ProgressDesk {
 							completed: true,
 						},
 						[parentIssueNumber],
+						"parent_closed",
 					);
 		}
 		const manuals = linked.filter((child) => child.kind === "manual");
@@ -430,50 +445,90 @@ export class ProgressDesk {
 				`${repo}#${parentIssueNumber} has ${manuals.length} manual issues; handing over the first`,
 			);
 		}
-		const others = linked.filter(
-			(child) =>
-				child.kind === "child" && child.issueNumber !== issue.issueNumber,
-		);
-		let states: ("open" | "closed")[];
+		const manualIssueNumber =
+			issue.kind === "manual"
+				? issue.issueNumber
+				: (manuals[0]?.issueNumber ?? null);
+		const children = linked
+			.filter((child) => child.kind === "child")
+			.map((child) => child.issueNumber);
+		let manualClosed: { reason: IssueCloseReason | null } | null =
+			issue.kind === "manual" ? { reason: closeReason } : null;
 		try {
-			states = await Promise.all(
-				others.map(
-					async (child) =>
-						(
-							await this.#github.getIssue({
-								repo,
-								issue: child.issueNumber,
-							})
-						).state,
-				),
+			const states = await Promise.all(
+				children
+					.filter((child) => child !== issue.issueNumber)
+					.map(
+						async (child) =>
+							(await this.#github.getIssue({ repo, issue: child })).state,
+					),
 			);
+			if (states.some((state) => state === "open")) {
+				return [];
+			}
+			if (manualClosed === null && manualIssueNumber !== null) {
+				const manual = await this.#github.getIssue({
+					repo,
+					issue: manualIssueNumber,
+				});
+				if (manual.state === "closed") {
+					manualClosed = { reason: manual.closeReason };
+				}
+			}
 		} catch (error) {
 			if (error instanceof GitHubError) {
-				return [
-					{
-						kind: "markdown",
-						text: progressWords(this.#locale()).childrenUnreadable(
-							error.reason,
-						),
-					},
-				];
+				return markdown(
+					progressWords(this.#locale()).childrenUnreadable(error.reason),
+				);
 			}
 			throw error;
 		}
-		if (states.some((state) => state === "open")) {
-			return [];
+		if (manualClosed === null) {
+			return this.#offer(
+				{
+					repo,
+					parentIssueNumber,
+					manualIssueNumber,
+					completed: false,
+				},
+				children,
+			);
 		}
-		return this.#offer(
-			{
+		try {
+			await this.#closeIfOpen(
 				repo,
 				parentIssueNumber,
-				manualIssueNumber: manuals[0]?.issueNumber ?? null,
-				completed: false,
-			},
-			linked
-				.filter((child) => child.kind === "child")
-				.map((child) => child.issueNumber),
-		);
+				manualClosed.reason === "not_planned" ? "not_planned" : "completed",
+			);
+		} catch (error) {
+			if (error instanceof GitHubError) {
+				return markdown(
+					progressWords(this.#locale()).parentUnclosed(error.reason),
+				);
+			}
+			throw error;
+		}
+		if (existing === null) {
+			return this.#offer(
+				{
+					repo,
+					parentIssueNumber,
+					manualIssueNumber,
+					completed: true,
+				},
+				children,
+				"manual_closed",
+			);
+		}
+		const completed = this.#store.completeOffered(existing.id);
+		if (completed === null) {
+			return [];
+		}
+		await this.#record(repo, parentIssueNumber, "completed", {
+			via: "manual_closed",
+			manualIssue: manualIssueNumber,
+		});
+		return [{ kind: "handover", handover: completed }];
 	}
 
 	/**
@@ -545,6 +600,8 @@ export class ProgressDesk {
 	 *
 	 * @param worked The issues whose closing PRs carried the request's work: its children, or the parent issue
 	 *   itself when it has none.
+	 * @param via Which issue's closing completed a handover offered as `completed`, recorded with its
+	 *   `completed` event.
 	 */
 	async #offer(
 		input: {
@@ -554,6 +611,7 @@ export class ProgressDesk {
 			completed: boolean;
 		},
 		worked: readonly number[],
+		via: "parent_closed" | "manual_closed" = "parent_closed",
 	): Promise<ProgressPost[]> {
 		const handover = this.#store.offer(input);
 		if (handover === null) {
@@ -561,8 +619,8 @@ export class ProgressDesk {
 		}
 		if (input.completed) {
 			await this.#record(input.repo, input.parentIssueNumber, "completed", {
-				via: "parent_closed",
-				manualIssue: null,
+				via,
+				manualIssue: input.manualIssueNumber,
 			});
 		}
 		const note = await this.#sentryNote(input.repo, worked);
@@ -630,10 +688,14 @@ export class ProgressDesk {
 		});
 	}
 
-	async #closeIfOpen(repo: RepoName, issue: number): Promise<void> {
+	async #closeIfOpen(
+		repo: RepoName,
+		issue: number,
+		reason: IssueCloseReason = "completed",
+	): Promise<void> {
 		const state = await this.#github.getIssue({ repo, issue });
 		if (state.state === "open") {
-			await this.#github.closeIssue({ repo, issue, reason: "completed" });
+			await this.#github.closeIssue({ repo, issue, reason });
 		}
 	}
 }

@@ -410,7 +410,7 @@ describe("英語のスレッドの予約カードと報告", () => {
 				),
 			),
 		).toContain(
-			"🔑 <@U1> Please reply in this thread with the confirmation code sent to you by email (h***@example.com). The booking page closes in about 20 minutes.",
+			"🔑 <@U1> Please reply in this thread with the confirmation code sent to you by email (h***@example.com). The booking page closes in about 10 minutes.",
 		);
 		const handedOff = cardText(
 			bookingCard(
