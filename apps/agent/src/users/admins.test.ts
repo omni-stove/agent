@@ -13,6 +13,7 @@ const GUILD = "1200000000000000000";
 const ADMINISTRATOR = String(1 << 3);
 const MANAGE_GUILD = String(1 << 5);
 const SEND_MESSAGES = String(1 << 11);
+const TEAM = "T0HOME";
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -30,6 +31,7 @@ function setup(
 	);
 	const check = rootAdminCheckFor(env, {
 		access: async () => ({ ...DEFAULT_ACCESS, ...access }),
+		slackTeam: async () => TEAM,
 		fetch: fetcher as unknown as typeof fetch,
 	});
 	return {
@@ -48,7 +50,7 @@ afterEach(() => {
 describe("rootAdminCheckFor", () => {
 	describe("Slack", () => {
 		const slackUser = (user: Record<string, unknown>) => () =>
-			json({ ok: true, user: { id: "U1", ...user } });
+			json({ ok: true, user: { id: "U1", team_id: TEAM, ...user } });
 
 		it.each([
 			["管理者", { is_admin: true }],
@@ -75,6 +77,14 @@ describe("rootAdminCheckFor", () => {
 				slackUser({ is_admin: true, deleted: true }),
 			);
 			expect(await deleted.isAdmin("slack", "U1")).toBe(false);
+		});
+
+		it.each([
+			["別の workspace の管理者", { is_admin: true, team_id: "T0OTHER" }],
+			["Slack が is_stranger とするオーナー", { is_owner: true, is_stranger: true }],
+		])("%s（Slack Connect の社外の人）は管理者ではない", async (_, flags) => {
+			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags));
+			expect(await t.isAdmin("slack", "U1")).toBe(false);
 		});
 
 		it("API が失敗したり、トークンが無かったりすれば管理者ではないとし、ログに残す", async () => {
@@ -189,21 +199,22 @@ describe("rootAdminCheckFor", () => {
 });
 
 describe("rootAdminCheckFor の list", () => {
-	it("Slack は users.list をページを辿って読み、削除されていない人の管理者とオーナーを挙げ、bot は除く", async () => {
+	it("Slack は users.list をページを辿って読み、削除されていない bot の workspace の人の管理者とオーナーを挙げ、bot は除く", async () => {
 		const pages: Record<string, unknown> = {
 			"": {
 				ok: true,
 				members: [
-					{ id: "U1", is_admin: true },
-					{ id: "U2" },
-					{ id: "U3", is_owner: true, deleted: true },
-					{ id: "B1", is_admin: true, is_bot: true },
+					{ id: "U1", team_id: TEAM, is_admin: true },
+					{ id: "U2", team_id: TEAM },
+					{ id: "U3", team_id: TEAM, is_owner: true, deleted: true },
+					{ id: "B1", team_id: TEAM, is_admin: true, is_bot: true },
+					{ id: "U5", team_id: "T0OTHER", is_admin: true },
 				],
 				response_metadata: { next_cursor: "next" },
 			},
 			next: {
 				ok: true,
-				members: [{ id: "U4", is_owner: true }],
+				members: [{ id: "U4", team_id: TEAM, is_owner: true }],
 				response_metadata: { next_cursor: "" },
 			},
 		};
