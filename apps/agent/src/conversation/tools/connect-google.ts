@@ -36,7 +36,7 @@ export function connectGoogleTool(deps: {
 			const url = await googleConnectUrl(
 				context.env,
 				deps.origin,
-				context.user,
+				{ ...context.user, name: context.userName },
 				context.locale,
 			);
 			const words = googleWords(context.locale);

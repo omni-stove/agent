@@ -399,6 +399,8 @@ export interface ConversationTurn {
 	channel: ChatChannel;
 	/** The author of the posts. */
 	user: ChatUser;
+	/** The name the author goes by on the platform, from their newest post; absent when the platform gave none. */
+	userName?: string;
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
 	/**
@@ -1155,6 +1157,7 @@ export class Conversation {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
+			...(turn.userName === undefined ? {} : { userName: turn.userName }),
 			files: turn.files ?? [],
 			locale,
 		};

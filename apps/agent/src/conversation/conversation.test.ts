@@ -3161,13 +3161,14 @@ describe("Conversation: Google との連携", () => {
 		GOOGLE_OAUTH_CLIENT_SECRET: "client-secret",
 		GOOGLE_TOKEN_KEY: Buffer.alloc(32, 7).toString("base64"),
 	} as unknown as Env;
+	const linkEnv = (db: D1Database): Env => ({ ...googleEnv, DB: db });
 	const SENT = "リンクをあなたにだけ送りました";
 	const START = `${origin}/oauth/google/start`;
 
 	it("「Google と連携して」で connect_google を呼び、リンクは本人向けに分けて model には渡さない", async () => {
-		const { api, conversation, turn } = setup();
+		const { api, conversation, turn, db } = setup();
 		api.respond(toolUse("connect_google", {}), text(SENT));
-		const reply = await conversation({ env: googleEnv }).reply({
+		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"]),
 			origin,
 		});
@@ -3192,9 +3193,9 @@ describe("Conversation: Google との連携", () => {
 	});
 
 	it("GitHub を登録していない人にも connect_google でリンクを返す", async () => {
-		const { api, conversation, turn } = setup();
+		const { api, conversation, turn, db } = setup();
 		api.respond(toolUse("connect_google", {}), text(SENT));
-		const reply = await conversation({ env: googleEnv }).reply({
+		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"], mallory),
 			origin,
 		});
@@ -3206,10 +3207,10 @@ describe("Conversation: Google との連携", () => {
 	});
 
 	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {
-		const { api, conversation, turn } = setup();
+		const { api, conversation, turn, db } = setup();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		api.respond(toolUse("connect_google", {}));
-		const reply = await conversation({ env: googleEnv }).reply({
+		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"]),
 			origin,
 		});

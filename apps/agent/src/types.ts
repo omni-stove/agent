@@ -1582,6 +1582,8 @@ export interface ToolContext {
 	threadId: string;
 	/** The user whose message the model is answering. */
 	user: ChatUser;
+	/** The name `user` goes by on the platform; absent when the platform gave none. */
+	userName?: string;
 	/** The files attached to the turn's posts, in the order the model is shown them (numbered from 1). */
 	files: readonly ThreadFile[];
 	/** The thread's language, which what a tool shows people (cards, links, reasons) is written in. */

@@ -144,9 +144,9 @@ export interface AppDeps {
  *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
  * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
  *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
- * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
- *   their Google account from the link `connect_google` showed them alone.
- * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
+ * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
+ *   linking their Google account from the link `connect_google` showed them alone.
+ * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.

@@ -36,7 +36,7 @@ export function connectFreeeTool(deps: {
 			const url = await freeeConnectUrl(
 				context.env,
 				deps.origin,
-				context.user,
+				{ ...context.user, name: context.userName },
 				context.locale,
 			);
 			const words = freeeWords(context.locale);
