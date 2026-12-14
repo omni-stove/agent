@@ -662,3 +662,307 @@ describe("GoogleDriveFileWriter の失敗", () => {
 		);
 	});
 });
+
+const THREAD_URL = "https://slack.com/archives/C0DEV/p1700000000000100";
+const DOCS = "docs.googleapis.com/v1/documents";
+const DRIVE_FILE = "www.googleapis.com/drive/v3/files";
+
+describe("GoogleDriveFileWriter の出所の行", () => {
+	it("ドキュメントの本文の先頭に、agent が作成・依頼者・元スレッドのリンクを入れる", async () => {
+		const { writer, calls } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => ({ id: "DOC1", name: "議事録" }),
+		});
+
+		await writer.createDocument({ title: "議事録", markdown: "本文" }, alice, {
+			requesterName: "alice-gh",
+			threadUrl: THREAD_URL,
+		});
+
+		const [, media] = multipartParts(calls[0]);
+		expect(media.content).toContain(
+			`<body><p><i>agent が作成 · 依頼: alice-gh · <a href="${THREAD_URL}">元スレッド</a></i></p><p>本文</p></body>`,
+		);
+		expect(calls.slice(1).map((call) => call.url.href)).toEqual(
+			shareCalls("DOC1"),
+		);
+	});
+
+	it("名前が分からなければ、先に読んだ Google アカウントのアドレスで書き、共有ではそれを使い回す", async () => {
+		const { writer, calls } = fakeGoogle({
+			[DRIVE_UPLOAD]: () => ({ id: "DOC1", name: "議事録" }),
+		});
+
+		const created = await writer.createDocument(
+			{ title: "議事録", markdown: "本文" },
+			alice,
+			{ requesterName: null, threadUrl: null },
+		);
+
+		expect(created.sharedDomain).toBe("example.com");
+		expect(calls.map((call) => call.url.pathname)).toEqual([
+			"/drive/v3/about",
+			"/upload/drive/v3/files",
+			"/drive/v3/files/DOC1/permissions",
+		]);
+		const [, media] = multipartParts(calls[1]);
+		expect(media.content).toContain(
+			"<body><p><i>agent が作成 · 依頼: alice@example.com</i></p>",
+		);
+	});
+
+	it("スプレッドシートとスライドは Drive の説明欄に入れる", async () => {
+		const { writer, calls } = fakeGoogle({
+			[SHEETS]: () => ({ spreadsheetId: "SHEET1" }),
+			[SLIDES]: () => ({ presentationId: "PRES1" }),
+			[`${DRIVE_FILE}/SHEET1`]: () => ({ id: "SHEET1" }),
+			[`${DRIVE_FILE}/PRES1`]: () => ({ id: "PRES1" }),
+		});
+		const origin = { requesterName: "alice-gh", threadUrl: THREAD_URL };
+
+		await writer.createSpreadsheet(
+			{ title: "売上", sheets: [{ title: "a", rows: [] }] },
+			alice,
+			origin,
+		);
+		await writer.createPresentation({ title: "計画", slides: [] }, alice, {
+			requesterName: null,
+			threadUrl: THREAD_URL,
+		});
+
+		const describes = calls.filter((call) => call.method === "PATCH");
+		expect(describes.map((call) => call.url.pathname)).toEqual([
+			"/drive/v3/files/SHEET1",
+			"/drive/v3/files/PRES1",
+		]);
+		expect(describes.map((call) => JSON.parse(call.body))).toEqual([
+			{
+				description: `agent が作成 · 依頼: alice-gh · 元スレッド: ${THREAD_URL}`,
+			},
+			{
+				description: `agent が作成 · 依頼: alice@example.com · 元スレッド: ${THREAD_URL}`,
+			},
+		]);
+		expect(
+			calls
+				.filter((call) => call.url.pathname === "/drive/v3/about")
+				.map((call) => call.method),
+		).toEqual(["GET", "GET"]);
+	});
+
+	it("説明欄を書けなくてもファイルは作れたことにする", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { writer } = fakeGoogle({
+			[SHEETS]: () => ({ spreadsheetId: "SHEET1" }),
+			[`${DRIVE_FILE}/SHEET1`]: googleError(403, "insufficientPermissions"),
+		});
+
+		const created = await writer.createSpreadsheet(
+			{ title: "売上", sheets: [] },
+			alice,
+			{ requesterName: "alice-gh", threadUrl: THREAD_URL },
+		);
+
+		expect(created).toEqual({
+			title: "売上",
+			url: "https://docs.google.com/spreadsheets/d/SHEET1/edit",
+			sharedDomain: "example.com",
+		});
+	});
+});
+
+describe("GoogleDriveFileWriter.appendDocument", () => {
+	const url = "https://docs.google.com/document/d/DOC9/edit?tab=t.0";
+	const origin = { requesterName: "alice-gh", threadUrl: THREAD_URL };
+	const document =
+		(extra: Record<string, unknown> = {}) =>
+		() => ({
+			title: "設計メモ",
+			revisionId: "rev-1",
+			body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 7 }] },
+			...extra,
+		});
+
+	it("本文を読んでから、末尾に出所の行と本文を足す batchUpdate を送る", async () => {
+		const { writer, calls } = fakeGoogle({
+			[`${DOCS}/DOC9`]: document(),
+			[`${DOCS}/DOC9:batchUpdate`]: () => ({ documentId: "DOC9" }),
+		});
+
+		const appended = await writer.appendDocument(
+			{ documentUrl: url, markdown: "## 決定\n\n- **A** にする" },
+			alice,
+			origin,
+		);
+
+		expect(appended).toEqual({
+			title: "設計メモ",
+			url: "https://docs.google.com/document/d/DOC9/edit",
+		});
+		expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+			"GET /v1/documents/DOC9",
+			"POST /v1/documents/DOC9:batchUpdate",
+		]);
+		expect(calls[0].url.searchParams.get("fields")).toBe(
+			"title,revisionId,body(content(startIndex,endIndex))",
+		);
+		const { requests, writeControl } = JSON.parse(calls[1].body);
+		expect(writeControl).toEqual({ targetRevisionId: "rev-1" });
+		const head = "agent が追記 · 依頼: alice-gh · ";
+		const line = `${head}元スレッド`;
+		expect(requests[0]).toEqual({
+			insertText: {
+				location: { index: 6 },
+				text: `\n${line}\n決定\nA にする`,
+			},
+		});
+		const start = 7;
+		const end = start + `${line}\n決定\nA にする`.length;
+		const range = (from: number, to: number) => ({
+			startIndex: start + from,
+			endIndex: start + to,
+		});
+		expect(requests).toContainEqual({
+			updateTextStyle: {
+				range: range(0, head.length),
+				textStyle: { italic: true },
+				fields: "italic",
+			},
+		});
+		expect(requests).toContainEqual({
+			updateTextStyle: {
+				range: range(head.length, line.length),
+				textStyle: { italic: true, link: { url: THREAD_URL } },
+				fields: "italic,link",
+			},
+		});
+		expect(requests).toContainEqual({
+			updateParagraphStyle: {
+				range: range(line.length + 1, line.length + 4),
+				paragraphStyle: { namedStyleType: "HEADING_2" },
+				fields: "namedStyleType",
+			},
+		});
+		expect(requests).toContainEqual({
+			updateTextStyle: {
+				range: range(line.length + 4, line.length + 5),
+				textStyle: { bold: true },
+				fields: "bold",
+			},
+		});
+		expect(requests.at(-1)).toEqual({
+			createParagraphBullets: {
+				range: { startIndex: end - "A にする".length, endIndex: end + 1 },
+				bulletPreset: "BULLET_DISC_CIRCLE_SQUARE",
+			},
+		});
+	});
+
+	it("Drive のリンクも受け付け、スプレッドシートやスライド、リンクでないもの、空の本文は断る", async () => {
+		const { writer, calls } = fakeGoogle({
+			[`${DOCS}/DOC9`]: document(),
+			[`${DOCS}/DOC9:batchUpdate`]: () => ({}),
+		});
+
+		await writer.appendDocument(
+			{ documentUrl: "https://drive.google.com/open?id=DOC9", markdown: "x" },
+			alice,
+			origin,
+		);
+		expect(calls).toHaveLength(2);
+
+		const refused = async (documentUrl: string, markdown = "x") =>
+			writer.appendDocument({ documentUrl, markdown }, alice, origin).then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
+		expect(
+			await refused("https://docs.google.com/spreadsheets/d/S1/edit"),
+		).toBe(
+			"追記できるのは Google ドキュメントだけです。スプレッドシートとスライドには追記できません",
+		);
+		expect(await refused("https://example.com/doc")).toBe(
+			"追記する Google ドキュメントのリンク（https://docs.google.com/document/d/...）を渡してください",
+		);
+		expect(await refused("議事録")).toBe(
+			"議事録 は URL として読めません。追記する Google ドキュメントのリンクを渡してください",
+		);
+		expect(await refused(url, "\n")).toBe("追記する内容が空です");
+		expect(calls).toHaveLength(2);
+	});
+
+	it("documents の許可が無ければ、連携をやり直して編集も許可するよう返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { writer } = fakeGoogle({
+			[`${DOCS}/DOC9`]: errorInfo(403, "ACCESS_TOKEN_SCOPE_INSUFFICIENT"),
+		});
+
+		await expect(
+			writer.appendDocument({ documentUrl: url, markdown: "x" }, alice, origin),
+		).rejects.toThrow(
+			new DocumentWriteError(
+				"Google ドキュメントに追記する権限がありません。もう一度「Google と連携して」と頼み、ドキュメントの編集も許可してください",
+			),
+		);
+	});
+
+	it("見つからないか編集できない・Docs API が無効・連携していない、をそれぞれ返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { writer } = fakeGoogle({
+			[`${DOCS}/DOC9`]: document(),
+			[`${DOCS}/DOC9:batchUpdate`]: googleError(403, "forbidden"),
+			[`${DOCS}/OFF`]: errorInfo(403, "SERVICE_DISABLED"),
+		});
+		const append = (id: string, user = alice) =>
+			writer.appendDocument(
+				{
+					documentUrl: `https://docs.google.com/document/d/${id}/edit`,
+					markdown: "x",
+				},
+				user,
+				origin,
+			);
+
+		await expect(append("DOC9")).rejects.toThrow(
+			"その Google ドキュメントが見つからないか、あなたのアカウントに編集する権限がありません（403: forbidden）",
+		);
+		await expect(append("OFF")).rejects.toThrow(
+			"Google Cloud のプロジェクトで Docs API が有効になっていないため、ドキュメントに追記できません。管理者に Docs API を有効にしてもらってください",
+		);
+		await expect(append("DOC9", bob)).rejects.toThrow(
+			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
+		);
+	});
+
+	it("英語のスレッドでは出所の行と理由を英語にする", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { writer, calls } = fakeGoogle(
+			{
+				[`${DOCS}/DOC9`]: document(),
+				[`${DOCS}/DOC9:batchUpdate`]: () => ({}),
+				[`${DOCS}/GONE`]: googleError(404, "notFound"),
+			},
+			"en",
+		);
+
+		await writer.appendDocument(
+			{ documentUrl: url, markdown: "x" },
+			alice,
+			origin,
+		);
+		expect(JSON.parse(calls[1].body).requests[0].insertText.text).toBe(
+			"\nAdded by agent · Requested by alice-gh · Original thread\nx",
+		);
+		await expect(
+			writer.appendDocument(
+				{
+					documentUrl: "https://docs.google.com/document/d/GONE/edit",
+					markdown: "x",
+				},
+				alice,
+				origin,
+			),
+		).rejects.toThrow(
+			"The Google Docs file wasn't found, or your account can't edit it (404: notFound)",
+		);
+	});
+});

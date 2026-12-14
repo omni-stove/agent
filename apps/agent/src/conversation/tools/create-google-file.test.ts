@@ -48,6 +48,12 @@ function setup() {
 const SHARING =
 	"（あなたのドライブにあり、example.com の人はリンクから閲覧できます）";
 
+/** The origin of what the tools write in the test thread, whose context has no database to name alice from. */
+const ORIGIN = {
+	requesterName: null,
+	threadUrl: "https://slack.com/archives/C0DEV/p10",
+};
+
 describe("create_google_* の定義", () => {
 	it("3 つの tool を登録できる", () => {
 		const { doc, sheet, slides } = setup();
@@ -85,6 +91,7 @@ describe("create_google_doc", () => {
 		expect(writer.createDocument).toHaveBeenCalledWith(
 			{ title: "議事録", markdown: "# 決めたこと\n\n- 来週出す" },
 			alice,
+			ORIGIN,
 		);
 		expect(output).toEqual({
 			reply: `Google ドキュメントを作りました${SHARING}: 議事録\nhttps://docs.google.com/document/d/DOC1/edit`,
@@ -155,6 +162,7 @@ describe("create_google_sheet", () => {
 				],
 			},
 			alice,
+			ORIGIN,
 		);
 		expect(output.reply).toBe(
 			`Google スプレッドシートを作りました${SHARING}: 売上\nhttps://docs.google.com/spreadsheets/d/SHEET1/edit`,
@@ -175,6 +183,7 @@ describe("create_google_sheet", () => {
 		expect(writer.createSpreadsheet).toHaveBeenCalledWith(
 			{ title: "売上", sheets: [{ title: "a", rows: [["1", "true", ""]] }] },
 			alice,
+			ORIGIN,
 		);
 	});
 
@@ -224,6 +233,7 @@ describe("create_google_slides", () => {
 				],
 			},
 			alice,
+			ORIGIN,
 		);
 		expect(output.reply).toBe(
 			`Google スライドを作りました${SHARING}: ロードマップ\nhttps://docs.google.com/presentation/d/PRES1/edit`,

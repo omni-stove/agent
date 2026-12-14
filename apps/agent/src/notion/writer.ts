@@ -4,9 +4,12 @@ import {
 	type MarkdownListItem,
 	parseMarkdown,
 } from "../documents/markdown";
+import { originBlock, requesterLabel } from "../documents/origin";
 import {
 	type CreatedDocument,
+	type DocumentOrigin,
 	DocumentWriteError,
+	type NotionPageAppender,
 	type NotionPageWriter,
 } from "../documents/types";
 import type { LocaleSource } from "../i18n/locale";
@@ -179,7 +182,10 @@ interface NotionObject {
 	url?: string;
 	archived?: boolean;
 	in_trash?: boolean;
-	properties?: Record<string, { type?: string }>;
+	properties?: Record<
+		string,
+		{ type?: string; title?: { plain_text?: string }[] }
+	>;
 }
 
 type Parent =
@@ -195,10 +201,13 @@ interface Serialized {
 }
 
 /**
- * Creates Notion pages with the internal integration's token, under a page or database that has been shared
- * with the integration. The integration is the page's creator; who asked for it is not recorded in Notion.
+ * Creates Notion pages, and appends to existing ones, with the internal integration's token, under or on a page
+ * or database that has been shared with the integration. The integration is the author in Notion, so who asked
+ * and the thread are written as the first line of what is written ({@link originBlock}).
  */
-export class NotionApiPageWriter implements NotionPageWriter {
+export class NotionApiPageWriter
+	implements NotionPageWriter, NotionPageAppender
+{
 	readonly #token: string;
 	readonly #api: NotionApi;
 	readonly #locale: LocaleSource;
@@ -224,20 +233,23 @@ export class NotionApiPageWriter implements NotionPageWriter {
 
 	/**
 	 * Creates a page titled `title` under the page or database `parentUrl` links to, with `markdown`
-	 * ({@link parseMarkdown}) as its blocks. Under a database, the title goes into the database's title
-	 * property and the other properties are left empty.
+	 * ({@link parseMarkdown}) as its blocks, after the line of `origin` when given. Under a database, the title
+	 * goes into the database's title property and the other properties are left empty.
 	 *
 	 * The page is created with as many leading blocks as one request can take, and the rest is appended in
 	 * further requests. If appending fails, the half-written page is moved to the trash, so that asking again
 	 * does not leave two pages.
 	 *
+	 * @param origin Left out only by tests of the blocks themselves; every caller of {@link NotionPageWriter}
+	 *   passes it.
 	 * @throws {DocumentWriteError} When `NOTION_TOKEN` is not set, the link is not a Notion link with an ID, the
 	 *   parent is not shared with the integration or is in the trash, the integration lacks a capability, or
 	 *   Notion refuses or fails.
 	 */
 	async create(
 		input: { parentUrl: string; title: string; markdown: string },
-		_requester: ChatUser,
+		requester: ChatUser,
+		origin?: DocumentOrigin,
 	): Promise<CreatedDocument> {
 		const words = this.#words();
 		const id = parseParentUrl(input.parentUrl, words);
@@ -249,7 +261,10 @@ export class NotionApiPageWriter implements NotionPageWriter {
 			throw new DocumentWriteError(words.emptyTitle);
 		}
 		const parent = await this.#parent(id);
-		const nodes = notionBlocks(parseMarkdown(input.markdown));
+		const nodes = notionBlocks([
+			...this.#originBlocks("created", requester, origin),
+			...parseMarkdown(input.markdown),
+		]);
 		const { json: children, count } = firstRequest(nodes);
 		const { titleProperty, ...parentRef } = parent;
 		let page: NotionObject;
@@ -260,7 +275,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 				children,
 			});
 		} catch (error) {
-			throw toWriteError(error, "insert", words);
+			throw toWriteError(error, "insert", words, "create");
 		}
 		try {
 			await this.#append(page.id, nodes.slice(count));
@@ -268,6 +283,102 @@ export class NotionApiPageWriter implements NotionPageWriter {
 			throw await this.#abandon(page, error);
 		}
 		return { title, url: page.url ?? notionUrl(page.id) };
+	}
+
+	/**
+	 * Adds the line of `origin` (when given) and `markdown` ({@link parseMarkdown}) after the last block of the page
+	 * `pageUrl` links to, in as few requests as Notion's limits allow. Nothing on the page is changed or removed.
+	 *
+	 * Notion has no transaction over several requests, so when a later request fails after an earlier one was
+	 * taken, what was added stays and the reason says so with the page's link.
+	 *
+	 * @param origin Left out only by tests of the blocks themselves; every caller of {@link NotionPageAppender}
+	 *   passes it.
+	 * @returns The page's title (empty when it has none) and link.
+	 * @throws {DocumentWriteError} When `NOTION_TOKEN` is not set, the link is not a Notion link with an ID, it
+	 *   links to a database, the page is not shared with the integration or is in the trash, there is nothing to
+	 *   add, the integration lacks a capability, or Notion refuses or fails.
+	 */
+	async append(
+		input: { pageUrl: string; markdown: string },
+		requester: ChatUser,
+		origin?: DocumentOrigin,
+	): Promise<CreatedDocument> {
+		const words = this.#words();
+		const id = parsePageUrl(input.pageUrl, words);
+		if (this.#token === "") {
+			throw new DocumentWriteError(words.notConfigured);
+		}
+		const content = parseMarkdown(input.markdown);
+		if (content.length === 0) {
+			throw new DocumentWriteError(words.nothingToAppend);
+		}
+		const page = await this.#page(id);
+		const url = page.url ?? notionUrl(page.id);
+		const nodes = notionBlocks([
+			...this.#originBlocks("appended", requester, origin),
+			...content,
+		]);
+		const progress = { written: false };
+		try {
+			await this.#append(page.id, nodes, progress);
+		} catch (error) {
+			const reason = toWriteError(error, "insert", words, "append");
+			if (!progress.written || !(reason instanceof DocumentWriteError)) {
+				throw reason;
+			}
+			throw new DocumentWriteError(words.appendedPartly(url, reason.message));
+		}
+		return { title: pageTitle(page), url };
+	}
+
+	#originBlocks(
+		write: "created" | "appended",
+		requester: ChatUser,
+		origin: DocumentOrigin | undefined,
+	): MarkdownBlock[] {
+		return origin === undefined
+			? []
+			: [
+					originBlock(
+						write,
+						origin,
+						requesterLabel(origin, requester),
+						this.#locale(),
+					),
+				];
+	}
+
+	/**
+	 * Reads the page `id` to append to.
+	 *
+	 * @throws {DocumentWriteError} When it is a database, is not shared with the integration, or is in the trash.
+	 */
+	async #page(id: string): Promise<NotionObject> {
+		const words = this.#words();
+		let page: NotionObject;
+		try {
+			page = await this.#api.call<NotionObject>("GET", `pages/${id}`);
+		} catch (error) {
+			if (isMissing(error) && (await this.#isDatabase(id))) {
+				throw new DocumentWriteError(words.databaseNotPage);
+			}
+			throw toWriteError(error, "read", words, "append");
+		}
+		if (page.archived === true || page.in_trash === true) {
+			throw new DocumentWriteError(words.pageTrashed);
+		}
+		return page;
+	}
+
+	/** Whether `id` is a database shared with the integration; `false` when it cannot be told. */
+	async #isDatabase(id: string): Promise<boolean> {
+		try {
+			await this.#api.call<NotionObject>("GET", `databases/${id}`);
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	/** Finds whether `id` is a page or a database, in the order the reader tries them. */
@@ -279,7 +390,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 			if (isMissing(error)) {
 				return this.#database(id);
 			}
-			throw toWriteError(error, "read", this.#words());
+			throw toWriteError(error, "read", this.#words(), "create");
 		}
 		checkNotTrashed(page, this.#words());
 		return { page_id: page.id, titleProperty: "title" };
@@ -294,7 +405,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 			if (isMissing(error)) {
 				throw new DocumentWriteError(words.notShared);
 			}
-			throw toWriteError(error, "read", words);
+			throw toWriteError(error, "read", words, "create");
 		}
 		checkNotTrashed(database, words);
 		const titleProperty = Object.entries(database.properties ?? {}).find(
@@ -306,8 +417,15 @@ export class NotionApiPageWriter implements NotionPageWriter {
 		return { database_id: database.id, titleProperty };
 	}
 
-	/** Appends `nodes` to `parentId` in as few requests as the limits allow, then each block's leftover children. */
-	async #append(parentId: string, nodes: NotionBlockNode[]): Promise<void> {
+	/**
+	 * Appends `nodes` to `parentId` in as few requests as the limits allow, then each block's leftover children.
+	 * `progress.written` is set once any request has been taken.
+	 */
+	async #append(
+		parentId: string,
+		nodes: NotionBlockNode[],
+		progress: { written: boolean } = { written: false },
+	): Promise<void> {
 		let start = 0;
 		while (start < nodes.length) {
 			const chunk = takeRequest(nodes.slice(start), true);
@@ -316,6 +434,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 				`blocks/${parentId}/children`,
 				{ children: chunk.map((serialized) => serialized.json) },
 			);
+			progress.written = true;
 			for (const [i, serialized] of chunk.entries()) {
 				if (serialized.rest.length === 0) {
 					continue;
@@ -326,7 +445,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 						`Notion answered ${answer.results.length} blocks for ${chunk.length} appended to ${parentId}`,
 					);
 				}
-				await this.#append(created.id, serialized.rest);
+				await this.#append(created.id, serialized.rest, progress);
 			}
 			start += chunk.length;
 		}
@@ -335,7 +454,7 @@ export class NotionApiPageWriter implements NotionPageWriter {
 	/** Moves a half-written page to the trash and returns the error to throw for the failure. */
 	async #abandon(page: NotionObject, error: unknown): Promise<unknown> {
 		const words = this.#words();
-		const reason = toWriteError(error, "insert", words);
+		const reason = toWriteError(error, "insert", words, "create");
 		try {
 			await this.#api.call("PATCH", `pages/${page.id}`, { archived: true });
 		} catch (archiveError) {
@@ -376,6 +495,33 @@ function parseParentUrl(url: string, words: NotionWriterWords): string {
 	return id;
 }
 
+/**
+ * Returns the ID of the page a link to append to points to.
+ *
+ * @throws {DocumentWriteError} If `url` is not a Notion link with an ID.
+ */
+function parsePageUrl(url: string, words: NotionWriterWords): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(url.trim());
+	} catch {
+		throw new DocumentWriteError(words.notPageUrl(url));
+	}
+	const id = notionIdFromUrl(parsed);
+	if (id === null) {
+		throw new DocumentWriteError(words.notPageLink);
+	}
+	return id;
+}
+
+/** Returns the plain text of a page's title property; empty when it has none. */
+function pageTitle(page: NotionObject): string {
+	const property = Object.values(page.properties ?? {}).find(
+		(value) => value.type === "title",
+	);
+	return (property?.title ?? []).map((item) => item.plain_text ?? "").join("");
+}
+
 function checkNotTrashed(parent: NotionObject, words: NotionWriterWords): void {
 	if (parent.archived === true || parent.in_trash === true) {
 		throw new DocumentWriteError(words.trashed);
@@ -395,12 +541,14 @@ function isMissing(error: unknown): boolean {
 
 /**
  * Turns a failed call into the reason for the thread. `stage` tells which capability a `restricted_resource`
- * is missing: reading the parent, or inserting the page.
+ * is missing: reading the parent or page, or inserting the page or blocks. `action` tells whether a page was being
+ * created under a parent or appended to.
  */
 function toWriteError(
 	error: unknown,
 	stage: "read" | "insert",
 	words: NotionWriterWords,
+	action: "create" | "append",
 ): unknown {
 	if (error instanceof NotionUnreachableError) {
 		return new DocumentWriteError(words.unreachable);
@@ -415,7 +563,9 @@ function toWriteError(
 		return new DocumentWriteError(words.rateLimited);
 	}
 	if (error.code === "object_not_found" || error.code === "unauthorized") {
-		return new DocumentWriteError(words.notShared);
+		return new DocumentWriteError(
+			action === "create" ? words.notShared : words.pageNotShared,
+		);
 	}
 	if (error.code === "restricted_resource") {
 		return new DocumentWriteError(
@@ -425,7 +575,11 @@ function toWriteError(
 	if (error.status >= 500) {
 		return new DocumentWriteError(words.noAnswer(error.status));
 	}
-	return new DocumentWriteError(words.failed(error.code));
+	return new DocumentWriteError(
+		action === "create"
+			? words.failed(error.code)
+			: words.appendFailed(error.code),
+	);
 }
 
 /**

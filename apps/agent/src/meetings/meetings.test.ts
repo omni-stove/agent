@@ -1,6 +1,7 @@
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { findMeetingSlotsTool } from "../conversation/tools/find-meeting-slots";
+import type { DocumentOrigin } from "../documents/types";
 import type { BusyInterval } from "../google/calendar";
 import type {
 	AddedCalendarEvent,
@@ -134,7 +135,11 @@ function setup(
 	};
 	const minutes = {
 		createDocument: vi.fn(
-			async (_input: { title: string; markdown: string }, _user: ChatUser) => {
+			async (
+				_input: { title: string; markdown: string },
+				_user: ChatUser,
+				_origin: DocumentOrigin,
+			) => {
 				if (options.minutes instanceof Error) {
 					throw options.minutes;
 				}
@@ -150,6 +155,7 @@ function setup(
 		events,
 		links,
 		...(options.minutes === null ? {} : { minutes }),
+		threadId: "slack:C1:1.0",
 		locale: () => locale,
 		now: () => now,
 	});
@@ -630,8 +636,13 @@ describe("handleMeetingAction", () => {
 		await done;
 
 		expect(harness.minutes.createDocument).toHaveBeenCalledOnce();
-		const [input, requester] = harness.minutes.createDocument.mock.calls[0];
+		const [input, requester, origin] =
+			harness.minutes.createDocument.mock.calls[0];
 		expect(requester).toEqual(alice);
+		expect(origin).toEqual({
+			requesterName: "alice@example.com",
+			threadUrl: "https://slack.com/archives/C1/p10",
+		});
 		expect(input.title).toBe("定例 議事録 2026-12-10");
 		expect(input.markdown).toBe(
 			[

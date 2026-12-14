@@ -26,6 +26,58 @@ export const createNotionPageWords = dictionary({
 });
 
 /**
+ * The words of `notion_page`'s `append` and of its unknown operations: the reasons it refuses the input
+ * (`ToolError`) and the `reply` it posts. `create` uses {@link createNotionPageWords}.
+ *
+ * @example
+ *   notionPageWords(locale).appended(page.title, page.url);
+ */
+export const notionPageWords = dictionary({
+	ja: {
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
+		emptyPage: "追記する Notion のページのリンクが空です",
+		emptyContent: "追記する内容が空です",
+		appended: (title: string, url: string) =>
+			`Notion のページに追記しました${title === "" ? "" : `: ${title}`}\n${url}`,
+	},
+	en: {
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
+		emptyPage: "The link to the Notion page to add to is empty",
+		emptyContent: "There is nothing to add",
+		appended: (title: string, url: string) =>
+			`Added to the Notion page${title === "" ? "" : `: ${title}`}\n${url}`,
+	},
+});
+
+/**
+ * The words of `google_doc`'s `append` and of its unknown operations: the reasons it refuses the input
+ * (`ToolError`) and the `reply` it posts. `create` uses {@link createGoogleFileWords}.
+ *
+ * @example
+ *   googleDocWords(locale).appended(document.title, document.url);
+ */
+export const googleDocWords = dictionary({
+	ja: {
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
+		emptyDocument: "追記する Google ドキュメントのリンクが空です",
+		emptyContent: "追記する内容が空です",
+		appended: (title: string, url: string) =>
+			`Google ドキュメントに追記しました${title === "" ? "" : `: ${title}`}\n${url}`,
+	},
+	en: {
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
+		emptyDocument: "The link to the Google Docs file to add to is empty",
+		emptyContent: "There is nothing to add",
+		appended: (title: string, url: string) =>
+			`Added to the Google Docs file${title === "" ? "" : `: ${title}`}\n${url}`,
+	},
+});
+
+/**
  * The words of the `create_google_*` tools: the reasons they refuse the input (`ToolError`) and the `reply` they
  * post.
  *
