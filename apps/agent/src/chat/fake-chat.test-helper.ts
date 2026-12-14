@@ -76,6 +76,9 @@ function fakeChat(options: {
 		subscribe: async () => {
 			subscribed.add(threadId);
 		},
+		unsubscribe: async () => {
+			subscribed.delete(threadId);
+		},
 		adapter: {
 			async addReaction(reactedThread, messageId, emoji) {
 				reactions.push({ threadId: reactedThread, messageId, emoji });

@@ -216,6 +216,7 @@ describe("ChatIngress", () => {
 			membership?: MembershipCheck;
 			/** The thread's language, as its Agent tells it. */
 			locale?: ThreadHandle["locale"];
+			unsubscribe?: "works" | "fails";
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
@@ -274,6 +275,12 @@ describe("ChatIngress", () => {
 			},
 			subscribe: async () => {
 				subscribed = true;
+			},
+			unsubscribe: async () => {
+				if (options.unsubscribe === "fails") {
+					throw new Error("state_unavailable");
+				}
+				subscribed = false;
 			},
 			adapter: {
 				addReaction: async (to, messageId, emoji) => {
@@ -334,6 +341,85 @@ describe("ChatIngress", () => {
 			},
 		]);
 		expect(t.posted).toEqual(["了解です"]);
+	});
+
+	describe("退出コマンド", () => {
+		it("購読中のスレッドで「@agent 退出」と言われたら、購読をやめ、ターンにせずに退出を伝える", async () => {
+			const t = setup(async () => reply("了解です"));
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+			const leave = post("U1", "<@U0AGENT> 退出", false, true);
+			await t.ingress.message(t.thread, leave);
+			expect(t.subscribed()).toBe(false);
+			expect(t.turns).toHaveLength(1);
+			expect(t.posted).toEqual(["了解です", chatWords("ja").left]);
+			expect(t.reactions).toContainEqual({
+				to: threadId,
+				messageId: leave.id,
+				emoji: MENTION_REACTION,
+			});
+		});
+
+		it("まだ購読していないスレッドで「@agent leave」と言われたら、購読せずに退出を伝える", async () => {
+			const t = setup(async () => reply("了解です"), { locale: () => "en" });
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> Leave!"));
+			expect(t.subscribed()).toBe(false);
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([chatWords("en").left]);
+		});
+
+		it("同じ burst のほかの投稿にも答えない", async () => {
+			const t = setup(async () => reply("了解です"));
+			await t.ingress.message(
+				t.thread,
+				post("U1", "<@U0AGENT> 退出。", false, true),
+				{ skipped: [post("U2", "これどう思う？")] },
+			);
+			expect(t.turns).toEqual([]);
+			expect(t.posted).toEqual([chatWords("ja").left]);
+		});
+
+		it("メンションの無い「退出」や、ほかの言葉が続く投稿はふつうのターンにする", async () => {
+			const t = setup(async () => reply("了解です"));
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+			await t.ingress.message(t.thread, post("U1", "退出"));
+			await t.ingress.message(
+				t.thread,
+				post("U1", "<@U0AGENT> 退出の手順を教えて", false, true),
+			);
+			expect(t.subscribed()).toBe(true);
+			expect(t.turns.map((turn) => turn.posts)).toEqual([
+				["直して"],
+				["退出"],
+				["退出の手順を教えて"],
+			]);
+		});
+
+		it("membership が通さない人の退出コマンドは無視する", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const t = setup(async () => reply("了解です"), {
+				membership: async (user) => user.userId !== "GUEST",
+			});
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+			await t.ingress.message(
+				t.thread,
+				post("GUEST", "<@U0AGENT> 退出", false, true),
+			);
+			expect(t.subscribed()).toBe(true);
+			expect(t.posted).toEqual(["了解です"]);
+		});
+
+		it("購読をやめられなければ、ログに残してやめられなかったことを伝える", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			const t = setup(async () => reply("了解です"), { unsubscribe: "fails" });
+			await t.ingress.mention(t.thread, post("U1", "<@U0AGENT> 直して"));
+			await t.ingress.message(
+				t.thread,
+				post("U1", "<@U0AGENT> 退出", false, true),
+			);
+			expect(t.subscribed()).toBe(true);
+			expect(t.posted).toEqual(["了解です", chatWords("ja").leaveFailed]);
+			expect(console.error).toHaveBeenCalled();
+		});
 	});
 
 	it("メンションされた投稿には、答える前に MENTION_REACTION を付ける", async () => {
@@ -682,6 +768,7 @@ describe("ChatIngress", () => {
 			},
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
+			unsubscribe: async () => undefined,
 			adapter: { addReaction: async () => undefined },
 		};
 		await ingress.message(thread, post("U1", "予約して"));
@@ -753,6 +840,7 @@ describe("ChatIngress", () => {
 				post: async () => undefined,
 				postEphemeral: async () => null,
 				subscribe: async () => undefined,
+				unsubscribe: async () => undefined,
 				adapter: { addReaction: async () => undefined },
 			};
 			await ingress.message(thread, post("U1", "来週 U2 と1時間取りたい"));
@@ -856,6 +944,7 @@ describe("ChatIngress", () => {
 				post: async () => undefined,
 				postEphemeral: async () => null,
 				subscribe: async () => undefined,
+				unsubscribe: async () => undefined,
 				adapter: { addReaction: async () => undefined },
 			};
 			await ingress.message(thread, post("U1", "金曜15時に歯医者を入れて"));
@@ -937,6 +1026,7 @@ describe("ChatIngress", () => {
 			},
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
+			unsubscribe: async () => undefined,
 			adapter: { addReaction: async () => undefined },
 		};
 		await ingress.message(thread, post("U1", "古い画面は残して"));

@@ -358,6 +358,9 @@ describe("ChatIngress につないだとき", () => {
 			subscribe: async () => {
 				subscribed = true;
 			},
+			unsubscribe: async () => {
+				subscribed = false;
+			},
 			adapter: {
 				addReaction: async (_to, messageId) => {
 					reactions.push(messageId);

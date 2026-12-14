@@ -102,6 +102,9 @@ export const helpWords = dictionary<HelpWords>({
 			documents: [
 				"投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える",
 			],
+			settings: [
+				"「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
+			],
 		},
 		needsGitHub: "GitHub の連携が要る",
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
@@ -185,6 +188,9 @@ export const helpWords = dictionary<HelpWords>({
 		extraLines: {
 			documents: [
 				"Read the images, PDFs and text attached to posts, and summarize them or answer questions about them",
+			],
+			settings: [
+				'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
 			],
 		},
 		needsGitHub: "GitHub link required",
