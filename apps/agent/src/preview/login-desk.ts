@@ -21,7 +21,7 @@ export interface PreviewLoginDeps {
 }
 
 /**
- * Keeps a draft of `repo`'s sign-in, whose values are then typed into a modal (`set_preview_login`), for
+ * Keeps a draft of `repo`'s sign-in, whose values are then typed into a modal (`preview_login`'s `set`), for
  * `input.actor`, who must be a registered admin of the agent (`checkAdmin`), as the sign-in is used for every
  * preview of the repo.
  *
@@ -149,7 +149,7 @@ export async function submitLogin(
 
 /**
  * Removes `repo`'s sign-in, so that its previews are shot signed out again, for `input.actor`, who must be a
- * registered admin of the agent. `remove_preview_login` calls it.
+ * registered admin of the agent. `preview_login` calls it for `remove`.
  *
  * @returns The repo, or a reason: the actor is not a registered admin, the repo cannot be told or read, or it has
  *   no sign-in.

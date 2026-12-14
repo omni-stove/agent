@@ -8,11 +8,10 @@ import { type AdminCheck, D1AdminRoster } from "../../users/admins";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
-import { grantAdminTool, revokeAdminTool } from "./grant-admin";
-import { linkChannelTool } from "./link-channel";
-import { registerUserTool } from "./register-user";
-import { unlinkChannelTool } from "./unlink-channel";
-import { unregisterUserTool } from "./unregister-user";
+import { adminTool } from "./admin";
+import { channelBindingTool } from "./channel-binding";
+import type { SetOrRemove } from "./set-or-remove";
+import { userRegistrationTool } from "./user-registration";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -36,11 +35,28 @@ async function setup() {
 	return { users, admins, context, db };
 }
 
-describe("register_user", () => {
-	it("登録済みの人の GitHub login を訂正し、前の login を返す", async () => {
+describe("user_registration", () => {
+	it("tool として登録でき、受け取るのは action だけが必須", async () => {
+		const { users, admins } = await setup();
+		const tool = userRegistrationTool({ users, admins });
+		const [definition] = new ToolRegistry().register(tool).definitions();
+		expect(definition).toMatchObject({
+			name: "user_registration",
+			input_schema: {
+				required: ["action"],
+				properties: { action: { enum: ["set", "remove"] } },
+			},
+		});
+	});
+
+	it("set で登録済みの人の GitHub login を訂正し、前の login を返す", async () => {
 		const { users, admins, context } = await setup();
-		const tool = registerUserTool({ users, admins });
-		const input = { user_id: "<@U0BOB>", github_login: "bob-new" };
+		const tool = userRegistrationTool({ users, admins });
+		const input = {
+			action: "set",
+			user_id: "<@U0BOB>",
+			github_login: "bob-new",
+		} as const;
 		await expect(tool.run(input, context(alice))).resolves.toEqual({
 			reply: "<@U0BOB> の GitHub のログインを bob-gh から bob-new に直しました",
 			user_id: "U0BOB",
@@ -51,21 +67,62 @@ describe("register_user", () => {
 
 	it("英語のスレッドでは登録と訂正を英語で伝える", async () => {
 		const { users, admins, context } = await setup();
-		const tool = registerUserTool({ users, admins });
+		const tool = userRegistrationTool({ users, admins });
 		const registered = await tool.run(
-			{ user_id: "<@U0MALLORY>", github_login: "mallory-gh" },
+			{ action: "set", user_id: "<@U0MALLORY>", github_login: "mallory-gh" },
 			context(alice, "en"),
 		);
 		expect(registered.reply).toBe(
 			"Registered <@U0MALLORY> as mallory-gh on GitHub.",
 		);
 		const corrected = await tool.run(
-			{ user_id: "<@U0BOB>", github_login: "bob-new" },
+			{ action: "set", user_id: "<@U0BOB>", github_login: "bob-new" },
 			context(alice, "en"),
 		);
 		expect(corrected.reply).toBe(
 			"Changed <@U0BOB>'s GitHub login from bob-gh to bob-new.",
 		);
+	});
+
+	it("未登録の人は user_id なしの set で自分を登録できる", async () => {
+		const { users, admins, context } = await setup();
+		const tool = userRegistrationTool({ users, admins });
+		await expect(
+			tool.run({ action: "set", github_login: "mallory-gh" }, context(mallory)),
+		).resolves.toMatchObject({
+			user_id: "U0MALLORY",
+			github_login: "mallory-gh",
+			previous_login: null,
+		});
+		await expect(users.find(mallory)).resolves.toMatchObject({
+			githubLogin: "mallory-gh",
+		});
+	});
+
+	it("github_login の無い set と user_id の無い remove は、理由をモデルに返す", async () => {
+		const { users, admins, context } = await setup();
+		const tool = userRegistrationTool({ users, admins });
+		const set = tool.run({ action: "set" }, context(bob));
+		await expect(set).rejects.toBeInstanceOf(ToolError);
+		await expect(postedRejection(set)).resolves.toBeNull();
+		const remove = tool.run({ action: "remove" }, context(alice));
+		await expect(remove).rejects.toBeInstanceOf(ToolError);
+		await expect(postedRejection(remove)).resolves.toBeNull();
+		await expect(users.find(bob)).resolves.toMatchObject({
+			githubLogin: "bob-gh",
+		});
+	});
+
+	it("set・remove 以外の action は、受け付ける action を挙げてモデルに返す", async () => {
+		const { users, admins, context } = await setup();
+		const tool = userRegistrationTool({ users, admins });
+		const run = tool.run(
+			{ action: "delete" as SetOrRemove, user_id: "<@U0BOB>" },
+			context(alice),
+		);
+		await expect(run).rejects.toThrow(/set・remove/);
+		await expect(postedRejection(run)).resolves.toBeNull();
+		await expect(users.find(bob)).resolves.not.toBeNull();
 	});
 });
 
@@ -75,23 +132,19 @@ describe("管理者でない登録済みの人", () => {
 		const bindings = new D1ChannelBindings(db);
 		const before = await bindings.load();
 		const channel = { platform: "slack", channelId: "C0DEV" } as const;
+		const registration = userRegistrationTool({ users, admins });
+		const binding = channelBindingTool({ users, admins, bindings, channel });
 		const runs = [
-			registerUserTool({ users, admins }).run(
-				{ user_id: "<@U0MALLORY>", github_login: "mallory-gh" },
+			registration.run(
+				{ action: "set", user_id: "<@U0MALLORY>", github_login: "mallory-gh" },
 				context(bob),
 			),
-			unregisterUserTool({ users, admins }).run(
-				{ user_id: "<@U0ALICE>" },
+			registration.run(
+				{ action: "remove", user_id: "<@U0ALICE>" },
 				context(bob),
 			),
-			linkChannelTool({ users, admins, bindings, channel }).run(
-				{ repo: "acme/app" },
-				context(bob),
-			),
-			unlinkChannelTool({ users, admins, bindings, channel }).run(
-				{},
-				context(bob),
-			),
+			binding.run({ action: "set", repo: "acme/app" }, context(bob)),
+			binding.run({ action: "remove" }, context(bob)),
 		];
 		for (const run of runs) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
@@ -105,8 +158,8 @@ describe("管理者でない登録済みの人", () => {
 	it("自分の GitHub login は直せる", async () => {
 		const { users, admins, context } = await setup();
 		await expect(
-			registerUserTool({ users, admins }).run(
-				{ github_login: "bob-new" },
+			userRegistrationTool({ users, admins }).run(
+				{ action: "set", github_login: "bob-new" },
 				context(bob),
 			),
 		).resolves.toMatchObject({
@@ -117,12 +170,15 @@ describe("管理者でない登録済みの人", () => {
 
 	it("読めない GitHub login や相手は、理由をモデルに返す", async () => {
 		const { users, admins, context } = await setup();
-		const tool = registerUserTool({ users, admins });
-		const login = tool.run({ github_login: "bob new" }, context(bob));
+		const tool = userRegistrationTool({ users, admins });
+		const login = tool.run(
+			{ action: "set", github_login: "bob new" },
+			context(bob),
+		);
 		await expect(login).rejects.toBeInstanceOf(ToolError);
 		await expect(postedRejection(login)).resolves.toBeNull();
 		const user = tool.run(
-			{ user_id: "", github_login: "someone" },
+			{ action: "set", user_id: "", github_login: "someone" },
 			context(alice),
 		);
 		await expect(user).rejects.toBeInstanceOf(ToolError);
@@ -130,16 +186,14 @@ describe("管理者でない登録済みの人", () => {
 	});
 });
 
-describe("unregister_user", () => {
-	it("tool として登録でき、メンションの相手の登録を解除する", async () => {
+describe("user_registration の remove", () => {
+	it("メンションの相手の登録を解除する", async () => {
 		const { users, admins, context } = await setup();
-		const tool = unregisterUserTool({ users, admins });
-		const [definition] = new ToolRegistry().register(tool).definitions();
-		expect(definition).toMatchObject({
-			name: "unregister_user",
-			input_schema: { required: ["user_id"] },
-		});
-		const run = tool.run({ user_id: "<@U0BOB|bob>" }, context(alice));
+		const tool = userRegistrationTool({ users, admins });
+		const run = tool.run(
+			{ action: "remove", user_id: "<@U0BOB|bob>" },
+			context(alice),
+		);
 		await expect(run).resolves.toEqual({
 			reply: "<@U0BOB>（GitHub の bob-gh）の登録を外しました",
 			user_id: "U0BOB",
@@ -150,9 +204,9 @@ describe("unregister_user", () => {
 
 	it("英語のスレッドでは解除を英語で伝える", async () => {
 		const { users, admins, context } = await setup();
-		const tool = unregisterUserTool({ users, admins });
+		const tool = userRegistrationTool({ users, admins });
 		const output = await tool.run(
-			{ user_id: "<@U0BOB>" },
+			{ action: "remove", user_id: "<@U0BOB>" },
 			context(alice, "en"),
 		);
 		expect(output.reply).toBe(
@@ -162,14 +216,17 @@ describe("unregister_user", () => {
 
 	it("自分自身・未登録の相手・未登録の呼び手は理由を添えて断る", async () => {
 		const { users, admins, context } = await setup();
-		const tool = unregisterUserTool({ users, admins });
+		const tool = userRegistrationTool({ users, admins });
 		const refusals: [ChatUser, string, RegExp][] = [
 			[alice, "<@U0ALICE>", /自分の登録は解除できません/],
 			[alice, "<@U0MALLORY>", /そのユーザーは登録されていません/],
 			[mallory, "<@U0BOB>", /GitHub との連携が要ります/],
 		];
 		for (const [caller, userId, reason] of refusals) {
-			const run = tool.run({ user_id: userId }, context(caller));
+			const run = tool.run(
+				{ action: "remove", user_id: userId },
+				context(caller),
+			);
 			await expect(run).rejects.toBeInstanceOf(ToolError);
 			await expect(postedRejection(run)).resolves.toMatch(reason);
 		}
@@ -179,8 +236,11 @@ describe("unregister_user", () => {
 
 	it("英語のスレッドでは断る理由を英語で添える", async () => {
 		const { users, admins, context } = await setup();
-		const tool = unregisterUserTool({ users, admins });
-		const run = tool.run({ user_id: "<@U0BOB>" }, context(mallory, "en"));
+		const tool = userRegistrationTool({ users, admins });
+		const run = tool.run(
+			{ action: "remove", user_id: "<@U0BOB>" },
+			context(mallory, "en"),
+		);
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(run).rejects.toThrow(
 			"This needs your GitHub account to be linked. Tell me your GitHub username and I will link it.",
@@ -188,7 +248,7 @@ describe("unregister_user", () => {
 	});
 });
 
-describe("link_channel / unlink_channel", () => {
+describe("channel_binding", () => {
 	const dev = { platform: "slack", channelId: "C0DEV" } as const;
 	const general = { platform: "slack", channelId: "C0GENERAL" } as const;
 
@@ -206,12 +266,17 @@ describe("link_channel / unlink_channel", () => {
 		return channels.find((b) => b.channelId === channelId)?.repo ?? null;
 	}
 
-	it("tool として登録でき、紐付けをその場で外して元の repo を返す", async () => {
+	it("tool として登録でき、remove で紐付けをその場で外して元の repo を返す", async () => {
 		const { context, bindings, deps } = await bound();
-		const tool = unlinkChannelTool({ ...deps, channel: dev });
+		const tool = channelBindingTool({ ...deps, channel: dev });
 		const [definition] = new ToolRegistry().register(tool).definitions();
-		expect(definition).toMatchObject({ name: "unlink_channel" });
-		await expect(tool.run({}, context(alice))).resolves.toEqual({
+		expect(definition).toMatchObject({
+			name: "channel_binding",
+			input_schema: { required: ["action"] },
+		});
+		await expect(
+			tool.run({ action: "remove" }, context(alice)),
+		).resolves.toEqual({
 			reply:
 				"このチャンネルと acme/app の紐付けを外しました。以後このチャンネルの依頼は起票されません",
 			previous_repo: "acme/app",
@@ -219,39 +284,46 @@ describe("link_channel / unlink_channel", () => {
 		expect(await repoOf(bindings, "C0DEV")).toBeNull();
 	});
 
-	it("紐付けの無いチャンネルは断る", async () => {
+	it("紐付けの無いチャンネルの remove は断る", async () => {
 		const { context, deps } = await bound();
-		const tool = unlinkChannelTool({ ...deps, channel: general });
-		const run = tool.run({}, context(alice));
+		const tool = channelBindingTool({ ...deps, channel: general });
+		const run = tool.run({ action: "remove" }, context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(postedRejection(run)).resolves.toMatch(
 			/どの repo にも紐付いていない/,
 		);
 	});
 
-	it("もう紐付いている repo は理由をそのまま投稿し、読めない repo は理由をモデルに返す", async () => {
+	it("もう紐付いている repo は理由をそのまま投稿し、読めない repo や repo の無い set は理由をモデルに返す", async () => {
 		const { context, deps } = await bound();
-		const tool = linkChannelTool({ ...deps, channel: dev });
+		const tool = channelBindingTool({ ...deps, channel: dev });
 		await expect(
-			postedRejection(tool.run({ repo: "acme/app" }, context(alice))),
+			postedRejection(
+				tool.run({ action: "set", repo: "acme/app" }, context(alice)),
+			),
 		).resolves.toMatch(/既に acme\/app に紐付いています/);
 		await expect(
-			postedRejection(tool.run({ repo: "acme" }, context(alice))),
+			postedRejection(
+				tool.run({ action: "set", repo: "acme" }, context(alice)),
+			),
+		).resolves.toBeNull();
+		await expect(
+			postedRejection(tool.run({ action: "set" }, context(alice))),
 		).resolves.toBeNull();
 	});
 
-	it("紐付けと付け替えをその場で行い、そう伝える", async () => {
+	it("set で紐付けと付け替えをその場で行い、そう伝える", async () => {
 		const { context, bindings, deps } = await bound();
-		const bind = linkChannelTool({ ...deps, channel: general });
-		const rebind = linkChannelTool({ ...deps, channel: dev });
+		const bind = channelBindingTool({ ...deps, channel: general });
+		const rebind = channelBindingTool({ ...deps, channel: dev });
 		await expect(
-			bind.run({ repo: "acme/web" }, context(alice)),
+			bind.run({ action: "set", repo: "acme/web" }, context(alice)),
 		).resolves.toEqual({
 			reply: "このチャンネルの依頼の起票先を acme/web にしました",
 			previous_repo: null,
 		});
 		await expect(
-			rebind.run({ repo: "acme/web" }, context(alice)),
+			rebind.run({ action: "set", repo: "acme/web" }, context(alice)),
 		).resolves.toEqual({
 			reply: "このチャンネルの依頼の起票先を acme/app から acme/web にしました",
 			previous_repo: "acme/app",
@@ -262,13 +334,13 @@ describe("link_channel / unlink_channel", () => {
 
 	it("英語のスレッドでは英語で伝える", async () => {
 		const { context, deps } = await bound();
-		const bind = linkChannelTool({ ...deps, channel: general });
-		const rebind = linkChannelTool({ ...deps, channel: dev });
-		const unbind = unlinkChannelTool({ ...deps, channel: dev });
+		const bind = channelBindingTool({ ...deps, channel: general });
+		const rebind = channelBindingTool({ ...deps, channel: dev });
+		const en = context(alice, "en");
 		const replies = [
-			(await bind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
-			(await rebind.run({ repo: "acme/web" }, context(alice, "en"))).reply,
-			(await unbind.run({}, context(alice, "en"))).reply,
+			(await bind.run({ action: "set", repo: "acme/web" }, en)).reply,
+			(await rebind.run({ action: "set", repo: "acme/web" }, en)).reply,
+			(await rebind.run({ action: "remove" }, en)).reply,
 		];
 		expect(replies).toEqual([
 			"This channel's requests are now filed to acme/web.",
@@ -276,9 +348,21 @@ describe("link_channel / unlink_channel", () => {
 			"Unbound this channel from acme/web. Requests in this channel are no longer filed.",
 		]);
 	});
+
+	it("set・remove 以外の action は、紐付けを変えずに受け付ける action を挙げて断る", async () => {
+		const { context, bindings, deps } = await bound();
+		const tool = channelBindingTool({ ...deps, channel: dev });
+		const run = tool.run(
+			{ action: "unlink" as SetOrRemove },
+			context(alice, "en"),
+		);
+		await expect(run).rejects.toThrow(/set or remove/);
+		await expect(postedRejection(run)).resolves.toBeNull();
+		expect(await repoOf(bindings, "C0DEV")).toBe("acme/app");
+	});
 });
 
-describe("grant_admin / revoke_admin", () => {
+describe("admin", () => {
 	const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
 
 	/** alice is the root admin; bob is registered and appointed nothing yet. */
@@ -286,27 +370,36 @@ describe("grant_admin / revoke_admin", () => {
 		const { users, context } = await setup();
 		const roster = new D1AdminRoster({ db: fakeD1().db });
 		const root: AdminCheck = async (user) => user.userId === alice.userId;
-		const deps = { users, root, roster };
+		const tool = adminTool({ users, root, roster });
+		const call = (action: SetOrRemove) => (userId: string, at: ToolContext) =>
+			tool.run({ action, user_id: userId }, at);
 		return {
 			roster,
 			context,
-			grant: grantAdminTool(deps),
-			revoke: revokeAdminTool(deps),
+			tool,
+			grant: call("set"),
+			revoke: call("remove"),
 		};
 	}
 
-	it("ルートの管理者がメンションの相手を任命し、解任する", async () => {
+	it("tool として登録でき、action と user_id が必須で、説明文はほかのツールを指さない", async () => {
+		const { tool } = await adminSetup();
+		const [definition] = new ToolRegistry().register(tool).definitions();
+		expect(definition).toMatchObject({
+			name: "admin",
+			input_schema: { required: ["action", "user_id"] },
+		});
+		expect(definition?.description).not.toMatch(/_admin|user_registration/);
+	});
+
+	it("ルートの管理者が set でメンションの相手を任命し、remove で解任する", async () => {
 		const { roster, context, grant, revoke } = await adminSetup();
-		await expect(
-			grant.run({ user_id: "<@U0BOB|bob>" }, context(alice)),
-		).resolves.toEqual({
+		await expect(grant("<@U0BOB|bob>", context(alice))).resolves.toEqual({
 			reply: "<@U0BOB> を agent の管理者に任命しました",
 			user_id: "U0BOB",
 		});
 		await expect(roster.find(bob)).resolves.toMatchObject({ grantedBy: alice });
-		await expect(
-			revoke.run({ user_id: "<@U0BOB>" }, context(alice, "en")),
-		).resolves.toEqual({
+		await expect(revoke("<@U0BOB>", context(alice, "en"))).resolves.toEqual({
 			reply: "Dismissed <@U0BOB> as an admin of the agent.",
 			user_id: "U0BOB",
 		});
@@ -318,8 +411,8 @@ describe("grant_admin / revoke_admin", () => {
 		await roster.grant({ user: bob, grantedBy: alice });
 		await roster.grant({ user: carol, grantedBy: alice });
 		for (const run of [
-			grant.run({ user_id: "<@U0MALLORY>" }, context(bob)),
-			revoke.run({ user_id: "<@U0CAROL>" }, context(bob)),
+			grant("<@U0MALLORY>", context(bob)),
+			revoke("<@U0CAROL>", context(bob)),
 		]) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
 			await expect(postedRejection(run)).resolves.toMatch(/任命と解任は/);
@@ -332,10 +425,10 @@ describe("grant_admin / revoke_admin", () => {
 		const { roster, context, grant, revoke } = await adminSetup();
 		await roster.grant({ user: bob, grantedBy: alice });
 		const refusals: [Promise<unknown>, RegExp][] = [
-			[grant.run({ user_id: "<@U0ALICE>" }, context(alice)), /自分自身/],
-			[revoke.run({ user_id: "<@U0ALICE>" }, context(alice)), /自分自身/],
-			[grant.run({ user_id: "<@U0BOB>" }, context(alice)), /すでに/],
-			[revoke.run({ user_id: "<@U0CAROL>" }, context(alice)), /任命された/],
+			[grant("<@U0ALICE>", context(alice)), /自分自身/],
+			[revoke("<@U0ALICE>", context(alice)), /自分自身/],
+			[grant("<@U0BOB>", context(alice)), /すでに/],
+			[revoke("<@U0CAROL>", context(alice)), /任命された/],
 		];
 		for (const [run, reason] of refusals) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
@@ -345,23 +438,37 @@ describe("grant_admin / revoke_admin", () => {
 
 	it("読めない相手は、理由をモデルに返す", async () => {
 		const { context, grant } = await adminSetup();
-		const run = grant.run({ user_id: "" }, context(alice));
+		const run = grant("", context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(postedRejection(run)).resolves.toBeNull();
+	});
+
+	it("set・remove 以外の action は、任命も解任もせずに受け付ける action を挙げて断る", async () => {
+		const { roster, context, tool } = await adminSetup();
+		const run = tool.run(
+			{ action: "grant" as SetOrRemove, user_id: "<@U0BOB>" },
+			context(alice),
+		);
+		await expect(run).rejects.toThrow(/set・remove/);
+		await expect(postedRejection(run)).resolves.toBeNull();
+		await expect(roster.find(bob)).resolves.toBeNull();
 	});
 
 	it("ルートの管理者を任命しようとすると、任命しなくても管理者だと伝える", async () => {
 		const { users, context } = await setup();
 		const roster = new D1AdminRoster({ db: fakeD1().db });
-		const grant = grantAdminTool({ users, roster, root: async () => true });
-		const run = grant.run({ user_id: "<@U0BOB>" }, context(alice));
+		const tool = adminTool({ users, roster, root: async () => true });
+		const run = tool.run(
+			{ action: "set", user_id: "<@U0BOB>" },
+			context(alice),
+		);
 		await expect(postedRejection(run)).resolves.toMatch(/任命しなくても/);
 		await expect(roster.find(bob)).resolves.toBeNull();
 	});
 
 	it("未登録の人には、先に GitHub との連携を求める", async () => {
 		const { roster, context, grant } = await adminSetup();
-		const run = grant.run({ user_id: "<@U0BOB>" }, context(mallory));
+		const run = grant("<@U0BOB>", context(mallory));
 		await expect(postedRejection(run)).resolves.toMatch(
 			/GitHub との連携が要ります/,
 		);

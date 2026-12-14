@@ -3,7 +3,7 @@ import type { RepoName } from "../types";
 
 /**
  * The words of the channels' bindings to repos in each language: the reasons a binding is missing or refused, and
- * the lines `link_channel` and `unlink_channel` post.
+ * the lines `channel_binding` posts.
  *
  * @example
  *   channelWords(locale).invalidRepo(input.repo);

@@ -1224,7 +1224,7 @@ export type ThreadPost =
 	| PreviewLoginPost;
 
 /**
- * A sign-in `set_preview_login` was asked for, posted as `previewLoginCard(post.draft)`, whose button opens the
+ * A sign-in `preview_login` was asked for with `set`, posted as `previewLoginCard(post.draft)`, whose button opens the
  * modal in which its values are typed.
  */
 export interface PreviewLoginPost {

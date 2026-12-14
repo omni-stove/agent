@@ -13,7 +13,7 @@ export class PreviewLoginsError extends Error {
 	override readonly name = "PreviewLoginsError";
 }
 
-/** A sign-in asked for with `set_preview_login`, whose values are still to be typed into its modal. */
+/** A sign-in asked for with `preview_login`'s `set`, whose values are still to be typed into its modal. */
 export interface PreviewLoginDraft {
 	id: string;
 	repo: RepoName;
@@ -117,7 +117,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 		const fields = plain === null ? null : fieldsOf(plain);
 		if (fields === null) {
 			throw new PreviewLoginsError(
-				`the sign-in of ${row.repo} cannot be read; set it again with set_preview_login`,
+				`the sign-in of ${row.repo} cannot be read; set it again with preview_login (action set)`,
 			);
 		}
 		return { loginPath: row.login_path, fields, submit: row.submit };
