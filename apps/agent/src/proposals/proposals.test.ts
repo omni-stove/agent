@@ -617,9 +617,10 @@ describe("POST /webhooks/proposals", () => {
 			fake.calls.filter((call) => call.method === "createIssue"),
 		).toHaveLength(2);
 		expect(posted).toHaveLength(2);
-		expect(sqlite.prepare("SELECT issue_number FROM proposals").all()).toEqual(
-			[{ issue_number: 11 }, { issue_number: 12 }],
-		);
+		expect(sqlite.prepare("SELECT issue_number FROM proposals").all()).toEqual([
+			{ issue_number: 11 },
+			{ issue_number: 12 },
+		]);
 		expect(sqlite.prepare("SELECT source FROM llm_usage").all()).toEqual([
 			{ source: "proposer" },
 		]);
@@ -965,7 +966,11 @@ describe("expireProposals", () => {
 					"SELECT status, decided_at, decided_by FROM proposals WHERE issue_number = 11",
 				)
 				.get(),
-		).toEqual({ status: "rejecting", decided_at: decidedAt, decided_by: "bob-gh" });
+		).toEqual({
+			status: "rejecting",
+			decided_at: decidedAt,
+			decided_by: "bob-gh",
+		});
 	});
 
 	it("閉じられなかった提案は proposed に戻し、ほかの提案は閉じる", async () => {

@@ -221,11 +221,7 @@ describe("DesignDecisions.addNonGoal", () => {
 		line: "**通知をまとめない。** 理由",
 		issueNumber: 12,
 	};
-	const RETRIED_CONTENT = withNonGoal(
-		EXISTING,
-		RETRIED.heading,
-		RETRIED.line,
-	);
+	const RETRIED_CONTENT = withNonGoal(EXISTING, RETRIED.heading, RETRIED.line);
 
 	it("commit の前に失敗して残ったブランチを使って、やり直しで PR を出す", async () => {
 		const { decisions, repo } = setup({ [DESIGN_DECISIONS_PATH]: EXISTING });
@@ -293,7 +289,8 @@ describe("DesignDecisions.addNonGoal", () => {
 				?.content,
 		).toBe(RETRIED_CONTENT);
 		expect(repo.openedPulls).toHaveLength(1);
-	});});
+	});
+});
 
 describe("withNonGoal", () => {
 	it("中身の無い見出しには空行を挟んで足す", () => {

@@ -267,8 +267,9 @@ export function createApp(
 					gitHubClientFor(env, () => DEFAULT_LOCALE),
 				poster: {
 					async postCard(channel, card) {
-						return (await (await ingressFor(env)).postCardToChannel(channel, card))
-							.threadId;
+						return (
+							await (await ingressFor(env)).postCardToChannel(channel, card)
+						).threadId;
 					},
 					async postCardInThread(threadId, card) {
 						await (await ingressFor(env)).postCardToThread(threadId, card);
