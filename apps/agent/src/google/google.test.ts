@@ -369,9 +369,9 @@ describe("/oauth/google/start", () => {
 		expect(html).toContain('<form method="post" action="/oauth/google/start">');
 		expect(html).toContain(`value="${stateOf(link)}"`);
 		expect(html).toContain("Google アカウントを選ぶ");
-		expect(
-			sqlite.prepare("SELECT used_at FROM connect_links").all(),
-		).toEqual([{ used_at: null }]);
+		expect(sqlite.prepare("SELECT used_at FROM connect_links").all()).toEqual([
+			{ used_at: null },
+		]);
 	});
 
 	it("名前の分からない人は ID で出し、英語のスレッドなら英語で出す", async () => {
@@ -441,9 +441,9 @@ describe("/oauth/google/start", () => {
 		expect(await reopened.text()).toContain(
 			"このリンクはもう使われました。スレッドでもう一度「Google と連携して」と頼んでください",
 		);
-		expect(
-			(await press(consent.searchParams.get("state") ?? "")).status,
-		).toBe(400);
+		expect((await press(consent.searchParams.get("state") ?? "")).status).toBe(
+			400,
+		);
 	});
 
 	it("ID の無い古いリンクと、別の人のリンクの ID を載せた state は断る", async () => {
@@ -461,9 +461,7 @@ describe("/oauth/google/start", () => {
 			"ja",
 			verified.ok ? verified.state.link : undefined,
 		);
-		expect((await get(`/oauth/google/start?state=${forged}`)).status).toBe(
-			400,
-		);
+		expect((await get(`/oauth/google/start?state=${forged}`)).status).toBe(400);
 		expect((await press(forged)).status).toBe(400);
 		expect((await press(stateOf(bobs))).status).toBe(303);
 	});

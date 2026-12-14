@@ -104,14 +104,7 @@ export async function useConnectLink(
 			WHERE id = ?1 AND service = ?2 AND platform = ?3 AND user_id = ?4 AND used_at IS NULL AND expires_at > ?5
 			RETURNING user_name`,
 		)
-		.bind(
-			id,
-			service,
-			user.platform,
-			user.userId,
-			now,
-			now + STATE_LIFETIME_MS,
-		)
+		.bind(id, service, user.platform, user.userId, now, now + STATE_LIFETIME_MS)
 		.first<{ user_name: string | null }>();
 	return row === null ? null : { userName: row.user_name, used: true };
 }
