@@ -140,9 +140,17 @@ describe("preview_login の set", () => {
 			{ host: "https://pr-1.app.pages.dev/" },
 			/ホストとして使えません/,
 		],
-		["ポート付きのホスト", { host: "pr-1.example.com:8443" }, /ホストとして使えません/],
+		[
+			"ポート付きのホスト",
+			{ host: "pr-1.example.com:8443" },
+			/ホストとして使えません/,
+		],
 		["トップレベルだけの接尾辞", { host: "*.dev" }, /ホストとして使えません/],
-		["途中に * のあるホスト", { host: "pr-*.example.com" }, /ホストとして使えません/],
+		[
+			"途中に * のあるホスト",
+			{ host: "pr-*.example.com" },
+			/ホストとして使えません/,
+		],
 	])("%sは断り、理由はモデルに返す", async (_, change, reason) => {
 		const t = setup();
 		const run = setLogin(

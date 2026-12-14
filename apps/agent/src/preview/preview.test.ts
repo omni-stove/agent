@@ -600,30 +600,33 @@ describe("preview へのログイン", () => {
 			"https://pr-110.preview.example.com:8443/",
 			"preview の URL が https でない",
 		],
-	])("%s environment_url では、ログインのページを開かず入力せずに撮り、理由を添える", async (_, url, reason) => {
-		const browser = fakeBrowser();
-		const { bucket } = fakeBucket();
-		const post = await capturePreview(
-			{ launch: browser.launch, bucket, login: await logins() },
-			{ ...target(["/"]), environmentUrl: url },
-			PR_URL,
-			"ja",
-		);
+	])(
+		"%s environment_url では、ログインのページを開かず入力せずに撮り、理由を添える",
+		async (_, url, reason) => {
+			const browser = fakeBrowser();
+			const { bucket } = fakeBucket();
+			const post = await capturePreview(
+				{ launch: browser.launch, bucket, login: await logins() },
+				{ ...target(["/"]), environmentUrl: url },
+				PR_URL,
+				"ja",
+			);
 
-		expect(browser.opened).toEqual([url]);
-		expect(browser.typed).toEqual([]);
-		expect(browser.submitted).toEqual([]);
-		expect(post).toEqual({
-			kind: "screenshots",
-			text: [
-				`[PR #110](${PR_URL}) の preview ができた: ${url}`,
-				"",
-				`ログインせずに撮った: ${reason}`,
-			].join("\n"),
-			images: [{ path: "/", key: key(1) }],
-		});
-		expect(logged.join("\n")).not.toContain(PASSWORD);
-	});
+			expect(browser.opened).toEqual([url]);
+			expect(browser.typed).toEqual([]);
+			expect(browser.submitted).toEqual([]);
+			expect(post).toEqual({
+				kind: "screenshots",
+				text: [
+					`[PR #110](${PR_URL}) の preview ができた: ${url}`,
+					"",
+					`ログインせずに撮った: ${reason}`,
+				].join("\n"),
+				images: [{ path: "/", key: key(1) }],
+			});
+			expect(logged.join("\n")).not.toContain(PASSWORD);
+		},
+	);
 
 	it("ホストが未登録の設定では、ログインせずに撮り、設定し直すよう添える", async () => {
 		const browser = fakeBrowser();

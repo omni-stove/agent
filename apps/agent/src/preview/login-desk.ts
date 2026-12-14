@@ -6,9 +6,9 @@ import type { AdminCheck } from "../users/admins";
 import { previewLoginWords } from "./login-messages";
 import {
 	isLoginPath,
-	parseLoginHost,
 	type PreviewLoginDraft,
 	type PreviewLoginStore,
+	parseLoginHost,
 } from "./logins";
 
 /** The most fields a sign-in fills in: a Discord modal takes five components, one per field. */

@@ -28,8 +28,7 @@ const EN_SIGN_IN_SKIPS: Record<PreviewSignInSkip, string> = {
 	no_host:
 		"no host to sign in to is registered; previews are signed in to once an admin sets the sign-in again with its host",
 	not_https: "the preview's URL is not https",
-	other_host:
-		"the preview's host is not the one registered for signing in",
+	other_host: "the preview's host is not the one registered for signing in",
 };
 
 /**
