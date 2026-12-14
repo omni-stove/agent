@@ -3,10 +3,13 @@ import { GATEWAY_TOKEN_HEADER } from "../chat/discord-signature";
 import {
 	CONNECTION_LIFETIME_MS,
 	DiscordGatewaySession,
+	FORWARD_RETRY_DELAY_MS,
 	forwardedMessage,
 	GATEWAY_INTENTS,
 	GATEWAY_URL,
 	type GatewaySocketHandlers,
+	HELLO_TIMEOUT_MS,
+	MAX_RESUME_FAILURES,
 	RECONNECT_DELAY_MS,
 	WATCH_INTERVAL_MS,
 } from "./discord-gateway-session";
@@ -26,9 +29,17 @@ interface FakeSocket {
 	closed: { code: number; reason: string } | null;
 }
 
-function fakeGateway(guildId = GUILD) {
+function fakeGateway(
+	guildId = GUILD,
+	options: {
+		/** Another instance's storage, to play a restart of the Durable Object. */
+		values?: Map<string, unknown>;
+		/** Answers the forwarded requests; 200 by default. */
+		answer?: () => Promise<Response>;
+	} = {},
+) {
 	const clock = { now: START };
-	const values = new Map<string, unknown>();
+	const values = options.values ?? new Map<string, unknown>();
 	const alarms: number[] = [];
 	const sockets: FakeSocket[] = [];
 	const forwarded: Request[] = [];
@@ -64,7 +75,9 @@ function fakeGateway(guildId = GUILD) {
 		},
 		forward: async (request) => {
 			forwarded.push(request);
-			return new Response(null, { status: 200 });
+			return options.answer === undefined
+				? new Response(null, { status: 200 })
+				: options.answer();
 		},
 		fetch: (async (input: RequestInfo | URL) => {
 			lookups.push(String(input));
@@ -362,6 +375,78 @@ describe("DiscordGatewaySession の切断", () => {
 		expect(fake.sockets).toHaveLength(2);
 	});
 
+	it("resume URL への接続が続けて失敗すれば、セッションを捨てて Gateway の URL で IDENTIFY し直す", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+		first.handlers.onClose(1006, "");
+		await settle();
+
+		for (let failure = 1; failure <= MAX_RESUME_FAILURES; failure++) {
+			vi.advanceTimersByTime(RECONNECT_DELAY_MS);
+			await settle();
+			const socket = fake.sockets[failure];
+			expect(socket.url).toBe(`${RESUME_URL}/?v=10&encoding=json`);
+			socket.handlers.onClose(1006, "");
+			await settle();
+		}
+		expect(fake.values.has("session")).toBe(false);
+
+		vi.advanceTimersByTime(RECONNECT_DELAY_MS);
+		await settle();
+		const fresh = fake.sockets[MAX_RESUME_FAILURES + 1];
+		expect(fresh.url).toBe(`${GATEWAY_URL}/?v=10&encoding=json`);
+		receive(fresh, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+		await settle();
+		expect(fresh.sent[0]).toMatchObject({ op: 2 });
+	});
+
+	it("resume URL への接続が一度 dispatch を受ければ、失敗の数え直しになる", async () => {
+		const fake = fakeGateway();
+		const first = await started(fake);
+		first.handlers.onClose(1006, "");
+		await settle();
+
+		for (let round = 1; round <= MAX_RESUME_FAILURES; round++) {
+			vi.advanceTimersByTime(RECONNECT_DELAY_MS);
+			await settle();
+			const socket = fake.sockets[round];
+			expect(socket.url).toBe(`${RESUME_URL}/?v=10&encoding=json`);
+			if (round === MAX_RESUME_FAILURES - 1) {
+				receive(socket, { op: 0, s: 2, t: "RESUMED", d: {} });
+				await settle();
+			}
+			socket.handlers.onClose(1006, "");
+			await settle();
+		}
+		expect(fake.values.has("session")).toBe(true);
+	});
+
+	it("HELLO が来なければ、待つ時間を過ぎたら閉じてつなぎ直す", async () => {
+		const fake = fakeGateway();
+		await fake.session.ensureRunning(WEBHOOK);
+		const first = fake.sockets[0];
+
+		vi.advanceTimersByTime(HELLO_TIMEOUT_MS - 1);
+		await settle();
+		expect(first.closed).toBeNull();
+
+		vi.advanceTimersByTime(1);
+		await settle();
+		expect(first.closed).toEqual({
+			code: 4000,
+			reason: "the Gateway sent no HELLO",
+		});
+		expect(fake.sockets).toHaveLength(2);
+
+		const second = fake.sockets[1];
+		receive(second, { op: 10, d: { heartbeat_interval: HEARTBEAT_INTERVAL } });
+		await settle();
+		vi.advanceTimersByTime(HELLO_TIMEOUT_MS);
+		await settle();
+		expect(second.closed).toBeNull();
+		expect(second.sent[0]).toMatchObject({ op: 2 });
+	});
+
 	it("認証の失敗で切られれば、alarm でもつながず、ensureRunning でまたつなぐ", async () => {
 		const fake = fakeGateway();
 		const first = await started(fake);
@@ -492,6 +577,88 @@ describe("DiscordGatewaySession の転送", () => {
 		};
 		expect(body.data).toMatchObject({ channel_type: 0, is_mention: false });
 		expect(body.data.thread).toBeUndefined();
+	});
+
+	const MENTION = {
+		id: "2300000000000000000",
+		channel_id: "1300000000000000000",
+		guild_id: GUILD,
+		author: { id: "1700000000000000000" },
+		content: `<@${BOT}> 返事して`,
+		mentions: [{ id: BOT }],
+	};
+
+	it("転送が済む前に落ちたメッセージは、起動し直したあとに1度だけ転送する", async () => {
+		const before = fakeGateway(GUILD, {
+			answer: () => new Promise<Response>(() => {}),
+		});
+		const socket = await started(before);
+		receive(socket, { op: 0, s: 2, t: "MESSAGE_CREATE", d: MENTION });
+		await settle();
+		expect(before.forwarded).toHaveLength(1);
+		expect(before.values.get("session")).toMatchObject({ seq: 2 });
+
+		const after = fakeGateway(GUILD, { values: before.values });
+		await after.session.alarm();
+		await settle();
+		await after.session.alarm();
+		const resumed = after.sockets[0];
+		receive(resumed, {
+			op: 10,
+			d: { heartbeat_interval: HEARTBEAT_INTERVAL },
+		});
+		await settle();
+
+		expect(after.forwarded).toHaveLength(1);
+		const body = (await after.forwarded[0].json()) as {
+			data: { id: string; is_mention: boolean };
+		};
+		expect(body.data).toMatchObject({ id: MENTION.id, is_mention: true });
+		expect(after.values.has("pendingMessages")).toBe(false);
+		expect(resumed.sent[0]).toEqual({
+			op: 6,
+			d: { token: TOKEN, session_id: "session-1", seq: 2 },
+		});
+	});
+
+	it("Worker が 5xx を返せば間隔を空けてやり直し、届いたらやめる", async () => {
+		const statuses = [500, 500, 200];
+		const fake = fakeGateway(GUILD, {
+			answer: async () => new Response(null, { status: statuses.shift() }),
+		});
+		const socket = await started(fake);
+		receive(socket, { op: 0, s: 2, t: "MESSAGE_CREATE", d: MENTION });
+		await settle();
+		expect(fake.forwarded).toHaveLength(1);
+
+		vi.advanceTimersByTime(FORWARD_RETRY_DELAY_MS);
+		await settle();
+		expect(fake.forwarded).toHaveLength(2);
+
+		vi.advanceTimersByTime(2 * FORWARD_RETRY_DELAY_MS);
+		await settle();
+		expect(fake.forwarded).toHaveLength(3);
+		const body = (await fake.forwarded[2].json()) as { data: { id: string } };
+		expect(body.data.id).toBe(MENTION.id);
+		expect(fake.values.has("pendingMessages")).toBe(false);
+
+		vi.advanceTimersByTime(60_000);
+		await settle();
+		expect(fake.forwarded).toHaveLength(3);
+	});
+
+	it("Worker が 4xx を返せばやり直さない", async () => {
+		const fake = fakeGateway(GUILD, {
+			answer: async () => new Response(null, { status: 401 }),
+		});
+		const socket = await started(fake);
+		receive(socket, { op: 0, s: 2, t: "MESSAGE_CREATE", d: MENTION });
+		await settle();
+		vi.advanceTimersByTime(60_000);
+		await settle();
+
+		expect(fake.forwarded).toHaveLength(1);
+		expect(fake.values.has("pendingMessages")).toBe(false);
 	});
 
 	describe("DISCORD_GUILD_ID による絞り込み", () => {
