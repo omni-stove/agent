@@ -2,7 +2,7 @@ import type { ChannelBindingEntry, ChannelsConfig, RepoName } from "../types";
 import { type ChatChannel, validateChannelsConfig } from "./resolver";
 
 /**
- * The channels' bindings to repos, as kept in D1. `link_channel` and `unlink_channel` change them through
+ * The channels' bindings to repos, as kept in D1. `channel_binding` changes them through
  * {@link ChannelBindingStore.bind} and {@link ChannelBindingStore.unbind}, and every change is recorded with who
  * made it.
  */

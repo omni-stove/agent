@@ -173,7 +173,7 @@ export async function unregisterUser(
 /**
  * Appoints `user` an admin of the agent on behalf of `actor`, who must be registered and a root admin (a
  * platform's own admin; see `rootAdminCheckFor`). An appointed admin may change the shared settings but not
- * appoint or dismiss admins. `grant_admin` calls it.
+ * appoint or dismiss admins. `admin` calls it for `set`.
  *
  * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
  * @param input `user` is of the actor's platform.
@@ -204,7 +204,7 @@ export async function grantAdmin(
 /**
  * Dismisses `user`, an admin appointed with {@link grantAdmin}, on behalf of `actor`, who must be registered and a
  * root admin. A root admin is not dismissed this way: they stay one as long as the platform says so.
- * `revoke_admin` calls it.
+ * `admin` calls it for `remove`.
  *
  * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
  * @param locale The language of the reason.

@@ -151,11 +151,12 @@ function jstMoment(at: number): JstMoment {
 }
 
 /**
- * Builds the card telling a bound channel that CI Gate left `pull` for a person, for a PR no thread follows (one
+ * Builds the card telling a bound channel that `pull` was left for a person, for a PR no thread follows (one
  * opened by hand, for example): one line mentioning its author when their GitHub account is linked to a chat user,
- * otherwise its reviewers and assignees whose account is (the others are left out), and ending with the PR's title
- * as a link to it, then 「修正をやり直す」 when the App can push to it. Posted by `notifyStalledPullRequest`; a press
- * is handled as on {@link pullRequestsCard}.
+ * otherwise its reviewers and assignees whose account is (the others are left out), saying that CI Gate's autofix
+ * failed when CI Gate commented so after the head commit and that it conflicts with its base otherwise, and ending
+ * with the PR's title as a link to it, then 「修正をやり直す」 when the App can push to it. Posted by
+ * `notifyStalledPullRequest`; a press is handled as on {@link pullRequestsCard}.
  *
  * @param mentions The registered chat users of each GitHub login, keyed by the lowercased login.
  * @param platform The channel's platform, whose markup the link is written in.
@@ -181,10 +182,14 @@ export function stalledPullRequestCard(
 		author.length > 0 ? author : linked([...pull.reviewers, ...pull.assignees]);
 	// The link sits in the mention's line, not in a CardLink of its own: the card is posted at the top level of the
 	// channel for every stall, and each block is another line that pushes the conversation up.
-	const failed = words.autofixFailed(inlinePullLink(pull, platform));
+	const link = inlinePullLink(pull, platform);
+	const line =
+		pull.stalled !== null && pull.stalled.at >= pull.headCommittedAt
+			? words.autofixFailed(link)
+			: words.conflicting(link);
 	return Card({
 		children: [
-			CardText(to.length === 0 ? failed : `${to.join(" ")} ${failed}`),
+			CardText(to.length === 0 ? line : `${to.join(" ")} ${line}`),
 			...refixParts(canRefix(pull) ? [pull] : [], () => words.refix),
 		],
 	}) as CardElement;

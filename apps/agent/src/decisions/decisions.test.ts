@@ -713,7 +713,7 @@ describe("worker が何も変更せずに終わった Issue", () => {
 describe("CI Gate が止めた PR", () => {
 	it.each([
 		["fix_gave_up", "🤔 自動修正を続けても CI かレビューの指摘が直らない"],
-		["conflict", "🤔 base とコンフリクトし、自動では解消できない"],
+		["conflict", "🤔 base とコンフリクトしていて、このままではマージできない"],
 	] as const)(
 		"%s なら、やり直すか引き取るかのカードを返す",
 		async (stall, why) => {
@@ -1454,10 +1454,7 @@ describe("英語のスレッド", () => {
 	});
 
 	it.each([
-		[
-			"conflict",
-			"Conflicts with its base and couldn't be resolved automatically",
-		],
+		["conflict", "Conflicts with its base and can't be merged as it is"],
 		["fix_gave_up", "Further autofixes didn't fix CI or the review comments"],
 	] as const)(
 		"CI Gate が止めた PR（%s）の判断を英語で記録する",

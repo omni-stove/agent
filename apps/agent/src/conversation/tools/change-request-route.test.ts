@@ -43,6 +43,7 @@ function openPull(number: number): OpenPullRequest {
 		mergeable: "mergeable",
 		reviewDecision: "review_required",
 		checks: "success",
+		headSha: "0123abc",
 		headCommittedAt: 0,
 		stalled: null,
 		fixRequested: false,

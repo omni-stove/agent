@@ -33,6 +33,7 @@ import type {
 	Env,
 	GitHubOperations,
 	IssueThreadLink,
+	RepoName,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	WorkflowResultEnvelope,
@@ -65,6 +66,8 @@ export interface Ingress {
 	): Promise<void>;
 	/** Tells the channels bound to the repo that CI Gate left a PR no thread follows for a person. */
 	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
+	/** Has the open PRs of `repo` checked for conflicts shortly, after a PR was merged into it. */
+	watchConflicts(repo: RepoName): Promise<void>;
 	/**
 	 * Posts `card` at the top level of `channel`, outside of any thread, and returns the thread ID of the replies to
 	 * it (`ChatIngress.postToChannel`); a proposal's card is posted through this.
@@ -205,6 +208,9 @@ export function createApp(
 				},
 				async notifyStalledPullRequest(notice) {
 					await (await ingressFor(env)).notifyStalledPullRequest(notice);
+				},
+				async watchConflicts(repo) {
+					await (await ingressFor(env)).watchConflicts(repo);
 				},
 			}),
 			{ ledgerFor, githubFor: deps.githubFor },

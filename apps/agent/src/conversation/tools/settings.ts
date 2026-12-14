@@ -39,7 +39,7 @@ export function setAccessTool(deps: {
 	return {
 		name: "set_access",
 		description:
-			"Change the platform-wide access rules: whether Slack guests may use the agent, and which Discord roles may use it or are its root admins. Give only the settings to change. Making one person an admin goes to grant_admin, and letting one person use it to register_user.",
+			"Change the platform-wide access rules: whether Slack guests may use the agent, and which Discord roles may use it or are its root admins. Give only the settings to change. Making one person an admin goes to admin, and letting one person use it to user_registration.",
 		inputSchema: {
 			type: "object",
 			properties: {

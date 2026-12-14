@@ -77,7 +77,9 @@ type Outcome =
  *   workflow, so nothing waits for them.
  * - `issues.closed`: passed on as `issue_closed`.
  * - `pull_request.closed` of a merged PR: the issues the PR closes are read from GitHub, and
- *   `pull_request_merged` is passed on once per issue the agent filed.
+ *   `pull_request_merged` is passed on once per issue the agent filed. Before that, `watchConflicts` has the repo's
+ *   open PRs checked for conflicts with the moved base; failing to schedule it is logged and does not change the
+ *   answer, as redelivering the merge would not tell the threads anything new.
  * - `deployment_status` of a successful preview deployment (not production, with a URL): the open PRs whose head
  *   is the deployed commit are read from GitHub, then the issues each closes, and `preview_ready` is passed on
  *   once per PR and issue the agent filed.
@@ -431,6 +433,11 @@ async function handleMerged(
 	context: Context,
 ): Promise<Outcome> {
 	const label = `pull_request.closed (merged) of ${event.repo}#${event.prNumber}`;
+	try {
+		await context.receiver().watchConflicts(event.repo as RepoName);
+	} catch (error) {
+		console.error(`${label}: scheduling the conflict check failed`, error);
+	}
 	let issues: IssueThreadLink[];
 	try {
 		const closing = await context.github().listClosingIssues({

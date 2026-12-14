@@ -77,10 +77,12 @@ import {
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
+import { adminTool } from "./tools/admin";
 import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { changeCalendarEventTool } from "./tools/change-calendar-event";
 import { changeRequestTool } from "./tools/change-request";
+import { channelBindingTool } from "./tools/channel-binding";
 import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
 import {
@@ -104,26 +106,20 @@ import {
 	draftGmailReplyTool,
 	findGmailMessagesTool,
 } from "./tools/gmail-reply";
-import { grantAdminTool, revokeAdminTool } from "./tools/grant-admin";
 import { handOverRequestTool } from "./tools/hand-over-request";
-import { linkChannelTool } from "./tools/link-channel";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import {
 	type LinkedGoogleAccounts,
 	prepareBookingTool,
 } from "./tools/prepare-booking";
-import {
-	removePreviewLoginTool,
-	setPreviewLoginTool,
-} from "./tools/preview-login";
+import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
 import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
-import { registerUserTool } from "./tools/register-user";
 import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
 import {
@@ -141,8 +137,7 @@ import { type HelpChannel, showHelpTool } from "./tools/show-help";
 import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { changeTaskTool, listTasksTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
-import { unlinkChannelTool } from "./tools/unlink-channel";
-import { unregisterUserTool } from "./tools/unregister-user";
+import { userRegistrationTool } from "./tools/user-registration";
 import { webSearchTool } from "./tools/web-search";
 
 /**
@@ -169,16 +164,12 @@ export type ConversationToolName =
 	| "list_pull_requests"
 	| "proposal"
 	| "answer_question"
-	| "register_user"
-	| "unregister_user"
-	| "grant_admin"
-	| "revoke_admin"
-	| "link_channel"
-	| "unlink_channel"
+	| "user_registration"
+	| "admin"
+	| "channel_binding"
 	| "set_access"
 	| "set_disabled_tools"
-	| "set_preview_login"
-	| "remove_preview_login"
+	| "preview_login"
 	| "connect_google"
 	| "connect_freee"
 	| "create_freee_expense"
@@ -272,9 +263,10 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = [
 
 /**
  * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
- * those that act on the channel's repository and its requests or write the user's GitHub login there, and
- * registering someone else's. Everything else is offered to any user who reached the conversation, as their
- * membership was checked on receipt.
+ * those that act on the channel's repository and its requests or write the user's GitHub login there, and the
+ * admins' settings. Everything else is offered to any user who reached the conversation, as their membership was
+ * checked on receipt. `user_registration` is not here because an unregistered user registers themselves with its
+ * `set`; its `remove` refuses them as not registered (`checkAdmin`).
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"fetch_reference",
@@ -287,15 +279,11 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"list_pull_requests",
 	"proposal",
 	"answer_question",
-	"unregister_user",
-	"grant_admin",
-	"revoke_admin",
-	"link_channel",
-	"unlink_channel",
+	"admin",
+	"channel_binding",
 	"set_access",
 	"set_disabled_tools",
-	"set_preview_login",
-	"remove_preview_login",
+	"preview_login",
 ] satisfies ConversationToolName[]);
 
 /** The tools that act on the channel's repository, offered only while the channel is bound to one. */
@@ -491,21 +479,20 @@ export interface ConversationDeps {
 	messages: MessagesClient;
 	users: UserRegistry;
 	/**
-	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`register_user` for
-	 * someone else, `unregister_user`, `link_channel`, `unlink_channel`, `set_disabled_tools` and the preview
-	 * sign-ins); defaults to
-	 * `anyAdmin` over {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
+	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`user_registration` for
+	 * someone else, `channel_binding`, `set_disabled_tools` and `preview_login`); defaults to `anyAdmin` over
+	 * {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
 	 */
 	admins?: AdminCheck;
 	/**
-	 * Tells who is a root admin, who alone may appoint and dismiss admins (`grant_admin` and `revoke_admin`) and
-	 * change who may use the agent (`set_access`); defaults to `rootAdminCheckFor(env)`.
+	 * Tells who is a root admin, who alone may appoint and dismiss admins (`admin`) and change who may use the agent
+	 * (`set_access`); defaults to `rootAdminCheckFor(env)`.
 	 */
 	rootAdmins?: AdminCheck;
 	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
 	adminRoster?: AdminRoster;
 	channels: ChannelResolver;
-	/** Where `link_channel` and `unlink_channel` change the bindings `channels` resolves from. */
+	/** Where `channel_binding` changes the bindings `channels` resolves from. */
 	bindings: ChannelBindingStore;
 	/**
 	 * Where `set_access` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
@@ -513,7 +500,7 @@ export interface ConversationDeps {
 	 */
 	settings?: SettingsStore;
 	/**
-	 * Where `set_preview_login` keeps a sign-in's draft and `remove_preview_login` removes one; defaults to
+	 * Where `preview_login` keeps a sign-in's draft (`set`) and removes one (`remove`); defaults to
 	 * `previewLoginsFor(env)`, D1's.
 	 */
 	previewLogins?: PreviewLoginStore;
@@ -932,19 +919,16 @@ export class Conversation {
 		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
 		const admins = deps.admins ?? anyAdmin(root, roster);
-		offer(registerUserTool({ users: deps.users, admins }));
-		offer(unregisterUserTool({ users: deps.users, admins }));
-		const adminChange = { users: deps.users, root, roster };
-		offer(grantAdminTool(adminChange));
-		offer(revokeAdminTool(adminChange));
-		const binding = {
-			users: deps.users,
-			admins,
-			bindings: deps.bindings,
-			channel: turn.channel,
-		};
-		offer(linkChannelTool(binding));
-		offer(unlinkChannelTool(binding));
+		offer(userRegistrationTool({ users: deps.users, admins }));
+		offer(adminTool({ users: deps.users, root, roster }));
+		offer(
+			channelBindingTool({
+				users: deps.users,
+				admins,
+				bindings: deps.bindings,
+				channel: turn.channel,
+			}),
+		);
 		const settings = deps.settings ?? settingsStoreFor(deps.env);
 		offer(setAccessTool({ users: deps.users, root, settings }));
 		offer(
@@ -955,14 +939,14 @@ export class Conversation {
 				channel: turn.channel,
 			}),
 		);
-		const previewLogins = {
-			users: deps.users,
-			admins,
-			store: deps.previewLogins ?? previewLoginsFor(deps.env),
-			repo: bound.ok ? bound.repo : null,
-		};
-		offer(setPreviewLoginTool(previewLogins));
-		offer(removePreviewLoginTool(previewLogins));
+		offer(
+			previewLoginTool({
+				users: deps.users,
+				admins,
+				store: deps.previewLogins ?? previewLoginsFor(deps.env),
+				repo: bound.ok ? bound.repo : null,
+			}),
+		);
 		if (turn.origin !== undefined) {
 			offer(connectGoogleTool({ origin: turn.origin }));
 			offer(connectFreeeTool({ origin: turn.origin }));

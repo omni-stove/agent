@@ -1446,7 +1446,7 @@ const FIX_REQUEST_RUN_NAME = /^fix-request #(\d+)$/;
 const FIX_REQUEST_RUNS_PAGE_SIZE = 30;
 
 // CI Gate upserts one comment per PR, but people may comment after it; the last 30 are enough to still find it.
-const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository mergeable reviewDecision updatedAt
+const PULL_REQUEST_FIELDS = `number title url state isDraft isCrossRepository mergeable reviewDecision updatedAt headRefOid
   author { login }
   assignees(first: 10) { nodes { login } }
   reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } } } }
@@ -1479,6 +1479,7 @@ interface PullRequestNode {
 	mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
 	reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
 	updatedAt: string;
+	headRefOid: string;
 	author: { login: string } | null;
 	assignees: { nodes: ({ login: string } | null)[] | null };
 	reviewRequests: {
@@ -1606,6 +1607,7 @@ function openPullRequestOf(
 					: rollup === "FAILURE" || rollup === "ERROR"
 						? "failure"
 						: "pending",
+		headSha: node.headRefOid,
 		headCommittedAt: head === null ? 0 : Date.parse(head.committedDate),
 		stalled,
 		fixRequested: fixing.has(node.number),

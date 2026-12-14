@@ -107,6 +107,7 @@ import type {
 } from "../types";
 import type { Outcome } from "../users/access";
 import { parsePlatform } from "../users/registry";
+import { isLeaveCommand } from "./leave";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
 import { FileInputError } from "./platforms/slack-file-input";
@@ -262,6 +263,7 @@ export interface ChatThread {
 		options: { fallbackToDM: boolean },
 	): Promise<unknown>;
 	subscribe(): Promise<unknown>;
+	unsubscribe(): Promise<unknown>;
 	/** The thread's adapter; its `addReaction` takes the thread ID, the post's ID and an emoji name. */
 	readonly adapter: {
 		addReaction(
@@ -326,6 +328,9 @@ export interface ThreadPoster {
  * - A mention subscribes the thread and is answered as a turn; each post that mentions the agent, in a new or a
  *   subscribed thread, first gets {@link MENTION_REACTION}; later posts in a subscribed thread are turns too.
  *   Posts the Chat SDK gathered into one burst are answered together, one turn per run of posts by one author.
+ *   A post that mentions the agent with nothing but the leave command (`isLeaveCommand`) unsubscribes the
+ *   thread instead, and is answered with `chatWords(locale).left` without a turn; the other posts of its burst
+ *   are not answered either, as whoever asked the agent to leave wants it quiet.
  *   When a turn answered a question in words, the question card is redrawn with the answer. What the turn's tools
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
@@ -1272,6 +1277,17 @@ export class ChatIngress {
 				);
 			}
 		}
+		const leave = runs
+			.flatMap((run) => run.posts)
+			.find(
+				(post) =>
+					(post.isMention === true || (mentioned && post === message)) &&
+					isLeaveCommand(platform.stripLeadingMention(post.text)),
+			);
+		if (leave !== undefined) {
+			await this.#leave(thread, leave, location);
+			return;
+		}
 		// Subscribing only after the check, so that a user `membership` refuses cannot start the agent answering the thread.
 		if (mentioned && runs.some((run) => run.posts.includes(message))) {
 			await thread.subscribe();
@@ -1337,6 +1353,36 @@ export class ChatIngress {
 			// Last, so that a chat platform failing on a post does not also leave the question card stale.
 			await this.#publish(thread.id, handle, reply.posts);
 		}
+	}
+
+	/**
+	 * Carries out the leave command `post`: unsubscribes `thread`, so that only mentions reach the agent there
+	 * again, and tells the thread so in its language (the channel's when the thread's Agent cannot be asked). A
+	 * failure to unsubscribe is logged and told to the thread.
+	 */
+	async #leave(
+		thread: ChatThread,
+		post: ChatMessage,
+		location: ThreadLocation,
+	): Promise<void> {
+		await this.#acknowledge(thread, [post]);
+		let left = true;
+		try {
+			await thread.unsubscribe();
+		} catch (error) {
+			console.error(`unsubscribing ${thread.id} failed`, error);
+			left = false;
+		}
+		let locale: Locale;
+		try {
+			locale = await (await this.#threads(thread.id)).locale();
+		} catch (error) {
+			console.warn(`could not read the language of ${thread.id}`, error);
+			locale =
+				(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
+		}
+		const words = chatWords(locale);
+		await thread.post({ markdown: left ? words.left : words.leaveFailed });
 	}
 
 	/**
