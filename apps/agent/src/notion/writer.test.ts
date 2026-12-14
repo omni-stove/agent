@@ -691,7 +691,7 @@ describe("NotionApiPageWriter.append", () => {
 
 		const appends = calls.filter((call) => call.route.startsWith("PATCH"));
 		expect(
-			appends.map((call) => (call.body?.children as unknown[]).length),
+			appends.map((call) => ((call.body?.children ?? []) as unknown[]).length),
 		).toEqual([100, 51]);
 	});
 
@@ -766,7 +766,7 @@ describe("NotionApiPageWriter.append", () => {
 
 		await append(writer, "Body");
 
-		expect((calls[1].body?.children as unknown[])[0]).toEqual(
+		expect(((calls[1].body?.children ?? []) as unknown[])[0]).toEqual(
 			originParagraph(
 				"Added by agent · Requested by alice-gh · ",
 				"Original thread",

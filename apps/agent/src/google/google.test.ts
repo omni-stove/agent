@@ -282,7 +282,7 @@ describe("GET /oauth/google/start", () => {
 			client_id: CLIENT_ID,
 			redirect_uri: `${ORIGIN}/oauth/google/callback`,
 			response_type: "code",
-			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE} ${DOCUMENTS} ${GMAIL}${GMAIL_COMPOSE} ${CALENDAR_EVENTS} ${CALENDAR_FREEBUSY} ${CALENDAR_LIST} ${TASKS}`,
+			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE} ${DOCUMENTS} ${GMAIL} ${GMAIL_COMPOSE} ${CALENDAR_EVENTS} ${CALENDAR_FREEBUSY} ${CALENDAR_LIST} ${TASKS}`,
 			access_type: "offline",
 			prompt: "consent",
 			code_challenge_method: "S256",
