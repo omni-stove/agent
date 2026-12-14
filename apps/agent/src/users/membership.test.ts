@@ -108,7 +108,10 @@ describe("membershipFor", () => {
 				{ SLACK_BOT_TOKEN: "xoxb-1" },
 				slackUser({
 					team_id: "T0SIBLING",
-					enterprise_user: { enterprise_id: "E0HOME", teams: ["T0SIBLING", TEAM] },
+					enterprise_user: {
+						enterprise_id: "E0HOME",
+						teams: ["T0SIBLING", TEAM],
+					},
 				}),
 			);
 			expect(await t.may("slack", "U1")).toBe(true);

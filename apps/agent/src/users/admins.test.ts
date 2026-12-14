@@ -81,7 +81,10 @@ describe("rootAdminCheckFor", () => {
 
 		it.each([
 			["別の workspace の管理者", { is_admin: true, team_id: "T0OTHER" }],
-			["Slack が is_stranger とするオーナー", { is_owner: true, is_stranger: true }],
+			[
+				"Slack が is_stranger とするオーナー",
+				{ is_owner: true, is_stranger: true },
+			],
 		])("%s（Slack Connect の社外の人）は管理者ではない", async (_, flags) => {
 			const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, slackUser(flags));
 			expect(await t.isAdmin("slack", "U1")).toBe(false);

@@ -152,20 +152,23 @@ describe("SlackReferenceReader", () => {
 	it.each([
 		["マルチチャンネルゲスト", { is_restricted: true }],
 		["シングルチャンネルゲスト", { is_ultra_restricted: true }],
-	])("%sは、入っていない公開チャンネルのスレッドを読めない", async (_, flags) => {
-		const { reader, calls } = fakeSlack({
-			"conversations.info": publicChannel,
-			"users.info": () => ({ ok: true, user: { id: "U0ALICE", ...flags } }),
-			"conversations.members": () => ({ ok: true, members: ["U0BOB"] }),
-		});
+	])(
+		"%sは、入っていない公開チャンネルのスレッドを読めない",
+		async (_, flags) => {
+			const { reader, calls } = fakeSlack({
+				"conversations.info": publicChannel,
+				"users.info": () => ({ ok: true, user: { id: "U0ALICE", ...flags } }),
+				"conversations.members": () => ({ ok: true, members: ["U0BOB"] }),
+			});
 
-		await expect(reader.read(permalink, alice)).rejects.toThrow(
-			"依頼した人はゲストで、このチャンネルに入っていないため読めません",
-		);
-		expect(calls.map((call) => call.method)).not.toContain(
-			"conversations.replies",
-		);
-	});
+			await expect(reader.read(permalink, alice)).rejects.toThrow(
+				"依頼した人はゲストで、このチャンネルに入っていないため読めません",
+			);
+			expect(calls.map((call) => call.method)).not.toContain(
+				"conversations.replies",
+			);
+		},
+	);
 
 	it("ゲストも、入っている公開チャンネルのスレッドは読める", async () => {
 		const { reader } = fakeSlack({
