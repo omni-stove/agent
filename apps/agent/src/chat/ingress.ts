@@ -97,6 +97,7 @@ import type {
 	ChatUser,
 	Env,
 	GeneratedImagesPost,
+	HandoverRecord,
 	IssueThreadLink,
 	Platform,
 	RepoName,
@@ -1034,14 +1035,15 @@ export class ChatIngress {
 					await thread.rememberDecisionCard(post.decision.id, sent.id);
 					break;
 				}
-				case "handover": {
-					const sent = await poster.postMessage(
+				case "handover":
+					await this.#publishHandover(
 						threadId,
-						handoverCard(post.handover, threadId, locale),
+						thread,
+						poster,
+						post.handover,
+						locale,
 					);
-					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
-				}
 				case "pull_requests":
 					await poster.postMessage(threadId, pullRequestsCard(post, locale));
 					break;
@@ -1175,6 +1177,34 @@ export class ChatIngress {
 		}
 		const sent = await poster.postMessage(threadId, card);
 		await thread.rememberBookingCard(booking.bookingId, sent.id);
+	}
+
+	/**
+	 * Shows `handover`'s card: redraws the card the thread already has for it (so that a handover completed on
+	 * GitHub no longer shows 「完了にする」), or posts it and has the thread remember it. A card that can no longer
+	 * be edited is posted anew, so that the completion is not lost.
+	 */
+	async #publishHandover(
+		threadId: string,
+		thread: ThreadHandle,
+		poster: ThreadPoster,
+		handover: HandoverRecord,
+		locale: Locale,
+	): Promise<void> {
+		const card = handoverCard(handover, threadId, locale);
+		if (handover.cardMessageId !== null) {
+			try {
+				await poster.editMessage(threadId, handover.cardMessageId, card);
+				return;
+			} catch (error) {
+				console.warn(
+					`could not redraw the handover card ${handover.cardMessageId} in ${threadId}; posting it again`,
+					error,
+				);
+			}
+		}
+		const sent = await poster.postMessage(threadId, card);
+		await thread.rememberHandoverCard(handover.id, sent.id);
 	}
 
 	/**

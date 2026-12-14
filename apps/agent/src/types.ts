@@ -1194,8 +1194,9 @@ export interface GeneratedImagesPost {
  *   posted message with `ThreadSession.rememberCard`.
  * - `decision`: the card of a `needs_decision` (build it with `decisionCard(decision)`); remember the posted
  *   message with `ThreadSession.rememberDecisionCard`.
- * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover, threadId, locale)`); remember
- *   the posted message with `ThreadSession.rememberHandoverCard`.
+ * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover, threadId, locale)`). A
+ *   handover whose card is already in the thread (`cardMessageId`) has that card redrawn; otherwise the posted
+ *   message is remembered with `ThreadSession.rememberHandoverCard`.
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
