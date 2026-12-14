@@ -1,5 +1,8 @@
 import { referenceWords } from "../../references/messages";
-import { MAX_READABLE_LENGTH, readableReference } from "../../references/readable";
+import {
+	MAX_READABLE_LENGTH,
+	readableReference,
+} from "../../references/readable";
 import type {
 	ReferenceLedger,
 	ReferenceReader,
