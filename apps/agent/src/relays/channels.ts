@@ -153,9 +153,7 @@ async function discordVerdict(
 	}
 	if (!response.ok) {
 		await response.body?.cancel();
-		throw new Error(
-			`Discord channel lookup answered HTTP ${response.status}`,
-		);
+		throw new Error(`Discord channel lookup answered HTTP ${response.status}`);
 	}
 	const info = objectOf(await response.json().catch(() => null));
 	if (info === null) {
@@ -199,9 +197,7 @@ async function discordEveryonePermissions(
 	);
 	if (!response.ok) {
 		await response.body?.cancel();
-		throw new Error(
-			`Discord roles lookup answered HTTP ${response.status}`,
-		);
+		throw new Error(`Discord roles lookup answered HTTP ${response.status}`);
 	}
 	const roles: unknown = await response.json().catch(() => null);
 	const everyone = entryWithId(roles, guildId);

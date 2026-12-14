@@ -283,8 +283,7 @@ describe("relayChannelCheckFor の Discord", () => {
 
 	it("bot が見られないチャンネルは確かめられないとして断る", async () => {
 		const hidden = {
-			[`/api/v10/channels/${CHANNEL}`]: () =>
-				new Response("", { status: 403 }),
+			[`/api/v10/channels/${CHANNEL}`]: () => new Response("", { status: 403 }),
 		};
 		await expect(check(env, hidden, discord)).resolves.toEqual({
 			ok: false,
@@ -297,9 +296,10 @@ describe("relayChannelCheckFor の Teams", () => {
 	it("公開かどうかを確かめられないので断る", async () => {
 		const fetch = fakeFetch({});
 		const teams: ChatChannel = { platform: "teams", channelId: "19:a@thread" };
-		await expect(relayChannelCheckFor({}, { fetch })(teams)).resolves.toEqual(
-			{ ok: false, reason: "unknown" },
-		);
+		await expect(relayChannelCheckFor({}, { fetch })(teams)).resolves.toEqual({
+			ok: false,
+			reason: "unknown",
+		});
 		expect(fetch).not.toHaveBeenCalled();
 	});
 });

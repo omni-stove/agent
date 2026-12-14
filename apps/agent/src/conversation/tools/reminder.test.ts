@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../../agents/thread-session";
+import type { ChatChannel } from "../../channels/resolver";
+import { fakeD1 } from "../../d1.test-helper";
 import type { Locale } from "../../i18n/locale";
 import { NoticeStore } from "../../notices/store";
 import { ThreadStore } from "../../questions/store";
@@ -11,8 +13,6 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
-import type { ChatChannel } from "../../channels/resolver";
-import { fakeD1 } from "../../d1.test-helper";
 import type { RelayChannelVerdict } from "../../relays/channels";
 import { D1RelayStore } from "../../relays/store";
 import type { ChatUser, ToolContext } from "../../types";
