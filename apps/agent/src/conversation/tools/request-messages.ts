@@ -186,8 +186,6 @@ const ja = {
 		`${jaRequest(name)}のリマインダーは止まっていません`,
 	remindersResumed: (name: RequestName) =>
 		`${jaRequest(name)}のリマインダーを再開しました`,
-	unknownReminderAction:
-		"リマインダーを止めるのか再開するのかが分かりませんでした",
 	remindersStopped: (name: RequestName) =>
 		`${jaRequest(name)}のリマインダーを止めました`,
 	unreadableUntil: (text: string) =>
@@ -392,8 +390,6 @@ export const requestWords = dictionary<RequestWords>({
 		remindersNotPaused: (name) =>
 			`The reminders of ${enRequest(name)} are not paused`,
 		remindersResumed: (name) => `Restarted the reminders of ${enRequest(name)}`,
-		unknownReminderAction:
-			"Could not tell whether to stop or restart the reminders",
 		remindersStopped: (name) => `Stopped the reminders of ${enRequest(name)}`,
 		unreadableUntil: (text) =>
 			`Could not read ${text} as a date or time. Give the date, or the date and time, to hold them until`,

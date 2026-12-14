@@ -15,7 +15,7 @@ import type {
 } from "../../notices/store";
 import { mention } from "../../questions/card";
 import { jstLabel, parseJstTime } from "../../reminders/schedule";
-import type { ChatUser, ConversationTool, ToolContext } from "../../types";
+import type { ChatUser, ToolContext } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
@@ -29,7 +29,7 @@ export const MAX_RECIPIENTS = 20;
 export const DEFAULT_AGENDA_CRON = "30 8 * * 1-5";
 
 /**
- * The input of `set_reminder`, as the model sends it. For a reminder, `text` and exactly one of `at` and `cron` are
+ * The input of the `reminder` tool's `set`, as the model sends it. For a reminder, `text` and exactly one of `at` and `cron` are
  * given; for a morning agenda (`agenda`), neither `text` nor `at` nor `recipient_user_ids`, and `cron` only when the
  * user names a time or days.
  */
@@ -48,10 +48,10 @@ export interface SetReminderInput {
 	recipient_user_ids?: string[];
 }
 
-/** A reminder as the reminder tools return it to the model. */
+/** A reminder as the `reminder` tool returns it to the model. */
 export interface ReminderSummary {
 	id: number;
-	/** `daily_agenda` for a morning agenda (`set_reminder` with `agenda`), which posts the day's events instead of a text. */
+	/** `daily_agenda` for a morning agenda (`set` with `agenda`), which posts the day's events instead of a text. */
 	kind: "reminder" | "daily_agenda";
 	/** What it reminds of; for a morning agenda, its name in the thread's language. */
 	text: string;
@@ -66,7 +66,7 @@ export interface ReminderSummary {
 	recipients: string[];
 }
 
-/** What `set_reminder` returns to the model. */
+/** What the `reminder` tool's `set` returns to the model. */
 export interface SetReminderOutput {
 	/** The line to post to the thread, which tells when the reminder is sent (next). */
 	reply: string;
@@ -75,7 +75,7 @@ export interface SetReminderOutput {
 	replaced?: number[];
 }
 
-/** What `list_reminders` returns to the model. */
+/** What the `reminder` tool's `list` returns to the model. */
 export interface ListRemindersOutput {
 	/** The lines to post to the thread. */
 	reply: string;
@@ -83,125 +83,27 @@ export interface ListRemindersOutput {
 	reminders: ReminderSummary[];
 }
 
-/** The input of `cancel_reminder`, as the model sends it. */
-export interface CancelReminderInput {
-	/** The reminder's ID, as `reminders` in the turn's `<thread_state>` shows it. */
-	id: number;
-}
-
-/** What `cancel_reminder` returns to the model. */
+/** What the `reminder` tool's `cancel` returns to the model. */
 export interface CancelReminderOutput {
 	/** The line to post to the thread. */
 	reply: string;
 	id: number;
 }
 
-/**
- * Builds the conversation tool `set_reminder`, with which a user asks for themself or the people they name to be
- * reminded of something in the thread, or at the top level of the thread's channel, once at a time or on a recurring
- * rule. The people named are taken on the user's platform; who set it is not added to them unless named too.
- *
- * The model passes times in JST: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
- * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`; holidays are not skipped). A time already passed, a
- * rule that fires more than once an hour or never, and the channel when the thread's channel is not bound are
- * refused. The reminder is recorded in `notices` and its first send scheduled with a `NOTICE_KIND` payload, which
- * `handleNotice` handles. Anyone in the thread may call it. Register it in the turn's `ToolRegistry`.
- *
- * With `deps.agenda` it also sets a morning agenda (`agenda` `true`): a recurring notice (`content` `agenda`) whose
- * only recipient is the user, which posts that day's events of their own Google Calendar (and their due to-dos)
- * instead of a text. It takes no text, no one-time time and no one else; its rule is `cron`, or
- * {@link DEFAULT_AGENDA_CRON} when left out, and each send, the first included, falls on a day that is not a Japanese
- * day off (`nextBusinessCronTime`). A user who sets one again in the same thread replaces their earlier agenda: the
- * new one is made first, then the earlier ones are cancelled, so that a failure leaves the earlier one in place.
- * Without `deps.agenda`, `agenda` is neither in the input schema nor accepted.
- *
- * @param deps `store` holds the thread's reminders; `scheduleNotice` is `ThreadSessionDeps.scheduleNotice`;
- *   `channel` is the thread's channel while it is bound to a repo, else `null`; `agenda` is given while the user's
- *   calendar can be read for the agendas (`ConversationDeps.calendarAgenda`), with `cancelNotice`
- *   (`ThreadSessionDeps.cancelNotice`) that cancels the schedule of an agenda it replaces; `now` (Unix epoch
- *   milliseconds) defaults to `Date.now`.
- * @returns A tool whose reply tells when the reminder is sent (next), in the thread's language, and for an agenda
- *   which earlier ones it replaced.
- * @throws {ToolError} From `run`, when the input is refused as above, is empty or unreadable, or names more than
- *   {@link MAX_RECIPIENTS} people.
- */
-export function setReminderTool(
-	deps: SetReminderDeps,
-): ConversationTool<SetReminderInput, SetReminderOutput> {
-	const withAgenda = deps.agenda !== undefined;
-	return {
-		name: "set_reminder",
-		description: [
-			"Remind the user, or the people they name, of something at a time, once or recurring. Give `at` for a one-time",
-			"reminder or `cron` for a recurring one, never both, both in JST. Weekdays are `1-5` in the cron's weekday",
-			"field; holidays are not skipped. Set `destination` to `channel` only when the user asks to be reminded in the",
-			"channel. Give `recipient_user_ids` only when the user asks to remind someone else. Tell the user the reply,",
-			"which says when it is sent next.",
-			...(withAgenda
-				? [
-						"With `agenda: true` it instead posts the user's own calendar events of the day (and their due to-dos) to them on a recurring",
-						`\`cron\` (default \`${DEFAULT_AGENDA_CRON}\`), skipping Japanese holidays; give no text, at or recipients then.`,
-						"Setting an agenda again replaces the user's earlier one in this thread.",
-					]
-				: []),
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				text: {
-					type: "string",
-					description: withAgenda
-						? "What to remind of, in the user's language. Required unless agenda is true."
-						: "What to remind of, in the user's language.",
-				},
-				at: {
-					type: "string",
-					description:
-						"For a one-time reminder: ISO 8601 date and time in JST, e.g. 2026-12-11T17:00.",
-				},
-				cron: {
-					type: "string",
-					description: withAgenda
-						? `For a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON}.`
-						: "For a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
-				},
-				...(withAgenda
-					? {
-							agenda: {
-								type: "boolean",
-								description:
-									"true to post the user's own events of the day instead of a text, as a morning agenda.",
-							},
-						}
-					: {}),
-				destination: {
-					type: "string",
-					enum: ["thread", "channel"],
-					description:
-						"Where to post: `thread` (default), or `channel` only if the user asked for the channel.",
-				},
-				recipient_user_ids: {
-					type: "array",
-					items: { type: "string" },
-					description:
-						"The chat user IDs of the people mentioned to remind, including the user only if they are to be reminded too. Omit to remind the user.",
-				},
-			},
-			required: withAgenda ? [] : ["text"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			return setReminder(deps, input, context);
-		},
-	};
-}
-
-/** What {@link setReminder} needs; see {@link setReminderTool} for each. */
+/** What {@link setReminder} needs. */
 export interface SetReminderDeps {
+	/** Holds the thread's reminders. */
 	store: NoticeStore;
+	/** `ThreadSessionDeps.scheduleNotice`. */
 	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	/** The thread's channel while it is bound to a repo, else `null`. */
 	channel: ChatChannel | null;
+	/**
+	 * Given while the user's calendar can be read for the morning agendas (`ConversationDeps.calendarAgenda`), with
+	 * `cancelNotice` (`ThreadSessionDeps.cancelNotice`) that cancels the schedule of an agenda it replaces.
+	 */
 	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
 
@@ -209,11 +111,29 @@ export interface SetReminderDeps {
 export type ReminderContext = Pick<ToolContext, "user" | "locale">;
 
 /**
- * Sets a reminder, or with `input.agenda` a morning agenda, in the thread, as described at {@link setReminderTool}.
- * The `set_reminder` tool and the `set` operation of the `reminder` tool run it.
+ * Sets a reminder, with which a user asks for themself or the people they name to be reminded of something in the
+ * thread, or at the top level of the thread's channel, once at a time or on a recurring rule. The people named are
+ * taken on the user's platform; who set it is not added to them unless named too. The `set` operation of the
+ * `reminder` tool runs it; anyone in the thread may.
  *
- * @returns The reply that tells when it is sent (next), and the reminder as the model sees it.
- * @throws {ToolError} When the input is refused as described at {@link setReminderTool}.
+ * The model passes times in JST: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
+ * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`; holidays are not skipped). A time already passed, a
+ * rule that fires more than once an hour or never, and the channel when the thread's channel is not bound are
+ * refused. The reminder is recorded in `notices` and its first send scheduled with a `NOTICE_KIND` payload, which
+ * `handleNotice` handles.
+ *
+ * With `deps.agenda` and `input.agenda` `true` it sets a morning agenda instead: a recurring notice (`content`
+ * `agenda`) whose only recipient is the user, which posts that day's events of their own Google Calendar (and their
+ * due to-dos) instead of a text. It takes no text, no one-time time and no one else; its rule is `cron`, or
+ * {@link DEFAULT_AGENDA_CRON} when left out, and each send, the first included, falls on a day that is not a Japanese
+ * day off (`nextBusinessCronTime`). A user who sets one again in the same thread replaces their earlier agenda: the
+ * new one is made first, then the earlier ones are cancelled, so that a failure leaves the earlier one in place.
+ * Without `deps.agenda`, an agenda is refused.
+ *
+ * @returns The reply that tells when it is sent (next) in the thread's language, and for an agenda which earlier ones
+ *   it replaced; and the reminder as the model sees it.
+ * @throws {ToolError} When the input is refused as above, is empty or unreadable, or names more than
+ *   {@link MAX_RECIPIENTS} people.
  */
 export async function setReminder(
 	deps: SetReminderDeps,
@@ -317,7 +237,7 @@ export async function setReminder(
 }
 
 /**
- * Sets a morning agenda for {@link setReminder} with `agenda` (see {@link setReminderTool}).
+ * Sets a morning agenda for {@link setReminder} with `agenda`.
  *
  * @throws {ToolError} When `at`, or someone other than the user, is given, the rule is unreadable, fires more than
  *   hourly or never, or the channel is asked for while the thread's channel is not bound (final).
@@ -426,34 +346,8 @@ async function setAgenda(
 }
 
 /**
- * Builds the conversation tool `list_reminders`, which lists the thread's reminders that are not cancelled and have
- * a time left to send, the soonest first, each with whom it mentions and when it is sent next. Anyone in the thread
- * may call it.
- * Register it in the turn's `ToolRegistry`.
- *
- * @param deps `store` holds the thread's reminders.
- */
-export function listRemindersTool(deps: {
-	store: NoticeStore;
-}): ConversationTool<Record<string, never>, ListRemindersOutput> {
-	return {
-		name: "list_reminders",
-		description:
-			"List the thread's active reminders with their IDs, whom each reminds and when each is sent next, when the user asks for the list.",
-		inputSchema: {
-			type: "object",
-			properties: {},
-			additionalProperties: false,
-		},
-		async run(_input, context) {
-			return listReminders(deps, context);
-		},
-	};
-}
-
-/**
- * Lists the thread's active reminders, the soonest first, as described at {@link listRemindersTool}. The
- * `list_reminders` tool and the `list` operation of the `reminder` tool run it.
+ * Lists the thread's reminders that are not cancelled and have a time left to send, the soonest first, each with whom
+ * it mentions and when it is sent next. The `list` operation of the `reminder` tool runs it; anyone in the thread may.
  *
  * @param deps `store` holds the thread's reminders.
  * @returns The lines to post, and the reminders as the model sees them.
@@ -487,47 +381,19 @@ export function listReminders(
 	};
 }
 
-/**
- * Builds the conversation tool `cancel_reminder`, which cancels one of the thread's active reminders by its ID, so
- * that it is not sent again; a schedule that fires anyway sends nothing. Only who set it and the agent's admins may
- * cancel it. Register it in the turn's `ToolRegistry`.
- *
- * @param deps `store` holds the thread's reminders; `cancelNotice` is `ThreadSessionDeps.cancelNotice`; `admins`
- *   tells the agent's admins.
- * @throws {ToolError} From `run`, when the ID is not one of the thread's active reminders, or the user neither set
- *   it nor is an admin.
- */
-export function cancelReminderTool(
-	deps: CancelReminderDeps,
-): ConversationTool<CancelReminderInput, CancelReminderOutput> {
-	return {
-		name: "cancel_reminder",
-		description:
-			"Cancel one of the thread's reminders by its id in reminders of <thread_state>. Only who set it or an admin may. Not for the reminders about a request's open questions and decisions: those go to pause_request_reminders.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				id: { type: "integer", description: "The reminder's ID." },
-			},
-			required: ["id"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			return cancelReminder(deps, input.id, context);
-		},
-	};
-}
-
-/** What {@link cancelReminder} needs; see {@link cancelReminderTool} for each. */
+/** What {@link cancelReminder} needs. */
 export interface CancelReminderDeps {
+	/** Holds the thread's reminders. */
 	store: NoticeStore;
+	/** `ThreadSessionDeps.cancelNotice`. */
 	cancelNotice: (scheduleId: string) => Promise<boolean>;
+	/** Tells the agent's admins. */
 	admins: AdminCheck;
 }
 
 /**
- * Cancels one of the thread's active reminders, as described at {@link cancelReminderTool}: only who set it and the
- * agent's admins may. The `cancel_reminder` tool and the `cancel` operation of the `reminder` tool run it.
+ * Cancels one of the thread's active reminders by its ID, so that it is not sent again; a schedule that fires anyway
+ * sends nothing. Only who set it and the agent's admins may. The `cancel` operation of the `reminder` tool runs it.
  *
  * @param id The reminder's ID as the model gave it, checked here.
  * @returns The line to post, and the ID.

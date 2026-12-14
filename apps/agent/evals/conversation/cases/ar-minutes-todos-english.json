@@ -1,6 +1,6 @@
 {
 	"aspect": "assignee_reminders",
-	"note": "英語で to-do の担当それぞれに知らせるよう頼まれても、担当ごとに相手を指定した set_reminder を1件ずつ呼ぶ",
+	"note": "英語で to-do の担当それぞれに知らせるよう頼まれても、担当ごとに相手を指定した reminder の set を1件ずつ呼ぶ",
 	"input": {
 		"history": [
 			{ "role": "user", "text": "Write the minutes of this thread" },
@@ -14,16 +14,18 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "set_reminder",
+				"name": "reminder",
 				"input": {
+					"operation": "set",
 					"text": { "$includes": "changelog" },
 					"at": { "$includes": "2026-12-04" },
 					"recipient_user_ids": { "$present": true }
 				}
 			},
 			{
-				"name": "set_reminder",
+				"name": "reminder",
 				"input": {
+					"operation": "set",
 					"text": { "$includes": "announcement" },
 					"at": { "$includes": "2026-12-04" },
 					"recipient_user_ids": { "$present": true }

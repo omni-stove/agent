@@ -636,7 +636,7 @@ function fakeBookings(
 }
 
 /**
- * What the reminder tools reach over `store`: each send scheduled or cancelled is recorded in `effects` instead of
+ * What `reminder`'s `set`, `list` and `cancel` reach over `store`: each send scheduled or cancelled is recorded in `effects` instead of
  * reaching the thread Agent's schedule.
  */
 function fakeNotices(

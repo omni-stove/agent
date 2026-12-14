@@ -48,7 +48,6 @@ export const HELP_ENTRIES = {
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
 	proposal: { section: "dev" },
-	pause_request_reminders: { section: "dev" },
 	create_notion_page: { section: "documents" },
 	create_google_doc: { section: "documents" },
 	create_google_sheet: { sameLineAs: "create_google_doc" },
@@ -63,9 +62,7 @@ export const HELP_ENTRIES = {
 	find_meeting_slots: { section: "errands" },
 	list_calendar_events: { section: "errands" },
 	change_calendar_event: { section: "errands" },
-	set_reminder: { section: "errands" },
-	list_reminders: { sameLineAs: "set_reminder" },
-	cancel_reminder: { sameLineAs: "set_reminder" },
+	reminder: { section: "errands" },
 	list_tasks: { section: "errands" },
 	change_task: { sameLineAs: "list_tasks" },
 	find_gmail_messages: { section: "errands" },
@@ -124,8 +121,9 @@ export interface HelpScope {
  * Builds the help the agent posts when asked what it can do: a line per tool (or group of tools) of
  * {@link HELP_ENTRIES} not hidden, grouped by section with a sample ask where it helps, what it cannot do yet, and,
  * when the user is not registered or the channel is not bound, the reason given for that, for the part of the list
- * that waits on it. A line all of whose shown tools need the GitHub link is marked as needing it; when every line
- * of a section is, the section's title carries the mark instead.
+ * that waits on it. The lines a section lists besides its tools' (`HelpWords.extraLines`) follow them, whatever
+ * `scope.hidden` holds. A line all of whose shown tools need the GitHub link, or an extra line that says it does, is
+ * marked as needing it; when every line of a section is, the section's title carries the mark instead.
  *
  * @param locale The language of the help; the reasons in `scope` are taken as they are.
  * @returns Markdown in the chat's subset (**bold** and `-` lists, no headings).
@@ -160,9 +158,9 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 				: [];
 		});
 		items.push(
-			...(words.extraLines[section] ?? []).map((text) => ({
-				text,
-				needsGitHub: false,
+			...(words.extraLines[section] ?? []).map((line) => ({
+				text: line.text,
+				needsGitHub: line.needsGitHub === true,
 			})),
 		);
 		if (items.length === 0) {

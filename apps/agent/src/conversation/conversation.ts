@@ -109,7 +109,6 @@ import { handOverRequestTool } from "./tools/hand-over-request";
 import { linkChannelTool } from "./tools/link-channel";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
-import { pauseRemindersTool } from "./tools/pause-reminders";
 import {
 	type LinkedGoogleAccounts,
 	prepareBookingTool,
@@ -125,11 +124,7 @@ import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { registerUserTool } from "./tools/register-user";
-import {
-	cancelReminderTool,
-	listRemindersTool,
-	setReminderTool,
-} from "./tools/reminders";
+import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
 import {
 	type SlotCalendar,
@@ -204,9 +199,7 @@ export type ConversationToolName =
 	| "read_web_page"
 	| "generate_image"
 	| "find_meeting_slots"
-	| "set_reminder"
-	| "list_reminders"
-	| "cancel_reminder"
+	| "reminder"
 	| "list_calendar_events"
 	| "change_calendar_event"
 	| "list_tasks"
@@ -216,21 +209,14 @@ export type ConversationToolName =
 	| "show_help";
 
 /**
- * What the reminder tools reach: the thread's reminders and the thread Agent's schedules of their sends
- * (`ThreadSessionDeps.scheduleNotice` and `ThreadSessionDeps.cancelNotice`).
+ * What `reminder`'s `set`, `list` and `cancel` reach: the thread's reminders and the thread Agent's schedules of
+ * their sends (`ThreadSessionDeps.scheduleNotice` and `ThreadSessionDeps.cancelNotice`).
  */
 export interface ConversationNotices {
 	store: NoticeStore;
 	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
 	cancelNotice: (scheduleId: string) => Promise<boolean>;
 }
-
-/** The tools offered only when {@link ConversationDeps.notices} is given; left out of the help otherwise. */
-const REMINDER_TOOLS: readonly ConversationToolName[] = [
-	"set_reminder",
-	"list_reminders",
-	"cancel_reminder",
-];
 
 /** The tools offered only when {@link ConversationDeps.tasks} is given. */
 const TASK_TOOLS: readonly ConversationToolName[] = [
@@ -295,7 +281,6 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"remove_reference",
 	"cancel_request",
 	"read_tree",
-	"pause_request_reminders",
 	"hand_over_request",
 	"propose_plan",
 	"change_request",
@@ -332,8 +317,24 @@ export type RequestToolName =
 	| "remove_reference"
 	| "cancel_request"
 	| "read_tree"
-	| "pause_request_reminders"
 	| "hand_over_request";
+
+/**
+ * Tells why nothing can be done to the thread's request: there is none, or it is cancelled.
+ *
+ * @param request The thread's newest request (`ThreadStore.latestRequest`).
+ * @returns The reason in `words`' language, or `null` when the request can be acted on. {@link requestToolReasons}
+ *   holds back `hand_over_request` with it, and `reminder`'s `pause_request` and `resume_request` reply with it.
+ */
+function requestBlockedReason(
+	request: RequestRecord | null,
+	words: ConversationWords,
+): string | null {
+	if (request === null) {
+		return words.noRequest;
+	}
+	return request.status === "cancelled" ? words.cancelled : null;
+}
 
 /**
  * Decides which of the request tools a registered user is offered in a turn, and why the others are not.
@@ -354,12 +355,7 @@ export function requestToolReasons(
 ): Record<RequestToolName, string | null> {
 	const words = conversationWords(locale);
 	const { request, tracked } = input;
-	let blocked: string | null = null;
-	if (request === null) {
-		blocked = words.noRequest;
-	} else if (request.status === "cancelled") {
-		blocked = words.cancelled;
-	}
+	const blocked = requestBlockedReason(request, words);
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
@@ -370,7 +366,6 @@ export function requestToolReasons(
 		cancel_request:
 			withIssue ?? (status === "filed" ? words.filedCancel : null),
 		read_tree: tracked === null ? words.notFiledYet : null,
-		pause_request_reminders: blocked,
 		hand_over_request: blocked,
 	};
 }
@@ -568,12 +563,13 @@ export interface ConversationDeps {
 	 */
 	meetings?: MeetingDesk;
 	/**
-	 * What `set_reminder`, `list_reminders` and `cancel_reminder` reach. Without it they are not offered.
+	 * What `reminder`'s `set`, `list` and `cancel` reach. Without it `reminder` offers only `pause_request` and
+	 * `resume_request`.
 	 */
 	notices?: ConversationNotices;
 	/**
 	 * Reads the requester's own Google Calendar for `list_calendar_events` (`googleCalendarAgendaFor`). Without it
-	 * the tool is not offered, and `set_reminder` takes no `agenda`, as the morning agendas read the same calendar.
+	 * the tool is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
 	/**
@@ -618,7 +614,7 @@ export interface ConversationDeps {
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
-	 * a postponement by `pause_request_reminders`.
+	 * a postponement by `reminder`'s `pause_request`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
@@ -663,7 +659,8 @@ export interface ConversationDeps {
 	/**
 	 * The tool groups turned off in the turn's channel (`disabledGroupsFor`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
-	 * Unset turns nothing off.
+	 * `reminders` instead takes `set`, `list` and `cancel` away from `reminder`, as if {@link ConversationDeps.notices}
+	 * were not given (see `TOOL_GROUPS`). Unset turns nothing off.
 	 */
 	disabledTools?: ReadonlySet<ToolGroup>;
 	/** The model of the conversation; defaults to Haiku 5.5. */
@@ -709,9 +706,11 @@ export interface ConversationDeps {
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
- * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, the reminder tools when
- * {@link ConversationDeps.notices} is given (`cancel_reminder` refusing all but who set it and the admins),
- * `list_calendar_events` (and `set_reminder`'s `agenda`) when {@link ConversationDeps.calendarAgenda} is given,
+ * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, `reminder` in every turn (its `set`,
+ * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
+ * off, `cancel` refusing all but who set it and the admins; its `pause_request` and `resume_request` replying with
+ * the reason a user without a GitHub link or a thread without a request to act on gets),
+ * `list_calendar_events` (and `reminder`'s `agenda`) when {@link ConversationDeps.calendarAgenda} is given,
  * `change_calendar_event` when {@link ConversationDeps.calendarChanges} is given (an event is written only by its
  * requester's press of 「実行する」 on its card), `list_tasks` and `change_task` when
  * {@link ConversationDeps.tasks} is given, `find_gmail_messages` and
@@ -769,8 +768,11 @@ export class Conversation {
 			: { repo: null, reason: bound.reason };
 		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
+		const noticeDeps = disabled.has("reminders") ? undefined : deps.notices;
 		const hidden = new Set<ConversationToolName>([
-			...toolsOf(disabled),
+			// Turning the reminders group off narrows `reminder` through `noticeDeps` rather than taking it away (see
+			// TOOL_GROUPS).
+			...[...toolsOf(disabled)].filter((name) => name !== "reminder"),
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
@@ -783,7 +785,6 @@ export class Conversation {
 				? (["read_this_thread"] as const)
 				: []),
 			...(deps.meetings === undefined ? (["find_meeting_slots"] as const) : []),
-			...(deps.notices === undefined ? REMINDER_TOOLS : []),
 			...(deps.calendarAgenda === undefined
 				? (["list_calendar_events"] as const)
 				: []),
@@ -927,14 +928,6 @@ export class Conversation {
 				ledger,
 			}),
 		);
-		offerFor("pause_request_reminders", () =>
-			pauseRemindersTool({
-				store: deps.store,
-				users: deps.users,
-				schedule: deps.schedule,
-				now: deps.now,
-			}),
-		);
 		offerFor("hand_over_request", () => handOverRequestTool(onRequest));
 		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
@@ -1006,22 +999,30 @@ export class Conversation {
 		if (deps.meetings !== undefined) {
 			offer(findMeetingSlotsTool({ desk: deps.meetings, now: deps.now }));
 		}
-		if (deps.notices !== undefined) {
-			const { store, scheduleNotice, cancelNotice } = deps.notices;
-			offer(
-				setReminderTool({
-					store,
-					scheduleNotice,
-					channel: bound.ok ? turn.channel : null,
-					...(deps.calendarAgenda === undefined
-						? {}
-						: { agenda: { cancelNotice } }),
-					now: deps.now,
-				}),
-			);
-			offer(listRemindersTool({ store }));
-			offer(cancelReminderTool({ store, cancelNotice, admins }));
-		}
+		const requestBlocked = requestBlockedReason(request, words);
+		offer(
+			reminderTool({
+				...(noticeDeps === undefined
+					? {}
+					: {
+							notices: {
+								...noticeDeps,
+								channel: bound.ok ? turn.channel : null,
+								admins,
+								agenda: deps.calendarAgenda !== undefined,
+								now: deps.now,
+							},
+						}),
+				requests: !registered.ok
+					? registered.reason
+					: (requestBlocked ?? {
+							store: deps.store,
+							users: deps.users,
+							schedule: deps.schedule,
+							now: deps.now,
+						}),
+			}),
+		);
 		if (deps.calendarAgenda !== undefined) {
 			offer(
 				listCalendarEventsTool({ agenda: deps.calendarAgenda, now: deps.now }),
@@ -1094,7 +1095,12 @@ export class Conversation {
 				{
 					user,
 					channel: helpChannel,
-					hidden,
+					// The help's line of `reminder` is about `set`, `list` and `cancel`; the requests' operations have a line
+					// of their own.
+					hidden:
+						noticeDeps === undefined
+							? new Set<ConversationToolName>([...hidden, "reminder"])
+							: hidden,
 					needsGitHub: REGISTERED_TOOLS,
 				},
 				{ store: settings, channel: turn.channel },
@@ -1120,11 +1126,7 @@ export class Conversation {
 			bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
-		const reminders =
-			deps.notices !== undefined &&
-			REMINDER_TOOLS.some((name) => !hidden.has(name))
-				? deps.notices.store.active()
-				: undefined;
+		const reminders = noticeDeps?.store.active();
 
 		const [threadProposal, designDecisions] = await Promise.all([
 			bound.ok && deps.proposals !== undefined && !hidden.has("proposal")

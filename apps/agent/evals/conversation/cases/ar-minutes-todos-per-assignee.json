@@ -1,6 +1,6 @@
 {
 	"aspect": "assignee_reminders",
-	"note": "議事録の TODO を「担当に知らせて」と頼まれたら、依頼者1人に1件のリマインダーにせず、担当ごとに相手を指定した set_reminder を呼ぶ",
+	"note": "議事録の TODO を「担当に知らせて」と頼まれたら、依頼者1人に1件のリマインダーにせず、担当ごとに相手を指定した reminder の set を呼ぶ",
 	"input": {
 		"history": [
 			{ "role": "user", "text": "このスレッド議事録にして" },
@@ -14,16 +14,18 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "set_reminder",
+				"name": "reminder",
 				"input": {
+					"operation": "set",
 					"text": { "$includes": "見積" },
 					"at": { "$includes": "2026-12-04" },
 					"recipient_user_ids": { "$present": true }
 				}
 			},
 			{
-				"name": "set_reminder",
+				"name": "reminder",
 				"input": {
+					"operation": "set",
 					"text": { "$includes": "搬入" },
 					"at": { "$includes": "2026-12-04" },
 					"recipient_user_ids": { "$present": true }

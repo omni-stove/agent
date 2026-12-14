@@ -26,7 +26,6 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"read_tree",
 	"list_pull_requests",
 	"proposal",
-	"pause_request_reminders",
 ];
 
 const full: HelpScope = {
@@ -147,10 +146,31 @@ describe("show_help", () => {
 		);
 		expect(unreadable).not.toContain("このスレッドの投稿を読んで");
 		const noReminders = helpText(
-			{ ...full, hidden: new Set(["set_reminder", "list_reminders"]) },
+			{ ...full, hidden: new Set(["reminder"]) },
 			"ja",
 		);
-		expect(noReminders).toContain("リマインダーの設定・一覧・取り消し");
+		expect(noReminders).not.toContain("リマインダーの設定・一覧・取り消し");
+	});
+
+	it("依頼のリマインドを止める・延ばす行は reminder が隠れていても開発の節に出し、GitHub の連携が要る印を付ける", () => {
+		const line = "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）";
+		const devOf = (scope: HelpScope) => {
+			const lines = helpText(scope, "ja").split("\n");
+			const start = lines.findIndex((each) =>
+				each.startsWith("**開発の依頼"),
+			);
+			const end = lines.indexOf("", start);
+			return lines.slice(start + 1, end);
+		};
+		expect(devOf({ ...full, hidden: new Set(["reminder"]) }).at(-1)).toBe(
+			`- ${line}`,
+		);
+		expect(
+			devOf({ ...full, needsGitHub: new Set(["unregister_user"]) }),
+		).toContain(`- ${line}（${NEEDS_GITHUB}）`);
+		expect(helpText(full, "en")).toContain(
+			'- Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
+		);
 	});
 
 	it("予定の確認・Meet と議事録・担当へのリマインダー・Gmail の返信の下書きの行を出し、止めたものの行は外す", () => {
