@@ -2597,6 +2597,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				mergeable: "mergeable",
 				reviewDecision: "review_required",
 				checks: "success",
+				headSha: "0123abc",
 				headCommittedAt: 0,
 				stalled: null,
 				fixRequested: false,

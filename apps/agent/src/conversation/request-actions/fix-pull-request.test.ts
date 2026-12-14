@@ -27,6 +27,7 @@ function pull(overrides: Partial<OpenPullRequest> = {}): OpenPullRequest {
 		mergeable: "mergeable",
 		reviewDecision: "review_required",
 		checks: "success",
+		headSha: "0123abc",
 		headCommittedAt: 1_000,
 		stalled: null,
 		fixRequested: false,

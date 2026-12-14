@@ -67,6 +67,7 @@ function pull(overrides: Partial<OpenPullRequest> = {}): OpenPullRequest {
 		mergeable: "mergeable",
 		reviewDecision: "review_required",
 		checks: "success",
+		headSha: "0123abc",
 		headCommittedAt: 1_000,
 		stalled: null,
 		fixRequested: false,
@@ -802,6 +803,61 @@ describe("notifyStalledPullRequest", () => {
 		expect(outcome).toEqual({ kind });
 	});
 
+	it.each<[string, Partial<OpenPullRequest>]>([
+		["CI Gate のコメントが無い", { stalled: null }],
+		[
+			"CI Gate のコメントが head より前",
+			{ stalled: { stall: "conflict", at: 500 } },
+		],
+	])(
+		"%s PR でも、コンフリクトしていれば base とのコンフリクトとして出す",
+		async (_, overrides) => {
+			const { github, repoPulls } = fakeGitHubOperations();
+			const merged = {
+				...conflicting,
+				mergeable: "conflicting" as const,
+				...overrides,
+			};
+			repoPulls.set(repo, [merged]);
+			const posted: CardElement[] = [];
+			const outcome = await notifyStalledPullRequest(
+				{
+					github,
+					users: fakeUsers(),
+					channels: [{ platform: "slack", channelId: "C1", repo }],
+					post: async (_, card) => {
+						posted.push(card);
+					},
+				},
+				{ ...notice, runId: "conflict-0123abc", runUrl: merged.url },
+			);
+			expect(outcome).toEqual({ kind: "posted", channels: 1, failures: 0 });
+			expect(texts(posted[0] as CardElement)).toBe(
+				`<@U1> base とコンフリクト: <${merged.url}|${merged.title}>`,
+			);
+			expect(buttons(posted[0] as CardElement).map((b) => b.label)).toEqual([
+				"修正をやり直す",
+			]);
+		},
+	);
+
+	it("CI Gate のコメントが無く、コンフリクトもしていない PR には出さない", async () => {
+		const { github, repoPulls } = fakeGitHubOperations();
+		repoPulls.set(repo, [{ ...conflicting, stalled: null }]);
+		const outcome = await notifyStalledPullRequest(
+			{
+				github,
+				users: fakeUsers(),
+				channels: [{ platform: "slack", channelId: "C1", repo }],
+				post: async () => {
+					throw new Error("must not post");
+				},
+			},
+			notice,
+		);
+		expect(outcome).toEqual({ kind: "moving" });
+	});
+
 	it("一部のチャンネルで失敗しても残りに出し、すべて失敗したときだけ投げる", async () => {
 		const { github, repoPulls } = fakeGitHubOperations();
 		repoPulls.set(repo, [conflicting]);
@@ -853,7 +909,7 @@ describe("stalledPullRequestCard", () => {
 			"ja",
 		);
 		expect(texts(card)).toBe(
-			`自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+			`base とコンフリクト: <https://github.com/${repo}/pull/12|PR 12>`,
 		);
 		expect(buttons(card)).toEqual([]);
 	});
@@ -870,7 +926,7 @@ describe("stalledPullRequestCard", () => {
 			"ja",
 		);
 		expect(texts(card)).toBe(
-			`<@U2> 自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+			`<@U2> base とコンフリクト: <https://github.com/${repo}/pull/12|PR 12>`,
 		);
 	});
 
@@ -887,7 +943,7 @@ describe("stalledPullRequestCard", () => {
 			"ja",
 		);
 		expect(texts(card)).toBe(
-			`<@U1> 自動修正できず: <https://github.com/${repo}/pull/12|PR 12>`,
+			`<@U1> base とコンフリクト: <https://github.com/${repo}/pull/12|PR 12>`,
 		);
 	});
 
@@ -899,7 +955,7 @@ describe("stalledPullRequestCard", () => {
 			"ja",
 		);
 		expect(texts(card)).toBe(
-			`自動修正できず: [［RTS］ ＜戦場＞](https://github.com/${repo}/pull/12)`,
+			`base とコンフリクト: [［RTS］ ＜戦場＞](https://github.com/${repo}/pull/12)`,
 		);
 	});
 
@@ -911,7 +967,7 @@ describe("stalledPullRequestCard", () => {
 			"en",
 		);
 		expect(texts(card)).toBe(
-			`<@U1> Autofix failed: <https://github.com/${repo}/pull/12|PR 12>`,
+			`<@U1> Conflicts with its base: <https://github.com/${repo}/pull/12|PR 12>`,
 		);
 		expect(buttons(card).map((button) => button.label)).toEqual([
 			"Redo the fix",

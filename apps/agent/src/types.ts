@@ -544,6 +544,8 @@ export interface OpenPullRequest {
 	reviewDecision: "approved" | "changes_requested" | "review_required" | null;
 	/** The combined state of the head commit's checks and statuses; `null` when it has none. */
 	checks: "success" | "failure" | "pending" | null;
+	/** The head commit's SHA. */
+	headSha: string;
 	/** When the head commit was committed, Unix epoch milliseconds. */
 	headCommittedAt: number;
 	/**
@@ -1301,8 +1303,9 @@ interface ThreadGitHubEventBase {
  *   `environmentUrl`; once per issue the PR closes.
  * - `worker_no_change`: issue-worker commented on the issue that run `runId` changed nothing, with the
  *   agent's `message` saying why.
- * - `pull_request_stalled`: CI Gate commented on PR `prNumber` that run `runId` left it for a person, once per
- *   issue the PR closes.
+ * - `pull_request_stalled`: CI Gate commented on PR `prNumber` that run `runId` left it for a person, or a merge
+ *   into its base left it conflicting (`runId` `conflict-<head SHA>`, `runUrl` the PR's page); once per issue the
+ *   PR closes.
  */
 export type ThreadGitHubEvent =
 	| (ThreadGitHubEventBase & {
@@ -1359,11 +1362,17 @@ export interface GitHubEventReceiver {
 	 * once it is told, or found not to need telling; a rejection makes the GitHub webhook answer 500.
 	 */
 	notifyStalledPullRequest(notice: StalledPullRequestNotice): Promise<void>;
+	/**
+	 * Has the open PRs of `repo` checked for conflicts shortly, after a PR was merged into it (see
+	 * `tellConflicts`). Resolves once the check is scheduled.
+	 */
+	watchConflicts(repo: RepoName): Promise<void>;
 }
 
 /**
- * CI Gate's comment that run `runId` left PR `prNumber` of `repo` for a person, about a PR that closes no issue
- * with a thread (one opened by hand, for example).
+ * That PR `prNumber` of `repo`, which closes no issue with a thread (one opened by hand, for example), was left
+ * for a person: CI Gate's comment of run `runId`, or a merge into its base that left it conflicting (`runId`
+ * `conflict-<head SHA>`, `runUrl` the PR's page).
  */
 export interface StalledPullRequestNotice {
 	repo: RepoName;

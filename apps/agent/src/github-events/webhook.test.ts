@@ -33,6 +33,8 @@ let env: Env;
 let sqlite: DatabaseSync;
 let events: { issue: IssueThreadLink; event: ThreadGitHubEvent }[];
 let notices: StalledPullRequestNotice[];
+/** The repos `watchConflicts` was called for. */
+let watched: string[];
 let results: { issue: IssueThreadLink; envelope: WorkflowResultEnvelope }[];
 let receiver: GitHubEventReceiver;
 let closing: Record<number, IssueRef[]>;
@@ -55,6 +57,7 @@ function reset() {
 	} as unknown as Env;
 	events = [];
 	notices = [];
+	watched = [];
 	results = [];
 	sqlite
 		.prepare(
@@ -77,6 +80,9 @@ beforeEach(() => {
 		},
 		notifyStalledPullRequest: async (notice) => {
 			notices.push(notice);
+		},
+		watchConflicts: async (repo) => {
+			watched.push(repo);
 		},
 	};
 	closing = {};
@@ -467,6 +473,7 @@ describe("POST /webhooks/github", () => {
 			{ delivery: "d-merged" },
 		);
 		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(watched).toEqual(["omni-stove/agent"]);
 		expect(
 			events.map(({ issue, event }) => [issue.issueNumber, event]),
 		).toEqual([
@@ -508,6 +515,32 @@ describe("POST /webhooks/github", () => {
 			status: "ignored",
 		});
 		expect(events).toEqual([]);
+		expect(watched).toEqual(["omni-stove/agent"]);
+	});
+
+	it("merge された PR のコンフリクトの確認を予定できなくても、Issue のスレッドへは渡す", async () => {
+		closing[7] = [
+			{
+				repo: "omni-stove/agent",
+				number: 4,
+				url: "https://github.com/omni-stove/agent/issues/4",
+			},
+		];
+		receiver = {
+			...receiver,
+			watchConflicts: async () => {
+				throw new Error("DO unavailable");
+			},
+		};
+		const res = await post("pull_request", {
+			action: "closed",
+			pull_request: { number: 7, merged: true, html_url: "u" },
+			repository: REPO,
+		});
+		expect(await res.json()).toEqual({ status: "delivered" });
+		expect(events.map(({ event }) => event.kind)).toEqual([
+			"pull_request_merged",
+		]);
 	});
 
 	it("preview の deployment_status は、その commit を head に持つ PR が閉じる Issue ごとに preview_ready として渡す", async () => {

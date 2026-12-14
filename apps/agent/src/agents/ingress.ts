@@ -41,6 +41,7 @@ import { previewLoginsFor } from "../preview/logins";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
 import { proposalStoreFor } from "../proposals/store";
+import { tellConflicts } from "../pulls/conflicts";
 import {
 	type DigestReport,
 	type MergeWindow,
@@ -48,6 +49,7 @@ import {
 	postOpenPullRequests,
 } from "../pulls/digest";
 import { refixPullRequest } from "../pulls/refix";
+import { D1StallNoticeLog } from "../pulls/stall-notices";
 import { notifyStalledPullRequest } from "../pulls/stalled";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
@@ -58,6 +60,7 @@ import type {
 	Env,
 	IssueThreadLink,
 	Platform,
+	RepoName,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	ThreadPost,
@@ -80,6 +83,17 @@ const WEBHOOK_PATH = /^\/webhooks\/([^/]+)$/;
 
 /** The method `scheduleEvery` calls; also how the reconciliation's schedule is found to cancel it. */
 const RECONCILE_CALLBACK = "reconcileRuns";
+
+// GitHub computes a PR's mergeability lazily after its base moves, so reading it right at the merge gives unknown.
+const CONFLICT_CHECK_DELAY_SECONDS = 60;
+const CONFLICT_CHECK_ATTEMPTS = 3;
+
+/** What {@link IngressAgent.checkConflicts} is scheduled with. */
+interface ConflictCheck {
+	repo: RepoName;
+	/** 1 for the check right after the merge, counting up for each check of PRs still unknown. */
+	attempt: number;
+}
 
 // The reconciliation, the channel digests and the stalled-PR notice only log what GitHub refused; nobody reads
 // those reasons in a thread, so they have no reader's language to follow.
@@ -143,7 +157,7 @@ type Bot = ReturnType<typeof createBot>;
  *
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
- * `notifyStalledPullRequest` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
+ * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, and `postToChannel` for its notices to the channel; `postCardToChannel` from the
  * proposals webhook.
  *
@@ -242,6 +256,54 @@ export class IngressAgent extends Agent<Env> {
 		console.log(
 			`stalled PR ${notice.repo}#${notice.prNumber} (run ${notice.runId}): ${JSON.stringify(outcome)}`,
 		);
+	}
+
+	/**
+	 * Schedules {@link checkConflicts} for `repo` in {@link CONFLICT_CHECK_DELAY_SECONDS} seconds. The GitHub
+	 * webhook calls it when a PR is merged into `repo`; merges before the check runs share it.
+	 */
+	async watchConflicts(repo: RepoName): Promise<void> {
+		await this.schedule<ConflictCheck>(
+			CONFLICT_CHECK_DELAY_SECONDS,
+			"checkConflicts",
+			{ repo, attempt: 1 },
+			{ idempotent: true },
+		);
+	}
+
+	/**
+	 * The scheduled callback of {@link watchConflicts}: tells of the open PRs of the repo that newly conflict (see
+	 * {@link tellConflicts}), to their threads or to the bound channels, and checks again later, up to
+	 * {@link CONFLICT_CHECK_ATTEMPTS} times in all, while GitHub is still computing whether some PR conflicts.
+	 *
+	 * @throws If the open PRs cannot be listed.
+	 */
+	async checkConflicts(check: ConflictCheck): Promise<void> {
+		const ingress = this.#chatIngress();
+		const report = await tellConflicts(
+			{
+				github: gitHubClientFor(this.env, LOGGED_REASONS_LOCALE),
+				lookup: new D1IssueThreadLookup(this.env.DB),
+				notices: new D1StallNoticeLog(this.env.DB),
+				deliver: (issue, event) => ingress.deliverGitHubEvent(issue, event),
+				notify: (notice) => this.notifyStalledPullRequest(notice),
+			},
+			check.repo,
+		);
+		console.log(
+			`conflicts of ${check.repo} (check ${check.attempt}): ${JSON.stringify(report)}`,
+		);
+		if (
+			(report.pending > 0 || report.failures > 0) &&
+			check.attempt < CONFLICT_CHECK_ATTEMPTS
+		) {
+			await this.schedule<ConflictCheck>(
+				CONFLICT_CHECK_DELAY_SECONDS * (check.attempt + 1),
+				"checkConflicts",
+				{ repo: check.repo, attempt: check.attempt + 1 },
+				{ idempotent: true },
+			);
+		}
 	}
 
 	/** Posts Markdown to the thread `threadId`; a `ThreadAgent` sends its reminders through this. */

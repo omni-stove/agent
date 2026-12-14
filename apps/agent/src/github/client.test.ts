@@ -1510,6 +1510,7 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 		mergeable: "CONFLICTING",
 		reviewDecision: null,
 		updatedAt: "2026-11-30T03:00:00Z",
+		headRefOid: "c0ffee",
 		author: { login: "omni-stove-agent" },
 		assignees: { nodes: [{ login: "octocat" }, null] },
 		reviewRequests: {
@@ -1606,6 +1607,7 @@ describe("listOpenPullRequests / getOpenPullRequest", () => {
 					mergeable: "conflicting",
 					reviewDecision: null,
 					checks: "failure",
+					headSha: "c0ffee",
 					headCommittedAt: Date.parse("2026-11-30T01:00:00Z"),
 					stalled: {
 						stall: "fix_gave_up",

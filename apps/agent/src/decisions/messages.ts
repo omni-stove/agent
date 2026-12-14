@@ -120,7 +120,7 @@ export const decisionWords = dictionary({
 		},
 		stuckReason: (stall: PullRequestStall): string =>
 			stall === "conflict"
-				? "base とコンフリクトし、自動では解消できない"
+				? "base とコンフリクトしていて、このままではマージできない"
 				: "自動修正を続けても CI かレビューの指摘が直らない",
 		refix: {
 			label: "修正をやり直す",
@@ -240,7 +240,7 @@ export const decisionWords = dictionary({
 		},
 		stuckReason: (stall: PullRequestStall): string =>
 			stall === "conflict"
-				? "Conflicts with its base and couldn't be resolved automatically"
+				? "Conflicts with its base and can't be merged as it is"
 				: "Further autofixes didn't fix CI or the review comments",
 		refix: {
 			label: "Redo the fix",

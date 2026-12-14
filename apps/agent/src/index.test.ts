@@ -524,6 +524,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			receiveGitHubEvent: (issue, event) =>
 				ingress.deliverGitHubEvent(issue, event),
 			notifyStalledPullRequest: async () => {},
+			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
 				ingress.postToChannel(channel, card),
 			watchRuns: async () => {
@@ -2614,6 +2615,7 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			receiveGitHubEvent: (issue, event) =>
 				ingress.deliverGitHubEvent(issue, event),
 			notifyStalledPullRequest: async () => {},
+			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
 				ingress.postToChannel(channel, card),
 			watchRuns: async () => {},
