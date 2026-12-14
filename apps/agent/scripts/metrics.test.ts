@@ -77,6 +77,23 @@ async function usage(
 	}
 }
 
+async function proposerRun(minutes: number, costUsd: number | null) {
+	at(minutes);
+	await usageLedger.record({
+		model: "claude-sonnet-5-5",
+		inputTokens: 1,
+		outputTokens: 1,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+		costUsd,
+		source: "proposer",
+		threadId: null,
+		repo: REPO,
+		issueNumber: null,
+		runId: String(2000 + minutes),
+	});
+}
+
 async function event(
 	minutes: number,
 	kind: RequestEventKind,
@@ -248,6 +265,32 @@ describe("aggregateMetrics", () => {
 			{ key: "octo/cat#3", threadId: null, issueNumber: 3, status: "open" },
 		]);
 		expect(requests[0]?.costBySource.planner).toBeCloseTo(0.4);
+	});
+
+	it("sums the proposer's runs in the period apart from the requests", async () => {
+		await seedThread();
+		await proposerRun(-5, 9);
+		await proposerRun(400, 0.2);
+		await proposerRun(500, 0.3);
+		await proposerRun(600, null);
+
+		const { requests, summary } = aggregateMetrics(read(), PERIOD);
+
+		expect(requests).toHaveLength(3);
+		expect(summary.costUsd.total).toBeCloseTo(0.75);
+		expect(summary.outsideRequests).toMatchObject({ threads: 1 });
+		expect(summary.outsideRequests.costUsd).toBeCloseTo(0.07);
+		expect(summary.proposer).toMatchObject({ records: 3, unpricedRecords: 1 });
+		expect(summary.proposer.costUsd).toBeCloseTo(0.5);
+		expect(
+			formatMetrics({
+				target: "remote",
+				since: "a",
+				until: "b",
+				requests,
+				summary,
+			}),
+		).toContain("依頼に紐づかない改善提案（proposer）: 3 件、$0.5000+");
 	});
 });
 

@@ -29,7 +29,8 @@ export interface ProposerDispatchReport {
  *
  * Run by the Worker's weekday-morning Cron Trigger. A repo bound to several channels is dispatched once, unless
  * every one of those channels has the `proposals` tool group off (`disabledGroupsFor`, the channel's own settings or
- * else the deployment's). A repo with {@link MAX_UNANSWERED_PROPOSALS} proposals still `proposed` is skipped, as is
+ * else the deployment's). A repo with {@link MAX_UNANSWERED_PROPOSALS} proposals still `proposed` or `rejecting`
+ * (`unansweredCount`) is skipped, as is
  * one without the caller (logged). A repo that fails is logged and the others are still dispatched.
  *
  * @param deps `channels` are the channel bindings, in the order they were bound; `settings` reads the tool groups
