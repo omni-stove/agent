@@ -148,6 +148,7 @@ export const teamsPlatform: ChatPlatform = {
 	},
 
 	channelThreadId(channelId, env) {
+		// The service URL of a received activity is not remembered: a scheduled post has no activity to take it from.
 		const serviceUrl =
 			env.TEAMS_SERVICE_URL?.trim() || DEFAULT_TEAMS_SERVICE_URL;
 		return `teams:${encodePart(channelId)}:${encodePart(serviceUrl)}`;
@@ -189,6 +190,8 @@ export function withDisplayNames(
 	adapter: TeamsAdapter,
 	db: D1Database,
 ): PlatformAdapter {
+	// Replaced when posting, not in `mention`: that is called while a card is built synchronously, where no name
+	// can be looked up.
 	const handleWebhook = adapter.handleWebhook.bind(adapter);
 	adapter.handleWebhook = async (request, options) => {
 		const body = await request.clone().text();

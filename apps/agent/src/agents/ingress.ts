@@ -340,6 +340,8 @@ export class IngressAgent extends Agent<Env> {
 	 * exists does nothing: `scheduleEvery` keeps one schedule per callback, interval and payload.
 	 */
 	async watchRuns(): Promise<void> {
+		// Started here and cancelled once no run is active, not left running: with no run there is nothing a webhook
+		// could have missed.
 		await this.scheduleEvery(RECONCILE_INTERVAL_SECONDS, RECONCILE_CALLBACK);
 	}
 
