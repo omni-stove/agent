@@ -114,6 +114,7 @@ import { parsePlatform } from "../users/registry";
 import { isLeaveCommand } from "./leave";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
+import { PartlyPostedError } from "./platforms/discord-post";
 import { FileInputError } from "./platforms/slack-file-input";
 import type { ThreadLocation } from "./platforms/types";
 
@@ -526,9 +527,10 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Hands a planner result to the thread `threadId` and posts what it returns, in order.
+	 * Hands a planner result to the thread `threadId` and posts what it returns, in order. A post the chat platform
+	 * refuses twice is logged and skipped.
 	 *
-	 * @throws If the thread or the chat platform fails; the planner webhook then answers 500.
+	 * @throws If the thread fails; the planner webhook then answers 500.
 	 */
 	async deliverPlannerResult(
 		threadId: string,
@@ -543,9 +545,10 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Hands a workflow's result about `issue` to its thread and posts what it returns, in order.
+	 * Hands a workflow's result about `issue` to its thread and posts what it returns, in order. A post the chat
+	 * platform refuses twice is logged and skipped.
 	 *
-	 * @throws If the thread or the chat platform fails; the result webhook then answers 500.
+	 * @throws If the thread fails; the result webhook then answers 500.
 	 */
 	async deliverResult(
 		issue: IssueThreadLink,
@@ -560,9 +563,10 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Hands a GitHub App event about `issue` to its thread and posts what it returns, in order.
+	 * Hands a GitHub App event about `issue` to its thread and posts what it returns, in order. A post the chat
+	 * platform refuses twice is logged and skipped.
 	 *
-	 * @throws If the thread or the chat platform fails; the GitHub webhook then answers 500.
+	 * @throws If the thread fails; the GitHub webhook then answers 500.
 	 */
 	async deliverGitHubEvent(
 		issue: IssueThreadLink,
@@ -580,7 +584,9 @@ export class ChatIngress {
 	 * Tells one thread what the reconciliation found for it, in order: a run found completed goes to the thread as
 	 * the GitHub App event it stands for, and a message is posted written in the thread's language.
 	 *
-	 * @throws If the thread or the chat platform fails. The reconciliation has already recorded what it found, so
+	 * A post the chat platform refuses twice is logged and skipped.
+	 *
+	 * @throws If the thread fails. The reconciliation has already recorded what it found, so
 	 *   the rest of this thread's notices are lost; other threads are delivered separately.
 	 */
 	async deliverReconciled(found: ThreadNotices): Promise<void> {
@@ -1096,105 +1102,123 @@ export class ChatIngress {
 		if (posts.length === 0) {
 			return;
 		}
-		const poster = await this.#posterOf(threadId);
+		const poster = retryingPoster(await this.#posterOf(threadId));
 		const locale = await thread.locale();
 		for (const post of posts) {
-			switch (post.kind) {
-				case "markdown":
-					await poster.postMessage(threadId, { markdown: post.text });
-					break;
-				case "questions": {
-					const sent = await poster.postMessage(
+			try {
+				await this.#publishPost(threadId, thread, poster, post, locale);
+			} catch (error) {
+				console.error(
+					`could not post a ${post.kind} post in ${threadId}`,
+					error,
+				);
+			}
+		}
+	}
+
+	/** Posts `post` to `threadId` with `poster`, and has `thread` remember the card it posted, if any. */
+	async #publishPost(
+		threadId: string,
+		thread: ThreadHandle,
+		poster: ThreadPoster,
+		post: ThreadPost,
+		locale: Locale,
+	): Promise<void> {
+		switch (post.kind) {
+			case "markdown":
+				await poster.postMessage(threadId, { markdown: post.text });
+				break;
+			case "questions": {
+				const sent = await poster.postMessage(
+					threadId,
+					questionCard(post.request, post.questions, locale),
+				);
+				await thread.rememberCard(post.request.id, sent.id);
+				break;
+			}
+			case "decision": {
+				const sent = await poster.postMessage(
+					threadId,
+					decisionCard(post.decision, locale),
+				);
+				await thread.rememberDecisionCard(post.decision.id, sent.id);
+				break;
+			}
+			case "handover":
+				await this.#publishHandover(
+					threadId,
+					thread,
+					poster,
+					post.handover,
+					locale,
+				);
+				break;
+			case "pull_requests":
+				await poster.postMessage(threadId, pullRequestsCard(post, locale));
+				break;
+			case "preview_login":
+				await poster.postMessage(
+					threadId,
+					previewLoginCard(post.draft, locale),
+				);
+				break;
+			case "booking":
+				await this.#publishBooking(
+					threadId,
+					thread,
+					poster,
+					post.booking,
+					locale,
+				);
+				break;
+			case "meeting": {
+				const sent = await poster.postMessage(
+					threadId,
+					meetingCard(post.proposal, locale, post.notes),
+				);
+				await thread.rememberMeetingCard(post.proposal.id, sent.id);
+				break;
+			}
+			case "calendar_change": {
+				const sent = await poster.postMessage(
+					threadId,
+					calendarChangeCard(post.change, locale),
+				);
+				await thread.rememberCalendarChangeCard(post.change.id, sent.id);
+				break;
+			}
+			case "screenshots":
+				await poster.postMessage(
+					threadId,
+					await this.#screenshotsMessage(
 						threadId,
-						questionCard(post.request, post.questions, locale),
-					);
-					await thread.rememberCard(post.request.id, sent.id);
-					break;
-				}
-				case "decision": {
-					const sent = await poster.postMessage(
-						threadId,
-						decisionCard(post.decision, locale),
-					);
-					await thread.rememberDecisionCard(post.decision.id, sent.id);
-					break;
-				}
-				case "handover":
-					await this.#publishHandover(
-						threadId,
-						thread,
-						poster,
-						post.handover,
-						locale,
-					);
-					break;
-				case "pull_requests":
-					await poster.postMessage(threadId, pullRequestsCard(post, locale));
-					break;
-				case "preview_login":
-					await poster.postMessage(
-						threadId,
-						previewLoginCard(post.draft, locale),
-					);
-					break;
-				case "booking":
-					await this.#publishBooking(
-						threadId,
-						thread,
-						poster,
-						post.booking,
-						locale,
-					);
-					break;
-				case "meeting": {
-					const sent = await poster.postMessage(
-						threadId,
-						meetingCard(post.proposal, locale, post.notes),
-					);
-					await thread.rememberMeetingCard(post.proposal.id, sent.id);
-					break;
-				}
-				case "calendar_change": {
-					const sent = await poster.postMessage(
-						threadId,
-						calendarChangeCard(post.change, locale),
-					);
-					await thread.rememberCalendarChangeCard(post.change.id, sent.id);
-					break;
-				}
-				case "screenshots":
-					await poster.postMessage(
-						threadId,
-						await this.#screenshotsMessage(
-							threadId,
-							post.text,
-							post.images.map((image, index) => ({
-								key: image.key,
-								filename: screenshotFilename(index, image),
-							})),
-							locale,
-						),
-					);
-					break;
-				case "image_request": {
-					const sent = await poster.postMessage(
-						threadId,
-						imageRequestCard(post.request, locale),
-					);
-					await thread.rememberImageCard(post.request.id, sent.id);
-					break;
-				}
-				case "images": {
-					const sent = await poster.postMessage(threadId, {
-						markdown: post.text,
-						files: post.images.map((image) => ({
-							...image,
-							data: Uint8Array.from(image.data).buffer,
+						post.text,
+						post.images.map((image, index) => ({
+							key: image.key,
+							filename: screenshotFilename(index, image),
 						})),
-					});
-					await this.#rememberImages(threadId, thread, post, sent);
-					break;
-				}
+						locale,
+					),
+				);
+				break;
+			case "image_request": {
+				const sent = await poster.postMessage(
+					threadId,
+					imageRequestCard(post.request, locale),
+				);
+				await thread.rememberImageCard(post.request.id, sent.id);
+				break;
+			}
+			case "images": {
+				const sent = await poster.postMessage(threadId, {
+					markdown: post.text,
+					files: post.images.map((image) => ({
+						...image,
+						data: Uint8Array.from(image.data).buffer,
+					})),
+				});
+				await this.#rememberImages(threadId, thread, post, sent);
+				break;
 			}
 		}
 	}
@@ -1453,19 +1477,20 @@ export class ChatIngress {
 				reply.ephemeral === null ||
 				(await this.#tellPrivately(thread, run.userId, reply.ephemeral));
 			if (reply.text !== null) {
-				await thread.post({ markdown: reply.text });
+				await postToThread(thread, reply.text);
 			}
 			if (!delivered) {
 				const locale = await this.#turnLocale(handle, turn);
-				await thread.post({
-					markdown: chatWords(locale).privateDeliveryFailed,
-				});
+				await postToThread(thread, chatWords(locale).privateDeliveryFailed);
 			}
 			if (reply.card !== null) {
 				await this.#redraw(thread.id, handle, reply.card);
 			}
-			// Last, so that a chat platform failing on a post does not also leave the question card stale.
-			await this.#publish(thread.id, handle, reply.posts);
+			try {
+				await this.#publish(thread.id, handle, reply.posts);
+			} catch (error) {
+				console.error(`could not post the turn's posts in ${thread.id}`, error);
+			}
 		}
 	}
 
@@ -1620,6 +1645,48 @@ export class ChatIngress {
 				error,
 			);
 		}
+	}
+}
+
+/**
+ * Runs `send`, and once more if it throws; throws the second failure. A failure that left part of the text posted is
+ * thrown at once, as a resend would post those parts again.
+ */
+async function retryOnce<T>(send: () => Promise<T>): Promise<T> {
+	try {
+		return await send();
+	} catch (error) {
+		if (error instanceof PartlyPostedError && error.partlyPosted) {
+			throw error;
+		}
+		console.warn("a post failed; trying it once more", error);
+		return send();
+	}
+}
+
+/** Returns `poster`, whose `postMessage` tries a failed post once more. Edits are not retried. */
+function retryingPoster(poster: ThreadPoster): ThreadPoster {
+	return {
+		openDM: (userId) => poster.openDM(userId),
+		postMessage: (threadId, message) =>
+			retryOnce(() => poster.postMessage(threadId, message)),
+		editMessage: (threadId, messageId, message) =>
+			poster.editMessage(threadId, messageId, message),
+	};
+}
+
+/**
+ * Posts `markdown` to `thread`, once more if it fails, and logs a second failure instead of throwing, so that the
+ * posts after it still go out.
+ */
+async function postToThread(
+	thread: ChatThread,
+	markdown: string,
+): Promise<void> {
+	try {
+		await retryOnce(() => thread.post({ markdown }));
+	} catch (error) {
+		console.error(`could not post a reply in ${thread.id}`, error);
 	}
 }
 
