@@ -2,8 +2,8 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the reminders users ask for: the notice or morning agenda posted when one is due (`handleNotice`), and
- * the replies and refusals (`ToolError`) of `set_reminder` (with or without `agenda`), `list_reminders` and
- * `cancel_reminder`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
+ * the replies and refusals (`ToolError`) of the `reminder` tool's `set` (with or without `agenda`), `list` and
+ * `cancel`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
  * them.
  *
  * @example

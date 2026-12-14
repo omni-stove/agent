@@ -1,6 +1,13 @@
 import { dictionary } from "../../i18n/locale";
 import type { HelpLineTool, HelpSection } from "./show-help";
 
+/** A line of {@link HelpWords.extraLines}. */
+export interface HelpExtraLine {
+	text: string;
+	/** `true` when what the line says needs the user's GitHub link, which marks it with {@link HelpWords.needsGitHub}. */
+	needsGitHub?: boolean;
+}
+
 /** The words of the help `show_help` posts, in one language. */
 export interface HelpWords {
 	/** The line the model posts before the help. */
@@ -10,8 +17,11 @@ export interface HelpWords {
 	sectionTitles: Record<HelpSection, string>;
 	/** The line of each tool that has one of its own, with a sample ask where it helps. */
 	lines: Record<HelpLineTool, string>;
-	/** The lines a section lists besides its tools': what the model does itself, such as reading the posts' files. */
-	extraLines: Partial<Record<HelpSection, readonly string[]>>;
+	/**
+	 * The lines a section lists besides its tools': what the model does itself, such as reading the posts' files, and
+	 * what a tool does that its own line is not about, such as `reminder`'s operations on a request's reminders.
+	 */
+	extraLines: Partial<Record<HelpSection, readonly HelpExtraLine[]>>;
 	/** The mark on a line or section title whose tools all need the user's GitHub link. */
 	needsGitHub: string;
 	/** `text` with `notes` (e.g. the bound repo, {@link HelpWords.needsGitHub}) added after it. */
@@ -49,8 +59,6 @@ export const helpWords = dictionary<HelpWords>({
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
 			proposal:
 				"平日の朝に届く改善提案のカードに答える。「採用」で planner が計画し、「不採用」なら理由をカードのスレッドに返信すると設計で採らなかった案として repo に 1 行足す PR を出す。会話でも採用・不採用・一覧ができる（「提案の一覧」「#58 は採用で」）",
-			pause_request_reminders:
-				"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 			create_notion_page: "スレッドの内容から Notion のページを作る",
 			create_google_doc:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る",
@@ -67,7 +75,7 @@ export const helpWords = dictionary<HelpWords>({
 				"自分の Google カレンダーの予定を読んで答える。共有カレンダーなど表示中のカレンダーもあわせて読む（「明日の予定は？」「今週のチームカレンダーの予定を教えて」）",
 			change_calendar_event:
 				"Google カレンダーへの予定の追加・変更・削除と、招待への出欠の返事。カードで確かめてから入れる（「金曜15時に歯医者を入れて」「明日の定例を30分後ろにずらして」「A 社の打ち合わせは欠席で返して」）",
-			set_reminder:
+			reminder:
 				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」）",
 			list_tasks:
 				"Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
@@ -99,11 +107,21 @@ export const helpWords = dictionary<HelpWords>({
 				"画像を描いてスレッドに貼る。何を描くか・何に使うかが足りなければ聞くカードを出す（「銀髪の騎士の三面図を描いて」）",
 		},
 		extraLines: {
+			dev: [
+				{
+					text: "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
+					needsGitHub: true,
+				},
+			],
 			documents: [
-				"投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える",
+				{
+					text: "投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える",
+				},
 			],
 			settings: [
-				"「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
+				{
+					text: "「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
+				},
 			],
 		},
 		needsGitHub: "GitHub の連携が要る",
@@ -136,8 +154,6 @@ export const helpWords = dictionary<HelpWords>({
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
 			proposal:
 				'Answer the improvement proposals posted every weekday morning: "Adopt" hands one to the planner, and after "Reject", replying with the reason in the card\'s thread opens a pull request that adds it to the repo\'s design decisions not taken. Adopting, rejecting and listing them in words works too ("List the proposals", "Adopt #58")',
-			pause_request_reminders:
-				'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 			create_notion_page: "Create a Notion page from the thread",
 			create_google_doc: "Create a Google Doc, Sheet or Slides from the thread",
 			create_freee_expense:
@@ -154,7 +170,7 @@ export const helpWords = dictionary<HelpWords>({
 				'Read your own Google Calendars, shared ones you show included, and tell your events ("What\'s on my calendar tomorrow?", "What\'s on the team calendar this week?")',
 			change_calendar_event:
 				'Add, change and delete events on your own Google Calendar and answer invitations, after you confirm on a card ("Add the dentist on Friday at 15:00", "Move tomorrow\'s weekly meeting 30 minutes later", "Decline the meeting with Company A")',
-			set_reminder:
+			reminder:
 				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders")',
 			list_tasks:
 				'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
@@ -186,11 +202,21 @@ export const helpWords = dictionary<HelpWords>({
 				'Draw an image and post it to the thread, showing a card that asks for what is missing when what to draw or what it is for is unclear ("Draw a three-view sheet of a silver-haired knight")',
 		},
 		extraLines: {
+			dev: [
+				{
+					text: 'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
+					needsGitHub: true,
+				},
+			],
 			documents: [
-				"Read the images, PDFs and text attached to posts, and summarize them or answer questions about them",
+				{
+					text: "Read the images, PDFs and text attached to posts, and summarize them or answer questions about them",
+				},
 			],
 			settings: [
-				'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
+				{
+					text: 'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
+				},
 			],
 		},
 		needsGitHub: "GitHub link required",

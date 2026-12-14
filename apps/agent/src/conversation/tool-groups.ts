@@ -4,6 +4,10 @@ import type { ConversationToolName } from "./conversation";
  * The groups of conversation tools the admins can turn off with `set_disabled_tools`, for the deployment or a
  * channel (`SettingsStore`), and the tools in each.
  * Only the integrations are listed: the request, registration and help tools are what the agent is for.
+ *
+ * Turning `reminders` off does not take `reminder` away: the conversation still offers it with only `pause_request`
+ * and `resume_request` in its schema, as stopping the agent's own reminders about a request is part of the requests,
+ * not of the integration the group turns off.
  */
 export const TOOL_GROUPS = {
 	documents: [
@@ -29,7 +33,7 @@ export const TOOL_GROUPS = {
 		"list_calendar_events",
 		"change_calendar_event",
 	],
-	reminders: ["set_reminder", "list_reminders", "cancel_reminder"],
+	reminders: ["reminder"],
 	tasks: ["list_tasks", "change_task"],
 	mail: ["find_gmail_messages", "draft_gmail_reply"],
 	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
@@ -49,7 +53,8 @@ export function isToolGroup(value: string): value is ToolGroup {
  * Returns the tools of the given groups.
  *
  * @param groups The groups turned off, as `disabledGroupsFor` returns them.
- * @returns Every tool of those groups, for the conversation to leave out of the request and the help.
+ * @returns Every tool of those groups, for the conversation to leave out of the request and the help (`reminder`
+ *   aside, which it narrows instead; see {@link TOOL_GROUPS}).
  */
 export function toolsOf(
 	groups: ReadonlySet<ToolGroup>,

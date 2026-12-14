@@ -81,7 +81,7 @@ describe("ThreadSession.receiveNotice", () => {
 		).rejects.toThrow("chat is down");
 	});
 
-	it("set_reminder のリマインダー（notice）は最初から受け取り、メンションつきでスレッドに知らせる", async () => {
+	it("reminder の set のリマインダー（notice）は最初から受け取り、メンションつきでスレッドに知らせる", async () => {
 		const run = threadDatabase();
 		const store = new NoticeStore(run, () => 1_000);
 		const notice = store.create({

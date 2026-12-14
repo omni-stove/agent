@@ -22,9 +22,7 @@ describe("toolsOf", () => {
 				"find_meeting_slots",
 				"list_calendar_events",
 				"change_calendar_event",
-				"set_reminder",
-				"list_reminders",
-				"cancel_reminder",
+				"reminder",
 			]),
 		);
 	});

@@ -269,7 +269,7 @@ export interface ThreadSessionDeps {
 	threadId: string;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`); the
-	 * conversation's `pause_request_reminders` uses it for the end of a postponement.
+	 * conversation's `reminder` uses it for the end of a postponement by `pause_request`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**

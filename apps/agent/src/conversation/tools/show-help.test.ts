@@ -26,7 +26,6 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"read_tree",
 	"list_pull_requests",
 	"proposal",
-	"pause_request_reminders",
 ];
 
 const full: HelpScope = {
@@ -142,10 +141,33 @@ describe("show_help", () => {
 		);
 		expect(unreadable).not.toContain("このスレッドの投稿を読んで");
 		const noReminders = helpText(
-			{ ...full, hidden: new Set(["set_reminder", "list_reminders"]) },
+			{ ...full, hidden: new Set(["reminder"]) },
 			"ja",
 		);
-		expect(noReminders).toContain("リマインダーの設定・一覧・取り消し");
+		expect(noReminders).not.toContain("リマインダーの設定・一覧・取り消し");
+	});
+
+	it("依頼のリマインドを止める・延ばす行は reminder が隠れていても開発の節に出し、GitHub の連携が要る印を付ける", () => {
+		const line =
+			"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）";
+		const devOf = (scope: HelpScope) => {
+			const lines = helpText(scope, "ja").split("\n");
+			const start = lines.findIndex((each) => each.startsWith("**開発の依頼"));
+			const end = lines.indexOf("", start);
+			return lines.slice(start + 1, end);
+		};
+		expect(devOf({ ...full, hidden: new Set(["reminder"]) }).at(-1)).toBe(
+			`- ${line}`,
+		);
+		expect(devOf(full)).toContain(`- ${line}`);
+		const withUnmarked = {
+			...full,
+			needsGitHub: new Set<ConversationToolName>(["propose_plan"]),
+		};
+		expect(devOf(withUnmarked)).toContain(`- ${line}（${NEEDS_GITHUB}）`);
+		expect(helpText(full, "en")).toContain(
+			'- Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
+		);
 	});
 
 	it("予定の確認・Meet と議事録・担当へのリマインダー・Gmail の返信の下書きの行を出し、止めたものの行は外す", () => {
@@ -193,15 +215,15 @@ describe("show_help", () => {
 	});
 
 	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
-		const reminders = (needsGitHub: ConversationToolName[]) =>
+		const changes = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.includes("リマインダーの設定・一覧・取り消し"));
-		expect(reminders(["set_reminder", "list_reminders"])).not.toContain(
+				.find((line) => line.includes("頼んだことを直す・やり直す"));
+		expect(changes(["change_request", "cancel_request"])).not.toContain(
 			NEEDS_GITHUB,
 		);
 		expect(
-			reminders(["set_reminder", "list_reminders", "cancel_reminder"]),
+			changes(["change_request", "cancel_request", "hand_over_request"]),
 		).toContain(NEEDS_GITHUB);
 	});
 

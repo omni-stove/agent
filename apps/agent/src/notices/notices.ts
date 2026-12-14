@@ -24,7 +24,7 @@ export function noticePayload(id: number): NoticePayload {
 }
 
 /**
- * Builds the handler of the reminders users asked for (`set_reminder`), for
+ * Builds the handler of the reminders users asked for (`reminder`'s `set`), for
  * `ThreadSession.handleNotices(NOTICE_KIND, handleNotice(deps))`.
  *
  * When a reminder's schedule wakes up, the handler reads it from `notices` and posts the mentions of its recipients
@@ -38,7 +38,7 @@ export function noticePayload(id: number): NoticePayload {
  * the first business day one of them is back. Recipients without a link are left out of the judgement, so a
  * reminder none of whose recipients has one is sent as usual, as is one whose calendars cannot all be read.
  *
- * A morning agenda (`content` `agenda`, set with `set_reminder`'s `agenda`) posts, instead of a text, the agenda of the
+ * A morning agenda (`content` `agenda`, set with `reminder`'s `set` and `agenda`) posts, instead of a text, the agenda of the
  * day it is sent on (JST) read from the calendar of who set it (`agendaMarkdown`), mentioning them; it is never
  * postponed for absence. On a Japanese day off (`isJapaneseDayOff`) it posts nothing, and each send is scheduled at
  * the next time its rule gives that is not a day off.

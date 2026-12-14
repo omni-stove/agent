@@ -9,7 +9,6 @@ import {
 	withinBusinessHours,
 } from "../../reminders/schedule";
 import type {
-	ConversationTool,
 	ReminderPause,
 	RequestRecord,
 	ToolContext,
@@ -18,22 +17,9 @@ import type {
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
 import { type RequestName, requestWords } from "./request-messages";
-import {
-	ISSUE_NUMBER_PROPERTY,
-	requestName,
-	requestToActOn,
-} from "./thread-request";
+import { requestName, requestToActOn } from "./thread-request";
 
-/** The input of `pause_request_reminders`, as the model sends it. */
-export interface PauseRemindersInput {
-	/** `pause` stops (with `until`: postpones) the reminders; `resume` lifts the pause. */
-	action: "pause" | "resume";
-	/** The end of a postponement: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, JST unless an offset is given. */
-	until?: string;
-	issue_number?: number;
-}
-
-/** What `pause_request_reminders` returns to the model. */
+/** What the `reminder` tool's `pause_request` and `resume_request` return to the model. */
 export interface PauseRemindersOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -52,69 +38,25 @@ export interface PauseRemindersOutput {
 	until: string | null;
 }
 
-/**
- * Builds the conversation tool `pause_request_reminders`, with which a registered user stops a request's reminders
- * (「止めて」), postpones them to a date (「来週まで」), or lifts the pause.
- *
- * A postponement ends at the given time moved into business hours (`withinBusinessHours`). The reminders that
- * fall in the pause are not sent, and one reminder covering every card still waiting is scheduled through
- * `schedule` for its end (`postponedReminder`); the planned reminders after it are sent as usual, still up to
- * `MAX_REMINDERS` per card. A new pause replaces the previous one, whose scheduled reminder then sends nothing.
- *
- * @param deps `store` is the thread's SQLite, and `schedule` schedules a reminder on the thread Agent (its
- *   `this.schedule(at, "sendReminder", target)`).
- */
-export function pauseRemindersTool(
-	deps: RequestRemindersDeps,
-): ConversationTool<PauseRemindersInput, PauseRemindersOutput> {
-	return {
-		name: "pause_request_reminders",
-		description: [
-			"Stop, postpone or restart the agent's own reminders about a request's unanswered questions and decisions.",
-			"Use action `pause` without `until` to stop them, `pause` with `until` to hold them until that date, and",
-			"`resume` to restart them. Not for reminders set with set_reminder: those go to cancel_reminder.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				action: { type: "string", enum: ["pause", "resume"] },
-				until: {
-					type: "string",
-					description: "YYYY-MM-DD or YYYY-MM-DDTHH:MM in JST.",
-				},
-				issue_number: ISSUE_NUMBER_PROPERTY,
-			},
-			required: ["action"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			switch (input.action) {
-				case "pause":
-					return pauseRequestReminders(deps, input, context);
-				case "resume":
-					return resumeRequestReminders(deps, input, context);
-				default:
-					throw new ToolError(
-						requestWords(context.locale).unknownReminderAction,
-					);
-			}
-		},
-	};
-}
-
-/** What {@link pauseRequestReminders} and {@link resumeRequestReminders} need; see {@link pauseRemindersTool}. */
+/** What {@link pauseRequestReminders} and {@link resumeRequestReminders} need. */
 export interface RequestRemindersDeps {
+	/** The thread's SQLite. */
 	store: ThreadStore;
 	users: UserRegistry;
+	/** Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`). */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
 
 /**
- * Stops a request's reminders, or with `until` postpones them, as described at {@link pauseRemindersTool}. Only a
- * registered user may. The `pause` action of `pause_request_reminders` and the `pause_request` operation of the
- * `reminder` tool run it.
+ * Stops a request's reminders (「止めて」), or with `until` postpones them to a date (「来週まで」). Only a registered
+ * user may. The `pause_request` operation of the `reminder` tool runs it.
+ *
+ * A postponement ends at the given time moved into business hours (`withinBusinessHours`). The reminders that
+ * fall in the pause are not sent, and one reminder covering every card still waiting is scheduled through
+ * `deps.schedule` for its end (`postponedReminder`); the planned reminders after it are sent as usual, still up to
+ * `MAX_REMINDERS` per card. A new pause replaces the previous one, whose scheduled reminder then sends nothing.
  *
  * @param input `until` (left out or blank to stop them) and the request's `issue_number`, as the model gave them.
  * @returns The line to post, and the state the reminders are left in.
@@ -165,8 +107,8 @@ export async function pauseRequestReminders(
 }
 
 /**
- * Lifts the pause of a request's reminders, as described at {@link pauseRemindersTool}. Only a registered user may.
- * The `resume` action of `pause_request_reminders` and the `resume_request` operation of the `reminder` tool run it.
+ * Lifts the pause of a request's reminders set by {@link pauseRequestReminders}, so that the next planned reminders
+ * are sent. Only a registered user may. The `resume_request` operation of the `reminder` tool runs it.
  *
  * @param input The request's `issue_number`, as the model gave it.
  * @returns The line to post, with the state `resumed`.
