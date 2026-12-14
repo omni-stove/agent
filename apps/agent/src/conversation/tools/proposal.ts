@@ -382,8 +382,8 @@ async function reject(
 		}
 		throw error;
 	}
-	// The pull request is out, so the rejection stands even if the comment fails; retrying would hit the existing
-	// branch. A person is asked to comment instead.
+	// The pull request is out, so the rejection stands even if the comment fails; retrying would hit the pull request
+	// already open. A person is asked to comment instead.
 	try {
 		await deps.github.commentOnIssue({
 			repo,

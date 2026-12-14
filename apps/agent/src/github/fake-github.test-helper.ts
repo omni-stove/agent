@@ -141,7 +141,8 @@ export const API_URL = "https://github.test";
  * `NOT_FOUND` error.
  *
  * `repos` (keyed `owner/name`, each built with {@link fakeRepo}) answers `GET` of the repo, `GET` and `PUT` of
- * `…/contents/{path}` (read on the default branch; written on the body's `branch`, refusing a missing or stale
+ * `…/contents/{path}` (read on the `ref` branch or else the default one, 404 for a `ref` that is no branch; written
+ * on the body's `branch`, refusing a missing or stale
  * `sha` with 422 or 409), `GET …/git/blobs/{sha}`, `GET …/git/ref/heads/{branch}`, `POST …/git/refs` (422 for
  * a branch that exists or a SHA that is no branch's head), `POST …/pulls` (422 for a missing branch or a head
  * with no new commits) and `POST …/actions/workflows/{file}/dispatches` (404 for a file not in `workflows`).
@@ -397,10 +398,17 @@ function repoAnswer(request: {
 			body: { full_name: name, default_branch: repo.defaultBranch },
 		};
 	}
-	const contents = /^\/contents\/([^?]+)$/.exec(rest);
+	const contents = /^\/contents\/([^?]+)(?:\?ref=([^&]+))?$/.exec(rest);
 	if (contents !== null && method === "GET") {
 		const path = decodePath(contents[1]);
-		const file = defaultBranch.files.get(path);
+		const readBranch =
+			contents[2] === undefined
+				? defaultBranch
+				: repo.branches.get(decodeURIComponent(contents[2]));
+		if (readBranch === undefined) {
+			return notFound;
+		}
+		const file = readBranch.files.get(path);
 		if (file !== undefined) {
 			return {
 				status: 200,
@@ -413,7 +421,7 @@ function repoAnswer(request: {
 				},
 			};
 		}
-		const inside = [...defaultBranch.files.keys()].filter((key) =>
+		const inside = [...readBranch.files.keys()].filter((key) =>
 			key.startsWith(`${path}/`),
 		);
 		return inside.length === 0

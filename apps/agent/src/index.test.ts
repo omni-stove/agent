@@ -526,7 +526,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {
@@ -2664,7 +2666,9 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {},

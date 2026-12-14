@@ -21,8 +21,11 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-/** Where LLM tokens were spent, as `llm_usage.source` stores it. */
+/** Where the LLM tokens of a request were spent, as `llm_usage.source` stores it. */
 export type UsageSource = "conversation" | "planner" | "issue-worker";
+
+/** Every `llm_usage.source`: those of the requests, and `proposer`, whose runs belong to no request. */
+export type RecordedSource = UsageSource | "proposer";
 
 const SOURCES: readonly UsageSource[] = [
 	"conversation",
@@ -30,9 +33,11 @@ const SOURCES: readonly UsageSource[] = [
 	"issue-worker",
 ];
 
+const RECORDED_SOURCES: readonly RecordedSource[] = [...SOURCES, "proposer"];
+
 /** A row of `llm_usage`, as {@link metricsQueries}' `usage` selects it. */
 export interface UsageRow {
-	source: UsageSource;
+	source: RecordedSource;
 	thread_id: string | null;
 	repo: string | null;
 	issue_number: number | null;
@@ -137,6 +142,11 @@ export interface MetricsSummary {
 	unpricedRecords: number;
 	/** Conversation turns in the period that belong to no request (e.g. registering a user). */
 	outsideRequests: { threads: number; costUsd: number };
+	/**
+	 * The proposer's runs in the period, which belong to no request: their `llm_usage` rows, the sum of their known
+	 * costs, and how many of the rows have no cost because their model's price was not known.
+	 */
+	proposer: { records: number; costUsd: number; unpricedRecords: number };
 }
 
 /** What `make metrics` reports, and prints as is with `--json`. */
@@ -179,7 +189,7 @@ interface Entry {
 	threadId: string | null;
 	repo: string | null;
 	parent: number | null;
-	usage?: UsageRow;
+	usage?: RequestUsageRow;
 	event?: EventRow;
 }
 
@@ -195,7 +205,8 @@ const issueKey = (repo: string, issue: number) =>
  * recorded after their request completed or was cancelled; those up to a cancellation
  * without an issue make a request of their own, and conversation turns after the thread's last request belong to
  * no request. Only requests whose first record falls in `period` are reported; a request's records from before the
- * period still count toward it.
+ * period still count toward it. The proposer's runs belong to no request; those in `period` are summed apart, in
+ * the summary's `proposer`.
  *
  * @param rows Records made before `period.until` ({@link metricsQueries}).
  */
@@ -203,6 +214,18 @@ export function aggregateMetrics(
 	rows: MetricsRows,
 	period: Period,
 ): { requests: RequestMetrics[]; summary: MetricsSummary } {
+	const requestUsage: RequestUsageRow[] = [];
+	const proposerUsage: UsageRow[] = [];
+	for (const usage of rows.usage) {
+		if (isRequestUsage(usage)) {
+			requestUsage.push(usage);
+		} else if (
+			usage.recorded_at >= period.since &&
+			usage.recorded_at < period.until
+		) {
+			proposerUsage.push(usage);
+		}
+	}
 	const parentOf = new Map<string, number>();
 	const threadOf = new Map<string, string>();
 	// `issue_links` rows are deleted by a replan, so the events that name a child issue keep the mapping.
@@ -229,7 +252,7 @@ export function aggregateMetrics(
 	for (const thread of rows.threads) {
 		threadOf.set(issueKey(thread.repo, thread.issue_number), thread.thread_id);
 	}
-	for (const row of [...rows.events, ...rows.usage]) {
+	for (const row of [...rows.events, ...requestUsage]) {
 		if (
 			row.thread_id !== null &&
 			row.repo !== null &&
@@ -259,7 +282,7 @@ export function aggregateMetrics(
 	}
 
 	const entries: Entry[] = [];
-	for (const usage of rows.usage) {
+	for (const usage of requestUsage) {
 		let parent = usage.issue_number;
 		if (
 			usage.source === "conversation" &&
@@ -391,11 +414,30 @@ export function aggregateMetrics(
 	);
 	return {
 		requests,
-		summary: summarize(requests, {
-			threads: new Set(outsideInPeriod.map((entry) => entry.threadId)).size,
-			costUsd: sum(outsideInPeriod.map((entry) => entry.usage?.cost_usd ?? 0)),
-		}),
+		summary: summarize(
+			requests,
+			{
+				threads: new Set(outsideInPeriod.map((entry) => entry.threadId)).size,
+				costUsd: sum(
+					outsideInPeriod.map((entry) => entry.usage?.cost_usd ?? 0),
+				),
+			},
+			{
+				records: proposerUsage.length,
+				costUsd: sum(proposerUsage.map((usage) => usage.cost_usd ?? 0)),
+				unpricedRecords: proposerUsage.filter(
+					(usage) => usage.cost_usd === null,
+				).length,
+			},
+		),
 	};
+}
+
+/** A row of `llm_usage` spent on a request. */
+type RequestUsageRow = UsageRow & { source: UsageSource };
+
+function isRequestUsage(usage: UsageRow): usage is RequestUsageRow {
+	return usage.source !== "proposer";
 }
 
 function summarizeRequest(
@@ -459,6 +501,7 @@ function summarizeRequest(
 function summarize(
 	requests: readonly RequestMetrics[],
 	outsideRequests: MetricsSummary["outsideRequests"],
+	proposer: MetricsSummary["proposer"],
 ): MetricsSummary {
 	const stat = (values: readonly number[]): Stat => ({
 		total: sum(values),
@@ -502,6 +545,7 @@ function summarize(
 		durationMs: stat(durations),
 		unpricedRecords: sum(requests.map((request) => request.unpricedRecords)),
 		outsideRequests,
+		proposer,
 	};
 }
 
@@ -577,6 +621,7 @@ export function formatMetrics(
 		`- replan 率: ${percent(summary.replanRate)}（replan した依頼の割合）`,
 		`- retry 率: ${percent(summary.retryRate)}（worker を retry した依頼の割合）`,
 		`- 依頼に紐づかない会話: ${summary.outsideRequests.threads} スレッド、${dollars(summary.outsideRequests.costUsd)}`,
+		`- 依頼に紐づかない改善提案（proposer）: ${summary.proposer.records} 件、${costCell(summary.proposer.costUsd, summary.proposer.unpricedRecords)}`,
 	];
 	if (summary.unpricedRecords > 0) {
 		notes.push(
@@ -858,13 +903,13 @@ export function checkRows(
 	return {
 		usage: raw.usage.map((row) => {
 			const source = text(row, "source", false) as string;
-			if (!(SOURCES as readonly string[]).includes(source)) {
+			if (!(RECORDED_SOURCES as readonly string[]).includes(source)) {
 				throw new Error(
 					`知らない source の行があります: ${JSON.stringify(row)}`,
 				);
 			}
 			return {
-				source: source as UsageSource,
+				source: source as RecordedSource,
 				thread_id: text(row, "thread_id", true),
 				repo: text(row, "repo", true),
 				issue_number: number(row, "issue_number", true),
