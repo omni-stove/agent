@@ -9,8 +9,10 @@ import type { ChatUser, Platform, ToolContext } from "../../types";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
-// The post carries the text, the mentions and the line of who asked, and Discord takes at most 2000 characters.
+// The post carries the text, the mentions and the line of who asked, and Discord takes at most 2000 characters,
+// so the assembled post is checked as well as the text.
 export const MAX_RELAY_TEXT_LENGTH = 1500;
+export const MAX_RELAY_POST_LENGTH = 2000;
 export const MAX_RELAY_RECIPIENTS = 20;
 
 // Slack writes a channel's mention as `<#C1|name>` or `<#C1>`, Discord as `<#1>`.
@@ -101,15 +103,20 @@ export async function sendRelay(
 	const source =
 		platformOfThread(context.threadId)?.parseThreadId(context.threadId)?.url ??
 		null;
-	const threadId = await deps.post(
-		channel,
-		words.post(
-			recipients.length === 0 ? null : recipients.map(mention).join(" "),
-			text,
-			mention(user),
-			source,
-		),
+	const post = words.post(
+		recipients.length === 0 ? null : recipients.map(mention).join(" "),
+		text,
+		mention(user),
+		source,
 	);
+	if (post.length > MAX_RELAY_POST_LENGTH) {
+		throw new ToolError(
+			words.textTooLong(
+				Math.max(0, text.length - (post.length - MAX_RELAY_POST_LENGTH)),
+			),
+		);
+	}
+	const threadId = await deps.post(channel, post);
 	try {
 		await deps.store.record({
 			channel,
