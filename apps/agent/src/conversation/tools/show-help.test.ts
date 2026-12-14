@@ -159,7 +159,12 @@ describe("show_help", () => {
 		expect(devOf({ ...full, hidden: new Set(["reminder"]) }).at(-1)).toBe(
 			`- ${line}`,
 		);
-		expect(devOf(full)).toContain(`- ${line}（${NEEDS_GITHUB}）`);
+		expect(devOf(full)).toContain(`- ${line}`);
+		const withUnmarked = {
+			...full,
+			needsGitHub: new Set<ConversationToolName>(["propose_plan"]),
+		};
+		expect(devOf(withUnmarked)).toContain(`- ${line}（${NEEDS_GITHUB}）`);
 		expect(helpText(full, "en")).toContain(
 			'- Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 		);
