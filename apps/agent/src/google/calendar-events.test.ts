@@ -4,8 +4,8 @@ import type { ChatUser, Env } from "../types";
 import {
 	CALENDAR_EVENTS_SCOPE,
 	type CalendarEventPatch,
-	type EventResponse,
 	calendarEventIdFor,
+	type EventResponse,
 	GOOGLE_PRIMARY_EVENTS_URL,
 	GoogleCalendarEventChangedError,
 	GoogleCalendarEventNotFoundError,

@@ -204,8 +204,7 @@ function setup(
 				_eventId: string,
 				_calendarId?: string,
 				_options?: { ifMatch?: string },
-			) =>
-				answer(options.deleted === undefined ? true : options.deleted),
+			) => answer(options.deleted === undefined ? true : options.deleted),
 		),
 		respondToEvent: vi.fn(
 			async (
