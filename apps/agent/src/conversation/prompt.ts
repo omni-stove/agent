@@ -3,6 +3,7 @@ import type { BookingRecord } from "../bookings/store";
 import type { ThreadImage } from "../images/thread-images";
 import type { Notice } from "../notices/store";
 import type { ProposalRecord } from "../proposals/store";
+import type { ReleaseDemoRecord } from "../release-demos/store";
 import type {
 	ChatUser,
 	DecisionRecord,
@@ -32,6 +33,7 @@ Which tool:
 - Changing or redoing what is already asked goes to change_request, also in a thread without a request: the plan is wrong, the planner failed, the user changes the request or corrects an answer no longer in open_questions, a correction to a filed issue, running its worker again, or a change to an open pull request (review feedback, a fix to what it built, resolving what holds it up). Give it the issue or pull request the posts name by link or number, or null for this thread's request; find a number the posts only describe in <history> or with read_tree or list_pull_requests.
 - Dropping this thread's request goes to cancel_request, and a booking to cancel_booking, only when the user who made it asks.
 - Adopting, rejecting or listing the repository's improvement proposals goes to proposal. When <thread_state> has a proposal with status "rejecting", a post that gives why goes to proposal with operation reject for its issue; compare the reason with the non-goals in <design_decisions>, or with what operation list returns when it is not given.
+- Making, listing, publishing, remaking or discarding the repository's release demo videos goes to release_demo. When <thread_state> has a release_demo with status "remaking", a post that says what to change goes to release_demo with operation remake and those words as instructions.
 - Progress of the repository as a whole or of its pull requests goes to list_pull_requests, even in a thread with a request. Other progress goes to read_tree when it is available now, otherwise to list_pull_requests; never answer it from <thread_state> alone.
 - Links and files given as material for a request, or a material to read again, go to propose_plan or fetch_reference.
 - A summary or the minutes of this thread, or of the meeting in a Teams meeting chat ("要約して", "この会議の議事録にして"), go to read_this_thread first, and the answer comes from what it returns: a summary, what was decided, and the to-dos with who does them. When the user also asks to write it out to a page or file, pass that answer to create_notion_page or the create_google_* tool of the kind they name, in a later response.
@@ -94,7 +96,8 @@ export interface DesignDecisionsView {
  *   agenda (`kind` `daily_agenda`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
  *   a turn where `reminder` has no `set`, `list` or `cancel`.
  *   `proposal` is the proposal whose card's thread the turn is in, shown as `proposal` with its issue's number,
- *   link and status; left out when omitted or `null`. `designDecisions` is the bound repo's design decisions,
+ *   link and status; left out when omitted or `null`. `releaseDemo` is the demo draft whose card's thread the turn is
+ *   in, shown as `release_demo` with its id, version, status and video; left out when omitted or `null`. `designDecisions` is the bound repo's design decisions,
  *   shown as `<design_decisions>` after the thread's state; left out when omitted or `null`.
  *   `history` is the thread's earlier posts and replies, oldest first, shown as `<history>` when not empty.
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
@@ -114,6 +117,7 @@ export function turnMessage(input: {
 	bookings?: readonly BookingRecord[];
 	reminders?: readonly Notice[];
 	proposal?: ProposalRecord | null;
+	releaseDemo?: ReleaseDemoRecord | null;
 	designDecisions?: DesignDecisionsView | null;
 	history?: readonly HistoryEntry[];
 	files?: readonly ThreadFile[];
@@ -160,6 +164,9 @@ export function turnMessage(input: {
 		...(input.proposal === undefined || input.proposal === null
 			? {}
 			: { proposal: proposalState(input.proposal) }),
+		...(input.releaseDemo === undefined || input.releaseDemo === null
+			? {}
+			: { release_demo: releaseDemoState(input.releaseDemo) }),
 	};
 	const decisions =
 		input.designDecisions === undefined || input.designDecisions === null
@@ -308,6 +315,15 @@ function proposalState(proposal: ProposalRecord) {
 		issue: proposal.issueNumber,
 		url: `https://github.com/${proposal.repo}/issues/${proposal.issueNumber}`,
 		status: proposal.status,
+	};
+}
+
+function releaseDemoState(demo: ReleaseDemoRecord) {
+	return {
+		draft_id: demo.draftId,
+		version: demo.version,
+		status: demo.status,
+		video: demo.publishedUrls?.video ?? demo.urls.video,
 	};
 }
 

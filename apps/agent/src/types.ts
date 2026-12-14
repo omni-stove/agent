@@ -1387,8 +1387,15 @@ export interface StalledPullRequestNotice {
 	runUrl: string;
 }
 
-/** Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, or a proposer run. */
-export type UsageSource = "conversation" | RunWorkflow | "proposer";
+/**
+ * Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, a proposer run, or a
+ * release-demo run.
+ */
+export type UsageSource =
+	| "conversation"
+	| RunWorkflow
+	| "proposer"
+	| "release-demo";
 
 /** The tokens spent on one model, as the Messages API's `usage` counts them. */
 export interface ModelTokens {
@@ -1450,8 +1457,26 @@ export interface ProposerUsage extends LlmUsageBase {
 	runAttempt?: number;
 }
 
+/**
+ * The tokens of a release-demo run on `repo` (release-demo.yml, started by a release or by the agent), whose agent
+ * writes the demo's script from a range of commits and belongs to no thread.
+ */
+export interface ReleaseDemoUsage extends LlmUsageBase {
+	source: "release-demo";
+	threadId: null;
+	repo: RepoName;
+	issueNumber: null;
+	/** GitHub Actions' run ID. */
+	runId: string;
+	runAttempt?: number;
+}
+
 /** The tokens of one LLM call or one workflow run, as recorded by {@link UsageLedger}. */
-export type LlmUsage = ConversationUsage | WorkflowUsage | ProposerUsage;
+export type LlmUsage =
+	| ConversationUsage
+	| WorkflowUsage
+	| ProposerUsage
+	| ReleaseDemoUsage;
 
 /**
  * Appends LLM usage to D1's `llm_usage`.
@@ -1591,4 +1616,13 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 * {@link ToolBlocksOutput}. A thrown error is returned to the model as an error result.
 	 */
 	run(input: Input, context: ToolContext): Promise<Output>;
+	/**
+	 * Returns the texts of `output` (a successful run's, without `ephemeral` and `posts`) that the tool took from
+	 * outside the model, such as the URLs of a search's results; `read_web_page` may read the URLs in them.
+	 *
+	 * Omit it when no part of the output is both taken from outside and safe to follow, e.g. when the output
+	 * repeats the model's input or holds what the model wrote earlier: the output of a tool without it is never a
+	 * source of `read_web_page`.
+	 */
+	pageSources?(output: Output): string[];
 }

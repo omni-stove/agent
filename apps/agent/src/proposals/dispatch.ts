@@ -1,6 +1,5 @@
-import type { ChatChannel } from "../channels/resolver";
 import type { ToolGroup } from "../conversation/tool-groups";
-import { disabledGroupsFor, type SettingsStore } from "../settings/store";
+import { channelsWithGroupOn, type SettingsStore } from "../settings/store";
 import type { ChannelBinding, GitHubOperations, RepoName } from "../types";
 import { MAX_UNANSWERED_PROPOSALS, type ProposalStore } from "./store";
 
@@ -88,30 +87,11 @@ export async function dispatchProposers(deps: {
  *
  * @throws If the settings cannot be read.
  */
-export async function channelsTakingProposals(
+export function channelsTakingProposals(
 	settings: Pick<SettingsStore, "disabledTools" | "channelDisabledTools">,
 	bindings: readonly ChannelBinding[],
 ): Promise<ChannelBinding[]> {
-	if (bindings.length === 0) {
-		return [];
-	}
-	const deployment = await settings.disabledTools();
-	const taking: ChannelBinding[] = [];
-	for (const binding of bindings) {
-		const channel: ChatChannel = {
-			platform: binding.platform,
-			channelId: binding.channelId,
-		};
-		const off = disabledGroupsFor(
-			deployment,
-			await settings.channelDisabledTools(channel),
-			binding.platform,
-		);
-		if (!off.has(PROPOSALS_GROUP)) {
-			taking.push(binding);
-		}
-	}
-	return taking;
+	return channelsWithGroupOn(settings, bindings, PROPOSALS_GROUP);
 }
 
 async function proposalsOnInAny(

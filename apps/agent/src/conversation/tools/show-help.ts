@@ -48,6 +48,7 @@ export const HELP_ENTRIES = {
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
 	proposal: { section: "dev" },
+	release_demo: { section: "dev" },
 	create_notion_page: { section: "documents" },
 	create_google_doc: { section: "documents" },
 	create_google_sheet: { sameLineAs: "create_google_doc" },

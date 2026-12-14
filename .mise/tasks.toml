@@ -64,6 +64,13 @@ run = [
   "pnpm exec biome format --write apps/agent/src/proposals/types.ts",
 ]
 
+[release-demos-types]
+description = "Generate the release-demo types from the schemas copied from omni-stove/.github"
+run = [
+  "pnpm --filter @agent/agent release-demos-types",
+  "pnpm exec biome format --write apps/agent/src/release-demos/types.ts",
+]
+
 [result-types]
 description = "Generate the workflow result types from the schemas copied from omni-stove/.github"
 run = [
