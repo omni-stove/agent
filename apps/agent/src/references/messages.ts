@@ -18,8 +18,8 @@ function detail(status: number, reason: string | undefined): string {
 
 /**
  * The words of the materials readers (`references/*`): the reasons a material cannot be read, which
- * `ReferenceReadError` carries to the thread, the names of the sources, and the titles and Markdown of the
- * snapshots the planner reads.
+ * `ReferenceReadError` carries to the thread, the names of the sources, the titles and Markdown of the
+ * snapshots the planner reads, and the notes on a material read for the conversation model (`readable`).
  *
  * @example
  *   referenceWords(locale).notUrl(url);
@@ -39,6 +39,20 @@ export const referenceWords = dictionary({
 		noAnswer: (service: string, status: number) =>
 			`${service} の API が応答しませんでした（${status}）。しばらくしてからやり直してください`,
 		untitled: "無題",
+		readable: {
+			truncated: (max: number) =>
+				`長いため先頭の ${max} 文字だけを読みました。続きは読んでいません`,
+			truncatedBySource:
+				"資料が大きいため、読めたのは途中までです。続きは読んでいません",
+			unsupportedType: (contentType: string) =>
+				`この種類のファイル（${contentType}）は中身を読めません。読めるのは PDF・画像・テキストのファイルと、Google ドキュメント・スプレッドシート・スライドです`,
+			imageTooLarge:
+				"画像が 5MB を超えるため読めません。もっと小さい画像やフレームのリンクを渡してください",
+			imageTooWide:
+				"画像の縦か横が 8000 ピクセルを超えるため読めません。もっと小さいフレームのリンクを渡してください",
+			fileNeedsRequest:
+				"添付ファイルは、計画中か回答待ちの依頼の判断材料に足すときだけ受け取れます。読む資料はリンクで渡してください",
+		},
 		slack: {
 			sourceName: "Slack のスレッド",
 			reasons: {
@@ -165,6 +179,20 @@ export const referenceWords = dictionary({
 		noAnswer: (service: string, status: number) =>
 			`The ${service} API didn't respond (${status}). Try again in a while`,
 		untitled: "Untitled",
+		readable: {
+			truncated: (max: number) =>
+				`It was long, so only its first ${max} characters were read. The rest was not read`,
+			truncatedBySource:
+				"The material was large, so only part of it could be read. The rest was not read",
+			unsupportedType: (contentType: string) =>
+				`The content of this kind of file (${contentType}) can't be read. PDFs, images, text files and Google Docs, Sheets and Slides can be read`,
+			imageTooLarge:
+				"The image is over 5MB, so it can't be read. Pass the link to a smaller image or frame",
+			imageTooWide:
+				"The image is over 8000 pixels wide or tall, so it can't be read. Pass the link to a smaller frame",
+			fileNeedsRequest:
+				"Attached files are taken only to add to the materials of a request being planned or waiting for answers. Pass the material to read as a link",
+		},
 		slack: {
 			sourceName: "Slack threads",
 			reasons: {
