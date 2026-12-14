@@ -11,11 +11,13 @@ import {
 import type {
 	ConversationTool,
 	ReminderPause,
+	RequestRecord,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
-import { requestWords } from "./request-messages";
+import { type RequestName, requestWords } from "./request-messages";
 import {
 	ISSUE_NUMBER_PROPERTY,
 	requestName,
@@ -62,13 +64,9 @@ export interface PauseRemindersOutput {
  * @param deps `store` is the thread's SQLite, and `schedule` schedules a reminder on the thread Agent (its
  *   `this.schedule(at, "sendReminder", target)`).
  */
-export function pauseRemindersTool(deps: {
-	store: ThreadStore;
-	users: UserRegistry;
-	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
-	now?: () => number;
-}): ConversationTool<PauseRemindersInput, PauseRemindersOutput> {
-	const now = deps.now ?? Date.now;
+export function pauseRemindersTool(
+	deps: RequestRemindersDeps,
+): ConversationTool<PauseRemindersInput, PauseRemindersOutput> {
 	return {
 		name: "pause_request_reminders",
 		description: [
@@ -90,66 +88,125 @@ export function pauseRemindersTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const actor = await checkRegistered(
-				deps.users,
-				context.user,
-				context.locale,
-			);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason, { final: true });
+			switch (input.action) {
+				case "pause":
+					return pauseRequestReminders(deps, input, context);
+				case "resume":
+					return resumeRequestReminders(deps, input, context);
+				default:
+					throw new ToolError(
+						requestWords(context.locale).unknownReminderAction,
+					);
 			}
-			const { locale } = context;
-			const words = requestWords(locale);
-			const request = requestToActOn(deps.store, input.issue_number, locale);
-			const name = requestName(request);
-			if (input.action === "resume") {
-				if (deps.store.liftReminderPause(request.id) === null) {
-					throw new ToolError(words.remindersNotPaused(name), { final: true });
-				}
-				return {
-					reply: words.remindersResumed(name),
-					state: "resumed",
-					request: name,
-					until: null,
-				};
-			}
-			if (input.action !== "pause") {
-				throw new ToolError(words.unknownReminderAction);
-			}
-			const text: unknown = input.until;
-			if (
-				text === undefined ||
-				text === null ||
-				(typeof text === "string" && text.trim() === "")
-			) {
-				paused(deps.store.pauseReminders(request.id, null), request.id);
-				return {
-					reply: words.remindersStopped(name),
-					state: "stopped",
-					request: name,
-					until: null,
-				};
-			}
-			const given = typeof text === "string" ? parseJstTime(text) : null;
-			if (given === null) {
-				throw new ToolError(words.unreadableUntil(JSON.stringify(text)));
-			}
-			const until = withinBusinessHours(given);
-			if (until <= now()) {
-				throw new ToolError(words.untilPassed(jstLabel(given, locale)));
-			}
-			const reminder = postponedReminder(request.id, until);
-			await deps.schedule(reminder.at, reminder.target);
-			paused(deps.store.pauseReminders(request.id, until), request.id);
-			const label = jstLabel(until, locale);
-			return {
-				reply: words.remindersPostponed(name, label),
-				state: "postponed",
-				request: name,
-				until: label,
-			};
 		},
 	};
+}
+
+/** What {@link pauseRequestReminders} and {@link resumeRequestReminders} need; see {@link pauseRemindersTool}. */
+export interface RequestRemindersDeps {
+	store: ThreadStore;
+	users: UserRegistry;
+	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+}
+
+/**
+ * Stops a request's reminders, or with `until` postpones them, as described at {@link pauseRemindersTool}. Only a
+ * registered user may. The `pause` action of `pause_request_reminders` and the `pause_request` operation of the
+ * `reminder` tool run it.
+ *
+ * @param input `until` (left out or blank to stop them) and the request's `issue_number`, as the model gave them.
+ * @returns The line to post, and the state the reminders are left in.
+ * @throws {ToolError} When `until` is unreadable or passed, or (final) the user is not registered or there is no
+ *   request to act on.
+ */
+export async function pauseRequestReminders(
+	deps: RequestRemindersDeps,
+	input: { until?: unknown; issue_number?: unknown },
+	context: Pick<ToolContext, "user" | "locale">,
+): Promise<PauseRemindersOutput> {
+	const now = deps.now ?? Date.now;
+	const { locale } = context;
+	const words = requestWords(locale);
+	const { request, name } = await requestFor(deps, input.issue_number, context);
+	const text = input.until;
+	if (
+		text === undefined ||
+		text === null ||
+		(typeof text === "string" && text.trim() === "")
+	) {
+		paused(deps.store.pauseReminders(request.id, null), request.id);
+		return {
+			reply: words.remindersStopped(name),
+			state: "stopped",
+			request: name,
+			until: null,
+		};
+	}
+	const given = typeof text === "string" ? parseJstTime(text) : null;
+	if (given === null) {
+		throw new ToolError(words.unreadableUntil(JSON.stringify(text)));
+	}
+	const until = withinBusinessHours(given);
+	if (until <= now()) {
+		throw new ToolError(words.untilPassed(jstLabel(given, locale)));
+	}
+	const reminder = postponedReminder(request.id, until);
+	await deps.schedule(reminder.at, reminder.target);
+	paused(deps.store.pauseReminders(request.id, until), request.id);
+	const label = jstLabel(until, locale);
+	return {
+		reply: words.remindersPostponed(name, label),
+		state: "postponed",
+		request: name,
+		until: label,
+	};
+}
+
+/**
+ * Lifts the pause of a request's reminders, as described at {@link pauseRemindersTool}. Only a registered user may.
+ * The `resume` action of `pause_request_reminders` and the `resume_request` operation of the `reminder` tool run it.
+ *
+ * @param input The request's `issue_number`, as the model gave it.
+ * @returns The line to post, with the state `resumed`.
+ * @throws {ToolError} When the issue number is unreadable, or (final) the user is not registered, there is no
+ *   request to act on, or its reminders are not paused.
+ */
+export async function resumeRequestReminders(
+	deps: RequestRemindersDeps,
+	input: { issue_number?: unknown },
+	context: Pick<ToolContext, "user" | "locale">,
+): Promise<PauseRemindersOutput> {
+	const words = requestWords(context.locale);
+	const { request, name } = await requestFor(deps, input.issue_number, context);
+	if (deps.store.liftReminderPause(request.id) === null) {
+		throw new ToolError(words.remindersNotPaused(name), { final: true });
+	}
+	return {
+		reply: words.remindersResumed(name),
+		state: "resumed",
+		request: name,
+		until: null,
+	};
+}
+
+/**
+ * The request whose reminders the user acts on, with its name.
+ *
+ * @throws {ToolError} When the user is not registered, or there is no such request.
+ */
+async function requestFor(
+	deps: RequestRemindersDeps,
+	issueNumber: unknown,
+	context: Pick<ToolContext, "user" | "locale">,
+): Promise<{ request: RequestRecord; name: RequestName }> {
+	const actor = await checkRegistered(deps.users, context.user, context.locale);
+	if (!actor.ok) {
+		throw new ToolError(actor.reason, { final: true });
+	}
+	const request = requestToActOn(deps.store, issueNumber, context.locale);
+	return { request, name: requestName(request) };
 }
 
 function paused(pause: ReminderPause | null, requestId: number): void {

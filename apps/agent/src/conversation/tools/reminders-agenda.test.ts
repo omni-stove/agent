@@ -8,10 +8,12 @@ import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
-import {
-	cancelReminderTool,
-	listRemindersTool,
-	setReminderTool,
+import { reminderTool } from "./reminder";
+import type {
+	CancelReminderOutput,
+	ListRemindersOutput,
+	SetReminderInput,
+	SetReminderOutput,
 } from "./reminders";
 
 /** Unix epoch milliseconds of a JST wall-clock time. */
@@ -40,19 +42,36 @@ function setup(
 		return `schedule-${scheduled.length}`;
 	});
 	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
-	const set = setReminderTool({
-		store,
-		scheduleNotice,
-		channel: input.channel === undefined ? channel : input.channel,
-		...(input.agenda === false ? {} : { agenda: { cancelNotice } }),
-		now: () => now,
+	const tool = reminderTool({
+		notices: {
+			store,
+			scheduleNotice,
+			cancelNotice,
+			channel: input.channel === undefined ? channel : input.channel,
+			admins: async () => false,
+			agenda: input.agenda !== false,
+			now: () => now,
+		},
+		requests: "依頼のリマインダーはこのテストでは使わない",
 	});
-	const list = listRemindersTool({ store });
-	const cancel = cancelReminderTool({
-		store,
-		cancelNotice,
-		admins: async () => false,
-	});
+	const set = {
+		run: async (input: SetReminderInput, context: ToolContext) =>
+			(await tool.run(
+				{ operation: "set", ...input },
+				context,
+			)) as SetReminderOutput,
+	};
+	const list = {
+		run: async (_input: Record<string, never>, context: ToolContext) =>
+			(await tool.run({ operation: "list" }, context)) as ListRemindersOutput,
+	};
+	const cancel = {
+		run: async (input: { id: number }, context: ToolContext) =>
+			(await tool.run(
+				{ operation: "cancel", id: input.id },
+				context,
+			)) as CancelReminderOutput,
+	};
 	const context = (user: ChatUser = alice, locale: Locale = "ja") =>
 		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
 	return {
@@ -60,6 +79,7 @@ function setup(
 		scheduled,
 		scheduleNotice,
 		cancelNotice,
+		tool,
 		set,
 		list,
 		cancel,
@@ -84,19 +104,23 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("set_reminder: agenda", () => {
-	it("予定を読めるときだけ agenda を入力に持ち、text を必須にしない", () => {
-		const [withAgenda] = new ToolRegistry().register(setup().set).definitions();
+describe("reminder: set の agenda", () => {
+	it("予定を読めるときだけ agenda を入力に持つ", () => {
+		const [withAgenda] = new ToolRegistry()
+			.register(setup().tool)
+			.definitions();
 		expect(withAgenda?.input_schema).toMatchObject({
 			properties: { agenda: { type: "boolean" } },
-			required: [],
+			required: ["operation"],
 		});
+		expect(withAgenda?.description).toContain("agenda: true");
 
 		const [without] = new ToolRegistry()
-			.register(setup({ agenda: false }).set)
+			.register(setup({ agenda: false }).tool)
 			.definitions();
-		expect(without?.input_schema).toMatchObject({ required: ["text"] });
+		expect(without?.input_schema).toMatchObject({ required: ["operation"] });
 		expect(without?.input_schema).not.toHaveProperty("properties.agenda");
+		expect(without?.description).not.toContain("agenda");
 	});
 
 	it("予定を読めないときの agenda は断ってそのまま伝え、何も記録しない", async () => {
@@ -241,7 +265,7 @@ describe("set_reminder: agenda", () => {
 		expect(store.active()).toMatchObject([{ recipients: [alice] }]);
 	});
 
-	it("list_reminders では朝の予定まとめとして出て、cancel_reminder で取り消せる", async () => {
+	it("list では朝の予定まとめとして出て、cancel で取り消せる", async () => {
 		const { set, list, cancel, context, store } = setup();
 		const { reminder } = await set.run({ agenda: true }, context());
 

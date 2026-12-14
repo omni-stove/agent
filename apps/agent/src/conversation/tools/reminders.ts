@@ -15,7 +15,7 @@ import type {
 } from "../../notices/store";
 import { mention } from "../../questions/card";
 import { jstLabel, parseJstTime } from "../../reminders/schedule";
-import type { ChatUser, ConversationTool } from "../../types";
+import type { ChatUser, ConversationTool, ToolContext } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
@@ -125,14 +125,9 @@ export interface CancelReminderOutput {
  * @throws {ToolError} From `run`, when the input is refused as above, is empty or unreadable, or names more than
  *   {@link MAX_RECIPIENTS} people.
  */
-export function setReminderTool(deps: {
-	store: NoticeStore;
-	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
-	channel: ChatChannel | null;
-	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
-	now?: () => number;
-}): ConversationTool<SetReminderInput, SetReminderOutput> {
-	const now = deps.now ?? Date.now;
+export function setReminderTool(
+	deps: SetReminderDeps,
+): ConversationTool<SetReminderInput, SetReminderOutput> {
 	const withAgenda = deps.agenda !== undefined;
 	return {
 		name: "set_reminder",
@@ -196,105 +191,133 @@ export function setReminderTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const { locale } = context;
-			const words = noticeWords(locale);
-			if (input.agenda === true) {
-				if (deps.agenda === undefined) {
-					throw new ToolError(words.agendaUnavailable, { final: true });
-				}
-				return setAgenda(
-					{ ...deps, cancelNotice: deps.agenda.cancelNotice, now },
-					input,
-					context,
-				);
-			}
-			const text = typeof input.text === "string" ? input.text.trim() : "";
-			if (text === "") {
-				throw new ToolError(words.emptyText);
-			}
-			if (text.length > MAX_TEXT_LENGTH) {
-				throw new ToolError(words.textTooLong(MAX_TEXT_LENGTH));
-			}
-			const destination = readDestination(input.destination, locale);
-			if (destination === "channel" && deps.channel === null) {
-				throw new ToolError(words.unboundChannel, { final: true });
-			}
-			const recipients = readRecipients(
-				context.user,
-				input.recipient_user_ids,
-				locale,
-			);
-			const at = given(input.at);
-			const cron = given(input.cron);
-			if (at === null && cron === null) {
-				throw new ToolError(words.whenMissing);
-			}
-			if (at !== null && cron !== null) {
-				throw new ToolError(words.whenTwice);
-			}
-			const current = now();
-			let nextAt: number;
-			let rule: string | null = null;
-			if (at !== null) {
-				const time = parseJstTime(at);
-				if (time === null) {
-					throw new ToolError(words.unreadableAt(JSON.stringify(at)));
-				}
-				if (time <= current) {
-					throw new ToolError(words.atPassed(jstLabel(time, locale)));
-				}
-				nextAt = time;
-			} else {
-				rule = (cron ?? "").replace(/\s+/g, " ");
-				const parsed = parseCron(rule);
-				if (parsed === null) {
-					throw new ToolError(words.unreadableRule(JSON.stringify(rule)));
-				}
-				if (firesMoreThanHourly(parsed)) {
-					throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
-				}
-				const first = nextCronTime(parsed, current);
-				if (first === null) {
-					throw new ToolError(words.neverDue(JSON.stringify(rule)));
-				}
-				nextAt = first;
-			}
-			const notice = deps.store.create({
-				createdBy: context.user,
-				recipients,
-				text,
-				destination,
-				onceAt: rule === null ? nextAt : null,
-				rule,
-				nextAt,
-			});
-			let scheduleId: string;
-			try {
-				scheduleId = await deps.scheduleNotice(
-					new Date(nextAt),
-					noticePayload(notice.id),
-				);
-			} catch (error) {
-				deps.store.remove(notice.id);
-				throw error;
-			}
-			deps.store.scheduled(notice.id, nextAt, scheduleId);
-			const label = jstLabel(nextAt, locale);
-			const where = words.where(destination);
-			const to = onlyRequester(notice, context.user) ? null : mentions(notice);
-			return {
-				reply:
-					rule === null
-						? words.setOnce(notice.id, label, where, to)
-						: words.setRecurring(notice.id, rule, label, where, to),
-				reminder: summary({ ...notice, nextAt }, locale),
-			};
+			return setReminder(deps, input, context);
 		},
 	};
 }
 
+/** What {@link setReminder} needs; see {@link setReminderTool} for each. */
+export interface SetReminderDeps {
+	store: NoticeStore;
+	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	channel: ChatChannel | null;
+	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
+	now?: () => number;
+}
+
+/** The part of the turn's `ToolContext` the reminder operations read. */
+export type ReminderContext = Pick<ToolContext, "user" | "locale">;
+
 /**
- * Sets a morning agenda for `set_reminder` with `agenda` (see {@link setReminderTool}).
+ * Sets a reminder, or with `input.agenda` a morning agenda, in the thread, as described at {@link setReminderTool}.
+ * The `set_reminder` tool and the `set` operation of the `reminder` tool run it.
+ *
+ * @returns The reply that tells when it is sent (next), and the reminder as the model sees it.
+ * @throws {ToolError} When the input is refused as described at {@link setReminderTool}.
+ */
+export async function setReminder(
+	deps: SetReminderDeps,
+	input: SetReminderInput,
+	context: ReminderContext,
+): Promise<SetReminderOutput> {
+	const now = deps.now ?? Date.now;
+	const { locale } = context;
+	const words = noticeWords(locale);
+	if (input.agenda === true) {
+		if (deps.agenda === undefined) {
+			throw new ToolError(words.agendaUnavailable, { final: true });
+		}
+		return setAgenda(
+			{ ...deps, cancelNotice: deps.agenda.cancelNotice, now },
+			input,
+			context,
+		);
+	}
+	const text = typeof input.text === "string" ? input.text.trim() : "";
+	if (text === "") {
+		throw new ToolError(words.emptyText);
+	}
+	if (text.length > MAX_TEXT_LENGTH) {
+		throw new ToolError(words.textTooLong(MAX_TEXT_LENGTH));
+	}
+	const destination = readDestination(input.destination, locale);
+	if (destination === "channel" && deps.channel === null) {
+		throw new ToolError(words.unboundChannel, { final: true });
+	}
+	const recipients = readRecipients(
+		context.user,
+		input.recipient_user_ids,
+		locale,
+	);
+	const at = given(input.at);
+	const cron = given(input.cron);
+	if (at === null && cron === null) {
+		throw new ToolError(words.whenMissing);
+	}
+	if (at !== null && cron !== null) {
+		throw new ToolError(words.whenTwice);
+	}
+	const current = now();
+	let nextAt: number;
+	let rule: string | null = null;
+	if (at !== null) {
+		const time = parseJstTime(at);
+		if (time === null) {
+			throw new ToolError(words.unreadableAt(JSON.stringify(at)));
+		}
+		if (time <= current) {
+			throw new ToolError(words.atPassed(jstLabel(time, locale)));
+		}
+		nextAt = time;
+	} else {
+		rule = (cron ?? "").replace(/\s+/g, " ");
+		const parsed = parseCron(rule);
+		if (parsed === null) {
+			throw new ToolError(words.unreadableRule(JSON.stringify(rule)));
+		}
+		if (firesMoreThanHourly(parsed)) {
+			throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
+		}
+		const first = nextCronTime(parsed, current);
+		if (first === null) {
+			throw new ToolError(words.neverDue(JSON.stringify(rule)));
+		}
+		nextAt = first;
+	}
+	const notice = deps.store.create({
+		createdBy: context.user,
+		recipients,
+		text,
+		destination,
+		onceAt: rule === null ? nextAt : null,
+		rule,
+		nextAt,
+	});
+	let scheduleId: string;
+	try {
+		scheduleId = await deps.scheduleNotice(
+			new Date(nextAt),
+			noticePayload(notice.id),
+		);
+	} catch (error) {
+		deps.store.remove(notice.id);
+		throw error;
+	}
+	deps.store.scheduled(notice.id, nextAt, scheduleId);
+	const label = jstLabel(nextAt, locale);
+	const where = words.where(destination);
+	const to = onlyRequester(notice, context.user) ? null : mentions(notice);
+	return {
+		reply:
+			rule === null
+				? words.setOnce(notice.id, label, where, to)
+				: words.setRecurring(notice.id, rule, label, where, to),
+		reminder: summary({ ...notice, nextAt }, locale),
+	};
+}
+
+/**
+ * Sets a morning agenda for {@link setReminder} with `agenda` (see {@link setReminderTool}).
  *
  * @throws {ToolError} When `at`, or someone other than the user, is given, the rule is unreadable, fires more than
  *   hourly or never, or the channel is asked for while the thread's channel is not bound (final).
@@ -308,7 +331,7 @@ async function setAgenda(
 		now: () => number;
 	},
 	input: SetReminderInput,
-	context: { user: ChatUser; locale: Locale },
+	context: ReminderContext,
 ): Promise<SetReminderOutput> {
 	const { locale, user } = context;
 	const words = noticeWords(locale);
@@ -423,30 +446,44 @@ export function listRemindersTool(deps: {
 			additionalProperties: false,
 		},
 		async run(_input, context) {
-			const { locale } = context;
-			const words = noticeWords(locale);
-			const notices = deps.store.active();
-			const reminders = notices.map((notice) => summary(notice, locale));
-			if (reminders.length === 0) {
-				return { reply: words.noneActive, reminders };
-			}
-			return {
-				reply: [
-					words.listed(reminders.length),
-					...notices.map((notice) =>
-						words.listLine(
-							notice.id,
-							shownText(notice, locale),
-							nextAtLabel(notice, locale),
-							notice.rule,
-							words.where(notice.destination),
-							mentions(notice),
-						),
-					),
-				].join("\n"),
-				reminders,
-			};
+			return listReminders(deps, context);
 		},
+	};
+}
+
+/**
+ * Lists the thread's active reminders, the soonest first, as described at {@link listRemindersTool}. The
+ * `list_reminders` tool and the `list` operation of the `reminder` tool run it.
+ *
+ * @param deps `store` holds the thread's reminders.
+ * @returns The lines to post, and the reminders as the model sees them.
+ */
+export function listReminders(
+	deps: { store: NoticeStore },
+	context: ReminderContext,
+): ListRemindersOutput {
+	const { locale } = context;
+	const words = noticeWords(locale);
+	const notices = deps.store.active();
+	const reminders = notices.map((notice) => summary(notice, locale));
+	if (reminders.length === 0) {
+		return { reply: words.noneActive, reminders };
+	}
+	return {
+		reply: [
+			words.listed(reminders.length),
+			...notices.map((notice) =>
+				words.listLine(
+					notice.id,
+					shownText(notice, locale),
+					nextAtLabel(notice, locale),
+					notice.rule,
+					words.where(notice.destination),
+					mentions(notice),
+				),
+			),
+		].join("\n"),
+		reminders,
 	};
 }
 
@@ -460,11 +497,9 @@ export function listRemindersTool(deps: {
  * @throws {ToolError} From `run`, when the ID is not one of the thread's active reminders, or the user neither set
  *   it nor is an admin.
  */
-export function cancelReminderTool(deps: {
-	store: NoticeStore;
-	cancelNotice: (scheduleId: string) => Promise<boolean>;
-	admins: AdminCheck;
-}): ConversationTool<CancelReminderInput, CancelReminderOutput> {
+export function cancelReminderTool(
+	deps: CancelReminderDeps,
+): ConversationTool<CancelReminderInput, CancelReminderOutput> {
 	return {
 		name: "cancel_reminder",
 		description:
@@ -478,46 +513,69 @@ export function cancelReminderTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const words = noticeWords(context.locale);
-			const id: unknown = input.id;
-			if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
-				throw new ToolError(words.unreadableId(JSON.stringify(id)));
-			}
-			const notice = deps.store.get(id);
-			if (
-				notice === null ||
-				notice.cancelledAt !== null ||
-				notice.nextAt === null
-			) {
-				throw new ToolError(words.notFound(id), { final: true });
-			}
-			const own =
-				notice.createdBy.platform === context.user.platform &&
-				notice.createdBy.userId === context.user.userId;
-			if (!own && !(await deps.admins(context.user))) {
-				throw new ToolError(words.notAllowed(id), { final: true });
-			}
-			const cancelled = deps.store.cancel(id);
-			if (cancelled === null) {
-				throw new ToolError(words.notFound(id), { final: true });
-			}
-			if (cancelled.scheduleId !== null) {
-				try {
-					await deps.cancelNotice(cancelled.scheduleId);
-				} catch (error) {
-					// The reminder is cancelled in `notices` already, and the handler drops a cancelled one when its
-					// schedule fires, so a schedule left behind posts nothing.
-					console.error(
-						`could not cancel the schedule ${cancelled.scheduleId} of reminder ${id}`,
-						error,
-					);
-				}
-			}
-			return {
-				reply: words.cancelled(id, shownText(cancelled, context.locale)),
-				id,
-			};
+			return cancelReminder(deps, input.id, context);
 		},
+	};
+}
+
+/** What {@link cancelReminder} needs; see {@link cancelReminderTool} for each. */
+export interface CancelReminderDeps {
+	store: NoticeStore;
+	cancelNotice: (scheduleId: string) => Promise<boolean>;
+	admins: AdminCheck;
+}
+
+/**
+ * Cancels one of the thread's active reminders, as described at {@link cancelReminderTool}: only who set it and the
+ * agent's admins may. The `cancel_reminder` tool and the `cancel` operation of the `reminder` tool run it.
+ *
+ * @param id The reminder's ID as the model gave it, checked here.
+ * @returns The line to post, and the ID.
+ * @throws {ToolError} When the ID is unreadable, or (final) is not one of the thread's active reminders, or the user
+ *   neither set it nor is an admin.
+ */
+export async function cancelReminder(
+	deps: CancelReminderDeps,
+	id: unknown,
+	context: ReminderContext,
+): Promise<CancelReminderOutput> {
+	const words = noticeWords(context.locale);
+	if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
+		throw new ToolError(words.unreadableId(JSON.stringify(id)));
+	}
+	const notice = deps.store.get(id);
+	if (
+		notice === null ||
+		notice.cancelledAt !== null ||
+		notice.nextAt === null
+	) {
+		throw new ToolError(words.notFound(id), { final: true });
+	}
+	const own =
+		notice.createdBy.platform === context.user.platform &&
+		notice.createdBy.userId === context.user.userId;
+	if (!own && !(await deps.admins(context.user))) {
+		throw new ToolError(words.notAllowed(id), { final: true });
+	}
+	const cancelled = deps.store.cancel(id);
+	if (cancelled === null) {
+		throw new ToolError(words.notFound(id), { final: true });
+	}
+	if (cancelled.scheduleId !== null) {
+		try {
+			await deps.cancelNotice(cancelled.scheduleId);
+		} catch (error) {
+			// The reminder is cancelled in `notices` already, and the handler drops a cancelled one when its
+			// schedule fires, so a schedule left behind posts nothing.
+			console.error(
+				`could not cancel the schedule ${cancelled.scheduleId} of reminder ${id}`,
+				error,
+			);
+		}
+	}
+	return {
+		reply: words.cancelled(id, shownText(cancelled, context.locale)),
+		id,
 	};
 }
 
