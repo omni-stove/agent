@@ -27,6 +27,17 @@ interface DiscordMessage {
 	attachments?: unknown[];
 }
 
+/** A refused message; `partlyPosted` is true when earlier parts of the same text are already posted, so a resend would repeat them. */
+export class PartlyPostedError extends Error {
+	override readonly name = "PartlyPostedError";
+	constructor(
+		message: string,
+		readonly partlyPosted: boolean,
+	) {
+		super(message);
+	}
+}
+
 /**
  * Posts `text` to the Chat SDK thread `threadId` as is, in as many messages of at most {@link MAX_CONTENT}
  * characters as it takes (see {@link splitMessage}), one after another, with only users' mentions notifying.
@@ -68,8 +79,9 @@ export async function postDiscordText(
 					},
 		);
 		if (!response.ok) {
-			throw new Error(
+			throw new PartlyPostedError(
 				`Discord refused a message in ${threadId}: ${response.status} ${await response.text()}`,
+				first !== null,
 			);
 		}
 		const sent = (await response.json()) as DiscordMessage;

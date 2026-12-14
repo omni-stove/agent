@@ -202,7 +202,8 @@ export class ModalDiscordAdapter extends DiscordAdapter {
 	) {
 		super(config);
 		this.#fields = fields;
-		this.#botToken = config.botToken ?? "";
+		this.#botToken =
+			typeof config.botToken === "string" ? config.botToken : "";
 	}
 
 	override async postMessage(

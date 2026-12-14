@@ -114,6 +114,7 @@ import { parsePlatform } from "../users/registry";
 import { isLeaveCommand } from "./leave";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
+import { PartlyPostedError } from "./platforms/discord-post";
 import { FileInputError } from "./platforms/slack-file-input";
 import type { ThreadLocation } from "./platforms/types";
 
@@ -1597,11 +1598,17 @@ export class ChatIngress {
 	}
 }
 
-/** Runs `send`, and once more if it throws; throws the second failure. */
+/**
+ * Runs `send`, and once more if it throws; throws the second failure. A failure that left part of the text posted is
+ * thrown at once, as a resend would post those parts again.
+ */
 async function retryOnce<T>(send: () => Promise<T>): Promise<T> {
 	try {
 		return await send();
 	} catch (error) {
+		if (error instanceof PartlyPostedError && error.partlyPosted) {
+			throw error;
+		}
 		console.warn("a post failed; trying it once more", error);
 		return send();
 	}
