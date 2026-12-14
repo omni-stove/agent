@@ -148,10 +148,7 @@ export function fetchReferenceTool(
 						referenceWords(context.locale).readable.fileNeedsRequest,
 					);
 				}
-				return readForModel(
-					await deps.reader.read(url, context.user),
-					context,
-				);
+				return readForModel(await deps.reader.read(url, context.user), context);
 			},
 		};
 	}

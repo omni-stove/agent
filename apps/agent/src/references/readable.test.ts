@@ -112,9 +112,9 @@ describe("readableReference", () => {
 			truncated: true,
 		});
 
-		expect(
-			readableReference(snapshot("application/json", body), "ja"),
-		).toEqual({ kind: "text", text: "本文", truncated: true });
+		expect(readableReference(snapshot("application/json", body), "ja")).toEqual(
+			{ kind: "text", text: "本文", truncated: true },
+		);
 	});
 
 	it("Notion のデータベースを、タイトルの列を先にした表にする", () => {
@@ -145,17 +145,17 @@ describe("readableReference", () => {
 			truncated: false,
 		});
 
-		expect(
-			readableReference(snapshot("application/json", body), "ja"),
-		).toEqual({
-			kind: "text",
-			truncated: false,
-			text: [
-				"| 名前 | 状態 | 期日 |",
-				"| --- | --- | --- |",
-				"| ログイン | 完了 | 2026-12-01 → 2026-12-03 |",
-			].join("\n"),
-		});
+		expect(readableReference(snapshot("application/json", body), "ja")).toEqual(
+			{
+				kind: "text",
+				truncated: false,
+				text: [
+					"| 名前 | 状態 | 期日 |",
+					"| --- | --- | --- |",
+					"| ログイン | 完了 | 2026-12-01 → 2026-12-03 |",
+				].join("\n"),
+			},
+		);
 	});
 
 	it("スプレッドシートをシートごとのセルの値にする", () => {
@@ -173,29 +173,26 @@ describe("readableReference", () => {
 			],
 		});
 
-		expect(
-			readableReference(snapshot("application/json", body), "ja"),
-		).toEqual({
-			kind: "text",
-			truncated: false,
-			text: "## 1月\n日付\t金額\n1/1\t100\n\n## 空",
-		});
+		expect(readableReference(snapshot("application/json", body), "ja")).toEqual(
+			{
+				kind: "text",
+				truncated: false,
+				text: "## 1月\n日付\t金額\n1/1\t100\n\n## 空",
+			},
+		);
 	});
 
 	it("Markdown とほかの JSON はそのまま返す", () => {
-		expect(readableReference(snapshot("text/markdown", "# 見出し"), "ja")).toEqual(
-			{ kind: "text", text: "# 見出し", truncated: false },
-		);
+		expect(
+			readableReference(snapshot("text/markdown", "# 見出し"), "ja"),
+		).toEqual({ kind: "text", text: "# 見出し", truncated: false });
 		const slack = JSON.stringify({ channel: { id: "C1" }, messages: [] });
 		expect(
 			readableReference(snapshot("application/json", slack), "ja"),
 		).toEqual({ kind: "text", text: slack, truncated: false });
 		expect(
 			readableReference(
-				snapshot(
-					"text/plain; charset=utf-8",
-					new TextEncoder().encode("メモ"),
-				),
+				snapshot("text/plain; charset=utf-8", new TextEncoder().encode("メモ")),
 				"ja",
 			),
 		).toEqual({ kind: "text", text: "メモ", truncated: false });
@@ -205,9 +202,11 @@ describe("readableReference", () => {
 		expect(
 			readableReference(snapshot("text/markdown", "abcdef"), "ja", 4),
 		).toEqual({ kind: "text", text: "abcd", truncated: true });
-		expect(
-			readableReference(snapshot("text/plain", "ab😀"), "ja", 3),
-		).toEqual({ kind: "text", text: "ab", truncated: true });
+		expect(readableReference(snapshot("text/plain", "ab😀"), "ja", 3)).toEqual({
+			kind: "text",
+			text: "ab",
+			truncated: true,
+		});
 	});
 
 	it("PDF と画像はそのバイト列を返す", () => {

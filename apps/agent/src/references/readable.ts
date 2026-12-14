@@ -272,12 +272,7 @@ function renderBlocks(
 			case "heading_1":
 			case "heading_2":
 			case "heading_3":
-				pushBlock(
-					lines,
-					indent,
-					`${"#".repeat(Number(type.at(-1)))} `,
-					text,
-				);
+				pushBlock(lines, indent, `${"#".repeat(Number(type.at(-1)))} `, text);
 				break;
 			case "bulleted_list_item":
 			case "toggle":
@@ -332,8 +327,7 @@ function renderBlocks(
 			case "video":
 			case "audio": {
 				const url = fileUrl(data);
-				const caption =
-					richText(data.caption) || stringOf(data.name) || type;
+				const caption = richText(data.caption) || stringOf(data.name) || type;
 				lines.push(
 					url === "" ? `${indent}${caption}` : `${indent}[${caption}](${url})`,
 				);
@@ -345,7 +339,9 @@ function renderBlocks(
 				const url = stringOf(data.url);
 				const caption = richText(data.caption);
 				lines.push(
-					caption === "" ? `${indent}<${url}>` : `${indent}[${caption}](${url})`,
+					caption === ""
+						? `${indent}<${url}>`
+						: `${indent}[${caption}](${url})`,
 				);
 				break;
 			}
