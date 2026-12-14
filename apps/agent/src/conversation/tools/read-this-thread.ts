@@ -1,4 +1,8 @@
-import type { ThreadHistoryReader, ThreadPost } from "../../chat-history/types";
+import type {
+	MeetingSummary,
+	ThreadHistoryReader,
+	ThreadPost,
+} from "../../chat-history/types";
 import type { ConversationTool } from "../../types";
 import { jstMinute } from "./search-messages";
 
@@ -17,6 +21,11 @@ export interface ReadThisThreadOutput {
 	messages: ShownThreadPost[];
 	/** `true` when later posts were left out or a post's text was cut. */
 	truncated: boolean;
+	/** In a Teams meeting chat, the notes and action items Microsoft 365 Copilot wrote, when it wrote any. */
+	meeting_summary?: {
+		notes: MeetingSummary["notes"];
+		action_items: MeetingSummary["actionItems"];
+	};
 }
 
 // The whole thread goes into every later round of the turn; a channel-sized thread would push the turn's
@@ -32,7 +41,8 @@ const MAX_TRANSCRIPT_LENGTH = 60_000;
  * Builds the conversation tool `read_this_thread`, which reads the posts of the thread the turn is in from its
  * platform with `reader`, so that the model can summarize the thread or write minutes of it, including the posts
  * that did not mention the agent and so are not in the conversation's history. In a Teams meeting chat it reads the
- * meeting's transcript instead, one entry per stretch spoken by one speaker. Writing the summary out to a document
+ * meeting's transcript instead, one entry per stretch spoken by one speaker, with the notes and action items
+ * Microsoft 365 Copilot wrote about the meeting when the reader gives them. Writing the summary out to a document
  * is left to the document tools; this tool only reads.
  *
  * Posts are cut at 100, each at 3,000 characters; a transcript at 60,000 characters in all.
@@ -48,6 +58,7 @@ export function readThisThreadTool(deps: {
 		description: [
 			"Read every post of the thread you are in, oldest first, including those that did not mention you.",
 			"In a Teams meeting chat, read the meeting's transcript instead: one message per stretch a speaker spoke, author being the speaker.",
+			"When Microsoft 365 Copilot summarized the meeting, its notes and action items (with owners) come as meeting_summary; use them as a guide and check them against the transcript.",
 			"Use it to summarize the thread or the meeting, or to write its minutes.",
 		].join(" "),
 		inputSchema: {
@@ -61,7 +72,16 @@ export function readThisThreadTool(deps: {
 				MAX_SHOWN_MESSAGES,
 			);
 			if (history.transcript === true) {
-				return shownTranscript(history.posts, history.truncated);
+				const shown = shownTranscript(history.posts, history.truncated);
+				return history.meetingSummary === undefined
+					? shown
+					: {
+							...shown,
+							meeting_summary: {
+								notes: history.meetingSummary.notes,
+								action_items: history.meetingSummary.actionItems,
+							},
+						};
 			}
 			const shown = history.posts.slice(0, MAX_SHOWN_MESSAGES);
 			let cut = history.truncated || history.posts.length > shown.length;

@@ -376,18 +376,21 @@ describe("TeamsThreadHistory", () => {
 		const asked: { threadId: string; maxTranscripts?: number }[] = [];
 		const reader = new TeamsThreadHistory({
 			transcripts: {
-				async readTranscripts(threadId, options) {
+				async readMeeting(threadId, options) {
 					asked.push({ threadId, maxTranscripts: options?.maxTranscripts });
-					return [
-						transcript("t3", "2026-12-10T02:30:00Z", [
-							["Bob", "金曜までに見積もりを出します"],
-						]),
-						transcript("t2", "2026-12-10T01:00:00Z", [
-							["Alice", "今日は見積もりの件です"],
-							["Bob", "了解です"],
-						]),
-						transcript("t1", "2026-12-03T01:00:00Z", [["Alice", "先週の回"]]),
-					];
+					return {
+						transcripts: [
+							transcript("t3", "2026-12-10T02:30:00Z", [
+								["Bob", "金曜までに見積もりを出します"],
+							]),
+							transcript("t2", "2026-12-10T01:00:00Z", [
+								["Alice", "今日は見積もりの件です"],
+								["Bob", "了解です"],
+							]),
+							transcript("t1", "2026-12-03T01:00:00Z", [["Alice", "先週の回"]]),
+						],
+						copilotNotes: [],
+					};
 				},
 			},
 		});
@@ -428,8 +431,11 @@ describe("TeamsThreadHistory", () => {
 		]);
 		const reader = new TeamsThreadHistory({
 			transcripts: {
-				async readTranscripts() {
-					return [transcript("t1", "2026-12-10T01:00:00Z", lines)];
+				async readMeeting() {
+					return {
+						transcripts: [transcript("t1", "2026-12-10T01:00:00Z", lines)],
+						copilotNotes: [],
+					};
 				},
 			},
 		});
@@ -438,6 +444,69 @@ describe("TeamsThreadHistory", () => {
 
 		expect(history.posts).toHaveLength(150);
 		expect(history.truncated).toBe(false);
+	});
+
+	it("Copilot が書いたメモと TODO があれば、古い順につないで meetingSummary に入れる", async () => {
+		const reader = new TeamsThreadHistory({
+			transcripts: {
+				async readMeeting() {
+					return {
+						transcripts: [
+							transcript("t1", "2026-12-10T01:00:00Z", [["Alice", "始めます"]]),
+						],
+						copilotNotes: [
+							{
+								id: "i1",
+								createdAt: "2026-12-10T01:00:00Z",
+								notes: [
+									{ title: "見積もり", text: "金曜に出す", subpoints: [] },
+								],
+								actionItems: [
+									{ title: "見積もり", text: "金曜までに出す", owner: "Bob" },
+								],
+							},
+							{
+								id: "i2",
+								createdAt: "2026-12-10T02:00:00Z",
+								notes: [{ title: "日程", text: "次回は来週", subpoints: [] }],
+								actionItems: [],
+							},
+						],
+					};
+				},
+			},
+		});
+
+		const history = await reader.readThread(meetingThread, 100);
+
+		expect(history.meetingSummary).toEqual({
+			notes: [
+				{ title: "見積もり", text: "金曜に出す", subpoints: [] },
+				{ title: "日程", text: "次回は来週", subpoints: [] },
+			],
+			actionItems: [
+				{ title: "見積もり", text: "金曜までに出す", owner: "Bob" },
+			],
+		});
+	});
+
+	it("Copilot のメモがなければ meetingSummary を付けない", async () => {
+		const reader = new TeamsThreadHistory({
+			transcripts: {
+				async readMeeting() {
+					return {
+						transcripts: [
+							transcript("t1", "2026-12-10T01:00:00Z", [["Alice", "始めます"]]),
+						],
+						copilotNotes: [],
+					};
+				},
+			},
+		});
+
+		const history = await reader.readThread(meetingThread, 100);
+
+		expect(history).not.toHaveProperty("meetingSummary");
 	});
 
 	it("会議チャットでない Teams のスレッドでは、Graph を呼ばずに読めない理由を返す", async () => {

@@ -1,27 +1,30 @@
 import type { LocaleSource } from "../i18n/locale";
+import type { MeetingCopilotNotes } from "../microsoft/copilot-notes";
 import type {
 	GraphAppConfig,
 	GraphTokenSource,
 } from "../microsoft/graph-token";
 import {
+	type MeetingRecord,
 	type MeetingTranscript,
+	SAME_MEETING_WINDOW_MS,
 	TeamsMeetingTranscripts,
 	transcriptPosts,
 } from "../microsoft/meeting-transcripts";
-import type { ThreadHistory, ThreadHistoryReader } from "./types";
+import type {
+	MeetingSummary,
+	ThreadHistory,
+	ThreadHistoryReader,
+} from "./types";
 
-// Transcription stopped and started again within one meeting leaves one transcript per start; transcripts this
-// close to the newest are taken for the same meeting, while a recurring series' earlier occurrences, which share
-// the meeting chat, are at least this far apart.
-const SAME_MEETING_WINDOW_MS = 8 * 60 * 60 * 1000;
 const MAX_TRANSCRIPTS = 3;
 
-/** Reads a meeting's transcripts; the part of `TeamsMeetingTranscripts` the reader uses, which tests fake. */
+/** Reads a meeting's transcripts and Copilot's notes; the part of `TeamsMeetingTranscripts` the reader uses, which tests fake. */
 export interface MeetingTranscriptSource {
-	readTranscripts(
+	readMeeting(
 		threadId: string,
 		options?: { maxTranscripts?: number },
-	): Promise<MeetingTranscript[]>;
+	): Promise<MeetingRecord>;
 }
 
 /**
@@ -31,7 +34,8 @@ export interface MeetingTranscriptSource {
  *
  * The newest transcript is read, with the ones started shortly before it in the same meeting (transcription
  * stopped and started again), oldest first. Only meetings of the bot's own tenant are read, and only those
- * transcribed (see `TeamsMeetingTranscripts` for the permissions and tenant settings needed).
+ * transcribed (see `TeamsMeetingTranscripts` for the permissions and tenant settings needed). When Microsoft 365
+ * Copilot wrote notes and action items about the meeting and the app may read them, they come as `meetingSummary`.
  *
  * @example
  *   const reader = new TeamsThreadHistory({ config, locale });
@@ -72,15 +76,29 @@ export class TeamsThreadHistory implements ThreadHistoryReader {
 		threadId: string,
 		_maxPosts: number,
 	): Promise<ThreadHistory> {
-		const transcripts = await this.#transcripts.readTranscripts(threadId, {
-			maxTranscripts: MAX_TRANSCRIPTS,
-		});
+		const { transcripts, copilotNotes } = await this.#transcripts.readMeeting(
+			threadId,
+			{ maxTranscripts: MAX_TRANSCRIPTS },
+		);
+		const summary = mergedSummary(copilotNotes);
 		return {
 			posts: sameMeeting(transcripts).flatMap(transcriptPosts),
 			truncated: false,
 			transcript: true,
+			...(summary === null ? {} : { meetingSummary: summary }),
 		};
 	}
+}
+
+/** Joins Copilot's notes of each transcript of one meeting into one summary, in the order given. */
+function mergedSummary(notes: MeetingCopilotNotes[]): MeetingSummary | null {
+	if (notes.length === 0) {
+		return null;
+	}
+	return {
+		notes: notes.flatMap((note) => note.notes),
+		actionItems: notes.flatMap((note) => note.actionItems),
+	};
 }
 
 /**

@@ -662,4 +662,109 @@ describe("TeamsMeetingTranscripts", () => {
 			(await failure(limited.reader.readTranscripts(THREAD_ID))).kind,
 		).toBe("rateLimited");
 	});
+	describe("readMeeting", () => {
+		const INSIGHTS = `${GRAPH}/copilot/users/${ORGANIZER}/onlineMeetings/${MEETING_ID}/aiInsights`;
+		const insight = (id: string, createdDateTime: string) => ({
+			id,
+			callId: "call",
+			contentCorrelationId: "correlation",
+			createdDateTime,
+			endDateTime: createdDateTime,
+			meetingNotes: [
+				{
+					title: `メモ ${id}`,
+					text: "見積もりは金曜に出す",
+					subpoints: [
+						{ title: "担当", text: "Bob" },
+						{ title: "", text: "" },
+					],
+				},
+			],
+			actionItems: [
+				{ title: "見積もり", text: "金曜までに出す", ownerDisplayName: "Bob" },
+				{ title: "議事録", text: "共有する", ownerDisplayName: "" },
+			],
+			viewpoint: { mentionEvents: [] },
+		});
+
+		it("文字起こしと、いちばん新しい文字起こしと同じ会議の Copilot のメモを読む", async () => {
+			const { reader: transcripts, calls } = reader(
+				meetingRoutes({
+					[`GET ${INSIGHTS}`]: () =>
+						json({
+							value: [
+								{ id: "last-week", createdDateTime: "2026-12-03T01:00:00Z" },
+								{ id: "today", createdDateTime: "2026-12-10T00:58:00Z" },
+							],
+						}),
+					[`GET ${INSIGHTS}/today`]: () =>
+						json(insight("today", "2026-12-10T00:58:00Z")),
+				}),
+			);
+
+			const got = await transcripts.readMeeting(THREAD_ID, {
+				maxTranscripts: 1,
+			});
+
+			expect(got.transcripts.map((transcript) => transcript.id)).toEqual([
+				"new",
+			]);
+			expect(got.copilotNotes).toEqual([
+				{
+					id: "today",
+					createdAt: "2026-12-10T00:58:00Z",
+					notes: [
+						{
+							title: "メモ today",
+							text: "見積もりは金曜に出す",
+							subpoints: [{ title: "担当", text: "Bob" }],
+						},
+					],
+					actionItems: [
+						{ title: "見積もり", text: "金曜までに出す", owner: "Bob" },
+						{ title: "議事録", text: "共有する", owner: null },
+					],
+				},
+			]);
+			expect(calls.some((call) => call.url === `${INSIGHTS}/last-week`)).toBe(
+				false,
+			);
+		});
+
+		it("Copilot のメモが読めなければ、文字起こしだけを返す", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {});
+			const { reader: transcripts } = reader(
+				meetingRoutes({
+					[`GET ${INSIGHTS}`]: () =>
+						graphError(403, "Forbidden", "Application access policy not found"),
+				}),
+			);
+
+			const got = await transcripts.readMeeting(THREAD_ID, {
+				maxTranscripts: 1,
+			});
+
+			expect(got.transcripts).toHaveLength(1);
+			expect(got.copilotNotes).toEqual([]);
+		});
+
+		it("Copilot がまだ今回の会議のメモを書いていなければ、前回のメモを使わない", async () => {
+			const { reader: transcripts } = reader(
+				meetingRoutes({
+					[`GET ${INSIGHTS}`]: () =>
+						json({
+							value: [
+								{ id: "last-week", createdDateTime: "2026-12-03T01:00:00Z" },
+							],
+						}),
+				}),
+			);
+
+			const got = await transcripts.readMeeting(THREAD_ID, {
+				maxTranscripts: 1,
+			});
+
+			expect(got.copilotNotes).toEqual([]);
+		});
+	});
 });

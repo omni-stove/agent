@@ -3,6 +3,7 @@ import { DiscordThreadHistory } from "../../chat-history/discord";
 import { SlackThreadHistory } from "../../chat-history/slack";
 import { TeamsThreadHistory } from "../../chat-history/teams";
 import { ChatHistoryError } from "../../chat-history/types";
+import type { MeetingCopilotNotes } from "../../microsoft/copilot-notes";
 import type { ChatUser, ToolContext } from "../../types";
 import { toolErrorMessage } from "../errors";
 import { readThisThreadTool } from "./read-this-thread";
@@ -182,26 +183,35 @@ describe("read_this_thread", () => {
 			tenantId: "11111111-2222-3333-4444-555555555555",
 		};
 
-		/** A Teams reader over a fake meeting whose newest transcript has `entries` from 10:00 JST. */
-		const meetingReader = (entries: [string, string][]) =>
+		/**
+		 * A Teams reader over a fake meeting whose newest transcript has `entries` from 10:00 JST, with
+		 * `copilotNotes` as Copilot's notes.
+		 */
+		const meetingReader = (
+			entries: [string, string][],
+			copilotNotes: MeetingCopilotNotes[] = [],
+		) =>
 			new TeamsThreadHistory({
 				transcripts: {
-					async readTranscripts() {
-						return [
-							{
-								id: "t1",
-								createdAt: "2026-12-10T01:00:00Z",
-								speakersShown: true,
-								entries: entries.map(([speaker, text], index) => ({
-									speaker,
-									text,
-									offsetMs: index * 60_000,
-									startedAt: new Date(
-										Date.parse("2026-12-10T01:00:00Z") + index * 60_000,
-									).toISOString(),
-								})),
-							},
-						];
+					async readMeeting() {
+						return {
+							copilotNotes,
+							transcripts: [
+								{
+									id: "t1",
+									createdAt: "2026-12-10T01:00:00Z",
+									speakersShown: true,
+									entries: entries.map(([speaker, text], index) => ({
+										speaker,
+										text,
+										offsetMs: index * 60_000,
+										startedAt: new Date(
+											Date.parse("2026-12-10T01:00:00Z") + index * 60_000,
+										).toISOString(),
+									})),
+								},
+							],
+						};
 					},
 				},
 			});
@@ -230,6 +240,46 @@ describe("read_this_thread", () => {
 					},
 				],
 				truncated: false,
+			});
+		});
+
+		it("Copilot のメモと TODO があれば meeting_summary として文字起こしに添える", async () => {
+			const tool = readThisThreadTool({
+				reader: meetingReader(
+					[["Alice", "見積もりは金曜に出すことにします"]],
+					[
+						{
+							id: "i1",
+							createdAt: "2026-12-10T01:00:00Z",
+							notes: [
+								{
+									title: "見積もり",
+									text: "金曜に出すことにした",
+									subpoints: [{ title: "担当", text: "Bob が作る" }],
+								},
+							],
+							actionItems: [
+								{ title: "見積もりを出す", text: "金曜まで", owner: "Bob" },
+							],
+						},
+					],
+				),
+			});
+
+			const output = await tool.run({}, context(meetingThread, teamsUser));
+
+			expect(output.messages).toHaveLength(1);
+			expect(output.meeting_summary).toEqual({
+				notes: [
+					{
+						title: "見積もり",
+						text: "金曜に出すことにした",
+						subpoints: [{ title: "担当", text: "Bob が作る" }],
+					},
+				],
+				action_items: [
+					{ title: "見積もりを出す", text: "金曜まで", owner: "Bob" },
+				],
 			});
 		});
 

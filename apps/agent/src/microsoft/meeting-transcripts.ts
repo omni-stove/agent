@@ -1,6 +1,7 @@
 import { teamsThreadParts } from "../chat/platforms/teams";
 import { ChatHistoryError, type ThreadPost } from "../chat-history/types";
 import type { LocaleSource } from "../i18n/locale";
+import { copilotNotesOf, type MeetingCopilotNotes } from "./copilot-notes";
 import {
 	type GraphAppConfig,
 	GraphTokenError,
@@ -20,6 +21,15 @@ const TRANSCRIPT_WITHOUT_SPEAKERS =
 const DEFAULT_MAX_TRANSCRIPTS = 3;
 // Bounds the requests for a long recurring series, whose meeting chat may have gathered many pages of transcripts.
 const MAX_TRANSCRIPT_PAGES = 10;
+// Copilot writes one insight per transcript; more than a meeting's stopped-and-restarted transcripts are not read.
+const MAX_COPILOT_NOTES = 3;
+
+/**
+ * How far apart two transcripts (or Copilot insights) of one meeting can be. Transcription stopped and started again
+ * within one meeting leaves one transcript per start, while a recurring series' occurrences, which share the
+ * meeting chat, are at least this far apart.
+ */
+export const SAME_MEETING_WINDOW_MS = 8 * 60 * 60 * 1000;
 
 /** Why a meeting's transcript could not be read; each kind has its sentence in `meetingTranscriptWords`. */
 export type MeetingTranscriptErrorKind =
@@ -92,6 +102,17 @@ interface GraphTranscript {
 	createdDateTime?: unknown;
 }
 
+/** What {@link TeamsMeetingTranscripts.readMeeting} returns. */
+export interface MeetingRecord {
+	/** The meeting chat's transcripts, newest first; never empty. */
+	transcripts: MeetingTranscript[];
+	/**
+	 * What Microsoft 365 Copilot wrote about the newest transcript's meeting, oldest first; empty when Copilot wrote
+	 * nothing yet or the app may not read it.
+	 */
+	copilotNotes: MeetingCopilotNotes[];
+}
+
 /** The meeting a meeting chat belongs to, as Graph's `onlineMeeting` paths take it. */
 interface MeetingRef {
 	organizerId: string;
@@ -145,6 +166,12 @@ export function transcriptPosts(transcript: MeetingTranscript): ThreadPost[] {
  *
  * Only meetings of the app's own tenant (`TEAMS_APP_TENANT_ID`) are read.
  *
+ * {@link readMeeting} also reads what Microsoft 365 Copilot wrote about the meeting, from
+ * `GET /copilot/users/{organizerId}/onlineMeetings/{meetingId}/aiInsights`. That API has no RSC permission: it needs
+ * the tenant-wide application permission `OnlineMeetingAiInsight.Read.All`, an application access policy granted to
+ * the organizer, and a Microsoft 365 Copilot license for the organizer. Without them, or before Copilot has written
+ * its notes (up to four hours after the meeting), the meeting is read without them.
+ *
  * @example
  *   const reader = new TeamsMeetingTranscripts({ config, locale });
  *   const [latest] = await reader.readTranscripts(threadId, { maxTranscripts: 1 });
@@ -188,11 +215,50 @@ export class TeamsMeetingTranscripts {
 		threadId: string,
 		options: { maxTranscripts?: number } = {},
 	): Promise<MeetingTranscript[]> {
+		const meeting = await this.#findMeetingOf(threadId);
+		return this.#readTranscriptsOf(meeting, options);
+	}
+
+	/**
+	 * Reads the newest transcripts of the meeting of the meeting chat `threadId` is in, as {@link readTranscripts}
+	 * does, and what Microsoft 365 Copilot wrote about the newest transcript's meeting. Copilot's notes are read on a
+	 * best-effort basis: when Graph refuses or fails them, the transcripts are returned without them.
+	 *
+	 * @param threadId A Teams thread ID whose conversation is a meeting chat.
+	 * @param options `maxTranscripts` is how many transcripts to return at most, newest first (3 by default).
+	 * @throws {MeetingTranscriptError} When the transcripts cannot be read, as {@link readTranscripts} throws.
+	 */
+	async readMeeting(
+		threadId: string,
+		options: { maxTranscripts?: number } = {},
+	): Promise<MeetingRecord> {
+		const meeting = await this.#findMeetingOf(threadId);
+		const transcripts = await this.#readTranscriptsOf(meeting, options);
+		const copilotNotes = await this.#readCopilotNotes(
+			meeting,
+			transcripts[0].createdAt,
+		).catch((error: unknown) => {
+			if (!(error instanceof MeetingTranscriptError)) {
+				throw error;
+			}
+			console.warn(`Copilot's meeting notes were not read: ${error.kind}`);
+			return [];
+		});
+		return { transcripts, copilotNotes };
+	}
+
+	async #findMeetingOf(threadId: string): Promise<MeetingRef> {
 		const chatId = meetingChatId(threadId);
 		if (chatId === null) {
 			throw this.#error("notMeetingChat");
 		}
-		const meeting = await this.#findMeeting(chatId);
+		return this.#findMeeting(chatId);
+	}
+
+	async #readTranscriptsOf(
+		meeting: MeetingRef,
+		options: { maxTranscripts?: number },
+	): Promise<MeetingTranscript[]> {
 		const listed = await this.#listTranscripts(meeting);
 		const max = Math.max(1, options.maxTranscripts ?? DEFAULT_MAX_TRANSCRIPTS);
 		const transcripts: MeetingTranscript[] = [];
@@ -272,6 +338,61 @@ export class TeamsMeetingTranscripts {
 			throw this.#error("meetingNotFound");
 		}
 		return { organizerId, meetingId };
+	}
+
+	/**
+	 * Reads Copilot's insights of the meeting created within {@link SAME_MEETING_WINDOW_MS} of `transcriptAt`, so
+	 * that an earlier occurrence of a recurring series is not taken for the meeting while Copilot has not yet written
+	 * about the newest one.
+	 *
+	 * @returns The insights that have notes or action items, oldest first; empty when `transcriptAt` is unknown.
+	 * @throws {MeetingTranscriptError} When Graph refuses or fails.
+	 */
+	async #readCopilotNotes(
+		meeting: MeetingRef,
+		transcriptAt: string,
+	): Promise<MeetingCopilotNotes[]> {
+		const at = Date.parse(transcriptAt);
+		if (!Number.isFinite(at)) {
+			return [];
+		}
+		const path = `${GRAPH_API}/copilot/users/${encodeURIComponent(meeting.organizerId)}/onlineMeetings/${encodeURIComponent(meeting.meetingId)}/aiInsights`;
+		const response = await this.#get(path);
+		if (!response.ok) {
+			throw await this.#failure(response, "noTranscript");
+		}
+		const listed = (await this.#json(response)) as GraphList<GraphTranscript>;
+		const ids = (listed.value ?? [])
+			.flatMap((insight) => {
+				const createdAt = Date.parse(
+					typeof insight.createdDateTime === "string"
+						? insight.createdDateTime
+						: "",
+				);
+				return typeof insight.id === "string" &&
+					insight.id !== "" &&
+					Number.isFinite(createdAt) &&
+					Math.abs(createdAt - at) <= SAME_MEETING_WINDOW_MS
+					? [{ id: insight.id, createdAt }]
+					: [];
+			})
+			.sort((a, b) => b.createdAt - a.createdAt)
+			.slice(0, MAX_COPILOT_NOTES)
+			.reverse();
+		const notes: MeetingCopilotNotes[] = [];
+		for (const { id } of ids) {
+			const insightResponse = await this.#get(
+				`${path}/${encodeURIComponent(id)}`,
+			);
+			if (!insightResponse.ok) {
+				throw await this.#failure(insightResponse, "noTranscript");
+			}
+			const insight = copilotNotesOf(await this.#json(insightResponse), id);
+			if (insight !== null) {
+				notes.push(insight);
+			}
+		}
+		return notes;
 	}
 
 	/** Lists the meeting's transcripts, newest first. */

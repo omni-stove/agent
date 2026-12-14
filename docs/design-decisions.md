@@ -50,7 +50,7 @@
 - **会話の Web 検索は、Haiku から Sonnet 5.5 に頼む tool（`web_search`）にする。** 会話の Haiku に server tool の `web_search` を直接持たせると、人名のような同名の多い語で検索語を絞りきれず、外れた結果のまま答えていた。会話ごと Sonnet にすると検索しないターンまで高くなるので、検索のときだけ Sonnet が絞り込みつきの `web_search_20260209` で調べ、答えと出典だけを Haiku に返す。出典の URL は tool の結果に出るので `read_web_page` で読める。Sonnet の tokens と検索回数はそのターンの usage に足す
 - **ページの本文を `HTMLRewriter` で抜かない。** Workers にしか無く、テストを Node で回せない。正規表現で script・nav・footer などを落として本文を取る
 - **代わりが利くデータソースはつながない。** Jira / Linear、議事録ツール、社内ナレッジ、名刺管理は agent で代わりが利き、Box / SharePoint / Outlook は Google と役割が重なる。CRM や問い合わせ管理は使っていない
-- **Microsoft Graph には Teams の会議の文字起こしを読むためだけにつなぎ、Outlook / SharePoint はつながない。** 文字起こしは Bot が会議チャットに入っていても Bot Framework からは渡らず、Graph でしか読めない。メールと予定・ファイルは上の方針どおり Google で足りる。Graph の SDK は Google の SDK と同じ理由で使わず、Bot の Entra app の client credentials で REST を呼ぶ。会議の要約に Copilot の `aiInsights` は使わない。会議の参加者全員に Microsoft 365 Copilot のライセンスが要る
+- **Microsoft Graph には Teams の会議の文字起こしを読むためだけにつなぎ、Outlook / SharePoint はつながない。** 文字起こしは Bot が会議チャットに入っていても Bot Framework からは渡らず、Graph でしか読めない。メールと予定・ファイルは上の方針どおり Google で足りる。Graph の SDK は Google の SDK と同じ理由で使わず、Bot の Entra app の client credentials で REST を呼ぶ。Copilot の `aiInsights`（会議のメモと担当つきの TODO）は、読めるときだけ文字起こしに添える。主催者に Microsoft 365 Copilot のライセンスが要り、RSC がなくテナント全体のアプリケーション権限とアプリケーションアクセスポリシーが要るので、読めないテナントのほうが多い。要約の元はいつも文字起こしにし、Copilot のメモが読めなくても文字起こしだけで答える
 
 ## セキュリティ
 

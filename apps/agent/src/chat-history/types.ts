@@ -32,11 +32,29 @@ export interface ThreadHistory {
 	 * its whole length: a meeting's stretches by one speaker are many more and of more uneven length than posts.
 	 */
 	transcript?: boolean;
+	/**
+	 * The notes and action items the meeting platform's AI (Microsoft 365 Copilot) wrote about the meeting of a
+	 * transcript; absent when it wrote none or they could not be read.
+	 */
+	meetingSummary?: MeetingSummary;
+}
+
+/** A meeting's notes and action items as the meeting platform's AI wrote them. */
+export interface MeetingSummary {
+	/** The topics of the meeting, each with what was said about it. */
+	notes: {
+		title: string;
+		text: string;
+		subpoints: { title: string; text: string }[];
+	}[];
+	/** The follow-ups, with the display name of who takes each, or `null` when none was named. */
+	actionItems: { title: string; text: string; owner: string | null }[];
 }
 
 /**
  * Reads the posts of a chat thread from its platform, beyond the turns that mentioned the agent, which are all the
- * conversation's history keeps; in a Teams meeting chat, the transcript of the meeting instead.
+ * conversation's history keeps; in a Teams meeting chat, the transcript of the meeting instead, with Copilot's notes
+ * when there are any.
  */
 export interface ThreadHistoryReader {
 	/**
