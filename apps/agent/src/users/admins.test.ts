@@ -36,6 +36,8 @@ function setup(
 		fetcher,
 		isAdmin: (platform: Platform, userId: string) =>
 			check({ platform, userId }),
+		listed: async (platform: Platform) =>
+			((await check.list?.(platform)) ?? []).map((user) => user.userId),
 	};
 }
 
@@ -186,6 +188,102 @@ describe("rootAdminCheckFor", () => {
 	});
 });
 
+describe("rootAdminCheckFor の list", () => {
+	it("Slack は users.list をページを辿って読み、削除されていない人の管理者とオーナーを挙げ、bot は除く", async () => {
+		const pages: Record<string, unknown> = {
+			"": {
+				ok: true,
+				members: [
+					{ id: "U1", is_admin: true },
+					{ id: "U2" },
+					{ id: "U3", is_owner: true, deleted: true },
+					{ id: "B1", is_admin: true, is_bot: true },
+				],
+				response_metadata: { next_cursor: "next" },
+			},
+			next: {
+				ok: true,
+				members: [{ id: "U4", is_owner: true }],
+				response_metadata: { next_cursor: "" },
+			},
+		};
+		const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, (url) =>
+			json(pages[url.searchParams.get("cursor") ?? ""]),
+		);
+		expect(await t.listed("slack")).toEqual(["U1", "U4"]);
+		const urls = t.fetcher.mock.calls.map(([url]) => String(url));
+		expect(urls).toEqual([
+			"https://slack.com/api/users.list?limit=200",
+			"https://slack.com/api/users.list?limit=200&cursor=next",
+		]);
+	});
+
+	it("Slack の API が失敗すればログに残し、誰も挙げない", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const t = setup({ SLACK_BOT_TOKEN: "xoxb-1" }, () =>
+			json({ ok: false, error: "missing_scope" }),
+		);
+		expect(await t.listed("slack")).toEqual([]);
+		expect(error).toHaveBeenCalledOnce();
+	});
+
+	describe("Discord", () => {
+		const env = { DISCORD_BOT_TOKEN: "bot-1", DISCORD_GUILD_ID: GUILD };
+		const guild = {
+			id: GUILD,
+			owner_id: "900",
+			roles: [
+				{ id: GUILD, permissions: SEND_MESSAGES },
+				{ id: "111", permissions: MANAGE_GUILD },
+				{ id: "222", permissions: SEND_MESSAGES },
+			],
+		};
+		const member = (id: string, roles: string[], bot = false) => ({
+			user: { id, bot },
+			roles,
+		});
+
+		it("サーバーのオーナーと、管理の権限か指定のロールを持つメンバーを挙げ、bot は除く", async () => {
+			const t = setup(
+				env,
+				(url) =>
+					url.pathname.endsWith("/members")
+						? json([
+								member("900", []),
+								member("500", ["111"]),
+								member("501", ["222"]),
+								member("502", []),
+								member("503", ["111"], true),
+							])
+						: json(guild),
+				{ discordAdminRoles: ["222"] },
+			);
+			expect(await t.listed("discord")).toEqual(["900", "500", "501"]);
+			const urls = t.fetcher.mock.calls.map(([url]) => String(url));
+			expect(urls).toContain(
+				`https://discord.com/api/v10/guilds/${GUILD}/members?limit=1000&after=0`,
+			);
+		});
+
+		it("メンバーを一覧できなければログに残し、オーナーだけを挙げる", async () => {
+			const error = vi.spyOn(console, "error").mockImplementation(() => {});
+			const t = setup(env, (url) =>
+				url.pathname.endsWith("/members")
+					? json({ message: "Missing Access" }, 403)
+					: json(guild),
+			);
+			expect(await t.listed("discord")).toEqual(["900"]);
+			expect(error).toHaveBeenCalledOnce();
+		});
+	});
+
+	it("Teams は TEAMS_ADMINS を挙げる", async () => {
+		const t = setup({ TEAMS_ADMINS: "29:1abc, 29:2def" });
+		expect(await t.listed("teams")).toEqual(["29:1abc", "29:2def"]);
+		expect(t.fetcher).not.toHaveBeenCalled();
+	});
+});
+
 describe("D1AdminRoster", () => {
 	const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 	const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -212,6 +310,19 @@ describe("D1AdminRoster", () => {
 		expect(await roster.find(bob)).toMatchObject({ grantedBy: alice });
 	});
 
+	it("list はそのプラットフォームで任命された人を任命の古い順に返す", async () => {
+		let now = 10;
+		const roster = new D1AdminRoster({ db: fakeD1().db, now: () => now-- });
+		const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
+		const dave: ChatUser = { platform: "discord", userId: "500" };
+		await roster.grant({ user: bob, grantedBy: alice });
+		await roster.grant({ user: carol, grantedBy: alice });
+		await roster.grant({ user: dave, grantedBy: alice });
+		expect(await roster.list("slack")).toEqual([carol, bob]);
+		expect(await roster.list("discord")).toEqual([dave]);
+		expect(await roster.list("teams")).toEqual([]);
+	});
+
 	it("同じ ID でもプラットフォームが違えば別の人", async () => {
 		const roster = new D1AdminRoster({ db: fakeD1().db });
 		await roster.grant({ user: bob, grantedBy: alice });
@@ -228,6 +339,43 @@ describe("anyAdmin", () => {
 			appointed ? { ...user, grantedBy: user, createdAt: 0 } : null,
 		grant: async () => true,
 		revoke: async () => true,
+		list: async (platform) =>
+			appointed ? [{ platform, userId: "U0BOB" }] : [],
+	});
+
+	it("list は任命された管理者、ルートの管理者の順に、重ねずに挙げる", async () => {
+		const root = Object.assign(async () => false, {
+			list: async (platform: Platform) => [
+				{ platform, userId: "U0ROOT" },
+				{ platform, userId: "U0BOB" },
+			],
+		});
+		await expect(anyAdmin(root, roster(true)).list?.("slack")).resolves.toEqual(
+			[
+				{ platform: "slack", userId: "U0BOB" },
+				{ platform: "slack", userId: "U0ROOT" },
+			],
+		);
+	});
+
+	it("list は、ルートが挙げられなければ任命された管理者だけを、任命の一覧が読めなければログに残してルートの管理者だけを挙げる", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		await expect(
+			anyAdmin(async () => false, roster(true)).list?.("slack"),
+		).resolves.toEqual([bob]);
+		const broken: AdminRoster = {
+			...roster(true),
+			list: async () => {
+				throw new Error("D1 is down");
+			},
+		};
+		const root = Object.assign(async () => false, {
+			list: async (platform: Platform) => [{ platform, userId: "U0ROOT" }],
+		});
+		await expect(anyAdmin(root, broken).list?.("slack")).resolves.toEqual([
+			{ platform: "slack", userId: "U0ROOT" },
+		]);
+		expect(error).toHaveBeenCalledOnce();
 	});
 
 	it("任命された人はプラットフォームに聞かずに管理者とする", async () => {

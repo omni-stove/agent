@@ -2,7 +2,8 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the users' registrations (their GitHub links) and of the agent's admins in each language: the reasons an operation is
- * refused, and the lines `user_registration` and `admin` post.
+ * refused, the lines `user_registration` and `admin` post, and the request to the admins `channel_binding` posts
+ * for one who is not an admin.
  *
  * @example
  *   userWords(locale).registered(mention(user), user.githubLogin);
@@ -12,7 +13,7 @@ export const userWords = dictionary({
 		notRegistered:
 			"この操作には GitHub との連携が要ります。あなたの GitHub のユーザー名を教えてもらえれば連携します",
 		notAdmin:
-			"この操作は agent の管理者（Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人と、その人たちが任命した人）だけができます。管理者に頼んでください",
+			"この操作は agent の管理者だけができます（Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人と、その人たちが任命した人）。管理者に頼んでください",
 		notRootAdmin:
 			"管理者の任命と解任は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけができます",
 		cannotChangeOwnAdmin: "自分自身を任命したり解任したりはできません",
@@ -25,6 +26,12 @@ export const userWords = dictionary({
 			"その人は任命された agent の管理者ではありません。ワークスペースやサーバーの管理者は、そちらの権限を外さない限り agent の管理者のままです",
 		adminGranted: (who: string) => `${who} を agent の管理者に任命しました`,
 		adminRevoked: (who: string) => `${who} を agent の管理者から外しました`,
+		bindingRequested: (input: {
+			admins: readonly string[];
+			requester: string;
+			repo: string;
+		}) =>
+			`${input.admins.join(" ")} ${input.requester} から、このチャンネルを ${input.repo} に紐付けてほしいと依頼がありました。紐付けてよければ、このスレッドで agent に「紐付けて」と頼んでください`,
 		invalidLogin: (login: string) =>
 			`${JSON.stringify(login)} は GitHub のユーザー名として正しくありません。英数字とハイフンの39文字以内で指定してください`,
 		unknownUserToRegister:
@@ -60,6 +67,8 @@ export const userWords = dictionary({
 			"They were not appointed an admin of the agent. Admins of the workspace or server stay admins of the agent until they lose that role there.",
 		adminGranted: (who) => `Appointed ${who} an admin of the agent.`,
 		adminRevoked: (who) => `Dismissed ${who} as an admin of the agent.`,
+		bindingRequested: (input) =>
+			`${input.admins.join(" ")} ${input.requester} asks to bind this channel to ${input.repo}. To bind it, ask the agent in this thread to bind it.`,
 		invalidLogin: (login) =>
 			`${JSON.stringify(login)} is not a valid GitHub username. Use up to 39 letters, digits and hyphens.`,
 		unknownUserToRegister:

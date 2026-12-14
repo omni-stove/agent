@@ -362,6 +362,106 @@ describe("channel_binding", () => {
 	});
 });
 
+describe("管理者でない人の channel_binding の set", () => {
+	const dev = { platform: "slack", channelId: "C0DEV" } as const;
+	const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
+
+	/** alice and carol are the admins whom bob's requests mention; dev is bound to acme/app. */
+	async function requesting() {
+		const { users, context, db } = await setup();
+		const isAdmin = async (user: ChatUser) =>
+			user.userId === alice.userId || user.userId === carol.userId;
+		const admins: AdminCheck = Object.assign(isAdmin, {
+			list: async () => [alice, carol],
+		});
+		const bindings = new D1ChannelBindings(db, () => 1);
+		await bindings.bind({ channel: dev, repo: "acme/app", actor: "alice-gh" });
+		const tool = channelBindingTool({ users, admins, bindings, channel: dev });
+		const repoOfDev = async () =>
+			(await bindings.load()).channels.find((b) => b.channelId === "C0DEV")
+				?.repo ?? null;
+		return { tool, context, repoOfDev };
+	}
+
+	it("紐付けずに、管理者へのメンションつきで依頼を返し、管理者が同じ set を頼めば紐付く", async () => {
+		const { tool, context, repoOfDev } = await requesting();
+		await expect(
+			tool.run(
+				{ action: "set", repo: "https://github.com/acme/web" },
+				context(bob),
+			),
+		).resolves.toEqual({
+			reply:
+				"<@U0ALICE> <@U0CAROL> <@U0BOB> から、このチャンネルを acme/web に紐付けてほしいと依頼がありました。紐付けてよければ、このスレッドで agent に「紐付けて」と頼んでください",
+			requested_repo: "acme/web",
+			asked_admins: ["U0ALICE", "U0CAROL"],
+		});
+		expect(await repoOfDev()).toBe("acme/app");
+		await expect(
+			tool.run({ action: "set", repo: "acme/web" }, context(alice)),
+		).resolves.toEqual({
+			reply: "このチャンネルの依頼の起票先を acme/app から acme/web にしました",
+			previous_repo: "acme/app",
+		});
+		expect(await repoOfDev()).toBe("acme/web");
+	});
+
+	it("英語のスレッドでは英語で頼む", async () => {
+		const { tool, context } = await requesting();
+		const output = await tool.run(
+			{ action: "set", repo: "acme/web" },
+			context(bob, "en"),
+		);
+		expect(output.reply).toBe(
+			"<@U0ALICE> <@U0CAROL> <@U0BOB> asks to bind this channel to acme/web. To bind it, ask the agent in this thread to bind it.",
+		);
+	});
+
+	it("GitHub と連携していない人も頼める", async () => {
+		const { tool, context } = await requesting();
+		await expect(
+			tool.run({ action: "set", repo: "acme/web" }, context(mallory)),
+		).resolves.toMatchObject({ asked_admins: ["U0ALICE", "U0CAROL"] });
+	});
+
+	it("読めない repo は理由をモデルに返し、もう紐付いている repo は理由をそのまま投稿する", async () => {
+		const { tool, context } = await requesting();
+		await expect(
+			postedRejection(tool.run({ action: "set", repo: "acme" }, context(bob))),
+		).resolves.toBeNull();
+		await expect(
+			postedRejection(
+				tool.run({ action: "set", repo: "acme/app" }, context(bob)),
+			),
+		).resolves.toMatch(/既に acme\/app に紐付いています/);
+	});
+
+	it("メンションできる管理者がいなければ、これまでどおり断る", async () => {
+		const { users, context, db } = await setup();
+		const admins: AdminCheck = Object.assign(
+			async (user: ChatUser) => user.userId === alice.userId,
+			{ list: async () => [] },
+		);
+		const bindings = new D1ChannelBindings(db);
+		const tool = channelBindingTool({ users, admins, bindings, channel: dev });
+		const before = await bindings.load();
+		await expect(
+			postedRejection(
+				tool.run({ action: "set", repo: "acme/web" }, context(bob)),
+			),
+		).resolves.toMatch(/管理者だけができます/);
+		expect(await bindings.load()).toEqual(before);
+	});
+
+	it("remove は頼まずに断る", async () => {
+		const { tool, context, repoOfDev } = await requesting();
+		await expect(
+			postedRejection(tool.run({ action: "remove" }, context(bob))),
+		).resolves.toMatch(/管理者だけができます/);
+		expect(await repoOfDev()).toBe("acme/app");
+	});
+});
+
 describe("admin", () => {
 	const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
 
