@@ -16,7 +16,13 @@ import {
 } from "../questions/thread.test-helper";
 import type { ChatUser } from "../types";
 import type { AgendaCalendar, AgendaTasks } from "./agenda";
-import { handleNotice, NOTICE_KIND, noticePayload } from "./notices";
+import {
+	handleNotice,
+	NOTICE_KIND,
+	noticePayload,
+	rescheduleLapsedNotices,
+} from "./notices";
+import { MAX_SEND_RETRIES } from "./retry";
 import { NoticeStore } from "./store";
 
 /** Unix epoch milliseconds of a JST wall-clock time. */
@@ -482,32 +488,199 @@ describe("handleNotice", () => {
 		expect(posted.map((entry) => entry.to)).toEqual(["thread"]);
 	});
 
-	it("送れなかったら投げて、表は変えずに送り直させる", async () => {
-		const { store, handler, scheduleNotice } = setup();
-		const at = jst(2026, 12, 11, 17);
-		const notice = store.create({
-			createdBy: alice,
-			text: "週報",
-			destination: "thread",
-			onceAt: null,
-			rule: "0 17 * * 5",
-			nextAt: at,
-		});
-		store.scheduled(notice.id, at, "schedule-0");
+	describe("送れなかったとき", () => {
+		const minute = 60 * 1000;
+		const failing: NoticePoster = {
+			thread: async () => {
+				throw new Error("chat is down");
+			},
+			channel: async () => {
+				throw new Error("chat is down");
+			},
+		};
 
-		await expect(
-			handler(noticePayload(notice.id), {
-				thread: async () => {
-					throw new Error("chat is down");
+		/** Wakes the reminder's latest schedule up at its time, as the Agent would. */
+		async function wakeLatest(
+			context: ReturnType<typeof setup>,
+			post: NoticePoster,
+		) {
+			const latest = context.scheduled.at(-1);
+			if (latest === undefined) {
+				throw new Error("nothing is scheduled");
+			}
+			context.setNow(latest.at);
+			await context.handler(latest.payload, post);
+		}
+
+		it("定期のものが 3 回続けて送れなくても、間隔を広げて送り直しを予約し、通れば届けて次の回を予約する", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {});
+			const context = setup();
+			const { store, scheduled, posted, handler, post } = context;
+			const at = jst(2026, 12, 11, 17);
+			const notice = store.create({
+				createdBy: alice,
+				text: "週報",
+				destination: "thread",
+				onceAt: null,
+				rule: "0 17 * * 5",
+				nextAt: at,
+			});
+			store.scheduled(notice.id, at, "schedule-0");
+
+			await handler(noticePayload(notice.id), failing);
+			await wakeLatest(context, failing);
+			await wakeLatest(context, failing);
+
+			expect(scheduled).toEqual([
+				{
+					at: at + 5 * minute,
+					payload: { kind: NOTICE_KIND, id: notice.id, attempt: 1 },
 				},
-				channel: async () => {},
-			}),
-		).rejects.toThrow("chat is down");
+				{
+					at: at + 15 * minute,
+					payload: { kind: NOTICE_KIND, id: notice.id, attempt: 2 },
+				},
+				{
+					at: at + 35 * minute,
+					payload: { kind: NOTICE_KIND, id: notice.id, attempt: 3 },
+				},
+			]);
+			expect(store.get(notice.id)).toMatchObject({
+				nextAt: at + 35 * minute,
+				scheduleId: "schedule-3",
+			});
+			expect(posted).toEqual([]);
 
-		expect(scheduleNotice).not.toHaveBeenCalled();
-		expect(store.get(notice.id)).toMatchObject({
-			nextAt: at,
-			scheduleId: "schedule-0",
+			await wakeLatest(context, post);
+
+			expect(posted).toEqual([
+				{ to: "thread", markdown: "<@U1> リマインダー: 週報" },
+			]);
+			expect(scheduled.at(-1)).toEqual({
+				at: jst(2026, 12, 18, 17),
+				payload: { kind: NOTICE_KIND, id: notice.id },
+			});
+			expect(store.get(notice.id)).toMatchObject({
+				nextAt: jst(2026, 12, 18, 17),
+				scheduleId: "schedule-4",
+			});
+		});
+
+		it("一度きりのものも送り直しを予約し、通れば届けて終える", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {});
+			const context = setup();
+			const { store, scheduled, posted, handler, post } = context;
+			const at = jst(2026, 12, 11, 17);
+			const notice = store.create({
+				createdBy: alice,
+				text: "経費の締め",
+				destination: "channel",
+				onceAt: at,
+				rule: null,
+				nextAt: at,
+			});
+			store.scheduled(notice.id, at, "schedule-0");
+
+			await handler(noticePayload(notice.id), failing);
+
+			expect(scheduled).toEqual([
+				{
+					at: at + 5 * minute,
+					payload: { kind: NOTICE_KIND, id: notice.id, attempt: 1 },
+				},
+			]);
+			expect(store.active().map((entry) => entry.id)).toEqual([notice.id]);
+
+			await wakeLatest(context, post);
+
+			expect(posted).toEqual([
+				{ to: "C1", markdown: "<@U1> リマインダー: 経費の締め" },
+			]);
+			expect(store.active()).toEqual([]);
+		});
+
+		it("送り直しが次の回に届くなら、その回はあきらめて次の回を予約する", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const { store, scheduled, handler } = setup({
+				now: jst(2026, 12, 11, 9),
+			});
+			const at = jst(2026, 12, 11, 9);
+			const notice = store.create({
+				createdBy: alice,
+				text: "朝会",
+				destination: "thread",
+				onceAt: null,
+				rule: "*/5 * * * *",
+				nextAt: at,
+			});
+			store.scheduled(notice.id, at, "schedule-0");
+
+			await handler(noticePayload(notice.id), failing);
+
+			expect(scheduled).toEqual([
+				{
+					at: at + 5 * minute,
+					payload: { kind: NOTICE_KIND, id: notice.id },
+				},
+			]);
+		});
+
+		it("送り直しを使い切ったら、定期のものは次の回を予約し、一度きりのものは終える", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const { store, scheduled, handler } = setup();
+			const at = jst(2026, 12, 11, 17);
+			const weekly = store.create({
+				createdBy: alice,
+				text: "週報",
+				destination: "thread",
+				onceAt: null,
+				rule: "0 17 * * 5",
+				nextAt: at,
+			});
+			const once = store.create({
+				createdBy: alice,
+				text: "経費の締め",
+				destination: "thread",
+				onceAt: at,
+				rule: null,
+				nextAt: at,
+			});
+
+			await handler(noticePayload(weekly.id, MAX_SEND_RETRIES), failing);
+			await handler(noticePayload(once.id, MAX_SEND_RETRIES), failing);
+
+			expect(scheduled).toEqual([
+				{
+					at: jst(2026, 12, 18, 17),
+					payload: { kind: NOTICE_KIND, id: weekly.id },
+				},
+			]);
+			expect(store.active().map((entry) => entry.id)).toEqual([weekly.id]);
+		});
+
+		it("送り直しを予約できなければ投げて、表は変えない", async () => {
+			vi.spyOn(console, "warn").mockImplementation(() => {});
+			const { store, handler, scheduleNotice } = setup();
+			const at = jst(2026, 12, 11, 17);
+			const notice = store.create({
+				createdBy: alice,
+				text: "週報",
+				destination: "thread",
+				onceAt: null,
+				rule: "0 17 * * 5",
+				nextAt: at,
+			});
+			store.scheduled(notice.id, at, "schedule-0");
+			scheduleNotice.mockRejectedValueOnce(new Error("storage is down"));
+
+			await expect(
+				handler(noticePayload(notice.id), failing),
+			).rejects.toThrow("storage is down");
+
+			expect(store.get(notice.id)).toMatchObject({
+				nextAt: at,
+				scheduleId: "schedule-0",
+			});
 		});
 	});
 
@@ -760,5 +933,72 @@ describe("handleNotice の朝の予定まとめ", () => {
 		expect(posted.map((entry) => entry.markdown)).toEqual([
 			"<@U1> Your agenda for Fri, Dec 11, 2026\n- 09:00–09:15 Standup",
 		]);
+	});
+});
+
+describe("rescheduleLapsedNotices", () => {
+	it("予約の無いものを、時刻が過ぎていれば今に、まだ先ならその時刻に予約し直し、予約の残るものと終わったものは触らない", async () => {
+		const now = jst(2026, 12, 11, 17);
+		const store = new NoticeStore(threadDatabase(), () => now);
+		const lapsed = store.create({
+			createdBy: alice,
+			text: "週報",
+			destination: "thread",
+			onceAt: null,
+			rule: "0 17 * * 5",
+			nextAt: jst(2026, 12, 4, 17),
+		});
+		store.scheduled(lapsed.id, jst(2026, 12, 4, 17), "dropped");
+		const unscheduled = store.create({
+			createdBy: alice,
+			text: "経費の締め",
+			destination: "thread",
+			onceAt: jst(2026, 12, 12, 9),
+			rule: null,
+			nextAt: jst(2026, 12, 12, 9),
+		});
+		const alive = store.create({
+			createdBy: alice,
+			text: "朝会",
+			destination: "thread",
+			onceAt: jst(2026, 12, 12, 9),
+			rule: null,
+			nextAt: jst(2026, 12, 12, 9),
+		});
+		store.scheduled(alive.id, jst(2026, 12, 12, 9), "alive");
+		const done = store.create({
+			createdBy: alice,
+			text: "終わったもの",
+			destination: "thread",
+			onceAt: jst(2026, 12, 1, 9),
+			rule: null,
+			nextAt: jst(2026, 12, 1, 9),
+		});
+		store.finished(done.id);
+		const scheduleNotice = vi.fn(
+			async (_at: Date, payload: NoticePayload) => `again-${payload.id}`,
+		);
+
+		const rescheduled = await rescheduleLapsedNotices({
+			store,
+			scheduleNotice,
+			hasSchedule: async (scheduleId) => scheduleId === "alive",
+			now: () => now,
+		});
+
+		expect(rescheduled).toEqual([lapsed.id, unscheduled.id]);
+		expect(scheduleNotice.mock.calls).toEqual([
+			[new Date(now), { kind: NOTICE_KIND, id: lapsed.id }],
+			[
+				new Date(jst(2026, 12, 12, 9)),
+				{ kind: NOTICE_KIND, id: unscheduled.id },
+			],
+		]);
+		expect(store.get(lapsed.id)).toMatchObject({
+			nextAt: now,
+			scheduleId: `again-${lapsed.id}`,
+		});
+		expect(store.get(alive.id)?.scheduleId).toBe("alive");
+		expect(store.get(done.id)?.nextAt).toBeNull();
 	});
 });

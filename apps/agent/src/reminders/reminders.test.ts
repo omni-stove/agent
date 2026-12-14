@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
+import { MAX_SEND_RETRIES } from "../notices/retry";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -19,6 +20,10 @@ import {
 	Reminders,
 	type ReminderTarget,
 } from "./reminders";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 const THREAD_ID = "slack:C0DEV:1700000000.000100";
 const CARD_ID = "1700000000.000200";
@@ -244,6 +249,62 @@ describe("Reminders: 質問カード", () => {
 			),
 		).toEqual([0, 0]);
 		expect(events).toEqual([]);
+	});
+
+	it("schedule があれば、送れなかったものを間隔を広げて送り直しに予約し、使い切ったらあきらめる", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const setup = await questionSetup();
+		const now = 1_800_000_000_000;
+		const scheduled: { at: number; target: ReminderTarget }[] = [];
+		const reminders = new Reminders({
+			run: setup.run,
+			store: setup.store,
+			decisions: fakeDecisions([]),
+			threadId: THREAD_ID,
+			events: setup.metrics.eventLog,
+			schedule: async (at, target) => {
+				scheduled.push({ at: at.getTime(), target });
+			},
+			now: () => now,
+			locale: () => "ja",
+		});
+		const failing = async () => {
+			throw new Error("slack is down");
+		};
+
+		expect(await reminders.remind(setup.target, failing)).toEqual({
+			kind: "retrying",
+			until: now + 5 * 60 * 1000,
+		});
+		const [retry] = scheduled;
+		if (retry === undefined) {
+			throw new Error("no retry was scheduled");
+		}
+		expect(retry.target).toEqual({ ...setup.target, attempt: 1 });
+		expect(await reminders.remind(retry.target, failing)).toEqual({
+			kind: "retrying",
+			until: now + 10 * 60 * 1000,
+		});
+		expect(scheduled[1]?.target).toEqual({ ...setup.target, attempt: 2 });
+
+		expect(
+			await reminders.remind(
+				{ ...setup.target, attempt: MAX_SEND_RETRIES },
+				failing,
+			),
+		).toEqual({ kind: "skipped", reason: "undeliverable" });
+		expect(scheduled).toHaveLength(2);
+
+		expect((await reminders.remind(retry.target, setup.post)).kind).toBe(
+			"sent",
+		);
+		expect(setup.posted).toHaveLength(1);
+		expect(
+			setup
+				.run("SELECT reminders_sent FROM questions")
+				.map((row) => row.reminders_sent),
+		).toEqual([1, 1]);
 	});
 });
 
