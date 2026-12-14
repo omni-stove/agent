@@ -66,7 +66,7 @@ export interface WebSearchDeps {
  * the conversation's, without the whole turn running on it.
  *
  * @returns A tool whose output is the search model's answer and the pages it cited; the conversation lets
- *   `read_web_page` read those pages, as their URLs are in the output.
+ *   `read_web_page` read the cited pages, not the URLs written in the answer.
  * @throws ToolError (from `run`) when the search model refuses or the API call fails.
  */
 export function webSearchTool(
@@ -129,6 +129,8 @@ export function webSearchTool(
 			}
 			return { answer, sources: [...sources.values()] };
 		},
+		// `answer` is the search model's own text, which a page it read can make carry any URL.
+		pageSources: (output) => output.sources.map((source) => source.url),
 	};
 }
 

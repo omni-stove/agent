@@ -222,16 +222,6 @@ const GMAIL_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * The tools whose output is written by someone outside the thread (a web page, an email). Their output is not a
- * source of the links `read_web_page` may read, so that a link in it cannot lead the model on to a page its author
- * chose.
- */
-const UNTRUSTED_OUTPUT_TOOLS: ReadonlySet<string> = new Set([
-	"read_web_page",
-	...GMAIL_TOOLS,
-]);
-
-/**
  * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
  * whole RPC (`searchSlots` too), the users' Google links that give the address to book with, and the calendar the
  * free slots are checked against. `screenshots` must make URLs on the origin of the turn it is built for.
@@ -1060,9 +1050,12 @@ export class Conversation {
 			offer(generateImageTool(deps.images));
 		}
 		const sources = new PageSources();
+		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.
 		for (const text of [
 			...posts,
-			...(turn.history ?? []).map((entry) => entry.text),
+			...(turn.history ?? []).flatMap((entry) =>
+				entry.role === "user" ? [entry.text] : [],
+			),
 		]) {
 			sources.add(text);
 		}
@@ -1292,9 +1285,6 @@ export class Conversation {
 					}
 				}
 				toolCalls.push(call);
-				if (call.output !== null && !UNTRUSTED_OUTPUT_TOOLS.has(use.name)) {
-					sources.add(JSON.stringify(call.output));
-				}
 				const blocks = call.error === null ? resultBlocksOf(call.output) : null;
 				const result: Anthropic.Messages.ToolResultBlockParam = {
 					type: "tool_result",
@@ -1309,6 +1299,12 @@ export class Conversation {
 					const { resultBlocks: _blocks, ...rest } =
 						call.output as ToolBlocksOutput;
 					call.output = rest;
+				}
+				const pageSources = registry.get(use.name)?.pageSources;
+				if (call.error === null && pageSources !== undefined) {
+					for (const text of pageSources(call.output)) {
+						sources.add(text);
+					}
 				}
 				results.push(result);
 			}

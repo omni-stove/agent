@@ -149,6 +149,7 @@ export function searchRestaurantsTool(deps: {
 				total_shops: result.available,
 			};
 		},
+		pageSources: (output) => output.shops.map((shop) => shop.url),
 	};
 }
 
