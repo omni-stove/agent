@@ -603,6 +603,7 @@ describe("handleMeetingAction", () => {
 			end: jst("2026-12-10T11:00"),
 			attendees: ["bob@example.com"],
 			meet: true,
+			id: expect.stringMatching(/^[0-9a-v]{5,1024}$/),
 		});
 		expect(harness.minutes.createDocument).not.toHaveBeenCalled();
 		expect(ephemerals).toEqual([]);
@@ -667,6 +668,7 @@ describe("handleMeetingAction", () => {
 			attendees: ["bob@example.com"],
 			meet: true,
 			description: "議事録: https://docs.google.com/document/d/doc1/edit",
+			id: expect.any(String),
 		});
 		expect(ephemerals).toEqual([]);
 		const text = cardText(edits[0]);
@@ -742,6 +744,9 @@ describe("handleMeetingAction", () => {
 		expect(harness.events.addEvent).toHaveBeenCalledTimes(2);
 		expect(harness.events.addEvent.mock.calls[1][1].description).toBe(
 			"議事録: https://docs.google.com/document/d/doc1/edit",
+		);
+		expect(harness.events.addEvent.mock.calls[1][1].id).toBe(
+			harness.events.addEvent.mock.calls[0][1].id,
 		);
 		expect(harness.store.get(proposal.id)?.status).toBe("scheduled");
 	});
@@ -827,6 +832,7 @@ describe("handleMeetingAction", () => {
 			end: jst("2026-12-10T10:30"),
 			attendees: [],
 			meet: true,
+			id: expect.any(String),
 		});
 		expect(edits).toEqual([]);
 		expect(ephemerals[0]).toContain("連携し直して");
