@@ -213,8 +213,7 @@ export class ModalDiscordAdapter extends DiscordAdapter {
 		if (text === null) {
 			return super.postMessage(threadId, message);
 		}
-		const files =
-			(message as { files?: readonly DiscordUpload[] }).files ?? [];
+		const files = (message as { files?: readonly DiscordUpload[] }).files ?? [];
 		return postDiscordText(this.#botToken, threadId, text, files);
 	}
 

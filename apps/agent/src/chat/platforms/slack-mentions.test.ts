@@ -13,9 +13,7 @@ describe("silenceBroadcasts", () => {
 			silenceBroadcasts(
 				"<!channel> <!here|here> <!everyone> <!subteam^S01|@dev> <!subteam^S02>",
 			),
-		).toBe(
-			"@​channel @​here @​everyone @​dev @​subteam",
-		);
+		).toBe("@​channel @​here @​everyone @​dev @​subteam");
 	});
 
 	it("利用者へのメンションとほかの記法はそのまま残す", () => {
