@@ -74,9 +74,9 @@ describe("knownName", () => {
 			{ userId: "29:alice", name: "山田 花子" },
 		]);
 
-		expect(
-			await knownName(db, { platform: "teams", userId: "29:alice" }),
-		).toBe("山田 花子");
+		expect(await knownName(db, { platform: "teams", userId: "29:alice" })).toBe(
+			"山田 花子",
+		);
 		expect(await knownName(db, { platform: "teams", userId: "29:bob" })).toBe(
 			"gh",
 		);
@@ -92,8 +92,8 @@ describe("knownName", () => {
 			},
 		} as unknown as D1Database;
 
-		expect(
-			await knownName(failing, { platform: "slack", userId: "U1" }),
-		).toBe(null);
+		expect(await knownName(failing, { platform: "slack", userId: "U1" })).toBe(
+			null,
+		);
 	});
 });

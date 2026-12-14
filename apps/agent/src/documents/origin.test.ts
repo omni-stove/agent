@@ -54,9 +54,9 @@ describe("requesterLabel", () => {
 				"a@example.com",
 			),
 		).toBe("a@example.com");
-		expect(requesterLabel({ requesterName: null, threadUrl: null }, alice)).toBe(
-			"slack U0ALICE",
-		);
+		expect(
+			requesterLabel({ requesterName: null, threadUrl: null }, alice),
+		).toBe("slack U0ALICE");
 	});
 });
 
@@ -93,7 +93,9 @@ describe("originBlock", () => {
 			content: [
 				{
 					type: "italic",
-					children: [{ type: "text", text: "Added by agent · Requested by bob" }],
+					children: [
+						{ type: "text", text: "Added by agent · Requested by bob" },
+					],
 				},
 			],
 		});

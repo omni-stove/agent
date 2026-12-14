@@ -176,9 +176,7 @@ export class GoogleDriveFileWriter
 		// Drive converts uploaded HTML itself, which keeps creating within `drive.file`.
 		const html = htmlDocument(
 			[
-				...(named === undefined
-					? []
-					: [this.#originBlock("created", named)]),
+				...(named === undefined ? [] : [this.#originBlock("created", named)]),
 				...parseMarkdown(input.markdown),
 			],
 			input.title,
@@ -285,12 +283,7 @@ export class GoogleDriveFileWriter
 		}
 		return {
 			...document,
-			sharedDomain: await this.#describeAndShare(
-				id,
-				token,
-				requester,
-				origin,
-			),
+			sharedDomain: await this.#describeAndShare(id, token, requester, origin),
 		};
 	}
 
@@ -341,12 +334,7 @@ export class GoogleDriveFileWriter
 		}
 		return {
 			...document,
-			sharedDomain: await this.#describeAndShare(
-				id,
-				token,
-				requester,
-				origin,
-			),
+			sharedDomain: await this.#describeAndShare(id, token, requester, origin),
 		};
 	}
 
@@ -397,9 +385,7 @@ export class GoogleDriveFileWriter
 				: await this.#named(origin, requester, token);
 		const requests = appendRequests(
 			[
-				...(named === undefined
-					? []
-					: [this.#originBlock("appended", named)]),
+				...(named === undefined ? [] : [this.#originBlock("appended", named)]),
 				...content,
 			],
 			end,
@@ -529,11 +515,7 @@ export class GoogleDriveFileWriter
 		const address =
 			email === undefined ? await this.#accountEmail(token) : email;
 		const domain = address?.split("@")[1]?.toLowerCase();
-		if (
-			domain === undefined ||
-			domain === "" ||
-			CONSUMER_DOMAINS.has(domain)
-		) {
+		if (domain === undefined || domain === "" || CONSUMER_DOMAINS.has(domain)) {
 			return null;
 		}
 		try {
@@ -896,9 +878,7 @@ function messageFor(
 				? words.insufficientDocumentsScope
 				: words.insufficientScope;
 		case "forbiddenOrMissing":
-			return append
-				? words.cannotOpenDocument(detail)
-				: words.refused(detail);
+			return append ? words.cannotOpenDocument(detail) : words.refused(detail);
 		case "tooLarge":
 		case "other":
 			if (status >= 500) {

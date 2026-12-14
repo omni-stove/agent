@@ -315,13 +315,7 @@ class ParagraphBuilder {
 			});
 			for (const child of item.children) {
 				if (child.type === "list") {
-					current = this.#list(
-						child.items,
-						ordered,
-						quote,
-						depth + 1,
-						current,
-					);
+					current = this.#list(child.items, ordered, quote, depth + 1, current);
 				} else {
 					// A Docs list is one range of paragraphs, so a block between items ends it and the next items
 					// start another.
@@ -387,9 +381,7 @@ function runs(
 				case "link":
 					walk(
 						inline.children,
-						isLinkable(inline.url)
-							? { ...current, link: inline.url }
-							: current,
+						isLinkable(inline.url) ? { ...current, link: inline.url } : current,
 					);
 					break;
 			}

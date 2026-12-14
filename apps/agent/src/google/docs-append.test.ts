@@ -159,7 +159,9 @@ describe("appendRequests", () => {
 	});
 
 	it("段落の中の改行は別の段落にし、http・https・mailto 以外のリンクは文字だけにする", () => {
-		const requests = append("一行目\n[二行目](https://example.com) [相対](./x)");
+		const requests = append(
+			"一行目\n[二行目](https://example.com) [相対](./x)",
+		);
 		const [insert] = ofKind(requests, "insertText");
 
 		expect(insert.text).toBe("\n一行目\n二行目 相対");

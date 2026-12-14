@@ -178,13 +178,13 @@ describe("notion_page", () => {
 				context,
 			),
 		).rejects.toThrow(
-			new ToolError('operation は create・append のどれかで指定してください: "delete"'),
+			new ToolError(
+				'operation は create・append のどれかで指定してください: "delete"',
+			),
 		);
 		await expect(
 			tool.run({ operation: "create", title: "a", markdown: "x" }, context),
-		).rejects.toThrow(
-			"親にする Notion のページかデータベースのリンクが空です",
-		);
+		).rejects.toThrow("親にする Notion のページかデータベースのリンクが空です");
 		expect(calls).toEqual([]);
 	});
 

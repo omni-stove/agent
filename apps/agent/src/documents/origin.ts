@@ -77,9 +77,7 @@ export function originBlock(
 	locale: Locale,
 ): MarkdownBlock {
 	const words = originWords(locale);
-	const head = [words.write[write], words.requester(requester)].join(
-		SEPARATOR,
-	);
+	const head = [words.write[write], words.requester(requester)].join(SEPARATOR);
 	const children: MarkdownInline[] =
 		origin.threadUrl === null
 			? [{ type: "text", text: head }]

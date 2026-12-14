@@ -773,12 +773,14 @@ describe("GoogleDriveFileWriter の出所の行", () => {
 describe("GoogleDriveFileWriter.appendDocument", () => {
 	const url = "https://docs.google.com/document/d/DOC9/edit?tab=t.0";
 	const origin = { requesterName: "alice-gh", threadUrl: THREAD_URL };
-	const document = (extra: Record<string, unknown> = {}) => () => ({
-		title: "設計メモ",
-		revisionId: "rev-1",
-		body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 7 }] },
-		...extra,
-	});
+	const document =
+		(extra: Record<string, unknown> = {}) =>
+		() => ({
+			title: "設計メモ",
+			revisionId: "rev-1",
+			body: { content: [{ endIndex: 1 }, { startIndex: 1, endIndex: 7 }] },
+			...extra,
+		});
 
 	it("本文を読んでから、末尾に出所の行と本文を足す batchUpdate を送る", async () => {
 		const { writer, calls } = fakeGoogle({
@@ -869,12 +871,10 @@ describe("GoogleDriveFileWriter.appendDocument", () => {
 		expect(calls).toHaveLength(2);
 
 		const refused = async (documentUrl: string, markdown = "x") =>
-			writer
-				.appendDocument({ documentUrl, markdown }, alice, origin)
-				.then(
-					() => "resolved",
-					(error: Error) => error.message,
-				);
+			writer.appendDocument({ documentUrl, markdown }, alice, origin).then(
+				() => "resolved",
+				(error: Error) => error.message,
+			);
 		expect(
 			await refused("https://docs.google.com/spreadsheets/d/S1/edit"),
 		).toBe(

@@ -327,9 +327,7 @@ export class NotionApiPageWriter
 			if (!progress.written || !(reason instanceof DocumentWriteError)) {
 				throw reason;
 			}
-			throw new DocumentWriteError(
-				words.appendedPartly(url, reason.message),
-			);
+			throw new DocumentWriteError(words.appendedPartly(url, reason.message));
 		}
 		return { title: pageTitle(page), url };
 	}
@@ -521,9 +519,7 @@ function pageTitle(page: NotionObject): string {
 	const property = Object.values(page.properties ?? {}).find(
 		(value) => value.type === "title",
 	);
-	return (property?.title ?? [])
-		.map((item) => item.plain_text ?? "")
-		.join("");
+	return (property?.title ?? []).map((item) => item.plain_text ?? "").join("");
 }
 
 function checkNotTrashed(parent: NotionObject, words: NotionWriterWords): void {

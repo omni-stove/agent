@@ -685,9 +685,7 @@ describe("NotionApiPageWriter.append", () => {
 			[`GET pages/${pageUuid}`]: () => page(),
 			[`PATCH blocks/${pageUuid}/children`]: appended(pageUuid),
 		});
-		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join(
-			"\n\n",
-		);
+		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join("\n\n");
 
 		await append(writer, markdown);
 
@@ -702,13 +700,9 @@ describe("NotionApiPageWriter.append", () => {
 		const { writer } = fakeNotion({
 			[`GET pages/${pageUuid}`]: () => page(),
 			[`PATCH blocks/${pageUuid}/children`]: (body) =>
-				++n === 1
-					? appended(pageUuid)(body)
-					: notionError(429, "rate_limited"),
+				++n === 1 ? appended(pageUuid)(body) : notionError(429, "rate_limited"),
 		});
-		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join(
-			"\n\n",
-		);
+		const markdown = Array.from({ length: 150 }, (_, i) => `${i}`).join("\n\n");
 
 		expect(await rejection(append(writer, markdown))).toBe(
 			`途中までしか追記できませんでした。途中までの内容がページに残っています: ${pageUrl}\nNotion の API の呼び出し回数の上限に達しました。しばらくしてからやり直してください`,

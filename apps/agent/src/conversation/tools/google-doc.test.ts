@@ -29,7 +29,11 @@ function setup() {
 		appendDocument: vi.fn(async () => ({ title: "設計メモ", url: DOC_URL })),
 	} satisfies GoogleFileWriter & GoogleDocAppender;
 	const context = (locale: Locale = "ja") =>
-		({ threadId: "slack:C0DEV:1.0", user: alice, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C0DEV:1.0",
+			user: alice,
+			locale,
+		}) as unknown as ToolContext;
 	return { writer, context, tool: googleDocTool({ writer }) };
 }
 
@@ -149,6 +153,8 @@ describe("google_doc", () => {
 			context("en"),
 		);
 
-		expect(output.reply).toBe(`Added to the Google Docs file: 設計メモ\n${DOC_URL}`);
+		expect(output.reply).toBe(
+			`Added to the Google Docs file: 設計メモ\n${DOC_URL}`,
+		);
 	});
 });
