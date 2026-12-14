@@ -3,7 +3,7 @@ import type { RepoName } from "../types";
 
 /**
  * The words of the repos' preview sign-ins in each language: the reasons a change is refused, the card and modal in
- * which the values are typed, and the lines `set_preview_login` and `remove_preview_login` post.
+ * which the values are typed, and the lines `preview_login` posts.
  *
  * @example
  *   previewLoginWords(locale).saved(repo);

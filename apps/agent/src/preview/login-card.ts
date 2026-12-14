@@ -23,7 +23,7 @@ const FIELD_PREFIX = "field_";
 const LABEL_MAX_LENGTH = 45;
 const VALUE_MAX_LENGTH = 3000;
 
-/** Builds the card `set_preview_login` posts: what the sign-in will fill in, and the button to type the values. */
+/** Builds the card `preview_login` posts for `set`: what the sign-in will fill in, and the button to type the values. */
 export function previewLoginCard(
 	draft: PreviewLoginDraft,
 	locale: Locale,

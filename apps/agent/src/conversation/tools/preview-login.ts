@@ -5,32 +5,39 @@ import type {
 	ConversationTool,
 	PreviewLoginPost,
 	RepoName,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { refusalError } from "../errors";
+import { actionProperty, type SetOrRemove, setOrRemove } from "./set-or-remove";
 
-/** The input of `set_preview_login`, as the model sends it. */
-export interface SetPreviewLoginInput {
+/**
+ * The input of `preview_login`, as the model sends it. `login_path`, `fields` and `submit` are read by `set` alone;
+ * one it lacks is taken as empty, which `prepareLogin` refuses.
+ */
+export interface PreviewLoginInput {
+	action: SetOrRemove;
 	repo?: string;
-	login_path: string;
-	fields: string[];
-	submit: string;
+	login_path?: string;
+	fields?: string[];
+	submit?: string;
 }
 
-/** What `set_preview_login` returns: the model sees all but `posts`, which go to the thread as the card. */
+/** What `preview_login` returns for `set`: the model sees all but `posts`, which go to the thread as the card. */
 export interface SetPreviewLoginOutput {
 	/** The line to post to the thread. */
 	reply: string;
 	posts: [PreviewLoginPost];
 }
 
-/** The input of `remove_preview_login`, as the model sends it. */
-export interface RemovePreviewLoginInput {
-	repo?: string;
+/** What `preview_login` returns for `remove`. */
+export interface RemovePreviewLoginOutput {
+	/** The line to post to the thread. */
+	reply: string;
 }
 
-/** What the sign-in tools reach; `repo` is the channel's bound repo, used when the input names none. */
+/** What `preview_login` reaches; `repo` is the channel's bound repo, used when the input names none. */
 export interface PreviewLoginToolDeps {
 	users: UserRegistry;
 	admins: AdminCheck;
@@ -39,23 +46,36 @@ export interface PreviewLoginToolDeps {
 }
 
 /**
- * Builds the conversation tool `set_preview_login`, with which an admin says how a repo's previews are signed in
- * to before the screenshots (see `prepareLogin`). It posts a card whose button opens a modal for the values, so
- * that no password is written in the thread. A refused call fails with a reason to post to the thread.
+ * Builds the conversation tool `preview_login`, which changes how a repo's previews are signed in to before the
+ * screenshots:
+ *
+ * - `set` says the sign-in page's path and the selectors of its fields and submit button (see `prepareLogin`). It
+ *   posts a card whose button opens a modal for the values, so that no password is written in the thread.
+ * - `remove` removes the repo's sign-in, so that its previews are shot signed out again (see `removeLogin`).
+ *
+ * Only a registered admin of the agent may do either. Without `repo` it acts on the repo the channel is bound to. A
+ * refused call fails with a reason to post to the thread.
  */
-export function setPreviewLoginTool(
+export function previewLoginTool(
 	deps: PreviewLoginToolDeps,
-): ConversationTool<SetPreviewLoginInput, SetPreviewLoginOutput> {
+): ConversationTool<
+	PreviewLoginInput,
+	SetPreviewLoginOutput | RemovePreviewLoginOutput
+> {
 	return {
-		name: "set_preview_login",
+		name: "preview_login",
 		description: [
-			"Set how a repo's preview deployments are signed in to before their screenshots: the sign-in page's path and",
-			"the CSS selectors of its fields and submit button. Never ask for or accept the values (e.g. passwords) in",
-			"the thread: the card this posts has a button that opens a form for them.",
+			"Set how a repo's preview deployments are signed in to before their screenshots (set): the sign-in page's",
+			"path and the CSS selectors of its fields and submit button. Never ask for or accept the values (e.g.",
+			"passwords) in the thread: the card this posts has a button that opens a form for them. Or remove a repo's",
+			"preview sign-in, so that its previews are shot signed out (remove).",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
+				action: actionProperty(
+					"set: set the repo's preview sign-in; remove: remove it.",
+				),
 				repo: {
 					type: "string",
 					description:
@@ -63,85 +83,79 @@ export function setPreviewLoginTool(
 				},
 				login_path: {
 					type: "string",
-					description: "The sign-in page's path on the preview, e.g. /login.",
+					description:
+						"Required for set: the sign-in page's path on the preview, e.g. /login.",
 				},
 				fields: {
 					type: "array",
 					items: { type: "string" },
 					description:
-						"The CSS selectors of the fields to fill in, e.g. #email and #password.",
+						"Required for set: the CSS selectors of the fields to fill in, e.g. #email and #password.",
 				},
 				submit: {
 					type: "string",
-					description: "The CSS selector of the submit button.",
+					description:
+						"Required for set: the CSS selector of the submit button.",
 				},
 			},
-			required: ["login_path", "fields", "submit"],
+			required: ["action"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const outcome = await prepareLogin(
-				deps,
-				{
-					actor: context.user,
-					repo: input.repo ?? null,
-					fallbackRepo: deps.repo,
-					loginPath:
-						typeof input.login_path === "string" ? input.login_path : "",
-					selectors: Array.isArray(input.fields)
-						? input.fields.filter((each) => typeof each === "string")
-						: [],
-					submit: typeof input.submit === "string" ? input.submit : "",
-				},
-				context.locale,
-			);
-			if (!outcome.ok) {
-				throw refusalError(outcome);
+			switch (setOrRemove(input.action, context.locale)) {
+				case "set":
+					return prepare(deps, input, context);
+				case "remove":
+					return remove(deps, input, context);
 			}
-			return {
-				reply: previewLoginWords(context.locale).prepared(outcome.draft.repo),
-				posts: [{ kind: "preview_login", draft: outcome.draft }],
-			};
 		},
 	};
 }
 
-/**
- * Builds the conversation tool `remove_preview_login`, with which an admin removes a repo's sign-in, so that its
- * previews are shot signed out again (see `removeLogin`). A refused call fails with a reason to post to the thread.
- */
-export function removePreviewLoginTool(
+async function prepare(
 	deps: PreviewLoginToolDeps,
-): ConversationTool<RemovePreviewLoginInput, { reply: string }> {
+	input: PreviewLoginInput,
+	context: ToolContext,
+): Promise<SetPreviewLoginOutput> {
+	const outcome = await prepareLogin(
+		deps,
+		{
+			actor: context.user,
+			repo: input.repo ?? null,
+			fallbackRepo: deps.repo,
+			loginPath: typeof input.login_path === "string" ? input.login_path : "",
+			selectors: Array.isArray(input.fields)
+				? input.fields.filter((each) => typeof each === "string")
+				: [],
+			submit: typeof input.submit === "string" ? input.submit : "",
+		},
+		context.locale,
+	);
+	if (!outcome.ok) {
+		throw refusalError(outcome);
+	}
 	return {
-		name: "remove_preview_login",
-		description:
-			"Remove a repo's preview sign-in, so that its previews are shot signed out.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				repo: {
-					type: "string",
-					description:
-						"The repository as owner/name; leave it out for the one this channel is bound to.",
-				},
-			},
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const outcome = await removeLogin(
-				deps,
-				{
-					actor: context.user,
-					repo: input.repo ?? null,
-					fallbackRepo: deps.repo,
-				},
-				context.locale,
-			);
-			if (!outcome.ok) {
-				throw refusalError(outcome);
-			}
-			return { reply: previewLoginWords(context.locale).removed(outcome.repo) };
-		},
+		reply: previewLoginWords(context.locale).prepared(outcome.draft.repo),
+		posts: [{ kind: "preview_login", draft: outcome.draft }],
 	};
+}
+
+async function remove(
+	deps: PreviewLoginToolDeps,
+	input: PreviewLoginInput,
+	context: ToolContext,
+): Promise<RemovePreviewLoginOutput> {
+	const outcome = await removeLogin(
+		deps,
+		{
+			actor: context.user,
+			repo: input.repo ?? null,
+			fallbackRepo: deps.repo,
+		},
+		context.locale,
+	);
+	if (!outcome.ok) {
+		throw refusalError(outcome);
+	}
+	return { reply: previewLoginWords(context.locale).removed(outcome.repo) };
 }
