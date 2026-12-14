@@ -1613,10 +1613,6 @@ function modalError(error: unknown): { code: string; details: unknown } {
 }
 
 /**
- * Whether `event` is a button of a question, decision, handover, booking, meeting, calendar change or image card,
- * which its thread answers.
- */
-/**
  * Wraps a button press on a card posted at a channel's top level so that its handler can subscribe the card's
  * thread, to hear the presser's reply there without a mention. A thread that cannot be subscribed is logged: the
  * reply then reaches it only with a mention.
@@ -1647,6 +1643,10 @@ function subscribable(
 	};
 }
 
+/**
+ * Whether `event` is a button of a question, decision, handover, booking, meeting, calendar change or image card,
+ * which its thread answers.
+ */
 function isThreadCardAction(event: QuestionActionEvent): boolean {
 	const { actionId, value } = event;
 	return (
