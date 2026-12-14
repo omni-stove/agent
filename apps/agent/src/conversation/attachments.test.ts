@@ -50,6 +50,36 @@ function downloader(
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 describe("readAttachments", () => {
+	it("中身が空のファイルは理由をつけて外し、一緒に送った画像は読む", async () => {
+		const { files } = downloader({
+			"empty.txt": { mimeType: "text/plain", bytes: new Uint8Array() },
+			"blank.md": { mimeType: "text/markdown", bytes: bytes(" \n\n") },
+			"shot.png": { mimeType: "image/png", bytes: bytes("png") },
+		});
+		const read = await readAttachments(
+			files,
+			[file("empty.txt", 0), file("blank.md"), file("shot.png")],
+			"ja",
+		);
+
+		expect(read.unread).toEqual([
+			"中身が空のため読めません",
+			"中身が空のため読めません",
+			null,
+		]);
+		expect(read.blocks).toEqual([
+			{ type: "text", text: "File 3: shot.png" },
+			{
+				type: "image",
+				source: {
+					type: "base64",
+					media_type: "image/png",
+					data: Buffer.from("png").toString("base64"),
+				},
+			},
+		]);
+	});
+
 	it("画像・PDF・テキストを番号のラベルの後に content block にし、読めないものは理由を返す", async () => {
 		const { files } = downloader({
 			"shot.png": { mimeType: "image/png", bytes: bytes("png") },

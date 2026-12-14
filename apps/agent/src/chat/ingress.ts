@@ -92,11 +92,15 @@ import {
 	questionCard,
 } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
+import { handleReleaseDemoAction } from "../release-demos/actions";
+import { parseReleaseDemoAction } from "../release-demos/card";
+import type { ReleaseDemoDeskDeps } from "../release-demos/desk";
 import type { ThreadNotices } from "../runs/reconcile";
 import type {
 	ChatUser,
 	Env,
 	GeneratedImagesPost,
+	HandoverRecord,
 	IssueThreadLink,
 	Platform,
 	RepoName,
@@ -348,8 +352,9 @@ export interface ThreadPoster {
  *   `pressBookingButton` (with the Worker's origin, for the card's screenshots), `pressMeetingButton` or
  *   `pressCalendarChangeButton` by the card it is on (no model
  *   involved); 「修正をやり直す」 on a pull request card goes to `refix` with the channel of its thread; 「採用」 and
- *   「不採用」 on a proposal card go to `handleProposalAction` with `proposals`, in the channel's language; other
- *   buttons are ignored.
+ *   「不採用」 on a proposal card go to `handleProposalAction` with `proposals`, and 「公開する」, 「作り直す」 and
+ *   「出さない」 on a release demo card to `handleReleaseDemoAction` with `releaseDemos`, in the channel's language;
+ *   other buttons are ignored.
  * - Cards, modals and what is posted here are written in the thread's language (`ThreadHandle.locale`), which the
  *   thread's first turn decides; a pull request card's 「修正をやり直す」 is answered in the channel's
  *   (`channelLocale`).
@@ -372,7 +377,8 @@ export interface ThreadPoster {
  *   pressed a button, and a user it refuses is ignored: no reaction, no reply and no press is handled, and only
  *   the log tells (without it, everyone may use the agent); `proposals` returns where proposals are recorded,
  *   GitHub and the registrations, with GitHub's reasons in the given language (without it, a proposal card's
- *   buttons are ignored).
+ *   buttons are ignored); `releaseDemos` the same for the release demo drafts (without it, a demo card's buttons
+ *   are ignored).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -388,6 +394,7 @@ export class ChatIngress {
 	readonly #channelLocale: (channel: ChatChannel) => Promise<Locale | null>;
 	readonly #previewLogins: PreviewLoginModals | null;
 	readonly #proposals: ((locale: Locale) => ProposalDeskDeps) | null;
+	readonly #releaseDemos: ((locale: Locale) => ReleaseDemoDeskDeps) | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -401,6 +408,7 @@ export class ChatIngress {
 		channelLocale?: (channel: ChatChannel) => Promise<Locale | null>;
 		previewLogins?: PreviewLoginModals;
 		proposals?: (locale: Locale) => ProposalDeskDeps;
+		releaseDemos?: (locale: Locale) => ReleaseDemoDeskDeps;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -413,6 +421,7 @@ export class ChatIngress {
 		this.#channelLocale = deps.channelLocale ?? (async () => null);
 		this.#previewLogins = deps.previewLogins ?? null;
 		this.#proposals = deps.proposals ?? null;
+		this.#releaseDemos = deps.releaseDemos ?? null;
 	}
 
 	/**
@@ -466,6 +475,9 @@ export class ChatIngress {
 			return;
 		}
 		if (await this.#handleProposal(event)) {
+			return;
+		}
+		if (await this.#handleReleaseDemo(event)) {
 			return;
 		}
 		// The thread's Agent is reached only for a thread card's button, so that a stray button does not create one.
@@ -590,6 +602,17 @@ export class ChatIngress {
 	async post(threadId: string, markdown: string): Promise<void> {
 		const poster = await this.#posterOf(threadId);
 		await poster.postMessage(threadId, { markdown });
+	}
+
+	/**
+	 * Posts `card` to the thread `threadId` outside of a chat event, such as a remade demo draft in its
+	 * predecessor's thread. Pressing a button on it is handled in that thread.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postCard(threadId: string, card: CardElement): Promise<void> {
+		const poster = await this.#posterOf(threadId);
+		await poster.postMessage(threadId, card);
 	}
 
 	/**
@@ -1017,25 +1040,37 @@ export class ChatIngress {
 		// The card is posted at the channel's top level, which has no thread Agent to ask for a language.
 		const locale =
 			(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
-		const { thread } = event;
-		const proposalEvent: ProposalActionEvent = {
-			...event,
-			thread: {
-				post: (message) => thread.post(message),
-				postEphemeral: (user, message, options) =>
-					thread.postEphemeral(user, message, options),
-				subscribe: async () => {
-					if (thread.subscribe === undefined) {
-						console.warn(
-							`thread ${event.threadId} cannot be subscribed; the reason of the rejection reaches it only with a mention`,
-						);
-						return;
-					}
-					await thread.subscribe();
-				},
-			},
-		};
-		return handleProposalAction(proposalEvent, deps(locale), locale);
+		return handleProposalAction(
+			subscribable(event, "the reason of the rejection"),
+			deps(locale),
+			locale,
+		);
+	}
+
+	/**
+	 * Handles 「公開する」, 「作り直す」 and 「出さない」 on a release demo's card (`handleReleaseDemoAction`), in the
+	 * language of the card's channel.
+	 *
+	 * @returns `false` if the action is not a demo card's button or release demos are not handled here.
+	 */
+	async #handleReleaseDemo(event: ImageActionEvent): Promise<boolean> {
+		const deps = this.#releaseDemos;
+		const location = parseThreadId(event.threadId);
+		if (
+			deps === null ||
+			location === null ||
+			parseReleaseDemoAction(event.actionId, event.value) === null
+		) {
+			return false;
+		}
+		// The card is posted at the channel's top level, which has no thread Agent to ask for a language.
+		const locale =
+			(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
+		return handleReleaseDemoAction(
+			subscribable(event, "what to change in the demo"),
+			deps(locale),
+			locale,
+		);
 	}
 
 	async #handleRefix(event: QuestionActionEvent): Promise<boolean> {
@@ -1084,14 +1119,15 @@ export class ChatIngress {
 					await thread.rememberDecisionCard(post.decision.id, sent.id);
 					break;
 				}
-				case "handover": {
-					const sent = await poster.postMessage(
+				case "handover":
+					await this.#publishHandover(
 						threadId,
-						handoverCard(post.handover, threadId, locale),
+						thread,
+						poster,
+						post.handover,
+						locale,
 					);
-					await thread.rememberHandoverCard(post.handover.id, sent.id);
 					break;
-				}
 				case "pull_requests":
 					await poster.postMessage(threadId, pullRequestsCard(post, locale));
 					break;
@@ -1225,6 +1261,34 @@ export class ChatIngress {
 		}
 		const sent = await poster.postMessage(threadId, card);
 		await thread.rememberBookingCard(booking.bookingId, sent.id);
+	}
+
+	/**
+	 * Shows `handover`'s card: redraws the card the thread already has for it (so that a handover completed on
+	 * GitHub no longer shows 「完了にする」), or posts it and has the thread remember it. A card that can no longer
+	 * be edited is posted anew, so that the completion is not lost.
+	 */
+	async #publishHandover(
+		threadId: string,
+		thread: ThreadHandle,
+		poster: ThreadPoster,
+		handover: HandoverRecord,
+		locale: Locale,
+	): Promise<void> {
+		const card = handoverCard(handover, threadId, locale);
+		if (handover.cardMessageId !== null) {
+			try {
+				await poster.editMessage(threadId, handover.cardMessageId, card);
+				return;
+			} catch (error) {
+				console.warn(
+					`could not redraw the handover card ${handover.cardMessageId} in ${threadId}; posting it again`,
+					error,
+				);
+			}
+		}
+		const sent = await poster.postMessage(threadId, card);
+		await thread.rememberHandoverCard(handover.id, sent.id);
 	}
 
 	/**
@@ -1625,6 +1689,37 @@ function modalError(error: unknown): { code: string; details: unknown } {
 			(statusCode === undefined ? code : `${code} ${statusCode}`) ??
 			"unknown",
 		details: data?.response_metadata?.messages ?? String(error),
+	};
+}
+
+/**
+ * Wraps a button press on a card posted at a channel's top level so that its handler can subscribe the card's
+ * thread, to hear the presser's reply there without a mention. A thread that cannot be subscribed is logged: the
+ * reply then reaches it only with a mention.
+ *
+ * @param waitingFor What the reply is to give, for the log.
+ */
+function subscribable(
+	event: ImageActionEvent,
+	waitingFor: string,
+): ProposalActionEvent {
+	const { thread } = event;
+	return {
+		...event,
+		thread: {
+			post: (message) => thread.post(message),
+			postEphemeral: (user, message, options) =>
+				thread.postEphemeral(user, message, options),
+			subscribe: async () => {
+				if (thread.subscribe === undefined) {
+					console.warn(
+						`thread ${event.threadId} cannot be subscribed; ${waitingFor} reaches it only with a mention`,
+					);
+					return;
+				}
+				await thread.subscribe();
+			},
+		},
 	};
 }
 

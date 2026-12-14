@@ -169,6 +169,10 @@ import {
 } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
 import {
+	type ReleaseDemoStore,
+	releaseDemoStoreFor,
+} from "../release-demos/store";
+import {
 	type ReminderCard,
 	type ReminderOutcome,
 	Reminders,
@@ -298,6 +302,8 @@ export interface ThreadSessionDeps {
 	previewLogins?: PreviewLoginStore;
 	/** The improvement proposals posted to the channels, for `proposal`; defaults to D1's (`proposalStoreFor`). */
 	proposals?: ProposalStore;
+	/** The drafts of the release demo videos, for `release_demo`; defaults to D1's (`releaseDemoStoreFor`). */
+	releaseDemos?: ReleaseDemoStore;
 	/** Resolves a channel's repo; defaults to the `bindings` as read at the start of the turn. */
 	channels?: ChannelResolver;
 	/**
@@ -611,6 +617,8 @@ export class ThreadSession {
 			settings: this.#settings(),
 			github: this.#gitHub(),
 			proposals: this.#deps.proposals ?? proposalStoreFor(this.#deps.env),
+			releaseDemos:
+				this.#deps.releaseDemos ?? releaseDemoStoreFor(this.#deps.env),
 			designDecisions: (repo) =>
 				new DesignDecisions({
 					github: this.#gitHub(),
@@ -1136,8 +1144,10 @@ export class ThreadSession {
 	 * the requester is back when their calendar says they are away. Called when a reminder scheduled for a card,
 	 * or for the end of a postponement, wakes up.
 	 *
+	 * A failed post is not counted, and the reminder is scheduled again later (see `Reminders.remind`).
+	 *
 	 * @param post Posts Markdown to the thread.
-	 * @throws What `post` throws; the reminder is then not counted.
+	 * @throws What scheduling a retry or a deferral throws.
 	 */
 	remind(
 		target: ReminderTarget,
@@ -1155,6 +1165,7 @@ export class ThreadSession {
 					googleCalendarFor(this.#deps.env, { locale: this.#locale }),
 				schedule: this.#deps.schedule,
 			},
+			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 			locale: this.#locale,
 		}).remind(target, post);

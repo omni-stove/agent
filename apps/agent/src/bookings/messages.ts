@@ -89,7 +89,7 @@ export const bookingWords = dictionary({
 				code === null
 					? "予約サイトから届いた"
 					: `${code.channel === "sms" ? "SMS" : "メール"}（${code.destination}）に届いた`;
-			return `🔑 ${requester} ${where}確認コードを、このスレッドに返信してください。20分ほどで予約ページが閉じます`;
+			return `🔑 ${requester} ${where}確認コードを、このスレッドに返信してください。10分ほどで予約ページが閉じます`;
 		},
 		failed: (reason: string | null) => `❌ ${reason ?? "理由は分かりません"}`,
 		droppedBeforeBooking: (requester: string) =>
@@ -325,7 +325,7 @@ export const bookingWords = dictionary({
 				code === null
 					? "the booking site sent you"
 					: `sent to you by ${code.channel === "sms" ? "SMS" : "email"} (${code.destination})`;
-			return `🔑 ${requester} Please reply in this thread with the confirmation code ${where}. The booking page closes in about 20 minutes.`;
+			return `🔑 ${requester} Please reply in this thread with the confirmation code ${where}. The booking page closes in about 10 minutes.`;
 		},
 		failed: (reason: string | null) =>
 			`❌ ${reason ?? "The reason is not known."}`,

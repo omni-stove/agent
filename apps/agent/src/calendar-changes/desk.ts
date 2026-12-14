@@ -3,7 +3,9 @@ import {
 	type CalendarEventDetail,
 	type CalendarEventPatch,
 	type CalendarEventSpan,
+	calendarEventIdFor,
 	type EventResponse,
+	GoogleCalendarEventChangedError,
 	GoogleCalendarEventNotFoundError,
 	type GoogleCalendarEvents,
 	GoogleCalendarEventsError,
@@ -203,7 +205,9 @@ export class CalendarChangeDesk {
 	/**
 	 * Carries out a press of a calendar change card's button by `user`. Only the requester may press. 「やめる」
 	 * cancels the change without writing anything; 「実行する」 makes it with Google, and the change is then `done`,
-	 * or `failed` with the reason its card shows.
+	 * or `failed` with the reason its card shows. An update or delete is made only while the event is still as the
+	 * card showed it, and is otherwise `failed` as `changed`. A create is made under an event id fixed by the change,
+	 * so that it never adds a second event.
 	 */
 	async press(
 		payload: CalendarChangeActionPayload,
@@ -273,6 +277,9 @@ export class CalendarChangeDesk {
 							...(event.description === undefined
 								? {}
 								: { description: event.description }),
+							id: await calendarEventIdFor(
+								`calendar-change:${user.platform}:${user.userId}:${change.id}:${change.createdAt}`,
+							),
 						},
 						change.calendarId,
 					);
@@ -290,6 +297,7 @@ export class CalendarChangeDesk {
 						requireEventId(change),
 						patchOf(change.changes),
 						change.calendarId,
+						versionOf(change.before),
 					);
 					return updated === null
 						? failed("not_linked")
@@ -303,6 +311,7 @@ export class CalendarChangeDesk {
 						user,
 						requireEventId(change),
 						change.calendarId,
+						versionOf(change.before),
 					);
 					if (deleted === null) {
 						return failed("not_linked");
@@ -330,6 +339,9 @@ export class CalendarChangeDesk {
 			}
 			if (error instanceof GoogleCalendarNotAttendeeError) {
 				return failed("not_attendee");
+			}
+			if (error instanceof GoogleCalendarEventChangedError) {
+				return failed("changed");
 			}
 			if (
 				error instanceof GoogleCalendarEventsError &&
@@ -424,7 +436,15 @@ function snapshotOf(event: CalendarEventDetail): CalendarEventSnapshot {
 	if (event.htmlLink !== undefined) {
 		snapshot.link = event.htmlLink;
 	}
+	if (event.etag !== undefined) {
+		snapshot.etag = event.etag;
+	}
 	return snapshot;
+}
+
+/** The `ifMatch` that makes a write apply only to the event as `before` read it. */
+function versionOf(before: CalendarEventSnapshot): { ifMatch?: string } {
+	return before.etag === undefined ? {} : { ifMatch: before.etag };
 }
 
 function spanOf(time: CalendarChangeTime): CalendarEventSpan {

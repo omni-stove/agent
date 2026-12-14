@@ -119,6 +119,23 @@ export class HandoverStore {
 		return row === undefined ? null : this.#toHandover(row);
 	}
 
+	/**
+	 * Moves an `offered` handover straight to `completed` with no one as its completer, for a request whose manual
+	 * issue was closed on GitHub rather than through 「完了にする」.
+	 *
+	 * @returns The handover, or `null` if it is not `offered` (a press is completing it, or it is completed).
+	 */
+	completeOffered(id: number): HandoverRecord | null {
+		const [row] = this.#run(
+			`UPDATE handovers SET status = 'completed', completed_at = ?
+			WHERE id = ? AND status = 'offered'
+			RETURNING *`,
+			this.#now(),
+			id,
+		);
+		return row === undefined ? null : this.#toHandover(row);
+	}
+
 	/** Remembers `messageId` as the handover's card. Call it after posting the card. */
 	rememberCard(id: number, messageId: string): void {
 		this.#run(

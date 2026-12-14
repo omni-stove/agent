@@ -48,6 +48,7 @@ const BEFORE_MEETING_LINKS = 25;
 const BEFORE_HELD_REQUESTS = 26;
 const BEFORE_DROPPED_HELD = 27;
 const BEFORE_CALENDAR_CHANGES = 28;
+const BEFORE_RUN_ATTEMPTS = 29;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -78,6 +79,7 @@ describe("migrateThreadSchema", () => {
 				...request,
 				reminders_paused_at: null,
 				reminders_paused_until: null,
+				answers_comment_url: null,
 			},
 		]);
 		const questions = run("SELECT question_id, reminders_sent FROM questions");
@@ -117,6 +119,58 @@ describe("migrateThreadSchema", () => {
 				{ run_id: "3", origin: "no-change" },
 			],
 		);
+	});
+
+	it("判断を run の attempt ごとにする前の版の判断は、最初の attempt として残り、resuming のものは決めた時から数える", () => {
+		migrateThreadSchema(run, BEFORE_RUN_ATTEMPTS);
+		const [request] = run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', 42, 'filed', 'slack', 'U1', 0, 0) RETURNING id",
+		);
+		const requestId = request?.id ?? null;
+		const insertDecided = (runId: string, state: string) =>
+			run(
+				"INSERT INTO decisions (request_id, repo, issue_number, run_id, origin, reason, options, resume_label, chosen, decided_by_platform, decided_by_user_id, asked_at, decided_at, resume_state, card_message_id) VALUES (?, 'omni-stove/agent', 43, ?, 'stuck-pr', '理由', '[]', 'implementation', 'keep', 'slack', 'U2', 0, 5, ?, '1.2')",
+				requestId,
+				runId,
+				state,
+			);
+		insertDecided("1", "resuming");
+		insertDecided("2", "failed");
+
+		migrateThreadSchema(run);
+
+		expect(
+			run(
+				"SELECT run_id, run_attempt, origin, resume_state, resuming_since, card_message_id FROM decisions ORDER BY id",
+			),
+		).toEqual([
+			{
+				run_id: "1",
+				run_attempt: 1,
+				origin: "stuck-pr",
+				resume_state: "resuming",
+				resuming_since: 5,
+				card_message_id: "1.2",
+			},
+			{
+				run_id: "2",
+				run_attempt: 1,
+				origin: "stuck-pr",
+				resume_state: "failed",
+				resuming_since: null,
+				card_message_id: "1.2",
+			},
+		]);
+		const insertRetry = () =>
+			run(
+				"INSERT INTO decisions (request_id, repo, issue_number, run_id, run_attempt, reason, options, resume_label, asked_at) VALUES (?, 'omni-stove/agent', 43, '1', 2, '理由', '[]', 'implementation', 0)",
+				requestId,
+			);
+		insertRetry();
+		expect(insertRetry).toThrow(/UNIQUE/);
+		expect(run("SELECT answers_comment_url FROM requests")).toEqual([
+			{ answers_comment_url: null },
+		]);
 	});
 
 	it("目的を待つ画像の依頼は、内容を待つ依頼として残り、用途と説明を持たなくてもよくなる", () => {
@@ -278,7 +332,9 @@ describe("migrateThreadSchema", () => {
 			filed,
 		);
 
-		expect(migrateThreadSchema(run)).toBe(BEFORE_DROPPED_HELD);
+		expect(migrateThreadSchema(run, BEFORE_CALENDAR_CHANGES)).toBe(
+			BEFORE_DROPPED_HELD,
+		);
 
 		expect(run("SELECT * FROM requests ORDER BY id")).toEqual([
 			{ ...before[0], status: "cancelled" },

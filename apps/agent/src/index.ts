@@ -31,6 +31,10 @@ async function ingressFor(env: Env): Promise<Ingress> {
 			agent.postCardToChannel(channel, card),
 		deleteFromChannel: (channel, messageId) =>
 			agent.deleteFromChannel(channel, messageId),
+		postCardToThread: (threadId, card) =>
+			agent.postCardToThread(threadId, card),
+		postToThread: (threadId, markdown) =>
+			agent.postToThread(threadId, markdown),
 		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};

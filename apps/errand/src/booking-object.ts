@@ -16,7 +16,8 @@ const RECORD_KEY = "record";
 /**
  * The Durable Object (SQLite-backed) for one booking, named by the booking ID. `ErrandService` calls it over RPC;
  * each method serves the `ErrandService` method of the same purpose through {@link BookingFlow}, which holds the
- * state transitions, and the alarm expires a code that did not come in time.
+ * state transitions, and the alarm expires a code that did not come in time and deletes an ended booking's
+ * storage once it has been kept for `RETENTION_MS`.
  */
 export class BookingObject extends DurableObject<CloudflareBindings> {
 	readonly #flow: BookingFlow;
@@ -31,6 +32,11 @@ export class BookingObject extends DurableObject<CloudflareBindings> {
 				save: (record) => storage.put(RECORD_KEY, record),
 				setAlarm: (at) => storage.setAlarm(at),
 				deleteAlarm: () => storage.deleteAlarm(),
+				clear: async () => {
+					// deleteAll() leaves the alarm in place.
+					await storage.deleteAlarm();
+					await storage.deleteAll();
+				},
 			},
 			browsers: playwrightBrowsers(env.BROWSER),
 			adapters: SITE_ADAPTERS,
@@ -70,7 +76,10 @@ export class BookingObject extends DurableObject<CloudflareBindings> {
 		return this.#flow.get();
 	}
 
-	/** Expires a code that did not come in time, or a confirmation that stopped mid-way. */
+	/**
+	 * Expires a code that did not come in time, or a confirmation that stopped mid-way, and deletes the storage of
+	 * a booking that ended long enough ago.
+	 */
 	async alarm(): Promise<void> {
 		await this.#flow.alarm();
 	}

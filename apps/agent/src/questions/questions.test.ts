@@ -350,6 +350,89 @@ describe("ボタンでの回答", () => {
 		expect(store.request(requestId)?.status).toBe("planning");
 	});
 
+	it("planning の付け直しだけに失敗した回答は、送り直してもコメントを重ねない", async () => {
+		const { desk, asked, calls, github, store, requestId } =
+			await deskWithQuestions();
+		const addLabels = github.addLabels.bind(github);
+		let failures = 1;
+		github.addLabels = async (input) => {
+			await addLabels(input);
+			if (failures > 0) {
+				failures -= 1;
+				throw forbidden();
+			}
+		};
+		const card = questionCard(asked.request, asked.questions, "ja");
+		const failed = await press(
+			desk,
+			buttonLabelled(card, "残りは全部任せる"),
+			alice,
+		);
+		expect(failed.posts).toEqual([forbidden().reason]);
+		expect(store.request(requestId)?.status).toBe("waiting");
+		if (failed.card === undefined) {
+			throw new Error("the card was not redrawn");
+		}
+
+		const resent = await press(
+			desk,
+			buttonLabelled(failed.card, "送り直す"),
+			bob,
+		);
+		expect(resent.posts).toEqual([]);
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+			"removeLabel",
+			"addLabels",
+		]);
+		expect(store.request(requestId)?.status).toBe("planning");
+		expect(store.answersCommentUrl(requestId)).toBeNull();
+	});
+
+	it("付け直しに失敗した後に答えを変えたら、送り直しで新しい答えのコメントを書く", async () => {
+		const { desk, asked, calls, github, store, requestId } =
+			await deskWithQuestions();
+		const addLabels = github.addLabels.bind(github);
+		let failures = 1;
+		github.addLabels = async (input) => {
+			await addLabels(input);
+			if (failures > 0) {
+				failures -= 1;
+				throw forbidden();
+			}
+		};
+		await press(
+			desk,
+			buttonLabelled(
+				questionCard(asked.request, asked.questions, "ja"),
+				"残りは全部任せる",
+			),
+			alice,
+		);
+		const changed = await desk.answer({
+			requestId,
+			choice: {
+				questionId: "screen",
+				answer: { kind: "option", optionId: "keep" },
+			},
+			user: bob,
+		});
+		expect(changed.kind).toBe("replanned");
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		const body = (calls[3]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("選んだもの: 並べて残す（`keep`）");
+		expect(store.request(requestId)?.status).toBe("planning");
+	});
+
 	it("無くなった質問のボタンは本人にだけ理由を伝える", async () => {
 		const { desk, asked, store, requestId } = await deskWithQuestions();
 		const card = questionCard(asked.request, asked.questions, "ja");

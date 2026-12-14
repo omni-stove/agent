@@ -26,6 +26,11 @@ import {
 	type ProposalsWebhookStores,
 	proposalsWebhook,
 } from "./proposals/webhook";
+import {
+	d1ReleaseDemosWebhookStores,
+	type ReleaseDemosWebhookStores,
+	releaseDemosWebhook,
+} from "./release-demos/webhook";
 import type { ActionsKeySource } from "./results/oidc";
 import { resultsWebhook } from "./results/webhook";
 import { watchedLedger } from "./runs/watch";
@@ -79,6 +84,10 @@ export interface Ingress {
 	): Promise<ChannelPost>;
 	/** Deletes the post `messageId` that {@link postCardToChannel} made in `channel`. */
 	deleteFromChannel(channel: ChatChannel, messageId: string): Promise<void>;
+	/** Posts `card` in the thread `threadId`; a remade release demo's card is posted through this. */
+	postCardToThread(threadId: string, card: CardElement): Promise<void>;
+	/** Posts Markdown in the thread `threadId`. */
+	postToThread(threadId: string, markdown: string): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -105,6 +114,12 @@ export interface AppDeps {
 	proposalsGitHubFor?: (env: Env) => GitHubOperations;
 	/** Where the proposals webhook reads and records. Defaults to D1 ({@link d1ProposalsWebhookStores}). */
 	proposalsStoresFor?: (env: Env) => ProposalsWebhookStores;
+	/** What the release demos webhook dispatches release-demo.yml with. Defaults to the agent App's `GitHubClient`. */
+	releaseDemosGitHubFor?: (
+		env: Env,
+	) => Pick<GitHubOperations, "dispatchWorkflow">;
+	/** Where the release demos webhook reads and records. Defaults to D1 ({@link d1ReleaseDemosWebhookStores}). */
+	releaseDemosStoresFor?: (env: Env) => ReleaseDemosWebhookStores;
 }
 
 /**
@@ -127,6 +142,8 @@ export interface AppDeps {
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
  * - `POST /webhooks/proposals` ({@link proposalsWebhook}): proposer.yml's proposals, whose cards are posted to the
  *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
+ * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
+ *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
  * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
  *   their Google account from the link `connect_google` showed them alone.
  * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
@@ -241,12 +258,35 @@ export function createApp(
 			deps.proposalsStoresFor ?? d1ProposalsWebhookStores,
 		),
 	);
+	app.route(
+		"/",
+		releaseDemosWebhook(
+			(env) => ({
+				github:
+					deps.releaseDemosGitHubFor?.(env) ??
+					gitHubClientFor(env, () => DEFAULT_LOCALE),
+				poster: {
+					async postCard(channel, card) {
+						return (await (await ingressFor(env)).postCardToChannel(channel, card))
+							.threadId;
+					},
+					async postCardInThread(threadId, card) {
+						await (await ingressFor(env)).postCardToThread(threadId, card);
+					},
+					async post(threadId, markdown) {
+						await (await ingressFor(env)).postToThread(threadId, markdown);
+					},
+				},
+			}),
+			deps.releaseDemosStoresFor ?? d1ReleaseDemosWebhookStores,
+		),
+	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
 
 	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github
-	// and proposals; added last, it only takes what they leave.
+	// proposals and release-demos; added last, it only takes what they leave.
 	app.post(CHAT_WEBHOOK_PATH, async (c) => {
 		const platform = chatPlatform(c.req.param("platform"));
 		if (platform === null) {

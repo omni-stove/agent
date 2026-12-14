@@ -832,7 +832,7 @@ export interface DecisionRecord {
 	issueNumber: number;
 	/** The PR the worker opened; the decision is commented there when present, else on the issue. */
 	prNumber: number | null;
-	/** The run that asked. A thread holds one decision per run. */
+	/** The run that asked. A thread holds one decision per attempt of a run. */
 	runId: string;
 	origin: DecisionOrigin;
 	reason: string;
@@ -868,7 +868,8 @@ export interface DecisionRecord {
  * How far a decided {@link DecisionRecord} got in being handed back to GitHub.
  *
  * - `pending`: not decided yet.
- * - `resuming`: decided; the comment and the relabelling are under way.
+ * - `resuming`: decided; the comment and the relabelling are under way. Left so for long, it was cut off, and
+ *   「送り直す」 tries again.
  * - `failed`: a GitHub write failed; 「送り直す」 tries again.
  * - `resumed`: the answer is commented and the resume label was put on again.
  */
@@ -882,8 +883,9 @@ export type DecisionResume = "pending" | "resuming" | "failed" | "resumed";
  */
 export interface DecisionLog {
 	/**
-	 * Stores the ask of run `runId` and returns it. If the run's ask is already stored (the notification was
-	 * delivered twice), returns the stored one unchanged.
+	 * Stores the ask of attempt `runAttempt` of run `runId` and returns it. If that attempt's ask is already stored
+	 * (the notification was delivered twice), returns the stored one unchanged; a re-run's later attempt is a new
+	 * ask.
 	 *
 	 * @throws If the options are empty, option IDs repeat, or the recommendation is not one of the options.
 	 */
@@ -893,6 +895,7 @@ export interface DecisionLog {
 		issueNumber: number;
 		prNumber: number | null;
 		runId: string;
+		runAttempt: number;
 		origin: DecisionOrigin;
 		decision: NeedsDecision;
 	}): DecisionRecord;
@@ -922,9 +925,12 @@ export interface DecisionLog {
 		decidedBy: ChatUser;
 	}): DecisionRecord;
 	/**
-	 * Moves a `failed` decision back to `resuming`, so that only one retry runs at a time.
+	 * Moves a `failed` decision back to `resuming`, so that only one retry runs at a time. A decision `resuming`
+	 * for longer than `STALE_RESUMING_MS` (src/decisions/store.ts) is taken as well: the call that moved it there
+	 * was cut off without settling it.
 	 *
-	 * @returns The decision, or `null` if it is not `failed` (another retry claimed it, or it resumed).
+	 * @returns The decision, or `null` if it is neither `failed` nor long `resuming` (another retry claimed it, or
+	 *   it resumed).
 	 */
 	claimResume(id: number): DecisionRecord | null;
 	/** Remembers the URL of the comment that wrote the answer down, so that a retry does not post it again. */
@@ -1198,8 +1204,9 @@ export interface GeneratedImagesPost {
  *   posted message with `ThreadSession.rememberCard`.
  * - `decision`: the card of a `needs_decision` (build it with `decisionCard(decision)`); remember the posted
  *   message with `ThreadSession.rememberDecisionCard`.
- * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover, threadId, locale)`); remember
- *   the posted message with `ThreadSession.rememberHandoverCard`.
+ * - `handover`: the card handing a request's completion over (build it with `handoverCard(handover, threadId, locale)`). A
+ *   handover whose card is already in the thread (`cardMessageId`) has that card redrawn; otherwise the posted
+ *   message is remembered with `ThreadSession.rememberHandoverCard`.
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
@@ -1259,16 +1266,19 @@ export type CiGateOutcome = CiGateResult["outcome"];
 /**
  * A post-json envelope (`POST /webhooks/results`) whose `kind` is one the agent takes and whose `result` has been
  * checked against that kind's schema. `result` is `null` when the job ended before returning one; `job_result`
- * then tells how it ended.
+ * then tells how it ended. `run_attempt` is the run's attempt as the sender's OIDC token says (the body does not
+ * carry it); absent, it counts as the first.
  */
 export type WorkflowResultEnvelope =
 	| (Omit<PostJsonEnvelope, "kind" | "result"> & {
 			kind: "issue-worker";
 			result: IssueWorkerResult | null;
+			run_attempt?: number;
 	  })
 	| (Omit<PostJsonEnvelope, "kind" | "result"> & {
 			kind: "ci-gate";
 			result: CiGateResult | null;
+			run_attempt?: number;
 	  });
 
 /** An envelope `kind` the agent takes. Envelopes of other kinds are refused. */
@@ -1386,8 +1396,15 @@ export interface StalledPullRequestNotice {
 	runUrl: string;
 }
 
-/** Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, or a proposer run. */
-export type UsageSource = "conversation" | RunWorkflow | "proposer";
+/**
+ * Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, a proposer run, or a
+ * release-demo run.
+ */
+export type UsageSource =
+	| "conversation"
+	| RunWorkflow
+	| "proposer"
+	| "release-demo";
 
 /** The tokens spent on one model, as the Messages API's `usage` counts them. */
 export interface ModelTokens {
@@ -1449,8 +1466,26 @@ export interface ProposerUsage extends LlmUsageBase {
 	runAttempt?: number;
 }
 
+/**
+ * The tokens of a release-demo run on `repo` (release-demo.yml, started by a release or by the agent), whose agent
+ * writes the demo's script from a range of commits and belongs to no thread.
+ */
+export interface ReleaseDemoUsage extends LlmUsageBase {
+	source: "release-demo";
+	threadId: null;
+	repo: RepoName;
+	issueNumber: null;
+	/** GitHub Actions' run ID. */
+	runId: string;
+	runAttempt?: number;
+}
+
 /** The tokens of one LLM call or one workflow run, as recorded by {@link UsageLedger}. */
-export type LlmUsage = ConversationUsage | WorkflowUsage | ProposerUsage;
+export type LlmUsage =
+	| ConversationUsage
+	| WorkflowUsage
+	| ProposerUsage
+	| ReleaseDemoUsage;
 
 /**
  * Appends LLM usage to D1's `llm_usage`.
@@ -1590,4 +1625,22 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 * {@link ToolBlocksOutput}. A thrown error is returned to the model as an error result.
 	 */
 	run(input: Input, context: ToolContext): Promise<Output>;
+	/**
+	 * Returns the texts of `output` (a successful run's, without `ephemeral` and `posts`) that the tool took from
+	 * outside the model, such as the URLs of a search's results; `read_web_page` may read the URLs in them.
+	 *
+	 * Omit it when no part of the output is both taken from outside and safe to follow, e.g. when the output
+	 * repeats the model's input or holds what the model wrote earlier: the output of a tool without it is never a
+	 * source of `read_web_page`.
+	 */
+	pageSources?(output: Output): string[];
+	/**
+	 * Set on a tool that only reads and gives what it read to the model alone: no `reply`, `posts` or `ephemeral`,
+	 * and nothing written anywhere. A call repeated in the same turn with the same input runs again, so that it sees
+	 * what the calls between them changed (e.g. `list_tasks` after `change_task`).
+	 *
+	 * Omit it on any other tool: its repeat gets the turn's first result without running, so that it does not
+	 * file, post or write twice.
+	 */
+	readOnly?: true;
 }

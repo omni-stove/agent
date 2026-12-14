@@ -65,6 +65,8 @@ export interface ErrandWords {
 	operateFailed(detail: string): string;
 	/** For a failure after the button that books was pressed, when the site may have booked anyway. */
 	unsure(detail: string): string;
+	/** For a page after the button that books (or the code) that shows neither the booking done nor it refused. */
+	outcomeUnread: string;
 	/** For a booked booking the site did not cancel. */
 	cancelFailed(detail: string): string;
 	searchFailed(detail: string): string;
@@ -104,7 +106,7 @@ export const errandWords = dictionary<ErrandWords>({
 			phone_only: "電話でしか予約を受け付けていない",
 			unsupported_site: "未対応のサイト",
 		},
-		codeExpired: "確認コードの期限切れ（20 分以内に入力されなかった）",
+		codeExpired: "確認コードの期限切れ（10 分以内に入力されなかった）",
 		interrupted:
 			"確定の操作が途中で止まった。予約が通ったかはサイトか確認メールで確かめる必要がある",
 		sessionGone:
@@ -116,6 +118,8 @@ export const errandWords = dictionary<ErrandWords>({
 		operateFailed: (detail) => `予約ページを操作できなかった: ${detail}`,
 		unsure: (detail) =>
 			`確定の操作の途中で失敗した。予約が通ったかはサイトか確認メールで確かめる必要がある: ${detail}`,
+		outcomeUnread:
+			"予約できたか画面から読み取れなかった。確認メールが届いているかを見て確かめる必要がある",
 		cancelFailed: (detail) =>
 			`予約を取り消せなかった（予約は残っている）: ${detail}`,
 		searchFailed: (detail) => `空きを調べられなかった: ${detail}`,
@@ -148,7 +152,7 @@ export const errandWords = dictionary<ErrandWords>({
 			unsupported_site: "The site is not supported",
 		},
 		codeExpired:
-			"The confirmation code expired (it was not entered within 20 minutes)",
+			"The confirmation code expired (it was not entered within 10 minutes)",
 		interrupted:
 			"The booking stopped partway through confirming. Check the site or the confirmation email to see whether it went through",
 		sessionGone:
@@ -160,6 +164,8 @@ export const errandWords = dictionary<ErrandWords>({
 		operateFailed: (detail) => `Could not operate the booking page: ${detail}`,
 		unsure: (detail) =>
 			`Failed partway through confirming. Check the site or the confirmation email to see whether the booking went through: ${detail}`,
+		outcomeUnread:
+			"Could not tell from the page whether the booking went through. Check whether a confirmation email has arrived",
 		cancelFailed: (detail) =>
 			`Could not cancel the booking (it is still booked): ${detail}`,
 		searchFailed: (detail) => `Could not look up open slots: ${detail}`,
