@@ -1144,8 +1144,10 @@ export class ThreadSession {
 	 * the requester is back when their calendar says they are away. Called when a reminder scheduled for a card,
 	 * or for the end of a postponement, wakes up.
 	 *
+	 * A failed post is not counted, and the reminder is scheduled again later (see `Reminders.remind`).
+	 *
 	 * @param post Posts Markdown to the thread.
-	 * @throws What `post` throws; the reminder is then not counted.
+	 * @throws What scheduling a retry or a deferral throws.
 	 */
 	remind(
 		target: ReminderTarget,
@@ -1163,6 +1165,7 @@ export class ThreadSession {
 					googleCalendarFor(this.#deps.env, { locale: this.#locale }),
 				schedule: this.#deps.schedule,
 			},
+			schedule: this.#deps.schedule,
 			now: this.#deps.now,
 			locale: this.#locale,
 		}).remind(target, post);

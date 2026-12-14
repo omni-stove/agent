@@ -13,14 +13,60 @@ import {
 } from "./agenda";
 import { type CronRule, nextCronTime, parseCron } from "./cron";
 import { noticeWords } from "./messages";
-import type { NoticeStore } from "./store";
+import { failedAttempts, sendRetryDelay } from "./retry";
+import type { Notice, NoticeStore } from "./store";
 
 /** The `kind` of the payloads the reminders are scheduled with; register {@link handleNotice} under it. */
 export const NOTICE_KIND = "notice";
 
-/** Returns the payload that schedules a send of the reminder `id`. */
-export function noticePayload(id: number): NoticePayload {
-	return { kind: NOTICE_KIND, id };
+/**
+ * Returns the payload that schedules a send of the reminder `id`.
+ *
+ * @param attempt How many times in a row posting this send has failed; left out for a send not yet tried.
+ */
+export function noticePayload(id: number, attempt = 0): NoticePayload {
+	return attempt > 0
+		? { kind: NOTICE_KIND, id, attempt }
+		: { kind: NOTICE_KIND, id };
+}
+
+/**
+ * Schedules again the reminders of the thread that have a time left to send but no schedule to send it: one whose
+ * schedule was dropped after the Agent's own retries failed, or whose next schedule could not be made. Each is
+ * scheduled at its `nextAt`, or now when that has passed. The thread Agent calls it on start.
+ *
+ * @param deps `store` holds the thread's reminders; `scheduleNotice` is `ThreadSessionDeps.scheduleNotice`;
+ *   `hasSchedule` tells whether the Agent still holds the schedule of an ID; `now` (Unix epoch milliseconds)
+ *   defaults to `Date.now`.
+ * @returns The IDs of the reminders scheduled again.
+ */
+export async function rescheduleLapsedNotices(deps: {
+	store: NoticeStore;
+	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	hasSchedule: (scheduleId: string) => Promise<boolean>;
+	now?: () => number;
+}): Promise<number[]> {
+	const now = deps.now ?? Date.now;
+	const rescheduled: number[] = [];
+	for (const notice of deps.store.active()) {
+		if (notice.nextAt === null) {
+			continue;
+		}
+		if (
+			notice.scheduleId !== null &&
+			(await deps.hasSchedule(notice.scheduleId))
+		) {
+			continue;
+		}
+		const at = Math.max(notice.nextAt, now());
+		const scheduleId = await deps.scheduleNotice(
+			new Date(at),
+			noticePayload(notice.id),
+		);
+		deps.store.scheduled(notice.id, at, scheduleId);
+		rescheduled.push(notice.id);
+	}
+	return rescheduled;
 }
 
 /**
@@ -43,6 +89,11 @@ export function noticePayload(id: number): NoticePayload {
  * postponed for absence. On a Japanese day off (`isJapaneseDayOff`) it posts nothing, and each send is scheduled at
  * the next time its rule gives that is not a day off.
  *
+ * When posting fails, the send is scheduled again after `sendRetryDelay` (5 minutes, doubling up to an hour), with
+ * the failures so far in the payload's `attempt`, and `nextAt` moves to it. A recurring reminder whose retry would
+ * fall on or after its next time, or that failed `MAX_SEND_RETRIES` times, gives up the time and is scheduled
+ * at its next one; a one-time reminder that failed that many times is finished.
+ *
  * @param deps `store` holds the thread's reminders; `scheduleNotice` is `ThreadSessionDeps.scheduleNotice`;
  *   `channel` returns the thread's channel while it is bound to a repo, else `null`, in which case a reminder
  *   for the channel is posted to the thread instead; `locale` is the thread's language; `calendar` reads a user's
@@ -50,9 +101,9 @@ export function noticePayload(id: number): NoticePayload {
  *   reads a user's events for the morning agendas (`googleCalendarAgendaFor`), without which they say the calendar
  *   could not be read; `tasks` reads their due to-dos, without which the agendas list none; `now` (Unix epoch
  *   milliseconds) defaults to `Date.now`.
- * @returns A handler that throws when posting fails or a postponement cannot be scheduled, so that the schedule
- *   retries the send, and when the next send of a recurring reminder cannot be scheduled, whose retry then posts it
- *   once more rather than end it.
+ * @returns A handler that throws when a retry, a postponement or the next send cannot be scheduled, so that the
+ *   schedule retries it; a reminder whose schedule is lost that way is scheduled again by
+ *   {@link rescheduleLapsedNotices}.
  */
 export function handleNotice(deps: {
 	store: NoticeStore;
@@ -122,48 +173,91 @@ export function handleNotice(deps: {
 			markdown = noticeWords(deps.locale()).notice(to, notice.text);
 		}
 		if (markdown !== null) {
-			const channel =
-				notice.destination === "channel" ? await deps.channel() : null;
-			if (channel !== null) {
-				await post.channel(channel, markdown);
-			} else {
-				if (notice.destination === "channel") {
-					console.warn(
-						`reminder ${id} posted to the thread: its channel is no longer bound`,
-					);
+			try {
+				const channel =
+					notice.destination === "channel" ? await deps.channel() : null;
+				if (channel !== null) {
+					await post.channel(channel, markdown);
+				} else {
+					if (notice.destination === "channel") {
+						console.warn(
+							`reminder ${id} posted to the thread: its channel is no longer bound`,
+						);
+					}
+					await post.thread(markdown);
 				}
-				await post.thread(markdown);
+			} catch (error) {
+				const failures = failedAttempts(payload) + 1;
+				const delay = sendRetryDelay(failures);
+				const retryAt = delay === null ? null : now() + delay;
+				const next = followingSendTime(notice, now());
+				if (retryAt !== null && (next === null || retryAt < next)) {
+					console.warn(
+						`reminder ${id} could not be posted (${failures} in a row); retrying at ${new Date(retryAt).toISOString()}`,
+						error,
+					);
+					const scheduleId = await deps.scheduleNotice(
+						new Date(retryAt),
+						noticePayload(id, failures),
+					);
+					deps.store.scheduled(id, retryAt, scheduleId);
+					return;
+				}
+				console.error(
+					`reminder ${id} could not be posted (${failures} in a row); giving up this time`,
+					error,
+				);
+				await scheduleFollowing(deps, id, next);
+				return;
 			}
 			const after = deps.store.get(id);
 			if (after === null || after.cancelledAt !== null) {
 				return;
 			}
 		}
-		const rule = notice.rule === null ? null : parseCron(notice.rule);
-		if (rule === null) {
-			if (notice.rule !== null) {
-				console.error(
-					`reminder ${id} stops: its rule ${JSON.stringify(notice.rule)} cannot be read`,
-				);
-			}
-			deps.store.finished(id);
-			return;
-		}
-		// Counted from the later of the two so that a send delayed past several times does not post them all.
-		const from = Math.max(now(), notice.nextAt);
-		const next = agenda
-			? nextBusinessCronTime(rule, from)
-			: nextCronTime(rule, from);
-		if (next === null) {
-			deps.store.finished(id);
-			return;
-		}
-		const scheduleId = await deps.scheduleNotice(
-			new Date(next),
-			noticePayload(id),
-		);
-		deps.store.scheduled(id, next, scheduleId);
+		await scheduleFollowing(deps, id, followingSendTime(notice, now()));
 	};
+}
+
+/**
+ * Returns when the reminder `notice`, due now, is sent after this time: `null` for a one-time one, for one whose
+ * rule cannot be read (logged) or never fires again.
+ */
+function followingSendTime(notice: Notice, now: number): number | null {
+	const rule = notice.rule === null ? null : parseCron(notice.rule);
+	if (rule === null) {
+		if (notice.rule !== null) {
+			console.error(
+				`reminder ${notice.id} stops: its rule ${JSON.stringify(notice.rule)} cannot be read`,
+			);
+		}
+		return null;
+	}
+	// Counted from the later of the two so that a send delayed past several times does not post them all.
+	const from = Math.max(now, notice.nextAt ?? now);
+	return notice.content === "agenda"
+		? nextBusinessCronTime(rule, from)
+		: nextCronTime(rule, from);
+}
+
+/** Schedules the reminder `id` at `next`, or finishes it when `next` is `null`. */
+async function scheduleFollowing(
+	deps: {
+		store: NoticeStore;
+		scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	},
+	id: number,
+	next: number | null,
+): Promise<void> {
+	if (next === null) {
+		deps.store.finished(id);
+		return;
+	}
+	const scheduleId = await deps.scheduleNotice(
+		new Date(next),
+		noticePayload(id),
+	);
+	deps.store.scheduled(id, next, scheduleId);
 }
 
 // Bounds the search for a time that is not a day off; the longest run of days off is the year-end break.
