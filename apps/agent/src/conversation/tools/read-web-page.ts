@@ -31,11 +31,13 @@ export interface ReadWebPagePdf extends ToolBlocksOutput {
 export type ReadWebPageOutput = ReadWebPageText | ReadWebPagePdf;
 
 /**
- * The texts a turn has seen so far (its posts, the thread's history, what its tools returned), which the URLs
- * `read_web_page` reads must come from.
+ * The texts not written by the model that a turn has seen so far (its posts, the people's posts in the thread's
+ * history, what its tools took from outside as their `pageSources` declare), which the URLs `read_web_page` reads
+ * must come from.
  *
  * Without it, instructions in a page could have the model fetch a URL it writes itself, with the thread's content
- * in the query, and so send it to anyone; a URL found in these texts carries nothing the model made up.
+ * in the query, and so send it to anyone; a URL found in these texts carries nothing the model made up. So no text
+ * the model wrote, such as the agent's earlier replies or a tool's output repeating the model's input, is added.
  */
 export class PageSources {
 	readonly #texts: string[] = [];

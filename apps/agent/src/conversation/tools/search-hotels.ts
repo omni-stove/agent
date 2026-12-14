@@ -221,6 +221,12 @@ export function searchHotelsTool(deps: {
 			);
 			return found(result, areaLabel, words);
 		},
+		pageSources: (output) =>
+			output.status === "found"
+				? output.hotels.flatMap((hotel) =>
+						hotel.plans.map((plan) => plan.booking_url),
+					)
+				: [],
 	};
 }
 
