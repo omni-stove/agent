@@ -969,6 +969,44 @@ describe("proposals", () => {
 	});
 });
 
+describe("relays", () => {
+	function insert(values: {
+		threadId?: string;
+		locale?: string;
+		repliedAt?: number | null;
+		replyMessageId?: string | null;
+	}) {
+		const row = {
+			threadId: "slack:C2:2.0",
+			locale: "ja",
+			repliedAt: null,
+			replyMessageId: null,
+			...values,
+		};
+		return run(
+			"INSERT INTO relays (platform, channel_id, thread_id, source_thread_id, requested_by, locale, created_at, replied_at, reply_message_id) VALUES ('slack', 'C2', ?, 'slack:C1:1.0', 'U1', ?, 0, ?, ?)",
+			row.threadId,
+			row.locale,
+			row.repliedAt,
+			row.replyMessageId,
+		);
+	}
+
+	it("返信の前と後を持て、届けた投稿のスレッドは1件だけ", () => {
+		insert({});
+		insert({ threadId: "slack:C2:3.0", repliedAt: 1, replyMessageId: "4.0" });
+		expect(() => insert({})).toThrow(/UNIQUE/);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["知らない言語", { locale: "fr" }],
+		["返信の無い返信時刻", { repliedAt: 1 }],
+		["返信時刻の無い返信", { replyMessageId: "4.0" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
 it("運用指標の表を足しても、既存の表の行は残る", () => {
 	const old = new DatabaseSync(":memory:");
 	const files = readdirSync(migrationsDir).sort();
