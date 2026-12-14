@@ -150,13 +150,13 @@ export async function replan(
 function replanTarget(
 	store: ThreadStore,
 	locale: Locale,
-	issueNumber: number | undefined,
+	parentNumber: number | undefined,
 ): Checked<ReplanTarget> {
 	const words = requestWords(locale);
 	const request =
-		issueNumber === undefined
+		parentNumber === undefined
 			? store.latestRequest()
-			: store.requestForIssueNumber(issueNumber);
+			: store.requestForIssueNumber(parentNumber);
 	if (request === null || request.status === "cancelled") {
 		return refused(words.nothingToReplan);
 	}
