@@ -444,12 +444,13 @@ describe("管理者でない人の channel_binding の set", () => {
 		);
 		const bindings = new D1ChannelBindings(db);
 		const tool = channelBindingTool({ users, admins, bindings, channel: dev });
+		const before = await bindings.load();
 		await expect(
 			postedRejection(
 				tool.run({ action: "set", repo: "acme/web" }, context(bob)),
 			),
 		).resolves.toMatch(/管理者だけができます/);
-		expect((await bindings.load()).channels).toEqual([]);
+		expect(await bindings.load()).toEqual(before);
 	});
 
 	it("remove は頼まずに断る", async () => {
