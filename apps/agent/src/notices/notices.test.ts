@@ -673,9 +673,9 @@ describe("handleNotice", () => {
 			store.scheduled(notice.id, at, "schedule-0");
 			scheduleNotice.mockRejectedValueOnce(new Error("storage is down"));
 
-			await expect(
-				handler(noticePayload(notice.id), failing),
-			).rejects.toThrow("storage is down");
+			await expect(handler(noticePayload(notice.id), failing)).rejects.toThrow(
+				"storage is down",
+			);
 
 			expect(store.get(notice.id)).toMatchObject({
 				nextAt: at,

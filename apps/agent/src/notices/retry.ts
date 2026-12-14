@@ -31,9 +31,7 @@ export function sendRetryDelay(failures: number): number | null {
 /** Reads the failed posts a scheduled send's payload carries (its `attempt`), 0 when it carries none. */
 export function failedAttempts(payload: { attempt?: unknown }): number {
 	const attempt = payload.attempt;
-	return typeof attempt === "number" &&
-		Number.isInteger(attempt) &&
-		attempt > 0
+	return typeof attempt === "number" && Number.isInteger(attempt) && attempt > 0
 		? attempt
 		: 0;
 }
