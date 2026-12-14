@@ -28,7 +28,7 @@ type OwnLine = { section: HelpSection };
 
 /**
  * What the help says about one tool: a line of its own under a section (its words are in `helpWords`), a place on
- * another tool's line (for tools that only make sense together, such as `register_user` and `unregister_user`), or
+ * another tool's line (for tools that only make sense together, such as `set_reminder` and `cancel_reminder`), or
  * nothing (`null`).
  */
 export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
@@ -70,16 +70,12 @@ export const HELP_ENTRIES = {
 	change_task: { sameLineAs: "list_tasks" },
 	find_gmail_messages: { section: "errands" },
 	draft_gmail_reply: { sameLineAs: "find_gmail_messages" },
-	register_user: { section: "settings" },
-	unregister_user: { sameLineAs: "register_user" },
-	grant_admin: { section: "settings" },
-	revoke_admin: { sameLineAs: "grant_admin" },
-	link_channel: { section: "settings" },
-	unlink_channel: { sameLineAs: "link_channel" },
+	user_registration: { section: "settings" },
+	admin: { section: "settings" },
+	channel_binding: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
 	set_access: { section: "settings" },
-	set_preview_login: { section: "settings" },
-	remove_preview_login: { sameLineAs: "set_preview_login" },
+	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
 	read_slack_thread: { section: "documents" },

@@ -33,12 +33,7 @@ const full: HelpScope = {
 	user: { registered: true, githubLogin: "alice-gh" },
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
-	needsGitHub: new Set<ConversationToolName>([
-		...DEV_TOOLS,
-		"unregister_user",
-		"link_channel",
-		"unlink_channel",
-	]),
+	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };
 
 const settings = () => ({
@@ -188,15 +183,26 @@ describe("show_help", () => {
 		]);
 	});
 
+	it("未登録の人も使う登録の行には印を付けず、紐付けの行には付ける", () => {
+		const lines = helpText(full, "ja").split("\n");
+		const words = helpWords("ja");
+		expect(lines).toContain(`- ${words.lines.user_registration}`);
+		expect(lines).toContain(
+			`- ${words.withNotes(words.lines.channel_binding, [NEEDS_GITHUB])}`,
+		);
+	});
+
 	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
-		const settings = (needsGitHub: ConversationToolName[]) =>
+		const reminders = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.startsWith("- GitHub との連携"));
-		expect(settings(["unregister_user"])).not.toContain(NEEDS_GITHUB);
-		expect(settings(["register_user", "unregister_user"])).toContain(
+				.find((line) => line.includes("リマインダーの設定・一覧・取り消し"));
+		expect(reminders(["set_reminder", "list_reminders"])).not.toContain(
 			NEEDS_GITHUB,
 		);
+		expect(
+			reminders(["set_reminder", "list_reminders", "cancel_reminder"]),
+		).toContain(NEEDS_GITHUB);
 	});
 
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {

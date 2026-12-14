@@ -73,17 +73,17 @@ export const helpWords = dictionary<HelpWords>({
 				"Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			find_gmail_messages:
 				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
-			register_user:
+			user_registration:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
-			grant_admin:
+			admin:
 				"agent の管理者の任命と解任（「@bob を管理者にして」。Slack・Discord の管理者だけ）",
-			link_channel:
+			channel_binding:
 				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」。管理者だけ）",
 			set_disabled_tools:
 				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」。変えるのは管理者だけ）",
 			set_access:
 				"誰が使えるか・誰が管理者かの設定（「ゲストも使えるようにして」「@運営 ロールを管理者にして」。Slack・Discord の管理者だけ）",
-			set_preview_login:
+			preview_login:
 				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「プレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
@@ -157,17 +157,17 @@ export const helpWords = dictionary<HelpWords>({
 				'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			find_gmail_messages:
 				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
-			register_user:
+			user_registration:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
-			grant_admin:
+			admin:
 				'Appoint and dismiss admins of the agent ("Make @bob an admin"; Slack and Discord admins only)',
-			link_channel:
+			channel_binding:
 				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only)',
 			set_disabled_tools:
 				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel"; only admins change them)',
 			set_access:
 				'Set who may use the agent and who is an admin ("Let guests use it", "Make the @staff role admins"; Slack and Discord admins only)',
-			set_preview_login:
+			preview_login:
 				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews at /login with #email and #password"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
 			connect_freee: 'Link your freee account ("Link my freee account")',

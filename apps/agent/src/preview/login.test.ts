@@ -8,8 +8,10 @@ import {
 import { ToolError } from "../conversation/errors";
 import { postedRejection } from "../conversation/posted-error.test-helper";
 import {
-	removePreviewLoginTool,
-	setPreviewLoginTool,
+	type PreviewLoginInput,
+	type PreviewLoginToolDeps,
+	previewLoginTool,
+	type SetPreviewLoginOutput,
 } from "../conversation/tools/preview-login";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
@@ -25,7 +27,8 @@ const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
 const PASSWORD = "hunter2 secret";
 const THREAD = "slack:C0DEV:1700000000.000100";
-const INPUT = {
+const INPUT: PreviewLoginInput = {
+	action: "set",
 	login_path: "/login",
 	fields: ["#email", "#password"],
 	submit: "button[type=submit]",
@@ -34,6 +37,19 @@ const INPUT = {
 afterEach(() => {
 	vi.restoreAllMocks();
 });
+
+/** Calls `preview_login` with `input` (whose `action` is `set`), and returns the output with the card's post. */
+async function setLogin(
+	deps: PreviewLoginToolDeps,
+	input: PreviewLoginInput,
+	context: ToolContext,
+): Promise<SetPreviewLoginOutput> {
+	const output = await previewLoginTool(deps).run(input, context);
+	if (!("posts" in output)) {
+		throw new Error("set returned no card");
+	}
+	return output;
+}
 
 /** alice is a registered admin and bob a registered member, over a fresh D1 whose clock `advance` moves. */
 function setup(options: { key?: string } = {}) {
@@ -58,10 +74,7 @@ function setup(options: { key?: string } = {}) {
 	const context = (user: ChatUser, locale: Locale = "ja") =>
 		({ user, locale }) as unknown as ToolContext;
 	const prepare = async () => {
-		const { posts } = await setPreviewLoginTool(deps).run(
-			INPUT,
-			context(alice),
-		);
+		const { posts } = await setLogin(deps, INPUT, context(alice));
 		return (posts[0] as PreviewLoginPost).draft;
 	};
 	return {
@@ -76,10 +89,11 @@ function setup(options: { key?: string } = {}) {
 	};
 }
 
-describe("set_preview_login", () => {
+describe("preview_login の set", () => {
 	it("管理者が頼むと、値を聞かずにカードの下書きを作る。repo を省けばチャンネルの repo", async () => {
 		const t = setup();
-		const output = await setPreviewLoginTool(t.deps).run(
+		const output = await setLogin(
+			t.deps,
 			{ ...INPUT, fields: [" #email ", "#password"] },
 			t.context(alice),
 		);
@@ -116,8 +130,9 @@ describe("set_preview_login", () => {
 		["読めない repo", { repo: "not a repo" }, /repo として読めませんでした/],
 	])("%sは断り、理由はモデルに返す", async (_, change, reason) => {
 		const t = setup();
-		const run = setPreviewLoginTool(t.deps).run(
-			{ ...INPUT, ...change } as typeof INPUT,
+		const run = setLogin(
+			t.deps,
+			{ ...INPUT, ...change } as PreviewLoginInput,
 			t.context(alice),
 		);
 		await expect(run).rejects.toBeInstanceOf(ToolError);
@@ -128,22 +143,17 @@ describe("set_preview_login", () => {
 	it("管理者でない人と鍵の無いデプロイは、理由をそのまま投稿して断る", async () => {
 		const t = setup();
 		await expect(
-			postedRejection(setPreviewLoginTool(t.deps).run(INPUT, t.context(bob))),
+			postedRejection(setLogin(t.deps, INPUT, t.context(bob))),
 		).resolves.toMatch(/管理者/);
 		const keyless = setup({ key: "" });
 		await expect(
-			postedRejection(
-				setPreviewLoginTool(keyless.deps).run(INPUT, t.context(alice)),
-			),
+			postedRejection(setLogin(keyless.deps, INPUT, t.context(alice))),
 		).resolves.toMatch(/PREVIEW_LOGIN_KEY/);
 	});
 
 	it("紐付いていないチャンネルで repo を省けば断り、理由はモデルに返す", async () => {
 		const t = setup();
-		const run = setPreviewLoginTool({ ...t.deps, repo: null }).run(
-			INPUT,
-			t.context(alice),
-		);
+		const run = setLogin({ ...t.deps, repo: null }, INPUT, t.context(alice));
 		await expect(run).rejects.toThrow(/owner\/name で指定/);
 		await expect(postedRejection(run)).resolves.toBeNull();
 	});
@@ -207,20 +217,24 @@ describe("値の入力と保存", () => {
 		await expect(t.store.find("acme/app")).resolves.toBeNull();
 	});
 
-	it("remove_preview_login で消すと、無いものは断る", async () => {
+	it("preview_login の remove で消すと、無いものは断る", async () => {
 		const t = setup();
 		await t.store.save(
 			"acme/app",
 			{ loginPath: "/login", fields: { "#p": PASSWORD }, submit: "b" },
 			"alice-gh",
 		);
-		const remove = removePreviewLoginTool(t.deps);
-		await expect(remove.run({}, t.context(alice, "en"))).resolves.toEqual({
+		const tool = previewLoginTool(t.deps);
+		await expect(
+			tool.run({ action: "remove" }, t.context(alice, "en")),
+		).resolves.toEqual({
 			reply:
 				"Removed the preview sign-in of acme/app. Its next previews are shot signed out.",
 		});
 		await expect(
-			postedRejection(remove.run({ repo: "acme/app" }, t.context(alice))),
+			postedRejection(
+				tool.run({ action: "remove", repo: "acme/app" }, t.context(alice)),
+			),
 		).resolves.toMatch(/ログイン情報がありません/);
 	});
 });

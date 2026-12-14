@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the users' registrations (their GitHub links) and of the agent's admins in each language: the reasons an operation is
- * refused, and the lines `register_user`, `unregister_user`, `grant_admin` and `revoke_admin` post.
+ * refused, and the lines `user_registration` and `admin` post.
  *
  * @example
  *   userWords(locale).registered(mention(user), user.githubLogin);
