@@ -757,6 +757,112 @@ describe("ProgressDesk の完了の受け渡し", () => {
 		expect(await desk.issueClosed(link(12, "manual"))).toEqual([]);
 		expect(await desk.issueClosed(link(3, "parent"))).toEqual([]);
 	});
+
+	/** Closes the manual #12 on GitHub and delivers its `issues.closed`. */
+	function closeManual(
+		setup: ReturnType<typeof twoChildrenAndManual>,
+		deliveryId = "close-12",
+	) {
+		const held = setup.issues.get(`${repo}#12`);
+		if (held !== undefined) {
+			held.state = "closed";
+			held.closeReason = "completed";
+		}
+		return setup.desk.receiveGitHubEvent(link(12, "manual"), {
+			kind: "issue_closed",
+			deliveryId,
+			repo,
+			issueNumber: 12,
+			closeReason: "completed",
+		});
+	}
+
+	it("手作業の Issue が子 Issue より先に閉じても親を閉じず、最後の子が閉じたら親を閉じて完了にする", async () => {
+		const setup = twoChildrenAndManual();
+		const { calls, issues, store, events } = setup;
+
+		expect(await closeManual(setup)).toEqual([]);
+		expect(issues.get(`${repo}#3`)?.state).toBe("open");
+		expect(store.forParent(repo, 3)).toBeNull();
+
+		expect(await setup.close(10)).toEqual([]);
+		expect(issues.get(`${repo}#3`)?.state).toBe("open");
+
+		const handover = handoverOf(await setup.close(11));
+		expect(handover).toMatchObject({
+			manualIssueNumber: 12,
+			status: "completed",
+			completedBy: null,
+		});
+		expect(
+			calls
+				.filter((call) => call.method === "closeIssue")
+				.map((call) => call.input),
+		).toEqual([{ repo, issue: 3, reason: "completed" }]);
+		expect(issues.get(`${repo}#3`)?.state).toBe("closed");
+		const card = handoverCard(handover, thread, "ja");
+		expect(buttons(card)).toEqual([]);
+		expect(texts(card)).toContain("が閉じ、依頼完了");
+		expect(events).toEqual([
+			{
+				threadId: thread,
+				repo,
+				issueNumber: 3,
+				kind: "completed",
+				detail: { via: "manual_closed", manualIssue: 12 },
+			},
+		]);
+	});
+
+	it("「完了にする」を出したあとに手作業の Issue が GitHub で閉じると、親を閉じてそのカードを押せない完了の表示にする", async () => {
+		const setup = twoChildrenAndManual();
+		const { calls, issues, store, events } = setup;
+		await setup.close(10);
+		const offered = handoverOf(await setup.close(11));
+		expect(offered.status).toBe("offered");
+		store.rememberCard(offered.id, "card-1");
+
+		const posts = await closeManual(setup);
+		const handover = handoverOf(posts);
+		expect(handover).toMatchObject({
+			id: offered.id,
+			status: "completed",
+			cardMessageId: "card-1",
+			completedBy: null,
+		});
+		expect(buttons(handoverCard(handover, thread, "ja"))).toEqual([]);
+		expect(texts(handoverCard(handover, thread, "ja"))).toContain(
+			"が閉じ、依頼完了",
+		);
+		expect(issues.get(`${repo}#3`)?.state).toBe("closed");
+		expect(events).toEqual([
+			{
+				threadId: thread,
+				repo,
+				issueNumber: 3,
+				kind: "completed",
+				detail: { via: "manual_closed", manualIssue: 12 },
+			},
+		]);
+
+		expect(await closeManual(setup, "redelivered")).toEqual([]);
+		expect(
+			await setup.desk.receiveGitHubEvent(link(3, "parent"), {
+				kind: "issue_closed",
+				deliveryId: "close-3",
+				repo,
+				issueNumber: 3,
+				closeReason: "completed",
+			}),
+		).toEqual([]);
+		expect(calls.filter((call) => call.method === "closeIssue")).toHaveLength(
+			1,
+		);
+		expect(await setup.desk.press({ handover: offered.id }, alice)).toEqual({
+			kind: "closed",
+			handover: expect.objectContaining({ status: "completed" }),
+		});
+	});
 });
 
 describe("ProgressDesk の preview", () => {
