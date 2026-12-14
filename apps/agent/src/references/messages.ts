@@ -42,6 +42,8 @@ export const referenceWords = dictionary({
 		readable: {
 			truncated: (max: number) =>
 				`長いため先頭の ${max} 文字だけを読みました。続きは読んでいません`,
+			truncatedBySource:
+				"資料が大きいため、読めたのは途中までです。続きは読んでいません",
 			unsupportedType: (contentType: string) =>
 				`この種類のファイル（${contentType}）は中身を読めません。読めるのは PDF・画像・テキストのファイルと、Google ドキュメント・スプレッドシート・スライドです`,
 			imageTooLarge:
@@ -180,6 +182,8 @@ export const referenceWords = dictionary({
 		readable: {
 			truncated: (max: number) =>
 				`It was long, so only its first ${max} characters were read. The rest was not read`,
+			truncatedBySource:
+				"The material was large, so only part of it could be read. The rest was not read",
 			unsupportedType: (contentType: string) =>
 				`The content of this kind of file (${contentType}) can't be read. PDFs, images, text files and Google Docs, Sheets and Slides can be read`,
 			imageTooLarge:

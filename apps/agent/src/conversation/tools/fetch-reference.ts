@@ -1,5 +1,5 @@
 import { referenceWords } from "../../references/messages";
-import { readableReference } from "../../references/readable";
+import { MAX_READABLE_LENGTH, readableReference } from "../../references/readable";
 import type {
 	ReferenceLedger,
 	ReferenceReader,
@@ -215,9 +215,12 @@ function readForModel(
 			truncated: readable.truncated,
 			...(readable.truncated
 				? {
-						note: referenceWords(context.locale).readable.truncated(
-							readable.text.length,
-						),
+						note:
+							readable.text.length >= MAX_READABLE_LENGTH
+								? referenceWords(context.locale).readable.truncated(
+										readable.text.length,
+									)
+								: referenceWords(context.locale).readable.truncatedBySource,
 					}
 				: {}),
 		};
