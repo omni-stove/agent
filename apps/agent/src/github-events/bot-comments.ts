@@ -19,6 +19,8 @@ export type BotComment =
 			runUrl: string;
 	  };
 
+// Read from the comments rather than from results the worker and CI Gate would send, so that the upstream
+// workflows need no change.
 // The wording is issue-worker's create-issue-pr.sh (omni-stove/.github) for a run that ended successfully without
 // changes. Its other two no-change comments are for runs that fail, whose failure the run's completion tells.
 const NO_CHANGE_OPENING =

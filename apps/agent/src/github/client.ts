@@ -1433,9 +1433,13 @@ function base64FromUtf8(text: string): string {
 	return btoa(binary);
 }
 
+// The fix is not handed to issue-worker, which rebuilds from the base and merges the PR's branch in, bringing the
+// conflicts with the base along. Nor is it started by pushing an empty commit: GitHub starts no `pull_request`
+// workflow on a conflicting PR, so neither CI Gate's autofix nor the resolution would begin.
 /** The workflow omni-stove/.github's install.sh writes to fix a pull request on request (`workflow_dispatch`). */
 const FIX_REQUEST_WORKFLOW = "fix-request.yml";
 
+// The head commit does not tell whether a fix is under way, so the runs are told apart by name.
 /** The name of a `fix-request.yml` run, from its caller's `run-name`: `fix-request #<PR number>`. */
 const FIX_REQUEST_RUN_NAME = /^fix-request #(\d+)$/;
 
