@@ -13,7 +13,7 @@ export const userWords = dictionary({
 		notRegistered:
 			"この操作には GitHub との連携が要ります。あなたの GitHub のユーザー名を教えてもらえれば連携します",
 		notAdmin:
-			"この操作は agent の管理者（Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人と、その人たちが任命した人）だけができます。管理者に頼んでください",
+			"この操作は agent の管理者だけができます（Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人と、その人たちが任命した人）。管理者に頼んでください",
 		notRootAdmin:
 			"管理者の任命と解任は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけができます",
 		cannotChangeOwnAdmin: "自分自身を任命したり解任したりはできません",
