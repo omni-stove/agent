@@ -223,7 +223,16 @@ function setup(
 				"requestFix",
 			].includes(call.method),
 		);
-	return { ...fake, tool, context, writes, answers, events: metrics.events };
+	return {
+		...fake,
+		run,
+		links,
+		tool,
+		context,
+		writes,
+		answers,
+		events: metrics.events,
+	};
 }
 
 /** Awaits a refused call and returns its reason as posted to the thread as is; `null` if it goes to the model. */
@@ -413,6 +422,33 @@ describe("change_request", () => {
 		expect(writes().map((call) => call.method)).toEqual(["updateIssueBody"]);
 	});
 
+	it("チャンネルとは別の repo の、worker のラベルがまだ無い子 Issue は、何も書かずに断る", async () => {
+		const other: RepoName = "omni-stove/other";
+		const { tool, context, writes, issues, links } = setup();
+		issues.set(`${other}#7`, {
+			state: "open",
+			closeReason: null,
+			labels: [],
+			body: "やること",
+		});
+		links.set(`${other}#7`, {
+			repo: other,
+			issueNumber: 7,
+			threadId: "slack:C2:2.0",
+			parentIssueNumber: 3,
+			kind: "child",
+		});
+		expect(
+			await refusal(
+				tool.run(
+					{ target: `${other}#7`, instruction: "通知は Slack に送る" },
+					context(),
+				),
+			),
+		).toBe(words.amendOtherRepo(`${other}#7`, repo));
+		expect(writes()).toEqual([]);
+	});
+
 	it("worker のラベルがまだ無い子 Issue に指示が無ければ、何も書かずに断る", async () => {
 		const { tool, context, writes } = setup({ labels: [] });
 		expect(
@@ -433,6 +469,26 @@ describe("change_request", () => {
 		expect((comment?.input as { body: string } | undefined)?.body).toContain(
 			REPLAN_WITHOUT_INSTRUCTION,
 		);
+	});
+
+	it("同じスレッドの前の依頼の親 Issue を指すと、その依頼を計画し直す", async () => {
+		const { tool, context, writes, run } = setup({ status: "planning" });
+		run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES (?, 80, 'planning', 'slack', 'U1', 1, 1)",
+			repo,
+		);
+		const output = await tool.run(
+			{ target: "#42", instruction: "API の版を上げる" },
+			context(),
+		);
+		expect(output).toMatchObject({
+			status: "done",
+			action: "plan_again",
+			url: `https://github.com/${repo}/issues/42`,
+		});
+		expect(
+			writes().map((call) => (call.input as { issue: number }).issue),
+		).toEqual([42, 42, 42]);
 	});
 
 	it("worker が動く子が複数あれば、何も書かずに候補を返す", async () => {
