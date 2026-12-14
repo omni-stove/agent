@@ -156,6 +156,10 @@ const ja = {
 		"Issue の番号が分かりませんでした。#12 のように番号で指定してください",
 	notFiledByAgent: (issue: string) =>
 		`${issue} は agent が起票した Issue ではないため、訂正できません`,
+	amendWithoutChannelRepo: (issue: string) =>
+		`このチャンネルには repo が結び付いていないため、${issue} は訂正できません。repo を結び付けたチャンネルで頼んでください`,
+	amendOtherRepo: (issue: string, repo: string) =>
+		`${issue} はこのチャンネルの repo（${repo}）の Issue ではないため、訂正できません`,
 	amendParent: (issue: string) =>
 		`${issue} は依頼の親 Issue です。計画を直すなら、その依頼のスレッドで計画のやり直しを頼んでください`,
 	amendClosed: (issue: string) =>
@@ -362,6 +366,10 @@ export const requestWords = dictionary<RequestWords>({
 			"Could not tell the issue number. Give it as a number, like #12",
 		notFiledByAgent: (issue) =>
 			`${issue} was not filed by the agent, so it cannot be corrected`,
+		amendWithoutChannelRepo: (issue) =>
+			`This channel has no repo bound to it, so ${issue} cannot be corrected here. Ask in a channel bound to the repo`,
+		amendOtherRepo: (issue, repo) =>
+			`${issue} is not an issue of this channel's repo (${repo}), so it cannot be corrected`,
 		amendParent: (issue) =>
 			`${issue} is the parent issue of a request. To change the plan, ask to plan it again in that request's thread`,
 		amendClosed: (issue) =>

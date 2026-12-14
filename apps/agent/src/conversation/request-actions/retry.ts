@@ -57,7 +57,8 @@ export const RETRY_HEADING = "## やり直しの指示";
 
 /**
  * Tells, without writing anything, whether issue-worker can be started again on `issueNumber` now (see
- * {@link retry}). The request is the thread's newest one that has a parent issue and is not cancelled; the issue
+ * {@link retry}). The request is the thread's one whose parent issue is `parentIssueNumber`, or when it is omitted
+ * the thread's newest one that has a parent issue; it must not be cancelled. The issue
  * must be one of its sub-issues (the parent issue when it has none), open, carry a worker label (`bug` /
  * `implementation` / `prototype` / `security`; an issue still waiting for its "blocked by" has none) and have no
  * planner or issue-worker run in flight.
@@ -67,15 +68,23 @@ export const RETRY_HEADING = "## やり直しの指示";
  */
 export async function checkRetry(
 	deps: Pick<RetryDeps, "store" | "github" | "runs">,
-	input: { issueNumber: number; repo?: RepoName; locale: Locale },
+	input: {
+		issueNumber: number;
+		repo?: RepoName;
+		parentIssueNumber?: number;
+		locale: Locale;
+	},
 ): Promise<Checked<RetryableIssue>> {
 	const words = requestWords(input.locale);
-	const latest = deps.store.latestRequestWithIssue();
-	const parent = latest?.issueNumber ?? null;
-	if (latest === null || parent === null) {
+	const found =
+		input.parentIssueNumber === undefined
+			? deps.store.latestRequestWithIssue()
+			: deps.store.requestForIssueNumber(input.parentIssueNumber);
+	const parent = found?.issueNumber ?? null;
+	if (found === null || parent === null || found.status === "cancelled") {
 		return refused(words.noFiledRequest);
 	}
-	const request = { ...latest, issueNumber: parent };
+	const request = { ...found, issueNumber: parent };
 	const located = await targetOf(
 		deps.github,
 		words,
@@ -110,8 +119,9 @@ export async function checkRetry(
 	if (expected !== undefined) {
 		return refused(words.retryAwaitingStart(name, expected.workflow));
 	}
-	const modes: readonly string[] = WORKER_MODES;
-	const label = issue.labels.find((l) => modes.includes(l));
+	const label = issue.labels.find((l) =>
+		WORKER_MODES.some((mode) => sameName(mode, l)),
+	);
 	if (label === undefined) {
 		return refused(
 			await missingLabelReason(deps.github, words, name, ref, issue.labels),
@@ -138,6 +148,8 @@ export async function retry(
 		issueNumber: number;
 		/** The repo of `issueNumber`; when omitted, any repo of the request's sub-issues matches. */
 		repo?: RepoName;
+		/** The parent issue of the thread's request `issueNumber` belongs to; omitted for the newest request. */
+		parentIssueNumber?: number;
 		instruction: string | null;
 		login: string;
 		threadId: string;
@@ -228,11 +240,9 @@ async function targetOf(
 		repo: request.repo,
 		issue: parent,
 	});
-	const sameRepo = (a: string, b: string) =>
-		a.toLowerCase() === b.toLowerCase();
 	if (
 		issueNumber === parent &&
-		(repo === undefined || sameRepo(repo, request.repo))
+		(repo === undefined || sameName(repo, request.repo))
 	) {
 		if (children.length > 0) {
 			return refused(words.retryParentWithChildren(parent));
@@ -242,10 +252,10 @@ async function targetOf(
 	const matches = children.filter(
 		(child) =>
 			child.number === issueNumber &&
-			(repo === undefined || sameRepo(child.repo, repo)),
+			(repo === undefined || sameName(child.repo, repo)),
 	);
 	const match =
-		matches.find((child) => sameRepo(child.repo, request.repo)) ?? matches[0];
+		matches.find((child) => sameName(child.repo, request.repo)) ?? matches[0];
 	if (match === undefined) {
 		return refused(words.retryOutsideRequest(issueNumber, parent));
 	}
@@ -259,7 +269,7 @@ async function missingLabelReason(
 	ref: { repo: RepoName; issue: number },
 	labels: readonly string[],
 ): Promise<string> {
-	if (labels.includes(MANUAL_LABEL)) {
+	if (labels.some((label) => sameName(label, MANUAL_LABEL))) {
 		return words.retryManual(name);
 	}
 	const waiting = (await github.listBlockedBy(ref)).filter(
@@ -310,4 +320,9 @@ export function retryComment(instruction: string, login: string): string {
 		`- 依頼者: ${login}`,
 		"",
 	].join("\n");
+}
+
+// GitHub treats label and repo names case-insensitively.
+function sameName(a: string, b: string): boolean {
+	return a.toLowerCase() === b.toLowerCase();
 }
