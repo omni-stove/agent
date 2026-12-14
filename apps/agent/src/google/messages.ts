@@ -25,7 +25,12 @@ export const googleWords = dictionary({
 		exchangeRefused:
 			"Google との連携に失敗しました。管理者に Google の OAuth クライアントの設定を確かめてもらってください",
 		scopesMissing: `Google ドライブとスプレッドシートを読む権限が許可されませんでした。${JA_ASK_AGAIN}。同意画面ではすべての項目を許可してください`,
-		linked: "連携しました。スレッドに戻ってください",
+		confirm: (platform: string, name: string) =>
+			`${platform}の${name}さんのアカウントに、これから選ぶ Google アカウントを連携します。${name}さんご本人でなければ、このページを閉じてください`,
+		proceed: "Google アカウントを選ぶ",
+		linked: (platform: string, name: string, email: string) =>
+			`${platform}の${name}さんのアカウントに、Google アカウント ${email} を連携しました。スレッドに戻ってください`,
+		linkUsed: `このリンクはもう使われました。${JA_ASK_AGAIN}`,
 		pageNotConfigured: "Google との連携はまだ設定されていません",
 		pageMisconfigured: "Google との連携の設定に問題があります",
 		linkExpired: `リンクの期限（10分）が切れました。${JA_ASK_AGAIN}`,
@@ -43,7 +48,7 @@ export const googleWords = dictionary({
 		connectNotConfigured:
 			"Google との連携はまだ設定されていません。管理者に Google の OAuth クライアントの設定を頼んでください",
 		connectLink: (url: string) =>
-			`Google と連携するには、10分以内に次のリンクを開いて許可してください（あなた専用のリンクです。ほかの人に渡さないでください）\n${url}`,
+			`Google と連携するには、10分以内に次のリンクを開いて許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`,
 		linkSent: "リンクをあなたにだけ送りました",
 	},
 	en: {
@@ -60,7 +65,12 @@ export const googleWords = dictionary({
 			"Linking your Google account failed. Please ask an administrator to check the Google OAuth client settings.",
 		scopesMissing:
 			'Permission to read Google Drive and Sheets was not granted. Please ask again in the thread with "Link my Google account", and allow every item on the consent screen.',
-		linked: "Your Google account is linked. Please go back to the thread.",
+		confirm: (platform, name) =>
+			`This links the Google account you choose next to ${name}'s account on ${platform}. If you are not ${name}, close this page.`,
+		proceed: "Choose a Google account",
+		linked: (platform, name, email) =>
+			`Linked the Google account ${email} to ${name}'s account on ${platform}. Please go back to the thread.`,
+		linkUsed: `This link has already been used. ${EN_ASK_AGAIN}`,
 		pageNotConfigured: "Linking Google is not set up yet.",
 		pageMisconfigured: "There is a problem with the Google link settings.",
 		linkExpired: `This link has expired (links last 10 minutes). ${EN_ASK_AGAIN}`,
@@ -77,7 +87,7 @@ export const googleWords = dictionary({
 		connectNotConfigured:
 			"Linking Google is not set up yet. Please ask an administrator to set up the Google OAuth client.",
 		connectLink: (url) =>
-			`To link your Google account, open this link within 10 minutes and allow access. The link is yours alone; do not share it with anyone.\n${url}`,
+			`To link your Google account, open this link within 10 minutes and allow access. The link is yours alone and works once; do not share it with anyone.\n${url}`,
 		linkSent: "I sent the link to you only.",
 	},
 });

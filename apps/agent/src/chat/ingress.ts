@@ -1311,6 +1311,7 @@ export class ChatIngress {
 				threadUrl: location.url,
 				channel: location.channel,
 				user: { platform: location.channel.platform, userId: run.userId },
+				...authorNameOf(run.posts),
 				posts: run.posts.map((post) =>
 					mentioned || post.isMention === true
 						? platform.stripLeadingMention(post.text)
@@ -1634,6 +1635,22 @@ interface AuthorRun {
 	posts: ChatMessage[];
 	texts: string[];
 	files: ThreadFile[];
+}
+
+/**
+ * Returns the name the author of `posts` goes by on the platform, from the newest post that carries one, as
+ * `ConversationTurn`'s `userName`: their full name, else their user name. Empty when no post carries one.
+ */
+function authorNameOf(posts: readonly ChatMessage[]): { userName?: string } {
+	for (const post of [...posts].reverse()) {
+		const author = post.author as { fullName?: unknown; userName?: unknown };
+		for (const name of [author.fullName, author.userName]) {
+			if (typeof name === "string" && name.trim() !== "") {
+				return { userName: name.trim() };
+			}
+		}
+	}
+	return {};
 }
 
 /** Splits posts into runs of consecutive posts by the same author, keeping their order. */

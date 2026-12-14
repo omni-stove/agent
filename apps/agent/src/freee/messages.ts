@@ -9,7 +9,7 @@ const EN_ASK_AGAIN =
  * freee session cannot be had, and what `connect_freee` tells the user.
  *
  * @example
- *   freeeWords(locale).linked(company.displayName);
+ *   freeeWords(locale).linkUsed;
  */
 export const freeeWords = dictionary({
 	ja: {
@@ -28,8 +28,12 @@ export const freeeWords = dictionary({
 			"freee からアカウントの情報を読めませんでした。しばらくしてからスレッドでもう一度頼んでください",
 		noCompany: `連携する事業所が選ばれませんでした。${JA_ASK_AGAIN}。同意画面では経費を申請する事業所を1つ選んでください`,
 		unnamedCompany: (id: number) => `事業所 ${id}`,
-		linked: (company: string) =>
-			`freee の「${company}」と連携しました。スレッドに戻ってください`,
+		confirm: (platform: string, name: string) =>
+			`${platform}の${name}さんのアカウントに、これから選ぶ freee アカウントと事業所を連携します。${name}さんご本人でなければ、このページを閉じてください`,
+		proceed: "freee アカウントと事業所を選ぶ",
+		linked: (platform: string, name: string, email: string, company: string) =>
+			`${platform}の${name}さんのアカウントに、freee アカウント ${email} の「${company}」を連携しました。スレッドに戻ってください`,
+		linkUsed: `このリンクはもう使われました。${JA_ASK_AGAIN}`,
 		pageNotConfigured: "freee との連携はまだ設定されていません",
 		pageMisconfigured: "freee との連携の設定に問題があります",
 		linkExpired: `リンクの期限（10分）が切れました。${JA_ASK_AGAIN}`,
@@ -43,7 +47,7 @@ export const freeeWords = dictionary({
 		refreshRefused:
 			"freee との連携の設定に問題があります。管理者に freee アプリの設定を確かめてもらってください",
 		connectLink: (url: string) =>
-			`freee と連携するには、10分以内に次のリンクを開き、経費を申請する事業所を選んで許可してください（あなた専用のリンクです。ほかの人に渡さないでください）\n${url}`,
+			`freee と連携するには、10分以内に次のリンクを開き、経費を申請する事業所を選んで許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`,
 		linkSent: "リンクをあなたにだけ送りました",
 	},
 	en: {
@@ -63,8 +67,12 @@ export const freeeWords = dictionary({
 		noCompany:
 			'No company was chosen. Please ask again in the thread with "Link my freee account", and choose the one company you file expenses to on the consent screen.',
 		unnamedCompany: (id) => `Company ${id}`,
-		linked: (company) =>
-			`Your freee account is linked to "${company}". Please go back to the thread.`,
+		confirm: (platform, name) =>
+			`This links the freee account and company you choose next to ${name}'s account on ${platform}. If you are not ${name}, close this page.`,
+		proceed: "Choose a freee account and company",
+		linked: (platform, name, email, company) =>
+			`Linked "${company}" of the freee account ${email} to ${name}'s account on ${platform}. Please go back to the thread.`,
+		linkUsed: `This link has already been used. ${EN_ASK_AGAIN}`,
 		pageNotConfigured: "Linking freee is not set up yet.",
 		pageMisconfigured: "There is a problem with the freee link settings.",
 		linkExpired: `This link has expired (links last 10 minutes). ${EN_ASK_AGAIN}`,
@@ -77,7 +85,7 @@ export const freeeWords = dictionary({
 		refreshRefused:
 			"There is a problem with the freee link settings. Please ask an administrator to check the freee app settings.",
 		connectLink: (url) =>
-			`To link your freee account, open this link within 10 minutes, choose the company you file expenses to, and allow access. The link is yours alone; do not share it with anyone.\n${url}`,
+			`To link your freee account, open this link within 10 minutes, choose the company you file expenses to, and allow access. The link is yours alone and works once; do not share it with anyone.\n${url}`,
 		linkSent: "I sent the link to you only.",
 	},
 });

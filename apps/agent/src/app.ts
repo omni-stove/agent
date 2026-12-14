@@ -121,9 +121,9 @@ export interface AppDeps {
  *   ingress Agent's reconciliation ({@link Ingress.watchRuns}).
  * - `POST /webhooks/proposals` ({@link proposalsWebhook}): proposer.yml's proposals, whose cards are posted to the
  *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
- * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
- *   their Google account from the link `connect_google` showed them alone.
- * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
+ * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
+ *   linking their Google account from the link `connect_google` showed them alone.
+ * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
