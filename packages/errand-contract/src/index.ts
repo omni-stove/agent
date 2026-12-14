@@ -111,6 +111,8 @@ export type BookingStatus =
 
 /**
  * errand が持つ予約 1 件。`prepareBooking` で作られ、以降の操作は `id` で指す。
+ * 予約者の情報を持ち続けないよう、終わった予約（`failed`・`handed_off`・`cancelled` になったもの、来店日を過ぎた
+ * `booked`、`slot_changed` で残った `prepared`）は 7 日たつと消え、以降の操作では見つからない予約として扱う。
  */
 export interface Booking {
 	/** errand が採番する予約の ID。予約サイトの予約番号とは別物。 */

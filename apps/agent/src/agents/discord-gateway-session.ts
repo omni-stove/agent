@@ -31,6 +31,25 @@ export const CONNECTION_LIFETIME_MS = 30 * 60_000;
 /** How long to wait before connecting again after Discord or the network closed the connection. */
 export const RECONNECT_DELAY_MS = 2_000;
 
+/**
+ * How long a new connection waits for HELLO, which Discord sends as soon as it opens, before it is closed and
+ * opened again.
+ */
+export const HELLO_TIMEOUT_MS = 20_000;
+
+/**
+ * How many connections in a row to the session's `resume_gateway_url` may fail before the session is dropped and
+ * a new one is identified at {@link GATEWAY_URL}. A connection fails when it cannot be opened, or closes or times
+ * out before its first dispatch.
+ */
+export const MAX_RESUME_FAILURES = 3;
+
+/** How many times a message is sent to the Worker when it answers 5xx or cannot be reached. */
+export const FORWARD_ATTEMPTS = 4;
+
+/** The wait before the second attempt to forward a message; each later one waits twice as long as the one before. */
+export const FORWARD_RETRY_DELAY_MS = 1_000;
+
 /** The close code the agent closes with: anything but 1000 and 1001 keeps the session resumable. */
 const RESUMABLE_CLOSE = 4000;
 
@@ -57,6 +76,7 @@ const DM_CHANNEL_TYPE = 1;
 const SESSION_KEY = "session";
 const WEBHOOK_URL_KEY = "webhookUrl";
 const HALTED_KEY = "halted";
+const PENDING_KEY = "pendingMessages";
 
 /** The part of the Durable Object's storage the session keeps its state and its alarm in. */
 export interface GatewayStorage {
@@ -100,6 +120,16 @@ interface StoredSession {
 	botUserId: string;
 }
 
+/**
+ * A message received but not yet forwarded. It is stored before the dispatch's sequence number is, so that a
+ * restart between the two resends it rather than resuming past it.
+ */
+interface PendingMessage {
+	message: GatewayMessage;
+	/** The bot's user ID when the message came, `null` before READY. */
+	botUserId: string | null;
+}
+
 /** What the session knows of a channel, to tell the adapter whether a message is in a thread. */
 export interface ChannelInfo {
 	type: number;
@@ -109,6 +139,11 @@ export interface ChannelInfo {
 interface Connection {
 	socket: GatewaySocket | null;
 	openedAt: number;
+	/** Whether it was opened to the stored session's `resume_gateway_url`. */
+	resuming: boolean;
+	helloReceived: boolean;
+	/** Whether a dispatch came on it, which shows that the session was taken up. */
+	established: boolean;
 	/** Whether the last heartbeat was acknowledged; one that was not means the connection is dead. */
 	acked: boolean;
 	/**
@@ -182,8 +217,15 @@ export function forwardedMessage(
  *
  * The connection identifies, heartbeats at the interval HELLO gives and resumes its session after a drop, a
  * RECONNECT or a restart of the Durable Object (the session is in storage). A heartbeat left unacknowledged, an
- * INVALID_SESSION or a close other than for bad credentials or intents makes it connect again. A close for those
- * (4004, 4010 to 4014) stops it until {@link ensureRunning} is called again.
+ * INVALID_SESSION, a HELLO that does not come within {@link HELLO_TIMEOUT_MS} or a close other than for bad
+ * credentials or intents makes it connect again. A close for those (4004, 4010 to 4014) stops it until
+ * {@link ensureRunning} is called again. After {@link MAX_RESUME_FAILURES} failed connections in a row to the
+ * resume URL, the session is dropped and a new one is identified.
+ *
+ * A message is kept in storage from its dispatch until it is forwarded, and the messages a previous instance left
+ * there are forwarded once when {@link ensureRunning} or {@link alarm} is first called. A message may thus reach the
+ * Worker twice; the Chat SDK there drops the second by its ID. A forward the Worker answers 5xx to, or that does not
+ * reach it, is tried again up to {@link FORWARD_ATTEMPTS} times in all.
  *
  * The Durable Object `DiscordGateway` (src/agents/discord-gateway.ts) holds one and calls {@link ensureRunning} and
  * {@link alarm}; it is kept apart so that it runs under Node in tests.
@@ -202,6 +244,10 @@ export class DiscordGatewaySession {
 	#session: StoredSession | null | undefined = undefined;
 	readonly #channels = new Map<string, ChannelInfo>();
 	#forwarding: Promise<void> = Promise.resolve();
+	#dispatching: Promise<void> = Promise.resolve();
+	#pending: PendingMessage[] | undefined = undefined;
+	#pendingRestored = false;
+	#resumeFailures = 0;
 
 	/**
 	 * @param deps `storage` is the Durable Object's; `token` the bot token (`DISCORD_BOT_TOKEN`); `guildId` the one
@@ -267,6 +313,7 @@ export class DiscordGatewaySession {
 			}
 		}
 		await this.#storage.delete(HALTED_KEY);
+		await this.#restorePending();
 		try {
 			await this.#ensureConnected();
 		} finally {
@@ -287,6 +334,7 @@ export class DiscordGatewaySession {
 		) {
 			return;
 		}
+		await this.#restorePending();
 		try {
 			const connection = this.#connection;
 			if (
@@ -331,20 +379,60 @@ export class DiscordGatewaySession {
 		const connection: Connection = {
 			socket: null,
 			openedAt: this.#now(),
+			resuming: session !== null,
+			helloReceived: false,
+			established: false,
 			acked: true,
 			closed: false,
 		};
-		const socket = await this.#connect(`${base}/${GATEWAY_QUERY}`, {
-			onMessage: (data) => this.#receive(connection, data),
-			onClose: (code, reason) => {
-				this.#closed(connection, code, reason).catch(logReconnectFailure);
-			},
-		});
-		connection.socket = socket;
+		try {
+			connection.socket = await this.#connect(`${base}/${GATEWAY_QUERY}`, {
+				onMessage: (data) => this.#receive(connection, data),
+				onClose: (code, reason) => {
+					this.#closed(connection, code, reason).catch(logReconnectFailure);
+				},
+			});
+		} catch (error) {
+			connection.closed = true;
+			await this.#connectionFailed(connection);
+			throw error;
+		}
 		if (connection.closed) {
 			throw new Error("the Discord Gateway closed the connection as it opened");
 		}
 		this.#connection = connection;
+		setTimeout(() => {
+			this.#helloTimedOut(connection).catch(logReconnectFailure);
+		}, HELLO_TIMEOUT_MS);
+	}
+
+	async #helloTimedOut(connection: Connection): Promise<void> {
+		if (connection.closed || connection.helloReceived) {
+			return;
+		}
+		const reason = "the Gateway sent no HELLO";
+		console.log(`reconnecting to the Discord Gateway: ${reason}`);
+		// Dropped before the failure is counted, so that its close does not count it a second time.
+		this.#drop(connection, reason);
+		await this.#connectionFailed(connection);
+		await this.#ensureConnected();
+	}
+
+	/**
+	 * Counts a failed connection to the resume URL and, once {@link MAX_RESUME_FAILURES} have failed in a row,
+	 * forgets the session so that the next connection identifies at {@link GATEWAY_URL}.
+	 */
+	async #connectionFailed(connection: Connection): Promise<void> {
+		if (!connection.resuming || connection.established) {
+			return;
+		}
+		this.#resumeFailures += 1;
+		if (this.#resumeFailures >= MAX_RESUME_FAILURES) {
+			console.warn(
+				`${this.#resumeFailures} connections to the Discord Gateway's resume URL failed; identifying a new session`,
+			);
+			await this.#forgetSession();
+		}
 	}
 
 	#receive(connection: Connection, data: string): void {
@@ -358,6 +446,7 @@ export class DiscordGatewaySession {
 		}
 		switch (payload.op) {
 			case OP.hello:
+				connection.helloReceived = true;
 				this.#hello(connection, payload.d).catch((error: unknown) => {
 					console.error("starting the Discord Gateway session failed", error);
 				});
@@ -369,9 +458,14 @@ export class DiscordGatewaySession {
 				this.#heartbeat(connection);
 				break;
 			case OP.dispatch:
-				this.#dispatch(payload).catch((error: unknown) => {
-					console.error(`handling the Gateway's ${payload.t} failed`, error);
-				});
+				connection.established = true;
+				this.#resumeFailures = 0;
+				// One after another, so that a message is stored as pending before a later dispatch's sequence number is.
+				this.#dispatching = this.#dispatching
+					.then(() => this.#dispatch(payload))
+					.catch((error: unknown) => {
+						console.error(`handling the Gateway's ${payload.t} failed`, error);
+					});
 				break;
 			case OP.reconnect:
 				this.#reconnect("Discord asked to reconnect").catch(
@@ -440,11 +534,15 @@ export class DiscordGatewaySession {
 	}
 
 	async #dispatch(payload: GatewayPayload): Promise<void> {
+		await this.#handleDispatch(payload);
 		const session = this.#session;
 		if (session !== null && session !== undefined && payload.s !== null) {
 			session.seq = payload.s;
 			await this.#storage.put(SESSION_KEY, session);
 		}
+	}
+
+	async #handleDispatch(payload: GatewayPayload): Promise<void> {
 		const data = payload.d as Record<string, unknown> | null;
 		if (data === null || typeof data !== "object") {
 			return;
@@ -479,7 +577,7 @@ export class DiscordGatewaySession {
 				}
 				break;
 			case "MESSAGE_CREATE":
-				this.#queueMessage(data as GatewayMessage);
+				await this.#queueMessage(data as GatewayMessage);
 				break;
 		}
 	}
@@ -515,8 +613,7 @@ export class DiscordGatewaySession {
 		}
 	}
 
-	// Forwarded one after another, so that the adapter sees a thread's posts in the order they were made.
-	#queueMessage(message: GatewayMessage): void {
+	async #queueMessage(message: GatewayMessage): Promise<void> {
 		if (
 			typeof message.id !== "string" ||
 			typeof message.channel_id !== "string"
@@ -535,44 +632,122 @@ export class DiscordGatewaySession {
 			);
 			return;
 		}
+		const pending = await this.#loadPending();
+		// A resume can replay a message a previous instance stored and has not forwarded yet.
+		if (pending.some((entry) => entry.message.id === message.id)) {
+			return;
+		}
+		const entry: PendingMessage = { message, botUserId };
+		pending.push(entry);
+		await this.#savePending();
+		this.#queueForward(entry);
+	}
+
+	/**
+	 * Forwards the messages a previous instance stored but did not forward. Runs once per instance, before it
+	 * connects, so that they go ahead of what the new connection receives.
+	 */
+	async #restorePending(): Promise<void> {
+		if (this.#pendingRestored) {
+			return;
+		}
+		this.#pendingRestored = true;
+		for (const entry of await this.#loadPending()) {
+			this.#queueForward(entry);
+		}
+	}
+
+	// Forwarded one after another, so that the adapter sees a thread's posts in the order they were made.
+	#queueForward(entry: PendingMessage): void {
 		this.#forwarding = this.#forwarding
-			.then(() => this.#forwardMessage(message, botUserId))
+			.then(() => this.#forwardMessage(entry))
 			.catch((error: unknown) => {
 				console.error(
-					`forwarding the Discord message ${message.id} failed`,
+					`forwarding the Discord message ${entry.message.id} failed`,
 					error,
 				);
+			})
+			.then(() => this.#settlePending(entry))
+			.catch((error: unknown) => {
+				console.error("storing the pending Discord messages failed", error);
 			});
 	}
 
-	async #forwardMessage(
-		message: GatewayMessage,
-		botUserId: string | null,
-	): Promise<void> {
+	async #settlePending(entry: PendingMessage): Promise<void> {
+		const pending = await this.#loadPending();
+		const index = pending.indexOf(entry);
+		if (index !== -1) {
+			pending.splice(index, 1);
+			await this.#savePending();
+		}
+	}
+
+	async #forwardMessage(entry: PendingMessage): Promise<void> {
+		const { message, botUserId } = entry;
 		const webhookUrl = await this.#storage.get<string>(WEBHOOK_URL_KEY);
 		if (webhookUrl === undefined) {
 			console.warn("no webhook URL to forward Discord messages to");
 			return;
 		}
 		const channel = await this.#channelOf(message);
-		const request = new Request(webhookUrl, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				[GATEWAY_TOKEN_HEADER]: this.#token,
-			},
-			body: JSON.stringify({
-				type: "GATEWAY_MESSAGE_CREATE",
-				timestamp: this.#now(),
-				data: forwardedMessage(message, { botUserId, channel }),
-			}),
+		const body = JSON.stringify({
+			type: "GATEWAY_MESSAGE_CREATE",
+			timestamp: this.#now(),
+			data: forwardedMessage(message, { botUserId, channel }),
 		});
-		const response = await this.#forward(request);
-		await response.body?.cancel();
-		if (!response.ok) {
-			console.error(
-				`the Worker answered ${response.status} to the Discord message ${message.id}`,
-			);
+		for (let attempt = 1; ; attempt++) {
+			const last = attempt >= FORWARD_ATTEMPTS;
+			let failure: string;
+			try {
+				// A Request's body is read once, so each attempt makes its own.
+				const response = await this.#forward(
+					new Request(webhookUrl, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							[GATEWAY_TOKEN_HEADER]: this.#token,
+						},
+						body,
+					}),
+				);
+				await response.body?.cancel();
+				if (response.ok) {
+					return;
+				}
+				failure = `the Worker answered ${response.status} to the Discord message ${message.id}`;
+				// A 4xx would be answered the same way again.
+				if (response.status < 500) {
+					console.error(failure);
+					return;
+				}
+			} catch (error) {
+				if (last) {
+					throw error;
+				}
+				failure = `sending the Discord message ${message.id} to the Worker failed: ${String(error)}`;
+			}
+			if (last) {
+				console.error(`${failure}; gave up after ${attempt} attempts`);
+				return;
+			}
+			console.warn(`${failure}; trying again`);
+			await sleep(FORWARD_RETRY_DELAY_MS * 2 ** (attempt - 1));
+		}
+	}
+
+	async #loadPending(): Promise<PendingMessage[]> {
+		this.#pending ??=
+			(await this.#storage.get<PendingMessage[]>(PENDING_KEY)) ?? [];
+		return this.#pending;
+	}
+
+	async #savePending(): Promise<void> {
+		const pending = await this.#loadPending();
+		if (pending.length === 0) {
+			await this.#storage.delete(PENDING_KEY);
+		} else {
+			// A copy, so that the storage does not hold the array this instance goes on changing.
+			await this.#storage.put(PENDING_KEY, [...pending]);
 		}
 	}
 
@@ -624,17 +799,22 @@ export class DiscordGatewaySession {
 		const connection = this.#connection;
 		if (connection !== null) {
 			console.log(`reconnecting to the Discord Gateway: ${reason}`);
-			this.#release(connection);
-			try {
-				connection.socket?.close(RESUMABLE_CLOSE, reason);
-			} catch (error) {
-				console.warn("closing the Discord Gateway's socket failed", error);
-			}
+			this.#drop(connection, reason);
 		}
 		if (delayMs > 0) {
 			await sleep(delayMs);
 		}
 		await this.#ensureConnected();
+	}
+
+	/** Releases `connection` and closes its socket, keeping the session resumable. */
+	#drop(connection: Connection, reason: string): void {
+		this.#release(connection);
+		try {
+			connection.socket?.close(RESUMABLE_CLOSE, reason);
+		} catch (error) {
+			console.warn("closing the Discord Gateway's socket failed", error);
+		}
 	}
 
 	async #closed(
@@ -646,6 +826,7 @@ export class DiscordGatewaySession {
 			return;
 		}
 		this.#release(connection);
+		await this.#connectionFailed(connection);
 		if (FATAL_CLOSE_CODES.has(code)) {
 			console.error(
 				`the Discord Gateway refused the bot (${code} ${reason}); not connecting again until ensureRunning`,
@@ -683,6 +864,7 @@ export class DiscordGatewaySession {
 
 	async #forgetSession(): Promise<void> {
 		this.#session = null;
+		this.#resumeFailures = 0;
 		await this.#storage.delete(SESSION_KEY);
 	}
 

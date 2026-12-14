@@ -24,7 +24,6 @@ export type TableCheckElement =
 	| "requestsField"
 	| "toConfirmButton"
 	| "bookButton"
-	| "numberOrCodeField"
 	| "codeField"
 	| "codeSubmitButton"
 	| "cancelButton"
@@ -86,7 +85,6 @@ export const tableCheckWords = dictionary<TableCheckWords>({
 			requestsField: "要望の入力欄",
 			toConfirmButton: "確認へのボタン",
 			bookButton: "予約を確定するボタン",
-			numberOrCodeField: "予約番号か確認コードの入力欄",
 			codeField: "確認コードの入力欄",
 			codeSubmitButton: "確認コードの送信ボタン",
 			cancelButton: "取り消しのボタン",
@@ -136,8 +134,6 @@ export const tableCheckWords = dictionary<TableCheckWords>({
 			requestsField: "the requests field",
 			toConfirmButton: "the button to the confirmation page",
 			bookButton: "the button that confirms the booking",
-			numberOrCodeField:
-				"the reservation number or the confirmation code field",
 			codeField: "the confirmation code field",
 			codeSubmitButton: "the button that sends the confirmation code",
 			cancelButton: "the cancel button",
