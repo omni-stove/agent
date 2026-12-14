@@ -366,12 +366,12 @@ describe("proposal reject", () => {
 
 	it("PR を出せなければ元の状態に戻し、コメントもしない", async () => {
 		insertProposal({ issue: 11, status: "rejecting" });
-		fake.github.createBranch = async () => {
+		fake.github.createPullRequest = async () => {
 			throw new GitHubError(
-				"ブランチの作成",
-				"ブランチの作成に失敗しました: すでにあります",
-				422,
-				"createBranch → 422",
+				"PR の作成",
+				"PR の作成に失敗しました: 一時的なエラー",
+				502,
+				"createPullRequest → 502",
 			);
 		};
 		await expect(

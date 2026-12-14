@@ -12,19 +12,23 @@ export const EXPIRY_COMMENT =
 export interface ProposalExpiryReport {
 	/** The proposals closed and recorded as `expired`. */
 	expired: { repo: RepoName; issueNumber: number }[];
-	/** The proposals whose comment or close failed; each is logged, left `proposed` and tried on the next run. */
+	/**
+	 * The proposals whose comment or close failed; each is logged, left as it was (`proposed` or `rejecting`) and
+	 * tried on the next run.
+	 */
 	failed: { repo: RepoName; issueNumber: number }[];
 }
 
 /**
- * Closes the proposals left `proposed` for {@link PROPOSAL_EXPIRY_MS} (7 days): records each as `expired`,
- * comments {@link EXPIRY_COMMENT} on its parent issue and closes the issue as not planned. Nothing is added to the
- * repo's design decisions. No model is involved.
+ * Closes the proposals left waiting on a person for {@link PROPOSAL_EXPIRY_MS} (7 days): `proposed` since they
+ * were posted, or `rejecting` (「不採用」 pressed, the reason never given) since that press. Each is recorded as
+ * `expired`, {@link EXPIRY_COMMENT} is commented on its parent issue and the issue is closed as not planned.
+ * Nothing is added to the repo's design decisions. No model is involved.
  *
- * Run by the Worker's weekday-morning Cron Trigger. The record comes first, so that a proposal adopted at the same
- * moment is not closed under the planner; a comment or close that fails moves the proposal back to `proposed` for
- * the next run (which comments again if only the close failed). One that fails is logged and the others are still
- * closed.
+ * Run by the Worker's weekday-morning Cron Trigger. The record comes first, so that a proposal adopted or given its
+ * reason at the same moment is not closed under it; a comment or close that fails moves the proposal back to what
+ * it was for the next run (which comments again if only the close failed). One that fails is logged and the others
+ * are still closed.
  *
  * @param deps `now` (Unix epoch milliseconds) defaults to `Date.now`.
  * @throws If D1 fails.
@@ -39,7 +43,11 @@ export async function expireProposals(deps: {
 	const due = await deps.store.unansweredBefore(now() - PROPOSAL_EXPIRY_MS);
 	for (const proposal of due) {
 		const ref = { repo: proposal.repo, issueNumber: proposal.issueNumber };
-		if (!(await deps.store.expire(proposal.repo, proposal.issueNumber))) {
+		const { status } = proposal;
+		if (status !== "proposed" && status !== "rejecting") {
+			continue;
+		}
+		if (!(await deps.store.expire({ ...ref, status }))) {
 			continue;
 		}
 		try {
@@ -57,10 +65,10 @@ export async function expireProposals(deps: {
 		} catch (error) {
 			report.failed.push(ref);
 			console.error(
-				`closing the expired proposal ${proposal.repo}#${proposal.issueNumber} failed; it stays proposed`,
+				`closing the expired proposal ${proposal.repo}#${proposal.issueNumber} failed; it stays ${status}`,
 				error,
 			);
-			await deps.store.unexpire(proposal.repo, proposal.issueNumber);
+			await deps.store.unexpire(proposal);
 		}
 	}
 	return report;

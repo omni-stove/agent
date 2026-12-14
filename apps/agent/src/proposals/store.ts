@@ -5,7 +5,7 @@ import type { Env, RepoName } from "../types";
 /**
  * Where a proposal stands (migrations/0017_proposals.sql): `proposed` until someone answers it, then `adopted`
  * (handed to the planner), `rejecting` (rejected, waiting for the reason in the thread) and later `rejected`, or
- * `expired` (no answer in {@link PROPOSAL_EXPIRY_MS}, closed as undecided).
+ * `expired` (no answer, or no reason after 「不採用」, in {@link PROPOSAL_EXPIRY_MS}; closed as undecided).
  */
 export type ProposalStatus =
 	| "proposed"
@@ -17,8 +17,17 @@ export type ProposalStatus =
 /** How long a proposal may stay unanswered before it expires: 7 days. */
 export const PROPOSAL_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** A repo with this many unanswered proposals is not sent the proposer again. */
+/**
+ * A repo with this many unanswered proposals is not sent the proposer again, and the proposals that would take it
+ * past this are not posted.
+ */
 export const MAX_UNANSWERED_PROPOSALS = 3;
+
+/**
+ * The statuses of a proposal still waiting on a person: `proposed`, or `rejecting` (rejected, the reason not yet
+ * given). Both count as unanswered and expire, so that a proposal no one gives the reason for does not stay open.
+ */
+const UNANSWERED = "status IN ('proposed', 'rejecting')";
 
 /** One proposal: its parent issue, and the card it was posted with. */
 export interface ProposalRecord {
@@ -63,7 +72,7 @@ export interface ProposalStore {
 	 * reply in the card's thread can be read as about that proposal.
 	 */
 	findByThread(threadId: string): Promise<ProposalRecord | null>;
-	/** Returns how many of `repo`'s proposals (matched case-insensitively) are still `proposed`. */
+	/** Returns how many of `repo`'s proposals (matched case-insensitively) are still `proposed` or `rejecting`. */
 	unansweredCount(repo: string): Promise<number>;
 	/** Returns up to `limit` of `repo`'s proposals (matched case-insensitively), newest first, in any status. */
 	listForRepo(repo: string, limit: number): Promise<ProposalRecord[]>;
@@ -111,16 +120,31 @@ export interface ProposalStore {
 		status: ProposalAnswer;
 		decidedBy: string;
 	}): Promise<void>;
-	/** Returns the proposals `proposed` since before `before` (Unix epoch milliseconds), oldest first. */
+	/**
+	 * Returns the proposals waiting on a person since before `before` (Unix epoch milliseconds), oldest first:
+	 * those `proposed` since they were posted, and those `rejecting` since 「不採用」 was pressed.
+	 */
 	unansweredBefore(before: number): Promise<ProposalRecord[]>;
 	/**
-	 * Moves a `proposed` proposal to `expired` now.
+	 * Moves a proposal still at `status` (`proposed` or `rejecting`) to `expired` now, decided by no one.
 	 *
 	 * @returns Whether it moved; `false` if it was answered meanwhile.
 	 */
-	expire(repo: string, issueNumber: number): Promise<boolean>;
-	/** Takes back an {@link expire} whose close on GitHub failed: moves an `expired` proposal back to `proposed`. */
-	unexpire(repo: string, issueNumber: number): Promise<void>;
+	expire(proposal: {
+		repo: string;
+		issueNumber: number;
+		status: RejectableStatus;
+	}): Promise<boolean>;
+	/**
+	 * Takes back an {@link expire} whose close on GitHub failed: moves an `expired` proposal back to `proposal`'s
+	 * status, with who decided it and when, as {@link unansweredBefore} returned it.
+	 */
+	unexpire(
+		proposal: Pick<
+			ProposalRecord,
+			"repo" | "issueNumber" | "status" | "decidedAt" | "decidedBy"
+		>,
+	): Promise<void>;
 }
 
 interface ProposalRow {
@@ -205,7 +229,7 @@ export class D1ProposalStore implements ProposalStore {
 	async unansweredCount(repo: string): Promise<number> {
 		const count = await this.#db
 			.prepare(
-				"SELECT COUNT(*) AS unanswered FROM proposals WHERE repo = ? AND status = 'proposed'",
+				`SELECT COUNT(*) AS unanswered FROM proposals WHERE repo = ? AND ${UNANSWERED}`,
 			)
 			.bind(repo)
 			.first<number>("unanswered");
@@ -307,32 +331,49 @@ export class D1ProposalStore implements ProposalStore {
 	async unansweredBefore(before: number): Promise<ProposalRecord[]> {
 		const { results } = await this.#db
 			.prepare(
-				`SELECT ${COLUMNS} FROM proposals WHERE status = 'proposed' AND created_at < ?
-				ORDER BY created_at, repo, issue_number`,
+				`SELECT ${COLUMNS} FROM proposals
+				WHERE ${UNANSWERED} AND COALESCE(decided_at, created_at) < ?
+				ORDER BY COALESCE(decided_at, created_at), repo, issue_number`,
 			)
 			.bind(before)
 			.all<ProposalRow>();
 		return results.map(recordOf);
 	}
 
-	async expire(repo: string, issueNumber: number): Promise<boolean> {
+	async expire(proposal: {
+		repo: string;
+		issueNumber: number;
+		status: RejectableStatus;
+	}): Promise<boolean> {
+		// The status is checked in the same statement, so that a reason given meanwhile is not overwritten.
 		const result = await this.#db
 			.prepare(
-				`UPDATE proposals SET status = 'expired', decided_at = ?
-				WHERE repo = ? AND issue_number = ? AND status = 'proposed'`,
+				`UPDATE proposals SET status = 'expired', decided_at = ?, decided_by = NULL
+				WHERE repo = ? AND issue_number = ? AND status = ?`,
 			)
-			.bind(this.#now(), repo, issueNumber)
+			.bind(this.#now(), proposal.repo, proposal.issueNumber, proposal.status)
 			.run();
 		return (result.meta.changes ?? 0) > 0;
 	}
 
-	async unexpire(repo: string, issueNumber: number): Promise<void> {
+	async unexpire(
+		proposal: Pick<
+			ProposalRecord,
+			"repo" | "issueNumber" | "status" | "decidedAt" | "decidedBy"
+		>,
+	): Promise<void> {
 		await this.#db
 			.prepare(
-				`UPDATE proposals SET status = 'proposed', decided_at = NULL
+				`UPDATE proposals SET status = ?, decided_at = ?, decided_by = ?
 				WHERE repo = ? AND issue_number = ? AND status = 'expired'`,
 			)
-			.bind(repo, issueNumber)
+			.bind(
+				proposal.status,
+				proposal.decidedAt,
+				proposal.decidedBy,
+				proposal.repo,
+				proposal.issueNumber,
+			)
 			.run();
 	}
 }

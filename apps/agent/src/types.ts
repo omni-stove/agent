@@ -337,14 +337,18 @@ export interface GitHubOperations {
 		limit: number;
 	}): Promise<{ pulls: MergedPullRequest[]; totalCount: number }>;
 	/**
-	 * Reads the text file at `path` (relative to the repo's root, `/`-separated) on the repo's default branch, as
-	 * UTF-8. Pass its `sha` to {@link commitFile} to replace it.
+	 * Reads the text file at `path` (relative to the repo's root, `/`-separated) on branch `ref`, or on the repo's
+	 * default branch without one, as UTF-8. Pass its `sha` to {@link commitFile} to replace it.
 	 *
-	 * @returns `null` when there is no file at `path` (or the repo is empty).
+	 * @returns `null` when there is no file at `path` (or the repo is empty, or there is no branch `ref`).
 	 * @throws {GitHubError} Also when `path` is a directory, a symlink or a submodule, or has an empty, `.` or `..`
 	 *   segment (nothing is sent then).
 	 */
-	readFile(input: { repo: RepoName; path: string }): Promise<RepoFile | null>;
+	readFile(input: {
+		repo: RepoName;
+		path: string;
+		ref?: string;
+	}): Promise<RepoFile | null>;
 	/**
 	 * Creates branch `branch` at the head of the repo's default branch, and returns the default branch's name and
 	 * the commit the new branch starts at.

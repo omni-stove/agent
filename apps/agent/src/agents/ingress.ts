@@ -9,6 +9,7 @@ import { channelLocale } from "../channels/locale";
 import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { channelBindingsFor } from "../channels/store";
 import {
+	type ChannelPost,
 	ChatIngress,
 	type PreviewLoginModals,
 	type ThreadHandle,
@@ -161,7 +162,7 @@ type Bot = ReturnType<typeof createBot>;
  * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
  * to the channel; `postCardToChannel` from the
- * proposals webhook and the release demos webhook.
+ * proposals webhook and the release demos webhook, and `deleteFromChannel` from the proposals webhook.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -335,14 +336,27 @@ export class IngressAgent extends Agent<Env> {
 	 * Posts `card` at the top level of `channel`, outside of any thread; the proposals webhook posts each proposal's
 	 * card through this.
 	 *
-	 * @returns The thread ID of the replies to the card.
+	 * @returns The thread ID of the replies to the card, and the card's message ID for {@link deleteFromChannel}.
 	 * @throws See `ChatIngress.postToChannel`.
 	 */
 	async postCardToChannel(
 		channel: ChatChannel,
 		card: CardElement,
-	): Promise<string> {
-		return this.#chatIngress().postToChannel(channel, card);
+	): Promise<ChannelPost> {
+		return this.#chatIngress().postCardToChannel(channel, card);
+	}
+
+	/**
+	 * Deletes the post `messageId` that {@link postCardToChannel} made in `channel`; the proposals webhook takes back
+	 * the card of a proposal it could not record through this.
+	 *
+	 * @throws See `ChatIngress.deleteFromChannel`.
+	 */
+	async deleteFromChannel(
+		channel: ChatChannel,
+		messageId: string,
+	): Promise<void> {
+		await this.#chatIngress().deleteFromChannel(channel, messageId);
 	}
 
 	/**
