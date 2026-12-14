@@ -58,6 +58,15 @@ export type SiteSubmitResult =
 			/** The page with the code field. */
 			screenshot: PngBytes;
 	  }
+	| {
+			/**
+			 * The page after the press shows neither the booking done nor it refused, so the site may have booked.
+			 * Never a handoff: a person carrying on from the booking page could book a second time.
+			 */
+			kind: "unsure";
+			/** The page as it was left, or `null` if it could not be captured. */
+			screenshot: PngBytes | null;
+	  }
 	| SiteHandoff;
 
 /** What {@link SiteAdapter.cancel} did. */
@@ -96,12 +105,15 @@ export interface SiteAdapter {
 	 */
 	fill(page: SitePage, details: BookingDetails): Promise<SiteFillResult>;
 
-	/** Presses the button that books, on the page {@link fill} left, and reads what the site answers. */
+	/**
+	 * Presses the button that books, on the page {@link fill} left, and reads what the site answers. A handoff
+	 * comes only from before the press; after it, a page it cannot read gives `unsure`.
+	 */
 	submit(page: SitePage): Promise<SiteSubmitResult>;
 
 	/**
 	 * Enters `code` on the code page {@link submit} (or a previous call) left and reads what the site answers. A
-	 * wrong code gives `needs_code` again.
+	 * wrong code gives `needs_code` again, and a page it cannot read `unsure`.
 	 */
 	enterCode(page: SitePage, code: string): Promise<SiteSubmitResult>;
 

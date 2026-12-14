@@ -3,6 +3,7 @@ import {
 	BookingFlow,
 	CODE_WAIT_MS,
 	CONFIRMING_WATCHDOG_MS,
+	RETENTION_MS,
 } from "./booking-flow";
 import {
 	DETAILS,
@@ -15,11 +16,12 @@ import {
 	slotAt,
 } from "./fakes.test-helper";
 import { SiteChangedError } from "./sites/tablecheck";
-import type { SiteSubmitResult } from "./sites/types";
+import type { SiteCancelResult, SiteSubmitResult } from "./sites/types";
 
 const CODE_EXPIRED_REASON =
-	"確認コードの期限切れ（20 分以内に入力されなかった）";
+	"確認コードの期限切れ（10 分以内に入力されなかった）";
 const START = Date.parse("2026-12-01T09:00:00+09:00");
+const VISIT = Date.parse(DETAILS.startsAt);
 const ID = "booking-1";
 const BOOKED: SiteSubmitResult = {
 	kind: "booked",
@@ -234,7 +236,17 @@ describe("confirm", () => {
 		expect(browsers.launches).toEqual([{}, { keepAliveMs: CODE_WAIT_MS }]);
 		expect(browsers.open()).toEqual([]);
 		expect(store.record?.booking.status).toBe("booked");
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(VISIT + RETENTION_MS);
+	});
+
+	it("keeps the browser for no longer than Browser Run's keep-alive allows", async () => {
+		const booking = await prepared();
+
+		await booking.confirm();
+
+		for (const { keepAliveMs } of browsers.launches) {
+			expect(keepAliveMs ?? 0).toBeLessThanOrEqual(600_000);
+		}
 	});
 
 	it("does not submit when the slot was taken since the approval", async () => {
@@ -252,7 +264,7 @@ describe("confirm", () => {
 		expect(adapter.submit).not.toHaveBeenCalled();
 		expect(store.record?.booking.status).toBe("prepared");
 		expect(browsers.open()).toEqual([]);
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(START + RETENTION_MS);
 	});
 
 	it("does not submit when the slot's seat type changed since the approval", async () => {
@@ -326,7 +338,7 @@ describe("confirm", () => {
 		expect(store.alarmAt).toBe(START + CONFIRMING_WATCHDOG_MS);
 		held.resolve(BOOKED);
 		await result;
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(VISIT + RETENTION_MS);
 	});
 
 	it("keeps the browser and waits for the code when the site asks for one", async () => {
@@ -369,6 +381,22 @@ describe("confirm", () => {
 		expect(result.kind === "failed" && result.reason).toContain(
 			"予約が通ったかは",
 		);
+		expect(browsers.open()).toEqual([]);
+	});
+
+	it("fails asking to check the confirmation email, not handing off, when the site's answer cannot be read", async () => {
+		const booking = await prepared();
+		adapter.submit.mockResolvedValueOnce({ kind: "unsure", screenshot: PNG });
+
+		const result = await booking.confirm();
+
+		expect(result).toMatchObject({
+			kind: "failed",
+			reason:
+				"予約できたか画面から読み取れなかった。確認メールが届いているかを見て確かめる必要がある",
+			booking: { status: "failed" },
+			screenshot: PNG,
+		});
 		expect(browsers.open()).toEqual([]);
 	});
 
@@ -415,7 +443,7 @@ describe("submitCode", () => {
 		);
 		expect(browsers.open()).toEqual([]);
 		expect(store.record?.session).toBeNull();
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(VISIT + RETENTION_MS);
 	});
 
 	it("goes on from a new object, as after the Durable Object was evicted", async () => {
@@ -441,7 +469,7 @@ describe("submitCode", () => {
 		expect(store.alarmAt).toBe(now + CODE_WAIT_MS);
 	});
 
-	it("fails as expired after 20 minutes, closing the kept browser", async () => {
+	it("fails as expired after 10 minutes, closing the kept browser", async () => {
 		const booking = await awaitingCode();
 		now = START + CODE_WAIT_MS;
 
@@ -500,7 +528,7 @@ describe("submitCode", () => {
 });
 
 describe("alarm", () => {
-	it("fails a booking whose code did not come in 20 minutes, closing the kept browser", async () => {
+	it("fails a booking whose code did not come in 10 minutes, closing the kept browser", async () => {
 		await awaitingCode();
 		now = START + CODE_WAIT_MS;
 
@@ -511,7 +539,7 @@ describe("alarm", () => {
 			reason: CODE_EXPIRED_REASON,
 		});
 		expect(browsers.open()).toEqual([]);
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(now + RETENTION_MS);
 	});
 
 	it("waits on when it fires before the code expires", async () => {
@@ -558,6 +586,99 @@ describe("alarm", () => {
 	});
 });
 
+describe("deleting ended bookings", () => {
+	it("deletes a failed booking 7 days after it failed", async () => {
+		adapter.submit.mockResolvedValueOnce({ kind: "unsure", screenshot: PNG });
+		const booking = await prepared();
+		await booking.confirm();
+		expect(store.alarmAt).toBe(START + RETENTION_MS);
+
+		now = START + RETENTION_MS;
+		await flow().alarm();
+
+		expect(store.record).toBeNull();
+		expect(store.alarmAt).toBeNull();
+		expect(await flow().get()).toBeNull();
+	});
+
+	it("deletes a cancelled booking 7 days after it was cancelled", async () => {
+		const booking = await prepared();
+		now = START + 60_000;
+		await booking.cancel();
+
+		now = START + 60_000 + RETENTION_MS;
+		await flow().alarm();
+
+		expect(store.record).toBeNull();
+	});
+
+	it("deletes a handed-off booking 7 days after it was handed off", async () => {
+		adapter.fill.mockResolvedValueOnce({
+			kind: "handoff",
+			reason: "captcha",
+			screenshot: PNG,
+		});
+		await flow().prepare(ID, DETAILS);
+
+		now = START + RETENTION_MS;
+		await flow().alarm();
+
+		expect(store.record).toBeNull();
+	});
+
+	it("deletes a booked booking 7 days after the visit, not before", async () => {
+		const booking = await prepared();
+		await booking.confirm();
+
+		now = START + RETENTION_MS;
+		await flow().alarm();
+		expect(store.record?.booking.status).toBe("booked");
+		expect(store.alarmAt).toBe(VISIT + RETENTION_MS);
+
+		now = VISIT + RETENTION_MS;
+		await flow().alarm();
+		expect(store.record).toBeNull();
+	});
+
+	it("deletes a booking left prepared by a changed slot 7 days later", async () => {
+		const booking = await prepared();
+		adapter.open = [slotAt("20:00")];
+		await booking.confirm();
+
+		now = START + RETENTION_MS;
+		await flow().alarm();
+
+		expect(store.record).toBeNull();
+	});
+
+	it("keeps a prepared booking that waits for its approval", async () => {
+		await prepared();
+
+		now = START + RETENTION_MS;
+		await flow().alarm();
+
+		expect(store.record?.booking.status).toBe("prepared");
+		expect(store.alarmAt).toBeNull();
+	});
+
+	it("comes back later when the alarm fires during a cancellation", async () => {
+		const booking = await prepared();
+		await booking.confirm();
+		const held = deferred<SiteCancelResult>();
+		adapter.cancel.mockReturnValueOnce(held.promise);
+		now = VISIT + RETENTION_MS;
+		const cancelling = booking.cancel();
+		await vi.waitFor(() => expect(adapter.cancel).toHaveBeenCalled());
+
+		await booking.alarm();
+
+		expect(store.record).not.toBeNull();
+		expect(store.alarmAt).toBe(now + CONFIRMING_WATCHDOG_MS);
+		held.resolve({ kind: "cancelled", screenshot: PNG });
+		await cancelling;
+	});
+});
+
 describe("cancel", () => {
 	it("drops a prepared booking without touching the site", async () => {
 		const booking = await prepared();
@@ -583,7 +704,7 @@ describe("cancel", () => {
 			booking: { status: "cancelled" },
 		});
 		expect(browsers.open()).toEqual([]);
-		expect(store.alarmAt).toBeNull();
+		expect(store.alarmAt).toBe(START + RETENTION_MS);
 	});
 
 	it("cancels a booked booking on the site, from the booking's page the site reported", async () => {
@@ -756,7 +877,7 @@ describe("locale", () => {
 		expect(store.record?.booking).toMatchObject({
 			status: "failed",
 			reason:
-				"The confirmation code expired (it was not entered within 20 minutes)",
+				"The confirmation code expired (it was not entered within 10 minutes)",
 		});
 	});
 
@@ -769,7 +890,7 @@ describe("locale", () => {
 		expect(result).toMatchObject({
 			kind: "failed",
 			reason:
-				"The confirmation code expired (it was not entered within 20 minutes)",
+				"The confirmation code expired (it was not entered within 10 minutes)",
 		});
 	});
 
