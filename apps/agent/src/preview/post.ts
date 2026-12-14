@@ -17,8 +17,9 @@ export type PreviewPost = ScreenshotsPost | { kind: "markdown"; text: string };
  * Builds the post telling the thread that `preview`'s deployment is ready.
  *
  * Without `shots` (no page was asked to be shot), it is a Markdown post of the preview's URL and the PR's link.
- * With them, it is a `screenshots` post of the same text with the images shot, followed by the pages that could
- * not be shot and why, and those past {@link MAX_PREVIEW_SHOTS}.
+ * With them, it is a `screenshots` post of the same text with the images shot, followed by why they were shot
+ * signed out although the repo has a sign-in, the pages that could not be shot and why, and those past
+ * {@link MAX_PREVIEW_SHOTS}.
  *
  * @param preview The PR's number and URL, and the preview's URL.
  * @param shots What `shootPreview` did, or `null` when there was nothing to shoot.
@@ -38,6 +39,9 @@ export function previewPost(
 		return { kind: "markdown", text: headline };
 	}
 	const lines = [headline];
+	if (shots.signedOut !== null) {
+		lines.push("", words.signedOut(shots.signedOut));
+	}
 	if (shots.failed.length > 0) {
 		lines.push(
 			"",

@@ -32,6 +32,7 @@ const INPUT: PreviewLoginInput = {
 	login_path: "/login",
 	fields: ["#email", "#password"],
 	submit: "button[type=submit]",
+	host: "*.app.pages.dev",
 };
 
 afterEach(() => {
@@ -94,7 +95,11 @@ describe("preview_login の set", () => {
 		const t = setup();
 		const output = await setLogin(
 			t.deps,
-			{ ...INPUT, fields: [" #email ", "#password"] },
+			{
+				...INPUT,
+				fields: [" #email ", "#password"],
+				host: " *.App.Pages.dev ",
+			},
 			t.context(alice),
 		);
 		expect(output.reply).toBe(
@@ -106,6 +111,7 @@ describe("preview_login の set", () => {
 			loginPath: "/login",
 			selectors: ["#email", "#password"],
 			submit: "button[type=submit]",
+			host: "*.app.pages.dev",
 		});
 		await expect(t.store.draft(post.draft.id)).resolves.toEqual(post.draft);
 		await expect(t.store.find("acme/app")).resolves.toBeNull();
@@ -128,6 +134,15 @@ describe("preview_login の set", () => {
 		["同じセレクター", { fields: ["#a", "#a"] }, /2回指定/],
 		["送信ボタンなし", { submit: " " }, /送信ボタン/],
 		["読めない repo", { repo: "not a repo" }, /repo として読めませんでした/],
+		["ホストなし", { host: undefined }, /ホストとして使えません/],
+		[
+			"URL の形のホスト",
+			{ host: "https://pr-1.app.pages.dev/" },
+			/ホストとして使えません/,
+		],
+		["ポート付きのホスト", { host: "pr-1.example.com:8443" }, /ホストとして使えません/],
+		["トップレベルだけの接尾辞", { host: "*.dev" }, /ホストとして使えません/],
+		["途中に * のあるホスト", { host: "pr-*.example.com" }, /ホストとして使えません/],
 	])("%sは断り、理由はモデルに返す", async (_, change, reason) => {
 		const t = setup();
 		const run = setLogin(
@@ -178,6 +193,7 @@ describe("値の入力と保存", () => {
 			loginPath: "/login",
 			fields: { "#email": "qa@example.com", "#password": PASSWORD },
 			submit: "button[type=submit]",
+			host: "*.app.pages.dev",
 		});
 		const rows = JSON.stringify(
 			t.sqlite.prepare("SELECT * FROM preview_logins").all(),
@@ -221,7 +237,12 @@ describe("値の入力と保存", () => {
 		const t = setup();
 		await t.store.save(
 			"acme/app",
-			{ loginPath: "/login", fields: { "#p": PASSWORD }, submit: "b" },
+			{
+				loginPath: "/login",
+				fields: { "#p": PASSWORD },
+				submit: "b",
+				host: "pr-1.example.com",
+			},
 			"alice-gh",
 		);
 		const tool = previewLoginTool(t.deps);
@@ -317,7 +338,7 @@ describe("カードのボタンとモーダル", () => {
 		expect(c.log).toEqual([
 			{
 				markdown:
-					"acme/app のプレビューのログイン情報を保存しました。次のプレビューからログインしてから撮ります",
+					"acme/app のプレビューのログイン情報を保存しました。次のプレビューから、登録したホストならログインしてから撮ります",
 			},
 		]);
 		await expect(t.store.find("acme/app")).resolves.toMatchObject({

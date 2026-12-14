@@ -13,8 +13,8 @@ import { refusalError } from "../errors";
 import { actionProperty, type SetOrRemove, setOrRemove } from "./set-or-remove";
 
 /**
- * The input of `preview_login`, as the model sends it. `login_path`, `fields` and `submit` are read by `set` alone;
- * one it lacks is taken as empty, which `prepareLogin` refuses.
+ * The input of `preview_login`, as the model sends it. `login_path`, `fields`, `submit` and `host` are read by `set`
+ * alone; one it lacks is taken as empty, which `prepareLogin` refuses.
  */
 export interface PreviewLoginInput {
 	action: SetOrRemove;
@@ -22,6 +22,7 @@ export interface PreviewLoginInput {
 	login_path?: string;
 	fields?: string[];
 	submit?: string;
+	host?: string;
 }
 
 /** What `preview_login` returns for `set`: the model sees all but `posts`, which go to the thread as the card. */
@@ -49,8 +50,9 @@ export interface PreviewLoginToolDeps {
  * Builds the conversation tool `preview_login`, which changes how a repo's previews are signed in to before the
  * screenshots:
  *
- * - `set` says the sign-in page's path and the selectors of its fields and submit button (see `prepareLogin`). It
- *   posts a card whose button opens a modal for the values, so that no password is written in the thread.
+ * - `set` says the host it may be typed into, the sign-in page's path and the selectors of its fields and submit
+ *   button (see `prepareLogin`). It posts a card whose button opens a modal for the values, so that no password is
+ *   written in the thread.
  * - `remove` removes the repo's sign-in, so that its previews are shot signed out again (see `removeLogin`).
  *
  * Only a registered admin of the agent may do either. Without `repo` it acts on the repo the channel is bound to. A
@@ -65,8 +67,9 @@ export function previewLoginTool(
 	return {
 		name: "preview_login",
 		description: [
-			"Set how a repo's preview deployments are signed in to before their screenshots (set): the sign-in page's",
-			"path and the CSS selectors of its fields and submit button. Never ask for or accept the values (e.g.",
+			"Set how a repo's preview deployments are signed in to before their screenshots (set): the host the",
+			"sign-in may be typed into, the sign-in page's path and the CSS selectors of its fields and submit button;",
+			"previews on another host are shot signed out. Never ask for or accept the values (e.g.",
 			"passwords) in the thread: the card this posts has a button that opens a form for them. Or remove a repo's",
 			"preview sign-in, so that its previews are shot signed out (remove).",
 		].join(" "),
@@ -96,6 +99,14 @@ export function previewLoginTool(
 					type: "string",
 					description:
 						"Required for set: the CSS selector of the submit button.",
+				},
+				host: {
+					type: "string",
+					description: [
+						"Required for set: the previews' host the values may be typed into, without https:// or a path.",
+						"Either the host itself (pr-1.example.com) or *. and a suffix for every host under it",
+						"(*.example.pages.dev). Ask the user for it if they did not say it.",
+					].join(" "),
 				},
 			},
 			required: ["action"],
@@ -128,6 +139,7 @@ async function prepare(
 				? input.fields.filter((each) => typeof each === "string")
 				: [],
 			submit: typeof input.submit === "string" ? input.submit : "",
+			host: typeof input.host === "string" ? input.host : "",
 		},
 		context.locale,
 	);

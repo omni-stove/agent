@@ -92,7 +92,7 @@ export const helpWords = dictionary<HelpWords>({
 			set_access:
 				"誰が使えるか・誰が管理者かの設定（「ゲストも使えるようにして」「@運営 ロールを管理者にして」。Slack・Discord の管理者だけ）",
 			preview_login:
-				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「プレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
+				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「*.example.pages.dev のプレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
 			read_slack_thread:
@@ -187,7 +187,7 @@ export const helpWords = dictionary<HelpWords>({
 			set_access:
 				'Set who may use the agent and who is an admin ("Let guests use it", "Make the @staff role admins"; Slack and Discord admins only)',
 			preview_login:
-				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews at /login with #email and #password"; admins only)',
+				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews on *.example.pages.dev at /login with #email and #password"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
 			connect_freee: 'Link your freee account ("Link my freee account")',
 			read_slack_thread:
