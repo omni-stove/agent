@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { GitHubClient } from "../github/client";
-import { GitHubError } from "../github/errors";
 import {
 	API_URL,
 	fakeGitHub,
@@ -216,18 +215,79 @@ describe("DesignDecisions.addNonGoal", () => {
 		).rejects.toThrow(/bold sentence/);
 	});
 
-	it("同じ Issue のブランチが既にあれば PR を出さずに失敗する", async () => {
+	const RETRIED = {
+		repo: "acme/app" as const,
+		heading: "チャット",
+		line: "**通知をまとめない。** 理由",
+		issueNumber: 12,
+	};
+	const RETRIED_CONTENT = withNonGoal(EXISTING, RETRIED.heading, RETRIED.line);
+
+	it("commit の前に失敗して残ったブランチを使って、やり直しで PR を出す", async () => {
 		const { decisions, repo } = setup({ [DESIGN_DECISIONS_PATH]: EXISTING });
-		const input = {
-			repo: "acme/app" as const,
-			heading: "チャット",
-			line: "**通知をまとめない。** 理由",
-			issueNumber: 12,
-		};
-		await decisions.addNonGoal(input);
-		const error = await decisions.addNonGoal(input).catch((e: unknown) => e);
-		expect(error).toBeInstanceOf(GitHubError);
-		expect((error as GitHubError).status).toBe(422);
+		const trunk = repo.branches.get("trunk");
+		repo.branches.set("non-goal/12", {
+			sha: "c0",
+			files: new Map(trunk?.files),
+		});
+
+		await expect(decisions.addNonGoal(RETRIED)).resolves.toBe(
+			"https://github.com/acme/app/pull/101",
+		);
+
+		expect(
+			repo.branches.get("non-goal/12")?.files.get(DESIGN_DECISIONS_PATH)
+				?.content,
+		).toBe(RETRIED_CONTENT);
+		expect(repo.openedPulls).toEqual([
+			expect.objectContaining({ head: "non-goal/12", base: "trunk" }),
+		]);
+	});
+
+	it("commit のあと PR で失敗して残ったブランチは、commit し直さずに PR を出す", async () => {
+		const { decisions, repo, sent } = setup({
+			[DESIGN_DECISIONS_PATH]: EXISTING,
+		});
+		repo.branches.set("non-goal/12", {
+			sha: "c9",
+			files: new Map([
+				[
+					DESIGN_DECISIONS_PATH,
+					{ content: RETRIED_CONTENT, sha: "b9-design-decisions" },
+				],
+			]),
+		});
+
+		await expect(decisions.addNonGoal(RETRIED)).resolves.toBe(
+			"https://github.com/acme/app/pull/101",
+		);
+
+		expect(sent().filter((r) => r.method === "PUT")).toEqual([]);
+		expect(repo.branches.get("non-goal/12")?.sha).toBe("c9");
+		expect(repo.openedPulls).toHaveLength(1);
+	});
+
+	it("残ったブランチに前の理由が commit されていれば、今の理由で書き直す", async () => {
+		const { decisions, repo } = setup({ [DESIGN_DECISIONS_PATH]: EXISTING });
+		repo.branches.set("non-goal/12", {
+			sha: "c9",
+			files: new Map([
+				[
+					DESIGN_DECISIONS_PATH,
+					{
+						content: withNonGoal(EXISTING, "チャット", "**古い。** 前の理由"),
+						sha: "b9-design-decisions",
+					},
+				],
+			]),
+		});
+
+		await decisions.addNonGoal(RETRIED);
+
+		expect(
+			repo.branches.get("non-goal/12")?.files.get(DESIGN_DECISIONS_PATH)
+				?.content,
+		).toBe(RETRIED_CONTENT);
 		expect(repo.openedPulls).toHaveLength(1);
 	});
 });

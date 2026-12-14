@@ -29,6 +29,8 @@ async function ingressFor(env: Env): Promise<Ingress> {
 		watchConflicts: (repo) => agent.watchConflicts(repo),
 		postCardToChannel: (channel, card) =>
 			agent.postCardToChannel(channel, card),
+		deleteFromChannel: (channel, messageId) =>
+			agent.deleteFromChannel(channel, messageId),
 		postCardToThread: (threadId, card) =>
 			agent.postCardToThread(threadId, card),
 		postToThread: (threadId, markdown) =>

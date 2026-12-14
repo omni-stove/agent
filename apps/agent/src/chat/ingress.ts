@@ -307,9 +307,16 @@ export interface SentMessage {
 	raw?: unknown;
 }
 
+/** A post at the top level of a channel: the thread ID of the replies to it, and its message ID. */
+export interface ChannelPost {
+	threadId: string;
+	messageId: string;
+}
+
 /**
- * Posts to and edits a thread outside of a chat event, and opens a DM: the Chat SDK adapter's `postMessage`,
- * `editMessage` and `openDM`.
+ * Posts to, edits and deletes in a thread outside of a chat event, and opens a DM: the Chat SDK adapter's
+ * `postMessage`, `editMessage`, `deleteMessage` and `openDM`. `deleteMessage` is optional so that a poster that
+ * never takes a post back need not have it.
  */
 export interface ThreadPoster {
 	/** Opens (or finds) the DM with `userId` and returns its thread ID, to post to with `postMessage`. */
@@ -324,6 +331,7 @@ export interface ThreadPoster {
 		messageId: string,
 		message: CardElement,
 	): Promise<unknown>;
+	deleteMessage?(threadId: string, messageId: string): Promise<unknown>;
 }
 
 /**
@@ -626,18 +634,60 @@ export class ChatIngress {
 		channel: ChatChannel,
 		card: CardElement | { markdown: string },
 	): Promise<string> {
+		return (await this.postCardToChannel(channel, card)).threadId;
+	}
+
+	/**
+	 * Posts as {@link postToChannel} does, and also returns the post's message ID, which
+	 * {@link deleteFromChannel} takes to take the post back.
+	 *
+	 * @throws As {@link postToChannel}.
+	 */
+	async postCardToChannel(
+		channel: ChatChannel,
+		card: CardElement | { markdown: string },
+	): Promise<ChannelPost> {
+		const platform = this.#channelPlatform(channel);
+		const poster = await this.#poster(platform.name);
+		const sent = await poster.postMessage(
+			platform.channelThreadId(channel.channelId, this.#env),
+			card,
+		);
+		return {
+			threadId: platform.postThreadId(channel.channelId, sent.id, this.#env),
+			messageId: sent.id,
+		};
+	}
+
+	/**
+	 * Deletes the post `messageId` that {@link postCardToChannel} made at the top level of `channel`, such as the
+	 * card of a proposal that could not be recorded.
+	 *
+	 * @throws As {@link postToChannel}, and if the platform's adapter cannot delete messages.
+	 */
+	async deleteFromChannel(
+		channel: ChatChannel,
+		messageId: string,
+	): Promise<void> {
+		const platform = this.#channelPlatform(channel);
+		const poster = await this.#poster(platform.name);
+		if (poster.deleteMessage === undefined) {
+			throw new Error(`the ${platform.name} poster cannot delete messages`);
+		}
+		await poster.deleteMessage(
+			platform.channelThreadId(channel.channelId, this.#env),
+			messageId,
+		);
+	}
+
+	#channelPlatform(channel: ChatChannel) {
 		const platform = chatPlatform(channel.platform);
 		if (platform === null) {
 			throw new Error(
 				`${channel.platform} is not a platform the agent talks on`,
 			);
 		}
-		const poster = await this.#poster(platform.name);
-		const sent = await poster.postMessage(
-			platform.channelThreadId(channel.channelId, this.#env),
-			card,
-		);
-		return platform.postThreadId(channel.channelId, sent.id, this.#env);
+		return platform;
 	}
 
 	/**

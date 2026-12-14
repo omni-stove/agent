@@ -1,3 +1,4 @@
+import { GitHubError } from "../github/errors";
 import type { LocaleSource } from "../i18n/locale";
 import type { GitHubOperations, RepoName } from "../types";
 import { NonGoalError } from "./errors";
@@ -65,13 +66,17 @@ export class DesignDecisions {
 	 * {@link DESIGN_DECISIONS_TITLE}, if the repo has none), on a new branch `non-goal/<issueNumber>` cut from the
 	 * default branch, and opens a pull request into the default branch that closes issue `issueNumber`.
 	 *
+	 * A branch `non-goal/<issueNumber>` left by an earlier call that failed at the commit or the pull request is
+	 * used as it is: the file on it is replaced by the default branch's with `line` added (not committed again if it
+	 * already is that), and the pull request is opened from it.
+	 *
 	 * @param input `heading` is the text of a `##` heading, without the `##`. `line` is one line of the form
 	 *   `**〜しない。** 理由`, with or without a leading `- `. `issueNumber` is the proposal's issue, closed when the
 	 *   pull request is merged.
 	 * @returns The pull request's URL.
 	 * @throws {NonGoalError} When `heading`, `line` or `issueNumber` is not in that form; nothing is sent then.
-	 * @throws {GitHubError} When GitHub refuses or cannot be reached: also when the branch `non-goal/<issueNumber>`
-	 *   already exists, or the file changed on the default branch between reading it and cutting the branch.
+	 * @throws {GitHubError} When GitHub refuses or cannot be reached: also when the file changed on the branch
+	 *   between reading it and committing, or the branch already has an open pull request.
 	 */
 	async addNonGoal(input: {
 		repo: RepoName;
@@ -93,15 +98,24 @@ export class DesignDecisions {
 		const content = withNonGoal(file?.content ?? null, heading, line);
 		const branch = `non-goal/${input.issueNumber}`;
 		const title = `設計で採らなかった案に「${statement}」を足す`;
-		await this.#github.createBranch({ repo: input.repo, branch });
-		await this.#github.commitFile({
-			repo: input.repo,
-			branch,
-			path: DESIGN_DECISIONS_PATH,
-			content,
-			message: title,
-			sha: file?.sha ?? null,
-		});
+		let onBranch = file;
+		if (!(await this.#cutBranch(input.repo, branch))) {
+			onBranch = await this.#github.readFile({
+				repo: input.repo,
+				path: DESIGN_DECISIONS_PATH,
+				ref: branch,
+			});
+		}
+		if (onBranch?.content !== content) {
+			await this.#github.commitFile({
+				repo: input.repo,
+				branch,
+				path: DESIGN_DECISIONS_PATH,
+				content,
+				message: title,
+				sha: onBranch?.sha ?? null,
+			});
+		}
 		const pull = await this.#github.createPullRequest({
 			repo: input.repo,
 			head: branch,
@@ -109,6 +123,24 @@ export class DesignDecisions {
 			body: pullRequestBody({ heading, line, issueNumber: input.issueNumber }),
 		});
 		return pull.url;
+	}
+
+	/**
+	 * Cuts `branch` from the default branch of `repo`.
+	 *
+	 * @returns `true` if it was cut, `false` if it already existed (GitHub answered 422).
+	 * @throws {GitHubError} When GitHub refuses otherwise or cannot be reached.
+	 */
+	async #cutBranch(repo: RepoName, branch: string): Promise<boolean> {
+		try {
+			await this.#github.createBranch({ repo, branch });
+			return true;
+		} catch (error) {
+			if (error instanceof GitHubError && error.status === 422) {
+				return false;
+			}
+			throw error;
+		}
 	}
 
 	/** Returns `heading` trimmed, or throws a {@link NonGoalError} if it is not the text of one `##` heading. */
