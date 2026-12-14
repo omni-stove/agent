@@ -1621,4 +1621,13 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 * source of `read_web_page`.
 	 */
 	pageSources?(output: Output): string[];
+	/**
+	 * Set on a tool that only reads and gives what it read to the model alone: no `reply`, `posts` or `ephemeral`,
+	 * and nothing written anywhere. A call repeated in the same turn with the same input runs again, so that it sees
+	 * what the calls between them changed (e.g. `list_tasks` after `change_task`).
+	 *
+	 * Omit it on any other tool: its repeat gets the turn's first result without running, so that it does not
+	 * file, post or write twice.
+	 */
+	readOnly?: true;
 }

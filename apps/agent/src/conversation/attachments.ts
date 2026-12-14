@@ -46,7 +46,7 @@ export interface TurnAttachments {
 /**
  * Downloads the files attached to a turn's posts and turns those the model can read into content blocks: images
  * (PNG, JPEG, GIF, WebP) as image blocks, PDFs as document blocks, and text files as text documents. A file that
- * is of another kind, too large, or cannot be downloaded is left out with the reason, and so are the files past
+ * is of another kind, empty, too large, or cannot be downloaded is left out with the reason, and so are the files past
  * the turn's count or byte budget; nothing here throws.
  *
  * Used by `Conversation.reply` before the first Messages API call of a turn.
@@ -112,6 +112,14 @@ export async function readAttachments(
 					? words.unreadableKind
 					: words.overLimit(formatLimit(limit)),
 			);
+			continue;
+		}
+		// The Messages API refuses an empty document or image, and the refusal would cost the turn its other files.
+		if (
+			bytes.byteLength === 0 ||
+			(kind === "text" && new TextDecoder().decode(bytes).trim() === "")
+		) {
+			unread.push(words.empty);
 			continue;
 		}
 		spent += bytes.byteLength;
