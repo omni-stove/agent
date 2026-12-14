@@ -18,6 +18,7 @@
 - **worker や CI Gate に結果を送らせて知るのを待たない。** 何も変更しなかった worker も、自動修正を諦めた CI Gate も Issue や PR に決まった文面でコメントするので、App が受け取る `issue_comment` から読む。上流の workflow を変えずに済む
 - **止まった PR の修正のやり直しに worker を使わない。** worker は base から作り直して PR のブランチをマージするので、base とのコンフリクトをそのまま持ち込む。repo の `fix-request.yml`（omni-stove/.github の install.sh `--fix` が入れる）を dispatch し、CI Gate と同じ自動修正に base とのコンフリクトの解消から頼む
 - **止まった PR の修正のやり直しに空のコミットを積まない。** コンフリクトしている PR では GitHub が `pull_request` の workflow を起動しないので、push しても CI Gate の自動修正も解消も始まらない。実行中かどうかは head のコミットでは分からないので、`fix-request.yml` の run の名前（`fix-request #<PR 番号>`）で見分ける
+- **ほかの PR の merge でコンフリクトした PR を CI Gate のコメント待ちにしない。** CI Gate がコンフリクトをコメントするのは自動修正の run の中だけで、base が進んでも PR の CI は走らず、GitHub も PR がコンフリクトし始めたことを webhook で知らせない。merge の `pull_request.closed` を受けたら 1 分後に open な PR の mergeable を読み、head のコミットごとに 1 度だけ知らせる（mergeable はすぐには計算されないので、unknown が残れば読み直す）
 
 ## チャット
 

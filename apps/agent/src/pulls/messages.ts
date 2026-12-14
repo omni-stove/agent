@@ -60,6 +60,7 @@ export const pullsWords = dictionary({
 		range: (from: string, to: string) => `${from} 〜 ${to}`,
 		noGist: "内容の要約は作れませんでした",
 		autofixFailed: (pull: string) => `自動修正できず: ${pull}`,
+		conflicting: (pull: string) => `base とコンフリクト: ${pull}`,
 		refix: "修正をやり直す",
 		refixTitled: (title: string) => `修正をやり直す: ${title}`,
 		unregistered:
@@ -108,6 +109,7 @@ export const pullsWords = dictionary({
 		range: (from: string, to: string) => `${from} – ${to}`,
 		noGist: "Could not summarize what changed",
 		autofixFailed: (pull: string) => `Autofix failed: ${pull}`,
+		conflicting: (pull: string) => `Conflicts with its base: ${pull}`,
 		refix: "Redo the fix",
 		refixTitled: (title: string) => `Redo the fix: ${title}`,
 		unregistered:

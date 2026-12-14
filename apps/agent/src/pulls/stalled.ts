@@ -15,7 +15,7 @@ import { mentionsOf } from "./digest";
  *
  * - `unbound`: no channel is bound to the repo.
  * - `closed`: the PR is merged or closed.
- * - `moving`: the PR is no longer stuck (pushed since the CI Gate comment).
+ * - `moving`: the PR is no longer stuck (pushed since the CI Gate comment, or no longer conflicting).
  * - `posted`: the card was posted to `channels` channels; `failures` more failed and were logged.
  */
 export type StalledNoticeOutcome =
@@ -25,13 +25,14 @@ export type StalledNoticeOutcome =
 	| { kind: "posted"; channels: number; failures: number };
 
 /**
- * Tells the channels bound to the PR's repo that CI Gate left it for a person, with `stalledPullRequestCard` in the
+ * Tells the channels bound to the PR's repo that it was left for a person, with `stalledPullRequestCard` in the
  * channel's `locale` at the top level of each, mentioning its author if registered on the channel's platform, and otherwise its reviewers and assignees who
  * are registered. It is for PRs no thread follows, whose stall would otherwise reach no one until the next morning's list.
  *
  * The PR is read again from GitHub first, as the card shows where it stands now; one that is closed or no longer
- * stuck is not posted. Called by the ingress Agent for the GitHub webhook, which keeps a notice from being posted
- * twice.
+ * stuck is not posted. A conflict notice also stands while GitHub calls the PR conflicting, since a merge into its
+ * base leaves no CI Gate comment. Called by the ingress Agent for the GitHub webhook and for `tellConflicts`,
+ * which keep a notice from being posted twice.
  *
  * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel.
  * @throws If reading the PR fails, or posting fails in every bound channel, so that the webhook answers 500 and
@@ -60,7 +61,11 @@ export async function notifyStalledPullRequest(
 		return { kind: "closed" };
 	}
 	// Not conditionOf: a 「修正をやり直す」 run in progress reads as refixing, yet its own give-up comment must be told.
-	if (pull.stalled === null || pull.stalled.at < pull.headCommittedAt) {
+	const commented =
+		pull.stalled !== null && pull.stalled.at >= pull.headCommittedAt;
+	const conflicting =
+		notice.stall === "conflict" && pull.mergeable === "conflicting";
+	if (!commented && !conflicting) {
 		return { kind: "moving" };
 	}
 	const logins = [
