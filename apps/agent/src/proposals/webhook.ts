@@ -233,10 +233,11 @@ export function proposalsWebhook(
 
 		const connections = connect(c.env);
 		let posted = 0;
+		let recorded = 0;
 		let failed = 0;
 		let skipped = 0;
 		for (const proposal of webhook.proposals) {
-			if (posted >= room) {
+			if (recorded >= room) {
 				skipped++;
 				console.warn(
 					`proposals of ${repo}: ${MAX_UNANSWERED_PROPOSALS} are unanswered; 「${proposal.title}」 is not posted`,
@@ -250,6 +251,9 @@ export function proposalsWebhook(
 					channel,
 					proposal,
 					runUrl: webhook.run_url,
+					onRecorded: () => {
+						recorded++;
+					},
 				});
 				posted++;
 			} catch (error) {
@@ -281,6 +285,7 @@ async function postProposal(input: {
 	channel: ChannelBinding;
 	proposal: ProposerWebhook["proposals"][number];
 	runUrl: string;
+	onRecorded: () => void;
 }): Promise<void> {
 	const { github, channel, proposal } = input;
 	const repo = channel.repo as RepoName;
@@ -334,6 +339,7 @@ async function postProposal(input: {
 		await closeOrphan(github, repo, issue.number);
 		throw error;
 	}
+	input.onRecorded();
 	await input.stores.threads.link({
 		threadId,
 		repo,
