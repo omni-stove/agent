@@ -19,7 +19,7 @@ export interface AmendDeps {
 	links: Pick<IssueThreadLookup, "find">;
 	/** The run ledger (D1's `runs`). */
 	runs: IssueRunLookup;
-	/** The channel's repo, used when the target names none; `null` for an unbound channel. */
+	/** The channel's repo, the only one whose issues can be corrected; `null` for an unbound channel. */
 	repo: RepoName | null;
 }
 
@@ -56,7 +56,8 @@ const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 /**
  * Tells, without writing anything, whether a correction can be appended to the issue now (see
  * {@link amendIssue}). It is refused when the repo is unknown or not a repo name, the number is not an issue
- * number, or the issue is a parent issue (planned again instead), was not filed by the agent, is closed, has a
+ * number, the channel has no repo or the issue is of another repo than the channel's, or the issue is a parent
+ * issue (planned again instead), was not filed by the agent, is closed, has a
  * planner or issue-worker run in flight, or has an open pull request that will close it (the worker already did the
  * work; the PR is changed instead).
  *
@@ -78,6 +79,13 @@ export async function checkAmend(
 	const { issueNumber } = target;
 	if (!Number.isSafeInteger(issueNumber) || issueNumber < 1) {
 		return refused(words.unknownIssueNumber);
+	}
+	// The issue worker implements what is appended, so a channel may only change its own repo's issues.
+	if (deps.repo === null) {
+		return refused(words.amendWithoutChannelRepo(`${repo}#${issueNumber}`));
+	}
+	if (!sameName(repo, deps.repo)) {
+		return refused(words.amendOtherRepo(`${repo}#${issueNumber}`, deps.repo));
 	}
 	const link = await deps.links.find({ repo, issueNumber });
 	if (link === null) {
@@ -130,11 +138,12 @@ export async function amendIssue(
 		issue: link.issueNumber,
 		body: amendedBody(issue.body, input.correction, input.login),
 	});
-	const modes: readonly string[] = WORKER_MODES;
 	return {
 		name,
 		issueUrl: issue.url,
-		ranBefore: issue.labels.some((label) => modes.includes(label)),
+		ranBefore: issue.labels.some((label) =>
+			WORKER_MODES.some((mode) => sameName(mode, label)),
+		),
 	};
 }
 
@@ -160,4 +169,9 @@ export function amendedBody(
 	].join("\n");
 	const trimmed = body.trimEnd();
 	return trimmed === "" ? section : `${trimmed}\n\n${section}`;
+}
+
+// GitHub treats label and repo names case-insensitively.
+function sameName(a: string, b: string): boolean {
+	return a.toLowerCase() === b.toLowerCase();
 }

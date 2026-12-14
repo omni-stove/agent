@@ -836,6 +836,32 @@ it("llm_usage を proposer のために作り直しても、行と ID と run �
 	).toEqual([]);
 });
 
+it("llm_usage を release-demo のために作り直しても行と ID は残り、release-demo の行はスレッドも Issue も持たない", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0023")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO llm_usage (id, source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, recorded_at, run_attempt) VALUES
+		(5, 'proposer', NULL, 'omni-stove/agent', NULL, 'claude-sonnet-5-5', 1, 2, 3, 4, 0.5, '700', 10, NULL);`,
+	);
+	for (const file of files.filter((file) => file >= "0023")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT id, source, run_id FROM llm_usage").all()).toEqual(
+		[{ id: 5, source: "proposer", run_id: "700" }],
+	);
+	old.exec(
+		"INSERT INTO llm_usage (source, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('release-demo', 'acme/app', 'm', 0, 0, 0, 0, '9001', 12)",
+	);
+	expect(() =>
+		old.exec(
+			"INSERT INTO llm_usage (source, thread_id, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('release-demo', 'slack:C1:1.0', 'acme/app', 'm', 0, 0, 0, 0, '9002', 12)",
+		),
+	).toThrow(/CHECK/);
+});
+
 describe("request_events", () => {
 	function insert(values: {
 		repo?: string;

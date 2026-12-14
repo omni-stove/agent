@@ -1,9 +1,10 @@
 import { threadUrlOf } from "../documents/origin";
 import type { DocumentOrigin } from "../documents/types";
 import type { BusyInterval } from "../google/calendar";
-import type {
-	AddedCalendarEvent,
-	NewCalendarEvent,
+import {
+	type AddedCalendarEvent,
+	calendarEventIdFor,
+	type NewCalendarEvent,
 } from "../google/calendar-events";
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
@@ -302,6 +303,10 @@ export class MeetingDesk {
 			end: chosen.end,
 			attendees: emails,
 			meet: true,
+			// The slot is part of it so that picking another slot after a failed press does not answer the event of the first.
+			id: await calendarEventIdFor(
+				`meeting:${this.#deps.threadId ?? ""}:${requestedBy.platform}:${requestedBy.userId}:${proposal.id}:${proposal.createdAt}:${chosen.start}:${chosen.end}`,
+			),
 		};
 		if (minutes !== null) {
 			event.description = words.minutesDescription(minutes);

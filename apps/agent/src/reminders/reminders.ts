@@ -1,6 +1,7 @@
 import type { SqlRun } from "../agents/thread-schema";
 import type { BusyInterval } from "../google/calendar";
 import type { Locale, LocaleSource } from "../i18n/locale";
+import { failedAttempts, sendRetryDelay } from "../notices/retry";
 import { mention } from "../questions/card";
 import type { ThreadStore } from "../questions/store";
 import type {
@@ -42,10 +43,13 @@ export type ReminderCard =
  * `this.schedule(Date, …)`: a {@link ReminderCard}, or `postponed`, the one reminder sent when the pause of
  * request `requestId` that ends at `until` ends (see {@link postponedReminder}). It covers every card of the
  * request still waiting for an answer.
+ *
+ * `attempt` is how many times in a row posting it has failed, carried by its retries (see `sendRetryDelay`).
  */
-export type ReminderTarget =
+export type ReminderTarget = (
 	| ReminderCard
-	| { kind: "postponed"; requestId: number; until: number };
+	| { kind: "postponed"; requestId: number; until: number }
+) & { attempt?: number };
 
 /**
  * Why no reminder is due.
@@ -56,22 +60,26 @@ export type ReminderTarget =
  * - `stale`: the card was replaced by a newer one, or its request or decision is gone; for `postponed`, the pause
  *   it was scheduled for was lifted or replaced.
  * - `unlinkable`: the thread ID or card message is not known, so there is nothing to link to.
+ * - `undeliverable`: posting it failed `MAX_SEND_RETRIES` times after the first, so it was given up.
  */
 export type ReminderSkip =
 	| "answered"
 	| "exhausted"
 	| "paused"
 	| "stale"
-	| "unlinkable";
+	| "unlinkable"
+	| "undeliverable";
 
 /**
  * What {@link Reminders.remind} did. `deferred`: the requester is away when it was due, so it was scheduled again
- * for `until` (Unix epoch milliseconds), when they are back, and not sent now.
+ * for `until` (Unix epoch milliseconds), when they are back, and not sent now. `retrying`: posting it failed, so it
+ * was scheduled again for `until`.
  */
 export type ReminderOutcome =
 	| { kind: "sent"; markdown: string }
 	| { kind: "skipped"; reason: ReminderSkip }
-	| { kind: "deferred"; until: number };
+	| { kind: "deferred"; until: number }
+	| { kind: "retrying"; until: number };
 
 /** What {@link Reminders} needs to hold a card's reminder back while its requester is away. */
 export interface ReminderAbsence {
@@ -168,6 +176,7 @@ export class Reminders {
 	readonly #threadId: string;
 	readonly #events: RequestEventLog;
 	readonly #absence: ReminderAbsence | null;
+	readonly #schedule: ReminderAbsence["schedule"] | null;
 	readonly #now: () => number;
 	readonly #locale: LocaleSource;
 
@@ -175,8 +184,9 @@ export class Reminders {
 	 * @param deps `run` is the thread's SQLite (already migrated), `store` the requests over it, `decisions`
 	 *   the `needs_decision` asks over it, `threadId` the Chat SDK thread ID the cards are posted in, `events`
 	 *   where each reminder sent is recorded (`reminder_sent`), `absence` how to tell the requester is away (none
-	 *   is told without it), `now` Unix epoch milliseconds (defaults to `Date.now`), and `locale` the thread's
-	 *   language, which the reminders are written in.
+	 *   is told without it), `schedule` how to schedule a reminder again whose post failed (a failed post throws
+	 *   without it), `now` Unix epoch milliseconds (defaults to `Date.now`), and `locale` the thread's language,
+	 *   which the reminders are written in.
 	 */
 	constructor(deps: {
 		run: SqlRun;
@@ -185,9 +195,11 @@ export class Reminders {
 		threadId: string;
 		events: RequestEventLog;
 		absence?: ReminderAbsence;
+		schedule?: ReminderAbsence["schedule"];
 		now?: () => number;
 		locale: LocaleSource;
 	}) {
+		this.#schedule = deps.schedule ?? null;
 		this.#locale = deps.locale;
 		this.#run = deps.run;
 		this.#store = deps.store;
@@ -202,9 +214,13 @@ export class Reminders {
 	 * Sends the reminder for `target` if one is due, counts it once `post` has succeeded, and records a
 	 * `reminder_sent` event for its request with the card in `detail`.
 	 *
+	 * When `post` fails, the reminder is not counted (and a postponement's pause is kept); with `schedule` it is
+	 * scheduled again after `sendRetryDelay` (`retrying`), or given up after `MAX_SEND_RETRIES` retries
+	 * (`skipped` as `undeliverable`).
+	 *
 	 * @param post Posts Markdown to the thread.
-	 * @throws What `post` throws; the reminder is then not counted (and a postponement's pause is kept), so the
-	 *   schedule's retry still sends it.
+	 * @throws What `post` throws when there is no `schedule`, so that the Agent's schedule retries it, and what
+	 *   scheduling a retry or a deferral throws.
 	 */
 	async remind(
 		target: ReminderTarget,
@@ -231,7 +247,10 @@ export class Reminders {
 			away?.handover == null
 				? due.markdown
 				: `${due.markdown}\n${away.handover}`;
-		await post(markdown);
+		const failed = await this.#post(target, markdown, post);
+		if (failed !== null) {
+			return failed;
+		}
 		this.#noteSent(target);
 		await this.#recordSent(due.request, due.detail);
 		return { kind: "sent", markdown };
@@ -327,7 +346,10 @@ export class Reminders {
 			return { kind: "skipped", reason: skipped };
 		}
 		const markdown = due.map((one) => one.markdown).join("\n");
-		await post(markdown);
+		const failed = await this.#post(target, markdown, post);
+		if (failed !== null) {
+			return failed;
+		}
 		for (const one of due) {
 			this.#noteSent(one.card);
 		}
@@ -340,6 +362,44 @@ export class Reminders {
 			});
 		}
 		return { kind: "sent", markdown };
+	}
+
+	/**
+	 * Posts `markdown` for `target`. When posting fails and `schedule` was given, `target` is scheduled again after
+	 * `sendRetryDelay` with its `attempt` counted, or given up once that says so.
+	 *
+	 * @returns `null` once posted; otherwise what {@link remind} did instead.
+	 * @throws What `post` throws when there is no `schedule`, and what `schedule` throws.
+	 */
+	async #post(
+		target: ReminderTarget,
+		markdown: string,
+		post: (markdown: string) => Promise<unknown>,
+	): Promise<ReminderOutcome | null> {
+		try {
+			await post(markdown);
+			return null;
+		} catch (error) {
+			if (this.#schedule === null) {
+				throw error;
+			}
+			const failures = failedAttempts(target) + 1;
+			const delay = sendRetryDelay(failures);
+			if (delay === null) {
+				console.error(
+					`reminder about ${JSON.stringify(target)} in ${this.#threadId} could not be posted (${failures} in a row); giving up`,
+					error,
+				);
+				return { kind: "skipped", reason: "undeliverable" };
+			}
+			const until = this.#now() + delay;
+			console.warn(
+				`reminder about ${JSON.stringify(target)} in ${this.#threadId} could not be posted (${failures} in a row)`,
+				error,
+			);
+			await this.#schedule(new Date(until), { ...target, attempt: failures });
+			return { kind: "retrying", until };
+		}
 	}
 
 	/** One message is one reminder to the requester, however many cards it covers. */

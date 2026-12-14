@@ -8,6 +8,7 @@ import {
 	type CalendarEventDetail,
 	type CalendarEventPatch,
 	type EventResponse,
+	GoogleCalendarEventChangedError,
 	GoogleCalendarEventNotFoundError,
 	GoogleCalendarEventsError,
 	type NewCalendarEvent,
@@ -119,6 +120,7 @@ function detail(
 			},
 		],
 		selfResponse: "accepted",
+		etag: '"v1"',
 		...overrides,
 	} as CalendarEventDetail;
 }
@@ -188,6 +190,7 @@ function setup(
 				_eventId: string,
 				_patch: CalendarEventPatch,
 				_calendarId?: string,
+				_options?: { ifMatch?: string },
 			) =>
 				answer(
 					options.updated === undefined
@@ -196,8 +199,12 @@ function setup(
 				),
 		),
 		deleteEvent: vi.fn(
-			async (_user: ChatUser, _eventId: string, _calendarId?: string) =>
-				answer(options.deleted === undefined ? true : options.deleted),
+			async (
+				_user: ChatUser,
+				_eventId: string,
+				_calendarId?: string,
+				_options?: { ifMatch?: string },
+			) => answer(options.deleted === undefined ? true : options.deleted),
 		),
 		respondToEvent: vi.fn(
 			async (
@@ -727,6 +734,7 @@ describe("handleCalendarChangeAction", () => {
 				title: "歯医者",
 				start: jst("2026-12-10T10:00"),
 				end: jst("2026-12-10T11:00"),
+				id: expect.stringMatching(/^[0-9a-v]{5,1024}$/),
 			},
 			"primary",
 		);
@@ -779,6 +787,7 @@ describe("handleCalendarChangeAction", () => {
 			"evt1",
 			{ title: "週次定例", startDate: "2026-12-10", endDate: "2026-12-11" },
 			"primary",
+			{ ifMatch: '"v1"' },
 		);
 		expect(cardTitle(changed.edits[0])).toBe("変更しました");
 		expect(cardText(changed.edits[0])).toContain(
@@ -797,6 +806,7 @@ describe("handleCalendarChangeAction", () => {
 			alice,
 			"evt1",
 			"primary",
+			{ ifMatch: '"v1"' },
 		);
 		expect(cardTitle(removed.edits[0])).toBe("削除しました");
 
@@ -842,6 +852,44 @@ describe("handleCalendarChangeAction", () => {
 		expect(buttons(card)).toEqual([]);
 		expect(cardText(card)).toContain("Google カレンダーが受け付けませんでした");
 	});
+
+	it.each([
+		["update", { operation: "update", event_id: "evt1", title: "週次定例" }],
+		["delete", { operation: "delete", event_id: "evt1" }],
+	] as const)(
+		"カードを出したあとに予定が変わっていたら、%s を実行せずにやり直しを案内してカードを閉じる",
+		async (operation, input) => {
+			const harness = setup({
+				updated: new GoogleCalendarEventChangedError("412"),
+				deleted: new GoogleCalendarEventChangedError("412"),
+			});
+			const output = await harness.tool.run(input as never, context());
+
+			const { edits } = await press(harness, {
+				kind: "confirm",
+				changeId: output.change_id,
+			});
+
+			const writes = harness.writes();
+			expect(writes).toHaveLength(1);
+			expect(writes[0]?.[1]).toBe("evt1");
+			expect(writes[0]?.at(-1)).toEqual({ ifMatch: '"v1"' });
+			expect(
+				(operation === "update"
+					? harness.events.updateEvent
+					: harness.events.deleteEvent
+				).mock.calls,
+			).toHaveLength(1);
+			expect(harness.store.get(output.change_id)).toMatchObject({
+				status: "failed",
+				failure: "changed",
+			});
+			const [card] = edits;
+			expect(buttons(card)).toEqual([]);
+			expect(cardText(card)).toContain("確認のあとで予定が変わったので");
+			expect(cardText(card)).toContain("もう一度頼んでください");
+		},
+	);
 
 	it("実行するときに連携が無くなっていれば、連携の案内をカードに出す", async () => {
 		const harness = setup({ added: null });

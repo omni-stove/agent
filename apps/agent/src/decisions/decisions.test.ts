@@ -33,7 +33,7 @@ import { type DecisionActionEvent, handleDecisionAction } from "./actions";
 import { decisionCard, parseDecisionAction } from "./card";
 import { DECISION_HEADING } from "./comment";
 import { DecisionDesk } from "./desk";
-import { DecisionStore } from "./store";
+import { DecisionStore, STALE_RESUMING_MS } from "./store";
 
 interface CardButton {
 	id: string;
@@ -139,12 +139,15 @@ function ciGateResult(
 
 /**
  * A desk over a fresh thread database of `locale` with a request on parent issue #42. `failLabels` makes the
- * next `addLabels` calls throw (one per entry, popped in order).
+ * next `addLabels` calls throw (one per entry, popped in order); `advance` moves the clock on by `ms`.
  */
 function setup(locale: Locale = "ja") {
 	const run = threadDatabase();
 	let now = 1000;
 	const clock = () => now++;
+	const advance = (ms: number) => {
+		now += ms;
+	};
 	const threadLocale = () => locale;
 	const store = new DecisionStore(run, clock, threadLocale);
 	const fake = fakeGitHubOperations();
@@ -170,7 +173,7 @@ function setup(locale: Locale = "ja") {
 		locale: threadLocale,
 	});
 	const requestId = insertRequest(run, "filed");
-	return { run, store, desk, requestId, failLabels, metrics, ...fake };
+	return { run, store, desk, requestId, failLabels, metrics, advance, ...fake };
 }
 
 async function asked(
@@ -329,6 +332,28 @@ describe("issue-worker の result の needs_decision を受ける", () => {
 			kind: "duplicate",
 			decision: { id: first.id, cardMessageId: "1.1" },
 		});
+	});
+
+	it("同じ run をやり直した attempt の needs_decision は、前の判断に答えた後でも新しいカードにする", async () => {
+		const { desk, store } = setup();
+		const first = await asked(desk);
+		await desk.rememberCard(first.id, "1.1");
+		store.decide({
+			id: first.id,
+			answer: { kind: "option", optionId: "keep" },
+			decidedBy: alice,
+		});
+		const retried = await asked(desk, { ...workerResult(), run_attempt: 2 });
+		expect(retried.id).not.toBe(first.id);
+		expect(retried).toMatchObject({
+			runId: "100",
+			answer: null,
+			cardMessageId: null,
+		});
+		expect(store.open().map((open) => open.id)).toEqual([retried.id]);
+		expect(
+			await desk.ask(child, { ...workerResult(), run_attempt: 2 }),
+		).toEqual({ kind: "asked", decision: retried });
 	});
 
 	it("カードを出したら、親 Issue の依頼に decision_asked を1回だけ記録する", async () => {
@@ -1057,6 +1082,54 @@ describe("GitHub への書き込みの失敗", () => {
 			"removeLabel",
 			"addLabels",
 		]);
+	});
+
+	it("反映の途中で止まり resuming のまま残った判断は、10 分を過ぎてから「送り直す」で反映できる", async () => {
+		const { desk, calls, store, advance } = setup();
+		const recorded = await asked(desk);
+		// The Durable Object was evicted between `decide` and GitHub's answer, so nothing settled the decision.
+		const stuck = store.decide({
+			id: recorded.id,
+			answer: { kind: "option", optionId: "keep" },
+			decidedBy: alice,
+		});
+		const card = decisionCard(stuck, "ja");
+		expect(texts(card)).toContain("worker を再開中…");
+		const resend = buttonLabelled(card, "送り直す");
+
+		advance(STALE_RESUMING_MS - 10);
+		const early = await press(desk, resend, bob);
+		expect(early.ephemerals).toEqual(["この判断は送り直しを待っていません"]);
+		expect(calls).toEqual([]);
+		expect(store.find(recorded.id)?.resume).toBe("resuming");
+
+		advance(10);
+		const resent = await press(desk, resend, bob);
+		expect(resent.posts).toEqual([]);
+		expect(methods(calls)).toEqual([
+			"commentOnIssue",
+			"removeLabel",
+			"addLabels",
+		]);
+		const body = (calls[0]?.input as { body: string } | undefined)?.body;
+		expect(body).toContain("- 回答者: alice-gh");
+		expect(store.find(recorded.id)?.resume).toBe("resumed");
+		expect(buttons(resent.card as CardElement)).toEqual([]);
+	});
+
+	it("送り直しで取り直した判断は、そこから 10 分は二度目の「送り直す」を受けない", async () => {
+		const { desk, store, advance } = setup();
+		const recorded = await asked(desk);
+		store.decide({
+			id: recorded.id,
+			answer: { kind: "option", optionId: "keep" },
+			decidedBy: alice,
+		});
+		advance(STALE_RESUMING_MS);
+		expect(store.claimResume(recorded.id)?.resume).toBe("resuming");
+		expect(store.claimResume(recorded.id)).toBeNull();
+		advance(STALE_RESUMING_MS);
+		expect(store.claimResume(recorded.id)?.resume).toBe("resuming");
 	});
 
 	it("送り直しを待っていない判断の「送り直す」は何もしない", async () => {

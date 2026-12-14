@@ -31,6 +31,10 @@ export class FakeStore implements BookingStore {
 	async deleteAlarm() {
 		this.alarmAt = null;
 	}
+	async clear() {
+		this.record = null;
+		this.alarmAt = null;
+	}
 }
 
 /** The fake tab: knows which session it belongs to, and takes {@link PNG} as its screenshot. */
