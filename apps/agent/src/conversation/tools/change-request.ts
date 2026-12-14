@@ -213,12 +213,13 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 				url: result.pullUrl,
 			};
 		},
-		async planAgain() {
+		async planAgain(parent) {
 			const result = await replan(deps, {
 				note: instruction ?? REPLAN_WITHOUT_INSTRUCTION,
 				login,
 				threadId,
 				locale,
+				issueNumber: parent,
 			});
 			return {
 				action: "plan_again",
@@ -257,10 +258,11 @@ function handlers(step: Step): ChangeRequestHandlers<Done> {
 				url: result.issueUrl,
 			};
 		},
-		async retry(issue) {
+		async retry(issue, parent) {
 			const result = await retry(deps, {
 				issueNumber: issue.number,
 				repo: issue.repo,
+				parentIssueNumber: parent,
 				instruction,
 				login,
 				threadId,
