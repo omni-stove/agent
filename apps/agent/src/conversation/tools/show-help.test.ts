@@ -33,10 +33,7 @@ const full: HelpScope = {
 	user: { registered: true, githubLogin: "alice-gh" },
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
-	needsGitHub: new Set<ConversationToolName>([
-		...DEV_TOOLS,
-		"channel_binding",
-	]),
+	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };
 
 const settings = () => ({
