@@ -125,6 +125,8 @@ export function prepareBookingTool(deps: {
 				},
 				name: {
 					type: "string",
+					description:
+						"Family name and given name, separated by a space (山田 太郎).",
 				},
 				phone: {
 					type: "string",
@@ -156,7 +158,7 @@ export function prepareBookingTool(deps: {
 			const storeUrl = requireStoreUrl(input.store_url, locale).toString();
 			const startsAt = requireStartsAt(input.starts_at, now(), locale);
 			const partySize = requirePartySize(input.party_size, locale);
-			const name = requireText(input.name, words.labels.bookerName, locale);
+			const name = requireSplitName(input.name, locale);
 			const phone = requirePhone(input.phone, locale);
 			const requests =
 				typeof input.requests === "string" && input.requests.trim() !== ""
@@ -288,6 +290,17 @@ function requireStartsAt(value: unknown, now: number, locale: Locale): string {
 		throw new ToolError(words.startsAtPast(text));
 	}
 	return text;
+}
+
+// errand's site adapters split the name at its first space into the family and given name, and a site such as
+// TableCheck requires both, so a name with no space would fail on the site's validation after the page was filled.
+function requireSplitName(value: unknown, locale: Locale): string {
+	const words = bookingWords(locale);
+	const name = requireText(value, words.labels.bookerName, locale);
+	if (!/\s/.test(name)) {
+		throw new ToolError(words.nameNotSplit(name));
+	}
+	return name;
 }
 
 function requirePhone(value: unknown, locale: Locale): string {

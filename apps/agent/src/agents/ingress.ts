@@ -160,7 +160,8 @@ type Bot = ReturnType<typeof createBot>;
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
  * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
- * its reminders and notices, and `postToChannel` for its notices to the channel; `postCardToChannel` from the
+ * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
+ * to the channel; `postCardToChannel` from the
  * proposals webhook and the release demos webhook, and `deleteFromChannel` from the proposals webhook.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
@@ -311,6 +312,14 @@ export class IngressAgent extends Agent<Env> {
 	/** Posts Markdown to the thread `threadId`; a `ThreadAgent` sends its reminders through this. */
 	async postToThread(threadId: string, markdown: string): Promise<void> {
 		await this.#chatIngress().post(threadId, markdown);
+	}
+
+	/**
+	 * Posts `posts` to the thread `threadId` as a turn's posts are, redrawing a booking's card it already has; a
+	 * `ThreadAgent` sends what its notices found through this.
+	 */
+	async publishToThread(threadId: string, posts: ThreadPost[]): Promise<void> {
+		await this.#chatIngress().publish(threadId, posts);
 	}
 
 	/**

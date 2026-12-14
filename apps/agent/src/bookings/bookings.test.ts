@@ -8,6 +8,8 @@ import type {
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
+import { cancelBookingTool } from "../conversation/tools/cancel-booking";
+import { prepareBookingTool } from "../conversation/tools/prepare-booking";
 import type { Locale } from "../i18n/locale";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { ChatUser, Env } from "../types";
@@ -25,12 +27,18 @@ import {
 } from "./card";
 import {
 	BOOKING_EVENT_DURATION_MS,
+	BOOKING_UNSETTLED_MS,
 	BookingDesk,
 	type BookingErrand,
 	mailSender,
 	nearestSlot,
 } from "./desk";
 import { bookingWords } from "./messages";
+import {
+	BOOKING_CHECK_KIND,
+	BOOKING_REMINDER_KIND,
+	handleBookingCheck,
+} from "./reminder";
 import {
 	BOOKING_SCREENSHOT_PATH,
 	bookingScreenshotRoutes,
@@ -838,7 +846,7 @@ describe("BookingDesk.press", () => {
 	it("errand の応答が失われ、状態も分からなければ押し直させず確かめるよう伝える", async () => {
 		const errand = fakeErrand();
 		errand.confirmBooking.mockRejectedValueOnce(new Error("connection reset"));
-		errand.getBooking.mockRejectedValueOnce(new Error("binding down"));
+		errand.getBooking.mockRejectedValue(new Error("binding down"));
 		const { desk } = setup(errand);
 		await expect(
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
@@ -1399,5 +1407,236 @@ describe("handleBookingAction", () => {
 		expect(stranger.ephemerals).toEqual([
 			"Only <@U1>, who asked for this booking, can decide on it.",
 		]);
+	});
+});
+
+describe("途中で止まった予約の合わせ直し", () => {
+	/** A desk whose store and desk share a clock that only `advance` moves, with the notices it schedules. */
+	function stalled(errand = fakeErrand()) {
+		let clock = Date.parse("2026-12-01T10:00:00+09:00");
+		const store = new BookingStore(bookingsDatabase(), () => clock);
+		const calendar = {
+			addEvent: vi.fn(
+				async (_user: ChatUser, _event: unknown) =>
+					({ id: "evt0123" }) as { id: string; htmlLink?: string } | null,
+			),
+			deleteEvent: vi.fn(
+				async (_user: ChatUser, _eventId: string) => true as boolean | null,
+			),
+		};
+		const scheduleNotice = vi.fn(
+			async (_at: Date, _payload: { kind: string; bookingId: string }) => {},
+		);
+		const deps = {
+			store,
+			errand,
+			screenshots: {
+				put: vi.fn(
+					async (id: string, _png: Uint8Array) =>
+						`https://snapshots.example.com/${id}.png`,
+				),
+			},
+			mailbox: {
+				findBookingConfirmation: vi.fn(
+					async (_user: ChatUser, _query: unknown) =>
+						({ messageId: "18c0ffee" }) as { messageId: string } | null,
+				),
+			},
+			calendar,
+			scheduleNotice,
+			now: () => clock,
+		};
+		const desk = new BookingDesk({ ...deps, locale: () => "ja" });
+		store.create(firstBooking);
+		return {
+			deps,
+			store,
+			desk,
+			errand,
+			calendar,
+			scheduleNotice,
+			advance: (ms: number) => {
+				clock += ms;
+			},
+		};
+	}
+
+	it("押したときに、10 分後の見直しを予約する", async () => {
+		const { desk, scheduleNotice } = stalled();
+		const pressedAt = Date.parse("2026-12-01T10:00:00+09:00");
+
+		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
+
+		expect(scheduleNotice).toHaveBeenCalledWith(
+			new Date(pressedAt + BOOKING_UNSETTLED_MS),
+			{ kind: BOOKING_CHECK_KIND, bookingId: "bk-1" },
+		);
+	});
+
+	it("確定中のまま 10 分過ぎ、errand が予約済みなら予約番号つきの確定にし、リマインダーとカレンダーを足す", async () => {
+		const { desk, store, errand, calendar, scheduleNotice, advance } =
+			stalled();
+		store.claim("bk-1", "confirming");
+		errand.getBooking.mockResolvedValue(
+			booking({ status: "booked", confirmationNumber: "R-77" }),
+		);
+
+		advance(BOOKING_UNSETTLED_MS - 1);
+		await expect(desk.reconcile("bk-1")).resolves.toBeNull();
+		expect(errand.getBooking).not.toHaveBeenCalled();
+
+		advance(1);
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			kind: "updated",
+			booking: {
+				status: "booked",
+				confirmationNumber: "R-77",
+				calendar: { state: "added", eventId: "evt0123" },
+			},
+		});
+		expect(errand.confirmBooking).not.toHaveBeenCalled();
+		expect(calendar.addEvent).toHaveBeenCalledOnce();
+		expect(scheduleNotice).toHaveBeenCalledWith(expect.any(Date), {
+			kind: BOOKING_REMINDER_KIND,
+			bookingId: "bk-1",
+		});
+		await expect(desk.reconcile("bk-1")).resolves.toBeNull();
+	});
+
+	it("errand もまだ確定中なら、確定中のまま待つ", async () => {
+		const { desk, store, errand, advance } = stalled();
+		store.claim("bk-1", "confirming");
+		errand.getBooking.mockResolvedValue(booking({ status: "confirming" }));
+		advance(BOOKING_UNSETTLED_MS);
+
+		await expect(desk.reconcile("bk-1")).resolves.toBeNull();
+
+		expect(store.find("bk-1")?.status).toBe("confirming");
+	});
+
+	it("errand が失敗を返せば失敗にし、もう一度予約を準備できる", async () => {
+		const { deps, desk, store, errand, advance } = stalled();
+		store.claim("bk-1", "confirming");
+		errand.getBooking.mockResolvedValue(
+			booking({ status: "failed", reason: "空席がなくなりました" }),
+		);
+		advance(BOOKING_UNSETTLED_MS);
+
+		await expect(desk.reconcile("bk-1")).resolves.toMatchObject({
+			status: "failed",
+			reason: "空席がなくなりました",
+		});
+		await expect(desk.reconcileAll()).resolves.toEqual([]);
+		expect(errand.getBooking).toHaveBeenCalledOnce();
+
+		const output = await prepareBookingTool({
+			...deps,
+			googleAccounts: { find: async () => null },
+		}).run(
+			{
+				venue: "鮨 さとう",
+				store_url: details.storeUrl,
+				starts_at: details.startsAt,
+				party_size: 2,
+				name: details.name,
+				phone: details.phone,
+				email: details.email,
+			},
+			{ threadId: "slack:C0DEV:1.0", user: alice, locale: "ja" } as never,
+		);
+		expect(output).toMatchObject({
+			status: "awaiting_approval",
+			booking_id: "bk-2",
+		});
+		expect(store.find("bk-2")?.status).toBe("awaiting_approval");
+	});
+
+	it("応答が失われて失敗にした予約も、errand が予約済みなら確定に直す", async () => {
+		const errand = fakeErrand();
+		errand.confirmBooking.mockRejectedValueOnce(new Error("connection reset"));
+		errand.getBooking.mockRejectedValueOnce(new Error("binding down"));
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { desk, calendar } = stalled(errand);
+		await expect(
+			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
+		).resolves.toMatchObject({
+			booking: { status: "failed", reason: bookingWords("ja").confirmLost },
+		});
+
+		errand.getBooking.mockResolvedValueOnce(booking({ status: "confirming" }));
+		await expect(desk.reconcileAll()).resolves.toEqual([]);
+
+		errand.getBooking.mockResolvedValueOnce(
+			booking({ status: "booked", confirmationNumber: "R-55" }),
+		);
+		await expect(desk.reconcileAll()).resolves.toMatchObject([
+			{ bookingId: "bk-1", status: "booked", confirmationNumber: "R-55" },
+		]);
+		expect(calendar.addEvent).toHaveBeenCalledOnce();
+		expect(errand.confirmBooking).toHaveBeenCalledOnce();
+	});
+
+	it("確定済みの取り消し中に止まれば、errand が取り消していれば取り消しに、していなければ確定済みに戻す", async () => {
+		const cancelled = stalled();
+		await cancelled.desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
+		cancelled.store.claimCancel("bk-1");
+		cancelled.errand.getBooking.mockResolvedValue(
+			booking({ status: "cancelled", confirmationNumber: "R-123456" }),
+		);
+		cancelled.advance(BOOKING_UNSETTLED_MS);
+
+		await expect(cancelled.desk.reconcile("bk-1")).resolves.toMatchObject({
+			status: "cancelled",
+			confirmationNumber: "R-123456",
+		});
+		expect(cancelled.calendar.deleteEvent).toHaveBeenCalledWith(
+			alice,
+			"evt0123",
+		);
+
+		const kept = stalled();
+		await kept.desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
+		kept.store.claimCancel("bk-1");
+		kept.errand.getBooking.mockResolvedValue(
+			booking({ status: "booked", confirmationNumber: "R-123456" }),
+		);
+		kept.advance(BOOKING_UNSETTLED_MS);
+
+		await expect(
+			cancelBookingTool(kept.deps).run({ booking_id: "bk-1" }, {
+				threadId: "slack:C0DEV:1.0",
+				user: alice,
+				locale: "ja",
+			} as never),
+		).resolves.toMatchObject({ status: "cancelled", booking_id: "bk-1" });
+		expect(kept.errand.cancelBooking).toHaveBeenCalledExactlyOnceWith(
+			"bk-1",
+			"ja",
+		);
+	});
+
+	it("「やめる」の途中で止まった承認待ちの予約は、errand で取りやめて取り消しにする", async () => {
+		const { desk, store, errand, advance } = stalled();
+		store.claim("bk-1", "cancelling");
+		errand.getBooking.mockResolvedValue(booking());
+		advance(BOOKING_UNSETTLED_MS);
+
+		const posted: unknown[] = [];
+		await handleBookingCheck(
+			(id) => desk.reconcile(id),
+			() => "ja",
+			{ kind: BOOKING_CHECK_KIND, bookingId: "bk-1" },
+			{
+				posts: async (posts) => {
+					posted.push(...posts);
+				},
+			},
+		);
+
+		expect(errand.cancelBooking).toHaveBeenCalledExactlyOnceWith("bk-1", "ja");
+		expect(store.find("bk-1")?.status).toBe("cancelled");
+		expect(posted).toEqual([{ kind: "booking", booking: store.find("bk-1") }]);
 	});
 });

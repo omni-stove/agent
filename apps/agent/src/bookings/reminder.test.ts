@@ -118,6 +118,15 @@ function setup(
 	return { store, desk, errand, scheduleNotice, post, posted, locale };
 }
 
+/** The reminders among what `scheduleNotice` was called with, leaving out the checks a press schedules. */
+function reminders(scheduleNotice: {
+	mock: { calls: Parameters<BookingNoticeScheduler>[] };
+}): Parameters<BookingNoticeScheduler>[] {
+	return scheduleNotice.mock.calls.filter(
+		([, payload]) => payload.kind === BOOKING_REMINDER_KIND,
+	);
+}
+
 describe("bookingReminderAt", () => {
 	it.each([
 		["2026-12-24T19:30:00+09:00", "2026-12-23T12:00:00+09:00"],
@@ -143,10 +152,12 @@ describe("BookingDesk の前日の知らせの予約", () => {
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
 		).resolves.toMatchObject({ booking: { status: "booked" } });
 
-		expect(scheduleNotice).toHaveBeenCalledExactlyOnceWith(
-			new Date("2026-12-23T12:00:00+09:00"),
-			{ kind: BOOKING_REMINDER_KIND, bookingId: "bk-1" },
-		);
+		expect(reminders(scheduleNotice)).toEqual([
+			[
+				new Date("2026-12-23T12:00:00+09:00"),
+				{ kind: BOOKING_REMINDER_KIND, bookingId: "bk-1" },
+			],
+		]);
 	});
 
 	it("確認コードで確定したときも予約する", async () => {
@@ -160,16 +171,18 @@ describe("BookingDesk の前日の知らせの予約", () => {
 		const { desk, scheduleNotice } = setup({ errand });
 
 		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
-		expect(scheduleNotice).not.toHaveBeenCalled();
+		expect(reminders(scheduleNotice)).toEqual([]);
 
 		await expect(
 			desk.submitCode("bk-1", "123456", alice),
 		).resolves.toMatchObject({ booking: { status: "booked" } });
 		expect(errand.submitCode).toHaveBeenCalledOnce();
-		expect(scheduleNotice).toHaveBeenCalledExactlyOnceWith(
-			new Date("2026-12-23T12:00:00+09:00"),
-			{ kind: BOOKING_REMINDER_KIND, bookingId: "bk-1" },
-		);
+		expect(reminders(scheduleNotice)).toEqual([
+			[
+				new Date("2026-12-23T12:00:00+09:00"),
+				{ kind: BOOKING_REMINDER_KIND, bookingId: "bk-1" },
+			],
+		]);
 	});
 
 	it.each([
@@ -183,7 +196,7 @@ describe("BookingDesk の前日の知らせの予約", () => {
 			desk.press({ kind: "confirm", bookingId: "bk-1" }, alice),
 		).resolves.toMatchObject({ booking: { status: "booked" } });
 
-		expect(scheduleNotice).not.toHaveBeenCalled();
+		expect(reminders(scheduleNotice)).toEqual([]);
 	});
 
 	it("確定しなかったら予約しない", async () => {
@@ -197,7 +210,7 @@ describe("BookingDesk の前日の知らせの予約", () => {
 
 		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
 
-		expect(scheduleNotice).not.toHaveBeenCalled();
+		expect(reminders(scheduleNotice)).toEqual([]);
 	});
 
 	it("予約に失敗しても確定のままにし、ログに残す", async () => {
@@ -285,7 +298,8 @@ describe("handleBookingReminder", () => {
 	it("取り消した予約は、届いても送らない", async () => {
 		const { store, desk, scheduleNotice, post } = setup();
 		await desk.press({ kind: "confirm", bookingId: "bk-1" }, alice);
-		expect(scheduleNotice).toHaveBeenCalledOnce();
+		const [reminder] = reminders(scheduleNotice);
+		expect(reminder).toBeDefined();
 		await expect(desk.cancel("bk-1", alice)).resolves.toMatchObject({
 			kind: "cancelled",
 			booking: { status: "cancelled" },
@@ -293,7 +307,7 @@ describe("handleBookingReminder", () => {
 
 		await handleBookingReminder(
 			{ store, locale: () => "ja" },
-			scheduleNotice.mock.calls[0][1],
+			reminder?.[1],
 			post,
 		);
 

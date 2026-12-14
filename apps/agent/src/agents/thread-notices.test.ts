@@ -27,6 +27,9 @@ function setup() {
 		channel: async (channel, markdown) => {
 			posted.push(`${channel.channelId}: ${markdown}`);
 		},
+		posts: async () => {
+			throw new Error("not posts");
+		},
 	};
 	return { session, post, posted };
 }
@@ -109,6 +112,9 @@ describe("ThreadSession.receiveNotice", () => {
 			},
 			channel: async () => {
 				throw new Error("not the channel");
+			},
+			posts: async () => {
+				throw new Error("not posts");
 			},
 		});
 

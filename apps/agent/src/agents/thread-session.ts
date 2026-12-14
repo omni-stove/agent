@@ -14,7 +14,9 @@ import {
 	bookingGoogleLinksFor,
 } from "../bookings/google";
 import {
+	BOOKING_CHECK_KIND,
 	BOOKING_REMINDER_KIND,
+	handleBookingCheck,
 	handleBookingReminder,
 } from "../bookings/reminder";
 import { R2BookingScreenshots } from "../bookings/screenshots";
@@ -250,6 +252,8 @@ export interface NoticePoster {
 	thread(markdown: string): Promise<void>;
 	/** Posts Markdown at the top level of `channel`, outside of any thread. */
 	channel(channel: ChatChannel, markdown: string): Promise<void>;
+	/** Posts `posts` to the thread as a turn's posts are, redrawing the card a booking already has. */
+	posts(posts: ThreadPost[]): Promise<void>;
 }
 
 /**
@@ -504,6 +508,16 @@ export class ThreadSession {
 		this.handleNotices(BOOKING_REMINDER_KIND, (payload, post) =>
 			handleBookingReminder(
 				{ store: this.#bookings, locale: this.#locale },
+				payload,
+				post,
+			),
+		);
+		// No request brings the Worker's origin here, so a new screenshot is not kept and the card keeps the one it has.
+		this.handleNotices(BOOKING_CHECK_KIND, (payload, post) =>
+			handleBookingCheck(
+				(bookingId) =>
+					new BookingDesk(this.#bookingDeskDeps(null)).reconcile(bookingId),
+				this.#locale,
 				payload,
 				post,
 			),
