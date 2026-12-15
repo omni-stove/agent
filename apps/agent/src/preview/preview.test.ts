@@ -121,23 +121,24 @@ const LOGIN: PreviewLogin = {
 	loginPath: "/login",
 	fields: { "#email": "preview@example.com", "#password": PASSWORD },
 	submit: "button[type=submit]",
+	host: "*.preview.example.com",
 };
 const LOGIN_KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)));
 
-/** A store over a fresh D1 holding {@link LOGIN} for `Omni-Stove/Agent`, written under `PREVIEW_LOGIN_KEY` `key`. */
-async function loginStore(key = LOGIN_KEY) {
+/** A store over a fresh D1 holding `login` for `Omni-Stove/Agent`, written under `PREVIEW_LOGIN_KEY` `key`. */
+async function loginStore(key = LOGIN_KEY, login = LOGIN) {
 	const { db } = fakeD1();
 	await new D1PreviewLogins({ db, secret: key }).save(
 		"Omni-Stove/Agent",
-		LOGIN,
+		login,
 		"alice-gh",
 	);
 	return new D1PreviewLogins({ db, secret: LOGIN_KEY });
 }
 
 /** {@link loginStore}'s lookup, as `shootPreview` takes it. */
-async function logins(key?: string) {
-	const store = await loginStore(key);
+async function logins(key?: string, login?: PreviewLogin) {
+	const store = await loginStore(key, login);
 	return (repo: RepoName) => store.find(repo);
 }
 
@@ -340,6 +341,7 @@ describe("shootPreview", () => {
 				{ path: "/stored-nowhere", reason: "store" },
 			],
 			skipped: [],
+			signedOut: null,
 		});
 		expect([...objects.keys()]).toEqual([key(1), key(4)]);
 		expect(browser.openSessions()).toBe(0);
@@ -574,5 +576,116 @@ describe("preview へのログイン", () => {
 		expect(browser.opened).toEqual([PREVIEW]);
 		expect(browser.typed).toEqual([]);
 		expect(shots.images).toEqual([{ path: "/", key: key(1) }]);
+		expect(shots.signedOut).toBeNull();
+	});
+
+	it.each<[string, string, string]>([
+		[
+			"登録したホストと違う",
+			"https://pr-110.attacker.example.net/",
+			"preview のホストが、ログインしてよいと登録したホストと違う",
+		],
+		[
+			"接尾辞の外の",
+			"https://preview.example.com.attacker.example.net/",
+			"preview のホストが、ログインしてよいと登録したホストと違う",
+		],
+		[
+			"http の",
+			"http://pr-110.preview.example.com/",
+			"preview の URL が https でない",
+		],
+		[
+			"ポートの付いた",
+			"https://pr-110.preview.example.com:8443/",
+			"preview の URL が https でない",
+		],
+	])(
+		"%s environment_url では、ログインのページを開かず入力せずに撮り、理由を添える",
+		async (_, url, reason) => {
+			const browser = fakeBrowser();
+			const { bucket } = fakeBucket();
+			const post = await capturePreview(
+				{ launch: browser.launch, bucket, login: await logins() },
+				{ ...target(["/"]), environmentUrl: url },
+				PR_URL,
+				"ja",
+			);
+
+			expect(browser.opened).toEqual([url]);
+			expect(browser.typed).toEqual([]);
+			expect(browser.submitted).toEqual([]);
+			expect(post).toEqual({
+				kind: "screenshots",
+				text: [
+					`[PR #110](${PR_URL}) の preview ができた: ${url}`,
+					"",
+					`ログインせずに撮った: ${reason}`,
+				].join("\n"),
+				images: [{ path: "/", key: key(1) }],
+			});
+			expect(logged.join("\n")).not.toContain(PASSWORD);
+		},
+	);
+
+	it("ホストが未登録の設定では、ログインせずに撮り、設定し直すよう添える", async () => {
+		const browser = fakeBrowser();
+		const { bucket } = fakeBucket();
+		const post = await capturePreview(
+			{
+				launch: browser.launch,
+				bucket,
+				login: await logins(undefined, { ...LOGIN, host: null }),
+			},
+			target(["/"]),
+			PR_URL,
+			"en",
+		);
+
+		expect(browser.opened).toEqual([PREVIEW]);
+		expect(browser.typed).toEqual([]);
+		expect(post).toEqual({
+			kind: "screenshots",
+			text: [
+				`The preview of [PR #110](${PR_URL}) is ready: ${PREVIEW}`,
+				"",
+				"Captured without signing in: no host to sign in to is registered; previews are signed in to once an admin sets the sign-in again with its host.",
+			].join("\n"),
+			images: [{ path: "/", key: key(1) }],
+		});
+	});
+
+	it("登録したホストそのものでもログインして撮る", async () => {
+		const browser = fakeBrowser();
+		const { bucket } = fakeBucket();
+		const shots = await shootPreview(
+			{
+				launch: browser.launch,
+				bucket,
+				login: await logins(undefined, {
+					...LOGIN,
+					host: "pr-110.preview.example.com",
+				}),
+			},
+			target(["/"]),
+		);
+		expect(browser.opened).toEqual([`${PREVIEW}login`, PREVIEW]);
+		expect(browser.submitted).toEqual(["button[type=submit]"]);
+		expect(shots.images).toEqual([{ path: "/", key: key(1) }]);
+		expect(shots.signedOut).toBeNull();
+	});
+
+	it("ログインのあと、登録したホストの外へ移った画面は撮らない", async () => {
+		const browser = fakeBrowser({
+			redirect: { [`${PREVIEW}away`]: "https://elsewhere.example.org/" },
+		});
+		const { bucket, objects } = fakeBucket();
+		const shots = await shootPreview(
+			{ launch: browser.launch, bucket, login: await logins() },
+			target(["/away", "/settings"]),
+		);
+		expect(shots.images).toEqual([{ path: "/settings", key: key(2) }]);
+		expect(shots.failed).toEqual([{ path: "/away", reason: "outside" }]);
+		expect([...objects.keys()]).toEqual([key(2)]);
 	});
 });

@@ -21,6 +21,8 @@ export interface PreviewLoginDraft {
 	submit: string;
 	/** The CSS selectors of the fields, in the order the modal asks their values. */
 	selectors: string[];
+	/** The host the sign-in may be typed into, as {@link parseLoginHost} returns it. */
+	host: string;
 }
 
 /**
@@ -67,6 +69,7 @@ interface LoginRow {
 	login_path: string;
 	submit: string;
 	fields: string;
+	host: string | null;
 }
 
 interface DraftRow {
@@ -75,6 +78,7 @@ interface DraftRow {
 	login_path: string;
 	submit: string;
 	selectors: string;
+	host: string | null;
 	created_at: number;
 }
 
@@ -106,7 +110,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 	async find(repo: RepoName): Promise<PreviewLogin | null> {
 		const row = await this.#db
 			.prepare(
-				"SELECT repo, login_path, submit, fields FROM preview_logins WHERE repo = ?",
+				"SELECT repo, login_path, submit, fields, host FROM preview_logins WHERE repo = ?",
 			)
 			.bind(repo)
 			.first<LoginRow>();
@@ -120,7 +124,12 @@ export class D1PreviewLogins implements PreviewLoginStore {
 				`the sign-in of ${row.repo} cannot be read; set it again with preview_login (action set)`,
 			);
 		}
-		return { loginPath: row.login_path, fields, submit: row.submit };
+		return {
+			loginPath: row.login_path,
+			fields,
+			submit: row.submit,
+			host: row.host,
+		};
 	}
 
 	async save(
@@ -131,13 +140,21 @@ export class D1PreviewLogins implements PreviewLoginStore {
 		const fields = await this.#encrypt(repo, JSON.stringify(login.fields));
 		await this.#db
 			.prepare(
-				`INSERT INTO preview_logins (repo, login_path, submit, fields, updated_by, updated_at)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+				`INSERT INTO preview_logins (repo, login_path, submit, fields, host, updated_by, updated_at)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
 				ON CONFLICT (repo) DO UPDATE SET repo = excluded.repo, login_path = excluded.login_path,
-					submit = excluded.submit, fields = excluded.fields, updated_by = excluded.updated_by,
-					updated_at = excluded.updated_at`,
+					submit = excluded.submit, fields = excluded.fields, host = excluded.host,
+					updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
 			)
-			.bind(repo, login.loginPath, login.submit, fields, actor, this.#now())
+			.bind(
+				repo,
+				login.loginPath,
+				login.submit,
+				fields,
+				login.host,
+				actor,
+				this.#now(),
+			)
 			.run();
 	}
 
@@ -165,7 +182,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 				.bind(at - DRAFT_LIFETIME_MS),
 			this.#db
 				.prepare(
-					"INSERT INTO preview_login_drafts (id, repo, login_path, submit, selectors, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+					"INSERT INTO preview_login_drafts (id, repo, login_path, submit, selectors, host, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 				)
 				.bind(
 					id,
@@ -173,6 +190,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 					draft.loginPath,
 					draft.submit,
 					JSON.stringify(draft.selectors),
+					draft.host,
 					at,
 				),
 		]);
@@ -182,11 +200,15 @@ export class D1PreviewLogins implements PreviewLoginStore {
 	async draft(id: string): Promise<PreviewLoginDraft | null> {
 		const row = await this.#db
 			.prepare(
-				"SELECT id, repo, login_path, submit, selectors, created_at FROM preview_login_drafts WHERE id = ?",
+				"SELECT id, repo, login_path, submit, selectors, host, created_at FROM preview_login_drafts WHERE id = ?",
 			)
 			.bind(id)
 			.first<DraftRow>();
-		if (row === null || row.created_at <= this.#now() - DRAFT_LIFETIME_MS) {
+		if (
+			row === null ||
+			row.host === null ||
+			row.created_at <= this.#now() - DRAFT_LIFETIME_MS
+		) {
 			return null;
 		}
 		const selectors: unknown = JSON.parse(row.selectors);
@@ -202,6 +224,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 			loginPath: row.login_path,
 			submit: row.submit,
 			selectors,
+			host: row.host,
 		};
 	}
 
@@ -281,6 +304,40 @@ export function previewLoginsFor(env: {
  */
 export function isLoginPath(path: string): boolean {
 	return path.startsWith("/") && !path.startsWith("//");
+}
+
+// A bare `*.com` would let any host under a top-level domain through, so a suffix needs two labels at least.
+const HOST_PATTERN = /^(\*\.)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/;
+
+/**
+ * Reads the host a sign-in may be typed into, as an admin gives it to `preview_login`'s `set`: a host as is
+ * (`pr.example.com`), or `*.` and a suffix (`*.example.pages.dev`) for every host under it. No scheme, port or
+ * path; case is ignored.
+ *
+ * @returns The host lowercased, or `null` if it is not one of those forms.
+ */
+export function parseLoginHost(input: string): string | null {
+	const host = input.trim().toLowerCase();
+	return HOST_PATTERN.test(host) ? host : null;
+}
+
+/**
+ * Tells whether the sign-in for `host` (as {@link parseLoginHost} returns it) may be typed into a page at `url`: it
+ * is https on the default port, and its host is `host`, or one under the suffix when `host` starts with `*.`.
+ */
+export function isLoginHost(host: string, url: string): boolean {
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		return false;
+	}
+	if (parsed.protocol !== "https:" || parsed.port !== "") {
+		return false;
+	}
+	return host.startsWith("*.")
+		? parsed.hostname.endsWith(host.slice(1))
+		: parsed.hostname === host;
 }
 
 // The repo is bound into the ciphertext, so that values copied to another repo's row do not decrypt there.

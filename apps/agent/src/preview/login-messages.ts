@@ -23,6 +23,8 @@ export const previewLoginWords = dictionary({
 		blankSelector: "空の CSS セレクターは使えません",
 		duplicateSelectors: "同じ CSS セレクターが2回指定されています",
 		noSubmit: "送信ボタンの CSS セレクターを指定してください",
+		invalidHost: (host: string) =>
+			`${JSON.stringify(host)} はログインしてよいホストとして使えません。pr-1.example.com のようなホストか、*.example.pages.dev のように *. で始まる形で指定してください（https:// やパスは付けない）`,
 		draftGone:
 			"このログイン情報の入力は期限が切れたか、もう保存されています。もう一度頼んでください",
 		missingValues: "すべての入力欄に値を入れてください",
@@ -37,8 +39,10 @@ export const previewLoginWords = dictionary({
 			loginPath: string;
 			selectors: readonly string[];
 			submit: string;
+			host: string;
 		}) =>
 			[
+				`ログインしてよいホスト: \`${input.host}\``,
 				`ログインページ: \`${input.loginPath}\``,
 				`入力欄: ${input.selectors.map((selector) => `\`${selector}\``).join("、")}`,
 				`送信ボタン: \`${input.submit}\``,
@@ -50,7 +54,7 @@ export const previewLoginWords = dictionary({
 		prepared: (repo: RepoName) =>
 			`${repo} のログイン情報の入力欄を用意しました。カードのボタンから値を入力してください`,
 		saved: (repo: RepoName) =>
-			`${repo} のプレビューのログイン情報を保存しました。次のプレビューからログインしてから撮ります`,
+			`${repo} のプレビューのログイン情報を保存しました。次のプレビューから、登録したホストならログインしてから撮ります`,
 		removed: (repo: RepoName) =>
 			`${repo} のプレビューのログイン情報を消しました。次のプレビューからログインせずに撮ります`,
 	},
@@ -68,6 +72,8 @@ export const previewLoginWords = dictionary({
 		blankSelector: "A CSS selector cannot be empty.",
 		duplicateSelectors: "The same CSS selector was given twice.",
 		noSubmit: "Give the CSS selector of the submit button.",
+		invalidHost: (host) =>
+			`${JSON.stringify(host)} cannot be the host to sign in to. Give a host such as pr-1.example.com, or one starting with *. such as *.example.pages.dev (without https:// or a path).`,
 		draftGone:
 			"This sign-in has expired or has already been saved. Please ask again.",
 		missingValues: "Please fill in every field.",
@@ -79,6 +85,7 @@ export const previewLoginWords = dictionary({
 		cardTitle: (repo) => `Preview sign-in of ${repo}`,
 		cardBody: (input) =>
 			[
+				`Host to sign in to: \`${input.host}\``,
 				`Sign-in page: \`${input.loginPath}\``,
 				`Fields: ${input.selectors.map((selector) => `\`${selector}\``).join(", ")}`,
 				`Submit button: \`${input.submit}\``,
@@ -90,7 +97,7 @@ export const previewLoginWords = dictionary({
 		prepared: (repo) =>
 			`Prepared the sign-in of ${repo}. Type its values from the card's button.`,
 		saved: (repo) =>
-			`Saved the preview sign-in of ${repo}. Its next previews are shot signed in.`,
+			`Saved the preview sign-in of ${repo}. Its next previews on the host given are shot signed in.`,
 		removed: (repo) =>
 			`Removed the preview sign-in of ${repo}. Its next previews are shot signed out.`,
 	},

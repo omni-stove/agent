@@ -147,6 +147,11 @@ export interface PreviewLogin {
 	fields: Record<string, string>;
 	/** The CSS selector of the button that submits the form. */
 	submit: string;
+	/**
+	 * The host the sign-in may be typed into, as `parseLoginHost` returns it: a host as is, or `*.` and a suffix. `null`
+	 * on a sign-in set before hosts were asked, whose previews are shot signed out.
+	 */
+	host: string | null;
 }
 
 /**

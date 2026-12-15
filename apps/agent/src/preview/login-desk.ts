@@ -8,6 +8,7 @@ import {
 	isLoginPath,
 	type PreviewLoginDraft,
 	type PreviewLoginStore,
+	parseLoginHost,
 } from "./logins";
 
 /** The most fields a sign-in fills in: a Discord modal takes five components, one per field. */
@@ -26,11 +27,12 @@ export interface PreviewLoginDeps {
  * preview of the repo.
  *
  * @param input `repo` as typed (`owner/name` or its github.com URL), or `null` for none; `fallbackRepo` is the
- *   channel's repo, used when `repo` is `null`.
+ *   channel's repo, used when `repo` is `null`; `host` is the preview's host the sign-in may be typed into
+ *   (`parseLoginHost`).
  * @param locale The language of the reason.
  * @returns The draft, or a reason: the actor is not a registered admin, `PREVIEW_LOGIN_KEY` is unset, the repo
  *   cannot be told or read, the path is not on the preview, the selectors are not one to
- *   {@link MAX_LOGIN_FIELDS} distinct non-empty ones, or `submit` is empty.
+ *   {@link MAX_LOGIN_FIELDS} distinct non-empty ones, `submit` is empty, or `host` is not a host.
  */
 export async function prepareLogin(
 	deps: PreviewLoginDeps,
@@ -41,6 +43,7 @@ export async function prepareLogin(
 		loginPath: string;
 		selectors: readonly string[];
 		submit: string;
+		host: string;
 	},
 	locale: Locale,
 ): Promise<Outcome<{ draft: PreviewLoginDraft }>> {
@@ -77,7 +80,11 @@ export async function prepareLogin(
 	if (submit === "") {
 		return invalidInput(words.noSubmit);
 	}
-	const draft = { repo, loginPath, submit, selectors };
+	const host = parseLoginHost(input.host);
+	if (host === null) {
+		return invalidInput(words.invalidHost(input.host));
+	}
+	const draft = { repo, loginPath, submit, selectors, host };
 	const id = await deps.store.createDraft(draft);
 	return { ok: true, draft: { id, ...draft } };
 }
@@ -134,6 +141,7 @@ export async function submitLogin(
 		{
 			loginPath: draft.loginPath,
 			submit: draft.submit,
+			host: draft.host,
 			fields: Object.fromEntries(
 				draft.selectors.map((selector, index) => [
 					selector,
