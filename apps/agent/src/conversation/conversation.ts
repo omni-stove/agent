@@ -1,7 +1,8 @@
 import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
-import type { BookingDeskDeps } from "../bookings/desk";
+import { bookingUpdatePosts } from "../bookings/card";
+import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import type { CalendarChangeDesk } from "../calendar-changes/desk";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
@@ -385,6 +386,9 @@ function threadReaderFor(
 const MAX_ROUNDS = 4;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
+// What a turn asks for once, after a tool call was cut off at MAX_TOKENS. Not the first limit, as every round's
+// output costs up to it in time, and within what every conversation model can write in one response.
+const RAISED_MAX_TOKENS = 32000;
 
 /** One turn of the thread: consecutive posts by one user, answered together. */
 export interface ConversationTurn {
@@ -396,6 +400,8 @@ export interface ConversationTurn {
 	channel: ChatChannel;
 	/** The author of the posts. */
 	user: ChatUser;
+	/** The name the author goes by on the platform, from their newest post; absent when the platform gave none. */
+	userName?: string;
 	/** The posts' text, oldest first, with the mention of the agent removed. */
 	posts: readonly string[];
 	/**
@@ -730,8 +736,10 @@ export class Conversation {
 	 * Answers one turn. Post `text` to the thread when it is not `null` and then `posts`, and show `ephemeral` to
 	 * the author of the posts alone when it is not `null`.
 	 *
-	 * A refusal by the model, a failure of the Messages API, and a model that does not stop calling tools are
-	 * all turned into a fixed reply rather than thrown, so the thread always hears back.
+	 * A refusal by the model, a failure of the Messages API, a model that does not stop calling tools, and a tool
+	 * call too long to finish even at the raised output limit are all turned into a fixed reply, after what the
+	 * tools that ran did, rather than thrown, so the thread always hears back. A reply cut off at the output limit
+	 * is posted with a note that it was cut off.
 	 *
 	 * @throws If the registration or the thread's state cannot be read (D1 or SQLite failing).
 	 */
@@ -1125,6 +1133,15 @@ export class Conversation {
 				registry.register(unavailableTool(name, reason));
 			}
 		}
+		// Matched before they are listed, so that the model is not shown a booking errand finished long ago as still
+		// being confirmed.
+		const reconciled: (BookingRecord & { restored?: true })[] =
+			bookingDeps !== undefined
+				? await new BookingDesk({
+						...bookingDeps,
+						locale: () => locale,
+					}).reconcileAll()
+				: [];
 		const bookings: BookingRecord[] =
 			bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
@@ -1150,6 +1167,7 @@ export class Conversation {
 			env: deps.env,
 			threadId: turn.threadId,
 			user: turn.user,
+			...(turn.userName === undefined ? {} : { userName: turn.userName }),
 			files: turn.files ?? [],
 			locale,
 		};
@@ -1204,7 +1222,9 @@ export class Conversation {
 		>();
 		const answered = new WeakSet<ToolCallRecord>();
 		const ephemerals: string[] = [];
-		const threadPosts: ThreadPost[] = [];
+		const threadPosts: ThreadPost[] = reconciled.flatMap((booking) =>
+			bookingUpdatePosts(booking, locale),
+		);
 		const done = (text: string | null): ConversationReply => ({
 			text,
 			ephemeral: ephemerals.length === 0 ? null : ephemerals.join("\n\n"),
@@ -1213,12 +1233,13 @@ export class Conversation {
 			usage: [...usage.values()],
 		});
 		let model = registry.defaultModel;
+		let maxTokens = MAX_TOKENS;
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			let response: Anthropic.Messages.Message;
 			try {
 				response = await deps.messages.create({
 					model,
-					max_tokens: MAX_TOKENS,
+					max_tokens: maxTokens,
 					// The tools and the system prompt are the same for every turn in the same thread state, and
 					// each round of a turn resends the whole turn so far, so both are cached.
 					system: [
@@ -1268,12 +1289,39 @@ export class Conversation {
 			addUsage(usage, response);
 			blockResults.clear();
 			if (response.stop_reason === "refusal") {
-				return done(words.refused);
+				return done(replyAfterTools(words.refused, toolCalls, words));
 			}
 			const uses = response.content.filter(
 				(block): block is Anthropic.Messages.ToolUseBlock =>
 					block.type === "tool_use",
 			);
+			if (response.stop_reason === "max_tokens") {
+				// A tool call cut off has an incomplete input, which must not run.
+				if (uses.length > 0) {
+					if (maxTokens < RAISED_MAX_TOKENS) {
+						console.warn(
+							`a tool call hit ${maxTokens} output tokens; asking again with ${RAISED_MAX_TOKENS}`,
+						);
+						maxTokens = RAISED_MAX_TOKENS;
+						round--;
+						continue;
+					}
+					console.warn(`a tool call hit ${maxTokens} output tokens again`);
+					return done(
+						replyAfterTools(words.tooLong, toolCalls, words, {
+							finished: false,
+						}),
+					);
+				}
+				const text = replyText(response);
+				return done(
+					turnText(
+						text === null ? words.cutOff : `${text}\n\n${words.cutOff}`,
+						toolCalls,
+						answered,
+					),
+				);
+			}
 			if (response.stop_reason !== "tool_use" || uses.length === 0) {
 				return done(turnText(replyText(response), toolCalls, answered));
 			}
@@ -1282,10 +1330,14 @@ export class Conversation {
 			// another to a later response; posts and replies still follow the response's order.
 			const runs = uses.map((use) => {
 				// The model sometimes calls a tool again to check what it just did; running it twice would file,
-				// post or write twice, so a repeat gets the first call's result instead.
+				// post or write twice, so a repeat gets the first call's result instead. A tool that only reads runs
+				// again, as the first result may be from before a write in between.
 				const key = `${use.name}\n${JSON.stringify(use.input)}`;
 				const earlier = earlierCalls.get(key);
-				if (earlier !== undefined) {
+				if (
+					earlier !== undefined &&
+					registry.get(use.name)?.readOnly !== true
+				) {
 					return { use, earlier };
 				}
 				const ran = callTool(registry, use, context, words);
@@ -1536,11 +1588,16 @@ function splitOutput(output: unknown): {
  * replies, in the order the calls ran, since the model was told it was posted.
  * A repeated call (`repeated`) did not run, so it adds nothing. Returns `fallback` when no tool succeeded, partly
  * failed or failed with a posted reason, and puts it after the replies when none fully succeeded.
+ *
+ * @param options `finished: false` when the turn did not do all it was asked (a tool call cut off for its
+ *   length), so that the note says which tools ran without telling the thread there is nothing to ask again, and
+ *   `fallback` follows it even when some succeeded.
  */
 function replyAfterTools(
 	fallback: string,
 	toolCalls: ToolCallRecord[],
 	words: ConversationWords,
+	options: { finished: boolean } = { finished: true },
 ): string {
 	const calls = toolCalls.filter((call) => call.repeated !== true);
 	const ran = calls.filter((call) => call.error === null);
@@ -1557,10 +1614,13 @@ function replyAfterTools(
 		return fallback;
 	}
 	const replies = uniquePosted(calls, (call) => failed.includes(call));
+	const names = done.map((call) => call.name);
 	const notes =
 		done.length === 0
 			? [fallback]
-			: [words.toolsDone(done.map((call) => call.name))];
+			: options.finished
+				? [words.toolsDone(names)]
+				: [words.toolsRan(names), fallback];
 	const failures = failed.map((call) =>
 		words.toolPartlyFailed(call.name, partialError(call) ?? ""),
 	);

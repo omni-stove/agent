@@ -9,6 +9,7 @@ import {
 } from "chat";
 import type { Locale } from "../i18n/locale";
 import { mention } from "../questions/card";
+import type { ThreadPost } from "../types";
 import { type BookingWords, bookingWords } from "./messages";
 import type { BookingRecord } from "./store";
 
@@ -80,8 +81,11 @@ export interface BookingPost {
 	booking: BookingRecord;
 }
 
-// The follow-up (mail and calendar) is recorded right after a booking is booked, and only then.
-function wasBooked(booking: BookingRecord): boolean {
+/**
+ * Whether `booking` has been booked on the site at some point, also when it is being cancelled or was cancelled
+ * since: the follow-up (mail and calendar) is recorded right after a booking is booked, and only then.
+ */
+export function wasBooked(booking: BookingRecord): boolean {
 	return booking.mail !== null || booking.confirmationNumber !== null;
 }
 
@@ -219,6 +223,24 @@ export function bookedReport(booking: BookingRecord, locale: Locale): string {
 		words.bookingNumber(booking.confirmationNumber),
 		...followUpLines(booking, words),
 	].join("\n");
+}
+
+/**
+ * Returns what to post when `booking` moved outside of a press: its card, which redraws the one the thread has, and
+ * the {@link bookedReport} when it is booked.
+ *
+ * @param locale The thread's language.
+ */
+export function bookingUpdatePosts(
+	booking: BookingRecord & { restored?: true },
+	locale: Locale,
+): ThreadPost[] {
+	return booking.status === "booked" && booking.restored !== true
+		? [
+				{ kind: "booking", booking },
+				{ kind: "markdown", text: bookedReport(booking, locale) },
+			]
+		: [{ kind: "booking", booking }];
 }
 
 function bookedLines(booking: BookingRecord, words: BookingWords): string[] {

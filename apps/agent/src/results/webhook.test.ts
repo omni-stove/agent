@@ -161,7 +161,9 @@ describe("POST /webhooks/results", () => {
 		const res = await send(worker);
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ status: "delivered" });
-		expect(received).toEqual([{ issue: link(4), envelope: worker }]);
+		expect(received).toEqual([
+			{ issue: link(4), envelope: { ...worker, run_attempt: 1 } },
+		]);
 		expect(runs()).toEqual([
 			{
 				issue_number: 4,
@@ -187,7 +189,9 @@ describe("POST /webhooks/results", () => {
 		const failed = { ...worker, job_result: "failure", result: null };
 		const res = await send(failed);
 		expect(await res.json()).toEqual({ status: "delivered" });
-		expect(received).toEqual([{ issue: link(4), envelope: failed }]);
+		expect(received).toEqual([
+			{ issue: link(4), envelope: { ...failed, run_attempt: 1 } },
+		]);
 	});
 
 	it("result も記録済みの run も無い issue-worker は無視する", async () => {
@@ -202,8 +206,8 @@ describe("POST /webhooks/results", () => {
 		const res = await send(ciGate);
 		expect(await res.json()).toEqual({ status: "delivered" });
 		expect(received).toEqual([
-			{ issue: link(4), envelope: ciGate },
-			{ issue: link(5), envelope: ciGate },
+			{ issue: link(4), envelope: { ...ciGate, run_attempt: 1 } },
+			{ issue: link(5), envelope: { ...ciGate, run_attempt: 1 } },
 		]);
 		expect(runs()).toEqual([]);
 	});
@@ -271,7 +275,9 @@ describe("POST /webhooks/results", () => {
 			await send(worker);
 			const res = await send(worker, { runAttempt: "2" });
 			expect(await res.json()).toEqual({ status: "delivered" });
-			expect(received).toHaveLength(2);
+			expect(received.map(({ envelope }) => envelope.run_attempt)).toEqual([
+				1, 2,
+			]);
 			expect(deliveries()).toMatchObject([
 				{ run_attempt: 1 },
 				{ run_attempt: 2 },
@@ -408,7 +414,9 @@ describe("POST /webhooks/results", () => {
 				{ repository: "omni-stove/agent" },
 			);
 			expect(await res.json()).toEqual({ status: "delivered" });
-			expect(received).toEqual([{ issue: link(4), envelope: worker }]);
+			expect(received).toEqual([
+				{ issue: link(4), envelope: { ...worker, run_attempt: 1 } },
+			]);
 			expect(deliveries()).toMatchObject([{ repo: "omni-stove/agent" }]);
 		});
 

@@ -17,7 +17,8 @@ export interface ToolSettingsView {
 	effective: readonly ToolGroup[];
 }
 
-const PLATFORM_NAMES: Record<Platform, string> = {
+/** How each platform is named to people, in every language. */
+export const PLATFORM_NAMES: Record<Platform, string> = {
 	slack: "Slack",
 	discord: "Discord",
 	teams: "Teams",

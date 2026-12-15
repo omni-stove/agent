@@ -122,14 +122,39 @@ function get(path: string, cookie?: string) {
 	);
 }
 
-/** Opens `user`'s link and returns the consent screen URL and the state cookie it set. */
-async function startFlow(user: ChatUser = alice, locale: Locale = "ja") {
+/** A browser pressing the button of the page before the consent screen, which posts `state`. */
+function press(state: string, headers: Record<string, string> = {}) {
+	return freeeOAuth({ fetch: fakeFetch, now }).request(
+		`${ORIGIN}/oauth/freee/start`,
+		{
+			method: "POST",
+			headers: {
+				"Content-Type": "application/x-www-form-urlencoded",
+				"Sec-Fetch-Site": "same-origin",
+				...headers,
+			},
+			body: new URLSearchParams({ state }).toString(),
+		},
+		env,
+	);
+}
+
+function stateOf(link: string | null): string {
+	return new URL(link ?? "").searchParams.get("state") ?? "";
+}
+
+/** Opens `user`'s link, presses its button, and returns the consent screen URL and the state cookie it set. */
+async function startFlow(
+	user: ChatUser & { name?: string } = alice,
+	locale: Locale = "ja",
+) {
 	const link = await freeeConnectUrl(env, ORIGIN, user, locale, clock);
 	if (link === null) {
 		throw new Error("freee is not configured");
 	}
-	const response = await get(link);
-	expect(response.status).toBe(302);
+	expect((await get(link)).status).toBe(200);
+	const response = await press(stateOf(link));
+	expect(response.status).toBe(303);
 	const location = new URL(response.headers.get("Location") ?? "");
 	const setCookie = response.headers.get("Set-Cookie") ?? "";
 	const cookie = /freee_oauth_state=([^;]+)/.exec(setCookie)?.[1] ?? "";
@@ -146,7 +171,10 @@ function callback(
 }
 
 /** Starts and finishes linking `user` from a thread in `locale`, returning the callback's response. */
-async function linkThroughFlow(user: ChatUser = alice, locale: Locale = "ja") {
+async function linkThroughFlow(
+	user: ChatUser & { name?: string } = alice,
+	locale: Locale = "ja",
+) {
 	const { location, cookie } = await startFlow(user, locale);
 	const state = location.searchParams.get("state") ?? "";
 	return callback(state, { code: "code-1" }, `freee_oauth_state=${cookie}`);
@@ -185,7 +213,58 @@ describe("FREEE_TOKEN_KEY", () => {
 	});
 });
 
-describe("GET /oauth/freee/start", () => {
+describe("/oauth/freee/start", () => {
+	it("開いただけでは freee へ送らず、連携先のチャットの利用者を出してボタンを待つ", async () => {
+		const link = await freeeConnectUrl(
+			env,
+			ORIGIN,
+			{ ...alice, name: "Alice" },
+			"ja",
+			START,
+		);
+
+		const response = await get(link ?? "");
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Location")).toBeNull();
+		expect(response.headers.get("Set-Cookie")).toBeNull();
+		expect(response.headers.get("Content-Security-Policy")).toBe(
+			"default-src 'none'; form-action 'self' https://accounts.secure.freee.co.jp",
+		);
+		const html = await response.text();
+		expect(html).toContain(
+			"SlackのAliceさんのアカウントに、これから選ぶ freee アカウントと事業所を連携します",
+		);
+		expect(html).toContain('<form method="post" action="/oauth/freee/start">');
+		expect(html).toContain(`value="${stateOf(link)}"`);
+	});
+
+	it("リンクは1度だけ使え、使ったリンクは開き直してもボタンを押し直しても断る", async () => {
+		const link = await freeeConnectUrl(env, ORIGIN, alice, "ja", START);
+		expect((await press(stateOf(link))).status).toBe(303);
+
+		const again = await press(stateOf(link));
+		expect(again.status).toBe(400);
+		expect(again.headers.get("Set-Cookie")).toBeNull();
+		expect(await again.text()).toContain("このリンクはもう使われました");
+		const reopened = await get(link ?? "");
+		expect(reopened.status).toBe(400);
+		expect(await reopened.text()).toContain(
+			"このリンクはもう使われました。スレッドでもう一度「freee と連携して」と頼んでください",
+		);
+	});
+
+	it("別のサイトから押されたボタンは 403 で、リンクを使わない", async () => {
+		const link = await freeeConnectUrl(env, ORIGIN, alice, "ja", START);
+		const crossSite = await press(stateOf(link), {
+			"Sec-Fetch-Site": "cross-site",
+		});
+		expect(crossSite.status).toBe(403);
+		expect(sqlite.prepare("SELECT used_at FROM connect_links").all()).toEqual([
+			{ used_at: null },
+		]);
+	});
+
 	it("事業所を選ばせる freee の同意画面へ送り、state を callback だけの cookie に入れる", async () => {
 		const { location, setCookie, cookie } = await startFlow();
 
@@ -233,11 +312,11 @@ describe("GET /oauth/freee/callback", () => {
 	it("code を交換し、freee のアカウント・選んだ事業所・暗号化した token を保存する", async () => {
 		tokenAnswer = () => tokens();
 
-		const response = await linkThroughFlow();
+		const response = await linkThroughFlow({ ...alice, name: "Alice" });
 
 		expect(response.status).toBe(200);
 		expect(await response.text()).toContain(
-			"freee の「株式会社テスト」と連携しました",
+			"SlackのAliceさんのアカウントに、freee アカウント alice@example.com の「株式会社テスト」を連携しました",
 		);
 		expect(Object.fromEntries(tokenRequests[0] ?? [])).toEqual({
 			grant_type: "authorization_code",
@@ -377,7 +456,7 @@ describe("GET /oauth/freee/callback", () => {
 		expect(html).toContain('<html lang="en">');
 		expect(html).toContain("<title>Linking freee</title>");
 		expect(html).toContain(
-			"<p>Your freee account is linked to &quot;株式会社テスト&quot;. Please go back to the thread.</p>",
+			"<p>Linked &quot;株式会社テスト&quot; of the freee account alice@example.com to U0ALICE's account on Slack. Please go back to the thread.</p>",
 		);
 
 		tokenAnswer = () => tokens({ company_id: undefined });
@@ -392,7 +471,7 @@ describe("GET /oauth/freee/callback", () => {
 		tokenAnswer = () => tokens({ company_id: "2002" });
 		const response = await linkThroughFlow(alice, "en");
 		expect(await response.text()).toContain(
-			"<p>Your freee account is linked to &quot;Company 2002&quot;. Please go back to the thread.</p>",
+			"<p>Linked &quot;Company 2002&quot; of the freee account alice@example.com to U0ALICE's account on Slack. Please go back to the thread.</p>",
 		);
 		expect(storedLinks()[0]).toMatchObject({
 			company_id: 2002,
@@ -667,7 +746,7 @@ describe("connect_freee", () => {
 		expect(output.reply).toBe("I sent the link to you only.");
 		const [sentence, url] = output.ephemeral.split("\n");
 		expect(sentence).toBe(
-			"To link your freee account, open this link within 10 minutes, choose the company you file expenses to, and allow access. The link is yours alone; do not share it with anyone.",
+			"To link your freee account, open this link within 10 minutes, choose the company you file expenses to, and allow access. The link is yours alone and works once; do not share it with anyone.",
 		);
 		const keys = await importFreeeKeys(TOKEN_KEY);
 		const state = new URL(url ?? "").searchParams.get("state") ?? "";

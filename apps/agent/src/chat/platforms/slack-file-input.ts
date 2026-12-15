@@ -1,6 +1,7 @@
 import { SlackAdapter, type SlackAdapterConfig } from "@chat-adapter/slack";
 import { ConsoleLogger } from "chat";
 import { MAX_REFERENCES } from "../../images/references";
+import { silenceBroadcasts } from "./slack-mentions";
 
 /** A Slack block as far as {@link withFileInputs} reads it. */
 interface ViewBlock {
@@ -48,7 +49,8 @@ type OpenOptions = Parameters<SlackAdapter["_client"]["views"]["open"]>[0];
 
 /**
  * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs. The modal opens without
- * them, and is then updated to have them.
+ * them, and is then updated to have them. The text of a message of text (a string, `markdown` or `raw`) notifies no
+ * channel or user group ({@link silenceBroadcasts}).
  */
 // The SDK's modals have no file input and their conversion to blocks is not exported, so the view is changed on its
 // way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the view it opens.
@@ -99,4 +101,31 @@ export class FileInputSlackAdapter extends SlackAdapter {
 			},
 		});
 	}
+
+	override postMessage(
+		threadId: string,
+		message: SlackMessage,
+	): ReturnType<SlackAdapter["postMessage"]> {
+		return super.postMessage(threadId, silenced(message));
+	}
+}
+
+type SlackMessage = Parameters<SlackAdapter["postMessage"]>[1];
+
+/** Returns `message` with {@link silenceBroadcasts} applied to its text, when it is a message of text. */
+function silenced(message: SlackMessage): SlackMessage {
+	if (typeof message === "string") {
+		return silenceBroadcasts(message);
+	}
+	const { markdown, raw } = message as { markdown?: unknown; raw?: unknown };
+	if (typeof markdown === "string") {
+		return {
+			...message,
+			markdown: silenceBroadcasts(markdown),
+		} as SlackMessage;
+	}
+	if (typeof raw === "string") {
+		return { ...message, raw: silenceBroadcasts(raw) } as SlackMessage;
+	}
+	return message;
 }

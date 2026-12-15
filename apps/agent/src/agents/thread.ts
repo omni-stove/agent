@@ -16,6 +16,8 @@ import type {
 } from "../images/store";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
+import { rescheduleLapsedNotices } from "../notices/notices";
+import { NoticeStore } from "../notices/store";
 import type { PlannerWebhook } from "../planner/types";
 import type { HandoverActionPayload } from "../progress/card";
 import type { HandoverOutcome } from "../progress/desk";
@@ -55,7 +57,8 @@ const NOTICE_CALLBACK = "sendNotice";
  *
  * It runs as a sub-agent of `IngressAgent`, named by the Chat SDK thread ID, and is reached only through it; it
  * has no binding of its own and must stay exported from the Worker entry. The schema is migrated on start,
- * before any method runs in the instance. Each method forwards to the same method of {@link ThreadSession};
+ * before any method runs in the instance, and the reminders users set that lost their schedule are scheduled
+ * again then (`rescheduleLapsedNotices`). Each method forwards to the same method of {@link ThreadSession};
  * they take and return plain data, since they cross an RPC boundary.
  *
  * Remembering a question or decision card schedules its reminders here (`this.schedule`, kept in the Agent's
@@ -67,9 +70,21 @@ const NOTICE_CALLBACK = "sendNotice";
 export class ThreadAgent extends Agent<Env> {
 	#session: ThreadSession | undefined;
 
-	onStart(): void {
+	async onStart(): Promise<void> {
 		const run = this.#sql();
 		this.ctx.storage.transactionSync(() => migrateThreadSchema(run));
+		// Over a store of its own rather than the session, which needs the Agent's name.
+		const rescheduled = await rescheduleLapsedNotices({
+			store: new NoticeStore(run),
+			scheduleNotice: (at, payload) => this.#scheduleNotice(at, payload),
+			hasSchedule: async (scheduleId) =>
+				(await this.getSchedule(scheduleId)) !== undefined,
+		});
+		if (rescheduled.length > 0) {
+			console.warn(
+				`reminders ${rescheduled.join(", ")} had lost their schedule; scheduled again`,
+			);
+		}
 	}
 
 	/** See {@link ThreadSession.locale}. */
@@ -231,8 +246,8 @@ export class ThreadAgent extends Agent<Env> {
 	/**
 	 * A reminder's scheduled callback: posts the reminder about `target` to the thread if it is still due, or
 	 * schedules it again for when the requester is back from an absence their calendar shows (see
-	 * {@link ThreadSession.remind}). A failed post throws, so that the schedule retries it; it is counted only
-	 * once posted.
+	 * {@link ThreadSession.remind}). A failed post schedules it again minutes to an hour later, since the
+	 * schedule's own retries end within seconds; it is counted only once posted.
 	 */
 	async sendReminder(target: ReminderTarget): Promise<void> {
 		const outcome = await this.#threadSession().remind(
@@ -242,7 +257,11 @@ export class ThreadAgent extends Agent<Env> {
 				await ingress.postToThread(this.name, markdown);
 			},
 		);
-		if (outcome.kind === "skipped") {
+		if (outcome.kind === "retrying") {
+			console.info(
+				`reminder about ${JSON.stringify(target)} in ${this.name}: posting failed, retrying at ${new Date(outcome.until).toISOString()}`,
+			);
+		} else if (outcome.kind === "skipped") {
 			console.info(
 				`reminder about ${JSON.stringify(target)} in ${this.name}: skipped (${outcome.reason})`,
 			);
@@ -255,8 +274,8 @@ export class ThreadAgent extends Agent<Env> {
 
 	/**
 	 * A notice's scheduled callback (see `ThreadSessionDeps.scheduleNotice`): hands `payload` to
-	 * {@link ThreadSession.receiveNotice}, which posts through the ingress Agent to the thread or to a channel. A
-	 * failed post throws, so that the schedule retries it.
+	 * {@link ThreadSession.receiveNotice}, which posts through the ingress Agent to the thread or to a channel. What
+	 * the notice's handler throws is thrown, so that the schedule retries it.
 	 */
 	async sendNotice(payload: NoticePayload): Promise<void> {
 		const ingress = () => getAgentByName(this.env.INGRESS, INGRESS_NAME);
@@ -266,6 +285,9 @@ export class ThreadAgent extends Agent<Env> {
 			},
 			channel: async (channel, markdown) => {
 				await (await ingress()).postToChannel(channel, markdown);
+			},
+			posts: async (posts) => {
+				await (await ingress()).publishToThread(this.name, posts);
 			},
 		});
 	}
@@ -277,6 +299,10 @@ export class ThreadAgent extends Agent<Env> {
 		for (const reminder of planReminders(card, Date.now())) {
 			await this.schedule(reminder.at, REMINDER_CALLBACK, reminder.target);
 		}
+	}
+
+	async #scheduleNotice(at: Date, payload: NoticePayload): Promise<string> {
+		return (await this.schedule(at, NOTICE_CALLBACK, payload)).id;
 	}
 
 	#sql(): SqlRun {
@@ -293,8 +319,7 @@ export class ThreadAgent extends Agent<Env> {
 			schedule: async (at, target) => {
 				await this.schedule(at, REMINDER_CALLBACK, target);
 			},
-			scheduleNotice: async (at, payload) =>
-				(await this.schedule(at, NOTICE_CALLBACK, payload)).id,
+			scheduleNotice: (at, payload) => this.#scheduleNotice(at, payload),
 			cancelNotice: (scheduleId) => this.cancelSchedule(scheduleId),
 		});
 		return this.#session;

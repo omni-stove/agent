@@ -560,6 +560,28 @@ describe("prepare_booking", () => {
 		},
 	);
 
+	it("姓と名が空白で分かれていなければ準備せず、姓と名を分けて聞くようモデルに返す", async () => {
+		const env = setup();
+
+		await expect(
+			refusal(
+				tool(env).prepare.run({ ...input, name: "山田太郎" }, env.context()),
+			),
+		).resolves.toEqual({
+			message: expect.stringContaining("姓と名を空白で分けて"),
+			expected: true,
+			final: false,
+		});
+		expect(env.errand.prepareBooking).not.toHaveBeenCalled();
+		expect(env.store.find("bk-1")).toBeNull();
+
+		await tool(env).prepare.run(
+			{ ...input, name: "山田　太郎" },
+			env.context(),
+		);
+		expect(env.errand.prepareBooking).toHaveBeenCalledOnce();
+	});
+
 	it("枠が埋まっていたら errand の予約を取りやめ、空いている枠を返す", async () => {
 		const env = setup();
 		env.errand.prepareBooking.mockResolvedValueOnce({

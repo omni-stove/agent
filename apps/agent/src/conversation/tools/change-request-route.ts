@@ -7,6 +7,7 @@ import type {
 	GitHubOperations,
 	IssueThreadLookup,
 	RepoName,
+	RequestRecord,
 } from "../../types";
 import { ToolError } from "../errors";
 import { checkReplan } from "../request-actions/replan";
@@ -16,7 +17,7 @@ import { issueName, MANUAL_LABEL } from "./request-tree";
 
 /** What {@link routeChangeRequest} reads to tell which step a change goes to. It writes nothing. */
 export interface ChangeRequestRouteDeps {
-	/** The thread's SQLite, whose latest request is "this thread's request". */
+	/** The thread's SQLite, whose latest request is "this thread's request" when the target names none. */
 	store: ThreadStore;
 	github: GitHubOperations;
 	/** Finds the request an issue belongs to (D1's `issue_links`), which tells whether the agent filed it. */
@@ -49,9 +50,13 @@ export interface TargetCandidate {
  * - `answer_decision`: the PR waits for a `stuck-pr` decision; the change is its answer (`DecisionDesk.answer`).
  * - `fix_pull`: `fix-request.yml` changes the open PR (`fixPullRequest`), refused there when the PR is
  *   not of `channelRepo`.
- * - `plan_again`: the thread's request is planned again (`replan`).
- * - `amend`: the correction is appended to the body of an issue the worker has not started on (`amendIssue`).
- * - `retry`: the worker runs again on the issue (`retry`).
+ * - `plan_again`: the thread's request whose parent issue is `parent` is planned again (`replan`).
+ * - `amend`: the correction is appended to the body of an issue the worker has not started on (`amendIssue`),
+ *   refused there when the issue is not of the channel's repo.
+ * - `retry`: the worker runs again on the issue of the thread's request whose parent issue is `parent`
+ *   (`retry`).
+ *
+ * `parent` is `undefined` for the step's default request: the thread's latest one.
  * - `ask_target`: the thread's request has several child issues the worker works on; ask which one is meant.
  * - `refused`: nothing can be done; `reason` is for the user, in the thread's language. `final` is `false` only
  *   when the target as written could not be read, which the model can fix by writing it again.
@@ -59,9 +64,9 @@ export interface TargetCandidate {
 export type ChangeRequestRoute =
 	| { kind: "answer_decision"; decision: DecisionRecord }
 	| { kind: "fix_pull"; pull: ChangeTarget; channelRepo: RepoName }
-	| { kind: "plan_again" }
+	| { kind: "plan_again"; parent?: number }
 	| { kind: "amend"; issue: ChangeTarget }
-	| { kind: "retry"; issue: ChangeTarget }
+	| { kind: "retry"; issue: ChangeTarget; parent?: number }
 	| { kind: "ask_target"; candidates: TargetCandidate[] }
 	| { kind: "refused"; reason: string; final: boolean };
 
@@ -74,9 +79,9 @@ export type ChangeRequestRoute =
  * - An open PR (the one named, or one that will close the child issue named) goes to its open `stuck-pr`
  *   decision when there is one, else to `fix_pull`; any PR of the channel's repo, also one the agent did
  *   not open.
- * - The parent issue of the thread's latest request, or `null`: a request not filed yet, or filed with only
- *   manual children, is planned again; filed with one child the worker works on, that child is taken as named;
- *   with several, `ask_target`. A parent of another request is refused.
+ * - The parent issue of one of the thread's requests, or `null` for its latest request: a request not filed yet,
+ *   or filed with only manual children, is planned again; filed with one child the worker works on, that child is
+ *   taken as named; with several, `ask_target`. A parent of another thread's request is refused.
  * - A child or manual issue without a worker label (waiting for its "blocked by", or the user's) is amended; one
  *   with a worker label is retried.
  * - An issue the agent did not file, and a closed one, is refused with the words of the step it would go to.
@@ -111,9 +116,11 @@ export async function routeChangeRequest(
 export interface ChangeRequestHandlers<Result> {
 	answerDecision(decision: DecisionRecord): Promise<Result>;
 	fixPullRequest(pull: ChangeTarget, channelRepo: RepoName): Promise<Result>;
-	planAgain(): Promise<Result>;
+	/** `parent` is the parent issue of the thread's request to plan again; `undefined` for the latest one. */
+	planAgain(parent: number | undefined): Promise<Result>;
 	amend(issue: ChangeTarget): Promise<Result>;
-	retry(issue: ChangeTarget): Promise<Result>;
+	/** `parent` is the parent issue of the thread's request `issue` belongs to; `undefined` for the latest one. */
+	retry(issue: ChangeTarget, parent: number | undefined): Promise<Result>;
 }
 
 /** What {@link changeRequest} came to: the step's result, or the candidates to ask the user about. */
@@ -144,11 +151,11 @@ export async function changeRequest<Result>(
 		case "fix_pull":
 			return done(await handlers.fixPullRequest(route.pull, route.channelRepo));
 		case "plan_again":
-			return done(await handlers.planAgain());
+			return done(await handlers.planAgain(route.parent));
 		case "amend":
 			return done(await handlers.amend(route.issue));
 		case "retry":
-			return done(await handlers.retry(route.issue));
+			return done(await handlers.retry(route.issue, route.parent));
 	}
 }
 
@@ -238,29 +245,30 @@ async function routeIssue(
 			number: link.issueNumber,
 		});
 	}
-	const request = deps.store.latestRequest();
-	if (
-		request === null ||
-		request.issueNumber !== link.issueNumber ||
-		!sameName(request.repo, link.repo)
-	) {
+	const request = deps.store.requestForIssueNumber(link.issueNumber);
+	if (request === null || !sameName(request.repo, link.repo)) {
 		return refused(words.amendParent(`${link.repo}#${link.issueNumber}`));
 	}
-	return routeThreadRequest(deps, locale);
+	return routeThreadRequest(deps, locale, request);
 }
 
+/** Routes a change to `named`, one of the thread's requests, or to the thread's latest request when omitted. */
 async function routeThreadRequest(
 	deps: ChangeRequestRouteDeps,
 	locale: Locale,
+	named?: RequestRecord,
 ): Promise<ChangeRequestRoute> {
-	const request = deps.store.latestRequest();
+	const request = named ?? deps.store.latestRequest();
+	const requestParent = named?.issueNumber ?? undefined;
 	if (
 		request === null ||
 		request.status !== "filed" ||
 		request.issueNumber === null
 	) {
-		const checked = await checkReplan(deps, locale);
-		return checked.ok ? { kind: "plan_again" } : refused(checked.reason);
+		const checked = await checkReplan(deps, locale, requestParent);
+		return checked.ok
+			? { kind: "plan_again", parent: requestParent }
+			: refused(checked.reason);
 	}
 	const ref = { repo: request.repo, issue: request.issueNumber };
 	const [parent, children] = await Promise.all([
@@ -273,24 +281,28 @@ async function routeThreadRequest(
 	if (children.length === 0) {
 		// A plan without children has the worker label put on the parent itself, which is then the issue worked on.
 		return workerLabel(parent.labels) === undefined
-			? { kind: "plan_again" }
-			: routeWorkIssue(deps, locale, {
-					repo: request.repo,
-					number: request.issueNumber,
-				});
+			? { kind: "plan_again", parent: requestParent }
+			: routeWorkIssue(
+					deps,
+					locale,
+					{ repo: request.repo, number: request.issueNumber },
+					requestParent,
+				);
 	}
 	const worked = children.filter(
 		(child) => !child.labels.some((label) => sameName(label, MANUAL_LABEL)),
 	);
 	const [only, ...others] = worked;
 	if (only === undefined) {
-		return { kind: "plan_again" };
+		return { kind: "plan_again", parent: requestParent };
 	}
 	if (others.length === 0) {
-		return routeWorkIssue(deps, locale, {
-			repo: only.repo,
-			number: only.number,
-		});
+		return routeWorkIssue(
+			deps,
+			locale,
+			{ repo: only.repo, number: only.number },
+			requestParent,
+		);
 	}
 	return {
 		kind: "ask_target",
@@ -308,6 +320,7 @@ async function routeWorkIssue(
 	deps: ChangeRequestRouteDeps,
 	locale: Locale,
 	issue: ChangeTarget,
+	parent?: number,
 ): Promise<ChangeRequestRoute> {
 	const words = requestWords(locale);
 	const ref = { repo: issue.repo, issue: issue.number };
@@ -333,12 +346,13 @@ async function routeWorkIssue(
 	}
 	return label === undefined
 		? { kind: "amend", issue }
-		: { kind: "retry", issue };
+		: { kind: "retry", issue, parent };
 }
 
 function workerLabel(labels: readonly string[]): string | undefined {
-	const modes: readonly string[] = WORKER_MODES;
-	return labels.find((label) => modes.includes(label));
+	return labels.find((label) =>
+		WORKER_MODES.some((mode) => sameName(mode, label)),
+	);
 }
 
 function refused(reason: string): ChangeRequestRoute {

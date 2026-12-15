@@ -231,6 +231,8 @@ export const bookingWords = dictionary({
 			`来店日時は 2026-12-24T19:30:00+09:00 のように、時差つきで指定してください: ${value}`,
 		startsAtPast: (text: string) => `来店日時 ${text} は過ぎています`,
 		phoneInvalid: (phone: string) => `電話番号として読めません: ${phone}`,
+		nameNotSplit: (name: string) =>
+			`予約サイトは姓と名を別々に求めるため、「${name}」のどこまでが姓かを聞いて、「山田 太郎」のように姓と名を空白で分けて指定してください`,
 		timeRangeReversed: (from: string, to: string) =>
 			`時間帯の始まり（${from}）が終わり（${to}）より後になっています`,
 		unsupportedSite: (host: string) =>
@@ -473,6 +475,8 @@ export const bookingWords = dictionary({
 		startsAtPast: (text: string) =>
 			`The time of the visit, ${text}, has already passed.`,
 		phoneInvalid: (phone: string) => `Not readable as a phone number: ${phone}`,
+		nameNotSplit: (name: string) =>
+			`The booking site asks for the family name and the given name separately. Ask which part of "${name}" is the family name, and give it with a space between them, like "山田 太郎".`,
 		timeRangeReversed: (from: string, to: string) =>
 			`The start of the time range (${from}) is after its end (${to}).`,
 		unsupportedSite: (host: string) =>

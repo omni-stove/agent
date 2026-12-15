@@ -85,6 +85,12 @@ export type NewCalendarEvent = CalendarEventSpan & {
 	 * such as a restaurant booking has no use for one.
 	 */
 	meet?: boolean;
+	/**
+	 * The id to create the event under, from {@link calendarEventIdFor}. With it, adding the same event again (after
+	 * a failure that may have happened once Google had stored it) answers the event already there rather than
+	 * adding a second one.
+	 */
+	id?: string;
 };
 
 /** An event added to a calendar. */
@@ -160,6 +166,12 @@ export type CalendarEventDetail = (
 	attendees: CalendarEventAttendee[];
 	/** The user's own answer to the invitation; `null` when they are not among the attendees. */
 	selfResponse: AttendeeResponseStatus | null;
+	/**
+	 * The event's version (Calendar's `etag`), which changes whenever the event does; pass it as `ifMatch` to
+	 * {@link GoogleCalendarEvents.updateEvent} or {@link GoogleCalendarEvents.deleteEvent} to act on this version
+	 * alone. Absent when Google answered none.
+	 */
+	etag?: string;
 };
 
 /** Raised when an event could not be read or written for a reason other than a missing link or scope. */
@@ -175,6 +187,17 @@ export class GoogleCalendarEventNotFoundError extends GoogleCalendarEventsError 
 	constructor(message: string, options?: ErrorOptions) {
 		super(message, options);
 		this.name = "GoogleCalendarEventNotFoundError";
+	}
+}
+
+/**
+ * Raised by {@link GoogleCalendarEvents.updateEvent} and {@link GoogleCalendarEvents.deleteEvent} when the event is
+ * no longer at the version given as `ifMatch`; nothing was written.
+ */
+export class GoogleCalendarEventChangedError extends GoogleCalendarEventsError {
+	constructor(message: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = "GoogleCalendarEventChangedError";
 	}
 }
 
@@ -279,7 +302,11 @@ export class GoogleCalendarEvents {
 		if (read === "gone") {
 			throw notFound(eventId);
 		}
-		return detailOf(read.event, "events.get");
+		const detail = detailOf(read.event, "events.get");
+		if (read.etag !== null) {
+			detail.etag = read.etag;
+		}
+		return detail;
 	}
 
 	/**
@@ -287,17 +314,18 @@ export class GoogleCalendarEvents {
 	 * or on the dates given for an all-day event. With {@link NewCalendarEvent.meet}, Google is also asked
 	 * (`conferenceDataVersion=1`) to attach a new Google Meet conference, whose link is returned as `meetUrl`.
 	 *
-	 * Not idempotent: calling it again after a failure that happened once Google had stored the event (e.g. the
-	 * connection dropped before the answer) adds a second event.
+	 * Idempotent only with {@link NewCalendarEvent.id}: when Google answers that an event of that id is already
+	 * there, it is read and returned as added. Without it, calling again after a failure that happened once Google
+	 * had stored the event (e.g. the connection dropped before the answer) adds a second event.
 	 *
 	 * @param calendarId The calendar's id; defaults to {@link PRIMARY_CALENDAR_ID}.
 	 * @returns The added event, or `null` when `user` has not linked a Google account, or the link lacks a scope
 	 *   that writes events (also when Google says so though the stored scopes include one).
 	 * @throws {RangeError} When the time is not a {@link CalendarEventSpan} (not finite times, not real dates, or
-	 *   the start not before the end), or `calendarId` is empty.
+	 *   the start not before the end), or `calendarId` or `event.id` is empty.
 	 * @throws {GoogleCalendarEventsError} When the link or its access token cannot be read, the Calendar API
 	 *   cannot be reached, refuses for another reason, or answers something that cannot be read; the original
-	 *   error, if any, is its `cause`.
+	 *   error, if any, is its `cause`. Also when `event.id` is taken by an event that was deleted since.
 	 */
 	async addEvent(
 		user: ChatUser,
@@ -309,6 +337,8 @@ export class GoogleCalendarEvents {
 			throw new RangeError("the event has no time");
 		}
 		const collection = calendarEventsUrl(calendarId);
+		const existing =
+			event.id === undefined ? null : eventUrl(calendarId, event.id);
 		const token = await this.#token(user, EVENTS_SCOPES);
 		if (token === null) {
 			return null;
@@ -317,6 +347,9 @@ export class GoogleCalendarEvents {
 			summary: event.title,
 			...timeBody(span, false),
 		};
+		if (event.id !== undefined) {
+			body.id = event.id;
+		}
 		if (event.location !== undefined) {
 			body.location = event.location;
 		}
@@ -345,11 +378,24 @@ export class GoogleCalendarEvents {
 			headers: { "Content-Type": "application/json; charset=UTF-8" },
 			body: JSON.stringify(body),
 		});
-		if (!response.ok) {
+		let inserted: IdentifiedEvent;
+		if (response.ok) {
+			inserted = await eventIn(response, "events.insert");
+		} else if (response.status === 409 && existing !== null) {
+			const read = await this.#read(existing, token);
+			if (read === null) {
+				return null;
+			}
+			if (read === "gone") {
+				throw new GoogleCalendarEventsError(
+					`the event id ${event.id} was taken by an event that is no longer in the calendar`,
+				);
+			}
+			inserted = read.event;
+		} else {
 			await this.#refuse(response, "events.insert");
 			return null;
 		}
-		const inserted = await eventIn(response, "events.insert");
 		const added: AddedCalendarEvent = { id: inserted.id };
 		if (inserted.htmlLink !== undefined) {
 			added.htmlLink = inserted.htmlLink;
@@ -366,11 +412,14 @@ export class GoogleCalendarEvents {
 	 * Google emails them the change (`sendUpdates=all`); otherwise nothing is sent.
 	 *
 	 * @param calendarId The calendar's id; defaults to {@link PRIMARY_CALENDAR_ID}.
+	 * @param options `ifMatch`: the event's {@link CalendarEventDetail.etag} as it was read; the change is made only
+	 *   while the event is still at that version.
 	 * @returns The event as changed, or `null` when `user` has not linked a Google account, or the link lacks a
 	 *   scope that writes events.
 	 * @throws {RangeError} When `patch` changes nothing or its time is not a whole {@link CalendarEventSpan}, or
 	 *   `eventId` or `calendarId` is empty.
 	 * @throws {GoogleCalendarEventNotFoundError} When the event is not in the calendar.
+	 * @throws {GoogleCalendarEventChangedError} When the event is no longer at the version `ifMatch`.
 	 * @throws {GoogleCalendarEventsError} As for {@link addEvent}, including when Google refuses the change
 	 *   because `user` does not organize the event.
 	 */
@@ -379,6 +428,7 @@ export class GoogleCalendarEvents {
 		eventId: string,
 		patch: CalendarEventPatch,
 		calendarId: string = PRIMARY_CALENDAR_ID,
+		options: { ifMatch?: string } = {},
 	): Promise<CalendarEventDetail | null> {
 		const url = eventUrl(calendarId, eventId);
 		const span = spanOf(patch);
@@ -407,18 +457,17 @@ export class GoogleCalendarEvents {
 		if (read === "gone") {
 			throw notFound(eventId);
 		}
+		const ifMatch = expectVersion(read, options.ifMatch, eventId);
 		const patched = await this.#patch(
 			url,
 			token,
 			body,
 			hasGuests(read.event),
 			eventId,
+			ifMatch,
 		);
 		if (patched === "conflict") {
-			// No If-Match was sent, so Google has no version to compare against.
-			throw new GoogleCalendarEventsError(
-				`Google Calendar API events.patch answered 412 for the event ${eventId}`,
-			);
+			throw changed(eventId);
 		}
 		return patched === null ? null : detailOf(patched, "events.patch");
 	}
@@ -429,15 +478,18 @@ export class GoogleCalendarEvents {
 	 * organizes it, the attendees learn it is cancelled. Otherwise nothing is sent.
 	 *
 	 * @param calendarId The calendar's id; defaults to {@link PRIMARY_CALENDAR_ID}.
+	 * @param options `ifMatch`: as for {@link updateEvent}.
 	 * @returns `true` when it was deleted, `false` when it was already gone (deleted before, or never there), and
 	 *   `null` when `user` has not linked a Google account, or the link lacks a scope that writes events.
 	 * @throws {RangeError} When `eventId` or `calendarId` is empty.
+	 * @throws {GoogleCalendarEventChangedError} When the event is no longer at the version `ifMatch`.
 	 * @throws {GoogleCalendarEventsError} As for {@link addEvent}.
 	 */
 	async deleteEvent(
 		user: ChatUser,
 		eventId: string,
 		calendarId: string = PRIMARY_CALENDAR_ID,
+		options: { ifMatch?: string } = {},
 	): Promise<boolean | null> {
 		const url = eventUrl(calendarId, eventId);
 		const token = await this.#token(user, EVENTS_SCOPES);
@@ -451,15 +503,20 @@ export class GoogleCalendarEvents {
 		if (read === "gone") {
 			return false;
 		}
+		const ifMatch = expectVersion(read, options.ifMatch, eventId);
 		url.searchParams.set("sendUpdates", hasGuests(read.event) ? "all" : "none");
 		const response = await this.#call(url, token, "events.delete", {
 			method: "DELETE",
+			headers: ifMatch,
 		});
 		if (response.ok) {
 			return true;
 		}
 		if (isGone(response)) {
 			return false;
+		}
+		if (response.status === 412) {
+			throw changed(eventId);
 		}
 		await this.#refuse(response, "events.delete");
 		return null;
@@ -714,6 +771,49 @@ function notFound(eventId: string): GoogleCalendarEventNotFoundError {
 	return new GoogleCalendarEventNotFoundError(
 		`the event ${eventId} is not in the calendar`,
 	);
+}
+
+function changed(eventId: string): GoogleCalendarEventChangedError {
+	return new GoogleCalendarEventChangedError(
+		`the event ${eventId} changed since the version it was to be written over`,
+	);
+}
+
+/**
+ * Returns the `If-Match` header that makes a write apply to the version `ifMatch` alone (none when it is
+ * `undefined`).
+ *
+ * @throws {GoogleCalendarEventChangedError} When `read` is already at another version, so that nothing is sent.
+ */
+function expectVersion(
+	read: { etag: string | null },
+	ifMatch: string | undefined,
+	eventId: string,
+): Record<string, string> {
+	if (ifMatch === undefined) {
+		return {};
+	}
+	if (read.etag !== null && read.etag !== ifMatch) {
+		throw changed(eventId);
+	}
+	return { "If-Match": ifMatch };
+}
+
+/**
+ * Returns the event id to pass as {@link NewCalendarEvent.id} for the event added on behalf of `key`, the same for
+ * the same `key`. `key` has to name one thing to add across every thread of the calendar's owner (a thread's row
+ * ids alone repeat in other threads), and change when a different event is to be added.
+ *
+ * @returns 64 lowercase hex digits, which are among the characters Calendar takes in an event id (`0-9a-v`).
+ */
+export async function calendarEventIdFor(key: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(key),
+	);
+	return [...new Uint8Array(digest)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
 }
 
 /** Whether Calendar answered that the event is not there: 410 for one deleted before, 404 for an unknown id. */

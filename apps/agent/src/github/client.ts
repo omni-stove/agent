@@ -828,10 +828,13 @@ export class GitHubClient implements GitHubOperations {
 	async readFile(input: {
 		repo: RepoName;
 		path: string;
+		ref?: string;
 	}): Promise<RepoFile | null> {
 		const repo = repoPath(input.repo);
 		const operation: Operation = (words) => words.readFile(input.path);
-		const path = `/repos/${repo}/contents/${this.#filePath(operation, "GET", input.repo, input.path)}`;
+		const query =
+			input.ref === undefined ? "" : `?ref=${encodeURIComponent(input.ref)}`;
+		const path = `/repos/${repo}/contents/${this.#filePath(operation, "GET", input.repo, input.path)}${query}`;
 		const response = await this.#send(input.repo, {
 			operation,
 			method: "GET",

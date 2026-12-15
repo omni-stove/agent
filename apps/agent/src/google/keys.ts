@@ -177,6 +177,11 @@ export interface OAuthState {
 	exp: number;
 	/** {@link DEFAULT_LOCALE} for a state signed before states carried it. */
 	locale: Locale;
+	/**
+	 * The ID of the link in `connect_links` the flow was started from (see `issueConnectLink`); absent from a state
+	 * signed before links had one.
+	 */
+	link?: string;
 }
 
 /** What {@link verifyState} found: the state, or why it is refused. */
@@ -188,18 +193,21 @@ export type VerifiedState =
  * Returns the OAuth `state` for `user`, valid for {@link STATE_LIFETIME_MS} from `now`, as `<payload>.<HMAC>`.
  *
  * @param locale The language of the thread the link goes to, carried to the callback's page.
+ * @param link The ID of the link in `connect_links` the state belongs to.
  */
 export async function signState(
 	keys: GoogleKeys,
 	user: ChatUser,
 	now: number,
 	locale: Locale,
+	link?: string,
 ): Promise<string> {
 	const state: OAuthState = {
 		platform: user.platform,
 		userId: user.userId,
 		exp: now + STATE_LIFETIME_MS,
 		locale,
+		...(link === undefined ? {} : { link }),
 	};
 	const payload = encodeBase64Url(
 		new TextEncoder().encode(JSON.stringify(state)),
@@ -259,7 +267,10 @@ function parseState(bytes: Uint8Array | null): OAuthState | null {
 	if (typeof value !== "object" || value === null) {
 		return null;
 	}
-	const { platform, userId, exp, locale } = value as Record<string, unknown>;
+	const { platform, userId, exp, locale, link } = value as Record<
+		string,
+		unknown
+	>;
 	const parsedPlatform =
 		typeof platform === "string" ? parsePlatform(platform) : null;
 	if (
@@ -267,7 +278,8 @@ function parseState(bytes: Uint8Array | null): OAuthState | null {
 		typeof userId !== "string" ||
 		userId === "" ||
 		typeof exp !== "number" ||
-		!Number.isFinite(exp)
+		!Number.isFinite(exp) ||
+		(link !== undefined && (typeof link !== "string" || link === ""))
 	) {
 		return null;
 	}
@@ -276,6 +288,7 @@ function parseState(bytes: Uint8Array | null): OAuthState | null {
 		userId,
 		exp,
 		locale: parseLocale(locale) ?? DEFAULT_LOCALE,
+		...(link === undefined ? {} : { link }),
 	};
 }
 

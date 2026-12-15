@@ -6,6 +6,7 @@ import type { ModalElement, ModalResponse, WebhookOptions } from "chat";
 import { MAX_REFERENCES } from "../../images/references";
 import type { ThreadFile } from "../../types";
 import { GATEWAY_TOKEN_HEADER } from "../discord-signature";
+import { type DiscordUpload, postDiscordText } from "./discord-post";
 
 const MESSAGE_COMPONENT = 3;
 const MODAL_SUBMIT = 5;
@@ -181,11 +182,15 @@ class ModalTimeoutError extends Error {
  * The Chat SDK's Discord adapter, whose buttons of some action IDs can open a modal (`event.openModal`), and which
  * passes submitted modals to `onModalSubmit`. An error a submit handler returns is shown to the submitter alone, as
  * Discord closes the modal in any case.
+ *
+ * A message of text (a string, `markdown` or `raw`) is posted by {@link postDiscordText}: split into messages Discord
+ * takes, with only users' mentions notifying. Cards go to the SDK's adapter.
  */
 // The SDK's adapter has no modals (https://github.com/vercel/chat/pull/1211), and answers a button before its handler
-// runs; Discord takes a modal only as that answer.
+// runs; Discord takes a modal only as that answer. It also cuts text at Discord's limit and lets any mention notify.
 export class ModalDiscordAdapter extends DiscordAdapter {
 	readonly #fields: { actions: readonly string[]; files: readonly string[] };
+	readonly #botToken: string;
 
 	/**
 	 * @param fields `actions` are the action IDs of the buttons that open modals, and `files` the IDs of the text inputs
@@ -197,6 +202,19 @@ export class ModalDiscordAdapter extends DiscordAdapter {
 	) {
 		super(config);
 		this.#fields = fields;
+		this.#botToken = typeof config.botToken === "string" ? config.botToken : "";
+	}
+
+	override async postMessage(
+		threadId: string,
+		message: Parameters<DiscordAdapter["postMessage"]>[1],
+	): ReturnType<DiscordAdapter["postMessage"]> {
+		const text = textOf(message);
+		if (text === null) {
+			return super.postMessage(threadId, message);
+		}
+		const files = (message as { files?: readonly DiscordUpload[] }).files ?? [];
+		return postDiscordText(this.#botToken, threadId, text, files);
 	}
 
 	override async handleWebhook(
@@ -379,6 +397,21 @@ export class ModalDiscordAdapter extends DiscordAdapter {
 			options,
 		);
 	}
+}
+
+/** Returns the text of `message` when it is a message of text alone (a string, `markdown` or `raw`), else `null`. */
+function textOf(message: unknown): string | null {
+	if (typeof message === "string") {
+		return message;
+	}
+	const { markdown, raw } = (message ?? {}) as {
+		markdown?: unknown;
+		raw?: unknown;
+	};
+	if (typeof markdown === "string") {
+		return markdown;
+	}
+	return typeof raw === "string" ? raw : null;
 }
 
 function parseInteraction(bytes: Uint8Array): Interaction | null {

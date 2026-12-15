@@ -889,7 +889,9 @@ describe("issue-worker の result と workflow_run.completed の順番", () => {
 				labeled: 1,
 			},
 		]);
-		expect(completedFirst.results).toEqual([[child, workerResult]]);
+		expect(completedFirst.results).toEqual([
+			[child, { ...workerResult, run_attempt: 1 }],
+		]);
 		expect(completedFirst).toEqual(resultFirst);
 	});
 

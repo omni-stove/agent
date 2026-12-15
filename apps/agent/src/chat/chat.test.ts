@@ -787,6 +787,86 @@ describe("ChatIngress", () => {
 		]);
 	});
 
+	it("投稿が失敗すれば1度やり直し、それでも出せなければログに残して残りの投稿を出す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const sent: unknown[] = [];
+		const remembered: string[] = [];
+		let replyTries = 0;
+		let markdownTries = 0;
+		const ingress = new ChatIngress({
+			threads: async () => ({
+				...idleThread,
+				converse: async () => ({
+					text: "準備しました",
+					ephemeral: null,
+					posts: [
+						{ kind: "markdown", text: "出せない投稿" },
+						{ kind: "questions", request, questions: [] },
+					],
+					toolCalls: [],
+					card: null,
+				}),
+				rememberCard: (_requestId, messageId) => {
+					remembered.push(messageId);
+				},
+			}),
+			poster: () => ({
+				postMessage: async (_to, message) => {
+					if ("markdown" in message) {
+						markdownTries += 1;
+						throw new Error("rate_limited");
+					}
+					sent.push(message);
+					return { id: "1700000100.000002" };
+				},
+				editMessage: async () => undefined,
+				openDM: async (userId) => `slack:D${userId}:`,
+			}),
+		});
+		const thread: ChatThread = {
+			id: threadId,
+			post: async (message) => {
+				replyTries += 1;
+				if (replyTries === 1) {
+					throw new Error("internal_error");
+				}
+				sent.push(message);
+			},
+			postEphemeral: async () => null,
+			subscribe: async () => undefined,
+			unsubscribe: async () => undefined,
+			adapter: { addReaction: async () => undefined },
+		};
+		await ingress.message(thread, post("U1", "予約して"));
+		expect(replyTries).toBe(2);
+		expect(markdownTries).toBe(2);
+		expect(sent).toHaveLength(2);
+		expect(sent[0]).toEqual({ markdown: "準備しました" });
+		expect(sent[1]).not.toHaveProperty("markdown");
+		expect(remembered).toEqual(["1700000100.000002"]);
+		expect(console.error).toHaveBeenCalled();
+	});
+
+	it("まとめて届いた投稿のうち、1人目への返事が出せなくても2人目には返す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup(async (turn) => reply(`${turn.user.userId} への返事`));
+		let failing = 2;
+		const original = t.thread.post;
+		t.thread.post = async (message) => {
+			if (message.markdown.startsWith("U1") && failing > 0) {
+				failing -= 1;
+				throw new Error("internal_error");
+			}
+			return original(message);
+		};
+		await t.ingress.message(t.thread, post("U2", "こちらも"), {
+			skipped: [post("U1", "お願い")],
+		});
+		expect(t.posted).toEqual(["U2 への返事"]);
+	});
+
 	describe("日程調整のカード", () => {
 		const start = Date.UTC(2026, 11, 10, 1, 0);
 		const proposal: MeetingProposal = {

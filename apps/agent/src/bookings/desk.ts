@@ -8,12 +8,13 @@ import type {
 	PrepareBookingResult,
 	Slot,
 } from "@agent/errand-contract";
-import type { LocaleSource } from "../i18n/locale";
+import { LOCALES, type LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
-import type { BookingActionPayload } from "./card";
+import { type BookingActionPayload, wasBooked } from "./card";
 import { type BookingWords, bookingWords } from "./messages";
 import {
+	BOOKING_CHECK_KIND,
 	BOOKING_REMINDER_KIND,
 	type BookingNoticeScheduler,
 	bookingReminderAt,
@@ -41,7 +42,16 @@ import type {
 export type BookingOutcome =
 	| { kind: "rejected"; reason: string }
 	| { kind: "closed"; booking: BookingRecord }
-	| { kind: "updated"; booking: BookingRecord; notice: string | null };
+	| {
+			kind: "updated";
+			booking: BookingRecord;
+			notice: string | null;
+			/** Set when a cancellation that stopped midway was undone: the booking is booked again, not newly booked. */
+			restored?: true;
+	  };
+
+/** A booking {@link BookingDesk.reconcile} changed; `restored` is set when it is booked again after an unfinished cancellation. */
+export type ReconciledBooking = BookingRecord & { restored?: true };
 
 /** The part of errand's RPC that {@link BookingDesk} calls. The Service Binding satisfies it. */
 export type BookingErrand = Pick<
@@ -177,6 +187,19 @@ export interface BookingDeskDeps {
 /** How long a booking is put on the calendar for; sites do not say when a table must be left. */
 export const BOOKING_EVENT_DURATION_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * How long a booking may stay `confirming` or `cancelling` before {@link BookingDesk.reconcile} asks errand where it
+ * stands, and how long after the claim the check is scheduled. The same as errand's watchdog
+ * (`CONFIRMING_WATCHDOG_MS`), after which errand itself takes a confirmation as lost.
+ */
+export const BOOKING_UNSETTLED_MS = 10 * 60 * 1000;
+
+// Matched against the stored reason, which is written in the thread's language, to find the confirmations lost
+// without a column of their own.
+const LOST_REASONS: readonly string[] = LOCALES.map(
+	(locale) => bookingWords(locale).confirmLost,
+);
+
 // The site sends its mail after the booking, but the Worker's clock and Gmail's may disagree by a little.
 const MAIL_CLOCK_SLACK_MS = 10 * 60 * 1000;
 
@@ -199,6 +222,10 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  *
  * It also hands errand the confirmation code the requester replied in the thread ({@link submitCode}) and
  * cancels a booking on the requester's word ({@link cancel}), claiming the booking the same way first.
+ *
+ * Each claim schedules a check for {@link BOOKING_UNSETTLED_MS} later, when the desk was given `scheduleNotice`; it,
+ * a press and a cancel first match a booking whose outcome on errand may have been lost to errand's state
+ * ({@link reconcile}).
  */
 export class BookingDesk {
 	readonly #store: BookingStore;
@@ -254,6 +281,10 @@ export class BookingDesk {
 				reason: words.onlyRequesterDecides(mention(booking.requestedBy)),
 			};
 		}
+		const reconciled = await this.#reconcile(booking.bookingId);
+		if (reconciled !== null) {
+			return reconciled;
+		}
 		const claimed = this.#store.claim(
 			booking.bookingId,
 			payload.kind === "confirm" ? "confirming" : "cancelling",
@@ -264,6 +295,7 @@ export class BookingDesk {
 				booking: this.#store.current(booking.bookingId) ?? booking,
 			};
 		}
+		await this.#scheduleCheck(claimed.bookingId);
 		return payload.kind === "confirm"
 			? this.#confirm(claimed)
 			: this.#abort(claimed);
@@ -298,6 +330,7 @@ export class BookingDesk {
 		if (claimed === null) {
 			return { kind: "closed", booking };
 		}
+		await this.#scheduleCheck(bookingId);
 		let result: CompleteBookingResult;
 		try {
 			result = await this.#errand.submitCode(bookingId, code, this.#locale());
@@ -332,10 +365,13 @@ export class BookingDesk {
 				reason: words.onlyRequesterCancels(mention(booking.requestedBy)),
 			};
 		}
-		const claimed = this.#store.claimCancel(bookingId);
+		await this.#reconcile(bookingId);
+		const target = this.#store.current(bookingId) ?? booking;
+		const claimed = this.#store.claimCancel(target.bookingId);
 		if (claimed === null) {
-			return { kind: "closed", booking };
+			return { kind: "closed", booking: target };
 		}
+		await this.#scheduleCheck(target.bookingId);
 		if (claimed.from !== "booked") {
 			return {
 				kind: "cancelled",
@@ -482,23 +518,7 @@ export class BookingDesk {
 				if (result.booking.status === "confirming") {
 					return updated(this.#store.current(id) ?? booking);
 				}
-				if (result.booking.status === "cancelled") {
-					return updated(this.#store.settle(id, { status: "cancelled" }));
-				}
-				// Booking carries no handoff reason, so a handed-off booking is settled as failed with errand's own reason.
-				if (
-					result.booking.status === "failed" ||
-					result.booking.status === "handed_off"
-				) {
-					return updated(
-						this.#store.settle(id, {
-							status: "failed",
-							reason: result.booking.reason ?? this.#words().notCompleted,
-							screenshotUrl: null,
-						}),
-					);
-				}
-				return this.#settleKnown(booking, result.booking);
+				return this.#follow(booking, result.booking);
 			case "handoff":
 				return updated(
 					this.#store.settle(id, {
@@ -517,6 +537,160 @@ export class BookingDesk {
 						screenshotUrl: await this.#screenshot(id, result.screenshot),
 					}),
 				);
+		}
+	}
+
+	/** Moves the `confirming` `booking` to `known`, errand's booking in a status other than `confirming`. */
+	async #follow(
+		booking: BookingRecord,
+		known: Booking,
+	): Promise<BookingOutcome> {
+		const id = booking.bookingId;
+		if (known.status === "cancelled") {
+			return updated(this.#store.settle(id, { status: "cancelled" }));
+		}
+		// Booking carries no handoff reason, so a handed-off booking is settled as failed with errand's own reason.
+		if (known.status === "failed" || known.status === "handed_off") {
+			return updated(
+				this.#store.settle(id, {
+					status: "failed",
+					reason: known.reason ?? this.#words().notCompleted,
+					screenshotUrl: null,
+				}),
+			);
+		}
+		return this.#settleKnown(booking, known);
+	}
+
+	/**
+	 * Matches booking `bookingId` (or the booking that took over its card) to where errand says it stands, when its
+	 * outcome may have been lost: it has been `confirming` or `cancelling` for {@link BOOKING_UNSETTLED_MS} or more
+	 * (the thread's Agent was evicted while errand worked), or it failed because errand's answer to a confirmation
+	 * was lost. A booking errand has booked is settled as booked with its booking number, and gets the reminder and
+	 * the follow-ups a press would have given it. Nothing is done while errand is still confirming it, or cannot be
+	 * reached. Called when the booking's check scheduled at its claim wakes up.
+	 *
+	 * @returns The booking that now holds the card, to redraw it with; `null` when nothing was changed.
+	 * @throws Only for a fault of the thread's storage.
+	 */
+	async reconcile(bookingId: string): Promise<ReconciledBooking | null> {
+		const outcome = await this.#reconcile(bookingId);
+		if (outcome?.kind !== "updated") {
+			return null;
+		}
+		return outcome.restored === true
+			? { ...outcome.booking, restored: true }
+			: outcome.booking;
+	}
+
+	/**
+	 * Does {@link reconcile} for every booking of the thread whose outcome may have been lost. Called before the
+	 * thread's bookings are listed.
+	 *
+	 * @returns The bookings that now hold the cards of those changed, to redraw them with.
+	 * @throws Only for a fault of the thread's storage.
+	 */
+	async reconcileAll(): Promise<ReconciledBooking[]> {
+		const changed: ReconciledBooking[] = [];
+		for (const booking of this.#store.unsettled(
+			BOOKING_UNSETTLED_MS,
+			LOST_REASONS,
+		)) {
+			const settled = await this.reconcile(booking.bookingId);
+			if (settled !== null) {
+				changed.push(settled);
+			}
+		}
+		return changed;
+	}
+
+	async #reconcile(bookingId: string): Promise<BookingOutcome | null> {
+		const current = this.#store.current(bookingId);
+		if (current === null) {
+			return null;
+		}
+		const [unsettled] = this.#store.unsettled(
+			BOOKING_UNSETTLED_MS,
+			LOST_REASONS,
+			current.bookingId,
+		);
+		if (unsettled === undefined) {
+			return null;
+		}
+		let known: Booking | null;
+		try {
+			known = await this.#errand.getBooking(unsettled.bookingId);
+		} catch (error) {
+			console.error(
+				`reading booking ${unsettled.bookingId} to reconcile it failed`,
+				error,
+			);
+			return null;
+		}
+		if (known?.status === "confirming") {
+			return null;
+		}
+		// Claimed only after errand answered, so that a booking errand is still working on stays as it was.
+		const claimed = this.#store.reclaim(unsettled);
+		if (claimed === null) {
+			return null;
+		}
+		if (claimed.status === "cancelling") {
+			return this.#reconcileCancel(claimed, known);
+		}
+		if (known === null) {
+			return updated(
+				this.#store.settle(claimed.bookingId, {
+					status: "failed",
+					reason: this.#words().notCompleted,
+					screenshotUrl: null,
+				}),
+			);
+		}
+		return this.#follow(claimed, known);
+	}
+
+	// errand has no cancelling status: a booked booking stays booked on errand until the site cancelled it, so a
+	// booking still booked there after this long is taken as not cancelled.
+	async #reconcileCancel(
+		booking: BookingRecord,
+		known: Booking | null,
+	): Promise<BookingOutcome> {
+		const id = booking.bookingId;
+		if (known?.status === "cancelled") {
+			const cancelled = this.#store.settle(id, { status: "cancelled" });
+			await this.#removeFromCalendar(cancelled);
+			return updated(cancelled);
+		}
+		if (wasBooked(booking)) {
+			return {
+				kind: "updated",
+				booking: this.#store.restoreBooked(id),
+				notice: null,
+				restored: true,
+			};
+		}
+		if (known?.status === "booked") {
+			return this.#booked(booking, known, null);
+		}
+		return updated(await this.#drop(booking));
+	}
+
+	// The check only helps a booking whose outcome was lost; failing to schedule it must not stop the press.
+	async #scheduleCheck(bookingId: string): Promise<void> {
+		if (this.#scheduleNotice === null) {
+			return;
+		}
+		try {
+			await this.#scheduleNotice(new Date(this.#now() + BOOKING_UNSETTLED_MS), {
+				kind: BOOKING_CHECK_KIND,
+				bookingId,
+			});
+		} catch (error) {
+			console.error(
+				`scheduling the check of booking ${bookingId} failed`,
+				error,
+			);
 		}
 	}
 

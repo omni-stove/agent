@@ -8,6 +8,7 @@ import {
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import type { ChatChannel } from "./channels/resolver";
 import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
+import type { ChannelPost } from "./chat/ingress";
 import { chatPlatform } from "./chat/platforms";
 import { missingSecrets } from "./chat/platforms/types";
 import { botTeamId, slackRequestTeam } from "./chat/slack-team";
@@ -75,9 +76,14 @@ export interface Ingress {
 	watchConflicts(repo: RepoName): Promise<void>;
 	/**
 	 * Posts `card` at the top level of `channel`, outside of any thread, and returns the thread ID of the replies to
-	 * it (`ChatIngress.postToChannel`); a proposal's card is posted through this.
+	 * it and its message ID (`ChatIngress.postCardToChannel`); a proposal's card is posted through this.
 	 */
-	postCardToChannel(channel: ChatChannel, card: CardElement): Promise<string>;
+	postCardToChannel(
+		channel: ChatChannel,
+		card: CardElement,
+	): Promise<ChannelPost>;
+	/** Deletes the post `messageId` that {@link postCardToChannel} made in `channel`. */
+	deleteFromChannel(channel: ChatChannel, messageId: string): Promise<void>;
 	/** Posts `card` in the thread `threadId`; a remade release demo's card is posted through this. */
 	postCardToThread(threadId: string, card: CardElement): Promise<void>;
 	/** Posts Markdown in the thread `threadId`. */
@@ -138,9 +144,9 @@ export interface AppDeps {
  *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
  * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
  *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
- * - `GET /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser linking
- *   their Google account from the link `connect_google` showed them alone.
- * - `GET /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
+ * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
+ *   linking their Google account from the link `connect_google` showed them alone.
+ * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
@@ -244,6 +250,9 @@ export function createApp(
 					async post(channel, card) {
 						return (await ingressFor(env)).postCardToChannel(channel, card);
 					},
+					async retract(channel, messageId) {
+						await (await ingressFor(env)).deleteFromChannel(channel, messageId);
+					},
 				},
 			}),
 			deps.proposalsStoresFor ?? d1ProposalsWebhookStores,
@@ -258,7 +267,9 @@ export function createApp(
 					gitHubClientFor(env, () => DEFAULT_LOCALE),
 				poster: {
 					async postCard(channel, card) {
-						return (await ingressFor(env)).postCardToChannel(channel, card);
+						return (
+							await (await ingressFor(env)).postCardToChannel(channel, card)
+						).threadId;
 					},
 					async postCardInThread(threadId, card) {
 						await (await ingressFor(env)).postCardToThread(threadId, card);

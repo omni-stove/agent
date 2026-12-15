@@ -526,7 +526,9 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {
@@ -712,6 +714,20 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 			cookie === undefined ? {} : { headers: { Cookie: cookie } },
 			env,
 		);
+	/** A browser posting `form` to `url` from a page of the Worker, as a button on it does. */
+	const submit = (url: string, form: Record<string, string>) =>
+		app.request(
+			url,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/x-www-form-urlencoded",
+					"Sec-Fetch-Site": "same-origin",
+				},
+				body: new URLSearchParams(form).toString(),
+			},
+			env,
+		);
 	/** The planner reading `url` from the planner API (the list or a download URL). */
 	const plannerApi = (url: string) =>
 		app.request(
@@ -728,6 +744,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		sqlite,
 		sources,
 		browse,
+		submit,
 		plannerApi,
 		slackRequest,
 		mention,
@@ -1528,8 +1545,12 @@ describe("Notion と Google の資料から起票まで", () => {
 		expect(JSON.stringify(inThread)).not.toContain(START_PATH);
 		expect(JSON.stringify(t.api.requests)).not.toContain(START_PATH);
 
-		const started = await t.browse(link);
-		expect(started.status).toBe(302);
+		const confirm = await t.browse(link);
+		expect(confirm.status).toBe(200);
+		const started = await t.submit(`${ORIGIN}${START_PATH}`, {
+			state: new URL(link).searchParams.get("state") ?? "",
+		});
+		expect(started.status).toBe(303);
 		const consent = new URL(started.headers.get("Location") ?? "");
 		const cookie = started.headers.get("Set-Cookie") ?? "";
 		const verifier = /google_oauth_verifier=([^;]+)/.exec(cookie)?.[1] ?? "";
@@ -2645,7 +2666,9 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 			notifyStalledPullRequest: async () => {},
 			watchConflicts: async () => {},
 			postCardToChannel: (channel, card) =>
-				ingress.postToChannel(channel, card),
+				ingress.postCardToChannel(channel, card),
+			deleteFromChannel: (channel, messageId) =>
+				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
 			watchRuns: async () => {},
