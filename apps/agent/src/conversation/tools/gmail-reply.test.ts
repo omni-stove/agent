@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ChatChannel } from "../../channels/resolver";
 import {
 	type FoundGmailMessage,
 	GmailDraftsError,
@@ -6,7 +7,6 @@ import {
 	type GmailReplyDraft,
 	type GoogleGmailDrafts,
 } from "../../google/gmail-drafts";
-import type { ChatChannel } from "../../channels/resolver";
 import type {
 	MailJob,
 	MailReplyStartOutcome,

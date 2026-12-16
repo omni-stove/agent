@@ -416,9 +416,7 @@ describe("GoogleGmailDrafts.threadToAnswer", () => {
 			get: () => ({ id: "18c0ffee", threadId: "t-1" }),
 		});
 
-		await expect(gmail.threadToAnswer(alice, "18c0ffee")).resolves.toBe(
-			"t-1",
-		);
+		await expect(gmail.threadToAnswer(alice, "18c0ffee")).resolves.toBe("t-1");
 		expect(calls).toHaveLength(1);
 		expect(calls[0]?.url.pathname).toBe(
 			`${new URL(GMAIL_MESSAGES_URL).pathname}/18c0ffee`,
@@ -433,9 +431,9 @@ describe("GoogleGmailDrafts.threadToAnswer", () => {
 			`openid email ${GMAIL_READONLY_SCOPE}`,
 		);
 
-		await expect(
-			gmail.threadToAnswer(alice, "18c0ffee"),
-		).rejects.toMatchObject({ kind: "composeScopeMissing" });
+		await expect(gmail.threadToAnswer(alice, "18c0ffee")).rejects.toMatchObject(
+			{ kind: "composeScopeMissing" },
+		);
 		expect(calls).toEqual([]);
 	});
 
@@ -444,15 +442,15 @@ describe("GoogleGmailDrafts.threadToAnswer", () => {
 			get: () => Response.json({ error: { code: 404 } }, { status: 404 }),
 		});
 
-		await expect(
-			gmail.threadToAnswer(alice, "deadbeef"),
-		).rejects.toMatchObject({ kind: "messageNotFound" });
+		await expect(gmail.threadToAnswer(alice, "deadbeef")).rejects.toMatchObject(
+			{ kind: "messageNotFound" },
+		);
 		await expect(
 			gmail.threadToAnswer(alice, "../drafts"),
 		).rejects.toMatchObject({ kind: "messageNotFound" });
-		await expect(gmail.threadToAnswer(bob, "18c0ffee")).rejects.toMatchObject(
-			{ kind: "notLinked" },
-		);
+		await expect(gmail.threadToAnswer(bob, "18c0ffee")).rejects.toMatchObject({
+			kind: "notLinked",
+		});
 		expect(calls).toHaveLength(1);
 	});
 });

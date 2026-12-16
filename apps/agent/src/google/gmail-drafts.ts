@@ -288,7 +288,9 @@ export class GoogleGmailDrafts {
 			);
 		}
 		const token = await this.#token(user);
-		const url = new URL(`${GMAIL_MESSAGES_URL}/${encodeURIComponent(messageId)}`);
+		const url = new URL(
+			`${GMAIL_MESSAGES_URL}/${encodeURIComponent(messageId)}`,
+		);
 		url.searchParams.set("format", "minimal");
 		const message = await this.#json<MessageResponse>(
 			url,
