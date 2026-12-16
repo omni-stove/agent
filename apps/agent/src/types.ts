@@ -137,7 +137,48 @@ export interface Env extends CloudflareBindings {
 	 * (`PreviewLoginStore`). Unset means no sign-in can be set or used; replacing it makes every one be set again.
 	 */
 	PREVIEW_LOGIN_KEY?: string;
+	/** API key of xAI. Unset means nothing is asked of xAI's models. */
+	XAI_API_KEY?: string;
+	/** The xAI model asked with `XAI_API_KEY`. Unset means the default of whatever asks it. */
+	XAI_MODEL?: string;
+	/**
+	 * The origin (`https://host`, without a path) of the Worker that serves the internal pages. Unset means no link
+	 * to an internal page is made.
+	 */
+	PAGES_ORIGIN?: string;
 }
+
+/**
+ * What started an {@link UnattendedRun}: `schedule`, a `prompt` reminder's time came; `api`, a request to the
+ * agent's API.
+ */
+export type UnattendedTrigger = "schedule" | "api";
+
+/** What an {@link UnattendedRun} is given. */
+export interface UnattendedRunInput {
+	/** Who asked for the run; it runs with what they may read. */
+	requestedBy: ChatUser;
+	/** The platform's channel ID the result is posted in. */
+	channelId: string;
+	/** The Chat SDK thread ID the result is posted to. */
+	threadId: string;
+	/** What to do, as the user wrote it. */
+	prompt: string;
+	/** What the previous run of the same prompt returned; `null` for the first run or when it had nothing to tell. */
+	previousResult: string | null;
+	trigger: UnattendedTrigger;
+}
+
+/**
+ * Runs a prompt with no one watching the thread, as a `prompt` reminder or an API request does: nothing can be
+ * asked back or confirmed on a card, so the run only reads and reports.
+ *
+ * @returns The text to post, or `null` when there is nothing to tell (for example, nothing changed since
+ *   `previousResult`), in which case nothing is posted.
+ */
+export type UnattendedRun = (
+	input: UnattendedRunInput,
+) => Promise<string | null>;
 
 /** How to sign in to one repo's preview deployment, as `PreviewLoginStore` keeps it. */
 export interface PreviewLogin {
