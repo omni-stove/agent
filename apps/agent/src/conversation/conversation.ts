@@ -1336,7 +1336,7 @@ export class Conversation {
 				const earlier = earlierCalls.get(key);
 				if (
 					earlier !== undefined &&
-					registry.get(use.name)?.readOnly !== true
+					!readsOnly(registry.get(use.name), use.input)
 				) {
 					return { use, earlier };
 				}
@@ -1478,6 +1478,30 @@ async function designDecisionsOf(
  * to the caller alone must not reach the model, which writes to the thread, and what the tool posts itself
  * (e.g. a card) is not the model's to repeat.
  */
+/**
+ * Returns whether a call of `tool` with `input` only reads, by the tool's `readOnly`, so that a repeat of it in
+ * the same turn runs again. Returns `false` for a tool that is not registered.
+ */
+function readsOnly(
+	tool: ConversationTool | undefined,
+	input: unknown,
+): boolean {
+	const readOnly = tool?.readOnly;
+	if (readOnly === undefined || readOnly === true) {
+		return readOnly === true;
+	}
+	try {
+		return readOnly(input) === true;
+	} catch (error) {
+		// Running a write again would file, post or write twice, so a call that cannot be judged is not run again.
+		console.warn(
+			`tool ${tool?.name} could not tell whether a call reads only`,
+			error,
+		);
+		return false;
+	}
+}
+
 async function callTool(
 	registry: ToolRegistry,
 	use: Anthropic.Messages.ToolUseBlock,

@@ -1648,6 +1648,21 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 *
 	 * Omit it on any other tool: its repeat gets the turn's first result without running, so that it does not
 	 * file, post or write twice.
+	 *
+	 * A function decides it per call from the call's input (as the model sent it, not checked against
+	 * `inputSchema`) and returns `true` when that call only reads. A tool that takes its operation as an argument
+	 * uses it so that only its reading operations (e.g. `calendar`'s `list`) run again; a thrown error counts as
+	 * `false`.
 	 */
-	readOnly?: true;
+	readOnly?: true | ReadOnlyCheck<Input>;
 }
+
+/**
+ * Tells whether a call of a {@link ConversationTool} with `input` only reads (see `ConversationTool.readOnly`).
+ *
+ * Declared as a method so that a tool with a narrower `Input` can still be registered as a `ConversationTool`,
+ * as `run` can.
+ */
+export type ReadOnlyCheck<Input> = {
+	check(input: Input): boolean;
+}["check"];

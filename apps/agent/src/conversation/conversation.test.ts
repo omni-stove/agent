@@ -677,6 +677,89 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		]);
 	});
 
+	const operationTool = (
+		readOnly: ConversationTool["readOnly"],
+	): ConversationTool & { runs: () => number } => {
+		let calls = 0;
+		return {
+			name: "user_registration",
+			description: "操作を引数で受け、呼ばれた回数を返す fake",
+			inputSchema: { type: "object", properties: {} },
+			readOnly,
+			async run() {
+				calls++;
+				return { count: calls };
+			},
+			runs: () => calls,
+		};
+	};
+	const readsOnList = (input: unknown): boolean =>
+		(input as { operation?: unknown }).operation === "list";
+
+	it("関数の readOnly が true を返す入力は、同じターンに同じ入力で呼び直しても実行し直す", async () => {
+		const { api, conversation, turn } = setup();
+		const tool = operationTool(readsOnList);
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("user_registration", { operation: "list" }),
+			toolUse("user_registration", { operation: "list" }, "toolu_2"),
+			text("一覧です"),
+		);
+		const reply = await conversation().reply(turn(["一覧を見せて"]));
+
+		expect(tool.runs()).toBe(2);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			undefined,
+		]);
+		expect(toolResult(api.requests[2])?.content).toBe(
+			JSON.stringify({ count: 2 }),
+		);
+	});
+
+	it("関数の readOnly が false を返す入力は、同じ入力の呼び直しを実行せず前の結果を返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const tool = operationTool(readsOnList);
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("user_registration", { operation: "add" }),
+			toolUse("user_registration", { operation: "add" }, "toolu_2"),
+			text("足しました"),
+		);
+		const reply = await conversation().reply(turn(["足して"]));
+
+		expect(tool.runs()).toBe(1);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			true,
+		]);
+		expect(toolResult(api.requests[2])?.content).toBe(
+			JSON.stringify({ count: 1 }),
+		);
+	});
+
+	it("関数の readOnly が投げた入力は、読むだけと見なさず前の結果を返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const tool = operationTool(() => {
+			throw new Error("判定できない");
+		});
+		fakeTool.registerUser = tool;
+		api.respond(
+			toolUse("user_registration", { operation: "list" }),
+			toolUse("user_registration", { operation: "list" }, "toolu_2"),
+			text("一覧です"),
+		);
+		const reply = await conversation().reply(turn(["一覧を見せて"]));
+
+		expect(tool.runs()).toBe(1);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			true,
+		]);
+	});
+
 	it("返答の生成が失敗したとき、呼び直しの分の reply は重ねない", async () => {
 		const { api, conversation, turn } = setup();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
