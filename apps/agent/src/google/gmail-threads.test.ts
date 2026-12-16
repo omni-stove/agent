@@ -291,7 +291,6 @@ describe("GoogleMailReplies.readThread", () => {
 		expect(ids.at(-1)).toBe("m12");
 		expect(thread.omitted).toBeGreaterThan(0);
 		expect(thread.omitted + thread.messages.length).toBe(12);
-		// The kept ones after the first are the newest, in order.
 		expect(ids.slice(1)).toEqual(
 			Array.from(
 				{ length: ids.length - 1 },
