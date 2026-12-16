@@ -550,6 +550,47 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		"ALTER TABLE image_requests ADD COLUMN prompt TEXT CHECK (prompt <> '')",
 		"ALTER TABLE image_requests ADD COLUMN draft TEXT CHECK (draft IS NULL OR json_valid(draft))",
 	],
+	[
+		// The column is swapped as `decisions.origin` was: no index, trigger or table CHECK reads `content`.
+		"ALTER TABLE notices ADD COLUMN content_next TEXT NOT NULL DEFAULT 'text' CHECK (content_next IN ('text', 'agenda', 'prompt'))",
+		"UPDATE notices SET content_next = content",
+		"ALTER TABLE notices DROP COLUMN content",
+		"ALTER TABLE notices RENAME COLUMN content_next TO content",
+		// `agenda` skips holidays by itself, so the rows already there keep sending as they did with 0.
+		"ALTER TABLE notices ADD COLUMN skip_holidays INTEGER NOT NULL DEFAULT 0 CHECK (skip_holidays IN (0, 1))",
+		"ALTER TABLE notices ADD COLUMN last_result TEXT CHECK (last_result IS NULL OR last_result <> '')",
+		"ALTER TABLE notices ADD COLUMN last_run_at INTEGER",
+		// A result whose post failed is kept apart from `last_result`, so that the next run compares with what it
+		// found rather than with what reached the thread, and the post is retried without running the prompt again.
+		"ALTER TABLE notices ADD COLUMN unposted_results TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(unposted_results) AND json_type(unposted_results) = 'array')",
+		`CREATE TABLE research_requests (
+			id INTEGER PRIMARY KEY,
+			requested_by_platform TEXT NOT NULL CHECK (requested_by_platform <> ''),
+			requested_by_user_id TEXT NOT NULL CHECK (requested_by_user_id <> ''),
+			topic TEXT NOT NULL CHECK (topic <> ''),
+			status TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'cancelled')),
+			card_message_id TEXT CHECK (card_message_id IS NULL OR card_message_id <> ''),
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			finished_at INTEGER,
+			CHECK ((status = 'running') = (finished_at IS NULL))
+		)`,
+		// Each question is answered on its own, so a question that failed or is still running does not hold back the
+		// answers already found when the request is told.
+		`CREATE TABLE research_questions (
+			request_id INTEGER NOT NULL REFERENCES research_requests (id) ON DELETE CASCADE,
+			position INTEGER NOT NULL CHECK (position >= 0),
+			question TEXT NOT NULL CHECK (question <> ''),
+			status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'answered', 'failed')),
+			answer TEXT CHECK (answer IS NULL OR answer <> ''),
+			sources TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(sources) AND json_type(sources) = 'array'),
+			error TEXT,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (request_id, position),
+			CHECK ((status = 'answered') = (answer IS NOT NULL)),
+			CHECK (status = 'failed' OR error IS NULL)
+		)`,
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -608,7 +649,17 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
  *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
  *   NULL once nothing is left to send), when it was cancelled and created, and what it sends (`content`: the text
- *   itself, `text`, or the day's agenda read from the calendar of who asked, `agenda`).
+ *   itself, `text`; the day's agenda read from the calendar of who asked, `agenda`; or what running `text` as a
+ *   prompt finds, `prompt`); whether a send falling on a Japanese holiday is skipped (`skip_holidays`, 0 or 1; 0
+ *   sends it); for a `prompt`, the latest run's result and when it ran (`last_result` / `last_run_at`, NULL until
+ *   it ran or when it found nothing to tell); and the results whose post failed, oldest first, waiting to be posted
+ *   again (`unposted_results`, a JSON array of strings).
+ * - `research_requests`: the background research the thread's users asked for — who asked, the topic, the status
+ *   (`running` / `done` / `failed` / `cancelled`), the chat message ID of its card, and when it was asked, last
+ *   changed and ended (`finished_at`, NULL while `running`).
+ * - `research_questions`: the questions a research request is split into, in order (`position`) — the question,
+ *   its status (`pending` / `running` / `answered` / `failed`), the answer (only when `answered`), its sources (a
+ *   JSON array of URLs), why it failed, and when it last changed.
  * - `meeting_proposals`: the meetings the thread was asked to find a time for — who asked, the title, the length in
  *   minutes, the attendees (a JSON array of `ChatUser`), the candidate slots (a JSON array of their start and end;
  *   once scheduled, the chosen slot alone),
