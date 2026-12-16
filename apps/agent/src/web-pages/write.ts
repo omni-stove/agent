@@ -233,6 +233,12 @@ export function externalLoadIn(html: string): string | null {
 			return `an animated ${animated} in ${tag.slice(0, 80)}`;
 		}
 		for (const [key, value] of values) {
+			if (key.startsWith("on")) {
+				const call = SCRIPT_FETCHES.exec(value);
+				if (call !== null) {
+					return `${call[0]} in ${key} of ${tag.slice(0, 80)}`;
+				}
+			}
 			if (
 				(LOADING_ATTRIBUTES.has(key) ||
 					(key === "href" && element !== "a" && element !== "area") ||
@@ -259,7 +265,7 @@ export function externalLoadIn(html: string): string | null {
 	for (const [, script = ""] of html.matchAll(
 		/<script\b[^>]*>([\s\S]*?)<\/script>/gi,
 	)) {
-		const call = SCRIPT_FETCHES.exec(script);
+		const call = SCRIPT_FETCHES.exec(decodeCharacterReferences(script));
 		if (call !== null) {
 			return `${call[0]} in a script`;
 		}
