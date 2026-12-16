@@ -179,7 +179,26 @@ const LOADING_ELEMENTS = new Set([
 	"form",
 ]);
 const SCRIPT_FETCHES =
-	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Image|Audio|location|createElement|innerHTML|outerHTML|insertAdjacentHTML|setAttribute)\b|\bimport\s*\(|\.(?:src|href|srcset)\s*=/;
+	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*(?:https?:|\/\/|\b(?:src|srcset|href)\s*=)|\bimport\s*\(|\.(?:src|href|srcset)\s*=/;
+
+/** Returns the URL of each candidate in a `srcset` value, split as the browser does (a `data:` URL may hold commas). */
+function srcsetUrls(value: string): string[] {
+	const urls: string[] = [];
+	let rest = value;
+	for (;;) {
+		const match = /^[\s,]*(\S+)/.exec(rest);
+		if (match === null) {
+			return urls;
+		}
+		const token = match[1] ?? "";
+		rest = rest.slice(match[0].length);
+		urls.push(token.replace(/,+$/, ""));
+		if (!token.endsWith(",")) {
+			const comma = rest.indexOf(",");
+			rest = comma === -1 ? "" : rest.slice(comma + 1);
+		}
+	}
+}
 
 /**
  * Returns what in `html` would make the browser load something from elsewhere, such as `<script src=…>` or a CSS
@@ -191,7 +210,7 @@ const SCRIPT_FETCHES =
 export function externalLoadIn(html: string): string | null {
 	const styles: string[] = [];
 	for (const [, css = ""] of html.matchAll(
-		/<style\b[^>]*>([\s\S]*?)<\/style>/gi,
+		/<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi,
 	)) {
 		styles.push(decodeCharacterReferences(css));
 	}
@@ -243,7 +262,9 @@ export function externalLoadIn(html: string): string | null {
 				(LOADING_ATTRIBUTES.has(key) ||
 					(key === "href" && element !== "a" && element !== "area") ||
 					(key === "data" && element === "object")) &&
-				!isInlineUrl(value)
+				(key === "srcset"
+					? !srcsetUrls(value).every((url) => isInlineUrl(url))
+					: !isInlineUrl(value))
 			) {
 				return `${key} of ${tag.slice(0, 80)}`;
 			}
@@ -263,7 +284,7 @@ export function externalLoadIn(html: string): string | null {
 		}
 	}
 	for (const [, script = ""] of html.matchAll(
-		/<script\b[^>]*>([\s\S]*?)<\/script>/gi,
+		/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi,
 	)) {
 		const call = SCRIPT_FETCHES.exec(decodeCharacterReferences(script));
 		if (call !== null) {
