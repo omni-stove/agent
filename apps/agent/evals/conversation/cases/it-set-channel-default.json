@@ -1,0 +1,20 @@
+{
+	"aspect": "image_template",
+	"note": "チャンネルのデフォルトにするよう頼まれたら、テンプレートを作り直さずに image_template の set_default を呼ぶ",
+	"input": {
+		"posts": [
+			"このチャンネルで描く画像は、バナーのテンプレートをデフォルトにしといて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "image_template",
+				"input": {
+					"operation": "set_default",
+					"name": "バナー"
+				}
+			}
+		]
+	}
+}

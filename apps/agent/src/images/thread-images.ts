@@ -1,7 +1,7 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
 import type { ThreadFile } from "../types";
-import { type ImageUse, isImageUse } from "./purposes";
 import { REFERENCE_TYPES } from "./references";
+import { type ImageUse, isImageUse } from "./uses";
 
 /** An image posted to the thread, which `generate_image` takes as a reference by its `id`. */
 export interface ThreadImage {

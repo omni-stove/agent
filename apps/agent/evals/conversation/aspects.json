@@ -89,7 +89,7 @@
 	},
 	"image_template": {
 		"title": "画像のテンプレートは image_template で残し、generate_image の template で使う",
-		"rule": "画風や形を次からも使えるように残す・一覧する・変える・消すよう頼まれたら image_template を呼ぶ。テンプレートの名前を挙げて画像を頼まれたら、image_template で読み直さずに generate_image の template に名前を渡し、description には投稿が言ったことだけを書く"
+		"rule": "画風や形を次からも使えるように残す・一覧する・変える・消す、またはこのチャンネルのデフォルトにする・外すよう頼まれたら image_template を呼ぶ。テンプレートの名前を挙げて画像を頼まれたら、image_template で読み直さずに generate_image の template に名前を渡し、description には投稿が言ったことだけを書く"
 	},
 	"file_as_issue": {
 		"title": "「Issue にしといて」「起票して」は propose_plan。計画しない起票はまだできない",

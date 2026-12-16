@@ -47,14 +47,19 @@ export class FileInputError extends Error {
 /** What {@link FileInputSlackAdapter} calls the Web API with, as far as it uses it. */
 type OpenOptions = Parameters<SlackAdapter["_client"]["views"]["open"]>[0];
 
+type UpdateOptions = Parameters<SlackAdapter["_client"]["views"]["update"]>[0];
+
 /**
  * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs. The modal opens without
- * them, and is then updated to have them. The text of a message of text (a string, `markdown` or `raw`) notifies no
+ * them, and is then updated to have them. A modal updated with {@link updateModal} keeps its private metadata. The text of a message of text (a string, `markdown` or `raw`) notifies no
  * channel or user group ({@link silenceBroadcasts}).
  */
 // The SDK's modals have no file input and their conversion to blocks is not exported, so the view is changed on its
 // way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the view it opens.
 export class FileInputSlackAdapter extends SlackAdapter {
+	/** The private metadata of the views being updated, by view ID. */
+	readonly #updating = new Map<string, string>();
+
 	/**
 	 * @param fields `files` are the IDs of the text inputs shown as file inputs (see {@link withFileInputs}), and `with`
 	 *   those of the inputs shown only together with them.
@@ -70,7 +75,21 @@ export class FileInputSlackAdapter extends SlackAdapter {
 			retryConfig: { value: { retries: 0 } },
 		});
 		const later = [...fields.files, ...fields.with];
+		const update = client.views.update.bind(client.views);
 		Object.assign(client.views, {
+			update: (options: UpdateOptions) => {
+				const metadata = this.#updating.get(
+					"view_id" in options ? String(options.view_id) : "",
+				);
+				return update(
+					metadata === undefined
+						? options
+						: {
+								...options,
+								view: { ...options.view, private_metadata: metadata },
+							},
+				);
+			},
 			open: async (options: OpenOptions) => {
 				const { view } = options;
 				const blocks = view.blocks.filter(
@@ -100,6 +119,22 @@ export class FileInputSlackAdapter extends SlackAdapter {
 				return opened;
 			},
 		});
+	}
+
+	// The SDK leaves the private metadata out of an update, and the submit would then not tell its thread.
+	override async updateModal(
+		viewId: string,
+		modal: Parameters<SlackAdapter["updateModal"]>[1],
+	): ReturnType<SlackAdapter["updateModal"]> {
+		if (modal.privateMetadata !== undefined) {
+			// The form the SDK reads metadata in.
+			this.#updating.set(viewId, JSON.stringify({ m: modal.privateMetadata }));
+		}
+		try {
+			return await super.updateModal(viewId, modal);
+		} finally {
+			this.#updating.delete(viewId);
+		}
 	}
 
 	override postMessage(

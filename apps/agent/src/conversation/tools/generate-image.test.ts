@@ -58,8 +58,11 @@ function setup(
 	const tool = generateImageTool({
 		generators: { character: generator, general: generator },
 		requests: store,
-		toEnglish: async (text) =>
-			text === "銀髪の騎士" ? "a silver-haired knight" : text,
+		writePrompt: async ({ description, template }) =>
+			[
+				description === "銀髪の騎士" ? "a silver-haired knight" : description,
+				...(template === null ? [] : [template]),
+			].join("\n\n"),
 		images,
 		loadReference: async () => ({
 			data: new Uint8Array([7]),
@@ -99,10 +102,14 @@ describe("generate_image の定義", () => {
 			.register(
 				generateImageTool({
 					generators: {},
-					toEnglish: async (text) => text,
+					writePrompt: async ({ description }) => description,
 					requests: { create: () => ({}) as never },
 					images: { find: () => null, idsOf: () => [] },
-					templates: { find: async () => null, list: async () => [] },
+					templates: {
+						find: async () => null,
+						list: async () => [],
+						findDefault: async () => null,
+					},
 					loadReference: async () => {
 						throw new Error("not used");
 					},
@@ -120,115 +127,57 @@ describe("generate_image の定義", () => {
 			"item",
 			"general",
 		]);
-		expect(properties.purpose.enum).toEqual([
-			"standing",
-			"turnaround",
-			"expressions",
-			"icon",
-			"scenery",
-			"interior",
-			"object",
-			"object_views",
-		]);
 		expect(properties.aspect.enum).toEqual(["square", "portrait", "landscape"]);
 	});
 });
 
 describe("generate_image", () => {
-	it("目的が分かれば、目的の構図と形で描き、画像をスレッドへの投稿として返す", async () => {
+	it("テンプレートが 1 件も無ければ、説明だけで描き、画像をスレッドへの投稿として返す", async () => {
 		const t = setup(image());
-		const output = await t.tool.run(
-			{
-				use: "character",
-				purpose: "turnaround",
-				description: "銀髪の騎士",
-			},
-			context,
-		);
-
-		expect(t.requests).toEqual([
-			{
-				prompt:
-					"Character turnaround sheet. The same character shown full body from the front, the side and the back, side by side at the same scale, on a plain white background.\n\na silver-haired knight",
-				aspect: "landscape",
-			},
-		]);
-		expect(output).toEqual({
+		expect(
+			await t.tool.run(
+				{ use: "character", description: "銀髪の騎士" },
+				context,
+			),
+		).toEqual({
 			status: "drawn",
 			use: "character",
 			posts: [
 				{
 					kind: "images",
-					text: "三面図",
+					text: "キャラクター",
 					use: "character",
 					caption: "銀髪の騎士",
 					images: [
 						{
 							data: new TextEncoder().encode("art"),
-							filename: "turnaround-01234567.png",
+							filename: "character-01234567.png",
 							mimeType: "image/png",
 						},
 					],
 				},
 			],
 		});
-	});
-
-	it("目的が分からなければ描かずに依頼を残し、目的を選ぶカードを返す", async () => {
-		const t = setup(image());
-		const output = await t.tool.run(
-			{ use: "character", description: "a knight", aspect: "square" },
-			context,
-		);
-
-		expect(t.requests).toEqual([]);
-		const request = t.store.find(1);
-		expect(request).toMatchObject({
-			use: "character",
-			description: "a knight",
-			aspect: "square",
-			purpose: null,
-			status: "awaiting_details",
-			requestedBy: alice,
-		});
-		expect(output).toEqual({
-			status: "awaiting_details",
-			use: "character",
-			posts: [{ kind: "image_request", request }],
-		});
+		expect(t.requests).toEqual([
+			{ prompt: "a silver-haired knight", aspect: "portrait" },
+		]);
 	});
 
 	it("何も分からなくても、描ける用途から選ぶカードを返す", async () => {
 		const t = setup(image());
 		expect(await t.tool.run({}, context)).toMatchObject({
 			status: "awaiting_details",
-			use: null,
+			use: "general",
 			posts: [
 				{
 					kind: "image_request",
-					request: { use: null, purpose: null, description: null },
+					request: { use: null, template: null, description: null },
 				},
 			],
 		});
 	});
 
-	it("目的だけ分かれば、その用途と目的を入れて説明を聞くカードを返す", async () => {
-		const t = setup(image());
-		expect(await t.tool.run({ purpose: "turnaround" }, context)).toMatchObject({
-			status: "awaiting_details",
-			posts: [
-				{
-					request: {
-						use: "character",
-						purpose: "turnaround",
-						description: null,
-					},
-				},
-			],
-		});
-	});
-
-	it("目的の無い用途でも、説明が無ければカードを返す", async () => {
+	it("用途だけ分かっていてカードを返す", async () => {
 		const t = setup(image());
 		expect(await t.tool.run({ use: "general" }, context)).toMatchObject({
 			status: "awaiting_details",
@@ -243,19 +192,10 @@ describe("generate_image", () => {
 				{},
 				{ ...context, user: { platform: "discord", userId: "D1" } },
 			),
-		).toMatchObject({ status: "awaiting_details", use: null });
+		).toMatchObject({ status: "awaiting_details" });
 	});
 
-	it("用途にない目的は、分からないものとして扱う", async () => {
-		const t = setup(image());
-		const output = await t.tool.run(
-			{ use: "character", purpose: "scenery", description: "a knight" },
-			context,
-		);
-		expect(output.status).toBe("awaiting_details");
-	});
-
-	it("目的の無い用途は、構図を付けずにそのまま描く", async () => {
+	it("言われた形で描く", async () => {
 		const t = setup(image("image/jpeg"));
 		const output = await t.tool.run(
 			{ use: "general", description: "a cat", aspect: "portrait" },
@@ -294,14 +234,11 @@ describe("generate_image", () => {
 		});
 		expect(
 			await told(
-				refused.tool.run(
-					{ use: "character", purpose: "standing", description: "x" },
-					context,
-				),
+				refused.tool.run({ use: "character", description: "x" }, context),
 			),
 		).toEqual(
 			postedAsIs(
-				"立ち絵の生成を画像生成サービスに断られました。内容を変えて頼んでください",
+				"キャラクターの生成を画像生成サービスに断られました。内容を変えて頼んでください",
 			),
 		);
 
@@ -333,10 +270,10 @@ describe("generate_image", () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		expect(
 			await setup(image()).tool.run(
-				{ use: "character", purpose: "turnaround", description: "x" },
+				{ use: "character", description: "x" },
 				english,
 			),
-		).toMatchObject({ posts: [{ kind: "images", text: "Turnaround sheet" }] });
+		).toMatchObject({ posts: [{ kind: "images", text: "Character" }] });
 
 		await expect(
 			setup(image()).tool.run({ use: "item", description: "x" }, english),
@@ -348,10 +285,14 @@ describe("generate_image", () => {
 		);
 		const none = generateImageTool({
 			generators: {},
-			toEnglish: async (text) => text,
+			writePrompt: async ({ description }) => description,
 			requests: { create: () => ({}) as never },
 			images: { find: () => null, idsOf: () => [] },
-			templates: { find: async () => null, list: async () => [] },
+			templates: {
+				find: async () => null,
+				list: async () => [],
+				findDefault: async () => null,
+			},
 			loadReference: async () => {
 				throw new Error("not used");
 			},
@@ -367,12 +308,9 @@ describe("generate_image", () => {
 			throw new ImageGenerationError("refused", "blocked");
 		});
 		await expect(
-			refused.tool.run(
-				{ use: "character", purpose: "standing", description: "x" },
-				english,
-			),
+			refused.tool.run({ use: "character", description: "x" }, english),
 		).rejects.toThrow(
-			"The image service refused to generate the standing art. Change what to draw and ask again",
+			"The image service refused to generate the character. Change what to draw and ask again",
 		);
 		const failed = setup(async () => {
 			throw new ImageGenerationError("failed", "down");
@@ -389,24 +327,24 @@ describe("generate_image の参照画像", () => {
 	const subject = [{ image: 1, role: "subject" as const }];
 	const edit = [{ image: 1, role: "edit" as const }];
 
-	it("参照画像とその使い方を、目的の構図と一緒にモデルへ渡す", async () => {
+	it("参照画像とその使い方を、テンプレートと一緒にモデルへ渡す", async () => {
 		const t = setup(image(), { max: 4 });
 		await t.tool.run(
-			{ purpose: "turnaround", description: "a knight", references: subject },
+			{ use: "character", description: "a knight", references: subject },
 			context,
 		);
 		expect(t.requests).toMatchObject([
 			{
-				aspect: "landscape",
+				aspect: "portrait",
 				references: [{ data: new Uint8Array([7]), mimeType: "image/png" }],
 			},
 		]);
 		expect(t.requests[0].prompt).toMatch(
-			/^Reference images, in order:\n1\. the subject[\s\S]*Character turnaround sheet[\s\S]*a knight$/,
+			/^Reference images, in order:\n1\. the subject[\s\S]*a knight$/,
 		);
 	});
 
-	it("修正は目的を聞かず、元の用途のモデルで、構図を付けず元の形のまま描く", async () => {
+	it("修正はテンプレートを聞かず、元の用途のモデルで、構図を付けず元の形のまま描く", async () => {
 		const t = setup(image(), { max: 4 });
 		expect(
 			await t.tool.run(
@@ -429,11 +367,11 @@ describe("generate_image の参照画像", () => {
 	it("英語のスレッドでは、参照画像を断る理由を英語で返す", async () => {
 		await expect(
 			setup(image()).tool.run(
-				{ purpose: "standing", description: "x", references: subject },
+				{ use: "character", description: "x", references: subject },
 				english,
 			),
 		).rejects.toThrow(
-			"The model that draws the standing art can't use reference images",
+			"The model that draws the character can't use reference images",
 		);
 	});
 
@@ -449,16 +387,16 @@ describe("generate_image の参照画像", () => {
 			references: { image: number; role: "subject" | "edit" }[],
 		) =>
 			setup(image(), support).tool.run(
-				{ purpose: "standing", description: "x", references },
+				{ use: "character", description: "x", references },
 				context,
 			);
 		expect(await told(run(undefined, subject))).toEqual(
 			postedAsIs(
-				"立ち絵を描くモデルは参照画像を使えません。管理者に IMAGE_MODELS で参照画像用のモデル（<用途>+ref）の設定を頼んでください",
+				"キャラクターを描くモデルは参照画像を使えません。管理者に IMAGE_MODELS で参照画像用のモデル（<用途>+ref）の設定を頼んでください",
 			),
 		);
 		expect(await told(run({ max: 1 }, [...subject, ...subject]))).toEqual(
-			postedAsIs("立ち絵を描くモデルが使える参照画像は 1 枚までです"),
+			postedAsIs("キャラクターを描くモデルが使える参照画像は 1 枚までです"),
 		);
 		expect(await told(run({ max: 1, roles: ["edit"] }, subject))).toMatchObject(
 			{ final: true },
@@ -474,10 +412,14 @@ describe("generate_image の参照画像", () => {
 	it("参照画像を読めなければ、理由をそのまま投稿させる", async () => {
 		const tool = generateImageTool({
 			generators: { general: { references: { max: 4 }, generate: image() } },
-			toEnglish: async (text) => text,
+			writePrompt: async ({ description }) => description,
 			requests: { create: () => ({}) as never },
 			images: setup(image()).images,
-			templates: { find: async () => null, list: async () => [] },
+			templates: {
+				find: async () => null,
+				list: async () => [],
+				findDefault: async () => null,
+			},
 			loadReference: async () => {
 				throw new ImageReferenceError("画像をダウンロードできませんでした");
 			},
@@ -496,7 +438,7 @@ describe("generate_image の参照画像", () => {
 
 describe("generate_image の、まだ貼られていない参照画像", () => {
 	const input = {
-		purpose: "standing",
+		use: "character" as const,
 		description: "x",
 		wants_reference: true,
 	};
@@ -538,7 +480,7 @@ describe("generate_image の、まだ貼られていない参照画像", () => {
 });
 
 describe("generate_image の、使い方の決まっていない投稿の画像", () => {
-	const input = { purpose: "standing", description: "x" };
+	const input = { use: "character" as const, description: "x" };
 	const posted = {
 		name: "p.png",
 		mimeType: "image/png",
@@ -620,12 +562,11 @@ describe("generate_image の template", () => {
 	const banner = {
 		name: "バナー",
 		use: "character",
-		purpose: "icon",
 		description: "flat, blue",
 		aspect: "landscape",
 	} as const;
 
-	it("用途・目的・形はテンプレートから取り、説明は投稿の後にテンプレートを続けて描く", async () => {
+	it("用途・目的・形はテンプレートから取り、説明は投稿とテンプレートを合わせて描く", async () => {
 		const t = setup(image());
 		await t.templates.create(banner, alice);
 		expect(
@@ -633,31 +574,32 @@ describe("generate_image の template", () => {
 		).toMatchObject({ status: "drawn", use: "character" });
 		expect(t.requests).toEqual([
 			{
-				prompt:
-					"Character icon. A single character's head and shoulders, facing the viewer, centered, on a plain background.\n\na cat\n\nflat, blue",
+				prompt: "a cat\n\nflat, blue",
 				aspect: "landscape",
 			},
 		]);
 	});
 
-	it("投稿が言った用途と形はテンプレートより優先し、合わない目的は使わない", async () => {
+	it("投稿が言った形はテンプレートより優先し、用途は名前を挙げたテンプレートのものにする", async () => {
 		const t = setup(image());
 		await t.templates.create(banner, alice);
-		await t.tool.run(
-			{
-				template: "バナー",
-				use: "general",
-				description: "a cat",
-				aspect: "square",
-			},
-			context,
-		);
+		expect(
+			await t.tool.run(
+				{
+					template: "バナー",
+					use: "general",
+					description: "a cat",
+					aspect: "square",
+				},
+				context,
+			),
+		).toMatchObject({ use: "character" });
 		expect(t.requests).toEqual([
 			{ prompt: "a cat\n\nflat, blue", aspect: "square" },
 		]);
 	});
 
-	it("何を描くかが無ければ描かず、テンプレートの内容を入れたカードを返す", async () => {
+	it("何を描くかが無ければ描かず、投稿が言ったことだけを残し、テンプレートを選んだ状態のカードを返す", async () => {
 		const t = setup(image());
 		await t.templates.create(banner, alice);
 		expect(await t.tool.run({ template: "バナー" }, context)).toMatchObject({
@@ -665,10 +607,10 @@ describe("generate_image の template", () => {
 			posts: [
 				{
 					request: {
-						use: "character",
-						purpose: "icon",
-						description: "flat, blue",
-						aspect: "landscape",
+						use: null,
+						description: null,
+						aspect: null,
+						template: "バナー",
 					},
 				},
 			],
@@ -678,10 +620,7 @@ describe("generate_image の template", () => {
 
 	it("画像の修正では、テンプレートの説明だけを使い、用途と形は元の画像のままにする", async () => {
 		const t = setup(image(), { max: 4 });
-		await t.templates.create(
-			{ ...banner, use: "general", purpose: null },
-			alice,
-		);
+		await t.templates.create({ ...banner, use: "general" }, alice);
 		expect(
 			await t.tool.run(
 				{ template: "バナー", references: [{ image: 1, role: "edit" }] },
@@ -692,7 +631,38 @@ describe("generate_image の template", () => {
 		expect(t.requests[0]?.prompt).toContain("flat, blue");
 	});
 
-	it("無い名前なら、チャンネルにあるテンプレートの名前をモデルに返す", async () => {
+	it("名前もデフォルトも無ければ、内容が揃っていても選ぶカードを返し、使わないと言われたら描く", async () => {
+		const t = setup(image());
+		await t.templates.create(banner, alice);
+		const input = { use: "general", description: "a cat" } as const;
+		expect(await t.tool.run(input, context)).toMatchObject({
+			status: "awaiting_details",
+			posts: [{ request: { description: "a cat", template: null } }],
+		});
+		expect(t.requests).toEqual([]);
+		await t.tool.run({ ...input, without_template: true }, context);
+		expect(t.requests[0]?.prompt).toBe("a cat");
+	});
+
+	it("チャンネルのデフォルトがあれば、名前を挙げなくてもそれで描く。修正には使わない", async () => {
+		const t = setup(image(), { max: 4 });
+		await t.templates.create(banner, alice);
+		await t.templates.setDefault("バナー", alice);
+		expect(
+			await t.tool.run({ use: "general", description: "a cat" }, context),
+		).toMatchObject({ status: "drawn", template: "バナー" });
+		expect(t.requests[0]?.prompt).toBe("a cat\n\nflat, blue");
+		await t.tool.run(
+			{
+				description: "make it red",
+				references: [{ image: 1, role: "edit" }],
+			},
+			context,
+		);
+		expect(t.requests[1]?.prompt).not.toContain("flat, blue");
+	});
+
+	it("無い名前なら、テンプレートの名前をモデルに返す", async () => {
 		const t = setup(image());
 		await t.templates.create(banner, alice);
 		expect(
@@ -700,8 +670,7 @@ describe("generate_image の template", () => {
 				t.tool.run({ template: "ロゴ", description: "a cat" }, context),
 			),
 		).toEqual({
-			message:
-				"「ロゴ」という画像のテンプレートはありません。このチャンネルにあるのは 「バナー」 です",
+			message: expect.stringContaining("あるのは 「バナー」"),
 			expected: true,
 			final: false,
 		});

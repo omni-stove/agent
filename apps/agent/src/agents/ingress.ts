@@ -24,11 +24,12 @@ import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
-import { IMAGE_PURPOSE_MODAL } from "../images/card";
+import { IMAGE_DETAILS_MODAL, IMAGE_PREVIEW_MODAL } from "../images/card";
 import type {
-	ChoosePurposeOutcome,
 	ImageDetails,
+	ImageDraft,
 	ImageForm,
+	ImageRequestOutcome,
 	ImageRequestRecord,
 } from "../images/store";
 import type { MeetingActionPayload } from "../meetings/card";
@@ -144,8 +145,11 @@ function createBot(env: Env, ingress: ChatIngress) {
 		}
 		await ingress.action({ ...event, thread });
 	});
-	chat.onModalSubmit(IMAGE_PURPOSE_MODAL, (event) =>
-		ingress.submitImagePurpose(event),
+	chat.onModalSubmit(IMAGE_DETAILS_MODAL, (event) =>
+		ingress.submitImageDetails(event),
+	);
+	chat.onModalSubmit(IMAGE_PREVIEW_MODAL, (event) =>
+		ingress.submitImagePreview(event),
 	);
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),
@@ -576,21 +580,39 @@ export class IngressAgent extends Agent<Env> {
 				thread.rememberImages(files, drawn) as Promise<void>,
 			imageRequest: (requestId: number) =>
 				thread.imageRequest(requestId) as Promise<ImageForm | null>,
-			chooseImagePurpose: (
+			completeImageRequest: (
 				requestId: number,
 				details: ImageDetails,
 				user: ChatUser,
 			) =>
-				thread.chooseImagePurpose(
+				thread.completeImageRequest(
 					requestId,
 					details,
 					user,
-				) as Promise<ChoosePurposeOutcome>,
+				) as Promise<ImageRequestOutcome>,
+			writeImageDraft: (requestId: number, draftId: number, wait?: boolean) =>
+				thread.writeImageDraft(
+					requestId,
+					draftId,
+					wait,
+				) as Promise<ImageDraft | null>,
+			approveImagePrompt: (
+				requestId: number,
+				draftId: number,
+				prompt: string,
+				user: ChatUser,
+			) =>
+				thread.approveImagePrompt(
+					requestId,
+					draftId,
+					prompt,
+					user,
+				) as Promise<ImageRequestOutcome>,
 			retryImageRequest: (requestId: number, user: ChatUser) =>
 				thread.retryImageRequest(
 					requestId,
 					user,
-				) as Promise<ChoosePurposeOutcome>,
+				) as Promise<ImageRequestOutcome>,
 			drawImageRequest: (requestId: number) =>
 				thread.drawImageRequest(requestId) as Promise<{
 					request: ImageRequestRecord | null;

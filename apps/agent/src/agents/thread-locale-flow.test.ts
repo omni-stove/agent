@@ -611,9 +611,9 @@ describe("英語の投稿で始めたスレッド", () => {
 		expectNoJapanese(modal);
 
 		const submit = (description: string) =>
-			t.ingress.submitImagePurpose({
+			t.ingress.submitImageDetails({
 				privateMetadata: (modal as { privateMetadata: string }).privateMetadata,
-				values: { purpose: "standing", description, aspect: "auto" },
+				values: { template: "none", description, aspect: "auto" },
 				user: { userId: ALICE },
 			});
 		expect(await submit(" ")).toEqual({
@@ -626,7 +626,7 @@ describe("英語の投稿で始めたスレッド", () => {
 			t.slack.outbound.flatMap(({ kind, message }) =>
 				kind === "edit" && isCard(message) ? [message.title] : [],
 			),
-		).toEqual(["Drawing the standing art", "Drew the standing art"]);
+		).toEqual(["Drawing the character", "Drew the character"]);
 		expectNoJapanese(t.slack.outbound);
 	});
 

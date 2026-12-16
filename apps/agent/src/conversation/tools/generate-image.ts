@@ -7,16 +7,6 @@ import {
 } from "../../images/generators";
 import { imageWords } from "../../images/messages";
 import {
-	findPurpose,
-	findTarget,
-	hasPurposes,
-	IMAGE_ASPECTS,
-	IMAGE_PURPOSE_IDS,
-	IMAGE_USE_NAMES,
-	type ImageAspect,
-	type ImageUse,
-} from "../../images/purposes";
-import {
 	checkReferences,
 	type ImageReference,
 	ImageReferenceError,
@@ -27,6 +17,13 @@ import {
 import type { ImageRequestStore } from "../../images/store";
 import type { ImageTemplateStore } from "../../images/templates";
 import type { ThreadImageStore } from "../../images/thread-images";
+import {
+	fallbackUse,
+	IMAGE_ASPECTS,
+	IMAGE_USE_NAMES,
+	type ImageAspect,
+	type ImageUse,
+} from "../../images/uses";
 import type {
 	ConversationTool,
 	GeneratedImagesPost,
@@ -38,15 +35,15 @@ import { requireTemplate } from "./image-template";
 /** The input of `generate_image`, as the model sends it: what the thread says, and nothing else. */
 export interface GenerateImageInput {
 	use?: ImageUse;
-	/** A purpose ID of `use`, or of any use without it; any other value is treated as not given. */
-	purpose?: string;
 	/** What to draw, in the posts' language. */
 	description?: string;
 	aspect?: ImageAspect;
 	/** Images of the thread to draw from, by their numbers in `<images>`. */
 	references?: ImageReference[];
-	/** The name of one of the channel's image templates; what the call gives goes before what the template does. */
+	/** The name of one of the workspace's image templates; what the call gives goes before what the template says. */
 	template?: string;
+	/** The posts ask to draw without a template, the channel's default included. */
+	without_template?: boolean;
 	/** The posts ask to draw from an image that is not posted yet. */
 	wants_reference?: boolean;
 }
@@ -55,12 +52,13 @@ export interface GenerateImageInput {
  * What `generate_image` returns: `drawn` with the image's post, `awaiting_details` with the card on which the
  * requester fills in the rest, or `needs_description` with what the model does `next` for an edit, `needs_reference`
  * where the form cannot take files, or `needs_roles` where the form cannot ask how the posts' images are
- * used. `drawn` has `next` when the posts' images could not be used. `posts` go to the thread; the model sees the rest.
+ * used. `drawn` has `template`, the name of the one drawn with, if any, and `next` when the posts' images could not be used. `posts` go to the thread; the model sees the rest.
  */
 export type GenerateImageOutput =
 	| {
 			status: "drawn";
 			use: ImageUse;
+			template?: string;
 			posts: [GeneratedImagesPost];
 			next?: string;
 	  }
@@ -80,13 +78,13 @@ export interface GenerateImageDeps {
 	generators: Partial<Record<ImageUse, ImageGenerator>>;
 	/** The thread's image requests, where one lacking details waits for the requester. */
 	requests: Pick<ImageRequestStore, "create">;
-	/** Returns a description in English (`translateDescription`). */
-	toEnglish: DrawImageDeps["toEnglish"];
+	/** Writes the English description to draw (`writeImagePrompt`). */
+	writePrompt: DrawImageDeps["writePrompt"];
 	/** The thread's images, which references name. */
 	images: Pick<ThreadImageStore, "find" | "idsOf">;
 	loadReference: DrawImageDeps["loadReference"];
-	/** The image templates of the turn's channel, which `template` names. */
-	templates: Pick<ImageTemplateStore, "find" | "list">;
+	/** The image templates of the workspace, which `template` names, and the default of the turn's channel. */
+	templates: Pick<ImageTemplateStore, "find" | "list" | "findDefault">;
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -96,16 +94,20 @@ export interface GenerateImageDeps {
  * deployment set for that use, and posts it to the thread.
  *
  * An edit of an image of the thread needs its description alone, and is drawn for the use that image was drawn for
- * unless the call says otherwise. When a call gives the description, and a purpose of the use or a use without purposes, the image is drawn at
+ * unless the call says otherwise. When a call gives the description and the template is settled, the image is drawn at
  * once ({@link drawImage}), unless an image to draw from is still to be given, or the posts' own images include one
  * that is not in `references` and the use's model takes references. Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
- * With `template`, the use, purpose and shape the call leaves out are the template's, and the template's description
- * goes after the call's. A call that does not say what to draw still asks for it, with the template's description
- * filled in on the form. An edit keeps the use and shape of the image it changes, so it takes only the description.
+ * With `template`, or else the channel's default, the shape the call leaves out is the template's, and the call's
+ * description is worked into the template's, whose blanks are filled to fit it. The use is that of a template the call
+ * names, else the call's, else the default's, else {@link fallbackUse}. A call that does not say what to draw still asks for it, with the
+ * template picked on the form. When the call names no template and the channel has no default, the form is shown even if
+ * nothing else is missing, so that the requester picks one, unless the workspace has none;
+ * `without_template` draws with none. An edit keeps the use and shape of the image it changes, so it takes only the description, and only of a
+ * template the call names.
  *
- * @throws ToolError (from `run`) when the channel has no template of that name, when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
+ * @throws ToolError (from `run`) when the workspace has no template of that name, when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
  */
 export function generateImageTool(
 	deps: GenerateImageDeps,
@@ -123,15 +125,10 @@ export function generateImageTool(
 					description:
 						"What kind of image it is; general for what is none of the others. Leave out when the thread does not tell.",
 				},
-				purpose: {
-					type: "string",
-					enum: IMAGE_PURPOSE_IDS,
-					description: "Only a purpose the thread names.",
-				},
 				description: {
 					type: "string",
 					description:
-						"What to draw, in the posts' language, with every detail the thread gives, the art style included. Leave out when the thread says no more than the use or purpose.",
+						"What to draw, in the posts' language, with every detail the thread gives, the art style included. Leave out when the thread says no more than the use or the template.",
 				},
 				aspect: {
 					type: "string",
@@ -164,7 +161,11 @@ export function generateImageTool(
 				template: {
 					type: "string",
 					description:
-						"The name of the image template the posts ask to draw with, as they call it. Then give only what they say besides it: the template fills in the rest.",
+						"The name of the image template the posts ask to draw with, as they call it. Then give only what they say besides it: the template fills in the rest. Leave out when they name none: the requester picks one, or the channel's default is used.",
+				},
+				without_template: {
+					type: "boolean",
+					description: "True only when the posts say to use no template.",
 				},
 				wants_reference: {
 					type: "boolean",
@@ -202,27 +203,26 @@ export function generateImageTool(
 			}
 			const template = input.template?.trim()
 				? await requireTemplate(deps.templates, input.template, context.locale)
-				: null;
-			const purposeTarget =
-				input.purpose === undefined ? null : findTarget(input.purpose);
+				: edit || input.without_template === true
+					? null
+					: await deps.templates.findDefault();
+			const unpicked =
+				template === null &&
+				!edit &&
+				input.without_template !== true &&
+				(await deps.templates.list()).length > 0;
 			const edited = sources.find(
 				(_, index) => references[index]?.role === "edit",
 			);
-			const use =
-				input.use ??
-				purposeTarget?.use ??
-				(edit
-					? (edited?.use ??
-						(deps.generators.general === undefined
-							? (IMAGE_USE_NAMES.find((name) => deps.generators[name]) ?? null)
-							: "general"))
-					: (template?.use ?? null));
-			const wantedPurpose =
-				input.purpose ?? (edit ? null : (template?.purpose ?? null));
-			const purpose =
-				use !== null && findPurpose(use, wantedPurpose) !== null
-					? wantedPurpose
-					: null;
+			const saidUse = input.use ?? null;
+			const templateUse = template?.use ?? null;
+			const known = edit
+				? (saidUse ?? edited?.use ?? null)
+				: input.template?.trim()
+					? (templateUse ?? saidUse)
+					: (saidUse ?? templateUse);
+			// While the requester has yet to pick a template, its use may be any.
+			const use = known ?? (unpicked ? null : fallbackUse(deps.generators));
 			const uses =
 				use === null
 					? IMAGE_USE_NAMES.filter((name) => deps.generators[name])
@@ -236,10 +236,9 @@ export function generateImageTool(
 				);
 			}
 			const subject = input.description?.trim() || null;
+			// An edit may say no more than which template to follow.
 			const description =
-				[subject, template?.description ?? null]
-					.filter((text) => text !== null)
-					.join("\n\n") || null;
+				subject ?? (edit ? (template?.description ?? null) : null);
 			const aspect = input.aspect ?? (edit ? null : (template?.aspect ?? null));
 			if (use !== null && generator !== undefined) {
 				try {
@@ -249,7 +248,7 @@ export function generateImageTool(
 						wantsReference
 							? [...references, { image: 0, role: "composition" }]
 							: references,
-						orderLabel({ use, purpose }, context.locale),
+						orderLabel({ use }, context.locale),
 						context.locale,
 					);
 				} catch (error) {
@@ -262,7 +261,7 @@ export function generateImageTool(
 			if (description === null && edit) {
 				return {
 					status: "needs_description",
-					next: "Ask only what to change (in Japanese: 「どこを変えますか？」), in one short question. Do not ask for the use, the purpose, the art style or the shape. Call generate_image again with the answer.",
+					next: "Ask only what to change (in Japanese: 「どこを変えますか？」), in one short question. Do not ask for the use, the template, the art style or the shape. Call generate_image again with the answer.",
 				};
 			}
 			if (undecided && (edit || !fields.list)) {
@@ -275,16 +274,16 @@ export function generateImageTool(
 				use === null ||
 				generator === undefined ||
 				description === null ||
-				(subject === null && !edit) ||
+				unpicked ||
 				wantsReference ||
-				undecided ||
-				(purpose === null && hasPurposes(use) && !edit)
+				undecided
 			) {
+				// Only what the thread said is kept, so that picking another template on the form leaves nothing of this one.
 				const request = deps.requests.create({
-					use,
-					purpose,
-					description,
-					aspect,
+					use: saidUse,
+					description: subject,
+					aspect: input.aspect ?? null,
+					template: template?.name ?? null,
 					references,
 					offeredImages: unassigned,
 					requestedBy: context.user,
@@ -297,14 +296,15 @@ export function generateImageTool(
 			}
 			const order = {
 				use,
-				purpose,
 				description,
+				template: subject === null ? null : (template?.description ?? null),
+				prompt: null,
 				aspect,
 				references,
 			};
 			const drawDeps: DrawImageDeps = {
 				generator,
-				toEnglish: deps.toEnglish,
+				writePrompt: deps.writePrompt,
 				loadReference: deps.loadReference,
 				...(deps.newId === undefined ? {} : { newId: deps.newId }),
 			};
@@ -312,6 +312,7 @@ export function generateImageTool(
 				return {
 					status: "drawn",
 					use,
+					...(template === null ? {} : { template: template.name }),
 					posts: [await drawImage(drawDeps, order, context.locale)],
 					...(unassigned.length === 0
 						? {}
@@ -327,7 +328,7 @@ export function generateImageTool(
 				throw new ToolError(
 					imageFailureMessage(
 						error,
-						orderLabel(order, context.locale),
+						orderLabel({ use }, context.locale),
 						context.locale,
 					),
 					{ final: true },

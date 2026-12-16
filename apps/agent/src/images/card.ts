@@ -21,24 +21,23 @@ import {
 } from "./fields";
 import { imageWords } from "./messages";
 import {
-	IMAGE_ASPECTS,
-	type ImageAspect,
-	type ImageUse,
-	targetsOf,
-} from "./purposes";
-import {
 	FORM_ROLES,
 	type ImageReference,
 	REFERENCE_ROLES,
 	type ReferenceRole,
 } from "./references";
-import type { FormImage, ImageRequestRecord } from "./store";
+import type { FormImage, ImageDraft, ImageRequestRecord } from "./store";
+import type { ImageTemplate } from "./templates";
+import { IMAGE_ASPECTS, type ImageAspect } from "./uses";
 
 /** The callback ID of the modal in which the requester fills in an image request. */
-export const IMAGE_PURPOSE_MODAL = "image_purpose";
+export const IMAGE_DETAILS_MODAL = "image_purpose";
 
-/** The ID of the modal's select of purposes; its value is one of `targetsOf`. */
-export const PURPOSE_FIELD = "purpose";
+/** The callback ID of {@link previewModal}, in which the requester approves the prompt. */
+export const IMAGE_PREVIEW_MODAL = "image_preview";
+
+/** The ID of the modal's select of image templates; read its value with {@link parseTemplateField}. */
+export const TEMPLATE_FIELD = "template";
 
 /** The ID of the modal's input of what to draw. */
 export const DESCRIPTION_FIELD = "description";
@@ -46,6 +45,9 @@ export const DESCRIPTION_FIELD = "description";
 /** The ID of the modal's select of shapes; read its value with {@link parseAspectField}. */
 export const ASPECT_FIELD = "aspect";
 
+const PROMPT_FIELD_PREFIX = "prompt:";
+/** The ID of the first input of {@link previewModal}, which an error about the prompt is shown at. */
+export const PROMPT_FIELD = `${PROMPT_FIELD_PREFIX}0`;
 const REFERENCE_FIELD_PREFIX = "reference:";
 const UNUSED = "unused";
 // Slack rejects a longer label of an input.
@@ -57,22 +59,29 @@ const DESCRIPTION_MAX_LENGTH = 3000;
 
 const AUTO_ASPECT = "auto";
 
+const NO_TEMPLATE = "none";
+const TEMPLATE_VALUE_PREFIX = "template:";
+// How many options a select takes, with the one for no template among them.
+const MAX_TEMPLATE_OPTIONS = { slack: 100, discord: 25 };
+// Slack rejects a longer description of an option.
+const OPTION_DESCRIPTION_MAX_LENGTH = 75;
+
 /**
  * What an image card's button asks for, carried in the button's value as JSON: `open` the modal to fill
- * in request `requestId`, `choose` the choice `purpose` of `targetsOf` directly,
+ * in request `requestId`, `choose` drawing it without a template directly,
  * or `retry` drawing it with the details it has.
  */
 // No card has a `choose` button any more, but those posted to Discord before it had a modal do.
 export type ImageActionPayload =
 	| { kind: "open"; requestId: number }
 	| { kind: "retry"; requestId: number }
-	| { kind: "choose"; requestId: number; purpose: string };
+	| { kind: "choose"; requestId: number };
 
 /**
  * Builds the card of an image request, and the card that replaces it as the request moves on.
  *
  * While awaiting its details, the card is only the button 「画像の詳細を入力」 (and the number of reference images, if
- * any), which opens {@link purposeModal}. Once complete, it says the
+ * any), which opens {@link detailsModal}. Once complete, it says the
  * image is being drawn, was posted, or could not be drawn, and unless it was posted offers 「描き直す」, which
  * `ImageRequestStore.retry` takes when the drawing failed or stalled.
  *
@@ -130,27 +139,11 @@ export function imageRequestCard(
 	}) as CardElement;
 }
 
-/** The choices of `uses` in `locale`, each labelled with its use too when `named`. */
-function choices(
-	uses: readonly ImageUse[],
-	named: boolean,
-	locale: Locale,
-): { value: string; label: string }[] {
-	const words = imageWords(locale);
-	return targetsOf(uses, locale).map(({ value, label, target }) => ({
-		value,
-		label:
-			named && target.purpose !== null
-				? words.useAndPurpose(words.uses[target.use], label)
-				: label,
-	}));
-}
-
-// A Discord modal takes five components, and purpose, description and shape are three of them.
+// A Discord modal takes five components, and three of them are the template, the description and the shape.
 const DISCORD_REFERENCE_FIELDS = 2;
 
 /**
- * Returns what {@link purposeModal} has room for on `platform` when `images` images are to be listed: the list of all of
+ * Returns what {@link detailsModal} has room for on `platform` when `images` images are to be listed: the list of all of
  * them (`list`), and the fields to add files (`upload`).
  */
 export function referenceFields(
@@ -163,48 +156,50 @@ export function referenceFields(
 }
 
 /**
- * Builds the modal in which the requester fills in `request`: the purpose, what to draw and the shape, each
- * starting as what the thread said, and the shape otherwise as the purpose's own. Its private metadata carries the
+ * Builds the modal in which the requester fills in `request`: the image template, what to draw and the shape,
+ * each starting as what the thread said, and the shape otherwise as the template's own. Without `templates` there is no
+ * select of them. Its private metadata carries the
  * thread and the request, for the submit handler to find them.
  *
- * @param uses The uses to choose from: the request's own, or every use that can be drawn while it has none.
  * @param locale The thread's language, which the modal's own words are in.
  * @param references The images listed, each starting in its role, and whether files can be added (`upload`).
+ * @param offered The workspace's templates, and the name of the channel's default.
  */
-export function purposeModal(
+export function detailsModal(
 	request: ImageRequestRecord,
 	threadId: string,
-	uses: readonly ImageUse[],
 	locale: Locale,
 	references: { images: readonly FormImage[]; upload: boolean } = {
 		images: [],
 		upload: false,
 	},
+	offered: {
+		templates: readonly ImageTemplate[];
+		defaultTemplate: string | null;
+	} = { templates: [], defaultTemplate: null },
 ): ModalElement {
 	const words = imageWords(locale);
-	const options = choices(uses, request.use === null, locale);
-	const initial =
-		request.purpose ?? (options.length === 1 ? options[0]?.value : undefined);
+	const { platform } = request.requestedBy;
+	const templated = offered.templates.length > 0;
 	return Modal({
-		callbackId: IMAGE_PURPOSE_MODAL,
+		callbackId: IMAGE_DETAILS_MODAL,
 		title: words.modal.title(
 			request.use === null ? null : words.uses[request.use],
 		),
 		submitLabel: words.modal.submit,
 		privateMetadata: JSON.stringify({ threadId, requestId: request.id }),
 		children: [
-			Select({
-				id: PURPOSE_FIELD,
-				label: words.modal.purpose,
-				...(initial === undefined ? {} : { initialOption: initial }),
-				options: options.map((option) => SelectOption(option)),
-			}),
+			...(templated
+				? [templateSelect(request.template, offered, platform, locale)]
+				: []),
 			TextInput({
 				id: DESCRIPTION_FIELD,
 				label: words.modal.description,
 				multiline: true,
 				maxLength: DESCRIPTION_MAX_LENGTH,
-				placeholder: words.modal.descriptionPlaceholder,
+				placeholder: templated
+					? words.modal.descriptionWithTemplate
+					: words.modal.descriptionPlaceholder,
 				...(request.description === null
 					? {}
 					: {
@@ -220,11 +215,16 @@ export function purposeModal(
 				initialOption: request.aspect ?? AUTO_ASPECT,
 				options: [
 					SelectOption({
-						label: words.modal.autoAspect,
+						label: templated
+							? words.modal.autoAspectWithTemplate
+							: words.modal.autoAspect,
 						value: AUTO_ASPECT,
 					}),
 					...IMAGE_ASPECTS.map((aspect) =>
-						SelectOption({ label: words.aspects[aspect], value: aspect }),
+						SelectOption({
+							label: words.aspects[aspect],
+							value: aspect,
+						}),
 					),
 				],
 			}),
@@ -265,18 +265,76 @@ export function purposeModal(
 	});
 }
 
+/** Builds the select of templates, with `picked` picked and listed first, so that it is never among those left out. */
+function templateSelect(
+	picked: string | null,
+	offered: {
+		templates: readonly ImageTemplate[];
+		defaultTemplate: string | null;
+	},
+	platform: Platform,
+	locale: Locale,
+) {
+	const words = imageWords(locale).modal;
+	const first = offered.templates.filter(({ name }) => name === picked);
+	const ordered = [
+		...first,
+		...offered.templates.filter(({ name }) => name !== picked),
+	];
+	const listed = ordered.slice(
+		0,
+		(platform === "discord"
+			? MAX_TEMPLATE_OPTIONS.discord
+			: MAX_TEMPLATE_OPTIONS.slack) - 1,
+	);
+	return Select({
+		id: TEMPLATE_FIELD,
+		label: words.template(ordered.length - listed.length),
+		initialOption:
+			first[0] === undefined
+				? NO_TEMPLATE
+				: `${TEMPLATE_VALUE_PREFIX}${first[0].name}`,
+		options: [
+			SelectOption({ label: words.noTemplate, value: NO_TEMPLATE }),
+			...listed.map(({ name, description }) =>
+				SelectOption({
+					label:
+						name === offered.defaultTemplate
+							? words.defaultTemplate(name)
+							: name,
+					value: `${TEMPLATE_VALUE_PREFIX}${name}`,
+					...(description === null
+						? {}
+						: {
+								description: description
+									.replace(/\s+/g, " ")
+									.slice(0, OPTION_DESCRIPTION_MAX_LENGTH),
+							}),
+				}),
+			),
+		],
+	});
+}
+
+/** Reads the value of {@link TEMPLATE_FIELD} in a submitted {@link detailsModal}: a template's name, or `null`. */
+export function parseTemplateField(value: string | undefined): string | null {
+	return value?.startsWith(TEMPLATE_VALUE_PREFIX)
+		? value.slice(TEMPLATE_VALUE_PREFIX.length)
+		: null;
+}
+
 function roleOptions(roles: readonly ReferenceRole[], locale: Locale) {
 	const words = imageWords(locale).modal.roles;
 	return roles.map((role) => SelectOption({ label: words[role], value: role }));
 }
 
-/** Reads a role picked in a submitted {@link purposeModal}; `null` when the value is none. */
+/** Reads a role picked in a submitted {@link detailsModal}; `null` when the value is none. */
 export function parseRole(value: string | undefined): ReferenceRole | null {
 	return REFERENCE_ROLES.find((role) => role === value) ?? null;
 }
 
 /**
- * Reads the references picked of the images a submitted {@link purposeModal} listed.
+ * Reads the references picked of the images a submitted {@link detailsModal} listed.
  *
  * @returns Those used, in the order listed; `undefined` when it listed none.
  */
@@ -297,9 +355,9 @@ export function parseReferenceFields(
 }
 
 /**
- * Reads the value of {@link ASPECT_FIELD} in a submitted {@link purposeModal}.
+ * Reads the value of {@link ASPECT_FIELD} in a submitted {@link detailsModal}.
  *
- * @returns The shape picked, or `null` for the purpose's own; `undefined` when the value is neither.
+ * @returns The shape picked, or `null` for the template's own; `undefined` when the value is neither.
  */
 export function parseAspectField(
 	value: string,
@@ -325,25 +383,120 @@ export function parseImageAction(
 	if (parsed === null || typeof parsed.requestId !== "number") {
 		return null;
 	}
-	if (parsed.kind === "open" || parsed.kind === "retry") {
+	if (
+		parsed.kind === "open" ||
+		parsed.kind === "retry" ||
+		parsed.kind === "choose"
+	) {
 		return { kind: parsed.kind, requestId: parsed.requestId };
-	}
-	if (parsed.kind === "choose" && typeof parsed.purpose === "string") {
-		return {
-			kind: "choose",
-			requestId: parsed.requestId,
-			purpose: parsed.purpose,
-		};
 	}
 	return null;
 }
 
 /**
- * Reads the private metadata of {@link purposeModal}.
+ * Builds the modal that replaces {@link detailsModal} once it is submitted with a template: the prompt written from
+ * `draft`, which the requester may change before it is drawn. Until it is written the modal says so, or that it could
+ * not be when `failed`. Its private metadata carries the thread, the request and the draft
+ * ({@link parsePreviewModalMetadata}); read the prompt submitted with {@link parsePromptFields}.
+ *
+ * @param locale The thread's language, which the modal's own words are in.
+ */
+export function previewModal(
+	threadId: string,
+	requestId: number,
+	draft: ImageDraft,
+	locale: Locale,
+	failed = false,
+): ModalElement {
+	const words = imageWords(locale).preview;
+	return Modal({
+		callbackId: IMAGE_PREVIEW_MODAL,
+		title: words.title,
+		submitLabel:
+			draft.prompt !== null
+				? words.submit
+				: failed
+					? words.retry
+					: words.refresh,
+		closeLabel: words.close,
+		privateMetadata: JSON.stringify({
+			threadId,
+			requestId,
+			draftId: draft.id,
+			failed,
+		}),
+		children:
+			draft.prompt === null
+				? [CardText(failed ? words.failed : words.writing)]
+				: [
+						CardText(words.explanation(draft.template)),
+						...promptParts(draft.prompt).map((part, index) =>
+							TextInput({
+								id: `${PROMPT_FIELD_PREFIX}${index}`,
+								label: index === 0 ? words.prompt : words.promptContinued,
+								multiline: true,
+								optional: index > 0,
+								maxLength: DESCRIPTION_MAX_LENGTH,
+								initialValue: part,
+							}),
+						),
+					],
+	});
+}
+
+/** Splits `prompt` at line breaks, or else spaces, into what an input each takes. */
+function promptParts(prompt: string): string[] {
+	const parts: string[] = [];
+	let rest = prompt;
+	while (rest.length > DESCRIPTION_MAX_LENGTH) {
+		const head = rest.slice(0, DESCRIPTION_MAX_LENGTH);
+		const at = Math.max(head.lastIndexOf("\n"), 0) || head.lastIndexOf(" ");
+		const end = at > 0 ? at : DESCRIPTION_MAX_LENGTH;
+		parts.push(rest.slice(0, end));
+		rest = rest.slice(at > 0 ? end + 1 : end);
+	}
+	return [...parts, rest];
+}
+
+/** Reads the prompt of a submitted {@link previewModal}; `null` when it had none to submit yet. */
+export function parsePromptFields(
+	values: Readonly<Record<string, string>>,
+): string | null {
+	const parts = Object.entries(values)
+		.filter(([id]) => id.startsWith(PROMPT_FIELD_PREFIX))
+		.sort(
+			([a], [b]) =>
+				Number(a.slice(PROMPT_FIELD_PREFIX.length)) -
+				Number(b.slice(PROMPT_FIELD_PREFIX.length)),
+		)
+		.map(([, value]) => value);
+	return parts.length === 0 ? null : parts.join("\n").trim();
+}
+
+/**
+ * Reads the private metadata of {@link previewModal}.
  *
  * @returns `null` if it does not parse.
  */
-export function parsePurposeModalMetadata(
+export function parsePreviewModalMetadata(metadata: string | undefined): {
+	threadId: string;
+	requestId: number;
+	draftId: number;
+	failed: boolean;
+} | null {
+	const base = parseDetailsModalMetadata(metadata);
+	const parsed = metadata === undefined ? null : parseJson(metadata);
+	return base === null || typeof parsed?.draftId !== "number"
+		? null
+		: { ...base, draftId: parsed.draftId, failed: parsed.failed === true };
+}
+
+/**
+ * Reads the private metadata of {@link detailsModal}.
+ *
+ * @returns `null` if it does not parse.
+ */
+export function parseDetailsModalMetadata(
 	metadata: string | undefined,
 ): { threadId: string; requestId: number } | null {
 	const parsed = metadata === undefined ? null : parseJson(metadata);

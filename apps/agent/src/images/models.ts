@@ -6,7 +6,7 @@ import {
 	type ImageProvider,
 	imageGenerator,
 } from "./generators";
-import { IMAGE_USE_NAMES, type ImageUse } from "./purposes";
+import { IMAGE_USE_NAMES, type ImageUse } from "./uses";
 
 /** The key of `IMAGE_MODELS` that sets the model of every use not named on its own. */
 export const DEFAULT_IMAGE_USE = "default";

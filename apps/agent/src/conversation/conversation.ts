@@ -678,7 +678,7 @@ export interface ConversationDeps {
 	 * `image_template` changes the same `templates` it draws with. Without it neither is offered.
 	 */
 	images?: GenerateImageDeps & {
-		/** The image templates of the turn's channel. */
+		/** The image templates of the workspace, with the default of the turn's channel. */
 		templates: ImageTemplateStore;
 		/** The thread's images that a drawing may refer to, shown to the model. */
 		recent?: readonly ThreadImage[];

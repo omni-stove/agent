@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ChatUser } from "../types";
-import { imageRequestCard, purposeModal } from "./card";
+import {
+	detailsModal,
+	imageRequestCard,
+	parsePreviewModalMetadata,
+	parsePromptFields,
+	parseTemplateField,
+	previewModal,
+} from "./card";
 import { orderLabel } from "./draw";
 import type { ImageRequestRecord } from "./store";
 
@@ -17,7 +24,10 @@ function request(
 		aspect: null,
 		references: [],
 		offeredImages: [],
-		purpose: null,
+		template: null,
+		templateDescription: null,
+		prompt: null,
+		draft: null,
 		status: "awaiting_details",
 		requestedBy: alice,
 		cardMessageId: "CARD",
@@ -38,14 +48,14 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 
 	it("内容が決まった後のカードは、描いているか・描いたか・描けなかったかを英語で示す", () => {
 		const card = (status: ImageRequestRecord["status"]) =>
-			imageRequestCard(request({ purpose: "standing", status }), "en");
+			imageRequestCard(request({ status }), "en");
 		expect(card("drawing")).toMatchObject({
-			title: "Drawing the standing art",
+			title: "Drawing the character",
 		});
-		expect(card("drawn")).toMatchObject({ title: "Drew the standing art" });
+		expect(card("drawn")).toMatchObject({ title: "Drew the character" });
 		const failed = JSON.stringify(card("failed"));
 		expect(card("failed")).toMatchObject({
-			title: "Could not draw the standing art",
+			title: "Could not draw the character",
 		});
 		expect(failed).toContain("Character image");
 		expect(failed).toContain("Redraw");
@@ -53,10 +63,9 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 	});
 
 	it("モーダルの見出し・項目・選択肢を英語で出し、値は言語によらない", () => {
-		const modal = purposeModal(
+		const modal = detailsModal(
 			request({ use: "background", aspect: "square" }),
 			"slack:C1:1.1",
-			["background"],
 			"en",
 		);
 		expect(modal).toMatchObject({ title: "Background image" });
@@ -65,20 +74,13 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 		expect(text).toContain(
 			"e.g. A silver-haired knight in a blue cloak, with a calm expression",
 		);
-		const [purpose, description, aspect] = modal.children;
-		expect(purpose).toMatchObject({
-			label: "Purpose",
-			options: [
-				{ label: "Outdoor scenery", value: "scenery" },
-				{ label: "Interior", value: "interior" },
-			],
-		});
+		const [description, aspect] = modal.children;
 		expect(description).toMatchObject({ label: "What to draw" });
 		expect(aspect).toMatchObject({
 			label: "Shape",
 			initialOption: "square",
 			options: [
-				{ label: "Auto (fit the purpose)", value: "auto" },
+				{ label: "Auto", value: "auto" },
 				{ label: "Square", value: "square" },
 				{ label: "Portrait", value: "portrait" },
 				{ label: "Landscape", value: "landscape" },
@@ -89,26 +91,137 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 
 	it("用途の分からないモーダルの見出しは Image", () => {
 		expect(
-			purposeModal(request({ use: null }), "slack:C1:1.1", ["general"], "en"),
+			detailsModal(request({ use: null }), "slack:C1:1.1", "en"),
 		).toMatchObject({ title: "Image" });
 	});
 });
 
+describe("テンプレートのあるモーダル", () => {
+	const template = (name: string) => ({
+		name,
+		use: null,
+		description: `${name}の画風`,
+		aspect: null,
+	});
+	const modalOf = (
+		platform: "slack" | "discord",
+		count: number,
+		picked: string | null,
+	) =>
+		detailsModal(
+			request({
+				template: picked,
+				requestedBy: { platform, userId: "U1" },
+			}),
+			"slack:C1:1.1",
+			"ja",
+			undefined,
+			{
+				templates: Array.from({ length: count }, (_, i) => template(`T${i}`)),
+				defaultTemplate: "T1",
+			},
+		).children;
+
+	it("複数のテンプレートから選べ、依頼のテンプレートを選んだ状態で開き", () => {
+		const [select, description, aspect] = modalOf("slack", 2, "T1");
+		expect(select).toEqual({
+			type: "select",
+			id: "template",
+			label: "テンプレート",
+			initialOption: "template:T1",
+			options: [
+				{ label: "使わない", value: "none" },
+				{
+					label: "T1（このチャンネルのデフォルト）",
+					value: "template:T1",
+					description: "T1の画風",
+				},
+				{ label: "T0", value: "template:T0", description: "T0の画風" },
+			],
+		});
+		expect(description).toMatchObject({ initialValue: undefined });
+		expect(aspect).toMatchObject({ id: "aspect" });
+	});
+
+	it.each([
+		["slack", 100, 51],
+		["discord", 25, 126],
+	] as const)(
+		"%s の選択肢の上限 %d 件に収め、選んだものは残し、出せない件数を示す",
+		(platform, max, hidden) => {
+			const [select] = modalOf(platform, 150, "T149");
+			expect(select).toMatchObject({
+				initialOption: "template:T149",
+				label: `テンプレート（ほか ${hidden} 件は名前を挙げて頼めます）`,
+			});
+			expect((select as { options: unknown[] }).options).toHaveLength(max);
+		},
+	);
+
+	it("Discord でも、参照画像 2 枚の欄が入るよう 3 個に収める", () => {
+		expect(
+			modalOf("discord", 1, null).map((child) => "id" in child && child.id),
+		).toEqual(["template", "description", "aspect"]);
+	});
+
+	it("選ばれた値から名前を読む", () => {
+		expect(parseTemplateField("template:none")).toBe("none");
+		expect(parseTemplateField("none")).toBe(null);
+		expect(parseTemplateField(undefined)).toBe(null);
+	});
+});
+
+describe("プロンプトの確認のモーダル", () => {
+	const draft = (prompt: string | null) => ({
+		id: 2,
+		use: "character" as const,
+		description: "騎士",
+		aspect: null,
+		template: "バナー",
+		templateDescription: "[hair]",
+		references: [],
+		prompt,
+	});
+
+	it("長いプロンプトは Slack の入力欄に収まるよう改行で分け、送信で元に戻す", () => {
+		const prompt = `${"a".repeat(2900)}\n\n${"b".repeat(2900)}\n${"c".repeat(50)}`;
+		const modal = previewModal("slack:C1:1.1", 1, draft(prompt), "ja");
+		const inputs = modal.children.flatMap((child) =>
+			child.type === "text_input" ? [child] : [],
+		);
+		expect(inputs).toHaveLength(2);
+		expect(
+			inputs.every(({ initialValue }) => (initialValue?.length ?? 0) <= 3000),
+		).toBe(true);
+		expect(
+			parsePromptFields(
+				Object.fromEntries(
+					inputs.map(({ id, initialValue }) => [id, initialValue ?? ""]),
+				),
+			),
+		).toBe(prompt);
+		expect(parsePreviewModalMetadata(modal.privateMetadata)).toEqual({
+			threadId: "slack:C1:1.1",
+			requestId: 1,
+			draftId: 2,
+			failed: false,
+		});
+	});
+
+	it("まだ書けていなければ待つよう伝え、書けなければ作り直せる", () => {
+		const waiting = previewModal("slack:C1:1.1", 1, draft(null), "ja");
+		expect(waiting).toMatchObject({ submitLabel: "表示を更新" });
+		expect(parsePromptFields({})).toBe(null);
+		expect(
+			previewModal("slack:C1:1.1", 1, draft(null), "ja", true),
+		).toMatchObject({ submitLabel: "作り直す" });
+	});
+});
+
 describe("orderLabel", () => {
-	it("目的・用途・どちらも無い依頼を、スレッドの言語の名前で呼ぶ", () => {
-		expect(orderLabel({ use: "item", purpose: "object_views" }, "ja")).toBe(
-			"三面図",
-		);
-		expect(orderLabel({ use: "item", purpose: "object_views" }, "en")).toBe(
-			"Three-view sheet",
-		);
-		expect(orderLabel({ use: "background", purpose: null }, "en")).toBe(
-			"Background",
-		);
-		expect(orderLabel({ use: "character", purpose: "scenery" }, "en")).toBe(
-			"Character",
-		);
-		expect(orderLabel({ use: null, purpose: null }, "ja")).toBe("画像");
-		expect(orderLabel({ use: null, purpose: null }, "en")).toBe("Image");
+	it("用途か、それも無い依頼を、スレッドの言語の名前で呼ぶ", () => {
+		expect(orderLabel({ use: "background" }, "en")).toBe("Background");
+		expect(orderLabel({ use: null }, "ja")).toBe("画像");
+		expect(orderLabel({ use: null }, "en")).toBe("Image");
 	});
 });

@@ -2,13 +2,7 @@ import type { Locale } from "../i18n/locale";
 import type { GeneratedImagesPost } from "../types";
 import { ImageGenerationError, type ImageGenerator } from "./generators";
 import { imageWords } from "./messages";
-import {
-	findPurpose,
-	IMAGE_USES,
-	type ImageAspect,
-	type ImagePurpose,
-	type ImageUse,
-} from "./purposes";
+import type { ImagePromptSource } from "./prompt";
 import {
 	checkReferences,
 	type ImageReference,
@@ -18,11 +12,13 @@ import {
 	referencePrompt,
 } from "./references";
 
+import { IMAGE_USES, type ImageAspect, type ImageUse } from "./uses";
+
 /** What {@link drawImage} works with. */
 export interface DrawImageDeps {
 	generator: ImageGenerator;
-	/** Returns the description in English (`translateDescription`). */
-	toEnglish: (description: string) => Promise<string>;
+	/** Writes the English description to draw (`writeImagePrompt`). */
+	writePrompt: (source: ImagePromptSource) => Promise<string>;
 	/**
 	 * Downloads image `id` of the thread.
 	 *
@@ -33,14 +29,14 @@ export interface DrawImageDeps {
 	newId?: () => string;
 }
 
-/**
- * What to draw: the use, its purpose (`null` for a use without purposes, or an edit), the description, the shape asked
- * for, and the reference images.
- */
+/** What to draw: the use, the description, the template, the shape asked for, and the reference images. */
 export interface ImageOrder {
 	use: ImageUse;
-	purpose: string | null;
 	description: string;
+	/** The text of the image template to work the description into; `null` for none. */
+	template: string | null;
+	/** The prompt the requester approved, drawn as it is; `null` to write one. */
+	prompt: string | null;
 	aspect: ImageAspect | null;
 	references: readonly ImageReference[];
 }
@@ -56,37 +52,27 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 /**
- * Returns the label of `order` as the thread shows it, in the thread's `locale`: the purpose's label, the use's
- * when it has none, or the word for an image (「画像」) without a use.
+ * Returns the label of `order` as the thread shows it, in the thread's `locale`: its use, or the word for an image
+ * (「画像」) without one.
  */
 export function orderLabel(
-	order: {
-		use: ImageUse | null;
-		purpose: string | null;
-	},
+	order: { use: ImageUse | null },
 	locale: Locale,
 ): string {
 	const words = imageWords(locale);
-	if (order.use === null) {
-		return words.image;
-	}
-	return order.purpose === null ||
-		findPurpose(order.use, order.purpose) === null
-		? words.uses[order.use]
-		: words.purposes[order.purpose as ImagePurpose];
+	return order.use === null ? words.image : words.uses[order.use];
 }
 
 /**
- * Draws `order` with `deps.generator`: the purpose's framing goes before the description in English, and the shape is the
- * one asked for, else the purpose's, else the use's. An edit of an image has no framing, and keeps the image's shape
- * unless one is asked for.
+ * Draws `order` with `deps.generator`: its approved prompt, or else the one `deps.writePrompt` writes, and the shape is the one
+ * asked for, else the use's. An edit of an image keeps the image's shape unless one is asked for.
  *
  * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
  * @param locale The thread's language, which the caption is in.
  * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
  * @throws {ImageReferenceError} When the model cannot use the references, or one cannot be read.
- * @throws {ImageGenerationError} When the service refuses or fails, the description cannot be translated, or the
+ * @throws {ImageGenerationError} When the service refuses or fails, the prompt cannot be written, or the
  *   image is over {@link MAX_IMAGE_BYTES}.
  */
 export async function drawImage(
@@ -94,15 +80,10 @@ export async function drawImage(
 	order: ImageOrder,
 	locale: Locale,
 ): Promise<GeneratedImagesPost> {
-	const purpose = findPurpose(order.use, order.purpose);
 	const edit = isEdit(order.references);
 	const { references } = order;
-	checkReferences(
-		deps.generator,
-		references,
-		orderLabel(order, locale),
-		locale,
-	);
+	const label = orderLabel(order, locale);
+	checkReferences(deps.generator, references, label, locale);
 	const images: ReferenceImage[] = [];
 	let left = MAX_REFERENCE_BYTES;
 	for (const { image } of references) {
@@ -110,16 +91,13 @@ export async function drawImage(
 		left -= loaded.data.byteLength;
 		images.push(loaded);
 	}
-	const description = await deps.toEnglish(order.description);
+	const prompt = order.prompt ?? (await deps.writePrompt(order));
 	const image = await deps.generator.generate({
 		prompt: [
 			...(references.length === 0 ? [] : [referencePrompt(references)]),
-			...(purpose === null || edit ? [] : [purpose.framing]),
-			description,
+			prompt,
 		].join("\n\n"),
-		aspect:
-			order.aspect ??
-			(edit ? null : (purpose?.aspect ?? IMAGE_USES[order.use].aspect)),
+		aspect: order.aspect ?? (edit ? null : IMAGE_USES[order.use].aspect),
 		...(images.length === 0 ? {} : { references: images }),
 	});
 	if (image.data.byteLength > MAX_IMAGE_BYTES) {
@@ -132,13 +110,13 @@ export async function drawImage(
 	const id = (deps.newId ?? (() => crypto.randomUUID()))();
 	return {
 		kind: "images",
-		text: orderLabel(order, locale),
+		text: label,
 		use: order.use,
 		caption: order.description,
 		images: [
 			{
 				data: image.data,
-				filename: `${order.purpose ?? order.use}-${id.slice(0, 8)}.${extension}`,
+				filename: `${order.use}-${id.slice(0, 8)}.${extension}`,
 				mimeType: image.mimeType,
 			},
 		],

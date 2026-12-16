@@ -3,6 +3,7 @@ import { ThreadSession } from "../agents/thread-session";
 import { DiscordFileDownloader, SlackFileDownloader } from "../chat/files";
 import { discordPlatform } from "../chat/platforms/discord";
 import { slackPlatform } from "../chat/platforms/slack";
+import { fakeD1 } from "../d1.test-helper";
 import {
 	alice,
 	THREAD_ID,
@@ -41,7 +42,7 @@ it("フォームで内容を決めたあとも、スレッドの画像を取得�
 	const run = threadDatabase();
 	const requests: ImageRequest[] = [];
 	const session = new ThreadSession({
-		env: {} as Env,
+		env: { DB: fakeD1().db } as unknown as Env,
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
@@ -70,13 +71,12 @@ it("フォームで内容を決めたあとも、スレッドの画像を取得�
 	);
 	new ImageRequestStore(run, Date.now, () => "ja").create({
 		use: "character",
-		purpose: null,
 		description: "a knight",
 		aspect: null,
 		references: [{ image: 1, role: "subject" }],
 		requestedBy: alice,
 	});
-	session.chooseImagePurpose(1, { choice: "turnaround" }, alice);
+	await session.completeImageRequest(1, {}, alice);
 	expect((await session.drawImageRequest(1)).request?.status).toBe("drawn");
 	expect(requests[0].references).toEqual([
 		{ data: new TextEncoder().encode("F1"), mimeType: "image/png" },

@@ -28,6 +28,44 @@ it("migration のファイル名が wrangler の連番の形になっている",
 	}
 });
 
+it("チャンネルごとの画像のテンプレートを、名前が重なっても失わずワークスペースのものにする", () => {
+	const before = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const at = files.indexOf("0027_workspace_image_templates.sql");
+	const apply = (names: string[]) => {
+		for (const file of names) {
+			before.exec(readFileSync(join(migrationsDir, file), "utf8"));
+		}
+	};
+	apply(files.slice(0, at));
+	const insert = before.prepare(
+		"INSERT INTO image_templates (platform, channel_id, name, description, updated_by, updated_at) VALUES (?, ?, ?, 'x', 'U1', ?)",
+	);
+	insert.run("slack", "C1", "Banner", 2);
+	insert.run("slack", "C2", "banner", 1);
+	insert.run("discord", "C3", "Banner", 3);
+	before.exec(
+		"UPDATE image_templates SET image_use = 'character', purpose = 'icon' WHERE channel_id = 'C3'",
+	);
+	apply(files.slice(at));
+	expect(
+		before
+			.prepare(
+				"SELECT platform, name, description, aspect FROM image_templates ORDER BY updated_at",
+			)
+			.all(),
+	).toEqual([
+		{ platform: "slack", name: "banner", description: "x", aspect: null },
+		{ platform: "slack", name: "Banner C1", description: "x", aspect: null },
+		{
+			platform: "discord",
+			name: "Banner",
+			description: expect.stringMatching(/^Character icon\.[\s\S]*\n\nx$/),
+			aspect: "square",
+		},
+	]);
+});
+
 describe("threads", () => {
 	function insert(threadId: string, repo: string, issue: number | null) {
 		return run(
