@@ -110,7 +110,7 @@ import {
 } from "../images/generators";
 import { imageWords } from "../images/messages";
 import { imageGeneratorsFrom } from "../images/models";
-import { findTarget, type ImageUse } from "../images/purposes";
+import { type ImagePromptSource, writeImagePrompt } from "../images/prompt";
 import {
 	checkReferences,
 	ImageReferenceError,
@@ -120,17 +120,22 @@ import {
 	type ReferenceRole,
 } from "../images/references";
 import {
-	type ChoosePurposeOutcome,
+	detailsRefusal,
 	type FormImage,
 	type ImageDetails,
+	type ImageDraft,
 	type ImageForm,
+	type ImageRequestOutcome,
 	type ImageRequestRecord,
 	ImageRequestStore,
-	purposeRefusal,
 } from "../images/store";
-import { imageTemplatesFor } from "../images/templates";
+import { imageTemplateWords } from "../images/template-messages";
+import {
+	type ImageTemplateStore,
+	imageTemplatesFor,
+} from "../images/templates";
 import { ThreadImageStore } from "../images/thread-images";
-import { translateDescription } from "../images/translate";
+import { fallbackUse, type ImageUse } from "../images/uses";
 import type { MeetingActionPayload } from "../meetings/card";
 import {
 	MeetingDesk,
@@ -647,7 +652,7 @@ export class ThreadSession {
 		const channels =
 			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
 		let answered: AnswerOutcome | null = null;
-		const translationUsage: ModelTokens[] = [];
+		const promptUsage: ModelTokens[] = [];
 		this.#rememberImages(turn.files ?? []);
 		const { usage, ...reply } = await new Conversation({
 			env: this.#deps.env,
@@ -759,7 +764,7 @@ export class ThreadSession {
 				images: this.#threadImages,
 				recent: this.#threadImages.recent(LISTED_IMAGES),
 				loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
-				toEnglish: (text) => this.#toEnglish(text, translationUsage),
+				writePrompt: (source) => this.#writePrompt(source, promptUsage),
 				templates: imageTemplatesFor(
 					this.#deps.env,
 					turn.channel,
@@ -787,7 +792,7 @@ export class ThreadSession {
 			startedAt,
 			openRequestId,
 		);
-		await this.#recordUsage([...usage, ...translationUsage], () => {
+		await this.#recordUsage([...usage, ...promptUsage], () => {
 			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
 			const target = this.#usageTarget();
 			if (target.issueNumber !== null) {
@@ -822,9 +827,12 @@ export class ThreadSession {
 			: { repo: request.repo, issueNumber: request.issueNumber };
 	}
 
-	/** Translates an image's description (`translateDescription`), adding the tokens spent to `usage`. */
-	#toEnglish(description: string, usage: ModelTokens[]): Promise<string> {
-		return translateDescription(this.#messagesClient(), description, (tokens) =>
+	/** Writes the prompt an image is drawn from (`writeImagePrompt`), adding the tokens spent to `usage`. */
+	#writePrompt(
+		source: ImagePromptSource,
+		usage: ModelTokens[],
+	): Promise<string> {
+		return writeImagePrompt(this.#messagesClient(), source, (tokens) =>
 			usage.push(tokens),
 		);
 	}
@@ -999,19 +1007,34 @@ export class ThreadSession {
 		}
 	}
 
-	/** Returns image request `requestId` and the uses its form offers, or `null` when the thread has none of that ID. */
-	imageRequest(requestId: number): ImageForm | null {
+	/** Returns the image templates of the thread's workspace; `null` when the thread ID names no channel. */
+	#imageTemplates(): ImageTemplateStore | null {
+		const location = platformOfThread(this.#deps.threadId)?.parseThreadId(
+			this.#deps.threadId,
+		);
+		return location
+			? imageTemplatesFor(this.#deps.env, location.channel, this.#deps.now)
+			: null;
+	}
+
+	/**
+	 * Returns image request `requestId` with the images and templates its form offers, or `null` when the thread
+	 * has none of that ID.
+	 */
+	async imageRequest(requestId: number): Promise<ImageForm | null> {
 		const request = this.#imageRequests.find(requestId);
 		if (request === null) {
 			return null;
 		}
+		const store = this.#imageTemplates();
+		const [templates, byDefault] =
+			store === null
+				? [[], null]
+				: await Promise.all([store.list(), store.findDefault()]);
 		const generators = this.#imageGenerators();
-		const uses =
-			request.use === null
-				? (Object.keys(generators) as ImageUse[])
-				: [request.use];
-		const acceptsReferences = uses.some(
-			(use) => generators[use]?.references !== undefined,
+		// The template picked decides the use, so any model may be the one to draw it.
+		const acceptsReferences = Object.values(generators).some(
+			({ references }) => references !== undefined,
 		);
 		const listed: { image: number; role: ReferenceRole | null }[] = [
 			...request.references,
@@ -1027,33 +1050,66 @@ export class ThreadSession {
 		});
 		return {
 			request,
-			uses,
 			images: images.slice(0, MAX_REFERENCES),
 			acceptsReferences,
+			templates,
+			defaultTemplate: byDefault?.name ?? null,
 		};
 	}
 
 	/**
 	 * Completes image request `requestId` with `details`, filled in by `user` on its card or in its modal (see
 	 * `ImageRequestStore.choose`). Files added there become images of the thread, and are used after the references
-	 * picked. Draw it next with {@link drawImageRequest}.
+	 * picked. Draw it next with {@link drawImageRequest}, or write the prompt of the draft it returns with
+	 * {@link writeImageDraft}.
 	 *
-	 * @returns Also rejected, with nothing recorded, when the model of the use picked cannot use the references.
+	 * @returns Also rejected, with nothing recorded, when the use has no model, its model cannot use the
+	 *   references, or the template picked no longer exists.
 	 */
-	chooseImagePurpose(
+	async completeImageRequest(
 		requestId: number,
 		details: ImageDetails,
 		user: ChatUser,
-	): ChoosePurposeOutcome {
+	): Promise<ImageRequestOutcome> {
+		const name = details.template ?? null;
+		const templates = name === null ? null : this.#imageTemplates();
+		const template =
+			name === null ? null : ((await templates?.find(name)) ?? null);
+		const names =
+			name === null || template !== null
+				? []
+				: ((await templates?.list()) ?? []).map((each) => each.name);
+		// Nothing is awaited from here on, so that of two submits arriving together only the first adds its files.
 		const request = this.#imageRequests.find(requestId);
 		const locale = this.locale();
-		const target = findTarget(details.choice);
-		if (
-			request === null ||
-			target === null ||
-			purposeRefusal(request, user, locale) !== null
-		) {
-			return this.#imageRequests.choose(requestId, details, user);
+		const refused =
+			request === null || detailsRefusal(request, user, locale) !== null;
+		if (!refused && name !== null && template === null) {
+			return {
+				kind: "rejected",
+				reason: imageTemplateWords(locale).notFound(name, names),
+				field: "template",
+			};
+		}
+		const generators = this.#imageGenerators();
+		const use = template?.use ?? request?.use ?? fallbackUse(generators);
+		if (use === null) {
+			return { kind: "rejected", reason: imageWords(locale).noModel(null) };
+		}
+		if (refused || request === null) {
+			return this.#imageRequests.choose(requestId, details, user, {
+				use,
+				template,
+			});
+		}
+		const label = orderLabel({ use }, locale);
+		const generator = generators[use];
+		if (generator === undefined) {
+			return {
+				kind: "rejected",
+				reason: imageWords(locale).noModelFor(label),
+				field: "template",
+			};
 		}
 		const files = details.uploads?.files ?? [];
 		const role = details.uploads?.role ?? "subject";
@@ -1073,25 +1129,18 @@ export class ThreadSession {
 				request.offeredImages.includes(image) ||
 				request.references.some((reference) => reference.image === image),
 		);
-		const generator = this.#imageGenerators()[target.use];
-		if (generator !== undefined) {
-			try {
-				checkReferences(
-					generator,
-					[...picked, ...files.map(() => ({ image: 0, role }))],
-					orderLabel(target, locale),
-					locale,
-				);
-			} catch (error) {
-				if (error instanceof ImageReferenceError) {
-					return {
-						kind: "rejected",
-						reason: error.message,
-						field: "references",
-					};
-				}
-				throw error;
+		try {
+			checkReferences(
+				generator,
+				[...picked, ...files.map(() => ({ image: 0, role }))],
+				label,
+				locale,
+			);
+		} catch (error) {
+			if (error instanceof ImageReferenceError) {
+				return { kind: "rejected", reason: error.message, field: "references" };
 			}
+			throw error;
 		}
 		const added = this.#threadImages
 			.add(files)
@@ -1100,14 +1149,70 @@ export class ThreadSession {
 			requestId,
 			{ ...details, references: [...picked, ...added] },
 			user,
+			{ use, template },
 		);
+	}
+
+	/**
+	 * Writes the prompt of draft `draftId` of image request `requestId`, unless it already has one, for the requester to
+	 * approve with {@link approveImagePrompt}.
+	 *
+	 * @param wait `false` to return the draft as it is, without writing.
+	 * @returns The draft, whose `prompt` is `null` when it has not been, or could not be, written; `null` when the draft
+	 *   was replaced or the request no longer waits.
+	 */
+	async writeImageDraft(
+		requestId: number,
+		draftId: number,
+		wait = true,
+	): Promise<ImageDraft | null> {
+		const draft = this.#imageRequests.find(requestId)?.draft ?? null;
+		if (draft === null || draft.id !== draftId) {
+			return null;
+		}
+		if (draft.prompt !== null || !wait) {
+			return draft;
+		}
+		const usage: ModelTokens[] = [];
+		try {
+			const prompt = await this.#writePrompt(
+				{
+					description: draft.description,
+					template: draft.templateDescription,
+				},
+				usage,
+			);
+			this.#imageRequests.writeDraft(requestId, draftId, prompt);
+			return { ...draft, prompt };
+		} catch (error) {
+			console.error(
+				`writing the prompt of image request ${requestId} failed`,
+				error,
+			);
+			return draft;
+		} finally {
+			await this.#recordUsage(usage, () => this.#usageTarget());
+		}
+	}
+
+	/**
+	 * Takes `prompt`, which `user` approved or changed, for draft `draftId` of image request `requestId` (see
+	 * `ImageRequestStore.approve`). Draw it next with {@link drawImageRequest}.
+	 */
+	approveImagePrompt(
+		requestId: number,
+		draftId: number,
+		prompt: string,
+		user: ChatUser,
+	): ImageRequestOutcome {
+		return this.#imageRequests.approve(requestId, draftId, prompt, user);
 	}
 
 	/**
 	 * Takes image request `requestId` up again, as `user` asked on its card (see `ImageRequestStore.retry`). Draw it
 	 * next with {@link drawImageRequest}.
 	 */
-	retryImageRequest(requestId: number, user: ChatUser): ChoosePurposeOutcome {
+	retryImageRequest(requestId: number, user: ChatUser): ImageRequestOutcome {
 		return this.#imageRequests.retry(requestId, user);
 	}
 
@@ -1131,7 +1236,7 @@ export class ThreadSession {
 		) {
 			return { request: null, posts: [] };
 		}
-		const { use, purpose, description, aspect, references } = request;
+		const { use, description, aspect, references } = request;
 		const locale = this.locale();
 		const label = orderLabel(request, locale);
 		const generator = this.#imageGenerators()[use];
@@ -1143,15 +1248,22 @@ export class ThreadSession {
 				],
 			};
 		}
-		const translationUsage: ModelTokens[] = [];
+		const promptUsage: ModelTokens[] = [];
 		try {
 			const post = await drawImage(
 				{
 					generator,
-					toEnglish: (text) => this.#toEnglish(text, translationUsage),
+					writePrompt: (source) => this.#writePrompt(source, promptUsage),
 					loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
 				},
-				{ use, purpose, description, aspect, references },
+				{
+					use,
+					description,
+					template: request.templateDescription,
+					prompt: request.prompt,
+					aspect,
+					references,
+				},
 				locale,
 			);
 			return {
@@ -1177,7 +1289,7 @@ export class ThreadSession {
 				],
 			};
 		} finally {
-			await this.#recordUsage(translationUsage, () => this.#usageTarget());
+			await this.#recordUsage(promptUsage, () => this.#usageTarget());
 		}
 	}
 

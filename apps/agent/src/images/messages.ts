@@ -1,16 +1,13 @@
 import { dictionary } from "../i18n/locale";
-import type { ImageAspect, ImagePurpose, ImageUse } from "./purposes";
 import type { ReferenceRole } from "./references";
+import type { ImageAspect, ImageUse } from "./uses";
 
-/** The words of image requests: the names of uses, purposes and shapes, and what cards, modals and replies say. */
+/** The words of image requests: the names of uses and shapes, and what cards, modals and replies say. */
 interface ImageWords {
 	uses: Record<ImageUse, string>;
-	purposes: Record<ImagePurpose, string>;
 	aspects: Record<ImageAspect, string>;
 	/** What an order without a use is called. */
 	image: string;
-	/** A choice naming its use too, while the request's use is unknown. */
-	useAndPurpose: (use: string, purpose: string) => string;
 	card: {
 		drawing: (label: string) => string;
 		drawn: (label: string) => string;
@@ -23,11 +20,18 @@ interface ImageWords {
 	modal: {
 		title: (use: string | null) => string;
 		submit: string;
-		purpose: string;
 		description: string;
 		descriptionPlaceholder: string;
+		/** `hidden` is how many templates the select has no room for. */
+		template: (hidden: number) => string;
+		noTemplate: string;
+		/** The template `name`, which is the channel's default. */
+		defaultTemplate: (name: string) => string;
+		/** Stands in for {@link description}'s placeholder while templates are offered. */
+		descriptionWithTemplate: string;
 		aspect: string;
 		autoAspect: string;
+		autoAspectWithTemplate: string;
 		/** The label of a listed image's role; `caption` is what was drawn, `null` for one a user posted. */
 		reference: (name: string, caption: string | null) => string;
 		roles: Record<ReferenceRole, string>;
@@ -36,15 +40,32 @@ interface ImageWords {
 		uploadHint: string;
 		uploadRole: string;
 	};
+	/** The modal that shows the prompt before it is drawn. */
+	preview: {
+		title: string;
+		writing: string;
+		/** Shows the prompt in case the modal was not updated with it. */
+		refresh: string;
+		explanation: (template: string) => string;
+		prompt: string;
+		/** The label of the inputs a long prompt goes on in. */
+		promptContinued: string;
+		submit: string;
+		close: string;
+		failed: string;
+		retry: string;
+	};
 	refusals: {
 		notFound: string;
 		alreadyChosen: string;
 		notRequester: string;
 		notRequesterRedraw: string;
-		purposeOfOtherUse: string;
 		noDescription: string;
 		/** Files were added in the form without saying how to use them. */
 		noUploadRole: string;
+		noPrompt: string;
+		/** The form was submitted again since this prompt was shown. */
+		draftReplaced: string;
 		stillDrawing: (minutes: number) => string;
 		cannotRedraw: string;
 		/** The platform has no modal to fill in the details in. */
@@ -96,19 +117,8 @@ export const imageWords = dictionary<ImageWords>({
 			item: "アイテム",
 			general: "イラスト",
 		},
-		purposes: {
-			standing: "立ち絵",
-			turnaround: "三面図",
-			expressions: "表情差分",
-			icon: "アイコン",
-			scenery: "屋外の風景",
-			interior: "室内",
-			object: "単体",
-			object_views: "三面図",
-		},
 		aspects: { square: "正方形", portrait: "縦長", landscape: "横長" },
 		image: "画像",
-		useAndPurpose: (use, purpose) => `${use}・${purpose}`,
 		card: {
 			drawing: (label) => `${label}を描いています`,
 			drawn: (label) => `${label}を描きました`,
@@ -120,12 +130,20 @@ export const imageWords = dictionary<ImageWords>({
 		modal: {
 			title: (use) => (use === null ? "画像" : `${use}の画像`),
 			submit: "描く",
-			purpose: "目的",
 			description: "何を描くか",
 			descriptionPlaceholder:
 				"例: 銀髪の騎士。青いマントで、落ち着いた表情。水彩風",
+			template: (hidden) =>
+				hidden === 0
+					? "テンプレート"
+					: `テンプレート（ほか ${hidden} 件は名前を挙げて頼めます）`,
+			noTemplate: "使わない",
+			defaultTemplate: (name) => `${name}（このチャンネルのデフォルト）`,
+			descriptionWithTemplate:
+				"例: 銀髪の女騎士。テンプレートの [ ] の空欄は、書いた内容に合わせて埋めます",
 			aspect: "形",
-			autoAspect: "おまかせ（目的に合わせる）",
+			autoAspect: "おまかせ",
+			autoAspectWithTemplate: "おまかせ（テンプレートに合わせる）",
 			reference: (name, caption) =>
 				`参照画像: ${name}${caption === null ? "" : `（${caption}）`}`,
 			roles: {
@@ -139,14 +157,31 @@ export const imageWords = dictionary<ImageWords>({
 				"PNG・JPEG・WebP。追加した画像は、このスレッドの他の人も後から参照できます",
 			uploadRole: "追加した画像の使い方",
 		},
+		preview: {
+			title: "プロンプトの確認",
+			writing:
+				"入力した内容とテンプレートから、プロンプトを作っています。できるとこの画面に出ます",
+			refresh: "表示を更新",
+			explanation: (template) =>
+				`テンプレート「${template}」で描きます。下のプロンプトは書き換えられます。「やめる」を押すと描かず、入力した内容は「画像の詳細を入力」から直せます`,
+			prompt: "プロンプト",
+			promptContinued: "プロンプト（続き）",
+			submit: "描く",
+			close: "やめる",
+			failed:
+				"プロンプトを作れませんでした。閉じて、「画像の詳細を入力」からやり直してください",
+			retry: "作り直す",
+		},
 		refusals: {
 			notFound: "この画像の依頼は見つかりません",
 			alreadyChosen: "この画像の内容はもう決まっています",
 			notRequester: "内容を決められるのは画像を頼んだ人だけです",
 			notRequesterRedraw: "描き直せるのは画像を頼んだ人だけです",
-			purposeOfOtherUse: "この用途にはない目的です",
 			noDescription: "何を描くかを入力してください",
 			noUploadRole: "追加した画像の使い方を選んでください",
+			noPrompt: "プロンプトを入力してください",
+			draftReplaced:
+				"この後に別の内容が入力されました。閉じて、「画像の詳細を入力」からやり直してください",
 			stillDrawing: (minutes) =>
 				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
 			cannotRedraw: "この画像は描き直せません",
@@ -186,19 +221,8 @@ export const imageWords = dictionary<ImageWords>({
 			item: "Item",
 			general: "Illustration",
 		},
-		purposes: {
-			standing: "Standing art",
-			turnaround: "Turnaround sheet",
-			expressions: "Expression sheet",
-			icon: "Icon",
-			scenery: "Outdoor scenery",
-			interior: "Interior",
-			object: "Single object",
-			object_views: "Three-view sheet",
-		},
 		aspects: { square: "Square", portrait: "Portrait", landscape: "Landscape" },
 		image: "Image",
-		useAndPurpose: (use, purpose) => `${use}: ${purpose}`,
 		card: {
 			drawing: (label) => `Drawing the ${noun(label)}`,
 			drawn: (label) => `Drew the ${noun(label)}`,
@@ -210,12 +234,20 @@ export const imageWords = dictionary<ImageWords>({
 		modal: {
 			title: (use) => (use === null ? "Image" : `${use} image`),
 			submit: "Draw",
-			purpose: "Purpose",
 			description: "What to draw",
 			descriptionPlaceholder:
 				"e.g. A silver-haired knight in a blue cloak, with a calm expression, in watercolor",
+			template: (hidden) =>
+				hidden === 0
+					? "Template"
+					: `Template (ask for the ${hidden} not listed by name)`,
+			noTemplate: "None",
+			defaultTemplate: (name) => `${name} (channel default)`,
+			descriptionWithTemplate:
+				"e.g. A silver-haired knight. The template's [blanks] are filled to fit what you write",
 			aspect: "Shape",
-			autoAspect: "Auto (fit the purpose)",
+			autoAspect: "Auto",
+			autoAspectWithTemplate: "Auto (fit the template)",
 			reference: (name, caption) =>
 				`Reference image: ${name}${caption === null ? "" : ` (${caption})`}`,
 			roles: {
@@ -229,6 +261,21 @@ export const imageWords = dictionary<ImageWords>({
 				"PNG, JPEG or WebP. Others in this thread can refer to the images you add later",
 			uploadRole: "How to use the added images",
 		},
+		preview: {
+			title: "Check the prompt",
+			writing:
+				"Writing the prompt from what you entered and the template. It will appear here",
+			refresh: "Refresh",
+			explanation: (template) =>
+				`This draws with the template "${template}". You can change the prompt below. "Cancel" draws nothing, and "Enter image details" lets you change what you entered`,
+			prompt: "Prompt",
+			promptContinued: "Prompt (continued)",
+			submit: "Draw",
+			close: "Cancel",
+			failed:
+				'Could not write the prompt. Close this and start again from "Enter image details"',
+			retry: "Try again",
+		},
 		refusals: {
 			notFound: "This image request could not be found",
 			alreadyChosen: "The details of this image are already decided",
@@ -236,9 +283,11 @@ export const imageWords = dictionary<ImageWords>({
 				"Only the person who asked for the image can fill in its details",
 			notRequesterRedraw:
 				"Only the person who asked for the image can redraw it",
-			purposeOfOtherUse: "That purpose is not available for this kind of image",
 			noDescription: "Enter what to draw",
 			noUploadRole: "Choose how to use the added images",
+			noPrompt: "Enter the prompt",
+			draftReplaced:
+				'Other details were entered after this. Close this and start again from "Enter image details"',
 			stillDrawing: (minutes) =>
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
 			cannotRedraw: "This image cannot be redrawn",

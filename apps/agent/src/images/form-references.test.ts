@@ -5,6 +5,7 @@ import {
 	FileInputSlackAdapter,
 	withFileInputs,
 } from "../chat/platforms/slack-file-input";
+import { fakeD1 } from "../d1.test-helper";
 import {
 	alice,
 	bob,
@@ -12,7 +13,7 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { Env, ThreadFile } from "../types";
-import { parseReferenceFields, purposeModal } from "./card";
+import { detailsModal, parseReferenceFields } from "./card";
 import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "./fields";
 import { ImageRequestStore } from "./store";
 import { ThreadImageStore } from "./thread-images";
@@ -31,7 +32,6 @@ function setup(max: number) {
 	const store = new ImageRequestStore(run, undefined, () => "ja");
 	store.create({
 		use: null,
-		purpose: null,
 		description: "騎士",
 		aspect: null,
 		references: [{ image: 1, role: "composition" }],
@@ -39,7 +39,7 @@ function setup(max: number) {
 		requestedBy: alice,
 	});
 	const session = new ThreadSession({
-		env: {} as Env,
+		env: { DB: fakeD1().db } as unknown as Env,
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
@@ -58,16 +58,16 @@ function setup(max: number) {
 	return { session, store, images };
 }
 
-it("貼られた画像は、拾われた役割か「使わない」を選んだ状態でフォームに並ぶ", () => {
-	const form = setup(3).session.imageRequest(1);
+it("貼られた画像は、拾われた役割か「使わない」を選んだ状態でフォームに並ぶ", async () => {
+	const form = await setup(3).session.imageRequest(1);
 	if (form === null) {
 		throw new Error("no form");
 	}
-	const { children } = purposeModal(form.request, THREAD_ID, form.uses, "ja", {
+	const { children } = detailsModal(form.request, THREAD_ID, "ja", {
 		images: form.images,
 		upload: form.acceptsReferences,
 	});
-	expect(children.slice(3)).toMatchObject([
+	expect(children.slice(2)).toMatchObject([
 		{
 			id: "reference:1",
 			label: "参照画像: a.png",
@@ -83,17 +83,16 @@ it("貼られた画像は、拾われた役割か「使わない」を選んだ�
 	]);
 });
 
-it("フォームで外した画像は使わず、追加した画像を後ろに足し、描き直しでも使う", () => {
+it("フォームで外した画像は使わず、追加した画像を後ろに足し、描き直しでも使う", async () => {
 	const { session, store } = setup(3);
 	const references = parseReferenceFields({
 		"reference:1": "unused",
 		"reference:2": "composition",
 	});
 	expect(references).toEqual([{ image: 2, role: "composition" }]);
-	session.chooseImagePurpose(
+	await session.completeImageRequest(
 		1,
 		{
-			choice: "standing",
 			references,
 			uploads: { files: [file("c.png")], role: "subject" },
 		},
@@ -113,12 +112,12 @@ it("フォームで外した画像は使わず、追加した画像を後ろに�
 it.each([
 	["上限を超えたら", [file("c.png")], 1],
 	["画像でなければ", [file("c.pdf", "application/pdf")], 3],
-])("追加したファイルが%s、何も残さず断る", (_, files, max) => {
+])("追加したファイルが%s、何も残さず断る", async (_, files, max) => {
 	const { session, store, images } = setup(max);
 	expect(
-		session.chooseImagePurpose(
+		await session.completeImageRequest(
 			1,
-			{ choice: "standing", uploads: { files, role: "subject" } },
+			{ uploads: { files, role: "subject" } },
 			alice,
 		),
 	).toMatchObject({ kind: "rejected", field: "references" });
@@ -126,16 +125,17 @@ it.each([
 	expect(images.recent(9)).toHaveLength(2);
 });
 
-it("頼んでいない人の追加は断り、スレッドの画像にも、依頼に関係ない画像の参照にもしない", () => {
+it("頼んでいない人の追加は断り、スレッドの画像にも、依頼に関係ない画像の参照にもしない", async () => {
 	const { session, store, images } = setup(3);
 	const details = {
-		choice: "standing",
 		references: [{ image: 9, role: "composition" as const }],
 		uploads: { files: [file("c.png")], role: "subject" as const },
 	};
-	expect(session.chooseImagePurpose(1, details, bob).kind).toBe("rejected");
+	expect((await session.completeImageRequest(1, details, bob)).kind).toBe(
+		"rejected",
+	);
 	expect(images.recent(9)).toHaveLength(2);
-	session.chooseImagePurpose(1, details, alice);
+	await session.completeImageRequest(1, details, alice);
 	expect(store.find(1)?.references).toEqual([{ image: 3, role: "subject" }]);
 });
 
@@ -186,7 +186,9 @@ it("Slack のモーダルでは印の入力欄をファイル入力にし、送�
 });
 
 /** The Slack adapter over a fake Web API, whose `n`-th call (from 0) is answered by `answer`; `sent` are the views. */
-function slackAdapter(answer: (n: number) => { status: number; data: object }) {
+async function slackAdapter(
+	answer: (n: number) => { status: number; data: object },
+) {
 	const sent: { url: string; view: { blocks: { block_id: string }[] } }[] = [];
 	const adapter = new FileInputSlackAdapter(
 		{
@@ -215,16 +217,17 @@ function slackAdapter(answer: (n: number) => { status: number; data: object }) {
 		},
 		{ files: [UPLOAD_FIELD], with: [UPLOAD_ROLE_FIELD] },
 	);
-	const form = setup(3).session.imageRequest(1);
+	const form = await setup(3).session.imageRequest(1);
 	if (form === null) {
 		throw new Error("no form");
 	}
 	return {
 		sent,
+		adapter,
 		open: () =>
 			adapter.openModal(
 				"T1",
-				purposeModal(form.request, THREAD_ID, form.uses, "ja", {
+				detailsModal(form.request, THREAD_ID, "ja", {
 					images: form.images,
 					upload: true,
 				}),
@@ -235,7 +238,7 @@ function slackAdapter(answer: (n: number) => { status: number; data: object }) {
 const opened = { status: 200, data: { ok: true, view: { id: "V1" } } };
 
 it("Slack のモーダルは、ファイル欄なしで開いてから、欄を足す", async () => {
-	const t = slackAdapter(() => opened);
+	const t = await slackAdapter(() => opened);
 	await t.open();
 	expect(t.sent.map(({ url }) => url.split("/").at(-1))).toEqual([
 		"views.open",
@@ -249,8 +252,23 @@ it("Slack のモーダルは、ファイル欄なしで開いてから、欄を�
 	expect(t.sent[1].view).toMatchObject({ callback_id: "image_purpose" });
 });
 
+it("開いた後に差し替えたモーダルにも、スレッドを示す情報を残す", async () => {
+	const t = await slackAdapter(() => opened);
+	await t.adapter.updateModal("V1", {
+		type: "modal",
+		callbackId: "image_preview",
+		title: "x",
+		privateMetadata: "meta",
+		children: [],
+	});
+	expect(t.sent[0]).toMatchObject({
+		url: expect.stringContaining("views.update"),
+		view: { private_metadata: JSON.stringify({ m: "meta" }) },
+	});
+});
+
 it("欄を足せなければ、開いたまま FileInputError で伝える", async () => {
-	const t = slackAdapter((n) =>
+	const t = await slackAdapter((n) =>
 		n === 0
 			? opened
 			: { status: 200, data: { ok: false, error: "invalid_arguments" } },
@@ -262,7 +280,7 @@ it("欄を足せなければ、開いたまま FileInputError で伝える", asy
 });
 
 it("開く要求は、失敗しても再送せず、最初の失敗を伝える", async () => {
-	const t = slackAdapter(() => ({ status: 500, data: {} }));
+	const t = await slackAdapter(() => ({ status: 500, data: {} }));
 	await expect(t.open()).rejects.toMatchObject({ statusCode: 500 });
 	expect(t.sent).toHaveLength(1);
 });

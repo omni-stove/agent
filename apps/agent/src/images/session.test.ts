@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ThreadSession } from "../agents/thread-session";
+import { fakeD1 } from "../d1.test-helper";
 import {
 	alice,
 	THREAD_ID,
@@ -17,7 +18,6 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 	const run = threadDatabase();
 	new ImageRequestStore(run, undefined, () => "ja").create({
 		use: "character",
-		purpose: null,
 		description: "a knight",
 		aspect: null,
 		requestedBy: alice,
@@ -27,7 +27,7 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 		.mockRejectedValueOnce(new SyntaxError("not JSON"))
 		.mockResolvedValue({ data: new Uint8Array([1]), mimeType: "image/png" });
 	const session = new ThreadSession({
-		env: {} as Env,
+		env: { DB: fakeD1().db } as unknown as Env,
 		run,
 		threadId: THREAD_ID,
 		schedule: async () => {},
@@ -37,13 +37,13 @@ it("サービスの応答を読めないような想定外の失敗でも、失�
 			character: { generate },
 		},
 	});
-	session.chooseImagePurpose(1, { choice: "standing" }, alice);
+	await session.completeImageRequest(1, {}, alice);
 	expect(await session.drawImageRequest(1)).toMatchObject({
 		request: { status: "failed" },
 		posts: [
 			{
 				kind: "markdown",
-				text: "立ち絵を生成できませんでした。しばらくしてからやり直してください",
+				text: "キャラクターを生成できませんでした。しばらくしてからやり直してください",
 			},
 		],
 	});

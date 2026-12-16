@@ -7,13 +7,14 @@ import type { ConversationTurn } from "../conversation/conversation";
 import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import type { Locale } from "../i18n/locale";
-import type { ImageUse } from "../images/purposes";
 import type {
-	ChoosePurposeOutcome,
 	ImageDetails,
+	ImageDraft,
 	ImageForm,
+	ImageRequestOutcome,
 	ImageRequestRecord,
 } from "../images/store";
+import type { ImageUse } from "../images/uses";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { rescheduleLapsedNotices } from "../notices/notices";
@@ -173,21 +174,45 @@ export class ThreadAgent extends Agent<Env> {
 	}
 
 	/** See {@link ThreadSession.imageRequest}. */
-	imageRequest(requestId: number): ImageForm | null {
+	imageRequest(requestId: number): Promise<ImageForm | null> {
 		return this.#threadSession().imageRequest(requestId);
 	}
 
-	/** See {@link ThreadSession.chooseImagePurpose}. */
-	chooseImagePurpose(
+	/** See {@link ThreadSession.completeImageRequest}. */
+	completeImageRequest(
 		requestId: number,
 		details: ImageDetails,
 		user: ChatUser,
-	): ChoosePurposeOutcome {
-		return this.#threadSession().chooseImagePurpose(requestId, details, user);
+	): Promise<ImageRequestOutcome> {
+		return this.#threadSession().completeImageRequest(requestId, details, user);
+	}
+
+	/** See {@link ThreadSession.writeImageDraft}. */
+	writeImageDraft(
+		requestId: number,
+		draftId: number,
+		wait?: boolean,
+	): Promise<ImageDraft | null> {
+		return this.#threadSession().writeImageDraft(requestId, draftId, wait);
+	}
+
+	/** See {@link ThreadSession.approveImagePrompt}. */
+	approveImagePrompt(
+		requestId: number,
+		draftId: number,
+		prompt: string,
+		user: ChatUser,
+	): ImageRequestOutcome {
+		return this.#threadSession().approveImagePrompt(
+			requestId,
+			draftId,
+			prompt,
+			user,
+		);
 	}
 
 	/** See {@link ThreadSession.retryImageRequest}. */
-	retryImageRequest(requestId: number, user: ChatUser): ChoosePurposeOutcome {
+	retryImageRequest(requestId: number, user: ChatUser): ImageRequestOutcome {
 		return this.#threadSession().retryImageRequest(requestId, user);
 	}
 

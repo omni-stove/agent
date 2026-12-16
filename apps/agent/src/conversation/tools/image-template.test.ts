@@ -34,25 +34,22 @@ const BANNER = {
 } as const;
 
 describe("image_template", () => {
-	it("save で残し、list で同じチャンネルのものだけを返す", async () => {
+	it("save で残し、list でどのチャンネルからも同じものを返す", async () => {
 		const t = setup();
 		expect((await t.run(BANNER)).reply).toBe(
-			"画像のテンプレート「バナー」を保存しました（横長・フラットな塗りで青基調）。このチャンネルで「バナーのテンプレートで〇〇を描いて」と頼めます",
+			"画像のテンプレート「バナー」を保存しました（横長・フラットな塗りで青基調）。どのチャンネルでも、画像の詳細を入力する画面で選ぶか、「バナーのテンプレートで〇〇を描いて」と頼めます",
 		);
 		const listed = await t.run({ operation: "list" });
 		expect(listed.reply).toBe(
-			"このチャンネルの画像のテンプレートは 1 件です\n- **バナー**: 横長・フラットな塗りで青基調",
+			"画像のテンプレートは 1 件です\n- **バナー**: 横長・フラットな塗りで青基調",
 		);
-		expect(listed.templates).toEqual([
-			{
-				name: "バナー",
-				use: null,
-				purpose: null,
-				description: "フラットな塗りで青基調",
-				aspect: "landscape",
-			},
-		]);
-		expect(await t.storeOf("C0OTHER").list()).toEqual([]);
+		expect(listed.templates[0]).toEqual({
+			name: "バナー",
+			use: null,
+			description: "フラットな塗りで青基調",
+			aspect: "landscape",
+		});
+		expect(await t.storeOf("C0OTHER").list()).toEqual(listed.templates);
 		expect(
 			t.sqlite.prepare("SELECT updated_by FROM image_templates").get(),
 		).toEqual({ updated_by: "U0ALICE" });
@@ -60,7 +57,7 @@ describe("image_template", () => {
 
 	it("1 件も無ければ、無いと答える", async () => {
 		expect((await setup().run({ operation: "list" })).reply).toBe(
-			"このチャンネルに画像のテンプレートはまだありません",
+			"画像のテンプレートはまだありません",
 		);
 	});
 
@@ -76,22 +73,9 @@ describe("image_template", () => {
 		});
 	});
 
-	it("目的だけ言われたら、その用途も残す", async () => {
+	it("update は言われたところだけを変え、残りはそのままにする", async () => {
 		const t = setup();
-		const { templates } = await t.run({
-			operation: "save",
-			name: "三面図",
-			purpose: "turnaround",
-		});
-		expect(templates[0]).toMatchObject({
-			use: "character",
-			purpose: "turnaround",
-		});
-	});
-
-	it("update は言われたところだけを変え、用途が変われば合わない目的を外す", async () => {
-		const t = setup();
-		await t.run({ ...BANNER, purpose: "icon" });
+		await t.run({ ...BANNER, use: "character" });
 		expect(
 			(await t.run({ operation: "update", name: "バナー", aspect: "square" }))
 				.templates,
@@ -99,7 +83,6 @@ describe("image_template", () => {
 			{
 				name: "バナー",
 				use: "character",
-				purpose: "icon",
 				description: "フラットな塗りで青基調",
 				aspect: "square",
 			},
@@ -107,7 +90,6 @@ describe("image_template", () => {
 		await t.run({ operation: "update", name: "バナー", use: "background" });
 		expect(await t.templates.find("バナー")).toMatchObject({
 			use: "background",
-			purpose: null,
 			aspect: "square",
 		});
 	});
@@ -121,7 +103,35 @@ describe("image_template", () => {
 		expect((await t.run({ operation: "delete", name: "バナー" })).reply).toBe(
 			"画像のテンプレート「バナー」を削除しました（横長・フラットな塗りで青基調）",
 		);
-		expect(await t.templates.list()).toEqual([]);
+		expect(await t.templates.find("バナー")).toBe(null);
+	});
+
+	it("set_default はそのチャンネルだけのデフォルトを置き換え、clear_default で外れ、delete でも外れる", async () => {
+		const t = setup();
+		const defaultName = async () => (await t.templates.findDefault())?.name;
+		await t.run(BANNER);
+		await t.run({ ...BANNER, name: "Logo" });
+		await t.run({ operation: "set_default", name: "バナー" });
+		expect((await t.run({ operation: "list" })).reply).toContain(
+			"**バナー**（このチャンネルのデフォルト）",
+		);
+		await t.run({ operation: "set_default", name: "logo" });
+		expect(await defaultName()).toBe("Logo");
+		expect(await t.storeOf("C0OTHER").findDefault()).toBe(null);
+
+		expect((await t.run({ operation: "clear_default" })).reply).toContain(
+			"外しました",
+		);
+		expect((await t.run({ operation: "clear_default" })).reply).toContain(
+			"設定されていません",
+		);
+
+		await t.run({ operation: "set_default", name: "Logo" });
+		await t.run({ operation: "delete", name: "Logo" });
+		expect(await t.templates.findDefault()).toBe(null);
+		await expect(
+			t.run({ operation: "set_default", name: "Logo" }),
+		).rejects.toThrow("「バナー」");
 	});
 
 	it.each<[string, ImageTemplateInput, string]>([
@@ -140,11 +150,6 @@ describe("image_template", () => {
 			"文字以内",
 		],
 		["中身が無い", { operation: "save", name: "空" }, "残す内容がありません"],
-		[
-			"用途にない目的",
-			{ ...BANNER, use: "item", purpose: "scenery" },
-			"この用途にはない目的",
-		],
 		["知らない operation", { operation: "copy" as never }, "operation は"],
 	])("%sなら断る", async (_, input, message) => {
 		await expect(setup().run(input)).rejects.toThrow(message);

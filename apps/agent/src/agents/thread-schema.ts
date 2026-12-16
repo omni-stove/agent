@@ -544,6 +544,12 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 		// label back on. An answer recorded since clears it, as the comment no longer says what was answered.
 		"ALTER TABLE requests ADD COLUMN answers_comment_url TEXT CHECK (answers_comment_url IS NULL OR answers_comment_url <> '')",
 	],
+	[
+		"ALTER TABLE image_requests ADD COLUMN template TEXT CHECK (template <> '')",
+		"ALTER TABLE image_requests ADD COLUMN template_description TEXT CHECK (template_description <> '')",
+		"ALTER TABLE image_requests ADD COLUMN prompt TEXT CHECK (prompt <> '')",
+		"ALTER TABLE image_requests ADD COLUMN draft TEXT CHECK (draft IS NULL OR json_valid(draft))",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -590,8 +596,8 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   (`questions:<request ID>:<card message ID>` or `decision:<decision ID>`), and until when.
  * - `slack_action_tokens`: per Slack user, the action_token of their latest post in the thread that mentioned the
  *   agent, and when it was received.
- * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose and the
- *   description, each NULL until known, the shape asked for, the reference images and the other images of its posts (JSON), who asked, the chat message ID of its card, and the
+ * - `image_requests`: the images `generate_image` was asked for without all that drawing needs — the use, the purpose (of requests made while images had one) and the
+ *   description, each NULL until known, the shape asked for, the image template it is drawn with and that template's description when the details were completed, the prompt the requester approved, the details whose prompt they are shown before approving it (`draft`, JSON), the reference images and the other images of its posts (JSON), who asked, the chat message ID of its card, and the
  *   status (see `ImageRequestStatus`).
  * - `thread_images`: the images posted to the thread that a drawing may refer to, by its users or by `generate_image`
  *   (which then has its use and description) — where the file is read again from, and when it was posted.

@@ -130,11 +130,10 @@ export interface FakeEffect {
 export const CASE_STORE_URL =
 	"https://www.tablecheck.com/ja/shops/sushi-sato/reserve";
 
-/** The image template the case's channel has. */
+/** The image template the case's workspace has. */
 export const CASE_IMAGE_TEMPLATE: ImageTemplate = {
 	name: "バナー",
 	use: "general",
-	purpose: null,
 	description: "フラットな塗りで青基調。余白を広めに取る",
 	aspect: "landscape",
 };
@@ -190,7 +189,7 @@ export interface CaseFixture {
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
  * the reminder schedule, the deliveries to other channels, errand, 楽天トラベル and the image models, so that no tool
  * reaches anything outside the process. Every other channel a case delivers to passes as public. Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
- * presses), her Google Tasks hold {@link CASE_TASKS}, her Gmail holds {@link CASE_MAILS}, and the channel has the image
+ * presses), her Google Tasks hold {@link CASE_TASKS}, her Gmail holds {@link CASE_MAILS}, and the workspace has the image
  * template {@link CASE_IMAGE_TEMPLATE}.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
@@ -523,7 +522,7 @@ export async function caseFixture(
 			},
 			requests: new ImageRequestStore(run, now, locale),
 			images: new ThreadImageStore(run, now),
-			toEnglish: async (text) => text,
+			writePrompt: async ({ description }) => description,
 			loadReference: async () => ({ data: PNG, mimeType: "image/png" }),
 			templates,
 		},

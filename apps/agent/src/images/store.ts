@@ -3,16 +3,12 @@ import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ChatUser, Platform, ThreadFile } from "../types";
 import { imageWords } from "./messages";
 import {
-	findTarget,
-	type ImageAspect,
-	type ImageUse,
-	isImageUse,
-} from "./purposes";
-import {
 	type ImageReference,
 	REFERENCE_ROLES,
 	type ReferenceRole,
 } from "./references";
+import type { ImageTemplate } from "./templates";
+import { type ImageAspect, type ImageUse, isImageUse } from "./uses";
 
 /**
  * Where an image request of the thread stands, as its card shows it.
@@ -35,10 +31,22 @@ export interface ImageRequestRecord {
 	use: ImageUse | null;
 	/** What to draw, in the requester's language; `null` while unknown. */
 	description: string | null;
-	/** The shape asked for, or picked in the form; `null` for the purpose's own. */
+	/** The shape asked for, or picked in the form; `null` for the template's or the use's own. */
 	aspect: ImageAspect | null;
-	/** The purpose said or picked; `null` while unknown, and for a use without purposes. */
-	purpose: string | null;
+	/**
+	 * The name of the image template to draw with; `null` for none. While the details are awaited, the form starts with
+	 * it picked and the other fields hold only what the thread said.
+	 */
+	template: string | null;
+	/**
+	 * The description of {@link template} as it was when the details were completed, so that a redraw does not follow a
+	 * change made since; `null` until then, and for a template without one.
+	 */
+	templateDescription: string | null;
+	/** The prompt the requester approved to draw with; `null` when it is written while drawing. */
+	prompt: string | null;
+	/** The details whose prompt the requester is shown before approving it; `null` for none. */
+	draft: ImageDraft | null;
 	references: ImageReference[];
 	/** The images of the request's posts that are not {@link references}, which its form offers too. */
 	offeredImages: number[];
@@ -53,22 +61,40 @@ export interface ImageRequestRecord {
 }
 
 /**
+ * The details a requester filled in, kept apart from the request's own until they approve the prompt, so that its form,
+ * opened again, still offers every use and template.
+ */
+export interface ImageDraft {
+	/** Tells it from the request's earlier drafts, whose preview may still be open. */
+	id: number;
+	use: ImageUse;
+	description: string;
+	aspect: ImageAspect | null;
+	template: string;
+	templateDescription: string | null;
+	references: ImageReference[];
+	/** The prompt written from them; `null` while it is being written. */
+	prompt: string | null;
+}
+
+/**
  * How long after it started a drawing counts as stalled, so that {@link ImageRequestStore.retry} takes it up again.
  */
 // Longer than any generator waits (ModelsLab's queue, about 3 minutes), so that a drawing still running is not doubled.
 export const DRAWING_STALLED_MS = 10 * 60_000;
 
 /**
- * What {@link ImageRequestStore.choose} or {@link ImageRequestStore.retry} did: the request now drawing, or why the
- * press was not taken.
+ * What {@link ImageRequestStore.choose}, {@link ImageRequestStore.approve} or {@link ImageRequestStore.retry} did: the
+ * request now drawing, the draft whose prompt is to be approved first, or why the press was not taken.
  */
-export type ChoosePurposeOutcome =
+export type ImageRequestOutcome =
 	| { kind: "chosen"; request: ImageRequestRecord }
+	| { kind: "drafted"; draft: ImageDraft }
 	| {
 			kind: "rejected";
 			reason: string;
-			/** Set when the reference images are why. */
-			field?: "references";
+			/** Set when the reference images or the template are why. */
+			field?: "references" | "template";
 	  };
 
 /** An image that the form of a request lists, with its role, or `null` while it is not used. */
@@ -83,23 +109,28 @@ export interface FormImage {
 /** A request and what its form offers. */
 export interface ImageForm {
 	request: ImageRequestRecord;
-	/** The request's own use, or every use that can be drawn while it has none. */
-	uses: ImageUse[];
 	/** The images to pick references from. */
 	images: FormImage[];
-	/** Whether a model of {@link uses} takes reference images. */
+	/** Whether a model set up takes reference images. */
 	acceptsReferences: boolean;
+	/** The workspace's image templates to pick from. */
+	templates: ImageTemplate[];
+	/** The name of the one that is the channel's default. */
+	defaultTemplate: string | null;
 }
 
 /** What the requester filled in on a request's card or form, for {@link ImageRequestStore.choose}. */
 export interface ImageDetails {
-	choice: string;
+	/** The name of the image template picked; `null` or left out for none. */
+	template?: string | null;
 	description?: string;
 	aspect?: ImageAspect | null;
 	/** The references picked of the form's images, instead of the request's; left out, they stay. */
 	references?: readonly ImageReference[];
 	/** Files added in the form, used after the others. */
 	uploads?: { files: readonly ThreadFile[]; role: ReferenceRole };
+	/** Whether the requester can be shown the prompt to approve it, when a template is worked into it. */
+	preview?: boolean;
 }
 
 type Row = Record<string, SqlValue>;
@@ -137,9 +168,9 @@ export class ImageRequestStore {
 	 */
 	create(input: {
 		use: ImageUse | null;
-		purpose: string | null;
 		description: string | null;
 		aspect: ImageAspect | null;
+		template?: string | null;
 		references?: readonly ImageReference[];
 		offeredImages?: readonly number[];
 		requestedBy: ChatUser;
@@ -147,13 +178,13 @@ export class ImageRequestStore {
 		const description = input.description?.trim() || null;
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO image_requests (image_use, purpose, description, aspect, image_references, offered_images, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			`INSERT INTO image_requests (image_use, description, aspect, template, image_references, offered_images, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'awaiting_details', ?, ?, ?, ?)
 			RETURNING *`,
 			input.use,
-			input.purpose,
 			description,
 			input.aspect,
+			input.template ?? null,
 			JSON.stringify(input.references ?? []),
 			JSON.stringify(input.offeredImages ?? []),
 			input.requestedBy.platform,
@@ -181,46 +212,78 @@ export class ImageRequestStore {
 
 	/**
 	 * Completes request `id` with what the requester filled in and moves it to `drawing`, when `user` asked for it,
-	 * it still awaits its details, `choice` is one of its use's (of any use, while its use is unknown), and it has a
-	 * description.
+	 * it still awaits its details, and the requester said what to draw: a template alone does not. With `details.preview` and a template with a description it keeps them as the request's
+	 * draft instead, for {@link approve}, and the request goes on waiting.
 	 *
-	 * @param details `choice` is a value of `targetsOf`. `description`, `aspect` (`null` for the purpose's own)
+	 * @param details `description`, `aspect` (`null` for the template's own)
 	 *   and `references` replace the request's; left out, they stay. `uploads` is not read: the thread records the files
 	 *   and gives them in `references`.
-	 * @returns The request now drawing, or the reason to tell the presser alone.
+	 * @param drawn `use` is what to draw it for, and `template` the one `details.template` names: its description is kept to draw with, and its shape is
+	 *   taken when they picked none.
+	 * @returns The request now drawing or its draft, or the reason to tell the presser alone.
 	 */
 	choose(
 		id: number,
 		details: ImageDetails,
 		user: ChatUser,
-	): ChoosePurposeOutcome {
+		{ use, template }: { use: ImageUse; template: ImageTemplate | null },
+	): ImageRequestOutcome {
 		const locale = this.#locale();
 		const { refusals } = imageWords(locale);
 		const request = this.find(id);
-		const refusal = purposeRefusal(request, user, locale);
+		const refusal = detailsRefusal(request, user, locale);
 		if (refusal !== null || request === null) {
 			return { kind: "rejected", reason: refusal ?? refusals.notFound };
-		}
-		const target = findTarget(details.choice);
-		if (
-			target === null ||
-			(request.use !== null && request.use !== target.use)
-		) {
-			return { kind: "rejected", reason: refusals.purposeOfOtherUse };
 		}
 		const description = (details.description ?? request.description)?.trim();
 		if (!description) {
 			return { kind: "rejected", reason: refusals.noDescription };
 		}
+		const picked =
+			details.aspect === undefined ? request.aspect : details.aspect;
+		const aspect = picked ?? template?.aspect ?? null;
+		const references = [...(details.references ?? request.references)];
+		if (details.preview === true && template !== null && template.description) {
+			const draft: ImageDraft = {
+				id: (request.draft?.id ?? 0) + 1,
+				use,
+				description,
+				aspect,
+				template: template.name,
+				templateDescription: template.description,
+				references,
+				prompt: null,
+			};
+			const used = references.map(({ image }) => image);
+			this.#run(
+				`UPDATE image_requests SET description = ?, aspect = ?, template = ?, image_references = ?, offered_images = ?, draft = ?, updated_at = ?
+				WHERE id = ? AND status = 'awaiting_details'`,
+				description,
+				picked,
+				template.name,
+				JSON.stringify(references),
+				JSON.stringify(
+					[
+						...request.references.map(({ image }) => image),
+						...request.offeredImages,
+					].filter((image) => !used.includes(image)),
+				),
+				JSON.stringify(draft),
+				this.#now(),
+				id,
+			);
+			return { kind: "drafted", draft };
+		}
 		const [row] = this.#run(
-			`UPDATE image_requests SET image_use = ?, purpose = ?, description = ?, aspect = ?, image_references = ?, status = 'drawing', updated_at = ?
+			`UPDATE image_requests SET image_use = ?, description = ?, aspect = ?, template = ?, template_description = ?, image_references = ?, draft = NULL, status = 'drawing', updated_at = ?
 			WHERE id = ? AND status = 'awaiting_details'
 			RETURNING *`,
-			target.use,
-			target.purpose,
+			use,
 			description,
-			details.aspect === undefined ? request.aspect : details.aspect,
-			JSON.stringify(details.references ?? request.references),
+			aspect,
+			template?.name ?? null,
+			template?.description ?? null,
+			JSON.stringify(references),
 			this.#now(),
 			id,
 		);
@@ -230,13 +293,68 @@ export class ImageRequestStore {
 		return { kind: "chosen", request: toRecord(row) };
 	}
 
+	/** Keeps `prompt` as the one written from draft `draftId` of request `id`, unless a later draft replaced it. */
+	writeDraft(id: number, draftId: number, prompt: string): void {
+		this.#run(
+			`UPDATE image_requests SET draft = json_set(draft, '$.prompt', ?), updated_at = ?
+			WHERE id = ? AND status = 'awaiting_details' AND json_extract(draft, '$.id') = ?`,
+			prompt,
+			this.#now(),
+			id,
+			draftId,
+		);
+	}
+
+	/**
+	 * Moves request `id` to `drawing` with the details of its draft `draftId` and `prompt`, as `user`, who asked for
+	 * it, approved or changed it.
+	 *
+	 * @returns The request now drawing, or the reason to tell the presser alone.
+	 */
+	approve(
+		id: number,
+		draftId: number,
+		prompt: string,
+		user: ChatUser,
+	): ImageRequestOutcome {
+		const locale = this.#locale();
+		const { refusals } = imageWords(locale);
+		const request = this.find(id);
+		const refusal = detailsRefusal(request, user, locale);
+		if (refusal !== null || request === null) {
+			return { kind: "rejected", reason: refusal ?? refusals.notFound };
+		}
+		const { draft } = request;
+		if (draft === null || draft.id !== draftId) {
+			return { kind: "rejected", reason: refusals.draftReplaced };
+		}
+		if (prompt.trim() === "") {
+			return { kind: "rejected", reason: refusals.noPrompt };
+		}
+		const [row] = this.#run(
+			`UPDATE image_requests SET image_use = ?, description = ?, aspect = ?, template = ?, template_description = ?, image_references = ?, prompt = ?, draft = NULL, status = 'drawing', updated_at = ?
+			WHERE id = ? AND status = 'awaiting_details'
+			RETURNING *`,
+			draft.use,
+			draft.description,
+			draft.aspect,
+			draft.template,
+			draft.templateDescription,
+			JSON.stringify(draft.references),
+			prompt.trim(),
+			this.#now(),
+			id,
+		);
+		return { kind: "chosen", request: toRecord(row) };
+	}
+
 	/**
 	 * Moves request `id` back to `drawing` with the details it has, when `user` asked for it and its drawing failed,
 	 * or started {@link DRAWING_STALLED_MS} ago or earlier and never ended.
 	 *
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
-	retry(id: number, user: ChatUser): ChoosePurposeOutcome {
+	retry(id: number, user: ChatUser): ImageRequestOutcome {
 		const { refusals } = imageWords(this.#locale());
 		const request = this.find(id);
 		if (request === null) {
@@ -286,7 +404,7 @@ export class ImageRequestStore {
  *
  * @param locale The thread's language, which the reason is in.
  */
-export function purposeRefusal(
+export function detailsRefusal(
 	request: ImageRequestRecord | null,
 	user: ChatUser,
 	locale: Locale,
@@ -327,7 +445,14 @@ function toRecord(row: Row | undefined): ImageRequestRecord {
 		use,
 		description: row.description === null ? null : String(row.description),
 		aspect: row.aspect === null ? null : (String(row.aspect) as ImageAspect),
-		purpose: row.purpose === null ? null : String(row.purpose),
+		template: row.template === null ? null : String(row.template),
+		templateDescription:
+			row.template_description === null
+				? null
+				: String(row.template_description),
+		prompt: row.prompt === null ? null : String(row.prompt),
+		draft:
+			row.draft === null ? null : (JSON.parse(String(row.draft)) as ImageDraft),
 		references,
 		offeredImages: [
 			...dropped.map(({ image }) => image),

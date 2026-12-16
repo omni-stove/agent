@@ -10,15 +10,21 @@ import { dictionary } from "../i18n/locale";
 export const imageTemplateWords = dictionary({
 	ja: {
 		saved: (name: string, summary: string) =>
-			`画像のテンプレート「${name}」を保存しました（${summary}）。このチャンネルで「${name}のテンプレートで〇〇を描いて」と頼めます`,
+			`画像のテンプレート「${name}」を保存しました（${summary}）。どのチャンネルでも、画像の詳細を入力する画面で選ぶか、「${name}のテンプレートで〇〇を描いて」と頼めます`,
 		updated: (name: string, summary: string) =>
 			`画像のテンプレート「${name}」を変更しました（${summary}）`,
 		deleted: (name: string, summary: string) =>
 			`画像のテンプレート「${name}」を削除しました（${summary}）`,
-		listed: (count: number) =>
-			`このチャンネルの画像のテンプレートは ${count} 件です`,
-		listLine: (name: string, summary: string) => `- **${name}**: ${summary}`,
-		none: "このチャンネルに画像のテンプレートはまだありません",
+		listed: (count: number) => `画像のテンプレートは ${count} 件です`,
+		listLine: (name: string, summary: string, isDefault: boolean) =>
+			`- **${name}**${isDefault ? "（このチャンネルのデフォルト）" : ""}: ${summary}`,
+		defaultSet: (name: string, summary: string) =>
+			`このチャンネルで描く画像のデフォルトを、テンプレート「${name}」にしました（${summary}）`,
+		defaultCleared:
+			"このチャンネルの画像のテンプレートのデフォルトを外しました",
+		noDefault:
+			"このチャンネルに画像のテンプレートのデフォルトは設定されていません",
+		none: "画像のテンプレートはまだありません",
 		separator: "・",
 		unknownOperation: (given: string, operations: readonly string[]) =>
 			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
@@ -27,29 +33,32 @@ export const imageTemplateWords = dictionary({
 			`テンプレートの名前は ${max} 文字以内にしてください`,
 		descriptionTooLong: (max: number) =>
 			`テンプレートの説明は ${max} 文字以内にしてください`,
-		purposeOfOtherUse: (purpose: string) =>
-			`${purpose} はこの用途にはない目的です`,
 		empty:
-			"テンプレートに残す内容がありません。用途・目的・画風などの説明・形のどれかが要ります",
+			"テンプレートに残す内容がありません。用途・画風などの説明・形のどれかが要ります",
 		nothingToChange: "テンプレートの変える内容がありません",
 		exists: (name: string) =>
 			`「${name}」という画像のテンプレートはもうあります。変更するか、別の名前にしてください`,
 		notFound: (name: string, names: readonly string[]) =>
 			names.length === 0
-				? `「${name}」という画像のテンプレートはありません。このチャンネルにはまだ 1 件もありません`
-				: `「${name}」という画像のテンプレートはありません。このチャンネルにあるのは ${names.map((each) => `「${each}」`).join("")} です`,
+				? `「${name}」という画像のテンプレートはありません。まだ 1 件もありません`
+				: `「${name}」という画像のテンプレートはありません。あるのは ${names.map((each) => `「${each}」`).join("")} です`,
 	},
 	en: {
 		saved: (name, summary) =>
-			`Saved the image template "${name}" (${summary}). Ask in this channel to "draw … with the ${name} template"`,
+			`Saved the image template "${name}" (${summary}). In any channel, pick it in the form for the image details or ask to "draw … with the ${name} template"`,
 		updated: (name, summary) =>
 			`Changed the image template "${name}" (${summary})`,
 		deleted: (name, summary) =>
 			`Deleted the image template "${name}" (${summary})`,
 		listed: (count) =>
-			`This channel has ${count} image ${count === 1 ? "template" : "templates"}`,
-		listLine: (name, summary) => `- **${name}**: ${summary}`,
-		none: "This channel has no image templates yet",
+			`There ${count === 1 ? "is" : "are"} ${count} image ${count === 1 ? "template" : "templates"}`,
+		listLine: (name, summary, isDefault) =>
+			`- **${name}**${isDefault ? " (channel default)" : ""}: ${summary}`,
+		defaultSet: (name, summary) =>
+			`Images in this channel are now drawn with the template "${name}" by default (${summary})`,
+		defaultCleared: "This channel no longer has a default image template",
+		noDefault: "This channel has no default image template",
+		none: "There are no image templates yet",
 		separator: ", ",
 		unknownOperation: (given, operations) =>
 			`Give operation as one of ${operations.join(", ")}: ${given}`,
@@ -57,16 +66,14 @@ export const imageTemplateWords = dictionary({
 		nameTooLong: (max) => `Keep the template's name within ${max} characters`,
 		descriptionTooLong: (max) =>
 			`Keep the template's description within ${max} characters`,
-		purposeOfOtherUse: (purpose) =>
-			`The purpose ${purpose} is not available for this kind of image`,
 		empty:
-			"The template has nothing to keep. It needs a use, a purpose, a description such as the art style, or a shape",
+			"The template has nothing to keep. It needs a use, a description such as the art style, or a shape",
 		nothingToChange: "Nothing to change in the template was given",
 		exists: (name) =>
 			`There is already an image template called "${name}". Change it, or choose another name`,
 		notFound: (name, names) =>
 			names.length === 0
-				? `There is no image template called "${name}". This channel has none yet`
-				: `There is no image template called "${name}". This channel has ${names.map((each) => `"${each}"`).join(", ")}`,
+				? `There is no image template called "${name}". There are none yet`
+				: `There is no image template called "${name}". There are ${names.map((each) => `"${each}"`).join(", ")}`,
 	},
 });

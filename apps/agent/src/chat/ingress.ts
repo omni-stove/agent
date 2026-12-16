@@ -1,4 +1,4 @@
-import type { CardElement } from "chat";
+import type { CardElement, ModalElement } from "chat";
 import type { CardRedraw, ThreadReply } from "../agents/thread-session";
 import { handleBookingAction } from "../bookings/actions";
 import {
@@ -29,26 +29,32 @@ import { firstTurnLocale } from "../i18n/thread-locale";
 import {
 	ASPECT_FIELD,
 	DESCRIPTION_FIELD,
+	detailsModal,
 	imageRequestCard,
-	PURPOSE_FIELD,
+	PROMPT_FIELD,
 	parseAspectField,
+	parseDetailsModalMetadata,
 	parseImageAction,
-	parsePurposeModalMetadata,
+	parsePreviewModalMetadata,
+	parsePromptFields,
 	parseReferenceFields,
 	parseRole,
-	purposeModal,
+	parseTemplateField,
+	previewModal,
 	referenceFields,
+	TEMPLATE_FIELD,
 } from "../images/card";
 import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../images/fields";
 import { imageWords } from "../images/messages";
-import type { ImageUse } from "../images/purposes";
 import {
-	type ChoosePurposeOutcome,
+	detailsRefusal,
 	type ImageDetails,
+	type ImageDraft,
 	type ImageForm,
+	type ImageRequestOutcome,
 	type ImageRequestRecord,
-	purposeRefusal,
 } from "../images/store";
+import type { ImageUse } from "../images/uses";
 import { handleMeetingAction } from "../meetings/actions";
 import {
 	type MeetingActionPayload,
@@ -163,15 +169,26 @@ export interface ThreadHandle {
 		drawn: { use: ImageUse; caption: string },
 	): unknown;
 	imageRequest(requestId: number): ImageForm | null | Promise<ImageForm | null>;
-	chooseImagePurpose(
+	completeImageRequest(
 		requestId: number,
 		details: ImageDetails,
 		user: ChatUser,
-	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
+	): ImageRequestOutcome | Promise<ImageRequestOutcome>;
+	writeImageDraft(
+		requestId: number,
+		draftId: number,
+		wait?: boolean,
+	): Promise<ImageDraft | null>;
+	approveImagePrompt(
+		requestId: number,
+		draftId: number,
+		prompt: string,
+		user: ChatUser,
+	): ImageRequestOutcome | Promise<ImageRequestOutcome>;
 	retryImageRequest(
 		requestId: number,
 		user: ChatUser,
-	): ChoosePurposeOutcome | Promise<ChoosePurposeOutcome>;
+	): ImageRequestOutcome | Promise<ImageRequestOutcome>;
 	drawImageRequest(
 		requestId: number,
 	): Promise<{ request: ImageRequestRecord | null; posts: ThreadPost[] }>;
@@ -741,8 +758,8 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles a button press on an image request's card: 「画像の詳細を入力」 opens the modal of its details, and a purpose's
-	 * button (on an older card) takes that purpose and draws the image. 「描き直す」 draws it again
+	 * Handles a button press on an image request's card: 「画像の詳細を入力」 opens the modal of its details, and the
+	 * button of what to draw on an older card draws the image without a template. 「描き直す」 draws it again
 	 * with the details it has. A press the requester may not make is told only to the presser.
 	 *
 	 * @returns `false` if the action is not an image card's button.
@@ -766,7 +783,7 @@ export class ChatIngress {
 		if (payload.kind === "open") {
 			const { refusals } = imageWords(locale);
 			const form = await thread.imageRequest(payload.requestId);
-			const refusal = purposeRefusal(form?.request ?? null, user, locale);
+			const refusal = detailsRefusal(form?.request ?? null, user, locale);
 			if (refusal !== null || form === null) {
 				await tell(refusal ?? refusals.notFound);
 				return true;
@@ -778,10 +795,16 @@ export class ChatIngress {
 			const fields = referenceFields(platform, form.images.length);
 			try {
 				await event.openModal(
-					purposeModal(form.request, event.threadId, form.uses, locale, {
-						images: fields.list ? form.images : [],
-						upload: form.acceptsReferences && fields.upload,
-					}),
+					detailsModal(
+						form.request,
+						event.threadId,
+						locale,
+						{
+							images: fields.list ? form.images : [],
+							upload: form.acceptsReferences && fields.upload,
+						},
+						form,
+					),
 				);
 			} catch (error) {
 				const withoutFiles = error instanceof FileInputError;
@@ -804,13 +827,11 @@ export class ChatIngress {
 		const outcome =
 			payload.kind === "retry"
 				? await thread.retryImageRequest(payload.requestId, user)
-				: await thread.chooseImagePurpose(
-						payload.requestId,
-						{ choice: payload.purpose },
-						user,
-					);
-		if (outcome.kind === "rejected") {
-			await tell(outcome.reason);
+				: await thread.completeImageRequest(payload.requestId, {}, user);
+		if (outcome.kind !== "chosen") {
+			if (outcome.kind === "rejected") {
+				await tell(outcome.reason);
+			}
 			return true;
 		}
 		await this.#drawChosenImage(
@@ -824,25 +845,26 @@ export class ChatIngress {
 
 	/**
 	 * Handles the submit of the modal in which the requester fills in an image request (`onModalSubmit` of
-	 * `IMAGE_PURPOSE_MODAL`): takes them and draws the image after the modal closes, as drawing outlasts the
-	 * platform's wait for the submit's answer.
+	 * `IMAGE_DETAILS_MODAL`): takes them and draws the image after the modal closes, as drawing outlasts the
+	 * platform's wait for the submit's answer. With a template to work what was typed into, the modal instead turns into
+	 * `previewModal` where the platform can update it, and nothing is drawn until {@link submitImagePreview}.
 	 *
-	 * @returns The error to show in the modal when the pick is not taken; nothing closes it.
+	 * @returns The error to show in the modal when the pick is not taken, or the modal to show next; nothing closes it.
 	 */
-	async submitImagePurpose(event: {
+	async submitImageDetails(event: {
 		privateMetadata?: string;
 		values: Record<string, string>;
 		user: { userId: string };
 		raw?: unknown;
-	}): Promise<
-		{ action: "errors"; errors: Record<string, string> } | undefined
-	> {
-		const metadata = parsePurposeModalMetadata(event.privateMetadata);
+		viewId?: string;
+		adapter?: object;
+	}): Promise<ImageModalResponse | undefined> {
+		const metadata = parseDetailsModalMetadata(event.privateMetadata);
 		const location =
 			metadata === null ? null : parseThreadId(metadata.threadId);
 		if (metadata === null || location === null) {
 			console.info(
-				"an image purpose modal without its thread was submitted; ignored",
+				"an image details modal without its thread was submitted; ignored",
 			);
 			return undefined;
 		}
@@ -880,10 +902,12 @@ export class ChatIngress {
 				errors: { [UPLOAD_ROLE_FIELD]: refusals.noUploadRole },
 			};
 		}
-		const outcome = await thread.chooseImagePurpose(
+		const show = modalUpdater(event);
+		const outcome = await thread.completeImageRequest(
 			metadata.requestId,
 			{
-				choice: event.values[PURPOSE_FIELD] ?? "",
+				preview: show !== null,
+				template: parseTemplateField(event.values[TEMPLATE_FIELD]),
 				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
 				...(references === undefined ? {} : { references }),
@@ -898,26 +922,140 @@ export class ChatIngress {
 				outcome.field === "references" &&
 				event.values[UPLOAD_ROLE_FIELD] !== undefined
 					? UPLOAD_FIELD
-					: PURPOSE_FIELD;
+					: event.values[TEMPLATE_FIELD] !== undefined
+						? TEMPLATE_FIELD
+						: DESCRIPTION_FIELD;
 			return { action: "errors", errors: { [field]: outcome.reason } };
 		}
-		const task = this.#drawChosenImage(
+		if (outcome.kind === "drafted") {
+			return this.#previewPrompt(metadata, thread, outcome.draft, locale, show);
+		}
+		await this.#drawInBackground(
 			metadata.threadId,
 			thread,
 			outcome.request,
 			locale,
-		).catch((error: unknown) => {
-			console.error(
-				`drawing image request ${metadata.requestId} in ${metadata.threadId} failed`,
-				error,
+		);
+		return undefined;
+	}
+
+	/**
+	 * Handles the submit of the modal that shows an image's prompt (`onModalSubmit` of `IMAGE_PREVIEW_MODAL`): draws the
+	 * prompt as it was submitted after the modal closes. Submitted before it had a prompt, the modal shows it once it is
+	 * written, and one that could not be written is written again.
+	 *
+	 * @returns The error to show in the modal, or the modal to show next; nothing closes it.
+	 */
+	async submitImagePreview(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+		viewId?: string;
+		adapter?: object;
+	}): Promise<ImageModalResponse | undefined> {
+		const metadata = parsePreviewModalMetadata(event.privateMetadata);
+		const location =
+			metadata === null ? null : parseThreadId(metadata.threadId);
+		if (metadata === null || location === null) {
+			console.info(
+				"an image preview modal without its thread was submitted; ignored",
 			);
-		});
-		if (this.#background === null) {
-			await task;
-		} else {
-			this.#background(task);
+			return undefined;
+		}
+		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
+			return undefined;
+		}
+		const { threadId, requestId, draftId } = metadata;
+		const thread = await this.#threads(threadId);
+		const locale = await thread.locale();
+		const prompt = parsePromptFields(event.values);
+		if (prompt === null) {
+			const draft = await thread.writeImageDraft(requestId, draftId, false);
+			if (draft === null) {
+				return undefined;
+			}
+			return metadata.failed && draft.prompt === null
+				? this.#previewPrompt(
+						metadata,
+						thread,
+						draft,
+						locale,
+						modalUpdater(event),
+					)
+				: {
+						action: "update",
+						modal: previewModal(threadId, requestId, draft, locale),
+					};
+		}
+		const outcome = await thread.approveImagePrompt(
+			requestId,
+			draftId,
+			prompt,
+			{ platform: location.channel.platform, userId: event.user.userId },
+		);
+		if (outcome.kind === "rejected") {
+			return { action: "errors", errors: { [PROMPT_FIELD]: outcome.reason } };
+		}
+		if (outcome.kind === "chosen") {
+			await this.#drawInBackground(threadId, thread, outcome.request, locale);
 		}
 		return undefined;
+	}
+
+	/** Has the prompt of `draft` written and shown with `show`, and returns the modal to show meanwhile. */
+	async #previewPrompt(
+		{ threadId, requestId }: { threadId: string; requestId: number },
+		thread: ThreadHandle,
+		draft: ImageDraft,
+		locale: Locale,
+		show: ((modal: ModalElement) => Promise<unknown>) | null,
+	): Promise<ImageModalResponse> {
+		const write = async () => {
+			const written = await thread.writeImageDraft(requestId, draft.id);
+			if (written !== null) {
+				await show?.(
+					previewModal(
+						threadId,
+						requestId,
+						written,
+						locale,
+						written.prompt === null,
+					),
+				);
+			}
+		};
+		await this.#inBackground(
+			write(),
+			`showing the prompt of image request ${requestId} in ${threadId}`,
+		);
+		return {
+			action: "update",
+			modal: previewModal(threadId, requestId, draft, locale),
+		};
+	}
+
+	async #drawInBackground(
+		threadId: string,
+		thread: ThreadHandle,
+		request: ImageRequestRecord,
+		locale: Locale,
+	): Promise<void> {
+		await this.#inBackground(
+			this.#drawChosenImage(threadId, thread, request, locale),
+			`drawing image request ${request.id} in ${threadId}`,
+		);
+	}
+
+	/** Lets `task` outlast the event, or waits for it where nothing keeps it running. A failure is logged as `what`. */
+	async #inBackground(task: Promise<unknown>, what: string): Promise<void> {
+		const logged = task.catch((error: unknown) => {
+			console.error(`${what} failed`, error);
+		});
+		if (this.#background === null) {
+			await logged;
+		} else {
+			this.#background(logged);
+		}
 	}
 
 	/** Redraws the card of `request`, whose details are complete, draws it, and posts what came of it. */
@@ -1806,12 +1944,34 @@ function isChatMessage(value: unknown): value is ChatMessage {
  * which the SDK gives where the platform opens modals.
  */
 type ImageActionEvent = QuestionActionEvent & {
-	openModal?: (modal: ReturnType<typeof purposeModal>) => Promise<unknown>;
+	openModal?: (modal: ReturnType<typeof detailsModal>) => Promise<unknown>;
 	/** The SDK's thread also subscribes, which a proposal's 「不採用」 needs to hear the reason without a mention. */
 	thread: QuestionActionEvent["thread"] & {
 		subscribe?: () => Promise<unknown>;
 	};
 };
+
+/** What the submit of an image's modal is answered with: errors to show in it, or the modal to show in its place. */
+type ImageModalResponse =
+	| { action: "errors"; errors: Record<string, string> }
+	| { action: "update"; modal: ModalElement };
+
+/** Returns what replaces the submitted modal of `event`, or `null` where the platform cannot update one. */
+function modalUpdater(event: {
+	viewId?: string;
+	adapter?: object;
+}): ((modal: ModalElement) => Promise<unknown>) | null {
+	const { viewId } = event;
+	// Not in the SDK's type of an adapter, as only Slack's has it.
+	const adapter = event.adapter as
+		| {
+				updateModal?: (viewId: string, modal: ModalElement) => Promise<unknown>;
+		  }
+		| undefined;
+	return viewId === undefined || adapter?.updateModal === undefined
+		? null
+		: async (modal) => adapter.updateModal?.(viewId, modal);
+}
 
 /** Reads what the platform said of a modal it did not open: its error code, and Slack's details of it. */
 function modalError(error: unknown): { code: string; details: unknown } {

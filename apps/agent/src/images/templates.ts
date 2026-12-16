@@ -1,37 +1,51 @@
 import type { ChatChannel } from "../channels/resolver";
 import type { ChatUser, Env } from "../types";
 import {
-	findPurpose,
 	IMAGE_ASPECTS,
 	type ImageAspect,
 	type ImageUse,
 	isImageUse,
-} from "./purposes";
+} from "./uses";
 
-/** What a channel draws with again and again; what is `null` is left to each request. */
+/** What a workspace draws with again and again; what is `null` is left to each request. */
 export interface ImageTemplate {
-	/** Unique in the channel, regardless of ASCII case. */
+	/** Unique in the workspace, regardless of ASCII case. */
 	name: string;
+	/** Which model draws it. */
 	use: ImageUse | null;
-	/** A purpose of `use`. */
-	purpose: string | null;
-	/** What every image drawn with it has in common, such as the art style, in the language it was saved in. */
+	/**
+	 * What every image drawn with it has in common, such as the art style, in the language it was saved in. Parts in
+	 * [brackets] are blanks, filled for each image to fit what it shows.
+	 */
 	description: string | null;
 	aspect: ImageAspect | null;
 }
 
-/** The image templates of one channel. Get the Worker's with {@link imageTemplatesFor}. */
+/**
+ * The image templates of one workspace, and which of them one of its channels draws with by default. Get the Worker's
+ * with {@link imageTemplatesFor}.
+ */
 export interface ImageTemplateStore {
 	/** Returns every template, by name. */
 	list(): Promise<ImageTemplate[]>;
 	/** @param name As a user typed it; compared as {@link normalizeTemplateName} writes it. */
 	find(name: string): Promise<ImageTemplate | null>;
-	/** Adds a template. @returns `false`, with nothing changed, when the channel has one of that name. */
+	/** Adds a template. @returns `false`, with nothing changed, when one of that name is saved. */
 	create(template: ImageTemplate, user: ChatUser): Promise<boolean>;
-	/** Replaces the contents of the template of that name. @returns `false` when the channel has none. */
+	/** Replaces the contents of the template of that name. @returns `false` when none is saved. */
 	update(template: ImageTemplate, user: ChatUser): Promise<boolean>;
-	/** Deletes a template. @returns What it was, or `null` when the channel has none of that name. */
+	/**
+	 * Deletes a template, also as the default of every channel.
+	 *
+	 * @returns What it was, or `null` when none of that name is saved.
+	 */
 	delete(name: string): Promise<ImageTemplate | null>;
+	/** Returns the template the channel draws with when a request names none; `null` when it has no default. */
+	findDefault(): Promise<ImageTemplate | null>;
+	/** Makes the template of that name the channel's default. @returns `false` when the workspace has none. */
+	setDefault(name: string, user: ChatUser): Promise<boolean>;
+	/** Leaves the channel without a default. @returns `false` when it had none. */
+	clearDefault(): Promise<boolean>;
 }
 
 /**
@@ -45,14 +59,16 @@ export function normalizeTemplateName(name: string): string {
 interface TemplateRow {
 	name: string;
 	image_use: string | null;
-	purpose: string | null;
 	description: string | null;
 	aspect: string | null;
 }
 
-const COLUMNS = "name, image_use, purpose, description, aspect";
+const COLUMNS = "name, image_use, description, aspect";
 
-/** {@link ImageTemplateStore} over D1's `image_templates` (migrations/0026_image_templates.sql). */
+/**
+ * {@link ImageTemplateStore} over D1's `image_templates` and
+ * `channel_image_template_defaults` (migrations/0027_workspace_image_templates.sql).
+ */
 export class D1ImageTemplateStore implements ImageTemplateStore {
 	readonly #db: D1Database;
 	readonly #channel: ChatChannel;
@@ -72,9 +88,9 @@ export class D1ImageTemplateStore implements ImageTemplateStore {
 	async list(): Promise<ImageTemplate[]> {
 		const { results } = await this.#db
 			.prepare(
-				`SELECT ${COLUMNS} FROM image_templates WHERE platform = ? AND channel_id = ? ORDER BY name`,
+				`SELECT ${COLUMNS} FROM image_templates WHERE platform = ? ORDER BY name`,
 			)
-			.bind(this.#channel.platform, this.#channel.channelId)
+			.bind(this.#channel.platform)
 			.all<TemplateRow>();
 		return results.map(toTemplate);
 	}
@@ -82,13 +98,9 @@ export class D1ImageTemplateStore implements ImageTemplateStore {
 	async find(name: string): Promise<ImageTemplate | null> {
 		const row = await this.#db
 			.prepare(
-				`SELECT ${COLUMNS} FROM image_templates WHERE platform = ? AND channel_id = ? AND name = ?`,
+				`SELECT ${COLUMNS} FROM image_templates WHERE platform = ? AND name = ?`,
 			)
-			.bind(
-				this.#channel.platform,
-				this.#channel.channelId,
-				normalizeTemplateName(name),
-			)
+			.bind(this.#channel.platform, normalizeTemplateName(name))
 			.first<TemplateRow>();
 		return row === null ? null : toTemplate(row);
 	}
@@ -96,16 +108,14 @@ export class D1ImageTemplateStore implements ImageTemplateStore {
 	async create(template: ImageTemplate, user: ChatUser): Promise<boolean> {
 		const { meta } = await this.#db
 			.prepare(
-				`INSERT INTO image_templates (platform, channel_id, name, image_use, purpose, description, aspect, updated_by, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (platform, channel_id, name) DO NOTHING`,
+				`INSERT INTO image_templates (platform, name, image_use, description, aspect, updated_by, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (platform, name) DO NOTHING`,
 			)
 			.bind(
 				this.#channel.platform,
-				this.#channel.channelId,
 				normalizeTemplateName(template.name),
 				template.use,
-				template.purpose,
 				template.description,
 				template.aspect,
 				user.userId,
@@ -118,18 +128,16 @@ export class D1ImageTemplateStore implements ImageTemplateStore {
 	async update(template: ImageTemplate, user: ChatUser): Promise<boolean> {
 		const { meta } = await this.#db
 			.prepare(
-				`UPDATE image_templates SET image_use = ?, purpose = ?, description = ?, aspect = ?, updated_by = ?, updated_at = ?
-				WHERE platform = ? AND channel_id = ? AND name = ?`,
+				`UPDATE image_templates SET image_use = ?, description = ?, aspect = ?, updated_by = ?, updated_at = ?
+				WHERE platform = ? AND name = ?`,
 			)
 			.bind(
 				template.use,
-				template.purpose,
 				template.description,
 				template.aspect,
 				user.userId,
 				this.#now(),
 				this.#channel.platform,
-				this.#channel.channelId,
 				normalizeTemplateName(template.name),
 			)
 			.run();
@@ -137,21 +145,68 @@ export class D1ImageTemplateStore implements ImageTemplateStore {
 	}
 
 	async delete(name: string): Promise<ImageTemplate | null> {
-		const row = await this.#db
+		const key = [this.#channel.platform, normalizeTemplateName(name)];
+		const [deleted] = await this.#db.batch<TemplateRow>([
+			this.#db
+				.prepare(
+					`DELETE FROM image_templates WHERE platform = ? AND name = ? RETURNING ${COLUMNS}`,
+				)
+				.bind(...key),
+			this.#db
+				.prepare(
+					"DELETE FROM channel_image_template_defaults WHERE platform = ? AND template = ?",
+				)
+				.bind(...key),
+		]);
+		const row = deleted?.results[0];
+		return row === undefined ? null : toTemplate(row);
+	}
+
+	async findDefault(): Promise<ImageTemplate | null> {
+		const name = await this.#db
 			.prepare(
-				`DELETE FROM image_templates WHERE platform = ? AND channel_id = ? AND name = ? RETURNING ${COLUMNS}`,
+				"SELECT template FROM channel_image_template_defaults WHERE platform = ? AND channel_id = ?",
+			)
+			.bind(this.#channel.platform, this.#channel.channelId)
+			.first<string>("template");
+		return name === null ? null : this.find(name);
+	}
+
+	async setDefault(name: string, user: ChatUser): Promise<boolean> {
+		const template = await this.find(name);
+		if (template === null) {
+			return false;
+		}
+		await this.#db
+			.prepare(
+				`INSERT INTO channel_image_template_defaults (platform, channel_id, template, updated_by, updated_at)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT (platform, channel_id) DO UPDATE SET
+					template = excluded.template, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
 			)
 			.bind(
 				this.#channel.platform,
 				this.#channel.channelId,
-				normalizeTemplateName(name),
+				template.name,
+				user.userId,
+				this.#now(),
 			)
-			.first<TemplateRow>();
-		return row === null ? null : toTemplate(row);
+			.run();
+		return true;
+	}
+
+	async clearDefault(): Promise<boolean> {
+		const { meta } = await this.#db
+			.prepare(
+				"DELETE FROM channel_image_template_defaults WHERE platform = ? AND channel_id = ?",
+			)
+			.bind(this.#channel.platform, this.#channel.channelId)
+			.run();
+		return meta.changes > 0;
 	}
 }
 
-/** Returns the {@link ImageTemplateStore} of `channel` over the Worker's D1. */
+/** Returns the {@link ImageTemplateStore} of `channel` and its workspace over the Worker's D1. */
 export function imageTemplatesFor(
 	env: Pick<Env, "DB">,
 	channel: ChatChannel,
@@ -161,15 +216,12 @@ export function imageTemplatesFor(
 }
 
 function toTemplate(row: TemplateRow): ImageTemplate {
-	// A use, purpose or shape removed since the template was saved is left open rather than failing every drawing.
-	const use =
-		row.image_use !== null && isImageUse(row.image_use) ? row.image_use : null;
+	// A use or shape removed since the template was saved is left open rather than failing every drawing.
 	return {
 		name: row.name,
-		use,
-		purpose:
-			use !== null && findPurpose(use, row.purpose) !== null
-				? row.purpose
+		use:
+			row.image_use !== null && isImageUse(row.image_use)
+				? row.image_use
 				: null,
 		description: row.description,
 		aspect: IMAGE_ASPECTS.find((aspect) => aspect === row.aspect) ?? null,

@@ -1,5 +1,5 @@
-import type { ImageAspect } from "./purposes";
 import type { ReferenceImage, ReferenceRole } from "./references";
+import type { ImageAspect } from "./uses";
 
 /** An image as a generator returns it. */
 export interface GeneratedImage {
