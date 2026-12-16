@@ -667,7 +667,10 @@ function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
 		/<div\b[^>]*\bclass="[^"]*\bgmail_attr\b[^"]*"[^>]*>[\s\S]*?<\/div\s*>/gi,
 		"",
 	);
-	return { html: current, removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8) };
+	return {
+		html: current,
+		removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8),
+	};
 }
 
 function threadMessage(
