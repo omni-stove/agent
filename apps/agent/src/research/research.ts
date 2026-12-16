@@ -279,7 +279,9 @@ export class BackgroundResearch implements ResearchStarter {
 					.filter(
 						(question) =>
 							question.position !== own &&
-							question.status === "pending" &&
+							(question.status === "pending" ||
+								(question.status === "running" &&
+									question.updatedAt <= staleBefore)) &&
 							Math.floor(question.position / WAVE_SIZE) === wave,
 					)
 					.map((question) => question.position),
