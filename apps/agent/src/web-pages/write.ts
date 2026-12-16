@@ -242,8 +242,7 @@ export function externalLoadIn(html: string): string | null {
 						Math.max(
 							before.search(/<(?:svg|math)\b(?![\s\S]*<(?:svg|math)\b)/i),
 							-1,
-						) >
-						before.search(/<\/(?:svg|math)\b(?![\s\S]*<\/(?:svg|math)\b)/i);
+						) > before.search(/<\/(?:svg|math)\b(?![\s\S]*<\/(?:svg|math)\b)/i);
 				}
 				const nested = checked ? /<[a-zA-Z][^>]*>?/.exec(body) : null;
 				if (nested !== null) {
