@@ -242,7 +242,7 @@ export function externalLoadIn(html: string): string | null {
 				const isScript = element.toLowerCase() === "script";
 				const checked = !isScript || /<(?:svg|math)[\s/>]/i.test(whole);
 				const tagShape = isScript
-					? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture)(?:[\s/>]|$)/i
+					? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture|b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|h[1-6]|head|hr|i|li|listing|menu|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var|font)(?:[\s/>]|$)/i
 					: /<[a-zA-Z][^>]*>?/;
 				const nested = checked ? tagShape.exec(body) : null;
 				if (nested !== null) {
