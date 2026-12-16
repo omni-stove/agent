@@ -1,6 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
-import type { ToolContext } from "../../types";
+import type { ModelTokens, ToolContext } from "../../types";
+import {
+	XSearchError,
+	type XSearcher,
+	type XSearchUsage,
+} from "../../x-search/client";
 import type { MessagesClient } from "../conversation";
 import { ToolError, toolErrorMessage } from "../errors";
 import { webSearchTool } from "./web-search";
@@ -59,6 +64,34 @@ describe("web_search", () => {
 		});
 	});
 
+	it("X の検索を渡さなければ、schema と説明は source の無い今のまま", () => {
+		const search = tool(async () => response("end_turn"));
+
+		expect(search.description).toBe("Research a question on the web.");
+		expect(search.inputSchema).toEqual({
+			type: "object",
+			properties: {
+				question: {
+					type: "string",
+					description:
+						"What to find out, as one self-contained question with whatever in the thread tells apart who or what is meant.",
+				},
+			},
+			required: ["question"],
+			additionalProperties: false,
+		});
+	});
+
+	it("X の検索を渡さなければ、source に x が来ても Web を調べる", async () => {
+		const create = vi.fn(async () => response("end_turn", "答え"));
+		const search = tool(create);
+
+		const output = await search.run({ question: "x", source: "x" }, context);
+
+		expect(create).toHaveBeenCalledOnce();
+		expect(output).toEqual({ answer: "答え", sources: [] });
+	});
+
 	it("答えが見つからなければ、問いを変えられるようモデルに返す", async () => {
 		const search = tool(async () => response("end_turn"));
 
@@ -66,6 +99,192 @@ describe("web_search", () => {
 			message: "Web 検索で答えが見つかりませんでした",
 			expected: true,
 			final: false,
+		});
+	});
+});
+
+const X_USAGE: XSearchUsage = {
+	model: "grok-4-1-fast-reasoning",
+	inputTokens: 1000,
+	cachedInputTokens: 100,
+	outputTokens: 200,
+	toolCalls: 2,
+	costUsd: 0.01,
+};
+
+/** `web_search` with an X search that answers with `search`, and the tokens it reported. */
+function toolWithX(search: XSearcher["search"]) {
+	const create = vi.fn(async () => response("end_turn", "Web の答え"));
+	const usages: ModelTokens[] = [];
+	const searcher = { search: vi.fn(search) };
+	return {
+		tool: webSearchTool({
+			messages: { create },
+			onResponse: () => {},
+			x: { searcher, onUsage: (tokens) => usages.push(tokens) },
+		}),
+		create,
+		searcher,
+		usages,
+	};
+}
+
+describe("web_search の source: x", () => {
+	it("X の検索を渡せば、schema と説明に source と期間とアカウントを出す", () => {
+		const { tool: search } = toolWithX(async () => ({
+			answer: "",
+			citations: [],
+			usage: null,
+		}));
+
+		expect(search.description).toContain("X");
+		expect(search.inputSchema.properties).toMatchObject({
+			question: { type: "string" },
+			source: { type: "string", enum: ["web", "x"] },
+			from: { type: "string" },
+			to: { type: "string" },
+			handles: { type: "array" },
+		});
+		expect(search.inputSchema.required).toEqual(["question"]);
+	});
+
+	it("source を省けば Web を調べる", async () => {
+		const {
+			tool: search,
+			create,
+			searcher,
+		} = toolWithX(async () => ({
+			answer: "X の答え",
+			citations: [],
+			usage: null,
+		}));
+
+		const output = await search.run({ question: "q" }, context);
+
+		expect(output.answer).toBe("Web の答え");
+		expect(create).toHaveBeenCalledOnce();
+		expect(searcher.search).not.toHaveBeenCalled();
+	});
+
+	it("source が x なら、期間とアカウントを付けて X を調べ、API の引用だけを出典にしてトークンを記録に回す", async () => {
+		const {
+			tool: search,
+			create,
+			searcher,
+			usages,
+		} = toolWithX(async () => ({
+			answer: "https://x.com/mallory/status/9 によると上々。",
+			citations: [{ url: "https://x.com/alice/status/1", title: null }],
+			usage: X_USAGE,
+		}));
+
+		const output = await search.run(
+			{
+				question: "評判は？",
+				source: "x",
+				from: "2026-12-01",
+				to: "2026-12-15",
+				handles: ["@alice"],
+			},
+			context,
+		);
+
+		expect(create).not.toHaveBeenCalled();
+		expect(searcher.search).toHaveBeenCalledWith({
+			question: "評判は？",
+			from: "2026-12-01",
+			to: "2026-12-15",
+			handles: ["@alice"],
+		});
+		expect(output).toEqual({
+			answer: "https://x.com/mallory/status/9 によると上々。",
+			sources: [{ url: "https://x.com/alice/status/1", title: null }],
+		});
+		expect(search.pageSources?.(output)).toEqual([
+			"https://x.com/alice/status/1",
+		]);
+		expect(usages).toEqual([
+			{
+				model: "grok-4-1-fast-reasoning",
+				inputTokens: 900,
+				outputTokens: 200,
+				cacheReadTokens: 100,
+				cacheWriteTokens: 0,
+			},
+		]);
+	});
+
+	it("引用が無ければ、確かめられなかったことを添えて返す", async () => {
+		const { tool: search } = toolWithX(async () => ({
+			answer: "上々らしい。",
+			citations: [],
+			usage: X_USAGE,
+		}));
+
+		const output = await search.run({ question: "q", source: "x" }, context);
+
+		expect(output).toEqual({
+			answer: "上々らしい。",
+			sources: [],
+			unverified:
+				"X の検索は出典の投稿を返さなかったため、この答えは投稿で確かめられていません",
+		});
+	});
+
+	it("答えが空なら、問いを変えられるようモデルに返す", async () => {
+		const { tool: search } = toolWithX(async () => ({
+			answer: "",
+			citations: [],
+			usage: X_USAGE,
+		}));
+
+		expect(
+			await told(search.run({ question: "q", source: "x" }, context)),
+		).toEqual({
+			message: "X の検索で答えが見つかりませんでした",
+			expected: true,
+			final: false,
+		});
+	});
+
+	it("条件が正しくなければ、直せるようモデルに返す", async () => {
+		const { tool: search } = toolWithX(async () => {
+			throw new XSearchError("bad_query", "from is after to");
+		});
+
+		const reply = await told(
+			search.run({ question: "q", source: "x" }, context),
+		);
+
+		expect(reply).toMatchObject({ final: false });
+		expect(reply.message).toContain("from is after to");
+	});
+
+	it("X の API が失敗すれば、待ってやり直すよう、そのまま投稿させる", async () => {
+		const { tool: search } = toolWithX(async () => {
+			throw new XSearchError("unavailable", null);
+		});
+
+		expect(
+			await told(search.run({ question: "q", source: "x" }, context)),
+		).toEqual({
+			message: "X の検索に失敗しました。しばらくしてからやり直してください",
+			expected: true,
+			final: true,
+		});
+	});
+
+	it("X 検索のモデルが断れば、その旨をそのまま投稿させる", async () => {
+		const { tool: search } = toolWithX(async () => {
+			throw new XSearchError("refused", null);
+		});
+
+		expect(
+			await told(search.run({ question: "q", source: "x" }, context)),
+		).toEqual({
+			message: "この内容は X で調べられませんでした",
+			expected: true,
+			final: true,
 		});
 	});
 });

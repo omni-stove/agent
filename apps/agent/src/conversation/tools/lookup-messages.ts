@@ -32,11 +32,25 @@ export const webSearchWords = dictionary({
 		failed: "Web 検索に失敗しました。しばらくしてからやり直してください",
 		refused: "この内容は Web で調べられませんでした",
 		noAnswer: "Web 検索で答えが見つかりませんでした",
+		xFailed: "X の検索に失敗しました。しばらくしてからやり直してください",
+		xRefused: "この内容は X で調べられませんでした",
+		xNoAnswer: "X の検索で答えが見つかりませんでした",
+		xUnverified:
+			"X の検索は出典の投稿を返さなかったため、この答えは投稿で確かめられていません",
+		xBadQuery: (reason: string) =>
+			`X の検索の条件が正しくありません（${reason}）。期間は YYYY-MM-DD、アカウントは @ の後の名前で、10 件までにしてください`,
 	},
 	en: {
 		failed: "The web search failed. Try again in a while",
 		refused: "This couldn't be looked up on the web",
 		noAnswer: "The web search found no answer",
+		xFailed: "The X search failed. Try again in a while",
+		xRefused: "This couldn't be looked up on X",
+		xNoAnswer: "The X search found no answer",
+		xUnverified:
+			"The X search returned no posts as sources, so this answer is not confirmed by any post",
+		xBadQuery: (reason: string) =>
+			`The X search conditions are invalid (${reason}). Pass days as YYYY-MM-DD and up to 10 accounts by the name after @`,
 	},
 });
 
