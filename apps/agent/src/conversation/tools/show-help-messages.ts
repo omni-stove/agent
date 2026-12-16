@@ -1,11 +1,18 @@
 import { dictionary } from "../../i18n/locale";
-import type { HelpLineTool, HelpSection } from "./show-help";
+import type {
+	HelpAbility,
+	HelpLineTool,
+	HelpSection,
+	LinkedService,
+} from "./show-help";
 
 /** A line of {@link HelpWords.extraLines}. */
 export interface HelpExtraLine {
 	text: string;
 	/** `true` when what the line says needs the user's GitHub link, which marks it with {@link HelpWords.needsGitHub}. */
 	needsGitHub?: boolean;
+	/** What must be possible in the turn for the line to be listed; listed in every turn when absent. */
+	needs?: HelpAbility;
 }
 
 /** The words of the help `show_help` posts, in one language. */
@@ -24,6 +31,8 @@ export interface HelpWords {
 	extraLines: Partial<Record<HelpSection, readonly HelpExtraLine[]>>;
 	/** The mark on a line or section title whose tools all need the user's GitHub link. */
 	needsGitHub: string;
+	/** The mark on a line whose tools need the user's account of the service, which they have not linked. */
+	needsLink: Record<LinkedService, string>;
 	/** `text` with `notes` (e.g. the bound repo, {@link HelpWords.needsGitHub}) added after it. */
 	withNotes: (text: string, notes: readonly string[]) => string;
 	notYetTitle: string;
@@ -51,7 +60,11 @@ export const helpWords = dictionary<HelpWords>({
 			propose_plan:
 				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
 			change_request:
-				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。依頼の取り消し・依頼者の交代も（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
+				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
+			cancel_request:
+				"起票する前の依頼を取り消す。取り消せるのは依頼した人だけ（「この依頼はやめて」）",
+			hand_over_request:
+				"このスレッドの依頼の依頼者をほかの人に替える（「この依頼は @bob に引き継いで」）",
 			ask_repo:
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
@@ -112,6 +125,7 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 					needsGitHub: true,
+					needs: "pause_request_reminders",
 				},
 			],
 			documents: [
@@ -120,9 +134,11 @@ export const helpWords = dictionary<HelpWords>({
 				},
 				{
 					text: "Google ドキュメント・スプレッドシート・スライド・Figma・Sentry のリンクを読んで、要点や質問に答える（「このドキュメントの要点は？」）",
+					needs: "read_links",
 				},
 				{
 					text: "Google Meet の会議の文字起こしを読んで、要約・決まったこと・担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）",
+					needs: "read_meeting_transcripts",
 				},
 			],
 			settings: [
@@ -132,6 +148,10 @@ export const helpWords = dictionary<HelpWords>({
 			],
 		},
 		needsGitHub: "GitHub の連携が要る",
+		needsLink: {
+			google: "Google の連携が要る",
+			freee: "freee の連携が要る",
+		},
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
 		notYetTitle: "まだできないこと",
 		notYet:
@@ -151,7 +171,11 @@ export const helpWords = dictionary<HelpWords>({
 			propose_plan:
 				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
 			change_request:
-				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Cancelling a request or handing it over to someone else too ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
+				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
+			cancel_request:
+				'Cancel a request before it is filed; only the person who made it can ("Drop this request")',
+			hand_over_request:
+				'Hand this thread\'s request over to someone else ("Hand this request over to @bob")',
 			ask_repo:
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
@@ -214,6 +238,7 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: 'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 					needsGitHub: true,
+					needs: "pause_request_reminders",
 				},
 			],
 			documents: [
@@ -222,9 +247,11 @@ export const helpWords = dictionary<HelpWords>({
 				},
 				{
 					text: 'Read a Notion, Google Docs, Sheets or Slides, Figma or Sentry link, and answer with its gist or questions about it ("What are the key points of this doc?")',
+					needs: "read_links",
 				},
 				{
 					text: 'Read the transcript of a Google Meet meeting and write its minutes: a summary, what was decided and the to-dos with who does them; needs your Google account linked and the transcript turned on in the meeting ("Write the minutes of the weekly meeting we just had")',
+					needs: "read_meeting_transcripts",
 				},
 			],
 			settings: [
@@ -234,6 +261,10 @@ export const helpWords = dictionary<HelpWords>({
 			],
 		},
 		needsGitHub: "GitHub link required",
+		needsLink: {
+			google: "Google link required",
+			freee: "freee link required",
+		},
 		withNotes: (text, notes) => `${text} (${notes.join(", ")})`,
 		notYetTitle: "Not available yet",
 		notYet:

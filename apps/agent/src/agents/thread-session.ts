@@ -750,6 +750,18 @@ export class ThreadSession {
 					freeeSessionsFor(this.#deps.env, this.#locale),
 				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
 			},
+			accountLinks: {
+				google: async (user) =>
+					(await this.#googleLinksOf().find(user)) !== null,
+				freee: async (user) => {
+					const credentials = await freeeCredentialsFor(this.#deps.env, {
+						locale: this.#locale,
+					});
+					return (
+						credentials !== null && (await credentials.find(user)) !== null
+					);
+				},
+			},
 			hotels: this.#hotels(turn.origin ?? null),
 			restaurants:
 				this.#deps.restaurants !== undefined

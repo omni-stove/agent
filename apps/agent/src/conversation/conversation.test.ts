@@ -68,6 +68,7 @@ import { D1ThreadDirectory } from "./thread-directory";
 import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
 import { HELP_LEAD } from "./tools/show-help";
+import { helpWords } from "./tools/show-help-messages";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
 
@@ -2828,6 +2829,79 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(store.reminderPause(requestId)).toBe(null);
 	});
 
+	/** The list `show_help` posts to `user` in a thread readied by `prepare`. */
+	async function helpOf(
+		prepare: (fixture: Fixture) => void | Promise<void>,
+		user = alice,
+		options: Parameters<typeof setup>[0] = {},
+	): Promise<string> {
+		const fixture = setup(options);
+		await prepare(fixture);
+		fixture.api.respond(toolUse("show_help", {}), text("…"));
+		const reply = await fixture
+			.conversation({ rootAdmins: async () => false })
+			.reply(fixture.turn(["何ができる？"], user));
+		const [post] = reply.posts;
+		return post?.kind === "markdown" ? post.text : "";
+	}
+
+	it("ヘルプには、スレッドの依頼の状態で今使える tool の行だけを出す", async () => {
+		const { lines } = helpWords("ja");
+		const onRequest = [
+			"fetch_reference",
+			"answer_question",
+			"cancel_request",
+			"read_tree",
+			"hand_over_request",
+		] as const;
+		for (const { state, prepare, offered } of states) {
+			const help = await helpOf(async (fixture) => {
+				await prepare(fixture);
+				fixture.run(
+					"UPDATE requests SET requested_by_platform = 'slack', requested_by_user_id = 'U0ALICE'",
+				);
+			});
+			const shown = onRequest.filter((name) => help.includes(lines[name]));
+			// Without a request being planned, fetch_reference is offered but takes no materials.
+			const usable = onRequest.filter((name) =>
+				offered.includes(
+					name === "fetch_reference" ? "remove_reference" : name,
+				),
+			);
+			expect(shown, state).toEqual(usable);
+		}
+	});
+
+	it("ヘルプの取り消しの行は、依頼した人にだけ出す", async () => {
+		const line = helpWords("ja").lines.cancel_request;
+		const requestedBy = (userId: string) => (fixture: Fixture) => {
+			insertRequest(fixture.run, "planning");
+			fixture.run(
+				"UPDATE requests SET requested_by_platform = 'slack', requested_by_user_id = ?",
+				userId,
+			);
+		};
+		expect(await helpOf(requestedBy("U0ALICE"))).toContain(line);
+		expect(await helpOf(requestedBy("U0BOB"))).not.toContain(line);
+	});
+
+	it("未登録の人や紐付いていないチャンネルのヘルプは、使えない開発の行を外して理由を添え、設定の無い検索も外す", async () => {
+		const { lines } = helpWords("ja");
+		const unregistered = await helpOf(() => {}, mallory);
+		expect(unregistered).not.toContain("開発の依頼");
+		expect(unregistered).toContain(NOT_REGISTERED_REASON);
+		expect(unregistered).toContain(lines.user_registration);
+		expect(unregistered).not.toContain(lines.channel_binding);
+
+		const unbound = await helpOf(() => {}, alice, { bound: false });
+		expect(unbound).not.toContain(lines.propose_plan);
+		expect(unbound).not.toContain(lines.ask_repo);
+		expect(unbound).toContain(lines.change_request);
+		expect(unbound).toContain(channelWords("ja").notBound);
+		expect(unbound).not.toContain(lines.search_hotels);
+		expect(unbound).not.toContain(lines.search_restaurants);
+	});
+
 	it("change_request は依頼の状態によらず出し、代わりの tool にしない", async () => {
 		for (const status of [null, "planning", "filed", "cancelled"] as const) {
 			const fixture = setup();
@@ -4680,8 +4754,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		]);
 	});
 
-	it("reminders グループを止めたターンや notices の無いターンでは、ヘルプにリマインダーの行を出さず、依頼のリマインドの行は出す", async () => {
+	it("reminders グループを止めたターンや notices の無いターンでは、ヘルプにリマインダーの行を出さず、依頼のあるスレッドなら依頼のリマインドの行は出す", async () => {
 		const { api, conversation, turn, run } = setup();
+		insertRequest(run, "filed");
 		api.respond(
 			toolUse("show_help", {}),
 			text("…"),

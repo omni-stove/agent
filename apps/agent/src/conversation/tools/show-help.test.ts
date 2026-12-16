@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FEATURE_DOCS } from "../../../dist/feature-docs";
 import { fakeD1 } from "../../d1.test-helper";
 import { D1SettingsStore } from "../../settings/store";
@@ -37,8 +37,20 @@ const full: HelpScope = {
 	user: { registered: true, githubLogin: "alice-gh" },
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
+	unusable: new Set(),
+	abilities: new Set([
+		"read_links",
+		"read_meeting_transcripts",
+		"pause_request_reminders",
+	]),
+	unlinked: new Set(),
 	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };
+
+const admins = (any: boolean, root = any) => ({
+	any: async () => any,
+	root: async () => root,
+});
 
 const settings = () => ({
 	store: new D1SettingsStore(fakeD1().db),
@@ -47,7 +59,7 @@ const settings = () => ({
 
 describe("show_help: 機能の仕様", () => {
 	const ask = (feature: string, scope: HelpScope = full) =>
-		showHelpTool(scope, settings()).run({ feature }, {
+		showHelpTool(scope, settings(), admins(true)).run({ feature }, {
 			locale: "ja",
 			user: { platform: "slack" },
 		} as ToolContext);
@@ -92,13 +104,13 @@ describe("show_help: 機能の仕様", () => {
 	});
 
 	it("知らない機能は、選べる名前を添えて断る", async () => {
-		await expect(ask("cancel_request")).rejects.toThrow("change_request");
+		await expect(ask("remove_reference")).rejects.toThrow("fetch_reference");
 	});
 });
 
 describe("show_help", () => {
 	it("feature なしなら、前置きを reply に、ヘルプを投稿に返す", async () => {
-		const tool = showHelpTool(full, settings());
+		const tool = showHelpTool(full, settings(), admins(true));
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "show_help",
@@ -187,17 +199,18 @@ describe("show_help", () => {
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
-	it("開発の節の起票と修正は propose_plan と change_request の2行にまとめる", () => {
+	it("開発の節の起票・修正・取り消し・交代は、それぞれの tool の行に出す", () => {
 		const words = helpWords("ja");
 		const lines = helpText(full, "ja").split("\n");
 		const dev = lines.slice(
 			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
 		);
-		expect(dev.slice(0, 2)).toEqual([
+		expect(dev.slice(0, 4)).toEqual([
 			`- ${words.lines.propose_plan}`,
 			`- ${words.lines.change_request}`,
+			`- ${words.lines.cancel_request}`,
+			`- ${words.lines.hand_over_request}`,
 		]);
-		expect(words.lines.change_request).toContain("依頼の取り消し");
 		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
 	});
 
@@ -294,13 +307,11 @@ describe("show_help", () => {
 		const changes = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.includes("頼んだことを直す・やり直す"));
-		expect(changes(["change_request", "cancel_request"])).not.toContain(
+				.find((line) => line.includes("依頼の資料（リンク・ファイル）"));
+		expect(changes(["fetch_reference"])).not.toContain(NEEDS_GITHUB);
+		expect(changes(["fetch_reference", "remove_reference"])).toContain(
 			NEEDS_GITHUB,
 		);
-		expect(
-			changes(["change_request", "cancel_request", "hand_over_request"]),
-		).toContain(NEEDS_GITHUB);
 	});
 
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {
@@ -324,8 +335,115 @@ describe("show_help", () => {
 		expect(helpText(full, "ja")).not.toMatch(/ください$/);
 	});
 
+	it("今は使えない tool の行と、できないことの行を外し、行の無くなった節は見出しも出さない", () => {
+		const words = helpWords("ja");
+		const text = helpText(
+			{ ...full, unusable: new Set(DEV_TOOLS), abilities: new Set() },
+			"ja",
+		);
+		expect(text).not.toContain("開発の依頼");
+		expect(text).not.toContain("質問・判断待ちのリマインドを止める");
+		expect(text).not.toContain("Figma・Sentry のリンク");
+		expect(text).not.toContain("Google Meet の会議の文字起こし");
+		expect(text).toContain("投稿に付いた画像・PDF・テキスト");
+		const noCancel = helpText(
+			{ ...full, unusable: new Set(["cancel_request"]) },
+			"ja",
+		);
+		expect(noCancel).not.toContain(words.lines.cancel_request);
+		expect(noCancel).toContain(words.lines.change_request);
+	});
+
+	it("管理者だけの行は、頼んだ人がその管理者のときだけ出す", async () => {
+		const words = helpWords("ja");
+		const listFor = async (any: boolean, root: boolean) => {
+			const output = await showHelpTool(
+				full,
+				settings(),
+				admins(any, root),
+			).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+			const post = "posts" in output ? output.posts[0] : null;
+			return post?.kind === "markdown" ? post.text : "";
+		};
+		const forAdmins = [
+			words.lines.channel_binding,
+			words.lines.set_disabled_tools,
+			words.lines.preview_login,
+		];
+		const forRoot = [words.lines.admin, words.lines.set_access];
+		const [member, admin, root] = await Promise.all([
+			listFor(false, false),
+			listFor(true, false),
+			listFor(true, true),
+		]);
+		for (const line of forAdmins) {
+			expect(member).not.toContain(line);
+			expect(admin).toContain(line);
+			expect(root).toContain(line);
+		}
+		for (const line of forRoot) {
+			expect(member).not.toContain(line);
+			expect(admin).not.toContain(line);
+			expect(root).toContain(line);
+		}
+		expect(member).toContain(words.lines.user_registration);
+	});
+
+	it("連携していない Google・freee の行は外さずに印を付け、連携済みなら付けない", async () => {
+		const words = helpWords("ja");
+		const listFor = async (links: Parameters<typeof showHelpTool>[3]) => {
+			const output = await showHelpTool(
+				full,
+				settings(),
+				admins(true),
+				links,
+			).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+			const post = "posts" in output ? output.posts[0] : null;
+			return post?.kind === "markdown" ? post.text.split("\n") : [];
+		};
+		const marked = (lines: string[], mark: string) =>
+			lines.filter((line) => line.endsWith(`（${mark}）`));
+		const { google, freee } = words.needsLink;
+
+		const none = await listFor({
+			google: async () => false,
+			freee: async () => false,
+		});
+		expect(marked(none, google)).toEqual(
+			(["google_doc", "calendar", "task", "gmail"] as const).map(
+				(name) => `- ${words.withNotes(words.lines[name], [google])}`,
+			),
+		);
+		expect(marked(none, freee)).toEqual([
+			`- ${words.withNotes(words.lines.create_freee_expense, [freee])}`,
+		]);
+
+		const linked = await listFor({
+			google: async () => true,
+			freee: async () => false,
+		});
+		expect(marked(linked, google)).toEqual([]);
+		expect(marked(linked, freee)).toHaveLength(1);
+	});
+
+	it("連携を読めなくても、印を付けずにヘルプを出す", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const output = await showHelpTool(full, settings(), admins(true), {
+			google: async () => {
+				throw new Error("D1 is down");
+			},
+			freee: async () => true,
+		}).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+		expect(errors).toHaveBeenCalledOnce();
+		errors.mockRestore();
+		const post = "posts" in output ? output.posts[0] : null;
+		const list = post?.kind === "markdown" ? post.text : "";
+		expect(list).toContain(helpWords("ja").lines.gmail);
+		expect(list).not.toContain(helpWords("ja").needsLink.google);
+	});
+
 	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
-		const tool = showHelpTool(full, settings());
+		const tool = showHelpTool(full, settings(), admins(true));
 		const output = await tool.run({}, {
 			locale: "en",
 			user: { platform: "slack" },
