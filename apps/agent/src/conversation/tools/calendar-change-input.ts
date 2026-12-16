@@ -23,11 +23,14 @@ export const MAX_EVENT_DAYS = 31;
 /** The length of a timed event created without an end. */
 export const DEFAULT_EVENT_MINUTES = 60;
 
-/** How the calendar change tools tell the model to write a time. */
+/** How the `calendar` tool tells the model to write a time for its changes. */
 export const TIME_DESCRIPTION =
 	"JST: YYYY-MM-DDTHH:mm for a timed event, or YYYY-MM-DD for an all-day one.";
 
-/** What the calendar change tools return to the model: the card in `posts`, which the conversation posts. */
+/**
+ * What the `calendar` tool's `create`, `update`, `delete` and `respond` return to the model: the card in `posts`,
+ * which the conversation posts.
+ */
 export interface CalendarChangeToolOutput {
 	status: "proposed";
 	change_id: number;
@@ -36,7 +39,7 @@ export interface CalendarChangeToolOutput {
 	posts: CalendarChangePost[];
 }
 
-/** The desk the calendar change tools propose through: the thread's one `CalendarChangeDesk`. */
+/** The desk the `calendar` tool's changes are proposed through: the thread's one `CalendarChangeDesk`. */
 export type CalendarChangeProposer = Pick<CalendarChangeDesk, "propose">;
 
 /** A time as the model writes it: an instant, or a JST day. */
@@ -47,7 +50,7 @@ type ParsedTime =
 const INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::00)?(?:\+09:00)?$/;
 
 /**
- * Reads `value` as `YYYY-MM-DDTHH:mm` (seconds `:00` and the offset `+09:00` allowed, as `list_calendar_events`
+ * Reads `value` as `YYYY-MM-DDTHH:mm` (seconds `:00` and the offset `+09:00` allowed, as `calendar`'s `list`
  * writes them) or `YYYY-MM-DD`, both in JST.
  *
  * @throws {ToolError} When it is neither.
@@ -83,7 +86,7 @@ function requireTime(value: unknown, locale: Locale): ParsedTime {
 /**
  * Reads the time of an event from `start` and `end` (JST). A timed event without `end` lasts
  * {@link DEFAULT_EVENT_MINUTES}; an all-day one without `end` is the day of `start`. An all-day `end` is the last
- * day, inclusive, as `list_calendar_events` shows it.
+ * day, inclusive, as `calendar`'s `list` shows it.
  *
  * @throws {ToolError} When either cannot be read, they are of different kinds, the end is not after the start, or
  *   the event spans more than {@link MAX_EVENT_DAYS} days.
@@ -205,7 +208,7 @@ export function calendarIdOf(value: unknown): string {
  * Proposes `change` through `desk` and returns the tool's output with the card.
  *
  * @throws {ToolError} When the desk refused: `final` but for an event not found, which the model can look up
- *   again with `list_calendar_events`.
+ *   again with `calendar`'s `list`.
  */
 export async function proposeChange(
 	desk: CalendarChangeProposer,

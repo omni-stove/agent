@@ -11,12 +11,26 @@ import {
 import { ReferenceReadError } from "../../references/types";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
+import { type CalendarToolDeps, calendarTool } from "./calendar";
 import {
 	type ListCalendarEventsInput,
-	listCalendarEventsTool,
+	type ListCalendarEventsOutput,
 	MAX_EVENTS,
 	MAX_RANGE_DAYS,
 } from "./list-calendar-events";
+
+/** `calendar` with only `list`, whose `run` takes `list`'s input and sends it as operation `list`. */
+function listTool(deps: Pick<CalendarToolDeps, "agenda" | "now">) {
+	const tool = calendarTool(deps);
+	return {
+		description: tool.description,
+		run: (input: ListCalendarEventsInput, context: ToolContext) =>
+			tool.run(
+				{ operation: "list", ...input },
+				context,
+			) as Promise<ListCalendarEventsOutput>,
+	};
+}
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -122,7 +136,7 @@ function setup(
 			return body instanceof Response ? body : Response.json(body);
 		}) as typeof fetch,
 	});
-	return { urls, tool: listCalendarEventsTool({ agenda, now: () => NOW }) };
+	return { urls, tool: listTool({ agenda, now: () => NOW }) };
 }
 
 /** The message of the {@link ToolError} `promise` rejects with, checking that it is posted to the thread as is. */
@@ -134,7 +148,7 @@ const posted = async (promise: Promise<unknown>) => {
 	return told.message;
 };
 
-describe("list_calendar_events", () => {
+describe("calendar: list", () => {
 	it("期間を省けば今日（JST）の予定を、開始順に終日・場所・Meet・リンク付きで返す", async () => {
 		const { tool, urls } = setup();
 
@@ -412,7 +426,7 @@ describe("list_calendar_events", () => {
 
 	it("連携が切れたときは、その理由をそのまま伝える", async () => {
 		const lost = new ReferenceReadError("Google の連携が切れました");
-		const tool = listCalendarEventsTool({
+		const tool = listTool({
 			agenda: {
 				listEvents: async () => {
 					throw new GoogleCalendarAgendaError("cannot be used", {
@@ -503,7 +517,7 @@ const byCalendar = (url: URL) =>
 	CALENDARS[target(url)] ??
 	Response.json({ error: { code: 404 } }, { status: 404 });
 
-describe("list_calendar_events（表示中のカレンダーすべて）", () => {
+describe("calendar: list（表示中のカレンダーすべて）", () => {
 	it("表示中のカレンダーの予定を開始順に混ぜ、カレンダーの名前と変えられるかを添える", async () => {
 		const { tool } = setup(byCalendar, WITH_LIST);
 		const output = await tool.run({}, context());

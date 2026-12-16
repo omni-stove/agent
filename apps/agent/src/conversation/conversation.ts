@@ -85,8 +85,12 @@ import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { adminTool } from "./tools/admin";
 import { bookingTool } from "./tools/booking";
+import {
+	type CalendarToolDeps,
+	calendarTool,
+	hasCalendarOperations,
+} from "./tools/calendar";
 import { cancelRequestTool } from "./tools/cancel-request";
-import { changeCalendarEventTool } from "./tools/change-calendar-event";
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { connectFreeeTool } from "./tools/connect-freee";
@@ -103,7 +107,6 @@ import {
 } from "./tools/create-google-file";
 import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
-import { findMeetingSlotsTool } from "./tools/find-meeting-slots";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
@@ -111,7 +114,6 @@ import {
 import { gmailTool } from "./tools/gmail-reply";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { imageTemplateTool } from "./tools/image-template";
-import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
@@ -186,10 +188,8 @@ export type ConversationToolName =
 	| "read_web_page"
 	| "generate_image"
 	| "image_template"
-	| "find_meeting_slots"
+	| "calendar"
 	| "reminder"
-	| "list_calendar_events"
-	| "change_calendar_event"
 	| "task"
 	| "gmail"
 	| "show_help";
@@ -532,8 +532,8 @@ export interface ConversationDeps {
 	 */
 	threadHistory?: Partial<Record<ChatUser["platform"], ThreadHistoryReader>>;
 	/**
-	 * The thread's one `MeetingDesk`, which `find_meeting_slots` proposes meetings through. Without it the tool is
-	 * not offered.
+	 * The thread's one `MeetingDesk`, which `calendar`'s `find_slots` proposes meetings through. Without it
+	 * `find_slots` is not offered.
 	 */
 	meetings?: MeetingDesk;
 	/**
@@ -542,14 +542,14 @@ export interface ConversationDeps {
 	 */
 	notices?: ConversationNotices;
 	/**
-	 * Reads the requester's own Google Calendar for `list_calendar_events` (`googleCalendarAgendaFor`). Without it
-	 * the tool is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
+	 * Reads the requester's own Google Calendar for `calendar`'s `list` (`googleCalendarAgendaFor`). Without it `list`
+	 * is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
 	/**
 	 * The thread's one desk of changes to the requester's calendar events, each confirmed on a card, for
-	 * `change_calendar_event`; the cards' buttons must reach the same desk (`ThreadSession.pressCalendarChangeButton`).
-	 * Without it the tool is not offered.
+	 * `calendar`'s `create`, `update`, `delete` and `respond`; the cards' buttons must reach the same desk
+	 * (`ThreadSession.pressCalendarChangeButton`). Without it those operations are not offered.
 	 */
 	calendarChanges?: Pick<CalendarChangeDesk, "propose">;
 	/**
@@ -688,13 +688,14 @@ export interface ConversationDeps {
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
- * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, `reminder` in every turn (its `set`,
+ * reads, `reminder` in every turn (its `set`,
  * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
  * off, `cancel` refusing all but who set it and the admins; its `pause_request` and `resume_request` replying with
  * the reason a user without a GitHub link or a thread without a request to act on gets),
- * `list_calendar_events` (and `reminder`'s `agenda`) when {@link ConversationDeps.calendarAgenda} is given,
- * `change_calendar_event` when {@link ConversationDeps.calendarChanges} is given (an event is written only by its
- * requester's press of 「実行する」 on its card), `task` when
+ * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
+ * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
+ * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
+ * 「実行する」 on its card; `find_slots` for the third), `task` when
  * {@link ConversationDeps.tasks} is given, `gmail` when {@link ConversationDeps.gmail} is given (what it returns is
  * never a source of the links `read_web_page` reads), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
@@ -753,6 +754,12 @@ export class Conversation {
 		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const noticeDeps = disabled.has("reminders") ? undefined : deps.notices;
+		const calendarDeps: CalendarToolDeps = {
+			agenda: deps.calendarAgenda,
+			changes: deps.calendarChanges,
+			meetings: deps.meetings,
+			now: deps.now,
+		};
 		const hidden = new Set<ConversationToolName>([
 			// Turning the reminders group off narrows `reminder` through `noticeDeps` rather than taking it away (see
 			// TOOL_GROUPS).
@@ -768,13 +775,7 @@ export class Conversation {
 			...(threadReaderFor(deps, turn.user.platform) === null
 				? (["read_this_thread"] as const)
 				: []),
-			...(deps.meetings === undefined ? (["find_meeting_slots"] as const) : []),
-			...(deps.calendarAgenda === undefined
-				? (["list_calendar_events"] as const)
-				: []),
-			...(deps.calendarChanges === undefined
-				? (["change_calendar_event"] as const)
-				: []),
+			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
@@ -980,8 +981,8 @@ export class Conversation {
 			}),
 		);
 		offer(searchRestaurantsTool({ gourmet: deps.restaurants }));
-		if (deps.meetings !== undefined) {
-			offer(findMeetingSlotsTool({ desk: deps.meetings, now: deps.now }));
+		if (hasCalendarOperations(calendarDeps)) {
+			offer(calendarTool(calendarDeps));
 		}
 		const requestBlocked = requestBlockedReason(request, words);
 		offer(
@@ -1007,16 +1008,6 @@ export class Conversation {
 						}),
 			}),
 		);
-		if (deps.calendarAgenda !== undefined) {
-			offer(
-				listCalendarEventsTool({ agenda: deps.calendarAgenda, now: deps.now }),
-			);
-		}
-		if (deps.calendarChanges !== undefined) {
-			offer(
-				changeCalendarEventTool({ desk: deps.calendarChanges, now: deps.now }),
-			);
-		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));
 		}

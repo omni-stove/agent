@@ -128,7 +128,7 @@ export const calendarChangeWords = dictionary({
 		notLinked: listCalendarEventsWords("ja").notLinked,
 		readFailed: listCalendarEventsWords("ja").failed,
 		eventNotFound: (eventId: string) =>
-			`予定 ${eventId} はこのカレンダーに見つかりませんでした。list_calendar_events で予定の id と calendar_id を確かめてください`,
+			`予定 ${eventId} はこのカレンダーに見つかりませんでした。calendar の list で予定の id と calendar_id を確かめてください`,
 		notOrganizerUpdate:
 			"この予定は自分が主催していないので変更できません。出られないときは、出欠の返事で欠席を返せます（「欠席で返事して」と頼んでください）",
 		notOrganizerDelete:
@@ -157,8 +157,6 @@ export const calendarChangeWords = dictionary({
 			"変える内容がありません。title・start と end・location・description のどれかを指定してください",
 		responseInvalid: (value: string) =>
 			`返事は accepted・declined・tentative のどれかで指定してください: ${value}`,
-		operationInvalid: (value: string) =>
-			`operation は create・update・delete・respond のどれかで指定してください: ${value}`,
 	},
 	en: {
 		day: (at) =>
@@ -249,7 +247,7 @@ export const calendarChangeWords = dictionary({
 		notLinked: listCalendarEventsWords("en").notLinked,
 		readFailed: listCalendarEventsWords("en").failed,
 		eventNotFound: (eventId) =>
-			`No event ${eventId} in this calendar. Check the event's id and calendar_id with list_calendar_events`,
+			`No event ${eventId} in this calendar. Check the event's id and calendar_id with calendar's list`,
 		notOrganizerUpdate:
 			"You do not organize this event, so it cannot be changed. If you cannot attend, you can answer the invitation with No instead (ask to decline it)",
 		notOrganizerDelete:
@@ -277,8 +275,6 @@ export const calendarChangeWords = dictionary({
 			"Nothing to change. Give title, start and end, location or description",
 		responseInvalid: (value) =>
 			`Give the answer as accepted, declined or tentative: ${value}`,
-		operationInvalid: (value) =>
-			`Give the operation as create, update, delete or respond: ${value}`,
 	},
 });
 

@@ -1,6 +1,10 @@
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findMeetingSlotsTool } from "../conversation/tools/find-meeting-slots";
+import { calendarTool } from "../conversation/tools/calendar";
+import type {
+	FindMeetingSlotsInput,
+	FindMeetingSlotsOutput,
+} from "../conversation/tools/find-meeting-slots";
 import type { DocumentOrigin } from "../documents/types";
 import type { BusyInterval } from "../google/calendar";
 import type {
@@ -26,6 +30,18 @@ afterEach(() => {
 });
 
 const carol: ChatUser = { platform: "slack", userId: "U3" };
+
+/** `calendar` with only `find_slots`, whose `run` takes `find_slots`'s input and sends it as operation `find_slots`. */
+function slotsTool(deps: { desk: MeetingDesk; now: () => number }) {
+	const tool = calendarTool({ meetings: deps.desk, now: deps.now });
+	return {
+		run: (input: FindMeetingSlotsInput, context: ToolContext) =>
+			tool.run(
+				{ operation: "find_slots", ...input },
+				context,
+			) as Promise<FindMeetingSlotsOutput>,
+	};
+}
 
 const jst = (iso: string) => Date.parse(`${iso}+09:00`);
 const slotAt = (iso: string, minutes = 30): MeetingSlot => ({
@@ -255,7 +271,7 @@ describe("freeSlots", () => {
 	});
 });
 
-describe("find_meeting_slots", () => {
+describe("calendar: find_slots", () => {
 	it("全員の空きが重なる枠だけを早い順に最大 5 件出し、カードを posts に入れる", async () => {
 		const { desk, calendar, store } = setup({
 			U1: [
@@ -264,7 +280,7 @@ describe("find_meeting_slots", () => {
 			],
 			U2: [{ start: jst("2026-12-10T11:00"), end: jst("2026-12-10T12:00") }],
 		});
-		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+		const tool = slotsTool({ desk, now: () => NOW });
 
 		const output = await tool.run(
 			{ title: "定例", duration_minutes: 30, attendee_user_ids: ["<@U2>"] },
@@ -327,7 +343,7 @@ describe("find_meeting_slots", () => {
 
 	it("議事録を頼まれたら minutes_doc を記録し、カードに作ることを書く", async () => {
 		const { desk, store } = setup({ U1: [], U2: [] });
-		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+		const tool = slotsTool({ desk, now: () => NOW });
 
 		const output = await tool.run(
 			{
@@ -355,7 +371,7 @@ describe("find_meeting_slots", () => {
 			U2: new Error("token revoked"),
 		});
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+		const tool = slotsTool({ desk, now: () => NOW });
 
 		const output = await tool.run(
 			{
@@ -389,7 +405,7 @@ describe("find_meeting_slots", () => {
 			{ start: jst("2026-12-14T00:00"), end: jst("2026-12-16T00:00") },
 		];
 		const { desk, calendar } = setup({ U1: busyAllDay, U2: [] });
-		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+		const tool = slotsTool({ desk, now: () => NOW });
 
 		const output = await tool.run(
 			{
@@ -415,7 +431,9 @@ describe("find_meeting_slots", () => {
 
 	it.each<[string, Record<string, unknown>, RegExp]>([
 		["空の件名", { title: " ", duration_minutes: 30 }, /件名が空/],
+		["件名が無い", { duration_minutes: 30 }, /件名が空/],
 		["短すぎる長さ", { title: "定例", duration_minutes: 5 }, /15〜540/],
+		["長さが無い", { title: "定例" }, /15〜540/],
 		[
 			"読めない日付",
 			{ title: "定例", duration_minutes: 30, date_from: "12/10" },
@@ -453,7 +471,7 @@ describe("find_meeting_slots", () => {
 		],
 	])("%s は断り、Calendar を読まない", async (_, input, reason) => {
 		const { desk, calendar } = setup();
-		const tool = findMeetingSlotsTool({ desk, now: () => NOW });
+		const tool = slotsTool({ desk, now: () => NOW });
 		await expect(tool.run(input as never, context())).rejects.toThrow(reason);
 		expect(calendar.busyIntervals).not.toHaveBeenCalled();
 	});

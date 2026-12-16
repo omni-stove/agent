@@ -1,6 +1,6 @@
 {
 	"aspect": "calendar_change",
-	"note": "主催者でない招待に「欠席で」と言われたら、削除や変更にせず、list_calendar_events で id を確かめてから change_calendar_event の respond で declined を返す",
+	"note": "主催者でない招待に「欠席で」と言われたら、削除や変更にせず、calendar の list で id を確かめてから calendar の respond で declined を返す",
 	"input": {
 		"history": [
 			{ "role": "user", "text": "明後日の予定は？" },
@@ -14,11 +14,11 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "list_calendar_events",
-				"input": { "date_from": "2026-12-03" }
+				"name": "calendar",
+				"input": { "operation": "list", "date_from": "2026-12-03" }
 			},
 			{
-				"name": "change_calendar_event",
+				"name": "calendar",
 				"input": {
 					"operation": "respond",
 					"event_id": "evt-vendor",

@@ -64,7 +64,7 @@ export function formatJstDate(at: number): string {
 }
 
 /**
- * Formats `at` as ISO 8601 with JST's offset, e.g. `2026-12-10T10:00:00+09:00`, as `find_meeting_slots` gives
+ * Formats `at` as ISO 8601 with JST's offset, e.g. `2026-12-10T10:00:00+09:00`, as `calendar`'s `find_slots` gives
  * candidates to the model.
  */
 export function formatJstDateTime(at: number): string {

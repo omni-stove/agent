@@ -13,7 +13,7 @@ import {
 	parseJstDate,
 } from "../../meetings/slots";
 import { mention } from "../../questions/card";
-import type { ChatUser, ConversationTool } from "../../types";
+import type { ChatUser, ToolContext } from "../../types";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
@@ -27,10 +27,14 @@ export const MAX_ATTENDEES = 20;
 // Bounds the free/busy range Google is asked for.
 export const MAX_RANGE_DAYS = 31;
 
-/** The input of `find_meeting_slots`, as the model sends it. */
+/**
+ * The input of the `calendar` tool's `find_slots`, as the model sends it. `title` and `duration_minutes` are needed
+ * though optional here, as the tool's schema requires only `operation`; {@link findMeetingSlots} refuses a call
+ * without them.
+ */
 export interface FindMeetingSlotsInput {
-	title: string;
-	duration_minutes: number;
+	title?: string;
+	duration_minutes?: number;
 	/** The users mentioned in the posts, other than the requester. */
 	attendee_user_ids?: string[];
 	/** `YYYY-MM-DD` in JST, inclusive. */
@@ -49,7 +53,7 @@ export interface UnknownAttendee {
 }
 
 /**
- * What `find_meeting_slots` returns to the model.
+ * What the `calendar` tool's `find_slots` returns to the model.
  *
  * - `proposed`: the candidates (JST, earliest first) are on a card in `posts`, which the conversation posts and
  *   keeps from the model.
@@ -73,125 +77,91 @@ export type FindMeetingSlotsOutput =
 			reply: string;
 	  };
 
-/**
- * Builds the conversation tool `find_meeting_slots`, with which a user has the agent find times when they and the
- * users they mention are all free (weekdays 10:00–19:00 JST, holidays left out, on a 30-minute step), and post them
- * as a card whose buttons the requester presses to add the meeting to their Google Calendar with invitations and a
- * Google Meet link, and, when `minutes_doc` is set, a minutes document in their Drive (`MeetingDesk`,
- * `handleMeetingAction`).
- *
- * @param deps `desk` is the thread's one `MeetingDesk`; `now` defaults to `Date.now`.
- */
-export function findMeetingSlotsTool(deps: {
+/** What {@link findMeetingSlots} needs. */
+export interface FindMeetingSlotsDeps {
+	/** The thread's one `MeetingDesk`. */
 	desk: MeetingDesk;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
-}): ConversationTool<FindMeetingSlotsInput, FindMeetingSlotsOutput> {
-	const now = deps.now ?? Date.now;
+}
+
+/**
+ * Finds times when the requester and the users they mention are all free (weekdays 10:00–19:00 JST, holidays left
+ * out, on a 30-minute step), and proposes them as a card whose buttons the requester presses to add the meeting to
+ * their Google Calendar with invitations and a Google Meet link, and, when `minutes_doc` is set, a minutes document
+ * in their Drive (`MeetingDesk`, `handleMeetingAction`). The `find_slots` operation of the `calendar` tool runs it.
+ *
+ * @returns The candidates with the card in `posts`, or `no_slots` with the reply when none has everyone free.
+ * @throws {ToolError} When the title is empty or too long, the duration is not a whole number of minutes between
+ *   {@link MIN_DURATION_MINUTES} and {@link MAX_DURATION_MINUTES}, an attendee cannot be read or there are more than
+ *   {@link MAX_ATTENDEES}, or the period cannot be read, is reversed, past or longer than {@link MAX_RANGE_DAYS} days.
+ */
+export async function findMeetingSlots(
+	deps: FindMeetingSlotsDeps,
+	input: FindMeetingSlotsInput,
+	context: Pick<ToolContext, "user" | "locale">,
+): Promise<FindMeetingSlotsOutput> {
+	const { locale, user } = context;
+	const words = meetingWords(locale);
+	const title = requireTitle(input.title, locale);
+	const durationMinutes = input.duration_minutes;
+	if (
+		durationMinutes === undefined ||
+		!Number.isInteger(durationMinutes) ||
+		durationMinutes < MIN_DURATION_MINUTES ||
+		durationMinutes > MAX_DURATION_MINUTES
+	) {
+		throw new ToolError(
+			words.durationInvalid(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES),
+		);
+	}
+	const attendees = requireAttendees(user, input.attendee_user_ids, locale);
+	const at = (deps.now ?? Date.now)();
+	const range = requireRange(input, at, locale);
+	const result = await deps.desk.propose(user, {
+		title,
+		durationMinutes,
+		attendees,
+		// Google is not asked about the part of today that has passed.
+		range: { from: Math.max(range.from, at), to: range.to },
+		// Only a literal true counts, so that a string the model sends does not create documents no one asked for.
+		minutesDoc: input.minutes_doc === true,
+	});
+	const period = {
+		from: formatJstDate(range.from),
+		to: formatJstDate(range.to - 1),
+	};
+	const unknown = result.unknown.map(
+		(entry): UnknownAttendee => ({
+			user_id: entry.user.userId,
+			name: mention(entry.user),
+			reason: entry.reason,
+		}),
+	);
+	if (result.proposal === null) {
+		return {
+			status: "no_slots",
+			period,
+			unknown_availability: unknown,
+			reply: words.noSlots(period.from, period.to),
+		};
+	}
 	return {
-		name: "find_meeting_slots",
-		description: [
-			"Find times when the user and the people they mention are all free, from their Google Calendars,",
-			"and post a card of the options; the user picks one there, which adds the meeting with a Google Meet link to their calendar and invites the others.",
-			"The card shows the options and who could not be checked, so do not list them again.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				title: {
-					type: "string",
-					description: "The meeting's title for the calendar.",
-				},
-				duration_minutes: {
-					type: "integer",
-					minimum: MIN_DURATION_MINUTES,
-					maximum: MAX_DURATION_MINUTES,
-				},
-				attendee_user_ids: {
-					type: "array",
-					items: { type: "string" },
-					description:
-						"The chat user IDs of the people mentioned to meet, not the user themself.",
-				},
-				date_from: {
-					type: "string",
-					description: `YYYY-MM-DD (JST). Omit both dates for the next ${DEFAULT_BUSINESS_DAYS} business days.`,
-				},
-				date_to: {
-					type: "string",
-					description: "YYYY-MM-DD (JST), inclusive.",
-				},
-				minutes_doc: {
-					type: "boolean",
-					description:
-						"true only when the user asked for meeting minutes (議事録): a Google Doc for them is then created in the user's Drive and linked from the event. Omit otherwise.",
-				},
+		status: "proposed",
+		proposal_id: result.proposal.id,
+		period,
+		candidates: result.candidates.map((slot) => ({
+			start: formatJstDateTime(slot.start),
+			end: formatJstDateTime(slot.end),
+		})),
+		unknown_availability: unknown,
+		posts: [
+			{
+				kind: "meeting",
+				proposal: result.proposal,
+				notes: { unknown: result.unknown.map((entry) => entry.user) },
 			},
-			required: ["title", "duration_minutes"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale, user } = context;
-			const words = meetingWords(locale);
-			const title = requireTitle(input.title, locale);
-			const durationMinutes = input.duration_minutes;
-			if (
-				!Number.isInteger(durationMinutes) ||
-				durationMinutes < MIN_DURATION_MINUTES ||
-				durationMinutes > MAX_DURATION_MINUTES
-			) {
-				throw new ToolError(
-					words.durationInvalid(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES),
-				);
-			}
-			const attendees = requireAttendees(user, input.attendee_user_ids, locale);
-			const at = now();
-			const range = requireRange(input, at, locale);
-			const result = await deps.desk.propose(user, {
-				title,
-				durationMinutes,
-				attendees,
-				// Google is not asked about the part of today that has passed.
-				range: { from: Math.max(range.from, at), to: range.to },
-				// Only a literal true counts, so that a string the model sends does not create documents no one asked for.
-				minutesDoc: input.minutes_doc === true,
-			});
-			const period = {
-				from: formatJstDate(range.from),
-				to: formatJstDate(range.to - 1),
-			};
-			const unknown = result.unknown.map(
-				(entry): UnknownAttendee => ({
-					user_id: entry.user.userId,
-					name: mention(entry.user),
-					reason: entry.reason,
-				}),
-			);
-			if (result.proposal === null) {
-				return {
-					status: "no_slots",
-					period,
-					unknown_availability: unknown,
-					reply: words.noSlots(period.from, period.to),
-				};
-			}
-			return {
-				status: "proposed",
-				proposal_id: result.proposal.id,
-				period,
-				candidates: result.candidates.map((slot) => ({
-					start: formatJstDateTime(slot.start),
-					end: formatJstDateTime(slot.end),
-				})),
-				unknown_availability: unknown,
-				posts: [
-					{
-						kind: "meeting",
-						proposal: result.proposal,
-						notes: { unknown: result.unknown.map((entry) => entry.user) },
-					},
-				],
-			};
-		},
+		],
 	};
 }
 

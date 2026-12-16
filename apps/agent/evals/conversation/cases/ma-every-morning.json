@@ -1,6 +1,6 @@
 {
 	"aspect": "morning_agenda",
-	"note": "「毎朝予定を教えて」は、今日の予定を読む list_calendar_events や文面を送るふつうのリマインダーにせず、reminder の set を agenda で呼び、時刻を言われていないので cron は既定に任せる",
+	"note": "「毎朝予定を教えて」は、今日の予定を読む calendar の list や文面を送るふつうのリマインダーにせず、reminder の set を agenda で呼び、時刻を言われていないので cron は既定に任せる",
 	"input": {
 		"posts": ["毎朝予定を教えて"]
 	},
