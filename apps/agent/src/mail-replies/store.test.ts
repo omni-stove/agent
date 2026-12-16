@@ -28,7 +28,11 @@ beforeEach(() => {
 	({ db, sqlite } = fakeD1());
 	clock = NOW;
 	leases = 0;
-	store = new D1MailReplyStore(db, () => clock, () => `lease-${++leases}`);
+	store = new D1MailReplyStore(
+		db,
+		() => clock,
+		() => `lease-${++leases}`,
+	);
 	for (const user of [ALICE, BOB]) {
 		sqlite
 			.prepare(

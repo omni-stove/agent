@@ -123,8 +123,8 @@ function describeUsage(usage: LlmUsage): string {
 			: usage.source === "mail"
 				? `${usage.repo} ${usage.threadId ?? "(not posted)"}`
 				: usage.issueNumber === null
-				? `${usage.repo} run ${usage.runId}`
-				: `${usage.repo}#${usage.issueNumber} run ${usage.runId}`;
+					? `${usage.repo} run ${usage.runId}`
+					: `${usage.repo}#${usage.issueNumber} run ${usage.runId}`;
 	return `${usage.source} ${where} ${usage.model} (in ${usage.inputTokens}, out ${usage.outputTokens}, cache read ${usage.cacheReadTokens}, cache write ${usage.cacheWriteTokens})`;
 }
 
