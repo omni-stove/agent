@@ -51,6 +51,9 @@ const FILE_NAME = new RegExp(
 	"gi",
 );
 
+// `Node.js`, `Vue.js`: a single bare word with a JS-like extension is a product name far more often than a file.
+const PRODUCT_NAME = /^[A-Za-z][A-Za-z0-9]*\.(?:js|ts|vue)$/i;
+
 // Only the directories repos are commonly laid out in: a bare `a/b` is as often "and/or" or "iOS/Android".
 const SOURCE_PATH =
 	/(?<![\w.-])(?:src|lib|apps|packages|internal|cmd|pkg|migrations|scripts|\.github)\/[\w./-]*[\w-]/gi;
@@ -120,6 +123,9 @@ export function internalReferences(
 	}
 	for (const pattern of [FILE_NAME, SOURCE_PATH, DOTFILE, CALL]) {
 		for (const match of body.matchAll(pattern)) {
+			if (pattern === FILE_NAME && PRODUCT_NAME.test(match[0])) {
+				continue;
+			}
 			unlessInThread(match[0]);
 		}
 	}
@@ -155,8 +161,15 @@ export function personalDetails(
 	}
 	const target = thread.messages.find((message) => message.id === messageId);
 	const recipients = `${target?.to ?? ""},${target?.cc ?? ""}`;
+	const senderDomain = (target?.from.match(EMAIL)?.[0] ?? "")
+		.toLowerCase()
+		.split("@")[1];
 	const own = new Set(
-		Array.from(recipients.matchAll(EMAIL), (match) => match[0].toLowerCase()),
+		Array.from(recipients.matchAll(EMAIL), (match) =>
+			match[0].toLowerCase(),
+		).filter(
+			(address) => !senderDomain || address.split("@")[1] !== senderDomain,
+		),
 	);
 	const folded = text.replace(/\s+/g, "").toLowerCase();
 	for (const name of displayNames(thread, own)) {
