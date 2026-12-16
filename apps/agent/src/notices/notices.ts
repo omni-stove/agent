@@ -1,11 +1,16 @@
-import type { NoticeHandler, NoticePayload } from "../agents/thread-session";
+import type {
+	NoticeHandler,
+	NoticePayload,
+	NoticePoster,
+} from "../agents/thread-session";
 import { isJapaneseDayOff } from "../calendar/holidays";
 import type { ChatChannel } from "../channels/resolver";
 import type { LocaleSource } from "../i18n/locale";
 import { mention } from "../questions/card";
 import { absenceWindow, judgeSharedAbsence } from "../reminders/absence";
 import type { ReminderAbsence } from "../reminders/reminders";
-import type { ChatUser } from "../types";
+import { jstLabel } from "../reminders/schedule";
+import type { ChatUser, UnattendedRun } from "../types";
 import {
 	type AgendaCalendar,
 	type AgendaTasks,
@@ -89,18 +94,32 @@ export async function rescheduleLapsedNotices(deps: {
  * postponed for absence. On a Japanese day off (`isJapaneseDayOff`) it posts nothing, and each send is scheduled at
  * the next time its rule gives that is not a day off.
  *
+ * A recurring reminder set with `skip_holidays` (`skipHolidays`) likewise posts nothing when it comes on a Japanese
+ * day off, and each of its sends is scheduled at the next time its rule gives that is not one; the others are sent on
+ * holidays.
+ *
+ * A prompt (`content` `prompt`, set with `reminder`'s `set` and `prompt`) is run, when due, by `prompt.run` as who set
+ * it, given what its latest run had to tell (`lastResult`); it is never postponed for absence. When the run returns
+ * `null` nothing is posted and `lastResult` is kept; a text is kept as `lastResult` and posted where the prompt goes,
+ * mentioning only the people named when it was set. A run that throws is told to the thread in a short line and the
+ * next time scheduled; one that throws {@link PromptRequesterNotAllowedError} cancels the prompt, told to the
+ * thread. A result whose post failed is kept in `unpostedResults` and posted again by the retry without running the
+ * prompt again. Without `prompt`, a due prompt is skipped (logged).
+ *
  * When posting fails, the send is scheduled again after `sendRetryDelay` (5 minutes, doubling up to an hour), with
  * the failures so far in the payload's `attempt`, and `nextAt` moves to it. A recurring reminder whose retry would
- * fall on or after its next time, or that failed `MAX_SEND_RETRIES` times, gives up the time and is scheduled
- * at its next one; a one-time reminder that failed that many times is finished.
+ * fall on or after its next time, or that failed `MAX_SEND_RETRIES` times, gives up the time (and a prompt the
+ * results it was posting) and is scheduled at its next one; a one-time reminder that failed that many times is
+ * finished.
  *
  * @param deps `store` holds the thread's reminders; `scheduleNotice` is `ThreadSessionDeps.scheduleNotice`;
  *   `channel` returns the thread's channel while it is bound to a repo, else `null`, in which case a reminder
  *   for the channel is posted to the thread instead; `locale` is the thread's language; `calendar` reads a user's
  *   busy intervals (`null` for one without a Google link), and without it reminders are never postponed; `agenda`
  *   reads a user's events for the morning agendas (`googleCalendarAgendaFor`), without which they say the calendar
- *   could not be read; `tasks` reads their due to-dos, without which the agendas list none; `now` (Unix epoch
- *   milliseconds) defaults to `Date.now`.
+ *   could not be read; `tasks` reads their due to-dos, without which the agendas list none; `prompt` runs the
+ *   prompts, with the thread's channel and thread IDs the run is told; `now` (Unix epoch milliseconds) defaults to
+ *   `Date.now`.
  * @returns A handler that throws when a retry, a postponement or the next send cannot be scheduled, so that the
  *   schedule retries it; a reminder whose schedule is lost that way is scheduled again by
  *   {@link rescheduleLapsedNotices}.
@@ -114,9 +133,11 @@ export function handleNotice(deps: {
 	calendar?: ReminderAbsence["calendar"];
 	agenda?: AgendaCalendar;
 	tasks?: AgendaTasks;
+	prompt?: PromptRunner;
 	now?: () => number;
 }): NoticeHandler {
 	const now = deps.now ?? Date.now;
+	const noticeDeps: NoticeDeps = { ...deps, now };
 	return async (payload, post) => {
 		const id = payload.id;
 		if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
@@ -135,6 +156,21 @@ export function handleNotice(deps: {
 			notice.nextAt === null ||
 			notice.nextAt > now()
 		) {
+			return;
+		}
+		// Judged on today rather than on `nextAt`, as the morning agenda is. A retry, and a prompt's results waiting
+		// to be posted, only post again what was due on the day it first came, so they are not held back.
+		if (
+			notice.skipHolidays &&
+			failedAttempts(payload) === 0 &&
+			notice.unpostedResults.length === 0 &&
+			isJapaneseDayOff(new Date(now()))
+		) {
+			await scheduleFollowing(deps, id, followingSendTime(notice, now()));
+			return;
+		}
+		if (notice.content === "prompt") {
+			await runPromptNotice(noticeDeps, notice, payload, post);
 			return;
 		}
 		const agenda = notice.content === "agenda";
@@ -175,40 +211,9 @@ export function handleNotice(deps: {
 		}
 		if (markdown !== null) {
 			try {
-				const channel =
-					notice.destination === "channel" ? await deps.channel() : null;
-				if (channel !== null) {
-					await post.channel(channel, markdown);
-				} else {
-					if (notice.destination === "channel") {
-						console.warn(
-							`reminder ${id} posted to the thread: its channel is no longer bound`,
-						);
-					}
-					await post.thread(markdown);
-				}
+				await postToDestination(deps, notice, markdown, post);
 			} catch (error) {
-				const failures = failedAttempts(payload) + 1;
-				const delay = sendRetryDelay(failures);
-				const retryAt = delay === null ? null : now() + delay;
-				const next = followingSendTime(notice, now());
-				if (retryAt !== null && (next === null || retryAt < next)) {
-					console.warn(
-						`reminder ${id} could not be posted (${failures} in a row); retrying at ${new Date(retryAt).toISOString()}`,
-						error,
-					);
-					const scheduleId = await deps.scheduleNotice(
-						new Date(retryAt),
-						noticePayload(id, failures),
-					);
-					deps.store.scheduled(id, retryAt, scheduleId);
-					return;
-				}
-				console.error(
-					`reminder ${id} could not be posted (${failures} in a row); giving up this time`,
-					error,
-				);
-				await scheduleFollowing(deps, id, next);
+				await retryOrGiveUp(noticeDeps, notice, payload, error);
 				return;
 			}
 			const after = deps.store.get(id);
@@ -218,6 +223,200 @@ export function handleNotice(deps: {
 		}
 		await scheduleFollowing(deps, id, followingSendTime(notice, now()));
 	};
+}
+
+/**
+ * Thrown by the {@link UnattendedRun} given to {@link handleNotice} as `prompt.run` when whoever set the prompt can no
+ * longer use the agent (they left the workspace, lost access to the channel, ...). The prompt reminder is then
+ * cancelled and the thread told, rather than its run counted as a failure and tried again next time.
+ */
+export class PromptRequesterNotAllowedError extends Error {
+	constructor(message = "the requester can no longer use the agent") {
+		super(message);
+		this.name = "PromptRequesterNotAllowedError";
+	}
+}
+
+/** What {@link handleNotice} reads and writes for one notice. */
+interface NoticeDeps {
+	store: NoticeStore;
+	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
+	channel: () => Promise<ChatChannel | null>;
+	locale: LocaleSource;
+	prompt?: PromptRunner;
+	now: () => number;
+}
+
+/** What runs the `prompt` reminders: the run itself and where the thread is, which the run is told. */
+export interface PromptRunner {
+	run: UnattendedRun;
+	/** The platform's ID of the thread's channel. */
+	channelId: string;
+	/** The Chat SDK thread ID of the thread. */
+	threadId: string;
+}
+
+/**
+ * Sends a due `prompt` reminder for {@link handleNotice}: posts again the results whose post failed, if it has any,
+ * without running the prompt; otherwise runs it as who set it with the previous result, and posts what it returns
+ * (nothing for `null`). A failed run is told to the thread and the next time is scheduled; a requester who can no
+ * longer use the agent cancels it, told to the thread.
+ */
+async function runPromptNotice(
+	deps: NoticeDeps,
+	notice: Notice,
+	payload: NoticePayload,
+	post: NoticePoster,
+): Promise<void> {
+	const { id } = notice;
+	const words = noticeWords(deps.locale());
+	let current = notice;
+	if (current.unpostedResults.length === 0) {
+		if (deps.prompt === undefined) {
+			console.error(
+				`prompt ${id} cannot run: no runner is given; skipping this time`,
+			);
+			await scheduleFollowing(deps, id, followingSendTime(notice, deps.now()));
+			return;
+		}
+		let result: string | null;
+		try {
+			result = await deps.prompt.run({
+				requestedBy: notice.createdBy,
+				channelId: deps.prompt.channelId,
+				threadId: deps.prompt.threadId,
+				prompt: notice.text,
+				previousResult: notice.lastResult,
+				trigger: "schedule",
+			});
+		} catch (error) {
+			if (error instanceof PromptRequesterNotAllowedError) {
+				console.warn(`prompt ${id} stopped: ${error.message}`);
+				deps.store.cancel(id);
+				await tellThread(
+					post,
+					words.promptStopped(id, mention(notice.createdBy)),
+					id,
+				);
+				return;
+			}
+			console.error(`prompt ${id} failed to run`, error);
+			const next = followingSendTime(notice, deps.now());
+			await tellThread(
+				post,
+				words.promptFailed(
+					id,
+					next === null ? null : jstLabel(next, deps.locale()),
+				),
+				id,
+			);
+			await scheduleFollowing(deps, id, next);
+			return;
+		}
+		const text = result?.trim() ?? "";
+		deps.store.ran(id, text === "" ? null : text, deps.now());
+		const after = deps.store.get(id);
+		// Cancelled while it ran: what it found is not posted.
+		if (after === null || after.cancelledAt !== null) {
+			return;
+		}
+		current = after;
+	}
+	const to = current.recipients.map(mention).join(" ");
+	for (const result of current.unpostedResults) {
+		try {
+			await postToDestination(
+				deps,
+				current,
+				to === "" ? result : `${to} ${result}`,
+				post,
+			);
+		} catch (error) {
+			await retryOrGiveUp(deps, current, payload, error);
+			return;
+		}
+		deps.store.posted(id);
+	}
+	const after = deps.store.get(id);
+	if (after === null || after.cancelledAt !== null) {
+		return;
+	}
+	await scheduleFollowing(deps, id, followingSendTime(notice, deps.now()));
+}
+
+/** Posts a note about the `prompt` reminder `id` to the thread, logging rather than throwing when that fails. */
+async function tellThread(
+	post: NoticePoster,
+	markdown: string,
+	id: number,
+): Promise<void> {
+	try {
+		await post.thread(markdown);
+	} catch (error) {
+		console.error(`could not tell the thread about prompt ${id}`, error);
+	}
+}
+
+/**
+ * Posts `markdown` where `notice` goes: the bound channel's top level for `channel` (the thread when the channel is
+ * no longer bound), else the thread.
+ */
+async function postToDestination(
+	deps: Pick<NoticeDeps, "channel">,
+	notice: Notice,
+	markdown: string,
+	post: NoticePoster,
+): Promise<void> {
+	const channel =
+		notice.destination === "channel" ? await deps.channel() : null;
+	if (channel !== null) {
+		await post.channel(channel, markdown);
+		return;
+	}
+	if (notice.destination === "channel") {
+		console.warn(
+			`reminder ${notice.id} posted to the thread: its channel is no longer bound`,
+		);
+	}
+	await post.thread(markdown);
+}
+
+/**
+ * After a post of `notice` failed, schedules it again after `sendRetryDelay`, or, when that would fall on or after its
+ * next time or the retries ran out, gives this time up (dropping a `prompt`'s results waiting to be posted) and
+ * schedules the next time.
+ */
+async function retryOrGiveUp(
+	deps: Pick<NoticeDeps, "store" | "scheduleNotice" | "now">,
+	notice: Notice,
+	payload: NoticePayload,
+	error: unknown,
+): Promise<void> {
+	const { id } = notice;
+	const failures = failedAttempts(payload) + 1;
+	const delay = sendRetryDelay(failures);
+	const retryAt = delay === null ? null : deps.now() + delay;
+	const next = followingSendTime(notice, deps.now());
+	if (retryAt !== null && (next === null || retryAt < next)) {
+		console.warn(
+			`reminder ${id} could not be posted (${failures} in a row); retrying at ${new Date(retryAt).toISOString()}`,
+			error,
+		);
+		const scheduleId = await deps.scheduleNotice(
+			new Date(retryAt),
+			noticePayload(id, failures),
+		);
+		deps.store.scheduled(id, retryAt, scheduleId);
+		return;
+	}
+	console.error(
+		`reminder ${id} could not be posted (${failures} in a row); giving up this time`,
+		error,
+	);
+	if (notice.content === "prompt") {
+		deps.store.dropUnposted(id);
+	}
+	await scheduleFollowing(deps, id, next);
 }
 
 /**
@@ -236,7 +435,7 @@ function followingSendTime(notice: Notice, now: number): number | null {
 	}
 	// Counted from the later of the two so that a send delayed past several times does not post them all.
 	const from = Math.max(now, notice.nextAt ?? now);
-	return notice.content === "agenda"
+	return notice.content === "agenda" || notice.skipHolidays
 		? nextBusinessCronTime(rule, from)
 		: nextCronTime(rule, from);
 }
@@ -266,7 +465,8 @@ const MAX_SKIPPED_DAYS_OFF = 31;
 
 /**
  * Returns the first time after `after` that `rule` fires on a JST day that is not a Japanese day off
- * (`isJapaneseDayOff`), for the morning agendas, which are not posted on those days.
+ * (`isJapaneseDayOff`), for the morning agendas and the reminders set to skip holidays, which are not posted on those
+ * days.
  *
  * @param after Unix epoch milliseconds; the result is strictly later.
  * @returns Unix epoch milliseconds, or `null` if the rule never fires. When the rule fires on nothing but days off
