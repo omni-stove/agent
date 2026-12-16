@@ -214,6 +214,15 @@ export function externalLoadIn(html: string): string | null {
 	)) {
 		styles.push(decodeCharacterReferences(css));
 	}
+	// The two replacements below cannot tell an attribute value from text, so a `<!--` or a raw text start tag inside
+	// a quoted value would make them swallow real tags after it; such a page is refused instead.
+	const hidden =
+		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*')/i.exec(
+			html,
+		);
+	if (hidden !== null) {
+		return `a comment or text element start inside an attribute value: ${(hidden[1] ?? hidden[2] ?? "").slice(0, 80)}`;
+	}
 	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
 	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
 	// The browser reads raw text and RCDATA contents as text, so `<!--` and quotes there start nothing; they are emptied
@@ -312,7 +321,7 @@ export function externalLoadIn(html: string): string | null {
 		}
 	}
 	for (const css of [html, ...styles.map(unescapeCss)]) {
-		for (const [, url = ""] of css.matchAll(/\burl\(\s*([^)]*)\)/gi)) {
+		for (const [, url = ""] of css.matchAll(/\burl\(\s*([^)]*)\)?/gi)) {
 			if (!isInlineUrl(url.replace(/^["']|["']$/g, ""))) {
 				return `url(${url.slice(0, 80)})`;
 			}
