@@ -297,7 +297,9 @@ describe("AnthropicMailReplyModel.writeReply", () => {
 	});
 
 	it("本文が空なら malformed", async () => {
-		const { model } = setup(response(JSON.stringify({ body: " ", checks: [] })));
+		const { model } = setup(
+			response(JSON.stringify({ body: " ", checks: [] })),
+		);
 		await expect(
 			model.writeReply({
 				...CONTEXT,

@@ -143,10 +143,7 @@ export function parseCase(id: string, raw: unknown, where = id): MailCase {
 	if (needs_reply !== undefined && typeof needs_reply !== "boolean") {
 		return fail("expect.needs_reply は true か false にしてください");
 	}
-	if (
-		product_question !== undefined &&
-		typeof product_question !== "boolean"
-	) {
+	if (product_question !== undefined && typeof product_question !== "boolean") {
 		return fail("expect.product_question は true か false にしてください");
 	}
 	if (
