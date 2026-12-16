@@ -11,11 +11,17 @@ import { channelBindingsFor } from "../channels/store";
 import {
 	type ChannelPost,
 	ChatIngress,
+	type ChatThread,
 	type PreviewLoginModals,
 	type ThreadHandle,
 } from "../chat/ingress";
-import { chatPlatform, configuredPlatforms } from "../chat/platforms";
+import {
+	chatPlatform,
+	configuredPlatforms,
+	platformOfThread,
+} from "../chat/platforms";
 import type { PlatformAdapter } from "../chat/platforms/types";
+import { REACTION_CLAIM_TTL_MS, slackReactedPosts } from "../chat/reactions";
 import {
 	anthropicMessages,
 	type ConversationTurn,
@@ -137,6 +143,8 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onNewMessage(ANY_TEXT, (thread, message) =>
 		ingress.otherMessage(thread, message),
 	);
+	// Without an emoji filter: the SDK filters by its own emoji names, and the ingress matches Slack's name instead.
+	chat.onReaction((event) => ingress.reaction(event));
 	chat.onAction(async (event) => {
 		// The SDK has no thread for a press outside of one (e.g. a message in a DM-less surface); there is nowhere to answer.
 		const { thread } = event;
@@ -537,8 +545,60 @@ export class IngressAgent extends Agent<Env> {
 				users: userRegistryFor(this.env),
 			}),
 			relays: relayStoreFor(this.env),
+			reactedPosts: slackReactedPosts(this.env),
+			openThread: (threadId) => this.#openThread(threadId),
+			reactionClaims: {
+				claim: async (key) =>
+					(await this.#chatState()).setIfNotExists(
+						key,
+						true,
+						REACTION_CLAIM_TTL_MS,
+					),
+				release: async (key) => (await this.#chatState()).delete(key),
+			},
 		});
 		return this.#ingress;
+	}
+
+	/** The Chat SDK's state, where it keeps subscriptions; connected before it is returned. */
+	async #chatState() {
+		const { chat } = this.#chatBot();
+		await chat.initialize();
+		return chat.getState();
+	}
+
+	/**
+	 * Returns the thread `threadId` as `ChatIngress` answers in it, for a thread no chat event handed over: posts go
+	 * through its platform's adapter and the subscription into the Chat SDK's state, as the SDK's own thread does.
+	 *
+	 * @throws If the thread is not on a platform that is set up.
+	 */
+	async #openThread(threadId: string): Promise<ChatThread> {
+		const platform = platformOfThread(threadId);
+		const adapter =
+			platform === null ? undefined : this.#chatBot().adapters.get(platform.name);
+		if (adapter === undefined) {
+			throw new Error(
+				`thread ${threadId} is not on a platform that is set up; cannot answer there`,
+			);
+		}
+		const state = await this.#chatState();
+		return {
+			id: threadId,
+			post: (message) => adapter.postMessage(threadId, message),
+			postEphemeral: async (user, message) =>
+				adapter.postEphemeral === undefined
+					? null
+					: adapter.postEphemeral(threadId, user, message),
+			subscribe: () => state.subscribe(threadId),
+			unsubscribe: () => state.unsubscribe(threadId),
+			adapter: {
+				addReaction: (to, messageId, emoji) =>
+					adapter.addReaction(to, messageId, emoji),
+				removeReaction: (to, messageId, emoji) =>
+					adapter.removeReaction(to, messageId, emoji),
+			},
+		};
 	}
 
 	#previewLoginModals(): PreviewLoginModals {

@@ -23,6 +23,8 @@ import {
 	ChatIngress,
 	type ChatMessage,
 	type ChatThread,
+	DONE_REACTION,
+	FAILED_REACTION,
 	MENTION_REACTION,
 	type MembershipCheck,
 	parseThreadId,
@@ -208,7 +210,7 @@ describe("ChatIngress", () => {
 	 * An ingress over one thread answering with `converse`. What is posted to the thread, shown ephemerally and
 	 * sent by DM is kept in order in `sent`; `options` set the origin given to turns (defaults to
 	 * `https://agent.example.com`) and how the ephemeral, the DM and reactions fare. Reactions put on posts are
-	 * kept in `reactions`.
+	 * kept in `reactions`, and those taken off in `removed`.
 	 */
 	function setup(
 		converse: (turn: ConversationTurn) => Promise<ConversationReply>,
@@ -226,6 +228,7 @@ describe("ChatIngress", () => {
 	) {
 		const turns: ConversationTurn[] = [];
 		const reactions: { to: string; messageId: string; emoji: string }[] = [];
+		const removed: { to: string; messageId: string; emoji: string }[] = [];
 		const posted: string[] = [];
 		const sent: { to: string; markdown: string }[] = [];
 		const handle: ThreadHandle = {
@@ -295,6 +298,12 @@ describe("ChatIngress", () => {
 					}
 					reactions.push({ to, messageId, emoji });
 				},
+				removeReaction: async (to, messageId, emoji) => {
+					if (options.reaction === "fails") {
+						throw new Error("missing_scope");
+					}
+					removed.push({ to, messageId, emoji });
+				},
 			},
 		};
 		return {
@@ -304,6 +313,7 @@ describe("ChatIngress", () => {
 			posted,
 			sent,
 			reactions,
+			removed,
 			subscribed: () => subscribed,
 		};
 	}
@@ -541,8 +551,61 @@ describe("ChatIngress", () => {
 		});
 		const mention = post("U1", "<@U0AGENT> 直して", false, true);
 		await t.ingress.mention(t.thread, mention);
+		expect(t.reactions[0]).toEqual({
+			to: threadId,
+			messageId: mention.id,
+			emoji: MENTION_REACTION,
+		});
+	});
+
+	it("返信し終えたら MENTION_REACTION を外して DONE_REACTION を付ける", async () => {
+		const t = setup(async () => {
+			expect(t.removed).toEqual([]);
+			return reply("了解です");
+		});
+		const mention = post("U1", "<@U0AGENT> 直して", false, true);
+		await t.ingress.mention(t.thread, mention);
 		expect(t.reactions).toEqual([
 			{ to: threadId, messageId: mention.id, emoji: MENTION_REACTION },
+			{ to: threadId, messageId: mention.id, emoji: DONE_REACTION },
+		]);
+		expect(t.removed).toEqual([
+			{ to: threadId, messageId: mention.id, emoji: MENTION_REACTION },
+		]);
+	});
+
+	it("ターンに失敗したら MENTION_REACTION を外して FAILED_REACTION を付ける", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup(async () => {
+			throw new Error("model is down");
+		});
+		const mention = post("U1", "<@U0AGENT> 直して", false, true);
+		await t.ingress.mention(t.thread, mention);
+		expect(t.posted).toEqual([TURN_FAILED_REPLY]);
+		expect(t.reactions.map((r) => r.emoji)).toEqual([
+			MENTION_REACTION,
+			FAILED_REACTION,
+		]);
+		expect(t.removed.map((r) => r.emoji)).toEqual([MENTION_REACTION]);
+	});
+
+	it("返信を投稿できなければ FAILED_REACTION を付ける", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		const t = setup(async () => reply("了解です"));
+		const failing: ChatThread = {
+			...t.thread,
+			post: async () => {
+				throw new Error("channel_not_found");
+			},
+		};
+		await t.ingress.mention(
+			failing,
+			post("U1", "<@U0AGENT> 直して", false, true),
+		);
+		expect(t.reactions.map((r) => r.emoji)).toEqual([
+			MENTION_REACTION,
+			FAILED_REACTION,
 		]);
 	});
 
@@ -554,6 +617,7 @@ describe("ChatIngress", () => {
 		await t.ingress.message(t.thread, post("U1", "三つ目"));
 		expect(t.reactions).toEqual([
 			{ to: threadId, messageId: mention.id, emoji: MENTION_REACTION },
+			{ to: threadId, messageId: mention.id, emoji: DONE_REACTION },
 		]);
 	});
 
@@ -752,7 +816,10 @@ describe("ChatIngress", () => {
 				{ platform: "slack", userId: "U1" },
 			]);
 			expect(t.posted).toEqual(["U1: 一つ目", "U1: 三つ目"]);
-			expect(t.reactions.map((r) => r.messageId)).toEqual([member.id]);
+			expect(t.reactions.map((r) => r.messageId)).toEqual([
+				member.id,
+				member.id,
+			]);
 		});
 
 		it("確かめるのに失敗したら、通さずにエラーを残す", async () => {
@@ -881,7 +948,10 @@ describe("ChatIngress", () => {
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
 			unsubscribe: async () => undefined,
-			adapter: { addReaction: async () => undefined },
+			adapter: {
+				addReaction: async () => undefined,
+				removeReaction: async () => undefined,
+			},
 		};
 		await ingress.message(thread, post("U1", "予約して"));
 		expect(sent.map((entry) => entry.to)).toEqual([
@@ -948,7 +1018,10 @@ describe("ChatIngress", () => {
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
 			unsubscribe: async () => undefined,
-			adapter: { addReaction: async () => undefined },
+			adapter: {
+				addReaction: async () => undefined,
+				removeReaction: async () => undefined,
+			},
 		};
 		await ingress.message(thread, post("U1", "予約して"));
 		expect(replyTries).toBe(2);
@@ -1033,7 +1106,10 @@ describe("ChatIngress", () => {
 				postEphemeral: async () => null,
 				subscribe: async () => undefined,
 				unsubscribe: async () => undefined,
-				adapter: { addReaction: async () => undefined },
+				adapter: {
+				addReaction: async () => undefined,
+				removeReaction: async () => undefined,
+			},
 			};
 			await ingress.message(thread, post("U1", "来週 U2 と1時間取りたい"));
 			expect(sent).toHaveLength(1);
@@ -1137,7 +1213,10 @@ describe("ChatIngress", () => {
 				postEphemeral: async () => null,
 				subscribe: async () => undefined,
 				unsubscribe: async () => undefined,
-				adapter: { addReaction: async () => undefined },
+				adapter: {
+				addReaction: async () => undefined,
+				removeReaction: async () => undefined,
+			},
 			};
 			await ingress.message(thread, post("U1", "金曜15時に歯医者を入れて"));
 			expect(sent).toEqual([calendarChangeCard(change, "ja")]);
@@ -1219,7 +1298,10 @@ describe("ChatIngress", () => {
 			postEphemeral: async () => null,
 			subscribe: async () => undefined,
 			unsubscribe: async () => undefined,
-			adapter: { addReaction: async () => undefined },
+			adapter: {
+				addReaction: async () => undefined,
+				removeReaction: async () => undefined,
+			},
 		};
 		await ingress.message(thread, post("U1", "古い画面は残して"));
 		expect(posted).toEqual(["記録しました"]);

@@ -124,14 +124,24 @@ import { chatPlatform, platformOfThread } from "./platforms";
 import { PartlyPostedError } from "./platforms/discord-post";
 import { FileInputError } from "./platforms/slack-file-input";
 import type { ThreadLocation } from "./platforms/types";
+import {
+	acknowledge,
+	type ChatReaction,
+	FAILED_REACTION,
+	isSummon,
+	markReplied,
+	memoryReactionClaims,
+	type ReactedPostReader,
+	type ReactionClaims,
+} from "./reactions";
 
 export type { ThreadLocation };
-
-/**
- * The reaction (a Chat SDK emoji name) put on each post that mentions the agent, so that its author sees the post
- * was taken before the reply, which may take a while, is posted.
- */
-export const MENTION_REACTION = "eyes";
+export {
+	DONE_REACTION,
+	FAILED_REACTION,
+	MENTION_REACTION,
+	SUMMON_REACTION,
+} from "./reactions";
 
 /** The part of the `SNAPSHOTS` R2 bucket that {@link ChatIngress} reads screenshots from. R2's bucket satisfies it. */
 export interface SnapshotBucket {
@@ -287,9 +297,17 @@ export interface ChatThread {
 	): Promise<unknown>;
 	subscribe(): Promise<unknown>;
 	unsubscribe(): Promise<unknown>;
-	/** The thread's adapter; its `addReaction` takes the thread ID, the post's ID and an emoji name. */
+	/**
+	 * The thread's adapter; its `addReaction` and `removeReaction` take the thread ID, the post's ID and an emoji
+	 * name.
+	 */
 	readonly adapter: {
 		addReaction(
+			threadId: string,
+			messageId: string,
+			emoji: string,
+		): Promise<void>;
+		removeReaction(
 			threadId: string,
 			messageId: string,
 			emoji: string,
@@ -366,7 +384,12 @@ export interface ThreadPoster {
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content. A turn the
- *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`.
+ *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`. Once a turn is answered, the
+ *   {@link MENTION_REACTION} of its posts is replaced with `DONE_REACTION`, or with `FAILED_REACTION` when the turn
+ *   failed or its reply could not be posted (see `markReplied`); a leave command's likewise once it is answered.
+ * - On Slack, `SUMMON_REACTION` put on a post in a public channel ({@link reaction}) asks the agent about the post
+ *   as if whoever put it on had mentioned the agent with it: the post is answered in its thread, marked as a
+ *   mention is, and the thread is subscribed.
  * - The first post someone makes in the thread of a post `reminder`'s `send` delivered, whether the thread is
  *   followed, mentions the agent or neither ({@link otherMessage}), is told to the thread it was asked from
  *   (`notifyRelayReply`) before anything else is done with it.
@@ -400,7 +423,11 @@ export interface ThreadPoster {
  *   the log tells (without it, everyone may use the agent); `proposals` returns where proposals are recorded,
  *   GitHub and the registrations, with GitHub's reasons in the given language (without it, a proposal card's
  *   buttons are ignored); `releaseDemos` the same for the release demo drafts (without it, a demo card's buttons
- *   are ignored); `relays` where the posts `send` delivered are recorded (without it, no reply to one is told).
+ *   are ignored); `relays` where the posts `send` delivered are recorded (without it, no reply to one is told);
+ *   `reactedPosts` reads the Slack post a reaction is on (without it, reactions are ignored); `openThread` returns
+ *   the thread of a Chat SDK thread ID outside of a chat event, to answer a reaction in (without it, reactions are
+ *   ignored); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
+ *   while this ingress does).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -418,6 +445,11 @@ export class ChatIngress {
 	readonly #proposals: ((locale: Locale) => ProposalDeskDeps) | null;
 	readonly #releaseDemos: ((locale: Locale) => ReleaseDemoDeskDeps) | null;
 	readonly #relays: RelayReplyDeps["store"] | null;
+	readonly #reactedPosts: ReactedPostReader | null;
+	readonly #openThread:
+		| ((threadId: string) => ChatThread | Promise<ChatThread>)
+		| null;
+	readonly #reactionClaims: ReactionClaims;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -433,6 +465,9 @@ export class ChatIngress {
 		proposals?: (locale: Locale) => ProposalDeskDeps;
 		releaseDemos?: (locale: Locale) => ReleaseDemoDeskDeps;
 		relays?: RelayReplyDeps["store"];
+		reactedPosts?: ReactedPostReader;
+		openThread?: (threadId: string) => ChatThread | Promise<ChatThread>;
+		reactionClaims?: ReactionClaims;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -447,6 +482,9 @@ export class ChatIngress {
 		this.#proposals = deps.proposals ?? null;
 		this.#releaseDemos = deps.releaseDemos ?? null;
 		this.#relays = deps.relays ?? null;
+		this.#reactedPosts = deps.reactedPosts ?? null;
+		this.#openThread = deps.openThread ?? null;
+		this.#reactionClaims = deps.reactionClaims ?? memoryReactionClaims();
 	}
 
 	/**
@@ -489,6 +527,147 @@ export class ChatIngress {
 		await this.#tellRelayReply(thread.id, message, () =>
 			this.#mayUse(message.author.userId, location, thread.id),
 		);
+	}
+
+	/**
+	 * Handles a reaction put on or taken off a post (`onReaction`). Only `SUMMON_REACTION` put on a Slack post in a
+	 * public channel, by someone `membership` lets use the agent, does anything: the post's text and files are read
+	 * from Slack (`reactedPosts`) and answered as a turn of whoever put the reaction on, in the post's thread, which
+	 * is then subscribed as a mention's is. The post gets {@link MENTION_REACTION}, then `DONE_REACTION` or
+	 * `FAILED_REACTION`, as a mention does.
+	 *
+	 * Nothing is done, and only the log tells, for the agent's own post; a post the agent's
+	 * {@link MENTION_REACTION} or `DONE_REACTION` is on, as it was taken up already; a post without text or files; a
+	 * post whose answer to an earlier reaction is under way, so that the same event delivered twice or a second
+	 * person's reaction is not answered again; and a private channel, a DM or another platform. A post the agent's
+	 * `FAILED_REACTION` is on is answered again, and that reaction is taken off first.
+	 */
+	async reaction(event: ChatReaction): Promise<void> {
+		if (!isSummon(event)) {
+			return;
+		}
+		const platform = platformOfThread(event.threadId);
+		const location = platform?.parseThreadId(event.threadId) ?? null;
+		if (
+			platform?.name !== "slack" ||
+			location === null ||
+			this.#reactedPosts === null ||
+			this.#openThread === null
+		) {
+			console.info(
+				`a reaction on ${event.messageId} in ${event.threadId} is not one the agent answers here; ignored`,
+			);
+			return;
+		}
+		if (!(await this.#mayUse(event.user.userId, location, event.threadId))) {
+			console.info(
+				`a reaction on ${event.messageId} in ${event.threadId} by ${event.user.userId} is from a user who may not use the agent; ignored`,
+			);
+			return;
+		}
+		const { channelId } = location.channel;
+		const claim = `reaction-summon:slack:${channelId}:${event.messageId}`;
+		if (!(await this.#reactionClaims.claim(claim))) {
+			console.info(
+				`the post ${event.messageId} in ${channelId} is already being answered for a reaction; ignored`,
+			);
+			return;
+		}
+		let replied: boolean | null = null;
+		try {
+			replied = await this.#answerReaction(event, channelId);
+		} finally {
+			// Kept after a reply, so that a late duplicate is refused before the post's reactions are read; given up
+			// otherwise, so that the reaction put on again retries.
+			if (replied !== true) {
+				await this.#reactionClaims.release(claim).catch((error: unknown) => {
+					console.warn(`could not give up the claim ${claim}`, error);
+				});
+			}
+		}
+	}
+
+	/**
+	 * Answers the post a {@link reaction} is on, after reading it from Slack.
+	 *
+	 * @returns Whether the reply went out, or `null` when the post is not one to answer.
+	 */
+	async #answerReaction(
+		event: ChatReaction,
+		channelId: string,
+	): Promise<boolean | null> {
+		const reader = this.#reactedPosts;
+		const openThread = this.#openThread;
+		if (reader === null || openThread === null) {
+			return null;
+		}
+		let reacted: Awaited<ReturnType<ReactedPostReader["read"]>>;
+		try {
+			reacted = await reader.read(channelId, event.messageId);
+		} catch (error) {
+			console.error(
+				`could not read the post ${event.messageId} in ${channelId} a reaction is on`,
+				error,
+			);
+			return null;
+		}
+		if (reacted === null) {
+			return null;
+		}
+		if (reacted.byAgent || reacted.taken) {
+			console.info(
+				`the post ${event.messageId} in ${channelId} is the agent's own or was taken up already; ignored`,
+			);
+			return null;
+		}
+		if (reacted.text.trim() === "" && reacted.files.length === 0) {
+			console.info(
+				`the post ${event.messageId} in ${channelId} has neither text nor files; ignored`,
+			);
+			return null;
+		}
+		const location = parseThreadId(reacted.threadId);
+		if (location === null) {
+			return null;
+		}
+		const thread = await openThread(reacted.threadId);
+		const post = { id: reacted.messageId };
+		if (reacted.failed) {
+			try {
+				await thread.adapter.removeReaction(
+					thread.id,
+					post.id,
+					FAILED_REACTION,
+				);
+			} catch (error) {
+				console.warn(
+					`taking the failure mark off ${post.id} in ${thread.id} failed`,
+					error,
+				);
+			}
+		}
+		try {
+			await thread.subscribe();
+		} catch (error) {
+			console.warn(
+				`subscribing ${thread.id} failed; later posts there reach the agent only with a mention`,
+				error,
+			);
+		}
+		const acknowledged = await acknowledge(thread, [post]);
+		const handle = await this.#threads(thread.id);
+		const origin = this.#origin();
+		const replied = await this.#reply(thread, handle, {
+			threadId: thread.id,
+			threadUrl: location.url,
+			channel: location.channel,
+			user: { platform: location.channel.platform, userId: event.user.userId },
+			posts: [reacted.text],
+			...(reacted.files.length === 0 ? {} : { files: reacted.files }),
+			...(origin === null ? {} : { origin }),
+		});
+		await markReplied(thread, acknowledged, replied);
+		return replied;
 	}
 
 	/**
@@ -1540,29 +1719,6 @@ export class ChatIngress {
 		}
 	}
 
-	/**
-	 * Puts {@link MENTION_REACTION} on each of `posts`. A reaction that fails is logged and the turn goes on, since
-	 * the reply still tells the author the post was taken.
-	 */
-	async #acknowledge(
-		thread: ChatThread,
-		posts: readonly ChatMessage[],
-	): Promise<void> {
-		await Promise.all(
-			posts.map(async (post) => {
-				try {
-					await thread.adapter.addReaction(
-						thread.id,
-						post.id,
-						MENTION_REACTION,
-					);
-				} catch (error) {
-					console.warn(`reacting to ${post.id} in ${thread.id} failed`, error);
-				}
-			}),
-		);
-	}
-
 	async #answer(
 		thread: ChatThread,
 		message: ChatMessage,
@@ -1610,7 +1766,7 @@ export class ChatIngress {
 		if (runs.length === 0) {
 			return;
 		}
-		await this.#acknowledge(
+		const acknowledged = await acknowledge(
 			thread,
 			runs
 				.flatMap((run) => run.posts)
@@ -1621,7 +1777,7 @@ export class ChatIngress {
 		const handle = await this.#threads(thread.id);
 		const origin = this.#origin();
 		for (const run of runs) {
-			const turn: ConversationTurn = {
+			const replied = await this.#reply(thread, handle, {
 				threadId: thread.id,
 				threadUrl: location.url,
 				channel: location.channel,
@@ -1635,41 +1791,66 @@ export class ChatIngress {
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
 				...slackActionTokenOf(run.posts),
-			};
-			let reply: ThreadReply;
-			try {
-				reply = await handle.converse(turn);
-			} catch (error) {
-				console.error(`turn in ${thread.id} failed`, error);
-				const locale = await this.#turnLocale(handle, turn);
-				reply = {
-					text: chatWords(locale).turnFailed,
-					ephemeral: null,
-					posts: [],
-					toolCalls: [],
-					card: null,
-				};
-			}
-			// Shown before the reply, which may tell the user that it was sent to them.
-			const delivered =
-				reply.ephemeral === null ||
-				(await this.#tellPrivately(thread, run.userId, reply.ephemeral));
-			if (reply.text !== null) {
-				await postToThread(thread, reply.text);
-			}
-			if (!delivered) {
-				const locale = await this.#turnLocale(handle, turn);
-				await postToThread(thread, chatWords(locale).privateDeliveryFailed);
-			}
-			if (reply.card !== null) {
-				await this.#redraw(thread.id, handle, reply.card);
-			}
-			try {
-				await this.#publish(thread.id, handle, reply.posts);
-			} catch (error) {
-				console.error(`could not post the turn's posts in ${thread.id}`, error);
-			}
+			});
+			await markReplied(
+				thread,
+				acknowledged.filter((post) => run.posts.includes(post)),
+				replied,
+			);
 		}
+	}
+
+	/**
+	 * Answers `turn` in `thread` through the thread's Agent `handle`: what is for its author alone first, then the
+	 * reply, the redrawn question card and the turn's posts. A turn the Agent fails is answered with
+	 * `chatWords(locale).turnFailed`.
+	 *
+	 * @returns Whether the turn was answered: `false` when the Agent failed, or the reply, what was for the author
+	 *   alone or the turn's posts could not be posted. A card left stale does not count.
+	 */
+	async #reply(
+		thread: ChatThread,
+		handle: ThreadHandle,
+		turn: ConversationTurn,
+	): Promise<boolean> {
+		let replied = true;
+		let reply: ThreadReply;
+		try {
+			reply = await handle.converse(turn);
+		} catch (error) {
+			console.error(`turn in ${thread.id} failed`, error);
+			replied = false;
+			const locale = await this.#turnLocale(handle, turn);
+			reply = {
+				text: chatWords(locale).turnFailed,
+				ephemeral: null,
+				posts: [],
+				toolCalls: [],
+				card: null,
+			};
+		}
+		// Shown before the reply, which may tell the user that it was sent to them.
+		const delivered =
+			reply.ephemeral === null ||
+			(await this.#tellPrivately(thread, turn.user.userId, reply.ephemeral));
+		if (reply.text !== null && !(await postToThread(thread, reply.text))) {
+			replied = false;
+		}
+		if (!delivered) {
+			replied = false;
+			const locale = await this.#turnLocale(handle, turn);
+			await postToThread(thread, chatWords(locale).privateDeliveryFailed);
+		}
+		if (reply.card !== null) {
+			await this.#redraw(thread.id, handle, reply.card);
+		}
+		try {
+			await this.#publish(thread.id, handle, reply.posts);
+		} catch (error) {
+			console.error(`could not post the turn's posts in ${thread.id}`, error);
+			replied = false;
+		}
+		return replied;
 	}
 
 	/**
@@ -1705,14 +1886,14 @@ export class ChatIngress {
 	/**
 	 * Carries out the leave command `post`: unsubscribes `thread`, so that only mentions reach the agent there
 	 * again, and tells the thread so in its language (the channel's when the thread's Agent cannot be asked). A
-	 * failure to unsubscribe is logged and told to the thread.
+	 * failure to unsubscribe is logged and told to the thread, and marks `post` as failed.
 	 */
 	async #leave(
 		thread: ChatThread,
 		post: ChatMessage,
 		location: ThreadLocation,
 	): Promise<void> {
-		await this.#acknowledge(thread, [post]);
+		const acknowledged = await acknowledge(thread, [post]);
 		let left = true;
 		try {
 			await thread.unsubscribe();
@@ -1729,7 +1910,11 @@ export class ChatIngress {
 				(await this.#localeOfChannel(location.channel)) ?? DEFAULT_LOCALE;
 		}
 		const words = chatWords(locale);
-		await thread.post({ markdown: left ? words.left : words.leaveFailed });
+		const told = await postToThread(
+			thread,
+			left ? words.left : words.leaveFailed,
+		);
+		await markReplied(thread, acknowledged, left && told);
 	}
 
 	/**
@@ -1886,15 +2071,19 @@ function retryingPoster(poster: ThreadPoster): ThreadPoster {
 /**
  * Posts `markdown` to `thread`, once more if it fails, and logs a second failure instead of throwing, so that the
  * posts after it still go out.
+ *
+ * @returns Whether it was posted.
  */
 async function postToThread(
 	thread: ChatThread,
 	markdown: string,
-): Promise<void> {
+): Promise<boolean> {
 	try {
 		await retryOnce(() => thread.post({ markdown }));
+		return true;
 	} catch (error) {
 		console.error(`could not post a reply in ${thread.id}`, error);
+		return false;
 	}
 }
 
