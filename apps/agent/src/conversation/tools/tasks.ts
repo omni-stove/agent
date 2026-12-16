@@ -32,7 +32,12 @@ export interface ShownTask {
 /** What `task` does: read the open to-dos, add a new one, or change or delete an existing one. */
 export type TaskOperation = "list" | "add" | "update" | "delete";
 
-const OPERATIONS: readonly TaskOperation[] = ["list", "add", "update", "delete"];
+const OPERATIONS: readonly TaskOperation[] = [
+	"list",
+	"add",
+	"update",
+	"delete",
+];
 
 /**
  * The input of `task`, as the model sends it. Which fields are read depends on `operation`: `list` reads only

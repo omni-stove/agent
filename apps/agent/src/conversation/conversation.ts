@@ -1466,7 +1466,10 @@ async function designDecisionsOf(
  * @param tool The tool called, or `undefined` when the model made the name up (never read-only).
  * @param input The call's input as the model sent it.
  */
-function readsOnly(tool: ConversationTool | undefined, input: unknown): boolean {
+function readsOnly(
+	tool: ConversationTool | undefined,
+	input: unknown,
+): boolean {
 	const readOnly = tool?.readOnly;
 	if (readOnly === undefined) {
 		return false;

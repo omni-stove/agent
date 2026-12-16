@@ -57,7 +57,9 @@ const unused = async (): Promise<never> => {
 };
 
 /** The tool `gmail` over `gmail`, with what the test does not give failing if it is called. */
-function gmail(given: Partial<Pick<GoogleGmailDrafts, "search" | "draftReply">>) {
+function gmail(
+	given: Partial<Pick<GoogleGmailDrafts, "search" | "draftReply">>,
+) {
 	return gmailTool({
 		gmail: { search: unused, draftReply: unused, ...given },
 	});
@@ -94,7 +96,10 @@ describe("gmail: operation", () => {
 		const tool = gmail({ search, draftReply });
 
 		const error = await tool
-			.run({ operation: "send", message_id: "m2", body: "x" } as never, context())
+			.run(
+				{ operation: "send", message_id: "m2", body: "x" } as never,
+				context(),
+			)
 			.catch((e) => e);
 
 		expect(error).toBeInstanceOf(ToolError);
@@ -104,9 +109,9 @@ describe("gmail: operation", () => {
 			expected: true,
 			final: false,
 		});
-		await expect(
-			tool.run({} as never, context("en")),
-		).rejects.toThrow("Give the operation as find or draft_reply: undefined");
+		await expect(tool.run({} as never, context("en"))).rejects.toThrow(
+			"Give the operation as find or draft_reply: undefined",
+		);
 		expect(search).not.toHaveBeenCalled();
 		expect(draftReply).not.toHaveBeenCalled();
 	});
