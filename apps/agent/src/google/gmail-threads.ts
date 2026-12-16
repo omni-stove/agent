@@ -17,10 +17,10 @@ import {
 import {
 	AGENT_REPLY_HEADER,
 	GMAIL_DRAFTS_URL,
-	gmailDraftUrl,
-	gmailLinksFor,
 	type GmailReplyDraft,
 	GoogleGmailDrafts,
+	gmailDraftUrl,
+	gmailLinksFor,
 } from "./gmail-drafts";
 
 /** Gmail's `users.threads` collection of the linked account; `get` is `/{id}` under it. */
@@ -332,8 +332,7 @@ export class GoogleMailReplies {
 					if (found.length === limit) {
 						return {
 							messages: oldestFirst(found),
-							more:
-								start + index + 1 < ids.length || pageToken !== undefined,
+							more: start + index + 1 < ids.length || pageToken !== undefined,
 						};
 					}
 				}

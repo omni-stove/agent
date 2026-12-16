@@ -9,8 +9,8 @@ import {
 } from "./gmail-drafts";
 import {
 	GMAIL_THREADS_URL,
-	gmailMessageUrl,
 	GoogleMailReplies,
+	gmailMessageUrl,
 	MAX_THREAD_LENGTH,
 	MAX_THREAD_MESSAGE_LENGTH,
 	newMailSearch,
@@ -456,9 +456,9 @@ describe("GoogleMailReplies.newMessages", () => {
 		expect(found.messages.map((m) => m.id)).toEqual(["received", "later"]);
 		expect(found.more).toBe(true);
 		const lists = calls.filter((call) => call.url.pathname === MESSAGES_PATH);
-		expect(
-			lists.map((call) => call.url.searchParams.get("pageToken")),
-		).toEqual([null, "page-2"]);
+		expect(lists.map((call) => call.url.searchParams.get("pageToken"))).toEqual(
+			[null, "page-2"],
+		);
 		expect(lists[0].url.searchParams.get("maxResults")).toBe("2");
 	});
 

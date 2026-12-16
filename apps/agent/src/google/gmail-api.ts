@@ -119,10 +119,7 @@ export async function callGmailApi<T>(
 		);
 	}
 	if (!response.ok) {
-		if (
-			missingIsNull &&
-			(response.status === 404 || response.status === 400)
-		) {
+		if (missingIsNull && (response.status === 404 || response.status === 400)) {
 			return null;
 		}
 		const reason = await errorReason(response);
