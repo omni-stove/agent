@@ -43,7 +43,7 @@ export const RESEARCH_LIMIT_PER_PERSON = 5;
 export const RESEARCH_LIMIT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const MAX_TOPIC_LENGTH = 1000;
-const MAX_QUESTION_LENGTH = 1000;
+const MAX_RESEARCH_QUESTION_LENGTH = 1000;
 
 // The Agents SDK runs the schedules that are due one after another in the Durable Object's single alarm, awaiting
 // each, so notices scheduled for the same time do not run side by side. A notice therefore researches the questions
@@ -555,8 +555,8 @@ export class BackgroundResearch implements ResearchStarter {
 			if (question === "") {
 				return words.questionMissing(index + 1);
 			}
-			if ([...question].length > MAX_QUESTION_LENGTH) {
-				return words.questionTooLong(index + 1, MAX_QUESTION_LENGTH);
+			if ([...question].length > MAX_RESEARCH_QUESTION_LENGTH) {
+				return words.questionTooLong(index + 1, MAX_RESEARCH_QUESTION_LENGTH);
 			}
 			const source: ResearchSource = fields.source === "x" ? "x" : "web";
 			if (source === "x" && this.#deps.x === null) {
