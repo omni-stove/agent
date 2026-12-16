@@ -217,7 +217,7 @@ export function externalLoadIn(html: string): string | null {
 	// The two replacements below cannot tell an attribute value from text, so a `<!--` or a raw text start tag inside
 	// an attribute value, quoted or not, would make them swallow real tags after it; such a page is refused instead.
 	const hidden =
-		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*'|[^\s"'>]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b))/i.exec(
+		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*'|[^\s>]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b))/i.exec(
 			html,
 		);
 	if (hidden !== null) {
