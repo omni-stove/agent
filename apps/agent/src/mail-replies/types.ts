@@ -248,6 +248,8 @@ export interface MailReplyInput extends MailModelContext {
 export interface WrittenMailReply {
 	/** The plain-text body, without the quoted original. */
 	body: string;
+	/** What a person has to check before sending it, one short item each, in the job's language; empty when nothing. */
+	checks: string[];
 }
 
 /** The model calls of the replies; each records its usage as `mail`. */
