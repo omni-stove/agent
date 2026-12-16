@@ -218,12 +218,26 @@ export function externalLoadIn(html: string): string | null {
 	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
 	// The browser reads raw text and RCDATA contents as text, so `<!--` and quotes there start nothing; they are emptied
 	// first (the script and style contents are checked separately).
+	// Inside <svg> or <math>, style and title are foreign content, where a tag such as <img> breaks out and loads; a
+	// tag in their contents is therefore refused rather than emptied.
+	const tagsInText: string[] = [];
 	const uncommented = html
 		.replace(
-			/(<(script|style|title|textarea)\b[^>]*>)[\s\S]*?(<\/\2[\s>/]|$)/gi,
-			"$1$3",
+			/(<(script|style|title|textarea)\b[^>]*>)([\s\S]*?)(<\/\2[\s>/]|$)/gi,
+			(_, open: string, element: string, body: string, close: string) => {
+				const nested = /<[a-zA-Z][^>]*>?/.exec(body);
+				const lower = element.toLowerCase();
+				if (nested !== null && (lower === "style" || lower === "title")) {
+					tagsInText.push(nested[0].slice(0, 80));
+				}
+				return open + close;
+			},
 		)
-		.replace(/<!--[\s\S]*?(?:--!?>|$)/g, "");
+		// `<!-->` and `<!--->` close an empty comment at once.
+		.replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g, "");
+	if (tagsInText.length > 0) {
+		return `a tag inside style or title: ${tagsInText[0]}`;
+	}
 	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
 		/<([a-zA-Z][\w:-]*)((?:[^>=]|=(?:\s*(?:"[^"]*"|'[^']*'))?)*)>/g,
 	)) {
