@@ -193,7 +193,7 @@ export function externalLoadIn(html: string): string | null {
 	for (const [, css = ""] of html.matchAll(
 		/<style\b[^>]*>([\s\S]*?)<\/style>/gi,
 	)) {
-		styles.push(css);
+		styles.push(decodeCharacterReferences(css));
 	}
 	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
 	for (const [tag, name = "", attributes = ""] of html.matchAll(
@@ -207,10 +207,12 @@ export function externalLoadIn(html: string): string | null {
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
 			/([^\s/=>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
 		)) {
-			values.set(
-				attribute.toLowerCase(),
-				decodeCharacterReferences(raw.replace(/^["']|["']$/g, "")),
-			);
+			if (!values.has(attribute.toLowerCase())) {
+				values.set(
+					attribute.toLowerCase(),
+					decodeCharacterReferences(raw.replace(/^["']|["']$/g, "")),
+				);
+			}
 		}
 		const style = values.get("style");
 		if (style !== undefined) {
@@ -222,7 +224,15 @@ export function externalLoadIn(html: string): string | null {
 		) {
 			return `a meta refresh in ${tag.slice(0, 80)}`;
 		}
-		for (const [key, value] of values) {
+		const animated = values.get("attributename")?.trim().toLowerCase();
+			if (
+				(element === "set" || element === "animate") &&
+				animated !== undefined &&
+				(animated === "href" || LOADING_ATTRIBUTES.has(animated))
+			) {
+				return `an animated ${animated} in ${tag.slice(0, 80)}`;
+			}
+			for (const [key, value] of values) {
 			if (
 				(LOADING_ATTRIBUTES.has(key) ||
 					(key === "href" && element !== "a" && element !== "area") ||
