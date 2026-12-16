@@ -162,7 +162,7 @@ describe("web_search の source: x", () => {
 
 		const output = await search.run({ question: "q" }, context);
 
-		expect(output.answer).toBe("Web の答え");
+		expect(output).toMatchObject({ answer: "Web の答え" });
 		expect(create).toHaveBeenCalledOnce();
 		expect(searcher.search).not.toHaveBeenCalled();
 	});
