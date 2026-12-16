@@ -1,7 +1,11 @@
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
-import { changeCalendarEventTool } from "../conversation/tools/change-calendar-event";
+import {
+	type CalendarInput,
+	calendarTool,
+} from "../conversation/tools/calendar";
+import type { CalendarChangeToolOutput } from "../conversation/tools/calendar-change-input";
 import {
 	type AddedCalendarEvent,
 	CALENDAR_EVENTS_SCOPE,
@@ -240,7 +244,12 @@ function setup(
 		...events.deleteEvent.mock.calls,
 		...events.respondToEvent.mock.calls,
 	];
-	const tool = changeCalendarEventTool({ desk, now: () => NOW });
+	const calendar = calendarTool({ changes: desk, now: () => NOW });
+	// Only the change operations are offered, so every output is a change's.
+	const tool = {
+		run: (input: CalendarInput, toolContext: ToolContext) =>
+			calendar.run(input, toolContext) as Promise<CalendarChangeToolOutput>,
+	};
 	return { desk, store, events, links, writes, clock, tool };
 }
 
@@ -307,7 +316,7 @@ async function press(
 	return { ...pressed, handled };
 }
 
-describe("change_calendar_event: create", () => {
+describe("calendar: create", () => {
 	it("すぐには書き込まず提案を記録し、内容と通知の有無を書いたカードを返す", async () => {
 		const harness = setup();
 		const { tool } = harness;
@@ -433,7 +442,7 @@ describe("change_calendar_event: create", () => {
 		expect(harness.store.get(1)).toBeNull();
 	});
 
-	it("Google を連携していない・書く許可がないときは list_calendar_events と同じ文面で案内し、final にする", async () => {
+	it("Google を連携していない・書く許可がないときは list と同じ文面で案内し、final にする", async () => {
 		for (const scopes of [
 			null,
 			"https://www.googleapis.com/auth/calendar.readonly",
@@ -468,7 +477,7 @@ describe("change_calendar_event: create", () => {
 	});
 });
 
-describe("change_calendar_event: operation", () => {
+describe("calendar: 予定の変更の operation", () => {
 	it.each<[string, Record<string, unknown>, RegExp]>([
 		[
 			"operation が無い",
@@ -496,7 +505,7 @@ describe("change_calendar_event: operation", () => {
 	});
 });
 
-describe("change_calendar_event: update", () => {
+describe("calendar: update", () => {
 	it("今の予定を読み、変更前と変更後を並べ、参加者全員に通知が届くことを書く", async () => {
 		const harness = setup();
 		const { tool } = harness;
@@ -600,7 +609,7 @@ describe("change_calendar_event: update", () => {
 	});
 });
 
-describe("change_calendar_event: delete", () => {
+describe("calendar: delete", () => {
 	it("消す予定と、参加者に取り消しの通知が届くことを書く", async () => {
 		const harness = setup();
 
@@ -631,7 +640,7 @@ describe("change_calendar_event: delete", () => {
 	});
 });
 
-describe("change_calendar_event: respond", () => {
+describe("calendar: respond", () => {
 	it("招待された予定への返事を、主催者に届くと書いたカードにする", async () => {
 		const harness = setup({ event: invitation() });
 

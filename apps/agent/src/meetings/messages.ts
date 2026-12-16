@@ -25,7 +25,7 @@ export interface SlotParts {
 }
 
 /**
- * The words of the meeting cards, the desk's reasons and notices, and `find_meeting_slots`'s refusals and replies,
+ * The words of the meeting cards, the desk's reasons and notices, and `calendar`'s `find_slots`'s refusals and replies,
  * in each locale. Look them up with `meetingWords(locale)`.
  */
 export const meetingWords = dictionary({

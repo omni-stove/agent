@@ -345,13 +345,13 @@ export interface ThreadSessionDeps {
 	 */
 	meetingEvents?: MeetingEvents;
 	/**
-	 * Reads the requester's own calendar for `list_calendar_events` and the morning agendas; defaults to
+	 * Reads the requester's own calendar for `calendar`'s `list` and the morning agendas; defaults to
 	 * `googleCalendarAgendaFor(env)`.
 	 */
 	calendarAgenda?: Pick<GoogleCalendarAgenda, "listEvents">;
 	/**
 	 * Reads, creates, changes, deletes and answers the requester's events once they confirm a calendar change card
-	 * (`change_calendar_event`); defaults to `googleCalendarEventsFor(env)`.
+	 * (`calendar`'s `create`, `update`, `delete` and `respond`); defaults to `googleCalendarEventsFor(env)`.
 	 */
 	calendarChangeEvents?: CalendarChangeEvents;
 	/**
@@ -1518,7 +1518,7 @@ export class ThreadSession {
 	/**
 	 * Returns the thread's one {@link CalendarChangeDesk}, made on first use: the desk refuses a second press on a
 	 * change while the first is handled only for presses that reach the same desk, and the conversation's
-	 * `change_calendar_event` proposes through the same one.
+	 * `calendar` tool proposes its changes through the same one.
 	 */
 	#calendarChangeDeskOf(): CalendarChangeDesk {
 		const { env } = this.#deps;

@@ -51,8 +51,8 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * removing it from the primary calendar (`calendar.events`), and, before a reminder is sent, reading when the
  * account is busy (`calendar.freebusy`) to hold it while they are away. Gmail is also read to find a mail to answer,
  * and a reply to it is saved as a draft, never sent (`gmail.compose`). `calendar.events` also reads the events for
- * `list_calendar_events` and the morning agenda, and creates, changes, deletes and answers the events the user
- * confirms on a card (`change_calendar_event`); which calendars the user shows is read (`calendar.calendarlist.readonly`)
+ * the `calendar` tool's `list` and the morning agenda, and creates, changes, deletes and answers the events the user
+ * confirms on a card (its `create`, `update`, `delete` and `respond`); which calendars the user shows is read (`calendar.calendarlist.readonly`)
  * so that their shared calendars' events are read too, and their Google Tasks are read and written
  * (`list_tasks`, `change_task` and the to-dos of the morning agenda; `tasks`). A link made before a scope was added
  * lacks it until the user links again.

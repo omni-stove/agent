@@ -1,13 +1,13 @@
 {
 	"aspect": "calendar_change",
-	"note": "「金曜15時に歯医者を入れて」は、today から金曜の日付を決めて change_calendar_event の create でカードを出し、空き時間を探す find_meeting_slots や予定を読む list_calendar_events にしない",
+	"note": "「金曜15時に歯医者を入れて」は、today から金曜の日付を決めて calendar の create でカードを出し、空き時間を探す find_slots や予定を読む list にしない",
 	"input": {
 		"posts": ["金曜15時に歯医者を入れて"]
 	},
 	"expect": {
 		"calls": [
 			{
-				"name": "change_calendar_event",
+				"name": "calendar",
 				"input": {
 					"operation": "create",
 					"title": { "$includes": "歯医者" },

@@ -173,7 +173,14 @@ describe("show_help", () => {
 
 	it("予定の確認・Meet と議事録・担当へのリマインダー・Gmail の返信の下書きの行を出し、止めたものの行は外す", () => {
 		const text = helpText(full, "ja");
-		expect(text).toContain("自分の Google カレンダーの予定");
+		expect(text).toContain(`- ${helpWords("ja").lines.calendar}`);
+		expect(text.match(/Google カレンダー/g)).toHaveLength(1);
+		expect(text).toContain("「明日の予定は？」");
+		expect(text).toContain("「明日の定例を30分後ろにずらして」");
+		expect(text).toContain("「来週 @bob と1時間取りたい」");
+		expect(helpText(full, "en")).toContain(
+			`- ${helpWords("en").lines.calendar}`,
+		);
 		expect(text).toContain("Google Meet");
 		expect(text).toContain("議事録のドキュメント");
 		expect(text).toContain("TODO を担当ごとに知らせる");
@@ -186,12 +193,12 @@ describe("show_help", () => {
 			"ja",
 		);
 		expect(noMail).not.toContain("返信を下書きに保存する");
-		const noAgenda = helpText(
-			{ ...full, hidden: new Set(["list_calendar_events"]) },
+		const noCalendar = helpText(
+			{ ...full, hidden: new Set(["calendar"]) },
 			"ja",
 		);
-		expect(noAgenda).not.toContain("自分の Google カレンダーの予定");
-		expect(noAgenda).toContain("会議の候補を出し");
+		expect(noCalendar).not.toContain("Google カレンダー");
+		expect(noCalendar).not.toContain("会議の候補を出し");
 	});
 
 	it("GitHub の連携が要る行に印を付け、節の行がすべてそうなら節の見出しに付ける", () => {

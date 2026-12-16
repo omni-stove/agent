@@ -16,7 +16,7 @@ import {
 	parseJstDate,
 } from "../../meetings/slots";
 import { ReferenceReadError } from "../../references/types";
-import type { ConversationTool } from "../../types";
+import type { ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { listCalendarEventsWords } from "./list-calendar-events-messages";
 
@@ -26,7 +26,7 @@ export const MAX_RANGE_DAYS = 31;
 // Every event goes into each later round of the turn; a month of a busy calendar would push the turn's cost up.
 export const MAX_EVENTS = 100;
 
-/** The input of `list_calendar_events`, as the model sends it. */
+/** The input of the `calendar` tool's `list`, as the model sends it. */
 export interface ListCalendarEventsInput {
 	/** `YYYY-MM-DD` in JST, inclusive. */
 	date_from?: string;
@@ -42,7 +42,7 @@ export interface ListCalendarEventsInput {
  * as the first and the last day (`YYYY-MM-DD`, both inclusive).
  */
 export interface ShownCalendarEvent {
-	/** Calendar's event id, which with `calendar_id` names the event to the tools that change it. */
+	/** Calendar's event id, which with `calendar_id` names the event to the operations that change it. */
 	id: string;
 	calendar_id: string;
 	/** The name of the calendar the event is on. */
@@ -67,7 +67,7 @@ export interface ShownCalendarEvent {
 	attachments?: { title: string; url: string }[];
 }
 
-/** What `list_calendar_events` returns to the model. */
+/** What the `calendar` tool's `list` returns to the model. */
 export interface ListCalendarEventsOutput {
 	/** The days read, in JST, both inclusive. */
 	period: { from: string; to: string };
@@ -82,110 +82,85 @@ export interface ListCalendarEventsOutput {
 	note?: string;
 }
 
-/**
- * Builds the conversation tool `list_calendar_events`, with which a user has the agent read the events of their
- * own Google Calendars over a span of JST days (today when none is given): every calendar they show in Google
- * Calendar, or the one whose name contains `calendar`. While their link may not read the calendar list, only the
- * primary calendar is read and the output's `note` asks them to link Google again. It reads only the requester's
- * calendars; finding times others are free is `find_meeting_slots`'s.
- *
- * @param deps `agenda` reads the calendars (`googleCalendarAgendaFor`); `now` defaults to `Date.now`.
- */
-export function listCalendarEventsTool(deps: {
+/** What {@link listCalendarEvents} needs. */
+export interface ListCalendarEventsDeps {
+	/** Reads the requester's calendars (`googleCalendarAgendaFor`). */
 	agenda: Pick<GoogleCalendarAgenda, "listEvents">;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
-}): ConversationTool<ListCalendarEventsInput, ListCalendarEventsOutput> {
-	const now = deps.now ?? Date.now;
-	return {
-		name: "list_calendar_events",
-		description: [
-			"Read the events of the user's own Google Calendars over a span of days (JST): title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
-			"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
-			"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
-			"When the output has a note, tell it to the user.",
-			"Only the user's calendars are read; to find times when several people are free, use find_meeting_slots instead.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				date_from: {
-					type: "string",
-					description:
-						"YYYY-MM-DD (JST). Omit both dates for today; give only this for that one day.",
-				},
-				date_to: {
-					type: "string",
-					description: `YYYY-MM-DD (JST), inclusive; given alone, the period starts today. At most ${MAX_RANGE_DAYS} days.`,
-				},
-				calendar: {
-					type: "string",
-					description:
-						'Part of the name of the one calendar to read, as the user calls it ("チーム", "Holidays"). Omit to read every calendar.',
-				},
-			},
-			additionalProperties: false,
+}
+
+/**
+ * Reads the events of the requester's own Google Calendars over a span of JST days (today when none is given):
+ * every calendar they show in Google Calendar, or the one whose name contains `calendar`. While their link may not
+ * read the calendar list, only the primary calendar is read and the output's `note` asks them to link Google again.
+ * The `list` operation of the `calendar` tool runs it; it reads only the requester's calendars and writes nothing.
+ *
+ * @returns The period read and its events, earliest first, at most {@link MAX_EVENTS}.
+ * @throws {ToolError} When a date or the calendar's name cannot be read, the period is reversed or longer than
+ *   {@link MAX_RANGE_DAYS} days, no calendar has that name, or Google is not linked or failed (final).
+ * @throws {ReferenceReadError} When the Google link was lost or its token could not be refreshed.
+ */
+export async function listCalendarEvents(
+	deps: ListCalendarEventsDeps,
+	input: ListCalendarEventsInput,
+	context: Pick<ToolContext, "user" | "locale">,
+): Promise<ListCalendarEventsOutput> {
+	const { locale, user } = context;
+	const words = listCalendarEventsWords(locale);
+	const range = requireRange(input, (deps.now ?? Date.now)(), locale);
+	const calendar = requireCalendar(input.calendar, locale);
+	let agenda: Agenda | null;
+	try {
+		agenda = await deps.agenda.listEvents(
+			user,
+			range,
+			MAX_EVENTS,
+			calendar === undefined ? {} : { calendar },
+		);
+	} catch (error) {
+		if (!(error instanceof GoogleCalendarAgendaError)) {
+			throw error;
+		}
+		// Its reason (the link was lost, Google's token endpoint failed) is already written for the user.
+		if (error.cause instanceof ReferenceReadError) {
+			throw error.cause;
+		}
+		console.error("reading the Google Calendar events failed", error);
+		throw new ToolError(words.failed, { final: true });
+	}
+	if (agenda === null) {
+		throw new ToolError(words.notLinked, { final: true });
+	}
+	if (
+		calendar !== undefined &&
+		!agenda.calendars.some((each) => calendarNameMatches(each.name, calendar))
+	) {
+		// Only the primary calendar could be looked at; another name will not match until the user links again.
+		if (agenda.primaryOnly) {
+			throw new ToolError(words.calendarPrimaryOnly(calendar), {
+				final: true,
+			});
+		}
+		throw new ToolError(
+			words.calendarNotFound(
+				calendar,
+				agenda.calendars.map((each) => each.name),
+			),
+		);
+	}
+	const output: ListCalendarEventsOutput = {
+		period: {
+			from: formatJstDate(range.from),
+			to: formatJstDate(range.to - 1),
 		},
-		readOnly: true,
-		async run(input, context) {
-			const { locale, user } = context;
-			const words = listCalendarEventsWords(locale);
-			const range = requireRange(input, now(), locale);
-			const calendar = requireCalendar(input.calendar, locale);
-			let agenda: Agenda | null;
-			try {
-				agenda = await deps.agenda.listEvents(
-					user,
-					range,
-					MAX_EVENTS,
-					calendar === undefined ? {} : { calendar },
-				);
-			} catch (error) {
-				if (!(error instanceof GoogleCalendarAgendaError)) {
-					throw error;
-				}
-				// Its reason (the link was lost, Google's token endpoint failed) is already written for the user.
-				if (error.cause instanceof ReferenceReadError) {
-					throw error.cause;
-				}
-				console.error("reading the Google Calendar events failed", error);
-				throw new ToolError(words.failed, { final: true });
-			}
-			if (agenda === null) {
-				throw new ToolError(words.notLinked, { final: true });
-			}
-			if (
-				calendar !== undefined &&
-				!agenda.calendars.some((each) =>
-					calendarNameMatches(each.name, calendar),
-				)
-			) {
-				// Only the primary calendar could be looked at; another name will not match until the user links again.
-				if (agenda.primaryOnly) {
-					throw new ToolError(words.calendarPrimaryOnly(calendar), {
-						final: true,
-					});
-				}
-				throw new ToolError(
-					words.calendarNotFound(
-						calendar,
-						agenda.calendars.map((each) => each.name),
-					),
-				);
-			}
-			const output: ListCalendarEventsOutput = {
-				period: {
-					from: formatJstDate(range.from),
-					to: formatJstDate(range.to - 1),
-				},
-				events: agenda.events.map((event) => showEvent(event, locale)),
-				truncated: agenda.truncated,
-			};
-			if (agenda.primaryOnly) {
-				output.note = words.primaryOnly;
-			}
-			return output;
-		},
+		events: agenda.events.map((event) => showEvent(event, locale)),
+		truncated: agenda.truncated,
 	};
+	if (agenda.primaryOnly) {
+		output.note = words.primaryOnly;
+	}
+	return output;
 }
 
 function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {

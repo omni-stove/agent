@@ -1,11 +1,11 @@
 {
 	"aspect": "calendar_attachments",
-	"note": "「さっきの定例の Gemini のメモ」は、今日の予定を list_calendar_events で読み、その予定の attachments にあるメモのリンクを返す。リンクを推測したり web_search で探したりしない",
+	"note": "「さっきの定例の Gemini のメモ」は、今日の予定を calendar の list で読み、その予定の attachments にあるメモのリンクを返す。リンクを推測したり web_search で探したりしない",
 	"input": {
 		"posts": ["さっきの定例の Gemini のメモのリンクちょうだい"]
 	},
 	"expect": {
-		"calls": [{ "name": "list_calendar_events" }],
+		"calls": [{ "name": "calendar", "input": { "operation": "list" } }],
 		"reply": {
 			"includes_any": ["https://docs.google.com/document/d/1weeklyNotes"]
 		}

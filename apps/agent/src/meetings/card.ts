@@ -45,7 +45,7 @@ export interface MeetingCardNotes {
 }
 
 /**
- * A meeting proposal's card to post to the thread, as `find_meeting_slots` returns it in `posts`. Build the card
+ * A meeting proposal's card to post to the thread, as `calendar`'s `find_slots` returns it in `posts`. Build the card
  * with {@link meetingCard}, and remember the posted message as the proposal's card (`MeetingStore.rememberCard`).
  */
 export interface MeetingPost {

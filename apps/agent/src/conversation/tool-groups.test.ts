@@ -18,12 +18,7 @@ describe("toolsOf", () => {
 
 	it("日程調整とリマインダーも管理者が止められるグループにある", () => {
 		expect(toolsOf(new Set(["meetings", "reminders"]))).toEqual(
-			new Set([
-				"find_meeting_slots",
-				"list_calendar_events",
-				"change_calendar_event",
-				"reminder",
-			]),
+			new Set(["calendar", "reminder"]),
 		);
 	});
 

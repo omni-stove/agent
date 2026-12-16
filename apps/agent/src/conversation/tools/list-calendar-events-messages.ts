@@ -1,14 +1,17 @@
 import { dictionary } from "../../i18n/locale";
 
 /**
- * The words `list_calendar_events` shows: the reasons a read is refused or failed (`ToolError`), the title of an
- * event that has none, and the note asking to link Google again when only the primary calendar could be read.
+ * The words the `calendar` tool shows of its own: the refusal of an operation it does not offer, and for `list`
+ * the reasons a read is refused or failed (`ToolError`), the title of an event that has none, and the note asking to
+ * link Google again when only the primary calendar could be read.
  *
  * @example
  *   listCalendarEventsWords(locale).rangeTooLong(31);
  */
 export const listCalendarEventsWords = dictionary({
 	ja: {
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 		dateInvalid: (value: string) =>
 			`日付は YYYY-MM-DD で指定してください: ${value}`,
 		rangeReversed: (from: string, to: string) =>
@@ -32,6 +35,8 @@ export const listCalendarEventsWords = dictionary({
 			"メインのカレンダーの予定だけを読みました。共有カレンダーなどほかのカレンダーの予定も読むには、Google との連携をやり直してください",
 	},
 	en: {
+		unknownOperation: (given, allowed) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 		dateInvalid: (value) => `Give the date as YYYY-MM-DD: ${value}`,
 		rangeReversed: (from, to) =>
 			`The period starts on ${from}, after it ends on ${to}`,

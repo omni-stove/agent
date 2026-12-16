@@ -28,11 +28,7 @@ export const TOOL_GROUPS = {
 	web: ["web_search", "read_web_page"],
 	chat_search: ["search_messages"],
 	images: ["generate_image"],
-	meetings: [
-		"find_meeting_slots",
-		"list_calendar_events",
-		"change_calendar_event",
-	],
+	meetings: ["calendar"],
 	reminders: ["reminder"],
 	tasks: ["list_tasks", "change_task"],
 	mail: ["find_gmail_messages", "draft_gmail_reply"],

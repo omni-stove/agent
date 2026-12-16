@@ -889,7 +889,7 @@ describe("ChatIngress", () => {
 			updatedAt: 0,
 		};
 
-		it("find_meeting_slots が返したカードを投稿し、スレッドに覚えさせる", async () => {
+		it("calendar の find_slots が返したカードを投稿し、スレッドに覚えさせる", async () => {
 			const sent: unknown[] = [];
 			const remembered: { proposalId: number; messageId: string }[] = [];
 			const ingress = new ChatIngress({
@@ -993,7 +993,7 @@ describe("ChatIngress", () => {
 			decidedAt: null,
 		};
 
-		it("change_calendar_event が返したカードを投稿し、スレッドに覚えさせる", async () => {
+		it("calendar の予定の変更が返したカードを投稿し、スレッドに覚えさせる", async () => {
 			const sent: unknown[] = [];
 			const remembered: { changeId: number; messageId: string }[] = [];
 			const ingress = new ChatIngress({

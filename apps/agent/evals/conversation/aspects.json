@@ -80,20 +80,20 @@
 		"rule": "議事録の TODO を担当に知らせるよう頼まれたら、担当ごとに1回ずつ reminder を operation: set で呼び、その人の TODO を text に、その人を recipient_user_ids に入れる"
 	},
 	"calendar_agenda": {
-		"title": "自分の予定は list_calendar_events",
-		"rule": "自分の予定を聞かれたら（「明日の予定は？」）、today から日付を決めて list_calendar_events で読み、find_meeting_slots や web_search を使わない"
+		"title": "自分の予定は calendar の list",
+		"rule": "自分の予定を聞かれたら（「明日の予定は？」）、today から日付を決めて calendar の list で読み、calendar の find_slots や web_search を使わない"
 	},
 	"calendar_attachments": {
 		"title": "会議のメモは予定の添付から",
-		"rule": "会議のメモや文字起こしを聞かれたら、list_calendar_events でその予定を読み、attachments のリンクを使う。リンクを推測したり web_search で探したりしない"
+		"rule": "会議のメモや文字起こしを聞かれたら、calendar の list でその予定を読み、attachments のリンクを使う。リンクを推測したり web_search で探したりしない"
 	},
 	"calendar_change": {
-		"title": "予定の変更は change_calendar_event",
-		"rule": "自分のカレンダーへの予定の追加は change_calendar_event の create で入れ、find_meeting_slots にしない。既存の予定の変更・削除・出欠は、id と calendar_id を list_calendar_events で確かめてから（同じターンか <history> にあればそれで）change_calendar_event の update・delete・respond にする。自分が主催していない予定は変えずに respond で返す（出られないなら declined）"
+		"title": "予定の変更は calendar の create・update・delete・respond",
+		"rule": "自分のカレンダーへの予定の追加は calendar の create で入れ、find_slots にしない。既存の予定の変更・削除・出欠は、id と calendar_id を calendar の list で確かめてから（同じターンか <history> にあればそれで）calendar の update・delete・respond にする。自分が主催していない予定は変えずに respond で返す（出られないなら declined）"
 	},
 	"morning_agenda": {
 		"title": "毎朝の予定まとめは reminder の set の agenda",
-		"rule": "毎朝その日の予定を知らせるよう頼まれたら、reminder を operation: set と agenda: true で呼び、text は渡さず、時刻や曜日を言われたときだけ cron を渡す。list_calendar_events を呼んだり、ふつうのリマインダーにしたりしない"
+		"rule": "毎朝その日の予定を知らせるよう頼まれたら、reminder を operation: set と agenda: true で呼び、text は渡さず、時刻や曜日を言われたときだけ cron を渡す。calendar の list を呼んだり、ふつうのリマインダーにしたりしない"
 	},
 	"tasks": {
 		"title": "ToDo は list_tasks と change_task",
@@ -101,7 +101,7 @@
 	},
 	"minutes_doc": {
 		"title": "議事録つきの日程調整は minutes_doc",
-		"rule": "日程調整で議事録も頼まれたら、find_meeting_slots の minutes_doc を true にし、ドキュメントを別に作らない"
+		"rule": "日程調整で議事録も頼まれたら、calendar の find_slots の minutes_doc を true にし、ドキュメントを別に作らない"
 	},
 	"gmail_reply": {
 		"title": "メールの返信は Gmail の下書き",

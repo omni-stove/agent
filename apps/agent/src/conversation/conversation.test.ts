@@ -414,8 +414,22 @@ function toolNames(
 function reminderOperations(
 	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
 ): unknown {
+	return operationsOf(request, "reminder");
+}
+
+/** The `operation` enum of the `calendar` tool offered in `request`, or `undefined` when it is not offered. */
+function calendarOperations(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+): unknown {
+	return operationsOf(request, "calendar");
+}
+
+function operationsOf(
+	request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+	name: string,
+): unknown {
 	const tool = request?.tools?.find(
-		(each) => "name" in each && each.name === "reminder",
+		(each) => "name" in each && each.name === name,
 	) as
 		| { input_schema: { properties: { operation?: { enum?: unknown } } } }
 		| undefined;
@@ -1602,7 +1616,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		deleteTask: async () => null,
 	};
 
-	it("予定の変更の desk と ToDo を渡せば change_calendar_event・list_tasks・change_task を渡し、ヘルプにも出す", async () => {
+	it("予定の変更の desk と ToDo を渡せば calendar の変更の操作と list_tasks・change_task を渡し、ヘルプにも出す", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
 		const reply = await conversation({
@@ -1614,12 +1628,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		}).reply(turn(["何ができる？"]));
 
 		const offered = toolNames(api.requests[0]);
-		for (const name of [
-			"list_calendar_events",
-			"change_calendar_event",
-			"list_tasks",
-			"change_task",
-		]) {
+		for (const name of ["calendar", "list_tasks", "change_task"]) {
 			expect(offered).toContain(name);
 		}
 		for (const name of [
@@ -1630,10 +1639,17 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		]) {
 			expect(offered).not.toContain(name);
 		}
+		expect(calendarOperations(api.requests[0])).toEqual([
+			"list",
+			"create",
+			"update",
+			"delete",
+			"respond",
+		]);
 		const [help] = reply.posts;
 		const markdown = help?.kind === "markdown" ? help.text : "";
-		expect(markdown).toContain("自分の Google カレンダーの予定を読んで答える");
-		expect(markdown).toContain("招待への出欠の返事");
+		expect(markdown).toContain("Google カレンダー。自分の予定を");
+		expect(markdown.match(/Google カレンダー。/g)).toHaveLength(1);
 		expect(markdown).toContain("Google Tasks");
 	});
 
@@ -1694,13 +1710,13 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		}).reply(turn(["何ができる？"]));
 
 		const offered = toolNames(api.requests[0]);
-		expect(offered).toContain("list_calendar_events");
-		for (const name of ["change_calendar_event", "list_tasks", "change_task"]) {
+		expect(offered).toContain("calendar");
+		expect(calendarOperations(api.requests[0])).toEqual(["list"]);
+		for (const name of ["list_tasks", "change_task"]) {
 			expect(offered).not.toContain(name);
 		}
 		const [help] = reply.posts;
 		const markdown = help?.kind === "markdown" ? help.text : "";
-		expect(markdown).not.toContain("招待への出欠の返事");
 		expect(markdown).not.toContain("Google Tasks");
 	});
 
@@ -4286,7 +4302,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		]);
 	});
 
-	it("change_calendar_event は desk に提案して、カードを posts で返す", async () => {
+	it("calendar の create は desk に提案して、カードを posts で返す", async () => {
 		const { api, conversation, turn } = setup();
 		const proposed: unknown[] = [];
 		const change = {
@@ -4310,7 +4326,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			decidedAt: null,
 		} as const;
 		api.respond(
-			toolUse("change_calendar_event", {
+			toolUse("calendar", {
 				operation: "create",
 				title: "歯医者",
 				start: "2099-01-09T15:00",
@@ -4346,7 +4362,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.toolCalls[0]?.output).not.toHaveProperty("posts");
 	});
 
-	it("find_meeting_slots は MeetingDesk があれば渡し、止めたグループの日程調整は渡さず、reminder は依頼のリマインダーの操作だけにする", async () => {
+	it("calendar の find_slots は MeetingDesk があれば渡し、止めたグループの calendar は渡さず、reminder は依頼のリマインダーの操作だけにする", async () => {
 		const { api, conversation, turn, run } = setup();
 		const desk = {} as MeetingDesk;
 		api.respond(text("…"), text("…"));
@@ -4359,8 +4375,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			disabledTools: new Set(["meetings", "reminders"]),
 		}).reply(turn(["来週 @bob と1時間取りたい"]));
 
-		expect(toolNames(api.requests[0])).toContain("find_meeting_slots");
-		expect(toolNames(api.requests[1])).not.toContain("find_meeting_slots");
+		expect(toolNames(api.requests[0])).toContain("calendar");
+		expect(calendarOperations(api.requests[0])).toEqual(["find_slots"]);
+		expect(toolNames(api.requests[1])).not.toContain("calendar");
 		expect(toolNames(api.requests[1])).toContain("reminder");
 		expect(reminderOperations(api.requests[1])).toEqual([
 			"pause_request",
@@ -4399,7 +4416,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}
 	});
 
-	it("list_calendar_events は予定を読めるときに渡して依頼者の予定を返し、meetings を止めると渡さない", async () => {
+	it("calendar の list は予定を読めるときに渡して依頼者の予定を返し、meetings を止めたり何も渡さなかったりすると calendar を渡さない", async () => {
 		const { api, conversation, turn } = setup();
 		const asked: { user: unknown; range: unknown }[] = [];
 		const calendarAgenda = {
@@ -4434,7 +4451,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			},
 		};
 		api.respond(
-			toolUse("list_calendar_events", { date_from: "2099-01-06" }),
+			toolUse("calendar", { operation: "list", date_from: "2099-01-06" }),
 			text("10時から定例です"),
 			text("…"),
 			text("…"),
@@ -4448,7 +4465,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}).reply(turn(["明日の予定は？"]));
 		await conversation().reply(turn(["明日の予定は？"]));
 
-		expect(toolNames(api.requests[0])).toContain("list_calendar_events");
+		expect(toolNames(api.requests[0])).toContain("calendar");
 		expect(asked).toEqual([
 			{
 				user: alice,
@@ -4472,8 +4489,60 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 				},
 			],
 		});
-		expect(toolNames(api.requests[2])).not.toContain("list_calendar_events");
-		expect(toolNames(api.requests[3])).not.toContain("list_calendar_events");
+		expect(toolNames(api.requests[2])).not.toContain("calendar");
+		expect(toolNames(api.requests[3])).not.toContain("calendar");
+	});
+
+	it("calendar は同じターンの同じ入力の呼び直しで list だけを読み直し、create は前の結果を返す", async () => {
+		const { api, conversation, turn } = setup();
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		let reads = 0;
+		let proposals = 0;
+		const create = {
+			operation: "create",
+			title: "歯医者",
+			start: "2099-01-09T15:00",
+		};
+		api.respond(
+			toolUse("calendar", { operation: "list", date_from: "2099-01-06" }),
+			toolUse(
+				"calendar",
+				{ operation: "list", date_from: "2099-01-06" },
+				"toolu_2",
+			),
+			toolUse("calendar", create, "toolu_3"),
+			toolUse("calendar", create, "toolu_4"),
+			text("…"),
+		);
+		const reply = await conversation({
+			calendarAgenda: {
+				listEvents: async () => {
+					reads++;
+					return {
+						events: [],
+						truncated: false,
+						calendars: [],
+						primaryOnly: false,
+					};
+				},
+			},
+			calendarChanges: {
+				propose: async () => {
+					proposals++;
+					// A refusal the model can fix, so that the turn goes on to the repeat.
+					return { kind: "refused", refusal: "not_found" };
+				},
+			},
+		}).reply(turn(["予定を見て、歯医者を入れて"]));
+
+		expect(reads).toBe(2);
+		expect(proposals).toBe(1);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+			true,
+		]);
 	});
 
 	it("Google を連携していない人が予定を聞けば、連携を促す理由をそのまま1回だけ投稿する", async () => {
@@ -4481,7 +4550,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		const reason =
 			"Google カレンダーを読めません。Google を、カレンダーの予定を読める許可付きで連携してから、もう一度頼んでください";
 		api.respond(
-			toolUse("list_calendar_events", { date_from: "2099-01-06" }),
+			toolUse("calendar", { operation: "list", date_from: "2099-01-06" }),
 			text("Google を連携してください"),
 		);
 		const reply = await conversation({
