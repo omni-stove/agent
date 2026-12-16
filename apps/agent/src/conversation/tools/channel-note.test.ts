@@ -69,14 +69,9 @@ describe("channel_note", () => {
 		await t.run(MINUTES);
 		const other = t.toolOf("C0OTHER");
 		const context = { user: bob, locale: "ja" } as ToolContext;
-		expect((await other.run({ operation: "list" }, context)).notes).toEqual(
-			[],
-		);
+		expect((await other.run({ operation: "list" }, context)).notes).toEqual([]);
 		await expect(
-			other.run(
-				{ operation: "update", number: 1, text: "書き換え" },
-				context,
-			),
+			other.run({ operation: "update", number: 1, text: "書き換え" }, context),
 		).rejects.toThrow("#1 はありません");
 		await expect(
 			other.run({ operation: "delete", number: 1 }, context),

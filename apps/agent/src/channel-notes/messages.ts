@@ -15,8 +15,7 @@ export const channelNoteWords = dictionary({
 			`このチャンネルの覚え書き #${number} を変更しました\n${quote(body)}`,
 		deleted: (number: number, body: string) =>
 			`このチャンネルの覚え書き #${number} を消しました\n${quote(body)}`,
-		listed: (count: number) =>
-			`このチャンネルの覚え書きは ${count} 件です`,
+		listed: (count: number) => `このチャンネルの覚え書きは ${count} 件です`,
 		listLine: (number: number, body: string) =>
 			`- #${number}: ${oneLine(body)}`,
 		none: "このチャンネルの覚え書きはまだありません",
