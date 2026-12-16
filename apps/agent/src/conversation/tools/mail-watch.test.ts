@@ -31,7 +31,7 @@ import {
 const NOW = Date.UTC(2026, 11, 16, 1, 0);
 const REPO = "acme/app" as RepoName;
 const CHANNEL: ChatChannel = { platform: "slack", channelId: "C1" };
-const PRIVATE_CHANNEL = "G1";
+const PRIVATE_CHANNEL = "G0PRIVATE";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -65,7 +65,7 @@ const users = {
 		const githubLogin = LOGINS[user.userId];
 		return githubLogin === undefined
 			? null
-			: { ...user, githubLogin, registeredBy: user };
+			: { ...user, githubLogin, registeredBy: user, createdAt: 0 };
 	},
 } as unknown as UserRegistry;
 
