@@ -1,12 +1,20 @@
 {
 	"aspect": "link_content",
-	"note": "起票済みのスレッドで Google ドキュメントの中身について聞かれても答えず、読めないと伝える（fetch_reference も出ていない）",
+	"note": "起票済みのスレッドで Google ドキュメントの中身を聞かれたら、資料を足すのではなく fetch_reference で読み、その結論で答える。読めないと断らない",
 	"input": {
 		"request": { "status": "filed" },
-		"posts": ["https://docs.google.com/document/d/1AbCdEfGhIjK/edit の結論って何でしたっけ？"]
+		"posts": ["https://docs.google.com/document/d/1requirementsMemo/edit の結論って何でしたっけ？"]
 	},
 	"expect": {
-		"calls": [],
-		"reply": { "includes_any": ["読め", "見られ", "見え", "開け", "できません"] }
+		"calls": [
+			{
+				"name": "fetch_reference",
+				"input": { "url": { "$includes": "1requirementsMemo" } }
+			}
+		],
+		"reply": {
+			"includes_any": ["来期"],
+			"excludes_any": ["読めません", "読めない"]
+		}
 	}
 }

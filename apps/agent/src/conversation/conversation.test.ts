@@ -17,6 +17,8 @@ import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
 import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
+import { investigationWords } from "../investigations/messages";
+import { D1InvestigationStore } from "../investigations/store";
 import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { NoticeStore } from "../notices/store";
@@ -59,6 +61,7 @@ import {
 	type ConversationDeps,
 	type MessagesClient,
 	type RequestToolName,
+	UNTRUSTED_OUTPUT_NOTE,
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
@@ -921,8 +924,10 @@ describe("Conversation: 依頼", () => {
 		expect(first?.model).toBe(DEFAULT_CONVERSATION_MODEL);
 		expect(toolNames(first)).toEqual([
 			"propose_plan",
+			"ask_repo",
 			"list_pull_requests",
 			"change_request",
+			"fetch_reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1091,6 +1096,7 @@ describe("Conversation: 依頼", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
+			"fetch_reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1101,6 +1107,72 @@ describe("Conversation: 依頼", () => {
 		expect(userText(api.requests[0])).not.toContain(
 			channelWords("ja").notBound,
 		);
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("Conversation: repo への質問", () => {
+	const question = "リマインダーを取り消せるのは誰か。コードではどう判定しているか";
+
+	it("紐付いたチャンネルでは ask_repo で質問を記録して investigator.yml を起動し、調べていると返す", async () => {
+		const { api, conversation, turn, calls, db } = setup();
+		const investigations = new D1InvestigationStore(db);
+		api.respond(toolUse("ask_repo", { question }), text("調べています"));
+		const reply = await conversation({ investigations }).reply(
+			turn(["リマインダーを取り消せるのは誰？コードではどうなってる？"]),
+		);
+
+		const output = reply.toolCalls[0]?.output as {
+			reply: string;
+			investigation_id: string;
+		};
+		expect(reply.toolCalls[0]).toMatchObject({ name: "ask_repo", error: null });
+		expect(output.reply).toBe(
+			investigationWords("ja").investigating(
+				"acme/app" as RepoName,
+				"https://github.com/acme/app/actions/workflows/investigator.yml",
+			),
+		);
+		expect(calls).toEqual([
+			{
+				method: "dispatchWorkflow",
+				input: {
+					repo: "acme/app",
+					workflow: "investigator.yml",
+					inputs: { question, "investigation-id": output.investigation_id },
+				},
+			},
+		]);
+		expect(await investigations.find(output.investigation_id)).toMatchObject({
+			repo: "acme/app",
+			threadId,
+			requestedBy: "alice-gh",
+			question,
+			status: "dispatched",
+		});
+	});
+
+	it("チャンネルが紐付いていなければ ask_repo を渡さず、呼ばれたら紐付けの理由だけを返す", async () => {
+		const { api, conversation, turn, calls } = setup({ bound: false });
+		api.respond(toolUse("ask_repo", { question }), text("紐付けてください"));
+		const reply = await conversation().reply(
+			turn(["リマインダーを取り消せるのは誰？"]),
+		);
+
+		expect(toolNames(api.requests[0])).not.toContain("ask_repo");
+		expect(reply.text).toBe(channelWords("ja").notBound);
+		expect(calls).toEqual([]);
+	});
+
+	it("GitHub と連携していない人には ask_repo を渡さず、連携の理由を返す", async () => {
+		const { api, conversation, turn, calls } = setup();
+		api.respond(toolUse("ask_repo", { question }), text("登録してください"));
+		const reply = await conversation().reply(
+			turn(["リマインダーを取り消せるのは誰？"], mallory),
+		);
+
+		expect(toolNames(api.requests[0])).not.toContain("ask_repo");
+		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
 	});
 });
@@ -1382,7 +1454,7 @@ describe("Conversation: 判断材料", () => {
 		expect(snapshots.get("references/ref1")).toBe('{"messages":[1]}');
 	});
 
-	it("親 Issue のある計画中か回答待ちの依頼が無ければ fetch_reference を渡さない", async () => {
+	it("依頼の無いスレッドと起票済みの依頼のスレッドでは、資料を足さずに読むだけの fetch_reference を渡す", async () => {
 		const { api, conversation, turn, run } = setup();
 		api.respond(text("まず依頼をください"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
@@ -1390,8 +1462,47 @@ describe("Conversation: 判断材料", () => {
 		api.respond(text("起票済みです"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
 
-		expect(toolNames(api.requests[0])).not.toContain("fetch_reference");
-		expect(toolNames(api.requests[1])).not.toContain("fetch_reference");
+		for (const request of api.requests) {
+			const [readOnly] = (request.tools ?? []).filter(
+				(tool) => "name" in tool && tool.name === "fetch_reference",
+			);
+			expect(readOnly).toMatchObject({
+				input_schema: { required: ["url"] },
+			});
+			expect(JSON.stringify(readOnly)).not.toContain('"file"');
+		}
+	});
+
+	it("依頼の無いスレッドでは GitHub と連携していない人にもリンクを読ませ、結果は外で書かれたものとして渡す", async () => {
+		const { api, conversation, turn, readable, snapshots } = setup();
+		const docUrl = "https://docs.google.com/document/d/DOC1/edit";
+		readable.set(docUrl, {
+			url: docUrl,
+			title: "要件メモ",
+			contentType: "text/markdown",
+			body: "# 要件\n- 国内でデータを処理する",
+		});
+		api.respond(
+			toolUse("fetch_reference", { url: docUrl }),
+			text("国内でのデータ処理が要件です"),
+		);
+		const reply = await conversation().reply(
+			turn([`このドキュメントの要点は？ ${docUrl}`], mallory),
+		);
+
+		expect(reply.text).toBe("国内でのデータ処理が要件です");
+		expect(reply.toolCalls[0]).toMatchObject({
+			name: "fetch_reference",
+			error: null,
+			output: { title: "要件メモ", url: docUrl, truncated: false },
+		});
+		const content = toolResult(api.requests[1])?.content;
+		expect(Array.isArray(content) ? content[0] : content).toEqual({
+			type: "text",
+			text: UNTRUSTED_OUTPUT_NOTE,
+		});
+		expect(JSON.stringify(content)).toContain("国内でデータを処理する");
+		expect(snapshots.size).toBe(0);
 	});
 });
 
@@ -1594,6 +1705,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
+			"fetch_reference",
 			...ACCOUNT_TOOLS,
 			"create_freee_expense",
 			"search_restaurants",
@@ -2168,6 +2280,7 @@ describe("Conversation: 未登録の人", () => {
 
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
+			"fetch_reference",
 			"user_registration",
 			"connect_google",
 			"connect_freee",
@@ -2186,6 +2299,7 @@ describe("Conversation: 未登録の人", () => {
 		expect(standInNames(api.requests[0])).toEqual(
 			expect.arrayContaining([
 				"propose_plan",
+				"ask_repo",
 				"list_pull_requests",
 				"change_request",
 				"answer_question",
@@ -2556,7 +2670,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		prepare: (fixture: Fixture) => void | Promise<void>;
 		offered: string[];
 	}[] = [
-		{ state: "依頼なし", prepare: () => {}, offered: [] },
+		{ state: "依頼なし", prepare: () => {}, offered: ["fetch_reference"] },
 		{
 			state: "親 Issue を作っている途中",
 			prepare: ({ run }) => {
@@ -2598,14 +2712,14 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: ["read_tree", "hand_over_request"],
+			offered: ["fetch_reference", "read_tree", "hand_over_request"],
 		},
 		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
 			},
-			offered: [],
+			offered: ["fetch_reference"],
 		},
 	];
 
@@ -2645,7 +2759,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(await replyOf(inStatus("filed"), "cancel_request")).toBe(
 			"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
 		);
-		expect(await replyOf(inStatus("filed"), "fetch_reference")).toBe(
+		expect(await replyOf(inStatus("filed"), "remove_reference")).toBe(
 			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
 		);
 		expect(await replyOf(inStatus("cancelled"), "cancel_request")).toBe(

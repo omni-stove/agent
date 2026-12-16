@@ -46,6 +46,7 @@ import {
 	type ImageTemplate,
 } from "../../src/images/templates";
 import { ThreadImageStore } from "../../src/images/thread-images";
+import { D1InvestigationStore } from "../../src/investigations/store";
 import { MeetingDesk } from "../../src/meetings/desk";
 import { MeetingStore } from "../../src/meetings/store";
 import { NoticeStore } from "../../src/notices/store";
@@ -137,6 +138,41 @@ export const CASE_IMAGE_TEMPLATE: ImageTemplate = {
 };
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+/**
+ * The materials whose content the fake reader gives for a link that starts with their URL: the transcript Meet
+ * attached to the weekly meeting of {@link CASE_AGENDA}, and a Google Doc of requirements. Any other link reads as
+ * a placeholder.
+ */
+export const CASE_MATERIALS: readonly {
+	url: string;
+	title: string;
+	body: string;
+}[] = [
+	{
+		url: "https://docs.google.com/document/d/1weeklyTranscript",
+		title: "週次定例 - 2026/12/01 09:00 JST - 文字起こし",
+		body: [
+			"alice: 今週はリリースの日程を決めます。",
+			"bob: 12月10日のリリースで問題ないと思います。",
+			"alice: では12月10日にリリースで決定です。リリースノートは bob さんお願いします。",
+			"bob: 了解です。金曜までに下書きを出します。",
+			"carol: 決済画面の文言の確認がまだなので、私が水曜までに確認します。",
+			"alice: お願いします。今日はここまでです。",
+		].join("\n"),
+	},
+	{
+		url: "https://docs.google.com/document/d/1requirementsMemo",
+		title: "導入要件メモ",
+		body: [
+			"# 導入要件メモ",
+			"結論: 導入は来期。先に国内でのデータ処理とシングルサインオンの対応を確かめる。",
+			"- データは国内のリージョンで処理すること",
+			"- シングルサインオン（SAML）に対応すること",
+			"- 監査ログを1年間保存すること",
+		].join("\n"),
+	},
+];
 
 /** A thread set up from a case: the conversation to run and the turn to give it. */
 export interface CaseFixture {
@@ -291,11 +327,14 @@ export async function caseFixture(
 	const reader: ReferenceReader = {
 		async read(url) {
 			effects.push({ target: "reference", call: "read", input: { url } });
+			const known = CASE_MATERIALS.find((material) =>
+				url.startsWith(material.url),
+			);
 			return {
-				title: `資料: ${url}`,
+				title: known?.title ?? `資料: ${url}`,
 				url,
 				contentType: "text/plain",
-				body: "（eval の fake が返す資料の本文）",
+				body: known?.body ?? "（eval の fake が返す資料の本文）",
 			};
 		},
 	};
@@ -341,6 +380,7 @@ export async function caseFixture(
 		},
 		directory: new D1ThreadDirectory(db, now),
 		references: { reader, ledger },
+		investigations: new D1InvestigationStore(db, now),
 		documents: {
 			notion: { create: created("notion", "create") },
 			google: {
@@ -698,7 +738,7 @@ const onCaseCalendar = {
 
 /**
  * The events of alice's own calendar: a meeting that ended just before the cases' now (Tuesday 2026-12-01 10:00
- * JST), with the Gemini notes Meet attached to it, and the days after.
+ * JST), with the Gemini notes and the transcript Meet attached to it, and the days after.
  */
 export const CASE_AGENDA: readonly AgendaEvent[] = [
 	{
@@ -715,6 +755,10 @@ export const CASE_AGENDA: readonly AgendaEvent[] = [
 			{
 				title: "週次定例 - 2026/12/01 09:00 JST - Gemini によるメモ",
 				url: "https://docs.google.com/document/d/1weeklyNotes/edit",
+			},
+			{
+				title: "週次定例 - 2026/12/01 09:00 JST - 文字起こし",
+				url: "https://docs.google.com/document/d/1weeklyTranscript/edit",
 			},
 		],
 	},

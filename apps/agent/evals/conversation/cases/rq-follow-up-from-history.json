@@ -1,0 +1,22 @@
+{
+	"aspect": "ask_repo",
+	"note": "<history> にある repo の答えで答えられる続きの質問には、ask_repo をもう一度呼ばずにその答えから答える",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "リマインダーを取り消せるのは誰？コードではどうなってる？" },
+			{
+				"role": "agent",
+				"text": "acme/app のコードを調べています。答えはこのスレッドに出します。Actions の run: https://github.com/acme/app/actions/workflows/investigator.yml"
+			},
+			{
+				"role": "agent",
+				"text": "**acme/app のコードを調べた答え**\n\nリマインダーを取り消せるのは、設定した本人と agent の管理者だけ。ほかのメンバーが取り消そうとすると、設定した本人か管理者だけが取り消せると返して断る。\n\n**根拠**\n- [src/conversation/tools/reminders.ts L120-L141](https://github.com/acme/app/blob/0123456789abcdef0123456789abcdef01234567/src/conversation/tools/reminders.ts#L120-L141)\n\n調べた run: https://github.com/acme/app/actions/runs/9001"
+			}
+		],
+		"posts": ["じゃあ普通のメンバーは他の人のリマインダーは消せないってこと？"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["本人", "管理者", "消せません", "取り消せません", "できません"] }
+	}
+}

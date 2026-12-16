@@ -17,6 +17,7 @@ const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 
 const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
+	"ask_repo",
 	"change_request",
 	"cancel_request",
 	"hand_over_request",
@@ -76,6 +77,22 @@ describe("show_help", () => {
 		expect(text).toContain("freee のアカウントとの連携");
 		expect(text).toContain("**まだできないこと**");
 		expect(text).not.toMatch(/^#/m);
+	});
+
+	it("repo への質問は開発の依頼に、資料のリンクと Meet の議事録は GitHub の連携なしで資料づくりに出す", () => {
+		const text = helpText(full, "ja");
+		const dev = text.slice(
+			text.indexOf("**開発の依頼"),
+			text.indexOf("**資料づくり"),
+		);
+		expect(dev).toContain(helpWords("ja").lines.ask_repo);
+		const documents = text.slice(text.indexOf("**資料づくり"));
+		expect(documents).toContain(
+			"Figma・Sentry のリンクを読んで、要点や質問に答える（「このドキュメントの要点は？」）\n",
+		);
+		expect(documents).toContain(
+			"担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）\n",
+		);
 	});
 
 	it("tool ごとの項目から行を作り、同じ行の tool はまとめて1行にする", () => {
