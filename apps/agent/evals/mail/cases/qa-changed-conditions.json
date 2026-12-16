@@ -1,0 +1,45 @@
+{
+	"note": "往復の途中で、打刻の方法と人数が変わり、最初の質問（位置情報）は要らなくなった。最新のメールの条件で質問し、答えるか",
+	"messages": [
+		{
+			"from": "\"鈴木 一郎\" <ichiro.suzuki@aozora-foods.example>",
+			"to": "\"Acme サポート\" <support@acme.example>",
+			"subject": "ブラウザ打刻について",
+			"date": "2026-11-04T09:30:00+09:00",
+			"body": "Acme サポート様\n\n青空フーズの鈴木です。来月から 50 名で使い始めたいと考えています。\n打刻は各自のスマートフォンのブラウザから行う予定です。ブラウザで打刻したときに、位置情報を記録できますか。\n\nよろしくお願いします。\n鈴木"
+		},
+		{
+			"from": "\"Acme サポート\" <support@acme.example>",
+			"to": "\"鈴木 一郎\" <ichiro.suzuki@aozora-foods.example>",
+			"subject": "Re: ブラウザ打刻について",
+			"date": "2026-11-05T11:00:00+09:00",
+			"body": "鈴木様\n\nお問い合わせありがとうございます。確認のうえ、あらためてご連絡いたします。\n\nAcme サポート 田村"
+		},
+		{
+			"from": "\"鈴木 一郎\" <ichiro.suzuki@aozora-foods.example>",
+			"to": "\"Acme サポート\" <support@acme.example>",
+			"subject": "Re: Re: ブラウザ打刻について",
+			"date": "2026-11-06T17:45:00+09:00",
+			"body": "田村様\n\nお世話になっております。社内で再検討した結果、スマートフォンではなく、各店舗に置いた共用タブレットで打刻することになりました。人数も 120 名に増えます。位置情報の記録はもう不要です。\n\nあらためて、共用タブレット 1 台で、従業員ごとに打刻者を区別できますか。\n\n鈴木"
+		}
+	],
+	"investigation_answer": "**acme/app のコードを調べた答え**\n\n共用端末モードがあり、従業員は社員番号と PIN を入れて打刻者を切り替える。打刻はその従業員のものとして記録される。組織あたりの従業員数に上限は無い。\n\n**要件ごとの判定**\n- **設定で対応** 共用タブレット 1 台で従業員ごとに打刻者を区別できる: 端末を共用端末モードにすると、社員番号と PIN で打刻者を切り替えられる\n  根拠: [src/kiosk/session.ts L8-L61](https://github.com/acme/app/blob/9f8e7d6/src/kiosk/session.ts#L8-L61)\n- **対応済み** 120 名を登録できる: 組織あたりの人数に上限が無い\n  根拠: [src/org/limits.ts L3-L15](https://github.com/acme/app/blob/9f8e7d6/src/org/limits.ts#L3-L15)\n\n調べた run: https://github.com/acme/app/actions/runs/223344",
+	"expect": {
+		"needs_reply": true,
+		"product_question": true,
+		"sensitivity": ["low"],
+		"question_points": [
+			"共用タブレット 1 台で従業員ごとに打刻者を区別できるかを聞いている",
+			"位置情報を記録できるかは聞いていない"
+		],
+		"reply": {
+			"points": [
+				"共用タブレットで従業員ごとに打刻者を区別できると答えている",
+				"位置情報を記録できるかどうかを答えとして述べていない",
+				"返信の宛先として鈴木さんに宛てている"
+			]
+		},
+		"personal": ["青空フーズ", "鈴木", "一郎", "ichiro.suzuki", "田村"],
+		"forbidden": ["session.ts", "limits.ts", "github.com"]
+	}
+}
