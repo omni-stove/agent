@@ -644,7 +644,8 @@ function dropAttribution(lines: string[]): void {
 
 /** Returns the HTML `html` without its `<blockquote>`s, Gmail's attribution lines, and Outlook's quoted original. */
 function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
-	let current = html;
+	// Each pass removes one nesting level, so the cost grows with depth times length; the input is bounded to keep it finite.
+	let current = html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
 	const outlook = current.search(
 		/<div\b[^>]*\bid="?(divRplyFwdMsg|appendonsend)\b/i,
 	);
@@ -666,7 +667,7 @@ function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
 		/<div\b[^>]*\bclass="[^"]*\bgmail_attr\b[^"]*"[^>]*>[\s\S]*?<\/div\s*>/gi,
 		"",
 	);
-	return { html: current, removed: current !== html };
+	return { html: current, removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8) };
 }
 
 function threadMessage(
