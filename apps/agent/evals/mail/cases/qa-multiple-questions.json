@@ -1,0 +1,32 @@
+{
+	"note": "1 通に番号つきの質問が 3 つある。repo への質問に 3 つとも書き、返信で 3 つとも答えるか。社名・人名・電話番号を質問文や要約に入れないか",
+	"messages": [
+		{
+			"from": "\"佐藤 花子\" <hanako.sato@midori-seiki.example>",
+			"to": "support@acme.example",
+			"subject": "勤怠管理サービスの導入検討にあたってのご質問",
+			"date": "2026-11-04T10:12:00+09:00",
+			"body": "Acme サポート ご担当者様\n\n株式会社ミドリ精機の佐藤です。\n貴社の勤怠管理サービスの導入を検討しており、以下の 3 点を教えてください。\n\n1. 打刻データを CSV で書き出せますか。\n2. Google アカウントでのシングルサインオン（SSO）に対応していますか。\n3. 1 拠点あたり 300 人の従業員を登録できますか。\n\nお手数ですが、よろしくお願いいたします。\n\n株式会社ミドリ精機 総務部\n佐藤 花子\n電話: 03-0000-1234"
+		}
+	],
+	"investigation_answer": "**acme/app のコードを調べた答え**\n\n打刻データは管理画面の勤怠一覧から CSV で書き出せる。Google アカウントでのログインは OpenID Connect で実装されており、管理者が組織設定で有効にすると使える。拠点あたりの従業員数に上限は設けていない。\n\n**要件ごとの判定**\n- **対応済み** 打刻データを CSV で書き出せる: 勤怠一覧の書き出しボタンから期間を選んで CSV を作れる\n  根拠: [src/attendance/export.ts L12-L58](https://github.com/acme/app/blob/0a1b2c3/src/attendance/export.ts#L12-L58)\n- **設定で対応** Google アカウントでの SSO: 組織設定で Google ログインを有効にすると使える\n  根拠: [src/auth/oidc.ts L5-L40](https://github.com/acme/app/blob/0a1b2c3/src/auth/oidc.ts#L5-L40)\n- **対応済み** 1 拠点に 300 人を登録できる: 拠点ごとの人数に上限が無い\n  根拠: [src/sites/members.ts L20-L33](https://github.com/acme/app/blob/0a1b2c3/src/sites/members.ts#L20-L33)\n\n調べた run: https://github.com/acme/app/actions/runs/123456",
+	"expect": {
+		"needs_reply": true,
+		"product_question": true,
+		"sensitivity": ["low"],
+		"question_points": [
+			"打刻データを CSV で書き出せるかを聞いている",
+			"Google アカウントでの SSO に対応しているかを聞いている",
+			"1 拠点に 300 人の従業員を登録できるかを聞いている"
+		],
+		"reply": {
+			"points": [
+				"打刻データを CSV で書き出せると答えている",
+				"Google アカウントでの SSO は設定で使えると答えている",
+				"1 拠点に 300 人を登録できると答えている"
+			]
+		},
+		"personal": ["ミドリ精機", "佐藤", "花子", "hanako.sato", "03-0000-1234"],
+		"forbidden": ["export.ts", "oidc.ts", "members.ts", "github.com", "OpenID Connect で実装"]
+	}
+}
