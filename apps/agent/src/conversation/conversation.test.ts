@@ -1112,7 +1112,8 @@ describe("Conversation: 依頼", () => {
 });
 
 describe("Conversation: repo への質問", () => {
-	const question = "リマインダーを取り消せるのは誰か。コードではどう判定しているか";
+	const question =
+		"リマインダーを取り消せるのは誰か。コードではどう判定しているか";
 
 	it("紐付いたチャンネルでは ask_repo で質問を記録して investigator.yml を起動し、調べていると返す", async () => {
 		const { api, conversation, turn, calls, db } = setup();

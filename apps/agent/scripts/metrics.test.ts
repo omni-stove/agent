@@ -296,10 +296,7 @@ describe("aggregateMetrics", () => {
 	it("sums the investigator's runs in the period apart from the requests and the proposer", async () => {
 		await seedThread();
 		await proposerRun(400, 0.2);
-		const investigatorRun = async (
-			minutes: number,
-			costUsd: number | null,
-		) => {
+		const investigatorRun = async (minutes: number, costUsd: number | null) => {
 			at(minutes);
 			await usageLedger.record({
 				model: "claude-sonnet-5-5",
@@ -338,7 +335,9 @@ describe("aggregateMetrics", () => {
 				requests,
 				summary,
 			}),
-		).toContain("依頼に紐づかない repo への質問（investigator）: 2 件、$0.2500+");
+		).toContain(
+			"依頼に紐づかない repo への質問（investigator）: 2 件、$0.2500+",
+		);
 	});
 });
 

@@ -17,11 +17,11 @@ import type { GoogleGmailDrafts } from "../google/gmail-drafts";
 import type { GoogleTasksClient } from "../google/tasks";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ImageTemplateStore } from "../images/templates";
+import type { ThreadImage } from "../images/thread-images";
 import {
 	type InvestigationStore,
 	investigationStoreFor,
 } from "../investigations/store";
-import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
 import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
