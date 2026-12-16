@@ -61,7 +61,7 @@ export async function acknowledge<T extends { id: string }>(
 	posts: readonly T[],
 ): Promise<T[]> {
 	const reacted = await Promise.all(
-		posts.map(async (post) => {
+		posts.map(async (post): Promise<T | null> => {
 			try {
 				await thread.adapter.addReaction(thread.id, post.id, MENTION_REACTION);
 				return post;
@@ -71,7 +71,7 @@ export async function acknowledge<T extends { id: string }>(
 			}
 		}),
 	);
-	return reacted.filter((post): post is T => post !== null);
+	return reacted.filter((post) => post !== null) as T[];
 }
 
 /**
