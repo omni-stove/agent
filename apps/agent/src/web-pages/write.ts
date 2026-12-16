@@ -236,10 +236,14 @@ export function externalLoadIn(html: string): string | null {
 				// Script code legitimately contains `<` before a letter (`i<rows.length`, `'<tr>'`); only in
 				// <svg> or <math> is a script's content parsed as markup. Where those elements close cannot be
 				// told by a scan (comments, attribute values and nesting fool it), so any page that has one
-				// checks every script.
-				const checked =
-					element.toLowerCase() !== "script" || /<(?:svg|math)\b/i.test(whole);
-				const nested = checked ? /<[a-zA-Z][^>]*>?/.exec(body) : null;
+				// checks every script. Only a start-tag shape (`<name` then whitespace, `/` or `>`) counts, so
+				// `<Math.min(` and `i<rows.length` are not taken for tags.
+				const isScript = element.toLowerCase() === "script";
+				const checked = !isScript || /<(?:svg|math)[\s/>]/i.test(whole);
+				const tagShape = isScript
+					? /<[a-zA-Z][\w:-]*(?:[\s/>]|$)/
+					: /<[a-zA-Z][^>]*>?/;
+				const nested = checked ? tagShape.exec(body) : null;
 				if (nested !== null) {
 					tagsInText.push(nested[0].slice(0, 80));
 				}
