@@ -236,13 +236,14 @@ describe("calendarTool: 出していない操作", () => {
 	it("知らない操作や operation の無い入力も、英語のスレッドでは英語で断る", async () => {
 		const tool = calendarTool(depsWith(["agenda", "changes", "meetings"]));
 		await expect(
-			tool.run({ operation: "move" } as unknown as CalendarInput, context("en")),
+			tool.run(
+				{ operation: "move" } as unknown as CalendarInput,
+				context("en"),
+			),
 		).rejects.toThrow(
 			'Give the operation as one of list, create, update, delete, respond, find_slots: "move"',
 		);
-		await expect(
-			tool.run({} as CalendarInput, context("en")),
-		).rejects.toThrow(
+		await expect(tool.run({} as CalendarInput, context("en"))).rejects.toThrow(
 			"Give the operation as one of list, create, update, delete, respond, find_slots: undefined",
 		);
 	});
