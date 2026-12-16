@@ -663,6 +663,11 @@ function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
 		}
 		current = next;
 	}
+	// The cut above can leave a quote without its closing tag; everything after its opening is quoted text.
+	const unclosed = current.search(/<blockquote\b/i);
+	if (unclosed >= 0) {
+		current = current.slice(0, unclosed);
+	}
 	current = current.replace(
 		/<div\b[^>]*\bclass="[^"]*\bgmail_attr\b[^"]*"[^>]*>[\s\S]*?<\/div\s*>/gi,
 		"",
