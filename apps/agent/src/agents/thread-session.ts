@@ -85,7 +85,6 @@ import type {
 } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { FreeeSessionError, freeeCredentialsFor } from "../freee/credentials";
-import { googleConfig } from "../google/keys";
 import { freeeWords } from "../freee/messages";
 import { gitHubClientFor } from "../github/client";
 import { googleCalendarFor } from "../google/calendar";
@@ -99,6 +98,7 @@ import {
 	type GoogleGmailDrafts,
 	googleGmailDraftsFor,
 } from "../google/gmail-drafts";
+import { googleConfig } from "../google/keys";
 import { type GoogleTasksClient, googleTasksFor } from "../google/tasks";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
