@@ -215,7 +215,9 @@ export function externalLoadIn(html: string): string | null {
 		styles.push(decodeCharacterReferences(css));
 	}
 	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
-	for (const [tag, name = "", attributes = ""] of html.matchAll(
+	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
+	const uncommented = html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, "");
+	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
 		/<([a-zA-Z][\w:-]*)((?:[^>=]|=(?:\s*(?:"[^"]*"|'[^']*'))?)*)>/g,
 	)) {
 		const element = name.toLowerCase();
