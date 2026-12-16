@@ -1,3 +1,4 @@
+import { FEATURE_DOCS } from "../../../dist/feature-docs";
 import type { ChatChannel } from "../../channels/resolver";
 import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
 import { toolSettingsView } from "../../settings/change";
@@ -5,20 +6,40 @@ import { settingsWords } from "../../settings/messages";
 import type { SettingsStore } from "../../settings/store";
 import type { ConversationTool, RepoName, ThreadPost } from "../../types";
 import type { ConversationToolName } from "../conversation";
+import { ToolError } from "../errors";
 import type { UserAccess } from "../prompt";
 import { helpWords } from "./show-help-messages";
 
 /** The line, in Japanese, the model posts before the help. */
 export const HELP_LEAD = helpWords(DEFAULT_LOCALE).lead;
 
-/**
- * What `show_help` returns: the model sees `reply`, the line it posts; `posts` holds the help itself, posted to the
- * thread after that line.
- */
-export interface ShowHelpOutput {
+/** The input of `show_help`, as the model sends it. */
+export interface ShowHelpInput {
+	/** The tool behind the feature asked about; left out for the list of what the agent can do. */
+	feature?: string;
+}
+
+/** What `show_help` returns for the list: the model posts `reply`; `posts` holds the help, posted after that line. */
+export interface HelpListOutput {
 	reply: string;
 	posts: [ThreadPost];
 }
+
+/** What `show_help` returns for a feature: what the model answers from, in its own words. */
+export interface FeatureHelpOutput {
+	feature: HelpLineTool;
+	/** `false` when the feature is turned off in the channel or not set up in this deployment. */
+	available_here: boolean;
+	/** `true` when only a user with a GitHub link can use it. */
+	needs_github_link: boolean;
+	/** The docs in the code of the tools on the feature's line ({@link featureDocumentation}). */
+	documentation: string;
+	/** How to answer from `documentation`. */
+	instructions: string;
+}
+
+/** What `show_help` returns. */
+export type ShowHelpOutput = HelpListOutput | FeatureHelpOutput;
 
 /** The groups the help lists its lines under, in this order. */
 const SECTIONS = ["dev", "documents", "errands", "settings"] as const;
@@ -191,6 +212,44 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 	return lines.join("\n");
 }
 
+/** The tools a question can be about, in the order the help lists them. */
+export const HELP_FEATURES: readonly HelpLineTool[] = (
+	Object.keys(HELP_ENTRIES) as ConversationToolName[]
+).filter(hasOwnLine);
+
+const ANSWER_INSTRUCTIONS = [
+	"Answer only what the user asked, from documentation, in words for someone who does not read code: no names of",
+	"functions, files, types or tools. Say so when documentation does not tell; do not guess.",
+].join(" ");
+
+/** The tools on the help's line of `feature`, itself first. */
+function toolsOnLine(feature: HelpLineTool): ConversationToolName[] {
+	return (Object.keys(HELP_ENTRIES) as ConversationToolName[]).filter(
+		(name) => {
+			const entry: HelpEntry = HELP_ENTRIES[name];
+			return (
+				name === feature ||
+				(entry !== null &&
+					"sameLineAs" in entry &&
+					entry.sameLineAs === feature)
+			);
+		},
+	);
+}
+
+/**
+ * Returns what the code's JSDoc says about `feature`: the docs, taken out of the sources when the Worker was bundled
+ * (scripts/feature-docs.ts), of every file about a tool on its line of the help. Each file's docs follow its path.
+ */
+export function featureDocumentation(feature: HelpLineTool): string {
+	const files = new Set(
+		toolsOnLine(feature).flatMap((name) => FEATURE_DOCS.tools[name] ?? []),
+	);
+	return [...files]
+		.map((file) => `## ${file}\n\n${FEATURE_DOCS.files[file]}`)
+		.join("\n\n");
+}
+
 /**
  * Builds the conversation tool `show_help`, which answers 「何ができる？」 or 「help」 with {@link helpText} in the
  * thread's language, followed by the tool groups turned off as seen from the turn's channel and the access settings
@@ -200,27 +259,58 @@ export function helpText(scope: HelpScope, locale: Locale): string {
  * The help goes out as a post of its own rather than through the model: asked to copy a long `reply`, the model
  * at times answered only that the help was posted above.
  *
+ * Given a `feature`, it posts nothing and gives the model what the code says about it ({@link featureDocumentation}),
+ * to answer how the feature works, its limits and who may use it.
+ *
  * Offer it to everyone, registered or not, in the turn's `ToolRegistry`: it only reads what the turn already
  * knows, and an unregistered user is told in it what registering would open.
  */
 export function showHelpTool(
 	scope: HelpScope,
 	settings: { store: SettingsStore; channel: ChatChannel },
-): ConversationTool<Record<string, never>, ShowHelpOutput> {
+): ConversationTool<ShowHelpInput, ShowHelpOutput> {
 	return {
 		name: "show_help",
 		description: [
-			"Post the help that lists what you can do in this chat, which groups of tools are turned off here and who",
-			"may use you.",
+			"Without feature, post the help that lists what you can do in this chat, which groups of tools are turned off",
+			"here and who may use you. With feature, read what your own code says about one feature, to answer how it",
+			"works, its limits, what it needs and who may use it.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
 			type: "object",
-			properties: {},
+			properties: {
+				feature: {
+					type: "string",
+					enum: [...HELP_FEATURES],
+					description:
+						"The tool behind the feature the user asks about. Leave out for the list.",
+				},
+			},
 			required: [],
 			additionalProperties: false,
 		},
-		async run(_input, context) {
+		async run(input, context) {
+			if (input.feature !== undefined) {
+				const feature = HELP_FEATURES.find((name) => name === input.feature);
+				if (feature === undefined) {
+					throw new ToolError(
+						`feature must be one of ${HELP_FEATURES.join(", ")}`,
+					);
+				}
+				const shown = toolsOnLine(feature).filter(
+					(name) => !scope.hidden.has(name),
+				);
+				return {
+					feature,
+					available_here: shown.length > 0,
+					needs_github_link:
+						shown.length > 0 &&
+						shown.every((name) => scope.needsGitHub.has(name)),
+					documentation: featureDocumentation(feature),
+					instructions: ANSWER_INSTRUCTIONS,
+				};
+			}
 			const [view, access] = await Promise.all([
 				toolSettingsView(settings.store, settings.channel),
 				context.user.platform === "teams" ? null : settings.store.access(),

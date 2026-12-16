@@ -87,7 +87,7 @@ run = [
 
 [eval-conversation]
 description = "Score the conversation's tool calls on the fixed cases with the real Anthropic API (needs ANTHROPIC_API_KEY; pass options as ARGS)"
-run = "node apps/agent/evals/conversation/run.ts"
+run = ["pnpm --filter @agent/agent feature-docs", "node apps/agent/evals/conversation/run.ts"]
 
 [eval-case-conversation]
 description = "Write an empty case for the conversation eval: make eval-case-conversation <name> [aspect]"
@@ -95,7 +95,7 @@ run = "node apps/agent/evals/conversation/new-case.ts"
 
 [eval-documents]
 description = "Score whether the documents the conversation writes keep to the posts, with the real Anthropic API and an LLM judge (needs ANTHROPIC_API_KEY; pass options as ARGS)"
-run = "node apps/agent/evals/documents/run.ts"
+run = ["pnpm --filter @agent/agent feature-docs", "node apps/agent/evals/documents/run.ts"]
 
 [metrics]
 description = "Summarize each request's cost and how often it needed the user from D1 (pass --remote, --since, --until, --days, --json as ARGS)"

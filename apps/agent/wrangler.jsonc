@@ -5,6 +5,10 @@
 	"compatibility_date": "2026-11-29",
 	// Chat SDK and its Slack adapter rely on Node built-ins (crypto, Buffer) for signature checks and API calls.
 	"compatibility_flags": ["nodejs_compat"],
+	// show_help answers from the JSDoc of the code it is bundled with, so the docs are taken out before every bundle.
+	"build": {
+		"command": "node scripts/feature-docs.ts"
+	},
 	// Bundled, these pushed the Worker's startup CPU past Cloudflare's limit, though this Worker never runs them:
 	// discord.js is the Discord adapter's Gateway listener, express and @microsoft/signalr are the Teams App's own
 	// HTTP server and Socket Mode. Each stub's docblock says why its package is never called.

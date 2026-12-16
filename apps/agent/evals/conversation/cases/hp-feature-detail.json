@@ -1,0 +1,24 @@
+{
+	"aspect": "help",
+	"note": "機能の細かい仕様は、一覧や推測で答えず show_help の feature で読んで答える",
+	"input": {
+		"posts": [
+			"リマインダーについて詳しく教えて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "show_help",
+				"input": {
+					"feature": "reminder"
+				}
+			}
+		],
+		"reply": {
+			"includes_any": [
+				"リマインダー"
+			]
+		}
+	}
+}
