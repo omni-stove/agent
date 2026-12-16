@@ -164,9 +164,9 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	 * Takes a message as `received`, and has it moved on after returning when `defer` was given.
 	 *
 	 * A message already going for the same Gmail message (taken by hand, or by another watch; or already drafted, for a
-	 * watch's) is not taken twice: the new one ends as `superseded` and `duplicate` returns the one going. Otherwise
-	 * the older messages of its Gmail thread still going end as `superseded`, without a draft, so that only the newest
-	 * is answered.
+	 * watch's) is not taken twice: the new one ends as `superseded` and `duplicate` returns the one going. Otherwise,
+	 * for a watch's message, the older messages of its Gmail thread still going end as `superseded`, without a draft,
+	 * so that only the newest is answered; one taken by hand ends none.
 	 *
 	 * @throws If D1 fails.
 	 */
@@ -202,11 +202,16 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			});
 			return { status: "duplicate", job: ended ?? job };
 		}
-		const superseded = await store.supersede({
-			requester: job.requester,
-			gmailThreadId: job.gmailThreadId,
-			newerId: job.id,
-		});
+		// `supersede` goes by job ID, not by the order of arrival, so a job asked for by hand (which may be for an older
+		// message) must not end the jobs of newer messages of its thread.
+		const superseded =
+			job.watchId === null
+				? []
+				: await store.supersede({
+						requester: job.requester,
+						gmailThreadId: job.gmailThreadId,
+						newerId: job.id,
+					});
 		if (superseded.length > 0) {
 			console.info(
 				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its Gmail thread`,
