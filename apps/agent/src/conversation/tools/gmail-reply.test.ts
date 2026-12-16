@@ -6,11 +6,25 @@ import {
 	type GmailReplyDraft,
 	type GoogleGmailDrafts,
 } from "../../google/gmail-drafts";
-import type { ChatUser, ToolContext } from "../../types";
+import type { ChatChannel } from "../../channels/resolver";
+import type {
+	MailJob,
+	MailReplyStartOutcome,
+	NewMailJob,
+} from "../../mail-replies/types";
+import type {
+	ChatUser,
+	RegisteredUser,
+	RepoName,
+	ToolContext,
+	UserRegistry,
+} from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
 import {
+	type AnswerGmailMessageOutput,
 	type DraftGmailReplyOutput,
 	type FindGmailMessagesOutput,
+	type GmailAnswerDeps,
 	type GmailInput,
 	gmailTool,
 	MAX_REPLY_LENGTH,
@@ -332,5 +346,202 @@ describe("gmail: draft_reply", () => {
 		await expect(
 			tool.run({ message_id: "m2", body: "x" }, context()),
 		).rejects.toBe(failure);
+	});
+});
+
+describe("gmail: answer", () => {
+	const REPO = "acme/app" as RepoName;
+	const CHANNEL: ChatChannel = { platform: "slack", channelId: "C1" };
+	const registered = {
+		...alice,
+		githubLogin: "alice-gh",
+		registeredBy: alice,
+	} as RegisteredUser;
+
+	const started = async (
+		input: NewMailJob,
+	): Promise<MailReplyStartOutcome> => ({
+		status: "started",
+		job: { ...input, id: 1, status: "received" } as unknown as MailJob,
+	});
+
+	/** `gmail` with `answer`, over fakes that start everything and know Alice alone as registered. */
+	function answering(given: Partial<GmailAnswerDeps> = {}) {
+		const deps = {
+			starter: { start: vi.fn(started) },
+			jobs: { openJobFor: vi.fn(async (): Promise<MailJob | null> => null) },
+			users: {
+				find: vi.fn(async (user: ChatUser) =>
+					user.userId === alice.userId ? registered : null,
+				),
+			} as unknown as UserRegistry,
+			gmail: { threadToAnswer: vi.fn(async () => "t2") },
+			repo: REPO,
+			channel: CHANNEL,
+			...given,
+		};
+		const tool = gmailTool({
+			gmail: { search: unused, draftReply: unused },
+			answer: deps,
+		});
+		return {
+			deps,
+			tool,
+			run: async (
+				input: Omit<GmailInput, "operation">,
+				at: ToolContext = context(),
+			) =>
+				(await tool.run(
+					{ operation: "answer", ...input },
+					at,
+				)) as AnswerGmailMessageOutput,
+		};
+	}
+
+	it("始める口を渡さないときの schema と説明は、answer を足す前と同じ", () => {
+		const tool = gmail({});
+		expect(tool.inputSchema).toEqual({
+			type: "object",
+			properties: {
+				operation: {
+					type: "string",
+					enum: ["find", "draft_reply"],
+					description:
+						"find: search the emails; draft_reply: save a reply to one as a draft.",
+				},
+				query: {
+					type: "string",
+					description:
+						'For find: as typed in Gmail\'s search box, e.g. `from:tanaka@example.com subject:見積 newer_than:7d` or `"invoice 2026-12"`.',
+				},
+				message_id: {
+					type: "string",
+					description:
+						"For draft_reply: the `id` of the email that find returned.",
+				},
+				body: {
+					type: "string",
+					description:
+						"For draft_reply: the reply's plain text, with greeting and sign-off, without quoting the original.",
+				},
+			},
+			required: ["operation"],
+			additionalProperties: false,
+		});
+		expect(tool.description).toBe(
+			[
+				"Search the user's Gmail and save replies as drafts. Nothing is sent.",
+				"find takes a Gmail search query and reads up to 10 matching emails, newest first.",
+				"draft_reply saves a reply to one email as a Gmail draft in its thread, addressed to its sender; its `message_id` is the `id` that find returned.",
+				"The thread may be public: post only `reply` there (the subjects, or the draft's subject and link), and never quote a sender, a body or the reply's text.",
+			].join(" "),
+		);
+	});
+
+	it("始める口を渡さないと、answer を知らない operation として断る", async () => {
+		await expect(
+			gmail({}).run({ operation: "answer", message_id: "m2" }, context()),
+		).rejects.toThrow(
+			'operation は find・draft_reply のどちらかで指定してください: "answer"',
+		);
+	});
+
+	it("始める口を渡すと、schema に answer が出る", () => {
+		const { tool } = answering();
+		const properties = tool.inputSchema.properties as Record<
+			string,
+			{ enum?: string[] }
+		>;
+		expect(properties.operation?.enum).toEqual([
+			"find",
+			"draft_reply",
+			"answer",
+		]);
+	});
+
+	it("find が返したメールについて、頼んだ人・チャンネル・repo で流れを始め、調べていることを返す", async () => {
+		const { deps, run } = answering();
+
+		const output = await run({ message_id: " m2 " });
+
+		expect(deps.gmail.threadToAnswer).toHaveBeenCalledWith(alice, "m2");
+		expect(deps.starter.start).toHaveBeenCalledWith({
+			watchId: null,
+			requester: { ...alice, githubLogin: "alice-gh" },
+			gmailMessageId: "m2",
+			gmailThreadId: "t2",
+			repo: REPO,
+			channel: CHANNEL,
+			locale: "ja",
+		});
+		expect(output).toEqual({
+			status: "started",
+			reply: expect.stringContaining("acme/app のコードを調べ"),
+		});
+	});
+
+	it("同じメールが進んでいる間は 2 つ目を始めず、進んでいることを返す", async () => {
+		const { deps, run } = answering({
+			jobs: {
+				openJobFor: vi.fn(
+					async () => ({ id: 1, status: "investigating" }) as MailJob,
+				),
+			},
+		});
+
+		const output = await run({ message_id: "m2" });
+
+		expect(output).toEqual({
+			status: "in_progress",
+			reply: "このメールへの返信はもう進めています。終わるまでお待ちください",
+		});
+		expect(deps.jobs.openJobFor).toHaveBeenCalledWith({
+			requester: { ...alice, githubLogin: "alice-gh" },
+			gmailMessageId: "m2",
+		});
+		expect(deps.starter.start).not.toHaveBeenCalled();
+		expect(deps.gmail.threadToAnswer).not.toHaveBeenCalled();
+	});
+
+	it("GitHub と連携していない人は理由を返して断り、Gmail も流れも使わない", async () => {
+		const { deps, run } = answering();
+
+		const asBob = {
+			...context(),
+			user: { platform: "slack", userId: "U0BOB" },
+		} as ToolContext;
+
+		const error = await run({ message_id: "m2" }, asBob).catch((e) => e);
+
+		expect(toolErrorMessage(error, "ja")).toMatchObject({
+			message: expect.stringContaining("GitHub との連携が要ります"),
+			final: true,
+		});
+		expect(deps.gmail.threadToAnswer).not.toHaveBeenCalled();
+		expect(deps.starter.start).not.toHaveBeenCalled();
+	});
+
+	it("下書きを作れない Google 連携は、連携し直しを求めて断る", async () => {
+		const { deps, run } = answering({
+			gmail: {
+				threadToAnswer: vi.fn(async (): Promise<string> => {
+					throw new GmailDraftsError("composeScopeMissing", "no compose");
+				}),
+			},
+		});
+
+		await expect(run({ message_id: "m2" })).rejects.toThrow(
+			"Gmail に下書きを作る権限がありません",
+		);
+		expect(deps.starter.start).not.toHaveBeenCalled();
+	});
+
+	it("message_id が無ければ、探し直すよう返す", async () => {
+		const { deps, run } = answering();
+
+		await expect(run({})).rejects.toThrow(
+			"返信するメールが見つかりませんでした",
+		);
+		expect(deps.starter.start).not.toHaveBeenCalled();
 	});
 });

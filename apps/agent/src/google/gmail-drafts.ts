@@ -257,6 +257,64 @@ export class GoogleGmailDrafts {
 	}
 
 	/**
+	 * Returns the Gmail thread id of the message `messageId`, for answering it: the link has to be able to read mail
+	 * and save drafts, as the reply is read from the thread and saved as a draft of it later.
+	 *
+	 * @throws {GmailDraftsError} `notLinked`, `readScopeMissing`, `composeScopeMissing` (checked before Google is
+	 *   called), `messageNotFound`, or a failure of the Gmail API.
+	 * @throws {ReferenceReadError} When the link's access token cannot be had.
+	 */
+	async threadToAnswer(user: ChatUser, messageId: string): Promise<string> {
+		const link = await this.#links.find(user);
+		if (link === null) {
+			throw new GmailDraftsError("notLinked", "no Google link");
+		}
+		if (!grantsMailRead(link.scopes)) {
+			throw new GmailDraftsError(
+				"readScopeMissing",
+				"the Google link cannot read mail",
+			);
+		}
+		if (!grantsMailCompose(link.scopes)) {
+			throw new GmailDraftsError(
+				"composeScopeMissing",
+				"the Google link cannot save drafts",
+			);
+		}
+		if (!MESSAGE_ID.test(messageId)) {
+			throw new GmailDraftsError(
+				"messageNotFound",
+				`not a Gmail message id: ${JSON.stringify(messageId)}`,
+			);
+		}
+		const token = await this.#token(user);
+		const url = new URL(`${GMAIL_MESSAGES_URL}/${encodeURIComponent(messageId)}`);
+		url.searchParams.set("format", "minimal");
+		const message = await this.#json<MessageResponse>(
+			url,
+			token,
+			"messages.get",
+			{ method: "GET" },
+			"readScopeMissing",
+			true,
+		);
+		if (message === null) {
+			throw new GmailDraftsError(
+				"messageNotFound",
+				`Gmail has no message ${messageId}`,
+			);
+		}
+		const threadId = message.threadId;
+		if (typeof threadId !== "string" || threadId === "") {
+			throw new GmailDraftsError(
+				"failed",
+				"Gmail API messages.get answered without the thread's id",
+			);
+		}
+		return threadId;
+	}
+
+	/**
 	 * Saves `body` (plain text) as a draft of a reply to the message `messageId`, in its thread: addressed to its
 	 * `Reply-To`, else its `From` (its `To` when the user sent it themself), with `Re: ` and its subject, and with
 	 * `In-Reply-To` and `References` that point at it. The draft is not sent.
