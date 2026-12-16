@@ -38,6 +38,12 @@ describe("schemaErrors", () => {
 		]);
 	});
 
+	it("minimum より小さい数を拒む", () => {
+		const line = { type: "integer", minimum: 1 };
+		expect(schemaErrors(line, 1)).toEqual([]);
+		expect(schemaErrors(line, 0)).toEqual(["/: must be at least 1"]);
+	});
+
 	it("対応していない keyword を使う schema は検証せずに投げる", () => {
 		expect(() => schemaErrors({ maxLength: 3 }, "abcd")).toThrow(/maxLength/);
 		expect(() => schemaErrors({ $ref: "other.json" }, 1)).toThrow(/other/);

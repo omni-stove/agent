@@ -40,7 +40,7 @@ const at = (minutes: number) => {
 
 async function usage(
 	minutes: number,
-	source: Exclude<UsageSource, "proposer" | "release-demo">,
+	source: Exclude<UsageSource, "proposer" | "release-demo" | "investigator">,
 	where: {
 		threadId?: string | null;
 		repo?: string | null;

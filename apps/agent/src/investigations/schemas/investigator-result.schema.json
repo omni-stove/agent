@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/investigator-result.schema.json",
+  "title": "InvestigatorResult",
+  "description": "investigator がリポジトリを読んで返す、1つの質問への答え。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "answer",
+    "sources",
+    "findings"
+  ],
+  "properties": {
+    "answer": {
+      "type": "string",
+      "description": "質問への答えの Markdown。コードから分からないことは、分からないと書く。"
+    },
+    "sources": {
+      "type": "array",
+      "description": "answer の根拠。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "start_line",
+          "end_line"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "repo からの相対パス。"
+          },
+          "start_line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "根拠の最初の行 (1 始まり)。"
+          },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "根拠の最後の行 (この行を含む)。"
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "質問が要件に対応できるかを聞いているときの、要件ごとの判定。それ以外の質問では空。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requirement",
+          "verdict",
+          "reason",
+          "sources"
+        ],
+        "properties": {
+          "requirement": {
+            "type": "string",
+            "description": "判定した要件。"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "configurable",
+              "needs_development",
+              "unsupported"
+            ],
+            "description": "supported: 今のまま対応している。configurable: 設定で対応できる。needs_development: 開発が要る。unsupported: 対応できない。"
+          },
+          "reason": {
+            "type": "string",
+            "description": "判定の理由。"
+          },
+          "sources": {
+            "type": "array",
+            "description": "判定の根拠。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "path",
+                "start_line",
+                "end_line"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "repo からの相対パス。"
+                },
+                "start_line": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "根拠の最初の行 (1 始まり)。"
+                },
+                "end_line": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "根拠の最後の行 (この行を含む)。"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

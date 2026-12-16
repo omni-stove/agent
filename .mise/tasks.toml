@@ -50,6 +50,13 @@ run = "pnpm --filter @agent/errand run deploy"
 description = "Generate the errand Worker's CloudflareBindings type from its wrangler.jsonc"
 run = "pnpm --filter @agent/errand cf-typegen"
 
+[investigations-types]
+description = "Generate the investigator types from the schemas copied from omni-stove/.github"
+run = [
+  "pnpm --filter @agent/agent investigations-types",
+  "pnpm exec biome format --write apps/agent/src/investigations/types.ts",
+]
+
 [planner-types]
 description = "Generate the planner types from the schemas copied from omni-stove/.github"
 run = [

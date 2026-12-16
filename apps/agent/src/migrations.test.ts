@@ -862,6 +862,86 @@ it("llm_usage を release-demo のために作り直しても行と ID は残り
 	).toThrow(/CHECK/);
 });
 
+it("llm_usage を investigator のために作り直しても行と ID は残り、investigator の行はスレッドを持てて Issue は持たない", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0026")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO llm_usage (id, source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, recorded_at, run_attempt) VALUES
+		(7, 'release-demo', NULL, 'acme/app', NULL, 'claude-sonnet-5-5', 1, 2, 3, 4, 0.5, '800', 10, NULL);`,
+	);
+	for (const file of files.filter((file) => file >= "0026")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(old.prepare("SELECT id, source, run_id FROM llm_usage").all()).toEqual(
+		[{ id: 7, source: "release-demo", run_id: "800" }],
+	);
+	old.exec(
+		"INSERT INTO llm_usage (source, thread_id, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('investigator', 'slack:C1:1.0', 'acme/app', 'm', 0, 0, 0, 0, '9001', 12)",
+	);
+	old.exec(
+		"INSERT INTO llm_usage (source, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('investigator', 'acme/app', 'm', 0, 0, 0, 0, '9002', 12)",
+	);
+	expect(() =>
+		old.exec(
+			"INSERT INTO llm_usage (source, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('investigator', 'acme/app', 3, 'm', 0, 0, 0, 0, '9003', 12)",
+		),
+	).toThrow(/CHECK/);
+});
+
+describe("investigations", () => {
+	const ID = "0123456789abcdef0123456789abcdef";
+
+	function insert(
+		values: {
+			id?: string;
+			repo?: string;
+			locale?: string;
+			status?: string;
+			runUrl?: string | null;
+			settledAt?: number | null;
+		} = {},
+	) {
+		return run(
+			`INSERT INTO investigations (id, repo, platform, channel_id, thread_id, locale, requested_by, question, status, run_url, dispatched_at, settled_at)
+			VALUES (?, ?, 'slack', 'C1', 'slack:C1:1.0', ?, 'alice-gh', '注文を CSV で書き出せるか', ?, ?, 0, ?)`,
+			values.id ?? ID,
+			values.repo ?? "acme/app",
+			values.locale ?? "ja",
+			values.status ?? "dispatched",
+			values.runUrl ?? null,
+			values.settledAt ?? null,
+		);
+	}
+
+	it("dispatch した質問と、結果で決まった質問を持てる", () => {
+		insert();
+		insert({
+			id: "f".repeat(32),
+			status: "answered",
+			runUrl: "https://github.com/acme/app/actions/runs/1",
+			settledAt: 5,
+		});
+		insert({ id: "e".repeat(32), status: "timed_out", settledAt: 5 });
+		const rows = all("SELECT id FROM investigations WHERE repo = 'ACME/APP'");
+		expect(rows).toHaveLength(3);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["32 桁の 16 進でない id", { id: "../x" }],
+		["owner/name でない repo", { repo: "acme" }],
+		["知らない言語", { locale: "fr" }],
+		["知らない状態", { status: "asked" }],
+		["決まった時刻の無い answered", { status: "answered", runUrl: "u" }],
+		["決まった時刻のある dispatched", { settledAt: 5 }],
+		["timed_out の run", { status: "timed_out", settledAt: 5, runUrl: "u" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
 describe("request_events", () => {
 	function insert(values: {
 		repo?: string;

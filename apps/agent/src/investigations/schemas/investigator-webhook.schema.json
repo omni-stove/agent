@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/investigator-webhook.schema.json",
+  "title": "InvestigatorWebhook",
+  "description": "investigator.yml が agent の webhook に POST する本文。X-Investigator-Signature ヘッダーに、本文の HMAC-SHA256 (鍵は AGENT_WEBHOOK_SECRET) を sha256=<hex> の形で付ける。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "investigation_id",
+    "repo",
+    "commit",
+    "run_id",
+    "run_url",
+    "status",
+    "result",
+    "error",
+    "usage"
+  ],
+  "properties": {
+    "investigation_id": {
+      "type": "string",
+      "description": "dispatch の inputs の investigation-id をそのまま返したもの。"
+    },
+    "repo": {
+      "type": "string",
+      "description": "owner/name"
+    },
+    "commit": {
+      "type": "string",
+      "description": "エージェントが読んだ checkout の commit SHA。sources のリンクはこれで固定する。"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "run_url": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "answered",
+        "failed"
+      ]
+    },
+    "result": {
+      "description": "status が answered のときの答え。failed なら null。",
+      "anyOf": [
+        {
+          "$ref": "investigator-result.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "type": "string",
+      "description": "status が failed のときの理由。answered なら空文字。"
+    },
+    "usage": {
+      "description": "investigator のエージェントの usage。取れなければ null。",
+      "anyOf": [
+        {
+          "$ref": "agent-usage.schema.json"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

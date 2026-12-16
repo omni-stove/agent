@@ -12,6 +12,7 @@
 			"!apps/agent/worker-configuration.d.ts",
 			"!apps/errand/worker-configuration.d.ts",
 			"!apps/errand/src/sites/fixtures",
+			"!apps/agent/src/investigations/schemas",
 			"!apps/agent/src/planner/schemas",
 			"!apps/agent/src/proposals/schemas",
 			"!apps/agent/src/results/schemas"
