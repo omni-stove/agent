@@ -178,13 +178,7 @@ describe("show_help", () => {
 		expect(text).toContain("議事録のドキュメント");
 		expect(text).toContain("TODO を担当ごとに知らせる");
 		expect(text).toContain("返信を下書きに保存する");
-		const noMail = helpText(
-			{
-				...full,
-				hidden: new Set(["find_gmail_messages", "draft_gmail_reply"]),
-			},
-			"ja",
-		);
+		const noMail = helpText({ ...full, hidden: new Set(["gmail"]) }, "ja");
 		expect(noMail).not.toContain("返信を下書きに保存する");
 		const noAgenda = helpText(
 			{ ...full, hidden: new Set(["list_calendar_events"]) },

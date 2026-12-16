@@ -1,7 +1,7 @@
 import { dictionary } from "../../i18n/locale";
 
 /**
- * The words `list_tasks` and `change_task` show: the one-line results posted to the
+ * The words the conversation tool `task` shows: the one-line results posted to the
  * thread, the reasons a call is refused or failed (`ToolError`), and the title of a to-do that has none.
  *
  * @example
@@ -29,18 +29,18 @@ export const tasksWords = dictionary({
 		notesTooLong: (max: number) =>
 			`ToDo のメモが長すぎます。${max} 文字以内にしてください`,
 		idInvalid: (value: string) =>
-			`ToDo の id ${value} が正しくありません。list_tasks が返す id で指定してください`,
+			`ToDo の id ${value} が正しくありません。operation list が返す id で指定してください`,
 		nothingToChange:
 			"変更する項目（タイトル・メモ・期限・完了）を指定してください",
 		dueConflict: "期限の指定と期限を外す指定は同時にできません",
 		operationInvalid: (value: string) =>
-			`operation は add・update・delete のどれかで指定してください: ${value}`,
+			`operation は list・add・update・delete のどれかで指定してください: ${value}`,
 		listNotFound: (name: string, names: string[]) =>
 			names.length === 0
 				? `ToDo のリスト「${name}」が見つかりません`
 				: `ToDo のリスト「${name}」が見つかりません。あるのは${names.map((each) => `「${each}」`).join("")}です`,
 		notFound:
-			"その ToDo が見つかりません。消されたかもしれないので、list_tasks で一覧を取り直してください",
+			"その ToDo が見つかりません。消されたかもしれないので、operation list で一覧を取り直してください",
 		notLinked:
 			"Google の ToDo を使えません。ToDo を使うには、Google との連携をやり直して ToDo の許可を付けてから、もう一度頼んでください",
 		failed:
@@ -66,18 +66,18 @@ export const tasksWords = dictionary({
 		notesTooLong: (max) =>
 			`The to-do's notes are too long. Keep them within ${max} characters`,
 		idInvalid: (value) =>
-			`The to-do id ${value} is not valid. Give an id list_tasks returned`,
+			`The to-do id ${value} is not valid. Give an id operation list returned`,
 		nothingToChange:
 			"Say what to change: the title, the notes, the due date or whether it is done",
 		dueConflict: "A due date cannot be set and removed at once",
 		operationInvalid: (value) =>
-			`Give the operation as add, update or delete: ${value}`,
+			`Give the operation as list, add, update or delete: ${value}`,
 		listNotFound: (name, names) =>
 			names.length === 0
 				? `There is no to-do list "${name}"`
 				: `There is no to-do list "${name}". The lists are ${names.map((each) => `"${each}"`).join(", ")}`,
 		notFound:
-			"That to-do was not found. It may have been deleted; list the to-dos again with list_tasks",
+			"That to-do was not found. It may have been deleted; list the to-dos again with operation list",
 		notLinked:
 			"Can't use your Google to-dos. To use them, connect Google again with permission for Tasks, then ask again",
 		failed: "Couldn't use your Google to-dos. Please ask again in a moment",

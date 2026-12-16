@@ -355,13 +355,13 @@ export interface ThreadSessionDeps {
 	 */
 	calendarChangeEvents?: CalendarChangeEvents;
 	/**
-	 * Reads and writes the requester's Google Tasks for `list_tasks`, `change_task` and the to-dos of the morning
-	 * agendas; defaults to `googleTasksFor(env)`.
+	 * Reads and writes the requester's Google Tasks for `task` and the to-dos of the morning agendas; defaults to
+	 * `googleTasksFor(env)`.
 	 */
 	tasks?: GoogleTasksClient;
 	/**
-	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
-	 * `draft_gmail_reply`; defaults to `googleGmailDraftsFor(env)`.
+	 * Searches the requester's Gmail and saves reply drafts in it for `gmail`; defaults to
+	 * `googleGmailDraftsFor(env)`.
 	 */
 	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
 	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */

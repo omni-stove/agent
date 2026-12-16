@@ -54,7 +54,7 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * `list_calendar_events` and the morning agenda, and creates, changes, deletes and answers the events the user
  * confirms on a card (`change_calendar_event`); which calendars the user shows is read (`calendar.calendarlist.readonly`)
  * so that their shared calendars' events are read too, and their Google Tasks are read and written
- * (`list_tasks`, `change_task` and the to-dos of the morning agenda; `tasks`). A link made before a scope was added
+ * (`task` and the to-dos of the morning agenda; `tasks`). A link made before a scope was added
  * lacks it until the user links again.
  */
 export const GOOGLE_SCOPES = [

@@ -34,8 +34,8 @@ export const TOOL_GROUPS = {
 		"change_calendar_event",
 	],
 	reminders: ["reminder"],
-	tasks: ["list_tasks", "change_task"],
-	mail: ["find_gmail_messages", "draft_gmail_reply"],
+	tasks: ["task"],
+	mail: ["gmail"],
 	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
 	// which is how a channel opts out of them without a setting of its own.
 	proposals: ["proposal"],

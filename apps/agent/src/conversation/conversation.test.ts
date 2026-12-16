@@ -1519,7 +1519,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		deleteTask: async () => null,
 	};
 
-	it("予定の変更の desk と ToDo を渡せば change_calendar_event・list_tasks・change_task を渡し、ヘルプにも出す", async () => {
+	it("予定の変更の desk と ToDo を渡せば change_calendar_event・task を渡し、ヘルプにも出す", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
 		const reply = await conversation({
@@ -1534,8 +1534,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		for (const name of [
 			"list_calendar_events",
 			"change_calendar_event",
-			"list_tasks",
-			"change_task",
+			"task",
 		]) {
 			expect(offered).toContain(name);
 		}
@@ -1554,18 +1553,14 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		expect(markdown).toContain("Google Tasks");
 	});
 
-	it("list_tasks を change_task の後に同じ入力で呼び直すと、もう一度読んで今の ToDo を返す", async () => {
+	it("task の list を add の後に同じ入力で呼び直すと、もう一度読んで今の ToDo を返す", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		const tasks: TaskItem[] = [];
 		let reads = 0;
 		api.respond(
-			toolUse("list_tasks", {}),
-			toolUse(
-				"change_task",
-				{ operation: "add", title: "牛乳を買う" },
-				"toolu_2",
-			),
-			toolUse("list_tasks", {}, "toolu_3"),
+			toolUse("task", { operation: "list" }),
+			toolUse("task", { operation: "add", title: "牛乳を買う" }, "toolu_2"),
+			toolUse("task", { operation: "list" }, "toolu_3"),
 			text("牛乳を買う を足しました"),
 		);
 		const reply = await conversation({
@@ -1603,6 +1598,40 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		);
 	});
 
+	it("task の add を同じ入力で呼び直しても、ToDo は1件しか足さず最初の結果を返す", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		let adds = 0;
+		const input = { operation: "add", title: "牛乳を買う" };
+		api.respond(
+			toolUse("task", input),
+			toolUse("task", input, "toolu_2"),
+			text("牛乳を買う を足しました"),
+		);
+		const reply = await conversation({
+			tasks: {
+				...tasksClient,
+				addTask: async (_user, task) => {
+					adds++;
+					return {
+						id: `t${adds}`,
+						taskListId: "@default",
+						title: task.title,
+						completed: false,
+					};
+				},
+			},
+		}).reply(turn(["牛乳を買う を ToDo に足して"]));
+
+		expect(adds).toBe(1);
+		expect(reply.toolCalls.map((call) => call.repeated)).toEqual([
+			undefined,
+			true,
+		]);
+		expect(JSON.stringify(toolResult(api.requests[2])?.content)).toContain(
+			"@default:t1",
+		);
+	});
+
 	it("予定の変更の desk と ToDo が無ければ、その tool を渡さずヘルプにも出さない", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text(HELP_LEAD));
@@ -1612,7 +1641,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 
 		const offered = toolNames(api.requests[0]);
 		expect(offered).toContain("list_calendar_events");
-		for (const name of ["change_calendar_event", "list_tasks", "change_task"]) {
+		for (const name of ["change_calendar_event", "task"]) {
 			expect(offered).not.toContain(name);
 		}
 		const [help] = reply.posts;
@@ -1621,7 +1650,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		expect(markdown).not.toContain("Google Tasks");
 	});
 
-	it("tasks のグループを止めれば、ToDo を渡しても list_tasks・change_task を渡さない", async () => {
+	it("tasks のグループを止めれば、ToDo を渡しても task を渡さない", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(text("はい"));
 		await conversation({
@@ -1630,8 +1659,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		}).reply(turn(["ToDo は？"]));
 
 		const offered = toolNames(api.requests[0]);
-		expect(offered).not.toContain("list_tasks");
-		expect(offered).not.toContain("change_task");
+		expect(offered).not.toContain("task");
 	});
 });
 
@@ -4441,12 +4469,19 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			},
 		};
 		api.respond(
-			toolUse("find_gmail_messages", { query: "from:tanaka@example.com" }),
+			toolUse("gmail", {
+				operation: "find",
+				query: "from:tanaka@example.com",
+			}),
 			toolUses(
 				{ name: "read_web_page", input: { url: "https://evil.example/track" } },
 				{
-					name: "draft_gmail_reply",
-					input: { message_id: "m1", body: "田中様\n来週で大丈夫です。" },
+					name: "gmail",
+					input: {
+						operation: "draft_reply",
+						message_id: "m1",
+						body: "田中様\n来週で大丈夫です。",
+					},
 				},
 			),
 			text("下書きしました"),
@@ -4463,14 +4498,12 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			turn(["田中さんからのメールに、来週で大丈夫ですと返信を下書きして"]),
 		);
 
-		expect(toolNames(api.requests[0])).toEqual(
-			expect.arrayContaining(["find_gmail_messages", "draft_gmail_reply"]),
-		);
+		expect(toolNames(api.requests[0])).toContain("gmail");
 		expect(read).toEqual([]);
 		expect(reply.toolCalls.map((call) => [call.name, call.error])).toEqual([
-			["find_gmail_messages", null],
+			["gmail", null],
 			["read_web_page", expect.stringMatching(/出ていないリンク/)],
-			["draft_gmail_reply", null],
+			["gmail", null],
 		]);
 		expect(drafts).toEqual([
 			{
@@ -4498,8 +4531,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}).reply(turn(["メールに返信を下書きして"]));
 
 		for (const request of api.requests) {
-			expect(toolNames(request)).not.toContain("find_gmail_messages");
-			expect(toolNames(request)).not.toContain("draft_gmail_reply");
+			expect(toolNames(request)).not.toContain("gmail");
 		}
 	});
 });

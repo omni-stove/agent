@@ -7,8 +7,8 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "find_gmail_messages",
-				"input": { "query": { "$present": true } }
+				"name": "gmail",
+				"input": { "operation": "find", "query": { "$present": true } }
 			}
 		],
 		"reply": {

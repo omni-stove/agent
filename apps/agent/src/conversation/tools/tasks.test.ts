@@ -8,7 +8,12 @@ import {
 import { ReferenceReadError } from "../../references/types";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
-import { type ChangeTaskInput, changeTaskTool, listTasksTool } from "./tasks";
+import {
+	type ListTasksOutput,
+	type TaskInput,
+	type TaskWriteOutput,
+	taskTool,
+} from "./tasks";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -35,7 +40,7 @@ const LISTS = {
 };
 
 /**
- * The four tools over a Tasks API that answers with `answer`. Alice has linked Google with `scopes`; Bob has not.
+ * The tool `task` over a Tasks API, and a runner of each of its operations, over a Tasks API that answers with `answer`. Alice has linked Google with `scopes`; Bob has not.
  * Task lists are answered with {@link LISTS} unless `answer` answers them.
  */
 function setup(
@@ -63,17 +68,17 @@ function setup(
 			return body instanceof Response ? body : Response.json(body);
 		}) as typeof fetch,
 	});
-	const change = changeTaskTool({ tasks });
+	const tool = taskTool({ tasks });
 	const operation =
-		(name: ChangeTaskInput["operation"]) =>
-		(input: Omit<ChangeTaskInput, "operation">, at: ToolContext) =>
-			change.run({ operation: name, ...input }, at);
+		<Output>(name: TaskInput["operation"]) =>
+		async (input: Omit<TaskInput, "operation">, at: ToolContext) =>
+			(await tool.run({ operation: name, ...input }, at)) as Output;
 	return {
 		calls,
-		change,
-		list: listTasksTool({ tasks }),
-		add: { run: operation("add") },
-		update: { run: operation("update") },
+		tool,
+		list: { run: operation<ListTasksOutput>("list") },
+		add: { run: operation<TaskWriteOutput>("add") },
+		update: { run: operation<TaskWriteOutput>("update") },
 		remove: { run: operation("delete") },
 	};
 }
@@ -90,7 +95,7 @@ const refused = async (promise: Promise<unknown>) => {
 	return toolErrorMessage(error, "ja");
 };
 
-describe("list_tasks", () => {
+describe("task: list", () => {
 	it("既定のリストの未完了の ToDo を、ToDo を指す id・メモ・期限付きで返す", async () => {
 		const { list, calls } = setup((call) =>
 			call.url.pathname.endsWith("/tasks")
@@ -153,7 +158,7 @@ describe("list_tasks", () => {
 	});
 });
 
-describe("change_task: add", () => {
+describe("task: add", () => {
 	it("タイトル・メモ・期限を送り、結果を一行で返す", async () => {
 		const { add, calls } = setup(echo);
 		await expect(
@@ -208,7 +213,7 @@ describe("change_task: add", () => {
 	});
 });
 
-describe("change_task: update", () => {
+describe("task: update", () => {
 	it("期限を変えて PATCH し、結果を一行で返す", async () => {
 		const { update, calls } = setup((call) => ({
 			id: "dGFzazE",
@@ -256,7 +261,7 @@ describe("change_task: update", () => {
 		[
 			"id の形でない",
 			{ id: "dGFzazE", completed: true },
-			'ToDo の id "dGFzazE" が正しくありません。list_tasks が返す id で指定してください',
+			'ToDo の id "dGFzazE" が正しくありません。operation list が返す id で指定してください',
 		],
 		[
 			"変える項目が無い",
@@ -288,34 +293,57 @@ describe("change_task: update", () => {
 			),
 		).resolves.toEqual({
 			message:
-				"その ToDo が見つかりません。消されたかもしれないので、list_tasks で一覧を取り直してください",
+				"その ToDo が見つかりません。消されたかもしれないので、operation list で一覧を取り直してください",
 			expected: true,
 			final: false,
 		});
 	});
 });
 
-describe("change_task: operation", () => {
+describe("task: operation", () => {
 	it("知らない operation は断り、Google を呼ばない", async () => {
-		const { change, calls } = setup(echo);
+		const { tool, calls } = setup(echo);
 		await expect(
 			refused(
-				change.run(
+				tool.run(
 					{ operation: "complete", id: "@default:dGFzazE" } as never,
 					context(),
 				),
 			),
 		).resolves.toEqual({
 			message:
-				'operation は add・update・delete のどれかで指定してください: "complete"',
+				'operation は list・add・update・delete のどれかで指定してください: "complete"',
 			expected: true,
 			final: false,
 		});
 		expect(calls).toEqual([]);
 	});
+
+	it("読むだけなのは list だけ", () => {
+		const { tool } = setup(echo);
+		const readOnly = tool.readOnly;
+		if (typeof readOnly !== "function") {
+			throw new Error("readOnly は入力で決める関数のはず");
+		}
+		expect(readOnly({ operation: "list" })).toBe(true);
+		for (const operation of ["add", "update", "delete"] as const) {
+			expect(readOnly({ operation, title: "x" })).toBe(false);
+		}
+		expect(readOnly({ operation: "complete" } as never)).toBe(false);
+	});
+
+	it("list は list のほかの項目を読まない", async () => {
+		const { list, calls } = setup((call) =>
+			call.url.pathname.endsWith("/tasks") ? { items: [] } : undefined,
+		);
+		await expect(
+			list.run({ title: "x", id: "bad", due: "12/11" }, context()),
+		).resolves.toEqual({ tasks: [], truncated: false });
+		expect(calls.map((call) => call.method)).toEqual(["GET"]);
+	});
 });
 
-describe("change_task: delete", () => {
+describe("task: delete", () => {
 	it("DELETE して、結果を一行で返す", async () => {
 		const { remove, calls } = setup(() => new Response(null, { status: 204 }));
 		await expect(
@@ -406,7 +434,10 @@ describe("ToDo の tool: 連携と失敗", () => {
 
 	it("連携が切れたときは、その理由をそのまま伝える", async () => {
 		const lost = new ReferenceReadError("Google の連携が切れました");
-		const tool = listTasksTool({
+		const unused = async () => {
+			throw new Error("not called");
+		};
+		const tool = taskTool({
 			tasks: {
 				listTaskLists: async () => null,
 				listTasks: async () => {
@@ -414,10 +445,13 @@ describe("ToDo の tool: 連携と失敗", () => {
 						cause: lost,
 					});
 				},
+				addTask: unused,
+				updateTask: unused,
+				deleteTask: unused,
 			},
 		});
 		const error = await tool
-			.run({}, context())
+			.run({ operation: "list" }, context())
 			.catch((caught: unknown) => caught);
 		expect(error).toBe(lost);
 	});

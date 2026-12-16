@@ -1642,12 +1642,24 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 */
 	pageSources?(output: Output): string[];
 	/**
-	 * Set on a tool that only reads and gives what it read to the model alone: no `reply`, `posts` or `ephemeral`,
-	 * and nothing written anywhere. A call repeated in the same turn with the same input runs again, so that it sees
-	 * what the calls between them changed (e.g. `list_tasks` after `change_task`).
+	 * Marks the calls that only read and give what they read to the model alone: no `reply`, `posts` or
+	 * `ephemeral`, and nothing written anywhere. `true` marks every call of the tool; a function is given a call's
+	 * input as the model sent it (unchecked) and returns whether that call is one, for a tool whose operations
+	 * differ (e.g. `task`, whose `list` reads and whose `add` writes). Such a call repeated in the same turn with the
+	 * same input runs again, so that it sees what the calls between them changed (e.g. `task` `list` after `add`).
 	 *
-	 * Omit it on any other tool: its repeat gets the turn's first result without running, so that it does not
-	 * file, post or write twice.
+	 * Omit it, or return `false`, for any other call: its repeat gets the turn's first result without running, so
+	 * that it does not file, post or write twice.
 	 */
-	readOnly?: true;
+	readOnly?: true | ReadOnlyCall<Input>;
 }
+
+/**
+ * Tells whether a call of a {@link ConversationTool} with this input only reads (see
+ * {@link ConversationTool.readOnly}).
+ */
+// Declared as a method so that a tool of a narrower Input still fits the `ConversationTool` a registry holds,
+// as `run` does; a plain function type would be checked contravariantly and reject it.
+export type ReadOnlyCall<Input> = {
+	check(input: Input): boolean;
+}["check"];

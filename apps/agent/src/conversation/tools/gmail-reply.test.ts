@@ -4,12 +4,15 @@ import {
 	GmailDraftsError,
 	type GmailDraftsFailure,
 	type GmailReplyDraft,
+	type GoogleGmailDrafts,
 } from "../../google/gmail-drafts";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
 import {
-	draftGmailReplyTool,
-	findGmailMessagesTool,
+	type DraftGmailReplyOutput,
+	type FindGmailMessagesOutput,
+	type GmailInput,
+	gmailTool,
 	MAX_REPLY_LENGTH,
 } from "./gmail-reply";
 
@@ -49,10 +52,74 @@ const drafted: GmailReplyDraft = {
 	url: "https://mail.google.com/mail/?authuser=alice%40example.com#drafts?compose=d1",
 };
 
-describe("find_gmail_messages", () => {
+const unused = async (): Promise<never> => {
+	throw new Error("not called");
+};
+
+/** The tool `gmail` over `gmail`, with what the test does not give failing if it is called. */
+function gmail(given: Partial<Pick<GoogleGmailDrafts, "search" | "draftReply">>) {
+	return gmailTool({
+		gmail: { search: unused, draftReply: unused, ...given },
+	});
+}
+
+/** Runs `gmail` `find` with the given `search`. */
+function finder(search: GoogleGmailDrafts["search"]) {
+	const tool = gmail({ search });
+	return {
+		run: async (input: Omit<GmailInput, "operation">, at: ToolContext) =>
+			(await tool.run(
+				{ operation: "find", ...input },
+				at,
+			)) as FindGmailMessagesOutput,
+	};
+}
+
+/** Runs `gmail` `draft_reply` with the given `draftReply`. */
+function drafter(draftReply: GoogleGmailDrafts["draftReply"]) {
+	const tool = gmail({ draftReply });
+	return {
+		run: async (input: Omit<GmailInput, "operation">, at: ToolContext) =>
+			(await tool.run(
+				{ operation: "draft_reply", ...input },
+				at,
+			)) as DraftGmailReplyOutput,
+	};
+}
+
+describe("gmail: operation", () => {
+	it("知らない operation は断り、Gmail を呼ばない", async () => {
+		const search = vi.fn();
+		const draftReply = vi.fn();
+		const tool = gmail({ search, draftReply });
+
+		const error = await tool
+			.run({ operation: "send", message_id: "m2", body: "x" } as never, context())
+			.catch((e) => e);
+
+		expect(error).toBeInstanceOf(ToolError);
+		expect(toolErrorMessage(error, "ja")).toEqual({
+			message:
+				'operation は find・draft_reply のどちらかで指定してください: "send"',
+			expected: true,
+			final: false,
+		});
+		await expect(
+			tool.run({} as never, context("en")),
+		).rejects.toThrow("Give the operation as find or draft_reply: undefined");
+		expect(search).not.toHaveBeenCalled();
+		expect(draftReply).not.toHaveBeenCalled();
+	});
+
+	it("find も reply を返すので、読むだけのツールにはしない", () => {
+		expect(gmail({}).readOnly).toBeUndefined();
+	});
+});
+
+describe("gmail: find", () => {
 	it("見つかった順に ID・件名・差出人・日付・本文をモデルに返し、スレッドへの文言は件名だけ", async () => {
 		const search = vi.fn(async () => found);
-		const tool = findGmailMessagesTool({ gmail: { search } });
+		const tool = finder(search);
 
 		const output = await tool.run({ query: " from:tanaka " }, context());
 
@@ -84,9 +151,7 @@ describe("find_gmail_messages", () => {
 	});
 
 	it("見つからなければそう言う", async () => {
-		const tool = findGmailMessagesTool({
-			gmail: { search: async () => [] },
-		});
+		const tool = finder(async () => []);
 
 		const output = await tool.run({ query: "x" }, context("en"));
 
@@ -96,23 +161,22 @@ describe("find_gmail_messages", () => {
 		});
 	});
 
-	it("空の検索式は Gmail を呼ばずに断る", async () => {
+	it("空の検索式や検索式の無い find は Gmail を呼ばずに断る", async () => {
 		const search = vi.fn();
-		const tool = findGmailMessagesTool({ gmail: { search } });
+		const tool = finder(search);
 
 		await expect(tool.run({ query: "  " }, context())).rejects.toThrow(
+			"Gmail の検索式が空です",
+		);
+		await expect(tool.run({}, context())).rejects.toThrow(
 			"Gmail の検索式が空です",
 		);
 		expect(search).not.toHaveBeenCalled();
 	});
 
 	it("gmail.readonly の無い連携には、連携し直す案内をそのまま投稿させる", async () => {
-		const tool = findGmailMessagesTool({
-			gmail: {
-				search: async () => {
-					throw new GmailDraftsError("readScopeMissing", "no scope");
-				},
-			},
+		const tool = finder(async () => {
+			throw new GmailDraftsError("readScopeMissing", "no scope");
 		});
 
 		const error = await tool.run({ query: "x" }, context()).catch((e) => e);
@@ -153,12 +217,8 @@ describe("find_gmail_messages", () => {
 		],
 	])("%s の理由は、そのまま投稿させる", async (kind, message) => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		const tool = findGmailMessagesTool({
-			gmail: {
-				search: async () => {
-					throw new GmailDraftsError(kind, "refused");
-				},
-			},
+		const tool = finder(async () => {
+			throw new GmailDraftsError(kind, "refused");
 		});
 
 		const error = await tool.run({ query: "x" }, context()).catch((e) => e);
@@ -173,10 +233,10 @@ describe("find_gmail_messages", () => {
 	});
 });
 
-describe("draft_gmail_reply", () => {
+describe("gmail: draft_reply", () => {
 	it("下書きを作り、件名と下書きのリンクだけを返して、本文は出さない", async () => {
 		const draftReply = vi.fn(async () => drafted);
-		const tool = draftGmailReplyTool({ gmail: { draftReply } });
+		const tool = drafter(draftReply);
 		const body =
 			"田中様\n\nお見積りありがとうございます。1,234,000 円で承知しました。";
 
@@ -194,12 +254,8 @@ describe("draft_gmail_reply", () => {
 	});
 
 	it("gmail.compose の無い連携には、Gmail の下書きの作成を許可して連携し直すよう伝える", async () => {
-		const tool = draftGmailReplyTool({
-			gmail: {
-				draftReply: async () => {
-					throw new GmailDraftsError("composeScopeMissing", "no scope");
-				},
-			},
+		const tool = drafter(async () => {
+			throw new GmailDraftsError("composeScopeMissing", "no scope");
 		});
 
 		const error = await tool
@@ -219,12 +275,8 @@ describe("draft_gmail_reply", () => {
 	});
 
 	it("返信するメールが無ければ、探し直させるためにモデルに返す", async () => {
-		const tool = draftGmailReplyTool({
-			gmail: {
-				draftReply: async () => {
-					throw new GmailDraftsError("messageNotFound", "no message");
-				},
-			},
+		const tool = drafter(async () => {
+			throw new GmailDraftsError("messageNotFound", "no message");
 		});
 
 		const error = await tool
@@ -239,9 +291,9 @@ describe("draft_gmail_reply", () => {
 		});
 	});
 
-	it("空の本文、長すぎる本文、空の ID は Gmail を呼ばずに断る", async () => {
+	it("空の本文、長すぎる本文、空の ID、足りない入力は Gmail を呼ばずに断る", async () => {
 		const draftReply = vi.fn();
-		const tool = draftGmailReplyTool({ gmail: { draftReply } });
+		const tool = drafter(draftReply);
 
 		await expect(
 			tool.run({ message_id: "m2", body: " \n " }, context()),
@@ -257,17 +309,19 @@ describe("draft_gmail_reply", () => {
 		await expect(
 			tool.run({ message_id: "", body: "x" }, context()),
 		).rejects.toBeInstanceOf(ToolError);
+		await expect(tool.run({ body: "x" }, context())).rejects.toThrow(
+			"返信するメールが見つかりませんでした。もう一度メールを探してからやり直してください",
+		);
+		await expect(tool.run({ message_id: "m2" }, context())).rejects.toThrow(
+			"返信の本文が空です",
+		);
 		expect(draftReply).not.toHaveBeenCalled();
 	});
 
 	it("GmailDraftsError でない失敗はそのまま投げる", async () => {
 		const failure = new Error("D1 is down");
-		const tool = draftGmailReplyTool({
-			gmail: {
-				draftReply: async () => {
-					throw failure;
-				},
-			},
+		const tool = drafter(async () => {
+			throw failure;
 		});
 
 		await expect(
