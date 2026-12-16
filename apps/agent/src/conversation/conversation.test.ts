@@ -3550,7 +3550,9 @@ describe("Conversation: Notion と Google の作成", () => {
 			url: NEW_NOTION_PAGE_URL,
 		});
 		expect(reply.text).toBe(notionReply);
-		expect(reply.toolCalls).toMatchObject([{ name: "notion_page", error: null }]);
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "notion_page", error: null },
+		]);
 	});
 
 	it("notion_page と google_doc の append は、リンクの文書に追記する内容と元スレッドを writer に渡す", async () => {
@@ -4550,9 +4552,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			platform: "slack",
 			channelId: "C0OPS",
 		});
-		expect(posted[0]?.markdown).toContain(
-			"通知は 1 日 1 回までに決まりました",
-		);
+		expect(posted[0]?.markdown).toContain("通知は 1 日 1 回までに決まりました");
 		expect(recorded).toMatchObject([
 			{
 				channel: { platform: "slack", channelId: "C0OPS" },

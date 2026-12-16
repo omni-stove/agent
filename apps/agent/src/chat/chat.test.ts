@@ -375,10 +375,7 @@ describe("ChatIngress", () => {
 			);
 			const first = post("U0BOB", "確認します");
 			await t.ingress.otherMessage(t.thread, first);
-			await t.ingress.otherMessage(
-				t.thread,
-				post("U0CAROL", "私も見ます"),
-			);
+			await t.ingress.otherMessage(t.thread, post("U0CAROL", "私も見ます"));
 
 			expect(relays.claims).toEqual([first.id]);
 			expect(t.sent).toEqual([
