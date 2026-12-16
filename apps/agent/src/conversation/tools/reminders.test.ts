@@ -425,10 +425,10 @@ describe("reminder: set の prompt", () => {
 	it("実行する関数が無ければ prompt を出さず、渡されても文として扱わない", async () => {
 		const { tool, set, context } = setup();
 		const definitions = new ToolRegistry().register(tool).definitions();
-		expect(
-			(definitions[0]?.input_schema as { properties: Record<string, unknown> })
-				.properties.prompt,
-		).toBeUndefined();
+		const schema = definitions[0]?.input_schema as
+			| { properties: Record<string, unknown> }
+			| undefined;
+		expect(schema?.properties.prompt).toBeUndefined();
 		expect(
 			await refusal(
 				set.run({ prompt: "調べる", at: "2026-12-11T17:00" }, context()),
