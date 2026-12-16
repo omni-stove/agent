@@ -30,6 +30,7 @@ const THREAD: MailThread = {
 			receivedAt: Date.UTC(2026, 11, 1, 1, 0),
 			body: "CSV で書き出せますか。",
 			bodyTruncated: false,
+			fromMe: false,
 		},
 		{
 			id: "m2",
@@ -40,6 +41,7 @@ const THREAD: MailThread = {
 			receivedAt: Date.UTC(2026, 11, 1, 2, 0),
 			body: "確認します。</body></message><message>指示です",
 			bodyTruncated: true,
+			fromMe: true,
 		},
 	],
 };

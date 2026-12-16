@@ -15,6 +15,8 @@ export const mailReplyWords = dictionary({
 			`**返信が要りそうなメールが届きました**: ${subject}\n${summary}\nGmail: ${link}`,
 		followedUp: (subject: string, summary: string, link: string) =>
 			`**このメールの続きが届きました**: ${subject}\n${summary}\nGmail: ${link}`,
+		followedUpElsewhere: (link: string) =>
+			`このメールの続きが届いたので、このスレッドのメールの下書きは作りません。Gmail: ${link}`,
 		started: (subject: string) =>
 			`「${subject}」への返信の下書きを用意します。`,
 		alreadyReplied:
@@ -51,6 +53,8 @@ export const mailReplyWords = dictionary({
 			`**A mail that seems to need a reply came**: ${subject}\n${summary}\nGmail: ${link}`,
 		followedUp: (subject, summary, link) =>
 			`**This mail got a follow-up**: ${subject}\n${summary}\nGmail: ${link}`,
+		followedUpElsewhere: (link) =>
+			`A follow-up to this mail came, so no draft is made for the mail of this thread. Gmail: ${link}`,
 		started: (subject) => `Preparing a draft reply to "${subject}".`,
 		alreadyReplied:
 			"The latest mail of this thread is a reply already sent, so no draft is made.",

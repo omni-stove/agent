@@ -210,6 +210,7 @@ export function caseThread(each: MailCase): {
 		receivedAt: Date.parse(message.date),
 		body: message.body,
 		bodyTruncated: false,
+		fromMe: false,
 	}));
 	return {
 		thread: { id: `thread-${each.id}`, messages },

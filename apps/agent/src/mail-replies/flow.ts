@@ -216,6 +216,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			console.info(
 				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its Gmail thread`,
 			);
+			await this.#tellSupersededElsewhere(job, superseded);
 		}
 		const { defer } = this.#deps;
 		if (defer !== undefined) {
@@ -552,6 +553,33 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			);
 		}
 		await this.#move(run, "confidential");
+	}
+
+	/**
+	 * Tells the Slack threads of superseded jobs in another channel than the new job's that no draft follows, since the
+	 * new job goes on in its own channel and never posts there. A failed post is logged and does not stop the new job.
+	 */
+	async #tellSupersededElsewhere(
+		job: MailJob,
+		superseded: readonly MailJob[],
+	): Promise<void> {
+		for (const other of superseded) {
+			const threadId = other.threadId;
+			if (threadId === null || sameChannel(other.channel, job.channel)) {
+				continue;
+			}
+			try {
+				const link = await this.#link(other);
+				await this.#deps.poster.postToThread(
+					threadId,
+					mailReplyWords(other.locale).followedUpElsewhere(link),
+				);
+			} catch (error) {
+				console.error(
+					`telling the thread of superseded mail job ${other.id} failed: ${describeError(error)}`,
+				);
+			}
+		}
 	}
 
 	/**
