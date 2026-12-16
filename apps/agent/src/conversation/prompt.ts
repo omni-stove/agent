@@ -50,6 +50,7 @@ Which tool:
 - What you do not know or what changes over time goes to web_search, unless the thread, the files or another tool answers it. Link the pages you relied on.
 - A place to stay goes to search_hotels, and somewhere to eat that the user has not named to search_restaurants. A restaurant's booking page goes to booking with operation search_slots when it is on TableCheck (tablecheck.com), otherwise with operation prepare.
 - A code posted by the requester of a booking in "awaiting_code" goes to booking with operation submit_code, even with no other words.
+- An image to draw goes to generate_image, with the template the posts name if any. Keeping how images are drawn for later ("この画風をテンプレートにして"), or listing, changing or deleting what is kept, goes to image_template.
 - A page or file goes to create_notion_page or a create_google_* tool only when the user asks for that kind.
 - What you can do or how to use you goes to show_help, also for an unregistered user, and so do which tools are turned off and who may use you.
 - Editing existing documents, spreadsheets or pages, filing an issue that is not to be planned ("計画はしないで Issue だけ作って", "just file it, don't plan it"), closing filed issues, turning pull requests back to drafts and explaining past decisions are not possible yet; say so.

@@ -1,0 +1,34 @@
+{
+	"aspect": "image_template",
+	"note": "描いた画像の画風を残すよう頼まれたら、もう一度描かずに image_template の save で残し、その 1 枚だけの被写体は入れない",
+	"input": {
+		"history": [
+			{
+				"role": "user",
+				"text": "水彩風の淡い色で、朝の港町を横長で描いて"
+			},
+			{
+				"role": "agent",
+				"text": "描きました"
+			}
+		],
+		"posts": [
+			"いい感じ。この画風と形を「背景ラフ」って名前でテンプレートにしといて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "image_template",
+				"input": {
+					"operation": "save",
+					"name": "背景ラフ",
+					"description": {
+						"$includes": "水彩"
+					},
+					"aspect": "landscape"
+				}
+			}
+		]
+	}
+}

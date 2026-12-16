@@ -79,6 +79,7 @@ export const HELP_ENTRIES = {
 	web_search: { section: "documents" },
 	read_web_page: { sameLineAs: "web_search" },
 	generate_image: { section: "documents" },
+	image_template: { sameLineAs: "generate_image" },
 	show_help: null,
 } as const satisfies Record<ConversationToolName, HelpEntry>;
 
