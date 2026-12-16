@@ -704,7 +704,8 @@ function threadMessage(
 	if (source === null) {
 		text = decodeEntities(message.snippet ?? "");
 	} else if (!afterOthers) {
-		text = source.html ? htmlText(source.text) : source.text;
+		const capped = source.text.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
+		text = source.html ? htmlText(capped) : capped;
 	} else if (source.html) {
 		const html = htmlWithoutQuotes(source.text);
 		const plain = withoutQuotes(htmlText(html.html));

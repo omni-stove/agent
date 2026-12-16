@@ -243,18 +243,19 @@ export class GoogleGmailDrafts {
 				"the Google link cannot save drafts",
 			);
 		}
-		if (!MESSAGE_ID.test(messageId)) {
+		if (!GMAIL_ID.test(messageId)) {
 			throw new GmailDraftsError(
 				"messageNotFound",
 				`not a Gmail message id: ${JSON.stringify(messageId)}`,
 			);
 		}
-		const token = await this.#token(user);
+		const token = await gmailToken(this.#links, user);
 		const url = new URL(
 			`${GMAIL_MESSAGES_URL}/${encodeURIComponent(messageId)}`,
 		);
 		url.searchParams.set("format", "minimal");
-		const message = await this.#json<MessageResponse>(
+		const message = await callGmailApi<MessageResponse>(
+			this.#fetch,
 			url,
 			token,
 			"messages.get",
