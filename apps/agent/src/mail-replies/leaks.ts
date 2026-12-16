@@ -51,8 +51,8 @@ const FILE_NAME = new RegExp(
 	"gi",
 );
 
-// `Node.js`, `Vue.js`: a single bare word with a JS-like extension is a product name far more often than a file.
-const PRODUCT_NAME = /^[A-Za-z][A-Za-z0-9]*\.(?:js|ts|vue)$/i;
+// `Node.js`, `Vue.js`: a capitalized bare word with a JS-like extension is a product name; lowercase ones (`export.ts`) stay detected as files.
+const PRODUCT_NAME = /^[A-Z][A-Za-z0-9]*\.(?:[Jj][Ss]|[Tt][Ss]|[Vv][Uu][Ee])$/;
 
 // Only the directories repos are commonly laid out in: a bare `a/b` is as often "and/or" or "iOS/Android".
 const SOURCE_PATH =
