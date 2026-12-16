@@ -55,8 +55,15 @@ export interface ApiTurnStore {
 	): Promise<void>;
 	/** Drops `accepted` turn `id`, whose post failed, so that a retry under the same key posts it again. */
 	release(id: number): Promise<void>;
-	/** Ends `running` turn `id`. */
-	settle(id: number, status: "answered" | "failed"): Promise<void>;
+	/**
+	 * Ends turn `id` that ran in `threadId`. A turn still `accepted` because `start` failed after the post is ended
+	 * too, taking the thread, so that its key is not mistaken for a stalled post and posted again.
+	 */
+	settle(
+		id: number,
+		status: "answered" | "failed",
+		threadId: string,
+	): Promise<void>;
 }
 
 /** How long a turn may stay `accepted` before {@link ApiTurnStore.claim} takes its key again. */
@@ -179,12 +186,16 @@ export class D1ApiTurnStore implements ApiTurnStore {
 			.run();
 	}
 
-	async settle(id: number, status: "answered" | "failed"): Promise<void> {
+	async settle(
+		id: number,
+		status: "answered" | "failed",
+		threadId: string,
+	): Promise<void> {
 		await this.#db
 			.prepare(
-				"UPDATE api_turns SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
+				"UPDATE api_turns SET status = ?, thread_id = COALESCE(thread_id, ?), updated_at = ? WHERE id = ? AND status IN ('accepted', 'running')",
 			)
-			.bind(status, this.#now(), id)
+			.bind(status, threadId, this.#now(), id)
 			.run();
 	}
 }

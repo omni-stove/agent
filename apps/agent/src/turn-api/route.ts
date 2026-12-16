@@ -258,7 +258,7 @@ export async function executeApiTurn(
 	const words = turnApiWords(token.locale);
 	const settle = async (status: "answered" | "failed") => {
 		try {
-			await deps.turns.settle(turn.id, status);
+			await deps.turns.settle(turn.id, status, threadId);
 		} catch (error) {
 			console.error(
 				`the API turn ${turn.id} could not be recorded as ${status}`,
@@ -344,7 +344,7 @@ async function readPrompt(
 	}
 	let body: unknown;
 	try {
-		body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+		body = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
 	} catch {
 		return { ok: false, status: 400, error: "the body is not UTF-8 JSON" };
 	}
