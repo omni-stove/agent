@@ -197,9 +197,9 @@ export interface FoundMailMessage {
 
 /** What {@link MailReplyGmail.newMessages} found. */
 export interface FoundMailMessages {
-	/** The oldest of the messages found, oldest first. */
+	/** The newest of the messages found, oldest first. */
 	messages: FoundMailMessage[];
-	/** Whether more matched than were returned; those are all newer than the last of `messages`. */
+	/** Whether more matched than were returned; those are all older than the first of `messages`. */
 	more: boolean;
 }
 

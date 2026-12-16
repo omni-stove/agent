@@ -160,6 +160,7 @@ async function patrol(
 	}
 	let started = 0;
 	let reached: number | null = null;
+	// When `more` is set the unread messages are older than the returned ones, so the check time must not pass them.
 	let complete = !found.more;
 	for (const message of found.messages) {
 		if (message.receivedAt < watch.createdAt) {
@@ -186,7 +187,11 @@ async function patrol(
 	}
 	await deps.store.markChecked(
 		watch.id,
-		complete ? at : Math.max(previous, reached ?? previous),
+		complete
+			? at
+			: found.more
+				? previous
+				: Math.max(previous, reached ?? previous),
 	);
 	return started;
 }
