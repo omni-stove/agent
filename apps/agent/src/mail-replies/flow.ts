@@ -11,12 +11,7 @@ import type { InvestigationSettlement } from "../investigations/settled";
 import type { InvestigationStore } from "../investigations/store";
 import type { InvestigatorResult } from "../investigations/types";
 import type { RepoName } from "../types";
-import {
-	blockText,
-	inlineText,
-	mailReplyWords,
-	mentionOf,
-} from "./messages";
+import { blockText, inlineText, mailReplyWords, mentionOf } from "./messages";
 import type { MailJobChanges, MailReplyStore } from "./store";
 import {
 	isOpenMailJobStatus,
@@ -162,8 +157,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		this.#deps = deps;
 		this.#now = deps.now ?? Date.now;
 		this.#sleep =
-			deps.sleep ??
-			((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+			deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
 	}
 
 	/**
@@ -427,10 +421,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		await this.#post(run, "investigating", () =>
 			this.#deps.poster.postToThread(
 				threadId,
-				investigationWords(job.locale).investigating(
-					job.repo,
-					outcome.runsUrl,
-				),
+				investigationWords(job.locale).investigating(job.repo, outcome.runsUrl),
 			),
 		);
 	}
@@ -667,9 +658,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	}
 
 	/** Reads the message's Gmail thread once per run, and the message in it. */
-	async #read(
-		run: Run,
-	): Promise<{ thread: MailThread; message: MailMessage }> {
+	async #read(run: Run): Promise<{ thread: MailThread; message: MailMessage }> {
 		const { job } = run;
 		run.thread ??= await this.#deps.gmail.readThread(
 			job.requester,

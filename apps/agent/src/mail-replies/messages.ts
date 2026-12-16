@@ -66,10 +66,7 @@ export const mailReplyWords = dictionary({
 				`The draft reply is saved in Gmail: ${url}`,
 				...(checks.length === 0
 					? ["Please check it before sending."]
-					: [
-							"Check before sending:",
-							...checks.map((check) => `- ${check}`),
-						]),
+					: ["Check before sending:", ...checks.map((check) => `- ${check}`)]),
 			].join("\n"),
 		draftFound: (url) =>
 			`The draft reply is saved in Gmail: ${url}\nPlease check it before sending.`,

@@ -479,29 +479,31 @@ describe("プロダクトへの質問", () => {
 });
 
 describe("機密", () => {
-	it.each([
-		"high",
-		"unsure",
-	] as const)("機密性が %s のメールは非公開チャンネルにだけ出し、repo に聞かず、下書きも作らない", async (sensitivity) => {
-		model.triages.set("m1", triage({ sensitivity }));
-		await store.setConfidentialChannel({
-			channel: PRIVATE,
-			updatedBy: "admin-gh",
-		});
-		const found = await watch();
+	it.each(["high", "unsure"] as const)(
+		"機密性が %s のメールは非公開チャンネルにだけ出し、repo に聞かず、下書きも作らない",
+		async (sensitivity) => {
+			model.triages.set("m1", triage({ sensitivity }));
+			await store.setConfidentialChannel({
+				channel: PRIVATE,
+				updatedBy: "admin-gh",
+			});
+			const found = await watch();
 
-		const done = await startAndAdvance({ watchId: found.id });
+			const done = await startAndAdvance({ watchId: found.id });
 
-		expect(done?.status).toBe("confidential");
-		expect(poster.in("CPUBLIC")).toEqual([]);
-		expect(asked).toEqual([]);
-		expect(gmail.drafts).toEqual([]);
-		const [posted, ...rest] = poster.in("CPRIVATE");
-		expect(rest).toEqual([]);
-		expect(posted).toContain("<@U1>");
-		expect(posted).toContain(SUMMARY);
-		expect(posted).toContain("https://mail.google.com/mail/?authuser=a#all/m1");
-	});
+			expect(done?.status).toBe("confidential");
+			expect(poster.in("CPUBLIC")).toEqual([]);
+			expect(asked).toEqual([]);
+			expect(gmail.drafts).toEqual([]);
+			const [posted, ...rest] = poster.in("CPRIVATE");
+			expect(rest).toEqual([]);
+			expect(posted).toContain("<@U1>");
+			expect(posted).toContain(SUMMARY);
+			expect(posted).toContain(
+				"https://mail.google.com/mail/?authuser=a#all/m1",
+			);
+		},
+	);
 
 	it("途中で機密になったスレッドの続きは、仕分けが低くても非公開チャンネルにだけ出す", async () => {
 		await store.setConfidentialChannel({
@@ -875,9 +877,9 @@ describe("見張りの巡回", () => {
 
 		expect(second.started).toBe(0);
 		expect(gmail.searches[1]?.after).toBe(found.createdAt);
-		expect(
-			sqlite.prepare("SELECT count(*) AS n FROM mail_jobs").get(),
-		).toEqual({ n: 1 });
+		expect(sqlite.prepare("SELECT count(*) AS n FROM mail_jobs").get()).toEqual(
+			{ n: 1 },
+		);
 	});
 
 	it("1 回に受け付ける数に上限があり、残りは次の回に受け付ける", async () => {
