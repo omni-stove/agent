@@ -200,7 +200,7 @@ function srcsetUrls(value: string): string[] {
 	}
 }
 
-// A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`; this is the shape the tag scan
+// A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`; this is the shape every tag scan
 // in `externalLoadIn` uses. The lookaheads force each name and unquoted value to run to its delimiter, and `(?!\s*=)`
 // stops a name from also being read as a bare one; this leaves one way to split the text, so a failed match (no closing
 // tag after the start tag) stays linear instead of retrying every split.
@@ -278,7 +278,7 @@ export function externalLoadIn(html: string): string | null {
 		return `a tag inside a text element such as script or style: ${tagsInText[0]}`;
 	}
 	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
-		/<([a-zA-Z][\w:-]*)((?:[\s/]|[^\s/>][^\s/=>]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*)>/g,
+		new RegExp(`<([a-zA-Z][\\w:-]*)(${START_TAG_ATTRIBUTES})>`, "g"),
 	)) {
 		const element = name.toLowerCase();
 		if (LOADING_ELEMENTS.has(element)) {
