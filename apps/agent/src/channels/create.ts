@@ -336,13 +336,10 @@ async function findSlackChannel(
 		if (cursor !== "") {
 			query.set("cursor", cursor);
 		}
-		const response = await fetcher(
-			`${SLACK_API}/conversations.list?${query}`,
-			{
-				headers: { Authorization: `Bearer ${token}` },
-				signal: AbortSignal.timeout(TIMEOUT_MS),
-			},
-		);
+		const response = await fetcher(`${SLACK_API}/conversations.list?${query}`, {
+			headers: { Authorization: `Bearer ${token}` },
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+		});
 		if (!response.ok) {
 			await response.body?.cancel();
 			throw new Error(

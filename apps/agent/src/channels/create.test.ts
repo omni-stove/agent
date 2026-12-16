@@ -441,7 +441,10 @@ describe("channelCreatorFor の Teams", () => {
 		const { fetch } = fakeFetch({});
 
 		await expect(
-			channelCreatorFor({}, { fetch })({
+			channelCreatorFor(
+				{},
+				{ fetch },
+			)({
 				name: "proj-x",
 				requester: { platform: "teams", userId: "29:x" },
 			}),

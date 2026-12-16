@@ -160,9 +160,7 @@ describe("create_channel", () => {
 	it("作れたか分からなければ、作り直さずに確かめるよう伝える", async () => {
 		const { tool, asked } = toolAnswering({ status: "unknown" });
 
-		const error = await refusal(
-			tool.run({ name: "proj-x" }, contextIn("en")),
-		);
+		const error = await refusal(tool.run({ name: "proj-x" }, contextIn("en")));
 
 		expect(asked).toHaveLength(1);
 		expect(error.final).toBe(true);
