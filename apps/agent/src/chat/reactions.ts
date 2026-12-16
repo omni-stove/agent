@@ -242,11 +242,14 @@ export function slackReactedPosts(
 				limit: "10",
 			});
 			if (replies.ok !== true) {
-				return unreadable("conversations.replies", replies, channelId, messageId);
+				return unreadable(
+					"conversations.replies",
+					replies,
+					channelId,
+					messageId,
+				);
 			}
-			const message = (
-				Array.isArray(replies.messages) ? replies.messages : []
-			)
+			const message = (Array.isArray(replies.messages) ? replies.messages : [])
 				.map(objectOf)
 				.find((each) => each?.ts === messageId);
 			if (message === undefined || message === null) {
@@ -325,8 +328,7 @@ function slackFiles(files: unknown, messageId: string): ThreadFile[] {
 		}
 		return [
 			{
-				name:
-					(typeof each.name === "string" ? each.name.trim() : "") || "file",
+				name: (typeof each.name === "string" ? each.name.trim() : "") || "file",
 				mimeType:
 					typeof each.mimetype === "string" && each.mimetype !== ""
 						? each.mimetype

@@ -135,13 +135,13 @@ import {
 	type ReactionClaims,
 } from "./reactions";
 
-export type { ThreadLocation };
 export {
 	DONE_REACTION,
 	FAILED_REACTION,
 	MENTION_REACTION,
 	SUMMON_REACTION,
 } from "./reactions";
+export type { ThreadLocation };
 
 /** The part of the `SNAPSHOTS` R2 bucket that {@link ChatIngress} reads screenshots from. R2's bucket satisfies it. */
 export interface SnapshotBucket {

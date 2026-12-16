@@ -576,7 +576,9 @@ export class IngressAgent extends Agent<Env> {
 	async #openThread(threadId: string): Promise<ChatThread> {
 		const platform = platformOfThread(threadId);
 		const adapter =
-			platform === null ? undefined : this.#chatBot().adapters.get(platform.name);
+			platform === null
+				? undefined
+				: this.#chatBot().adapters.get(platform.name);
 		if (adapter === undefined) {
 			throw new Error(
 				`thread ${threadId} is not on a platform that is set up; cannot answer there`,

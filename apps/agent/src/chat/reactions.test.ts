@@ -15,8 +15,8 @@ import { chatWords } from "./messages";
 import {
 	type ChatReaction,
 	memoryReactionClaims,
-	type ReactedPost,
 	REACTION_CLAIM_TTL_MS,
+	type ReactedPost,
 	slackReactedPosts,
 } from "./reactions";
 
@@ -53,7 +53,9 @@ describe("slackReactedPosts", () => {
 			}
 			if (url.pathname === "/api/conversations.info") {
 				return Response.json(
-					"error" in channel ? { ok: false, ...channel } : { ok: true, channel },
+					"error" in channel
+						? { ok: false, ...channel }
+						: { ok: true, channel },
 				);
 			}
 			if (url.pathname === "/api/conversations.replies") {
@@ -352,7 +354,10 @@ describe("ChatIngress.reaction", () => {
 	it.each([
 		["ほかの絵文字", summon({ rawEmoji: "thumbsup" })],
 		["外したリアクション", summon({ added: false })],
-		["agent 自身のリアクション", summon({ user: { userId: "U0AGENT", isMe: true } })],
+		[
+			"agent 自身のリアクション",
+			summon({ user: { userId: "U0AGENT", isMe: true } }),
+		],
 		[
 			"Discord のリアクション",
 			summon({ threadId: "discord:1200000000000000000:1300000000000000000" }),

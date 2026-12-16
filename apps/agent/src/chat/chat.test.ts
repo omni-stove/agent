@@ -1107,9 +1107,9 @@ describe("ChatIngress", () => {
 				subscribe: async () => undefined,
 				unsubscribe: async () => undefined,
 				adapter: {
-				addReaction: async () => undefined,
-				removeReaction: async () => undefined,
-			},
+					addReaction: async () => undefined,
+					removeReaction: async () => undefined,
+				},
 			};
 			await ingress.message(thread, post("U1", "来週 U2 と1時間取りたい"));
 			expect(sent).toHaveLength(1);
@@ -1214,9 +1214,9 @@ describe("ChatIngress", () => {
 				subscribe: async () => undefined,
 				unsubscribe: async () => undefined,
 				adapter: {
-				addReaction: async () => undefined,
-				removeReaction: async () => undefined,
-			},
+					addReaction: async () => undefined,
+					removeReaction: async () => undefined,
+				},
 			};
 			await ingress.message(thread, post("U1", "金曜15時に歯医者を入れて"));
 			expect(sent).toEqual([calendarChangeCard(change, "ja")]);
