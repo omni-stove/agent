@@ -31,6 +31,10 @@ export interface XSearchQuery {
 	from: string | null;
 	to: string | null;
 	handles: readonly string[];
+	/** The most turns of tool calls the model may run; defaults to 3, what an answer on the spot gets. */
+	maxTurns?: number;
+	/** How long to wait for the API, in milliseconds; defaults to a minute. */
+	timeoutMs?: number;
 }
 
 /** A post or page the API cited for the answer. */
@@ -174,7 +178,7 @@ export class XSearch implements XSearcher {
 			],
 			tools: [xSearchTool(query)],
 			store: false,
-			max_turns: MAX_TURNS,
+			max_turns: positiveInteger(query.maxTurns) ?? MAX_TURNS,
 			max_output_tokens: MAX_OUTPUT_TOKENS,
 		};
 		let response: Response;
@@ -187,7 +191,9 @@ export class XSearch implements XSearcher {
 					Accept: "application/json",
 				},
 				body: JSON.stringify(body),
-				signal: AbortSignal.timeout(TIMEOUT_MS),
+				signal: AbortSignal.timeout(
+					positiveInteger(query.timeoutMs) ?? TIMEOUT_MS,
+				),
 			});
 		} catch (error) {
 			const timedOut =
@@ -493,6 +499,12 @@ function text(value: unknown): string | null {
 	}
 	const trimmed = value.trim();
 	return trimmed === "" ? null : trimmed;
+}
+
+function positiveInteger(value: number | undefined): number | null {
+	return value !== undefined && Number.isSafeInteger(value) && value > 0
+		? value
+		: null;
 }
 
 function count(value: unknown): number | null {
