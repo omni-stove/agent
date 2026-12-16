@@ -266,7 +266,7 @@ export function externalLoadIn(html: string): string | null {
 		return `a tag inside a text element such as script or style: ${tagsInText[0]}`;
 	}
 	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
-		/<([a-zA-Z][\w:-]*)((?:[^>=]|=(?:\s*(?:"[^"]*"|'[^']*'))?)*)>/g,
+		/<([a-zA-Z][\w:-]*)((?:[\s/]|[^\s/>][^\s/=>]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*)>/g,
 	)) {
 		const element = name.toLowerCase();
 		if (LOADING_ELEMENTS.has(element)) {
@@ -274,7 +274,7 @@ export function externalLoadIn(html: string): string | null {
 		}
 		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
-			/([^\s/=>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
+			/([^\s/>][^\s/=>]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
 		)) {
 			if (!values.has(attribute.toLowerCase())) {
 				values.set(
