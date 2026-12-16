@@ -643,7 +643,11 @@ function dropAttribution(lines: string[]): void {
 }
 
 /** Returns the HTML `html` without its `<blockquote>`s, Gmail's attribution lines, and Outlook's quoted original. */
-function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
+function htmlWithoutQuotes(html: string): {
+	html: string;
+	removed: boolean;
+	cut: boolean;
+} {
 	// Each pass removes one nesting level, so the cost grows with depth times length; the input is bounded to keep it finite.
 	let current = html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
 	const outlook = current.search(
@@ -675,6 +679,7 @@ function htmlWithoutQuotes(html: string): { html: string; removed: boolean } {
 	return {
 		html: current,
 		removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8),
+		cut: html.length > MAX_THREAD_MESSAGE_LENGTH * 8,
 	};
 }
 
@@ -700,17 +705,20 @@ function threadMessage(
 	// The first message quotes nothing of the thread, so what it quotes (a forwarded mail…) is kept.
 	let text: string;
 	let quoteRemoved = false;
+	let inputCut = false;
 	const source = bodySource(message.payload);
 	if (source === null) {
 		text = decodeEntities(message.snippet ?? "");
 	} else if (!afterOthers) {
 		const capped = source.text.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
+		inputCut = source.text.length > capped.length;
 		text = source.html ? htmlText(capped) : capped;
 	} else if (source.html) {
 		const html = htmlWithoutQuotes(source.text);
 		const plain = withoutQuotes(htmlText(html.html));
 		text = plain.text;
 		quoteRemoved = html.removed || plain.removed;
+		inputCut = html.cut;
 	} else {
 		const plain = withoutQuotes(source.text);
 		text = plain.text;
@@ -727,7 +735,7 @@ function threadMessage(
 		subject: headerValue(headers, "Subject"),
 		receivedAt: at,
 		body: body.text,
-		bodyTruncated: body.truncated,
+		bodyTruncated: inputCut || body.truncated,
 		quoteRemoved,
 		attachments: attachmentNames(message.payload),
 		fromSelf: labels.includes("SENT") || isOwnAddress(from, googleEmail),
