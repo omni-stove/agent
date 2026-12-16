@@ -1,0 +1,486 @@
+import type { DatabaseSync } from "node:sqlite";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatChannel } from "../../channels/resolver";
+import { fakeD1 } from "../../d1.test-helper";
+import { GMAIL_READONLY_SCOPE } from "../../google/gmail";
+import {
+	GMAIL_COMPOSE_SCOPE,
+	GmailDraftsError,
+} from "../../google/gmail-drafts";
+import { confidentialChannelCheckFor } from "../../mail-replies/channels";
+import { D1MailReplyStore } from "../../mail-replies/store";
+import type { FoundMailMessage } from "../../mail-replies/types";
+import type {
+	ChatUser,
+	Env,
+	RegisteredUser,
+	RepoName,
+	ToolContext,
+	UserRegistry,
+} from "../../types";
+import { toolErrorMessage } from "../errors";
+import {
+	COUNTED_DAYS,
+	MAX_WATCHES_PER_PERSON,
+	type MailWatchInput,
+	type MailWatchOutput,
+	type MailWatchToolDeps,
+	mailWatchTool,
+} from "./mail-watch";
+
+const NOW = Date.UTC(2026, 11, 16, 1, 0);
+const REPO = "acme/app" as RepoName;
+const CHANNEL: ChatChannel = { platform: "slack", channelId: "C1" };
+const PRIVATE_CHANNEL = "G0PRIVATE";
+
+const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
+const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
+const admin: ChatUser = { platform: "slack", userId: "U0ADMIN" };
+const stranger: ChatUser = { platform: "slack", userId: "U0NOBODY" };
+
+const LOGINS: Record<string, string> = {
+	[alice.userId]: "alice-gh",
+	[bob.userId]: "bob-gh",
+	[admin.userId]: "admin-gh",
+};
+
+const BOTH = `openid email ${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE}`;
+
+const PRIVATE_INFO = {
+	id: PRIVATE_CHANNEL,
+	is_channel: false,
+	is_group: true,
+	is_private: true,
+	is_member: true,
+	is_archived: false,
+	is_ext_shared: false,
+};
+
+let sqlite: DatabaseSync;
+let store: D1MailReplyStore;
+let slackChannel: Record<string, unknown>;
+
+const users = {
+	find: async (user: ChatUser): Promise<RegisteredUser | null> => {
+		const githubLogin = LOGINS[user.userId];
+		return githubLogin === undefined
+			? null
+			: { ...user, githubLogin, registeredBy: user, createdAt: 0 };
+	},
+} as unknown as UserRegistry;
+
+const admins = async (user: ChatUser) => user.userId === admin.userId;
+
+beforeEach(() => {
+	const d1 = fakeD1();
+	sqlite = d1.sqlite;
+	store = new D1MailReplyStore(d1.db, () => NOW);
+	for (const [userId, githubLogin] of Object.entries(LOGINS)) {
+		sqlite
+			.prepare(
+				"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', ?, ?, 0)",
+			)
+			.run(userId, githubLogin);
+	}
+	slackChannel = PRIVATE_INFO;
+});
+
+/** `mail_watch` over D1 and fakes: every Google link can read and draft, and Slack answers with `slackChannel`. */
+function setup(given: Partial<MailWatchToolDeps> = {}) {
+	const slack = vi.fn(async () =>
+		Response.json({ ok: true, channel: slackChannel }),
+	) as unknown as typeof fetch;
+	const deps = {
+		store,
+		users,
+		admins,
+		links: {
+			find: vi.fn(async (_user: ChatUser) => ({
+				googleEmail: "alice@example.com",
+				scopes: BOTH,
+			})),
+		},
+		gmail: {
+			newMessages: vi.fn(
+				async (): Promise<FoundMailMessage[]> => [
+					{ id: "m1", threadId: "t1" },
+					{ id: "m2", threadId: "t2" },
+				],
+			),
+		},
+		channel: CHANNEL,
+		repo: REPO,
+		isPublic: vi.fn(async () => true),
+		isConfidential: confidentialChannelCheckFor(
+			{ SLACK_BOT_TOKEN: "xoxb-test" } as Partial<Env>,
+			{ fetch: slack },
+		),
+		now: () => NOW,
+		...given,
+	};
+	const tool = mailWatchTool(deps);
+	return {
+		deps,
+		run: (input: MailWatchInput, user: ChatUser = alice) =>
+			tool.run(input, {
+				threadId: "slack:C1:1.0",
+				user,
+				locale: "ja",
+			} as unknown as ToolContext) as Promise<MailWatchOutput>,
+	};
+}
+
+/** Runs `run` and returns the refusal as the thread is told it. */
+async function refusal(run: Promise<unknown>) {
+	return toolErrorMessage(await run.then(() => null).catch((e) => e), "ja");
+}
+
+async function setConfidential() {
+	await store.setConfidentialChannel({
+		channel: { platform: "slack", channelId: PRIVATE_CHANNEL },
+		updatedBy: "admin-gh",
+	});
+}
+
+describe("mail_watch: set", () => {
+	it("直近 7 日に当たった数を数えてから、頼んだ人の見張りをこのチャンネルと repo に結び付け、全員に見えることを書く", async () => {
+		await setConfidential();
+		const { deps, run } = setup();
+
+		const output = await run({
+			operation: "set",
+			query: " to:support@example.com ",
+		});
+
+		expect(deps.gmail.newMessages).toHaveBeenCalledWith(alice, {
+			query: "to:support@example.com",
+			after: NOW - COUNTED_DAYS * 24 * 60 * 60 * 1000,
+		});
+		const watches = await store.watchesOf(alice);
+		expect(watches).toMatchObject([
+			{
+				owner: { ...alice, githubLogin: "alice-gh" },
+				query: "to:support@example.com",
+				channel: CHANNEL,
+				repo: REPO,
+				locale: "ja",
+			},
+		]);
+		expect(output.matched_last_7_days).toBe(2);
+		expect(output.reply).toContain("直近 7 日で 2 通");
+		expect(output.reply).toContain("このチャンネルの全員に見えます");
+		expect(output.watches).toEqual([
+			expect.objectContaining({
+				id: watches[0]?.id,
+				owner_user_id: alice.userId,
+			}),
+		]);
+	});
+
+	it("機密のメールを出す非公開チャンネルが未登録なら、登録も Gmail の検索もせず、管理者に頼むよう返す", async () => {
+		const { deps, run } = setup();
+
+		const refused = await refusal(
+			run({ operation: "set", query: "to:support@example.com" }),
+		);
+
+		expect(refused).toMatchObject({
+			message: expect.stringContaining("set_private_channel"),
+			final: true,
+		});
+		expect(deps.gmail.newMessages).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it.each(["in:inbox", "is:unread", "to:me", "label:inbox newer_than:1d"])(
+		"受信箱のほとんどに当たる %s は断る",
+		async (query) => {
+			await setConfidential();
+			const { deps, run } = setup();
+
+			const refused = await refusal(run({ operation: "set", query }));
+
+			expect(refused).toMatchObject({
+				message: expect.stringContaining("受信箱のほとんど"),
+				final: true,
+			});
+			expect(deps.gmail.newMessages).not.toHaveBeenCalled();
+			expect(await store.watchesOf(alice)).toEqual([]);
+		},
+	);
+
+	it("空の条件は断る", async () => {
+		await setConfidential();
+		const { run } = setup();
+
+		const refused = await refusal(run({ operation: "set", query: " " }));
+
+		expect(refused).toMatchObject({
+			message: "見張る Gmail の検索式が空です",
+			final: false,
+		});
+	});
+
+	it("公開チャンネルでない・repo が無い・Slack でないチャンネルでは断る", async () => {
+		await setConfidential();
+		const input: MailWatchInput = {
+			operation: "set",
+			query: "to:support@example.com",
+		};
+
+		const privateHere = setup({ isPublic: vi.fn(async () => false) });
+		const unbound = setup({ repo: null });
+		const discord = setup({
+			channel: { platform: "discord", channelId: "123456" },
+		});
+
+		expect(await refusal(privateHere.run(input))).toMatchObject({
+			message: expect.stringContaining("公開チャンネル"),
+		});
+		expect(await refusal(unbound.run(input))).toMatchObject({
+			message: expect.stringContaining("repo が紐付いていない"),
+		});
+		expect(await refusal(discord.run(input))).toMatchObject({
+			message: expect.stringContaining("Slack"),
+		});
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("GitHub と連携していない人、Gmail の読み取りか下書きの許可が無い人は断る", async () => {
+		await setConfidential();
+		const input: MailWatchInput = {
+			operation: "set",
+			query: "to:support@example.com",
+		};
+
+		expect(await refusal(setup().run(input, stranger))).toMatchObject({
+			message: expect.stringContaining("GitHub との連携が要ります"),
+			final: true,
+		});
+		const readOnly = setup({
+			links: {
+				find: vi.fn(async () => ({
+					googleEmail: "alice@example.com",
+					scopes: `openid ${GMAIL_READONLY_SCOPE}`,
+				})),
+			},
+		});
+		expect(await refusal(readOnly.run(input))).toMatchObject({
+			message: expect.stringContaining("下書きを作る権限がありません"),
+		});
+		const unlinked = setup({ links: { find: vi.fn(async () => null) } });
+		expect(await refusal(unlinked.run(input))).toMatchObject({
+			message: expect.stringContaining("Google と連携して"),
+		});
+		expect(readOnly.deps.gmail.newMessages).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("1 人あたりの上限を超える見張りと、同じ条件の 2 つ目は断る", async () => {
+		await setConfidential();
+		const { run } = setup();
+		const set = (query: string) => run({ operation: "set", query });
+		for (let index = 0; index < MAX_WATCHES_PER_PERSON; index += 1) {
+			await set(`to:support${index}@example.com`);
+		}
+
+		expect(await refusal(set("to:support0@example.com"))).toMatchObject({
+			message: expect.stringContaining("同じ条件"),
+		});
+		expect(await refusal(set("to:sales@example.com"))).toMatchObject({
+			message: expect.stringContaining(`${MAX_WATCHES_PER_PERSON} 件まで`),
+		});
+		expect(await store.watchesOf(alice)).toHaveLength(MAX_WATCHES_PER_PERSON);
+	});
+
+	it("Gmail が断ったら登録しない", async () => {
+		await setConfidential();
+		const { run } = setup({
+			gmail: {
+				newMessages: vi.fn(async (): Promise<FoundMailMessage[]> => {
+					throw new GmailDraftsError("rateLimited", "429");
+				}),
+			},
+		});
+
+		const refused = await refusal(
+			run({ operation: "set", query: "to:support@example.com" }),
+		);
+
+		expect(refused).toMatchObject({
+			message: expect.stringContaining("上限"),
+			final: true,
+		});
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+});
+
+describe("mail_watch: list", () => {
+	it("このチャンネルの止まっていない見張りを、条件と登録した人つきで返す", async () => {
+		const owner = { ...alice, githubLogin: "alice-gh" };
+		const here = await store.addWatch({
+			owner,
+			query: "to:support@example.com",
+			channel: CHANNEL,
+			repo: REPO,
+			locale: "ja",
+		});
+		await store.addWatch({
+			owner,
+			query: "to:sales@example.com",
+			channel: { platform: "slack", channelId: "C2" },
+			repo: REPO,
+			locale: "ja",
+		});
+		const stopped = await store.addWatch({
+			owner,
+			query: "from:old@example.com",
+			channel: CHANNEL,
+			repo: REPO,
+			locale: "ja",
+		});
+		await store.stopWatch(stopped.id, owner);
+
+		const output = await setup().run({ operation: "list" }, bob);
+
+		expect(output.watches?.map((watch) => watch.id)).toEqual([here.id]);
+		expect(output.reply).toContain("to:support@example.com");
+		expect(output.reply).toContain("U0ALICE");
+		expect(output.reply).not.toContain("sales");
+	});
+});
+
+describe("mail_watch: remove", () => {
+	async function aliceWatch() {
+		return store.addWatch({
+			owner: { ...alice, githubLogin: "alice-gh" },
+			query: "to:support@example.com",
+			channel: CHANNEL,
+			repo: REPO,
+			locale: "ja",
+		});
+	}
+
+	it("他人の見張りは止められない", async () => {
+		const watch = await aliceWatch();
+
+		expect(
+			await refusal(
+				setup().run({ operation: "remove", watch_id: watch.id }, bob),
+			),
+		).toMatchObject({
+			message: expect.stringContaining("登録した人と agent の管理者だけ"),
+			final: true,
+		});
+		expect((await store.findWatch(watch.id))?.stoppedAt).toBeNull();
+	});
+
+	it("登録した人と管理者は止められる", async () => {
+		const own = await aliceWatch();
+		const other = await aliceWatch();
+
+		await setup().run({ operation: "remove", watch_id: own.id }, alice);
+		await setup().run({ operation: "remove", watch_id: other.id }, admin);
+
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("無い見張りと止まった見張りは見つからないと返す", async () => {
+		const watch = await aliceWatch();
+		await setup().run({ operation: "remove", watch_id: watch.id });
+
+		expect(
+			await refusal(setup().run({ operation: "remove", watch_id: watch.id })),
+		).toMatchObject({ message: expect.stringContaining("見つからない") });
+		expect(
+			await refusal(setup().run({ operation: "remove", watch_id: 999 })),
+		).toMatchObject({ message: expect.stringContaining("見つからない") });
+	});
+});
+
+describe("mail_watch: set_private_channel", () => {
+	it("管理者が、確かめられた非公開チャンネルを登録する", async () => {
+		const output = await setup().run(
+			{
+				operation: "set_private_channel",
+				channel_id: `<#${PRIVATE_CHANNEL}|secret>`,
+			},
+			admin,
+		);
+
+		expect(output.reply).toContain(`<#${PRIVATE_CHANNEL}>`);
+		expect(await store.confidentialChannel("slack")).toMatchObject({
+			channel: { platform: "slack", channelId: PRIVATE_CHANNEL },
+			updatedBy: "admin-gh",
+		});
+	});
+
+	it("管理者でない人は登録できない", async () => {
+		expect(
+			await refusal(
+				setup().run(
+					{ operation: "set_private_channel", channel_id: PRIVATE_CHANNEL },
+					alice,
+				),
+			),
+		).toMatchObject({
+			message: expect.stringContaining("管理者だけ"),
+			final: true,
+		});
+		expect(await store.confidentialChannel("slack")).toBeNull();
+	});
+
+	it.each([
+		[
+			"公開チャンネル",
+			{
+				...PRIVATE_INFO,
+				is_channel: true,
+				is_group: false,
+				is_private: false,
+			},
+			"公開チャンネルには",
+		],
+		[
+			"社外と共有したチャンネル",
+			{ ...PRIVATE_INFO, is_ext_shared: true },
+			"社外と共有している",
+		],
+		[
+			"agent が入っていないチャンネル",
+			{ ...PRIVATE_INFO, is_member: false },
+			"agent がそのチャンネルに入っていません",
+		],
+		[
+			"アーカイブされたチャンネル",
+			{ ...PRIVATE_INFO, is_archived: true },
+			"アーカイブ",
+		],
+	])("%s は断る", async (_, info, reason) => {
+		slackChannel = info;
+
+		expect(
+			await refusal(
+				setup().run(
+					{ operation: "set_private_channel", channel_id: PRIVATE_CHANNEL },
+					admin,
+				),
+			),
+		).toMatchObject({ message: expect.stringContaining(reason), final: true });
+		expect(await store.confidentialChannel("slack")).toBeNull();
+	});
+
+	it("チャンネルの名前だけでは、ID を指定し直すよう返す", async () => {
+		expect(
+			await refusal(
+				setup().run(
+					{ operation: "set_private_channel", channel_id: "#secret" },
+					admin,
+				),
+			),
+		).toMatchObject({
+			message: expect.stringContaining("チャンネルを読み取れませんでした"),
+			final: false,
+		});
+	});
+});
