@@ -83,7 +83,7 @@ import {
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { adminTool } from "./tools/admin";
-import { cancelBookingTool } from "./tools/cancel-booking";
+import { bookingTool } from "./tools/booking";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { changeCalendarEventTool } from "./tools/change-calendar-event";
 import { changeRequestTool } from "./tools/change-request";
@@ -114,10 +114,7 @@ import {
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
-import {
-	type LinkedGoogleAccounts,
-	prepareBookingTool,
-} from "./tools/prepare-booking";
+import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
@@ -128,10 +125,7 @@ import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
-import {
-	type SlotCalendar,
-	searchBookingSlotsTool,
-} from "./tools/search-booking-slots";
+import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { searchMessagesTool } from "./tools/search-messages";
 import {
@@ -140,7 +134,6 @@ import {
 } from "./tools/search-restaurants";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { type HelpChannel, showHelpTool } from "./tools/show-help";
-import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { changeTaskTool, listTasksTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
 import { userRegistrationTool } from "./tools/user-registration";
@@ -184,10 +177,7 @@ export type ConversationToolName =
 	| "create_google_doc"
 	| "create_google_sheet"
 	| "create_google_slides"
-	| "search_booking_slots"
-	| "prepare_booking"
-	| "submit_booking_code"
-	| "cancel_booking"
+	| "booking"
 	| "search_hotels"
 	| "search_restaurants"
 	| "read_slack_thread"
@@ -229,15 +219,15 @@ const GMAIL_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
+ * What the `booking` tool reaches: the thread's bookings and what a `BookingDesk` is built from, with errand's
  * whole RPC (`searchSlots` too), the users' Google links that give the address to book with, and the calendar the
  * free slots are checked against. `screenshots` must make URLs on the origin of the turn it is built for.
  */
 export interface ConversationBookings extends BookingDeskDeps {
 	errand: ErrandService;
-	/** The users' linked Google accounts, for the email `prepare_booking` books with by default. */
+	/** The users' linked Google accounts, for the email `booking`'s `prepare` books with by default. */
 	googleAccounts: LinkedGoogleAccounts;
-	/** The requester's free/busy, which `search_booking_slots` marks the slots with (`googleCalendarFor`). */
+	/** The requester's free/busy, which `booking`'s `search_slots` marks the slots with (`googleCalendarFor`). */
 	slotCalendar: SlotCalendar;
 }
 
@@ -251,12 +241,7 @@ const OPEN_BOOKING_STATUSES: readonly BookingStatus[] = [
 ];
 
 /** The tools offered only when {@link ConversationDeps.bookings} is given; left out of the help otherwise. */
-const BOOKING_TOOLS: readonly ConversationToolName[] = [
-	"search_booking_slots",
-	"prepare_booking",
-	"submit_booking_code",
-	"cancel_booking",
-];
+const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
 
 /**
  * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
@@ -620,8 +605,7 @@ export interface ConversationDeps {
 	 */
 	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
 	/**
-	 * What `search_booking_slots`, `prepare_booking`, `submit_booking_code` and `cancel_booking` reach. Without
-	 * it they are not offered and the thread's bookings are not shown.
+	 * What `booking` reaches. Without it `booking` is not offered and the thread's bookings are not shown.
 	 */
 	bookings?: ConversationBookings;
 	/**
@@ -712,7 +696,7 @@ export interface ConversationDeps {
  * requester's press of 「実行する」 on its card), `list_tasks` and `change_task` when
  * {@link ConversationDeps.tasks} is given, `find_gmail_messages` and
  * `draft_gmail_reply` when {@link ConversationDeps.gmail} is given (what they return is never a source of the links
- * `read_web_page` reads), and the booking tools, when
+ * `read_web_page` reads), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -981,15 +965,7 @@ export class Conversation {
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
 		if (bookingDeps !== undefined) {
-			offer(
-				searchBookingSlotsTool({
-					errand: bookingDeps.errand,
-					calendar: bookingDeps.slotCalendar,
-				}),
-			);
-			offer(prepareBookingTool({ ...bookingDeps, now: deps.now }));
-			offer(submitBookingCodeTool(bookingDeps));
-			offer(cancelBookingTool(bookingDeps));
+			offer(bookingTool({ ...bookingDeps, now: deps.now }));
 		}
 		offer(
 			createFreeeExpenseTool({

@@ -16,10 +16,25 @@ import { alice, bob, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { toolErrorMessage } from "../errors";
-import { cancelBookingTool } from "./cancel-booking";
-import { prepareBookingTool } from "./prepare-booking";
-import { searchBookingSlotsTool } from "./search-booking-slots";
-import { submitBookingCodeTool } from "./submit-booking-code";
+import {
+	type BookingInput,
+	type BookingOperation,
+	type BookingToolDeps,
+	bookingTool,
+} from "./booking";
+import type { CancelBookingInput, CancelBookingOutput } from "./cancel-booking";
+import type {
+	PrepareBookingInput,
+	PrepareBookingOutput,
+} from "./prepare-booking";
+import type {
+	SearchBookingSlotsInput,
+	SearchBookingSlotsOutput,
+} from "./search-booking-slots";
+import type {
+	SubmitBookingCodeInput,
+	SubmitBookingCodeOutput,
+} from "./submit-booking-code";
 
 const STORE_URL = "https://www.tablecheck.com/ja/shops/sushi-sato/reserve";
 const NOW = Date.parse("2026-12-01T10:00:00+09:00");
@@ -146,6 +161,46 @@ function setup() {
 
 type Setup = ReturnType<typeof setup>;
 
+/** `booking` over `env`'s desk, with no Google link and a free calendar unless `overrides` give them. */
+function bookingOf(env: Setup, overrides: Partial<BookingToolDeps> = {}) {
+	return bookingTool({
+		...env.deskDeps,
+		googleAccounts: { find: async () => null },
+		slotCalendar: { busyIntervals: async () => [] },
+		now: () => NOW,
+		...overrides,
+	});
+}
+
+/** One operation of `tool`, called as the model would, with that operation's input and output. */
+function operationOf<Input extends object, Output>(
+	tool: ReturnType<typeof bookingTool>,
+	operation: BookingOperation,
+) {
+	return {
+		run: async (input: Input, context: ToolContext): Promise<Output> =>
+			(await tool.run(
+				{ ...input, operation } as BookingInput,
+				context,
+			)) as Output,
+	};
+}
+
+const searchOf = (tool: ReturnType<typeof bookingTool>) =>
+	operationOf<SearchBookingSlotsInput, SearchBookingSlotsOutput>(
+		tool,
+		"search_slots",
+	);
+const prepareOf = (tool: ReturnType<typeof bookingTool>) =>
+	operationOf<PrepareBookingInput, PrepareBookingOutput>(tool, "prepare");
+const submitOf = (tool: ReturnType<typeof bookingTool>) =>
+	operationOf<SubmitBookingCodeInput, SubmitBookingCodeOutput>(
+		tool,
+		"submit_code",
+	);
+const cancelOf = (tool: ReturnType<typeof bookingTool>) =>
+	operationOf<CancelBookingInput, CancelBookingOutput>(tool, "cancel");
+
 /** What the conversation makes of the error `run` rejects with, in a Japanese thread; fails when it resolves. */
 async function refusal(run: Promise<unknown>) {
 	const error = await run.then(
@@ -196,37 +251,53 @@ function booked(env: Setup, id = "bk-1") {
 }
 
 describe("予約の tool の定義", () => {
-	it("4 つとも登録でき、prepare_booking の説明は確定をボタンだけに任せる", () => {
-		const env = setup();
+	it("booking の1つだけを登録し、operation で4つの操作を受け、確定はボタンだけに任せる", () => {
 		const definitions = new ToolRegistry()
-			.register(
-				searchBookingSlotsTool({
-					errand: env.errand,
-					calendar: { busyIntervals: async () => null },
-				}),
-			)
-			.register(
-				prepareBookingTool({
-					...env.deskDeps,
-					googleAccounts: { find: async () => null },
-				}),
-			)
-			.register(submitBookingCodeTool(env.deskDeps))
-			.register(cancelBookingTool(env.deskDeps))
+			.register(bookingOf(setup()))
 			.definitions();
 
 		expect(definitions.map((definition) => definition.name)).toEqual([
-			"search_booking_slots",
-			"prepare_booking",
-			"submit_booking_code",
-			"cancel_booking",
+			"booking",
 		]);
-		const prepare = definitions[1];
-		expect(prepare?.description).toContain("Only pressing 「予約する」");
+		const [booking] = definitions;
+		const schema = booking?.input_schema as unknown as {
+			properties: Record<string, { enum?: string[] }>;
+			required: string[];
+		};
+		expect(schema.properties.operation?.enum).toEqual([
+			"search_slots",
+			"prepare",
+			"submit_code",
+			"cancel",
+		]);
+		expect(schema.required).toEqual(["operation"]);
+		expect(booking?.description).toContain("Only pressing 「予約する」");
+		expect(booking?.description).not.toContain("_booking");
+	});
+
+	it("知らない operation は errand を呼ばずに、モデルが直せるよう断る", async () => {
+		const env = setup();
+		const tool = bookingOf(env);
+		const unknown = {
+			operation: "book_now",
+			store_url: STORE_URL,
+		} as unknown as BookingInput;
+
+		await expect(refusal(tool.run(unknown, env.context()))).resolves.toEqual({
+			message:
+				'operation は search_slots・prepare・submit_code・cancel のどれかで指定してください: "book_now"',
+			expected: true,
+			final: false,
+		});
+		await expect(tool.run(unknown, env.context(alice, "en"))).rejects.toThrow(
+			'Give the operation as one of search_slots, prepare, submit_code, cancel: "book_now"',
+		);
+		expect(env.errand.searchSlots).not.toHaveBeenCalled();
+		expect(env.errand.prepareBooking).not.toHaveBeenCalled();
 	});
 });
 
-describe("search_booking_slots", () => {
+describe("booking の search_slots", () => {
 	function tool(
 		env: Setup,
 		busyIntervals: (
@@ -237,10 +308,7 @@ describe("search_booking_slots", () => {
 		const calendar = { busyIntervals: vi.fn(busyIntervals) };
 		return {
 			calendar,
-			search: searchBookingSlotsTool({
-				errand: env.errand,
-				calendar,
-			}),
+			search: searchOf(bookingOf(env, { slotCalendar: calendar })),
 		};
 	}
 
@@ -436,7 +504,7 @@ describe("search_booking_slots", () => {
 	});
 });
 
-describe("prepare_booking", () => {
+describe("booking の prepare", () => {
 	function tool(env: Setup, googleEmail: string | null = "a@example.com") {
 		const googleAccounts = {
 			find: vi.fn(async (_user: ChatUser) =>
@@ -445,13 +513,7 @@ describe("prepare_booking", () => {
 		};
 		return {
 			googleAccounts,
-			prepare: prepareBookingTool({
-				errand: env.errand,
-				store: env.store,
-				screenshots: env.screenshots,
-				googleAccounts,
-				now: () => NOW,
-			}),
+			prepare: prepareOf(bookingOf(env, { googleAccounts })),
 		};
 	}
 
@@ -698,11 +760,11 @@ describe("prepare_booking", () => {
 	});
 });
 
-describe("submit_booking_code", () => {
+describe("booking の submit_code", () => {
 	it("awaiting_code の予約にコードを送り、確定したカードを posts で返す", async () => {
 		const env = setup();
 		awaitingCode(env);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		const output = await submit.run({ code: " １２３ ４５６ " }, env.context());
 
@@ -729,10 +791,11 @@ describe("submit_booking_code", () => {
 	it("Google の連携に Gmail と Calendar の権限が無ければ、照合と予定を飛ばして連携のやり直しを伝える", async () => {
 		const env = setup();
 		awaitingCode(env);
-		const submit = submitBookingCodeTool({
-			...env.deskDeps,
-			grants: { grants: async () => ({ mail: false, calendar: false }) },
-		});
+		const submit = submitOf(
+			bookingOf(env, {
+				grants: { grants: async () => ({ mail: false, calendar: false }) },
+			}),
+		);
 
 		const output = await submit.run({ code: "123456" }, env.context());
 
@@ -749,7 +812,7 @@ describe("submit_booking_code", () => {
 	it("awaiting_code でない予約へのコードは errand に送らずに、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		prepared(env);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(
 			refusal(
@@ -776,7 +839,7 @@ describe("submit_booking_code", () => {
 	it("スレッドに無い予約へのコードは、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		awaitingCode(env);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(
 			refusal(
@@ -793,7 +856,7 @@ describe("submit_booking_code", () => {
 	it("依頼者でない人のコードは送らず、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		awaitingCode(env);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(
 			refusal(submit.run({ code: "123456" }, env.context(bob))),
@@ -824,7 +887,7 @@ describe("submit_booking_code", () => {
 			destination: "090-****-5678",
 			screenshot: PNG,
 		});
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		const output = await submit.run({ code: "000000" }, env.context());
 
@@ -837,7 +900,7 @@ describe("submit_booking_code", () => {
 		const env = setup();
 		awaitingCode(env, "bk-1");
 		awaitingCode(env, "bk-2");
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(
 			refusal(submit.run({ code: "123456" }, env.context())),
@@ -852,7 +915,7 @@ describe("submit_booking_code", () => {
 	it("コードの形でなければ、モデルが直せるよう断る", async () => {
 		const env = setup();
 		awaitingCode(env);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(
 			refusal(submit.run({ code: "コードは123456です" }, env.context())),
@@ -871,7 +934,7 @@ describe("submit_booking_code", () => {
 		env.errand.getBooking.mockResolvedValueOnce(
 			booking({ status: "booked", confirmationNumber: "R-9" }),
 		);
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		const output = await submit.run({ code: "123456" }, env.context());
 
@@ -880,11 +943,11 @@ describe("submit_booking_code", () => {
 	});
 });
 
-describe("cancel_booking", () => {
+describe("booking の cancel", () => {
 	it("確定済みの予約をサイトで取り消し、カレンダーの予定を消す", async () => {
 		const env = setup();
 		booked(env);
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		const output = await cancel.run({}, env.context());
 
@@ -907,7 +970,7 @@ describe("cancel_booking", () => {
 	it("承認待ちの予約は取りやめ、カレンダーには触れない", async () => {
 		const env = setup();
 		prepared(env);
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		const output = await cancel.run({ booking_id: "bk-1" }, env.context());
 
@@ -927,7 +990,7 @@ describe("cancel_booking", () => {
 			booking: null,
 			screenshot: null,
 		});
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		const output = await cancel.run({}, env.context());
 
@@ -942,7 +1005,7 @@ describe("cancel_booking", () => {
 		booked(env);
 		env.errand.cancelBooking.mockRejectedValueOnce(new Error("RPC failed"));
 		env.errand.getBooking.mockResolvedValueOnce(booking({ status: "booked" }));
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		const output = await cancel.run({}, env.context());
 
@@ -954,7 +1017,7 @@ describe("cancel_booking", () => {
 	it("取り消せる予約が無い、または依頼者でなければ、そのまま投稿する文で断る", async () => {
 		const env = setup();
 		booked(env);
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		await expect(refusal(cancel.run({}, env.context(bob)))).resolves.toEqual({
 			message: "このスレッドにあなたの取り消せる予約はありません",
@@ -992,7 +1055,7 @@ describe("cancel_booking", () => {
 		const env = setup();
 		prepared(env, "bk-1");
 		prepared(env, "bk-2");
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		await expect(refusal(cancel.run({}, env.context()))).resolves.toEqual({
 			message: expect.stringContaining("取り消せる予約が 2 件あります"),
@@ -1006,12 +1069,9 @@ describe("cancel_booking", () => {
 describe("英語のスレッドの予約の tool", () => {
 	const en = (env: Setup, user: ChatUser = alice) => env.context(user, "en");
 
-	it("search_booking_slots は断りと引き継ぎを英語で返す", async () => {
+	it("search_slots は断りと引き継ぎを英語で返す", async () => {
 		const env = setup();
-		const search = searchBookingSlotsTool({
-			errand: env.errand,
-			calendar: { busyIntervals: async () => [] },
-		});
+		const search = searchOf(bookingOf(env));
 		const input = {
 			store_url: STORE_URL,
 			date: "2026-12-24",
@@ -1050,18 +1110,16 @@ describe("英語のスレッドの予約の tool", () => {
 		});
 	});
 
-	it("prepare_booking は返事と断りを英語で返す", async () => {
+	it("prepare は返事と断りを英語で返す", async () => {
 		const env = setup();
 		const prepare = (googleEmail: string | null) =>
-			prepareBookingTool({
-				errand: env.errand,
-				store: env.store,
-				screenshots: env.screenshots,
-				googleAccounts: {
-					find: async () => (googleEmail === null ? null : { googleEmail }),
-				},
-				now: () => NOW,
-			});
+			prepareOf(
+				bookingOf(env, {
+					googleAccounts: {
+						find: async () => (googleEmail === null ? null : { googleEmail }),
+					},
+				}),
+			);
 		const input = {
 			venue: "鮨 さとう",
 			store_url: STORE_URL,
@@ -1100,11 +1158,11 @@ describe("英語のスレッドの予約の tool", () => {
 		});
 	});
 
-	it("submit_booking_code は確定の報告と断りを英語で返す", async () => {
+	it("submit_code は確定の報告と断りを英語で返す", async () => {
 		const env = setup();
 		awaitingCode(env, "bk-1");
 		awaitingCode(env, "bk-2");
-		const submit = submitBookingCodeTool(env.deskDeps);
+		const submit = submitOf(bookingOf(env));
 
 		await expect(submit.run({ code: "123456" }, en(env))).rejects.toThrow(
 			[
@@ -1138,10 +1196,10 @@ describe("英語のスレッドの予約の tool", () => {
 		);
 	});
 
-	it("cancel_booking は取り消しの結果を英語で返す", async () => {
+	it("cancel は取り消しの結果を英語で返す", async () => {
 		const env = setup();
 		booked(env);
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		const output = await cancel.run({}, en(env));
 		expect(output.reply).toBe(
@@ -1158,14 +1216,14 @@ describe("英語のスレッドの予約の tool", () => {
 		);
 	});
 
-	it("cancel_booking でサイトが取り消せなければ、その理由と予約ページを英語で返す", async () => {
+	it("cancel でサイトが取り消せなければ、その理由と予約ページを英語で返す", async () => {
 		const env = setup();
 		booked(env);
 		env.errand.cancelBooking.mockResolvedValueOnce({
 			kind: "unchanged",
 			booking: booking({ status: "booked" }),
 		});
-		const cancel = cancelBookingTool(env.deskDeps);
+		const cancel = cancelOf(bookingOf(env));
 
 		await expect(cancel.run({}, en(env))).resolves.toEqual({
 			status: "kept",

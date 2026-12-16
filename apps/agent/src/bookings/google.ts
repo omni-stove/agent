@@ -8,8 +8,8 @@ import type { ChatUser, Env } from "../types";
 import type { BookingGoogleGrants } from "./desk";
 
 /**
- * The users' linked Google accounts as the booking tools and desk read them: the address `prepare_booking` books
- * with, and the scopes that decide whether a booking's mail is checked and its event added.
+ * The users' linked Google accounts as the `booking` tool and desk read them: the address `booking`'s `prepare`
+ * books with, and the scopes that decide whether a booking's mail is checked and its event added.
  */
 export interface BookingGoogleLinks {
 	/**
