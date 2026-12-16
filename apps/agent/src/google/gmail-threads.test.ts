@@ -120,13 +120,13 @@ function message(
 		snippet: "抜粋",
 		internalDate: at(options.receivedAt),
 		payload: {
+			...(options.payload ?? {}),
 			headers: [
 				{ name: "From", value: options.from },
 				{ name: "To", value: options.to ?? "alice@example.com" },
 				{ name: "Subject", value: options.subject ?? "見積の件" },
 				...(options.headers ?? []),
 			],
-			...(options.payload ?? {}),
 		},
 	};
 }
