@@ -1017,7 +1017,11 @@ describe("rescheduleLapsedNotices", () => {
 
 describe("handleNotice: 休日を飛ばすもの", () => {
 	/** Records alice's weekday reminder at 17:00 JST, due at `at`. */
-	function weekdayNotice(store: NoticeStore, at: number, skipHolidays: boolean) {
+	function weekdayNotice(
+		store: NoticeStore,
+		at: number,
+		skipHolidays: boolean,
+	) {
 		const notice = store.create({
 			createdBy: alice,
 			text: "日報",

@@ -276,11 +276,7 @@ async function runPromptNotice(
 			console.error(
 				`prompt ${id} cannot run: no runner is given; skipping this time`,
 			);
-			await scheduleFollowing(
-				deps,
-				id,
-				followingSendTime(notice, deps.now()),
-			);
+			await scheduleFollowing(deps, id, followingSendTime(notice, deps.now()));
 			return;
 		}
 		let result: string | null;

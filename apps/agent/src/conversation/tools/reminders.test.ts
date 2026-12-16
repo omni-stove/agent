@@ -528,7 +528,10 @@ describe("reminder: set の prompt", () => {
 				),
 			);
 		}
-		await set.run({ text: "文のリマインダーは数えない", cron: "0 17 * * 5" }, context());
+		await set.run(
+			{ text: "文のリマインダーは数えない", cron: "0 17 * * 5" },
+			context(),
+		);
 
 		expect(
 			await posted(set.run({ prompt: "6件目", cron: "0 10 * * *" }, context())),

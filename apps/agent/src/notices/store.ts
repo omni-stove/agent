@@ -233,9 +233,7 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 	};
 	const recipients = parseUsers(row.recipients);
 	const content: NoticeContent =
-		row.content === "agenda" || row.content === "prompt"
-			? row.content
-			: "text";
+		row.content === "agenda" || row.content === "prompt" ? row.content : "text";
 	return {
 		id: Number(row.id),
 		createdBy,
