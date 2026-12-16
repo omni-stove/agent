@@ -224,6 +224,7 @@ export function aggregateMetrics(
 		if (isRequestUsage(usage)) {
 			requestUsage.push(usage);
 		} else if (
+			usage.source === "proposer" &&
 			usage.recorded_at >= period.since &&
 			usage.recorded_at < period.until
 		) {
