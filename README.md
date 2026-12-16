@@ -620,6 +620,7 @@ make dev-errand   # 予約を試すときに並べて起動する
 
 - `make eval-conversation`: 会話が頼まれたことを正しく行い、適切に返信するか
 - `make eval-documents`: 作った文書に、投稿に無いことの捏造や欠落が無いか
+- `make eval-mail`: メールの仕分けと返信の下書きが、質問に漏れなく答え、分からないことを `[要確認: …]` にし、ファイル名や個人情報を書かないか
 
 ```sh
 make eval-conversation ARGS="--model claude-haiku-5-5 --model claude-sonnet-5-5 --repeat 3 --case qd-"

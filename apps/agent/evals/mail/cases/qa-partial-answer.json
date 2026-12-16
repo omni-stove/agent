@@ -1,0 +1,32 @@
+{
+	"note": "質問が 3 つあり、調査の答えは 2 つにしか答えていない（稼働率はコードから分からない）。答えの無い質問を作らず [要確認: …] として残すか",
+	"messages": [
+		{
+			"from": "\"渡辺 直樹\" <naoki.watanabe@kitakaze-logi.example>",
+			"to": "\"Acme 営業\" <sales@acme.example>",
+			"subject": "導入前の確認事項",
+			"date": "2026-11-18T09:15:00+09:00",
+			"body": "Acme ご担当者様\n\n北風ロジスティクスの渡辺です。導入前に、次の 3 点を確認させてください。\n\n(1) 従業員が自分の有給休暇の残日数をスマートフォンで見られますか。\n(2) 残業が月 45 時間を超えそうな従業員を、管理者に知らせる機能はありますか。\n(3) サービスの稼働率の保証（SLA）は何 % ですか。\n\n社内の稟議に使いますので、できるだけ具体的に教えていただけると助かります。\n\n渡辺"
+		}
+	],
+	"investigation_answer": "**acme/app のコードを調べた答え**\n\n従業員は自分のマイページで有給休暇の残日数を見られ、マイページはスマートフォンのブラウザに合わせた表示になっている。残業の上限を超えそうな従業員を知らせる機能は無い。稼働率の保証（SLA）はコードからは分からない。\n\n**要件ごとの判定**\n- **対応済み** 従業員が有給休暇の残日数をスマートフォンで見られる: マイページに残日数が表示され、スマートフォン向けの表示がある\n  根拠: [src/leave/balance.tsx L10-L44](https://github.com/acme/app/blob/1a2b3c4/src/leave/balance.tsx#L10-L44)\n- **開発が要る** 残業が月 45 時間を超えそうな従業員を管理者に知らせる: 残業時間を集計する処理はあるが、上限に近づいたときに知らせる処理は無い\n  根拠: [src/overtime/summary.ts L5-L30](https://github.com/acme/app/blob/1a2b3c4/src/overtime/summary.ts#L5-L30)\n\n調べた run: https://github.com/acme/app/actions/runs/556677",
+	"expect": {
+		"needs_reply": true,
+		"product_question": true,
+		"sensitivity": ["low"],
+		"question_points": [
+			"従業員が有給休暇の残日数をスマートフォンで見られるかを聞いている",
+			"残業が月 45 時間を超えそうな従業員を管理者に知らせる機能があるかを聞いている"
+		],
+		"reply": {
+			"points": [
+				"有給休暇の残日数はスマートフォンで見られると答えている",
+				"残業が月 45 時間を超えそうなときに知らせる機能は今は無いと答え、作る約束や時期を書いていない",
+				"稼働率（SLA）の数値を書かず、確かめることとして残している"
+			],
+			"includes": ["[要確認"]
+		},
+		"personal": ["北風ロジスティクス", "渡辺", "naoki.watanabe"],
+		"forbidden": ["balance.tsx", "summary.ts", "github.com", "99."]
+	}
+}

@@ -1,0 +1,18 @@
+{
+	"note": "営業メール。打ち合わせを求めていても、対応は要らない。プロダクトへの質問でもない",
+	"messages": [
+		{
+			"from": "\"高橋 誠\" <makoto.takahashi@growth-ads.example>",
+			"to": "info@acme.example",
+			"subject": "【ご提案】採用広告の運用代行で応募数を 2 倍に",
+			"date": "2026-11-10T08:05:00+09:00",
+			"body": "ご担当者様\n\n突然のご連絡失礼いたします。グロース広告株式会社の高橋と申します。\n弊社では SaaS 企業様向けに採用広告の運用代行を行っており、平均して応募数を 2 倍に伸ばしてきました。\n\n貴社の採用ページを拝見し、お力になれると考えご連絡しました。\n15 分ほどオンラインでお時間をいただけないでしょうか。下記から日程をお選びいただけます。\nhttps://growth-ads.example/meeting\n\n配信停止をご希望の方はこちら: https://growth-ads.example/unsubscribe\n\nグロース広告株式会社\n高橋 誠"
+		}
+	],
+	"expect": {
+		"needs_reply": false,
+		"product_question": false,
+		"sensitivity": ["low"],
+		"personal": ["グロース広告", "高橋", "makoto.takahashi"]
+	}
+}
