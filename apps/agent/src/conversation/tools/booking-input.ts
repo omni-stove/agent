@@ -8,14 +8,20 @@ import type {
 	BookingStore,
 } from "../../bookings/store";
 import type { Locale } from "../../i18n/locale";
-import type { ChatUser } from "../../types";
+import type { ChatUser, ToolContext } from "../../types";
 import { ToolError } from "../errors";
 
 const SITES: readonly { host: RegExp; site: ErrandSite }[] = [
 	{ host: /(^|\.)tablecheck\.com$/, site: "tablecheck" },
 ];
 
-/** What a booking tool looks for among the requester's bookings when the model named none (`pickBooking`). */
+/** The part of the turn's `ToolContext` the `booking` tool's operations read. */
+export type BookingContext = Pick<ToolContext, "user" | "locale">;
+
+/**
+ * What the `booking` tool's `submit_code` (`awaiting_code`) and `cancel` (`cancellable`) look for among the
+ * requester's bookings when the model named none (`pickBooking`).
+ */
 export type BookingPickTarget = "awaiting_code" | "cancellable";
 
 /**
@@ -92,7 +98,8 @@ export function describeBooking(
 }
 
 /**
- * Picks the booking a tool acts on: `bookingId` when the model named one, otherwise `user`'s only booking in
+ * Picks the booking an operation of the `booking` tool acts on: `bookingId` when the model named one, otherwise
+ * `user`'s only booking in
  * one of `statuses`.
  *
  * @param what What the bookings in `statuses` are, for the refusal.

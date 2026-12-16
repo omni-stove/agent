@@ -472,7 +472,7 @@ function threadState(
 /** Alice asks for the booking and the model prepares it; returns the approval card's message ID. */
 async function requested(t: ReturnType<typeof setup>): Promise<string> {
 	t.api.script.push(
-		toolUse("prepare_booking", prepareInput),
+		toolUse("booking", { operation: "prepare", ...prepareInput }),
 		text(
 			"予約ページに入力しました。カードの内容でよければ「予約する」を押してください",
 		),
@@ -501,14 +501,10 @@ describe("予約: 依頼から確定・報告まで", () => {
 		const offered = first?.tools?.map((tool) =>
 			"name" in tool ? tool.name : null,
 		);
-		expect(offered).toEqual(
-			expect.arrayContaining([
-				"search_booking_slots",
-				"prepare_booking",
-				"submit_booking_code",
-				"cancel_booking",
-			]),
-		);
+		expect(offered).toContain("booking");
+		expect(
+			offered?.filter((name) => name?.includes("booking") === true),
+		).toEqual(["booking"]);
 		expect(t.errand.prepareBooking).toHaveBeenCalledExactlyOnceWith(
 			{
 				storeUrl: STORE_URL,
@@ -650,7 +646,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(t.calendarEvents.addEvent).not.toHaveBeenCalled();
 
 		t.api.script.push(
-			toolUse("submit_booking_code", { code: "１２３ ４５６" }),
+			toolUse("booking", { operation: "submit_code", code: "１２３ ４５６" }),
 			text("予約が確定しました。予約番号: R-123456"),
 		);
 		await t.say(ALICE, "１２３ ４５６");
@@ -737,7 +733,8 @@ describe("予約: 依頼から確定・報告まで", () => {
 			screenshot: null,
 		}));
 		t.api.script.push(
-			toolUse("prepare_booking", {
+			toolUse("booking", {
+				operation: "prepare",
 				...prepareInput,
 				venue: "天ぷら かとう",
 				store_url: OTHER_SITE_URL,
@@ -771,7 +768,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		const cardId = await requested(t);
 		await t.press(ALICE, cardId, "予約する");
 		t.api.script.push(
-			toolUse("cancel_booking", {}),
+			toolUse("booking", { operation: "cancel" }),
 			text("予約を取り消しました"),
 		);
 		await t.say(ALICE, "やっぱりキャンセルして");

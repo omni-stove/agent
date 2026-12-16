@@ -7,26 +7,30 @@ import { BOOKING_EVENT_DURATION_MS } from "../../bookings/desk";
 import { bookingWords } from "../../bookings/messages";
 import type { BusyInterval } from "../../google/calendar";
 import type { Locale } from "../../i18n/locale";
-import type { ChatUser, ConversationTool } from "../../types";
+import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 import {
+	type BookingContext,
 	bookingSite,
 	requirePartySize,
 	requireStoreUrl,
 } from "./booking-input";
 
-/** The input of `search_booking_slots`, as the model sends it. */
+/**
+ * The input of the `booking` tool's `search_slots`, as the model sends it. Every field is needed; one left out is
+ * refused by {@link searchBookingSlots}.
+ */
 export interface SearchBookingSlotsInput {
-	store_url: string;
+	store_url?: string;
 	/** `YYYY-MM-DD`, the venue's local date. */
-	date: string;
+	date?: string;
 	/** `HH:MM`, the venue's local time. */
-	time_from: string;
-	time_to: string;
-	party_size: number;
+	time_from?: string;
+	time_to?: string;
+	party_size?: number;
 }
 
-/** A free slot as `search_booking_slots` returns it to the model. */
+/** A free slot as the `booking` tool's `search_slots` returns it to the model. */
 export interface FoundSlot {
 	starts_at: string;
 	seat_type: string | null;
@@ -39,7 +43,7 @@ export interface FoundSlot {
 }
 
 /**
- * What `search_booking_slots` returns to the model.
+ * What the `booking` tool's `search_slots` returns to the model.
  *
  * - `found`: the free slots in order of start (possibly none). `calendar` says whether the requester's calendar
  *   was read: `checked`, `not_linked` (no Google link that reads free/busy), `failed`, or `null` when there was
@@ -74,109 +78,82 @@ export interface SlotCalendar {
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+/** What {@link searchBookingSlots} needs. */
+export interface SearchBookingSlotsDeps {
+	/** The errand Worker's Service Binding. */
+	errand: Pick<ErrandService, "searchSlots">;
+	/** The requester's free/busy (`googleCalendarFor(env)`). */
+	calendar: SlotCalendar;
+}
+
 /**
- * Builds the conversation tool `search_booking_slots`, with which a user has errand look up the free
- * slots of a venue on a booking site for a date, a time range and a party size. Nothing is booked.
+ * Has errand look up the free slots of a venue on a booking site for a date, a time range and a party size.
+ * Nothing is booked. The `search_slots` operation of the `booking` tool runs it; anyone in the thread may.
  *
  * When the requester linked Google with a scope that reads free/busy, each slot is marked when their calendar is
  * busy during it; a calendar that cannot be read leaves the slots unmarked rather than failing the search.
  *
- * @param deps `errand` is the errand Worker's Service Binding; `calendar` is `googleCalendarFor(env)`.
+ * @returns The free slots, or the booking page's link when errand handed the search over.
+ * @throws {ToolError} When a field is missing or unreadable (the model can fix it), or (final) the site is not
+ *   one errand can search, errand cannot be reached or it failed.
  */
-export function searchBookingSlotsTool(deps: {
-	errand: Pick<ErrandService, "searchSlots">;
-	calendar: SlotCalendar;
-}): ConversationTool<SearchBookingSlotsInput, SearchBookingSlotsOutput> {
-	return {
-		name: "search_booking_slots",
-		description: [
-			"Look up the free slots of a restaurant on TableCheck. When",
-			"offering a slot marked `overlaps_calendar: true`, say it clashes with an event in the user's calendar.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				store_url: {
-					type: "string",
-					description: "The venue's page on the booking site.",
-				},
-				date: {
-					type: "string",
-					description: "YYYY-MM-DD.",
-				},
-				time_from: {
-					type: "string",
-					description:
-						"The earliest start wanted, HH:MM in 24 hours, the venue's local time.",
-				},
-				time_to: {
-					type: "string",
-					description:
-						"The latest start wanted, HH:MM in 24 hours, the venue's local time.",
-				},
-				party_size: {
-					type: "integer",
-					minimum: 1,
-				},
+export async function searchBookingSlots(
+	deps: SearchBookingSlotsDeps,
+	input: SearchBookingSlotsInput,
+	context: BookingContext,
+): Promise<SearchBookingSlotsOutput> {
+	const { locale } = context;
+	const words = bookingWords(locale);
+	const storeUrl = requireStoreUrl(input.store_url, locale);
+	const date = requireDate(input.date, locale);
+	const from = requireTime(input.time_from, words.labels.timeFrom, locale);
+	const to = requireTime(input.time_to, words.labels.timeTo, locale);
+	if (from > to) {
+		throw new ToolError(words.timeRangeReversed(from, to));
+	}
+	const partySize = requirePartySize(input.party_size, locale);
+	const site = bookingSite(storeUrl);
+	if (site === null) {
+		throw new ToolError(words.unsupportedSite(storeUrl.hostname), {
+			final: true,
+		});
+	}
+	let result: SearchSlotsResult;
+	try {
+		result = await deps.errand.searchSlots(
+			{
+				site,
+				storeUrl: storeUrl.toString(),
+				date,
+				timeRange: { from, to },
+				partySize,
 			},
-			required: ["store_url", "date", "time_from", "time_to", "party_size"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale } = context;
-			const words = bookingWords(locale);
-			const storeUrl = requireStoreUrl(input.store_url, locale);
-			const date = requireDate(input.date, locale);
-			const from = requireTime(input.time_from, words.labels.timeFrom, locale);
-			const to = requireTime(input.time_to, words.labels.timeTo, locale);
-			if (from > to) {
-				throw new ToolError(words.timeRangeReversed(from, to));
-			}
-			const partySize = requirePartySize(input.party_size, locale);
-			const site = bookingSite(storeUrl);
-			if (site === null) {
-				throw new ToolError(words.unsupportedSite(storeUrl.hostname), {
-					final: true,
-				});
-			}
-			let result: SearchSlotsResult;
-			try {
-				result = await deps.errand.searchSlots(
-					{
-						site,
-						storeUrl: storeUrl.toString(),
-						date,
-						timeRange: { from, to },
-						partySize,
-					},
-					locale,
-				);
-			} catch (error) {
-				console.error(`searching the slots of ${storeUrl} failed`, error);
-				throw new ToolError(words.searchUnreachable, { final: true });
-			}
-			switch (result.kind) {
-				case "ok":
-					return {
-						status: "found",
-						...(await markBusy(deps.calendar, context.user, result.slots)),
-					};
-				case "handoff":
-					return {
-						status: "handed_off",
-						reply: words.searchHandedOff(
-							words.handoffReason[result.reason],
-							result.url,
-						),
-						url: result.url,
-					};
-				case "failed":
-					throw new ToolError(words.searchFailed(result.reason), {
-						final: true,
-					});
-			}
-		},
-	};
+			locale,
+		);
+	} catch (error) {
+		console.error(`searching the slots of ${storeUrl} failed`, error);
+		throw new ToolError(words.searchUnreachable, { final: true });
+	}
+	switch (result.kind) {
+		case "ok":
+			return {
+				status: "found",
+				...(await markBusy(deps.calendar, context.user, result.slots)),
+			};
+		case "handoff":
+			return {
+				status: "handed_off",
+				reply: words.searchHandedOff(
+					words.handoffReason[result.reason],
+					result.url,
+				),
+				url: result.url,
+			};
+		case "failed":
+			throw new ToolError(words.searchFailed(result.reason), {
+				final: true,
+			});
+	}
 }
 
 async function markBusy(

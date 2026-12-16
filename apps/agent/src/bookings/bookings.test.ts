@@ -4,12 +4,12 @@ import type {
 	CancelBookingResult,
 	CompleteBookingResult,
 	PrepareBookingResult,
+	SearchSlotsResult,
 } from "@agent/errand-contract";
 import type { CardElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SqlRun } from "../agents/thread-schema";
-import { cancelBookingTool } from "../conversation/tools/cancel-booking";
-import { prepareBookingTool } from "../conversation/tools/prepare-booking";
+import { bookingTool } from "../conversation/tools/booking";
 import type { Locale } from "../i18n/locale";
 import { alice, bob, threadDatabase } from "../questions/thread.test-helper";
 import type { ChatUser, Env } from "../types";
@@ -29,6 +29,7 @@ import {
 	BOOKING_EVENT_DURATION_MS,
 	BOOKING_UNSETTLED_MS,
 	BookingDesk,
+	type BookingDeskDeps,
 	type BookingErrand,
 	mailSender,
 	nearestSlot,
@@ -172,6 +173,25 @@ function fakeErrand(
 		getBooking: vi.fn(async (_id: string): Promise<Booking | null> => null),
 	} satisfies BookingErrand;
 	return errand;
+}
+
+/** The `booking` tool over a desk's `deps`, with no slots to find and no Google link. */
+function bookingToolOver(
+	deps: Omit<BookingDeskDeps, "locale" | "errand"> & {
+		errand: ReturnType<typeof fakeErrand>;
+	},
+) {
+	return bookingTool({
+		...deps,
+		errand: {
+			...deps.errand,
+			searchSlots: vi.fn(
+				async (): Promise<SearchSlotsResult> => ({ kind: "ok", slots: [] }),
+			),
+		},
+		googleAccounts: { find: async () => null },
+		slotCalendar: { busyIntervals: async () => null },
+	});
 }
 
 function setup(errand = fakeErrand(), locale: Locale = "ja") {
@@ -1531,11 +1551,9 @@ describe("途中で止まった予約の合わせ直し", () => {
 		await expect(desk.reconcileAll()).resolves.toEqual([]);
 		expect(errand.getBooking).toHaveBeenCalledOnce();
 
-		const output = await prepareBookingTool({
-			...deps,
-			googleAccounts: { find: async () => null },
-		}).run(
+		const output = await bookingToolOver(deps).run(
 			{
+				operation: "prepare",
 				venue: "鮨 さとう",
 				store_url: details.storeUrl,
 				starts_at: details.startsAt,
@@ -1605,11 +1623,14 @@ describe("途中で止まった予約の合わせ直し", () => {
 		kept.advance(BOOKING_UNSETTLED_MS);
 
 		await expect(
-			cancelBookingTool(kept.deps).run({ booking_id: "bk-1" }, {
-				threadId: "slack:C0DEV:1.0",
-				user: alice,
-				locale: "ja",
-			} as never),
+			bookingToolOver(kept.deps).run(
+				{ operation: "cancel", booking_id: "bk-1" },
+				{
+					threadId: "slack:C0DEV:1.0",
+					user: alice,
+					locale: "ja",
+				} as never,
+			),
 		).resolves.toMatchObject({ status: "cancelled", booking_id: "bk-1" });
 		expect(kept.errand.cancelBooking).toHaveBeenCalledExactlyOnceWith(
 			"bk-1",

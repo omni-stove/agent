@@ -54,10 +54,7 @@ export const HELP_ENTRIES = {
 	create_google_sheet: { sameLineAs: "create_google_doc" },
 	create_google_slides: { sameLineAs: "create_google_doc" },
 	create_freee_expense: { section: "errands" },
-	search_booking_slots: { section: "errands" },
-	prepare_booking: { sameLineAs: "search_booking_slots" },
-	submit_booking_code: { sameLineAs: "search_booking_slots" },
-	cancel_booking: { sameLineAs: "search_booking_slots" },
+	booking: { section: "errands" },
 	search_restaurants: { section: "errands" },
 	search_hotels: { section: "errands" },
 	find_meeting_slots: { section: "errands" },
@@ -105,7 +102,7 @@ export interface HelpScope {
 	user: UserAccess;
 	channel: HelpChannel;
 	/**
-	 * The tools this deployment never offers (the booking tools without errand, `connect_*` without the Worker's
+	 * The tools this deployment never offers (`booking` without errand, `connect_*` without the Worker's
 	 * origin). A line is left out when every tool on it is here. Tools held back only by the thread's state stay
 	 * listed, since they open up as the request moves on.
 	 */

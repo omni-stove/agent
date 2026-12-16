@@ -65,7 +65,7 @@ export const helpWords = dictionary<HelpWords>({
 			create_google_doc:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る",
 			create_freee_expense: "レシートの画像から freee の経費申請の下書きを作る",
-			search_booking_slots:
+			booking:
 				"飲食店の空き枠を調べ、予約ページを埋めて承認カードを出す（確定はカードの「予約する」で）",
 			search_restaurants:
 				"ホットペッパーグルメで飲食店を探す（「新宿で個室のある焼き鳥屋」）",
@@ -162,7 +162,7 @@ export const helpWords = dictionary<HelpWords>({
 			create_google_doc: "Create a Google Doc, Sheet or Slides from the thread",
 			create_freee_expense:
 				"Draft a freee expense application from a photo of a receipt",
-			search_booking_slots:
+			booking:
 				"Find open tables at a restaurant, fill in the booking page and show a card to approve (the booking is made only from the card's button)",
 			search_restaurants:
 				'Find restaurants on Hot Pepper Gourmet ("A yakitori place with private rooms in Shinjuku")',

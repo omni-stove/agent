@@ -8,30 +8,34 @@ import type { BookingScreenshots } from "../../bookings/desk";
 import { bookingWords } from "../../bookings/messages";
 import type { BookingStore } from "../../bookings/store";
 import type { Locale } from "../../i18n/locale";
-import type { ChatUser, ConversationTool } from "../../types";
+import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 import {
+	type BookingContext,
 	requirePartySize,
 	requireStoreUrl,
 	requireText,
 } from "./booking-input";
 
-/** The input of `prepare_booking`, as the model sends it. */
+/**
+ * The input of the `booking` tool's `prepare`, as the model sends it. Every field but `email` and `requests` is
+ * needed; one left out is refused by {@link prepareBooking}.
+ */
 export interface PrepareBookingInput {
-	venue: string;
-	store_url: string;
+	venue?: string;
+	store_url?: string;
 	/** ISO 8601 with the venue's offset, e.g. `2026-12-24T19:30:00+09:00`. */
-	starts_at: string;
-	party_size: number;
-	name: string;
-	phone: string;
+	starts_at?: string;
+	party_size?: number;
+	name?: string;
+	phone?: string;
 	/** Omitted to use the address of the Google account the requester linked. */
 	email?: string;
 	requests?: string | null;
 }
 
 /**
- * What `prepare_booking` returns to the model.
+ * What the `booking` tool's `prepare` returns to the model.
  *
  * - `awaiting_approval`: errand filled in the booking page and stopped before its final button. `posts` carries
  *   the approval card, which the conversation posts after the model's text and keeps from the model; nothing is
@@ -72,185 +76,139 @@ const STARTS_AT =
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[0-9()\- ]+$/;
 
+/** What {@link prepareBooking} needs. */
+export interface PrepareBookingDeps {
+	/** The errand Worker's Service Binding. */
+	errand: Pick<ErrandService, "prepareBooking" | "cancelBooking">;
+	/** The thread's bookings. */
+	store: Pick<BookingStore, "create" | "recordHandoff">;
+	/** Keeps the booking page's screenshot for the card. */
+	screenshots: BookingScreenshots;
+	/** The users' Google links, which give the email to book with by default. */
+	googleAccounts: LinkedGoogleAccounts;
+	/** Unix epoch milliseconds; defaults to `Date.now`. */
+	now?: () => number;
+	/** Names a handoff errand kept no booking for; defaults to `crypto.randomUUID`. */
+	newId?: () => string;
+}
+
 /**
- * Builds the conversation tool `prepare_booking`, with which a user has errand fill in a venue's
- * booking page with `BookingDetails` and stop before the site's final button. The booking is recorded in the
- * thread awaiting approval, and its card is returned in `posts`; it is booked only when the requester presses
- * 「予約する」 on that card (`BookingDesk.press`), never by this tool nor by the model.
+ * Has errand fill in a venue's booking page with `BookingDetails` and stop before the site's final button. The
+ * booking is recorded in the thread awaiting approval, and its card is returned in `posts`; it is booked only when
+ * the requester presses 「予約する」 on that card (`BookingDesk.press`), never by this function nor by the model.
+ * The `prepare` operation of the `booking` tool runs it; anyone in the thread may, and becomes the requester.
  *
  * The email defaults to the address of the Google account the requester linked. A slot that was not free is
  * dropped from errand and returned with the free alternatives, for the model to ask the requester again.
  *
- * @param deps `errand` is the errand Worker's Service Binding; `store` the thread's bookings; `screenshots` keeps
- *   the booking page's screenshot for the card; `googleAccounts` the users' Google links; `now` (Unix epoch
- *   milliseconds) defaults to `Date.now`; `newId` names a handoff errand kept no booking for, defaulting to
- *   `crypto.randomUUID`.
+ * @returns The booking awaiting approval with its card, the free alternatives, or the handed-off booking's card.
+ * @throws {ToolError} When a field is missing or unreadable or no email is known (the model can fix it), or
+ *   (final) errand cannot be reached or failed.
  */
-export function prepareBookingTool(deps: {
-	errand: Pick<ErrandService, "prepareBooking" | "cancelBooking">;
-	store: Pick<BookingStore, "create" | "recordHandoff">;
-	screenshots: BookingScreenshots;
-	googleAccounts: LinkedGoogleAccounts;
-	now?: () => number;
-	newId?: () => string;
-}): ConversationTool<PrepareBookingInput, PrepareBookingOutput> {
+export async function prepareBooking(
+	deps: PrepareBookingDeps,
+	input: PrepareBookingInput,
+	context: BookingContext,
+): Promise<PrepareBookingOutput> {
 	const now = deps.now ?? Date.now;
 	const newId = deps.newId ?? (() => crypto.randomUUID());
-	return {
-		name: "prepare_booking",
-		description: [
-			"Prepare a restaurant booking and post a card for the user who asked to approve it. Only pressing 「予約する」",
-			"on the card books; when the user approves in words, tell them to press it.",
-			"Prefer a slot from search_booking_slots. When `status` is `slot_changed`, offer `alternatives` and call",
-			"again with the one chosen.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				venue: {
-					type: "string",
-				},
-				store_url: {
-					type: "string",
-					description: "The venue's page on the booking site.",
-				},
-				starts_at: {
-					type: "string",
-					description:
-						"When the visit starts, ISO 8601 with the venue's UTC offset.",
-				},
-				party_size: {
-					type: "integer",
-					minimum: 1,
-				},
-				name: {
-					type: "string",
-					description:
-						"Family name and given name, separated by a space (山田 太郎).",
-				},
-				phone: {
-					type: "string",
-				},
-				email: {
-					type: "string",
-					description:
-						"The email address to book with. Omit when the user gives none.",
-				},
-				requests: {
-					type: ["string", "null"],
-					description: "The user's requests to the venue; null when none.",
-				},
-			},
-			required: [
-				"venue",
-				"store_url",
-				"starts_at",
-				"party_size",
-				"name",
-				"phone",
-			],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale } = context;
-			const words = bookingWords(locale);
-			const venue = requireText(input.venue, words.labels.venue, locale);
-			const storeUrl = requireStoreUrl(input.store_url, locale).toString();
-			const startsAt = requireStartsAt(input.starts_at, now(), locale);
-			const partySize = requirePartySize(input.party_size, locale);
-			const name = requireSplitName(input.name, locale);
-			const phone = requirePhone(input.phone, locale);
-			const requests =
-				typeof input.requests === "string" && input.requests.trim() !== ""
-					? input.requests.trim()
-					: null;
-			const email = await bookingEmail(
-				deps.googleAccounts,
-				context.user,
-				input.email,
-				locale,
-			);
-			const details: BookingDetails = {
-				storeUrl,
-				startsAt,
-				partySize,
-				name,
-				phone,
-				email,
-				requests,
-			};
-			let result: PrepareBookingResult;
-			try {
-				result = await deps.errand.prepareBooking(details, locale);
-			} catch (error) {
-				console.error(`preparing a booking at ${storeUrl} failed`, error);
-				throw new ToolError(words.prepareUnreachable, { final: true });
-			}
-			switch (result.kind) {
-				case "ok": {
-					const id = result.booking.id;
-					const booking = deps.store.create({
-						bookingId: id,
-						requestedBy: context.user,
-						venue,
-						details: result.booking.details,
-						screenshotUrl: await keepScreenshot(
-							deps.screenshots,
-							id,
-							result.screenshot,
-						),
-					});
-					return {
-						status: "awaiting_approval",
-						booking_id: id,
-						reply: words.prepared,
-						posts: [{ kind: "booking", booking }],
-					};
-				}
-				case "slot_changed":
-					await dropQuietly(deps.errand, result.booking.id, locale);
-					return {
-						status: "slot_changed",
-						change: result.change,
-						alternatives: result.alternatives.map((slot) => ({
-							starts_at: slot.startsAt,
-							seat_type: slot.seatType,
-						})),
-					};
-				case "handoff": {
-					// errand hands an unsupported site over before it opens a page, so there may be no booking
-					// of its own to record the card under.
-					const id = result.booking?.id ?? `handoff-${newId()}`;
-					const booking = deps.store.recordHandoff({
-						bookingId: id,
-						requestedBy: context.user,
-						venue,
-						details: result.booking?.details ?? details,
-						screenshotUrl:
-							result.screenshot === null
-								? null
-								: await keepScreenshot(deps.screenshots, id, result.screenshot),
-						handoffReason: result.reason,
-						url: result.url,
-						reason: result.booking?.reason ?? null,
-					});
-					return {
-						status: "handed_off",
-						reply: words.preparedHandedOff(
-							words.handoffReason[result.reason],
-							result.url,
-						),
-						url: result.url,
-						posts: [{ kind: "booking", booking }],
-					};
-				}
-				case "failed":
-					throw new ToolError(words.prepareFailed(result.reason), {
-						final: true,
-					});
-			}
-		},
+	const { locale } = context;
+	const words = bookingWords(locale);
+	const venue = requireText(input.venue, words.labels.venue, locale);
+	const storeUrl = requireStoreUrl(input.store_url, locale).toString();
+	const startsAt = requireStartsAt(input.starts_at, now(), locale);
+	const partySize = requirePartySize(input.party_size, locale);
+	const name = requireSplitName(input.name, locale);
+	const phone = requirePhone(input.phone, locale);
+	const requests =
+		typeof input.requests === "string" && input.requests.trim() !== ""
+			? input.requests.trim()
+			: null;
+	const email = await bookingEmail(
+		deps.googleAccounts,
+		context.user,
+		input.email,
+		locale,
+	);
+	const details: BookingDetails = {
+		storeUrl,
+		startsAt,
+		partySize,
+		name,
+		phone,
+		email,
+		requests,
 	};
+	let result: PrepareBookingResult;
+	try {
+		result = await deps.errand.prepareBooking(details, locale);
+	} catch (error) {
+		console.error(`preparing a booking at ${storeUrl} failed`, error);
+		throw new ToolError(words.prepareUnreachable, { final: true });
+	}
+	switch (result.kind) {
+		case "ok": {
+			const id = result.booking.id;
+			const booking = deps.store.create({
+				bookingId: id,
+				requestedBy: context.user,
+				venue,
+				details: result.booking.details,
+				screenshotUrl: await keepScreenshot(
+					deps.screenshots,
+					id,
+					result.screenshot,
+				),
+			});
+			return {
+				status: "awaiting_approval",
+				booking_id: id,
+				reply: words.prepared,
+				posts: [{ kind: "booking", booking }],
+			};
+		}
+		case "slot_changed":
+			await dropQuietly(deps.errand, result.booking.id, locale);
+			return {
+				status: "slot_changed",
+				change: result.change,
+				alternatives: result.alternatives.map((slot) => ({
+					starts_at: slot.startsAt,
+					seat_type: slot.seatType,
+				})),
+			};
+		case "handoff": {
+			// errand hands an unsupported site over before it opens a page, so there may be no booking
+			// of its own to record the card under.
+			const id = result.booking?.id ?? `handoff-${newId()}`;
+			const booking = deps.store.recordHandoff({
+				bookingId: id,
+				requestedBy: context.user,
+				venue,
+				details: result.booking?.details ?? details,
+				screenshotUrl:
+					result.screenshot === null
+						? null
+						: await keepScreenshot(deps.screenshots, id, result.screenshot),
+				handoffReason: result.reason,
+				url: result.url,
+				reason: result.booking?.reason ?? null,
+			});
+			return {
+				status: "handed_off",
+				reply: words.preparedHandedOff(
+					words.handoffReason[result.reason],
+					result.url,
+				),
+				url: result.url,
+				posts: [{ kind: "booking", booking }],
+			};
+		}
+		case "failed":
+			throw new ToolError(words.prepareFailed(result.reason), {
+				final: true,
+			});
+	}
 }
 
 async function bookingEmail(

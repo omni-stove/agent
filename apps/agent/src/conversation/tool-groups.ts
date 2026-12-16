@@ -17,12 +17,7 @@ export const TOOL_GROUPS = {
 		"create_google_slides",
 	],
 	expenses: ["create_freee_expense", "connect_freee"],
-	bookings: [
-		"search_booking_slots",
-		"prepare_booking",
-		"submit_booking_code",
-		"cancel_booking",
-	],
+	bookings: ["booking"],
 	hotels: ["search_hotels"],
 	restaurants: ["search_restaurants"],
 	web: ["web_search", "read_web_page"],

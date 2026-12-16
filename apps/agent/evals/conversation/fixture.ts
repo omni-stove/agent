@@ -535,7 +535,7 @@ function setUpBookings(
 }
 
 /**
- * The booking tools' dependencies over `store`, with a fake errand that finds three slots, prepares and books
+ * The `booking` tool's dependencies over `store`, with a fake errand that finds three slots, prepares and books
  * whatever it is asked to and cancels anything; alice's Google link grants mail and calendar, and her calendar is
  * free. errand's calls are recorded in `effects`.
  */
