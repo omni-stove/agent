@@ -1,4 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
+import {
+	MAX_RESEARCH_QUESTIONS,
+	type ResearchQuestionInput,
+	type ResearchStarter,
+} from "../../research/starter";
 import type { ConversationTool, ModelId, ModelTokens } from "../../types";
 import {
 	MAX_X_HANDLES,
@@ -43,14 +48,18 @@ const SEARCH_SYSTEM_PROMPT = `Research the question on the web.
 
 /**
  * The input of `web_search`, as the conversation model sends it. `source`, `from`, `to` and `handles` are only in the
- * schema when X search is given ({@link WebSearchDeps.x}).
+ * schema when X search is given ({@link WebSearchDeps.x}); `operation`, `topic` and `questions` only when background
+ * research is ({@link WebSearchDeps.research}).
  */
 export interface WebSearchInput {
-	question: string;
+	operation?: "answer" | "research";
+	question?: string;
 	source?: "web" | "x";
 	from?: string;
 	to?: string;
 	handles?: string[];
+	topic?: string;
+	questions?: ResearchQuestionInput[];
 }
 
 /** A page the answer of `web_search` relies on. */
@@ -59,12 +68,17 @@ export interface WebSearchSource {
 	title: string | null;
 }
 
-/** What `web_search` returns to the conversation model. */
+/** What `web_search` returns to the conversation model when it answers on the spot. */
 export interface WebSearchOutput {
 	answer: string;
 	sources: WebSearchSource[];
 	/** Set when the X search returned no citations: the answer is then not confirmed by any post. */
 	unverified?: string;
+}
+
+/** What `web_search` returns when it took questions to research in the background: the line to post. */
+export interface WebSearchResearchOutput {
+	reply: string;
 }
 
 /** The X search `web_search` offers as `source: "x"`. */
@@ -88,6 +102,12 @@ export interface WebSearchDeps {
 	 * description `web_search` has without X.
 	 */
 	x?: WebSearchXDeps;
+	/**
+	 * Makes `operation: "research"` take several questions to research in the background and post one summary to the
+	 * thread later (see `BackgroundResearch`). Omit to answer on the spot alone, with the schema and the description
+	 * `web_search` has without it.
+	 */
+	research?: ResearchStarter;
 }
 
 const QUESTION_PROPERTY = {
@@ -122,83 +142,226 @@ const X_PROPERTIES = {
 	},
 };
 
+/** The schema properties of `operation: "research"`, with `source` per question when `research` can search X. */
+function researchProperties(research: ResearchStarter) {
+	const withX = research.sources.includes("x");
+	return {
+		operation: {
+			type: "string",
+			enum: ["answer", "research"],
+			description:
+				"answer when omitted: research `question` now and get the answer. research: look into `questions` in the background, for long research the poster can wait for; a summary answering `topic` is posted to the thread later.",
+		},
+		topic: {
+			type: "string",
+			description:
+				"For research: what the poster wants to know overall, which the summary answers, in the poster's language.",
+		},
+		questions: {
+			type: "array",
+			minItems: 1,
+			maxItems: MAX_RESEARCH_QUESTIONS,
+			description:
+				"For research: the questions to look into, each researched on its own without the thread.",
+			items: {
+				type: "object",
+				properties: withX
+					? {
+							question: QUESTION_PROPERTY,
+							source: {
+								type: "string",
+								enum: ["web", "x"],
+								description:
+									"web when omitted. x searches posts on X (Twitter), for what people post there.",
+							},
+						}
+					: { question: QUESTION_PROPERTY },
+				required: ["question"],
+				additionalProperties: false,
+			},
+		},
+	};
+}
+
 /**
  * Builds the `web_search` tool: the conversation model hands it a question, and a request of its own on
  * {@link WEB_SEARCH_MODEL} with the API's web search answers it, so the queries are worded by a stronger model than
  * the conversation's, without the whole turn running on it.
  *
+ * With {@link WebSearchDeps.research}, `operation: "research"` instead hands over up to
+ * {@link MAX_RESEARCH_QUESTIONS} questions and what the poster wants to know overall; they are researched in the
+ * background, with more searches each than an answer on the spot, and one summary with its sources is posted to the
+ * thread, mentioning the poster, once all are done or 30 minutes have passed. The tool returns at once the list of
+ * questions being researched, as `reply`.
+ *
  * @returns A tool whose output is the search model's answer and the pages it cited; the conversation lets
- *   `read_web_page` read the cited pages, not the URLs written in the answer.
- * @throws ToolError (from `run`) when the search model refuses or the API call fails.
+ *   `read_web_page` read the cited pages, not the URLs written in the answer. For `research`, `reply` to post.
+ * @throws ToolError (from `run`) when the search model refuses or the API call fails; for `research`, when the
+ *   questions cannot be taken as given (which the model can fix) or, as final, when the thread already has research
+ *   running or the poster asked for the most research a day allows.
  * @feature web_search
  */
 export function webSearchTool(
 	deps: WebSearchDeps,
-): ConversationTool<WebSearchInput, WebSearchOutput> {
-	const x = deps.x;
+): ConversationTool<WebSearchInput, WebSearchOutput | WebSearchResearchOutput> {
+	const { x, research } = deps;
+	const description = [
+		x === undefined
+			? "Research a question on the web."
+			: "Research a question on the web, or in posts on X (Twitter) with source x.",
+		...(research === undefined
+			? []
+			: [
+					"With operation research, several questions are researched in the background and one summary is posted to the thread later; post `reply` as the result.",
+				]),
+	].join(" ");
+	const properties = {
+		...(research === undefined ? {} : researchProperties(research)),
+		question: QUESTION_PROPERTY,
+		...(x === undefined ? {} : X_PROPERTIES),
+	};
 	return {
 		name: "web_search",
-		description:
-			x === undefined
-				? "Research a question on the web."
-				: "Research a question on the web, or in posts on X (Twitter) with source x.",
+		description,
 		inputSchema: {
 			type: "object",
-			properties:
-				x === undefined
-					? { question: QUESTION_PROPERTY }
-					: { question: QUESTION_PROPERTY, ...X_PROPERTIES },
-			required: ["question"],
+			properties,
+			required: research === undefined ? ["question"] : [],
 			additionalProperties: false,
 		},
 		async run(input, context) {
 			const words = webSearchWords(context.locale);
+			if (research !== undefined && input.operation === "research") {
+				const outcome = await research.start(
+					{
+						user: context.user,
+						topic: input.topic,
+						questions: input.questions,
+					},
+					context.locale,
+				);
+				if (outcome.kind === "refused") {
+					throw new ToolError(outcome.reason, { final: outcome.final });
+				}
+				return { reply: outcome.reply };
+			}
+			const question =
+				typeof input.question === "string" ? input.question.trim() : "";
+			if (question === "") {
+				throw new ToolError(words.questionMissing);
+			}
 			if (x !== undefined && input.source === "x") {
-				return await searchX(x, input, words);
+				return await searchX(x, { ...input, question }, words);
 			}
-			const messages: Anthropic.Messages.MessageParam[] = [
-				{ role: "user", content: input.question },
-			];
-			const texts: string[] = [];
-			const sources = new Map<string, WebSearchSource>();
-			for (let round = 0; round <= MAX_CONTINUATIONS; round++) {
-				let response: Anthropic.Messages.Message;
-				try {
-					response = await deps.messages.create({
-						model: deps.model ?? WEB_SEARCH_MODEL,
-						max_tokens: MAX_TOKENS,
-						output_config: { effort: "medium" },
-						system: SEARCH_SYSTEM_PROMPT,
-						messages,
-						tools: [SEARCH_SERVER_TOOL],
-					});
-				} catch (error) {
-					if (!(error instanceof Anthropic.APIError)) {
-						throw error;
-					}
-					console.error("web_search: the Messages API call failed", error);
-					throw new ToolError(words.failed, { final: true });
+			try {
+				return await searchWeb({
+					messages: deps.messages,
+					onResponse: deps.onResponse,
+					model: deps.model,
+					question,
+				});
+			} catch (error) {
+				if (!(error instanceof WebSearchError)) {
+					throw error;
 				}
-				deps.onResponse(response);
-				if (response.stop_reason === "refusal") {
-					throw new ToolError(words.refused, { final: true });
+				switch (error.kind) {
+					case "refused":
+						throw new ToolError(words.refused, { final: true });
+					case "no_answer":
+						throw new ToolError(words.noAnswer);
+					default:
+						throw new ToolError(words.failed, { final: true });
 				}
-				collect(response.content, texts, sources);
-				if (response.stop_reason !== "pause_turn") {
-					break;
-				}
-				// Sending the paused content back resumes the searches; a new user message would start over.
-				messages.push({ role: "assistant", content: response.content });
 			}
-			const answer = texts.join("").trim();
-			if (answer === "") {
-				throw new ToolError(words.noAnswer);
-			}
-			return { answer, sources: [...sources.values()] };
 		},
 		// `answer` is the search model's own text, which a page it read can make carry any URL.
-		pageSources: (output) => output.sources.map((source) => source.url),
+		pageSources: (output) =>
+			"sources" in output ? output.sources.map((source) => source.url) : [],
 	};
+}
+
+/**
+ * Why {@link searchWeb} gave no answer: `failed`, the Messages API call failed; `refused`, the search model refused;
+ * `no_answer`, it answered with no text.
+ */
+export class WebSearchError extends Error {
+	override readonly name = "WebSearchError";
+	readonly kind: "failed" | "refused" | "no_answer";
+
+	constructor(kind: WebSearchError["kind"], options?: ErrorOptions) {
+		super(`web search ${kind}`, options);
+		this.kind = kind;
+	}
+}
+
+/** What {@link searchWeb} asks. */
+export interface WebSearchRequest {
+	messages: MessagesClient;
+	/** Called with every Messages API response, so the caller counts its tokens and searches. */
+	onResponse: (response: Anthropic.Messages.Message) => void;
+	/** Defaults to {@link WEB_SEARCH_MODEL}. */
+	model?: ModelId;
+	question: string;
+	/** The most searches the model may run; defaults to {@link SEARCH_SERVER_TOOL}'s. */
+	maxUses?: number;
+	/** Defaults to the instructions of an answer on the spot: brief, in Japanese. */
+	system?: string;
+}
+
+/**
+ * Answers `request.question` with a request of its own on the search model with the API's web search, resuming it
+ * while the API pauses the turn (up to 3 times, after which the answer so far is used). `web_search` answers with it
+ * on the spot, and background research with more searches.
+ *
+ * @returns The model's answer and the pages its text cites.
+ * @throws {WebSearchError} When the API call fails, the model refuses, or it gives no answer.
+ */
+export async function searchWeb(
+	request: WebSearchRequest,
+): Promise<{ answer: string; sources: WebSearchSource[] }> {
+	const messages: Anthropic.Messages.MessageParam[] = [
+		{ role: "user", content: request.question },
+	];
+	const tool =
+		request.maxUses === undefined
+			? SEARCH_SERVER_TOOL
+			: { ...SEARCH_SERVER_TOOL, max_uses: request.maxUses };
+	const texts: string[] = [];
+	const sources = new Map<string, WebSearchSource>();
+	for (let round = 0; round <= MAX_CONTINUATIONS; round++) {
+		let response: Anthropic.Messages.Message;
+		try {
+			response = await request.messages.create({
+				model: request.model ?? WEB_SEARCH_MODEL,
+				max_tokens: MAX_TOKENS,
+				output_config: { effort: "medium" },
+				system: request.system ?? SEARCH_SYSTEM_PROMPT,
+				messages,
+				tools: [tool],
+			});
+		} catch (error) {
+			if (!(error instanceof Anthropic.APIError)) {
+				throw error;
+			}
+			console.error("web_search: the Messages API call failed", error);
+			throw new WebSearchError("failed", { cause: error });
+		}
+		request.onResponse(response);
+		if (response.stop_reason === "refusal") {
+			throw new WebSearchError("refused");
+		}
+		collect(response.content, texts, sources);
+		if (response.stop_reason !== "pause_turn") {
+			break;
+		}
+		// Sending the paused content back resumes the searches; a new user message would start over.
+		messages.push({ role: "assistant", content: response.content });
+	}
+	const answer = texts.join("").trim();
+	if (answer === "") {
+		throw new WebSearchError("no_answer");
+	}
+	return { answer, sources: [...sources.values()] };
 }
 
 /**
@@ -208,7 +371,7 @@ export function webSearchTool(
  */
 async function searchX(
 	x: WebSearchXDeps,
-	input: WebSearchInput,
+	input: WebSearchInput & { question: string },
 	words: ReturnType<typeof webSearchWords>,
 ): Promise<WebSearchOutput> {
 	let result: XSearchResult;

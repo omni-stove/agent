@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
+import type { ResearchStarter } from "../../research/starter";
 import type { ModelTokens, ToolContext } from "../../types";
 import {
 	XSearchError,
@@ -161,7 +162,7 @@ describe("web_search の source: x", () => {
 
 		const output = await search.run({ question: "q" }, context);
 
-		expect(output.answer).toBe("Web の答え");
+		expect(output).toMatchObject({ answer: "Web の答え" });
 		expect(create).toHaveBeenCalledOnce();
 		expect(searcher.search).not.toHaveBeenCalled();
 	});
@@ -286,5 +287,146 @@ describe("web_search の source: x", () => {
 			expected: true,
 			final: true,
 		});
+	});
+});
+
+/** `web_search` with background research that answers `start` with `outcome`. */
+function toolWithResearch(
+	outcome: Awaited<ReturnType<ResearchStarter["start"]>>,
+	sources: ResearchStarter["sources"] = ["web"],
+) {
+	const create = vi.fn(async () => response("end_turn", "Web の答え"));
+	const start = vi.fn<ResearchStarter["start"]>(async () => outcome);
+	return {
+		tool: webSearchTool({
+			messages: { create },
+			onResponse: () => {},
+			research: { sources, start },
+		}),
+		create,
+		start,
+	};
+}
+
+describe("web_search の operation: research", () => {
+	const accepted = {
+		kind: "accepted",
+		requestId: 1,
+		reply: "次の 1 件を裏で調べます",
+	} as const;
+
+	it("裏で調べる依存を渡せば、schema と説明に operation と topic と questions を出し、question を必須にしない", () => {
+		const { tool: search } = toolWithResearch(accepted);
+
+		expect(search.description).toContain("operation research");
+		expect(search.inputSchema.properties).toMatchObject({
+			operation: { type: "string", enum: ["answer", "research"] },
+			topic: { type: "string" },
+			questions: {
+				type: "array",
+				minItems: 1,
+				maxItems: 10,
+				items: {
+					type: "object",
+					properties: { question: { type: "string" } },
+					required: ["question"],
+				},
+			},
+			question: { type: "string" },
+		});
+		expect(search.inputSchema.required).toEqual([]);
+	});
+
+	it("X を調べられるときだけ、質問ごとに source を選ばせる", () => {
+		const web = toolWithResearch(accepted).tool.inputSchema.properties as {
+			questions: { items: { properties: object } };
+		};
+		const withX = toolWithResearch(accepted, ["web", "x"]).tool.inputSchema
+			.properties as { questions: { items: { properties: object } } };
+
+		expect(web.questions.items.properties).not.toHaveProperty("source");
+		expect(withX.questions.items.properties).toMatchObject({
+			source: { type: "string", enum: ["web", "x"] },
+		});
+	});
+
+	it("research なら、頼んだ人と topic と questions を渡し、調べている質問の一覧を reply で返す", async () => {
+		const { tool: search, create, start } = toolWithResearch(accepted);
+		const questions = [{ question: "A 社の月額は？" }];
+
+		const output = await search.run(
+			{ operation: "research", topic: "どこが安いか", questions },
+			{
+				...context,
+				user: { platform: "slack", userId: "U1" },
+			} as ToolContext,
+		);
+
+		expect(start).toHaveBeenCalledWith(
+			{
+				user: { platform: "slack", userId: "U1" },
+				topic: "どこが安いか",
+				questions,
+			},
+			"ja",
+		);
+		expect(create).not.toHaveBeenCalled();
+		expect(output).toEqual({ reply: "次の 1 件を裏で調べます" });
+		expect(search.pageSources?.(output)).toEqual([]);
+	});
+
+	it("operation を省けば、その場で調べて答える", async () => {
+		const { tool: search, create, start } = toolWithResearch(accepted);
+
+		const output = await search.run({ question: "q" }, context);
+
+		expect(start).not.toHaveBeenCalled();
+		expect(create).toHaveBeenCalledOnce();
+		expect(output).toEqual({ answer: "Web の答え", sources: [] });
+	});
+
+	it("上限で断られたら、その理由をそのまま投稿させる", async () => {
+		const { tool: search } = toolWithResearch({
+			kind: "refused",
+			reason: "上限です",
+			final: true,
+		});
+
+		expect(
+			await told(
+				search.run(
+					{ operation: "research", topic: "t", questions: [] },
+					context,
+				),
+			),
+		).toEqual({ message: "上限です", expected: true, final: true });
+	});
+
+	it("入力の誤りで断られたら、直せるようモデルに返す", async () => {
+		const { tool: search } = toolWithResearch({
+			kind: "refused",
+			reason: "topic がありません",
+			final: false,
+		});
+
+		expect(
+			await told(
+				search.run(
+					{ operation: "research", topic: "", questions: [] },
+					context,
+				),
+			),
+		).toEqual({ message: "topic がありません", expected: true, final: false });
+	});
+
+	it("answer で question が無ければ、書くようモデルに返す", async () => {
+		const { tool: search, create } = toolWithResearch(accepted);
+
+		expect(await told(search.run({}, context))).toEqual({
+			message: "調べる質問 question を書いてください",
+			expected: true,
+			final: false,
+		});
+		expect(create).not.toHaveBeenCalled();
 	});
 });

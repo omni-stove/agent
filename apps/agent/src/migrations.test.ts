@@ -1151,6 +1151,44 @@ describe("relays", () => {
 	});
 });
 
+describe("research_runs", () => {
+	function insert(values: {
+		user?: string;
+		thread?: string;
+		request?: number;
+		at?: number;
+	}) {
+		return run(
+			"INSERT INTO research_runs (platform, user_id, thread_id, request_id, created_at) VALUES ('slack', ?, ?, ?, ?)",
+			values.user ?? "U1",
+			values.thread ?? "slack:C1:1.0",
+			values.request ?? 1,
+			values.at ?? 0,
+		);
+	}
+
+	it("頼んだ人ごとに、スレッドをまたいで期間内の依頼を数えられ、同じスレッドの同じ依頼は 1 件だけ", () => {
+		insert({ request: 1, at: 10 });
+		insert({ request: 2, at: 20 });
+		insert({ thread: "slack:C2:1.0", request: 1, at: 30 });
+		insert({ user: "U2", thread: "slack:C3:1.0", at: 30 });
+		expect(
+			all(
+				"SELECT COUNT(*) AS n FROM research_runs WHERE platform = 'slack' AND user_id = 'U1' AND created_at > 15",
+			),
+		).toEqual([{ n: 2 }]);
+		expect(() => insert({ request: 1, at: 40 })).toThrow(/UNIQUE/);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["空のユーザー", { user: "" }],
+		["空のスレッド", { thread: "" }],
+		["0 番の依頼", { request: 0 }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
 describe("api_tokens と api_turns", () => {
 	const HASH = "a".repeat(64);
 
