@@ -216,7 +216,14 @@ export function externalLoadIn(html: string): string | null {
 	}
 	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
 	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
-	const uncommented = html.replace(/<!--[\s\S]*?(?:--!?>|$)/g, "");
+	// The browser reads raw text and RCDATA contents as text, so `<!--` and quotes there start nothing; they are emptied
+	// first (the script and style contents are checked separately).
+	const uncommented = html
+		.replace(
+			/(<(script|style|title|textarea)\b[^>]*>)[\s\S]*?(<\/\2[\s>/]|$)/gi,
+			"$1$3",
+		)
+		.replace(/<!--[\s\S]*?(?:--!?>|$)/g, "");
 	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
 		/<([a-zA-Z][\w:-]*)((?:[^>=]|=(?:\s*(?:"[^"]*"|'[^']*'))?)*)>/g,
 	)) {
