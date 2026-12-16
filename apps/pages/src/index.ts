@@ -99,9 +99,7 @@ export async function handleRequest(
 				Math.floor(now / 1000),
 			);
 			if (!verdict.ok) {
-				console.warn(
-					`Refused a request to ${url.pathname}: ${verdict.reason}`,
-				);
+				console.warn(`Refused a request to ${url.pathname}: ${verdict.reason}`);
 				return text(403, "Forbidden");
 			}
 		} catch (error) {

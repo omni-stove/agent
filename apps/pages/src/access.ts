@@ -188,9 +188,7 @@ export async function verifyAccessJwt(
 
 	const key = await keys.key(config.teamDomain, header.kid);
 	if (!key) return { ok: false, reason: `unknown kid ${header.kid}` };
-	const signed = new TextEncoder().encode(
-		`${encodedHeader}.${encodedPayload}`,
-	);
+	const signed = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`);
 	const valid = await crypto.subtle.verify(
 		"RSASSA-PKCS1-v1_5",
 		key,
