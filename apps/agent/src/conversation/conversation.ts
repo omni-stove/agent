@@ -1474,11 +1474,6 @@ async function designDecisionsOf(
 }
 
 /**
- * Runs the tool `use` calls, and splits a string `ephemeral` and an array `posts` off its output: what is shown
- * to the caller alone must not reach the model, which writes to the thread, and what the tool posts itself
- * (e.g. a card) is not the model's to repeat.
- */
-/**
  * Returns whether a call of `tool` with `input` only reads, by the tool's `readOnly`, so that a repeat of it in
  * the same turn runs again. Returns `false` for a tool that is not registered.
  */
@@ -1502,6 +1497,11 @@ function readsOnly(
 	}
 }
 
+/**
+ * Runs the tool `use` calls, and splits a string `ephemeral` and an array `posts` off its output: what is shown
+ * to the caller alone must not reach the model, which writes to the thread, and what the tool posts itself
+ * (e.g. a card) is not the model's to repeat.
+ */
 async function callTool(
 	registry: ToolRegistry,
 	use: Anthropic.Messages.ToolUseBlock,
