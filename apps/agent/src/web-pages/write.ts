@@ -201,8 +201,10 @@ function srcsetUrls(value: string): string[] {
 }
 
 // A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`; this is the shape the tag scan
-// in `externalLoadIn` uses.
-const START_TAG_ATTRIBUTES = `(?:[\\s/]|[^\\s/>][^\\s/=>]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]*))?)*`;
+// in `externalLoadIn` uses. The lookaheads force each name and unquoted value to run to its delimiter, and `(?!\s*=)`
+// stops a name from also being read as a bare one; this leaves one way to split the text, so a failed match (no closing
+// tag after the start tag) stays linear instead of retrying every split.
+const START_TAG_ATTRIBUTES = `(?:[\\s/]|[^\\s/>][^\\s/=>]*(?=[\\s/=>])(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+(?=[\\s>])|(?=>))|(?!\\s*=)))*`;
 
 /**
  * Returns what in `html` would make the browser load something from elsewhere, such as `<script src=…>` or a CSS
