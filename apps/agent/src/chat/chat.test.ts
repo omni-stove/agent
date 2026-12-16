@@ -359,6 +359,7 @@ describe("ChatIngress", () => {
 				async releaseReply(_thread, messageId) {
 					if (claimed === messageId) {
 						claimed = null;
+						claims.splice(claims.indexOf(messageId), 1);
 					}
 				},
 			};
