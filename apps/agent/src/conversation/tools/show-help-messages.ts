@@ -106,7 +106,7 @@ export const helpWords = dictionary<HelpWords>({
 			web_search:
 				"Web で調べたり、公開ページのリンクを読んだりして、出典のリンクを添えて答える（「この記事を要約して」）",
 			generate_image:
-				"画像を描いてスレッドに貼る。何を描くか・何に使うかが足りなければ聞くカードを出す（「銀髪の騎士の三面図を描いて」）",
+				"画像を描いてスレッドに貼る。何を描くか・何に使うかが足りなければ聞くカードを出す（「銀髪の騎士の三面図を描いて」）。よく使う画風や形は、チャンネルのテンプレートに残せる（「この画風を『バナー』のテンプレートにして」「バナーのテンプレートで冬のセールを描いて」）",
 		},
 		extraLines: {
 			dev: [
@@ -203,7 +203,7 @@ export const helpWords = dictionary<HelpWords>({
 			web_search:
 				'Search the web or read a public page, and answer with links to the sources ("Summarize this article")',
 			generate_image:
-				'Draw an image and post it to the thread, showing a card that asks for what is missing when what to draw or what it is for is unclear ("Draw a three-view sheet of a silver-haired knight")',
+				'Draw an image and post it to the thread, showing a card that asks for what is missing when what to draw or what it is for is unclear ("Draw a three-view sheet of a silver-haired knight"). Keep an art style or shape you use often as a template of the channel ("Save this style as the banner template", "Draw a winter sale with the banner template")',
 		},
 		extraLines: {
 			dev: [

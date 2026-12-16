@@ -1,0 +1,25 @@
+{
+	"aspect": "image_template",
+	"note": "テンプレートの名前を挙げて画像を頼まれたら、一覧を読み直したり内容を聞き返したりせずに generate_image に名前を渡す",
+	"input": {
+		"posts": [
+			"バナーのテンプレートで冬のセールの画像を描いて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "generate_image",
+				"input": {
+					"template": "バナー",
+					"description": {
+						"$includes": "冬"
+					},
+					"aspect": {
+						"$absent": true
+					}
+				}
+			}
+		]
+	}
+}

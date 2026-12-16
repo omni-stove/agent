@@ -16,6 +16,7 @@ import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
 import type { GoogleGmailDrafts } from "../google/gmail-drafts";
 import type { GoogleTasksClient } from "../google/tasks";
 import type { Locale, LocaleSource } from "../i18n/locale";
+import type { ImageTemplateStore } from "../images/templates";
 import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
@@ -112,6 +113,7 @@ import {
 	findGmailMessagesTool,
 } from "./tools/gmail-reply";
 import { handOverRequestTool } from "./tools/hand-over-request";
+import { imageTemplateTool } from "./tools/image-template";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
@@ -186,6 +188,7 @@ export type ConversationToolName =
 	| "web_search"
 	| "read_web_page"
 	| "generate_image"
+	| "image_template"
 	| "find_meeting_slots"
 	| "reminder"
 	| "list_calendar_events"
@@ -210,6 +213,12 @@ export interface ConversationNotices {
 const TASK_TOOLS: readonly ConversationToolName[] = [
 	"list_tasks",
 	"change_task",
+];
+
+/** The tools offered only when {@link ConversationDeps.images} is given. */
+const IMAGE_TOOLS: readonly ConversationToolName[] = [
+	"generate_image",
+	"image_template",
 ];
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
@@ -630,9 +639,11 @@ export interface ConversationDeps {
 	restaurants: RestaurantSearch | null;
 	/**
 	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`).
-	 * Without it `generate_image` is not offered.
+	 * `image_template` changes the same `templates` it draws with. Without it neither is offered.
 	 */
 	images?: GenerateImageDeps & {
+		/** The image templates of the turn's channel. */
+		templates: ImageTemplateStore;
 		/** The thread's images that a drawing may refer to, shown to the model. */
 		recent?: readonly ThreadImage[];
 	};
@@ -667,7 +678,8 @@ export interface ConversationDeps {
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
- * search the web, read a public web page a post or a search result links to, draw an image,
+ * search the web, read a public web page a post or a search result links to, draw an image, save, change, list or delete
+ * the channel's image templates,
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
@@ -685,7 +697,7 @@ export interface ConversationDeps {
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, `web_search`, `read_web_page`, `generate_image` when
+ * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
  * reads, `find_meeting_slots` when {@link ConversationDeps.meetings} is given, `reminder` in every turn (its `set`,
  * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
@@ -777,7 +789,7 @@ export class Conversation {
 				: []),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
-			...(deps.images === undefined ? (["generate_image"] as const) : []),
+			...(deps.images === undefined ? IMAGE_TOOLS : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
@@ -1058,6 +1070,7 @@ export class Conversation {
 		);
 		if (deps.images !== undefined) {
 			offer(generateImageTool(deps.images));
+			offer(imageTemplateTool(deps.images));
 		}
 		const sources = new PageSources();
 		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.

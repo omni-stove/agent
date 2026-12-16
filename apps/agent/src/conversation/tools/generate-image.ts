@@ -25,6 +25,7 @@ import {
 	REFERENCE_ROLES,
 } from "../../images/references";
 import type { ImageRequestStore } from "../../images/store";
+import type { ImageTemplateStore } from "../../images/templates";
 import type { ThreadImageStore } from "../../images/thread-images";
 import type {
 	ConversationTool,
@@ -32,6 +33,7 @@ import type {
 	ImageRequestPost,
 } from "../../types";
 import { ToolError } from "../errors";
+import { requireTemplate } from "./image-template";
 
 /** The input of `generate_image`, as the model sends it: what the thread says, and nothing else. */
 export interface GenerateImageInput {
@@ -43,6 +45,8 @@ export interface GenerateImageInput {
 	aspect?: ImageAspect;
 	/** Images of the thread to draw from, by their numbers in `<images>`. */
 	references?: ImageReference[];
+	/** The name of one of the channel's image templates; what the call gives goes before what the template does. */
+	template?: string;
 	/** The posts ask to draw from an image that is not posted yet. */
 	wants_reference?: boolean;
 }
@@ -81,6 +85,8 @@ export interface GenerateImageDeps {
 	/** The thread's images, which references name. */
 	images: Pick<ThreadImageStore, "find" | "idsOf">;
 	loadReference: DrawImageDeps["loadReference"];
+	/** The image templates of the turn's channel, which `template` names. */
+	templates: Pick<ImageTemplateStore, "find" | "list">;
 	/** Defaults to `crypto.randomUUID`. */
 	newId?: () => string;
 }
@@ -95,7 +101,11 @@ export interface GenerateImageDeps {
  * that is not in `references` and the use's model takes references. Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
- * @throws ToolError (from `run`) when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
+ * With `template`, the use, purpose and shape the call leaves out are the template's, and the template's description
+ * goes after the call's. A call that does not say what to draw still asks for it, with the template's description
+ * filled in on the form. An edit keeps the use and shape of the image it changes, so it takes only the description.
+ *
+ * @throws ToolError (from `run`) when the channel has no template of that name, when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
  */
 export function generateImageTool(
 	deps: GenerateImageDeps,
@@ -151,6 +161,11 @@ export function generateImageTool(
 						additionalProperties: false,
 					},
 				},
+				template: {
+					type: "string",
+					description:
+						"The name of the image template the posts ask to draw with, as they call it. Then give only what they say besides it: the template fills in the rest.",
+				},
 				wants_reference: {
 					type: "boolean",
 					description:
@@ -185,6 +200,9 @@ export function generateImageTool(
 					next: "Ask in one short sentence to post the image to draw from in this thread, and nothing else. Call generate_image again once it is posted.",
 				};
 			}
+			const template = input.template?.trim()
+				? await requireTemplate(deps.templates, input.template, context.locale)
+				: null;
 			const purposeTarget =
 				input.purpose === undefined ? null : findTarget(input.purpose);
 			const edited = sources.find(
@@ -198,10 +216,12 @@ export function generateImageTool(
 						(deps.generators.general === undefined
 							? (IMAGE_USE_NAMES.find((name) => deps.generators[name]) ?? null)
 							: "general"))
-					: null);
+					: (template?.use ?? null));
+			const wantedPurpose =
+				input.purpose ?? (edit ? null : (template?.purpose ?? null));
 			const purpose =
-				use !== null && findPurpose(use, input.purpose ?? null) !== null
-					? (input.purpose ?? null)
+				use !== null && findPurpose(use, wantedPurpose) !== null
+					? wantedPurpose
 					: null;
 			const uses =
 				use === null
@@ -215,8 +235,12 @@ export function generateImageTool(
 					{ final: true },
 				);
 			}
-			const description = input.description?.trim() || null;
-			const aspect = input.aspect ?? null;
+			const subject = input.description?.trim() || null;
+			const description =
+				[subject, template?.description ?? null]
+					.filter((text) => text !== null)
+					.join("\n\n") || null;
+			const aspect = input.aspect ?? (edit ? null : (template?.aspect ?? null));
 			if (use !== null && generator !== undefined) {
 				try {
 					checkReferences(
@@ -251,6 +275,7 @@ export function generateImageTool(
 				use === null ||
 				generator === undefined ||
 				description === null ||
+				(subject === null && !edit) ||
 				wantsReference ||
 				undecided ||
 				(purpose === null && hasPurposes(use) && !edit)

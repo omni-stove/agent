@@ -22,7 +22,7 @@ export const TOOL_GROUPS = {
 	restaurants: ["search_restaurants"],
 	web: ["web_search", "read_web_page"],
 	chat_search: ["search_messages"],
-	images: ["generate_image"],
+	images: ["generate_image", "image_template"],
 	meetings: [
 		"find_meeting_slots",
 		"list_calendar_events",
