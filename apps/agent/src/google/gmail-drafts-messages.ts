@@ -2,8 +2,8 @@ import { dictionary } from "../i18n/locale";
 import type { GmailDraftsFailure } from "./gmail-drafts";
 
 /**
- * The words of the conversation tool `gmail` (`find` and `draft_reply`): what it posts to the thread, which names
- * only subjects and the draft's link since the thread may be in a public channel, and the reasons a call is
+ * The words of the conversation tool `gmail` (`find`, `draft_reply` and `answer`): what it posts to the thread, which
+ * names only subjects and the draft's link since the thread may be in a public channel, and the reasons a call is
  * refused: an unknown operation, a missing or too long input, and one per `GmailDraftsFailure`.
  *
  * @example
@@ -23,6 +23,12 @@ export const gmailDraftsWords = dictionary({
 		bodyTooLong: (max: number) => `返信の本文は ${max} 文字までにしてください`,
 		operationInvalid: (value: string) =>
 			`operation は find・draft_reply のどちらかで指定してください: ${value}`,
+		operationInvalidWithAnswer: (value: string) =>
+			`operation は find・draft_reply・answer のどれかで指定してください: ${value}`,
+		answering: (repo: string) =>
+			`このメールへの返信を考えます。必要なら ${repo} のコードを調べ、返信を Gmail の下書きに保存します（送りはしません）。進みぐあいはこのチャンネルに投稿します`,
+		alreadyAnswering:
+			"このメールへの返信はもう進めています。終わるまでお待ちください",
 		failure: {
 			notLinked:
 				"Gmail を使うには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
@@ -55,6 +61,12 @@ export const gmailDraftsWords = dictionary({
 		bodyTooLong: (max) => `Keep the reply to ${max} characters`,
 		operationInvalid: (value) =>
 			`Give the operation as find or draft_reply: ${value}`,
+		operationInvalidWithAnswer: (value) =>
+			`Give the operation as find, draft_reply or answer: ${value}`,
+		answering: (repo) =>
+			`I'll work out a reply to this email: I'll look into ${repo}'s code if needed and save the reply as a Gmail draft (nothing is sent). I'll post how it goes in this channel`,
+		alreadyAnswering:
+			"A reply to this email is already under way. Please wait for it to finish",
 		failure: {
 			notLinked:
 				'To use Gmail, first ask to "connect Google" and link your Google account',

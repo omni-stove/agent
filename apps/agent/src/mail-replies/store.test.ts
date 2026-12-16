@@ -129,6 +129,36 @@ describe("jobs", () => {
 		expect(second.job.id).not.toBe(first.job.id);
 	});
 
+	it("同じ人の同じメールで進行中のもののうち、いちばん新しいものを引き、終わったものと他人のものは引かない", async () => {
+		const { id: watchId } = await watch();
+		const fromWatch = await store.receive(job({ watchId }));
+		const byHand = await store.receive(job());
+		await store.receive(job({ requester: BOB, gmailMessageId: "m2" }));
+
+		expect(
+			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
+		).toEqual(byHand.job);
+		await store.advance({
+			id: byHand.job.id,
+			from: "received",
+			to: "not_needed",
+		});
+		expect(
+			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
+		).toEqual(fromWatch.job);
+		await store.advance({
+			id: fromWatch.job.id,
+			from: "received",
+			to: "failed",
+		});
+		expect(
+			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
+		).toBeNull();
+		expect(
+			await store.openJobFor({ requester: ALICE, gmailMessageId: "m2" }),
+		).toBeNull();
+	});
+
 	it("同時に進めようとした 2 つのうち、片方だけが進む", async () => {
 		const { job: taken } = await store.receive(job());
 		const [a, b] = await Promise.all([
