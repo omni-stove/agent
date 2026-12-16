@@ -165,23 +165,30 @@ export function investigationsWebhook(
 				400,
 			);
 		}
-		const previous = investigation.status;
-		if (previous !== "dispatched" && previous !== "timed_out") {
-			console.info(
-				`investigation ${investigation.id} of ${repo} is already ${previous}; the result of ${webhook.run_url} is ignored`,
-			);
-			return c.json({ status: "duplicate" });
-		}
-
 		const outcome = webhook.status;
-		let settled: InvestigationRecord | null;
+		let settled: InvestigationRecord | null = null;
+		let previous: "dispatched" | "timed_out" = "dispatched";
 		try {
-			settled = await stores.investigations.settle({
-				id: investigation.id,
-				from: previous,
-				to: outcome,
-				runUrl: webhook.run_url,
-			});
+			// A time-out can move the question between the read and the settle, so the second try reads it again.
+			let current: InvestigationRecord | null = investigation;
+			for (let attempt = 0; attempt < 2 && settled === null; attempt++) {
+				if (
+					current === null ||
+					(current.status !== "dispatched" && current.status !== "timed_out")
+				) {
+					break;
+				}
+				previous = current.status;
+				settled = await stores.investigations.settle({
+					id: current.id,
+					from: previous,
+					to: outcome,
+					runUrl: webhook.run_url,
+				});
+				if (settled === null) {
+					current = await stores.investigations.find(current.id);
+				}
+			}
 		} catch (error) {
 			console.error(
 				`the investigation ${investigation.id} of ${repo} could not be settled`,
@@ -190,6 +197,9 @@ export function investigationsWebhook(
 			return c.json({ error: "the investigation could not be recorded" }, 500);
 		}
 		if (settled === null) {
+			console.info(
+				`investigation ${investigation.id} of ${repo} is already settled; the result of ${webhook.run_url} is ignored`,
+			);
 			return c.json({ status: "duplicate" });
 		}
 

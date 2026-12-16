@@ -19,7 +19,10 @@ import { INVESTIGATION_TIMEOUT_MS, timeOutInvestigations } from "./expire";
 import { D1InvestigationStore } from "./store";
 import type { InvestigatorWebhook } from "./types";
 import { parseInvestigatorWebhook } from "./validate";
-import { investigationsWebhook } from "./webhook";
+import {
+	d1InvestigationsWebhookStores,
+	investigationsWebhook,
+} from "./webhook";
 
 const SECRET = "webhook-secret";
 const REPO: RepoName = "acme/app";
@@ -209,16 +212,19 @@ describe("POST /webhooks/investigations", () => {
 
 	function send(value: unknown, signature?: string) {
 		const body = JSON.stringify(value);
-		const app = investigationsWebhook(() => ({
-			poster: {
-				post: async (threadId, markdown) => {
-					if (failPost) {
-						throw new Error("slack is down");
-					}
-					posts.push({ threadId, markdown });
+		const app = investigationsWebhook(
+			() => ({
+				poster: {
+					post: async (threadId, markdown) => {
+						if (failPost) {
+							throw new Error("slack is down");
+						}
+						posts.push({ threadId, markdown });
+					},
 				},
-			},
-		}));
+			}),
+			(e) => ({ ...d1InvestigationsWebhookStores(e), investigations: store }),
+		);
 		return app.request(
 			"https://agent.example.com/webhooks/investigations",
 			{

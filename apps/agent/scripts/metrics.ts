@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 export type UsageSource = "conversation" | "planner" | "issue-worker";
 
 /** Every `llm_usage.source`: those of the requests, and `proposer`, whose runs belong to no request. */
-export type RecordedSource = UsageSource | "proposer";
+export type RecordedSource = UsageSource | "proposer" | "investigator";
 
 const SOURCES: readonly UsageSource[] = [
 	"conversation",
@@ -33,7 +33,11 @@ const SOURCES: readonly UsageSource[] = [
 	"issue-worker",
 ];
 
-const RECORDED_SOURCES: readonly RecordedSource[] = [...SOURCES, "proposer"];
+const RECORDED_SOURCES: readonly RecordedSource[] = [
+	...SOURCES,
+	"proposer",
+	"investigator",
+];
 
 /** A row of `llm_usage`, as {@link metricsQueries}' `usage` selects it. */
 export interface UsageRow {
@@ -437,7 +441,7 @@ export function aggregateMetrics(
 type RequestUsageRow = UsageRow & { source: UsageSource };
 
 function isRequestUsage(usage: UsageRow): usage is RequestUsageRow {
-	return usage.source !== "proposer";
+	return usage.source !== "proposer" && usage.source !== "investigator";
 }
 
 function summarizeRequest(
