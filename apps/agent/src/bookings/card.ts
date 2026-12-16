@@ -73,7 +73,7 @@ export function bookingCard(
 }
 
 /**
- * A booking's card to post to the thread, as a conversation's booking tools return it in `posts`. Build the card
+ * A booking's card to post to the thread, as a conversation's `booking` tool returns it in `posts`. Build the card
  * with {@link bookingCard}, and remember the posted message as the booking's card.
  */
 export interface BookingPost {

@@ -28,7 +28,7 @@ type OwnLine = { section: HelpSection };
 
 /**
  * What the help says about one tool: a line of its own under a section (its words are in `helpWords`), a place on
- * another tool's line (for tools that only make sense together, such as `search_booking_slots` and `prepare_booking`), or
+ * another tool's line (for tools that only make sense together, such as `generate_image` and `image_template`), or
  * nothing (`null`).
  */
 export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
@@ -54,10 +54,7 @@ export const HELP_ENTRIES = {
 	create_google_sheet: { sameLineAs: "create_google_doc" },
 	create_google_slides: { sameLineAs: "create_google_doc" },
 	create_freee_expense: { section: "errands" },
-	search_booking_slots: { section: "errands" },
-	prepare_booking: { sameLineAs: "search_booking_slots" },
-	submit_booking_code: { sameLineAs: "search_booking_slots" },
-	cancel_booking: { sameLineAs: "search_booking_slots" },
+	booking: { section: "errands" },
 	search_restaurants: { section: "errands" },
 	search_hotels: { section: "errands" },
 	find_meeting_slots: { section: "errands" },
@@ -80,6 +77,7 @@ export const HELP_ENTRIES = {
 	web_search: { section: "documents" },
 	read_web_page: { sameLineAs: "web_search" },
 	generate_image: { section: "documents" },
+	image_template: { sameLineAs: "generate_image" },
 	show_help: null,
 } as const satisfies Record<ConversationToolName, HelpEntry>;
 
@@ -103,7 +101,7 @@ export interface HelpScope {
 	user: UserAccess;
 	channel: HelpChannel;
 	/**
-	 * The tools this deployment never offers (the booking tools without errand, `connect_*` without the Worker's
+	 * The tools this deployment never offers (`booking` without errand, `connect_*` without the Worker's
 	 * origin). A line is left out when every tool on it is here. Tools held back only by the thread's state stay
 	 * listed, since they open up as the request moves on.
 	 */

@@ -7,18 +7,21 @@ import {
 import { bookingWords } from "../../bookings/messages";
 import { CANCELLABLE_STATUSES } from "../../bookings/store";
 import type { Locale } from "../../i18n/locale";
-import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
-import { describeBooking, pickBooking } from "./booking-input";
+import {
+	type BookingContext,
+	describeBooking,
+	pickBooking,
+} from "./booking-input";
 
-/** The input of `cancel_booking`, as the model sends it. */
+/** The input of the `booking` tool's `cancel`, as the model sends it. */
 export interface CancelBookingInput {
 	/** Omitted to pick the requester's only booking that can be cancelled. */
 	booking_id?: string;
 }
 
 /**
- * What `cancel_booking` returns to the model.
+ * What the `booking` tool's `cancel` returns to the model.
  *
  * - `cancelled`: the booking was dropped, or cancelled on the site when it was booked; its card, redrawn, is in
  *   `posts`, which the conversation posts and keeps from the model.
@@ -35,47 +38,36 @@ export type CancelBookingOutput =
 	| { status: "kept"; booking_id: string; reply: string };
 
 /**
- * Builds the conversation tool `cancel_booking`, with which the requester of a booking cancels it
- * (`BookingDesk.cancel`): a booking awaiting approval or a code is dropped, and a booked one is cancelled on the
- * site with errand's `cancelBooking`, after which its event is deleted from the requester's Google Calendar.
+ * Cancels one of the thread's bookings (`BookingDesk.cancel`): a booking awaiting approval or a code is dropped,
+ * and a booked one is cancelled on the site with errand's `cancelBooking`, after which its event is deleted from
+ * the requester's Google Calendar. The `cancel` operation of the `booking` tool runs it; only the booking's
+ * requester may, which `BookingDesk` checks.
  *
  * @param deps As for `BookingDesk`, built anew for each call over the thread's `store` and in the language of the
  *   call's thread.
+ * @returns The cancelled booking's card, or why a booked one is kept.
+ * @throws {ToolError} When the user has more than one booking that can be cancelled (the model can fix it), or
+ *   (final) when the booking is not in the thread, cannot be cancelled, or the user did not ask for it.
  */
-export function cancelBookingTool(
+export async function cancelBooking(
 	deps: Omit<BookingDeskDeps, "locale">,
-): ConversationTool<CancelBookingInput, CancelBookingOutput> {
-	return {
-		name: "cancel_booking",
-		description: ["Cancel one of this thread's bookings."].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				booking_id: {
-					type: "string",
-					description:
-						"The booking to cancel, only when the user has more than one that can be cancelled.",
-				},
-			},
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const { locale } = context;
-			const booking = pickBooking(
-				deps.store,
-				context.user,
-				input.booking_id,
-				CANCELLABLE_STATUSES,
-				"cancellable",
-				locale,
-			);
-			const outcome = await new BookingDesk({
-				...deps,
-				locale: () => locale,
-			}).cancel(booking.bookingId, context.user);
-			return output(outcome, locale);
-		},
-	};
+	input: CancelBookingInput,
+	context: BookingContext,
+): Promise<CancelBookingOutput> {
+	const { locale } = context;
+	const booking = pickBooking(
+		deps.store,
+		context.user,
+		input.booking_id,
+		CANCELLABLE_STATUSES,
+		"cancellable",
+		locale,
+	);
+	const outcome = await new BookingDesk({
+		...deps,
+		locale: () => locale,
+	}).cancel(booking.bookingId, context.user);
+	return output(outcome, locale);
 }
 
 function output(

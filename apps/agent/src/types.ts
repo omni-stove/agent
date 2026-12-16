@@ -1649,17 +1649,17 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 * same input runs again, so that it sees what the calls between them changed (e.g. `task` `list` after `add`).
 	 *
 	 * Omit it, or return `false`, for any other call: its repeat gets the turn's first result without running, so
-	 * that it does not file, post or write twice.
+	 * that it does not file, post or write twice. A thrown error counts as `false`.
 	 */
-	readOnly?: true | ReadOnlyCall<Input>;
+	readOnly?: true | ReadOnlyCheck<Input>;
 }
 
 /**
- * Tells whether a call of a {@link ConversationTool} with this input only reads (see
- * {@link ConversationTool.readOnly}).
+ * Tells whether a call of a {@link ConversationTool} with `input` only reads (see `ConversationTool.readOnly`).
+ *
+ * Declared as a method so that a tool with a narrower `Input` can still be registered as a `ConversationTool`,
+ * as `run` can.
  */
-// Declared as a method so that a tool of a narrower Input still fits the `ConversationTool` a registry holds,
-// as `run` does; a plain function type would be checked contravariantly and reject it.
-export type ReadOnlyCall<Input> = {
+export type ReadOnlyCheck<Input> = {
 	check(input: Input): boolean;
 }["check"];
