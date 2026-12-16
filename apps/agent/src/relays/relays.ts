@@ -28,6 +28,12 @@ export interface RelayReplyDeps {
 	store: Pick<RelayStore, "claimReply" | "releaseReply">;
 	/** Posts Markdown to the thread `threadId` (`IngressAgent.postToThread`). */
 	post: (threadId: string, markdown: string) => Promise<void>;
+	/**
+	 * Asked only once the reply is known to be the first in a delivered post's thread, so that a check costing an
+	 * external call is not paid for every other post. When it answers `false` the claim is taken back and the reply
+	 * is ignored. Defaults to allowing every reply.
+	 */
+	allow?: () => Promise<boolean>;
 }
 
 /**
@@ -51,6 +57,10 @@ export async function notifyRelayReply(
 	}
 	const relay = await deps.store.claimReply(reply.threadId, reply.messageId);
 	if (relay === null) {
+		return false;
+	}
+	if (deps.allow !== undefined && !(await deps.allow())) {
+		await deps.store.releaseReply(reply.threadId, reply.messageId);
 		return false;
 	}
 	const platform = platformOfThread(reply.threadId);

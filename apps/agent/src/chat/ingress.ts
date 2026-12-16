@@ -466,14 +466,12 @@ export class ChatIngress {
 			return;
 		}
 		const location = platformOfThread(thread.id)?.parseThreadId(thread.id);
-		if (
-			location === undefined ||
-			location === null ||
-			!(await this.#mayUse(message.author.userId, location, thread.id))
-		) {
+		if (location === undefined || location === null) {
 			return;
 		}
-		await this.#tellRelayReply(thread.id, message);
+		await this.#tellRelayReply(thread.id, message, () =>
+			this.#mayUse(message.author.userId, location, thread.id),
+		);
 	}
 
 	/**
@@ -1541,7 +1539,11 @@ export class ChatIngress {
 	 * when it is the first reply (`notifyRelayReply`). A failure is logged and not thrown: the post still has to be
 	 * answered, and the claim is taken back so that a later reply is told instead.
 	 */
-	async #tellRelayReply(threadId: string, post: ChatMessage): Promise<void> {
+	async #tellRelayReply(
+		threadId: string,
+		post: ChatMessage,
+		allow?: () => Promise<boolean>,
+	): Promise<void> {
 		if (this.#relays === null) {
 			return;
 		}
@@ -1550,6 +1552,7 @@ export class ChatIngress {
 				{
 					store: this.#relays,
 					post: (target, markdown) => this.post(target, markdown),
+					...(allow === undefined ? {} : { allow }),
 				},
 				{ threadId, messageId: post.id },
 			);
