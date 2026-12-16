@@ -40,7 +40,10 @@ const at = (minutes: number) => {
 
 async function usage(
 	minutes: number,
-	source: Exclude<UsageSource, "proposer" | "release-demo" | "investigator">,
+	source: Exclude<
+		UsageSource,
+		"proposer" | "release-demo" | "investigator" | "mail"
+	>,
 	where: {
 		threadId?: string | null;
 		repo?: string | null;
@@ -338,6 +341,50 @@ describe("aggregateMetrics", () => {
 		).toContain(
 			"依頼に紐づかない repo への質問（investigator）: 2 件、$0.2500+",
 		);
+	});
+
+	it("sums the calls on mail in the period apart from the requests, with or without a thread", async () => {
+		await seedThread();
+		const mailCall = async (
+			minutes: number,
+			threadId: string | null,
+			costUsd: number | null,
+		) => {
+			at(minutes);
+			await usageLedger.record({
+				model: "claude-sonnet-5-5",
+				inputTokens: 1,
+				outputTokens: 1,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				costUsd,
+				source: "mail",
+				threadId,
+				repo: REPO,
+				issueNumber: null,
+			});
+		};
+		await mailCall(-5, null, 9);
+		await mailCall(410, null, 0.1);
+		await mailCall(420, T2, 0.2);
+		await mailCall(430, T2, null);
+
+		const { requests, summary } = aggregateMetrics(read(), PERIOD);
+
+		expect(requests).toHaveLength(3);
+		expect(summary.costUsd.total).toBeCloseTo(0.75);
+		expect(summary.outsideRequests.costUsd).toBeCloseTo(0.07);
+		expect(summary.mail).toMatchObject({ records: 3, unpricedRecords: 1 });
+		expect(summary.mail.costUsd).toBeCloseTo(0.3);
+		expect(
+			formatMetrics({
+				target: "remote",
+				since: "a",
+				until: "b",
+				requests,
+				summary,
+			}),
+		).toContain("依頼に紐づかないメールの仕分けと返信（mail）: 3 件、$0.3000+");
 	});
 });
 

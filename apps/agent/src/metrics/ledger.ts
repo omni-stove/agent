@@ -61,8 +61,8 @@ export class D1UsageLedger implements UsageLedger {
 					usage.cacheReadTokens,
 					usage.cacheWriteTokens,
 					usage.costUsd,
-					usage.source === "conversation" ? null : usage.runId,
-					usage.source === "conversation" ? null : (usage.runAttempt ?? null),
+					"runId" in usage ? usage.runId : null,
+					"runId" in usage ? (usage.runAttempt ?? null) : null,
 					this.#now(),
 				)
 				.run();
@@ -120,7 +120,9 @@ function describeUsage(usage: LlmUsage): string {
 	const where =
 		usage.source === "conversation"
 			? usage.threadId
-			: usage.issueNumber === null
+			: usage.source === "mail"
+				? `${usage.repo} ${usage.threadId ?? "(not posted)"}`
+				: usage.issueNumber === null
 				? `${usage.repo} run ${usage.runId}`
 				: `${usage.repo}#${usage.issueNumber} run ${usage.runId}`;
 	return `${usage.source} ${where} ${usage.model} (in ${usage.inputTokens}, out ${usage.outputTokens}, cache read ${usage.cacheReadTokens}, cache write ${usage.cacheWriteTokens})`;

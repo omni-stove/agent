@@ -1,5 +1,6 @@
 import { investigatorRunsUrl } from "./dispatch";
 import { investigationWords } from "./messages";
+import { type InvestigationSettledListener, tellSettled } from "./settled";
 import type { InvestigationRecord, InvestigationStore } from "./store";
 import type { InvestigationPoster } from "./webhook";
 
@@ -23,6 +24,9 @@ export interface InvestigationTimeOutReport {
  * that two sweeps at once tell it once; a post that fails is logged and not retried. A result that comes after this
  * still posts its answer (see `investigationsWebhook`).
  *
+ * After each question's post, `onSettled`, when given, is told it timed out; as the post is not retried, it is told
+ * even when the post failed. Its failure is logged and does not stop the sweep.
+ *
  * @param deps `now` is Unix epoch milliseconds, defaulting to `Date.now`.
  * @throws If D1 fails.
  * @feature ask_repo
@@ -31,6 +35,7 @@ export async function timeOutInvestigations(deps: {
 	store: Pick<InvestigationStore, "timeOut">;
 	poster: InvestigationPoster;
 	now?: () => number;
+	onSettled?: InvestigationSettledListener;
 }): Promise<InvestigationTimeOutReport> {
 	const now = (deps.now ?? Date.now)();
 	const timedOut = await deps.store.timeOut(now - INVESTIGATION_TIMEOUT_MS);
@@ -53,6 +58,10 @@ export async function timeOutInvestigations(deps: {
 				error,
 			);
 		}
+		await tellSettled(deps.onSettled, {
+			outcome: "timed_out",
+			investigation,
+		});
 	}
 	return { timedOut, unposted };
 }

@@ -18,6 +18,10 @@ import { investigationAnswer, sourceUrl } from "./answer";
 import { INVESTIGATOR_WORKFLOW, investigatorRunsUrl } from "./dispatch";
 import { INVESTIGATION_TIMEOUT_MS, timeOutInvestigations } from "./expire";
 import { investigationJobsFor } from "./jobs";
+import type {
+	InvestigationSettledListener,
+	InvestigationSettlement,
+} from "./settled";
 import { D1InvestigationStore } from "./store";
 import type { InvestigatorWebhook } from "./types";
 import { parseInvestigatorWebhook } from "./validate";
@@ -212,7 +216,11 @@ describe("POST /webhooks/investigations", () => {
 		return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
 	}
 
-	function send(value: unknown, signature?: string) {
+	function send(
+		value: unknown,
+		signature?: string,
+		onSettled?: InvestigationSettledListener,
+	) {
 		const body = JSON.stringify(value);
 		const app = investigationsWebhook(
 			() => ({
@@ -226,6 +234,7 @@ describe("POST /webhooks/investigations", () => {
 				},
 			}),
 			(e) => ({ ...d1InvestigationsWebhookStores(e), investigations: store }),
+			onSettled === undefined ? undefined : () => onSettled,
 		);
 		return app.request(
 			"https://agent.example.com/webhooks/investigations",
@@ -354,6 +363,97 @@ describe("POST /webhooks/investigations", () => {
 		});
 		expect(posts).toHaveLength(1);
 	});
+
+	describe("終わったことを知らせる関数", () => {
+		let told: InvestigationSettlement[];
+		const listener: InvestigationSettledListener = async (settlement) => {
+			told.push(settlement);
+		};
+
+		beforeEach(() => {
+			told = [];
+		});
+
+		it("渡さなければ、答えの投稿と応答と usage は渡したときと同じ", async () => {
+			await record();
+			const without = await send(webhook());
+			const withoutPosts = posts.splice(0);
+			const withoutUsage = usageRows();
+			sqlite.exec("DELETE FROM llm_usage");
+			sqlite.exec(
+				"UPDATE investigations SET status = 'dispatched', run_url = NULL, settled_at = NULL",
+			);
+			const withListener = await send(webhook(), undefined, listener);
+
+			expect(without.status).toBe(200);
+			expect(await without.json()).toEqual(await withListener.json());
+			expect(withoutPosts).toEqual(posts);
+			expect(withoutUsage).toEqual(usageRows());
+			expect(told).toHaveLength(1);
+		});
+
+		it("答えを出したあと、調査の記録と答えつきで知らせる", async () => {
+			await record();
+			const sent = webhook();
+			await send(sent, undefined, async (settlement) => {
+				expect(posts).toHaveLength(1);
+				told.push(settlement);
+			});
+			expect(told).toEqual([
+				{
+					outcome: "answered",
+					investigation: expect.objectContaining({
+						id: ID,
+						status: "answered",
+						threadId: THREAD,
+						question: "注文を CSV で書き出せるか",
+					}),
+					commit: COMMIT,
+					result: sent.result,
+					runUrl: RUN_URL,
+				},
+			]);
+		});
+
+		it("失敗も理由つきで知らせ、duplicate や投稿に失敗したときは知らせない", async () => {
+			await record();
+			const failed = webhook({
+				status: "failed",
+				result: null,
+				commit: "",
+				error: " out of turns ",
+				usage: null,
+			});
+			failPost = true;
+			await send(failed, undefined, listener);
+			expect(told).toEqual([]);
+			failPost = false;
+			await send(failed, undefined, listener);
+			await send(failed, undefined, listener);
+			expect(told).toEqual([
+				{
+					outcome: "failed",
+					investigation: expect.objectContaining({ id: ID, status: "failed" }),
+					error: "out of turns",
+					runUrl: RUN_URL,
+				},
+			]);
+		});
+
+		it("知らせる関数が失敗しても、投稿と応答と usage は変わらずログに出す", async () => {
+			await record();
+			const response = await send(webhook(), undefined, async () => {
+				throw new Error("D1 is down");
+			});
+			expect(await response.json()).toEqual({ status: "answered" });
+			expect(posts).toHaveLength(1);
+			expect(usageRows()).toHaveLength(1);
+			expect(console.error).toHaveBeenCalledWith(
+				expect.stringContaining(`the investigation ${ID}`),
+				expect.any(Error),
+			);
+		});
+	});
 });
 
 describe("timeOutInvestigations", () => {
@@ -406,6 +506,34 @@ describe("timeOutInvestigations", () => {
 		});
 		expect(report.unposted.map((each) => each.id)).toEqual([ID]);
 		expect(statusOf()).toMatchObject({ status: "timed_out" });
+	});
+
+	it("時間切れにした質問を、投稿のあとに記録つきで知らせ、知らせる関数が失敗しても次へ進む", async () => {
+		await record();
+		await record({ id: "f".repeat(32) });
+		clock = NOW + INVESTIGATION_TIMEOUT_MS;
+		const events: string[] = [];
+		const report = await timeOutInvestigations({
+			store,
+			poster: {
+				post: async () => {
+					events.push("post");
+				},
+			},
+			now: () => clock,
+			onSettled: async (settlement) => {
+				events.push(`${settlement.outcome} ${settlement.investigation.id}`);
+				throw new Error("D1 is down");
+			},
+		});
+		expect(report.timedOut).toHaveLength(2);
+		expect(events).toEqual([
+			"post",
+			`timed_out ${ID}`,
+			"post",
+			`timed_out ${"f".repeat(32)}`,
+		]);
+		expect(console.error).toHaveBeenCalledTimes(2);
 	});
 });
 
@@ -551,16 +679,24 @@ describe("Worker への配線", () => {
 		vi.spyOn(console, "log").mockImplementation(() => undefined);
 		try {
 			const posts: string[] = [];
-			const jobs = investigationJobsFor(env, {
-				post: async (threadId) => {
-					posts.push(threadId);
+			const told: string[] = [];
+			const jobs = investigationJobsFor(
+				env,
+				{
+					post: async (threadId) => {
+						posts.push(threadId);
+					},
 				},
-			});
+				async (settlement) => {
+					told.push(`${settlement.outcome} ${settlement.investigation.id}`);
+				},
+			);
 
 			const report = await jobs.timeOutInvestigations();
 
 			expect(report.timedOut.map((each) => each.id)).toEqual([ID]);
 			expect(posts).toEqual([THREAD]);
+			expect(told).toEqual([`timed_out ${ID}`]);
 			expect(statusOf()).toMatchObject({ status: "timed_out" });
 		} finally {
 			vi.useRealTimers();

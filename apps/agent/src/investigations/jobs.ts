@@ -3,6 +3,7 @@ import {
 	type InvestigationTimeOutReport,
 	timeOutInvestigations,
 } from "./expire";
+import type { InvestigationSettledListener } from "./settled";
 import { investigationStoreFor } from "./store";
 import type { InvestigationPoster } from "./webhook";
 
@@ -13,11 +14,13 @@ import type { InvestigationPoster } from "./webhook";
  * Pass it to `runScheduled` with the other jobs from the Worker's `scheduled` handler.
  *
  * @param poster Posts in a question's thread; the ingress Agent's `postToThread` in the Worker.
+ * @param onSettled Told of each question timed out, after its thread was told; none when omitted.
  * @throws From the job, if D1 fails.
  */
 export function investigationJobsFor(
 	env: Env,
 	poster: InvestigationPoster,
+	onSettled?: InvestigationSettledListener,
 ): {
 	timeOutInvestigations(): Promise<InvestigationTimeOutReport>;
 } {
@@ -26,6 +29,7 @@ export function investigationJobsFor(
 			const report = await timeOutInvestigations({
 				store: investigationStoreFor(env),
 				poster,
+				...(onSettled === undefined ? {} : { onSettled }),
 			});
 			// It runs every 5 minutes, and a log line for each run with nothing to report would bury the others.
 			if (report.timedOut.length > 0) {
