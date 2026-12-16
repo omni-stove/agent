@@ -1,4 +1,3 @@
-import type { ScheduledJobs } from "../scheduled";
 import type { Env } from "../types";
 import {
 	type InvestigationTimeOutReport,
@@ -19,7 +18,9 @@ import type { InvestigationPoster } from "./webhook";
 export function investigationJobsFor(
 	env: Env,
 	poster: InvestigationPoster,
-): Pick<ScheduledJobs, "timeOutInvestigations"> {
+): {
+	timeOutInvestigations(): Promise<InvestigationTimeOutReport>;
+} {
 	return {
 		async timeOutInvestigations(): Promise<InvestigationTimeOutReport> {
 			const report = await timeOutInvestigations({

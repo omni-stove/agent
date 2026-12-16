@@ -39,10 +39,10 @@ export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
  */
 export const HELP_ENTRIES = {
 	propose_plan: { section: "dev" },
-	ask_repo: { section: "dev" },
 	change_request: { section: "dev" },
 	cancel_request: { sameLineAs: "change_request" },
 	hand_over_request: { sameLineAs: "change_request" },
+	ask_repo: { section: "dev" },
 	answer_question: { section: "dev" },
 	fetch_reference: { section: "dev" },
 	remove_reference: { sameLineAs: "fetch_reference" },

@@ -117,7 +117,7 @@ export const helpWords = dictionary<HelpWords>({
 					text: "投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える",
 				},
 				{
-					text: "Notion・Google ドキュメント・スプレッドシート・スライド・Figma・Sentry のリンクを読んで、要点や質問に答える（「このドキュメントの要点は？」）",
+					text: "Google ドキュメント・スプレッドシート・スライド・Figma・Sentry のリンクを読んで、要点や質問に答える（「このドキュメントの要点は？」）",
 				},
 				{
 					text: "Google Meet の会議の文字起こしを読んで、要約・決まったこと・担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）",
