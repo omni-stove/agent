@@ -149,7 +149,11 @@ describe("web_search の source: x", () => {
 	});
 
 	it("source を省けば Web を調べる", async () => {
-		const { tool: search, create, searcher } = toolWithX(async () => ({
+		const {
+			tool: search,
+			create,
+			searcher,
+		} = toolWithX(async () => ({
 			answer: "X の答え",
 			citations: [],
 			usage: null,
@@ -163,13 +167,16 @@ describe("web_search の source: x", () => {
 	});
 
 	it("source が x なら、期間とアカウントを付けて X を調べ、API の引用だけを出典にしてトークンを記録に回す", async () => {
-		const { tool: search, create, searcher, usages } = toolWithX(
-			async () => ({
-				answer: "https://x.com/mallory/status/9 によると上々。",
-				citations: [{ url: "https://x.com/alice/status/1", title: null }],
-				usage: X_USAGE,
-			}),
-		);
+		const {
+			tool: search,
+			create,
+			searcher,
+			usages,
+		} = toolWithX(async () => ({
+			answer: "https://x.com/mallory/status/9 によると上々。",
+			citations: [{ url: "https://x.com/alice/status/1", title: null }],
+			usage: X_USAGE,
+		}));
 
 		const output = await search.run(
 			{

@@ -160,14 +160,19 @@ describe("XSearch.search", () => {
 		[{ from: "2026-12-10", to: "2026-12-01" }],
 		[{ handles: ["not a handle"] }],
 		[{ handles: Array.from({ length: 11 }, (_, i) => `user${i}`) }],
-	])("条件が正しくなければ API を呼ばずに bad_query で投げる: %j", async (overrides) => {
-		const fake = fakeXai(() => Response.json(answer("答え")));
+	])(
+		"条件が正しくなければ API を呼ばずに bad_query で投げる: %j",
+		async (overrides) => {
+			const fake = fakeXai(() => Response.json(answer("答え")));
 
-		await expect(client(fake).search(query(overrides))).rejects.toMatchObject({
-			kind: "bad_query",
-		});
-		expect(fake.requests).toHaveLength(0);
-	});
+			await expect(client(fake).search(query(overrides))).rejects.toMatchObject(
+				{
+					kind: "bad_query",
+				},
+			);
+			expect(fake.requests).toHaveLength(0);
+		},
+	);
 
 	it("答えの文と API の引用を返し、使ったトークンと費用をログに出す", async () => {
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -217,28 +222,31 @@ describe("XSearch.search", () => {
 		[429, "rate_limited"],
 		[400, "bad_request"],
 		[503, "unavailable"],
-	])("%i なら %s で投げ、キーも認証ヘッダーもエラーとログに残さない", async (status, kind) => {
-		const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-		const fake = fakeXai(() =>
-			Response.json(
-				{
-					code: "x",
-					error: `Incorrect API key provided: ${API_KEY}. Authorization: Bearer ${API_KEY}`,
-				},
-				{ status },
-			),
-		);
+	])(
+		"%i なら %s で投げ、キーも認証ヘッダーもエラーとログに残さない",
+		async (status, kind) => {
+			const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+			const fake = fakeXai(() =>
+				Response.json(
+					{
+						code: "x",
+						error: `Incorrect API key provided: ${API_KEY}. Authorization: Bearer ${API_KEY}`,
+					},
+					{ status },
+				),
+			);
 
-		const { error, text } = await exposed(client(fake).search(query()), [
-			errorLog,
-		]);
+			const { error, text } = await exposed(client(fake).search(query()), [
+				errorLog,
+			]);
 
-		expect(error).toBeInstanceOf(XSearchError);
-		expect(error).toMatchObject({ kind });
-		expect(text).not.toContain(API_KEY);
-		expect(text).not.toContain("SecretKey");
-		expect(text).toContain("Incorrect API key provided");
-	});
+			expect(error).toBeInstanceOf(XSearchError);
+			expect(error).toMatchObject({ kind });
+			expect(text).not.toContain(API_KEY);
+			expect(text).not.toContain("SecretKey");
+			expect(text).toContain("Incorrect API key provided");
+		},
+	);
 
 	it("届かなければ unreachable で投げ、元のエラーをキーごと残さない", async () => {
 		const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
