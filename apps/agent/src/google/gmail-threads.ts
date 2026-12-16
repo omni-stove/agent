@@ -680,7 +680,10 @@ function htmlWithoutQuotes(html: string): {
 		html: current,
 		removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8),
 		// Past a quote marker everything dropped was quoted text, so nothing of the reply was lost.
-		cut: html.length > MAX_THREAD_MESSAGE_LENGTH * 8 && outlook < 0 && unclosed < 0,
+		cut:
+			html.length > MAX_THREAD_MESSAGE_LENGTH * 8 &&
+			outlook < 0 &&
+			unclosed < 0,
 	};
 }
 
