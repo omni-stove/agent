@@ -131,10 +131,13 @@ export type HelpAbility =
 /** A service some tools act on as the user, with the account they linked (`connect_google`, `connect_freee`). */
 export type LinkedService = "google" | "freee";
 
-/** Tells, for each service, whether a user has linked their account; it may throw when the link cannot be read. */
+/**
+ * Tells, for each service, whether a user has linked their account, or `null` when this environment cannot link it
+ * at all; it may throw when the link cannot be read.
+ */
 export type AccountLinks = Record<
 	LinkedService,
-	(user: ChatUser) => Promise<boolean>
+	(user: ChatUser) => Promise<boolean | null>
 >;
 
 /** The service whose link a line's tools cannot do without. */
@@ -277,7 +280,10 @@ const ADMIN_TOOLS: readonly ConversationToolName[] = [
 	"preview_login",
 ];
 
-/** Returns the services `user` has not linked; one whose link cannot be read is logged and left out. */
+/**
+ * Returns the services `user` has not linked; one whose link cannot be read is logged and left out, and so is one
+ * this environment cannot link, as asking for a link would fail.
+ */
 async function unlinkedServices(
 	links: AccountLinks,
 	user: ChatUser,
@@ -286,7 +292,7 @@ async function unlinkedServices(
 	const unlinked = await Promise.all(
 		services.map(async (service) => {
 			try {
-				return !(await links[service](user));
+				return (await links[service](user)) === false;
 			} catch (error) {
 				console.error(`could not read the ${service} link for the help`, error);
 				return false;

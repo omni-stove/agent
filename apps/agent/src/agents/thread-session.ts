@@ -85,6 +85,7 @@ import type {
 } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { FreeeSessionError, freeeCredentialsFor } from "../freee/credentials";
+import { googleConfig } from "../google/keys";
 import { freeeWords } from "../freee/messages";
 import { gitHubClientFor } from "../github/client";
 import { googleCalendarFor } from "../google/calendar";
@@ -752,14 +753,17 @@ export class ThreadSession {
 			},
 			accountLinks: {
 				google: async (user) =>
-					(await this.#googleLinksOf().find(user)) !== null,
+					this.#deps.googleLinks === undefined &&
+					googleConfig(this.#deps.env) === null
+						? null
+						: (await this.#googleLinksOf().find(user)) !== null,
 				freee: async (user) => {
 					const credentials = await freeeCredentialsFor(this.#deps.env, {
 						locale: this.#locale,
 					});
-					return (
-						credentials !== null && (await credentials.find(user)) !== null
-					);
+					return credentials === null
+						? null
+						: (await credentials.find(user)) !== null;
 				},
 			},
 			hotels: this.#hotels(turn.origin ?? null),
