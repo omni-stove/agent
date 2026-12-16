@@ -176,18 +176,40 @@ async function discordVerdict(
 		return { ok: false, reason: "unknown" };
 	}
 	const everyone = await discordEveryonePermissions(guildId, headers, fetcher);
-	if ((everyone & DISCORD_ADMINISTRATOR) !== 0n) {
-		return { ok: true };
-	}
-	const overwrite = entryWithId(info.permission_overwrites, guildId);
-	const deny = permissionBits(overwrite?.deny);
-	const allow = permissionBits(overwrite?.allow);
-	const visible = ((everyone & ~deny) | allow) & DISCORD_VIEW_CHANNEL;
-	return visible === 0n ? { ok: false, reason: "private" } : { ok: true };
+	return everyoneCanView(everyone, info, guildId)
+		? { ok: true }
+		: { ok: false, reason: "private" };
 }
 
-/** Returns the guild-wide permissions of `@everyone`, whose role ID is the guild's ID. */
-async function discordEveryonePermissions(
+/**
+ * Tells whether `@everyone` of the guild can see a Discord channel: its guild-wide permissions, then the channel's
+ * overwrite for the role.
+ *
+ * @param everyone The guild-wide permissions of `@everyone` ({@link discordEveryonePermissions}).
+ * @param channel A channel object as Discord's API returns it.
+ * @param guildId The guild's ID, which is also the ID of its `@everyone` role.
+ */
+export function everyoneCanView(
+	everyone: bigint,
+	channel: Record<string, unknown>,
+	guildId: string,
+): boolean {
+	if ((everyone & DISCORD_ADMINISTRATOR) !== 0n) {
+		return true;
+	}
+	const overwrite = entryWithId(channel.permission_overwrites, guildId);
+	const deny = permissionBits(overwrite?.deny);
+	const allow = permissionBits(overwrite?.allow);
+	return (((everyone & ~deny) | allow) & DISCORD_VIEW_CHANNEL) !== 0n;
+}
+
+/**
+ * Returns the guild-wide permissions of `@everyone`, whose role ID is the guild's ID.
+ *
+ * @param headers The headers of the request, which carry the bot token.
+ * @throws {Error} If Discord does not answer with the role.
+ */
+export async function discordEveryonePermissions(
 	guildId: string,
 	headers: Record<string, string>,
 	fetcher: typeof fetch,

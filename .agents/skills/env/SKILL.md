@@ -12,7 +12,7 @@ Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
+- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
 - Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.
 - The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.
 
@@ -29,7 +29,7 @@ Discord app (`DISCORD_BOT_TOKEN` / `DISCORD_PUBLIC_KEY` / `DISCORD_APPLICATION_I
 
 - An application with a bot, made in the Discord Developer Portal. On its Bot page, turn on Message Content Intent and reset the token for `DISCORD_BOT_TOKEN`; its General Information page shows `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`.
 - Interactions Endpoint URL `<origin>/webhooks/discord`. Save it once the Worker has the Discord secrets.
-- Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions and Read Message History.
+- Invite the bot to the server from OAuth2's URL Generator with the scope `bot` and the permissions View Channels, Send Messages, Create Public Threads, Send Messages in Threads, Add Reactions, Read Message History and Manage Channels (to create public channels).
 - With the client's Developer Mode on, 「サーバーIDをコピー」 gives `DISCORD_GUILD_ID`. Bind each channel by asking the agent in it 「このチャンネルは owner/name で」, as one of the agent's admins.
 - Only members of that guild can use the agent, in DMs too. To narrow it to some roles, a root admin asks the agent 「@メンバー ロールの人だけ使えるようにして」.
 - The guild's owner and the members with Administrator or Manage Server are the agent's root admins, as on Slack. To add the members of some roles, a root admin asks 「@運営 ロールを管理者にして」.
