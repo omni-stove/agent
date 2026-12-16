@@ -556,16 +556,22 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	}
 
 	/**
-	 * Tells the Slack threads of superseded jobs in another channel than the new job's that no draft follows, since the
-	 * new job goes on in its own channel and never posts there. A failed post is logged and does not stop the new job.
+	 * Tells the Slack threads of superseded jobs, other than the one the new job goes on in, that no draft follows. A failed post is logged and does not stop the new job.
 	 */
 	async #tellSupersededElsewhere(
 		job: MailJob,
 		superseded: readonly MailJob[],
 	): Promise<void> {
+		const continuing =
+			job.threadId ??
+			superseded.findLast(
+				(other) =>
+					other.threadId !== null && sameChannel(other.channel, job.channel),
+			)?.threadId ??
+			null;
 		for (const other of superseded) {
 			const threadId = other.threadId;
-			if (threadId === null || sameChannel(other.channel, job.channel)) {
+			if (threadId === null || threadId === continuing) {
 				continue;
 			}
 			try {
