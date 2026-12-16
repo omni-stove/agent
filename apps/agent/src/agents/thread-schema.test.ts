@@ -49,6 +49,7 @@ const BEFORE_HELD_REQUESTS = 26;
 const BEFORE_DROPPED_HELD = 27;
 const BEFORE_CALENDAR_CHANGES = 28;
 const BEFORE_RUN_ATTEMPTS = 29;
+const BEFORE_PROMPT_NOTICES = 31;
 
 describe("migrateThreadSchema", () => {
 	it("空のデータベースを最新の版にし、2回目は何もしない", () => {
@@ -377,6 +378,43 @@ describe("migrateThreadSchema", () => {
 			{ text: "経費を出す", content: "text" },
 		]);
 		expect(run("SELECT * FROM calendar_changes")).toEqual([]);
+	});
+
+	it("プロンプトの実行と調べものを持つ前の版のリマインダーは、中身と予定を保ち、祝日も送るものとして残る", () => {
+		migrateThreadSchema(run, BEFORE_PROMPT_NOTICES);
+		const insert = (content: string) =>
+			run(
+				"INSERT INTO notices (created_by_platform, created_by_user_id, text, content, destination, rule, next_at, schedule_id, created_at) VALUES ('slack', 'U1', '経費を出す', ?, 'thread', '0 9 * * 1-5', 1000, 's1', 0)",
+				content,
+			);
+		insert("text");
+		insert("agenda");
+		expect(() => insert("prompt")).toThrow(/CHECK/);
+		expect(() => run("SELECT * FROM research_requests")).toThrow();
+
+		expect(migrateThreadSchema(run)).toBe(BEFORE_PROMPT_NOTICES);
+
+		expect(
+			run(
+				"SELECT id, text, content, rule, next_at, schedule_id, skip_holidays, last_result, last_run_at, unposted_results FROM notices ORDER BY id",
+			),
+		).toEqual(
+			["text", "agenda"].map((content, index) => ({
+				id: index + 1,
+				text: "経費を出す",
+				content,
+				rule: "0 9 * * 1-5",
+				next_at: 1000,
+				schedule_id: "s1",
+				skip_holidays: 0,
+				last_result: null,
+				last_run_at: null,
+				unposted_results: "[]",
+			})),
+		);
+		insert("prompt");
+		expect(run("SELECT * FROM research_requests")).toEqual([]);
+		expect(run("SELECT * FROM research_questions")).toEqual([]);
 	});
 
 	it("このコードより新しい版のデータベースは拒む", () => {
@@ -842,11 +880,147 @@ describe("notices", () => {
 		);
 	});
 
-	it("送る中身は文面か予定表に限る", () => {
+	it("送る中身は文面か予定表かプロンプトに限る", () => {
 		insert();
 		expect(run("SELECT content FROM notices")).toEqual([{ content: "text" }]);
 		run("UPDATE notices SET content = 'agenda'");
+		run("UPDATE notices SET content = 'prompt'");
 		expect(() => run("UPDATE notices SET content = 'tasks'")).toThrow(/CHECK/);
+	});
+
+	it("祝日は送るものとして始まり、前回の結果も送り直しも持たない", () => {
+		insert();
+		expect(
+			run(
+				"SELECT skip_holidays, last_result, last_run_at, unposted_results FROM notices",
+			),
+		).toEqual([
+			{
+				skip_holidays: 0,
+				last_result: null,
+				last_run_at: null,
+				unposted_results: "[]",
+			},
+		]);
+		run(
+			"UPDATE notices SET skip_holidays = 1, last_result = '新着なし', last_run_at = 5, unposted_results = ?",
+			JSON.stringify(["新しい記事が 2 件"]),
+		);
+	});
+
+	it.each<[string, string]>([
+		["0/1 でない祝日の扱い", "UPDATE notices SET skip_holidays = 2"],
+		["空の前回の結果", "UPDATE notices SET last_result = ''"],
+		["配列でない送り直し", "UPDATE notices SET unposted_results = '{}'"],
+		["JSON でない送り直し", "UPDATE notices SET unposted_results = 'x'"],
+	])("%s は拒む", (_, update) => {
+		insert();
+		expect(() => run(update)).toThrow(/CHECK/);
+	});
+});
+
+describe("research", () => {
+	interface Research {
+		status?: string;
+		finishedAt?: number | null;
+		topic?: string;
+	}
+
+	interface ResearchQuestion {
+		position?: number;
+		status?: string;
+		answer?: string | null;
+		sources?: string;
+		error?: string | null;
+	}
+
+	beforeEach(() => {
+		migrateThreadSchema(run);
+	});
+
+	function insertRequest(research: Research = {}): SqlValue {
+		const [row] = run(
+			"INSERT INTO research_requests (requested_by_platform, requested_by_user_id, topic, status, created_at, updated_at, finished_at) VALUES ('slack', 'U1', ?, ?, 0, 0, ?) RETURNING id",
+			research.topic ?? "競合の料金",
+			research.status ?? "running",
+			research.finishedAt ?? null,
+		);
+		return row?.id ?? null;
+	}
+
+	function insertQuestion(
+		requestId: SqlValue,
+		question: ResearchQuestion = {},
+	) {
+		return run(
+			"INSERT INTO research_questions (request_id, position, question, status, answer, sources, error, updated_at) VALUES (?, ?, 'A 社の月額は？', ?, ?, ?, ?, 0)",
+			requestId,
+			question.position ?? 0,
+			question.status ?? "pending",
+			question.answer ?? null,
+			question.sources ?? "[]",
+			question.error ?? null,
+		);
+	}
+
+	it.each<[string, Research]>([
+		["調べている途中", {}],
+		["終わった", { status: "done", finishedAt: 5 }],
+		["失敗した", { status: "failed", finishedAt: 5 }],
+		["取り消した", { status: "cancelled", finishedAt: 5 }],
+	])("依頼の %s を持てる", (_, research) => {
+		expect(insertRequest(research)).toEqual(expect.any(Number));
+	});
+
+	it.each<[string, Research]>([
+		["終わった時刻のある途中", { finishedAt: 5 }],
+		["終わった時刻の無い完了", { status: "done" }],
+		["知らない状態", { status: "queued" }],
+		["空の題", { topic: "" }],
+	])("依頼の %s は拒む", (_, research) => {
+		expect(() => insertRequest(research)).toThrow(/CHECK/);
+	});
+
+	it.each<[string, ResearchQuestion]>([
+		["まだの質問", {}],
+		["調べている質問", { status: "running" }],
+		[
+			"答えと出典のある質問",
+			{
+				status: "answered",
+				answer: "月 1,000 円",
+				sources: JSON.stringify(["https://example.com/pricing"]),
+			},
+		],
+		["失敗した質問", { status: "failed", error: "ページを読めなかった" }],
+	])("%s を持てる", (_, question) => {
+		insertQuestion(insertRequest(), question);
+		expect(run("SELECT count(*) AS n FROM research_questions")).toEqual([
+			{ n: 1 },
+		]);
+	});
+
+	it.each<[string, ResearchQuestion]>([
+		["答えの無い回答済み", { status: "answered" }],
+		["答えのある途中", { status: "running", answer: "x" }],
+		["空の答え", { status: "answered", answer: "" }],
+		["配列でない出典", { sources: "{}" }],
+		["失敗でないのに理由がある", { error: "x" }],
+		["知らない状態", { status: "done" }],
+		["負の順番", { position: -1 }],
+	])("%s は拒む", (_, question) => {
+		const requestId = insertRequest();
+		expect(() => insertQuestion(requestId, question)).toThrow(/CHECK/);
+	});
+
+	it("同じ依頼の同じ順番を重ねず、依頼を消すと質問も消える", () => {
+		const requestId = insertRequest();
+		insertQuestion(requestId);
+		expect(() => insertQuestion(requestId)).toThrow(/UNIQUE/);
+		insertQuestion(requestId, { position: 1 });
+		expect(() => insertQuestion(999)).toThrow(/FOREIGN KEY/);
+		run("DELETE FROM research_requests WHERE id = ?", requestId);
+		expect(run("SELECT * FROM research_questions")).toEqual([]);
 	});
 });
 
