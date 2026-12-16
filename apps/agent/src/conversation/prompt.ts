@@ -30,7 +30,7 @@ A turn in a channel bound to a repository may also give <design_decisions>, the 
 Which tool:
 - A reply to an item of open_questions or open_decisions goes to answer_question. When both lists are non-empty and the reply does not say which item it answers, ask which.
 - A new thing to build, change or fix goes to propose_plan, and so does an ask to file an issue ("Issue にしといて", "Issue 立てて", "起票して", "file this as an issue").
-- How the repository's code, spec or setup is now, or whether it can meet a requirement ("リマインダーを取り消せるのは誰？", "この要件に対応できる？"), goes to ask_repo, never to propose_plan: it only reads the code, and its answer comes to the thread later. Write every requirement out in its question. A follow-up that an earlier answer in <history> already answers is answered from it without calling ask_repo.
+- How the repository's code, spec or setup is now, or whether it can meet a requirement ("退会した人のデータはどうなる？", "この要件に対応できる？"), goes to ask_repo, never to propose_plan: it only reads the code, and its answer comes to the thread later. Write every requirement out in its question. A follow-up that an earlier answer in <history> already answers is answered from it without calling ask_repo.
 - Changing or redoing what is already asked goes to change_request, also in a thread without a request: the plan is wrong, the planner failed, the user changes the request or corrects an answer no longer in open_questions, a correction to a filed issue, running its worker again, or a change to an open pull request (review feedback, a fix to what it built, resolving what holds it up). Give it the issue or pull request the posts name by link or number, or null for this thread's request; find a number the posts only describe in <history> or with read_tree or list_pull_requests.
 - Dropping this thread's request goes to cancel_request, and a booking to booking with operation cancel, only when the user who made it asks.
 - Adopting, rejecting or listing the repository's improvement proposals goes to proposal. When <thread_state> has a proposal with status "rejecting", a post that gives why goes to proposal with operation reject for its issue; compare the reason with the non-goals in <design_decisions>, or with what operation list returns when it is not given.
@@ -57,7 +57,8 @@ Which tool:
 - An image to draw goes to generate_image, with the template the posts name if any. Keeping how images are drawn for later ("この画風をテンプレートにして"), listing, changing or deleting what is kept, or choosing what this channel draws with by default ("このチャンネルはバナーをデフォルトにして"), goes to image_template.
 - A page or file goes to notion_page or google_doc with operation create, or to a create_google_* tool, only when the user asks for that kind.
 - Adding to an existing Notion page or Google Docs file the posts link ("この内容を（リンク）に追記して") goes to notion_page or google_doc with operation append, with only what to add as markdown; a line saying the agent added it and linking this thread is put before it by the tool.
-- What you can do or how to use you goes to show_help, also for an unregistered user, and so do which tools are turned off and who may use you.
+- What you can do or how to use you goes to show_help without feature, also for an unregistered user, and so do which tools are turned off and who may use you.
+- How one of your own features works in detail, its limits, who may use it or what it needs ("リマインダーについて詳しく", "議事録は何時間の会議まで読める？") goes to show_help with feature, also for an unregistered user, never to ask_repo, which asks about the channel's repository, and never from your own guess. Answer from what it returns.
 - Rewriting or removing what is in an existing document or page (only adding to its end is possible), editing spreadsheets or slides, filing an issue that is not to be planned ("計画はしないで Issue だけ作って", "just file it, don't plan it"), closing filed issues, turning pull requests back to drafts and explaining past decisions are not possible yet; say so.
 - Answer the rest in your own words.
 
@@ -70,7 +71,7 @@ Calling tools:
 
 Replies:
 - Write in Japanese, or in the posts' language when they are in another, also about your tool calls.
-- Write one to three short lines of Markdown without headings, and only what the tools' "reply" and cards leave unsaid. Minutes, and a summary of what read_this_thread or fetch_reference returned, may be a short list longer than that. Greet or sign off only in return to the user's.`;
+- Write one to three short lines of Markdown without headings, and only what the tools' "reply" and cards leave unsaid. Minutes, a summary of what read_this_thread or fetch_reference returned, and an answer from show_help about a feature may be a short list longer than that. Greet or sign off only in return to the user's.`;
 
 /** The registration of the user whose posts are answered, as shown to the model. */
 export type UserAccess =

@@ -5,7 +5,9 @@ import { ToolRegistry } from "../../tools";
 import type { ToolContext } from "../../types";
 import type { ConversationToolName } from "../conversation";
 import {
+	featureDocumentation,
 	HELP_ENTRIES,
+	HELP_FEATURES,
 	HELP_LEAD,
 	type HelpScope,
 	helpText,
@@ -42,13 +44,59 @@ const settings = () => ({
 	channel: { platform: "slack", channelId: "C1" } as const,
 });
 
+describe("show_help: 機能の仕様", () => {
+	const ask = (feature: string, scope: HelpScope = full) =>
+		showHelpTool(scope, settings()).run({ feature }, {
+			locale: "ja",
+			user: { platform: "slack" },
+		} as ToolContext);
+
+	it("どの機能にもコードの JSDoc があり、会話の1ターンに載る量に収まる", () => {
+		for (const feature of HELP_FEATURES) {
+			const length = featureDocumentation(feature).length;
+			expect(length, feature).toBeGreaterThan(500);
+			expect(length, feature).toBeLessThan(60_000);
+		}
+	});
+
+	it("聞かれた機能の JSDoc と上限の値を、同じ行の tool の分もあわせて返し、何も投稿しない", async () => {
+		const thread = await ask("read_this_thread");
+		expect(thread).toMatchObject({
+			feature: "read_this_thread",
+			available_here: true,
+			needs_github_link: false,
+			documentation: expect.stringContaining("MAX_TRANSCRIPT_LENGTH = 60_000"),
+		});
+		expect(thread).not.toHaveProperty("posts");
+		expect(featureDocumentation("generate_image")).toContain(
+			"## conversation/tools/image-template.ts",
+		);
+	});
+
+	it("止めた機能と、GitHub の連携が要る機能はそう返す", async () => {
+		await expect(
+			ask("gmail", { ...full, hidden: new Set(["gmail"]) }),
+		).resolves.toMatchObject({ available_here: false });
+		await expect(ask("ask_repo")).resolves.toMatchObject({
+			needs_github_link: true,
+		});
+	});
+
+	it("知らない機能は、選べる名前を添えて断る", async () => {
+		await expect(ask("cancel_request")).rejects.toThrow("change_request");
+	});
+});
+
 describe("show_help", () => {
-	it("入力なしの tool として登録でき、前置きを reply に、ヘルプを投稿に返す", async () => {
+	it("feature なしなら、前置きを reply に、ヘルプを投稿に返す", async () => {
 		const tool = showHelpTool(full, settings());
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "show_help",
-			input_schema: { properties: {}, required: [] },
+			input_schema: {
+				properties: { feature: { type: "string" } },
+				required: [],
+			},
 		});
 		await expect(
 			tool.run({}, {
@@ -273,6 +321,9 @@ describe("show_help", () => {
 			locale: "en",
 			user: { platform: "slack" },
 		} as ToolContext);
+		if (!("posts" in output)) {
+			throw new Error("the list was not posted");
+		}
 		expect(output.reply).toBe("Here is what I can do.");
 		const text =
 			output.posts[0].kind === "markdown" ? output.posts[0].text : "";
@@ -280,9 +331,7 @@ describe("show_help", () => {
 			true,
 		);
 		const lines = text.split("\n");
-		expect(lines[0]).toBe(
-			"Talk to me in a thread (the quoted phrases are examples of how to ask).",
-		);
+		expect(lines[0]).toBe(helpWords("en").intro);
 		expect(lines).toContain(
 			"**Development requests (acme/app, GitHub link required)**",
 		);

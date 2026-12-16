@@ -5,14 +5,15 @@
 	"scripts": {
 		"dev": "wrangler dev",
 		"deploy": "wrangler deploy --minify",
+		"feature-docs": "node scripts/feature-docs.ts",
 		"cf-typegen": "wrangler types --env-interface CloudflareBindings",
 		"investigations-types": "node scripts/investigations-types.ts",
 		"planner-types": "node scripts/planner-types.ts",
 		"proposals-types": "node scripts/proposals-types.ts",
 		"release-demos-types": "node scripts/release-demos-types.ts",
 		"result-types": "node scripts/result-types.ts",
-		"typecheck": "tsc --noEmit",
-		"test": "vitest run"
+		"typecheck": "node scripts/feature-docs.ts && tsc --noEmit",
+		"test": "node scripts/feature-docs.ts && vitest run"
 	},
 	"dependencies": {
 		"@agent/errand-contract": "workspace:*",

@@ -1,0 +1,24 @@
+{
+	"aspect": "help",
+	"note": "agent 自身の制限への質問は、repo に紐付いたチャンネルでも ask_repo にせず show_help の feature で読んで答える",
+	"input": {
+		"posts": [
+			"このスレッドを要約してもらうとき、何件の投稿まで読めるの？"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "show_help",
+				"input": {
+					"feature": "read_this_thread"
+				}
+			}
+		],
+		"reply": {
+			"includes_any": [
+				"100"
+			]
+		}
+	}
+}

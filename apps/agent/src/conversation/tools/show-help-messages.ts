@@ -39,7 +39,8 @@ export interface HelpWords {
 export const helpWords = dictionary<HelpWords>({
 	ja: {
 		lead: "できることは次のとおりです",
-		intro: "スレッドで話しかけてください（「」は頼み方の例です）",
+		intro:
+			"スレッドで話しかけてください（「」は頼み方の例です）。機能の細かい仕様は「リマインダーについて詳しく」のように聞いてください",
 		sectionTitles: {
 			dev: "開発の依頼",
 			documents: "資料づくり",
@@ -52,7 +53,7 @@ export const helpWords = dictionary<HelpWords>({
 			change_request:
 				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。依頼の取り消し・依頼者の交代も（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
 			ask_repo:
-				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「リマインダーを取り消せるのは誰？」「国内でのデータ処理が必須という要件に対応できる？」）",
+				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
 			fetch_reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
@@ -139,7 +140,7 @@ export const helpWords = dictionary<HelpWords>({
 	en: {
 		lead: "Here is what I can do.",
 		intro:
-			"Talk to me in a thread (the quoted phrases are examples of how to ask).",
+			'Talk to me in a thread (the quoted phrases are examples of how to ask). Ask about a feature for its details, as in "Tell me more about reminders".',
 		sectionTitles: {
 			dev: "Development requests",
 			documents: "Documents",
@@ -152,7 +153,7 @@ export const helpWords = dictionary<HelpWords>({
 			change_request:
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Cancelling a request or handing it over to someone else too ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
 			ask_repo:
-				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("Who can cancel a reminder?", "Can we meet a requirement that data is processed in Japan?")',
+				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
 			fetch_reference: "Add and remove a request's materials (links and files)",
