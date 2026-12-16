@@ -41,6 +41,10 @@ import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
 import type { ImageGenerator } from "../../src/images/generators";
 import { ImageRequestStore } from "../../src/images/store";
+import {
+	D1ImageTemplateStore,
+	type ImageTemplate,
+} from "../../src/images/templates";
 import { ThreadImageStore } from "../../src/images/thread-images";
 import { MeetingDesk } from "../../src/meetings/desk";
 import { MeetingStore } from "../../src/meetings/store";
@@ -123,6 +127,15 @@ export interface FakeEffect {
 export const CASE_STORE_URL =
 	"https://www.tablecheck.com/ja/shops/sushi-sato/reserve";
 
+/** The image template the case's channel has. */
+export const CASE_IMAGE_TEMPLATE: ImageTemplate = {
+	name: "バナー",
+	use: "general",
+	purpose: null,
+	description: "フラットな塗りで青基調。余白を広めに取る",
+	aspect: "landscape",
+};
+
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
 /** A thread set up from a case: the conversation to run and the turn to give it. */
@@ -139,7 +152,8 @@ export interface CaseFixture {
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
  * the reminder schedule, errand, 楽天トラベル and the image models, so that no tool reaches anything outside the process.
  * Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
- * presses), her Google Tasks hold {@link CASE_TASKS}, and her Gmail holds {@link CASE_MAILS}.
+ * presses), her Google Tasks hold {@link CASE_TASKS}, her Gmail holds {@link CASE_MAILS}, and the channel has the image
+ * template {@link CASE_IMAGE_TEMPLATE}.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
@@ -196,6 +210,8 @@ export async function caseFixture(
 	const channels = new ConfigChannelResolver({
 		channels: input.channel_bound === false ? [] : [binding],
 	});
+	const templates = new D1ImageTemplateStore(db, place.channel, now);
+	await templates.create(CASE_IMAGE_TEMPLATE, place.requester);
 	const bindings = new D1ChannelBindings(db, now);
 	if (input.channel_bound !== false) {
 		await bindings.bind({
@@ -453,6 +469,7 @@ export async function caseFixture(
 			images: new ThreadImageStore(run, now),
 			toEnglish: async (text) => text,
 			loadReference: async () => ({ data: PNG, mimeType: "image/png" }),
+			templates,
 		},
 		defaultModel: model,
 		now,
@@ -535,7 +552,7 @@ function setUpBookings(
 }
 
 /**
- * The booking tools' dependencies over `store`, with a fake errand that finds three slots, prepares and books
+ * The `booking` tool's dependencies over `store`, with a fake errand that finds three slots, prepares and books
  * whatever it is asked to and cancels anything; alice's Google link grants mail and calendar, and her calendar is
  * free. errand's calls are recorded in `effects`.
  */

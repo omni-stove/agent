@@ -76,7 +76,7 @@ export function searchRestaurantsTool(deps: {
 	return {
 		name: "search_restaurants",
 		description: [
-			"Look up restaurants in Japan. Never pass a shop's `url` to search_booking_slots. Choose the shops by each",
+			"Look up restaurants in Japan. Never pass a shop's `url` to booking. Choose the shops by each",
 			"shop's budget yourself, and end the list with `credit`. When the posts give no area, ask for it",
 			"first. The list of shops may run past three lines.",
 		].join(" "),

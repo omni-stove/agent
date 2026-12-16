@@ -571,7 +571,8 @@ describe("英語の投稿で始めたスレッド", () => {
 		const t = await setup();
 		await t.mention(
 			`Please book ${STORE_URL}`,
-			toolUse("prepare_booking", {
+			toolUse("booking", {
+				operation: "prepare",
 				venue: "Sushi Sato",
 				store_url: STORE_URL,
 				starts_at: "2026-12-24T19:30:00+09:00",

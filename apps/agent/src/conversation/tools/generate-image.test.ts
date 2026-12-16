@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeD1 } from "../../d1.test-helper";
 import { MAX_IMAGE_BYTES } from "../../images/draw";
 import {
 	ImageGenerationError,
@@ -7,6 +8,7 @@ import {
 } from "../../images/generators";
 import { ImageReferenceError } from "../../images/references";
 import { ImageRequestStore } from "../../images/store";
+import { D1ImageTemplateStore } from "../../images/templates";
 import { ThreadImageStore } from "../../images/thread-images";
 import { alice, threadDatabase } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
@@ -41,6 +43,11 @@ function setup(
 		[{ name: "k.png", mimeType: "image/png", size: 1, url: "", fileId: "F1" }],
 		{ use: "character", caption: "銀髪の騎士" },
 	);
+	const templates = new D1ImageTemplateStore(
+		fakeD1().db,
+		{ platform: "slack", channelId: "C0DEV" },
+		() => 1000,
+	);
 	const generator: ImageGenerator = {
 		...(references === undefined ? {} : { references }),
 		generate: async (request) => {
@@ -58,9 +65,10 @@ function setup(
 			data: new Uint8Array([7]),
 			mimeType: "image/png",
 		}),
+		templates,
 		newId: () => "0123456789abcdef",
 	});
-	return { tool, requests, store, images };
+	return { tool, requests, store, images, templates };
 }
 
 const image =
@@ -94,6 +102,7 @@ describe("generate_image の定義", () => {
 					toEnglish: async (text) => text,
 					requests: { create: () => ({}) as never },
 					images: { find: () => null, idsOf: () => [] },
+					templates: { find: async () => null, list: async () => [] },
 					loadReference: async () => {
 						throw new Error("not used");
 					},
@@ -342,6 +351,7 @@ describe("generate_image", () => {
 			toEnglish: async (text) => text,
 			requests: { create: () => ({}) as never },
 			images: { find: () => null, idsOf: () => [] },
+			templates: { find: async () => null, list: async () => [] },
 			loadReference: async () => {
 				throw new Error("not used");
 			},
@@ -467,6 +477,7 @@ describe("generate_image の参照画像", () => {
 			toEnglish: async (text) => text,
 			requests: { create: () => ({}) as never },
 			images: setup(image()).images,
+			templates: { find: async () => null, list: async () => [] },
 			loadReference: async () => {
 				throw new ImageReferenceError("画像をダウンロードできませんでした");
 			},
@@ -602,5 +613,98 @@ describe("generate_image の、使い方の決まっていない投稿の画像"
 			status: "drawn",
 			next: expect.stringContaining("not used"),
 		});
+	});
+});
+
+describe("generate_image の template", () => {
+	const banner = {
+		name: "バナー",
+		use: "character",
+		purpose: "icon",
+		description: "flat, blue",
+		aspect: "landscape",
+	} as const;
+
+	it("用途・目的・形はテンプレートから取り、説明は投稿の後にテンプレートを続けて描く", async () => {
+		const t = setup(image());
+		await t.templates.create(banner, alice);
+		expect(
+			await t.tool.run({ template: "バナー", description: "a cat" }, context),
+		).toMatchObject({ status: "drawn", use: "character" });
+		expect(t.requests).toEqual([
+			{
+				prompt:
+					"Character icon. A single character's head and shoulders, facing the viewer, centered, on a plain background.\n\na cat\n\nflat, blue",
+				aspect: "landscape",
+			},
+		]);
+	});
+
+	it("投稿が言った用途と形はテンプレートより優先し、合わない目的は使わない", async () => {
+		const t = setup(image());
+		await t.templates.create(banner, alice);
+		await t.tool.run(
+			{
+				template: "バナー",
+				use: "general",
+				description: "a cat",
+				aspect: "square",
+			},
+			context,
+		);
+		expect(t.requests).toEqual([
+			{ prompt: "a cat\n\nflat, blue", aspect: "square" },
+		]);
+	});
+
+	it("何を描くかが無ければ描かず、テンプレートの内容を入れたカードを返す", async () => {
+		const t = setup(image());
+		await t.templates.create(banner, alice);
+		expect(await t.tool.run({ template: "バナー" }, context)).toMatchObject({
+			status: "awaiting_details",
+			posts: [
+				{
+					request: {
+						use: "character",
+						purpose: "icon",
+						description: "flat, blue",
+						aspect: "landscape",
+					},
+				},
+			],
+		});
+		expect(t.requests).toEqual([]);
+	});
+
+	it("画像の修正では、テンプレートの説明だけを使い、用途と形は元の画像のままにする", async () => {
+		const t = setup(image(), { max: 4 });
+		await t.templates.create(
+			{ ...banner, use: "general", purpose: null },
+			alice,
+		);
+		expect(
+			await t.tool.run(
+				{ template: "バナー", references: [{ image: 1, role: "edit" }] },
+				context,
+			),
+		).toMatchObject({ status: "drawn", use: "character" });
+		expect(t.requests[0]?.aspect).toBe(null);
+		expect(t.requests[0]?.prompt).toContain("flat, blue");
+	});
+
+	it("無い名前なら、チャンネルにあるテンプレートの名前をモデルに返す", async () => {
+		const t = setup(image());
+		await t.templates.create(banner, alice);
+		expect(
+			await told(
+				t.tool.run({ template: "ロゴ", description: "a cat" }, context),
+			),
+		).toEqual({
+			message:
+				"「ロゴ」という画像のテンプレートはありません。このチャンネルにあるのは 「バナー」 です",
+			expected: true,
+			final: false,
+		});
+		expect(t.requests).toEqual([]);
 	});
 });

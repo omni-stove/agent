@@ -151,7 +151,7 @@ export interface BookingGoogleGrants {
 	grants(user: ChatUser): Promise<{ mail: boolean; calendar: boolean }>;
 }
 
-/** What {@link BookingDesk} is built from; the booking tools take the same. */
+/** What {@link BookingDesk} is built from; the `booking` tool takes the same. */
 export interface BookingDeskDeps {
 	/** The thread's bookings. */
 	store: BookingStore;

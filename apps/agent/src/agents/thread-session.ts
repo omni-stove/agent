@@ -123,6 +123,7 @@ import {
 	ImageRequestStore,
 	purposeRefusal,
 } from "../images/store";
+import { imageTemplatesFor } from "../images/templates";
 import { ThreadImageStore } from "../images/thread-images";
 import { translateDescription } from "../images/translate";
 import type { MeetingActionPayload } from "../meetings/card";
@@ -721,6 +722,11 @@ export class ThreadSession {
 				recent: this.#threadImages.recent(LISTED_IMAGES),
 				loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
 				toEnglish: (text) => this.#toEnglish(text, translationUsage),
+				templates: imageTemplatesFor(
+					this.#deps.env,
+					turn.channel,
+					this.#deps.now,
+				),
 			},
 			links: this.#links(),
 			runs:

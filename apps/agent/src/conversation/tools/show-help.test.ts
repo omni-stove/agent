@@ -100,14 +100,14 @@ describe("show_help", () => {
 	it("環境に無い tool の行は、その行の tool がすべて無いときだけ外す", () => {
 		const without = (names: ConversationToolName[]) =>
 			helpText({ ...full, hidden: new Set(names) }, "ja");
-		const booking: ConversationToolName[] = [
-			"search_booking_slots",
-			"prepare_booking",
-			"submit_booking_code",
-			"cancel_booking",
+		const google: ConversationToolName[] = [
+			"create_google_doc",
+			"create_google_sheet",
+			"create_google_slides",
 		];
-		expect(without(booking)).not.toContain("承認カード");
-		expect(without(booking.slice(1))).toContain("承認カード");
+		expect(without(google)).not.toContain("Google のドキュメント");
+		expect(without(google.slice(1))).toContain("Google のドキュメント");
+		expect(without(google.slice(0, 2))).toContain("Google のドキュメント");
 		const unlinked = without(["connect_google", "connect_freee"]);
 		expect(unlinked).not.toContain("アカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");

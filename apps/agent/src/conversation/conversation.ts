@@ -16,6 +16,7 @@ import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
 import type { GoogleGmailDrafts } from "../google/gmail-drafts";
 import type { GoogleTasksClient } from "../google/tasks";
 import type { Locale, LocaleSource } from "../i18n/locale";
+import type { ImageTemplateStore } from "../images/templates";
 import type { ThreadImage } from "../images/thread-images";
 import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
@@ -83,12 +84,12 @@ import {
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { adminTool } from "./tools/admin";
+import { bookingTool } from "./tools/booking";
 import {
 	type CalendarToolDeps,
 	calendarTool,
 	hasCalendarOperations,
 } from "./tools/calendar";
-import { cancelBookingTool } from "./tools/cancel-booking";
 import { cancelRequestTool } from "./tools/cancel-request";
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
@@ -115,11 +116,9 @@ import {
 	findGmailMessagesTool,
 } from "./tools/gmail-reply";
 import { handOverRequestTool } from "./tools/hand-over-request";
+import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
-import {
-	type LinkedGoogleAccounts,
-	prepareBookingTool,
-} from "./tools/prepare-booking";
+import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
@@ -130,10 +129,7 @@ import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
-import {
-	type SlotCalendar,
-	searchBookingSlotsTool,
-} from "./tools/search-booking-slots";
+import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { searchMessagesTool } from "./tools/search-messages";
 import {
@@ -142,7 +138,6 @@ import {
 } from "./tools/search-restaurants";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { type HelpChannel, showHelpTool } from "./tools/show-help";
-import { submitBookingCodeTool } from "./tools/submit-booking-code";
 import { changeTaskTool, listTasksTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
 import { userRegistrationTool } from "./tools/user-registration";
@@ -186,10 +181,7 @@ export type ConversationToolName =
 	| "create_google_doc"
 	| "create_google_sheet"
 	| "create_google_slides"
-	| "search_booking_slots"
-	| "prepare_booking"
-	| "submit_booking_code"
-	| "cancel_booking"
+	| "booking"
 	| "search_hotels"
 	| "search_restaurants"
 	| "read_slack_thread"
@@ -198,6 +190,7 @@ export type ConversationToolName =
 	| "web_search"
 	| "read_web_page"
 	| "generate_image"
+	| "image_template"
 	| "calendar"
 	| "reminder"
 	| "list_tasks"
@@ -222,6 +215,12 @@ const TASK_TOOLS: readonly ConversationToolName[] = [
 	"change_task",
 ];
 
+/** The tools offered only when {@link ConversationDeps.images} is given. */
+const IMAGE_TOOLS: readonly ConversationToolName[] = [
+	"generate_image",
+	"image_template",
+];
+
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
 const GMAIL_TOOLS: readonly ConversationToolName[] = [
 	"find_gmail_messages",
@@ -229,15 +228,15 @@ const GMAIL_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /**
- * What the booking tools reach: the thread's bookings and what a `BookingDesk` is built from, with errand's
+ * What the `booking` tool reaches: the thread's bookings and what a `BookingDesk` is built from, with errand's
  * whole RPC (`searchSlots` too), the users' Google links that give the address to book with, and the calendar the
  * free slots are checked against. `screenshots` must make URLs on the origin of the turn it is built for.
  */
 export interface ConversationBookings extends BookingDeskDeps {
 	errand: ErrandService;
-	/** The users' linked Google accounts, for the email `prepare_booking` books with by default. */
+	/** The users' linked Google accounts, for the email `booking`'s `prepare` books with by default. */
 	googleAccounts: LinkedGoogleAccounts;
-	/** The requester's free/busy, which `search_booking_slots` marks the slots with (`googleCalendarFor`). */
+	/** The requester's free/busy, which `booking`'s `search_slots` marks the slots with (`googleCalendarFor`). */
 	slotCalendar: SlotCalendar;
 }
 
@@ -251,12 +250,7 @@ const OPEN_BOOKING_STATUSES: readonly BookingStatus[] = [
 ];
 
 /** The tools offered only when {@link ConversationDeps.bookings} is given; left out of the help otherwise. */
-const BOOKING_TOOLS: readonly ConversationToolName[] = [
-	"search_booking_slots",
-	"prepare_booking",
-	"submit_booking_code",
-	"cancel_booking",
-];
+const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
 
 /**
  * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
@@ -620,8 +614,7 @@ export interface ConversationDeps {
 	 */
 	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
 	/**
-	 * What `search_booking_slots`, `prepare_booking`, `submit_booking_code` and `cancel_booking` reach. Without
-	 * it they are not offered and the thread's bookings are not shown.
+	 * What `booking` reaches. Without it `booking` is not offered and the thread's bookings are not shown.
 	 */
 	bookings?: ConversationBookings;
 	/**
@@ -646,9 +639,11 @@ export interface ConversationDeps {
 	restaurants: RestaurantSearch | null;
 	/**
 	 * Draws images for `generate_image` with the model set for each category (`imageGeneratorsFrom`).
-	 * Without it `generate_image` is not offered.
+	 * `image_template` changes the same `templates` it draws with. Without it neither is offered.
 	 */
 	images?: GenerateImageDeps & {
+		/** The image templates of the turn's channel. */
+		templates: ImageTemplateStore;
 		/** The thread's images that a drawing may refer to, shown to the model. */
 		recent?: readonly ThreadImage[];
 	};
@@ -683,7 +678,8 @@ export interface ConversationDeps {
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
- * search the web, read a public web page a post or a search result links to, draw an image,
+ * search the web, read a public web page a post or a search result links to, draw an image, save, change, list or delete
+ * the channel's image templates,
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
@@ -701,7 +697,7 @@ export interface ConversationDeps {
  * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
  * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, `web_search`, `read_web_page`, `generate_image` when
+ * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
  * reads, `reminder` in every turn (its `set`,
  * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
@@ -713,7 +709,7 @@ export interface ConversationDeps {
  * 「実行する」 on its card; `find_slots` for the third), `list_tasks` and `change_task` when
  * {@link ConversationDeps.tasks} is given, `find_gmail_messages` and
  * `draft_gmail_reply` when {@link ConversationDeps.gmail} is given (what they return is never a source of the links
- * `read_web_page` reads), and the booking tools, when
+ * `read_web_page` reads), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -794,7 +790,7 @@ export class Conversation {
 			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
-			...(deps.images === undefined ? (["generate_image"] as const) : []),
+			...(deps.images === undefined ? IMAGE_TOOLS : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
@@ -982,15 +978,7 @@ export class Conversation {
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
 		if (bookingDeps !== undefined) {
-			offer(
-				searchBookingSlotsTool({
-					errand: bookingDeps.errand,
-					calendar: bookingDeps.slotCalendar,
-				}),
-			);
-			offer(prepareBookingTool({ ...bookingDeps, now: deps.now }));
-			offer(submitBookingCodeTool(bookingDeps));
-			offer(cancelBookingTool(bookingDeps));
+			offer(bookingTool({ ...bookingDeps, now: deps.now }));
 		}
 		offer(
 			createFreeeExpenseTool({
@@ -1073,6 +1061,7 @@ export class Conversation {
 		);
 		if (deps.images !== undefined) {
 			offer(generateImageTool(deps.images));
+			offer(imageTemplateTool(deps.images));
 		}
 		const sources = new PageSources();
 		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.

@@ -37,7 +37,7 @@ function capitalize(text: string): string {
 }
 
 /**
- * The words of the booking cards, the booking desk's notices and reasons, and the booking tools' replies and
+ * The words of the booking cards, the booking desk's notices and reasons, and the `booking` tool's replies and
  * refusals, in each locale. Look them up with `bookingWords(locale)`.
  */
 export const bookingWords = dictionary({
@@ -276,6 +276,8 @@ export const bookingWords = dictionary({
 		kept: (reason: string) =>
 			`予約を取り消せませんでした。予約はまだ有効です: ${reason}`,
 		cancelOnPage: (url: string) => `予約ページで取り消してください: ${url}`,
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 	},
 	en: {
 		weekdays: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
@@ -519,6 +521,8 @@ export const bookingWords = dictionary({
 			`Could not cancel the booking. It is still booked: ${reason}`,
 		cancelOnPage: (url: string) =>
 			`Please cancel it on the booking page: ${url}`,
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 	},
 });
 
