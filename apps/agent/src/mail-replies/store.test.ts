@@ -61,6 +61,7 @@ function job(values: Partial<NewMailJob> = {}): NewMailJob {
 		gmailThreadId: "t1",
 		repo: REPO,
 		channel: { platform: "slack", channelId: "C1" },
+		threadId: null,
 		locale: "ja",
 		...values,
 	};
@@ -316,6 +317,94 @@ describe("jobs", () => {
 				(each) => each.id,
 			),
 		).toEqual([a.job.id]);
+	});
+
+	it("進行中のものを状態で絞って並べる", async () => {
+		const a = await store.receive(job({ gmailMessageId: "a" }));
+		const b = await store.receive(job({ gmailMessageId: "b" }));
+		await store.advance({ id: b.job.id, from: "received", to: "writing" });
+		clock = NOW + 1;
+		const ids = async (statuses: ("received" | "writing")[]) =>
+			(await store.openJobs({ updatedBefore: clock, limit: 10, statuses })).map(
+				(each) => each.id,
+			);
+		expect(await ids(["writing"])).toEqual([b.job.id]);
+		expect(await ids(["received"])).toEqual([a.job.id]);
+		expect(await ids([])).toEqual([]);
+	});
+
+	it("手動で頼まれたものは、頼まれたスレッドと一緒に受け付ける", async () => {
+		const { job: taken } = await store.receive(
+			job({ threadId: "slack:C1:1.0" }),
+		);
+		expect(taken).toMatchObject({
+			threadId: "slack:C1:1.0",
+			attempts: 0,
+			posts: [],
+		});
+	});
+
+	it("投稿は始める前に印を付け、同じ投稿は 2 度始めず、送れなかったものは印を消す", async () => {
+		const { job: taken } = await store.receive(job());
+		const held = await store.claim({ id: taken.id, leaseMs: 60_000 });
+		const lease = held?.lease?.token ?? "";
+		const begin = (post: string) =>
+			store.beginPost({ id: taken.id, lease, post });
+
+		expect(await begin("summary")).toBe("begun");
+		expect(await begin("summary")).toBe("begun_before");
+		expect(await begin("draft")).toBe("begun");
+		expect((await store.findJob(taken.id))?.posts).toEqual([
+			"summary",
+			"draft",
+		]);
+		await store.forgetPost({ id: taken.id, lease, post: "summary" });
+		expect((await store.findJob(taken.id))?.posts).toEqual(["draft"]);
+		expect(await begin("summary")).toBe("begun");
+		expect(
+			await store.beginPost({ id: taken.id, lease: "other", post: "failure" }),
+		).toBe("lost");
+		await expect(begin("two words")).rejects.toThrow(/post key/);
+	});
+
+	it("一時的な失敗を数え、処理中の印を外す", async () => {
+		const { job: taken } = await store.receive(job());
+		const held = await store.claim({ id: taken.id, leaseMs: 60_000 });
+		const lease = held?.lease?.token ?? "";
+
+		expect(await store.recordFailure({ id: taken.id, lease: "other" })).toBe(
+			null,
+		);
+		expect(await store.recordFailure({ id: taken.id, lease })).toMatchObject({
+			attempts: 1,
+			lease: null,
+			status: "received",
+		});
+	});
+
+	it("同じ Gmail スレッドのものを、状態によらず古い順に返す", async () => {
+		const a = await store.receive(job({ gmailMessageId: "a" }));
+		await store.advance({ id: a.job.id, from: "received", to: "confidential" });
+		const b = await store.receive(job({ gmailMessageId: "b" }));
+		await store.receive(job({ gmailMessageId: "c", gmailThreadId: "t2" }));
+		await store.receive(job({ gmailMessageId: "d", requester: BOB }));
+		expect(
+			(await store.jobsOfThread({ requester: ALICE, gmailThreadId: "t1" })).map(
+				(each) => each.id,
+			),
+		).toEqual([a.job.id, b.job.id]);
+	});
+});
+
+describe("unavailable watches", () => {
+	it("読めないことは 1 度だけ知らせ、読めたら次にまた知らせる", async () => {
+		const first = await watch();
+		expect(await store.markUnavailable(first.id, NOW + 1)).toBe(true);
+		expect(await store.markUnavailable(first.id, NOW + 2)).toBe(false);
+		expect((await store.findWatch(first.id))?.unavailableAt).toBe(NOW + 1);
+		await store.markChecked(first.id, NOW + 3);
+		expect((await store.findWatch(first.id))?.unavailableAt).toBeNull();
+		expect(await store.markUnavailable(first.id, NOW + 4)).toBe(true);
 	});
 });
 
