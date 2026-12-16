@@ -1,8 +1,9 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The words of the reminders users ask for: the notice or morning agenda posted when one is due (`handleNotice`), and
- * the replies and refusals (`ToolError`) of the `reminder` tool's `set` (with or without `agenda`), `list` and
+ * The words of the reminders users ask for: the notice or morning agenda posted when one is due, and what a `prompt`
+ * reminder posts when its run fails or is stopped (`handleNotice`), and the replies and refusals (`ToolError`) of the
+ * `reminder` tool's `set` (with or without `agenda` or `prompt`), `list` and
  * `cancel`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
  * them.
  *
@@ -22,11 +23,35 @@ export const noticeWords = dictionary({
 			next: string,
 			where: string,
 			to: string | null,
+			skipHolidays: boolean,
 		) =>
-			`リマインダー #${id}: \`${rule}\`（JST）ごとに${where}で${to === null ? "" : `${to} に`}お知らせします。次は ${next} です`,
+			`リマインダー #${id}: \`${rule}\`（JST${skipHolidays ? "、日本の休日を除く" : ""}）ごとに${where}で${to === null ? "" : `${to} に`}お知らせします。次は ${next} です${skipHolidays ? "。休日には送りません" : ""}`,
+		promptSet: (
+			id: number,
+			summary: string,
+			rule: string | null,
+			next: string,
+			where: string,
+			to: string | null,
+			skipHolidays: boolean,
+		) =>
+			`プロンプト #${id}「${summary}」: ${rule === null ? `${next} に` : `\`${rule}\`（JST${skipHolidays ? "、日本の休日を除く" : ""}）ごとに`}、頼んだ人の権限で読んで実行し、伝えることがあるときだけ${where}に${to === null ? "" : `${to} へのメンション付きで`}投稿します。伝えることが無ければ投稿しません。${rule === null ? "" : `次の実行は ${next} です。`}${skipHolidays ? "休日には実行しません。" : ""}止めるときは #${id} の取り消しを頼んでください`,
+		promptName: (summary: string) => `プロンプト「${summary}」`,
+		promptFailed: (id: number, next: string | null) =>
+			`プロンプト #${id} の実行に失敗しました。${next === null ? "" : `次は ${next} に実行します`}`,
+		promptStopped: (id: number, to: string) =>
+			`${to} プロンプト #${id} を止めました。頼んだ人が agent を使えなくなったためです`,
 		emptyText: "お知らせする内容が空です",
 		textTooLong: (max: number) =>
 			`お知らせする内容が長すぎます。${max} 文字以内にしてください`,
+		textAndPrompt:
+			"お知らせする内容と実行するプロンプトの両方があります。どちらか1つだけ渡してください",
+		promptTooLong: (max: number) =>
+			`プロンプトが長すぎます。${max} 文字以内にしてください`,
+		tooManyPrompts: (max: number) =>
+			`このスレッドで動いているプロンプトが ${max} 件あります。どれかを取り消してから頼んでください`,
+		holidaysNeedCron:
+			"休日に送らない設定は、cron の規則で繰り返すものにだけ付けられます",
 		whenMissing:
 			"いつ知らせるかがありません。一度きりなら日時を、定期なら cron の規則を1つだけ渡してください",
 		whenTwice:
@@ -58,9 +83,10 @@ export const noticeWords = dictionary({
 			next: string,
 			rule: string | null,
 			where: string,
-			to: string,
+			to: string | null,
+			skipHolidays: boolean,
 		) =>
-			`- #${id} ${text}: 次は ${next}${rule === null ? "" : `（\`${rule}\` ごと）`}、${where}の ${to} へ`,
+			`- #${id} ${text}: 次は ${next}${rule === null ? "" : `（\`${rule}\` ごと${skipHolidays ? "、休日は送らない" : ""}）`}、${to === null ? `${where}へ` : `${where}の ${to} へ`}`,
 		unreadableId: (given: string) =>
 			`${given} はリマインダーの番号として読めません。reminder の list の id を渡してください`,
 		unknownOperation: (given: string, allowed: readonly string[]) =>
@@ -111,11 +137,26 @@ export const noticeWords = dictionary({
 			destination === "channel" ? "the channel" : "this thread",
 		setOnce: (id, at, where, to) =>
 			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} at ${at}`,
-		setRecurring: (id, rule, next, where, to) =>
-			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} on \`${rule}\` (JST). The next one is ${next}`,
+		setRecurring: (id, rule, next, where, to, skipHolidays) =>
+			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} on \`${rule}\` (JST${skipHolidays ? ", except Japanese holidays" : ""}). The next one is ${next}${skipHolidays ? ". Nothing is sent on holidays" : ""}`,
+		promptSet: (id, summary, rule, next, where, to, skipHolidays) =>
+			`Prompt #${id} "${summary}": ${rule === null ? `at ${next}` : `on \`${rule}\` (JST${skipHolidays ? ", except Japanese holidays" : ""})`}, I'll run it with what its requester may read, and post in ${where}${to === null ? "" : ` mentioning ${to}`} only when there is something to tell; otherwise nothing is posted.${rule === null ? "" : ` The next run is ${next}.`}${skipHolidays ? " It does not run on holidays." : ""} To stop it, ask me to cancel #${id}`,
+		promptName: (summary) => `Prompt "${summary}"`,
+		promptFailed: (id, next) =>
+			`Running prompt #${id} failed.${next === null ? "" : ` It runs again at ${next}`}`,
+		promptStopped: (id, to) =>
+			`${to} Stopped prompt #${id}: whoever set it can no longer use the agent`,
 		emptyText: "There is nothing to remind of",
 		textTooLong: (max) =>
 			`The reminder is too long. Keep it within ${max} characters`,
+		textAndPrompt:
+			"Both a text to remind of and a prompt to run were given. Pass only one",
+		promptTooLong: (max) =>
+			`The prompt is too long. Keep it within ${max} characters`,
+		tooManyPrompts: (max) =>
+			`This thread already has ${max} prompts running. Cancel one of them first`,
+		holidaysNeedCron:
+			"Skipping holidays applies only to a reminder that recurs on a cron rule",
 		whenMissing:
 			"When to remind is missing. Pass either a date and time for a one-time reminder, or a cron rule for a recurring one",
 		whenTwice:
@@ -141,8 +182,8 @@ export const noticeWords = dictionary({
 			count === 1
 				? "This thread has 1 active reminder"
 				: `This thread has ${count} active reminders`,
-		listLine: (id, text, next, rule, where, to) =>
-			`- #${id} ${text}: next ${next}${rule === null ? "" : ` (every \`${rule}\`)`}, for ${to} in ${where}`,
+		listLine: (id, text, next, rule, where, to, skipHolidays) =>
+			`- #${id} ${text}: next ${next}${rule === null ? "" : ` (every \`${rule}\`${skipHolidays ? ", not on holidays" : ""})`}, ${to === null ? `in ${where}` : `for ${to} in ${where}`}`,
 		unreadableId: (given) =>
 			`${given} is not a reminder number. Pass an id from the list of reminder`,
 		unknownOperation: (given, allowed) =>

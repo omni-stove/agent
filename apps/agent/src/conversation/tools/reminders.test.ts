@@ -11,7 +11,7 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import { ToolRegistry } from "../../tools";
-import type { ChatUser, ToolContext } from "../../types";
+import type { ChatUser, ToolContext, UnattendedRun } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
 import { reminderTool } from "./reminder";
 import type {
@@ -37,9 +37,15 @@ const channel: ChatChannel = { platform: "slack", channelId: "C1" };
 const NOW = jst(2026, 12, 8, 10);
 
 function setup(
-	input: { channel?: ChatChannel | null; admins?: ChatUser[] } = {},
+	input: {
+		channel?: ChatChannel | null;
+		admins?: ChatUser[];
+		unattendedRun?: UnattendedRun;
+		now?: number;
+	} = {},
 ) {
-	const store = new NoticeStore(threadDatabase(), () => NOW);
+	const now = input.now ?? NOW;
+	const store = new NoticeStore(threadDatabase(), () => now);
 	const scheduled: { at: number; payload: NoticePayload }[] = [];
 	const scheduleNotice = vi.fn(async (at: Date, payload: NoticePayload) => {
 		scheduled.push({ at: at.getTime(), payload });
@@ -59,7 +65,8 @@ function setup(
 						admin.platform === user.platform && admin.userId === user.userId,
 				),
 			agenda: false,
-			now: () => NOW,
+			unattendedRun: input.unattendedRun,
+			now: () => now,
 		},
 		requests: "依頼のリマインダーはこのテストでは使わない",
 	});
@@ -185,6 +192,7 @@ describe("reminder: set", () => {
 			text: "経費の締め",
 			destination: "thread",
 			cron: null,
+			skip_holidays: false,
 			next_at: "2026年12月11日(金) 17:00",
 			created_by: "U1",
 			recipients: ["U1"],
@@ -356,6 +364,180 @@ describe("reminder: set", () => {
 			set.run({ text: "週報", cron: "0 17 * * 5" }, context()),
 		).rejects.toBe(failure);
 		expect(store.active()).toEqual([]);
+	});
+});
+
+describe("reminder: set の skip_holidays", () => {
+	// Monday, December 28, 2026, 18:00 JST: the year-end break runs from the 29th to January 3.
+	const YEAR_END = jst(2026, 12, 28, 18);
+
+	it("true なら最初の回を休日でない日にし、返事と一覧に休日は送らないと出す", async () => {
+		const { set, list, context, store, scheduled } = setup({ now: YEAR_END });
+		const output = await set.run(
+			{ text: "日報を書く", cron: "0 17 * * 1-5", skip_holidays: true },
+			context(),
+		);
+
+		expect(store.active()[0]).toMatchObject({
+			skipHolidays: true,
+			nextAt: jst(2027, 1, 4, 17),
+		});
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2027, 1, 4, 17)]);
+		expect(output.reply).toBe(
+			`リマインダー #${output.reminder.id}: \`0 17 * * 1-5\`（JST、日本の休日を除く）ごとにこのスレッドでお知らせします。次は 2027年1月4日(月) 17:00 です。休日には送りません`,
+		);
+		expect(output.reminder.skip_holidays).toBe(true);
+		expect((await list.run({}, context())).reply).toContain(
+			"（`0 17 * * 1-5` ごと、休日は送らない）",
+		);
+	});
+
+	it("省くと今までどおり休日にも送る", async () => {
+		const { set, context, store } = setup({ now: YEAR_END });
+		const output = await set.run(
+			{ text: "日報を書く", cron: "0 17 * * 1-5" },
+			context(),
+		);
+		expect(store.active()[0]).toMatchObject({
+			skipHolidays: false,
+			nextAt: jst(2026, 12, 29, 17),
+		});
+		expect(output.reply).not.toContain("休日");
+	});
+
+	it("一度きりのものには付けられない", async () => {
+		const { set, context, store } = setup();
+		expect(
+			await refusal(
+				set.run(
+					{ text: "x", at: "2026-12-11T17:00", skip_holidays: true },
+					context(),
+				),
+			),
+		).toContain("cron の規則で繰り返すものにだけ");
+		expect(store.active()).toEqual([]);
+	});
+});
+
+describe("reminder: set の prompt", () => {
+	const run: UnattendedRun = async () => null;
+
+	it("実行する関数が無ければ prompt を出さず、渡されても文として扱わない", async () => {
+		const { tool, set, context } = setup();
+		const definitions = new ToolRegistry().register(tool).definitions();
+		expect(
+			(definitions[0]?.input_schema as { properties: Record<string, unknown> })
+				.properties.prompt,
+		).toBeUndefined();
+		expect(
+			await refusal(
+				set.run({ prompt: "調べる", at: "2026-12-11T17:00" }, context()),
+			),
+		).toContain("空です");
+	});
+
+	it("プロンプトを記録して予約し、要約・次の実行・番号・権限・投稿しないことを返事に出す", async () => {
+		const { tool, set, list, context, store, scheduled } = setup({
+			unattendedRun: run,
+		});
+		const definitions = new ToolRegistry().register(tool).definitions();
+		expect(definitions[0]).toMatchObject({
+			input_schema: { properties: { prompt: { type: "string" } } },
+		});
+
+		const output = await set.run(
+			{
+				prompt:
+					"acme/app の未レビューの PR を調べ、前回から増えたものだけを箇条書きで伝える。増えていなければ何も伝えない",
+				cron: "0 9 * * 1-5",
+				skip_holidays: true,
+			},
+			context(),
+		);
+
+		const [notice] = store.active();
+		expect(notice).toMatchObject({
+			content: "prompt",
+			recipients: [],
+			skipHolidays: true,
+			nextAt: jst(2026, 12, 9, 9),
+		});
+		expect(scheduled).toEqual([
+			{
+				at: jst(2026, 12, 9, 9),
+				payload: { kind: NOTICE_KIND, id: notice?.id },
+			},
+		]);
+		expect(output.reply).toBe(
+			`プロンプト #${notice?.id}「acme/app の未レビューの PR を調べ、前回から増えたものだけを箇条書きで伝える。増えていなければ何も伝えない」: \`0 9 * * 1-5\`（JST、日本の休日を除く）ごとに、頼んだ人の権限で読んで実行し、伝えることがあるときだけこのスレッドに投稿します。伝えることが無ければ投稿しません。次の実行は 2026年12月9日(水) 9:00 です。休日には実行しません。止めるときは #${notice?.id} の取り消しを頼んでください`,
+		);
+		expect(output.reminder).toMatchObject({
+			kind: "prompt",
+			prompt: notice?.text,
+			recipients: [],
+		});
+		expect((await list.run({}, context())).reply).toContain(
+			`- #${notice?.id} プロンプト「acme/app の未レビューの PR を調べ、前回から増えたものだけを箇条書きで伝える。増えていなければ何も伝えない」: 次は 2026年12月9日(水) 9:00（\`0 9 * * 1-5\` ごと、休日は送らない）、このスレッドへ`,
+		);
+	});
+
+	it("一度きりでもよく、挙げた人だけをメンションの相手にする", async () => {
+		const { set, context, store } = setup({ unattendedRun: run });
+		const output = await set.run(
+			{
+				prompt: "明日の会議の資料が共有されているか確かめる",
+				at: "2026-12-11T17:00",
+				recipient_user_ids: ["U2"],
+			},
+			context(),
+		);
+		expect(store.active()[0]).toMatchObject({
+			content: "prompt",
+			onceAt: jst(2026, 12, 11, 17),
+			recipients: [bob],
+		});
+		expect(output.reply).toContain("2026年12月11日(金) 17:00 に");
+		expect(output.reply).toContain("<@U2> へのメンション付きで");
+	});
+
+	it.each<[string, SetReminderInput, string]>([
+		[
+			"長すぎるプロンプト",
+			{ prompt: "あ".repeat(4001), at: "2026-12-11T17:00" },
+			"4000 文字以内",
+		],
+		[
+			"文とプロンプトの両方",
+			{ text: "x", prompt: "y", at: "2026-12-11T17:00" },
+			"両方",
+		],
+	])("%s は断る", async (_, input, reason) => {
+		const { set, context, store } = setup({ unattendedRun: run });
+		expect(await refusal(set.run(input, context()))).toContain(reason);
+		expect(store.active()).toEqual([]);
+	});
+
+	it("スレッドで動いているものが 5 件あれば断り、取り消せばまた受ける", async () => {
+		const { set, cancel, context, store } = setup({ unattendedRun: run });
+		const made = [];
+		for (let index = 0; index < 5; index++) {
+			made.push(
+				await set.run(
+					{ prompt: `調べもの ${index}`, cron: `${index} 9 * * *` },
+					context(),
+				),
+			);
+		}
+		await set.run({ text: "文のリマインダーは数えない", cron: "0 17 * * 5" }, context());
+
+		expect(
+			await posted(set.run({ prompt: "6件目", cron: "0 10 * * *" }, context())),
+		).toBe(
+			"このスレッドで動いているプロンプトが 5 件あります。どれかを取り消してから頼んでください",
+		);
+		await cancel.run({ id: made[0]?.reminder.id ?? 0 }, context());
+		await set.run({ prompt: "6件目", cron: "0 10 * * *" }, context());
+		expect(store.activePrompts()).toBe(5);
 	});
 });
 

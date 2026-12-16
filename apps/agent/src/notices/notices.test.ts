@@ -14,12 +14,13 @@ import {
 	mallory,
 	threadDatabase,
 } from "../questions/thread.test-helper";
-import type { ChatUser } from "../types";
+import type { ChatUser, UnattendedRun } from "../types";
 import type { AgendaCalendar, AgendaTasks } from "./agenda";
 import {
 	handleNotice,
 	NOTICE_KIND,
 	noticePayload,
+	PromptRequesterNotAllowedError,
 	rescheduleLapsedNotices,
 } from "./notices";
 import { MAX_SEND_RETRIES } from "./retry";
@@ -108,6 +109,7 @@ function agendaNotice(store: NoticeStore, at: number) {
 }
 
 const channel: ChatChannel = { platform: "slack", channelId: "C1" };
+const THREAD_ID = "slack:C1:1.0";
 
 /** An all-day event on the JST day `day` of December 2026, as freeBusy reports it. */
 function allDay(day: number): BusyInterval {
@@ -138,6 +140,7 @@ function setup(
 		calendar?: ReturnType<typeof calendarOf>;
 		agenda?: AgendaCalendar;
 		tasks?: AgendaTasks;
+		run?: UnattendedRun;
 	} = {},
 ) {
 	let now = input.now ?? jst(2026, 12, 11, 17);
@@ -166,6 +169,10 @@ function setup(
 		calendar: input.calendar,
 		agenda: input.agenda,
 		tasks: input.tasks,
+		prompt:
+			input.run === undefined
+				? undefined
+				: { run: input.run, channelId: "C1", threadId: THREAD_ID },
 		now: () => now,
 	});
 	const deliver = (id: number) => handler(noticePayload(id), post);
@@ -1005,5 +1012,346 @@ describe("rescheduleLapsedNotices", () => {
 		});
 		expect(store.get(alive.id)?.scheduleId).toBe("alive");
 		expect(store.get(done.id)?.nextAt).toBeNull();
+	});
+});
+
+describe("handleNotice: 休日を飛ばすもの", () => {
+	/** Records alice's weekday reminder at 17:00 JST, due at `at`. */
+	function weekdayNotice(store: NoticeStore, at: number, skipHolidays: boolean) {
+		const notice = store.create({
+			createdBy: alice,
+			text: "日報",
+			destination: "thread",
+			onceAt: null,
+			rule: "0 17 * * 1-5",
+			nextAt: at,
+			skipHolidays,
+		});
+		store.scheduled(notice.id, at, "schedule-0");
+		return notice;
+	}
+
+	it("送った後の次の回を、休日でない日にする", async () => {
+		// Monday, December 28; the year-end break runs from the 29th to January 3.
+		const at = jst(2026, 12, 28, 17);
+		const { store, deliver, posted, scheduled } = setup({ now: at });
+		const notice = weekdayNotice(store, at, true);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "<@U1> リマインダー: 日報" },
+		]);
+		expect(scheduled).toEqual([
+			{
+				at: jst(2027, 1, 4, 17),
+				payload: { kind: NOTICE_KIND, id: notice.id },
+			},
+		]);
+	});
+
+	it("休日に届いたら送らず、休日でない次の回を予約する", async () => {
+		const at = jst(2026, 12, 29, 17);
+		const { store, deliver, posted, scheduled } = setup({ now: at });
+		const notice = weekdayNotice(store, at, true);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2027, 1, 4, 17)]);
+	});
+
+	it("付けていないものは、今までどおり休日にも送る", async () => {
+		const at = jst(2026, 12, 28, 17);
+		const { store, deliver, posted, scheduled, setNow } = setup({ now: at });
+		const notice = weekdayNotice(store, at, false);
+
+		await deliver(notice.id);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 29, 17)]);
+
+		setNow(jst(2026, 12, 29, 17));
+		await deliver(notice.id);
+		expect(posted).toHaveLength(2);
+	});
+});
+
+describe("handleNotice: プロンプト", () => {
+	const minute = 60 * 1000;
+	// Friday, December 11, 2026, 9:00 JST.
+	const FIRST = jst(2026, 12, 11, 9);
+
+	/** Records alice's prompt run at 9:00 JST every day, due at `at`. */
+	function promptNotice(
+		store: NoticeStore,
+		at: number,
+		extra: { recipients?: ChatUser[]; skipHolidays?: boolean } = {},
+	) {
+		const notice = store.create({
+			createdBy: alice,
+			recipients: extra.recipients,
+			text: "acme/app の未レビューの PR を調べ、前回から増えたものだけを伝える",
+			content: "prompt",
+			destination: "thread",
+			onceAt: null,
+			rule: "0 9 * * *",
+			nextAt: at,
+			skipHolidays: extra.skipHolidays,
+		});
+		store.scheduled(notice.id, at, "schedule-0");
+		return notice;
+	}
+
+	it("頼んだ人として実行し、返った文を誰もメンションせずに投稿し、次の回に前回の結果として渡す", async () => {
+		const run = vi
+			.fn<UnattendedRun>()
+			.mockResolvedValueOnce("新しい PR が 2 件あります")
+			.mockResolvedValueOnce("新しい PR が 1 件あります");
+		const { store, deliver, posted, scheduled, setNow } = setup({
+			now: FIRST,
+			run,
+		});
+		const notice = promptNotice(store, FIRST);
+
+		await deliver(notice.id);
+
+		expect(run).toHaveBeenCalledWith({
+			requestedBy: alice,
+			channelId: "C1",
+			threadId: THREAD_ID,
+			prompt: notice.text,
+			previousResult: null,
+			trigger: "schedule",
+		});
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "新しい PR が 2 件あります" },
+		]);
+		expect(store.get(notice.id)).toMatchObject({
+			lastResult: "新しい PR が 2 件あります",
+			lastRunAt: FIRST,
+			unpostedResults: [],
+			nextAt: jst(2026, 12, 12, 9),
+		});
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 12, 9)]);
+
+		setNow(jst(2026, 12, 12, 9));
+		await deliver(notice.id);
+
+		expect(run).toHaveBeenLastCalledWith(
+			expect.objectContaining({ previousResult: "新しい PR が 2 件あります" }),
+		);
+		expect(posted).toHaveLength(2);
+	});
+
+	it("null が返れば投稿せず、前の結果を残して次の回を予約する", async () => {
+		const run = vi
+			.fn<UnattendedRun>()
+			.mockResolvedValueOnce("新しい PR が 2 件あります")
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce(null);
+		const { store, deliver, posted, scheduled, setNow } = setup({
+			now: FIRST,
+			run,
+		});
+		const notice = promptNotice(store, FIRST);
+
+		await deliver(notice.id);
+		setNow(jst(2026, 12, 12, 9));
+		await deliver(notice.id);
+
+		expect(posted).toHaveLength(1);
+		expect(store.get(notice.id)).toMatchObject({
+			lastResult: "新しい PR が 2 件あります",
+			lastRunAt: jst(2026, 12, 12, 9),
+		});
+		expect(scheduled.map((entry) => entry.at)).toEqual([
+			jst(2026, 12, 12, 9),
+			jst(2026, 12, 13, 9),
+		]);
+
+		setNow(jst(2026, 12, 13, 9));
+		await deliver(notice.id);
+		expect(run).toHaveBeenLastCalledWith(
+			expect.objectContaining({ previousResult: "新しい PR が 2 件あります" }),
+		);
+		expect(posted).toHaveLength(1);
+	});
+
+	it("挙げた人だけをメンションし、チャンネル宛てはチャンネルに投稿する", async () => {
+		const run = vi.fn<UnattendedRun>().mockResolvedValue("増えました");
+		const { store, deliver, posted } = setup({ now: FIRST, run });
+		const notice = store.create({
+			createdBy: alice,
+			recipients: [bob],
+			text: "調べる",
+			content: "prompt",
+			destination: "channel",
+			onceAt: FIRST,
+			rule: null,
+			nextAt: FIRST,
+		});
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([{ to: "C1", markdown: "<@U2> 増えました" }]);
+		expect(store.active()).toEqual([]);
+	});
+
+	it("投稿だけが失敗したら、プロンプトを実行し直さずに同じ結果を送り直す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const run = vi
+			.fn<UnattendedRun>()
+			.mockResolvedValue("新しい PR が 2 件あります");
+		const { store, handler, post, posted, scheduled, setNow } = setup({
+			now: FIRST,
+			run,
+		});
+		const notice = promptNotice(store, FIRST);
+		const failing: NoticePoster = {
+			thread: async () => {
+				throw new Error("chat is down");
+			},
+			channel: async () => {
+				throw new Error("chat is down");
+			},
+			posts: async () => {},
+		};
+
+		await handler(noticePayload(notice.id), failing);
+
+		expect(scheduled).toEqual([
+			{
+				at: FIRST + 5 * minute,
+				payload: { kind: NOTICE_KIND, id: notice.id, attempt: 1 },
+			},
+		]);
+		expect(store.get(notice.id)?.unpostedResults).toEqual([
+			"新しい PR が 2 件あります",
+		]);
+
+		setNow(FIRST + 5 * minute);
+		await handler(noticePayload(notice.id, 1), post);
+
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(posted).toEqual([
+			{ to: "thread", markdown: "新しい PR が 2 件あります" },
+		]);
+		expect(store.get(notice.id)).toMatchObject({
+			unpostedResults: [],
+			nextAt: jst(2026, 12, 12, 9),
+		});
+	});
+
+	it("送り直しが次の回までに通らなければ諦め、次の回は実行し直す", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const run = vi.fn<UnattendedRun>().mockResolvedValue("結果");
+		const { store, handler, scheduled, setNow } = setup({ now: FIRST, run });
+		const notice = store.create({
+			createdBy: alice,
+			text: "調べる",
+			content: "prompt",
+			destination: "thread",
+			onceAt: null,
+			rule: "0 9,10 * * *",
+			nextAt: FIRST,
+		});
+		const failing: NoticePoster = {
+			thread: async () => {
+				throw new Error("chat is down");
+			},
+			channel: async () => {},
+			posts: async () => {},
+		};
+
+		await handler(noticePayload(notice.id), failing);
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			const latest = scheduled.at(-1);
+			setNow(latest?.at ?? 0);
+			await handler(latest?.payload ?? noticePayload(notice.id), failing);
+		}
+
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(scheduled.at(-1)).toEqual({
+			at: jst(2026, 12, 11, 10),
+			payload: { kind: NOTICE_KIND, id: notice.id },
+		});
+		expect(store.get(notice.id)?.unpostedResults).toEqual([]);
+	});
+
+	it("実行が失敗したら、失敗したと短くスレッドに知らせて次の回を予約する", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const run = vi
+			.fn<UnattendedRun>()
+			.mockRejectedValue(new Error("model is down"));
+		const { store, deliver, posted, scheduled } = setup({ now: FIRST, run });
+		const notice = promptNotice(store, FIRST, { recipients: [bob] });
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{
+				to: "thread",
+				markdown: `プロンプト #${notice.id} の実行に失敗しました。次は 2026年12月12日(土) 9:00 に実行します`,
+			},
+		]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 12, 9)]);
+		expect(store.get(notice.id)?.lastRunAt).toBeNull();
+	});
+
+	it("頼んだ人が agent を使えなくなっていたら止め、そう知らせる", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const run = vi
+			.fn<UnattendedRun>()
+			.mockRejectedValue(new PromptRequesterNotAllowedError());
+		const { store, deliver, posted, scheduled } = setup({ now: FIRST, run });
+		const notice = promptNotice(store, FIRST);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([
+			{
+				to: "thread",
+				markdown: `<@U1> プロンプト #${notice.id} を止めました。頼んだ人が agent を使えなくなったためです`,
+			},
+		]);
+		expect(scheduled).toEqual([]);
+		expect(store.get(notice.id)?.cancelledAt).toBe(FIRST);
+		expect(store.active()).toEqual([]);
+	});
+
+	it("休日を飛ばすものは休日に実行せず、次の回を休日でない日にする", async () => {
+		const run = vi.fn<UnattendedRun>().mockResolvedValue("結果");
+		const at = jst(2026, 12, 29, 9);
+		const { store, deliver, posted, scheduled } = setup({ now: at, run });
+		const notice = promptNotice(store, at, { skipHolidays: true });
+
+		await deliver(notice.id);
+
+		expect(run).not.toHaveBeenCalled();
+		expect(posted).toEqual([]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2027, 1, 4, 9)]);
+	});
+
+	it("不在の人がいても持ち越さない", async () => {
+		const run = vi.fn<UnattendedRun>().mockResolvedValue("結果");
+		const calendar = calendarOf({ U2: [allDay(11)] });
+		const { store, deliver, posted } = setup({ now: FIRST, run, calendar });
+		const notice = promptNotice(store, FIRST, { recipients: [bob] });
+
+		await deliver(notice.id);
+
+		expect(calendar.busyIntervals).not.toHaveBeenCalled();
+		expect(posted).toEqual([{ to: "thread", markdown: "<@U2> 結果" }]);
+	});
+
+	it("実行する関数が無ければ、その回は飛ばして次の回を予約する", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const { store, deliver, posted, scheduled } = setup({ now: FIRST });
+		const notice = promptNotice(store, FIRST);
+
+		await deliver(notice.id);
+
+		expect(posted).toEqual([]);
+		expect(scheduled.map((entry) => entry.at)).toEqual([jst(2026, 12, 12, 9)]);
 	});
 });
