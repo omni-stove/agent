@@ -1402,14 +1402,15 @@ export interface StalledPullRequestNotice {
 }
 
 /**
- * Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, a proposer run, or a
- * release-demo run.
+ * Where LLM tokens were spent: the agent's own conversation, a workflow run on an issue, a proposer run, a
+ * release-demo run, or an investigator run.
  */
 export type UsageSource =
 	| "conversation"
 	| RunWorkflow
 	| "proposer"
-	| "release-demo";
+	| "release-demo"
+	| "investigator";
 
 /** The tokens spent on one model, as the Messages API's `usage` counts them. */
 export interface ModelTokens {
@@ -1485,12 +1486,28 @@ export interface ReleaseDemoUsage extends LlmUsageBase {
 	runAttempt?: number;
 }
 
+/**
+ * The tokens of an investigator run on `repo` (investigator.yml, dispatched by `ask_repo`), whose agent answers one
+ * thread's question about the repo's code and works on no issue.
+ */
+export interface InvestigatorUsage extends LlmUsageBase {
+	source: "investigator";
+	/** The Chat SDK thread ID the question was asked in; `null` when the investigation is not known. */
+	threadId: string | null;
+	repo: RepoName;
+	issueNumber: null;
+	/** GitHub Actions' run ID. */
+	runId: string;
+	runAttempt?: number;
+}
+
 /** The tokens of one LLM call or one workflow run, as recorded by {@link UsageLedger}. */
 export type LlmUsage =
 	| ConversationUsage
 	| WorkflowUsage
 	| ProposerUsage
-	| ReleaseDemoUsage;
+	| ReleaseDemoUsage
+	| InvestigatorUsage;
 
 /**
  * Appends LLM usage to D1's `llm_usage`.

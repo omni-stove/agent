@@ -21,6 +21,7 @@ const ASSERTIONS = new Set([
 	"items",
 	"minItems",
 	"maxItems",
+	"minimum",
 	"anyOf",
 	"$ref",
 ]);
@@ -35,8 +36,8 @@ const SCHEMAS_BY_FILE: SchemaFiles = {
 /**
  * Checks `value` against a JSON Schema (2020-12) from src/planner/schemas/ and returns what is wrong with it.
  *
- * Only the keywords the planner, proposer and result schemas use are implemented (type, enum, pattern, properties,
- * required, additionalProperties, items, minItems, maxItems, anyOf, and $ref to a sibling schema file, optionally
+ * Only the keywords the planner, proposer, investigator and result schemas use are implemented (type, enum, pattern,
+ * properties, required, additionalProperties, items, minItems, maxItems, minimum, anyOf, and $ref to a sibling schema file, optionally
  * with a JSON Pointer fragment such as `other.schema.json#/properties/items`). Reaching a subschema that
  * uses any other keyword throws instead of half-checking the value, so that a schema update copied from
  * omni-stove/.github that needs more of JSON Schema is noticed rather than silently accepted.
@@ -144,6 +145,14 @@ function check(
 		if (!new RegExp(schema.pattern, "u").test(value)) {
 			errors.push(`${at}: must match ${schema.pattern}`);
 		}
+	}
+
+	if (
+		typeof schema.minimum === "number" &&
+		typeof value === "number" &&
+		value < schema.minimum
+	) {
+		errors.push(`${at}: must be at least ${schema.minimum}`);
 	}
 
 	if (Array.isArray(value)) {
