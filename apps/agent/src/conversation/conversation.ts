@@ -145,7 +145,13 @@ import {
 } from "./tools/search-restaurants";
 import type { SendRelayDeps } from "./tools/send-relay";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
-import { type HelpChannel, showHelpTool } from "./tools/show-help";
+import {
+	type AccountLinks,
+	HELP_ENTRIES,
+	type HelpAbility,
+	type HelpChannel,
+	showHelpTool,
+} from "./tools/show-help";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
 import { userRegistrationTool } from "./tools/user-registration";
@@ -659,6 +665,11 @@ export interface ConversationDeps {
 	 */
 	expenses: Omit<FreeeExpenseDeps, "files">;
 	/**
+	 * Tells whether the user has linked Google and freee, for `show_help` to mark what needs a link they lack.
+	 * Without it nothing is marked.
+	 */
+	accountLinks?: AccountLinks;
+	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
 	 * (`propose_plan` and `fetch_reference`), and as receipts (`create_freee_expense`).
 	 */
@@ -951,7 +962,9 @@ export class Conversation {
 		);
 		const { reader, ledger } = deps.references;
 		const requestBlocked = requestBlockedReason(request, words);
-		if (request?.status !== "planning" && request?.status !== "waiting") {
+		const planning =
+			request?.status === "planning" || request?.status === "waiting";
+		if (!planning) {
 			// A material added now would reach no planner, so a link the posts ask about is read for the model
 			// alone, which does nothing on GitHub.
 			offer(
@@ -1154,6 +1167,54 @@ export class Conversation {
 					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
 			}),
 		);
+		if (!registered.ok) {
+			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
+			// every turn ends up in replies that need no tool, such as a greeting.
+			for (const name of REGISTERED_TOOLS) {
+				unavailable[name] = registered.reason;
+			}
+		}
+		const unusable = new Set<ConversationToolName>(
+			(Object.keys(HELP_ENTRIES) as ConversationToolName[]).filter(
+				(name) => registry.get(name) === undefined,
+			),
+		);
+		const readsLinks = !unusable.has("fetch_reference");
+		if (!planning) {
+			// Offered then only to read a link, while its line of the help is about a request's materials.
+			unusable.add("fetch_reference");
+		}
+		if (
+			request !== null &&
+			(request.requestedBy.platform !== turn.user.platform ||
+				request.requestedBy.userId !== turn.user.userId)
+		) {
+			unusable.add("cancel_request");
+		}
+		if (deps.hotels === null) {
+			unusable.add("search_hotels");
+		}
+		if (deps.restaurants === null) {
+			unusable.add("search_restaurants");
+		}
+		if (
+			deps.images !== undefined &&
+			Object.keys(deps.images.generators).length === 0
+		) {
+			unusable.add("generate_image");
+			unusable.add("image_template");
+		}
+		const abilities = new Set<HelpAbility>([
+			...(readsLinks ? (["read_links"] as const) : []),
+			...(readsLinks &&
+			calendarDeps.agenda !== undefined &&
+			!hidden.has("calendar")
+				? (["read_meeting_transcripts"] as const)
+				: []),
+			...(registered.ok && requestBlocked === null
+				? (["pause_request_reminders"] as const)
+				: []),
+		]);
 		offer(
 			showHelpTool(
 				{
@@ -1165,18 +1226,15 @@ export class Conversation {
 						noticeDeps === undefined && relayDeps === undefined
 							? new Set<ConversationToolName>([...hidden, "reminder"])
 							: hidden,
+					unusable,
+					abilities,
 					needsGitHub: REGISTERED_TOOLS,
 				},
 				{ store: settings, channel: turn.channel },
+				{ any: admins, root },
+				deps.accountLinks,
 			),
 		);
-		if (!registered.ok) {
-			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
-			// every turn ends up in replies that need no tool, such as a greeting.
-			for (const name of REGISTERED_TOOLS) {
-				unavailable[name] = registered.reason;
-			}
-		}
 		for (const [name, reason] of Object.entries(unavailable)) {
 			if (
 				reason !== undefined &&
