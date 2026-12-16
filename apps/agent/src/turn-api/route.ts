@@ -199,9 +199,11 @@ export function turnApi(
 		}
 		const postUrl =
 			platformOfThread(threadId)?.parseThreadId(threadId)?.url ?? null;
+		let recorded = true;
 		try {
 			await deps.turns.start(turn.id, { threadId, url: postUrl });
 		} catch (error) {
+			recorded = false;
 			// The post is out, so the turn runs anyway: refusing now would have the caller post it a second time.
 			console.error(
 				`the API turn ${turn.id} was posted to ${threadId} but could not be recorded as running`,
@@ -209,7 +211,13 @@ export function turnApi(
 			);
 		}
 		c.executionCtx.waitUntil(
-			executeApiTurn(deps, { id: turn.id, token, threadId, prompt }),
+			executeApiTurn(deps, {
+				id: turn.id,
+				token,
+				threadId,
+				prompt,
+				unrecordedPostUrl: recorded ? undefined : { url: postUrl },
+			}),
 		);
 		const accepted: TurnAccepted = { status: "accepted", post_url: postUrl };
 		return c.json(accepted, 202);
@@ -252,9 +260,30 @@ function replay(turn: ApiTurnRecord, bodySha256: string): Response {
  */
 export async function executeApiTurn(
 	deps: Pick<TurnApiDeps, "run" | "poster" | "turns">,
-	turn: { id: number; token: ApiToken; threadId: string; prompt: string },
+	turn: {
+		id: number;
+		token: ApiToken;
+		threadId: string;
+		prompt: string;
+		/** Set when recording the post as running failed; it is recorded again before the run. */
+		unrecordedPostUrl?: { url: string | null };
+	},
 ): Promise<void> {
 	const { token, threadId } = turn;
+	if (turn.unrecordedPostUrl !== undefined) {
+		// A row left `accepted` during a long run would be taken as stale and deleted, letting a retry post again.
+		try {
+			await deps.turns.start(turn.id, {
+				threadId,
+				url: turn.unrecordedPostUrl.url,
+			});
+		} catch (error) {
+			console.error(
+				`the API turn ${turn.id} could not be recorded as running again`,
+				error,
+			);
+		}
+	}
 	const words = turnApiWords(token.locale);
 	const settle = async (status: "answered" | "failed") => {
 		try {
