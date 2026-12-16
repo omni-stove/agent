@@ -427,6 +427,7 @@ describe("ChatIngress につないだとき", () => {
 				addReaction: async (_to, messageId) => {
 					reactions.push(messageId);
 				},
+				removeReaction: async () => undefined,
 			},
 		};
 		const mention = (userId: string, text: string) =>

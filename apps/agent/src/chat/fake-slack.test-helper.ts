@@ -24,11 +24,27 @@ export interface SlackOutbound {
 	message: SlackMessage;
 }
 
-/** A reaction the agent put on a post: `emoji` is the Chat SDK emoji name. */
+/** A reaction the agent put on a post and has not taken off: `emoji` is the Chat SDK emoji name. */
 export interface SlackReaction {
 	threadId: string;
 	messageId: string;
 	emoji: string;
+}
+
+/** Removes `reaction` from `reactions`, as the platform takes a reaction off; one not on the post is left alone. */
+export function takeOff(
+	reactions: SlackReaction[],
+	reaction: SlackReaction,
+): void {
+	const index = reactions.findIndex(
+		(each) =>
+			each.threadId === reaction.threadId &&
+			each.messageId === reaction.messageId &&
+			each.emoji === reaction.emoji,
+	);
+	if (index !== -1) {
+		reactions.splice(index, 1);
+	}
 }
 
 /** Returns whether a message the agent sent is a card rather than text. */
@@ -112,6 +128,9 @@ export function fakeSlackChat() {
 		adapter: {
 			async addReaction(reactedThread, messageId, emoji) {
 				reactions.push({ threadId: reactedThread, messageId, emoji });
+			},
+			async removeReaction(reactedThread, messageId, emoji) {
+				takeOff(reactions, { threadId: reactedThread, messageId, emoji });
 			},
 		},
 	});
