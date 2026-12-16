@@ -10,8 +10,8 @@ import type { Locale } from "../../i18n/locale";
 import { formatJstDate } from "../../meetings/slots";
 import { mention } from "../../questions/card";
 import { channelMention } from "../../relays/relays";
-import type { ConversationTool, ToolContext } from "../../types";
 import { TURNS_API_PATH } from "../../turn-api/route";
+import type { ConversationTool, ToolContext } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { ToolError } from "../errors";
 

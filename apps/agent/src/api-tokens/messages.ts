@@ -41,7 +41,8 @@ export const apiTokenWords = dictionary({
 		unknownOperation: (given: string, operations: readonly string[]) =>
 			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
 		nameMissing: "トークンの名前がありません",
-		nameTooLong: (max: number) => `トークンの名前は ${max} 文字以内にしてください`,
+		nameTooLong: (max: number) =>
+			`トークンの名前は ${max} 文字以内にしてください`,
 		exists: (name: string) =>
 			`「${name}」という API トークンはもう使われています。別の名前にするか、先に取り消してください`,
 		notFound: (name: string, names: readonly string[]) =>

@@ -1185,9 +1185,9 @@ describe("api_tokens と api_turns", () => {
 
 	it("使えるトークンの名前は大文字小文字を区別せず1つだけで、取り消したものの名前は使い直せる", () => {
 		insertToken();
-		expect(() => insertToken({ name: "監視 BOT", hash: "b".repeat(64) })).toThrow(
-			/UNIQUE/,
-		);
+		expect(() =>
+			insertToken({ name: "監視 BOT", hash: "b".repeat(64) }),
+		).toThrow(/UNIQUE/);
 		run("UPDATE api_tokens SET revoked_at = 1");
 		insertToken({ name: "監視 BOT", hash: "b".repeat(64) });
 		expect(() => insertToken({ name: "x" })).toThrow(/UNIQUE/);

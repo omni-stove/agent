@@ -112,8 +112,7 @@ export function turnApi(
 
 	app.post(TURNS_API_PATH, async (c) => {
 		const deps = depsFor(c.env);
-		const secret =
-			BEARER.exec(c.req.header("Authorization") ?? "")?.[1] ?? "";
+		const secret = BEARER.exec(c.req.header("Authorization") ?? "")?.[1] ?? "";
 		const token = secret.startsWith(API_TOKEN_PREFIX)
 			? await deps.tokens.authenticate(secret)
 			: null;

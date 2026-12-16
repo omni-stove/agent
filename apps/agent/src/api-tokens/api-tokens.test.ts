@@ -150,9 +150,9 @@ describe("api_token", () => {
 	it("revoke で取り消したトークンは list に出ず、知らない名前ならあるものを伝える", async () => {
 		const t = setup();
 		await t.run({ operation: "issue", name: "監視 bot" });
-		await expect(t.run({ operation: "revoke", name: "別の bot" })).rejects.toThrow(
-			"あるのは 「監視 bot」 です",
-		);
+		await expect(
+			t.run({ operation: "revoke", name: "別の bot" }),
+		).rejects.toThrow("あるのは 「監視 bot」 です");
 		expect((await t.run({ operation: "revoke", name: "監視 bot" })).reply).toBe(
 			"API トークン「監視 bot」を取り消しました。このトークンでの依頼はもう受け付けません",
 		);
