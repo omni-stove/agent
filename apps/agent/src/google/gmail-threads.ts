@@ -597,14 +597,32 @@ export function withoutQuotes(text: string): UnquotedText {
 	let removed = end < lines.length;
 	const kept: string[] = [];
 	let quoting = false;
+	// Counting the trailing blank lines again for every quote start is quadratic on ">", "" alternating input, so a
+	// check that found nothing is not repeated until a non-blank line follows.
+	let lastText = -1;
+	let checkedAt = -2;
+	const dropChecked = (): void => {
+		if (checkedAt === lastText) {
+			return;
+		}
+		dropAttribution(kept);
+		lastText = kept.length - 1;
+		while (lastText >= 0 && kept[lastText].trim() === "") {
+			lastText -= 1;
+		}
+		checkedAt = lastText;
+	};
 	for (const line of lines.slice(0, end)) {
 		if (!/^\s*>/.test(line)) {
 			kept.push(line);
+			if (line.trim() !== "") {
+				lastText = kept.length - 1;
+			}
 			quoting = false;
 			continue;
 		}
 		if (!quoting) {
-			dropAttribution(kept);
+			dropChecked();
 		}
 		quoting = true;
 		removed = true;
@@ -724,9 +742,11 @@ function threadMessage(
 		quoteRemoved = html.removed || plain.removed;
 		inputCut = html.cut;
 	} else {
-		const plain = withoutQuotes(source.text);
+		const capped = source.text.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
+		const plain = withoutQuotes(capped);
 		text = plain.text;
 		quoteRemoved = plain.removed;
+		inputCut = source.text.length > capped.length;
 	}
 	const body = cutText(text.trim(), MAX_THREAD_MESSAGE_LENGTH);
 
