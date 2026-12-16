@@ -158,8 +158,8 @@ function htmlOf(content: readonly Anthropic.Messages.ContentBlock[]): string {
 	return (fenced?.[1] ?? text).trim();
 }
 
-// Attributes that make the browser fetch what they name. `href` is left out, as on <a> and <area> it only links;
-// on <link> and <base> it loads, so those elements are refused whole.
+// Attributes that make the browser fetch what they name. `href` is checked separately: on <a> and <area> it only
+// links, while on SVG elements such as <image> and <use> it loads; <link> and <base> are refused whole.
 const LOADING_ATTRIBUTES = new Set([
 	"src",
 	"srcset",
@@ -179,7 +179,7 @@ const LOADING_ELEMENTS = new Set([
 	"form",
 ]);
 const SCRIPT_FETCHES =
-	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bimport\s*\(/;
+	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts|Image|Audio|location|createElement|innerHTML|outerHTML|insertAdjacentHTML|setAttribute)\b|\bimport\s*\(|\.(?:src|href|srcset)\s*=/;
 
 /**
  * Returns what in `html` would make the browser load something from elsewhere, such as `<script src=…>` or a CSS
@@ -190,19 +190,28 @@ const SCRIPT_FETCHES =
  */
 export function externalLoadIn(html: string): string | null {
 	for (const [tag, name = "", attributes = ""] of html.matchAll(
-		/<([a-zA-Z][\w:-]*)\b([^>]*)>/g,
+		/<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
 	)) {
 		const element = name.toLowerCase();
 		if (LOADING_ELEMENTS.has(element)) {
 			return `a <${element}> element`;
 		}
+		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
-			/\s([a-zA-Z][\w:-]*)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g,
+			/([^\s/=>"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
 		)) {
-			const key = attribute.toLowerCase();
-			const value = raw.replace(/^["']|["']$/g, "");
+			values.set(attribute.toLowerCase(), raw.replace(/^["']|["']$/g, ""));
+		}
+		if (
+			element === "meta" &&
+			values.get("http-equiv")?.trim().toLowerCase() === "refresh"
+		) {
+			return `a meta refresh in ${tag.slice(0, 80)}`;
+		}
+		for (const [key, value] of values) {
 			if (
 				(LOADING_ATTRIBUTES.has(key) ||
+					(key === "href" && element !== "a" && element !== "area") ||
 					(key === "data" && element === "object")) &&
 				!isInlineUrl(value)
 			) {
@@ -214,6 +223,9 @@ export function externalLoadIn(html: string): string | null {
 		if (!isInlineUrl(url.replace(/^["']|["']$/g, ""))) {
 			return `url(${url.slice(0, 80)})`;
 		}
+	}
+	if (/\bimage-set\s*\(/i.test(html)) {
+		return "an image-set()";
 	}
 	if (/@import\b/i.test(html)) {
 		return "an @import";
