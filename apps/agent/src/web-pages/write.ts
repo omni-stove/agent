@@ -224,8 +224,28 @@ export function externalLoadIn(html: string): string | null {
 	const uncommented = html
 		.replace(
 			/(<(script|style|title|textarea|xmp|noembed|noframes|noscript)\b[^>]*>)([\s\S]*?)(<\/\2[\s>/]|$)/gi,
-			(_, open: string, _element: string, body: string, close: string) => {
-				const nested = /<[a-zA-Z][^>]*>?/.exec(body);
+			(
+				_,
+				open: string,
+				element: string,
+				body: string,
+				close: string,
+				offset: number,
+				whole: string,
+			) => {
+				// Script code legitimately contains `<` before a letter (`i<rows.length`, `'<tr>'`); only in
+				// <svg> or <math> is a script's content parsed as markup.
+				let checked = true;
+				if (element.toLowerCase() === "script") {
+					const before = whole.slice(0, offset);
+					checked =
+						Math.max(
+							before.search(/<(?:svg|math)\b(?![\s\S]*<(?:svg|math)\b)/i),
+							-1,
+						) >
+						before.search(/<\/(?:svg|math)\b(?![\s\S]*<\/(?:svg|math)\b)/i);
+				}
+				const nested = checked ? /<[a-zA-Z][^>]*>?/.exec(body) : null;
 				if (nested !== null) {
 					tagsInText.push(nested[0].slice(0, 80));
 				}
