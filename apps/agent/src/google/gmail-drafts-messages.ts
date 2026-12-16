@@ -2,9 +2,9 @@ import { dictionary } from "../i18n/locale";
 import type { GmailDraftsFailure } from "./gmail-drafts";
 
 /**
- * The words of `find_gmail_messages` and `draft_gmail_reply`: what they post to the thread, which names only
- * subjects and the draft's link since the thread may be in a public channel, and the reasons they are refused, one
- * per `GmailDraftsFailure`.
+ * The words of the conversation tool `gmail` (`find` and `draft_reply`): what it posts to the thread, which names
+ * only subjects and the draft's link since the thread may be in a public channel, and the reasons a call is
+ * refused: an unknown operation, a missing or too long input, and one per `GmailDraftsFailure`.
  *
  * @example
  *   gmailDraftsWords(locale).failure.composeScopeMissing;
@@ -21,6 +21,8 @@ export const gmailDraftsWords = dictionary({
 			`Gmail の検索式は ${max} 文字までにしてください`,
 		emptyBody: "返信の本文が空です",
 		bodyTooLong: (max: number) => `返信の本文は ${max} 文字までにしてください`,
+		operationInvalid: (value: string) =>
+			`operation は find・draft_reply のどちらかで指定してください: ${value}`,
 		failure: {
 			notLinked:
 				"Gmail を使うには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください",
@@ -51,6 +53,8 @@ export const gmailDraftsWords = dictionary({
 		queryTooLong: (max) => `Keep the Gmail search to ${max} characters`,
 		emptyBody: "The reply has no text",
 		bodyTooLong: (max) => `Keep the reply to ${max} characters`,
+		operationInvalid: (value) =>
+			`Give the operation as find or draft_reply: ${value}`,
 		failure: {
 			notLinked:
 				'To use Gmail, first ask to "connect Google" and link your Google account',

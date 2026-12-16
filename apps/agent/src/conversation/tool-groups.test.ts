@@ -29,9 +29,7 @@ describe("toolsOf", () => {
 
 	it("Google Tasks の ToDo は tasks グループにある", () => {
 		expect(isToolGroup("tasks")).toBe(true);
-		expect(toolsOf(new Set(["tasks"]))).toEqual(
-			new Set(["list_tasks", "change_task"]),
-		);
+		expect(toolsOf(new Set(["tasks"]))).toEqual(new Set(["task"]));
 	});
 
 	it("提案に答える proposal は proposals グループにある", () => {
@@ -41,8 +39,6 @@ describe("toolsOf", () => {
 
 	it("Gmail の検索と返信の下書きは mail グループにある", () => {
 		expect(isToolGroup("mail")).toBe(true);
-		expect(toolsOf(new Set(["mail"]))).toEqual(
-			new Set(["find_gmail_messages", "draft_gmail_reply"]),
-		);
+		expect(toolsOf(new Set(["mail"]))).toEqual(new Set(["gmail"]));
 	});
 });

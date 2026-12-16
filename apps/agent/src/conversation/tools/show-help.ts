@@ -28,7 +28,7 @@ type OwnLine = { section: HelpSection };
 
 /**
  * What the help says about one tool: a line of its own under a section (its words are in `helpWords`), a place on
- * another tool's line (for tools that only make sense together, such as `list_tasks` and `change_task`), or
+ * another tool's line (for tools that only make sense together, such as `generate_image` and `image_template`), or
  * nothing (`null`).
  */
 export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
@@ -61,10 +61,8 @@ export const HELP_ENTRIES = {
 	list_calendar_events: { section: "errands" },
 	change_calendar_event: { section: "errands" },
 	reminder: { section: "errands" },
-	list_tasks: { section: "errands" },
-	change_task: { sameLineAs: "list_tasks" },
-	find_gmail_messages: { section: "errands" },
-	draft_gmail_reply: { sameLineAs: "find_gmail_messages" },
+	task: { section: "errands" },
+	gmail: { section: "errands" },
 	user_registration: { section: "settings" },
 	admin: { section: "settings" },
 	channel_binding: { section: "settings" },

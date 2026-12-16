@@ -108,10 +108,7 @@ import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
-import {
-	draftGmailReplyTool,
-	findGmailMessagesTool,
-} from "./tools/gmail-reply";
+import { gmailTool } from "./tools/gmail-reply";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { imageTemplateTool } from "./tools/image-template";
 import { listCalendarEventsTool } from "./tools/list-calendar-events";
@@ -136,7 +133,7 @@ import {
 } from "./tools/search-restaurants";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { type HelpChannel, showHelpTool } from "./tools/show-help";
-import { changeTaskTool, listTasksTool } from "./tools/tasks";
+import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
 import { userRegistrationTool } from "./tools/user-registration";
 import { webSearchTool } from "./tools/web-search";
@@ -193,10 +190,8 @@ export type ConversationToolName =
 	| "reminder"
 	| "list_calendar_events"
 	| "change_calendar_event"
-	| "list_tasks"
-	| "change_task"
-	| "find_gmail_messages"
-	| "draft_gmail_reply"
+	| "task"
+	| "gmail"
 	| "show_help";
 
 /**
@@ -210,10 +205,7 @@ export interface ConversationNotices {
 }
 
 /** The tools offered only when {@link ConversationDeps.tasks} is given. */
-const TASK_TOOLS: readonly ConversationToolName[] = [
-	"list_tasks",
-	"change_task",
-];
+const TASK_TOOLS: readonly ConversationToolName[] = ["task"];
 
 /** The tools offered only when {@link ConversationDeps.images} is given. */
 const IMAGE_TOOLS: readonly ConversationToolName[] = [
@@ -222,10 +214,7 @@ const IMAGE_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
-const GMAIL_TOOLS: readonly ConversationToolName[] = [
-	"find_gmail_messages",
-	"draft_gmail_reply",
-];
+const GMAIL_TOOLS: readonly ConversationToolName[] = ["gmail"];
 
 /**
  * What the `booking` tool reaches: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -564,13 +553,13 @@ export interface ConversationDeps {
 	 */
 	calendarChanges?: Pick<CalendarChangeDesk, "propose">;
 	/**
-	 * Reads and writes the requester's Google Tasks for `list_tasks` and `change_task` (`googleTasksFor`). Without it
-	 * they are not offered.
+	 * Reads and writes the requester's Google Tasks for `task` (`googleTasksFor`). Without it the tool is not
+	 * offered.
 	 */
 	tasks?: GoogleTasksClient;
 	/**
-	 * Searches the requester's Gmail and saves reply drafts in it for `find_gmail_messages` and
-	 * `draft_gmail_reply` (`googleGmailDraftsFor`). Without it they are not offered.
+	 * Searches the requester's Gmail and saves reply drafts in it for `gmail` (`googleGmailDraftsFor`). Without it
+	 * the tool is not offered.
 	 */
 	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
 	/**
@@ -705,10 +694,9 @@ export interface ConversationDeps {
  * the reason a user without a GitHub link or a thread without a request to act on gets),
  * `list_calendar_events` (and `reminder`'s `agenda`) when {@link ConversationDeps.calendarAgenda} is given,
  * `change_calendar_event` when {@link ConversationDeps.calendarChanges} is given (an event is written only by its
- * requester's press of 「実行する」 on its card), `list_tasks` and `change_task` when
- * {@link ConversationDeps.tasks} is given, `find_gmail_messages` and
- * `draft_gmail_reply` when {@link ConversationDeps.gmail} is given (what they return is never a source of the links
- * `read_web_page` reads), and `booking`, when
+ * requester's press of 「実行する」 on its card), `task` when
+ * {@link ConversationDeps.tasks} is given, `gmail` when {@link ConversationDeps.gmail} is given (what it returns is
+ * never a source of the links `read_web_page` reads), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
@@ -1030,12 +1018,10 @@ export class Conversation {
 			);
 		}
 		if (deps.tasks !== undefined) {
-			offer(listTasksTool({ tasks: deps.tasks }));
-			offer(changeTaskTool({ tasks: deps.tasks }));
+			offer(taskTool({ tasks: deps.tasks }));
 		}
 		if (deps.gmail !== undefined) {
-			offer(findGmailMessagesTool({ gmail: deps.gmail }));
-			offer(draftGmailReplyTool({ gmail: deps.gmail }));
+			offer(gmailTool({ gmail: deps.gmail }));
 		}
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));

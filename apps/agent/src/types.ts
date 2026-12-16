@@ -1642,17 +1642,14 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	 */
 	pageSources?(output: Output): string[];
 	/**
-	 * Set on a tool that only reads and gives what it read to the model alone: no `reply`, `posts` or `ephemeral`,
-	 * and nothing written anywhere. A call repeated in the same turn with the same input runs again, so that it sees
-	 * what the calls between them changed (e.g. `list_tasks` after `change_task`).
+	 * Marks the calls that only read and give what they read to the model alone: no `reply`, `posts` or
+	 * `ephemeral`, and nothing written anywhere. `true` marks every call of the tool; a function is given a call's
+	 * input as the model sent it (unchecked) and returns whether that call is one, for a tool whose operations
+	 * differ (e.g. `task`, whose `list` reads and whose `add` writes). Such a call repeated in the same turn with the
+	 * same input runs again, so that it sees what the calls between them changed (e.g. `task` `list` after `add`).
 	 *
-	 * Omit it on any other tool: its repeat gets the turn's first result without running, so that it does not
-	 * file, post or write twice.
-	 *
-	 * A function decides it per call from the call's input (as the model sent it, not checked against
-	 * `inputSchema`) and returns `true` when that call only reads. A tool that takes its operation as an argument
-	 * uses it so that only its reading operations (e.g. `calendar`'s `list`) run again; a thrown error counts as
-	 * `false`.
+	 * Omit it, or return `false`, for any other call: its repeat gets the turn's first result without running, so
+	 * that it does not file, post or write twice. A thrown error counts as `false`.
 	 */
 	readOnly?: true | ReadOnlyCheck<Input>;
 }

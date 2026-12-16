@@ -100,8 +100,8 @@
 		"rule": "毎朝その日の予定を知らせるよう頼まれたら、reminder を operation: set と agenda: true で呼び、text は渡さず、時刻や曜日を言われたときだけ cron を渡す。list_calendar_events を呼んだり、ふつうのリマインダーにしたりしない"
 	},
 	"tasks": {
-		"title": "ToDo は list_tasks と change_task",
-		"rule": "ToDo を足すよう頼まれたら change_task の add ですぐ入れ、reminder にしない。今日の日付から期限を決める。変更・完了・削除は list_tasks の id で change_task の update・delete にする"
+		"title": "ToDo は task",
+		"rule": "ToDo を足すよう頼まれたら task の add ですぐ入れ、reminder にしない。今日の日付から期限を決める。変更・完了・削除は task の list が返す id で task の update・delete にする"
 	},
 	"minutes_doc": {
 		"title": "議事録つきの日程調整は minutes_doc",
@@ -109,7 +109,7 @@
 	},
 	"gmail_reply": {
 		"title": "メールの返信は Gmail の下書き",
-		"rule": "メールへの返信を頼まれたら find_gmail_messages で探し、候補が複数なら件名で聞き、1通に決まれば draft_gmail_reply で下書きにする。メールの差出人・本文・返信の文面はスレッドに出さない"
+		"rule": "メールへの返信を頼まれたら gmail の find で探し、候補が複数なら件名で聞き、1通に決まれば gmail の draft_reply で下書きにする。メールの差出人・本文・返信の文面はスレッドに出さない"
 	},
 	"help": {
 		"title": "何ができるかは show_help",
