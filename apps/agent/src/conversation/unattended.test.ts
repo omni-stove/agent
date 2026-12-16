@@ -209,10 +209,7 @@ describe("unattendedTools", () => {
 	it("calendar は list だけを schema に残し、create は実行せずに理由をモデルに返す", async () => {
 		const { agenda, changes, propose } = calendarParts();
 		const calendar = calendarTool({ agenda, changes }) as ConversationTool;
-		const tool = toolNamed(
-			unattendedTools([calendar], "schedule"),
-			"calendar",
-		);
+		const tool = toolNamed(unattendedTools([calendar], "schedule"), "calendar");
 		expect(operationEnum(tool)).toEqual(["list"]);
 		expect(tool.description).toContain("only the operation list");
 
@@ -233,10 +230,7 @@ describe("unattendedTools", () => {
 	it("calendar の list はそのまま実行する", async () => {
 		const { agenda, changes } = calendarParts();
 		const calendar = calendarTool({ agenda, changes }) as ConversationTool;
-		const tool = toolNamed(
-			unattendedTools([calendar], "schedule"),
-			"calendar",
-		);
+		const tool = toolNamed(unattendedTools([calendar], "schedule"), "calendar");
 		await tool.run({ operation: "list" }, context());
 		expect(agenda.listEvents).toHaveBeenCalledTimes(1);
 	});
@@ -271,7 +265,7 @@ describe("unattendedTools", () => {
 
 		await expect(
 			task.run({ operation: "add", title: "請求書" }, context("en")),
-		).rejects.toThrow("task's \"add\" cannot be used in a run no one watches");
+		).rejects.toThrow('task\'s "add" cannot be used in a run no one watches');
 		await expect(
 			gmail.run(
 				{ operation: "draft_reply", message_id: "m1", body: "はい" },
@@ -349,10 +343,7 @@ describe("unattendedTools", () => {
 
 	it("操作を絞らないツールはそのまま実行し、書き込みのしるしも引き継ぐ", async () => {
 		const search = { ...fake("search_messages"), readOnly: true as const };
-		const tool = toolNamed(
-			unattendedTools([search], "api"),
-			"search_messages",
-		);
+		const tool = toolNamed(unattendedTools([search], "api"), "search_messages");
 		expect(tool.readOnly).toBe(true);
 		expect(tool.inputSchema).toBe(search.inputSchema);
 		expect(await tool.run({ query: "リリース" }, context())).toEqual({
