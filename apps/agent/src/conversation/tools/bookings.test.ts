@@ -179,7 +179,10 @@ function operationOf<Input extends object, Output>(
 ) {
 	return {
 		run: async (input: Input, context: ToolContext): Promise<Output> =>
-			(await tool.run({ ...input, operation } as BookingInput, context)) as Output,
+			(await tool.run(
+				{ ...input, operation } as BookingInput,
+				context,
+			)) as Output,
 	};
 }
 
