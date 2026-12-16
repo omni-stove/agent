@@ -57,21 +57,30 @@ function teamOf(value: unknown): SlackRequestTeam {
 		: { kind: "unknown" };
 }
 
-// One lookup per isolate and token: the workspace a bot token belongs to never changes.
-const botTeams = new Map<string, Promise<string>>();
+/** Who a bot token is, as Slack's `auth.test` tells it. */
+export interface SlackBotIdentity {
+	/** The workspace the token is installed in. */
+	teamId: string;
+	/** The bot's user ID, which its posts and reactions carry; `null` when Slack did not give it. */
+	userId: string | null;
+	/** The bot's bot ID, which its posts carry as `bot_id`; `null` when Slack did not give it. */
+	botId: string | null;
+}
+
+// One lookup per isolate and token: who a bot token belongs to never changes.
+const botIdentities = new Map<string, Promise<SlackBotIdentity>>();
 
 /**
- * Returns the ID of the workspace the bot token `token` is installed in, from Slack's `auth.test`, cached for the
- * isolate's lifetime. Compare a request's {@link slackRequestTeam} with it to refuse other workspaces.
+ * Returns who the bot token `token` is, from Slack's `auth.test`, cached for the isolate's lifetime.
  *
  * @param fetcher Defaults to the global `fetch`.
  * @throws When Slack does not answer or refuses the token; the failure is not cached.
  */
-export function botTeamId(
+export function botIdentity(
 	token: string,
 	fetcher: typeof fetch = fetch,
-): Promise<string> {
-	const cached = botTeams.get(token);
+): Promise<SlackBotIdentity> {
+	const cached = botIdentities.get(token);
 	if (cached !== undefined) {
 		return cached;
 	}
@@ -83,6 +92,8 @@ export function botTeamId(
 		const body = (await response.json()) as {
 			ok?: boolean;
 			team_id?: unknown;
+			user_id?: unknown;
+			bot_id?: unknown;
 			error?: unknown;
 		};
 		if (body.ok !== true || typeof body.team_id !== "string") {
@@ -90,9 +101,31 @@ export function botTeamId(
 				`Slack auth.test refused the bot token: ${String(body.error ?? response.status)}`,
 			);
 		}
-		return body.team_id;
+		return {
+			teamId: body.team_id,
+			userId: nonEmpty(body.user_id),
+			botId: nonEmpty(body.bot_id),
+		};
 	})();
-	botTeams.set(token, lookup);
-	lookup.catch(() => botTeams.delete(token));
+	botIdentities.set(token, lookup);
+	lookup.catch(() => botIdentities.delete(token));
 	return lookup;
+}
+
+/**
+ * Returns the ID of the workspace the bot token `token` is installed in ({@link botIdentity}). Compare a request's
+ * {@link slackRequestTeam} with it to refuse other workspaces.
+ *
+ * @param fetcher Defaults to the global `fetch`.
+ * @throws When Slack does not answer or refuses the token; the failure is not cached.
+ */
+export async function botTeamId(
+	token: string,
+	fetcher: typeof fetch = fetch,
+): Promise<string> {
+	return (await botIdentity(token, fetcher)).teamId;
+}
+
+function nonEmpty(value: unknown): string | null {
+	return typeof value === "string" && value !== "" ? value : null;
 }

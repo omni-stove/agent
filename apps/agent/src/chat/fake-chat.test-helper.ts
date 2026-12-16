@@ -1,9 +1,10 @@
 import type { QuestionActionEvent } from "../questions/actions";
 import { GATEWAY_TOKEN_HEADER } from "./discord-signature";
-import type {
-	SlackMessage,
-	SlackOutbound,
-	SlackReaction,
+import {
+	type SlackMessage,
+	type SlackOutbound,
+	type SlackReaction,
+	takeOff,
 } from "./fake-slack.test-helper";
 import type {
 	ChatIngress,
@@ -82,6 +83,9 @@ function fakeChat(options: {
 		adapter: {
 			async addReaction(reactedThread, messageId, emoji) {
 				reactions.push({ threadId: reactedThread, messageId, emoji });
+			},
+			async removeReaction(reactedThread, messageId, emoji) {
+				takeOff(reactions, { threadId: reactedThread, messageId, emoji });
 			},
 		},
 	});
