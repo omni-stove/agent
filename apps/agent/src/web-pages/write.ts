@@ -215,13 +215,13 @@ export function externalLoadIn(html: string): string | null {
 		styles.push(decodeCharacterReferences(css));
 	}
 	// The two replacements below cannot tell an attribute value from text, so a `<!--` or a raw text start tag inside
-	// a quoted value would make them swallow real tags after it; such a page is refused instead.
+	// an attribute value, quoted or not, would make them swallow real tags after it; such a page is refused instead.
 	const hidden =
-		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*')/i.exec(
+		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*'|[^\s"'>]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b))/i.exec(
 			html,
 		);
 	if (hidden !== null) {
-		return `a comment or text element start inside an attribute value: ${(hidden[1] ?? hidden[2] ?? "").slice(0, 80)}`;
+		return `a comment or text element start inside an attribute value: ${(hidden[1] ?? hidden[2] ?? hidden[3] ?? "").slice(0, 80)}`;
 	}
 	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
 	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
