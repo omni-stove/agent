@@ -66,6 +66,14 @@ export interface MailReplyStore {
 	receive(input: NewMailJob): Promise<{ job: MailJob; created: boolean }>;
 	/** Returns the message `id`, or `null`. */
 	findJob(id: number): Promise<MailJob | null>;
+	/**
+	 * Returns the newest of `requester`'s messages still going ({@link OPEN_MAIL_JOB_STATUSES}) for the Gmail message
+	 * `gmailMessageId`, from a watch or by hand, or `null` when none is.
+	 */
+	openJobFor(input: {
+		requester: ChatUser;
+		gmailMessageId: string;
+	}): Promise<MailJob | null>;
 	/** Returns the message that asked the investigation `investigationId`, or `null`. */
 	findJobByInvestigation(investigationId: string): Promise<MailJob | null>;
 	/**
@@ -396,6 +404,26 @@ export class D1MailReplyStore implements MailReplyStore {
 		const row = await this.#db
 			.prepare(`SELECT ${JOB_COLUMNS} FROM mail_jobs WHERE id = ?`)
 			.bind(id)
+			.first<JobRow>();
+		return row === null ? null : jobOf(row);
+	}
+
+	async openJobFor(input: {
+		requester: ChatUser;
+		gmailMessageId: string;
+	}): Promise<MailJob | null> {
+		const row = await this.#db
+			.prepare(
+				`SELECT ${JOB_COLUMNS} FROM mail_jobs
+				WHERE platform = ? AND user_id = ? AND gmail_message_id = ? AND status IN (${OPEN_STATUSES_SQL})
+				ORDER BY id DESC
+				LIMIT 1`,
+			)
+			.bind(
+				input.requester.platform,
+				input.requester.userId,
+				input.gmailMessageId,
+			)
 			.first<JobRow>();
 		return row === null ? null : jobOf(row);
 	}
