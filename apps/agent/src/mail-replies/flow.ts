@@ -193,6 +193,14 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			await store.advance({ id: job.id, from: "received", to: "superseded" });
 			return { status: "duplicate", job: going };
 		}
+		if (await this.#hasNewerMessage(job)) {
+			const ended = await store.advance({
+				id: job.id,
+				from: "received",
+				to: "superseded",
+			});
+			return { status: "duplicate", job: ended ?? job };
+		}
 		const superseded = await store.supersede({
 			requester: job.requester,
 			gmailThreadId: job.gmailThreadId,
@@ -214,6 +222,29 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			);
 		}
 		return { status: "started", job };
+	}
+
+	/** Whether its Gmail thread holds a message from someone else received after the message of `job`. */
+	async #hasNewerMessage(job: MailJob): Promise<boolean> {
+		try {
+			const thread = await this.#deps.gmail.readThread(
+				job.requester,
+				job.gmailThreadId,
+			);
+			const index = thread.messages.findIndex(
+				(each) => each.id === job.gmailMessageId,
+			);
+			return (
+				index >= 0 &&
+				thread.messages.slice(index + 1).some((each) => !each.fromMe)
+			);
+		} catch (error) {
+			// The thread is read again when the message is moved on, where a failure is handled and retried.
+			console.warn(
+				`the thread of mail job ${job.id} could not be read to find newer messages: ${describeError(error)}`,
+			);
+			return false;
+		}
 	}
 
 	/**
@@ -269,6 +300,15 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			job.draft === null &&
 			job.investigationAnswer === null
 		) {
+			const later = (
+				await store.jobsOfThread({
+					requester: job.requester,
+					gmailThreadId: job.gmailThreadId,
+				})
+			).some((other) => other.id > job.id);
+			if (later) {
+				return;
+			}
 			// Its question timed out and it ended; the answer that came late still makes the draft.
 			const revived = await store.advance({
 				id: job.id,
@@ -381,7 +421,10 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const triage = run.triage;
 		if (
 			triage.sensitivity !== "low" ||
-			earlier.some((other) => other.status === "confidential")
+			earlier.some((other) => other.status === "confidential") ||
+			job.posts.some(
+				(key) => key === "confidential" || key === "confidential-thread",
+			)
 		) {
 			await this.#confidential(run, triage);
 			return;

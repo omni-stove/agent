@@ -146,7 +146,7 @@ async function patrol(
 		console.warn(
 			`the mailbox of mail watch ${watch.id} cannot be read: ${describeError(error)}`,
 		);
-		if (await deps.store.markUnavailable(watch.id, at)) {
+		if (watch.unavailableAt === null) {
 			await deps.poster.postToChannel(
 				watch.channel,
 				mailReplyWords(watch.locale).unavailable(
@@ -154,6 +154,7 @@ async function patrol(
 					inlineText(watch.query),
 				),
 			);
+			await deps.store.markUnavailable(watch.id, at);
 		}
 		return null;
 	}

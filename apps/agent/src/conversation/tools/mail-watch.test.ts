@@ -9,7 +9,7 @@ import {
 } from "../../google/gmail-drafts";
 import { confidentialChannelCheckFor } from "../../mail-replies/channels";
 import { D1MailReplyStore } from "../../mail-replies/store";
-import type { FoundMailMessage } from "../../mail-replies/types";
+import type { FoundMailMessages } from "../../mail-replies/types";
 import type {
 	ChatUser,
 	Env,
@@ -102,10 +102,13 @@ function setup(given: Partial<MailWatchToolDeps> = {}) {
 		},
 		gmail: {
 			newMessages: vi.fn(
-				async (): Promise<FoundMailMessage[]> => [
-					{ id: "m1", threadId: "t1" },
-					{ id: "m2", threadId: "t2" },
-				],
+				async (): Promise<FoundMailMessages> => ({
+					messages: [
+						{ id: "m1", threadId: "t1", receivedAt: 0 },
+						{ id: "m2", threadId: "t2", receivedAt: 0 },
+					],
+					more: false,
+				}),
 			),
 		},
 		channel: CHANNEL,
@@ -297,7 +300,7 @@ describe("mail_watch: set", () => {
 		await setConfidential();
 		const { run } = setup({
 			gmail: {
-				newMessages: vi.fn(async (): Promise<FoundMailMessage[]> => {
+				newMessages: vi.fn(async (): Promise<FoundMailMessages> => {
 					throw new GmailDraftsError("rateLimited", "429");
 				}),
 			},
