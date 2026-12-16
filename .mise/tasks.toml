@@ -50,6 +50,18 @@ run = "pnpm --filter @agent/errand run deploy"
 description = "Generate the errand Worker's CloudflareBindings type from its wrangler.jsonc"
 run = "pnpm --filter @agent/errand cf-typegen"
 
+[dev-pages]
+description = "Start the pages Worker (the agent's HTML pages behind Cloudflare Access) locally with wrangler dev; ARGS=\"--var ACCESS_DEV_BYPASS:true\" skips the Access check"
+run = "pnpm --filter @agent/pages dev"
+
+[deploy-pages]
+description = "Deploy the pages Worker to Cloudflare with wrangler deploy"
+run = "pnpm --filter @agent/pages run deploy"
+
+[cf-typegen-pages]
+description = "Generate the pages Worker's CloudflareBindings type from its wrangler.jsonc"
+run = "pnpm --filter @agent/pages cf-typegen"
+
 [investigations-types]
 description = "Generate the investigator types from the schemas copied from omni-stove/.github"
 run = [

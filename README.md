@@ -595,6 +595,15 @@ make setup
 ```sh
 make dev          # agent
 make dev-errand   # 予約を試すときに並べて起動する
+make dev-pages ARGS="--var ACCESS_DEV_BYPASS:true"   # agent の作った HTML ページを見る。localhost でだけ Access の確認を外す
+```
+
+`apps/pages` は Cloudflare Access の後ろに置く。デプロイ前に Access のアプリケーションを作り、team domain と Audience tag を secret に入れる。どちらかが無いと全部のリクエストを断る。
+
+```sh
+pnpm --filter @agent/pages exec wrangler secret put ACCESS_TEAM_DOMAIN   # 例: example.cloudflareaccess.com
+pnpm --filter @agent/pages exec wrangler secret put ACCESS_AUD
+make deploy-pages
 ```
 
 ほかのコマンドは `mise tasks` で一覧できる。
