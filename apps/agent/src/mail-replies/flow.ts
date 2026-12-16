@@ -193,7 +193,8 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			await store.advance({ id: job.id, from: "received", to: "superseded" });
 			return { status: "duplicate", job: going };
 		}
-		if (await this.#hasNewerMessage(job, others)) {
+		// One asked for by hand is answered even when a newer message was taken up: whoever asked wants this one.
+		if (job.watchId !== null && (await this.#hasNewerMessage(job, others))) {
 			const ended = await store.advance({
 				id: job.id,
 				from: "received",
@@ -322,7 +323,13 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 					requester: job.requester,
 					gmailThreadId: job.gmailThreadId,
 				})
-			).some((other) => other.id > job.id);
+			).some(
+				(other) =>
+					other.id > job.id &&
+					other.gmailMessageId !== job.gmailMessageId &&
+					other.status !== "failed" &&
+					other.status !== "superseded",
+			);
 			if (later) {
 				return;
 			}
@@ -438,7 +445,16 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const triage = run.triage;
 		if (
 			triage.sensitivity !== "low" ||
-			earlier.some((other) => other.status === "confidential") ||
+			earlier.some(
+				(other) =>
+					other.status === "confidential" ||
+					other.posts.some(
+						(key) =>
+							key === "confidential" ||
+							key === "confidential-thread" ||
+							key === "confidential-decided",
+					),
+			) ||
 			job.posts.some(
 				(key) =>
 					key === "confidential" ||
