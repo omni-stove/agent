@@ -472,6 +472,7 @@ describe("gmail: answer", () => {
 			gmailThreadId: "t2",
 			repo: REPO,
 			channel: CHANNEL,
+			threadId: "slack:C1:1.0",
 			locale: "ja",
 		});
 		expect(output).toEqual({

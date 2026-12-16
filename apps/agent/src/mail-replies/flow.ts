@@ -193,7 +193,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			await store.advance({ id: job.id, from: "received", to: "superseded" });
 			return { status: "duplicate", job: going };
 		}
-		if (await this.#hasNewerMessage(job)) {
+		if (await this.#hasNewerMessage(job, others)) {
 			const ended = await store.advance({
 				id: job.id,
 				from: "received",
@@ -224,8 +224,14 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		return { status: "started", job };
 	}
 
-	/** Whether its Gmail thread holds a message from someone else received after the message of `job`. */
-	async #hasNewerMessage(job: MailJob): Promise<boolean> {
+	/**
+	 * Whether its Gmail thread holds a message from someone else received after the message of `job`, which a job of
+	 * `others` is going for or has finished (a newer message nobody took up does not end this one).
+	 */
+	async #hasNewerMessage(
+		job: MailJob,
+		others: readonly MailJob[],
+	): Promise<boolean> {
 		try {
 			const thread = await this.#deps.gmail.readThread(
 				job.requester,
@@ -234,9 +240,20 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			const index = thread.messages.findIndex(
 				(each) => each.id === job.gmailMessageId,
 			);
-			return (
-				index >= 0 &&
-				thread.messages.slice(index + 1).some((each) => !each.fromMe)
+			if (index < 0) {
+				return false;
+			}
+			const newerIds = new Set(
+				thread.messages
+					.slice(index + 1)
+					.filter((each) => !each.fromMe)
+					.map((each) => each.id),
+			);
+			return others.some(
+				(other) =>
+					newerIds.has(other.gmailMessageId) &&
+					other.status !== "failed" &&
+					other.status !== "superseded",
 			);
 		} catch (error) {
 			// The thread is read again when the message is moved on, where a failure is handled and retried.
@@ -423,7 +440,10 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			triage.sensitivity !== "low" ||
 			earlier.some((other) => other.status === "confidential") ||
 			job.posts.some(
-				(key) => key === "confidential" || key === "confidential-thread",
+				(key) =>
+					key === "confidential" ||
+					key === "confidential-thread" ||
+					key === "confidential-decided",
 			)
 		) {
 			await this.#confidential(run, triage);
@@ -474,6 +494,16 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const { store, poster } = this.#deps;
 		const { job } = run;
 		const words = mailReplyWords(job.locale);
+		// Recorded before anything is sent and never forgotten, so that a post failing here cannot lead a retry to
+		// triage the message again and announce it publicly.
+		const decided = await store.beginPost({
+			id: job.id,
+			lease: run.lease,
+			post: "confidential-decided",
+		});
+		if (decided === "lost") {
+			throw new LostMailJobError();
+		}
 		const asked = job.watchId === null ? job.threadId : null;
 		if (asked !== null) {
 			await this.#post(run, "confidential-thread", () =>
