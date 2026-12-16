@@ -19,8 +19,8 @@ export type NotionPageOperation = "create" | "append";
 const OPERATIONS: readonly NotionPageOperation[] = ["create", "append"];
 
 /**
- * The input of `notion_page`, as the model sends it. `create` reads `parent_url`, `title` and `markdown` (as
- * `create_notion_page` does); `append` reads `page_url` and `markdown`.
+ * The input of `notion_page`, as the model sends it. `create` reads `parent_url`, `title` and `markdown`; `append`
+ * reads `page_url` and `markdown`.
  */
 export interface NotionPageInput extends Partial<CreateNotionPageInput> {
 	operation: NotionPageOperation;
@@ -34,12 +34,11 @@ export type NotionPageOutput = CreateNotionPageOutput;
 /**
  * Builds the conversation tool `notion_page`, which takes what to do with a Notion page as `operation`:
  *
- * - `create` creates a page under a page or database, as `create_notion_page` does.
+ * - `create` creates a page under a page or database linked in the thread (`createNotionPage`).
  * - `append` adds Markdown after the last block of an existing page; nothing on the page is changed or removed.
  *
  * Both write as the integration, so what they write starts with one line that says the agent created or added it,
- * who asked and a link to the thread (`documentOriginOf`). Register it in the turn's `ToolRegistry` in place of
- * `create_notion_page`.
+ * who asked and a link to the thread (`documentOriginOf`). Register it in the turn's `ToolRegistry`.
  *
  * @throws {ToolError} From `run`, for an unknown operation or an empty link, title or content (the model can fix it).
  * @throws {DocumentWriteError} From `run`, when the writer cannot create or add to the page.

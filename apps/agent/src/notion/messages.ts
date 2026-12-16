@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The reasons a Notion page cannot be created or appended to (`DocumentWriteError`'s message from
- * `NotionApiPageWriter`), which `create_notion_page` and `notion_page` relay to the thread.
+ * `NotionApiPageWriter`), which `notion_page` relays to the thread.
  *
  * @example
  *   notionWriterWords(locale).notShared;

@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { DocumentWriteError } from "../../documents/types";
 import type { Locale } from "../../i18n/locale";
 import { NotionApiPageWriter } from "../../notion/writer";
-import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
-import { createNotionPageTool } from "./create-notion-page";
+import {
+	type CreateNotionPageInput,
+	createNotionPage,
+} from "./create-notion-page";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const parentUuid = "01234567-89ab-cdef-0123-456789abcdef";
@@ -38,32 +40,21 @@ function setup(
 				: 200;
 		return Response.json(answer, { status });
 	}) as typeof fetch;
-	const tool = createNotionPageTool({
-		writer: new NotionApiPageWriter({
-			token: "ntn_test",
-			fetch: fetcher,
-			locale: () => locale,
-		}),
+	const writer = new NotionApiPageWriter({
+		token: "ntn_test",
+		fetch: fetcher,
+		locale: () => locale,
 	});
+	const tool = {
+		run: (input: CreateNotionPageInput, toolContext: ToolContext) =>
+			createNotionPage(writer, input, toolContext),
+	};
 	const context = (user = alice) =>
 		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
 	return { tool, routes, context };
 }
 
-describe("create_notion_page", () => {
-	it("parent_url・title・markdown を取る tool として登録できる", () => {
-		const { tool } = setup();
-		const [definition] = new ToolRegistry().register(tool).definitions();
-		expect(definition).toMatchObject({
-			name: "create_notion_page",
-			input_schema: {
-				type: "object",
-				required: ["parent_url", "title", "markdown"],
-			},
-		});
-		expect(definition.description).toContain("under a Notion page or database");
-	});
-
+describe("createNotionPage", () => {
 	it("ページを作り、タイトルとリンクを返信にする", async () => {
 		const { tool, routes, context } = setup();
 

@@ -92,6 +92,7 @@ import {
 	questionCard,
 } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
+import { notifyRelayReply, type RelayReplyDeps } from "../relays/relays";
 import { handleReleaseDemoAction } from "../release-demos/actions";
 import { parseReleaseDemoAction } from "../release-demos/card";
 import type { ReleaseDemoDeskDeps } from "../release-demos/desk";
@@ -349,6 +350,9 @@ export interface ThreadPoster {
  *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content. A turn the
  *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`.
+ * - The first post someone makes in the thread of a post `reminder`'s `send` delivered, whether the thread is
+ *   followed, mentions the agent or neither ({@link otherMessage}), is told to the thread it was asked from
+ *   (`notifyRelayReply`) before anything else is done with it.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton`,
  *   `pressBookingButton` (with the Worker's origin, for the card's screenshots), `pressMeetingButton` or
  *   `pressCalendarChangeButton` by the card it is on (no model
@@ -379,7 +383,7 @@ export interface ThreadPoster {
  *   the log tells (without it, everyone may use the agent); `proposals` returns where proposals are recorded,
  *   GitHub and the registrations, with GitHub's reasons in the given language (without it, a proposal card's
  *   buttons are ignored); `releaseDemos` the same for the release demo drafts (without it, a demo card's buttons
- *   are ignored).
+ *   are ignored); `relays` where the posts `send` delivered are recorded (without it, no reply to one is told).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -396,6 +400,7 @@ export class ChatIngress {
 	readonly #previewLogins: PreviewLoginModals | null;
 	readonly #proposals: ((locale: Locale) => ProposalDeskDeps) | null;
 	readonly #releaseDemos: ((locale: Locale) => ReleaseDemoDeskDeps) | null;
+	readonly #relays: RelayReplyDeps["store"] | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -410,6 +415,7 @@ export class ChatIngress {
 		previewLogins?: PreviewLoginModals;
 		proposals?: (locale: Locale) => ProposalDeskDeps;
 		releaseDemos?: (locale: Locale) => ReleaseDemoDeskDeps;
+		relays?: RelayReplyDeps["store"];
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -423,6 +429,7 @@ export class ChatIngress {
 		this.#previewLogins = deps.previewLogins ?? null;
 		this.#proposals = deps.proposals ?? null;
 		this.#releaseDemos = deps.releaseDemos ?? null;
+		this.#relays = deps.relays ?? null;
 	}
 
 	/**
@@ -447,6 +454,24 @@ export class ChatIngress {
 		context?: unknown,
 	): Promise<void> {
 		await this.#answer(thread, message, context, false);
+	}
+
+	/**
+	 * Handles a post in a thread the agent does not follow and that does not mention it (`onNewMessage`): when it is
+	 * the first reply to a post `reminder`'s `send` delivered, tells the thread that asked for it. Nothing else is
+	 * done with it, and a post by the agent or by a user `membership` refuses is ignored.
+	 */
+	async otherMessage(thread: ChatThread, message: ChatMessage): Promise<void> {
+		if (this.#relays === null || message.author.isMe === true) {
+			return;
+		}
+		const location = platformOfThread(thread.id)?.parseThreadId(thread.id);
+		if (location === undefined || location === null) {
+			return;
+		}
+		await this.#tellRelayReply(thread.id, message, () =>
+			this.#mayUse(message.author.userId, location, thread.id),
+		);
 	}
 
 	/**
@@ -1425,6 +1450,10 @@ export class ChatIngress {
 				);
 			}
 		}
+		const first = runs[0]?.posts[0];
+		if (first !== undefined) {
+			await this.#tellRelayReply(thread.id, first);
+		}
 		const leave = runs
 			.flatMap((run) => run.posts)
 			.find(
@@ -1502,6 +1531,36 @@ export class ChatIngress {
 			} catch (error) {
 				console.error(`could not post the turn's posts in ${thread.id}`, error);
 			}
+		}
+	}
+
+	/**
+	 * Tells the thread that asked for the delivered post whose replies are in `threadId` that `post` replied to it,
+	 * when it is the first reply (`notifyRelayReply`). A failure is logged and not thrown: the post still has to be
+	 * answered, and the claim is taken back so that a later reply is told instead.
+	 */
+	async #tellRelayReply(
+		threadId: string,
+		post: ChatMessage,
+		allow?: () => Promise<boolean>,
+	): Promise<void> {
+		if (this.#relays === null) {
+			return;
+		}
+		try {
+			await notifyRelayReply(
+				{
+					store: this.#relays,
+					post: (target, markdown) => this.post(target, markdown),
+					...(allow === undefined ? {} : { allow }),
+				},
+				{ threadId, messageId: post.id },
+			);
+		} catch (error) {
+			console.error(
+				`could not tell the thread that asked for ${threadId} of the reply ${post.id}`,
+				error,
+			);
 		}
 	}
 

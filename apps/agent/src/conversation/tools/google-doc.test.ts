@@ -60,7 +60,7 @@ describe("google_doc", () => {
 		]);
 	});
 
-	it("create は create_google_doc と同じく依頼者のドライブに作り、出所を渡す", async () => {
+	it("create は依頼者のドライブに作り、出所を渡す", async () => {
 		const { tool, writer, context } = setup();
 
 		const output = await tool.run(

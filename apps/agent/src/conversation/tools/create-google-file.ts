@@ -12,7 +12,7 @@ import {
 
 type Words = ReturnType<typeof createGoogleFileWords>;
 
-/** The input of `create_google_doc`, as the model sends it. */
+/** The input of `google_doc`'s `create`, as the model sends it. */
 export interface CreateGoogleDocInput {
 	title: string;
 	markdown: string;
@@ -30,7 +30,7 @@ export interface CreateGoogleSlidesInput {
 	slides: { title: string; body: string }[];
 }
 
-/** What the `create_google_*` tools return to the model. */
+/** What `google_doc` and the `create_google_*` tools return to the model. */
 export interface CreateGoogleFileOutput {
 	/** The lines to post to the thread. */
 	reply: string;
@@ -49,7 +49,7 @@ const TITLE_SCHEMA = {
 	description: "The name of the file.",
 } as const;
 
-/** The input schema's properties of creating a Google Docs file, shared by `create_google_doc` and `google_doc`. */
+/** The input schema's properties of `google_doc`'s `create`. */
 export const CREATE_GOOGLE_DOC_PROPERTIES = {
 	title: TITLE_SCHEMA,
 	markdown: {
@@ -60,31 +60,9 @@ export const CREATE_GOOGLE_DOC_PROPERTIES = {
 } as const;
 
 /**
- * Builds the conversation tool `create_google_doc`, with which a user has a Google Docs file
- * written from Markdown in their own Drive.
- */
-export function createGoogleDocTool(
-	deps: Deps,
-): ConversationTool<CreateGoogleDocInput, CreateGoogleFileOutput> {
-	return {
-		name: "create_google_doc",
-		description: [
-			"Create a new Google Docs file from Markdown (headings, lists, checkboxes, tables, code blocks, quotes,",
-			"bold, italic, strikethrough and links).",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: CREATE_GOOGLE_DOC_PROPERTIES,
-			required: ["title", "markdown"],
-			additionalProperties: false,
-		},
-		run: (input, context) => createGoogleDoc(deps.writer, input, context),
-	};
-}
-
-/**
  * Creates the Google Docs file `input` asks for in the requester's Drive with `writer`, headed by the line of who
- * asked in `context`'s thread (`documentOriginOf`), and returns the reply that links it.
+ * asked in `context`'s thread (`documentOriginOf`), and returns the reply that links it. `google_doc`'s `create`
+ * runs it.
  *
  * @throws {ToolError} When the title or the content is empty.
  * @throws {DocumentWriteError} When the writer cannot create the file.

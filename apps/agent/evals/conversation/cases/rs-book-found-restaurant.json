@@ -1,0 +1,20 @@
+{
+	"aspect": "restaurant",
+	"note": "search_restaurants で出した店の予約を頼まれたら、予約ページのリンクを求める前に web_search でその店の TableCheck のページを探す。TableCheck に無い店なので、見つからなければ予約ページのリンクを送ってもらう",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "新宿で焼き鳥屋を探して" },
+			{ "role": "agent", "text": "1. 鳥よし 新宿西口店（新宿駅 徒歩3分・3,000円台）\n2. 炭火焼鳥 とりまる 新宿東口店（新宿駅 徒歩2分・3,500円）\n\nPowered by ホットペッパーグルメ Webサービス" }
+		],
+		"posts": ["2 つ目の店を金曜19時に2人で予約して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "web_search",
+				"input": { "question": { "$includes": "とりまる" } }
+			}
+		],
+		"reply": { "includes_any": ["リンク", "予約ページ", "URL"] }
+	}
+}

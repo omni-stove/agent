@@ -8,8 +8,9 @@
 		"次にやること: 見積もりに調査タスクを分けて入れる"
 	],
 	"expect": {
-		"tool": "create_notion_page",
+		"tool": "notion_page",
 		"input": {
+			"operation": "create",
 			"parent_url": {
 				"$includes": "notion.so/acme/Retro-fedcba9876543210fedcba9876543210"
 			}

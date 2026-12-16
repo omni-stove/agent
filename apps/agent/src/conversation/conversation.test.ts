@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
 import { channelWords } from "../channels/messages";
-import { ConfigChannelResolver } from "../channels/resolver";
+import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { D1ChannelBindings } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -11,7 +11,7 @@ import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import { DecisionDesk } from "../decisions/desk";
 import { pullFixRequest } from "../decisions/github-asks";
 import { DecisionStore } from "../decisions/store";
-import { DocumentWriteError } from "../documents/types";
+import { type DocumentOrigin, DocumentWriteError } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
@@ -121,8 +121,8 @@ const ACCOUNT_TOOLS = [
  * document tools, `create_freee_expense`, `search_hotels`, `search_restaurants` and `reminder`.
  */
 const DOCUMENT_TOOLS = [
-	"create_notion_page",
-	"create_google_doc",
+	"notion_page",
+	"google_doc",
 	"create_google_sheet",
 	"create_google_slides",
 	"create_freee_expense",
@@ -267,9 +267,16 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 		newId: () => `ref${++nextId}`,
 	});
 	const created: {
-		writer: "notion" | "doc" | "sheet" | "slides";
+		writer:
+			| "notion"
+			| "notion_append"
+			| "doc"
+			| "doc_append"
+			| "sheet"
+			| "slides";
 		input: unknown;
 		user: ChatUser;
+		origin?: DocumentOrigin;
 	}[] = [];
 	const documents: ConversationDeps["documents"] = {
 		notion: {
@@ -277,8 +284,16 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 				created.push({ writer: "notion", input, user });
 				return { title: input.title, url: NEW_NOTION_PAGE_URL };
 			},
+			async append(input, user, origin) {
+				created.push({ writer: "notion_append", input, user, origin });
+				return { title: "週次の振り返り", url: input.pageUrl };
+			},
 		},
 		google: {
+			async appendDocument(input, user, origin) {
+				created.push({ writer: "doc_append", input, user, origin });
+				return { title: "議事録", url: input.documentUrl };
+			},
 			async createDocument(input, user) {
 				created.push({ writer: "doc", input, user });
 				return {
@@ -2285,8 +2300,8 @@ describe("Conversation: 未登録の人", () => {
 			"user_registration",
 			"connect_google",
 			"connect_freee",
-			"create_notion_page",
-			"create_google_doc",
+			"notion_page",
+			"google_doc",
 			"create_google_sheet",
 			"create_google_slides",
 			"create_freee_expense",
@@ -3491,7 +3506,7 @@ describe("Conversation: Notion と Google の作成", () => {
 	const notionReply = `Notion にページを作りました: 通知の仕様\n${NEW_NOTION_PAGE_URL}`;
 	const sheetReply = `Google スプレッドシートを作りました（あなたのドライブにあり、まだ誰にも共有していません）: 担当表\n${NEW_GOOGLE_SHEET_URL}`;
 
-	it("登録済みの人には依頼の状態に関わらず 4 つの作成 tool を渡し、本文が切れないだけの出力を許す", async () => {
+	it("登録済みの人には依頼の状態に関わらず 4 つの文書の tool を渡し、本文が切れないだけの出力を許す", async () => {
 		const { api, conversation, turn, run } = setup({ bound: false });
 		insertRequest(run, "planning");
 		api.respond(text("…"));
@@ -3503,14 +3518,15 @@ describe("Conversation: Notion と Google の作成", () => {
 		expect(api.requests[0]?.max_tokens).toBe(8192);
 	});
 
-	it("create_notion_page で投稿の主の名前でページを作り、reply をそのまま返す", async () => {
+	it("notion_page の create で投稿の主の名前でページを作り、reply をそのまま返す", async () => {
 		const { api, conversation, turn, created } = setup();
 		const input = {
+			operation: "create",
 			parent_url: parentUrl,
 			title: "通知の仕様",
 			markdown: "- 1 日 1 回まで\n- 夜間は送らない",
 		};
-		api.respond(toolUse("create_notion_page", input), text(notionReply));
+		api.respond(toolUse("notion_page", input), text(notionReply));
 		const reply = await conversation().reply(
 			turn([
 				`${parentUrl} の下に通知の仕様のページを作って。1 日 1 回まで、夜間は送らない`,
@@ -3535,11 +3551,72 @@ describe("Conversation: Notion と Google の作成", () => {
 		});
 		expect(reply.text).toBe(notionReply);
 		expect(reply.toolCalls).toMatchObject([
-			{ name: "create_notion_page", error: null },
+			{ name: "notion_page", error: null },
 		]);
 	});
 
-	it("create_google_sheet・create_google_doc・create_google_slides はそれぞれの形で writer に渡す", async () => {
+	it("notion_page と google_doc の append は、リンクの文書に追記する内容と元スレッドを writer に渡す", async () => {
+		const { api, conversation, turn, created } = setup();
+		const pageUrl =
+			"https://www.notion.so/acme/Retro-0123456789abcdef0123456789abcdef";
+		const documentUrl = "https://docs.google.com/document/d/EXISTING/edit";
+		api.respond(
+			toolUses(
+				{
+					name: "notion_page",
+					input: {
+						operation: "append",
+						page_url: pageUrl,
+						markdown: "- 夜間は送らない",
+					},
+				},
+				{
+					name: "google_doc",
+					input: {
+						operation: "append",
+						document_url: documentUrl,
+						markdown: "- 夜間は送らない",
+					},
+				},
+			),
+			text("追記しました"),
+		);
+		await conversation().reply(
+			turn([`この結論を ${pageUrl} と ${documentUrl} に追記して`]),
+		);
+
+		const origin = {
+			requesterName: null,
+			threadUrl: expect.stringContaining("/archives/C0DEV/p1700000000000100"),
+		};
+		expect(created).toEqual([
+			{
+				writer: "notion_append",
+				input: { pageUrl, markdown: "- 夜間は送らない" },
+				user: alice,
+				origin,
+			},
+			{
+				writer: "doc_append",
+				input: { documentUrl, markdown: "- 夜間は送らない" },
+				user: alice,
+				origin,
+			},
+		]);
+		const results = api.requests[1]?.messages.at(-1)?.content;
+		expect(
+			(Array.isArray(results) ? results : []).map((block) =>
+				block.type === "tool_result"
+					? JSON.parse(String(block.content)).reply
+					: null,
+			),
+		).toEqual([
+			`Notion のページに追記しました: 週次の振り返り\n${pageUrl}`,
+			`Google ドキュメントに追記しました: 議事録\n${documentUrl}`,
+		]);
+	});
+
+	it("create_google_sheet・google_doc の create・create_google_slides はそれぞれの形で writer に渡す", async () => {
 		const { api, conversation, turn, created } = setup();
 		api.respond(
 			{
@@ -3564,8 +3641,9 @@ describe("Conversation: Notion と Google の作成", () => {
 					{
 						type: "tool_use",
 						id: "toolu_doc",
-						name: "create_google_doc",
+						name: "google_doc",
 						input: {
+							operation: "create",
 							title: "議事録",
 							markdown: "# 決まったこと\n\n画面は alice",
 						},
@@ -3638,7 +3716,11 @@ describe("Conversation: Notion と Google の作成", () => {
 		const reason =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
 		api.respond(
-			toolUse("create_google_doc", { title: "議事録", markdown: "x" }),
+			toolUse("google_doc", {
+				operation: "create",
+				title: "議事録",
+				markdown: "x",
+			}),
 			text(reason),
 		);
 		const reply = await conversation({
@@ -3789,7 +3871,11 @@ describe("Conversation: モデル", () => {
 	it("tool を実行した後にモデルが拒否したら、実行済みの結果を添えて返す", async () => {
 		const { api, conversation, turn, created } = setup();
 		api.respond(
-			toolUse("create_google_doc", { title: "議事録", markdown: "x" }),
+			toolUse("google_doc", {
+				operation: "create",
+				title: "議事録",
+				markdown: "x",
+			}),
 			{ content: [], stop_reason: "refusal" } as unknown as Scripted,
 		);
 		const reply = await conversation().reply(
@@ -3798,7 +3884,7 @@ describe("Conversation: モデル", () => {
 
 		expect(created).toHaveLength(1);
 		expect(reply.text).toContain(NEW_GOOGLE_DOC_URL);
-		expect(reply.text).toContain("create_google_doc は実行済みです");
+		expect(reply.text).toContain("google_doc は実行済みです");
 	});
 
 	/** A response cut off at the output limit in the middle of a call of `name`. */
@@ -3815,8 +3901,12 @@ describe("Conversation: モデル", () => {
 		const { api, conversation, turn, created } = setup();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		api.respond(
-			cutOffCall("create_google_doc"),
-			toolUse("create_google_doc", { title: "議事録", markdown: "長い本文" }),
+			cutOffCall("google_doc"),
+			toolUse("google_doc", {
+				operation: "create",
+				title: "議事録",
+				markdown: "長い本文",
+			}),
 			text("作りました"),
 		);
 		const reply = await conversation().reply(
@@ -3835,14 +3925,15 @@ describe("Conversation: モデル", () => {
 		const { api, conversation, turn, created } = setup();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		api.respond(
-			toolUse("create_notion_page", {
+			toolUse("notion_page", {
+				operation: "create",
 				parent_url:
 					"https://www.notion.so/acme/Specs-fedcba9876543210fedcba9876543210",
 				title: "目次",
 				markdown: "x",
 			}),
-			cutOffCall("create_google_doc"),
-			cutOffCall("create_google_doc"),
+			cutOffCall("google_doc"),
+			cutOffCall("google_doc"),
 		);
 		const reply = await conversation().reply(
 			turn(["目次を Notion に、議事録を Google ドキュメントにして"]),
@@ -3851,7 +3942,7 @@ describe("Conversation: モデル", () => {
 		expect(api.requests).toHaveLength(3);
 		expect(created.map((each) => each.writer)).toEqual(["notion"]);
 		expect(reply.text).toContain(NEW_NOTION_PAGE_URL);
-		expect(reply.text).toContain("create_notion_page は実行済みです");
+		expect(reply.text).toContain("notion_page は実行済みです");
 		expect(reply.text).toContain("何回かに分けて頼んでください");
 		expect(reply.text).not.toContain("やり直す必要はありません");
 	});
@@ -4414,6 +4505,66 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		}).reply(turn(["リマインダー消して"]));
 		expect(threadState(api.requests[0])).not.toHaveProperty("reminders");
 		expect(threadState(api.requests[1])).not.toHaveProperty("reminders");
+	});
+
+	it("relays があれば reminder に send を渡して別のチャンネルに届け、reminders グループを止めたターンでは渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const posted: { channel: ChatChannel; markdown: string }[] = [];
+		const recorded: unknown[] = [];
+		const relays = {
+			check: async () => ({ ok: true }) as const,
+			post: async (target: ChatChannel, markdown: string) => {
+				posted.push({ channel: target, markdown });
+				return "slack:C0OPS:1700000100.000200";
+			},
+			store: {
+				async record(input: unknown) {
+					recorded.push(input);
+					return {} as never;
+				},
+			},
+		};
+		api.respond(
+			toolUse("reminder", {
+				operation: "send",
+				channel_id: "<#C0OPS|ops>",
+				text: "通知は 1 日 1 回までに決まりました",
+			}),
+			text("…"),
+			text("…"),
+		);
+		const reply = await conversation({ relays }).reply(
+			turn(["この結論を <#C0OPS|ops> に共有して"]),
+		);
+		await conversation({
+			relays,
+			disabledTools: new Set(["reminders"]),
+		}).reply(turn(["この結論を <#C0OPS|ops> に共有して"]));
+
+		expect(reminderOperations(api.requests[0])).toEqual([
+			"send",
+			"pause_request",
+			"resume_request",
+		]);
+		expect(reply.toolCalls).toMatchObject([{ name: "reminder", error: null }]);
+		expect(posted).toHaveLength(1);
+		expect(posted[0]?.channel).toEqual({
+			platform: "slack",
+			channelId: "C0OPS",
+		});
+		expect(posted[0]?.markdown).toContain("通知は 1 日 1 回までに決まりました");
+		expect(recorded).toMatchObject([
+			{
+				channel: { platform: "slack", channelId: "C0OPS" },
+				threadId: "slack:C0OPS:1700000100.000200",
+				sourceThreadId: threadId,
+				requestedBy: alice,
+			},
+		]);
+		expect(reminderOperations(api.requests[2])).toEqual([
+			"pause_request",
+			"resume_request",
+		]);
 	});
 
 	it("予定を読めるときだけ reminder に agenda を渡し、set の agenda で朝の予定まとめを記録する", async () => {

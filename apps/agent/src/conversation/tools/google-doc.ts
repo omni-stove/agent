@@ -19,8 +19,8 @@ export type GoogleDocOperation = "create" | "append";
 const OPERATIONS: readonly GoogleDocOperation[] = ["create", "append"];
 
 /**
- * The input of `google_doc`, as the model sends it. `create` reads `title` and `markdown` (as `create_google_doc`
- * does); `append` reads `document_url` and `markdown`.
+ * The input of `google_doc`, as the model sends it. `create` reads `title` and `markdown`; `append` reads
+ * `document_url` and `markdown`.
  */
 export interface GoogleDocInput extends Partial<CreateGoogleDocInput> {
 	operation: GoogleDocOperation;
@@ -35,11 +35,11 @@ export type GoogleDocOutput = CreateGoogleFileOutput;
  * Builds the conversation tool `google_doc`, which takes what to do with a Google Docs file as `operation`, with
  * the requester's linked Google account:
  *
- * - `create` creates a file in their Drive from Markdown, as `create_google_doc` does.
+ * - `create` creates a file in their Drive from Markdown (`createGoogleDoc`).
  * - `append` adds Markdown at the end of an existing file they can edit; nothing in it is changed or removed.
  *
  * What they write starts with one line that says the agent created or added it, who asked and a link to the thread
- * (`documentOriginOf`). Register it in the turn's `ToolRegistry` in place of `create_google_doc`.
+ * (`documentOriginOf`). Register it in the turn's `ToolRegistry`.
  *
  * @throws {ToolError} From `run`, for an unknown operation or an empty title, link or content (the model can fix
  *   it).

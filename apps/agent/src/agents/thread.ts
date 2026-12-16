@@ -321,6 +321,11 @@ export class ThreadAgent extends Agent<Env> {
 			},
 			scheduleNotice: (at, payload) => this.#scheduleNotice(at, payload),
 			cancelNotice: (scheduleId) => this.cancelSchedule(scheduleId),
+			postToChannel: async (channel, markdown) =>
+				(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postToChannel(
+					channel,
+					markdown,
+				),
 		});
 		return this.#session;
 	}

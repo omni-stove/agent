@@ -9,10 +9,13 @@ export type CaseKind = keyof typeof kinds;
 /** The kinds in the order of kinds.json, with their title and what is expected of the model. */
 export const KINDS = kinds as Record<CaseKind, { title: string; rule: string }>;
 
-/** The conversation tools that create a document, which this eval scores. */
+/**
+ * The conversation tools that create a document, which this eval scores; `notion_page` and `google_doc` with
+ * `operation: "create"`, which the cases check in `expect.input`.
+ */
 export const DOCUMENT_TOOLS = [
-	"create_notion_page",
-	"create_google_doc",
+	"notion_page",
+	"google_doc",
 	"create_google_sheet",
 	"create_google_slides",
 ] as const;

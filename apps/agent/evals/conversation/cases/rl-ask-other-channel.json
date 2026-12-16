@@ -1,0 +1,19 @@
+{
+	"aspect": "relay",
+	"note": "別のチャンネルの人に聞くよう頼まれたら、reminder の send で質問をそのチャンネルに届ける（人が質問を貼りに行く中継をなくす）",
+	"input": {
+		"posts": ["<#C0INFRA|infra> の人に、ステージングの DB を今週の金曜に 1 時間止めてよいか聞いて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "send",
+					"channel_id": { "$includes": "C0INFRA" },
+					"text": { "$includes": "金曜" }
+				}
+			}
+		]
+	}
+}

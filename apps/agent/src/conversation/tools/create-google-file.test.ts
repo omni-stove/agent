@@ -8,7 +8,8 @@ import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import {
-	createGoogleDocTool,
+	type CreateGoogleDocInput,
+	createGoogleDoc,
 	createGoogleSheetTool,
 	createGoogleSlidesTool,
 } from "./create-google-file";
@@ -39,7 +40,10 @@ function setup() {
 	return {
 		writer,
 		context,
-		doc: createGoogleDocTool(deps),
+		doc: {
+			run: (input: CreateGoogleDocInput, toolContext: ToolContext) =>
+				createGoogleDoc(writer, input, toolContext),
+		},
 		sheet: createGoogleSheetTool(deps),
 		slides: createGoogleSlidesTool(deps),
 	};
@@ -55,16 +59,14 @@ const ORIGIN = {
 };
 
 describe("create_google_* の定義", () => {
-	it("3 つの tool を登録できる", () => {
-		const { doc, sheet, slides } = setup();
+	it("2 つの tool を登録できる", () => {
+		const { sheet, slides } = setup();
 		const definitions = new ToolRegistry()
-			.register(doc)
 			.register(sheet)
 			.register(slides)
 			.definitions();
 
 		expect(definitions.map((definition) => definition.name)).toEqual([
-			"create_google_doc",
 			"create_google_sheet",
 			"create_google_slides",
 		]);
@@ -72,14 +74,13 @@ describe("create_google_* の定義", () => {
 			(definition) => definition.input_schema.required,
 		);
 		expect(required).toEqual([
-			["title", "markdown"],
 			["title", "sheets"],
 			["title", "slides"],
 		]);
 	});
 });
 
-describe("create_google_doc", () => {
+describe("createGoogleDoc", () => {
 	it("依頼者のアカウントで Markdown からドキュメントを作り、共有していないことを添えて返す", async () => {
 		const { doc, writer, context } = setup();
 

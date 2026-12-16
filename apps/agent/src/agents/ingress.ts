@@ -54,6 +54,7 @@ import { D1StallNoticeLog } from "../pulls/stall-notices";
 import { notifyStalledPullRequest } from "../pulls/stalled";
 import type { QuestionActionPayload } from "../questions/card";
 import type { AnswerOutcome } from "../questions/desk";
+import { relayStoreFor } from "../relays/store";
 import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
 import { type AgentStatus, agentStatus } from "../status";
@@ -79,6 +80,8 @@ const BURST_DEBOUNCE_MS = 1500;
 
 /** The name the bot goes by in the Chat SDK. */
 const BOT_USER_NAME = "agent";
+
+const ANY_TEXT = /[\s\S]*/;
 
 /** The Worker's route for chat webhooks (see `createApp`), whose last segment names the platform. */
 const WEBHOOK_PATH = /^\/webhooks\/([^/]+)$/;
@@ -127,6 +130,11 @@ function createBot(env: Env, ingress: ChatIngress) {
 	);
 	chat.onSubscribedMessage((thread, message, context?: unknown) =>
 		ingress.message(thread, message, context),
+	);
+	// The thread of a post `reminder`'s `send` delivered is not subscribed, as the agent is not to answer every post
+	// there; its first reply reaches the ingress only through a pattern that takes every other post.
+	chat.onNewMessage(ANY_TEXT, (thread, message) =>
+		ingress.otherMessage(thread, message),
 	);
 	chat.onAction(async (event) => {
 		// The SDK has no thread for a press outside of one (e.g. a message in a DM-less surface); there is nowhere to answer.
@@ -324,12 +332,13 @@ export class IngressAgent extends Agent<Env> {
 
 	/**
 	 * Posts Markdown at the top level of `channel`, outside of any thread; a `ThreadAgent` sends the notices meant
-	 * for its bound channel through this.
+	 * for its bound channel, and what `reminder`'s `send` delivers, through this.
 	 *
+	 * @returns The thread ID of the replies to the post.
 	 * @throws See `ChatIngress.postToChannel`.
 	 */
-	async postToChannel(channel: ChatChannel, markdown: string): Promise<void> {
-		await this.#chatIngress().postToChannel(channel, { markdown });
+	async postToChannel(channel: ChatChannel, markdown: string): Promise<string> {
+		return this.#chatIngress().postToChannel(channel, { markdown });
 	}
 
 	/**
@@ -523,6 +532,7 @@ export class IngressAgent extends Agent<Env> {
 				github: gitHubClientFor(this.env, () => locale),
 				users: userRegistryFor(this.env),
 			}),
+			relays: relayStoreFor(this.env),
 		});
 		return this.#ingress;
 	}

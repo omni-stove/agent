@@ -29,7 +29,7 @@ export function writtenDocuments(
 		const title = typeof input.title === "string" ? input.title : "";
 		if (effect.target === "notion" && effect.call === "create") {
 			documents.push({
-				tool: "create_notion_page",
+				tool: "notion_page",
 				title,
 				body: String(input.markdown ?? ""),
 			});
@@ -49,7 +49,7 @@ function googleDocument(
 ): Omit<WrittenDocument, "title"> | null {
 	switch (call) {
 		case "createDocument":
-			return { tool: "create_google_doc", body: String(input.markdown ?? "") };
+			return { tool: "google_doc", body: String(input.markdown ?? "") };
 		case "createSpreadsheet": {
 			const sheets = input.sheets as { title: string; rows: string[][] }[];
 			const body = sheets
