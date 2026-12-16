@@ -200,6 +200,10 @@ function srcsetUrls(value: string): string[] {
 	}
 }
 
+// A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`; this is the shape the tag scan
+// in `externalLoadIn` uses.
+const START_TAG_ATTRIBUTES = `(?:[\\s/]|[^\\s/>][^\\s/=>]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]*))?)*`;
+
 /**
  * Returns what in `html` would make the browser load something from elsewhere, such as `<script src=…>` or a CSS
  * `url(https://…)`; `null` when nothing would. `data:`, `blob:` and `#` URLs are not loads.
@@ -210,7 +214,10 @@ function srcsetUrls(value: string): string[] {
 export function externalLoadIn(html: string): string | null {
 	const styles: string[] = [];
 	for (const [, css = ""] of html.matchAll(
-		/<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi,
+		new RegExp(
+			`<style\\b${START_TAG_ATTRIBUTES}>([\\s\\S]*?)<\\/style\\b[^>]*>`,
+			"gi",
+		),
 	)) {
 		styles.push(decodeCharacterReferences(css));
 	}
@@ -232,7 +239,10 @@ export function externalLoadIn(html: string): string | null {
 	const tagsInText: string[] = [];
 	const uncommented = html
 		.replace(
-			/(<(script|style|title|textarea|xmp|noembed|noframes|noscript)\b[^>]*>)([\s\S]*?)(<\/\2[\s>/]|$)/gi,
+			new RegExp(
+				`(<(script|style|title|textarea|xmp|noembed|noframes|noscript)\\b${START_TAG_ATTRIBUTES}>)([\\s\\S]*?)(<\\/\\2[\\s>/]|$)`,
+				"gi",
+			),
 			(
 				_,
 				open: string,
@@ -334,7 +344,10 @@ export function externalLoadIn(html: string): string | null {
 		}
 	}
 	for (const [, script = ""] of html.matchAll(
-		/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi,
+		new RegExp(
+			`<script\\b${START_TAG_ATTRIBUTES}>([\\s\\S]*?)<\\/script\\b[^>]*>`,
+			"gi",
+		),
 	)) {
 		const call = SCRIPT_FETCHES.exec(decodeCharacterReferences(script));
 		if (call !== null) {
