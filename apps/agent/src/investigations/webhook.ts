@@ -187,10 +187,7 @@ export function investigationsWebhook(
 				`the investigation ${investigation.id} of ${repo} could not be settled`,
 				error,
 			);
-			return c.json(
-				{ error: "the investigation could not be recorded" },
-				500,
-			);
+			return c.json({ error: "the investigation could not be recorded" }, 500);
 		}
 		if (settled === null) {
 			return c.json({ status: "duplicate" });

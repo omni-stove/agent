@@ -152,10 +152,9 @@ describe("investigationAnswer", () => {
 					`  根拠: [src/orders/export.ts L10](${base}#L10)`,
 					"- **開発が要る** 書き出す列を選べる: 列は固定",
 				].join("\n"),
-				[
-					"**根拠**",
-					`- [src/orders/export.ts L10-L42](${base}#L10-L42)`,
-				].join("\n"),
+				["**根拠**", `- [src/orders/export.ts L10-L42](${base}#L10-L42)`].join(
+					"\n",
+				),
 				`調べた run: ${RUN_URL}`,
 			].join("\n\n"),
 		);

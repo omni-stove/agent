@@ -68,12 +68,7 @@ export function workflowUsage(
 export function workflowUsage(
 	usage: AgentUsage,
 	run: WorkflowRun | ProposerRun | ReleaseDemoRun | InvestigatorRun,
-):
-	| WorkflowUsage
-	| ProposerUsage
-	| ReleaseDemoUsage
-	| InvestigatorUsage
-	| null {
+): WorkflowUsage | ProposerUsage | ReleaseDemoUsage | InvestigatorUsage | null {
 	const counts = [
 		usage.input_tokens,
 		usage.output_tokens,

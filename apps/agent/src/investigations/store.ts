@@ -48,13 +48,7 @@ export interface InvestigationRecord {
 /** What {@link InvestigationStore.record} takes: a question about to be dispatched. */
 export type NewInvestigation = Pick<
 	InvestigationRecord,
-	| "id"
-	| "repo"
-	| "channel"
-	| "threadId"
-	| "locale"
-	| "requestedBy"
-	| "question"
+	"id" | "repo" | "channel" | "threadId" | "locale" | "requestedBy" | "question"
 >;
 
 /** The questions dispatched to investigator.yml, kept in D1's `investigations`. */
@@ -152,7 +146,9 @@ export class D1InvestigationStore implements InvestigationStore {
 			)
 			.first<InvestigationRow>();
 		if (row === null) {
-			throw new Error(`recording the investigation ${input.id} returned no row`);
+			throw new Error(
+				`recording the investigation ${input.id} returned no row`,
+			);
 		}
 		return recordOf(row);
 	}

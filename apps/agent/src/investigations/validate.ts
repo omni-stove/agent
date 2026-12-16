@@ -19,7 +19,9 @@ const SCHEMAS_BY_FILE: SchemaFiles = {
  */
 export function parseInvestigatorWebhook(
 	value: unknown,
-): { ok: true; webhook: InvestigatorWebhook } | { ok: false; errors: string[] } {
+):
+	| { ok: true; webhook: InvestigatorWebhook }
+	| { ok: false; errors: string[] } {
 	const errors = schemaErrors(
 		investigatorWebhookSchema,
 		value,
