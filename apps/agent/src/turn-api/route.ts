@@ -344,7 +344,9 @@ async function readPrompt(
 	}
 	let body: unknown;
 	try {
-		body = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+		body = JSON.parse(
+			new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+		);
 	} catch {
 		return { ok: false, status: 400, error: "the body is not UTF-8 JSON" };
 	}
