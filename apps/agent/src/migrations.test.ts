@@ -1151,6 +1151,85 @@ describe("relays", () => {
 	});
 });
 
+describe("api_tokens と api_turns", () => {
+	const HASH = "a".repeat(64);
+
+	function insertToken(
+		values: { name?: string; hash?: string; revokedAt?: number | null } = {},
+	) {
+		return run(
+			"INSERT INTO api_tokens (name, token_sha256, platform, issued_by, channel_id, locale, created_at, revoked_at) VALUES (?, ?, 'slack', 'U1', 'C1', 'ja', 0, ?)",
+			values.name ?? "監視 bot",
+			values.hash ?? HASH,
+			values.revokedAt ?? null,
+		);
+	}
+
+	function insertTurn(
+		values: {
+			key?: string;
+			status?: string;
+			threadId?: string | null;
+			postUrl?: string | null;
+		} = {},
+	) {
+		return run(
+			"INSERT INTO api_turns (token_id, idempotency_key, body_sha256, status, thread_id, post_url, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, 0, 0)",
+			values.key ?? "k1",
+			HASH,
+			values.status ?? "accepted",
+			values.threadId ?? null,
+			values.postUrl ?? null,
+		);
+	}
+
+	it("使えるトークンの名前は大文字小文字を区別せず1つだけで、取り消したものの名前は使い直せる", () => {
+		insertToken();
+		expect(() =>
+			insertToken({ name: "監視 BOT", hash: "b".repeat(64) }),
+		).toThrow(/UNIQUE/);
+		run("UPDATE api_tokens SET revoked_at = 1");
+		insertToken({ name: "監視 BOT", hash: "b".repeat(64) });
+		expect(() => insertToken({ name: "x" })).toThrow(/UNIQUE/);
+	});
+
+	it.each([
+		["SHA-256 の 16 進でない token_sha256", { hash: "secret" }],
+		["大文字の token_sha256", { hash: "A".repeat(64) }],
+		["空の名前", { name: "" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insertToken(values)).toThrow(/CHECK/);
+	});
+
+	it("同じトークンの同じ Idempotency-Key は1件だけで、スレッドは投稿した後にだけ持つ", () => {
+		insertToken();
+		insertTurn();
+		expect(() => insertTurn()).toThrow(/UNIQUE/);
+		insertTurn({
+			key: "k2",
+			status: "running",
+			threadId: "slack:C1:1.0",
+			postUrl: "https://slack.com/archives/C1/p10",
+		});
+		insertTurn({ key: "k3", status: "answered", threadId: "slack:C1:2.0" });
+		expect(() =>
+			insertTurn({ key: "k4", status: "accepted", threadId: "slack:C1:3.0" }),
+		).toThrow(/CHECK/);
+		expect(() => insertTurn({ key: "k5", status: "running" })).toThrow(/CHECK/);
+		expect(() => insertTurn({ key: "k6", postUrl: "https://x" })).toThrow(
+			/CHECK/,
+		);
+		expect(() => insertTurn({ key: "", status: "accepted" })).toThrow(/CHECK/);
+	});
+
+	it("トークンを消すと、その依頼も消える", () => {
+		insertToken();
+		insertTurn();
+		run("DELETE FROM api_tokens");
+		expect(all("SELECT * FROM api_turns")).toEqual([]);
+	});
+});
+
 it("運用指標の表を足しても、既存の表の行は残る", () => {
 	const old = new DatabaseSync(":memory:");
 	const files = readdirSync(migrationsDir).sort();
