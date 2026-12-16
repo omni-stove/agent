@@ -99,10 +99,18 @@ export class XSearchError extends Error {
 	/** The API's own message, or what was wrong with the query; `null` when there is none. */
 	readonly description: string | null;
 
-	constructor(kind: XSearchErrorKind, description: string | null) {
+	/** What the API billed for the failed search, when the response reported it; `null` otherwise. */
+	readonly usage: XSearchUsage | null;
+
+	constructor(
+		kind: XSearchErrorKind,
+		description: string | null,
+		usage: XSearchUsage | null = null,
+	) {
 		super(`X search ${kind}${description === null ? "" : `: ${description}`}`);
 		this.kind = kind;
 		this.description = description;
+		this.usage = usage;
 	}
 }
 
@@ -205,17 +213,28 @@ export class XSearch implements XSearcher {
 			console.error("X search: the xAI API answered without JSON");
 			throw new XSearchError("invalid_response", null);
 		}
-		const result = parseXSearchResponse(json, this.#model);
-		if (result.usage !== null) {
-			console.log(
-				`X search usage: model=${result.usage.model} input=${result.usage.inputTokens} cached=${result.usage.cachedInputTokens} output=${result.usage.outputTokens} tool_calls=${result.usage.toolCalls ?? "?"} cost_usd=${result.usage.costUsd ?? "?"}`,
-			);
+		try {
+			const result = parseXSearchResponse(json, this.#model);
+			logUsage(result.usage);
+			return result;
+		} catch (error) {
+			if (error instanceof XSearchError) {
+				logUsage(error.usage);
+			}
+			throw error;
 		}
-		return result;
 	}
 
 	#redact(value: string | null): string | null {
 		return value === null ? null : redactKey(value, this.#apiKey);
+	}
+}
+
+function logUsage(usage: XSearchUsage | null): void {
+	if (usage !== null) {
+		console.log(
+			`X search usage: model=${usage.model} input=${usage.inputTokens} cached=${usage.cachedInputTokens} output=${usage.outputTokens} tool_calls=${usage.toolCalls ?? "?"} cost_usd=${usage.costUsd ?? "?"}`,
+		);
 	}
 }
 
@@ -284,9 +303,10 @@ export function parseXSearchResponse(
 	if (!isRecord(json) || !Array.isArray(json.output)) {
 		throw new XSearchError("invalid_response", "no output array");
 	}
+	const usage = usageOf(json, model);
 	if (json.status === "failed" || isRecord(json.error)) {
 		const error = isRecord(json.error) ? text(json.error.message) : null;
-		throw new XSearchError("invalid_response", truncate(error));
+		throw new XSearchError("invalid_response", truncate(error), usage);
 	}
 	const texts: string[] = [];
 	const citations = new Map<string, XSearchCitation>();
@@ -328,12 +348,12 @@ export function parseXSearchResponse(
 	}
 	const answer = texts.join("").trim();
 	if (answer === "" && refused) {
-		throw new XSearchError("refused", null);
+		throw new XSearchError("refused", null, usage);
 	}
 	return {
 		answer,
 		citations: [...citations.values()],
-		usage: usageOf(json, model),
+		usage,
 	};
 }
 

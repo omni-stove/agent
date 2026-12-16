@@ -227,6 +227,9 @@ async function searchX(
 		if (!(error instanceof XSearchError)) {
 			throw error;
 		}
+		if (error.usage !== null) {
+			x.onUsage(modelTokensOf(error.usage));
+		}
 		switch (error.kind) {
 			case "bad_query":
 				throw new ToolError(words.xBadQuery(error.description ?? ""));
