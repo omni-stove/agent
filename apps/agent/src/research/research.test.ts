@@ -75,7 +75,8 @@ function overloaded(): never {
  */
 function fakeMessages(
 	answers: Record<string, string>,
-	summary: () => Anthropic.Messages.Message = () => written("A 社が最安です [1]"),
+	summary: () => Anthropic.Messages.Message = () =>
+		written("A 社が最安です [1]"),
 ) {
 	const requests: Params[] = [];
 	const create = vi.fn(async (params: Params) => {
@@ -239,7 +240,10 @@ describe("start", () => {
 	it("同じスレッドで調べものが動いている間は断る", async () => {
 		const { client } = fakeMessages({});
 		const { research } = setup(client);
-		await research.start({ user: alice, topic: "t", questions: QUESTIONS }, "ja");
+		await research.start(
+			{ user: alice, topic: "t", questions: QUESTIONS },
+			"ja",
+		);
 		const before = scheduled.length;
 
 		const outcome = await research.start(
@@ -327,13 +331,22 @@ describe("start", () => {
 		expect(store.running()).toBeNull();
 		expect(d1.sqlite.prepare("SELECT * FROM research_runs").all()).toEqual([]);
 		expect(
-			(await research.start({ user: alice, topic: "t", questions: QUESTIONS }, "ja"))
-				.kind,
+			(
+				await research.start(
+					{ user: alice, topic: "t", questions: QUESTIONS },
+					"ja",
+				)
+			).kind,
 		).toBe("accepted");
 	});
 
 	it.each<[string, unknown, unknown, string]>([
-		["topic が無い", "", QUESTIONS, "全体で知りたいことを topic に書いてください"],
+		[
+			"topic が無い",
+			"",
+			QUESTIONS,
+			"全体で知りたいことを topic に書いてください",
+		],
 		[
 			"質問が無い",
 			"t",
@@ -358,16 +371,19 @@ describe("start", () => {
 			[{ question: "q", source: "x" }],
 			"questions の 1 件目は X で調べられません。source を web にしてください",
 		],
-	])("%s入力は、直せるよう何も記録せずに断る", async (_, topic, questions, reason) => {
-		const { client } = fakeMessages({});
-		const { research, store } = setup(client);
+	])(
+		"%s入力は、直せるよう何も記録せずに断る",
+		async (_, topic, questions, reason) => {
+			const { client } = fakeMessages({});
+			const { research, store } = setup(client);
 
-		expect(
-			await research.start({ user: alice, topic, questions }, "ja"),
-		).toEqual({ kind: "refused", reason, final: false });
-		expect(store.get(1)).toBeNull();
-		expect(scheduled).toEqual([]);
-	});
+			expect(
+				await research.start({ user: alice, topic, questions }, "ja"),
+			).toEqual({ kind: "refused", reason, final: false });
+			expect(store.get(1)).toBeNull();
+			expect(scheduled).toEqual([]);
+		},
+	);
 });
 
 describe("通知", () => {
@@ -412,8 +428,14 @@ describe("通知", () => {
 		);
 		expect(store.get(1)?.status).toBe("done");
 		expect(usage).toEqual([
-			expect.objectContaining({ model: "claude-sonnet-5-5", webSearchRequests: 4 }),
-			expect.objectContaining({ model: "claude-sonnet-5-5", webSearchRequests: 4 }),
+			expect.objectContaining({
+				model: "claude-sonnet-5-5",
+				webSearchRequests: 4,
+			}),
+			expect.objectContaining({
+				model: "claude-sonnet-5-5",
+				webSearchRequests: 4,
+			}),
 			{
 				model: RESEARCH_SUMMARY_MODEL,
 				inputTokens: 50,
@@ -431,7 +453,10 @@ describe("通知", () => {
 			"C 社の月額は？": "C",
 		});
 		const { research, deliver } = setup(client);
-		await research.start({ user: alice, topic: "t", questions: QUESTIONS }, "ja");
+		await research.start(
+			{ user: alice, topic: "t", questions: QUESTIONS },
+			"ja",
+		);
 		const first = scheduled.find(
 			({ payload }) => payload.kind === RESEARCH_QUESTION_KIND,
 		);
@@ -447,12 +472,17 @@ describe("通知", () => {
 		}
 
 		expect(posts).toHaveLength(1);
-		expect(requests.filter((params) => params.tools !== undefined)).toHaveLength(3);
+		expect(
+			requests.filter((params) => params.tools !== undefined),
+		).toHaveLength(3);
 	});
 
 	it("30 分たったら、そこまでの答えでまとめ、残りは時間内に終わらなかったと書く", async () => {
 		const answers = Object.fromEntries(
-			Array.from({ length: 6 }, (_, index) => [`q${index + 1}`, `a${index + 1}`]),
+			Array.from({ length: 6 }, (_, index) => [
+				`q${index + 1}`,
+				`a${index + 1}`,
+			]),
 		);
 		const { client } = fakeMessages(answers);
 		const { research, store, deliverDue } = setup(client);
@@ -480,7 +510,9 @@ describe("通知", () => {
 
 		expect(posts).toHaveLength(1);
 		expect(posts[0]).toContain("[5] q5\n　https://example.com/q5");
-		expect(posts[0]).toContain("[6] q6\n　答えが出ませんでした（時間内に終わりませんでした）");
+		expect(posts[0]).toContain(
+			"[6] q6\n　答えが出ませんでした（時間内に終わりませんでした）",
+		);
 		expect(store.questions(1).map(({ status }) => status)).toEqual([
 			"answered",
 			"answered",
@@ -524,7 +556,10 @@ describe("通知", () => {
 	it("全部失敗したら、失敗したと頼んだ人に知らせる", async () => {
 		const { client, requests } = fakeMessages({});
 		const { research, store, deliverDue } = setup(client);
-		await research.start({ user: alice, topic: "t", questions: QUESTIONS }, "ja");
+		await research.start(
+			{ user: alice, topic: "t", questions: QUESTIONS },
+			"ja",
+		);
 
 		await deliverDue();
 

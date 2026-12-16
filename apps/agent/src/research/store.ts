@@ -6,7 +6,11 @@ import { parsePlatform } from "../users/registry";
 export type ResearchStatus = "running" | "done" | "failed" | "cancelled";
 
 /** Where one question of a request is. */
-export type ResearchQuestionStatus = "pending" | "running" | "answered" | "failed";
+export type ResearchQuestionStatus =
+	| "pending"
+	| "running"
+	| "answered"
+	| "failed";
 
 /** A background research request, as the thread's `research_requests` holds it. */
 export interface ResearchRequest {
@@ -112,7 +116,11 @@ export class ResearchStore {
 	 *
 	 * @returns The positions taken up, in the order given.
 	 */
-	claim(id: number, positions: readonly number[], staleBefore: number): number[] {
+	claim(
+		id: number,
+		positions: readonly number[],
+		staleBefore: number,
+	): number[] {
 		const now = this.#now();
 		return positions.filter(
 			(position) =>
@@ -243,7 +251,9 @@ function toQuestion(row: Record<string, SqlValue>): ResearchQuestion {
 	};
 }
 
-function parseQuestionStatus(value: SqlValue | undefined): ResearchQuestionStatus {
+function parseQuestionStatus(
+	value: SqlValue | undefined,
+): ResearchQuestionStatus {
 	switch (value) {
 		case "pending":
 		case "running":

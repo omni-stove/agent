@@ -231,8 +231,7 @@ export class BackgroundResearch implements ResearchStarter {
 	/** The handler of {@link RESEARCH_QUESTION_KIND}; see {@link BackgroundResearch}. */
 	readonly handleQuestion: NoticeHandler = async (payload, post) => {
 		const requestId = positiveInteger(payload.requestId);
-		const own =
-			payload.position === 0 ? 0 : positiveInteger(payload.position);
+		const own = payload.position === 0 ? 0 : positiveInteger(payload.position);
 		if (requestId === null || own === null) {
 			console.warn(
 				`research notice dropped: no request or position in ${JSON.stringify(payload)}`,
@@ -582,10 +581,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 	promise.catch(() => undefined);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_, reject) => {
-		timer = setTimeout(
-			() => reject(new ResearchQuestionError("timeout")),
-			ms,
-		);
+		timer = setTimeout(() => reject(new ResearchQuestionError("timeout")), ms);
 	});
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }

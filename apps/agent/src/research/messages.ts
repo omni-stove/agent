@@ -71,7 +71,8 @@ export const researchWords = dictionary({
 		topicTooLong: (max) => `Keep topic within ${max} characters`,
 		questionCount: (max) =>
 			`Give 1 to ${max} questions to research in questions`,
-		questionMissing: (number) => `Question ${number} in questions has no question`,
+		questionMissing: (number) =>
+			`Question ${number} in questions has no question`,
 		questionTooLong: (number, max) =>
 			`Keep question ${number} in questions within ${max} characters`,
 		xUnavailable: (number) =>
