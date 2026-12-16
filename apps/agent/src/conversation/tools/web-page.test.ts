@@ -194,9 +194,9 @@ describe("web_page", () => {
 
 		expect(output.reply).toContain("取り下げました");
 		expect(objects.size).toBe(0);
-		expect(
-			sqlite.prepare("SELECT withdrawn_at FROM web_pages").all(),
-		).toEqual([{ withdrawn_at: 1000 }]);
+		expect(sqlite.prepare("SELECT withdrawn_at FROM web_pages").all()).toEqual([
+			{ withdrawn_at: 1000 },
+		]);
 		expect(
 			(await tool.run({ operation: "list" }, contextOf(author))).pages,
 		).toEqual([]);

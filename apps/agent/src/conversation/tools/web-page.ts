@@ -211,11 +211,7 @@ async function publish(
 		WEB_PAGE_MAX_INSTRUCTION_LENGTH,
 		words.presentationTooLong,
 	);
-	const html = await written(
-		env,
-		{ title, content, presentation },
-		locale,
-	);
+	const html = await written(env, { title, content, presentation }, locale);
 	const id = (env.newId ?? newWebPageId)();
 	if (!WEB_PAGE_ID.test(id)) {
 		throw new Error(`not a page ID to publish under: ${id}`);

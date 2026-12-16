@@ -31,13 +31,13 @@ export const webPageWords = dictionary({
 		changesMissing: "ページの直したい点がありません",
 		changesTooLong: (max: number) =>
 			`ページの直したい点は ${max} 文字以内にしてください`,
-		pageMissing: "どのページかがわかりません。ページのリンクか ID を指定してください",
+		pageMissing:
+			"どのページかがわかりません。ページのリンクか ID を指定してください",
 		notFound: (page: string) =>
 			`${page} という公開中のページはありません。取り下げたか、リンクが違います`,
 		notAllowed:
 			"このページを直したり取り下げたりできるのは、作った人と agent の管理者だけです",
-		failed:
-			"ページを書けませんでした。しばらくしてからやり直してください",
+		failed: "ページを書けませんでした。しばらくしてからやり直してください",
 		refused: "この内容ではページを書けませんでした",
 		truncated:
 			"ページが長くなりすぎて途中で切れたため、公開していません。載せる内容を減らしてください",
