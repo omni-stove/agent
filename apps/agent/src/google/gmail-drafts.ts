@@ -1,6 +1,5 @@
 import { ReferenceReadError } from "../references/types";
 import type { ChatUser, Env } from "../types";
-import { classifyGoogleFailure, errorReason } from "./api";
 import {
 	type GoogleCredentialsDeps,
 	googleCredentialsFor,
@@ -11,8 +10,26 @@ import {
 	GMAIL_READONLY_SCOPE,
 	grantsMailSearch,
 } from "./gmail";
+import {
+	bodyText,
+	callGmailApi,
+	cutText,
+	GMAIL_ID,
+	GmailDraftsError,
+	type GmailLinks,
+	gmailToken,
+	type MessageHeader,
+	type MessagePart,
+} from "./gmail-api";
 import { encodeBase64Url } from "./keys";
 import { googleWords } from "./messages";
+
+export {
+	GmailDraftsError,
+	type GmailDraftsFailure,
+	type GmailLinks,
+	type MessageHeader,
+} from "./gmail-api";
 
 /** Gmail's `users.drafts` collection of the linked account; `create` is a POST to it. */
 export const GMAIL_DRAFTS_URL =
@@ -41,9 +58,6 @@ const COMPOSE_SCOPES = new Set([
 	"https://www.googleapis.com/auth/gmail.modify",
 	"https://mail.google.com/",
 ]);
-
-// Gmail's ids are hexadecimal; anything else is refused before it reaches a URL.
-const MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 // RFC 2047 caps an encoded word at 75 characters; 45 bytes are 60 in base64, plus `=?UTF-8?B?` and `?=`.
 const ENCODED_WORD_BYTES = 45;
@@ -83,71 +97,6 @@ export interface GmailReplyDraft {
 	url: string;
 }
 
-/**
- * Why Gmail could not be searched or a draft saved, as far as what to tell the user depends on it.
- *
- * - `notLinked`: the user has not linked a Google account.
- * - `readScopeMissing`: the link cannot read mail (no `gmail.readonly`), or Google says so.
- * - `composeScopeMissing`: the link cannot save drafts (no `gmail.compose`), or Google says so.
- * - `messageNotFound`: the message to reply to is not in the mailbox, or its id is malformed.
- * - `unauthorized`: Google refused the access token.
- * - `rateLimited`, `apiDisabled`: Google's rate limit, or the Gmail API is not enabled on the project.
- * - `unreachable`: the Gmail API could not be called.
- * - `failed`: Google failed or answered something that cannot be read.
- */
-export type GmailDraftsFailure =
-	| "notLinked"
-	| "readScopeMissing"
-	| "composeScopeMissing"
-	| "messageNotFound"
-	| "unauthorized"
-	| "rateLimited"
-	| "apiDisabled"
-	| "unreachable"
-	| "failed";
-
-/** Raised when Gmail could not be searched or a draft saved; `kind` says why, the original error is its `cause`. */
-export class GmailDraftsError extends Error {
-	readonly kind: GmailDraftsFailure;
-
-	constructor(
-		kind: GmailDraftsFailure,
-		message: string,
-		options?: ErrorOptions,
-	) {
-		super(message, options);
-		this.name = "GmailDraftsError";
-		this.kind = kind;
-	}
-}
-
-/** The linked Google accounts Gmail is used with: `D1GoogleCredentials` in the Worker, a fake in tests. */
-export interface GmailLinks {
-	/** Returns the address and the granted scopes (space-separated) of `user`'s link, or `null` without one. */
-	find(user: ChatUser): Promise<{ googleEmail: string; scopes: string } | null>;
-	/**
-	 * Returns a fresh access token for `user`, or `null` when they have not linked.
-	 *
-	 * @throws {ReferenceReadError} When the token cannot be had, with a reason for the thread.
-	 */
-	accessToken(user: ChatUser): Promise<string | null>;
-}
-
-/** A header of a message as Gmail's API answers it. */
-export interface MessageHeader {
-	name?: string;
-	value?: string;
-}
-
-/** A MIME part of `users.messages.get` with `format=full`, as far as it is read here. */
-interface MessagePart {
-	mimeType?: string;
-	filename?: string;
-	headers?: MessageHeader[];
-	body?: { data?: string };
-	parts?: MessagePart[];
-}
-
 /** `users.messages.get`'s answer, as far as it is read here. */
 interface MessageResponse {
 	id?: string;
@@ -177,7 +126,18 @@ export interface ReplyHeaders {
 	inReplyTo: string | null;
 	/** The ids of `References` (`<…>` each), oldest first, the original's own last. */
 	references: string[];
+	/**
+	 * The value of {@link AGENT_REPLY_HEADER}, which marks the draft as saved by the agent for the Gmail message
+	 * of that id; absent for a draft the header is not written in.
+	 */
+	agentReplyTo?: string;
 }
+
+/**
+ * The header written in a draft saved for a reply to the Gmail message whose id is its value, so that the draft
+ * can later be told from the drafts its person wrote (`GoogleMailReplies.findReplyDraft`).
+ */
+export const AGENT_REPLY_HEADER = "X-Agent-Reply-To";
 
 /**
  * Searches the mailbox of the Google account a user linked and saves replies to its messages as drafts, with
@@ -219,12 +179,13 @@ export class GoogleGmailDrafts {
 				"the Google link cannot search mail",
 			);
 		}
-		const token = await this.#token(user);
+		const token = await gmailToken(this.#links, user);
 
 		const listUrl = new URL(GMAIL_MESSAGES_URL);
 		listUrl.searchParams.set("q", q);
 		listUrl.searchParams.set("maxResults", String(MAX_FOUND_MESSAGES));
-		const list = await this.#json<MessageListResponse>(
+		const list = await callGmailApi<MessageListResponse>(
+			this.#fetch,
 			listUrl,
 			token,
 			"messages.list",
@@ -240,7 +201,8 @@ export class GoogleGmailDrafts {
 			ids.map(async (id) => {
 				const url = new URL(`${GMAIL_MESSAGES_URL}/${encodeURIComponent(id)}`);
 				url.searchParams.set("format", "full");
-				const message = await this.#json<MessageResponse>(
+				const message = await callGmailApi<MessageResponse>(
+					this.#fetch,
 					url,
 					token,
 					"messages.get",
@@ -281,18 +243,19 @@ export class GoogleGmailDrafts {
 				"the Google link cannot save drafts",
 			);
 		}
-		if (!MESSAGE_ID.test(messageId)) {
+		if (!GMAIL_ID.test(messageId)) {
 			throw new GmailDraftsError(
 				"messageNotFound",
 				`not a Gmail message id: ${JSON.stringify(messageId)}`,
 			);
 		}
-		const token = await this.#token(user);
+		const token = await gmailToken(this.#links, user);
 		const url = new URL(
 			`${GMAIL_MESSAGES_URL}/${encodeURIComponent(messageId)}`,
 		);
 		url.searchParams.set("format", "minimal");
-		const message = await this.#json<MessageResponse>(
+		const message = await callGmailApi<MessageResponse>(
+			this.#fetch,
 			url,
 			token,
 			"messages.get",
@@ -323,6 +286,8 @@ export class GoogleGmailDrafts {
 	 *
 	 * Not idempotent: calling it again after a failure that happened once Gmail had saved the draft saves a second.
 	 *
+	 * @param options `agentReply` writes {@link AGENT_REPLY_HEADER} with `messageId` in the draft, so that
+	 *   `GoogleMailReplies.findReplyDraft` can find it after a failure; the conversation tool `gmail` leaves it out.
 	 * @throws {GmailDraftsError} `notLinked`, `readScopeMissing`, `composeScopeMissing` (checked before Google is
 	 *   called, so a user who unchecked `gmail.compose` is told to link again), `messageNotFound`, or a failure of
 	 *   the Gmail API.
@@ -331,6 +296,7 @@ export class GoogleGmailDrafts {
 	async draftReply(
 		user: ChatUser,
 		input: { messageId: string; body: string },
+		options: { agentReply?: boolean } = {},
 	): Promise<GmailReplyDraft> {
 		const link = await this.#links.find(user);
 		if (link === null) {
@@ -348,13 +314,13 @@ export class GoogleGmailDrafts {
 				"the Google link cannot save drafts",
 			);
 		}
-		if (!MESSAGE_ID.test(input.messageId)) {
+		if (!GMAIL_ID.test(input.messageId)) {
 			throw new GmailDraftsError(
 				"messageNotFound",
 				`not a Gmail message id: ${JSON.stringify(input.messageId)}`,
 			);
 		}
-		const token = await this.#token(user);
+		const token = await gmailToken(this.#links, user);
 
 		const getUrl = new URL(
 			`${GMAIL_MESSAGES_URL}/${encodeURIComponent(input.messageId)}`,
@@ -370,7 +336,8 @@ export class GoogleGmailDrafts {
 		]) {
 			getUrl.searchParams.append("metadataHeaders", name);
 		}
-		const original = await this.#json<MessageResponse>(
+		const original = await callGmailApi<MessageResponse>(
+			this.#fetch,
 			getUrl,
 			token,
 			"messages.get",
@@ -401,8 +368,12 @@ export class GoogleGmailDrafts {
 				`Gmail message ${input.messageId} names no one to reply to`,
 			);
 		}
+		if (options.agentReply === true) {
+			headers.agentReplyTo = input.messageId;
+		}
 
-		const draft = await this.#json<DraftResponse>(
+		const draft = await callGmailApi<DraftResponse>(
+			this.#fetch,
 			new URL(GMAIL_DRAFTS_URL),
 			token,
 			"drafts.create",
@@ -440,80 +411,6 @@ export class GoogleGmailDrafts {
 			url: gmailDraftUrl(link.googleEmail, messageId),
 		};
 	}
-
-	async #token(user: ChatUser): Promise<string> {
-		const token = await this.#links.accessToken(user);
-		// The user unlinked between reading the link and refreshing its token.
-		if (token === null) {
-			throw new GmailDraftsError("notLinked", "no Google link");
-		}
-		return token;
-	}
-
-	/**
-	 * Calls the Gmail API and returns its JSON object.
-	 *
-	 * @param scopeMissing What Google saying the token lacks a scope is reported as.
-	 * @param missingIsNull Whether 404 (and 400, which Gmail answers for an id it cannot parse) is `null` rather
-	 *   than a failure.
-	 */
-	async #json<T>(
-		url: URL,
-		token: string,
-		method: string,
-		init: RequestInit,
-		scopeMissing: GmailDraftsFailure,
-		missingIsNull = false,
-	): Promise<T | null> {
-		const headers = new Headers(init.headers);
-		headers.set("Authorization", `Bearer ${token}`);
-		let response: Response;
-		try {
-			response = await this.#fetch(url.toString(), { ...init, headers });
-		} catch (error) {
-			throw new GmailDraftsError(
-				"unreachable",
-				`Gmail API ${method} could not be called`,
-				{ cause: error },
-			);
-		}
-		if (!response.ok) {
-			if (
-				missingIsNull &&
-				(response.status === 404 || response.status === 400)
-			) {
-				return null;
-			}
-			const reason = await errorReason(response);
-			const failure = classifyGoogleFailure(response.status, reason);
-			const message = `Gmail API ${method} failed: ${response.status} ${
-				reason ?? failure
-			}`;
-			switch (failure) {
-				case "insufficientScope":
-					throw new GmailDraftsError(scopeMissing, message);
-				case "unauthorized":
-				case "rateLimited":
-				case "apiDisabled":
-					throw new GmailDraftsError(failure, message);
-				default:
-					throw new GmailDraftsError("failed", message);
-			}
-		}
-		try {
-			const body = (await response.json()) as T | null;
-			if (body === null || typeof body !== "object") {
-				throw new TypeError(`not an object: ${JSON.stringify(body)}`);
-			}
-			return body;
-		} catch (error) {
-			throw new GmailDraftsError(
-				"failed",
-				`Gmail API ${method} answered without a JSON object`,
-				{ cause: error },
-			);
-		}
-	}
 }
 
 /**
@@ -528,6 +425,23 @@ export function googleGmailDraftsFor(
 	env: Env,
 	deps: GoogleCredentialsDeps,
 ): GoogleGmailDrafts {
+	return new GoogleGmailDrafts({
+		links: gmailLinksFor(env, deps),
+		fetch: deps.fetch,
+	});
+}
+
+/**
+ * Returns the users' links in D1 (`D1GoogleCredentials`) as {@link GmailLinks}, built on the first call, so that a
+ * Worker without the Google secrets, or with a malformed `GOOGLE_TOKEN_KEY`, refuses only Gmail, with a
+ * `ReferenceReadError` whose reason is in the language of `deps.locale()`.
+ *
+ * @param deps As for `googleCredentialsFor`.
+ */
+export function gmailLinksFor(
+	env: Env,
+	deps: GoogleCredentialsDeps,
+): GmailLinks {
 	let credentials: ReturnType<typeof googleCredentialsFor> | undefined;
 	const built = async () => {
 		credentials ??= googleCredentialsFor(env, deps);
@@ -545,17 +459,14 @@ export function googleGmailDraftsFor(
 		}
 		return links;
 	};
-	return new GoogleGmailDrafts({
-		links: {
-			async find(user) {
-				return (await built()).find(user);
-			},
-			async accessToken(user) {
-				return (await built()).accessToken(user);
-			},
+	return {
+		async find(user) {
+			return (await built()).find(user);
 		},
-		fetch: deps.fetch,
-	});
+		async accessToken(user) {
+			return (await built()).accessToken(user);
+		},
+	};
 }
 
 /** Whether the space-separated `scopes` of a Google link include one that reads a message's headers. */
@@ -630,6 +541,12 @@ export function replyMime(headers: ReplyHeaders, body: string): string {
 	if (headers.references.length > 0) {
 		lines.push(foldIds("References", headers.references));
 	}
+	if (
+		headers.agentReplyTo !== undefined &&
+		GMAIL_ID.test(headers.agentReplyTo)
+	) {
+		lines.push(`${AGENT_REPLY_HEADER}: ${headers.agentReplyTo}`);
+	}
 	lines.push(
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=UTF-8",
@@ -656,77 +573,16 @@ function foundMessage(id: string, message: MessageResponse): FoundGmailMessage {
 	}
 	const text =
 		bodyText(message.payload) ?? decodeEntities(message.snippet ?? "");
-	const chars = [...text.trim()];
-	const truncated = chars.length > MAX_BODY_LENGTH;
+	const body = cutText(text.trim(), MAX_BODY_LENGTH);
 	return {
 		id,
 		threadId: message.threadId ?? "",
 		subject: header("Subject"),
 		from: header("From"),
 		receivedAt,
-		body: truncated
-			? `${chars.slice(0, MAX_BODY_LENGTH).join("")}…`
-			: chars.join(""),
-		bodyTruncated: truncated,
+		body: body.text,
+		bodyTruncated: body.truncated,
 	};
-}
-
-/** Returns the text of `payload`'s first `text/plain` part, else of its first `text/html` part, else `null`. */
-function bodyText(payload: MessagePart | undefined): string | null {
-	if (payload === undefined) {
-		return null;
-	}
-	const plain = findPart(payload, "text/plain");
-	if (plain !== null) {
-		return decodePart(plain);
-	}
-	const html = findPart(payload, "text/html");
-	return html === null ? null : htmlText(decodePart(html));
-}
-
-// Named parts are skipped: an attached .txt or .html is not the body.
-function findPart(part: MessagePart, mimeType: string): MessagePart | null {
-	if (
-		part.mimeType?.toLowerCase() === mimeType &&
-		(part.filename ?? "") === "" &&
-		typeof part.body?.data === "string"
-	) {
-		return part;
-	}
-	for (const child of part.parts ?? []) {
-		const found = findPart(child, mimeType);
-		if (found !== null) {
-			return found;
-		}
-	}
-	return null;
-}
-
-function decodePart(part: MessagePart): string {
-	const bytes = decodeBase64Url(part.body?.data ?? "");
-	const contentType =
-		part.headers?.find((entry) => entry.name?.toLowerCase() === "content-type")
-			?.value ?? "";
-	const charset = /charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType)?.[1];
-	try {
-		return new TextDecoder(charset ?? "utf-8").decode(bytes);
-	} catch {
-		// A charset the runtime does not know is read as UTF-8 rather than not at all.
-		return new TextDecoder("utf-8").decode(bytes);
-	}
-}
-
-function htmlText(html: string): string {
-	return decodeEntities(
-		html
-			.replace(/<(style|script|head)\b[\s\S]*?<\/\1\s*>/gi, "")
-			.replace(/<br\s*\/?>/gi, "\n")
-			.replace(/<\/(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n")
-			.replace(/<[^>]*>/g, ""),
-	)
-		.replace(/[ \t ]+/g, " ")
-		.replace(/ *\n */g, "\n")
-		.replace(/\n{3,}/g, "\n\n");
 }
 
 // A header value read back from Gmail is put into a header of the reply; a line break in it would add headers.
@@ -838,16 +694,4 @@ function encodeBase64(bytes: Uint8Array): string {
 		binary += String.fromCharCode(byte);
 	}
 	return btoa(binary);
-}
-
-function decodeBase64Url(data: string): Uint8Array {
-	const base64 = data.replaceAll("-", "+").replaceAll("_", "/");
-	try {
-		return Uint8Array.from(
-			atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4)),
-			(char) => char.charCodeAt(0),
-		);
-	} catch {
-		return new Uint8Array();
-	}
 }
