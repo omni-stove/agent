@@ -238,10 +238,11 @@ export function externalLoadIn(html: string): string | null {
 				// told by a scan (comments, attribute values and nesting fool it), so any page that has one
 				// checks every script. Only a start-tag shape (`<name` then whitespace, `/` or `>`) counts, so
 				// `<Math.min(` and `i<rows.length` are not taken for tags.
+					// Of those, only a tag that breaks out of foreign content and loads is refused, so `'<tr>'` passes.
 				const isScript = element.toLowerCase() === "script";
 				const checked = !isScript || /<(?:svg|math)[\s/>]/i.test(whole);
 				const tagShape = isScript
-					? /<[a-zA-Z][\w:-]*(?:[\s/>]|$)/
+					? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture)(?:[\s/>]|$)/i
 					: /<[a-zA-Z][^>]*>?/;
 				const nested = checked ? tagShape.exec(body) : null;
 				if (nested !== null) {
