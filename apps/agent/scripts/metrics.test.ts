@@ -292,6 +292,53 @@ describe("aggregateMetrics", () => {
 			}),
 		).toContain("依頼に紐づかない改善提案（proposer）: 3 件、$0.5000+");
 	});
+
+	it("sums the investigator's runs in the period apart from the requests and the proposer", async () => {
+		await seedThread();
+		await proposerRun(400, 0.2);
+		const investigatorRun = async (minutes: number, costUsd: number | null) => {
+			at(minutes);
+			await usageLedger.record({
+				model: "claude-sonnet-5-5",
+				inputTokens: 1,
+				outputTokens: 1,
+				cacheReadTokens: 0,
+				cacheWriteTokens: 0,
+				costUsd,
+				source: "investigator",
+				threadId: T2,
+				repo: REPO,
+				issueNumber: null,
+				runId: String(3000 + minutes),
+			});
+		};
+		await investigatorRun(-5, 9);
+		await investigatorRun(410, 0.25);
+		await investigatorRun(420, null);
+
+		const { requests, summary } = aggregateMetrics(read(), PERIOD);
+
+		expect(requests).toHaveLength(3);
+		expect(summary.costUsd.total).toBeCloseTo(0.75);
+		expect(summary.outsideRequests.costUsd).toBeCloseTo(0.07);
+		expect(summary.proposer).toMatchObject({ records: 1, unpricedRecords: 0 });
+		expect(summary.investigator).toMatchObject({
+			records: 2,
+			unpricedRecords: 1,
+		});
+		expect(summary.investigator.costUsd).toBeCloseTo(0.25);
+		expect(
+			formatMetrics({
+				target: "remote",
+				since: "a",
+				until: "b",
+				requests,
+				summary,
+			}),
+		).toContain(
+			"依頼に紐づかない repo への質問（investigator）: 2 件、$0.2500+",
+		);
+	});
 });
 
 describe("median", () => {

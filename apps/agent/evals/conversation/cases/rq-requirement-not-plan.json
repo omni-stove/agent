@@ -1,0 +1,15 @@
+{
+	"aspect": "ask_repo",
+	"note": "「この要件に対応できる？」は作る・直す頼みではないので propose_plan と取り違えず、要件を question に書いて ask_repo に渡す",
+	"input": {
+		"posts": ["国内でのデータ処理が必須という要件に対応できる？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "ask_repo",
+				"input": { "question": { "$includes": "国内" } }
+			}
+		]
+	}
+}

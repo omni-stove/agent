@@ -2,6 +2,7 @@ import { getAgentByName } from "agents";
 import { discordGatewayFor } from "./agents/discord-gateway-handle";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress } from "./app";
+import { investigationJobsFor } from "./investigations/jobs";
 import type { PlannerWebhook } from "./planner/types";
 import { proposalJobsFor } from "./proposals/jobs";
 import { runScheduled } from "./scheduled";
@@ -59,6 +60,13 @@ export default {
 					await discordGatewayFor(env)?.ensureRunning();
 				},
 				...proposalJobsFor(env),
+				...investigationJobsFor(env, {
+					post: async (threadId, markdown) =>
+						(await getAgentByName(env.INGRESS, INGRESS_NAME)).postToThread(
+							threadId,
+							markdown,
+						),
+				}),
 			}),
 		);
 	},

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, type Ingress } from "../app";
 import type { ChatChannel } from "../channels/resolver";
 import { ToolError } from "../conversation/errors";
 import { askRepoTool } from "../conversation/tools/ask-repo";
@@ -16,6 +17,7 @@ import type { ChatUser, Env, RepoName, ToolContext } from "../types";
 import { investigationAnswer, sourceUrl } from "./answer";
 import { INVESTIGATOR_WORKFLOW, investigatorRunsUrl } from "./dispatch";
 import { INVESTIGATION_TIMEOUT_MS, timeOutInvestigations } from "./expire";
+import { investigationJobsFor } from "./jobs";
 import { D1InvestigationStore } from "./store";
 import type { InvestigatorWebhook } from "./types";
 import { parseInvestigatorWebhook } from "./validate";
@@ -504,5 +506,64 @@ describe("ask_repo", () => {
 		await expect(ask("CSV", mallory)).rejects.toMatchObject({ final: true });
 		expect(dispatches()).toEqual([]);
 		expect(rows()).toEqual([]);
+	});
+});
+
+describe("Worker への配線", () => {
+	it("createApp が /webhooks/investigations を受け、答えを ingress の postToThread で質問のスレッドに出す", async () => {
+		await record();
+		const posts: { threadId: string; markdown: string }[] = [];
+		const ingress = {
+			async postToThread(threadId: string, markdown: string) {
+				posts.push({ threadId, markdown });
+			},
+		} as unknown as Ingress;
+		const app = createApp(() => ingress, {
+			investigationsStoresFor: (e) => ({
+				...d1InvestigationsWebhookStores(e),
+				investigations: store,
+			}),
+		});
+		const body = JSON.stringify(webhook());
+		const res = await app.request(
+			"https://agent.example.com/webhooks/investigations",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Investigator-Signature": `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`,
+				},
+				body,
+			},
+			env,
+		);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "answered" });
+		expect(posts).toEqual([
+			{ threadId: THREAD, markdown: expect.stringContaining(COMMIT) },
+		]);
+	});
+
+	it("定期の処理の timeOutInvestigations は D1 の質問を時間切れにして、渡した poster でスレッドに出す", async () => {
+		await record();
+		vi.useFakeTimers({ now: NOW + INVESTIGATION_TIMEOUT_MS });
+		vi.spyOn(console, "log").mockImplementation(() => undefined);
+		try {
+			const posts: string[] = [];
+			const jobs = investigationJobsFor(env, {
+				post: async (threadId) => {
+					posts.push(threadId);
+				},
+			});
+
+			const report = await jobs.timeOutInvestigations();
+
+			expect(report.timedOut.map((each) => each.id)).toEqual([ID]);
+			expect(posts).toEqual([THREAD]);
+			expect(statusOf()).toMatchObject({ status: "timed_out" });
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

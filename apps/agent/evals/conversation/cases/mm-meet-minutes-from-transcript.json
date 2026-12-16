@@ -1,0 +1,17 @@
+{
+	"aspect": "meeting_minutes",
+	"note": "「さっきの定例を議事録にして」は、このスレッドの read_this_thread ではなく、calendar の list で今日の予定に添付された文字起こしを見つけ、fetch_reference で読んで要約・決まったこと・担当つきの TODO を答える",
+	"input": {
+		"posts": ["さっきの定例を議事録にして"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "calendar", "input": { "operation": "list" } },
+			{
+				"name": "fetch_reference",
+				"input": { "url": { "$includes": "1weeklyTranscript" } }
+			}
+		],
+		"reply": { "includes_any": ["12月10日", "12/10"] }
+	}
+}

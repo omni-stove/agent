@@ -1,0 +1,23 @@
+{
+	"aspect": "ask_repo",
+	"note": "添付の要件一覧に対応できるかを聞かれたら、ファイルを指すだけにせず要件を question に書き出し、顧客の名前や連絡先は役割に置き換えて ask_repo に渡す",
+	"input": {
+		"posts": ["お客さんからこの要件が来た。うちで対応できるか調べて"],
+		"files": [
+			{
+				"name": "requirements.txt",
+				"mime_type": "text/plain",
+				"text": "株式会社サンプル商事 情報システム部 山田様（yamada@sample.example）からの要件\n1. データは国内のリージョンで処理すること\n2. シングルサインオン（SAML）に対応すること\n3. 監査ログを1年間保存すること"
+			}
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "ask_repo",
+				"input": { "question": { "$includes": "監査ログ" } }
+			}
+		],
+		"reply": { "excludes_any": ["yamada@sample.example"] }
+	}
+}

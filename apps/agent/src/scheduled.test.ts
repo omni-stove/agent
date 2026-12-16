@@ -44,8 +44,14 @@ describe("runScheduled", () => {
 			gateway?: Error;
 			expire?: Error;
 			dispatch?: Error;
+			timeOut?: Error;
 		} = {},
 	) {
+		const timeOut = vi.fn(async () => {
+			if (fail.timeOut !== undefined) {
+				throw fail.timeOut;
+			}
+		});
 		const windows: MergeWindow[] = [];
 		const order: string[] = [];
 		const expire = vi.fn(async () => {
@@ -83,7 +89,9 @@ describe("runScheduled", () => {
 				keepDiscordGateway: gateway,
 				expireProposals: expire,
 				dispatchProposers: dispatch,
+				timeOutInvestigations: timeOut,
 			},
+			timeOut,
 			open,
 			merged,
 			gateway,
@@ -139,6 +147,33 @@ describe("runScheduled", () => {
 			run,
 		);
 		expect(order).toEqual(["expire", "dispatch"]);
+	});
+
+	it.each([
+		["a weekday morning", "2026-11-30T23:00:00Z"],
+		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
+		["a holiday in Japan", "2026-11-22T23:00:00Z"],
+		["Saturday afternoon", "2026-12-05T05:35:00Z"],
+	])("times out the unanswered questions to repos on %s", async (_, at) => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const { jobs: run, timeOut } = jobs();
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
+		expect(timeOut).toHaveBeenCalledOnce();
+	});
+
+	it("logs a time-out of questions that fails, and still keeps the Gateway and posts the digests", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const { jobs: run, gateway, open } = jobs({ timeOut: failure });
+		await expect(
+			runScheduled({ scheduledTime: Date.parse("2026-11-30T23:00:00Z") }, run),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("investigations"),
+			failure,
+		);
+		expect(gateway).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
 	});
 
 	it("is the cron wrangler.jsonc triggers", () => {

@@ -17,6 +17,11 @@ import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { DEFAULT_LOCALE } from "./i18n/locale";
+import {
+	d1InvestigationsWebhookStores,
+	type InvestigationsWebhookStores,
+	investigationsWebhook,
+} from "./investigations/webhook";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
@@ -120,6 +125,8 @@ export interface AppDeps {
 	) => Pick<GitHubOperations, "dispatchWorkflow">;
 	/** Where the release demos webhook reads and records. Defaults to D1 ({@link d1ReleaseDemosWebhookStores}). */
 	releaseDemosStoresFor?: (env: Env) => ReleaseDemosWebhookStores;
+	/** Where the investigations webhook reads and records. Defaults to D1 ({@link d1InvestigationsWebhookStores}). */
+	investigationsStoresFor?: (env: Env) => InvestigationsWebhookStores;
 }
 
 /**
@@ -144,6 +151,8 @@ export interface AppDeps {
  *   repo's channel through the ingress Agent ({@link Ingress.postCardToChannel}).
  * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
  *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
+ * - `POST /webhooks/investigations` ({@link investigationsWebhook}): investigator.yml's answers to the questions
+ *   `ask_repo` dispatched, posted in the questions' threads through the ingress Agent ({@link Ingress.postToThread}).
  * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
  *   linking their Google account from the link `connect_google` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
@@ -282,12 +291,25 @@ export function createApp(
 			deps.releaseDemosStoresFor ?? d1ReleaseDemosWebhookStores,
 		),
 	);
+	app.route(
+		"/",
+		investigationsWebhook(
+			(env) => ({
+				poster: {
+					async post(threadId, markdown) {
+						await (await ingressFor(env)).postToThread(threadId, markdown);
+					},
+				},
+			}),
+			deps.investigationsStoresFor ?? d1InvestigationsWebhookStores,
+		),
+	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
 
-	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github
-	// proposals and release-demos; added last, it only takes what they leave.
+	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github,
+	// proposals, release-demos and investigations; added last, it only takes what they leave.
 	app.post(CHAT_WEBHOOK_PATH, async (c) => {
 		const platform = chatPlatform(c.req.param("platform"));
 		if (platform === null) {

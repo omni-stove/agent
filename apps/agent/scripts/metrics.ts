@@ -24,7 +24,10 @@ import { parseArgs } from "node:util";
 /** Where the LLM tokens of a request were spent, as `llm_usage.source` stores it. */
 export type UsageSource = "conversation" | "planner" | "issue-worker";
 
-/** Every `llm_usage.source`: those of the requests, and `proposer`, whose runs belong to no request. */
+/**
+ * Every `llm_usage.source`: those of the requests, and `proposer` and `investigator` (the answers to `ask_repo`),
+ * whose runs belong to no request.
+ */
 export type RecordedSource = UsageSource | "proposer" | "investigator";
 
 const SOURCES: readonly UsageSource[] = [
@@ -146,11 +149,20 @@ export interface MetricsSummary {
 	unpricedRecords: number;
 	/** Conversation turns in the period that belong to no request (e.g. registering a user). */
 	outsideRequests: { threads: number; costUsd: number };
-	/**
-	 * The proposer's runs in the period, which belong to no request: their `llm_usage` rows, the sum of their known
-	 * costs, and how many of the rows have no cost because their model's price was not known.
-	 */
-	proposer: { records: number; costUsd: number; unpricedRecords: number };
+	/** The proposer's runs in the period, which belong to no request. */
+	proposer: OutsideRuns;
+	/** The investigator's runs in the period, which answer the questions asked of a repo (`ask_repo`); as `proposer`. */
+	investigator: OutsideRuns;
+}
+
+/**
+ * A workflow's runs in the period that belong to no request: their `llm_usage` rows, the sum of their known costs,
+ * and how many of the rows have no cost because their model's price was not known.
+ */
+export interface OutsideRuns {
+	records: number;
+	costUsd: number;
+	unpricedRecords: number;
 }
 
 /** What `make metrics` reports, and prints as is with `--json`. */
@@ -209,8 +221,8 @@ const issueKey = (repo: string, issue: number) =>
  * recorded after their request completed or was cancelled; those up to a cancellation
  * without an issue make a request of their own, and conversation turns after the thread's last request belong to
  * no request. Only requests whose first record falls in `period` are reported; a request's records from before the
- * period still count toward it. The proposer's runs belong to no request; those in `period` are summed apart, in
- * the summary's `proposer`.
+ * period still count toward it. The proposer's and the investigator's runs belong to no request; those in `period`
+ * are summed apart, in the summary's `proposer` and `investigator`.
  *
  * @param rows Records made before `period.until` ({@link metricsQueries}).
  */
@@ -220,15 +232,19 @@ export function aggregateMetrics(
 ): { requests: RequestMetrics[]; summary: MetricsSummary } {
 	const requestUsage: RequestUsageRow[] = [];
 	const proposerUsage: UsageRow[] = [];
+	const investigatorUsage: UsageRow[] = [];
 	for (const usage of rows.usage) {
 		if (isRequestUsage(usage)) {
 			requestUsage.push(usage);
 		} else if (
-			usage.source === "proposer" &&
 			usage.recorded_at >= period.since &&
 			usage.recorded_at < period.until
 		) {
-			proposerUsage.push(usage);
+			if (usage.source === "proposer") {
+				proposerUsage.push(usage);
+			} else if (usage.source === "investigator") {
+				investigatorUsage.push(usage);
+			}
 		}
 	}
 	const parentOf = new Map<string, number>();
@@ -427,14 +443,17 @@ export function aggregateMetrics(
 					outsideInPeriod.map((entry) => entry.usage?.cost_usd ?? 0),
 				),
 			},
-			{
-				records: proposerUsage.length,
-				costUsd: sum(proposerUsage.map((usage) => usage.cost_usd ?? 0)),
-				unpricedRecords: proposerUsage.filter(
-					(usage) => usage.cost_usd === null,
-				).length,
-			},
+			outsideRuns(proposerUsage),
+			outsideRuns(investigatorUsage),
 		),
+	};
+}
+
+function outsideRuns(usage: readonly UsageRow[]): OutsideRuns {
+	return {
+		records: usage.length,
+		costUsd: sum(usage.map((row) => row.cost_usd ?? 0)),
+		unpricedRecords: usage.filter((row) => row.cost_usd === null).length,
 	};
 }
 
@@ -506,7 +525,8 @@ function summarizeRequest(
 function summarize(
 	requests: readonly RequestMetrics[],
 	outsideRequests: MetricsSummary["outsideRequests"],
-	proposer: MetricsSummary["proposer"],
+	proposer: OutsideRuns,
+	investigator: OutsideRuns,
 ): MetricsSummary {
 	const stat = (values: readonly number[]): Stat => ({
 		total: sum(values),
@@ -551,6 +571,7 @@ function summarize(
 		unpricedRecords: sum(requests.map((request) => request.unpricedRecords)),
 		outsideRequests,
 		proposer,
+		investigator,
 	};
 }
 
@@ -627,6 +648,7 @@ export function formatMetrics(
 		`- retry 率: ${percent(summary.retryRate)}（worker を retry した依頼の割合）`,
 		`- 依頼に紐づかない会話: ${summary.outsideRequests.threads} スレッド、${dollars(summary.outsideRequests.costUsd)}`,
 		`- 依頼に紐づかない改善提案（proposer）: ${summary.proposer.records} 件、${costCell(summary.proposer.costUsd, summary.proposer.unpricedRecords)}`,
+		`- 依頼に紐づかない repo への質問（investigator）: ${summary.investigator.records} 件、${costCell(summary.investigator.costUsd, summary.investigator.unpricedRecords)}`,
 	];
 	if (summary.unpricedRecords > 0) {
 		notes.push(

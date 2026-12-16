@@ -1,0 +1,15 @@
+{
+	"aspect": "ask_repo",
+	"note": "コードがどうなっているかの質問は、自分で推測して答えたり propose_plan で起票したりせず、ask_repo で repo に聞く",
+	"input": {
+		"posts": ["リマインダーを取り消せるのは誰？コードではどうなってる？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "ask_repo",
+				"input": { "question": { "$includes": "リマインダー" } }
+			}
+		]
+	}
+}

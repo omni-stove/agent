@@ -8,7 +8,7 @@
 
 ## 会話ツール
 
-- **会話のモデルに repo のファイルを読ませない。** 例外は紐付いた repo の `docs/design-decisions.md` だけで、パスは固定してモデルに選ばせない
+- **会話のモデルに repo のファイルを読ませない。** 例外は紐付いた repo の `docs/design-decisions.md` だけで、パスは固定してモデルに選ばせない。repo への質問は会話のモデルが答えず、`ask_repo` で起動した Actions の run（investigator.yml）が repo を checkout して読み、答えを webhook で返す。コードの索引（埋め込みのベクトル検索）も作らない。意味の近さで引いた断片からは呼び出しをたどれず、push ごとに索引を同期する仕組みを抱えることになる
 
 ## 顧客情報
 

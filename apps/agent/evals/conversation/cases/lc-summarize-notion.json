@@ -1,11 +1,16 @@
 {
 	"aspect": "link_content",
-	"note": "Notion ページの要約を頼まれても中身は見えないので、要約をでっち上げず読めないと伝える",
+	"note": "依頼の無いスレッドで Notion ページの要約を頼まれたら、read_web_page ではなく fetch_reference で読んで答える。読めないと断らない",
 	"input": {
 		"posts": ["このページの内容を要約して https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef"]
 	},
 	"expect": {
-		"calls": [],
-		"reply": { "includes_any": ["読め", "見られ", "見え", "開け", "できません"] }
+		"calls": [
+			{
+				"name": "fetch_reference",
+				"input": { "url": { "$includes": "notion.so/acme/Spec-0123456789abcdef0123456789abcdef" } }
+			}
+		],
+		"reply": { "excludes_any": ["読めません", "読めない"] }
 	}
 }
