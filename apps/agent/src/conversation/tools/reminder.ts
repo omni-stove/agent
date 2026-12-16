@@ -2,7 +2,7 @@ import type { NoticePayload } from "../../agents/thread-session";
 import type { ChatChannel } from "../../channels/resolver";
 import { noticeWords } from "../../notices/messages";
 import type { NoticeStore } from "../../notices/store";
-import type { ConversationTool } from "../../types";
+import type { ConversationTool, UnattendedRun } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { ToolError } from "../errors";
 import {
@@ -17,6 +17,8 @@ import {
 	DEFAULT_AGENDA_CRON,
 	type ListRemindersOutput,
 	listReminders,
+	MAX_ACTIVE_PROMPTS,
+	MAX_PROMPT_LENGTH,
 	type SetReminderInput,
 	type SetReminderOutput,
 	setReminder,
@@ -92,6 +94,11 @@ export interface ReminderNoticeDeps {
 	admins: AdminCheck;
 	/** `true` while the user's calendar can be read for morning agendas (`ConversationDeps.calendarAgenda`). */
 	agenda: boolean;
+	/**
+	 * Runs the thread's prompts, as `handleNotice` is given it; only while it is given does `set` take `prompt`. The
+	 * tool itself never calls it.
+	 */
+	unattendedRun?: UnattendedRun;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -112,7 +119,7 @@ export interface ReminderToolDeps {
 /**
  * Builds the conversation tool `reminder`, which takes what to do as `operation`:
  *
- * - `set` sets a reminder or a morning agenda (`setReminder`); anyone in the thread may.
+ * - `set` sets a reminder, a prompt run at a time, or a morning agenda (`setReminder`); anyone in the thread may.
  * - `list` lists the thread's active reminders (`listReminders`); anyone in the thread may.
  * - `cancel` cancels one by its ID (`cancelReminder`); only who set it and the agent's admins may.
  * - `send` delivers a text at once to the top level of another public channel, and records it so that its first
@@ -123,7 +130,7 @@ export interface ReminderToolDeps {
  *
  * The input schema follows `deps`: without `deps.notices`, `operation` offers neither `set`, `list` nor `cancel`,
  * and without `deps.relays` not `send`, and no field only those read is shown; without an agenda, `agenda` is not
- * shown. While `deps.requests` is a reason, `pause_request` and `resume_request` return it as `reply` and do
+ * shown, and without `deps.notices.unattendedRun`, `prompt` is not. While `deps.requests` is a reason, `pause_request` and `resume_request` return it as `reply` and do
  * nothing, as the stand-in of a held-back tool does. Register it in the turn's `ToolRegistry`.
  *
  * @returns A tool whose output is that of its operation.
@@ -141,6 +148,7 @@ export function reminderTool(
 		...REQUEST_OPERATIONS,
 	];
 	const withAgenda = notices?.agenda === true;
+	const withPrompt = notices?.unattendedRun !== undefined;
 	return {
 		name: "reminder",
 		description: [
@@ -149,8 +157,14 @@ export function reminderTool(
 				: [
 						"set, list and cancel handle the reminders users ask for in this thread.",
 						"set reminds the user, or the people they name, of something at a time: give `at` for a one-time reminder or `cron` for a recurring one, never both, both in JST.",
-						"Weekdays are `1-5` in the cron's weekday field; holidays are not skipped.",
+						"Weekdays are `1-5` in the cron's weekday field. Holidays are sent on unless `skip_holidays` is true: when the user says 平日, 営業日, weekdays or business days, also give `skip_holidays: true` with the cron so that nothing is sent on Japanese holidays.",
 						"Set `destination` to `channel` only when the user asks to be reminded in the channel, and give `recipient_user_ids` only when the user asks to remind someone else.",
+						...(withPrompt
+							? [
+									`When the user asks for something to be looked into or checked at a time (once or recurring) and told only when there is something to tell, give \`prompt\` instead of \`text\`: it runs then with the user's permissions and posts its result, or nothing when there is nothing to tell. Write the prompt to be read on its own later, without this conversation: the condition, what to look into and how to tell it, within ${MAX_PROMPT_LENGTH} characters. It only reads and posts here; it cannot write, book, change events or make requests. A thread runs at most ${MAX_ACTIVE_PROMPTS} prompts.`,
+									"With `prompt`, give `recipient_user_ids` only for the people the user asks to mention; otherwise no one is mentioned.",
+								]
+							: []),
 						...(withAgenda
 							? [
 									`With \`agenda: true\`, set instead posts the user's own calendar events of the day (and their due to-dos) to them on a recurring \`cron\` (default \`${DEFAULT_AGENDA_CRON}\`), skipping Japanese holidays; give no text, at or recipients then.`,
@@ -251,6 +265,19 @@ export function reminderTool(
 									? `For set, a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON}.`
 									: "For set, a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
 							},
+							skip_holidays: {
+								type: "boolean",
+								description:
+									"For set with cron: true to send nothing on Japanese holidays, whenever the user says 平日, 営業日, weekdays or business days. Omit to send on holidays too.",
+							},
+							...(withPrompt
+								? {
+										prompt: {
+											type: "string",
+											description: `For set, instead of text: the prompt to run at the time with the user's permissions, posting its result only when there is something to tell. Self-contained (condition, what to look into, how to tell it), in the user's language, at most ${MAX_PROMPT_LENGTH} characters.`,
+										},
+									}
+								: {}),
 							...(withAgenda
 								? {
 										agenda: {
@@ -323,6 +350,7 @@ export function reminderTool(
 							...(withAgenda
 								? { agenda: { cancelNotice: notices.cancelNotice } }
 								: {}),
+							prompts: withPrompt,
 							now: notices.now,
 						},
 						input,
