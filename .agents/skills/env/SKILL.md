@@ -11,8 +11,8 @@ Walk the user through only the services whose keys are unset. `<origin>` is the 
 Slack app
 
 - Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
-- Bot events: `app_mention`, `message.channels`, and `message.groups` for private channels.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
+- Bot events: `app_mention`, `message.channels`, `message.groups` for private channels, and `reaction_added`, by which 🤖 (`robot_face`) on a post in a public channel asks the agent about it.
+- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:read`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
 - Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.
 - The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.
 
