@@ -77,7 +77,12 @@ import {
 	type DecisionOutcome,
 } from "../decisions/desk";
 import { DecisionStore } from "../decisions/store";
-import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
+import type {
+	GoogleDocAppender,
+	GoogleFileWriter,
+	NotionPageAppender,
+	NotionPageWriter,
+} from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { FreeeSessionError, freeeCredentialsFor } from "../freee/credentials";
 import { freeeWords } from "../freee/messages";
@@ -171,6 +176,11 @@ import {
 	type SlackThreadReader,
 } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
+import {
+	type RelayChannelCheck,
+	relayChannelCheckFor,
+} from "../relays/channels";
+import { type RelayStore, relayStoreFor } from "../relays/store";
 import {
 	type ReleaseDemoStore,
 	releaseDemoStoreFor,
@@ -365,13 +375,30 @@ export interface ThreadSessionDeps {
 	 * `googleGmailDraftsFor(env)`.
 	 */
 	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
-	/** Creates Notion pages; defaults to the integration's `NOTION_TOKEN` ({@link NotionApiPageWriter}). */
-	notionWriter?: NotionPageWriter;
 	/**
-	 * Creates Google Docs, Sheets and Slides files, and the minutes documents of meetings; defaults to the
-	 * requester's linked Google account (`googleFileWriterFor`, over `googleAccessTokensFor(env)`).
+	 * Creates Notion pages and adds to existing ones; defaults to the integration's `NOTION_TOKEN`
+	 * ({@link NotionApiPageWriter}).
 	 */
-	googleWriter?: GoogleFileWriter;
+	notionWriter?: NotionPageWriter & NotionPageAppender;
+	/**
+	 * Creates Google Docs, Sheets and Slides files, adds to existing Docs files, and creates the minutes documents of
+	 * meetings; defaults to the requester's linked Google account (`googleFileWriterFor`, over
+	 * `googleAccessTokensFor(env)`).
+	 */
+	googleWriter?: GoogleFileWriter & GoogleDocAppender;
+	/**
+	 * Posts Markdown at the top level of another channel in the agent's name, through the ingress Agent
+	 * (`IngressAgent.postToChannel`), and returns the thread ID of the replies to it; `reminder`'s `send` delivers
+	 * through it. Without it `send` is not offered.
+	 */
+	postToChannel?: (channel: ChatChannel, markdown: string) => Promise<string>;
+	/**
+	 * Tells whether a channel `send` names is a public one of the workspace or server; defaults to the platforms'
+	 * APIs with the Worker's secrets (`relayChannelCheckFor`).
+	 */
+	relayChannels?: RelayChannelCheck;
+	/** Where `send` records what it delivered; defaults to D1's `relays` (`relayStoreFor`). */
+	relays?: Pick<RelayStore, "record">;
 	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
 	freeeSessions?: FreeeSessions;
 	/** Calls freee's API; defaults to the real one. */
@@ -686,6 +713,17 @@ export class ThreadSession {
 				scheduleNotice: this.#deps.scheduleNotice,
 				cancelNotice: this.#deps.cancelNotice,
 			},
+			...(this.#deps.postToChannel === undefined
+				? {}
+				: {
+						relays: {
+							check:
+								this.#deps.relayChannels ??
+								relayChannelCheckFor(this.#deps.env),
+							post: this.#deps.postToChannel,
+							store: this.#deps.relays ?? relayStoreFor(this.#deps.env),
+						},
+					}),
 			calendarAgenda: this.#calendarAgendaOf(),
 			calendarChanges: this.#calendarChangeDeskOf(),
 			tasks: this.#tasksOf(),
@@ -1557,7 +1595,7 @@ export class ThreadSession {
 	}
 
 	/** Returns the writer of the requester's Google Docs, Sheets and Slides files (`ThreadSessionDeps.googleWriter`). */
-	#googleWriterOf(): GoogleFileWriter {
+	#googleWriterOf(): GoogleFileWriter & GoogleDocAppender {
 		return (
 			this.#deps.googleWriter ??
 			googleFileWriterFor(this.#deps.env, { locale: this.#locale })

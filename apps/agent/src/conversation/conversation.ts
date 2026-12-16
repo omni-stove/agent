@@ -10,7 +10,12 @@ import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
 import type { MessageSearcher } from "../chat-search/types";
 import type { AnswerDecision } from "../decisions/answer-decision-tool";
-import type { GoogleFileWriter, NotionPageWriter } from "../documents/types";
+import type {
+	GoogleDocAppender,
+	GoogleFileWriter,
+	NotionPageAppender,
+	NotionPageWriter,
+} from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
 import type { GoogleGmailDrafts } from "../google/gmail-drafts";
@@ -106,20 +111,20 @@ import {
 	type ThreadFileDownloader,
 } from "./tools/create-freee-expense";
 import {
-	createGoogleDocTool,
 	createGoogleSheetTool,
 	createGoogleSlidesTool,
 } from "./tools/create-google-file";
-import { createNotionPageTool } from "./tools/create-notion-page";
 import { fetchReferenceTool } from "./tools/fetch-reference";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
 import { gmailTool } from "./tools/gmail-reply";
+import { googleDocTool } from "./tools/google-doc";
 import { handOverRequestTool } from "./tools/hand-over-request";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
+import { notionPageTool } from "./tools/notion-page";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
@@ -138,6 +143,7 @@ import {
 	type RestaurantSearch,
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
+import type { SendRelayDeps } from "./tools/send-relay";
 import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
 import { type HelpChannel, showHelpTool } from "./tools/show-help";
 import { taskTool } from "./tools/tasks";
@@ -180,8 +186,8 @@ export type ConversationToolName =
 	| "connect_google"
 	| "connect_freee"
 	| "create_freee_expense"
-	| "create_notion_page"
-	| "create_google_doc"
+	| "notion_page"
+	| "google_doc"
 	| "create_google_sheet"
 	| "create_google_slides"
 	| "booking"
@@ -570,6 +576,11 @@ export interface ConversationDeps {
 	 */
 	notices?: ConversationNotices;
 	/**
+	 * What `reminder`'s `send` delivers to another public channel with. Without it, or with the `reminders` group
+	 * turned off, `send` is not offered.
+	 */
+	relays?: SendRelayDeps;
+	/**
 	 * Reads the requester's own Google Calendar for `calendar`'s `list` (`googleCalendarAgendaFor`). Without it `list`
 	 * is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
@@ -630,11 +641,14 @@ export interface ConversationDeps {
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
-	 * Creates documents from what the posts say: Notion pages with the integration's token
-	 * (`create_notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive
-	 * (`create_google_doc`, `create_google_sheet` and `create_google_slides`).
+	 * Creates documents from what the posts say, and adds to existing ones: Notion pages with the integration's token
+	 * (`notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive (`google_doc`,
+	 * `create_google_sheet` and `create_google_slides`).
 	 */
-	documents: { notion: NotionPageWriter; google: GoogleFileWriter };
+	documents: {
+		notion: NotionPageWriter & NotionPageAppender;
+		google: GoogleFileWriter & GoogleDocAppender;
+	};
 	/**
 	 * What `booking` reaches. Without it `booking` is not offered and the thread's bookings are not shown.
 	 */
@@ -672,8 +686,9 @@ export interface ConversationDeps {
 	/**
 	 * The tool groups turned off in the turn's channel (`disabledGroupsFor`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
-	 * `reminders` instead takes `set`, `list` and `cancel` away from `reminder`, as if {@link ConversationDeps.notices}
-	 * were not given (see `TOOL_GROUPS`). Unset turns nothing off.
+	 * `reminders` instead takes `set`, `list`, `cancel` and `send` away from `reminder`, as if
+	 * {@link ConversationDeps.notices} and {@link ConversationDeps.relays} were not given (see `TOOL_GROUPS`). Unset
+	 * turns nothing off.
 	 */
 	disabledTools?: ReadonlySet<ToolGroup>;
 	/** The model of the conversation; defaults to Haiku 5.5. */
@@ -697,13 +712,14 @@ export interface ConversationDeps {
  * Google, Figma or Sentry link to answer from it, list the channel's open pull requests, adopt, reject or list the repo's improvement proposals, make, list, publish,
  * remake or discard the repo's release demo videos, record an answer,
  * cancel or hand over a request, read its progress, list or remove its materials, pause its reminders, register or unregister a user, appoint or dismiss an admin, bind or unbind
- * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file,
+ * the channel, change or show who may use the agent and which tools are turned off, set or remove a repo's preview sign-in, link a Google or freee account, create a Notion page or a Google Docs, Sheets or Slides file, add to an existing Notion page or Google Docs file,
  * file a draft expense application on freee from a receipt, look up, prepare, complete with a confirmation
  * code or cancel a restaurant booking, look up restaurants on ホットペッパーグルメ, look up hotels with a vacancy on
  * 楽天トラベル, read a Slack thread a post links to, read the turn's own thread, search the posts of the Slack workspace or the Discord server,
  * search the web, read a public web page a post or a search result links to, draw an image, save, change, list or delete
  * the channel's image templates,
- * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, read
+ * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
+ * something to another public channel and tell the thread of its first reply, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
  * do.
@@ -719,14 +735,15 @@ export interface ConversationDeps {
  * planned (none, filed or cancelled) `fetch_reference` only reads a link for the model and is offered to every user, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
- * knows the Worker's origin, though not a GitHub link. The document tools (`create_notion_page` and
- * `create_google_*`) are offered to every user; what a call still lacks (a Notion parent shared with the integration, a linked Google account with
- * `drive.file`) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
+ * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page`, `google_doc` and
+ * `create_google_*`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
+ * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
  * reads, `reminder` in every turn (its `set`,
  * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
- * off, `cancel` refusing all but who set it and the admins; its `pause_request` and `resume_request` replying with
+ * off, `cancel` refusing all but who set it and the admins; its `send` only when {@link ConversationDeps.relays} is
+ * given and that group is not turned off; its `pause_request` and `resume_request` replying with
  * the reason a user without a GitHub link or a thread without a request to act on gets),
  * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
@@ -790,6 +807,7 @@ export class Conversation {
 		const disabled = deps.disabledTools ?? new Set<ToolGroup>();
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const noticeDeps = disabled.has("reminders") ? undefined : deps.notices;
+		const relayDeps = disabled.has("reminders") ? undefined : deps.relays;
 		const calendarDeps: CalendarToolDeps = {
 			agenda: deps.calendarAgenda,
 			changes: deps.calendarChanges,
@@ -1029,9 +1047,9 @@ export class Conversation {
 			offer(connectGoogleTool({ origin: turn.origin }));
 			offer(connectFreeeTool({ origin: turn.origin }));
 		}
-		offer(createNotionPageTool({ writer: deps.documents.notion }));
+		offer(notionPageTool({ writer: deps.documents.notion }));
 		const google = { writer: deps.documents.google };
-		offer(createGoogleDocTool(google));
+		offer(googleDocTool(google));
 		offer(createGoogleSheetTool(google));
 		offer(createGoogleSlidesTool(google));
 		if (bookingDeps !== undefined) {
@@ -1066,6 +1084,7 @@ export class Conversation {
 								now: deps.now,
 							},
 						}),
+				...(relayDeps === undefined ? {} : { relays: relayDeps }),
 				requests: !registered.ok
 					? registered.reason
 					: (requestBlocked ?? {
@@ -1140,10 +1159,10 @@ export class Conversation {
 				{
 					user,
 					channel: helpChannel,
-					// The help's line of `reminder` is about `set`, `list` and `cancel`; the requests' operations have a line
-					// of their own.
+					// The help's line of `reminder` is about `set`, `list`, `cancel` and `send`; the requests' operations have
+					// a line of their own.
 					hidden:
-						noticeDeps === undefined
+						noticeDeps === undefined && relayDeps === undefined
 							? new Set<ConversationToolName>([...hidden, "reminder"])
 							: hidden,
 					needsGitHub: REGISTERED_TOOLS,

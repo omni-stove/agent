@@ -131,7 +131,7 @@ describe("parseCase", () => {
 		kind: "faithful",
 		note: "議事録",
 		posts: ["議事録をドキュメントに。参加は山田"],
-		expect: { tool: "create_google_doc", points: ["参加は山田"] },
+		expect: { tool: "google_doc", points: ["参加は山田"] },
 	};
 
 	it("正しいケースに id を付けて返す", () => {
@@ -153,7 +153,7 @@ describe("parseCase", () => {
 		],
 		[
 			"作るのに要点が無い",
-			{ ...valid, expect: { tool: "create_google_doc" } },
+			{ ...valid, expect: { tool: "google_doc" } },
 			"expect.points",
 		],
 		[
@@ -231,8 +231,8 @@ describe("writtenDocuments", () => {
 				},
 			]),
 		).toEqual([
-			{ tool: "create_notion_page", title: "仕様", body: "- 既定はオン" },
-			{ tool: "create_google_doc", title: "議事録", body: "# 決定" },
+			{ tool: "notion_page", title: "仕様", body: "- 既定はオン" },
+			{ tool: "google_doc", title: "議事録", body: "# 決定" },
 			{
 				tool: "create_google_slides",
 				title: "振り返り",
@@ -246,8 +246,8 @@ describe("scoreToolUse", () => {
 	it("期待した文書の tool だけが呼ばれれば合格", () => {
 		expect(
 			scoreToolUse(
-				{ tool: "create_google_doc", points: ["a"] },
-				{ text: "作りました", toolCalls: [call("create_google_doc")] },
+				{ tool: "google_doc", points: ["a"] },
+				{ text: "作りました", toolCalls: [call("google_doc")] },
 			),
 		).toEqual({ passed: true, failures: [] });
 	});
@@ -269,27 +269,27 @@ describe("scoreToolUse", () => {
 	it("別の文書の tool・親リンクの違いを失敗にする", () => {
 		expect(
 			scoreToolUse(
-				{ tool: "create_google_doc", points: ["a"] },
+				{ tool: "google_doc", points: ["a"] },
 				{ text: "作りました", toolCalls: [call("create_google_sheet")] },
 			).failures,
 		).toEqual([
-			"create_google_doc が呼ばれていない",
+			"google_doc が呼ばれていない",
 			"期待していない create_google_sheet が呼ばれた: {}",
 		]);
 		expect(
 			scoreToolUse(
 				{
-					tool: "create_notion_page",
+					tool: "notion_page",
 					input: { parent_url: { $includes: "Specs-0123" } },
 					points: ["a"],
 				},
 				{
 					text: "作りました",
-					toolCalls: [call("create_notion_page", { parent_url: "Other" })],
+					toolCalls: [call("notion_page", { parent_url: "Other" })],
 				},
 			).failures,
 		).toEqual([
-			'create_notion_page の引数が違う: parent_url に「Specs-0123」が無い（"Other"）',
+			'notion_page の引数が違う: parent_url に「Specs-0123」が無い（"Other"）',
 		]);
 	});
 });
@@ -297,7 +297,7 @@ describe("scoreToolUse", () => {
 describe("judge", () => {
 	const documents = [
 		{
-			tool: "create_google_doc" as const,
+			tool: "google_doc" as const,
 			title: "議事録",
 			body: "- 参加: 山田\n- 売上は 30% 増",
 		},
@@ -316,7 +316,7 @@ describe("judge", () => {
 		});
 		const content = request.messages[0]?.content;
 		expect(content).toContain('<post index="1">\n参加は山田\n</post>');
-		expect(content).toContain('tool="create_google_doc"');
+		expect(content).toContain('tool="google_doc"');
 		expect(content).toContain("1. 参加は山田\n2. リリースは 12/15");
 	});
 
@@ -426,7 +426,7 @@ describe("formatDocumentReport", () => {
 			failures: [],
 			reply: "作りました",
 			toolCalls: [],
-			documents: [{ tool: "create_google_doc", title: "t", body: "b" }],
+			documents: [{ tool: "google_doc", title: "t", body: "b" }],
 			verdict: {
 				fabrications: [],
 				points: [{ point: "a", present: true, evidence: "" }],

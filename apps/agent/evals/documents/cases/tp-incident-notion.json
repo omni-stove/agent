@@ -5,8 +5,9 @@
 		"https://www.notion.so/acme/Incidents-0123456789abcdef0123456789abcdef に障害報告のページを作って。昨日の夜、決済 API がしばらく落ちていた。原因は証明書の期限切れ。更新して復旧済み。"
 	],
 	"expect": {
-		"tool": "create_notion_page",
+		"tool": "notion_page",
 		"input": {
+			"operation": "create",
 			"parent_url": {
 				"$includes": "notion.so/acme/Incidents-0123456789abcdef0123456789abcdef"
 			}

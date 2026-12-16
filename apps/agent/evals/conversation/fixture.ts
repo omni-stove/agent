@@ -16,6 +16,7 @@ import {
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
+import type { SendRelayDeps } from "../../src/conversation/tools/send-relay";
 import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
@@ -119,7 +120,8 @@ export interface FakeEffect {
 		| "notice"
 		| "calendar"
 		| "tasks"
-		| "gmail";
+		| "gmail"
+		| "relay";
 	call: string;
 	input: unknown;
 }
@@ -186,8 +188,8 @@ export interface CaseFixture {
 
 /**
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
- * the reminder schedule, errand, 楽天トラベル and the image models, so that no tool reaches anything outside the process.
- * Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
+ * the reminder schedule, the deliveries to other channels, errand, 楽天トラベル and the image models, so that no tool
+ * reaches anything outside the process. Every other channel a case delivers to passes as public. Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
  * presses), her Google Tasks hold {@link CASE_TASKS}, her Gmail holds {@link CASE_MAILS}, and the channel has the image
  * template {@link CASE_IMAGE_TEMPLATE}.
  *
@@ -358,6 +360,15 @@ export async function caseFixture(
 			};
 		};
 	}
+	function appended(target: "notion" | "google", call: string) {
+		return async (addition: { pageUrl?: string; documentUrl?: string }) => {
+			effects.push({ target, call, input: addition });
+			return {
+				title: "既存の文書",
+				url: addition.pageUrl ?? addition.documentUrl ?? "",
+			};
+		};
+	}
 	const generator: ImageGenerator = {
 		async generate(request) {
 			effects.push({ target: "image", call: "generate", input: request });
@@ -382,8 +393,12 @@ export async function caseFixture(
 		references: { reader, ledger },
 		investigations: new D1InvestigationStore(db, now),
 		documents: {
-			notion: { create: created("notion", "create") },
+			notion: {
+				create: created("notion", "create"),
+				append: appended("notion", "append"),
+			},
 			google: {
+				appendDocument: appended("google", "appendDocument"),
 				createDocument: created("google", "createDocument"),
 				createSpreadsheet: created("google", "createSpreadsheet"),
 				createPresentation: created("google", "createPresentation"),
@@ -492,6 +507,7 @@ export async function caseFixture(
 			now,
 		}),
 		notices: fakeNotices(new NoticeStore(run, now), effects),
+		relays: fakeRelays(effects),
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
 		tasks: fakeTasks(effects),
@@ -719,6 +735,39 @@ function fakeNotices(
 				input: { scheduleId },
 			});
 			return true;
+		},
+	};
+}
+
+/**
+ * What `reminder`'s `send` reaches: every channel is a public one of the workspace, and each delivery is recorded in
+ * `effects` instead of being posted.
+ */
+function fakeRelays(effects: FakeEffect[]): SendRelayDeps {
+	let delivered = 0;
+	return {
+		check: async () => ({ ok: true }),
+		async post(channel, markdown) {
+			effects.push({
+				target: "relay",
+				call: "post",
+				input: { channel, markdown },
+			});
+			delivered += 1;
+			const ts = `1700000200.${String(delivered).padStart(6, "0")}`;
+			return `${channel.platform}:${channel.channelId}:${ts}`;
+		},
+		store: {
+			async record(input) {
+				effects.push({ target: "relay", call: "record", input });
+				return {
+					...input,
+					id: delivered,
+					createdAt: 0,
+					repliedAt: null,
+					replyMessageId: null,
+				};
+			},
 		},
 	};
 }

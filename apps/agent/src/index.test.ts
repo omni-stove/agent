@@ -1650,14 +1650,15 @@ describe("スレッドから Notion と Google に作る", () => {
 			"Notion の integration に親のページかデータベースが共有されていません。親の「接続」に agent を追加してください";
 		const CREATED = `Notion にページを作りました: 議事録\n${NEW_NOTION_PAGE_URL}`;
 		const input = {
+			operation: "create",
 			parent_url: NOTION_URL,
 			title: "議事録",
 			markdown: minutes,
 		};
 		const t = setup([
-			toolUse("create_notion_page", input),
+			toolUse("notion_page", input),
 			text(NOT_SHARED),
-			toolUse("create_notion_page", input),
+			toolUse("notion_page", input),
 			text(CREATED),
 		]);
 
@@ -1737,11 +1738,11 @@ describe("スレッドから Notion と Google に作る", () => {
 		const NOT_LINKED =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
 		const CREATED = `Google ドキュメントを作りました（あなたのドライブにあり、example.com の人はリンクから閲覧できます）: 議事録\n${NEW_GOOGLE_DOC_URL}`;
-		const input = { title: "議事録", markdown: minutes };
+		const input = { operation: "create", title: "議事録", markdown: minutes };
 		const t = setup([
-			toolUse("create_google_doc", input),
+			toolUse("google_doc", input),
 			text(NOT_LINKED),
-			toolUse("create_google_doc", input),
+			toolUse("google_doc", input),
 			text(CREATED),
 		]);
 

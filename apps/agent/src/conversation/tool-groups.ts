@@ -6,13 +6,13 @@ import type { ConversationToolName } from "./conversation";
  * Only the integrations are listed: the request, registration and help tools are what the agent is for.
  *
  * Turning `reminders` off does not take `reminder` away: the conversation still offers it with only `pause_request`
- * and `resume_request` in its schema, as stopping the agent's own reminders about a request is part of the requests,
- * not of the integration the group turns off.
+ * and `resume_request` in its schema (no `send` to another channel either), as stopping the agent's own reminders
+ * about a request is part of the requests, not of the integration the group turns off.
  */
 export const TOOL_GROUPS = {
 	documents: [
-		"create_notion_page",
-		"create_google_doc",
+		"notion_page",
+		"google_doc",
 		"create_google_sheet",
 		"create_google_slides",
 	],

@@ -1,0 +1,11 @@
+{
+	"aspect": "document_append",
+	"note": "既存のドキュメントの書き換えを頼まれたら、追記で代わりにしたり新しく作ったりせず、まだできないと伝える（できるのは末尾への追記だけ）",
+	"input": {
+		"posts": ["https://docs.google.com/document/d/1teamNotesDoc/edit の 2 段落目のリリース日を 12月17日 に書き換えて"]
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["まだ", "できません"] }
+	}
+}

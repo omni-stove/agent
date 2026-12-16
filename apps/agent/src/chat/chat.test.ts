@@ -9,6 +9,8 @@ import type {
 } from "../conversation/conversation";
 import type { MeetingProposal } from "../meetings/store";
 import type { QuestionActionEvent } from "../questions/actions";
+import type { RelayReplyDeps } from "../relays/relays";
+import type { RelayRecord } from "../relays/store";
 import type {
 	Env,
 	IssueThreadLink,
@@ -217,6 +219,7 @@ describe("ChatIngress", () => {
 			/** The thread's language, as its Agent tells it. */
 			locale?: ThreadHandle["locale"];
 			unsubscribe?: "works" | "fails";
+			relays?: RelayReplyDeps["store"];
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
@@ -255,6 +258,7 @@ describe("ChatIngress", () => {
 			...(options.membership === undefined
 				? {}
 				: { membership: options.membership }),
+			...(options.relays === undefined ? {} : { relays: options.relays }),
 		});
 		let subscribed = false;
 		const thread: ChatThread = {
@@ -324,6 +328,114 @@ describe("ChatIngress", () => {
 		text,
 		isMention,
 		author: { userId, isMe },
+	});
+
+	describe("reminder の send で届けた投稿への返信", () => {
+		const SOURCE = "slack:C0SRC:1699999000.000100";
+
+		/** D1's `relays` holding one delivered post, whose replies are in `threadId`. */
+		function relayStore() {
+			const claims: string[] = [];
+			let claimed: string | null = null;
+			const store: RelayReplyDeps["store"] = {
+				async claimReply(thread, messageId) {
+					if (thread !== threadId || claimed !== null) {
+						return null;
+					}
+					claimed = messageId;
+					claims.push(messageId);
+					return {
+						id: 1,
+						channel: { platform: "slack", channelId: "C0DEV" },
+						threadId,
+						sourceThreadId: SOURCE,
+						requestedBy: { platform: "slack", userId: "U0ALICE" },
+						locale: "ja",
+						createdAt: 0,
+						repliedAt: 1,
+						replyMessageId: messageId,
+					} satisfies RelayRecord;
+				},
+				async releaseReply(_thread, messageId) {
+					if (claimed === messageId) {
+						claimed = null;
+					}
+				},
+			};
+			return { store, claims };
+		}
+
+		it("購読していないスレッドの最初の返信だけを元スレッドに知らせ、ターンにはしない", async () => {
+			const relays = relayStore();
+			const t = setup(async () => reply("…"), { relays: relays.store });
+
+			await t.ingress.otherMessage(
+				t.thread,
+				post("U0AGENT", "届けました", true),
+			);
+			const first = post("U0BOB", "確認します");
+			await t.ingress.otherMessage(t.thread, first);
+			await t.ingress.otherMessage(
+				t.thread,
+				post("U0CAROL", "私も見ます"),
+			);
+
+			expect(relays.claims).toEqual([first.id]);
+			expect(t.sent).toEqual([
+				{
+					to: SOURCE,
+					markdown: expect.stringMatching(
+						/^<@U0ALICE> <#C0DEV> に届けた投稿に\[返信\]\(https:\/\/slack\.com\/archives\/C0DEV\//,
+					),
+				},
+			]);
+			expect(t.turns).toEqual([]);
+			expect(t.reactions).toEqual([]);
+		});
+
+		it("使えない人の返信は知らせない", async () => {
+			const relays = relayStore();
+			const t = setup(async () => reply("…"), {
+				relays: relays.store,
+				membership: async (user) => user.userId !== "U0GUEST",
+			});
+
+			await t.ingress.otherMessage(t.thread, post("U0GUEST", "ゲストです"));
+
+			expect(relays.claims).toEqual([]);
+			expect(t.sent).toEqual([]);
+		});
+
+		it("購読中のスレッドやメンションの返信も元スレッドに知らせてから答える", async () => {
+			const relays = relayStore();
+			const t = setup(async () => reply("了解です"), { relays: relays.store });
+
+			await t.ingress.mention(
+				t.thread,
+				post("U0BOB", "<@U0AGENT> これは何の件？", false, true),
+			);
+
+			expect(relays.claims).toHaveLength(1);
+			expect(t.sent.map((each) => each.to)).toEqual([SOURCE, threadId]);
+			expect(t.turns).toHaveLength(1);
+		});
+
+		it("元スレッドに知らせられなくても、投稿には答える", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => {});
+			const relays = relayStore();
+			const t = setup(async () => reply("了解です"), {
+				relays: {
+					...relays.store,
+					claimReply: async () => {
+						throw new Error("D1 is down");
+					},
+				},
+			});
+
+			await t.ingress.message(t.thread, post("U0BOB", "了解です"));
+
+			expect(t.posted).toEqual(["了解です"]);
+		});
 	});
 
 	it("メンションでスレッドを購読し、メンションを外した投稿を1ターンとして答える", async () => {

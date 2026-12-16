@@ -118,7 +118,7 @@ describe("show_help", () => {
 		const without = (names: ConversationToolName[]) =>
 			helpText({ ...full, hidden: new Set(names) }, "ja");
 		const google: ConversationToolName[] = [
-			"create_google_doc",
+			"google_doc",
 			"create_google_sheet",
 			"create_google_slides",
 		];

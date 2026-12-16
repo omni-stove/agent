@@ -1,10 +1,10 @@
 import { dictionary } from "../../i18n/locale";
 
-/** The kind of Google file a `create_google_*` tool creates. */
+/** The kind of Google file `google_doc`'s `create` or a `create_google_*` tool creates. */
 export type GoogleFileKind = "document" | "spreadsheet" | "presentation";
 
 /**
- * The words of `create_notion_page`: the reasons it refuses the input (`ToolError`) and the `reply` it posts.
+ * The words of `notion_page`'s `create`: the reasons it refuses the input (`ToolError`) and the `reply` it posts.
  *
  * @example
  *   createNotionPageWords(locale).created(page.title, page.url);
@@ -78,8 +78,8 @@ export const googleDocWords = dictionary({
 });
 
 /**
- * The words of the `create_google_*` tools: the reasons they refuse the input (`ToolError`) and the `reply` they
- * post.
+ * The words of `google_doc`'s `create` and the `create_google_*` tools: the reasons they refuse the input
+ * (`ToolError`) and the `reply` they post.
  *
  * @example
  *   createGoogleFileWords(locale).created("document", file.sharedDomain, file.title, file.url);

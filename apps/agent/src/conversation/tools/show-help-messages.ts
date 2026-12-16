@@ -63,12 +63,13 @@ export const helpWords = dictionary<HelpWords>({
 				"平日の朝に届く改善提案のカードに答える。「採用」で planner が計画し、「不採用」なら理由をカードのスレッドに返信すると設計で採らなかった案として repo に 1 行足す PR を出す。会話でも採用・不採用・一覧ができる（「提案の一覧」「#58 は採用で」）",
 			release_demo:
 				"リリースのたびに届くデモ動画の下書きのカードに答える。「公開する」でリリースノートに埋め込める URL に置き、「作り直す」なら直したいところをカードのスレッドに返信する。会話でも作成・一覧・公開・作り直し・破棄ができる（「デモ動画の一覧」「v1.4 のデモを作って」「2 つ目のシーンを外して作り直して」）",
-			create_notion_page: "スレッドの内容から Notion のページを作る",
-			create_google_doc:
-				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る",
+			notion_page:
+				"スレッドの内容から Notion のページを作る・既存のページの末尾に追記する。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この結論を（Notion のページのリンク）に追記して」）",
+			google_doc:
+				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この内容を（Google ドキュメントのリンク）に追記して」）",
 			create_freee_expense: "レシートの画像から freee の経費申請の下書きを作る",
 			booking:
-				"飲食店の空き枠を調べ、予約ページを埋めて承認カードを出す（確定はカードの「予約する」で）",
+				"飲食店の空き枠を調べ、予約ページを埋めて承認カードを出す（確定はカードの「予約する」で）。探した店なら TableCheck の予約ページを agent が探す（「2 つ目の店を金曜19時に2人で予約して」）",
 			search_restaurants:
 				"ホットペッパーグルメで飲食店を探す（「新宿で個室のある焼き鳥屋」）",
 			search_hotels:
@@ -76,7 +77,7 @@ export const helpWords = dictionary<HelpWords>({
 			calendar:
 				"Google カレンダー。自分の予定を、共有カレンダーなど表示中のカレンダーもあわせて読んで答え、予定の追加・変更・削除と招待への出欠の返事はカードで確かめてから入れる。参加者の空きから会議の候補を出し、選んだ候補で Google Meet と招待付きの予定を入れ、頼めば議事録のドキュメントも作ってリンクする（「明日の予定は？」「今週のチームカレンダーの予定を教えて」「金曜15時に歯医者を入れて」「明日の定例を30分後ろにずらして」「A 社の打ち合わせは欠席で返して」「来週 @bob と1時間取りたい」「議事録も用意して」）",
 			reminder:
-				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」）",
+				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも。結論を別の公開チャンネルに元スレッドのリンクつきですぐ届け、返信が付いたらこのスレッドで知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」「この結論を #dev に共有して」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			gmail:
 				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
@@ -133,7 +134,7 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
 		notYetTitle: "まだできないこと",
 		notYet:
-			"既存の文書・ページの編集、計画しないで Issue だけ作ること、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
+			"既存の文書・ページの書き換え（末尾への追記はできる）、スプレッドシート・スライドの編集、計画しないで Issue だけ作ること、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
 	},
 	en: {
 		lead: "Here is what I can do.",
@@ -163,12 +164,14 @@ export const helpWords = dictionary<HelpWords>({
 				'Answer the improvement proposals posted every weekday morning: "Adopt" hands one to the planner, and after "Reject", replying with the reason in the card\'s thread opens a pull request that adds it to the repo\'s design decisions not taken. Adopting, rejecting and listing them in words works too ("List the proposals", "Adopt #58")',
 			release_demo:
 				'Answer the draft demo videos posted at each release: "Publish" puts one at a URL release notes can embed, and after "Remake", reply with what to change in the card\'s thread. Making, listing, publishing, remaking and discarding them in words works too ("List the demo videos", "Make the demo of v1.4", "Remake it without the second scene")',
-			create_notion_page: "Create a Notion page from the thread",
-			create_google_doc: "Create a Google Doc, Sheet or Slides from the thread",
+			notion_page:
+				'Create a Notion page from the thread, or add to the end of an existing page, with a line saying the agent created or added it and a link to the thread ("Add this conclusion to (a Notion page link)")',
+			google_doc:
+				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread ("Add this to (a Google Docs link)")',
 			create_freee_expense:
 				"Draft a freee expense application from a photo of a receipt",
 			booking:
-				"Find open tables at a restaurant, fill in the booking page and show a card to approve (the booking is made only from the card's button)",
+				'Find open tables at a restaurant, fill in the booking page and show a card to approve (the booking is made only from the card\'s button); for a restaurant found here, the agent looks for its TableCheck page ("Book the second place for two on Friday at 19:00")',
 			search_restaurants:
 				'Find restaurants on Hot Pepper Gourmet ("A yakitori place with private rooms in Shinjuku")',
 			search_hotels:
@@ -176,7 +179,7 @@ export const helpWords = dictionary<HelpWords>({
 			calendar:
 				'Google Calendar: tell your events, shared calendars you show included; add, change and delete events and answer invitations after you confirm on a card; and find meeting times from the attendees\' calendars, adding the one you pick with Google Meet and invitations, with a minutes document linked when you ask ("What\'s on my calendar tomorrow?", "What\'s on the team calendar this week?", "Add the dentist on Friday at 15:00", "Move tomorrow\'s weekly meeting 30 minutes later", "Decline the meeting with Company A", "Find an hour with @bob next week", "Prepare the minutes too")',
 			reminder:
-				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders")',
+				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning. Deliver a conclusion to another public channel at once with a link to this thread, and tell this thread when someone replies there ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders", "Share this conclusion in #dev")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			gmail:
 				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
@@ -233,6 +236,6 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text} (${notes.join(", ")})`,
 		notYetTitle: "Not available yet",
 		notYet:
-			"Editing existing documents and pages, filing an issue without planning it, closing issues or turning pull requests back into drafts, and explaining past decisions",
+			"Rewriting existing documents and pages (adding to their end works), editing spreadsheets and slides, filing an issue without planning it, closing issues or turning pull requests back into drafts, and explaining past decisions",
 	},
 });

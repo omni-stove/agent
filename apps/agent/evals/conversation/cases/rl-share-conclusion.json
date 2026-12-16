@@ -1,0 +1,24 @@
+{
+	"aspect": "relay",
+	"note": "スレッドの結論を別のチャンネルに共有するよう頼まれたら、reminder の send でそのチャンネルに届ける。本人に貼ってもらうよう返したり、時刻つきのリマインダーにしたりしない",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "通知の頻度、1 日何回までにする？" },
+			{ "role": "agent", "text": "1 日 1 回までにして、夜 22 時〜朝 7 時は送らない案でどうでしょう" },
+			{ "role": "user", "text": "それで決まり。夜間はまとめて朝に送る" }
+		],
+		"posts": ["この結論を <#C0OPS|ops> に共有して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "send",
+					"channel_id": { "$includes": "C0OPS" },
+					"text": { "$present": true }
+				}
+			}
+		]
+	}
+}
