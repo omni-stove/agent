@@ -68,10 +68,13 @@ interface SlackPage {
  * `AccessSettings.slackAllowGuests` is set) only when they are its member, as a guest cannot open the public
  * channels they were not invited to. Direct messages are refused, because the bot cannot tell who else may read
  * them. The snapshot is Slack's own JSON (`application/json`: the channel's ID and name and
- * `conversations.replies`' messages), not a rendering of it, so nothing the planner might need is dropped.
+ * `conversations.replies`' messages), not a rendering of it, so nothing the planner might need is dropped;
+ * a thread is cut at {@link MAX_MESSAGES} messages.
  *
  * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) and
  * `users:read` (`users.info`) on top of `channels:history` and `groups:history`.
+ *
+ * @feature fetch_reference, read_slack_thread
  */
 export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly #botToken: string;

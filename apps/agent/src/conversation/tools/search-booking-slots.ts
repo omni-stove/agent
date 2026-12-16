@@ -96,6 +96,7 @@ export interface SearchBookingSlotsDeps {
  * @returns The free slots, or the booking page's link when errand handed the search over.
  * @throws {ToolError} When a field is missing or unreadable (the model can fix it), or (final) the site is not
  *   one errand can search, errand cannot be reached or it failed.
+ * @feature booking
  */
 export async function searchBookingSlots(
 	deps: SearchBookingSlotsDeps,

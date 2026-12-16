@@ -65,6 +65,7 @@ export const RETRY_HEADING = "## やり直しの指示";
  *
  * @returns The issue and the label to use, or the reason it is refused in `input.locale`.
  * @throws The `GitHubError` of reading the issues, as is.
+ * @feature change_request
  */
 export async function checkRetry(
 	deps: Pick<RetryDeps, "store" | "github" | "runs">,
@@ -141,6 +142,7 @@ export async function checkRetry(
  * @param input `instruction` is what the user wants done differently, or `null` to only run it again; `login`
  *   the GitHub login of who asked; `threadId` the thread the event is recorded under.
  * @throws {ToolError} When it is refused, or GitHub fails part-way (naming what was done).
+ * @feature change_request
  */
 export async function retry(
 	deps: RetryDeps,

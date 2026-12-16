@@ -89,6 +89,7 @@ export async function checkAdmin(
  * @param locale The language of the reason.
  * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
  *   registering someone else without being a registered admin, or the login or user ID is not valid.
+ * @feature user_registration
  */
 export async function registerUser(
 	deps: { users: UserRegistry; admins: AdminCheck },
@@ -132,6 +133,7 @@ export const NOT_FOUND_REASON = userWords(DEFAULT_LOCALE).notFound;
  * @param locale The language of the reason.
  * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
  *   meanwhile) or not an admin, is the user, the user ID is not valid, or the user is not registered.
+ * @feature user_registration
  */
 export async function unregisterUser(
 	deps: { users: UserRegistry; admins: AdminCheck },
@@ -180,6 +182,7 @@ export async function unregisterUser(
  * @param locale The language of the reason.
  * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid,
  *   or the user is an admin already.
+ * @feature admin
  */
 export async function grantAdmin(
 	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },
@@ -210,6 +213,7 @@ export async function grantAdmin(
  * @param locale The language of the reason.
  * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid, or
  *   the user was not appointed.
+ * @feature admin
  */
 export async function revokeAdmin(
 	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },

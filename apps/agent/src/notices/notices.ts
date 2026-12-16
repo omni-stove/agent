@@ -104,6 +104,7 @@ export async function rescheduleLapsedNotices(deps: {
  * @returns A handler that throws when a retry, a postponement or the next send cannot be scheduled, so that the
  *   schedule retries it; a reminder whose schedule is lost that way is scheduled again by
  *   {@link rescheduleLapsedNotices}.
+ * @feature reminder
  */
 export function handleNotice(deps: {
 	store: NoticeStore;

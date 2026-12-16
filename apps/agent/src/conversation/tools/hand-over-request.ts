@@ -44,6 +44,8 @@ export interface HandOverRequestOutput {
  * The change is told on the parent issue first, and the requester is changed only once that comment is posted,
  * so that a GitHub failure leaves the request as it was and can be retried. From then on the reminders and the
  * handover card mention the new requester, as they read the requester when they are posted.
+ *
+ * @feature hand_over_request
  */
 export function handOverRequestTool(deps: {
 	store: ThreadStore;

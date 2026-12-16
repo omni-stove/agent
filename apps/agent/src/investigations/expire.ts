@@ -25,6 +25,7 @@ export interface InvestigationTimeOutReport {
  *
  * @param deps `now` is Unix epoch milliseconds, defaulting to `Date.now`.
  * @throws If D1 fails.
+ * @feature ask_repo
  */
 export async function timeOutInvestigations(deps: {
 	store: Pick<InvestigationStore, "timeOut">;

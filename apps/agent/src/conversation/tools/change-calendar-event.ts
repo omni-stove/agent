@@ -82,6 +82,7 @@ export interface ChangeCalendarEventDeps {
  *
  * @returns The output carrying the card in `posts`, which the conversation posts and keeps from the model.
  * @throws {ToolError} When the input cannot be read for its operation, or the desk refused it (`proposeChange`).
+ * @feature calendar
  */
 export async function changeCalendarEvent(
 	deps: ChangeCalendarEventDeps,

@@ -68,6 +68,7 @@ export interface WebSearchDeps {
  * @returns A tool whose output is the search model's answer and the pages it cited; the conversation lets
  *   `read_web_page` read the cited pages, not the URLs written in the answer.
  * @throws ToolError (from `run`) when the search model refuses or the API call fails.
+ * @feature web_search
  */
 export function webSearchTool(
 	deps: WebSearchDeps,

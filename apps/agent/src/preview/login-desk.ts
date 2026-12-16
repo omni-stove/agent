@@ -33,6 +33,7 @@ export interface PreviewLoginDeps {
  * @returns The draft, or a reason: the actor is not a registered admin, `PREVIEW_LOGIN_KEY` is unset, the repo
  *   cannot be told or read, the path is not on the preview, the selectors are not one to
  *   {@link MAX_LOGIN_FIELDS} distinct non-empty ones, `submit` is empty, or `host` is not a host.
+ * @feature preview_login
  */
 export async function prepareLogin(
 	deps: PreviewLoginDeps,
@@ -115,6 +116,7 @@ export async function openLogin(
  *
  * @param input `values` are those of the draft's selectors, in their order.
  * @returns The repo, or a reason: the actor is not a registered admin, the draft is gone, or a value is missing.
+ * @feature preview_login
  */
 export async function submitLogin(
 	deps: PreviewLoginDeps,

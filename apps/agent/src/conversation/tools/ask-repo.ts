@@ -64,8 +64,9 @@ export interface AskRepoToolDeps {
  * an agent on the repo, so a caller without a GitHub link is refused. Register it in the turn's `ToolRegistry` for a
  * channel bound to a repo.
  *
- * @throws {ToolError} From `run`, when the question is empty or too long (the model can fix it), or the caller is not
- *   registered, the repo has no investigator.yml (with how to add it), or GitHub refused the dispatch (final).
+ * @throws {ToolError} From `run`, when the question is empty or longer than {@link MAX_QUESTION_LENGTH} characters (the
+ *   model can fix it), or the caller is not registered, the repo has no investigator.yml (with how to add it), or GitHub refused the dispatch (final).
+ * @feature ask_repo
  */
 export function askRepoTool(
 	deps: AskRepoToolDeps,

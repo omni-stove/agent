@@ -57,6 +57,7 @@ export interface ReleaseDemoAnswerInput {
  * @param locale The language of the reasons.
  * @throws If D1 fails, or the dispatch fails for a reason other than GitHub refusing it (the draft is `drafted`
  *   again then too).
+ * @feature release_demo
  */
 export function publishReleaseDemo(
 	deps: ReleaseDemoDeskDeps,
@@ -79,6 +80,7 @@ export function publishReleaseDemo(
  *
  * @param locale The language of the reasons.
  * @throws As {@link publishReleaseDemo}.
+ * @feature release_demo
  */
 export function discardReleaseDemo(
 	deps: ReleaseDemoDeskDeps,
@@ -117,6 +119,7 @@ export function askToRemakeReleaseDemo(
  *
  * @param locale The language of the reasons.
  * @throws As {@link publishReleaseDemo}.
+ * @feature release_demo
  */
 export function remakeReleaseDemo(
 	deps: ReleaseDemoDeskDeps,
@@ -143,6 +146,7 @@ export function remakeReleaseDemo(
  *
  * @returns `dispatched`, or the reason in `locale` it could not be (no caller workflow, or GitHub refused).
  * @throws If the dispatch fails for a reason other than GitHub refusing it.
+ * @feature release_demo
  */
 export async function createReleaseDemo(
 	github: Pick<GitHubOperations, "dispatchWorkflow">,

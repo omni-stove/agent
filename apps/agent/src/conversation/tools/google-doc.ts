@@ -45,6 +45,7 @@ export type GoogleDocOutput = CreateGoogleFileOutput;
  *   it).
  * @throws {DocumentWriteError} From `run`, when the writer cannot create or add to the file, including when the
  *   user has not granted editing documents, whose reason asks them to link Google again.
+ * @feature google_doc
  */
 export function googleDocTool(deps: {
 	writer: GoogleFileWriter & GoogleDocAppender;

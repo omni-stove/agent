@@ -24,6 +24,7 @@ export const WORKER_MODES: readonly IssueWorkerResult["mode"][] = [
  *
  * @param resumeLabel The label that starts issue-worker on the PR's issue.
  * @param locale The thread's language, which the reason and options are written and kept in.
+ * @feature answer_question
  */
 export function ciGateDecision(
 	resumeLabel: string,

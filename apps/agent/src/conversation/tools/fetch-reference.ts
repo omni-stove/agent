@@ -118,6 +118,7 @@ const INPUT_SCHEMA_URL_ONLY: ConversationTool["inputSchema"] = {
  * @example
  *   fetchReferenceTool({ reader, ledger, files, users, issue: parent });
  *   fetchReferenceTool({ reader, ledger, files, users, issue: null });
+ * @feature fetch_reference
  */
 export function fetchReferenceTool(
 	deps: FetchReferenceDeps & {

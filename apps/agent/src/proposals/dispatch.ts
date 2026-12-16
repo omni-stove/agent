@@ -36,6 +36,7 @@ export interface ProposerDispatchReport {
  * @param deps `channels` are the channel bindings, in the order they were bound; `settings` reads the tool groups
  *   turned off; `store` counts the unanswered proposals.
  * @returns What was done with each repo.
+ * @feature proposal
  */
 export async function dispatchProposers(deps: {
 	github: Pick<GitHubOperations, "dispatchWorkflow">;

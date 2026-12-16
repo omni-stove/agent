@@ -62,6 +62,7 @@ export interface RequestRemindersDeps {
  * @returns The line to post, and the state the reminders are left in.
  * @throws {ToolError} When `until` is unreadable or passed, or (final) the user is not registered or there is no
  *   request to act on.
+ * @feature reminder
  */
 export async function pauseRequestReminders(
 	deps: RequestRemindersDeps,
@@ -114,6 +115,7 @@ export async function pauseRequestReminders(
  * @returns The line to post, with the state `resumed`.
  * @throws {ToolError} When the issue number is unreadable, or (final) the user is not registered, there is no
  *   request to act on, or its reminders are not paused.
+ * @feature reminder
  */
 export async function resumeRequestReminders(
 	deps: RequestRemindersDeps,

@@ -90,6 +90,7 @@ export interface CalendarToolDeps {
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an operation not offered (the model can fix it), or as the operation refuses
  *   its input.
+ * @feature calendar
  */
 export function calendarTool(
 	deps: CalendarToolDeps,

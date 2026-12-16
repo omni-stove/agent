@@ -96,6 +96,7 @@ export const MAX_PREVIEW_SHOTS = 10;
  * @param deps `launch` starts a browser session (closed before returning); `bucket` is the `SNAPSHOTS` bucket;
  *   `login` finds a repo's sign-in (`PreviewLoginStore.find`); without it, previews are shot signed out.
  * @returns What became of each path. Never throws: every failure is reported per path.
+ * @feature preview_login
  */
 export async function shootPreview(
 	deps: {

@@ -77,6 +77,7 @@ export interface RelatedRequest {
  *   epoch milliseconds.
  * @returns The requests, each as {@link RelatedRequest}; empty when there are none.
  * @throws If D1 cannot be read.
+ * @feature propose_plan
  */
 export async function findRelatedRequests(
 	deps: {

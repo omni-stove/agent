@@ -1,73 +1,92 @@
 import { describe, expect, it } from "vitest";
-import { docsOf, featureDocs } from "./feature-docs";
+import { featureDocs, taggedBlocks } from "./feature-docs";
 
-describe("docsOf", () => {
-	it("JSDoc を宣言の行と並べ、上限などの定数をコメントと値つきで取り出す", () => {
-		const docs = docsOf(
-			[
-				"// An hour of talk fits.",
-				"const MAX_LENGTH = 60_000;",
-				"",
-				"/**",
-				" * Reads the thread.",
-				" *",
-				" * Cut at 100 posts.",
-				" */",
-				"export function read(): void {",
-				'\tconst inner = "x";',
-				"}",
-				"export const NAMES = [1];",
-			].join("\n"),
-		);
-		expect(docs).toBe(
-			"export function read(): void\nReads the thread.\n\nCut at 100 posts.\n\nMAX_LENGTH = 60_000\nAn hour of talk fits.",
-		);
+describe("taggedBlocks", () => {
+	it("@feature の付いた JSDoc だけを、コードを呼ぶ人向けのタグと記法を除いて取り出す", () => {
+		const source = [
+			"/** Wiring. */",
+			"export function wire(): void {}",
+			"",
+			"/**",
+			" * Reads the thread with {@link Reader}.",
+			" *",
+			" * - Cut at 100 posts.",
+			" *",
+			" * @param deps `reader` reads it.",
+			" *   Tests pass a fake.",
+			" * @returns The posts.",
+			" * @throws {ToolError} When it is gone.",
+			" * @feature task, reminder",
+			" */",
+			"export function read(): void {}",
+		].join("\n");
+		expect(taggedBlocks(source)).toEqual([
+			{
+				tools: ["task", "reminder"],
+				constant: null,
+				text: "Reads the thread with `Reader`.\n\n- Cut at 100 posts.\nResult: The posts.\nRefused or failed: When it is gone.",
+			},
+		]);
 	});
 });
 
 describe("featureDocs", () => {
-	const tool = (imports: string) =>
-		`${imports}\n/** The tool. */\nexport function tool() {\n\treturn {\n\t\tname: "task",\n\t};\n}\n`;
+	const tool = (text: string) =>
+		`/**\n * ${text}\n *\n * @feature task\n */\nexport function tool() {\n\treturn {\n\t\tname: "task",\n\t};\n}\n`;
+	const TASK = "conversation/tools/task.ts";
 
-	it("tool のファイル、そこから辿れる tools のファイル、その外の直接の import と、渡された部品を集める", () => {
+	it("どのファイルにある印付きの JSDoc も集め、tool を作るファイルのものを先に並べる", () => {
+		const docs = featureDocs(
+			new Map([
+				["bookings/job.ts", "/**\n * The job.\n *\n * @feature task\n */"],
+				[TASK, tool("The tool.")],
+				["google/http.ts", "/** HTTP. */\nexport const c = 1;"],
+			]),
+		);
+		expect(docs).toEqual({ task: ["The tool.", "The job."] });
+	});
+
+	it("名前の出た定数の値を、その値が使う定数とコメントも含めて添える", () => {
 		const docs = featureDocs(
 			new Map([
 				[
-					"conversation/tools/task.ts",
-					tool(
-						'import { a } from "./task-input";\nimport { t } from "../../types";',
-					),
+					TASK,
+					`// Kept short.\nconst MAX_MS = 2 * DAY_MS;\nconst DAY_MS = 86_400_000;\n${tool("At most {@link MAX_MS} and `MAX_PEOPLE`.")}`,
 				],
-				[
-					"conversation/tools/task-input.ts",
-					'import { b } from "../../google/tasks";\n/** Input. */\nexport const a = 1;',
-				],
-				[
-					"google/tasks.ts",
-					'import { c } from "./http";\n/** Tasks. */\nexport const b = 1;',
-				],
-				["google/http.ts", "/** HTTP. */\nexport const c = 1;"],
-				["google/extra.ts", "/** Extra. */\nexport const d = 1;"],
-				["types.ts", "/** Shared. */\nexport type t = 1;"],
+				["limits.ts", "/** Of one task. */\nexport const MAX_PEOPLE = 20;"],
+				["other.ts", "const DAY_MS = 1;"],
 			]),
-			{ task: ["google/extra.ts"] },
 		);
-		expect(docs.tools).toEqual({
-			task: [
-				"conversation/tools/task.ts",
-				"conversation/tools/task-input.ts",
-				"google/tasks.ts",
-				"google/extra.ts",
-			],
-		});
-		expect(docs.files["google/extra.ts"]).toContain("Extra.");
+		expect(docs.task).toEqual([
+			"At most `MAX_MS` and `MAX_PEOPLE`.\n\nMAX_MS = 2 * DAY_MS (Kept short.)\nDAY_MS = 86_400_000\nMAX_PEOPLE = 20 (Of one task.)",
+		]);
 	});
 
-	it("無くなったファイルや tool を指していれば止まる", () => {
-		const sources = new Map([["conversation/tools/task.ts", tool("")]]);
-		expect(() => featureDocs(sources, { task: ["gone.ts"] })).toThrow(
-			"gone.ts",
+	it("定数に印を付ければ、その値を添える", () => {
+		const docs = featureDocs(
+			new Map([
+				[TASK, tool("The tool.")],
+				[
+					"limits.ts",
+					"/**\n * How many.\n *\n * @feature task\n */\nexport const MAX = 3;",
+				],
+			]),
 		);
-		expect(() => featureDocs(sources, { gone: [] })).toThrow("gone");
+		expect(docs.task?.[1]).toBe("How many.\n\nMAX = 3 (How many.)");
+	});
+
+	it("無い tool の印や、どのファイルのものか決まらない定数があれば止まる", () => {
+		expect(() =>
+			featureDocs(new Map([["a.ts", "/**\n * A.\n *\n * @feature gone\n */"]])),
+		).toThrow("gone");
+		expect(() =>
+			featureDocs(
+				new Map([
+					[TASK, tool("At most {@link MAX}.")],
+					["a.ts", "const MAX = 1;"],
+					["b.ts", "const MAX = 2;"],
+				]),
+			),
+		).toThrow("a.ts, b.ts");
 	});
 });

@@ -35,8 +35,11 @@ interface FigmaImages {
  * The token is a read-only personal access token, so what its owner can open in Figma is what can be read:
  * whether the requester can open the file is not checked. A link without `node-id` (a whole file) is refused,
  * because a file renders as one image per frame and the planner needs the one being discussed.
+ * An image over {@link MAX_BYTES} is refused.
  *
  * Needs the token scope `file_content:read`.
+ *
+ * @feature fetch_reference
  */
 export class FigmaReferenceReader implements SourceReader {
 	readonly #token: string;

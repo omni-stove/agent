@@ -79,7 +79,9 @@ export function isEdit(references: readonly ImageReference[]): boolean {
  *
  * @param label What the image is called in the thread.
  * @param locale The thread's language, which the reason is in.
- * @throws {ImageReferenceError} When its model takes no references, not as many, or not for their roles.
+ * @throws {ImageReferenceError} When its model takes no references, not as many (never more than
+ *   {@link MAX_REFERENCES}), or not for their roles.
+ * @feature generate_image
  */
 export function checkReferences(
 	generator: ImageGenerator,

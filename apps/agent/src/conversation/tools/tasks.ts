@@ -87,12 +87,14 @@ export type TaskOutput = ListTasksOutput | TaskWriteOutput | DeleteTaskOutput;
  * Tasks with their notes and due dates (`operation` `list`), add one (`add`), change one's title, notes or due
  * date or mark it done or not done (`update`), or delete one (`delete`). `list` only reads, so its repeat in a
  * turn reads again; the others are made at once, without a card to confirm, as they touch no one else, and their
- * result is posted as the tool's `reply`.
+ * result is posted as the tool's `reply`. `list` gives at most {@link MAX_TASKS}; a title is at most
+ * {@link MAX_TITLE_LENGTH} characters and notes {@link MAX_NOTES_LENGTH}.
  *
  * @param deps `tasks` reaches the requester's Google Tasks (`googleTasksFor`).
  * @throws {ToolError} From `run`, when the operation is not one of the four, the input cannot be read for its
  *   operation, the list or the to-do is not found, the requester's link does not reach Google Tasks (final), or
  *   Google fails (final).
+ * @feature task
  */
 export function taskTool(deps: {
 	tasks: Pick<

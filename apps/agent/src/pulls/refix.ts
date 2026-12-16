@@ -44,6 +44,7 @@ export type RefixOutcome =
  * @param channel The channel the card is in, from the pressed message's thread.
  * @param locale The language of the reasons.
  * @throws If the user registry fails.
+ * @feature list_pull_requests
  */
 export async function refixPullRequest(
 	deps: {

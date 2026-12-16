@@ -63,12 +63,15 @@ const DEFAULT_RADIUS_M: SearchRadius = 1000;
 /**
  * Builds the conversation tool `search_restaurants`, with which a user looks up restaurants on
  * ホットペッパーグルメ by words and a place, with each shop's budget, hours and page. Nothing is booked.
+ * At most {@link SHOPS} shops are returned; around a point, they are within {@link DEFAULT_RADIUS_M} metres unless the
+ * radius is given.
  *
  * It takes no budget limit: グルメサーチ's `budget` takes at most two budget-band codes, which cannot express
  * "up to N yen". The budget is returned for the model to choose by.
  *
  * @param deps `gourmet` is `null` when the Hot Pepper API key is not set (`hotPepperGourmetFrom`), which every
  *   call reports.
+ * @feature search_restaurants
  */
 export function searchRestaurantsTool(deps: {
 	gourmet: RestaurantSearch | null;

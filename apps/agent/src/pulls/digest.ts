@@ -40,6 +40,7 @@ export interface DigestReport {
  *
  * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel.
  * @returns How many channels were posted to, skipped and failed.
+ * @feature list_pull_requests
  */
 export async function postOpenPullRequests(deps: {
 	github: Pick<GitHubOperations, "listOpenPullRequests">;
@@ -110,6 +111,7 @@ const SUMMARIZED_MERGED = 100;
  * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel;
  *   `messages` makes the summary.
  * @returns How many channels were posted to, skipped and failed.
+ * @feature list_pull_requests
  */
 export async function postMergedPullRequests(deps: {
 	github: Pick<GitHubOperations, "listMergedPullRequests">;

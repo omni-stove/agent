@@ -20,6 +20,7 @@ export interface ConnectFreeeOutput {
  * GitHub registration: only a user whose membership was checked reaches the conversation.
  *
  * @param deps `origin` is the Worker's public origin, where the OAuth routes (`freeeOAuth`) are mounted.
+ * @feature connect_freee
  */
 export function connectFreeeTool(deps: {
 	origin: string;

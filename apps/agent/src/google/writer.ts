@@ -123,6 +123,8 @@ interface CreatedPresentation {
  *
  * Needs the OAuth scopes `drive.file` (creating) and `documents` (adding) on the linked account, and the Drive,
  * Sheets, Slides and Docs APIs enabled on the Google Cloud project.
+ *
+ * @feature google_doc, create_google_sheet, create_google_slides
  */
 export class GoogleDriveFileWriter
 	implements GoogleFileWriter, GoogleDocAppender

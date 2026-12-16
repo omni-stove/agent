@@ -46,12 +46,13 @@ export type ReadableReference =
  *
  * Notion pages and databases become Markdown, Google Sheets become each sheet's cell values as tab-separated
  * lines under its title, and other text (Google Docs' and Sentry's Markdown, Slack's JSON, text files) is given
- * as it is. Text longer than `maxLength` is cut there. PDFs (Google Slides, PDF files on Drive) and images
+ * as it is. Text longer than `maxLength` ({@link MAX_READABLE_LENGTH} by default) is cut there. PDFs (Google Slides, PDF files on Drive) and images
  * (Figma frames, images on Drive) are returned as their bytes for a document or image block.
  *
  * @param locale The language of the reasons it throws.
  * @throws {ReferenceReadError} When the snapshot is of a kind the model cannot read (a Word or Excel file on
  *   Drive), or is an image larger than the Messages API takes.
+ * @feature fetch_reference
  */
 export function readableReference(
 	snapshot: ReferenceSnapshot,

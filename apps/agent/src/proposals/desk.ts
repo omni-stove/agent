@@ -39,6 +39,7 @@ export interface ProposalDeskDeps {
  * @param locale The language of the reasons.
  * @throws If D1 fails, or the label fails for a reason other than GitHub refusing it (the record is taken back
  *   then too).
+ * @feature proposal
  */
 export async function adoptProposal(
 	deps: ProposalDeskDeps,
@@ -82,6 +83,7 @@ export async function adoptProposal(
  *
  * @param locale The language of the reasons.
  * @throws If D1 fails.
+ * @feature proposal
  */
 export function rejectProposal(
 	deps: ProposalDeskDeps,

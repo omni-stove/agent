@@ -95,6 +95,7 @@ export interface FindMeetingSlotsDeps {
  * @throws {ToolError} When the title is empty or too long, the duration is not a whole number of minutes between
  *   {@link MIN_DURATION_MINUTES} and {@link MAX_DURATION_MINUTES}, an attendee cannot be read or there are more than
  *   {@link MAX_ATTENDEES}, or the period cannot be read, is reversed, past or longer than {@link MAX_RANGE_DAYS} days.
+ * @feature calendar
  */
 export async function findMeetingSlots(
 	deps: FindMeetingSlotsDeps,

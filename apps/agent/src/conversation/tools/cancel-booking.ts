@@ -48,6 +48,7 @@ export type CancelBookingOutput =
  * @returns The cancelled booking's card, or why a booked one is kept.
  * @throws {ToolError} When the user has more than one booking that can be cancelled (the model can fix it), or
  *   (final) when the booking is not in the thread, cannot be cancelled, or the user did not ask for it.
+ * @feature booking
  */
 export async function cancelBooking(
 	deps: Omit<BookingDeskDeps, "locale">,

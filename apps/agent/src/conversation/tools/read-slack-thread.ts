@@ -34,10 +34,13 @@ const MAX_TEXT_LENGTH = 3000;
 /**
  * Builds the conversation tool `read_slack_thread`, which reads the Slack thread a message permalink points into,
  * with the caller's permissions ({@link SlackThreadReader}), and gives its messages to the model, so it can answer
- * about a linked post (「これ対応済み？」「このスレッドを要約して」).
+ * about a linked post (「これ対応済み？」「このスレッドを要約して」). It gives at most
+ * {@link MAX_SHOWN_MESSAGES} messages, each cut at {@link MAX_TEXT_LENGTH} characters.
  *
  * The thread is not stored anywhere; to make it a material of a request, the model uses `fetch_reference`.
  * Offer it to Slack users only, since only they can be checked against the channel's members.
+ *
+ * @feature read_slack_thread
  */
 export function readSlackThreadTool(deps: {
 	reader: SlackThreadReader;

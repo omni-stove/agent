@@ -156,6 +156,8 @@ export type MeetingOutcome =
  *
  * Keep one desk per thread: it refuses a second press on a proposal while the first is still being handled, which
  * only works when both reach the same desk.
+ *
+ * @feature calendar
  */
 export class MeetingDesk {
 	readonly #deps: MeetingDeskDeps;

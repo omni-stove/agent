@@ -76,8 +76,10 @@ export interface ImageTemplateOutput {
  * Register it in the turn's `ToolRegistry` together with `generate_image`.
  *
  * @param deps `templates` are those of the workspace, with the default of the turn's channel.
- * @throws {ToolError} From `run`, when the input cannot be read for its operation, the name is taken (`save`) or no
- *   template has it (`update`, `delete`, `set_default`); the model can fix each.
+ * @throws {ToolError} From `run`, when the input cannot be read for its operation, the name is longer than
+ *   {@link MAX_TEMPLATE_NAME_LENGTH} or the description than {@link MAX_TEMPLATE_DESCRIPTION_LENGTH} characters, the name
+ *   is taken (`save`) or no template has it (`update`, `delete`, `set_default`); the model can fix each.
+ * @feature image_template
  */
 export function imageTemplateTool(deps: {
 	templates: ImageTemplateStore;

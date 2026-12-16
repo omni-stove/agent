@@ -45,6 +45,7 @@ const SCOPES = {
  *
  * @param deps `platform` is the turn's, which the description and `scope` name; `actionToken` is Slack's
  *   `action_token` of the turn's post (`ConversationTurn.slackActionToken`), `null` elsewhere.
+ * @feature search_messages
  */
 export function searchMessagesTool(deps: {
 	searcher: MessageSearcher;

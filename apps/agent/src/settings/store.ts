@@ -274,6 +274,7 @@ export function settingsStoreFor(env: { DB: D1Database }): SettingsStore {
  * @param channel The channel's, as {@link SettingsStore.channelDisabledTools} reads them.
  * @param platform The conversation's platform, or `null` if it is not known.
  * @returns The groups off, which the conversation takes as `ConversationDeps.disabledTools`.
+ * @feature set_disabled_tools
  */
 export function disabledGroupsFor(
 	deployment: DisabledToolSettings,

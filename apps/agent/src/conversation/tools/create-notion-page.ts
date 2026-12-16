@@ -44,6 +44,7 @@ export const CREATE_NOTION_PAGE_PROPERTIES = {
  *
  * @throws {ToolError} When the link or title is empty.
  * @throws {DocumentWriteError} When the writer cannot create the page.
+ * @feature notion_page
  */
 export async function createNotionPage(
 	writer: NotionPageWriter,

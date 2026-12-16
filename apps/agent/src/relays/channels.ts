@@ -55,6 +55,7 @@ export type RelayChannelCheck = (
  * Failures are logged and answered `unknown`, so that nothing is delivered where it was not checked.
  *
  * @param deps `fetch` defaults to the global one; tests pass a fake.
+ * @feature reminder
  */
 export function relayChannelCheckFor(
 	env: Readonly<Partial<Env>>,

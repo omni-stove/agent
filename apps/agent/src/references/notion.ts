@@ -53,7 +53,10 @@ interface NotionList<T> {
  * Only what has been shared with the integration can be read, and that is everything the agent reads: whether
  * the requester can read it in Notion is not checked. The snapshot is Notion's own JSON (`application/json`),
  * not a rendering of it: a page is `{ page, blocks, truncated }` with each block's children, read recursively,
- * in its `children`; a database is `{ database, rows, truncated }` with its schema and every row.
+ * in its `children`; a database is `{ database, rows, truncated }` with its schema and its rows. A page
+ * is cut at {@link MAX_BLOCKS} blocks and a database at {@link MAX_ROWS} rows.
+ *
+ * @feature fetch_reference
  */
 export class NotionReferenceReader implements SourceReader {
 	readonly #token: string;

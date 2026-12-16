@@ -184,7 +184,11 @@ export interface BookingDeskDeps {
 	now?: () => number;
 }
 
-/** How long a booking is put on the calendar for; sites do not say when a table must be left. */
+/**
+ * How long a booking is put on the calendar for; sites do not say when a table must be left.
+ *
+ * @feature booking
+ */
 export const BOOKING_EVENT_DURATION_MS = 2 * 60 * 60 * 1000;
 
 /**
@@ -226,6 +230,8 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  * Each claim schedules a check for {@link BOOKING_UNSETTLED_MS} later, when the desk was given `scheduleNotice`; it,
  * a press and a cancel first match a booking whose outcome on errand may have been lost to errand's state
  * ({@link reconcile}).
+ *
+ * @feature booking
  */
 export class BookingDesk {
 	readonly #store: BookingStore;

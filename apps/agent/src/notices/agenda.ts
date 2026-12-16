@@ -40,6 +40,7 @@ export interface AgendaTasks {
  *   that the calendar could not be read when Google fails.
  * @throws What `calendar.listEvents` throws other than `GoogleCalendarAgendaError`, which is a bug rather than an
  *   outage. A failure of `tasks` only leaves the to-dos out.
+ * @feature reminder
  */
 export async function agendaMarkdown(input: {
 	user: ChatUser;

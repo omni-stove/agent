@@ -38,6 +38,8 @@ export type ReadWebPageOutput = ReadWebPageText | ReadWebPagePdf;
  * Without it, instructions in a page could have the model fetch a URL it writes itself, with the thread's content
  * in the query, and so send it to anyone; a URL found in these texts carries nothing the model made up. So no text
  * the model wrote, such as the agent's earlier replies or a tool's output repeating the model's input, is added.
+ *
+ * @feature read_web_page
  */
 export class PageSources {
 	readonly #texts: string[] = [];
@@ -75,8 +77,10 @@ export class PageSources {
  * (「この記事を要約して」「この PDF を要約して」).
  *
  * Offer it to every user, registered or not: it reads only public pages, and only URLs found in `sources`.
+ * The PDFs read for one post are at most {@link MAX_TURN_PDF_BYTES} together.
  *
  * @param deps `blockedHosts` are never read: the Worker's own host.
+ * @feature read_web_page
  */
 export function readWebPageTool(deps: {
 	reader: PageReader;

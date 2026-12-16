@@ -88,6 +88,7 @@ export type ChangeRequestRoute =
  *   Runs in flight are refused by the steps themselves (`checkRetry`, `checkAmend`, `checkPullRequestFix`).
  *
  * @throws The `GitHubError` of reading GitHub, as is.
+ * @feature change_request
  */
 export async function routeChangeRequest(
 	deps: ChangeRequestRouteDeps,

@@ -37,6 +37,7 @@ export type StalledNoticeOutcome =
  * @param deps `channels` are the channel bindings; `post` posts a card at the top level of a channel.
  * @throws If reading the PR fails, or posting fails in every bound channel, so that the webhook answers 500 and
  *   the delivery can be sent again.
+ * @feature list_pull_requests
  */
 export async function notifyStalledPullRequest(
 	deps: {

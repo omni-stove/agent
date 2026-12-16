@@ -113,6 +113,7 @@ const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
  *
  * @throws {ToolError} From `run`, when the input cannot be read for its operation (the model can fix it), or the
  *   caller is not registered, the draft is already answered, or the dispatch failed (final).
+ * @feature release_demo
  */
 export function releaseDemoTool(
 	deps: ReleaseDemoToolDeps,

@@ -168,6 +168,8 @@ export function postponedReminder(
  * reminder sent ends with a suggestion to hand the request over. A calendar that cannot be read changes nothing.
  *
  * Built by the thread session over the thread's SQLite; `threadId` is the Agent's name.
+ *
+ * @feature reminder
  */
 export class Reminders {
 	readonly #run: SqlRun;

@@ -51,6 +51,7 @@ export interface ReadTreeOutput {
  *
  * @param deps `store` is the thread's SQLite; `users` the registry the caller is checked in; `runs` the run
  *   ledger (D1's `runs`); `ledger` the materials of the requests' parent issues.
+ * @feature read_tree
  */
 export function readTreeTool(deps: {
 	store: ThreadStore;

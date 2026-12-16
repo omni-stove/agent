@@ -35,6 +35,8 @@ export interface AdminChangeDeps {
  * - `remove` dismisses an appointed admin (see `revokeAdmin`); a root admin stays one as long as the platform says so.
  *
  * Only a registered root admin may do either. A refused call fails with a reason to post to the thread.
+ *
+ * @feature admin
  */
 export function adminTool(
 	deps: AdminChangeDeps,

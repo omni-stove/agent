@@ -108,6 +108,7 @@ export interface GenerateImageDeps {
  * template the call names.
  *
  * @throws ToolError (from `run`) when the workspace has no template of that name, when a reference is not an image of the thread or cannot be used, when the use, or every use, has no model set up, or the service refuses or fails.
+ * @feature generate_image
  */
 export function generateImageTool(
 	deps: GenerateImageDeps,

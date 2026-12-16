@@ -63,6 +63,7 @@ const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
  *
  * @returns The issue and the request link, or the reason it is refused in `target.locale`.
  * @throws The `GitHubError` of reading the issue or its pull requests, as is.
+ * @feature change_request
  */
 export async function checkAmend(
 	deps: AmendDeps,
@@ -127,6 +128,7 @@ export async function checkAmend(
  *
  * @param input `correction` is the trimmed, non-empty correction; `login` the GitHub login of who asked.
  * @throws {ToolError} When {@link checkAmend} refuses, with its reason.
+ * @feature change_request
  */
 export async function amendIssue(
 	deps: AmendDeps,

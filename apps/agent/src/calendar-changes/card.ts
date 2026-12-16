@@ -63,6 +63,7 @@ export interface CalendarChangePost {
  * {@link CalendarChangeActionPayload} (read it with {@link parseCalendarChangeAction}).
  *
  * @param locale The thread's language, which the card's words are in.
+ * @feature calendar
  */
 export function calendarChangeCard(
 	change: CalendarChange,
