@@ -341,7 +341,8 @@ async function findSlackChannel(
 			signal: AbortSignal.timeout(TIMEOUT_MS),
 		});
 		if (!response.ok) {
-			await response.body?.cancel();
+			// Not awaited: cancelling one branch of a cloned body never settles until the other is read.
+			void response.body?.cancel();
 			throw new Error(
 				`Slack conversations.list answered HTTP ${response.status}`,
 			);
@@ -412,7 +413,8 @@ async function slackPost(
 		return { kind: "unknown", error };
 	}
 	if (!response.ok) {
-		await response.body?.cancel();
+		// Not awaited: cancelling one branch of a cloned body never settles until the other is read.
+		void response.body?.cancel();
 		return response.status >= 500
 			? {
 					kind: "unknown",
@@ -553,7 +555,7 @@ async function findDiscordChannel(
 		{ headers, signal: AbortSignal.timeout(TIMEOUT_MS) },
 	);
 	if (!response.ok) {
-		await response.body?.cancel();
+		void response.body?.cancel();
 		throw new Error(
 			`Discord guild channels lookup answered HTTP ${response.status}`,
 		);
