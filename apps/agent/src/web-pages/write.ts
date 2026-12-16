@@ -225,14 +225,14 @@ export function externalLoadIn(html: string): string | null {
 			return `a meta refresh in ${tag.slice(0, 80)}`;
 		}
 		const animated = values.get("attributename")?.trim().toLowerCase();
-			if (
-				(element === "set" || element === "animate") &&
-				animated !== undefined &&
-				(animated === "href" || LOADING_ATTRIBUTES.has(animated))
-			) {
-				return `an animated ${animated} in ${tag.slice(0, 80)}`;
-			}
-			for (const [key, value] of values) {
+		if (
+			(element === "set" || element === "animate") &&
+			animated !== undefined &&
+			(animated === "href" || LOADING_ATTRIBUTES.has(animated))
+		) {
+			return `an animated ${animated} in ${tag.slice(0, 80)}`;
+		}
+		for (const [key, value] of values) {
 			if (
 				(LOADING_ATTRIBUTES.has(key) ||
 					(key === "href" && element !== "a" && element !== "area") ||
