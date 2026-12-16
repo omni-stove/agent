@@ -1553,6 +1553,7 @@ export class ThreadSession {
 				googleCalendarEventsFor(env, { locale: this.#locale }),
 			links: this.#googleLinksOf(),
 			minutes: this.#googleWriterOf(),
+			threadId: this.#deps.threadId,
 			locale: this.#locale,
 			now: this.#deps.now,
 		});
