@@ -189,8 +189,15 @@ const SCRIPT_FETCHES =
  * a page that loads a script or an image from a server tells that server who opened an in-house page.
  */
 export function externalLoadIn(html: string): string | null {
+	const styles: string[] = [];
+	for (const [, css = ""] of html.matchAll(
+		/<style\b[^>]*>([\s\S]*?)<\/style>/gi,
+	)) {
+		styles.push(css);
+	}
+	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
 	for (const [tag, name = "", attributes = ""] of html.matchAll(
-		/<([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g,
+		/<([a-zA-Z][\w:-]*)((?:[^>=]|=(?:\s*(?:"[^"]*"|'[^']*'))?)*)>/g,
 	)) {
 		const element = name.toLowerCase();
 		if (LOADING_ELEMENTS.has(element)) {
@@ -198,9 +205,16 @@ export function externalLoadIn(html: string): string | null {
 		}
 		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
-			/([^\s/=>"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
+			/([^\s/=>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
 		)) {
-			values.set(attribute.toLowerCase(), raw.replace(/^["']|["']$/g, ""));
+			values.set(
+				attribute.toLowerCase(),
+				decodeCharacterReferences(raw.replace(/^["']|["']$/g, "")),
+			);
+		}
+		const style = values.get("style");
+		if (style !== undefined) {
+			styles.push(style);
 		}
 		if (
 			element === "meta" &&
@@ -219,16 +233,18 @@ export function externalLoadIn(html: string): string | null {
 			}
 		}
 	}
-	for (const [, url = ""] of html.matchAll(/\burl\(\s*([^)]*)\)/gi)) {
-		if (!isInlineUrl(url.replace(/^["']|["']$/g, ""))) {
-			return `url(${url.slice(0, 80)})`;
+	for (const css of [html, ...styles.map(unescapeCss)]) {
+		for (const [, url = ""] of css.matchAll(/\burl\(\s*([^)]*)\)/gi)) {
+			if (!isInlineUrl(url.replace(/^["']|["']$/g, ""))) {
+				return `url(${url.slice(0, 80)})`;
+			}
 		}
-	}
-	if (/\bimage-set\s*\(/i.test(html)) {
-		return "an image-set()";
-	}
-	if (/@import\b/i.test(html)) {
-		return "an @import";
+		if (/\bimage-set\s*\(/i.test(css)) {
+			return "an image-set()";
+		}
+		if (/@import\b/i.test(css)) {
+			return "an @import";
+		}
 	}
 	for (const [, script = ""] of html.matchAll(
 		/<script\b[^>]*>([\s\S]*?)<\/script>/gi,
@@ -239,6 +255,49 @@ export function externalLoadIn(html: string): string | null {
 		}
 	}
 	return null;
+}
+
+const NAMED_REFERENCES: Record<string, string> = {
+	quot: '"',
+	apos: "'",
+	amp: "&",
+	lt: "<",
+	gt: ">",
+	colon: ":",
+	lpar: "(",
+	rpar: ")",
+	sol: "/",
+	bsol: "\\",
+	tab: "\t",
+	newline: "\n",
+};
+
+/** Returns `value` with the character references a browser expands in an attribute value replaced by what they name. */
+function decodeCharacterReferences(value: string): string {
+	return value.replace(
+		/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));?/g,
+		(whole, decimal?: string, hex?: string, named?: string) => {
+			if (named !== undefined) {
+				return NAMED_REFERENCES[named.toLowerCase()] ?? whole;
+			}
+			const code = Number.parseInt(decimal ?? hex ?? "", decimal ? 10 : 16);
+			return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+		},
+	);
+}
+
+/** Returns `css` with its backslash escapes resolved, so `\75 rl(` reads as `url(` as it does in the browser. */
+function unescapeCss(css: string): string {
+	return css.replace(
+		/\\(?:([0-9a-fA-F]{1,6})\s?|([^\n]))/g,
+		(_, hex?: string, plain?: string) => {
+			if (hex === undefined) {
+				return plain ?? "";
+			}
+			const code = Number.parseInt(hex, 16);
+			return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+		},
+	);
 }
 
 function isInlineUrl(value: string): boolean {
