@@ -58,7 +58,11 @@ export interface PreviewLoginStore {
 	dropDraft(id: string): Promise<void>;
 }
 
-/** How long a draft can be filled in: as long as the platforms keep a modal's context. */
+/**
+ * How long a draft can be filled in: as long as the platforms keep a modal's context.
+ *
+ * @feature preview_login
+ */
 export const DRAFT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 const IV_BYTES = 12;
@@ -315,6 +319,7 @@ const HOST_PATTERN = /^(\*\.)?([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/;
  * path; case is ignored.
  *
  * @returns The host lowercased, or `null` if it is not one of those forms.
+ * @feature preview_login
  */
 export function parseLoginHost(input: string): string | null {
 	const host = input.trim().toLowerCase();

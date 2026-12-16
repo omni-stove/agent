@@ -16,6 +16,7 @@ export type InvestigatorSource = InvestigatorResult["sources"][number];
  * @param input `repo` and `commit` from the webhook; `result` its answer; `runUrl` the run that answered; `locale`
  *   the thread's language, which the headings and verdicts are written in (the answer is as the investigator wrote
  *   it).
+ * @feature ask_repo
  */
 export function investigationAnswer(input: {
 	repo: RepoName;

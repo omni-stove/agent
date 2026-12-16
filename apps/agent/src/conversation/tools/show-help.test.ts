@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FEATURE_DOCS } from "../../../dist/feature-docs";
 import { fakeD1 } from "../../d1.test-helper";
 import { D1SettingsStore } from "../../settings/store";
 import { ToolRegistry } from "../../tools";
@@ -51,11 +52,19 @@ describe("show_help: 機能の仕様", () => {
 			user: { platform: "slack" },
 		} as ToolContext);
 
-	it("どの機能にもコードの JSDoc があり、会話の1ターンに載る量に収まる", () => {
+	it("ヘルプに載るどの tool にも @feature の付いた JSDoc がある", () => {
+		for (const [name, entry] of Object.entries(HELP_ENTRIES)) {
+			if (entry !== null) {
+				expect(FEATURE_DOCS[name]?.length, name).toBeGreaterThan(0);
+			}
+		}
+	});
+
+	it("どの機能の JSDoc も、会話の1ターンに載る量に収まる", () => {
 		for (const feature of HELP_FEATURES) {
-			const length = featureDocumentation(feature).length;
-			expect(length, feature).toBeGreaterThan(500);
-			expect(length, feature).toBeLessThan(60_000);
+			expect(featureDocumentation(feature).length, feature).toBeLessThan(
+				30_000,
+			);
 		}
 	});
 
@@ -69,7 +78,7 @@ describe("show_help: 機能の仕様", () => {
 		});
 		expect(thread).not.toHaveProperty("posts");
 		expect(featureDocumentation("generate_image")).toContain(
-			"## conversation/tools/image-template.ts",
+			"Builds the conversation tool `image_template`",
 		);
 	});
 

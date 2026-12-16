@@ -42,6 +42,7 @@ export type NotionPageOutput = CreateNotionPageOutput;
  *
  * @throws {ToolError} From `run`, for an unknown operation or an empty link, title or content (the model can fix it).
  * @throws {DocumentWriteError} From `run`, when the writer cannot create or add to the page.
+ * @feature notion_page
  */
 export function notionPageTool(deps: {
 	writer: NotionPageWriter & NotionPageAppender;

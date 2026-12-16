@@ -114,7 +114,11 @@ export function businessDaysFrom(firstDay: number, days: number): MeetingRange {
 	return { from: from ?? jstDayStart(firstDay), to: last + DAY_MS };
 }
 
-/** The period looked in when none is given: {@link DEFAULT_BUSINESS_DAYS} business days from the day after `now`. */
+/**
+ * The period looked in when none is given: {@link DEFAULT_BUSINESS_DAYS} business days from the day after `now`.
+ *
+ * @feature calendar
+ */
 export function defaultMeetingRange(now: number): MeetingRange {
 	return businessDaysFrom(jstDayStart(now) + DAY_MS, DEFAULT_BUSINESS_DAYS);
 }
@@ -125,6 +129,7 @@ export function defaultMeetingRange(now: number): MeetingRange {
  * earliest first, at most `limit`.
  *
  * @param busy Everyone's busy intervals together, in any order.
+ * @feature calendar
  */
 export function freeSlots(options: {
 	range: MeetingRange;

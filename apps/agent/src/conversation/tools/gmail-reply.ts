@@ -71,11 +71,14 @@ export type GmailOutput = FindGmailMessagesOutput | DraftGmailReplyOutput;
  * (`draft_reply`). `find` gives the model each message's sender and body to write the reply from, and the thread
  * only the subjects, as it may be in a public channel. Nothing is sent: the user opens the draft from the link,
  * checks it and sends it, and only its subject and link are returned, so the reply's text does not reach the
- * thread through the tool. It has no `readOnly`, as `find` also returns a `reply` to post.
+ * thread through the tool. `find` reads at most {@link MAX_FOUND_MESSAGES} messages, newest first. It has no
+ * `readOnly`, as `find` also returns a `reply` to post.
  *
  * @param deps `gmail` searches and saves drafts in the requester's mailbox (see `googleGmailDraftsFor`).
- * @throws {ToolError} From `run`, when the operation is not one of the two, its input is missing or too long, or
- *   Gmail refuses or fails (final, except for a message that is not found).
+ * @throws {ToolError} From `run`, when the operation is not one of the two, its input is missing, the search is
+ *   longer than {@link MAX_QUERY_LENGTH} or the reply than {@link MAX_REPLY_LENGTH} characters, or Gmail refuses or
+ *   fails (final, except for a message that is not found).
+ * @feature gmail
  */
 export function gmailTool(deps: {
 	gmail: Pick<GoogleGmailDrafts, "search" | "draftReply">;

@@ -131,6 +131,7 @@ export function rejectionComment(
  *
  * @throws {ToolError} From `run`, when the input cannot be read for its operation (the model can fix it), or the
  *   caller is not registered, the proposal is already answered, or GitHub refuses (final).
+ * @feature proposal
  */
 export function proposalTool(
 	deps: ProposalToolDeps,

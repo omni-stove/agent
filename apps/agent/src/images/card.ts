@@ -89,6 +89,7 @@ export type ImageActionPayload =
  * with {@link parseImageAction}).
  *
  * @param locale The thread's language, which the card's own words are in.
+ * @feature generate_image
  */
 export function imageRequestCard(
 	request: ImageRequestRecord,
@@ -164,6 +165,7 @@ export function referenceFields(
  * @param locale The thread's language, which the modal's own words are in.
  * @param references The images listed, each starting in its role, and whether files can be added (`upload`).
  * @param offered The workspace's templates, and the name of the channel's default.
+ * @feature generate_image
  */
 export function detailsModal(
 	request: ImageRequestRecord,
@@ -400,6 +402,7 @@ export function parseImageAction(
  * ({@link parsePreviewModalMetadata}); read the prompt submitted with {@link parsePromptFields}.
  *
  * @param locale The thread's language, which the modal's own words are in.
+ * @feature generate_image
  */
 export function previewModal(
 	threadId: string,

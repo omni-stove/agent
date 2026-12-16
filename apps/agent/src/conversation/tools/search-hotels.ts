@@ -102,8 +102,13 @@ const PATH_SEPARATOR = " > ";
  * Builds the conversation tool `search_hotels`, with which a user looks up 楽天トラベル's hotels with
  * a vacancy for dates, a party and a place, with each plan's total and booking page. Nothing is booked.
  *
+ * At most {@link HOTELS} hotels are looked up, of which the thread is shown {@link LISTED_HOTELS}, each with at most
+ * {@link PLANS_PER_HOTEL} plans. A search takes up to {@link MAX_ROOMS} rooms; around a point, the radius is
+ * {@link MIN_RADIUS_KM} to {@link MAX_RADIUS_KM} km, {@link DEFAULT_RADIUS_KM} when not given.
+ *
  * @param deps `travel` is `null` when Rakuten's application ID or access key is not set (`rakutenTravelFrom`),
  *   which every call reports. `now` defaults to `Date.now`, to refuse a check-in already past.
+ * @feature search_hotels
  */
 export function searchHotelsTool(deps: {
 	travel: HotelSearch | null;

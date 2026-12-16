@@ -45,10 +45,12 @@ const MAX_TRANSCRIPT_LENGTH = 60_000;
  * Microsoft 365 Copilot wrote about the meeting when the reader gives them. Writing the summary out to a document
  * is left to the document tools; this tool only reads.
  *
- * Posts are cut at 100, each at 3,000 characters; a transcript at 60,000 characters in all.
+ * Posts are cut at {@link MAX_SHOWN_MESSAGES}, each at {@link MAX_TEXT_LENGTH} characters; a transcript at
+ * {@link MAX_TRANSCRIPT_LENGTH} characters in all.
  *
  * @param deps `reader` is the reader of the turn's platform (see `threadHistoryFor`); offer the tool only where
  *   there is one.
+ * @feature read_this_thread
  */
 export function readThisThreadTool(deps: {
 	reader: ThreadHistoryReader;

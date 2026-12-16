@@ -106,6 +106,8 @@ const MAX_REFERENCES = 5;
 /**
  * What the model is told to write in `request`. The parent issue is on GitHub, often in a public repo, and the
  * planner cannot open the chat thread, so it has to stand alone and leave out who the customers are.
+ *
+ * @feature propose_plan
  */
 export const REQUEST_DESCRIPTION = [
 	"The request as the thread decided it, in the user's language, written as the issue body the planner reads",
@@ -130,6 +132,7 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
  *
+ * A request takes at most {@link MAX_REFERENCES} materials, links and files together.
  * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, and the
  * turn's files named in `reference_files` downloaded, so an unreadable one stops the request with its reason. A
  * request made only of files is written out like any other. They are then registered on the issue before the
@@ -158,6 +161,7 @@ const ISSUE_URL = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)$/;
  * @param deps `repo` is the channel's repo; `threadUrl` the thread's permalink, put at the end of the issue
  *   body for `findRelatedRequests` to send users back to the thread; `requests` and `runs` where other threads'
  *   requests and the runs on their issues are read; `now` Unix epoch milliseconds, defaulting to `Date.now`.
+ * @feature propose_plan
  */
 export function proposePlanTool(deps: {
 	store: ThreadStore;

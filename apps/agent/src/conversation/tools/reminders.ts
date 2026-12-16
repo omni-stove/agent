@@ -132,8 +132,9 @@ export type ReminderContext = Pick<ToolContext, "user" | "locale">;
  *
  * @returns The reply that tells when it is sent (next) in the thread's language, and for an agenda which earlier ones
  *   it replaced; and the reminder as the model sees it.
- * @throws {ToolError} When the input is refused as above, is empty or unreadable, or names more than
- *   {@link MAX_RECIPIENTS} people.
+ * @throws {ToolError} When the input is refused as above, is empty or unreadable, has a text longer than
+ *   {@link MAX_TEXT_LENGTH} characters, or names more than {@link MAX_RECIPIENTS} people.
+ * @feature reminder
  */
 export async function setReminder(
 	deps: SetReminderDeps,
@@ -351,6 +352,7 @@ async function setAgenda(
  *
  * @param deps `store` holds the thread's reminders.
  * @returns The lines to post, and the reminders as the model sees them.
+ * @feature reminder
  */
 export function listReminders(
 	deps: { store: NoticeStore },
@@ -399,6 +401,7 @@ export interface CancelReminderDeps {
  * @returns The line to post, and the ID.
  * @throws {ToolError} When the ID is unreadable, or (final) is not one of the thread's active reminders, or the user
  *   neither set it nor is an admin.
+ * @feature reminder
  */
 export async function cancelReminder(
 	deps: CancelReminderDeps,

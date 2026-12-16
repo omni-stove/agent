@@ -204,6 +204,8 @@ interface Serialized {
  * Creates Notion pages, and appends to existing ones, with the internal integration's token, under or on a page
  * or database that has been shared with the integration. The integration is the author in Notion, so who asked
  * and the thread are written as the first line of what is written ({@link originBlock}).
+ *
+ * @feature notion_page
  */
 export class NotionApiPageWriter
 	implements NotionPageWriter, NotionPageAppender

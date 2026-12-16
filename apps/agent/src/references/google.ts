@@ -44,10 +44,12 @@ interface DriveFile {
  * The kind of file is told by Drive's `mimeType`, not by the URL, and each is returned as an original the
  * planner can read without Google: Docs as Markdown, Sheets as the values and formulas of every sheet in
  * JSON (`{ title, sheets: [{ title, values }] }`), Slides as a PDF, and other files as they are stored.
- * Nothing is summarized. Folders, shortcuts, other Google formats (Forms, Drawings…) and files over 10MB are
+ * Nothing is summarized. Folders, shortcuts, other Google formats (Forms, Drawings…) and files over {@link MAX_BYTES} are
  * refused with the reason.
  *
  * Needs the OAuth scopes `drive.readonly` (or `drive`) and `spreadsheets.readonly` on the linked account.
+ *
+ * @feature fetch_reference
  */
 export class GoogleReferenceReader implements SourceReader {
 	readonly #tokens: GoogleAccessTokens;

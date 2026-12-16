@@ -20,6 +20,7 @@ export interface ConnectGoogleOutput {
  * registration: only a user whose membership was checked reaches the conversation.
  *
  * @param deps `origin` is the Worker's public origin, where the OAuth routes (`googleOAuth`) are mounted.
+ * @feature connect_google
  */
 export function connectGoogleTool(deps: {
 	origin: string;

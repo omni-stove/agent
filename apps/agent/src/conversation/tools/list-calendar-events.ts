@@ -100,6 +100,7 @@ export interface ListCalendarEventsDeps {
  * @throws {ToolError} When a date or the calendar's name cannot be read, the period is reversed or longer than
  *   {@link MAX_RANGE_DAYS} days, no calendar has that name, or Google is not linked or failed (final).
  * @throws {ReferenceReadError} When the Google link was lost or its token could not be refreshed.
+ * @feature calendar
  */
 export async function listCalendarEvents(
 	deps: ListCalendarEventsDeps,

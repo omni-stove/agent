@@ -48,6 +48,7 @@ const MAX_BUTTONS = 5;
  * redrawn; a press is answered in the thread. Posted for `list_pull_requests` and by `postOpenPullRequests`.
  *
  * @param locale The language of the card's own words: the thread's, or the channel's for a channel post.
+ * @feature list_pull_requests
  */
 export function pullRequestsCard(
 	post: PullRequestsPost,

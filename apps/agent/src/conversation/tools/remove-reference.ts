@@ -28,6 +28,7 @@ export interface RemoveReferenceOutput {
  * @param deps `issue` is the request's parent issue.
  * @throws {ToolError} From `run`, when the caller is not registered, the URL is empty, or no material of the
  *   issue has that URL.
+ * @feature remove_reference
  */
 export function removeReferenceTool(deps: {
 	ledger: ReferenceLedger;

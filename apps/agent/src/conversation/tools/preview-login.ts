@@ -57,6 +57,8 @@ export interface PreviewLoginToolDeps {
  *
  * Only a registered admin of the agent may do either. Without `repo` it acts on the repo the channel is bound to. A
  * refused call fails with a reason to post to the thread.
+ *
+ * @feature preview_login
  */
 export function previewLoginTool(
 	deps: PreviewLoginToolDeps,

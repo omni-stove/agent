@@ -32,6 +32,7 @@ export interface ProposalExpiryReport {
  *
  * @param deps `now` (Unix epoch milliseconds) defaults to `Date.now`.
  * @throws If D1 fails.
+ * @feature proposal
  */
 export async function expireProposals(deps: {
 	github: Pick<GitHubOperations, "commentOnIssue" | "closeIssue">;

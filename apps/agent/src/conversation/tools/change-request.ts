@@ -119,6 +119,8 @@ interface Done {
  * a correction cannot be made without one and is refused.
  *
  * Register it in the turn's `ToolRegistry`.
+ *
+ * @feature change_request
  */
 export function changeRequestTool(
 	deps: ChangeRequestToolDeps,

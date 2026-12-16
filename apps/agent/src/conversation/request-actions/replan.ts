@@ -63,6 +63,7 @@ const MANUAL_LABEL = "manual";
  *
  * @returns The request, or the reason it is refused in `locale`.
  * @throws The `GitHubError` of reading a filed request's parent issue and its sub-issues, as is.
+ * @feature change_request
  */
 export async function checkReplan(
 	deps: Pick<ReplanDeps, "store" | "github">,
@@ -107,6 +108,7 @@ export async function checkReplan(
  *   thread the event is recorded under; `locale` the thread's language; `issueNumber` the parent issue of the
  *   thread's request to plan again, omitted for the thread's latest request.
  * @throws {ToolError} When it is refused or a step fails, with the reason in `locale`.
+ * @feature change_request
  */
 export async function replan(
 	deps: ReplanDeps,

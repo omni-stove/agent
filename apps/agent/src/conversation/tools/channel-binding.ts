@@ -67,6 +67,7 @@ export interface UnlinkChannelOutput {
  * A refused call fails with a reason to post to the thread.
  *
  * @param deps `channel` is the channel of the thread the turn is in.
+ * @feature channel_binding
  */
 export function channelBindingTool(deps: {
 	users: UserRegistry;

@@ -51,6 +51,8 @@ export interface UserRegistrationDeps {
  *
  * A refused call fails with a reason to post to the thread. Offer it to unregistered users too, so that they can
  * register themselves.
+ *
+ * @feature user_registration
  */
 export function userRegistrationTool(
 	deps: UserRegistrationDeps,

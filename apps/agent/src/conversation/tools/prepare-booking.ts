@@ -104,6 +104,7 @@ export interface PrepareBookingDeps {
  * @returns The booking awaiting approval with its card, the free alternatives, or the handed-off booking's card.
  * @throws {ToolError} When a field is missing or unreadable or no email is known (the model can fix it), or
  *   (final) errand cannot be reached or failed.
+ * @feature booking
  */
 export async function prepareBooking(
 	deps: PrepareBookingDeps,

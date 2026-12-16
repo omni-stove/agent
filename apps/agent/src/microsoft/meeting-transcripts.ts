@@ -176,6 +176,7 @@ export function transcriptPosts(transcript: MeetingTranscript): ThreadPost[] {
  *   const reader = new TeamsMeetingTranscripts({ config, locale });
  *   const [latest] = await reader.readTranscripts(threadId, { maxTranscripts: 1 });
  *   transcriptPosts(latest);
+ * @feature read_this_thread
  */
 export class TeamsMeetingTranscripts {
 	readonly #config: GraphAppConfig;

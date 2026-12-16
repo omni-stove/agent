@@ -57,6 +57,7 @@ export type AnswerQuestion = (input: {
  * @param deps `questions` records an answer to a question in the thread's SQLite and re-plans when it was the
  *   last one; `decisions` records an answer to a decision and hands it back to GitHub (`answerDecision`). `null`
  *   for a list with no open item, whose id is then refused.
+ * @feature answer_question
  */
 export function answerQuestionTool(deps: {
 	questions: AnswerQuestion | null;

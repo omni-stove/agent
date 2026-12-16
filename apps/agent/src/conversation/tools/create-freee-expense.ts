@@ -96,9 +96,11 @@ const MAX_CANDIDATES = 20;
  * Builds the conversation tool `create_freee_expense`, with which a user who linked freee
  * (`connect_freee`) turns a receipt they uploaded to the thread into a draft expense application on freee 会計,
  * filed as them to the company they linked. The receipt goes to freee's file box and is attached to the draft;
- * nothing is submitted for approval.
+ * nothing is submitted for approval. The receipt is at most {@link MAX_RECEIPT_BYTES}, and the title and the description
+ * at most {@link MAX_TEXT} characters each.
  *
  * @param deps See {@link FreeeExpenseDeps}.
+ * @feature create_freee_expense
  */
 export function createFreeeExpenseTool(
 	deps: FreeeExpenseDeps,

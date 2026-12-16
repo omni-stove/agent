@@ -70,6 +70,8 @@ type CardOutcome = Extract<AnswerOutcome, { kind: "closed" | "recorded" }>;
  * Answers are written to the thread's SQLite without going through the model. Only registered users may
  * answer, and only while the request is `waiting`. When the last answer comes in, the request moves to
  * `planning` before GitHub is called, so two answers arriving together post the comment once.
+ *
+ * @feature answer_question
  */
 export class QuestionDesk {
 	readonly #store: ThreadStore;

@@ -39,6 +39,7 @@ const SNOWFLAKE = /^\d{1,20}$/;
  * @param locale The language of the reason.
  * @returns The settings as they now are, or a reason: the actor is not a registered root admin, the platform has
  *   no such setting, nothing is named, or a role is not a Discord role ID.
+ * @feature set_access
  */
 export async function changeAccess(
 	deps: { users: UserRegistry; root: AdminCheck; settings: SettingsStore },
@@ -120,6 +121,7 @@ export interface ToolSettingsChange {
  * @returns The settings as they now are, seen from `input.channel`, or a reason: the actor is not a registered
  *   admin, a group is not one of `TOOL_GROUPS` or is both turned off and on, `followDeployment` is given with a
  *   scope other than `channel` or with groups, or the channel follows the deployment's already.
+ * @feature set_disabled_tools
  */
 export async function changeToolSettings(
 	deps: { users: UserRegistry; admins: AdminCheck; settings: SettingsStore },

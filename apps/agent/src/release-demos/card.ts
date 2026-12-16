@@ -49,6 +49,7 @@ const SHA_LENGTH = 7;
  *
  * @param demo The draft as recorded.
  * @param locale The channel's language, which the card's own words are in.
+ * @feature release_demo
  */
 export function releaseDemoCard(
 	demo: ReleaseDemoRecord,

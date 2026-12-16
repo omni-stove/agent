@@ -123,6 +123,8 @@ export type HandoverOutcome =
  * Completion is handed over once per parent issue: the handover is recorded in the thread's SQLite after GitHub
  * confirmed the other children closed and before anything is posted, so an `issues.closed` delivered twice, or two
  * children closed together, post one card.
+ *
+ * @feature propose_plan
  */
 export class ProgressDesk {
 	readonly #store: HandoverStore;

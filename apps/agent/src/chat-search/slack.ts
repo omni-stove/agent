@@ -23,11 +23,13 @@ interface SearchResponse {
 /**
  * Searches the posts of the Slack workspace's public channels with Slack's Real-time Search API
  * (`assistant.search.context`), with the bot token and the `action_token` of the requester's post, so that Slack
- * runs the search as that user.
+ * runs the search as that user. It returns at most {@link LIMIT} posts.
  *
  * Only public channels are searched: a bot token can be granted `search:read.public` alone, and every member of the
  * workspace may read its public channels. Needs the Bot scope `search:read.public`, and the event subscription
  * `app_mention`, whose events carry the `action_token`.
+ *
+ * @feature search_messages
  */
 export class SlackMessageSearch implements MessageSearcher {
 	readonly #botToken: string;

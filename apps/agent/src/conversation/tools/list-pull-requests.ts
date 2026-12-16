@@ -40,12 +40,14 @@ export const LISTED_PULLS = 20;
 /**
  * Builds the conversation tool `list_pull_requests`, which reads the open pull requests of the repo the channel
  * is bound to and where each stands (conflicting, autofix given up, CI failing or running, review), and posts them
- * to the thread as a card with 「修正をやり直す」 on the stuck ones (see `pullRequestsCard`).
+ * to the thread as a card with 「修正をやり直す」 on the stuck ones (see `pullRequestsCard`). The card lists at most
+ * {@link LISTED_PULLS}.
  *
  * Offer it only to a registered user in a bound channel, in the turn's `ToolRegistry`; an unregistered caller is
  * refused all the same. It reads only; the button acts later, through `refixPullRequest`.
  *
  * @param deps `users` is the registry the caller is checked in; `repo` the channel's repo.
+ * @feature list_pull_requests
  */
 export function listPullRequestsTool(deps: {
 	github: GitHubOperations;

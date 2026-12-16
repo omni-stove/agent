@@ -74,7 +74,12 @@ export function requireStoreUrl(value: unknown, locale: Locale): URL {
 	return url;
 }
 
-/** Returns the booking site errand can operate at `url`, or `null` when it has no site adapter for it. */
+/**
+ * Returns the booking site errand can operate at `url`, or `null` when it has no site adapter for it. TableCheck is the
+ * only one so far.
+ *
+ * @feature booking
+ */
 export function bookingSite(url: URL): ErrandSite | null {
 	const host = url.hostname.toLowerCase();
 	return SITES.find((entry) => entry.host.test(host))?.site ?? null;

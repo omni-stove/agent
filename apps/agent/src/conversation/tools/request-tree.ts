@@ -106,6 +106,8 @@ async function withProgress(
  * Formats `tree` as the short list `read_tree` replies with, in `locale`: a heading for the request, one line per
  * issue (the parent first, then the children other than manual ones), and the manual issues last under
  * 「あなたの番」. Issues in the request's repo are written `#n`, others `owner/name#n`.
+ *
+ * @feature read_tree
  */
 export function formatRequestTree(tree: RequestTree, locale: Locale): string {
 	const words = requestWords(locale);

@@ -32,7 +32,7 @@ export interface FeatureHelpOutput {
 	available_here: boolean;
 	/** `true` when only a user with a GitHub link can use it. */
 	needs_github_link: boolean;
-	/** The docs in the code of the tools on the feature's line ({@link featureDocumentation}). */
+	/** What the code's JSDoc tells of the tools on the feature's line ({@link featureDocumentation}). */
 	documentation: string;
 	/** How to answer from `documentation`. */
 	instructions: string;
@@ -218,8 +218,8 @@ export const HELP_FEATURES: readonly HelpLineTool[] = (
 ).filter(hasOwnLine);
 
 const ANSWER_INSTRUCTIONS = [
-	"Answer only what the user asked, from documentation, in words for someone who does not read code: no names of",
-	"functions, files, types or tools. Say so when documentation does not tell; do not guess.",
+	"Answer only what the user asked, from documentation, in words for someone who does not read code, with limits as",
+	"values in everyday units. Say so when documentation does not tell.",
 ].join(" ");
 
 /** The tools on the help's line of `feature`, itself first. */
@@ -238,16 +238,14 @@ function toolsOnLine(feature: HelpLineTool): ConversationToolName[] {
 }
 
 /**
- * Returns what the code's JSDoc says about `feature`: the docs, taken out of the sources when the Worker was bundled
- * (scripts/feature-docs.ts), of every file about a tool on its line of the help. Each file's docs follow its path.
+ * Returns what the code's JSDoc says about `feature`: the blocks tagged `@feature` with a tool on its line of the help,
+ * each once, taken out of the sources when the Worker was bundled (scripts/feature-docs.ts).
  */
 export function featureDocumentation(feature: HelpLineTool): string {
-	const files = new Set(
-		toolsOnLine(feature).flatMap((name) => FEATURE_DOCS.tools[name] ?? []),
+	const blocks = new Set(
+		toolsOnLine(feature).flatMap((name) => FEATURE_DOCS[name] ?? []),
 	);
-	return [...files]
-		.map((file) => `## ${file}\n\n${FEATURE_DOCS.files[file]}`)
-		.join("\n\n");
+	return [...blocks].join("\n\n---\n\n");
 }
 
 /**
@@ -272,9 +270,8 @@ export function showHelpTool(
 	return {
 		name: "show_help",
 		description: [
-			"Without feature, post the help that lists what you can do in this chat, which groups of tools are turned off",
-			"here and who may use you. With feature, read what your own code says about one feature, to answer how it",
-			"works, its limits, what it needs and who may use it.",
+			"Without feature, post the list of what you can do here, the tools turned off and who may use you. With feature,",
+			"read the documentation of that one feature of yours.",
 		].join(" "),
 		strict: true,
 		inputSchema: {
@@ -283,8 +280,7 @@ export function showHelpTool(
 				feature: {
 					type: "string",
 					enum: [...HELP_FEATURES],
-					description:
-						"The tool behind the feature the user asks about. Leave out for the list.",
+					description: "The tool behind the feature the user asks about.",
 				},
 			},
 			required: [],

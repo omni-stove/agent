@@ -47,6 +47,7 @@ export interface BookingActionPayload {
  * with {@link parseBookingAction}).
  *
  * @param locale The thread's language, which the card's own words are in.
+ * @feature booking
  */
 export function bookingCard(
 	booking: BookingRecord,

@@ -35,6 +35,8 @@ export interface CancelRequestOutput {
  *
  * The call that moves the request to `cancelled` records a `cancelled` event in `deps.events`, with the status it
  * left as `detail`.
+ *
+ * @feature cancel_request
  */
 export function cancelRequestTool(deps: {
 	store: ThreadStore;

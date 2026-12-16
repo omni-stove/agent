@@ -264,6 +264,8 @@ const RESPOND_ATTEMPTS = 2;
  *
  * Needs {@link CALENDAR_EVENTS_SCOPE} (or the full Calendar scope) on the link to write, a read-only Calendar
  * scope at least to read, and the Calendar API enabled on the Google Cloud project.
+ *
+ * @feature calendar
  */
 export class GoogleCalendarEvents {
 	readonly #links: CalendarLinks;

@@ -48,6 +48,7 @@ const CODE = /^[0-9A-Za-z-]{3,32}$/;
  * @throws {ToolError} When the code is missing or unreadable, or the user has more than one booking awaiting a code
  *   (the model can fix it); or (final) when the booking is not in the thread, is not awaiting a code, or the user
  *   did not ask for it. errand is not called then.
+ * @feature booking
  */
 export async function submitBookingCode(
 	deps: Omit<BookingDeskDeps, "locale">,

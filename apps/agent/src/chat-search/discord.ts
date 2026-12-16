@@ -55,12 +55,14 @@ interface SearchResponse {
 
 /**
  * Searches the posts of the Discord server (`DISCORD_GUILD_ID`) with Discord's Search Guild Messages
- * (`GET /guilds/{guild.id}/messages/search`) and the bot token.
+ * (`GET /guilds/{guild.id}/messages/search`) and the bot token, at most {@link LIMIT} posts at a time.
  *
  * Discord answers with what the bot can read, and has no way to search as a given member, so the hits are cut down
  * to the channels every member of the server can read: those where `@everyone` has View Channel and Read Message
  * History after the channel's own overwrite for `@everyone`, and the public threads in them. Channels opened to some
  * roles only are never searched, for anyone. Needs the bot's Message Content intent, as the Gateway already does.
+ *
+ * @feature search_messages
  */
 export class DiscordMessageSearch implements MessageSearcher {
 	readonly #botToken: string;

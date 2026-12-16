@@ -90,6 +90,7 @@ function requireTime(value: unknown, locale: Locale): ParsedTime {
  *
  * @throws {ToolError} When either cannot be read, they are of different kinds, the end is not after the start, or
  *   the event spans more than {@link MAX_EVENT_DAYS} days.
+ * @feature calendar
  */
 export function requireEventTime(
 	start: unknown,

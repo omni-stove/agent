@@ -67,6 +67,7 @@ export interface MeetingPost {
  * it with {@link parseMeetingAction}).
  *
  * @param locale The thread's language, which the card's words are in.
+ * @feature calendar
  */
 export function meetingCard(
 	proposal: MeetingProposal,

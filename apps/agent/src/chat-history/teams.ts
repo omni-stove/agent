@@ -33,13 +33,14 @@ export interface MeetingTranscriptSource {
  * read through the Bot Framework, so a Teams thread that is not a meeting chat is refused with the reason.
  *
  * The newest transcript is read, with the ones started shortly before it in the same meeting (transcription
- * stopped and started again), oldest first. Only meetings of the bot's own tenant are read, and only those
- * transcribed (see `TeamsMeetingTranscripts` for the permissions and tenant settings needed). When Microsoft 365
+ * stopped and started again), oldest first, {@link MAX_TRANSCRIPTS} at most. Only meetings of
+ * the bot's own tenant are read, and only those transcribed (see `TeamsMeetingTranscripts` for the permissions and tenant settings needed). When Microsoft 365
  * Copilot wrote notes and action items about the meeting and the app may read them, they come as `meetingSummary`.
  *
  * @example
  *   const reader = new TeamsThreadHistory({ config, locale });
  *   const { posts } = await reader.readThread(threadId, 100);
+ * @feature read_this_thread
  */
 export class TeamsThreadHistory implements ThreadHistoryReader {
 	readonly #transcripts: MeetingTranscriptSource;

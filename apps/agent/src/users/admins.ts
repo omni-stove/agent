@@ -217,6 +217,7 @@ export function anyAdmin(root: AdminCheck, roster: AdminRoster): AdminCheck {
  *   `slackTeam` gives the ID of the bot's Slack workspace and defaults to `slackTeamFrom`; `fetch` defaults to the
  *   global one; tests pass fakes.
  * @returns The check, which the conversation takes as `ConversationDeps.rootAdmins` when none is given.
+ * @feature admin, set_access
  */
 export function rootAdminCheckFor(
 	env: Readonly<Partial<Env>>,

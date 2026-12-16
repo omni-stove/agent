@@ -45,6 +45,8 @@ const REMINDER_HOUR_JST = 12;
 /**
  * Returns when to remind of a visit at `startsAt` (a `LocalDateTime` with its offset): 12:00 JST on the day before
  * the visit's date in JST, in Unix epoch milliseconds; `null` when `startsAt` cannot be read.
+ *
+ * @feature booking
  */
 export function bookingReminderAt(startsAt: string): number | null {
 	const visit = Date.parse(startsAt);
@@ -85,6 +87,7 @@ export interface BookingReminderPoster {
  *
  * @throws What posting throws, so that the schedule retries the notice; nothing is recorded before posting, so a
  *   retry posts once.
+ * @feature booking
  */
 export async function handleBookingReminder(
 	deps: BookingReminderDeps,

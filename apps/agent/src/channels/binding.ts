@@ -16,6 +16,7 @@ import type { ChannelBindingStore } from "./store";
  * @returns The repo as read and the one the channel was bound to before (`null` if it was not), or a reason: the
  *   actor is not a registered admin, the repo is not valid, or the channel is already bound to it.
  * @throws {Error} If the stored bindings are not valid.
+ * @feature channel_binding
  */
 export async function bindChannelTo(
 	deps: {
@@ -58,6 +59,7 @@ export async function bindChannelTo(
  * @param locale The language of the reason.
  * @returns The repo the channel was bound to, or a reason: the actor is not a registered admin, or the channel is
  *   not bound.
+ * @feature channel_binding
  */
 export async function unbindChannelFrom(
 	deps: {

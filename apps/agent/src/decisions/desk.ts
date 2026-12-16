@@ -75,6 +75,8 @@ export type DecisionOutcome =
  * Answers are written to the thread's SQLite without going through the model. Only registered users may
  * answer, and a decision is answered once: the first answer moves it to `resuming` before GitHub is called,
  * so two presses arriving together write the decision once.
+ *
+ * @feature answer_question
  */
 export class DecisionDesk {
 	readonly #decisions: DecisionLog;

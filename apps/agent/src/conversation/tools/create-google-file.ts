@@ -66,6 +66,7 @@ export const CREATE_GOOGLE_DOC_PROPERTIES = {
  *
  * @throws {ToolError} When the title or the content is empty.
  * @throws {DocumentWriteError} When the writer cannot create the file.
+ * @feature google_doc
  */
 export async function createGoogleDoc(
 	writer: GoogleFileWriter,
@@ -89,6 +90,8 @@ export async function createGoogleDoc(
 /**
  * Builds the conversation tool `create_google_sheet`, with which a user has a Google Sheets file
  * with the given sheets and rows created in their own Drive.
+ *
+ * @feature create_google_sheet
  */
 export function createGoogleSheetTool(
 	deps: Deps,
@@ -143,6 +146,8 @@ export function createGoogleSheetTool(
 /**
  * Builds the conversation tool `create_google_slides`, with which a user has a Google Slides file
  * of title-and-body slides created in their own Drive.
+ *
+ * @feature create_google_slides
  */
 export function createGoogleSlidesTool(
 	deps: Deps,

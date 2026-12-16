@@ -73,6 +73,7 @@ export interface SendRelayDeps {
  * @throws {ToolError} When the text is empty or longer than {@link MAX_RELAY_TEXT_LENGTH}, the channel or a
  *   recipient is missing or unreadable, more than {@link MAX_RELAY_RECIPIENTS} people are named, or (final) the
  *   channel is refused as above.
+ * @feature reminder
  */
 export async function sendRelay(
 	deps: SendRelayDeps,

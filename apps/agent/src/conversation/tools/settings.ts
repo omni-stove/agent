@@ -25,6 +25,7 @@ export interface SetAccessInput {
  * root admin on their platform (see `changeAccess`). A refused call fails with a reason to post to the thread.
  *
  * @param deps `root` tells the root admins.
+ * @feature set_access
  */
 export function setAccessTool(deps: {
 	users: UserRegistry;
@@ -97,6 +98,7 @@ export interface SetDisabledToolsInput {
  * to post to the thread.
  *
  * @param deps `channel` is the channel of the thread the turn is in.
+ * @feature set_disabled_tools
  */
 export function setDisabledToolsTool(deps: {
 	users: UserRegistry;

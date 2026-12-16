@@ -92,6 +92,7 @@ export interface BookingToolDeps
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an unknown operation (the model can fix it), or as the operation refuses its
  *   input.
+ * @feature booking
  */
 export function bookingTool(
 	deps: BookingToolDeps,

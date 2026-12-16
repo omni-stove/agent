@@ -47,6 +47,7 @@ export interface RelayReplyDeps {
  *
  * @returns `true` when the source thread was told, `false` when the reply was ignored.
  * @throws When posting to the source thread fails, after taking the claim back.
+ * @feature reminder
  */
 export async function notifyRelayReply(
 	deps: RelayReplyDeps,
