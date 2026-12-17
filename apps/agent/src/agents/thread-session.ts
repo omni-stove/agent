@@ -1877,8 +1877,7 @@ export class ThreadSession {
 	 * replies could not be posted.
 	 */
 	#mailRepliesOf(): { mailReplies?: ConversationMailReplies } {
-		const { env, mailReplies, postToChannel, postToThread, defer } =
-			this.#deps;
+		const { env, mailReplies, postToChannel, postToThread, defer } = this.#deps;
 		if (mailReplies !== undefined) {
 			return { mailReplies };
 		}

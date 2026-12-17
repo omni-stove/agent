@@ -145,17 +145,26 @@ describe("runScheduled", () => {
 		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
 		["a holiday in Japan", "2026-11-22T23:00:00Z"],
 		["Saturday afternoon", "2026-12-05T05:35:00Z"],
-	])("patrols the mail watches and then moves the open mail on, on %s", async (_, at) => {
-		vi.spyOn(console, "log").mockImplementation(() => {});
-		const { jobs: run, mailOrder } = jobs();
-		await runScheduled({ scheduledTime: Date.parse(at) }, run);
-		expect(mailOrder).toEqual(["patrol", "advance"]);
-	});
+	])(
+		"patrols the mail watches and then moves the open mail on, on %s",
+		async (_, at) => {
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			const { jobs: run, mailOrder } = jobs();
+			await runScheduled({ scheduledTime: Date.parse(at) }, run);
+			expect(mailOrder).toEqual(["patrol", "advance"]);
+		},
+	);
 
 	it("still moves the open mail on when the patrol fails, and keeps the other jobs", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		const failure = new Error("D1 is down");
-		const { jobs: run, advance, timeOut, gateway, open } = jobs({
+		const {
+			jobs: run,
+			advance,
+			timeOut,
+			gateway,
+			open,
+		} = jobs({
 			patrol: failure,
 		});
 		await expect(

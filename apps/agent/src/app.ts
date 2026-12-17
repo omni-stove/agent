@@ -18,12 +18,12 @@ import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { DEFAULT_LOCALE } from "./i18n/locale";
+import type { InvestigationSettledListener } from "./investigations/settled";
 import {
 	d1InvestigationsWebhookStores,
 	type InvestigationsWebhookStores,
 	investigationsWebhook,
 } from "./investigations/webhook";
-import type { InvestigationSettledListener } from "./investigations/settled";
 import type { MailReplyPoster } from "./mail-replies/types";
 import { mailReplyFlowFor } from "./mail-replies/worker";
 import { D1RunLedger } from "./notify/runs";
