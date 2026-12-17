@@ -44,7 +44,7 @@ class MembershipLookupError extends Error {}
  *   {@link slackTeamFrom}; `fetch` defaults to the global one and `now` to `Date.now`; tests pass fakes and their
  *   own `cache`.
  * @returns A {@link MembershipCheck}; it does not throw.
- * @feature set_access
+ * @feature access
  */
 export function membershipFor(
 	env: Readonly<Partial<Env>>,
