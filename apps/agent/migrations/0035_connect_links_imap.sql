@@ -1,7 +1,6 @@
--- connect_links also carries the links of the IMAP form (src/imap/link.ts) and of the Outlook (Microsoft) link.
+-- connect_links also carries the links of the IMAP form (src/imap/link.ts).
 --
--- SQLite cannot change a CHECK constraint, so the table is rebuilt with its rows. 'microsoft' is allowed here with
--- 'imap', though nothing issues it yet, so that the Outlook link does not need another rebuild of the same table.
+-- SQLite cannot change a CHECK constraint, so the table is rebuilt with its rows.
 
 CREATE TABLE connect_links_new (
 	id TEXT PRIMARY KEY CHECK (id <> ''),

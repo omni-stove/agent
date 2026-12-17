@@ -1211,7 +1211,7 @@ describe("microsoft_links と imap_accounts", () => {
 it("connect_links は IMAP のフォームと Outlook のリンクを受け、作り直す前のリンクを残す", () => {
 	const before = new DatabaseSync(":memory:");
 	const files = readdirSync(migrationsDir).sort();
-	const at = files.indexOf("0034_connect_links_mailboxes.sql");
+	const at = files.indexOf("0035_connect_links_imap.sql");
 	const apply = (names: string[]) => {
 		for (const file of names) {
 			before.exec(readFileSync(join(migrationsDir, file), "utf8"));
