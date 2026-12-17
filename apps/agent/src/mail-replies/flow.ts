@@ -456,22 +456,22 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		if (
 			!announced &&
 			(triage.sensitivity !== "low" ||
-			earlier.some(
-				(other) =>
-					other.status === "confidential" ||
-					other.posts.some(
-						(key) =>
-							key === "confidential" ||
-							key === "confidential-thread" ||
-							key === "confidential-decided",
-					),
-			) ||
-			job.posts.some(
-				(key) =>
-					key === "confidential" ||
-					key === "confidential-thread" ||
-					key === "confidential-decided",
-			))
+				earlier.some(
+					(other) =>
+						other.status === "confidential" ||
+						other.posts.some(
+							(key) =>
+								key === "confidential" ||
+								key === "confidential-thread" ||
+								key === "confidential-decided",
+						),
+				) ||
+				job.posts.some(
+					(key) =>
+						key === "confidential" ||
+						key === "confidential-thread" ||
+						key === "confidential-decided",
+				))
 		) {
 			await this.#confidential(run, triage);
 			return;
