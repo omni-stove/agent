@@ -200,11 +200,26 @@ function srcsetUrls(value: string): string[] {
 	}
 }
 
-// A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`; this is the shape every tag scan
-// in `externalLoadIn` uses. The lookaheads force each name and unquoted value to run to its delimiter, and `(?!\s*=)`
-// stops a name from also being read as a bare one; this leaves one way to split the text, so a failed match (no closing
-// tag after the start tag) stays linear instead of retrying every split.
-const START_TAG_ATTRIBUTES = `(?:[\\s/]|[^\\s/>][^\\s/=>]*(?=[\\s/=>])(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+(?=[\\s>])|(?=>))|(?!\\s*=)))*`;
+// Elements whose contents the browser reads as text, so `<!--`, quotes and tags there start nothing.
+const TEXT_ELEMENTS = new Set([
+	"script",
+	"style",
+	"title",
+	"textarea",
+	"xmp",
+	"noembed",
+	"noframes",
+	"noscript",
+]);
+
+// A quoted attribute value may hold `>`, so a start tag cannot be cut out with `[^>]*`. The lookaheads force each name
+// and unquoted value to run to its delimiter, and `(?![\t\n\f\r ]*=)` stops a name from also being read as a bare one;
+// this leaves one way to split the text, so a failed match stays linear instead of retrying every split. `\s` would also
+// take a no-break space, which the browser reads as part of a name or value.
+const TAG_ATTRIBUTES = `(?:[\\t\\n\\f\\r /]|[^\\t\\n\\f\\r />][^\\t\\n\\f\\r /=>]*(?=[\\t\\n\\f\\r /=>])(?:[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >]+(?=[\\t\\n\\f\\r >])|(?=>))|(?![\\t\\n\\f\\r ]*=)))*`;
+
+// A comment (`<!-->` and `<!--->` close at once), what the browser reads as a comment up to the first `>`, or a tag.
+const MARKUP = `<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))|<(?:[!?]|\\/(?![a-zA-Z]))[^>]*(?:>|$)|<(\\/?)([a-zA-Z][^\\t\\n\\f\\r />]*)(?=[\\t\\n\\f\\r />])(${TAG_ATTRIBUTES})>`;
 
 /**
  * Returns what in `html` would make the browser load something from elsewhere, such as `<script src=…>` or a CSS
@@ -214,79 +229,70 @@ const START_TAG_ATTRIBUTES = `(?:[\\s/]|[^\\s/>][^\\s/=>]*(?=[\\s/=>])(?:\\s*=\\
  * a page that loads a script or an image from a server tells that server who opened an in-house page.
  */
 export function externalLoadIn(html: string): string | null {
-	const styles: string[] = [];
-	for (const [, css = ""] of html.matchAll(
-		new RegExp(
-			`<style\\b${START_TAG_ATTRIBUTES}>([\\s\\S]*?)<\\/style\\b[^>]*>`,
-			"gi",
-		),
-	)) {
-		styles.push(decodeCharacterReferences(css));
+	// Only <svg> and <math> have CDATA sections; elsewhere `<![CDATA[` is a comment that ends at the first `>`. Which one
+	// applies cannot be told without building the tree, so a page with one is refused.
+	if (html.includes("<![CDATA[")) {
+		return "a CDATA section";
 	}
-	// The two replacements below cannot tell an attribute value from text, so a `<!--` or a raw text start tag inside
-	// an attribute value, quoted or not, would make them swallow real tags after it; such a page is refused instead.
+	// In <svg> or <math>, a script's contents are markup, where a quoted value can hold the `</script>` that the scan
+	// below ends the script at; such a page is refused, as the scan would lose step with the browser.
 	const hidden =
-		/=\s*(?:"[^"]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*'|[^\s>]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b))/i.exec(
+		/=\s*(?:"[^"]*(<!--|<\/?(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^"]*"|'[^']*(<!--|<\/?(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b)[^']*'|[^\s>]*(<!--|<(?:script|style|title|textarea|xmp|noembed|noframes|noscript)\b))/i.exec(
 			html,
 		);
 	if (hidden !== null) {
-		return `a comment or text element start inside an attribute value: ${(hidden[1] ?? hidden[2] ?? hidden[3] ?? "").slice(0, 80)}`;
+		return `a comment or text element tag inside an attribute value: ${(hidden[1] ?? hidden[2] ?? hidden[3] ?? "").slice(0, 80)}`;
 	}
-	// A quote opens a value only right after `=`; anywhere else the browser takes it as part of a name.
-	// A quote inside a comment must not swallow the real tag after it, so comments are dropped before tags are scanned.
-	// The browser reads raw text and RCDATA contents as text, so `<!--` and quotes there start nothing; they are emptied
-	// first (the script and style contents are checked separately).
-	// Inside <svg> or <math>, these elements are foreign content, where a tag such as <img> breaks out and loads; a
-	// tag in their contents is therefore refused rather than emptied.
-	const tagsInText: string[] = [];
-	const uncommented = html
-		.replace(
-			new RegExp(
-				`(<(script|style|title|textarea|xmp|noembed|noframes|noscript)\\b${START_TAG_ATTRIBUTES}>)([\\s\\S]*?)(<\\/\\2[\\s>/]|$)`,
-				"gi",
-			),
-			(
-				_,
-				open: string,
-				element: string,
-				body: string,
-				close: string,
-				_offset: number,
-				whole: string,
-			) => {
-				// Script code legitimately contains `<` before a letter (`i<rows.length`, `'<tr>'`); only in
-				// <svg> or <math> is a script's content parsed as markup. Where those elements close cannot be
-				// told by a scan (comments, attribute values and nesting fool it), so any page that has one
-				// checks every script. Only a start-tag shape (`<name` then whitespace, `/` or `>`) counts, so
-				// `<Math.min(` and `i<rows.length` are not taken for tags.
-				// Of those, only a tag that breaks out of foreign content and loads is refused, so `'<tr>'` passes.
-				const isScript = element.toLowerCase() === "script";
-				const checked = !isScript || /<(?:svg|math)[\s/>]/i.test(whole);
-				const tagShape = isScript
-					? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture|b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|h[1-6]|head|hr|i|li|listing|menu|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var|font)(?:[\s/>]|$)/i
-					: /<[a-zA-Z][^>]*>?/;
-				const nested = checked ? tagShape.exec(body) : null;
-				if (nested !== null) {
-					tagsInText.push(nested[0].slice(0, 80));
-				}
-				return open + close;
-			},
-		)
-		// `<!-->` and `<!--->` close an empty comment at once.
-		.replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))/g, "");
-	if (tagsInText.length > 0) {
-		return `a tag inside a text element such as script or style: ${tagsInText[0]}`;
-	}
-	for (const [tag, name = "", attributes = ""] of uncommented.matchAll(
-		new RegExp(`<([a-zA-Z][\\w:-]*)(${START_TAG_ATTRIBUTES})>`, "g"),
-	)) {
+	const hasForeign = /<(?:svg|math)[\s/>]/i.test(html);
+	const styles: string[] = [];
+	const scripts: string[] = [];
+	// Comments, text elements and tags are taken in one pass from the start, as each can hold what looks like the start of
+	// another; removing one kind before scanning for the next would take real tags with it.
+	const markup = new RegExp(MARKUP, "g");
+	for (
+		let match = markup.exec(html);
+		match !== null;
+		match = markup.exec(html)
+	) {
+		const [tag, slash, name, attributes = ""] = match;
+		if (name === undefined || slash === "/") {
+			continue;
+		}
 		const element = name.toLowerCase();
 		if (LOADING_ELEMENTS.has(element)) {
 			return `a <${element}> element`;
 		}
+		if (TEXT_ELEMENTS.has(element)) {
+			const close = new RegExp(`<\\/${element}[\\t\\n\\f\\r />]`, "gi");
+			close.lastIndex = markup.lastIndex;
+			const end = close.exec(html)?.index ?? html.length;
+			const body = html.slice(markup.lastIndex, end);
+			markup.lastIndex = end;
+			// After `<!--`, a `</script>` may not end the script, and in <svg> or <math> a `</style>` does not end the style.
+			if (body.includes("<!--")) {
+				return `a comment start inside a <${element}> element`;
+			}
+			// Inside <svg> or <math>, these elements are foreign content, where a tag such as <img> breaks out and loads.
+			// Script code legitimately contains `<` before a letter (`i<rows.length`, `'<tr>'`), and where <svg> and <math>
+			// close cannot be told by a scan, so a page that has one checks every script, only for start-tag shapes that
+			// break out of foreign content.
+			const isScript = element === "script";
+			const tagShape = isScript
+				? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture|b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|h[1-6]|head|hr|i|li|listing|menu|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var|font)(?:[\s/>]|$)/i
+				: /<[a-zA-Z][^>]*>?/;
+			const nested = !isScript || hasForeign ? tagShape.exec(body) : null;
+			if (nested !== null) {
+				return `a tag inside a text element such as script or style: ${nested[0].slice(0, 80)}`;
+			}
+			if (isScript) {
+				scripts.push(decodeCharacterReferences(body));
+			} else if (element === "style") {
+				styles.push(decodeCharacterReferences(body));
+			}
+		}
 		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
-			/([^\s/>][^\s/=>]*)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g,
+			/([^\t\n\f\r />][^\t\n\f\r /=>]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g,
 		)) {
 			if (!values.has(attribute.toLowerCase())) {
 				values.set(
@@ -345,13 +351,8 @@ export function externalLoadIn(html: string): string | null {
 			return "an @import";
 		}
 	}
-	for (const [, script = ""] of html.matchAll(
-		new RegExp(
-			`<script\\b${START_TAG_ATTRIBUTES}>([\\s\\S]*?)<\\/script\\b[^>]*>`,
-			"gi",
-		),
-	)) {
-		const call = SCRIPT_FETCHES.exec(decodeCharacterReferences(script));
+	for (const script of scripts) {
+		const call = SCRIPT_FETCHES.exec(script);
 		if (call !== null) {
 			return `${call[0]} in a script`;
 		}

@@ -21,6 +21,10 @@ describe("externalLoadIn", () => {
 		'<style>@import "https://example.com/a.css";</style>',
 		'<iframe srcdoc="x"></iframe>',
 		"<script>fetch('https://example.com/track')</script>",
+		"<!-- <script> --><img src=https://example.com/a.png><!-- </script> -->",
+		"<p <script><img src=https://example.com/a.png></script>",
+		"<svg><![CDATA[<!--]]><img src=https://example.com/a.png></svg>",
+		'<script><!--<script></script><p title="</script><img src=https://example.com/a.png>">',
 	])("%s を読み込みとする", (html) => {
 		expect(externalLoadIn(html)).not.toBeNull();
 	});
