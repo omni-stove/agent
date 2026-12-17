@@ -375,14 +375,31 @@ export function externalLoadIn(html: string): string | null {
 					if (found !== null) {
 						return found;
 					}
+					// The outer scan does not see a nested `<script>` or `<style>` as a tag of its own, so its contents are
+					// checked here; the rest of the text is not, as words like `fetch` in a <title> load nothing.
+					if (innerName === "script" || innerName === "style") {
+						const innerClose = new RegExp(
+							`<\\/${innerName}[\\t\\n\\f\\r />]`,
+							"gi",
+						);
+						innerClose.lastIndex = inner.lastIndex;
+						const innerEnd = innerClose.exec(body)?.index ?? body.length;
+						const content = decodeCharacterReferences(
+							body.slice(inner.lastIndex, innerEnd),
+						);
+						if (innerName === "script") {
+							scripts.push(content);
+						} else {
+							styles.push(content);
+							sheets.push(content);
+						}
+					}
 				}
 			}
-			// A `<script>` or `<style>` nested in a text element of such a page is not seen as a tag of its own, so
-			// the contents of every text element are checked as both script and style.
-			if (isScript || hasForeign) {
+			if (isScript) {
 				scripts.push(decodeCharacterReferences(body));
 			}
-			if (element === "style" || hasForeign) {
+			if (element === "style") {
 				styles.push(decodeCharacterReferences(body));
 				sheets.push(decodeCharacterReferences(body));
 			}
