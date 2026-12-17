@@ -94,7 +94,9 @@ export const helpWords = dictionary<HelpWords>({
 				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも。結論を別の公開チャンネルに元スレッドのリンクつきですぐ届け、返信が付いたらこのスレッドで知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」「この結論を #dev に共有して」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			gmail:
-				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
+				"Gmail のメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
+			mail_watch:
+				"条件に合うメールが Gmail に届いたら、このチャンネルに件名と要約を出し、repo を調べて返信の下書きまで作る。機密のメールは管理者が決めた非公開チャンネルにだけ出し、返信の要らないメールは平日の朝にまとめて出す。見張りの一覧と停止も（「support@ 宛てのメールが来たら返信を用意して」「メールの見張りの一覧」「2 番の見張りを止めて」）",
 			access:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
 			channel_binding:
@@ -233,7 +235,9 @@ export const helpWords = dictionary<HelpWords>({
 				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning. Deliver a conclusion to another public channel at once with a link to this thread, and tell this thread when someone replies there ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders", "Share this conclusion in #dev")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			gmail:
-				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
+				'Find an email in your Gmail and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link. You send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
+			mail_watch:
+				'When an email matching a search reaches your Gmail, post its subject and summary in this channel and draft the reply, looking into the repo; confidential emails go only to the private channel the admins chose, and those needing no reply are listed on weekday mornings. List and stop the watches too ("When mail to support@ comes in, prepare a reply", "List the mail watches", "Stop watch 2")',
 			access:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
 			channel_binding:

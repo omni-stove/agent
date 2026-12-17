@@ -22,6 +22,7 @@ import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
 import { investigationWords } from "../investigations/messages";
 import { D1InvestigationStore } from "../investigations/store";
+import type { MailJob, NewMailJob } from "../mail-replies/types";
 import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { NoticeStore } from "../notices/store";
@@ -65,6 +66,7 @@ import type { XSearcher } from "../x-search/client";
 import {
 	Conversation,
 	type ConversationDeps,
+	type ConversationMailReplies,
 	type MessagesClient,
 	type RequestToolName,
 	UNTRUSTED_OUTPUT_NOTE,
@@ -5134,6 +5136,110 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		for (const request of api.requests) {
 			expect(toolNames(request)).not.toContain("gmail");
 		}
+	});
+
+	const unusedGmail = {
+		search: async () => [],
+		draftReply: async () => {
+			throw new Error("not called");
+		},
+	};
+
+	/** What `gmail`'s `answer` and `mail_watch` reach, recording the emails taken in `started`. */
+	function mailReplies(started: NewMailJob[]): ConversationMailReplies {
+		return {
+			starter: {
+				async start(input) {
+					started.push(input);
+					return {
+						status: "started",
+						job: { id: started.length, ...input } as unknown as MailJob,
+					};
+				},
+			},
+			store: {
+				openJobFor: async () => null,
+				activeWatches: async () => [],
+			} as unknown as ConversationMailReplies["store"],
+			threads: { threadToAnswer: async () => "t1" },
+			gmail: { newMessages: async () => ({ messages: [], more: false }) },
+			links: { find: async () => null },
+			isPublic: async () => true,
+			isConfidential: async () => ({ ok: true }),
+		};
+	}
+
+	it("repo を紐付けたチャンネルでは gmail に answer を足し、メールをスレッドで答え始める", async () => {
+		const { api, conversation, turn } = setup();
+		const started: NewMailJob[] = [];
+		api.respond(
+			toolUse("gmail", { operation: "answer", message_id: "m1" }),
+			text("調べています"),
+		);
+		const reply = await conversation({
+			gmail: unusedGmail,
+			mailReplies: mailReplies(started),
+		}).reply(turn(["田中さんからの質問に返信を考えて"]));
+
+		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+			"find",
+			"draft_reply",
+			"answer",
+		]);
+		expect(toolNames(api.requests[0])).toContain("mail_watch");
+		expect(reply.toolCalls[0]).toMatchObject({ name: "gmail", error: null });
+		expect(started).toEqual([
+			{
+				watchId: null,
+				requester: { ...alice, githubLogin: "alice-gh" },
+				gmailMessageId: "m1",
+				gmailThreadId: "t1",
+				repo: "acme/app",
+				channel,
+				threadId,
+				locale: "ja",
+			},
+		]);
+	});
+
+	it("repo を紐付けていないチャンネルでは gmail に answer を出さず、ヘルプに見張りの行を出さない", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(toolUse("show_help", {}), text("…"));
+		const reply = await conversation({
+			gmail: unusedGmail,
+			mailReplies: mailReplies([]),
+		}).reply(turn(["何ができる？"]));
+
+		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+			"find",
+			"draft_reply",
+		]);
+		const help = reply.posts[0];
+		expect(help?.kind === "markdown" ? help.text : "").not.toContain(
+			helpWords("ja").lines.mail_watch,
+		);
+	});
+
+	it("mail_watch は Slack だけで出し、mail グループを止めたチャンネルでは出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"), text("…"), text("…"));
+		const deps = { gmail: unusedGmail, mailReplies: mailReplies([]) };
+		await conversation(deps).reply(turn(["メールを見張って"]));
+		await conversation(deps).reply(
+			turn(["メールを見張って"], {
+				platform: "discord",
+				userId: "1500000000000000001",
+			}),
+		);
+		await conversation({
+			...deps,
+			disabledTools: new Set(["mail"]),
+		}).reply(turn(["メールを見張って"]));
+
+		expect(toolNames(api.requests[0])).toContain("mail_watch");
+		expect(toolNames(api.requests[1])).not.toContain("mail_watch");
+		expect(toolNames(api.requests[2])).not.toContain("mail_watch");
+		expect(toolNames(api.requests[2])).not.toContain("gmail");
 	});
 });
 

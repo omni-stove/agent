@@ -33,7 +33,8 @@ export const TOOL_GROUPS = {
 	meetings: ["calendar"],
 	reminders: ["reminder"],
 	tasks: ["task"],
-	mail: ["gmail"],
+	// Turning it off in a channel also stops the watches that post there (`patrolMailWatches`) and their digests.
+	mail: ["gmail", "mail_watch"],
 	// Turning it off in a channel also stops the weekday-morning proposals for the channel's repo (`dispatchProposers`),
 	// which is how a channel opts out of them without a setting of its own.
 	proposals: ["proposal"],

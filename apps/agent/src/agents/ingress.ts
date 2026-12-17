@@ -38,6 +38,8 @@ import type {
 	ImageRequestOutcome,
 	ImageRequestRecord,
 } from "../images/store";
+import { outsideConfidentialChannel } from "../mail-replies/channels";
+import { mailReplyStoreFor } from "../mail-replies/store";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
@@ -566,7 +568,10 @@ export class IngressAgent extends Agent<Env> {
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,
 			env: this.env,
-			membership: membershipFor(this.env),
+			membership: outsideConfidentialChannel(
+				membershipFor(this.env),
+				mailReplyStoreFor(this.env),
+			),
 			background: (task) => this.ctx.waitUntil(task),
 			refix: async (input, locale) =>
 				refixPullRequest(

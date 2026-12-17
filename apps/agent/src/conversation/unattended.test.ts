@@ -3,8 +3,10 @@ import { alice } from "../questions/thread.test-helper";
 import type {
 	ConversationTool,
 	Env,
+	RepoName,
 	ToolContext,
 	UnattendedTrigger,
+	UserRegistry,
 } from "../types";
 import type { ConversationReply } from "./conversation";
 import { ToolError } from "./errors";
@@ -272,6 +274,33 @@ describe("unattendedTools", () => {
 		await expect(task.run({}, context())).rejects.toThrow(ToolError);
 		expect(tasksClient.addTask).not.toHaveBeenCalled();
 		expect(gmailClient.draftReply).not.toHaveBeenCalled();
+	});
+
+	it("repo を調べて返信を考える gmail の answer は出さず、mail_watch も出さない", async () => {
+		const start = vi.fn();
+		const withAnswer = gmailTool({
+			gmail: gmailClient,
+			answer: {
+				starter: { start },
+				jobs: { openJobFor: vi.fn() },
+				users: {} as UserRegistry,
+				gmail: { threadToAnswer: vi.fn() },
+				repo: "acme/app" as RepoName,
+				channel: { platform: "slack", channelId: "C0DEV" },
+			},
+		}) as ConversationTool;
+		for (const trigger of ["schedule", "api"] as UnattendedTrigger[]) {
+			const tools = unattendedTools([withAnswer, fake("mail_watch")], trigger);
+			expect(names(tools)).not.toContain("mail_watch");
+			if (trigger === "schedule") {
+				const gmail = toolNamed(tools, "gmail");
+				expect(operationEnum(gmail)).toEqual(["find"]);
+				await expect(
+					gmail.run({ operation: "answer", message_id: "m1" }, context()),
+				).rejects.toThrow(ToolError);
+			}
+		}
+		expect(start).not.toHaveBeenCalled();
 	});
 
 	it("依頼に資料を足す reference は出さず、読むだけのものは read と url だけで出す", async () => {

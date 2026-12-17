@@ -269,8 +269,13 @@ describe("show_help", () => {
 		expect(text).toContain("議事録のドキュメント");
 		expect(text).toContain("TODO を担当ごとに知らせる");
 		expect(text).toContain("返信を下書きに保存する");
-		const noMail = helpText({ ...full, hidden: new Set(["gmail"]) }, "ja");
+		const noMail = helpText(
+			{ ...full, hidden: new Set(["gmail", "mail_watch"]) },
+			"ja",
+		);
 		expect(noMail).not.toContain("返信を下書きに保存する");
+		expect(text).toContain(`- ${helpWords("ja").lines.mail_watch}`);
+		expect(noMail).not.toContain(helpWords("ja").lines.mail_watch);
 		const noCalendar = helpText(
 			{ ...full, hidden: new Set(["calendar"]) },
 			"ja",
@@ -431,7 +436,7 @@ describe("show_help", () => {
 			freee: async () => false,
 		});
 		expect(marked(none, google)).toEqual(
-			(["google_doc", "calendar", "task", "gmail"] as const).map(
+			(["google_doc", "calendar", "task", "gmail", "mail_watch"] as const).map(
 				(name) => `- ${words.withNotes(words.lines[name], [google])}`,
 			),
 		);

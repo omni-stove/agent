@@ -88,6 +88,7 @@ export const HELP_ENTRIES = {
 	reminder: { section: "errands" },
 	task: { section: "errands" },
 	gmail: { section: "errands" },
+	mail_watch: { section: "errands" },
 	access: { section: "settings" },
 	channel_binding: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
@@ -151,6 +152,7 @@ const LINKED_LINES: Partial<Record<HelpLineTool, LinkedService>> = {
 	calendar: "google",
 	task: "google",
 	gmail: "google",
+	mail_watch: "google",
 	create_freee_expense: "freee",
 };
 

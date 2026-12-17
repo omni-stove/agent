@@ -1,8 +1,10 @@
 import { getAgentByName } from "agents";
 import { discordGatewayFor } from "./agents/discord-gateway-handle";
 import { INGRESS_NAME } from "./agents/ingress-name";
-import { createApp, type Ingress } from "./app";
+import { createApp, type Ingress, mailReplySettledListener } from "./app";
 import { investigationJobsFor } from "./investigations/jobs";
+import type { MailReplyPoster } from "./mail-replies/types";
+import { mailReplyJobsFor } from "./mail-replies/worker";
 import type { PlannerWebhook } from "./planner/types";
 import { proposalJobsFor } from "./proposals/jobs";
 import { runScheduled } from "./scheduled";
@@ -51,6 +53,13 @@ const app = createApp(ingressFor);
 export default {
 	fetch: app.fetch,
 	async scheduled(controller, env, ctx) {
+		const ingress = () => getAgentByName(env.INGRESS, INGRESS_NAME);
+		const mailPoster: MailReplyPoster = {
+			postToChannel: async (channel, markdown) =>
+				(await ingress()).postToChannel(channel, markdown),
+			postToThread: async (threadId, markdown) =>
+				(await ingress()).postToThread(threadId, markdown),
+		};
 		ctx.waitUntil(
 			runScheduled(controller, {
 				postOpenPullRequests: async () =>
@@ -65,13 +74,15 @@ export default {
 					await discordGatewayFor(env)?.ensureRunning();
 				},
 				...proposalJobsFor(env),
-				...investigationJobsFor(env, {
-					post: async (threadId, markdown) =>
-						(await getAgentByName(env.INGRESS, INGRESS_NAME)).postToThread(
-							threadId,
-							markdown,
-						),
-				}),
+				...investigationJobsFor(
+					env,
+					{
+						post: async (threadId, markdown) =>
+							(await ingress()).postToThread(threadId, markdown),
+					},
+					mailReplySettledListener(env, mailPoster),
+				),
+				...mailReplyJobsFor(env, mailPoster),
 			}),
 		);
 	},

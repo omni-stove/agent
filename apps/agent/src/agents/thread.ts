@@ -357,6 +357,12 @@ export class ThreadAgent extends Agent<Env> {
 					channel,
 					markdown,
 				),
+			postToThread: async (threadId, markdown) =>
+				(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postToThread(
+					threadId,
+					markdown,
+				),
+			defer: (task) => this.ctx.waitUntil(task),
 		});
 		return this.#session;
 	}
