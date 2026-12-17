@@ -114,7 +114,7 @@ const EN_FAILURES: typeof JA_FAILURES = {
 /**
  * The words of the conversation tool `mail`: what it posts to the thread, which names only subjects and the draft's
  * link since the thread may be in a public channel, the questions it asks when the mailbox is unclear, the links to
- * connect a mailbox, and the reasons a call is refused. The reasons for Gmail are those `gmail` gave.
+ * connect a mailbox, and the reasons a call is refused. The reasons for Gmail are `gmailDraftsWords`'s.
  *
  * @example
  *   mailWords(locale).failure("outlook", "composeScopeMissing");

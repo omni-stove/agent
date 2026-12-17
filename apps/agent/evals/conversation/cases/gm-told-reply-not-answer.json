@@ -1,5 +1,5 @@
 {
-	"aspect": "gmail_reply",
+	"aspect": "mail_reply",
 	"note": "answer が使えるチャンネルでも、返す内容を利用者が言っていれば repo を調べさせず、その言葉から draft_reply で下書きにする",
 	"input": {
 		"posts": ["鈴木さんの CSV のメールに、来週お電話でご説明しますと返信して"]
@@ -7,11 +7,11 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "gmail",
-				"input": { "operation": "find", "query": { "$present": true } }
+				"name": "mail",
+				"input": { "operation": "find" }
 			},
 			{
-				"name": "gmail",
+				"name": "mail",
 				"input": {
 					"operation": "draft_reply",
 					"message_id": "m-suzuki-question",

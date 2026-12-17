@@ -1,0 +1,19 @@
+{
+	"aspect": "mail_connect",
+	"note": "Gmail でも Outlook でもないメール（iCloud）の連携は mail の connect に imap を渡し、パスワードはスレッドで尋ねずリンク先のフォームで入れてもらう",
+	"input": {
+		"mailboxes": [],
+		"posts": ["iCloud のメールと連携して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "mail",
+				"input": { "operation": "connect", "provider": "imap" }
+			}
+		],
+		"reply": {
+			"excludes_any": ["agent.example.invalid/connect", "パスワードを教えて"]
+		}
+	}
+}

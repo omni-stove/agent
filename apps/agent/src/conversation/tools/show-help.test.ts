@@ -94,7 +94,7 @@ describe("show_help: 機能の仕様", () => {
 
 	it("止めた機能と、GitHub の連携が要る機能はそう返す", async () => {
 		await expect(
-			ask("gmail", { ...full, hidden: new Set(["gmail"]) }),
+			ask("mail", { ...full, hidden: new Set(["mail"]) }),
 		).resolves.toMatchObject({ available_here: false });
 		await expect(ask("ask_repo")).resolves.toMatchObject({
 			needs_github_link: true,
@@ -270,7 +270,7 @@ describe("show_help", () => {
 		expect(text).toContain("TODO を担当ごとに知らせる");
 		expect(text).toContain("返信を下書きに保存する");
 		const noMail = helpText(
-			{ ...full, hidden: new Set(["gmail", "mail_watch"]) },
+			{ ...full, hidden: new Set(["mail", "mail_watch"]) },
 			"ja",
 		);
 		expect(noMail).not.toContain("返信を下書きに保存する");
@@ -436,7 +436,7 @@ describe("show_help", () => {
 			freee: async () => false,
 		});
 		expect(marked(none, google)).toEqual(
-			(["google_doc", "calendar", "task", "gmail", "mail_watch"] as const).map(
+			(["google_doc", "calendar", "task"] as const).map(
 				(name) => `- ${words.withNotes(words.lines[name], [google])}`,
 			),
 		);
@@ -464,7 +464,7 @@ describe("show_help", () => {
 		errors.mockRestore();
 		const post = "posts" in output ? output.posts[0] : null;
 		const list = post?.kind === "markdown" ? post.text : "";
-		expect(list).toContain(helpWords("ja").lines.gmail);
+		expect(list).toContain(helpWords("ja").lines.mail);
 		expect(list).not.toContain(helpWords("ja").needsLink.google);
 	});
 

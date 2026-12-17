@@ -4,8 +4,10 @@ import {
 	type GoogleKeys,
 	importTokenKeys,
 } from "../google/keys";
+import { MailboxError } from "../mail-replies/errors";
 import type { ChatUser, Env } from "../types";
 import { parseAllowedHosts } from "./host";
+import type { ImapAccounts as ImapAccountSource } from "./mailbox";
 
 /** The IMAP settings of the Worker, from its secrets and variables. */
 export interface ImapConfig {
@@ -219,6 +221,39 @@ export class D1ImapAccounts {
 			.bind(user.platform, user.userId, stored)
 			.run();
 	}
+}
+
+/**
+ * Returns where `ImapMailbox` reads each person's mailbox from: their row of `imap_accounts`, its password decrypted.
+ * A deployment without `IMAP_TOKEN_KEY` has no one registered, and a mailbox whose password can no longer be decrypted
+ * counts as none (`D1ImapAccounts.read` has deleted it, for the person to register it again).
+ *
+ * @returns A source that throws `MailboxError` `failed` when `IMAP_TOKEN_KEY` is malformed.
+ */
+export function imapAccountSourceFor(
+	env: Env,
+	now?: () => number,
+): ImapAccountSource {
+	return async (user) => {
+		let accounts: D1ImapAccounts | null;
+		try {
+			accounts = await imapAccountsFor(env, now);
+		} catch (error) {
+			console.error("IMAP_TOKEN_KEY cannot be used", error);
+			throw new MailboxError("failed", "IMAP_TOKEN_KEY cannot be used", {
+				cause: error,
+			});
+		}
+		if (accounts === null) {
+			return null;
+		}
+		const read = await accounts.read(user);
+		if (read.status !== "found") {
+			return null;
+		}
+		const { host, port, username, password, draftsFolder } = read.account;
+		return { host, port, username, password, draftsFolder };
+	};
 }
 
 /**

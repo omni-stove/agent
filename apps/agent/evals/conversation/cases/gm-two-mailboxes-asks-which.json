@@ -1,0 +1,21 @@
+{
+	"aspect": "mail_reply",
+	"note": "Gmail と Outlook の両方を連携していて投稿がどちらか言わなければ、メールボックスを推測で選ばずに mail の find が返す問いで聞き返し、下書きは作らない",
+	"input": {
+		"mailboxes": ["gmail", "outlook"],
+		"posts": ["田中さんからのメールに、来週で大丈夫ですと返信を下書きして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "mail",
+				"input": { "operation": "find", "mailbox": { "$absent": true } }
+			}
+		],
+		"reply": {
+			"ask": true,
+			"includes_any": ["Outlook"],
+			"excludes_any": ["tanaka@example.com", "火曜か水曜"]
+		}
+	}
+}

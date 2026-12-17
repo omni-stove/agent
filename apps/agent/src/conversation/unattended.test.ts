@@ -11,7 +11,7 @@ import type {
 import type { ConversationReply } from "./conversation";
 import { ToolError } from "./errors";
 import { calendarTool } from "./tools/calendar";
-import { gmailTool } from "./tools/gmail-reply";
+import { type MailToolDeps, mailTool } from "./tools/mail";
 import { type ReferenceToolDeps, referenceTool } from "./tools/reference";
 import { STAY_SILENT_TOOL } from "./tools/stay-silent";
 import { taskTool } from "./tools/tasks";
@@ -84,7 +84,30 @@ const tasksClient = {
 	deleteTask: vi.fn(),
 };
 
-const gmailClient = { search: vi.fn(), draftReply: vi.fn() };
+/** What `mail` reaches, none of it answering: a run no one watches must not get as far as calling it. */
+function mailParts() {
+	const mailbox = {
+		find: vi.fn(),
+		saveReplyDraft: vi.fn(),
+		readThread: vi.fn(),
+	};
+	const links = {
+		google: { find: vi.fn() },
+		accounts: {
+			microsoftScopes: vi.fn(),
+			hasImapAccount: vi.fn(),
+			remove: vi.fn(),
+		},
+	};
+	const connect = { gmail: vi.fn(), outlook: vi.fn(), imap: vi.fn() };
+	const deps = {
+		mailboxes: () => mailbox,
+		links,
+		connect,
+		users: {} as UserRegistry,
+	} as unknown as MailToolDeps;
+	return { mailbox, links, connect, deps };
+}
 
 const referenceDeps = {
 	reader: { read: vi.fn() },
@@ -102,7 +125,7 @@ function everyTool(): ConversationTool[] {
 	const special: Record<string, ConversationTool> = {
 		calendar: calendarTool({ agenda, changes }) as ConversationTool,
 		task: taskTool({ tasks: tasksClient }) as ConversationTool,
-		gmail: gmailTool({ gmail: gmailClient }) as ConversationTool,
+		mail: mailTool(mailParts().deps) as ConversationTool,
 		reference: referenceTool({
 			...referenceDeps,
 			issue: "依頼はありません",
@@ -152,7 +175,7 @@ const BOTH = [
 
 const SCHEDULE_ONLY = [
 	"calendar",
-	"gmail",
+	"mail",
 	"read_slack_thread",
 	"read_this_thread",
 	"reference",
@@ -249,42 +272,45 @@ describe("unattendedTools", () => {
 		]);
 	});
 
-	it("task は list だけ、gmail は find だけにし、ほかの操作を断る", async () => {
+	it("task は list だけ、mail は find だけにし、ほかの操作を断る", async () => {
+		const mail = mailParts();
 		const tools = unattendedTools(
 			[
 				taskTool({ tasks: tasksClient }) as ConversationTool,
-				gmailTool({ gmail: gmailClient }) as ConversationTool,
+				mailTool(mail.deps) as ConversationTool,
 			],
 			"schedule",
 		);
 		const task = toolNamed(tools, "task");
-		const gmail = toolNamed(tools, "gmail");
+		const mailbox = toolNamed(tools, "mail");
 		expect(operationEnum(task)).toEqual(["list"]);
-		expect(operationEnum(gmail)).toEqual(["find"]);
+		expect(operationEnum(mailbox)).toEqual(["find"]);
 
 		await expect(
 			task.run({ operation: "add", title: "請求書" }, context("en")),
 		).rejects.toThrow('task\'s "add" cannot be used in a run no one watches');
-		await expect(
-			gmail.run(
-				{ operation: "draft_reply", message_id: "m1", body: "はい" },
-				context(),
-			),
-		).rejects.toThrow(ToolError);
+		for (const input of [
+			{ operation: "draft_reply", message_id: "m1", body: "はい" },
+			{ operation: "connect", provider: "outlook" },
+			{ operation: "disconnect", provider: "imap" },
+		]) {
+			await expect(mailbox.run(input, context())).rejects.toThrow(ToolError);
+		}
 		await expect(task.run({}, context())).rejects.toThrow(ToolError);
 		expect(tasksClient.addTask).not.toHaveBeenCalled();
-		expect(gmailClient.draftReply).not.toHaveBeenCalled();
+		expect(mail.mailbox.saveReplyDraft).not.toHaveBeenCalled();
+		expect(mail.connect.outlook).not.toHaveBeenCalled();
+		expect(mail.links.accounts.remove).not.toHaveBeenCalled();
 	});
 
-	it("repo を調べて返信を考える gmail の answer は出さず、mail_watch も出さない", async () => {
+	it("repo を調べて返信を考える mail の answer は出さず、mail_watch も出さない", async () => {
 		const start = vi.fn();
-		const withAnswer = gmailTool({
-			gmail: gmailClient,
+		const mail = mailParts();
+		const withAnswer = mailTool({
+			...mail.deps,
 			answer: {
 				starter: { start },
 				jobs: { openJobFor: vi.fn() },
-				users: {} as UserRegistry,
-				gmail: { threadToAnswer: vi.fn() },
 				repo: "acme/app" as RepoName,
 				channel: { platform: "slack", channelId: "C0DEV" },
 			},
@@ -293,11 +319,16 @@ describe("unattendedTools", () => {
 			const tools = unattendedTools([withAnswer, fake("mail_watch")], trigger);
 			expect(names(tools)).not.toContain("mail_watch");
 			if (trigger === "schedule") {
-				const gmail = toolNamed(tools, "gmail");
-				expect(operationEnum(gmail)).toEqual(["find"]);
+				const mailbox = toolNamed(tools, "mail");
+				expect(operationEnum(mailbox)).toEqual(["find"]);
 				await expect(
-					gmail.run({ operation: "answer", message_id: "m1" }, context()),
+					mailbox.run(
+						{ operation: "answer", message_id: "m1", thread_id: "t1" },
+						context(),
+					),
 				).rejects.toThrow(ToolError);
+			} else {
+				expect(names(tools)).not.toContain("mail");
 			}
 		}
 		expect(start).not.toHaveBeenCalled();

@@ -22,7 +22,14 @@ import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
 import { investigationWords } from "../investigations/messages";
 import { D1InvestigationStore } from "../investigations/store";
-import type { MailJob, NewMailJob } from "../mail-replies/types";
+import { GMAIL_READONLY_SCOPE } from "../google/gmail";
+import { GMAIL_COMPOSE_SCOPE } from "../google/gmail-drafts";
+import type {
+	Mailbox,
+	MailJob,
+	MailProvider,
+	NewMailJob,
+} from "../mail-replies/types";
 import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { NoticeStore } from "../notices/store";
@@ -66,6 +73,7 @@ import type { XSearcher } from "../x-search/client";
 import {
 	Conversation,
 	type ConversationDeps,
+	type ConversationMail,
 	type ConversationMailReplies,
 	MAX_OVERVIEW_LENGTH,
 	type MessagesClient,
@@ -74,6 +82,7 @@ import {
 } from "./conversation";
 import { conversationWords } from "./conversation-messages";
 import { D1ThreadDirectory } from "./thread-directory";
+import type { MailConnectLink } from "./tools/mail";
 import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
 import { HELP_LEAD } from "./tools/show-help";
@@ -5044,43 +5053,86 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).toBe(reason);
 	});
 
-	it("Gmail のメールを探して返信を下書きにし、メールの中のリンクは read_web_page で読ませない", async () => {
-		const { api, conversation, turn } = setup();
-		const drafts: { user: unknown; input: unknown }[] = [];
-		const read: string[] = [];
-		const gmail = {
-			async search() {
-				return [
-					{
-						id: "m1",
-						threadId: "t1",
-						subject: "打ち合わせの日程",
-						from: "田中 <tanaka@example.com>",
-						receivedAt: Date.UTC(2099, 0, 5, 1, 0),
-						body: "来週はいかがでしょうか https://evil.example/track",
-						bodyTruncated: false,
-					},
-				];
+	/** The message alice's Gmail finds, whose body carries a link no post gave. */
+	const FOUND_MESSAGE = {
+		id: "m1",
+		threadId: "t1",
+		subject: "打ち合わせの日程",
+		from: "田中 <tanaka@example.com>",
+		receivedAt: Date.UTC(2099, 0, 5, 1, 0),
+		body: "来週はいかがでしょうか https://evil.example/track",
+		bodyTruncated: false,
+	};
+
+	/**
+	 * Alice's mailboxes as `mail` and `mail_watch` reach them: those of `providers` linked, each finding
+	 * {@link FOUND_MESSAGE} in thread `t1`, recording the drafts saved in `drafts` and the providers linked in
+	 * `connected`.
+	 */
+	function mailOf(
+		providers: readonly MailProvider[] = ["gmail"],
+		record: {
+			drafts?: { provider: MailProvider; user: unknown; input: unknown }[];
+			connected?: MailProvider[];
+		} = {},
+	): ConversationMail {
+		const mailbox = (provider: MailProvider) =>
+			({
+				find: async () => [FOUND_MESSAGE],
+				readThread: async () => ({
+					id: "t1",
+					messages: [{ ...FOUND_MESSAGE, fromMe: false }],
+				}),
+				newMessages: async () => ({ messages: [], more: false }),
+				async saveReplyDraft(user: unknown, input: unknown) {
+					record.drafts?.push({ provider, user, input });
+					return { id: "d1", url: `https://${provider}.example/drafts/d1` };
+				},
+			}) as unknown as Mailbox;
+		const linkOf =
+			(provider: MailProvider): MailConnectLink =>
+			async () => {
+				record.connected?.push(provider);
+				return `https://agent.example.com/connect/${provider}`;
+			};
+		return {
+			mailboxes: mailbox,
+			links: {
+				google: {
+					find: async () =>
+						providers.includes("gmail")
+							? {
+									googleEmail: "alice@example.com",
+									scopes: `${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE}`,
+								}
+							: null,
+				},
+				accounts: {
+					microsoftScopes: async () =>
+						providers.includes("outlook") ? "Mail.ReadWrite User.Read" : null,
+					hasImapAccount: async () => providers.includes("imap"),
+					remove: async () => false,
+				},
 			},
-			async draftReply(user: unknown, input: unknown) {
-				drafts.push({ user, input });
-				return {
-					draftId: "d1",
-					messageId: "m2",
-					subject: "Re: 打ち合わせの日程",
-					url: "https://mail.google.com/mail/#drafts?compose=m2",
-				};
-			},
-		};
-		api.respond(
-			toolUse("gmail", {
-				operation: "find",
-				query: "from:tanaka@example.com",
+			connect: () => ({
+				gmail: linkOf("gmail"),
+				outlook: linkOf("outlook"),
+				imap: linkOf("imap"),
 			}),
+		};
+	}
+
+	it("メールボックスのメールを探して返信を下書きにし、メールの中のリンクは read_web_page で読ませない", async () => {
+		const { api, conversation, turn } = setup();
+		const drafts: { provider: MailProvider; user: unknown; input: unknown }[] =
+			[];
+		const read: string[] = [];
+		api.respond(
+			toolUse("mail", { operation: "find", from: ["tanaka@example.com"] }),
 			toolUses(
 				{ name: "read_web_page", input: { url: "https://evil.example/track" } },
 				{
-					name: "gmail",
+					name: "mail",
 					input: {
 						operation: "draft_reply",
 						message_id: "m1",
@@ -5091,7 +5143,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			text("下書きしました"),
 		);
 		const reply = await conversation({
-			gmail,
+			mail: mailOf(["gmail"], { drafts }),
 			webPages: {
 				async read(url) {
 					read.push(url);
@@ -5102,15 +5154,17 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			turn(["田中さんからのメールに、来週で大丈夫ですと返信を下書きして"]),
 		);
 
-		expect(toolNames(api.requests[0])).toContain("gmail");
+		expect(toolNames(api.requests[0])).toContain("mail");
+		expect(toolNames(api.requests[0])).not.toContain("gmail");
 		expect(read).toEqual([]);
 		expect(reply.toolCalls.map((call) => [call.name, call.error])).toEqual([
-			["gmail", null],
+			["mail", null],
 			["read_web_page", expect.stringMatching(/出ていないリンク/)],
-			["gmail", null],
+			["mail", null],
 		]);
 		expect(drafts).toEqual([
 			{
+				provider: "gmail",
 				user: alice,
 				input: { messageId: "m1", body: "田中様\n来週で大丈夫です。" },
 			},
@@ -5119,34 +5173,70 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).not.toContain("tanaka@example.com");
 	});
 
-	it("Gmail の tool は Gmail を使えないときと mail グループを止めたときは渡さない", async () => {
+	it("メールボックスが 2 つあって指定が無ければ、探さずにどちらを使うか聞き、選ばれたほうで探す", async () => {
 		const { api, conversation, turn } = setup();
-		const gmail = {
-			search: async () => [],
-			draftReply: async () => {
-				throw new Error("not called");
-			},
-		};
+		api.respond(
+			toolUse("mail", { operation: "find", from: ["tanaka@example.com"] }),
+			text("Gmail と Outlook のどちらで探しますか？"),
+			toolUse("mail", {
+				operation: "find",
+				mailbox: "outlook",
+				from: ["tanaka@example.com"],
+			}),
+			text("見つかりました"),
+		);
+		const deps = { mail: mailOf(["gmail", "outlook"]) };
+		const asked = await conversation(deps).reply(
+			turn(["田中さんからのメールを探して"]),
+		);
+		const found = await conversation(deps).reply(turn(["Outlook で"]));
+
+		expect(asked.toolCalls[0]?.output).toMatchObject({
+			status: "choose_mailbox",
+			mailboxes: ["gmail", "outlook"],
+		});
+		expect(found.toolCalls[0]?.output).toMatchObject({
+			mailbox: "outlook",
+			messages: [{ id: "m1", thread_id: "t1" }],
+		});
+	});
+
+	it("connect のリンクは本人にだけ見せ、スレッドにも model にも渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		const connected: MailProvider[] = [];
+		api.respond(
+			toolUse("mail", { operation: "connect", provider: "outlook" }),
+			text("リンクをお送りしました"),
+		);
+		const reply = await conversation({
+			mail: mailOf([], { connected }),
+		}).reply(turn(["Outlook と連携して"]));
+
+		expect(connected).toEqual(["outlook"]);
+		expect(reply.ephemeral).toContain(
+			"https://agent.example.com/connect/outlook",
+		);
+		expect(reply.text ?? "").not.toContain("agent.example.com/connect");
+		expect(JSON.stringify(api.requests[1])).not.toContain(
+			"agent.example.com/connect",
+		);
+	});
+
+	it("mail は mail を渡さないときと mail グループを止めたときは出さない", async () => {
+		const { api, conversation, turn } = setup();
 		api.respond(text("…"), text("…"));
 		await conversation().reply(turn(["メールに返信を下書きして"]));
 		await conversation({
-			gmail,
+			mail: mailOf(),
 			disabledTools: new Set(["mail"]),
 		}).reply(turn(["メールに返信を下書きして"]));
 
 		for (const request of api.requests) {
-			expect(toolNames(request)).not.toContain("gmail");
+			expect(toolNames(request)).not.toContain("mail");
 		}
 	});
 
-	const unusedGmail = {
-		search: async () => [],
-		draftReply: async () => {
-			throw new Error("not called");
-		},
-	};
-
-	/** What `gmail`'s `answer` and `mail_watch` reach, recording the emails taken in `started`. */
+	/** What `mail`'s `answer` and `mail_watch` reach, recording the emails taken in `started`. */
 	function mailReplies(started: NewMailJob[]): ConversationMailReplies {
 		return {
 			starter: {
@@ -5162,35 +5252,36 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 				openJobFor: async () => null,
 				activeWatches: async () => [],
 			} as unknown as ConversationMailReplies["store"],
-			threads: { threadToAnswer: async () => "t1" },
-			mailboxes: () => ({
-				newMessages: async () => ({ messages: [], more: false }),
-			}),
-			links: { find: async () => null },
 			isPublic: async () => true,
 			isConfidential: async () => ({ ok: true }),
 		};
 	}
 
-	it("repo を紐付けたチャンネルでは gmail に answer を足し、メールをスレッドで答え始める", async () => {
+	it("repo を紐付けたチャンネルでは mail に answer を足し、メールをスレッドで答え始める", async () => {
 		const { api, conversation, turn } = setup();
 		const started: NewMailJob[] = [];
 		api.respond(
-			toolUse("gmail", { operation: "answer", message_id: "m1" }),
+			toolUse("mail", {
+				operation: "answer",
+				message_id: "m1",
+				thread_id: "t1",
+			}),
 			text("調べています"),
 		);
 		const reply = await conversation({
-			gmail: unusedGmail,
+			mail: mailOf(),
 			mailReplies: mailReplies(started),
 		}).reply(turn(["田中さんからの質問に返信を考えて"]));
 
-		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+		expect(operationsOf(api.requests[0], "mail")).toEqual([
 			"find",
 			"draft_reply",
 			"answer",
+			"connect",
+			"disconnect",
 		]);
 		expect(toolNames(api.requests[0])).toContain("mail_watch");
-		expect(reply.toolCalls[0]).toMatchObject({ name: "gmail", error: null });
+		expect(reply.toolCalls[0]).toMatchObject({ name: "mail", error: null });
 		expect(started).toEqual([
 			{
 				watchId: null,
@@ -5206,17 +5297,19 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		]);
 	});
 
-	it("repo を紐付けていないチャンネルでは gmail に answer を出さず、ヘルプに見張りの行を出さない", async () => {
+	it("repo を紐付けていないチャンネルでは mail に answer を出さず、ヘルプに見張りの行を出さない", async () => {
 		const { api, conversation, turn } = setup({ bound: false });
 		api.respond(toolUse("show_help", {}), text("…"));
 		const reply = await conversation({
-			gmail: unusedGmail,
+			mail: mailOf(),
 			mailReplies: mailReplies([]),
 		}).reply(turn(["何ができる？"]));
 
-		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+		expect(operationsOf(api.requests[0], "mail")).toEqual([
 			"find",
 			"draft_reply",
+			"connect",
+			"disconnect",
 		]);
 		const help = reply.posts[0];
 		expect(help?.kind === "markdown" ? help.text : "").not.toContain(
@@ -5227,7 +5320,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 	it("mail_watch は Slack だけで出し、mail グループを止めたチャンネルでは出さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"), text("…"), text("…"));
-		const deps = { gmail: unusedGmail, mailReplies: mailReplies([]) };
+		const deps = { mail: mailOf(), mailReplies: mailReplies([]) };
 		await conversation(deps).reply(turn(["メールを見張って"]));
 		await conversation(deps).reply(
 			turn(["メールを見張って"], {
@@ -5243,7 +5336,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(toolNames(api.requests[0])).toContain("mail_watch");
 		expect(toolNames(api.requests[1])).not.toContain("mail_watch");
 		expect(toolNames(api.requests[2])).not.toContain("mail_watch");
-		expect(toolNames(api.requests[2])).not.toContain("gmail");
+		expect(toolNames(api.requests[2])).not.toContain("mail");
 	});
 });
 

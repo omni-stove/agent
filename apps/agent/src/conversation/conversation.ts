@@ -22,7 +22,6 @@ import type {
 } from "../documents/types";
 import { GitHubError } from "../github/errors";
 import type { GoogleCalendarAgenda } from "../google/calendar-agenda";
-import type { GoogleGmailDrafts } from "../google/gmail-drafts";
 import type { GoogleTasksClient } from "../google/tasks";
 import type { Locale, LocaleSource } from "../i18n/locale";
 import type { ImageTemplateStore } from "../images/templates";
@@ -31,6 +30,8 @@ import {
 	type InvestigationStore,
 	investigationStoreFor,
 } from "../investigations/store";
+import type { MailAccounts, MailboxLinks } from "../mail-replies/mailboxes";
+import type { Mailboxes } from "../mail-replies/types";
 import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
 import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
@@ -128,10 +129,15 @@ import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
-import { type GmailAnswerDeps, gmailTool } from "./tools/gmail-reply";
 import { googleDocTool } from "./tools/google-doc";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
+import {
+	type MailAnswerDeps,
+	type MailToolDeps,
+	mailConnectLinks,
+	mailTool,
+} from "./tools/mail";
 import { type MailWatchToolDeps, mailWatchTool } from "./tools/mail-watch";
 import { notionPageTool } from "./tools/notion-page";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
@@ -222,7 +228,7 @@ export type ConversationToolName =
 	| "calendar"
 	| "reminder"
 	| "task"
-	| "gmail"
+	| "mail"
 	| "mail_watch"
 	| "channel_note"
 	| "create_channel"
@@ -252,18 +258,27 @@ export interface ConversationApiTokens {
 }
 
 /**
- * What `gmail`'s `answer` and `mail_watch` reach: what takes an email and begins answering it, the replies' records
- * (the emails being answered, the watches and the private channel for the confidential ones), the requester's Gmail
- * and Google link, and the checks of a channel the watches post in and of the private one.
+ * What `mail` and `mail_watch` reach of the people's mailboxes: the mailbox of each provider (Gmail, Outlook, IMAP),
+ * and their links, to tell which mailboxes each person can use and to remove an Outlook or IMAP one.
+ */
+export interface ConversationMail {
+	mailboxes: Mailboxes;
+	links: MailboxLinks & { accounts: MailAccounts };
+	/**
+	 * Makes the links of `mail`'s `connect` on the turn's origin (`null` when the turn knows none); defaults to
+	 * {@link mailConnectLinks} over the Worker's secrets.
+	 */
+	connect?: (origin: string | null) => MailToolDeps["connect"];
+}
+
+/**
+ * What `mail`'s `answer` and `mail_watch` reach besides the mailboxes: what takes an email and begins answering it,
+ * the replies' records (the emails being answered, the watches and the private channel for the confidential ones),
+ * and the checks of a channel the watches post in and of the private one.
  */
 export interface ConversationMailReplies {
-	starter: GmailAnswerDeps["starter"];
-	store: GmailAnswerDeps["jobs"] & MailWatchToolDeps["store"];
-	/** Finds the Gmail thread of the email `answer` is asked for, and checks the link can read mail and save drafts. */
-	threads: GmailAnswerDeps["gmail"];
-	/** Counts what a watch's criteria match before it is set. */
-	mailboxes: MailWatchToolDeps["mailboxes"];
-	links: MailWatchToolDeps["links"];
+	starter: MailAnswerDeps["starter"];
+	store: MailAnswerDeps["jobs"] & MailWatchToolDeps["store"];
 	isPublic: MailWatchToolDeps["isPublic"];
 	isConfidential: MailWatchToolDeps["isConfidential"];
 }
@@ -277,8 +292,8 @@ const IMAGE_TOOLS: readonly ConversationToolName[] = [
 	"image_template",
 ];
 
-/** The tools offered only when {@link ConversationDeps.gmail} is given. */
-const GMAIL_TOOLS: readonly ConversationToolName[] = ["gmail"];
+/** The tools offered only when {@link ConversationDeps.mail} is given. */
+const MAIL_TOOLS: readonly ConversationToolName[] = ["mail"];
 
 /**
  * What `web_page` reaches besides the writing model and the admins, which the conversation gives it: the pages'
@@ -682,14 +697,14 @@ export interface ConversationDeps {
 	 */
 	tasks?: GoogleTasksClient;
 	/**
-	 * Searches the requester's Gmail and saves reply drafts in it for `gmail` (`googleGmailDraftsFor`). Without it
-	 * the tool is not offered.
+	 * The people's mailboxes and their links, which `mail` searches, saves reply drafts in, links and unlinks
+	 * (`mailboxesFor` and `mailAccountsFor`). Without it neither `mail` nor `mail_watch` is offered.
 	 */
-	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	mail?: ConversationMail;
 	/**
-	 * What `gmail`'s `answer` and `mail_watch` reach. With {@link ConversationDeps.gmail}, `gmail` takes `answer` in a
-	 * channel bound to a repo; `mail_watch` is offered on Slack alone. Without it neither is offered; with the `mail`
-	 * group turned off, neither is `gmail`.
+	 * What `mail`'s `answer` and `mail_watch` reach besides {@link ConversationDeps.mail}. With it, `mail` takes
+	 * `answer` in a channel bound to a repo, and `mail_watch` is offered on Slack alone. Without it neither is; with
+	 * the `mail` group turned off, neither is `mail`.
 	 */
 	mailReplies?: ConversationMailReplies;
 	/**
@@ -854,8 +869,8 @@ export interface ConversationDeps {
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
  * something to another public channel and tell the thread of its first reply, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
- * to-dos, find an email in the user's Gmail and save a reply to it as a draft or have the agent work out that reply
- * from the repo, watch the user's Gmail for emails to answer, keep, list, change or forget the
+ * to-dos, link or unlink the user's mailboxes (Gmail, Outlook, IMAP), find an email in one and save a reply to it as a
+ * draft or have the agent work out that reply from the repo, watch a mailbox for emails to answer, keep, list, change or forget the
  * channel's notes, create a public channel, publish, rewrite, list or withdraw an in-house web page, search posts on
  * X, take several questions to research in the background, issue, list or revoke the channel's API tokens, or post
  * what it can do; and runs a prompt no one watches, only reading.
@@ -886,10 +901,10 @@ export interface ConversationDeps {
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
  * 「実行する」 on its card; `find_slots` for the third), `task` when
- * {@link ConversationDeps.tasks} is given, `gmail` when {@link ConversationDeps.gmail} is given (what it returns is
+ * {@link ConversationDeps.tasks} is given, `mail` when {@link ConversationDeps.mail} is given (what it returns is
  * never a source of the links `read_web_page` reads; its `answer`, which has the agent work out the reply itself, only
- * in a bound channel when {@link ConversationDeps.mailReplies} is given), `mail_watch` on Slack when
- * {@link ConversationDeps.mailReplies} is given (its `set` refusing outside a public channel bound to a repo, and
+ * in a bound channel when {@link ConversationDeps.mailReplies} is given; its `connect` links on the turn's origin),
+ * `mail_watch` on Slack when both are given (its `set` refusing outside a public channel bound to a repo, and
  * users without a GitHub link), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
@@ -985,9 +1000,11 @@ export class Conversation {
 				: []),
 			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
-			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
+			...(deps.mail === undefined ? MAIL_TOOLS : []),
 			// Watches are only made on Slack, where the private channel for the confidential mail can be checked.
-			...(deps.mailReplies === undefined || turn.user.platform !== "slack"
+			...(deps.mail === undefined ||
+			deps.mailReplies === undefined ||
+			turn.user.platform !== "slack"
 				? (["mail_watch"] as const)
 				: []),
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
@@ -1247,19 +1264,22 @@ export class Conversation {
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));
 		}
-		const mailReplies = deps.mailReplies;
-		if (deps.gmail !== undefined) {
+		const { mail, mailReplies } = deps;
+		if (mail !== undefined) {
+			const origin = turn.origin ?? null;
 			offer(
-				gmailTool({
-					gmail: deps.gmail,
+				mailTool({
+					mailboxes: mail.mailboxes,
+					links: mail.links,
+					connect:
+						mail.connect?.(origin) ?? mailConnectLinks(deps.env, origin),
+					users: deps.users,
 					...(mailReplies === undefined || !bound.ok
 						? {}
 						: {
 								answer: {
 									starter: mailReplies.starter,
 									jobs: mailReplies.store,
-									users: deps.users,
-									gmail: mailReplies.threads,
 									repo: bound.repo,
 									channel: turn.channel,
 								},
@@ -1267,14 +1287,15 @@ export class Conversation {
 				}),
 			);
 		}
-		if (mailReplies !== undefined) {
+		if (mail !== undefined && mailReplies !== undefined) {
 			offer(
 				mailWatchTool({
 					store: mailReplies.store,
 					users: deps.users,
 					admins,
-					links: mailReplies.links,
-					mailboxes: mailReplies.mailboxes,
+					links: mail.links.google,
+					accounts: mail.links.accounts,
+					mailboxes: mail.mailboxes,
 					channel: turn.channel,
 					repo: bound.ok ? bound.repo : null,
 					isPublic: mailReplies.isPublic,

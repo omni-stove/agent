@@ -16,6 +16,7 @@ import {
 	imapConfig,
 	importImapKeys,
 } from "./accounts";
+import { type ImapConnect, ImapError, withImapSession } from "./client";
 import { checkImapHost, type ImapHostRefusal } from "./host";
 import { IMAP_CONNECT_PATH } from "./link";
 import { appPasswordServiceOf, imapWords } from "./messages";
@@ -42,6 +43,52 @@ export type ImapLoginResult =
  * IMAP client provides it; it must not log or throw the password.
  */
 export type ImapLoginCheck = (login: ImapLogin) => Promise<ImapLoginResult>;
+
+// Shorter than LOGIN_TIMEOUT_MS, so that the session closes its own connection before the form gives up on it.
+const CHECK_SESSION_TIMEOUT_MS = 25_000;
+
+/**
+ * Returns the {@link ImapLoginCheck} of the IMAP client: one session over `connect` (`workersImapConnect` in the
+ * Worker) that signs in, opens INBOX read-only and logs out. A refused sign-in is `unauthorized`, an INBOX the server
+ * refuses is `no_inbox`, and anything else that fails (no connection, no answer in time, a server that cannot be
+ * read) is `unreachable`. The client's errors name no password.
+ *
+ * @param options `timeoutMs` bounds the session; defaults to {@link CHECK_SESSION_TIMEOUT_MS}.
+ */
+export function imapLoginCheck(
+	connect: ImapConnect,
+	options: { timeoutMs?: number } = {},
+): ImapLoginCheck {
+	return async (login) => {
+		try {
+			const inbox = await withImapSession(
+				connect,
+				login,
+				async (session) => {
+					try {
+						await session.examine("INBOX");
+						return true;
+					} catch (error) {
+						if (error instanceof ImapError && error.kind === "failed") {
+							return false;
+						}
+						throw error;
+					}
+				},
+				{ timeoutMs: options.timeoutMs ?? CHECK_SESSION_TIMEOUT_MS },
+			);
+			return inbox ? { ok: true } : { ok: false, reason: "no_inbox" };
+		} catch (error) {
+			if (!(error instanceof ImapError)) {
+				throw error;
+			}
+			return {
+				ok: false,
+				reason: error.kind === "unauthorized" ? "unauthorized" : "unreachable",
+			};
+		}
+	};
+}
 
 /** What the form's routes reach besides the Worker's environment. */
 export interface ImapFormDeps {

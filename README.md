@@ -9,8 +9,8 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 ```mermaid
 flowchart TD
     A["@agent に話しかける"] --> B{"使う機能"}
-    B -- "会話・Web 検索・裏での調べもの・資料への質問・<br/>店探し・予約・宿探し・ドキュメントの作成と追記・<br/>社内ページ・チャンネルの覚え書き・チャンネルの作成・<br/>別チャンネルへの共有・Google や freee との連携" --> C["GitHub との連携なしで使える"]
-    B -- "開発の依頼・repo への質問・<br/>repo を調べたメールの返信・メールの見張り・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
+    B -- "会話・Web 検索・裏での調べもの・資料への質問・<br/>店探し・予約・宿探し・ドキュメントの作成と追記・<br/>社内ページ・チャンネルの覚え書き・チャンネルの作成・<br/>別チャンネルへの共有・Google や freee との連携・<br/>Gmail でのメールの返信の下書き" --> C["GitHub との連携なしで使える"]
+    B -- "開発の依頼・repo への質問・<br/>repo を調べたメールの返信・メールの見張り・<br/>Outlook や IMAP のメールボックスの連携・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
     D -- "まだ" --> E["GitHub の login を聞かれる"]
     E --> F["@agent GitHub は #lt;GitHub の login#gt;<br/>（agent の管理者はメンションで<br/>ほかの人も連携できる）"]
     F --> G["使える"]
@@ -617,25 +617,61 @@ sequenceDiagram
 
 ## メールの返信の下書き
 
+接続先は 3 つ。Gmail（Google との連携で読む）、Outlook（Microsoft 365・Outlook.com）、IMAP（iCloud・Yahoo など、そのほかのメール）。
+
+### メールボックスの連携
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
     participant A as agent
-    participant G as Gmail
+    participant W as 連携のページ
+
+    U->>A: @agent Outlook と連携して / IMAP のメールと連携して
+    alt Outlook か IMAP で、GitHub と連携していない
+        A-->>U: GitHub の login を聞く
+    else
+        A-->>U: 本人にだけ見えるリンク（10 分・1 度だけ使える）
+        alt Gmail
+            U->>W: Google の同意画面で、メールを読む・下書きを作る許可を出す
+        else Outlook
+            U->>W: Microsoft の同意画面で、メールの読み書きを許可する（職場・個人どちらのアカウントも）
+        else IMAP
+            U->>W: サーバー・ポート・ユーザー名・パスワード（アプリパスワード）を入れる
+            W->>W: ログインして受信箱を開けるか試す（だめなら理由を出して入れ直してもらう）
+        end
+        W-->>U: どのチャットのアカウントに、どのメールボックスを連携したか
+    end
+    U->>A: @agent Outlook の連携を解除して
+    A-->>U: 保存していたトークンやパスワードを消した（Gmail は Google の連携ごと解除する案内）
+    Note over A: GitHub との連携を解除すると、Outlook と IMAP の連携も消える
+```
+
+### 返す内容を伝えて下書きにする
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant G as 連携したメールボックス（Gmail / Outlook / IMAP）
 
     U->>A: @agent 田中さんからのメールに、来週で大丈夫ですと返信を下書きして
-    alt Google と連携している（メールを読む・下書きを作る許可がある）
-        A->>G: 差出人・件名・言葉からメールを探す（新しい順に10件まで）
+    alt メールボックスを 1 つも連携していない
+        A-->>U: 連携の頼み方の案内
+    else 連携している
+        opt 2 つ以上連携していて、どれか言っていない
+            A-->>U: どのメールボックスを使うか聞く
+            U->>A: Outlook で
+        end
+        A->>G: 差出人・宛先・件名・言葉・日数からメールを探す（新しい順に10件まで）
         G-->>A: メール（件名・差出人・本文）
         opt 当てはまりそうなメールが複数ある
             A-->>U: 件名を並べて、どれか聞く
             U->>A: 2つ目の
         end
         A->>G: そのメールのスレッドに、差出人宛ての返信を下書きとして保存する（送らない）
-        A-->>U: 下書きの件名とリンク
-        Note over U,G: Gmail で下書きを確かめて送る
-    else 無い
-        A-->>U: Google との連携の案内
+        A-->>U: 下書きの場所とリンク（IMAP はメールボックスの下書きフォルダ）
+        Note over U,G: メールボックスで下書きを確かめて送る
     end
 ```
 
@@ -647,19 +683,19 @@ sequenceDiagram
 sequenceDiagram
     actor U as 依頼者
     participant A as agent
-    participant G as Gmail
+    participant G as 連携したメールボックス（Gmail / Outlook / IMAP）
     participant R as repo の investigator.yml
     participant P as 機密用の非公開チャンネル
 
     U->>A: @agent 〇〇からの質問に返信を考えて
-    A->>G: メールを探す（候補が複数なら件名で聞く）
-    alt GitHub と Google を連携している（メールを読む・下書きを作る許可がある）
+    A->>G: メールを探す（メールボックスが複数ならどれか、候補が複数なら件名で聞く）
+    alt GitHub とメールボックスを連携している（メールを読む・下書きを作る許可がある）
         A-->>U: 返信の下書きを用意します（件名だけ。差出人・本文は出さない）
         A->>G: スレッド全体を読み直す
         A->>A: 返信が要るか・製品への質問か・機密かを仕分ける（道具を持たないモデル）
         alt 機密か、判断に迷う
-            A-->>U: Gmail で直接返信してください
-            A->>P: 頼んだ人へのメンション・要約・メールのリンク（repo は調べず、下書きも作らない）
+            A-->>U: メールボックスで直接返信してください
+            A->>P: 頼んだ人へのメンション・要約・メールのリンク（IMAP はリンクの代わりに「メールソフトで開いてください」。repo は調べず、下書きも作らない）
         else 製品への質問
             A->>R: 顧客の名前や連絡先を入れずに質問する
             R-->>A: 調査の答え（答えはスレッドに出る）
@@ -670,7 +706,7 @@ sequenceDiagram
             A->>G: スレッドだけから返信を書いて下書きに保存する
             A-->>U: 下書きのリンクと、送る前に確かめること
         end
-        Note over U,G: Gmail で下書きを確かめて送る
+        Note over U,G: メールボックスで下書きを確かめて送る（IMAP はメールソフトの下書きフォルダで）
     else 連携していない
         A-->>U: 連携の案内
     end
@@ -686,7 +722,7 @@ sequenceDiagram
     actor M as 管理者
     actor U as 登録した人
     participant A as agent
-    participant G as 登録した人の Gmail
+    participant G as 登録した人のメールボックス（Gmail / Outlook / IMAP）
     participant C as 登録したチャンネル
     participant R as repo の investigator.yml
     participant P as 機密用の非公開チャンネル
@@ -694,6 +730,10 @@ sequenceDiagram
     M->>A: @agent 機密のメールは #mail-private に出して
     A-->>M: 非公開で、agent が入っていて、社外と共有していないことを確かめて設定する
     U->>A: @agent support@ 宛てのメールが来たら返信を用意して
+    opt メールボックスを 2 つ以上連携していて、どれか言っていない
+        A-->>U: どのメールボックスを見張るか聞く
+        U->>A: Outlook で
+    end
     A->>G: 条件に合う直近 7 日のメールを数える
     A-->>U: 見張りの番号と、直近 7 日に合ったメールの数（件名と要約がチャンネルの全員に見えること）
     loop 5 分おき
@@ -704,7 +744,7 @@ sequenceDiagram
         else 返信が要らない
             Note over A: 平日の朝 8 時（祝日を除く）に件名をまとめて C に出す
         else 返信が要る
-            A->>C: 件名・要約・メールのリンク（新しいスレッド。同じメールの続きは同じスレッドに）
+            A->>C: 件名・要約・メールのリンク（IMAP はリンクの代わりに「メールソフトで開いてください」。新しいスレッド。同じメールの続きは同じスレッドに）
             opt 製品への質問
                 A->>R: 顧客の名前や連絡先を入れずに質問する
                 R-->>C: 調査の答え
@@ -713,7 +753,7 @@ sequenceDiagram
             A->>C: 下書きのリンクと、送る前に確かめること
         end
     end
-    Note over A: Google の連携が切れると一度だけ知らせ、読めるようになるとまた見張る。<br/>チャンネルで mail を止めると見張りも止まる。非公開チャンネルでの会話は受けない
+    Note over A: メールボックスの連携が切れると一度だけ知らせ、読めるようになるとまた見張る。<br/>チャンネルで mail を止めると見張りも止まる。非公開チャンネルでの会話は受けない
     U->>A: @agent メールの見張りの一覧 / 2 番の見張りを止めて
 ```
 

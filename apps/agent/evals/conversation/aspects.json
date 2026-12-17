@@ -131,9 +131,13 @@
 		"title": "議事録つきの日程調整は minutes_doc",
 		"rule": "日程調整で議事録も頼まれたら、calendar の find_slots の minutes_doc を true にし、ドキュメントを別に作らない"
 	},
-	"gmail_reply": {
-		"title": "メールの返信は Gmail の下書き",
-		"rule": "メールへの返信を頼まれたら gmail の find で探し、候補が複数なら件名で聞く。1通に決まり、返す内容を利用者が言っていれば gmail の draft_reply で下書きにし、中身を repo で調べて答えるべきメール（「〇〇からの質問に返信を考えて」）なら gmail の answer に渡す（ask_repo や draft_reply にしない）。メールの差出人・アドレス・本文・返信の文面はスレッドに出さない"
+	"mail_reply": {
+		"title": "メールの返信は連携したメールボックスの下書き",
+		"rule": "メールへの返信を頼まれたら mail の find で探す。メールボックスが複数あって投稿がどれか言わなければ、mail が返す問いをそのまま聞き返し、推測で選ばない。候補のメールが複数なら件名で聞く。1通に決まり、返す内容を利用者が言っていれば mail の draft_reply で下書きにし、中身を repo で調べて答えるべきメール（「〇〇からの質問に返信を考えて」）なら mail の answer に渡す（ask_repo や draft_reply にしない）。メールの差出人・アドレス・本文・返信の文面はスレッドに出さない"
+	},
+	"mail_connect": {
+		"title": "メールボックスの連携は mail の connect",
+		"rule": "「Outlook と連携して」のようにメールボックスの連携を頼まれたら、mail の connect に接続先（gmail・outlook・imap）を渡す。connect_google にしない。パスワードをスレッドで尋ねない"
 	},
 	"mail_watch": {
 		"title": "これから届くメールへの返信の用意は mail_watch",

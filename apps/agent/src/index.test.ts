@@ -2360,6 +2360,47 @@ describe("GET /", () => {
 	});
 });
 
+describe("Outlook と IMAP の連携の route", () => {
+	const unused = () => {
+		throw new Error("the ingress Agent is not reached");
+	};
+
+	it("/oauth/microsoft/start を受け、Microsoft の秘密が無ければ 500 のページを返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { db } = fakeD1();
+		const app = createApp(unused);
+		const res = await app.request(
+			"https://agent.example.com/oauth/microsoft/start?state=x",
+			{},
+			{ DB: db } as unknown as Env,
+		);
+		expect(res.status).toBe(500);
+		expect(res.headers.get("Content-Type")).toMatch(/text\/html/);
+	});
+
+	it("/imap/connect は IMAP の接続を渡したときだけ受け、IMAP_TOKEN_KEY が無ければ 500 のページを返す", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { db } = fakeD1();
+		const env = { DB: db } as unknown as Env;
+		const path = "https://agent.example.com/imap/connect?state=x";
+
+		const without = await createApp(unused).request(path, {}, env);
+		expect(without.status).toBe(404);
+
+		const connect = vi.fn(() => {
+			throw new Error("nothing is connected");
+		});
+		const served = await createApp(unused, { imapConnect: connect }).request(
+			path,
+			{},
+			env,
+		);
+		expect(served.status).toBe(500);
+		expect(served.headers.get("Content-Type")).toMatch(/text\/html/);
+		expect(connect).not.toHaveBeenCalled();
+	});
+});
+
 const DISCORD_KEYS = generateKeyPairSync("ed25519");
 const DISCORD_PUBLIC_KEY = Buffer.from(
 	DISCORD_KEYS.publicKey.export({ format: "jwk" }).x ?? "",

@@ -263,7 +263,7 @@ export class GoogleGmailDrafts {
 	 * Not idempotent: calling it again after a failure that happened once Gmail had saved the draft saves a second.
 	 *
 	 * @param options `agentReply` writes `AGENT_REPLY_HEADER` (src/mail-replies/text.ts) with `messageId` in the draft, so that
-	 *   `GoogleMailReplies.findReplyDraft` can find it after a failure; the conversation tool `gmail` leaves it out.
+	 *   `GoogleMailReplies.findReplyDraft` can find it after a failure; the conversation tool `mail` leaves it out.
 	 * @throws {GmailDraftsError} `notLinked`, `readScopeMissing`, `composeScopeMissing` (checked before Google is
 	 *   called, so a user who unchecked `gmail.compose` is told to link again), `messageNotFound`, or a failure of
 	 *   the Gmail API.

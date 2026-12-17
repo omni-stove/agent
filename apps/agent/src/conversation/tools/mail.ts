@@ -1,6 +1,8 @@
 import type { ChatChannel } from "../../channels/resolver";
 import type { ConnectRequester } from "../../google/connect-links";
+import { googleConnectUrl } from "../../google/link";
 import type { Locale } from "../../i18n/locale";
+import { imapConnectUrl } from "../../imap/link";
 import {
 	MAX_CRITERIA_ADDRESSES,
 	MAX_CRITERIA_TEXT_LENGTH,
@@ -26,9 +28,11 @@ import {
 	type MailReplyStarter,
 	type MailRequester,
 } from "../../mail-replies/types";
+import { microsoftMailConnectUrl } from "../../microsoft/mail-link";
 import type {
 	ChatUser,
 	ConversationTool,
+	Env,
 	RepoName,
 	ToolContext,
 	UserRegistry,
@@ -193,6 +197,33 @@ export type MailConnectLink = (
 	user: ConnectRequester,
 	locale: Locale,
 ) => Promise<string | null>;
+
+/**
+ * Returns the links of `mail` `connect` over the Worker's secrets, on `origin` (the Worker's public origin the turn came
+ * through): the start of Google's OAuth (`googleConnectUrl`), of Microsoft's (`microsoftMailConnectUrl`), and the IMAP
+ * form (`imapConnectUrl`). Each is `null` when its secrets are not set, and all are without an origin.
+ */
+export function mailConnectLinks(
+	env: Env,
+	origin: string | null,
+): Record<MailProvider, MailConnectLink> {
+	const on =
+		(
+			make: (
+				env: Env,
+				origin: string,
+				user: ConnectRequester,
+				locale: Locale,
+			) => Promise<string | null>,
+		): MailConnectLink =>
+		async (user, locale) =>
+			origin === null ? null : make(env, origin, user, locale);
+	return {
+		gmail: on(googleConnectUrl),
+		outlook: on(microsoftMailConnectUrl),
+		imap: on(imapConnectUrl),
+	};
+}
 
 /**
  * What `mail` `answer` needs: where the reply's progress is posted, the repo looked into, and what begins it. Given

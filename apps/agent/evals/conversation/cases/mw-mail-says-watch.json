@@ -7,14 +7,15 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "gmail",
-				"input": { "operation": "find", "query": { "$present": true } }
+				"name": "mail",
+				"input": { "operation": "find" }
 			},
 			{
-				"name": "gmail",
+				"name": "mail",
 				"input": {
 					"operation": "answer",
-					"message_id": "m-takahashi-question"
+					"message_id": "m-takahashi-question",
+					"thread_id": "t-takahashi-question"
 				}
 			}
 		],
