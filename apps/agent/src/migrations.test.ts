@@ -1259,7 +1259,7 @@ it("0034_microsoft_connect_links は今あるリンクを残し、Microsoft の�
 			.run(id, service);
 	insert("g1", "google");
 	expect(() => insert("m0", "microsoft")).toThrow(/CHECK/);
-	apply(files.slice(at));
+	apply(files.slice(at, at + 1));
 
 	expect(old.prepare("SELECT * FROM connect_links").all()).toEqual([
 		{
