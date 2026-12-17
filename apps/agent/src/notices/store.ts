@@ -7,20 +7,35 @@ export type NoticeDestination = "thread" | "channel";
 
 /**
  * What a notice sends: `text`, the text the user asked to be reminded of; `agenda`, the day's events (and due
- * to-dos) read from the calendar of who asked (`reminder`'s `set` with `agenda`).
+ * to-dos) read from the calendar of who asked (`reminder`'s `set` with `agenda`); `prompt`, what running its text as
+ * a prompt, as who asked, finds to tell (`reminder`'s `set` with `prompt`).
  */
-export type NoticeContent = "text" | "agenda";
+export type NoticeContent = "text" | "agenda" | "prompt";
 
 /** A reminder a thread's user asked for, as the thread Agent's SQLite table `notices` holds it. */
 export interface Notice {
 	id: number;
 	createdBy: ChatUser;
-	/** Who is mentioned when it is sent, at least one: who asked unless they named others. */
+	/**
+	 * Who is mentioned when it is sent: for a `text` or an `agenda`, at least one, who asked unless they named others;
+	 * for a `prompt`, only the people named, none when no one was.
+	 */
 	recipients: ChatUser[];
-	/** What the user asked to be reminded of; for an `agenda`, the name it was listed by when it was set. */
+	/**
+	 * What the user asked to be reminded of; for an `agenda`, the name it was listed by when it was set; for a
+	 * `prompt`, the prompt that is run.
+	 */
 	text: string;
 	content: NoticeContent;
 	destination: NoticeDestination;
+	/** `true` when a send falling on a Japanese day off is skipped and the next one falls on a day that is not. */
+	skipHolidays: boolean;
+	/** For a `prompt`: what its latest run that had something to tell returned; `null` until one has. */
+	lastResult: string | null;
+	/** For a `prompt`: when it last ran (Unix epoch milliseconds); `null` until it has. */
+	lastRunAt: number | null;
+	/** For a `prompt`: the results whose post failed, oldest first, posted again without running the prompt. */
+	unpostedResults: string[];
 	/** When a one-time notice is sent (Unix epoch milliseconds); `null` for a recurring one. */
 	onceAt: number | null;
 	/** A recurring notice's five-field cron rule in JST; `null` for a one-time one. */
@@ -53,8 +68,9 @@ export class NoticeStore {
 	/**
 	 * Records a reminder due at `nextAt`, with no schedule yet ({@link scheduled} records it once made).
 	 *
-	 * @param input Exactly one of `onceAt` and `rule`. `recipients` defaults to `createdBy` alone when left out or
-	 *   empty; `content` defaults to `text`.
+	 * @param input Exactly one of `onceAt` and `rule`. `content` defaults to `text`. `recipients` defaults to
+	 *   `createdBy` alone when left out or empty, except for a `prompt`, which then mentions no one. `skipHolidays`
+	 *   defaults to `false`.
 	 */
 	create(input: {
 		createdBy: ChatUser;
@@ -65,13 +81,17 @@ export class NoticeStore {
 		onceAt: number | null;
 		rule: string | null;
 		nextAt: number;
+		skipHolidays?: boolean;
 	}): Notice {
+		const content = input.content ?? "text";
 		const recipients =
 			input.recipients === undefined || input.recipients.length === 0
-				? [input.createdBy]
+				? content === "prompt"
+					? []
+					: [input.createdBy]
 				: input.recipients;
 		const [row] = this.#run(
-			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, next_at, skip_holidays, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 			input.createdBy.platform,
 			input.createdBy.userId,
 			JSON.stringify(
@@ -81,11 +101,12 @@ export class NoticeStore {
 				})),
 			),
 			input.text,
-			input.content ?? "text",
+			content,
 			input.destination,
 			input.onceAt,
 			input.rule,
 			input.nextAt,
+			input.skipHolidays === true ? 1 : 0,
 			this.#now(),
 		);
 		return toNotice(required(row, "insert"));
@@ -115,6 +136,55 @@ export class NoticeStore {
 			scheduleId,
 			id,
 		);
+	}
+
+	/** Returns how many of the thread's `prompt` reminders are not cancelled and have a time left to run. */
+	activePrompts(): number {
+		const [row] = this.#run(
+			"SELECT COUNT(*) AS count FROM notices WHERE content = 'prompt' AND next_at IS NOT NULL AND cancelled_at IS NULL",
+		);
+		return Number(row?.count ?? 0);
+	}
+
+	/**
+	 * Records that the `prompt` reminder `id` ran at `at` and returned `result`. A result to tell becomes its
+	 * `lastResult` and is queued last in `unpostedResults` until {@link posted} takes it off; `null` keeps the
+	 * `lastResult` it had, so that the next run is still compared with what was last found.
+	 */
+	ran(id: number, result: string | null, at: number): void {
+		if (result === null) {
+			this.#run("UPDATE notices SET last_run_at = ? WHERE id = ?", at, id);
+			return;
+		}
+		const before = this.get(id);
+		if (before === null) {
+			return;
+		}
+		this.#run(
+			"UPDATE notices SET last_run_at = ?, last_result = ?, unposted_results = ? WHERE id = ?",
+			at,
+			result,
+			JSON.stringify([...before.unpostedResults, result]),
+			id,
+		);
+	}
+
+	/** Records that the oldest of the `prompt` reminder `id`'s `unpostedResults` was posted. */
+	posted(id: number): void {
+		const before = this.get(id);
+		if (before === null) {
+			return;
+		}
+		this.#run(
+			"UPDATE notices SET unposted_results = ? WHERE id = ?",
+			JSON.stringify(before.unpostedResults.slice(1)),
+			id,
+		);
+	}
+
+	/** Drops the `prompt` reminder `id`'s `unpostedResults`, for posts given up on. */
+	dropUnposted(id: number): void {
+		this.#run("UPDATE notices SET unposted_results = '[]' WHERE id = ?", id);
 	}
 
 	/** Records that the reminder `id` has nothing left to send. */
@@ -162,13 +232,25 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 		userId: String(row.created_by_user_id),
 	};
 	const recipients = parseUsers(row.recipients);
+	const content: NoticeContent =
+		row.content === "agenda" || row.content === "prompt" ? row.content : "text";
 	return {
 		id: Number(row.id),
 		createdBy,
-		recipients: recipients.length === 0 ? [createdBy] : recipients,
+		recipients:
+			recipients.length === 0 && content !== "prompt"
+				? [createdBy]
+				: recipients,
 		text: String(row.text),
-		content: row.content === "agenda" ? "agenda" : "text",
+		content,
 		destination: row.destination === "channel" ? "channel" : "thread",
+		skipHolidays: Number(row.skip_holidays ?? 0) === 1,
+		lastResult:
+			row.last_result === null || row.last_result === undefined
+				? null
+				: String(row.last_result),
+		lastRunAt: nullableNumber(row.last_run_at),
+		unpostedResults: parseStrings(row.unposted_results),
 		onceAt: nullableNumber(row.once_at),
 		rule: row.rule === null ? null : String(row.rule),
 		nextAt: nullableNumber(row.next_at),
@@ -198,6 +280,20 @@ function parseUsers(value: SqlValue | undefined): ChatUser[] {
 			? []
 			: [{ platform: parsed, userId }];
 	});
+}
+
+function parseStrings(value: SqlValue | undefined): string[] {
+	let items: unknown;
+	try {
+		items = JSON.parse(String(value ?? "[]"));
+	} catch {
+		return [];
+	}
+	return Array.isArray(items)
+		? items.filter(
+				(item): item is string => typeof item === "string" && item !== "",
+			)
+		: [];
 }
 
 function nullableNumber(value: SqlValue | undefined): number | null {

@@ -1,10 +1,20 @@
+import type { ChatChannel } from "../../channels/resolver";
 import {
 	GmailDraftsError,
 	type GoogleGmailDrafts,
 } from "../../google/gmail-drafts";
 import { gmailDraftsWords } from "../../google/gmail-drafts-messages";
 import type { Locale } from "../../i18n/locale";
-import type { ChatUser, ConversationTool } from "../../types";
+import type { MailReplyStore } from "../../mail-replies/store";
+import type { MailReplyStarter } from "../../mail-replies/types";
+import type {
+	ChatUser,
+	ConversationTool,
+	RepoName,
+	ToolContext,
+	UserRegistry,
+} from "../../types";
+import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
 import { jstMinute } from "./search-messages";
 
@@ -14,20 +24,28 @@ export const MAX_QUERY_LENGTH = 500;
 /** The longest reply `gmail` `draft_reply` saves, in characters. */
 export const MAX_REPLY_LENGTH = 10000;
 
-/** What `gmail` does: search the mailbox, or save a reply to a found email as a draft. */
-export type GmailOperation = "find" | "draft_reply";
+/**
+ * What `gmail` does: search the mailbox, save a reply to a found email as a draft, or have the agent work out the
+ * reply to a found email itself.
+ */
+export type GmailOperation = "find" | "draft_reply" | "answer";
 
 const OPERATIONS: readonly GmailOperation[] = ["find", "draft_reply"];
 
+const OPERATIONS_WITH_ANSWER: readonly GmailOperation[] = [
+	...OPERATIONS,
+	"answer",
+];
+
 /**
  * The input of `gmail`, as the model sends it. Which fields are read depends on `operation`: `find` reads
- * `query`; `draft_reply` reads `message_id` and `body`.
+ * `query`; `draft_reply` reads `message_id` and `body`; `answer` reads `message_id`.
  */
 export interface GmailInput {
 	operation: GmailOperation;
 	/** For `find`. */
 	query?: string;
-	/** For `draft_reply`: the `id` of an email `find` returned. */
+	/** For `draft_reply` and `answer`: the `id` of an email `find` returned. */
 	message_id?: string;
 	/** For `draft_reply`. */
 	body?: string;
@@ -62,8 +80,37 @@ export interface DraftGmailReplyOutput {
 	url: string;
 }
 
+/** What `gmail` returns to the model on `answer`. */
+export interface AnswerGmailMessageOutput {
+	/** The line to post to the thread: that the reply is being worked out, or already was. */
+	reply: string;
+	/** `started` when it was begun now, `in_progress` when it already was. */
+	status: "started" | "in_progress";
+}
+
 /** What `gmail` returns to the model, by operation. */
-export type GmailOutput = FindGmailMessagesOutput | DraftGmailReplyOutput;
+export type GmailOutput =
+	| FindGmailMessagesOutput
+	| DraftGmailReplyOutput
+	| AnswerGmailMessageOutput;
+
+/**
+ * What `gmail` `answer` needs: where the reply's progress is posted, the repo looked into, and what begins it. Given
+ * only in a channel bound to a repo.
+ */
+export interface GmailAnswerDeps {
+	/** Takes the email and begins answering it. */
+	starter: MailReplyStarter;
+	/** Tells whether the email is already being answered. */
+	jobs: Pick<MailReplyStore, "openJobFor">;
+	users: UserRegistry;
+	/** Reads the email's Gmail thread, and checks that the link can read mail and save drafts. */
+	gmail: Pick<GoogleGmailDrafts, "threadToAnswer">;
+	/** The repo the channel is bound to, whose code the questions are asked of. */
+	repo: RepoName;
+	/** The thread's channel, where the progress is posted. */
+	channel: ChatChannel;
+}
 
 /**
  * Builds the conversation tool `gmail`, with which a user has the agent search the Gmail of the Google account
@@ -74,21 +121,35 @@ export type GmailOutput = FindGmailMessagesOutput | DraftGmailReplyOutput;
  * thread through the tool. `find` reads at most {@link MAX_FOUND_MESSAGES} messages, newest first. It has no
  * `readOnly`, as `find` also returns a `reply` to post.
  *
- * @param deps `gmail` searches and saves drafts in the requester's mailbox (see `googleGmailDraftsFor`).
- * @throws {ToolError} From `run`, when the operation is not one of the two, its input is missing, the search is
- *   longer than {@link MAX_QUERY_LENGTH} or the reply than {@link MAX_REPLY_LENGTH} characters, or Gmail refuses or
- *   fails (final, except for a message that is not found).
+ * In a channel bound to a repo, `answer` has the agent work out the reply to a found message itself: it decides
+ * whether a reply is needed, looks into the repo's code when the email asks about the product, and saves the reply
+ * as a Gmail draft, posting its progress in the channel. It needs a GitHub link, and a Google link that can read
+ * mail and save drafts. Asked again while the same email is under way, it says so instead of beginning again.
+ *
+ * @param deps `gmail` searches and saves drafts in the requester's mailbox (see `googleGmailDraftsFor`); without
+ *   `answer`, the tool has no `answer` operation and its schema stays as it was before `answer` existed.
+ * @throws {ToolError} From `run`, when the operation is not one it has, its input is missing, the search is
+ *   longer than {@link MAX_QUERY_LENGTH} or the reply than {@link MAX_REPLY_LENGTH} characters, the caller of
+ *   `answer` has no GitHub link (final), or Gmail refuses or fails (final, except for a message that is not found).
  * @feature gmail
  */
 export function gmailTool(deps: {
 	gmail: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	answer?: GmailAnswerDeps;
 }): ConversationTool<GmailInput, GmailOutput> {
+	const answer = deps.answer;
+	const operations = answer === undefined ? OPERATIONS : OPERATIONS_WITH_ANSWER;
 	return {
 		name: "gmail",
 		description: [
 			"Search the user's Gmail and save replies as drafts. Nothing is sent.",
 			"find takes a Gmail search query and reads up to 10 matching emails, newest first.",
 			"draft_reply saves a reply to one email as a Gmail draft in its thread, addressed to its sender; its `message_id` is the `id` that find returned.",
+			...(answer === undefined
+				? []
+				: [
+						"answer has the agent work out the reply to one email itself, looking into this channel's repository when the email asks about the product, and save it as a draft; use it when the user asks you to answer or reply to an email rather than giving the reply's text. Its `message_id` is the `id` that find returned.",
+					]),
 			"The thread may be public: post only `reply` there (the subjects, or the draft's subject and link), and never quote a sender, a body or the reply's text.",
 		].join(" "),
 		inputSchema: {
@@ -96,9 +157,11 @@ export function gmailTool(deps: {
 			properties: {
 				operation: {
 					type: "string",
-					enum: [...OPERATIONS],
+					enum: [...operations],
 					description:
-						"find: search the emails; draft_reply: save a reply to one as a draft.",
+						answer === undefined
+							? "find: search the emails; draft_reply: save a reply to one as a draft."
+							: "find: search the emails; draft_reply: save a reply you wrote to one as a draft; answer: have the agent work out and draft the reply to one.",
 				},
 				query: {
 					type: "string",
@@ -108,7 +171,9 @@ export function gmailTool(deps: {
 				message_id: {
 					type: "string",
 					description:
-						"For draft_reply: the `id` of the email that find returned.",
+						answer === undefined
+							? "For draft_reply: the `id` of the email that find returned."
+							: "For draft_reply and answer: the `id` of the email that find returned.",
 				},
 				body: {
 					type: "string",
@@ -120,12 +185,14 @@ export function gmailTool(deps: {
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const operation = OPERATIONS.find((value) => value === input.operation);
+			const operation = operations.find((value) => value === input.operation);
 			if (operation === undefined) {
+				const words = gmailDraftsWords(context.locale);
+				const value = String(JSON.stringify(input.operation));
 				throw new ToolError(
-					gmailDraftsWords(context.locale).operationInvalid(
-						String(JSON.stringify(input.operation)),
-					),
+					answer === undefined
+						? words.operationInvalid(value)
+						: words.operationInvalidWithAnswer(value),
 				);
 			}
 			switch (operation) {
@@ -133,9 +200,61 @@ export function gmailTool(deps: {
 					return findMessages(deps.gmail, input, context);
 				case "draft_reply":
 					return draftReply(deps.gmail, input, context);
+				case "answer":
+					if (answer === undefined) {
+						throw new Error("gmail answer is not offered here");
+					}
+					return answerMessage(answer, input, context);
 			}
 		},
 	};
+}
+
+async function answerMessage(
+	deps: GmailAnswerDeps,
+	input: GmailInput,
+	context: ToolContext,
+): Promise<AnswerGmailMessageOutput> {
+	const { locale } = context;
+	const words = gmailDraftsWords(locale);
+	const messageId =
+		typeof input.message_id === "string" ? input.message_id.trim() : "";
+	if (messageId === "") {
+		throw new ToolError(words.failure.messageNotFound);
+	}
+	const actor = await checkRegistered(deps.users, context.user, locale);
+	if (!actor.ok) {
+		throw new ToolError(actor.reason, { final: true });
+	}
+	const requester = {
+		platform: actor.user.platform,
+		userId: actor.user.userId,
+		githubLogin: actor.user.githubLogin,
+	};
+	const running = await deps.jobs.openJobFor({
+		requester,
+		gmailMessageId: messageId,
+	});
+	if (running !== null) {
+		return { reply: words.alreadyAnswering, status: "in_progress" };
+	}
+	const gmailThreadId = await relay(
+		() => deps.gmail.threadToAnswer(context.user, messageId),
+		locale,
+	);
+	const outcome = await deps.starter.start({
+		watchId: null,
+		requester,
+		gmailMessageId: messageId,
+		gmailThreadId,
+		repo: deps.repo,
+		channel: deps.channel,
+		threadId: context.threadId,
+		locale,
+	});
+	return outcome.status === "started"
+		? { reply: words.answering(deps.repo), status: "started" }
+		: { reply: words.alreadyAnswering, status: "in_progress" };
 }
 
 async function findMessages(

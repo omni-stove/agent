@@ -410,6 +410,51 @@ describe("GoogleGmailDrafts.draftReply", () => {
 	});
 });
 
+describe("GoogleGmailDrafts.threadToAnswer", () => {
+	it("メールのスレッド ID を、本文を読まずに返す", async () => {
+		const { gmail, calls } = fakeGmail({
+			get: () => ({ id: "18c0ffee", threadId: "t-1" }),
+		});
+
+		await expect(gmail.threadToAnswer(alice, "18c0ffee")).resolves.toBe("t-1");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url.pathname).toBe(
+			`${new URL(GMAIL_MESSAGES_URL).pathname}/18c0ffee`,
+		);
+		expect(calls[0]?.url.searchParams.get("format")).toBe("minimal");
+		expect(calls[0]?.authorization).toBe("Bearer ya29.alice");
+	});
+
+	it("下書きを作れない連携は、Google を呼ばずに断る", async () => {
+		const { gmail, calls } = fakeGmail(
+			{},
+			`openid email ${GMAIL_READONLY_SCOPE}`,
+		);
+
+		await expect(gmail.threadToAnswer(alice, "18c0ffee")).rejects.toMatchObject(
+			{ kind: "composeScopeMissing" },
+		);
+		expect(calls).toEqual([]);
+	});
+
+	it("無いメール・形の違う ID・連携していない人を、それぞれの理由で断る", async () => {
+		const { gmail, calls } = fakeGmail({
+			get: () => Response.json({ error: { code: 404 } }, { status: 404 }),
+		});
+
+		await expect(gmail.threadToAnswer(alice, "deadbeef")).rejects.toMatchObject(
+			{ kind: "messageNotFound" },
+		);
+		await expect(
+			gmail.threadToAnswer(alice, "../drafts"),
+		).rejects.toMatchObject({ kind: "messageNotFound" });
+		await expect(gmail.threadToAnswer(bob, "18c0ffee")).rejects.toMatchObject({
+			kind: "notLinked",
+		});
+		expect(calls).toHaveLength(1);
+	});
+});
+
 describe("replyHeaders", () => {
 	it("Reply-To があればそこへ、自分が送ったメールなら To へ返す", () => {
 		expect(

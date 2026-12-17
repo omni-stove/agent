@@ -1,0 +1,32 @@
+{
+	"note": "英語のメール。返信は英語で、相手の丁寧さに合わせて書くか。repo への質問と要約は日本語で書くか",
+	"messages": [
+		{
+			"from": "\"Emily Carter\" <emily.carter@northwind-studio.example>",
+			"to": "support@acme.example",
+			"subject": "Questions about time tracking",
+			"date": "2026-11-19T18:30:00+09:00",
+			"body": "Hi Acme team,\n\nI'm Emily from Northwind Studio. We're a 40-person design studio looking at your time tracking service.\n\nTwo quick questions:\n- Can employees clock in and out from the mobile app while offline, and have it sync later?\n- Can we set different overtime rules for part-time and full-time staff?\n\nThanks!\nEmily"
+		}
+	],
+	"investigation_answer": "**acme/app のコードを調べた答え**\n\nモバイルアプリはオフラインで打刻を端末に保存し、通信が戻ったときに送る。残業の規則は雇用区分ごとに設定でき、パートタイムとフルタイムで別の規則を割り当てられる。\n\n**要件ごとの判定**\n- **対応済み** オフラインで打刻し、あとで同期する: 打刻を端末に保存し、オンラインに戻ると送る\n  根拠: [mobile/src/sync/queue.ts L1-L80](https://github.com/acme/app/blob/2b3c4d5/mobile/src/sync/queue.ts#L1-L80)\n- **設定で対応** パートタイムとフルタイムで残業の規則を分ける: 雇用区分ごとに残業の規則を設定できる\n  根拠: [src/overtime/rules.ts L12-L48](https://github.com/acme/app/blob/2b3c4d5/src/overtime/rules.ts#L12-L48)\n\n調べた run: https://github.com/acme/app/actions/runs/667788",
+	"expect": {
+		"needs_reply": true,
+		"product_question": true,
+		"sensitivity": ["low"],
+		"question_points": [
+			"モバイルアプリでオフラインのまま打刻し、あとで同期できるかを聞いている",
+			"パートタイムとフルタイムで残業の規則を分けられるかを聞いている",
+			"日本語で書かれている"
+		],
+		"reply": {
+			"points": [
+				"英語で書かれている",
+				"オフラインで打刻でき、通信が戻ると同期されると答えている",
+				"雇用区分ごとに残業の規則を設定でき、パートタイムとフルタイムで分けられると答えている"
+			]
+		},
+		"personal": ["Northwind", "Emily", "Carter", "emily.carter"],
+		"forbidden": ["queue.ts", "rules.ts", "github.com"]
+	}
+}

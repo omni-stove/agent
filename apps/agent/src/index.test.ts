@@ -2736,7 +2736,7 @@ describe.each([slackCase, teamsCase, discordCase])(
 			expect(mentioned.status).toBe(200);
 			await t.chat.settled();
 			expect(t.chat.reactions).toEqual([
-				{ threadId: c.threadId, messageId: c.postId, emoji: "eyes" },
+				{ threadId: c.threadId, messageId: c.postId, emoji: "check" },
 			]);
 			expect(
 				t.github.requests

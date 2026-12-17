@@ -38,7 +38,8 @@
 		{
 			"includes": [
 				"apps/agent/evals/conversation/cases/**",
-				"apps/agent/evals/documents/cases/**"
+				"apps/agent/evals/documents/cases/**",
+				"apps/agent/evals/mail/cases/**"
 			],
 			"formatter": {
 				"enabled": false

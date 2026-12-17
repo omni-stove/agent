@@ -25,10 +25,10 @@ import { parseArgs } from "node:util";
 export type UsageSource = "conversation" | "planner" | "issue-worker";
 
 /**
- * Every `llm_usage.source`: those of the requests, and `proposer` and `investigator` (the answers to `ask_repo`),
- * whose runs belong to no request.
+ * Every `llm_usage.source`: those of the requests, and `proposer`, `investigator` (the answers to `ask_repo`) and
+ * `mail` (the triage of mail and the replies written to it), whose calls belong to no request.
  */
-export type RecordedSource = UsageSource | "proposer" | "investigator";
+export type RecordedSource = UsageSource | "proposer" | "investigator" | "mail";
 
 const SOURCES: readonly UsageSource[] = [
 	"conversation",
@@ -40,6 +40,7 @@ const RECORDED_SOURCES: readonly RecordedSource[] = [
 	...SOURCES,
 	"proposer",
 	"investigator",
+	"mail",
 ];
 
 /** A row of `llm_usage`, as {@link metricsQueries}' `usage` selects it. */
@@ -153,6 +154,8 @@ export interface MetricsSummary {
 	proposer: OutsideRuns;
 	/** The investigator's runs in the period, which answer the questions asked of a repo (`ask_repo`); as `proposer`. */
 	investigator: OutsideRuns;
+	/** The calls in the period that triaged mail or wrote replies to it, which belong to no request; as `proposer`. */
+	mail: OutsideRuns;
 }
 
 /**
@@ -221,8 +224,8 @@ const issueKey = (repo: string, issue: number) =>
  * recorded after their request completed or was cancelled; those up to a cancellation
  * without an issue make a request of their own, and conversation turns after the thread's last request belong to
  * no request. Only requests whose first record falls in `period` are reported; a request's records from before the
- * period still count toward it. The proposer's and the investigator's runs belong to no request; those in `period`
- * are summed apart, in the summary's `proposer` and `investigator`.
+ * period still count toward it. The proposer's and the investigator's runs and the calls on mail belong to no request;
+ * those in `period` are summed apart, in the summary's `proposer`, `investigator` and `mail`.
  *
  * @param rows Records made before `period.until` ({@link metricsQueries}).
  */
@@ -233,6 +236,7 @@ export function aggregateMetrics(
 	const requestUsage: RequestUsageRow[] = [];
 	const proposerUsage: UsageRow[] = [];
 	const investigatorUsage: UsageRow[] = [];
+	const mailUsage: UsageRow[] = [];
 	for (const usage of rows.usage) {
 		if (isRequestUsage(usage)) {
 			requestUsage.push(usage);
@@ -244,6 +248,8 @@ export function aggregateMetrics(
 				proposerUsage.push(usage);
 			} else if (usage.source === "investigator") {
 				investigatorUsage.push(usage);
+			} else if (usage.source === "mail") {
+				mailUsage.push(usage);
 			}
 		}
 	}
@@ -445,6 +451,7 @@ export function aggregateMetrics(
 			},
 			outsideRuns(proposerUsage),
 			outsideRuns(investigatorUsage),
+			outsideRuns(mailUsage),
 		),
 	};
 }
@@ -461,7 +468,11 @@ function outsideRuns(usage: readonly UsageRow[]): OutsideRuns {
 type RequestUsageRow = UsageRow & { source: UsageSource };
 
 function isRequestUsage(usage: UsageRow): usage is RequestUsageRow {
-	return usage.source !== "proposer" && usage.source !== "investigator";
+	return (
+		usage.source !== "proposer" &&
+		usage.source !== "investigator" &&
+		usage.source !== "mail"
+	);
 }
 
 function summarizeRequest(
@@ -527,6 +538,7 @@ function summarize(
 	outsideRequests: MetricsSummary["outsideRequests"],
 	proposer: OutsideRuns,
 	investigator: OutsideRuns,
+	mail: OutsideRuns,
 ): MetricsSummary {
 	const stat = (values: readonly number[]): Stat => ({
 		total: sum(values),
@@ -572,6 +584,7 @@ function summarize(
 		outsideRequests,
 		proposer,
 		investigator,
+		mail,
 	};
 }
 
@@ -649,6 +662,7 @@ export function formatMetrics(
 		`- 依頼に紐づかない会話: ${summary.outsideRequests.threads} スレッド、${dollars(summary.outsideRequests.costUsd)}`,
 		`- 依頼に紐づかない改善提案（proposer）: ${summary.proposer.records} 件、${costCell(summary.proposer.costUsd, summary.proposer.unpricedRecords)}`,
 		`- 依頼に紐づかない repo への質問（investigator）: ${summary.investigator.records} 件、${costCell(summary.investigator.costUsd, summary.investigator.unpricedRecords)}`,
+		`- 依頼に紐づかないメールの仕分けと返信（mail）: ${summary.mail.records} 件、${costCell(summary.mail.costUsd, summary.mail.unpricedRecords)}`,
 	];
 	if (summary.unpricedRecords > 0) {
 		notes.push(

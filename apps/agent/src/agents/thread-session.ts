@@ -98,6 +98,7 @@ import {
 	type GoogleGmailDrafts,
 	googleGmailDraftsFor,
 } from "../google/gmail-drafts";
+import { googleConfig } from "../google/keys";
 import { type GoogleTasksClient, googleTasksFor } from "../google/tasks";
 import { googleFileWriterFor } from "../google/writer";
 import { hotPepperGourmetFrom } from "../hotpepper/gourmet";
@@ -749,6 +750,21 @@ export class ThreadSession {
 					this.#deps.freeeSessions ??
 					freeeSessionsFor(this.#deps.env, this.#locale),
 				accounting: this.#deps.freeeAccounting ?? new FreeeAccounting(),
+			},
+			accountLinks: {
+				google: async (user) =>
+					this.#deps.googleLinks === undefined &&
+					googleConfig(this.#deps.env) === null
+						? null
+						: (await this.#googleLinksOf().find(user)) !== null,
+				freee: async (user) => {
+					const credentials = await freeeCredentialsFor(this.#deps.env, {
+						locale: this.#locale,
+					});
+					return credentials === null
+						? null
+						: (await credentials.find(user)) !== null;
+				},
 			},
 			hotels: this.#hotels(turn.origin ?? null),
 			restaurants:

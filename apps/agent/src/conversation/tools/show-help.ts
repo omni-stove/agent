@@ -4,7 +4,13 @@ import { DEFAULT_LOCALE, type Locale } from "../../i18n/locale";
 import { toolSettingsView } from "../../settings/change";
 import { settingsWords } from "../../settings/messages";
 import type { SettingsStore } from "../../settings/store";
-import type { ConversationTool, RepoName, ThreadPost } from "../../types";
+import type {
+	ChatUser,
+	ConversationTool,
+	RepoName,
+	ThreadPost,
+} from "../../types";
+import type { AdminCheck } from "../../users/admins";
 import type { ConversationToolName } from "../conversation";
 import { ToolError } from "../errors";
 import type { UserAccess } from "../prompt";
@@ -61,8 +67,7 @@ export type HelpEntry = OwnLine | { sameLineAs: ConversationToolName } | null;
 export const HELP_ENTRIES = {
 	propose_plan: { section: "dev" },
 	change_request: { section: "dev" },
-	cancel_request: { sameLineAs: "change_request" },
-	hand_over_request: { sameLineAs: "change_request" },
+	request: { section: "dev" },
 	ask_repo: { section: "dev" },
 	answer_question: { section: "dev" },
 	fetch_reference: { section: "dev" },
@@ -83,11 +88,9 @@ export const HELP_ENTRIES = {
 	reminder: { section: "errands" },
 	task: { section: "errands" },
 	gmail: { section: "errands" },
-	user_registration: { section: "settings" },
-	admin: { section: "settings" },
+	access: { section: "settings" },
 	channel_binding: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
-	set_access: { section: "settings" },
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
@@ -116,27 +119,66 @@ function hasOwnLine(name: ConversationToolName): name is HelpLineTool {
 /** The channel's binding as the help shows it: the bound repository, or the reason to give for an unbound channel. */
 export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
 
+/** What an extra line of the help tells of that can be done in some turns only ({@link HelpScope.abilities}). */
+export type HelpAbility =
+	| "read_links"
+	| "read_meeting_transcripts"
+	| "pause_request_reminders"
+	| "appoint_admins"
+	| "set_access_rules";
+
+/** A service some tools act on as the user, with the account they linked (`connect_google`, `connect_freee`). */
+export type LinkedService = "google" | "freee";
+
+/**
+ * Tells, for each service, whether a user has linked their account, or `null` when this environment cannot link it
+ * at all; it may throw when the link cannot be read.
+ */
+export type AccountLinks = Record<
+	LinkedService,
+	(user: ChatUser) => Promise<boolean | null>
+>;
+
+/** The service whose link a line's tools cannot do without. */
+const LINKED_LINES: Partial<Record<HelpLineTool, LinkedService>> = {
+	google_doc: "google",
+	calendar: "google",
+	task: "google",
+	gmail: "google",
+	create_freee_expense: "freee",
+};
+
 /** What decides which parts of the help apply to the turn. */
 export interface HelpScope {
 	user: UserAccess;
 	channel: HelpChannel;
 	/**
 	 * The tools this deployment never offers (`booking` without errand, `connect_*` without the Worker's
-	 * origin). A line is left out when every tool on it is here. Tools held back only by the thread's state stay
-	 * listed, since they open up as the request moves on.
+	 * origin) or an admin turned off. A question about a feature is told that it is not available here.
 	 */
 	hidden: ReadonlySet<ConversationToolName>;
+	/**
+	 * The tools whose line would tell of something a call made in this turn refuses, for the thread's state, the
+	 * user's registration or role, or the channel's binding. A line is left out of the list when every tool on it is
+	 * here or in `hidden`, so that the list holds only what works when asked for.
+	 */
+	unusable: ReadonlySet<ConversationToolName>;
+	/** What can be done in this turn of what the extra lines tell of; a line that needs another is left out. */
+	abilities: ReadonlySet<HelpAbility>;
+	/** The services the user has not linked. Their lines stay listed, marked, as linking is the user's own to do. */
+	unlinked: ReadonlySet<LinkedService>;
 	/** The tools offered only to a user with a GitHub link (the conversation's `REGISTERED_TOOLS`). */
 	needsGitHub: ReadonlySet<ConversationToolName>;
 }
 
 /**
  * Builds the help the agent posts when asked what it can do: a line per tool (or group of tools) of
- * {@link HELP_ENTRIES} not hidden, grouped by section with a sample ask where it helps, what it cannot do yet, and,
+ * {@link HELP_ENTRIES} that can be used in the turn, grouped by section with a sample ask where it helps, what it cannot do yet, and,
  * when the user is not registered or the channel is not bound, the reason given for that, for the part of the list
- * that waits on it. The lines a section lists besides its tools' (`HelpWords.extraLines`) follow them, whatever
- * `scope.hidden` holds. A line all of whose shown tools need the GitHub link, or an extra line that says it does, is
+ * left out for it. The lines a section lists besides its tools' (`HelpWords.extraLines`) follow them, those that
+ * need an ability only when `scope.abilities` holds it. A line all of whose shown tools need the GitHub link, or an extra line that says it does, is
  * marked as needing it; when every line of a section is, the section's title carries the mark instead.
+ * A line that needs a service in `scope.unlinked` is marked with it.
  *
  * @param locale The language of the help; the reasons in `scope` are taken as they are.
  * @returns Markdown in the chat's subset (**bold** and `-` lists, no headings).
@@ -146,7 +188,7 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 	const tools = Object.keys(HELP_ENTRIES) as ConversationToolName[];
 	const lineTools = new Map<ConversationToolName, ConversationToolName[]>();
 	for (const name of tools) {
-		if (scope.hidden.has(name)) {
+		if (scope.hidden.has(name) || scope.unusable.has(name)) {
 			continue;
 		}
 		const entry: HelpEntry = HELP_ENTRIES[name];
@@ -159,6 +201,7 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 	for (const section of SECTIONS) {
 		const items = tools.flatMap((name) => {
 			const on = lineTools.get(name);
+			const service = hasOwnLine(name) ? LINKED_LINES[name] : undefined;
 			return hasOwnLine(name) &&
 				HELP_ENTRIES[name].section === section &&
 				on !== undefined
@@ -166,15 +209,24 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 						{
 							text: words.lines[name],
 							needsGitHub: on.every((tool) => scope.needsGitHub.has(tool)),
+							links:
+								service !== undefined && scope.unlinked.has(service)
+									? [words.needsLink[service]]
+									: [],
 						},
 					]
 				: [];
 		});
 		items.push(
-			...(words.extraLines[section] ?? []).map((line) => ({
-				text: line.text,
-				needsGitHub: line.needsGitHub === true,
-			})),
+			...(words.extraLines[section] ?? [])
+				.filter(
+					({ needs }) => needs === undefined || scope.abilities.has(needs),
+				)
+				.map((line) => ({
+					text: line.text,
+					needsGitHub: line.needsGitHub === true,
+					links: [],
+				})),
 		);
 		if (items.length === 0) {
 			continue;
@@ -193,11 +245,13 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 		lines.push(
 			"",
 			`**${title}**`,
-			...items.map((item) =>
-				item.needsGitHub && !wholeSection
-					? `- ${words.withNotes(item.text, [words.needsGitHub])}`
-					: `- ${item.text}`,
-			),
+			...items.map((item) => {
+				const marks = [
+					...(item.needsGitHub && !wholeSection ? [words.needsGitHub] : []),
+					...item.links,
+				];
+				return `- ${marks.length === 0 ? item.text : words.withNotes(item.text, marks)}`;
+			}),
 		);
 	}
 	lines.push("", `**${words.notYetTitle}**`, `- ${words.notYet}`);
@@ -210,6 +264,35 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 		lines.push("", note);
 	}
 	return lines.join("\n");
+}
+
+/** The tools whose line of the help is for the admins alone. */
+const ADMIN_TOOLS: readonly ConversationToolName[] = [
+	"channel_binding",
+	"set_disabled_tools",
+	"preview_login",
+];
+
+/**
+ * Returns the services `user` has not linked; one whose link cannot be read is logged and left out, and so is one
+ * this environment cannot link, as asking for a link would fail.
+ */
+async function unlinkedServices(
+	links: AccountLinks,
+	user: ChatUser,
+): Promise<Set<LinkedService>> {
+	const services = Object.keys(links) as LinkedService[];
+	const unlinked = await Promise.all(
+		services.map(async (service) => {
+			try {
+				return (await links[service](user)) === false;
+			} catch (error) {
+				console.error(`could not read the ${service} link for the help`, error);
+				return false;
+			}
+		}),
+	);
+	return new Set(services.filter((_, index) => unlinked[index]));
 }
 
 /** The tools a question can be about, in the order the help lists them. */
@@ -260,17 +343,26 @@ export function featureDocumentation(feature: HelpLineTool): string {
  * Given a `feature`, it posts nothing and gives the model what the code says about it ({@link featureDocumentation}),
  * to answer how the feature works, its limits and who may use it.
  *
+ * The list leaves out what the user could not use if they asked for it in the same turn, the admins' tools included
+ * for everyone else. Who is an admin is asked only when the list is posted, as it can take a call to the platform.
+ *
+ * @param scope What the turn knows; who has linked what is read through `links` when the list is posted.
+ * @param links Left out, no line is marked as needing a link.
+ * @param admins `any` tells the admins and `root` the root admins; a user they cannot tell is taken for neither.
+ *
  * Offer it to everyone, registered or not, in the turn's `ToolRegistry`: it only reads what the turn already
  * knows, and an unregistered user is told in it what registering would open.
  */
 export function showHelpTool(
-	scope: HelpScope,
+	scope: Omit<HelpScope, "unlinked">,
 	settings: { store: SettingsStore; channel: ChatChannel },
+	admins: { any: AdminCheck; root: AdminCheck },
+	links?: AccountLinks,
 ): ConversationTool<ShowHelpInput, ShowHelpOutput> {
 	return {
 		name: "show_help",
 		description: [
-			"Without feature, post the list of what you can do here, the tools turned off and who may use you. With feature,",
+			"Without feature, post the list of what the user can have you do here now, the tools turned off and who may use you. With feature,",
 			"read the documentation of that one feature of yours.",
 		].join(" "),
 		strict: true,
@@ -307,12 +399,32 @@ export function showHelpTool(
 					instructions: ANSWER_INSTRUCTIONS,
 				};
 			}
-			const [view, access] = await Promise.all([
+			const [view, access, isAdmin, isRootAdmin, unlinked] = await Promise.all([
 				toolSettingsView(settings.store, settings.channel),
 				context.user.platform === "teams" ? null : settings.store.access(),
+				admins.any(context.user),
+				admins.root(context.user),
+				links === undefined
+					? new Set<LinkedService>()
+					: unlinkedServices(links, context.user),
+			]);
+			const unusable = new Set([
+				...scope.unusable,
+				...(isAdmin ? [] : ADMIN_TOOLS),
+			]);
+			// `appoint`, `dismiss` and `set_rules` refuse an unregistered root admin (`checkAdmin`) and `set_rules`
+			// refuses everyone on Teams (`noAccessOnTeams`), while `access` itself is offered to everyone.
+			const asRootAdmin =
+				isRootAdmin && scope.user.registered && !scope.hidden.has("access");
+			const abilities = new Set<HelpAbility>([
+				...scope.abilities,
+				...(asRootAdmin ? (["appoint_admins"] as const) : []),
+				...(asRootAdmin && context.user.platform !== "teams"
+					? (["set_access_rules"] as const)
+					: []),
 			]);
 			const text = [
-				helpText(scope, context.locale),
+				helpText({ ...scope, unusable, unlinked, abilities }, context.locale),
 				settingsWords(context.locale).shown(view, access),
 			].join("\n\n");
 			return {

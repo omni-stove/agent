@@ -929,6 +929,139 @@ it("llm_usage を investigator のために作り直しても行と ID は残り
 	).toThrow(/CHECK/);
 });
 
+it("llm_usage を mail のために作り直しても行と ID は残り、mail の行はスレッドを持たなくてもよく、run と Issue は持たない", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0032")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO llm_usage (id, source, thread_id, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, run_id, recorded_at, run_attempt) VALUES
+		(3, 'conversation', 'slack:C1:1.0', NULL, NULL, 'claude-sonnet-5-5', 1, 2, 3, 4, 0.1, NULL, 5, NULL),
+		(7, 'investigator', 'slack:C1:1.0', 'acme/app', NULL, 'claude-sonnet-5-5', 1, 2, 3, 4, 0.5, '800', 10, 1);`,
+	);
+	for (const file of files.filter((file) => file >= "0032")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(
+		old.prepare("SELECT id, source, run_id, run_attempt FROM llm_usage").all(),
+	).toEqual([
+		{ id: 3, source: "conversation", run_id: null, run_attempt: null },
+		{ id: 7, source: "investigator", run_id: "800", run_attempt: 1 },
+	]);
+	old.exec(
+		"INSERT INTO llm_usage (source, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, recorded_at) VALUES ('mail', 'acme/app', 'm', 0, 0, 0, 0, 12)",
+	);
+	old.exec(
+		"INSERT INTO llm_usage (source, thread_id, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, recorded_at) VALUES ('mail', 'slack:C1:2.0', 'acme/app', 'm', 0, 0, 0, 0, 12)",
+	);
+	for (const bad of [
+		"INSERT INTO llm_usage (source, repo, issue_number, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, recorded_at) VALUES ('mail', 'acme/app', 3, 'm', 0, 0, 0, 0, 12)",
+		"INSERT INTO llm_usage (source, repo, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, run_id, recorded_at) VALUES ('mail', 'acme/app', 'm', 0, 0, 0, 0, '9001', 12)",
+		"INSERT INTO llm_usage (source, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, recorded_at) VALUES ('mail', 'm', 0, 0, 0, 0, 12)",
+	]) {
+		expect(() => old.exec(bad)).toThrow(/CHECK/);
+	}
+	expect(
+		old
+			.prepare(
+				"SELECT name FROM sqlite_schema WHERE tbl_name = 'llm_usage' AND type = 'index' AND sql IS NOT NULL ORDER BY name",
+			)
+			.all(),
+	).toEqual([
+		{ name: "llm_usage_issue" },
+		{ name: "llm_usage_recorded_at" },
+		{ name: "llm_usage_run_attempt" },
+		{ name: "llm_usage_thread" },
+	]);
+});
+
+describe("mail_replies", () => {
+	function insertUser(userId = "U1") {
+		run(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', ?, 'alice-gh', 0)",
+			userId,
+		);
+	}
+
+	function insertWatch() {
+		return Number(
+			run(
+				"INSERT INTO mail_watches (platform, user_id, github_login, query, channel_id, repo, locale, created_at) VALUES ('slack', 'U1', 'alice-gh', 'to:support@example.com', 'C1', 'acme/app', 'ja', 0)",
+			).lastInsertRowid,
+		);
+	}
+
+	function insertJob(
+		values: {
+			watchId?: number | null;
+			messageId?: string;
+			status?: string;
+			draftId?: string | null;
+			draftUrl?: string | null;
+			leaseToken?: string | null;
+			leaseUntil?: number | null;
+		} = {},
+	) {
+		return run(
+			`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo,
+				channel_id, locale, status, draft_id, draft_url, lease_token, lease_until, created_at, updated_at)
+			VALUES (?, 'slack', 'U1', 'alice-gh', ?, 't1', 'acme/app', 'C1', 'ja', ?, ?, ?, ?, ?, 0, 0)`,
+			values.watchId === undefined ? null : values.watchId,
+			values.messageId ?? "m1",
+			values.status ?? "received",
+			values.draftId ?? null,
+			values.draftUrl ?? null,
+			values.leaseToken ?? null,
+			values.leaseUntil ?? null,
+		);
+	}
+
+	it("同じ見張りの同じメールは 1 行にしかならず、手で頼んだものは重ねられる", () => {
+		insertUser();
+		const watch = insertWatch();
+		insertJob({ watchId: watch });
+		expect(() => insertJob({ watchId: watch })).toThrow(/UNIQUE/);
+		insertJob({ watchId: watch, messageId: "m2" });
+		insertJob();
+		insertJob();
+		expect(all("SELECT id FROM mail_jobs")).toHaveLength(4);
+	});
+
+	it("下書き済みには下書きが要り、知らない状態や片方だけの印は断る", () => {
+		insertUser();
+		insertJob({ status: "drafted", draftId: "d1", draftUrl: "https://x" });
+		expect(() => insertJob({ status: "drafted" })).toThrow(/CHECK/);
+		expect(() => insertJob({ status: "sent" })).toThrow(/CHECK/);
+		expect(() => insertJob({ draftId: "d1" })).toThrow(/CHECK/);
+		expect(() => insertJob({ leaseToken: "x" })).toThrow(/CHECK/);
+		expect(() =>
+			insertJob({ status: "failed", leaseToken: "x", leaseUntil: 1 }),
+		).toThrow(/CHECK/);
+	});
+
+	it("登録を消すと、その人の見張りと仕事も消える", () => {
+		insertUser();
+		const watch = insertWatch();
+		insertJob({ watchId: watch });
+		insertJob();
+		run("DELETE FROM user_links");
+		expect(all("SELECT * FROM mail_watches")).toEqual([]);
+		expect(all("SELECT * FROM mail_jobs")).toEqual([]);
+	});
+
+	it("機密のメールのチャンネルはワークスペース（platform）に 1 つ", () => {
+		run(
+			"INSERT INTO mail_confidential_channels (platform, channel_id, updated_by, updated_at) VALUES ('slack', 'C9', 'alice-gh', 0)",
+		);
+		expect(() =>
+			run(
+				"INSERT INTO mail_confidential_channels (platform, channel_id, updated_by, updated_at) VALUES ('slack', 'C8', 'alice-gh', 0)",
+			),
+		).toThrow(/UNIQUE|PRIMARY/);
+	});
+});
+
 describe("investigations", () => {
 	const ID = "0123456789abcdef0123456789abcdef";
 
@@ -1148,6 +1281,123 @@ describe("relays", () => {
 		["返信時刻の無い返信", { replyMessageId: "4.0" }],
 	])("%s は拒む", (_, values) => {
 		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
+describe("research_runs", () => {
+	function insert(values: {
+		user?: string;
+		thread?: string;
+		request?: number;
+		at?: number;
+	}) {
+		return run(
+			"INSERT INTO research_runs (platform, user_id, thread_id, request_id, created_at) VALUES ('slack', ?, ?, ?, ?)",
+			values.user ?? "U1",
+			values.thread ?? "slack:C1:1.0",
+			values.request ?? 1,
+			values.at ?? 0,
+		);
+	}
+
+	it("頼んだ人ごとに、スレッドをまたいで期間内の依頼を数えられ、同じスレッドの同じ依頼は 1 件だけ", () => {
+		insert({ request: 1, at: 10 });
+		insert({ request: 2, at: 20 });
+		insert({ thread: "slack:C2:1.0", request: 1, at: 30 });
+		insert({ user: "U2", thread: "slack:C3:1.0", at: 30 });
+		expect(
+			all(
+				"SELECT COUNT(*) AS n FROM research_runs WHERE platform = 'slack' AND user_id = 'U1' AND created_at > 15",
+			),
+		).toEqual([{ n: 2 }]);
+		expect(() => insert({ request: 1, at: 40 })).toThrow(/UNIQUE/);
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["空のユーザー", { user: "" }],
+		["空のスレッド", { thread: "" }],
+		["0 番の依頼", { request: 0 }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+});
+
+describe("api_tokens と api_turns", () => {
+	const HASH = "a".repeat(64);
+
+	function insertToken(
+		values: { name?: string; hash?: string; revokedAt?: number | null } = {},
+	) {
+		return run(
+			"INSERT INTO api_tokens (name, token_sha256, platform, issued_by, channel_id, locale, created_at, revoked_at) VALUES (?, ?, 'slack', 'U1', 'C1', 'ja', 0, ?)",
+			values.name ?? "監視 bot",
+			values.hash ?? HASH,
+			values.revokedAt ?? null,
+		);
+	}
+
+	function insertTurn(
+		values: {
+			key?: string;
+			status?: string;
+			threadId?: string | null;
+			postUrl?: string | null;
+		} = {},
+	) {
+		return run(
+			"INSERT INTO api_turns (token_id, idempotency_key, body_sha256, status, thread_id, post_url, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, 0, 0)",
+			values.key ?? "k1",
+			HASH,
+			values.status ?? "accepted",
+			values.threadId ?? null,
+			values.postUrl ?? null,
+		);
+	}
+
+	it("使えるトークンの名前は大文字小文字を区別せず1つだけで、取り消したものの名前は使い直せる", () => {
+		insertToken();
+		expect(() =>
+			insertToken({ name: "監視 BOT", hash: "b".repeat(64) }),
+		).toThrow(/UNIQUE/);
+		run("UPDATE api_tokens SET revoked_at = 1");
+		insertToken({ name: "監視 BOT", hash: "b".repeat(64) });
+		expect(() => insertToken({ name: "x" })).toThrow(/UNIQUE/);
+	});
+
+	it.each([
+		["SHA-256 の 16 進でない token_sha256", { hash: "secret" }],
+		["大文字の token_sha256", { hash: "A".repeat(64) }],
+		["空の名前", { name: "" }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insertToken(values)).toThrow(/CHECK/);
+	});
+
+	it("同じトークンの同じ Idempotency-Key は1件だけで、スレッドは投稿した後にだけ持つ", () => {
+		insertToken();
+		insertTurn();
+		expect(() => insertTurn()).toThrow(/UNIQUE/);
+		insertTurn({
+			key: "k2",
+			status: "running",
+			threadId: "slack:C1:1.0",
+			postUrl: "https://slack.com/archives/C1/p10",
+		});
+		insertTurn({ key: "k3", status: "answered", threadId: "slack:C1:2.0" });
+		expect(() =>
+			insertTurn({ key: "k4", status: "accepted", threadId: "slack:C1:3.0" }),
+		).toThrow(/CHECK/);
+		expect(() => insertTurn({ key: "k5", status: "running" })).toThrow(/CHECK/);
+		expect(() => insertTurn({ key: "k6", postUrl: "https://x" })).toThrow(
+			/CHECK/,
+		);
+		expect(() => insertTurn({ key: "", status: "accepted" })).toThrow(/CHECK/);
+	});
+
+	it("トークンを消すと、その依頼も消える", () => {
+		insertToken();
+		insertTurn();
+		run("DELETE FROM api_tokens");
+		expect(all("SELECT * FROM api_turns")).toEqual([]);
 	});
 });
 

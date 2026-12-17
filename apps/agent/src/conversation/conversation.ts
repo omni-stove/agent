@@ -92,7 +92,7 @@ import {
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
-import { adminTool } from "./tools/admin";
+import { accessTool } from "./tools/access";
 import { askRepoTool } from "./tools/ask-repo";
 import { bookingTool } from "./tools/booking";
 import {
@@ -100,7 +100,6 @@ import {
 	calendarTool,
 	hasCalendarOperations,
 } from "./tools/calendar";
-import { cancelRequestTool } from "./tools/cancel-request";
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { connectFreeeTool } from "./tools/connect-freee";
@@ -121,7 +120,6 @@ import {
 } from "./tools/generate-image";
 import { gmailTool } from "./tools/gmail-reply";
 import { googleDocTool } from "./tools/google-doc";
-import { handOverRequestTool } from "./tools/hand-over-request";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import { notionPageTool } from "./tools/notion-page";
@@ -136,6 +134,7 @@ import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
 import { removeReferenceTool } from "./tools/remove-reference";
+import { requestTool } from "./tools/request";
 import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { searchMessagesTool } from "./tools/search-messages";
@@ -144,11 +143,16 @@ import {
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
 import type { SendRelayDeps } from "./tools/send-relay";
-import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
-import { type HelpChannel, showHelpTool } from "./tools/show-help";
+import { setDisabledToolsTool } from "./tools/settings";
+import {
+	type AccountLinks,
+	HELP_ENTRIES,
+	type HelpAbility,
+	type HelpChannel,
+	showHelpTool,
+} from "./tools/show-help";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
-import { userRegistrationTool } from "./tools/user-registration";
 import { webSearchTool } from "./tools/web-search";
 
 /**
@@ -177,10 +181,8 @@ export type ConversationToolName =
 	| "proposal"
 	| "release_demo"
 	| "answer_question"
-	| "user_registration"
-	| "admin"
+	| "access"
 	| "channel_binding"
-	| "set_access"
 	| "set_disabled_tools"
 	| "preview_login"
 	| "connect_google"
@@ -257,8 +259,8 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
  * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
  * those that act on the channel's repository and its requests or write the user's GitHub login there, and the
  * admins' settings. Everything else is offered to any user who reached the conversation, as their membership was
- * checked on receipt. `user_registration` is not here because an unregistered user registers themselves with its
- * `set`; its `remove` refuses them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
+ * checked on receipt. `access` is not here because an unregistered user registers themselves with its `register`;
+ * its `unregister`, `appoint`, `dismiss` and `set_rules` refuse them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
  * to a request being planned; in any other thread it only reads a link for the model, which needs no GitHub link, and
  * is offered to everyone.
  */
@@ -266,18 +268,15 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"fetch_reference",
 	"ask_repo",
 	"remove_reference",
-	"cancel_request",
 	"read_tree",
-	"hand_over_request",
+	"request",
 	"propose_plan",
 	"change_request",
 	"list_pull_requests",
 	"proposal",
 	"release_demo",
 	"answer_question",
-	"admin",
 	"channel_binding",
-	"set_access",
 	"set_disabled_tools",
 	"preview_login",
 ] satisfies ConversationToolName[]);
@@ -319,16 +318,15 @@ const LINKING_TOOLS: readonly ConversationToolName[] = [
 export type RequestToolName =
 	| "fetch_reference"
 	| "remove_reference"
-	| "cancel_request"
 	| "read_tree"
-	| "hand_over_request";
+	| "request";
 
 /**
  * Tells why nothing can be done to the thread's request: there is none, or it is cancelled.
  *
  * @param request The thread's newest request (`ThreadStore.latestRequest`).
  * @returns The reason in `words`' language, or `null` when the request can be acted on. {@link requestToolReasons}
- *   holds back `hand_over_request` with it, and `reminder`'s `pause_request` and `resume_request` reply with it.
+ *   holds back `request` with it, and `reminder`'s `pause_request` and `resume_request` reply with it.
  */
 function requestBlockedReason(
 	request: RequestRecord | null,
@@ -367,10 +365,8 @@ export function requestToolReasons(
 	return {
 		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
-		cancel_request:
-			withIssue ?? (status === "filed" ? words.filedCancel : null),
 		read_tree: tracked === null ? words.notFiledYet : null,
-		hand_over_request: blocked,
+		request: blocked,
 	};
 }
 
@@ -500,14 +496,14 @@ export interface ConversationDeps {
 	messages: MessagesClient;
 	users: UserRegistry;
 	/**
-	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`user_registration` for
-	 * someone else, `channel_binding`, `set_disabled_tools` and `preview_login`); defaults to `anyAdmin` over
+	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`access`'s `register` for
+	 * someone else and `unregister`, `channel_binding`, `set_disabled_tools` and `preview_login`); defaults to `anyAdmin` over
 	 * {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
 	 */
 	admins?: AdminCheck;
 	/**
-	 * Tells who is a root admin, who alone may appoint and dismiss admins (`admin`) and change who may use the agent
-	 * (`set_access`); defaults to `rootAdminCheckFor(env)`.
+	 * Tells who is a root admin, who alone may appoint and dismiss admins (`access`'s `appoint` and `dismiss`) and
+	 * change who may use the agent (`access`'s `set_rules`); defaults to `rootAdminCheckFor(env)`.
 	 */
 	rootAdmins?: AdminCheck;
 	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
@@ -516,7 +512,7 @@ export interface ConversationDeps {
 	/** Where `channel_binding` changes the bindings `channels` resolves from. */
 	bindings: ChannelBindingStore;
 	/**
-	 * Where `set_access` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
+	 * Where `access`'s `set_rules` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
 	 * `settingsStoreFor(env)`, D1's.
 	 */
 	settings?: SettingsStore;
@@ -633,7 +629,7 @@ export interface ConversationDeps {
 	 * other threads' requests (D1's `runs`).
 	 */
 	runs: IssueRunLookup;
-	/** Where `change_request` and `cancel_request` record the request's milestones (D1's `request_events`). */
+	/** Where `change_request` and `request`'s `cancel` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
@@ -658,6 +654,11 @@ export interface ConversationDeps {
 	 * (`create_freee_expense`): the caller's linked freee session and freee's API.
 	 */
 	expenses: Omit<FreeeExpenseDeps, "files">;
+	/**
+	 * Tells whether the user has linked Google and freee, for `show_help` to mark what needs a link they lack.
+	 * Without it nothing is marked.
+	 */
+	accountLinks?: AccountLinks;
 	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
 	 * (`propose_plan` and `fetch_reference`), and as receipts (`create_freee_expense`).
@@ -835,7 +836,6 @@ export class Conversation {
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
-			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
@@ -951,7 +951,9 @@ export class Conversation {
 		);
 		const { reader, ledger } = deps.references;
 		const requestBlocked = requestBlockedReason(request, words);
-		if (request?.status !== "planning" && request?.status !== "waiting") {
+		const planning =
+			request?.status === "planning" || request?.status === "waiting";
+		if (!planning) {
 			// A material added now would reach no planner, so a link the posts ask about is read for the model
 			// alone, which does nothing on GitHub.
 			offer(
@@ -999,9 +1001,6 @@ export class Conversation {
 			github: deps.github,
 			users: deps.users,
 		};
-		offerFor("cancel_request", () =>
-			cancelRequestTool({ ...onRequest, events: deps.events }),
-		);
 		offerFor("read_tree", () =>
 			readTreeTool({
 				store: deps.store,
@@ -1011,12 +1010,14 @@ export class Conversation {
 				ledger,
 			}),
 		);
-		offerFor("hand_over_request", () => handOverRequestTool(onRequest));
+		offerFor("request", () =>
+			requestTool({ ...onRequest, events: deps.events }),
+		);
 		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
 		const admins = deps.admins ?? anyAdmin(root, roster);
-		offer(userRegistrationTool({ users: deps.users, admins }));
-		offer(adminTool({ users: deps.users, root, roster }));
+		const settings = deps.settings ?? settingsStoreFor(deps.env);
+		offer(accessTool({ users: deps.users, admins, root, roster, settings }));
 		offer(
 			channelBindingTool({
 				users: deps.users,
@@ -1025,8 +1026,6 @@ export class Conversation {
 				channel: turn.channel,
 			}),
 		);
-		const settings = deps.settings ?? settingsStoreFor(deps.env);
-		offer(setAccessTool({ users: deps.users, root, settings }));
 		offer(
 			setDisabledToolsTool({
 				users: deps.users,
@@ -1154,6 +1153,47 @@ export class Conversation {
 					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
 			}),
 		);
+		if (!registered.ok) {
+			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
+			// every turn ends up in replies that need no tool, such as a greeting.
+			for (const name of REGISTERED_TOOLS) {
+				unavailable[name] = registered.reason;
+			}
+		}
+		const unusable = new Set<ConversationToolName>(
+			(Object.keys(HELP_ENTRIES) as ConversationToolName[]).filter(
+				(name) => registry.get(name) === undefined,
+			),
+		);
+		const readsLinks = !unusable.has("fetch_reference");
+		if (!planning) {
+			// Offered then only to read a link, while its line of the help is about a request's materials.
+			unusable.add("fetch_reference");
+		}
+		if (deps.hotels === null) {
+			unusable.add("search_hotels");
+		}
+		if (deps.restaurants === null) {
+			unusable.add("search_restaurants");
+		}
+		if (
+			deps.images !== undefined &&
+			Object.keys(deps.images.generators).length === 0
+		) {
+			unusable.add("generate_image");
+			unusable.add("image_template");
+		}
+		const abilities = new Set<HelpAbility>([
+			...(readsLinks ? (["read_links"] as const) : []),
+			...(readsLinks &&
+			calendarDeps.agenda !== undefined &&
+			!hidden.has("calendar")
+				? (["read_meeting_transcripts"] as const)
+				: []),
+			...(registered.ok && requestBlocked === null
+				? (["pause_request_reminders"] as const)
+				: []),
+		]);
 		offer(
 			showHelpTool(
 				{
@@ -1165,18 +1205,15 @@ export class Conversation {
 						noticeDeps === undefined && relayDeps === undefined
 							? new Set<ConversationToolName>([...hidden, "reminder"])
 							: hidden,
+					unusable,
+					abilities,
 					needsGitHub: REGISTERED_TOOLS,
 				},
 				{ store: settings, channel: turn.channel },
+				{ any: admins, root },
+				deps.accountLinks,
 			),
 		);
-		if (!registered.ok) {
-			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
-			// every turn ends up in replies that need no tool, such as a greeting.
-			for (const name of REGISTERED_TOOLS) {
-				unavailable[name] = registered.reason;
-			}
-		}
 		for (const [name, reason] of Object.entries(unavailable)) {
 			if (
 				reason !== undefined &&

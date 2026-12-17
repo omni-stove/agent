@@ -4,27 +4,23 @@ import { userKey } from "../../questions/comment";
 import type { ThreadStore } from "../../questions/store";
 import type {
 	ChatUser,
-	ConversationTool,
 	GitHubOperations,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 import { requestWords } from "./request-messages";
-import {
-	ISSUE_NUMBER_PROPERTY,
-	requestName,
-	requestToActOn,
-} from "./thread-request";
+import { requestName, requestToActOn } from "./thread-request";
 
-/** The input of `hand_over_request`, as the model sends it. */
+/** The input of `request`'s `hand_over`, as the model sends it. */
 export interface HandOverRequestInput {
 	user_id: string;
 	issue_number?: number;
 }
 
-/** What `hand_over_request` returns to the model. */
+/** What `request` with `operation: "hand_over"` returns to the model. */
 export interface HandOverRequestOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -38,107 +34,93 @@ export interface HandOverRequestOutput {
 }
 
 /**
- * Builds the conversation tool `hand_over_request`, with which a registered user makes another registered user
- * the requester of one of the thread's requests (「この依頼は B さんに引き継いで」).
+ * Does `request`'s `hand_over` operation, with which a registered user makes another registered user the requester
+ * of one of the thread's requests (「この依頼は B さんに引き継いで」).
  *
  * The change is told on the parent issue first, and the requester is changed only once that comment is posted,
  * so that a GitHub failure leaves the request as it was and can be retried. From then on the reminders and the
  * handover card mention the new requester, as they read the requester when they are posted.
  *
- * @feature hand_over_request
+ * @param input The new requester's chat user ID (a mention is accepted), and the parent issue's number when the
+ *   thread has more than one request.
+ * @param context The turn: who asks (they must be registered) and the locale of the reply.
+ * @returns The reply to post, the request, both requesters and the comment's URL.
+ * @throws {ToolError} When the asker or the new requester is unregistered, the new requester is unknown or already
+ *   the requester, the comment cannot be posted, or the requester changed meanwhile.
+ * @feature request
  */
-export function handOverRequestTool(deps: {
-	store: ThreadStore;
-	users: UserRegistry;
-	github: GitHubOperations;
-}): ConversationTool<HandOverRequestInput, HandOverRequestOutput> {
+export async function handOverRequest(
+	deps: {
+		store: ThreadStore;
+		users: UserRegistry;
+		github: GitHubOperations;
+	},
+	input: HandOverRequestInput,
+	context: ToolContext,
+): Promise<HandOverRequestOutput> {
+	const actor = await checkRegistered(deps.users, context.user, context.locale);
+	if (!actor.ok) {
+		throw new ToolError(actor.reason, { final: true });
+	}
+	const words = requestWords(context.locale);
+	const request = requestToActOn(
+		deps.store,
+		input.issue_number,
+		context.locale,
+	);
+	const name = requestName(request);
+	const userId = mentionedUserId(context.user.platform, input.user_id);
+	if (!isPlatformId(userId)) {
+		throw new ToolError(words.unknownSuccessor);
+	}
+	const to: ChatUser = { platform: context.user.platform, userId };
+	const from = request.requestedBy;
+	if (from.platform === to.platform && from.userId === to.userId) {
+		throw new ToolError(words.alreadyRequester(mention(to), name), {
+			final: true,
+		});
+	}
+	const successor = await deps.users.find(to);
+	if (successor === null) {
+		throw new ToolError(words.successorUnregistered(mention(to)), {
+			final: true,
+		});
+	}
+	const predecessor = await deps.users.find(from);
+	let commentUrl: string | null = null;
+	if (request.issueNumber !== null) {
+		try {
+			const comment = await deps.github.commentOnIssue({
+				repo: request.repo,
+				issue: request.issueNumber,
+				body: handOverComment({
+					from: predecessor?.githubLogin ?? userKey(from),
+					to: successor.githubLogin,
+					by: actor.user.githubLogin,
+				}),
+			});
+			commentUrl = comment.url;
+		} catch (error) {
+			if (error instanceof GitHubError) {
+				throw new ToolError(words.handOverCommentFailed(error.reason), {
+					final: true,
+				});
+			}
+			throw error;
+		}
+	}
+	if (deps.store.changeRequester(request.id, from, to) === null) {
+		throw new ToolError(words.requesterChangedMeanwhile(name), {
+			final: true,
+		});
+	}
 	return {
-		name: "hand_over_request",
-		description: [
-			"Make another registered user the requester of a request in this thread.",
-		].join(" "),
-		inputSchema: {
-			type: "object",
-			properties: {
-				user_id: {
-					type: "string",
-					description: "The chat user ID of the new requester.",
-				},
-				issue_number: ISSUE_NUMBER_PROPERTY,
-			},
-			required: ["user_id"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const actor = await checkRegistered(
-				deps.users,
-				context.user,
-				context.locale,
-			);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason, { final: true });
-			}
-			const words = requestWords(context.locale);
-			const request = requestToActOn(
-				deps.store,
-				input.issue_number,
-				context.locale,
-			);
-			const name = requestName(request);
-			const userId = mentionedUserId(context.user.platform, input.user_id);
-			if (!isPlatformId(userId)) {
-				throw new ToolError(words.unknownSuccessor);
-			}
-			const to: ChatUser = { platform: context.user.platform, userId };
-			const from = request.requestedBy;
-			if (from.platform === to.platform && from.userId === to.userId) {
-				throw new ToolError(words.alreadyRequester(mention(to), name), {
-					final: true,
-				});
-			}
-			const successor = await deps.users.find(to);
-			if (successor === null) {
-				throw new ToolError(words.successorUnregistered(mention(to)), {
-					final: true,
-				});
-			}
-			const predecessor = await deps.users.find(from);
-			let commentUrl: string | null = null;
-			if (request.issueNumber !== null) {
-				try {
-					const comment = await deps.github.commentOnIssue({
-						repo: request.repo,
-						issue: request.issueNumber,
-						body: handOverComment({
-							from: predecessor?.githubLogin ?? userKey(from),
-							to: successor.githubLogin,
-							by: actor.user.githubLogin,
-						}),
-					});
-					commentUrl = comment.url;
-				} catch (error) {
-					if (error instanceof GitHubError) {
-						throw new ToolError(words.handOverCommentFailed(error.reason), {
-							final: true,
-						});
-					}
-					throw error;
-				}
-			}
-			if (deps.store.changeRequester(request.id, from, to) === null) {
-				throw new ToolError(words.requesterChangedMeanwhile(name), {
-					final: true,
-				});
-			}
-			return {
-				reply: words.handedOver(name, mention(to)),
-				request: name,
-				previous_user_id: from.userId,
-				user_id: to.userId,
-				github_login: successor.githubLogin,
-				comment_url: commentUrl,
-			};
-		},
+		reply: words.handedOver(name, mention(to)),
+		request: name,
+		previous_user_id: from.userId,
+		user_id: to.userId,
+		github_login: successor.githubLogin,
+		comment_url: commentUrl,
 	};
 }
 

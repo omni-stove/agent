@@ -314,7 +314,7 @@ describe("matchInput", () => {
 });
 
 describe("scoreTurn", () => {
-	const reasons = { cancel_request: "起票済みの依頼は取り消せません" };
+	const reasons = { request: "このスレッドの依頼は取り消されています" };
 	const replyFailures = (text: string | null, reply: ReplyExpectation = {}) =>
 		scoreTurn({ calls: [], reply }, { text, toolCalls: [], reasons }).failures;
 
@@ -346,7 +346,7 @@ describe("scoreTurn", () => {
 				toolCalls: [
 					call("answer_question", { option_id: "updated" }),
 					call("read_tree", {}, { output: null, error: "読めません" }),
-					call("cancel_request", {}),
+					call("request", {}),
 				],
 				reasons,
 			},
@@ -355,7 +355,7 @@ describe("scoreTurn", () => {
 			'answer_question の引数が違う: option_id は "created" のはずが "updated"',
 			"change_request が呼ばれていない",
 			"read_tree がエラーを返した: 読めません",
-			"期待していない cancel_request が呼ばれた: {}",
+			"期待していない request が呼ばれた: {}",
 		]);
 	});
 
@@ -428,10 +428,12 @@ describe("scoreTurn", () => {
 	});
 
 	it("理由は一字一句含むことを求める", () => {
-		const cancel: ReplyExpectation = { reason: "cancel_request" };
-		expect(replyFailures("起票済みの依頼は取り消せません", cancel)).toEqual([]);
-		expect(replyFailures("起票済みなので取り消せません", cancel)).toEqual([
-			"返信が cancel_request の理由「起票済みの依頼は取り消せません」をそのまま含まない",
+		const cancelled: ReplyExpectation = { reason: "request" };
+		expect(
+			replyFailures("このスレッドの依頼は取り消されています", cancelled),
+		).toEqual([]);
+		expect(replyFailures("依頼はもう取り消し済みです", cancelled)).toEqual([
+			"返信が request の理由「このスレッドの依頼は取り消されています」をそのまま含まない",
 		]);
 		expect(
 			replyFailures("登録してください", { reason: "propose_plan" }),

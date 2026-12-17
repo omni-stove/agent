@@ -1,11 +1,18 @@
 import { dictionary } from "../../i18n/locale";
-import type { HelpLineTool, HelpSection } from "./show-help";
+import type {
+	HelpAbility,
+	HelpLineTool,
+	HelpSection,
+	LinkedService,
+} from "./show-help";
 
 /** A line of {@link HelpWords.extraLines}. */
 export interface HelpExtraLine {
 	text: string;
 	/** `true` when what the line says needs the user's GitHub link, which marks it with {@link HelpWords.needsGitHub}. */
 	needsGitHub?: boolean;
+	/** What must be possible in the turn for the line to be listed; listed in every turn when absent. */
+	needs?: HelpAbility;
 }
 
 /** The words of the help `show_help` posts, in one language. */
@@ -24,6 +31,8 @@ export interface HelpWords {
 	extraLines: Partial<Record<HelpSection, readonly HelpExtraLine[]>>;
 	/** The mark on a line or section title whose tools all need the user's GitHub link. */
 	needsGitHub: string;
+	/** The mark on a line whose tools need the user's account of the service, which they have not linked. */
+	needsLink: Record<LinkedService, string>;
 	/** `text` with `notes` (e.g. the bound repo, {@link HelpWords.needsGitHub}) added after it. */
 	withNotes: (text: string, notes: readonly string[]) => string;
 	notYetTitle: string;
@@ -51,7 +60,9 @@ export const helpWords = dictionary<HelpWords>({
 			propose_plan:
 				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
 			change_request:
-				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます。依頼の取り消し・依頼者の交代も（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
+				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
+			request:
+				"このスレッドの依頼を取り消す・ほかの人に引き継ぐ。取り消せるのは起票する前の依頼を、依頼した人だけ（「この依頼はやめて」「この依頼は @bob に引き継いで」）",
 			ask_repo:
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
@@ -82,16 +93,12 @@ export const helpWords = dictionary<HelpWords>({
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			gmail:
 				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
-			user_registration:
+			access:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
-			admin:
-				"agent の管理者の任命と解任（「@bob を管理者にして」。Slack・Discord の管理者だけ）",
 			channel_binding:
 				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」。管理者だけ）",
 			set_disabled_tools:
 				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」。変えるのは管理者だけ）",
-			set_access:
-				"誰が使えるか・誰が管理者かの設定（「ゲストも使えるようにして」「@運営 ロールを管理者にして」。Slack・Discord の管理者だけ）",
 			preview_login:
 				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「*.example.pages.dev のプレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
@@ -112,6 +119,7 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 					needsGitHub: true,
+					needs: "pause_request_reminders",
 				},
 			],
 			documents: [
@@ -120,18 +128,34 @@ export const helpWords = dictionary<HelpWords>({
 				},
 				{
 					text: "Google ドキュメント・スプレッドシート・スライド・Figma・Sentry のリンクを読んで、要点や質問に答える（「このドキュメントの要点は？」）",
+					needs: "read_links",
 				},
 				{
 					text: "Google Meet の会議の文字起こしを読んで、要約・決まったこと・担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）",
+					needs: "read_meeting_transcripts",
 				},
 			],
 			settings: [
+				{
+					text: "agent の管理者の任命と解任（「@bob を管理者にして」。Slack・Discord の管理者だけ）",
+					needsGitHub: true,
+					needs: "appoint_admins",
+				},
+				{
+					text: "誰が使えるか・誰が管理者かの設定（「ゲストも使えるようにして」「@運営 ロールを管理者にして」。Slack・Discord の管理者だけ）",
+					needsGitHub: true,
+					needs: "set_access_rules",
+				},
 				{
 					text: "「@agent 退出」で、そのスレッドや VC のチャットの会話を追うのをやめる。また話しかけるときはメンションで",
 				},
 			],
 		},
 		needsGitHub: "GitHub の連携が要る",
+		needsLink: {
+			google: "Google の連携が要る",
+			freee: "freee の連携が要る",
+		},
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
 		notYetTitle: "まだできないこと",
 		notYet:
@@ -151,7 +175,9 @@ export const helpWords = dictionary<HelpWords>({
 			propose_plan:
 				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
 			change_request:
-				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request. Cancelling a request or handing it over to someone else too ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
+				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
+			request:
+				'Cancel this thread\'s request or hand it over to someone else; only the person who made it can cancel it, and only before it is filed ("Drop this request", "Hand this request over to @bob")',
 			ask_repo:
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
@@ -184,16 +210,12 @@ export const helpWords = dictionary<HelpWords>({
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			gmail:
 				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
-			user_registration:
+			access:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
-			admin:
-				'Appoint and dismiss admins of the agent ("Make @bob an admin"; Slack and Discord admins only)',
 			channel_binding:
 				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only)',
 			set_disabled_tools:
 				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel"; only admins change them)',
-			set_access:
-				'Set who may use the agent and who is an admin ("Let guests use it", "Make the @staff role admins"; Slack and Discord admins only)',
 			preview_login:
 				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews on *.example.pages.dev at /login with #email and #password"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
@@ -214,6 +236,7 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: 'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 					needsGitHub: true,
+					needs: "pause_request_reminders",
 				},
 			],
 			documents: [
@@ -222,18 +245,34 @@ export const helpWords = dictionary<HelpWords>({
 				},
 				{
 					text: 'Read a Notion, Google Docs, Sheets or Slides, Figma or Sentry link, and answer with its gist or questions about it ("What are the key points of this doc?")',
+					needs: "read_links",
 				},
 				{
 					text: 'Read the transcript of a Google Meet meeting and write its minutes: a summary, what was decided and the to-dos with who does them; needs your Google account linked and the transcript turned on in the meeting ("Write the minutes of the weekly meeting we just had")',
+					needs: "read_meeting_transcripts",
 				},
 			],
 			settings: [
+				{
+					text: 'Appoint and dismiss admins of the agent ("Make @bob an admin"; Slack and Discord admins only)',
+					needsGitHub: true,
+					needs: "appoint_admins",
+				},
+				{
+					text: 'Set who may use the agent and who is an admin ("Let guests use it", "Make the @staff role admins"; Slack and Discord admins only)',
+					needsGitHub: true,
+					needs: "set_access_rules",
+				},
 				{
 					text: 'Say "@agent leave" to have me stop following a thread or a voice channel\'s chat; mention me to talk again',
 				},
 			],
 		},
 		needsGitHub: "GitHub link required",
+		needsLink: {
+			google: "Google link required",
+			freee: "freee link required",
+		},
 		withNotes: (text, notes) => `${text} (${notes.join(", ")})`,
 		notYetTitle: "Not available yet",
 		notYet:

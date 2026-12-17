@@ -6,6 +6,11 @@ import { readSignedJson } from "../webhook-signature";
 import { investigationAnswer } from "./answer";
 import { investigationWords } from "./messages";
 import {
+	type InvestigationSettledListener,
+	type InvestigationSettlement,
+	tellSettled,
+} from "./settled";
+import {
 	type InvestigationRecord,
 	type InvestigationStore,
 	investigationStoreFor,
@@ -72,16 +77,22 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
  * the question's thread just before each 200 other than a duplicate and only then, so that a retry does not count the
  * run twice.
  *
+ * Once the answer or the failure is posted, the listener of `settledListenerFor`, when given, is told of it with the
+ * question and the result; its failure is logged and changes neither the post nor the response.
+ *
  * Mount it on the Worker's app with `app.route("/", investigationsWebhook(connect))`.
  *
  * @param connect Returns the poster for the Worker's environment.
  * @param storesFor Returns where the webhook reads and records; defaults to D1 ({@link d1InvestigationsWebhookStores}).
+ * @param settledListenerFor Returns what is told of each settled question for the Worker's environment; none when
+ *   omitted.
  */
 export function investigationsWebhook(
 	connect: (env: Env) => { poster: InvestigationPoster },
 	storesFor: (
 		env: Env,
 	) => InvestigationsWebhookStores = d1InvestigationsWebhookStores,
+	settledListenerFor?: (env: Env) => InvestigationSettledListener,
 ): Hono<{ Bindings: Env }> {
 	const app = new Hono<{ Bindings: Env }>();
 
@@ -232,11 +243,54 @@ export function investigationsWebhook(
 				`the investigator of ${repo} failed on ${settled.id} (${webhook.run_url}): ${webhook.error}`,
 			);
 		}
+		if (settledListenerFor !== undefined) {
+			await tellSettled(
+				listenerOf(settledListenerFor, c.env),
+				settlementOf(webhook, settled),
+			);
+		}
 		await recordUsage(settled.threadId);
 		return c.json({ status: outcome });
 	});
 
 	return app;
+}
+
+/**
+ * Returns the listener of `settledListenerFor` for `env`, or one that rejects with why it could not be had, so that
+ * {@link tellSettled} logs a failure to build it like a failure of the listener itself.
+ */
+function listenerOf(
+	settledListenerFor: (env: Env) => InvestigationSettledListener,
+	env: Env,
+): InvestigationSettledListener {
+	try {
+		return settledListenerFor(env);
+	} catch (error) {
+		return () => Promise.reject(error);
+	}
+}
+
+/** What the listener is told of `investigation`, settled by `webhook`. */
+function settlementOf(
+	webhook: InvestigatorWebhook,
+	investigation: InvestigationRecord,
+): InvestigationSettlement {
+	if (webhook.status === "answered" && webhook.result !== null) {
+		return {
+			outcome: "answered",
+			investigation,
+			commit: webhook.commit,
+			result: webhook.result,
+			runUrl: webhook.run_url,
+		};
+	}
+	return {
+		outcome: "failed",
+		investigation,
+		error: webhook.error.trim(),
+		runUrl: webhook.run_url,
+	};
 }
 
 /** Returns why a body that matches the schema still cannot be taken, or `null`. */

@@ -24,18 +24,31 @@ import { ToolError } from "../errors";
 const MAX_TEXT_LENGTH = 1000;
 // Each recipient costs one free/busy call every time the reminder is due.
 export const MAX_RECIPIENTS = 20;
+// A prompt is handed whole to an unattended run each time, so its length is its cost every time it runs.
+export const MAX_PROMPT_LENGTH = 4000;
+// Every running prompt is a model run on each of its times, paid for with no one watching.
+export const MAX_ACTIVE_PROMPTS = 5;
+// How much of a prompt the replies and the list show; the model gets it whole.
+const PROMPT_SUMMARY_LENGTH = 60;
 
 /** The rule of a morning agenda when the user names no time or days: 8:30 JST on weekdays. */
 export const DEFAULT_AGENDA_CRON = "30 8 * * 1-5";
 
 /**
  * The input of the `reminder` tool's `set`, as the model sends it. For a reminder, `text` and exactly one of `at` and `cron` are
- * given; for a morning agenda (`agenda`), neither `text` nor `at` nor `recipient_user_ids`, and `cron` only when the
- * user names a time or days.
+ * given; for a prompt, `prompt` instead of `text`; for a morning agenda (`agenda`), neither `text` nor `at` nor
+ * `recipient_user_ids`, and `cron` only when the user names a time or days.
  */
 export interface SetReminderInput {
-	/** What to remind of, in the user's words; not for an agenda. */
+	/** What to remind of, in the user's words; not for an agenda or a prompt. */
 	text?: string;
+	/**
+	 * What to run at the time instead of posting a text, written to be read on its own: the condition, what to look
+	 * into and how to tell it.
+	 */
+	prompt?: string;
+	/** For a `cron`: `true` to send nothing on Japanese days off, as for 「平日」 or 「営業日」. */
+	skip_holidays?: boolean;
 	/** A one-time reminder's time: ISO 8601, JST unless an offset is given. */
 	at?: string;
 	/** A recurring reminder's five-field cron rule in JST, e.g. `0 17 * * 5`; an agenda's defaults to {@link DEFAULT_AGENDA_CRON}. */
@@ -51,13 +64,20 @@ export interface SetReminderInput {
 /** A reminder as the `reminder` tool returns it to the model. */
 export interface ReminderSummary {
 	id: number;
-	/** `daily_agenda` for a morning agenda (`set` with `agenda`), which posts the day's events instead of a text. */
-	kind: "reminder" | "daily_agenda";
-	/** What it reminds of; for a morning agenda, its name in the thread's language. */
+	/**
+	 * `daily_agenda` for a morning agenda (`set` with `agenda`), which posts the day's events instead of a text;
+	 * `prompt` for one that runs a prompt (`set` with `prompt`).
+	 */
+	kind: "reminder" | "daily_agenda" | "prompt";
+	/** What it reminds of; for a morning agenda, its name in the thread's language; for a prompt, its start. */
 	text: string;
+	/** For a prompt: the whole prompt. */
+	prompt?: string;
 	destination: NoticeDestination;
 	/** The recurring rule, or `null` for a one-time reminder. */
 	cron: string | null;
+	/** `true` when nothing is sent on Japanese days off. */
+	skip_holidays: boolean;
 	/** When it is sent next, in JST in the thread's language (「2026年12月11日(金) 17:00」). */
 	next_at: string;
 	/** The chat user ID of who set it. */
@@ -103,6 +123,8 @@ export interface SetReminderDeps {
 	 * `cancelNotice` (`ThreadSessionDeps.cancelNotice`) that cancels the schedule of an agenda it replaces.
 	 */
 	agenda?: { cancelNotice: (scheduleId: string) => Promise<boolean> };
+	/** `true` while the thread's prompts can be run (`handleNotice` is given a runner); else a prompt is refused. */
+	prompts?: boolean;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -117,10 +139,19 @@ export type ReminderContext = Pick<ToolContext, "user" | "locale">;
  * `reminder` tool runs it; anyone in the thread may.
  *
  * The model passes times in JST: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
- * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`; holidays are not skipped). A time already passed, a
- * rule that fires more than once an hour or never, and the channel when the thread's channel is not bound are
- * refused. The reminder is recorded in `notices` and its first send scheduled with a `NOTICE_KIND` payload, which
- * `handleNotice` handles.
+ * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`). Holidays are not skipped unless `skip_holidays` is
+ * `true`, which the model sets for 「平日」 and 「営業日」 and which only a `cron` takes: then nothing is sent on a
+ * Japanese day off and each send, the first included, falls on a day that is not one (`nextBusinessCronTime`), as
+ * the reply and `list` say. A time already passed, a rule that fires more than once an hour or never, and the channel
+ * when the thread's channel is not bound are refused. The reminder is recorded in `notices` and its first send
+ * scheduled with a `NOTICE_KIND` payload, which `handleNotice` handles.
+ *
+ * With `deps.prompts` and `input.prompt`, it sets a prompt instead of a text, once (`at`) or recurring (`cron`): at
+ * each time `handleNotice` runs it with what who set it may read, and posts what it finds only when there is
+ * something to tell, mentioning only the people named. The prompt is at most {@link MAX_PROMPT_LENGTH} characters, and
+ * a thread runs at most {@link MAX_ACTIVE_PROMPTS} at a time. The reply says what it runs (the start of the prompt),
+ * its number and next run, that it reads as who set it, and that nothing is posted when there is nothing to tell.
+ * Without `deps.prompts`, `input.prompt` is ignored.
  *
  * With `deps.agenda` and `input.agenda` `true` it sets a morning agenda instead: a recurring notice (`content`
  * `agenda`) whose only recipient is the user, which posts that day's events of their own Google Calendar (and their
@@ -132,8 +163,9 @@ export type ReminderContext = Pick<ToolContext, "user" | "locale">;
  *
  * @returns The reply that tells when it is sent (next) in the thread's language, and for an agenda which earlier ones
  *   it replaced; and the reminder as the model sees it.
- * @throws {ToolError} When the input is refused as above, is empty or unreadable, has a text longer than
- *   {@link MAX_TEXT_LENGTH} characters, or names more than {@link MAX_RECIPIENTS} people.
+ * @throws {ToolError} When the input is refused as above, is empty or unreadable, has both a text and a prompt, has a
+ *   text longer than {@link MAX_TEXT_LENGTH} characters, gives `skip_holidays` without `cron`, or names more than
+ *   {@link MAX_RECIPIENTS} people.
  * @feature reminder
  */
 export async function setReminder(
@@ -154,11 +186,20 @@ export async function setReminder(
 			context,
 		);
 	}
-	const text = typeof input.text === "string" ? input.text.trim() : "";
-	if (text === "") {
+	const text = given(input.text);
+	const prompt = deps.prompts === true ? given(input.prompt) : null;
+	if (text !== null && prompt !== null) {
+		throw new ToolError(words.textAndPrompt);
+	}
+	const body = prompt ?? text;
+	if (body === null) {
 		throw new ToolError(words.emptyText);
 	}
-	if (text.length > MAX_TEXT_LENGTH) {
+	if (prompt !== null) {
+		if (prompt.length > MAX_PROMPT_LENGTH) {
+			throw new ToolError(words.promptTooLong(MAX_PROMPT_LENGTH));
+		}
+	} else if (body.length > MAX_TEXT_LENGTH) {
 		throw new ToolError(words.textTooLong(MAX_TEXT_LENGTH));
 	}
 	const destination = readDestination(input.destination, locale);
@@ -169,6 +210,7 @@ export async function setReminder(
 		context.user,
 		input.recipient_user_ids,
 		locale,
+		prompt === null ? [context.user] : [],
 	);
 	const at = given(input.at);
 	const cron = given(input.cron);
@@ -177,6 +219,15 @@ export async function setReminder(
 	}
 	if (at !== null && cron !== null) {
 		throw new ToolError(words.whenTwice);
+	}
+	const skipHolidays = input.skip_holidays === true;
+	if (skipHolidays && cron === null) {
+		throw new ToolError(words.holidaysNeedCron);
+	}
+	if (prompt !== null && deps.store.activePrompts() >= MAX_ACTIVE_PROMPTS) {
+		throw new ToolError(words.tooManyPrompts(MAX_ACTIVE_PROMPTS), {
+			final: true,
+		});
 	}
 	const current = now();
 	let nextAt: number;
@@ -199,7 +250,9 @@ export async function setReminder(
 		if (firesMoreThanHourly(parsed)) {
 			throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
 		}
-		const first = nextCronTime(parsed, current);
+		const first = skipHolidays
+			? nextBusinessCronTime(parsed, current)
+			: nextCronTime(parsed, current);
 		if (first === null) {
 			throw new ToolError(words.neverDue(JSON.stringify(rule)));
 		}
@@ -208,11 +261,13 @@ export async function setReminder(
 	const notice = deps.store.create({
 		createdBy: context.user,
 		recipients,
-		text,
+		text: body,
+		content: prompt === null ? "text" : "prompt",
 		destination,
 		onceAt: rule === null ? nextAt : null,
 		rule,
 		nextAt,
+		skipHolidays,
 	});
 	let scheduleId: string;
 	try {
@@ -227,14 +282,37 @@ export async function setReminder(
 	deps.store.scheduled(notice.id, nextAt, scheduleId);
 	const label = jstLabel(nextAt, locale);
 	const where = words.where(destination);
+	if (prompt !== null) {
+		return {
+			reply: words.promptSet(
+				notice.id,
+				promptSummary(prompt),
+				rule,
+				label,
+				where,
+				notice.recipients.length === 0 ? null : mentions(notice),
+				skipHolidays,
+			),
+			reminder: summary({ ...notice, nextAt }, locale),
+		};
+	}
 	const to = onlyRequester(notice, context.user) ? null : mentions(notice);
 	return {
 		reply:
 			rule === null
 				? words.setOnce(notice.id, label, where, to)
-				: words.setRecurring(notice.id, rule, label, where, to),
+				: words.setRecurring(notice.id, rule, label, where, to, skipHolidays),
 		reminder: summary({ ...notice, nextAt }, locale),
 	};
+}
+
+/** Returns the first line of `prompt`, cut to {@link PROMPT_SUMMARY_LENGTH} characters, for the replies and the list. */
+function promptSummary(prompt: string): string {
+	const [first = ""] = prompt.trim().split("\n");
+	const line = first.trim();
+	return line.length > PROMPT_SUMMARY_LENGTH
+		? `${line.slice(0, PROMPT_SUMMARY_LENGTH)}…`
+		: line;
 }
 
 /**
@@ -348,7 +426,7 @@ async function setAgenda(
 
 /**
  * Lists the thread's reminders that are not cancelled and have a time left to send, the soonest first, each with whom
- * it mentions and when it is sent next. The `list` operation of the `reminder` tool runs it; anyone in the thread may.
+ * it mentions, when it is sent next and whether it is sent on holidays. The `list` operation of the `reminder` tool runs it; anyone in the thread may.
  *
  * @param deps `store` holds the thread's reminders.
  * @returns The lines to post, and the reminders as the model sees them.
@@ -375,7 +453,8 @@ export function listReminders(
 					nextAtLabel(notice, locale),
 					notice.rule,
 					words.where(notice.destination),
-					mentions(notice),
+					notice.recipients.length === 0 ? null : mentions(notice),
+					notice.skipHolidays,
 				),
 			),
 		].join("\n"),
@@ -479,16 +558,17 @@ export function readDestination(
 
 /**
  * Reads the chat user IDs (or mentions) the model gave as the people to remind, on `requester`'s platform, without
- * repeats; none given means `requester`.
+ * repeats; none given means `fallback`, `requester` alone unless given.
  */
 function readRecipients(
 	requester: ChatUser,
 	value: unknown,
 	locale: Locale,
+	fallback: ChatUser[] = [requester],
 ): ChatUser[] {
 	const words = noticeWords(locale);
 	if (value === undefined || value === null) {
-		return [requester];
+		return fallback;
 	}
 	if (!Array.isArray(value)) {
 		throw new ToolError(words.recipientInvalid(JSON.stringify(value)));
@@ -508,7 +588,7 @@ function readRecipients(
 	if (recipients.length > MAX_RECIPIENTS) {
 		throw new ToolError(words.tooManyRecipients(MAX_RECIPIENTS));
 	}
-	return recipients.length === 0 ? [requester] : recipients;
+	return recipients.length === 0 ? fallback : recipients;
 }
 
 function onlyRequester(notice: Notice, requester: ChatUser): boolean {
@@ -528,20 +608,36 @@ function nextAtLabel(notice: Notice, locale: Locale): string {
 	return notice.nextAt === null ? "" : jstLabel(notice.nextAt, locale);
 }
 
-/** What a reminder is listed as: its text, or for a morning agenda its name in `locale` (「朝の予定まとめ」). */
+/**
+ * What a reminder is listed as: its text, for a morning agenda its name in `locale` (「朝の予定まとめ」), and for a
+ * prompt the start of it (「プロンプト「…」」).
+ */
 export function shownText(notice: Notice, locale: Locale): string {
-	return notice.content === "agenda"
-		? noticeWords(locale).agendaName
-		: notice.text;
+	switch (notice.content) {
+		case "agenda":
+			return noticeWords(locale).agendaName;
+		case "prompt":
+			return noticeWords(locale).promptName(promptSummary(notice.text));
+		case "text":
+			return notice.text;
+	}
 }
+
+const SUMMARY_KINDS: Record<Notice["content"], ReminderSummary["kind"]> = {
+	text: "reminder",
+	agenda: "daily_agenda",
+	prompt: "prompt",
+};
 
 function summary(notice: Notice, locale: Locale): ReminderSummary {
 	return {
 		id: notice.id,
-		kind: notice.content === "agenda" ? "daily_agenda" : "reminder",
+		kind: SUMMARY_KINDS[notice.content],
 		text: shownText(notice, locale),
+		...(notice.content === "prompt" ? { prompt: notice.text } : {}),
 		destination: notice.destination,
 		cron: notice.rule,
+		skip_holidays: notice.skipHolidays,
 		next_at: nextAtLabel(notice, locale),
 		created_by: notice.createdBy.userId,
 		recipients: notice.recipients.map((user) => user.userId),

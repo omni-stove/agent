@@ -89,7 +89,7 @@ export async function checkAdmin(
  * @param locale The language of the reason.
  * @returns The stored registration and the login it had before (`null` if it is new), or a reason: the actor is
  *   registering someone else without being a registered admin, or the login or user ID is not valid.
- * @feature user_registration
+ * @feature access
  */
 export async function registerUser(
 	deps: { users: UserRegistry; admins: AdminCheck },
@@ -133,7 +133,7 @@ export const NOT_FOUND_REASON = userWords(DEFAULT_LOCALE).notFound;
  * @param locale The language of the reason.
  * @returns The registration that was removed, or a reason: the actor is not registered (or was unregistered
  *   meanwhile) or not an admin, is the user, the user ID is not valid, or the user is not registered.
- * @feature user_registration
+ * @feature access
  */
 export async function unregisterUser(
 	deps: { users: UserRegistry; admins: AdminCheck },
@@ -175,14 +175,14 @@ export async function unregisterUser(
 /**
  * Appoints `user` an admin of the agent on behalf of `actor`, who must be registered and a root admin (a
  * platform's own admin; see `rootAdminCheckFor`). An appointed admin may change the shared settings but not
- * appoint or dismiss admins. `admin` calls it for `set`.
+ * appoint or dismiss admins. `access` calls it for `appoint`.
  *
  * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
  * @param input `user` is of the actor's platform.
  * @param locale The language of the reason.
  * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid,
  *   or the user is an admin already.
- * @feature admin
+ * @feature access
  */
 export async function grantAdmin(
 	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },
@@ -207,13 +207,13 @@ export async function grantAdmin(
 /**
  * Dismisses `user`, an admin appointed with {@link grantAdmin}, on behalf of `actor`, who must be registered and a
  * root admin. A root admin is not dismissed this way: they stay one as long as the platform says so.
- * `admin` calls it for `remove`.
+ * `access` calls it for `dismiss`.
  *
  * @param deps `root` tells the root admins and `roster` keeps the appointed ones.
  * @param locale The language of the reason.
  * @returns `ok`, or a reason: the actor is not a registered root admin, is the user, the user ID is not valid, or
  *   the user was not appointed.
- * @feature admin
+ * @feature access
  */
 export async function revokeAdmin(
 	deps: { users: UserRegistry; root: AdminCheck; roster: AdminRoster },

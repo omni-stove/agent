@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
 import { postedRejection } from "../conversation/posted-error.test-helper";
-import {
-	setAccessTool,
-	setDisabledToolsTool,
-} from "../conversation/tools/settings";
+import { accessTool } from "../conversation/tools/access";
+import { setDisabledToolsTool } from "../conversation/tools/settings";
 import { fakeD1, registerUsersIn } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
 import type { ChatUser, ToolContext } from "../types";
-import type { AdminCheck } from "../users/admins";
+import { type AdminCheck, D1AdminRoster } from "../users/admins";
 import { D1UserRegistry } from "../users/registry";
 import { toolSettingsView } from "./change";
 import { settingsWords } from "./messages";
@@ -44,7 +42,15 @@ function setup() {
 	const admins: AdminCheck = async () => true;
 	const context = (user: ChatUser, locale: Locale = "ja") =>
 		({ user, locale }) as unknown as ToolContext;
-	return { sqlite, settings, users, root, admins, context };
+	const access = () =>
+		accessTool({
+			users,
+			admins,
+			root,
+			roster: new D1AdminRoster({ db }),
+			settings,
+		});
+	return { sqlite, settings, users, root, admins, context, access };
 }
 
 describe("D1SettingsStore", () => {
@@ -155,12 +161,14 @@ describe("disabledGroupsFor", () => {
 	});
 });
 
-describe("set_access", () => {
+describe("access の set_rules", () => {
 	it("Slack のルート管理者がゲストを許し、反映までの時間とともに今の設定を返す", async () => {
-		const { settings, users, root, context } = setup();
-		const tool = setAccessTool({ users, root, settings });
+		const { settings, access, context } = setup();
 		await expect(
-			tool.run({ allow_guests: true }, context(alice)),
+			access().run(
+				{ operation: "set_rules", allow_guests: true },
+				context(alice),
+			),
 		).resolves.toEqual({
 			reply:
 				"Slack のアクセスの設定を変えました（反映まで最大5分かかります）\n- ゲスト: 使える",
@@ -171,10 +179,13 @@ describe("set_access", () => {
 	});
 
 	it("Discord ではロールのメンションも ID として読み、重なりを除く", async () => {
-		const { settings, users, root, context } = setup();
-		const tool = setAccessTool({ users, root, settings });
-		const { reply } = await tool.run(
-			{ allowed_roles: ["<@&111>", "111", " 222 "], admin_roles: [] },
+		const { settings, access, context } = setup();
+		const { reply } = await access().run(
+			{
+				operation: "set_rules",
+				allowed_roles: ["<@&111>", "111", " 222 "],
+				admin_roles: [],
+			},
 			context(dave),
 		);
 		expect(reply).toContain("- 使えるロール: `111`, `222`");
@@ -219,9 +230,9 @@ describe("set_access", () => {
 		["何も指定しない", alice, {}, /変える設定が指定されていません/, false],
 		["Teams", terry, { allow_guests: true }, /Teams には/, true],
 	])("%sは断り、何も変えない", async (_, user, input, reason, posted) => {
-		const { settings, users, root, context } = setup();
-		const run = setAccessTool({ users, root, settings }).run(
-			input,
+		const { settings, access, context } = setup();
+		const run = access().run(
+			{ ...input, operation: "set_rules" } as never,
 			context(user),
 		);
 		await expect(run).rejects.toBeInstanceOf(ToolError);
