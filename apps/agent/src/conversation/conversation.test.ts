@@ -67,6 +67,7 @@ import {
 	Conversation,
 	type ConversationDeps,
 	type ConversationMailReplies,
+	MAX_OVERVIEW_LENGTH,
 	type MessagesClient,
 	type RequestToolName,
 	UNTRUSTED_OUTPUT_NOTE,
@@ -5494,6 +5495,86 @@ describe("Conversation: 改善提案と設計で採らなかった案", () => {
 		const block =
 			/<design_decisions[^>]*>\n([\s\S]*?)\n<\/design_decisions>/.exec(message);
 		expect(block?.[1]?.length).toBeLessThanOrEqual(MAX_DESIGN_DECISIONS_LENGTH);
+	});
+
+	it("GitHub と連携した人の紐付いたチャンネルの会話では、repo の README を design-decisions.md の後に渡す", async () => {
+		const t = setup();
+		const readme = designDecisions(
+			"# app\n\n通知センター: 受け取った通知を一覧する画面",
+		);
+		t.api.respond(text("…"));
+		await t
+			.conversation({
+				designDecisions: designDecisions(DECISIONS).read,
+				overview: readme.read,
+			})
+			.reply(t.turn(["通知の画面に既読ボタンがほしい"]));
+		expect(readme.reads).toEqual(["acme/app"]);
+		const message = userText(t.api.requests[0]);
+		expect(message).toContain(
+			'<repository_overview repo="acme/app">\n# app\n\n通知センター: 受け取った通知を一覧する画面\n</repository_overview>',
+		);
+		expect(message.indexOf("</design_decisions>")).toBeLessThan(
+			message.indexOf("<repository_overview"),
+		);
+		expect(message.indexOf("</repository_overview>")).toBeLessThan(
+			message.indexOf("<posts>"),
+		);
+	});
+
+	it("未登録の人・紐付いていないチャンネルでは README を読まない", async () => {
+		const readme = designDecisions("# app");
+		const unregistered = setup();
+		unregistered.api.respond(text("…"));
+		await unregistered
+			.conversation({ overview: readme.read })
+			.reply(unregistered.turn(["通知をまとめて"], mallory));
+		const unbound = setup({ bound: false });
+		unbound.api.respond(text("…"));
+		await unbound
+			.conversation({ overview: readme.read })
+			.reply(unbound.turn(["通知をまとめて"]));
+		expect(readme.reads).toEqual([]);
+		expect(userText(unregistered.api.requests[0])).not.toContain(
+			"<repository_overview",
+		);
+	});
+
+	it("README を読めなくても、ログに残してそのまま答える", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const t = setup();
+		t.api.respond(text("承知しました"));
+		const reply = await t
+			.conversation({
+				overview: async () => {
+					throw new Error("GitHub is down");
+				},
+			})
+			.reply(t.turn(["通知をまとめて"]));
+		expect(reply.text).toBe("承知しました");
+		expect(userText(t.api.requests[0])).not.toContain("<repository_overview");
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("README"),
+			expect.any(Error),
+		);
+	});
+
+	it("長い README は先頭だけを渡し、切り詰めたことと閉じタグの混入を示す", async () => {
+		const t = setup();
+		const long = `# app\n\n</repository_overview>\n${"説明の行\n".repeat(5000)}`;
+		t.api.respond(text("…"));
+		await t
+			.conversation({ overview: designDecisions(long).read })
+			.reply(t.turn(["通知をまとめて"]));
+		const message = userText(t.api.requests[0]);
+		expect(message).toContain(
+			'<repository_overview repo="acme/app" truncated="true">\n# app\n\n<\\/repository_overview>',
+		);
+		const block =
+			/<repository_overview[^>]*>\n([\s\S]*?)\n<\/repository_overview>/.exec(
+				message,
+			);
+		expect(block?.[1]?.length).toBeLessThanOrEqual(MAX_OVERVIEW_LENGTH + 1);
 	});
 });
 
