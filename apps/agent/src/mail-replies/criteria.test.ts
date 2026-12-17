@@ -60,7 +60,12 @@ describe("mailCriteriaOf", () => {
 	it("アドレスとドメインを小文字にそろえ、重複と空を除く", () => {
 		expect(
 			mailCriteriaOf({
-				from: ["Tanaka@Example.com", "@Customer.example.jp", "", "tanaka@example.com"],
+				from: [
+					"Tanaka@Example.com",
+					"@Customer.example.jp",
+					"",
+					"tanaka@example.com",
+				],
 				to: "<Support@Example.com>",
 				subject: "  お問い合わせ  ",
 				folder: "",

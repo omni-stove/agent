@@ -600,7 +600,10 @@ describe("Web で開くリンクの無い接続先", () => {
 		expect(announced).toContain("メールソフトで開いてください。");
 		expect(announced).not.toContain("Gmail");
 		expect(announced).not.toContain("https://");
-		expect(waiting).toMatchObject({ provider: "imap", status: "investigating" });
+		expect(waiting).toMatchObject({
+			provider: "imap",
+			status: "investigating",
+		});
 	});
 });
 

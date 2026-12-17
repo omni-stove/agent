@@ -9,10 +9,7 @@ import {
 } from "../../google/gmail-drafts";
 import { confidentialChannelCheckFor } from "../../mail-replies/channels";
 import { D1MailReplyStore } from "../../mail-replies/store";
-import type {
-	FoundMailMessages,
-	MailProvider,
-} from "../../mail-replies/types";
+import type { FoundMailMessages, MailProvider } from "../../mail-replies/types";
 import type {
 	ChatUser,
 	Env,
@@ -263,10 +260,10 @@ describe("mail_watch: set", () => {
 			message: expect.stringContaining("見張る条件がありません"),
 			final: false,
 		});
-		expect(
-			await refusal(run({ operation: "set", to: ["me"] })),
-		).toMatchObject({
-			message: expect.stringContaining('"me" はメールアドレスでもドメインでもありません'),
+		expect(await refusal(run({ operation: "set", to: ["me"] }))).toMatchObject({
+			message: expect.stringContaining(
+				'"me" はメールアドレスでもドメインでもありません',
+			),
 			final: false,
 		});
 		expect(newMessages).not.toHaveBeenCalled();

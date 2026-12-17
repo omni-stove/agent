@@ -141,8 +141,7 @@ export const mailReplyWords = dictionary({
 				: `${mention} The mailbox cannot be read, so the mail of the watch "${watch}" cannot be checked. Please check ${provider === "outlook" ? "the Microsoft link and its permissions to read mail and save drafts" : "the IMAP server, user name and password"}. The watch goes on once it can be read.`,
 		digest: (watch, count) =>
 			`**${count} mail(s) found to need no reply** (watch "${watch}")`,
-		digestLine: (subject, link) =>
-			`- ${subject} ${link.url ?? EN_OPEN_IN_APP}`,
+		digestLine: (subject, link) => `- ${subject} ${link.url ?? EN_OPEN_IN_APP}`,
 		digestRest: (count) => `and ${count} more`,
 		noSubject: "(no subject)",
 		unreadableSubject: "(the subject could not be read)",

@@ -6,8 +6,8 @@ import {
 } from "../mail-replies/text";
 import type {
 	FoundMailMessages,
-	MailCriteria,
 	Mailbox,
+	MailCriteria,
 	MailSearch,
 	MailSearchResult,
 	MailThread,
@@ -738,7 +738,11 @@ function gmailFolderTerm(folder: string): string {
 			return "is:starred";
 		default:
 			// Gmail's search names a label with its spaces and slashes (nesting) as hyphens, in lowercase.
-			return `label:"${folder.replaceAll('"', " ").trim().replace(/[\s/]+/g, "-").toLowerCase()}"`;
+			return `label:"${folder
+				.replaceAll('"', " ")
+				.trim()
+				.replace(/[\s/]+/g, "-")
+				.toLowerCase()}"`;
 	}
 }
 

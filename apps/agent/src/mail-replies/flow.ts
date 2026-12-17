@@ -1037,10 +1037,9 @@ export async function mailLinkOf(
 	}
 }
 
-function threadOf(job: MailJob): Pick<
-	MailJob,
-	"requester" | "provider" | "mailThreadId"
-> {
+function threadOf(
+	job: MailJob,
+): Pick<MailJob, "requester" | "provider" | "mailThreadId"> {
 	return {
 		requester: job.requester,
 		provider: job.provider,

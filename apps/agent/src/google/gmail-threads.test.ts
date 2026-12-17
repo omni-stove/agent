@@ -684,9 +684,9 @@ describe("gmailSearchOf", () => {
 	});
 
 	it("システムのフォルダは Gmail の in: にし、空の条件は空文字にする", () => {
-		expect(gmailSearchOf({ to: ["support@example.com"], folder: "受信トレイ" })).toBe(
-			"to:(support@example.com) in:inbox",
-		);
+		expect(
+			gmailSearchOf({ to: ["support@example.com"], folder: "受信トレイ" }),
+		).toBe("to:(support@example.com) in:inbox");
 		expect(gmailSearchOf({})).toBe("");
 	});
 });

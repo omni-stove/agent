@@ -133,8 +133,7 @@ export const mailWatchWords = dictionary({
 			`Mail watch #${id} wasn't found, or it's already stopped`,
 		notOwner:
 			"Only the person who set a mail watch and the agent's admins can stop it",
-		stopped: (id, criteria) =>
-			`Stopped the mail watch (#${id}): ${criteria}`,
+		stopped: (id, criteria) => `Stopped the mail watch (#${id}): ${criteria}`,
 		channelMissing:
 			"Give the private channel for confidential mail as its mention or ID",
 		channelInvalid: (value) =>

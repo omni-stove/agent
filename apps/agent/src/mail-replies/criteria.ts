@@ -111,7 +111,9 @@ export function systemFolderOf(name: string): SystemFolder | null {
 		.replace(/^\[(gmail|google mail)\]\//i, "")
 		.replace(/\s+/g, " ")
 		.toLowerCase();
-	return Object.hasOwn(SYSTEM_FOLDERS, key) ? (SYSTEM_FOLDERS[key] ?? null) : null;
+	return Object.hasOwn(SYSTEM_FOLDERS, key)
+		? (SYSTEM_FOLDERS[key] ?? null)
+		: null;
 }
 
 /**

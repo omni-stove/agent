@@ -1122,7 +1122,13 @@ it("0033_mailboxes は今ある見張りを gmail の空の条件にして止め
 			checked_at: 2,
 			stopped_at: expect.any(Number),
 		},
-		{ id: 8, provider: "gmail", criteria: "{}", checked_at: null, stopped_at: 5 },
+		{
+			id: 8,
+			provider: "gmail",
+			criteria: "{}",
+			checked_at: null,
+			stopped_at: 5,
+		},
 	]);
 	expect(watches[0]?.stopped_at).toBeGreaterThanOrEqual(before - 1000);
 	expect(old.prepare("SELECT * FROM mail_jobs").all()).toEqual([
@@ -1172,7 +1178,9 @@ describe("microsoft_links と imap_accounts", () => {
 		);
 	}
 
-	function insertImap(values: { port?: number; draftsFolder?: string | null } = {}) {
+	function insertImap(
+		values: { port?: number; draftsFolder?: string | null } = {},
+	) {
 		return run(
 			`INSERT INTO imap_accounts (platform, user_id, host, port, username, password, drafts_folder, created_at,
 				updated_at)
