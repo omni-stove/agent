@@ -149,7 +149,7 @@ import { ThreadImageStore } from "../images/thread-images";
 import { fallbackUse, type ImageUse } from "../images/uses";
 import { confidentialChannelCheckFor } from "../mail-replies/channels";
 import { mailReplyStoreFor } from "../mail-replies/store";
-import { mailReplyFlowFor, mailReplyGmailFor } from "../mail-replies/worker";
+import { mailboxesFor, mailReplyFlowFor } from "../mail-replies/worker";
 import type { MeetingActionPayload } from "../meetings/card";
 import {
 	MeetingDesk,
@@ -1871,7 +1871,7 @@ export class ThreadSession {
 
 	/**
 	 * Returns what `gmail`'s `answer` and `mail_watch` reach, as `ConversationDeps.mailReplies`: the one given, or else
-	 * D1's mail replies, the requester's Gmail over their Google link, the mail replies' flow posting through the ingress
+	 * D1's mail replies, the requester's mailboxes (Gmail over their Google link), the mail replies' flow posting through the ingress
 	 * Agent (an email taken by hand moved on in {@link ThreadSessionDeps.defer}), and Slack's checks of the channels.
 	 * Nothing without both {@link ThreadSessionDeps.postToChannel} and {@link ThreadSessionDeps.postToThread}, as the
 	 * replies could not be posted.
@@ -1885,20 +1885,20 @@ export class ThreadSession {
 			return {};
 		}
 		const store = mailReplyStoreFor(env);
-		const gmail = mailReplyGmailFor(env, { locale: this.#locale });
+		const mailboxes = mailboxesFor(env, { locale: this.#locale });
 		return {
 			mailReplies: {
 				starter: mailReplyFlowFor(env, {
 					poster: { postToChannel, postToThread },
 					store,
-					gmail,
+					mailboxes,
 					messages: this.#messagesClient(),
 					...(defer === undefined ? {} : { defer }),
 					...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
 				}),
 				store,
 				threads: googleGmailDraftsFor(env, { locale: this.#locale }),
-				gmail,
+				mailboxes,
 				links: gmailLinksFor(env, { locale: this.#locale }),
 				isPublic: publicChannelCheckFrom(
 					this.#deps.relayChannels ?? relayChannelCheckFor(env),

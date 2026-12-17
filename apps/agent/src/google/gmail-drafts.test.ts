@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { replyHeaders, replyMime } from "../mail-replies/text";
 import type { ChatUser } from "../types";
 import { GMAIL_MESSAGES_URL, GMAIL_READONLY_SCOPE } from "./gmail";
 import {
@@ -7,8 +8,6 @@ import {
 	GmailDraftsError,
 	GoogleGmailDrafts,
 	MAX_BODY_LENGTH,
-	replyHeaders,
-	replyMime,
 } from "./gmail-drafts";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };

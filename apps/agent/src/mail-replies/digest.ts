@@ -1,15 +1,11 @@
+import { describeCriteria } from "./criteria";
 import { describeError, mailLinkOf } from "./flow";
 import { inlineText, mailReplyWords } from "./messages";
 import { type MailWatchGates, mayRun } from "./patrol";
 import type { MailReplyStore } from "./store";
-import type {
-	MailJob,
-	MailReplyGmail,
-	MailReplyPoster,
-	MailWatch,
-} from "./types";
+import type { Mailboxes, MailJob, MailReplyPoster, MailWatch } from "./types";
 
-/** The most messages listed by subject in one digest; the rest are counted. Each subject is read from Gmail. */
+/** The most messages listed by subject in one digest; the rest are counted. Each subject is read from the mailbox. */
 export const MAX_DIGEST_SUBJECTS = 30;
 
 /** What {@link postNotNeededDigests} did. */
@@ -24,8 +20,8 @@ export interface MailDigestReport {
 
 /**
  * Posts, for each watch in use, one digest of the messages its triage found need no reply since its last digest: how
- * many, and the subject of each with a link to it, so that a wrong triage is noticed. The subjects are read from Gmail
- * now, as D1 keeps none. A watch with none posts nothing. Call it on weekday mornings.
+ * many, and the subject of each with a link to it, so that a wrong triage is noticed. The subjects are read from the
+ * mailbox now, as D1 keeps none. A watch with none posts nothing. Call it on weekday mornings.
  *
  * A watch left alone by the patrol (its owner may no longer use the agent, or `mail` is off in its channel) posts
  * nothing, and its messages wait. A digest is recorded as told only after its post, so that one that fails is posted
@@ -39,7 +35,7 @@ export async function postNotNeededDigests(
 			MailReplyStore,
 			"activeWatches" | "undigested" | "markDigested"
 		>;
-		gmail: Pick<MailReplyGmail, "readThread" | "messageUrl">;
+		mailboxes: Mailboxes;
 		poster: MailReplyPoster;
 	},
 ): Promise<MailDigestReport> {
@@ -78,7 +74,7 @@ export async function postNotNeededDigests(
 				}
 				await deps.poster.postToChannel(
 					watch.channel,
-					await digestOf(deps.gmail, watch, ofWatch),
+					await digestOf(deps.mailboxes, watch, ofWatch),
 				);
 				await deps.store.markDigested(ofWatch.map((job) => job.id));
 				report.posted++;
@@ -95,17 +91,19 @@ export async function postNotNeededDigests(
 }
 
 async function digestOf(
-	gmail: Pick<MailReplyGmail, "readThread" | "messageUrl">,
+	mailboxes: Mailboxes,
 	watch: MailWatch,
 	jobs: readonly MailJob[],
 ): Promise<string> {
 	const words = mailReplyWords(watch.locale);
-	const lines = [words.digest(inlineText(watch.query), jobs.length)];
+	const lines = [
+		words.digest(inlineText(describeCriteria(watch.criteria)), jobs.length),
+	];
 	for (const job of jobs.slice(0, MAX_DIGEST_SUBJECTS)) {
 		lines.push(
 			words.digestLine(
-				await subjectOf(gmail, watch, job),
-				await mailLinkOf(gmail, job),
+				await subjectOf(mailboxes, watch, job),
+				await mailLinkOf(mailboxes, job),
 			),
 		);
 	}
@@ -116,16 +114,17 @@ async function digestOf(
 }
 
 async function subjectOf(
-	gmail: Pick<MailReplyGmail, "readThread">,
+	mailboxes: Mailboxes,
 	watch: MailWatch,
 	job: MailJob,
 ): Promise<string> {
 	const words = mailReplyWords(watch.locale);
 	try {
-		const thread = await gmail.readThread(job.requester, job.gmailThreadId);
-		const message = thread.messages.find(
-			(each) => each.id === job.gmailMessageId,
+		const thread = await mailboxes(job.provider).readThread(
+			job.requester,
+			job.mailThreadId,
 		);
+		const message = thread.messages.find((each) => each.id === job.messageId);
 		if (message === undefined) {
 			return words.unreadableSubject;
 		}

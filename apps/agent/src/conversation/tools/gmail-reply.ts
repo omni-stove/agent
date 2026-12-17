@@ -233,20 +233,22 @@ async function answerMessage(
 	};
 	const running = await deps.jobs.openJobFor({
 		requester,
-		gmailMessageId: messageId,
+		provider: "gmail",
+		messageId,
 	});
 	if (running !== null) {
 		return { reply: words.alreadyAnswering, status: "in_progress" };
 	}
-	const gmailThreadId = await relay(
+	const mailThreadId = await relay(
 		() => deps.gmail.threadToAnswer(context.user, messageId),
 		locale,
 	);
 	const outcome = await deps.starter.start({
 		watchId: null,
 		requester,
-		gmailMessageId: messageId,
-		gmailThreadId,
+		provider: "gmail",
+		messageId,
+		mailThreadId,
 		repo: deps.repo,
 		channel: deps.channel,
 		threadId: context.threadId,

@@ -4,7 +4,8 @@ import type { ConfidentialChannelRefusal } from "../../mail-replies/channels";
 /** One watch as a line of `mail_watch` `list`. */
 export interface MailWatchLine {
 	id: number;
-	query: string;
+	/** Its criteria, as `describeCriteria` writes them. */
+	criteria: string;
 	/** The mention of who registered it. */
 	owner: string;
 	repo: string;
@@ -22,11 +23,16 @@ export const mailWatchWords = dictionary({
 	ja: {
 		operationInvalid: (value: string) =>
 			`operation は set・list・remove・set_private_channel のどれかで指定してください: ${value}`,
-		emptyQuery: "見張る Gmail の検索式が空です",
-		queryTooLong: (max: number) =>
-			`Gmail の検索式は ${max} 文字までにしてください`,
-		queryTooBroad: (query: string) =>
-			`「${query}」では受信箱のほとんどのメールに当たるので見張れません。宛先（to:）・差出人（from:）・件名（subject:）・自分で作ったラベル（label:）のどれかで絞ってください`,
+		emptyCriteria:
+			"見張る条件がありません。差出人（from）・宛先（to）・件名（subject）・フォルダ（folder）のどれかを指定してください",
+		addressInvalid: (value: string) =>
+			`${value} はメールアドレスでもドメインでもありません。from と to には tanaka@example.com か example.com の形で指定してください`,
+		tooManyAddresses: (max: number) =>
+			`from と to に指定できるアドレスとドメインは、それぞれ ${max} 個までです`,
+		textTooLong: (field: "subject" | "folder", max: number) =>
+			`${field} は ${max} 文字までにしてください`,
+		criteriaTooBroad: (criteria: string) =>
+			`「${criteria}」では受信箱のほとんどのメールに当たるので見張れません。宛先（to）・差出人（from）・件名（subject）・自分で作ったフォルダやラベル（folder）のどれかで絞ってください`,
 		notSlack: "メールの見張りは Slack のチャンネルでだけ登録できます",
 		noRepo:
 			"このチャンネルには repo が紐付いていないので、メールの見張りを登録できません。先に管理者に repo を紐付けてもらってください",
@@ -40,13 +46,13 @@ export const mailWatchWords = dictionary({
 			`同じ条件の見張りがこのチャンネルにもうあります（#${id}）`,
 		watched: (input: {
 			id: number;
-			query: string;
+			criteria: string;
 			matched: number;
 			channel: string;
 			repo: string;
 		}) =>
 			[
-				`メールの見張りを登録しました（#${input.id}）: ${input.query}`,
+				`メールの見張りを登録しました（#${input.id}）: ${input.criteria}`,
 				`この条件には直近 7 日で ${input.matched} 通のメールが当たりました。`,
 				`これから届く、条件に合うメールの件名と要約は ${input.channel} に投稿され、このチャンネルの全員に見えます。`,
 				`製品についての質問なら ${input.repo} のコードを調べ、返信を Gmail の下書きに保存します（送りはしません）。機密のメールは、管理者が登録した非公開チャンネルにだけ出します。`,
@@ -55,15 +61,15 @@ export const mailWatchWords = dictionary({
 		listed: (count: number) =>
 			`このチャンネルのメールの見張りは ${count} 件です`,
 		listLine: (watch: MailWatchLine) =>
-			`#${watch.id} ${watch.query}（登録: ${watch.owner}、repo: ${watch.repo}）`,
+			`#${watch.id} ${watch.criteria}（登録: ${watch.owner}、repo: ${watch.repo}）`,
 		watchIdMissing:
 			"止める見張りの番号（watch_id）を指定してください。list で番号を確かめられます",
 		watchNotFound: (id: number) =>
 			`#${id} のメールの見張りは見つからないか、もう止まっています`,
 		notOwner:
 			"メールの見張りを止められるのは、登録した人と agent の管理者だけです",
-		stopped: (id: number, query: string) =>
-			`メールの見張りを止めました（#${id}）: ${query}`,
+		stopped: (id: number, criteria: string) =>
+			`メールの見張りを止めました（#${id}）: ${criteria}`,
 		channelMissing:
 			"機密のメールを出す非公開チャンネルを、チャンネルのメンションか ID で指定してください",
 		channelInvalid: (value: string) =>
@@ -89,10 +95,15 @@ export const mailWatchWords = dictionary({
 	en: {
 		operationInvalid: (value) =>
 			`Give the operation as set, list, remove or set_private_channel: ${value}`,
-		emptyQuery: "The Gmail search to watch is empty",
-		queryTooLong: (max) => `Keep the Gmail search to ${max} characters`,
-		queryTooBroad: (query) =>
-			`"${query}" would match most of the inbox, so it can't be watched. Narrow it by recipient (to:), sender (from:), subject (subject:) or a label you made (label:)`,
+		emptyCriteria:
+			"Nothing to watch was given. Give a sender (from), a recipient (to), a subject (subject) or a folder (folder)",
+		addressInvalid: (value) =>
+			`${value} is neither an email address nor a domain. Give from and to as tanaka@example.com or example.com`,
+		tooManyAddresses: (max) =>
+			`Give up to ${max} addresses and domains in each of from and to`,
+		textTooLong: (field, max) => `Keep ${field} to ${max} characters`,
+		criteriaTooBroad: (criteria) =>
+			`"${criteria}" would match most of the inbox, so it can't be watched. Narrow it by recipient (to), sender (from), subject (subject) or a folder or label you made (folder)`,
 		notSlack: "Mail watches can only be set in Slack channels",
 		noRepo:
 			"No repository is bound to this channel, so a mail watch can't be set here. Ask an admin to bind one first",
@@ -103,11 +114,11 @@ export const mailWatchWords = dictionary({
 		tooMany: (max) =>
 			`Each person can have up to ${max} mail watches. Stop one you no longer use first`,
 		duplicate: (id) =>
-			`This channel already has a mail watch with the same search (#${id})`,
+			`This channel already has a mail watch with the same criteria (#${id})`,
 		watched: (input) =>
 			[
-				`Set a mail watch (#${input.id}): ${input.query}`,
-				`${input.matched} ${input.matched === 1 ? "email" : "emails"} matched this search in the last 7 days.`,
+				`Set a mail watch (#${input.id}): ${input.criteria}`,
+				`${input.matched} ${input.matched === 1 ? "email" : "emails"} matched these criteria in the last 7 days.`,
 				`From now on, the subject and a summary of every matching email will be posted in ${input.channel}, where everyone in this channel can see them.`,
 				`For questions about the product, I'll look into ${input.repo}'s code and save a reply as a Gmail draft (nothing is sent). Confidential mail is only posted in the private channel the admins set.`,
 			].join("\n"),
@@ -115,14 +126,15 @@ export const mailWatchWords = dictionary({
 		listed: (count) =>
 			`This channel has ${count} mail ${count === 1 ? "watch" : "watches"}`,
 		listLine: (watch) =>
-			`#${watch.id} ${watch.query} (set by ${watch.owner}, repo: ${watch.repo})`,
+			`#${watch.id} ${watch.criteria} (set by ${watch.owner}, repo: ${watch.repo})`,
 		watchIdMissing:
 			"Give the number of the watch to stop (watch_id). list shows the numbers",
 		watchNotFound: (id) =>
 			`Mail watch #${id} wasn't found, or it's already stopped`,
 		notOwner:
 			"Only the person who set a mail watch and the agent's admins can stop it",
-		stopped: (id, query) => `Stopped the mail watch (#${id}): ${query}`,
+		stopped: (id, criteria) =>
+			`Stopped the mail watch (#${id}): ${criteria}`,
 		channelMissing:
 			"Give the private channel for confidential mail as its mention or ID",
 		channelInvalid: (value) =>

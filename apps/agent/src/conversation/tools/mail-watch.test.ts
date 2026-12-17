@@ -9,7 +9,10 @@ import {
 } from "../../google/gmail-drafts";
 import { confidentialChannelCheckFor } from "../../mail-replies/channels";
 import { D1MailReplyStore } from "../../mail-replies/store";
-import type { FoundMailMessages } from "../../mail-replies/types";
+import type {
+	FoundMailMessages,
+	MailProvider,
+} from "../../mail-replies/types";
 import type {
 	ChatUser,
 	Env,
@@ -85,11 +88,29 @@ beforeEach(() => {
 	slackChannel = PRIVATE_INFO;
 });
 
-/** `mail_watch` over D1 and fakes: every Google link can read and draft, and Slack answers with `slackChannel`. */
-function setup(given: Partial<MailWatchToolDeps> = {}) {
+/**
+ * `mail_watch` over D1 and fakes: every Google link can read and draft, Gmail finds two emails (`newMessages`), and
+ * Slack answers with `slackChannel`.
+ */
+function setup(
+	given: Partial<MailWatchToolDeps> & {
+		newMessages?: () => Promise<FoundMailMessages>;
+	} = {},
+) {
 	const slack = vi.fn(async () =>
 		Response.json({ ok: true, channel: slackChannel }),
 	) as unknown as typeof fetch;
+	const newMessages = vi.fn(
+		given.newMessages ??
+			(async (): Promise<FoundMailMessages> => ({
+				messages: [
+					{ id: "m1", threadId: "t1", receivedAt: 0 },
+					{ id: "m2", threadId: "t2", receivedAt: 0 },
+				],
+				more: false,
+			})),
+	);
+	const mailboxes = vi.fn((_provider: MailProvider) => ({ newMessages }));
 	const deps = {
 		store,
 		users,
@@ -100,17 +121,7 @@ function setup(given: Partial<MailWatchToolDeps> = {}) {
 				scopes: BOTH,
 			})),
 		},
-		gmail: {
-			newMessages: vi.fn(
-				async (): Promise<FoundMailMessages> => ({
-					messages: [
-						{ id: "m1", threadId: "t1", receivedAt: 0 },
-						{ id: "m2", threadId: "t2", receivedAt: 0 },
-					],
-					more: false,
-				}),
-			),
-		},
+		mailboxes,
 		channel: CHANNEL,
 		repo: REPO,
 		isPublic: vi.fn(async () => true),
@@ -124,6 +135,7 @@ function setup(given: Partial<MailWatchToolDeps> = {}) {
 	const tool = mailWatchTool(deps);
 	return {
 		deps,
+		newMessages,
 		run: (input: MailWatchInput, user: ChatUser = alice) =>
 			tool.run(input, {
 				threadId: "slack:C1:1.0",
@@ -146,89 +158,125 @@ async function setConfidential() {
 }
 
 describe("mail_watch: set", () => {
-	it("直近 7 日に当たった数を数えてから、頼んだ人の見張りをこのチャンネルと repo に結び付け、全員に見えることを書く", async () => {
+	it("直近 7 日に当たった数を数えてから、頼んだ人の Gmail の見張りをこのチャンネルと repo に結び付け、全員に見えることを書く", async () => {
 		await setConfidential();
-		const { deps, run } = setup();
+		const { deps, newMessages, run } = setup();
 
 		const output = await run({
 			operation: "set",
-			query: " to:support@example.com ",
+			to: [" Support@Example.com "],
 		});
 
-		expect(deps.gmail.newMessages).toHaveBeenCalledWith(alice, {
-			query: "to:support@example.com",
+		expect(deps.mailboxes).toHaveBeenCalledWith("gmail");
+		expect(newMessages).toHaveBeenCalledWith(alice, {
+			criteria: { to: ["support@example.com"] },
 			after: NOW - COUNTED_DAYS * 24 * 60 * 60 * 1000,
 		});
 		const watches = await store.watchesOf(alice);
 		expect(watches).toMatchObject([
 			{
 				owner: { ...alice, githubLogin: "alice-gh" },
-				query: "to:support@example.com",
+				provider: "gmail",
+				criteria: { to: ["support@example.com"] },
 				channel: CHANNEL,
 				repo: REPO,
 				locale: "ja",
 			},
 		]);
 		expect(output.matched_last_7_days).toBe(2);
+		expect(output.reply).toContain("to:support@example.com");
 		expect(output.reply).toContain("直近 7 日で 2 通");
 		expect(output.reply).toContain("このチャンネルの全員に見えます");
 		expect(output.watches).toEqual([
 			expect.objectContaining({
 				id: watches[0]?.id,
+				provider: "gmail",
+				criteria: { to: ["support@example.com"] },
 				owner_user_id: alice.userId,
 			}),
 		]);
 	});
 
+	it("差出人・件名・自分のフォルダを組み合わせた条件も登録する", async () => {
+		await setConfidential();
+		const { newMessages, run } = setup();
+
+		await run({
+			operation: "set",
+			from: ["@customer.example.jp", "tanaka@example.com"],
+			subject: "見積",
+			folder: "お客様",
+		});
+
+		expect(newMessages).toHaveBeenCalledWith(alice, {
+			criteria: {
+				from: ["customer.example.jp", "tanaka@example.com"],
+				subject: "見積",
+				folder: "お客様",
+			},
+			after: expect.any(Number),
+		});
+		expect(await store.watchesOf(alice)).toHaveLength(1);
+	});
+
 	it("機密のメールを出す非公開チャンネルが未登録なら、登録も Gmail の検索もせず、管理者に頼むよう返す", async () => {
-		const { deps, run } = setup();
+		const { newMessages, run } = setup();
 
 		const refused = await refusal(
-			run({ operation: "set", query: "to:support@example.com" }),
+			run({ operation: "set", to: ["support@example.com"] }),
 		);
 
 		expect(refused).toMatchObject({
 			message: expect.stringContaining("set_private_channel"),
 			final: true,
 		});
-		expect(deps.gmail.newMessages).not.toHaveBeenCalled();
+		expect(newMessages).not.toHaveBeenCalled();
 		expect(await store.watchesOf(alice)).toEqual([]);
 	});
 
-	it.each(["in:inbox", "is:unread", "to:me", "label:inbox newer_than:1d"])(
-		"受信箱のほとんどに当たる %s は断る",
-		async (query) => {
-			await setConfidential();
-			const { deps, run } = setup();
-
-			const refused = await refusal(run({ operation: "set", query }));
-
-			expect(refused).toMatchObject({
-				message: expect.stringContaining("受信箱のほとんど"),
-				final: true,
-			});
-			expect(deps.gmail.newMessages).not.toHaveBeenCalled();
-			expect(await store.watchesOf(alice)).toEqual([]);
-		},
-	);
-
-	it("空の条件は断る", async () => {
+	it.each<MailWatchInput>([
+		{ operation: "set", folder: "INBOX" },
+		{ operation: "set", folder: "受信トレイ" },
+		{ operation: "set", folder: "迷惑メール" },
+		{ operation: "set", folder: "Sent Items" },
+	])("受信箱のほとんどに当たる %j は断る", async (input) => {
 		await setConfidential();
-		const { run } = setup();
+		const { newMessages, run } = setup();
 
-		const refused = await refusal(run({ operation: "set", query: " " }));
+		const refused = await refusal(run(input));
 
 		expect(refused).toMatchObject({
-			message: "見張る Gmail の検索式が空です",
+			message: expect.stringContaining("受信箱のほとんど"),
+			final: true,
+		});
+		expect(newMessages).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("空の条件と、アドレスでもドメインでもない宛先は、直すよう返す", async () => {
+		await setConfidential();
+		const { newMessages, run } = setup();
+
+		expect(
+			await refusal(run({ operation: "set", to: [" "], subject: " " })),
+		).toMatchObject({
+			message: expect.stringContaining("見張る条件がありません"),
 			final: false,
 		});
+		expect(
+			await refusal(run({ operation: "set", to: ["me"] })),
+		).toMatchObject({
+			message: expect.stringContaining('"me" はメールアドレスでもドメインでもありません'),
+			final: false,
+		});
+		expect(newMessages).not.toHaveBeenCalled();
 	});
 
 	it("公開チャンネルでない・repo が無い・Slack でないチャンネルでは断る", async () => {
 		await setConfidential();
 		const input: MailWatchInput = {
 			operation: "set",
-			query: "to:support@example.com",
+			to: ["support@example.com"],
 		};
 
 		const privateHere = setup({ isPublic: vi.fn(async () => false) });
@@ -253,7 +301,7 @@ describe("mail_watch: set", () => {
 		await setConfidential();
 		const input: MailWatchInput = {
 			operation: "set",
-			query: "to:support@example.com",
+			to: ["support@example.com"],
 		};
 
 		expect(await refusal(setup().run(input, stranger))).toMatchObject({
@@ -275,22 +323,24 @@ describe("mail_watch: set", () => {
 		expect(await refusal(unlinked.run(input))).toMatchObject({
 			message: expect.stringContaining("Google と連携して"),
 		});
-		expect(readOnly.deps.gmail.newMessages).not.toHaveBeenCalled();
+		expect(readOnly.newMessages).not.toHaveBeenCalled();
 		expect(await store.watchesOf(alice)).toEqual([]);
 	});
 
 	it("1 人あたりの上限を超える見張りと、同じ条件の 2 つ目は断る", async () => {
 		await setConfidential();
 		const { run } = setup();
-		const set = (query: string) => run({ operation: "set", query });
+		const set = (to: string[]) => run({ operation: "set", to });
 		for (let index = 0; index < MAX_WATCHES_PER_PERSON; index += 1) {
-			await set(`to:support${index}@example.com`);
+			await set([`support${index}@example.com`, "example.jp"]);
 		}
 
-		expect(await refusal(set("to:support0@example.com"))).toMatchObject({
+		expect(
+			await refusal(set(["EXAMPLE.jp", "support0@example.com"])),
+		).toMatchObject({
 			message: expect.stringContaining("同じ条件"),
 		});
-		expect(await refusal(set("to:sales@example.com"))).toMatchObject({
+		expect(await refusal(set(["sales@example.com"]))).toMatchObject({
 			message: expect.stringContaining(`${MAX_WATCHES_PER_PERSON} 件まで`),
 		});
 		expect(await store.watchesOf(alice)).toHaveLength(MAX_WATCHES_PER_PERSON);
@@ -299,15 +349,13 @@ describe("mail_watch: set", () => {
 	it("Gmail が断ったら登録しない", async () => {
 		await setConfidential();
 		const { run } = setup({
-			gmail: {
-				newMessages: vi.fn(async (): Promise<FoundMailMessages> => {
-					throw new GmailDraftsError("rateLimited", "429");
-				}),
+			newMessages: async () => {
+				throw new GmailDraftsError("rateLimited", "429");
 			},
 		});
 
 		const refused = await refusal(
-			run({ operation: "set", query: "to:support@example.com" }),
+			run({ operation: "set", to: ["support@example.com"] }),
 		);
 
 		expect(refused).toMatchObject({
@@ -323,21 +371,24 @@ describe("mail_watch: list", () => {
 		const owner = { ...alice, githubLogin: "alice-gh" };
 		const here = await store.addWatch({
 			owner,
-			query: "to:support@example.com",
+			provider: "gmail",
+			criteria: { to: ["support@example.com"] },
 			channel: CHANNEL,
 			repo: REPO,
 			locale: "ja",
 		});
 		await store.addWatch({
 			owner,
-			query: "to:sales@example.com",
+			provider: "gmail",
+			criteria: { to: ["sales@example.com"] },
 			channel: { platform: "slack", channelId: "C2" },
 			repo: REPO,
 			locale: "ja",
 		});
 		const stopped = await store.addWatch({
 			owner,
-			query: "from:old@example.com",
+			provider: "gmail",
+			criteria: { from: ["old@example.com"] },
 			channel: CHANNEL,
 			repo: REPO,
 			locale: "ja",
@@ -357,7 +408,8 @@ describe("mail_watch: remove", () => {
 	async function aliceWatch() {
 		return store.addWatch({
 			owner: { ...alice, githubLogin: "alice-gh" },
-			query: "to:support@example.com",
+			provider: "gmail",
+			criteria: { to: ["support@example.com"] },
 			channel: CHANNEL,
 			repo: REPO,
 			locale: "ja",

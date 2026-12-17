@@ -103,6 +103,28 @@ export interface Env extends CloudflareBindings {
 	 */
 	FREEE_TOKEN_KEY?: string;
 	/**
+	 * Application (client) ID of the Microsoft Entra app users link their Outlook mailbox with, to have their mail
+	 * answered as drafts. Unset means no Outlook mailbox can be linked.
+	 */
+	MICROSOFT_MAIL_CLIENT_ID?: string;
+	/** Client secret of the Entra app in `MICROSOFT_MAIL_CLIENT_ID`. */
+	MICROSOFT_MAIL_CLIENT_SECRET?: string;
+	/**
+	 * 32 random bytes in base64: the key that encrypts the stored Microsoft tokens (`microsoft_links`) and signs the
+	 * OAuth `state`. Replacing it makes every linked user link again.
+	 */
+	MICROSOFT_TOKEN_KEY?: string;
+	/**
+	 * 32 random bytes in base64: the key that encrypts the stored IMAP passwords (`imap_accounts`). Unset means no IMAP
+	 * mailbox can be registered; replacing it makes every one be registered again.
+	 */
+	IMAP_TOKEN_KEY?: string;
+	/**
+	 * The IMAP hosts a mailbox may be registered on, separated by commas. Unset or empty means any public host; a
+	 * private or loopback address is never allowed.
+	 */
+	IMAP_ALLOWED_HOSTS?: string;
+	/**
 	 * Application ID of the app registered on Rakuten Developers, with which `search_hotels` looks up 楽天トラベル's
 	 * vacancies. Unset, or without `RAKUTEN_ACCESS_KEY`, means `search_hotels` answers that Rakuten is not set up.
 	 */

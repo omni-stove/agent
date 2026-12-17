@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+	AGENT_REPLY_HEADER,
+	MAX_MESSAGE_BODY_LENGTH as MAX_THREAD_MESSAGE_LENGTH,
+	withoutQuotes,
+} from "../mail-replies/text";
 import type { ChatUser } from "../types";
 import { GMAIL_MESSAGES_URL, GMAIL_READONLY_SCOPE } from "./gmail";
 import {
-	AGENT_REPLY_HEADER,
 	GMAIL_COMPOSE_SCOPE,
 	GMAIL_DRAFTS_URL,
 	GoogleGmailDrafts,
@@ -11,10 +15,9 @@ import {
 	GMAIL_THREADS_URL,
 	GoogleMailReplies,
 	gmailMessageUrl,
+	gmailSearchOf,
 	MAX_THREAD_LENGTH,
-	MAX_THREAD_MESSAGE_LENGTH,
 	newMailSearch,
-	withoutQuotes,
 } from "./gmail-threads";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
@@ -663,5 +666,27 @@ describe("newMailSearch", () => {
 		expect(newMailSearch("a OR b", 1_700_000_000_999)).toBe(
 			"(a OR b) after:1700000000 -in:sent -in:drafts -in:spam -in:trash -in:chats",
 		);
+	});
+});
+
+describe("gmailSearchOf", () => {
+	it("差出人・宛先・件名・ラベルを Gmail の検索文にする", () => {
+		expect(
+			gmailSearchOf({
+				from: ["tanaka@example.com", "customer.example.jp"],
+				to: ["support@example.com"],
+				subject: '見積 "至急"',
+				folder: "お客様/重要案件",
+			}),
+		).toBe(
+			'from:(tanaka@example.com OR customer.example.jp) to:(support@example.com) subject:"見積  至急" label:"お客様-重要案件"',
+		);
+	});
+
+	it("システムのフォルダは Gmail の in: にし、空の条件は空文字にする", () => {
+		expect(gmailSearchOf({ to: ["support@example.com"], folder: "受信トレイ" })).toBe(
+			"to:(support@example.com) in:inbox",
+		);
+		expect(gmailSearchOf({})).toBe("");
 	});
 });

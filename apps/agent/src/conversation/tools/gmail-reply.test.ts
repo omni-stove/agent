@@ -468,8 +468,9 @@ describe("gmail: answer", () => {
 		expect(deps.starter.start).toHaveBeenCalledWith({
 			watchId: null,
 			requester: { ...alice, githubLogin: "alice-gh" },
-			gmailMessageId: "m2",
-			gmailThreadId: "t2",
+			provider: "gmail",
+			messageId: "m2",
+			mailThreadId: "t2",
 			repo: REPO,
 			channel: CHANNEL,
 			threadId: "slack:C1:1.0",
@@ -498,7 +499,8 @@ describe("gmail: answer", () => {
 		});
 		expect(deps.jobs.openJobFor).toHaveBeenCalledWith({
 			requester: { ...alice, githubLogin: "alice-gh" },
-			gmailMessageId: "m2",
+			provider: "gmail",
+			messageId: "m2",
 		});
 		expect(deps.starter.start).not.toHaveBeenCalled();
 		expect(deps.gmail.threadToAnswer).not.toHaveBeenCalled();

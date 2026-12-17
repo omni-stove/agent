@@ -261,8 +261,8 @@ export interface ConversationMailReplies {
 	store: GmailAnswerDeps["jobs"] & MailWatchToolDeps["store"];
 	/** Finds the Gmail thread of the email `answer` is asked for, and checks the link can read mail and save drafts. */
 	threads: GmailAnswerDeps["gmail"];
-	/** Counts what a watch's search matches before it is set. */
-	gmail: MailWatchToolDeps["gmail"];
+	/** Counts what a watch's criteria match before it is set. */
+	mailboxes: MailWatchToolDeps["mailboxes"];
 	links: MailWatchToolDeps["links"];
 	isPublic: MailWatchToolDeps["isPublic"];
 	isConfidential: MailWatchToolDeps["isConfidential"];
@@ -1268,7 +1268,7 @@ export class Conversation {
 					users: deps.users,
 					admins,
 					links: mailReplies.links,
-					gmail: mailReplies.gmail,
+					mailboxes: mailReplies.mailboxes,
 					channel: turn.channel,
 					repo: bound.ok ? bound.repo : null,
 					isPublic: mailReplies.isPublic,

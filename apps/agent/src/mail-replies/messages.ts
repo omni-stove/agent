@@ -1,86 +1,148 @@
 import { chatPlatform } from "../chat/platforms";
 import { dictionary } from "../i18n/locale";
 import type { ChatUser } from "../types";
+import type { MailProvider } from "./types";
+
+/**
+ * Where a post sends its person to see a mail: the provider's web mail at `url`, or, when the provider has none
+ * (`Mailbox.messageUrl` returned `null`), their mail app.
+ */
+export interface MailLink {
+	provider: MailProvider;
+	url: string | null;
+}
+
+// Where the person goes to see their mail of each provider. A Latin name is set off by spaces in Japanese text.
+const JA_APPS: Record<MailProvider, string> = {
+	gmail: " Gmail ",
+	outlook: " Outlook ",
+	imap: "メールソフト",
+};
+
+const EN_APPS: Record<MailProvider, string> = {
+	gmail: "Gmail",
+	outlook: "Outlook",
+	imap: "your mail app",
+};
+
+const JA_OPEN_IN_APP = "メールソフトで開いてください。";
+const EN_OPEN_IN_APP = "Please open it in your mail app.";
+
+/** `Gmail: <url>`, or what tells the person to open it in their mail app. */
+function jaWhere(link: MailLink): string {
+	return link.url === null
+		? JA_OPEN_IN_APP
+		: `${JA_APPS[link.provider].trim()}: ${link.url}`;
+}
+
+function enWhere(link: MailLink): string {
+	return link.url === null
+		? EN_OPEN_IN_APP
+		: `${EN_APPS[link.provider]}: ${link.url}`;
+}
+
+/** `Gmail で<verb>: <url>`, or `メールソフトで開いて<verb>。` without a URL. */
+function jaGoAnd(link: MailLink, verb: string): string {
+	return link.url === null
+		? `メールソフトで開いて${verb}。`
+		: `${JA_APPS[link.provider].trimStart()}で${verb}: ${link.url}`;
+}
+
+function enGoAnd(link: MailLink, verb: string): string {
+	return link.url === null
+		? `${verb} in your mail app.`
+		: `${verb} in ${EN_APPS[link.provider]}: ${link.url}`;
+}
 
 /**
  * The words of what the replies post in chat, by the watch's or the thread's language. What comes from the mail (a
  * subject, the triage's summary, the checks) is passed in already made safe by {@link inlineText} or {@link blockText}.
+ * Where the person is sent to see the mail is named by its provider; for Gmail the words are as they were before
+ * other providers existed.
  *
  * @example
- *   mailReplyWords(job.locale).replyInGmail;
+ *   mailReplyWords(job.locale).replyIn(job.provider);
  */
 export const mailReplyWords = dictionary({
 	ja: {
-		announced: (subject: string, summary: string, link: string) =>
-			`**返信が要りそうなメールが届きました**: ${subject}\n${summary}\nGmail: ${link}`,
-		followedUp: (subject: string, summary: string, link: string) =>
-			`**このメールの続きが届きました**: ${subject}\n${summary}\nGmail: ${link}`,
-		followedUpElsewhere: (link: string) =>
-			`このメールの続きが届いたので、このスレッドのメールの下書きは作りません。Gmail: ${link}`,
+		announced: (subject: string, summary: string, link: MailLink) =>
+			`**返信が要りそうなメールが届きました**: ${subject}\n${summary}\n${jaWhere(link)}`,
+		followedUp: (subject: string, summary: string, link: MailLink) =>
+			`**このメールの続きが届きました**: ${subject}\n${summary}\n${jaWhere(link)}`,
+		followedUpElsewhere: (link: MailLink) =>
+			`このメールの続きが届いたので、このスレッドのメールの下書きは作りません。${jaWhere(link)}`,
 		started: (subject: string) =>
 			`「${subject}」への返信の下書きを用意します。`,
 		alreadyReplied:
 			"このメールの最新は送信済みの返信なので、下書きは作りません。",
-		replyInGmail: "この件は Gmail で直接返信してください。",
-		confidential: (mention: string, summary: string, link: string) =>
-			`${mention} 機密性が高いか、判断に迷うメールが届きました。公開チャンネルには出していません。repo も調べず、下書きも作りません。\n${summary}\nGmail: ${link}`,
-		notInvestigated: (link: string) =>
-			`repo を調べられなかったので、下書きは作りませんでした。Gmail で返信してください: ${link}`,
-		notInvestigatedBecause: (reason: string, link: string) =>
-			`repo を調べられなかったので（${reason}）、下書きは作りませんでした。Gmail で返信してください: ${link}`,
-		drafted: (url: string, checks: string[]) =>
+		replyIn: (provider: MailProvider) =>
+			`この件は${JA_APPS[provider]}で直接返信してください。`,
+		confidential: (mention: string, summary: string, link: MailLink) =>
+			`${mention} 機密性が高いか、判断に迷うメールが届きました。公開チャンネルには出していません。repo も調べず、下書きも作りません。\n${summary}\n${jaWhere(link)}`,
+		notInvestigated: (link: MailLink) =>
+			`repo を調べられなかったので、下書きは作りませんでした。${jaGoAnd(link, "返信してください")}`,
+		notInvestigatedBecause: (reason: string, link: MailLink) =>
+			`repo を調べられなかったので（${reason}）、下書きは作りませんでした。${jaGoAnd(link, "返信してください")}`,
+		drafted: (provider: MailProvider, url: string, checks: string[]) =>
 			[
-				`返信の下書きを Gmail に保存しました: ${url}`,
+				`返信の下書きを${JA_APPS[provider]}に保存しました: ${url}`,
 				...(checks.length === 0
 					? ["送る前に、中身を確かめてください。"]
 					: ["送る前に確かめること:", ...checks.map((check) => `- ${check}`)]),
 			].join("\n"),
-		draftFound: (url: string) =>
-			`返信の下書きは Gmail に保存してあります: ${url}\n送る前に、中身を確かめてください。`,
-		failed: (link: string) =>
-			`メールの返信の用意を続けられませんでした。Gmail で確かめてください: ${link}`,
-		unavailable: (mention: string, query: string) =>
-			`${mention} Gmail を読めないので、見張り「${query}」のメールを確かめられません。Google との連携と、Gmail の読み取り・下書きの許可を確かめてください。読めるようになると、また見張ります。`,
-		digest: (query: string, count: number) =>
-			`**対応不要としたメール ${count} 件**（見張り「${query}」）`,
-		digestLine: (subject: string, link: string) => `- ${subject} ${link}`,
+		draftFound: (provider: MailProvider, url: string) =>
+			`返信の下書きは${JA_APPS[provider]}に保存してあります: ${url}\n送る前に、中身を確かめてください。`,
+		failed: (link: MailLink) =>
+			`メールの返信の用意を続けられませんでした。${jaGoAnd(link, "確かめてください")}`,
+		unavailable: (mention: string, provider: MailProvider, watch: string) =>
+			provider === "gmail"
+				? `${mention} Gmail を読めないので、見張り「${watch}」のメールを確かめられません。Google との連携と、Gmail の読み取り・下書きの許可を確かめてください。読めるようになると、また見張ります。`
+				: `${mention} メールボックスを読めないので、見張り「${watch}」のメールを確かめられません。${provider === "outlook" ? "Microsoft との連携と、メールの読み取り・下書きの許可" : "IMAP のサーバー・ユーザー名・パスワード"}を確かめてください。読めるようになると、また見張ります。`,
+		digest: (watch: string, count: number) =>
+			`**対応不要としたメール ${count} 件**（見張り「${watch}」）`,
+		digestLine: (subject: string, link: MailLink) =>
+			`- ${subject} ${link.url ?? JA_OPEN_IN_APP}`,
 		digestRest: (count: number) => `ほか ${count} 件`,
 		noSubject: "（件名なし）",
 		unreadableSubject: "（件名を読めませんでした）",
 	},
 	en: {
 		announced: (subject, summary, link) =>
-			`**A mail that seems to need a reply came**: ${subject}\n${summary}\nGmail: ${link}`,
+			`**A mail that seems to need a reply came**: ${subject}\n${summary}\n${enWhere(link)}`,
 		followedUp: (subject, summary, link) =>
-			`**This mail got a follow-up**: ${subject}\n${summary}\nGmail: ${link}`,
+			`**This mail got a follow-up**: ${subject}\n${summary}\n${enWhere(link)}`,
 		followedUpElsewhere: (link) =>
-			`A follow-up to this mail came, so no draft is made for the mail of this thread. Gmail: ${link}`,
+			`A follow-up to this mail came, so no draft is made for the mail of this thread. ${enWhere(link)}`,
 		started: (subject) => `Preparing a draft reply to "${subject}".`,
 		alreadyReplied:
 			"The latest mail of this thread is a reply already sent, so no draft is made.",
-		replyInGmail: "Please reply to this one directly in Gmail.",
+		replyIn: (provider) =>
+			`Please reply to this one directly in ${EN_APPS[provider]}.`,
 		confidential: (mention, summary, link) =>
-			`${mention} A mail came that is confidential, or may be. It was not posted in the public channel; the repo was not asked and no draft is made.\n${summary}\nGmail: ${link}`,
+			`${mention} A mail came that is confidential, or may be. It was not posted in the public channel; the repo was not asked and no draft is made.\n${summary}\n${enWhere(link)}`,
 		notInvestigated: (link) =>
-			`The repo could not be investigated, so no draft was made. Please reply in Gmail: ${link}`,
+			`The repo could not be investigated, so no draft was made. ${enGoAnd(link, "Please reply")}`,
 		notInvestigatedBecause: (reason, link) =>
-			`The repo could not be investigated (${reason}), so no draft was made. Please reply in Gmail: ${link}`,
-		drafted: (url, checks) =>
+			`The repo could not be investigated (${reason}), so no draft was made. ${enGoAnd(link, "Please reply")}`,
+		drafted: (provider, url, checks) =>
 			[
-				`The draft reply is saved in Gmail: ${url}`,
+				`The draft reply is saved in ${EN_APPS[provider]}: ${url}`,
 				...(checks.length === 0
 					? ["Please check it before sending."]
 					: ["Check before sending:", ...checks.map((check) => `- ${check}`)]),
 			].join("\n"),
-		draftFound: (url) =>
-			`The draft reply is saved in Gmail: ${url}\nPlease check it before sending.`,
+		draftFound: (provider, url) =>
+			`The draft reply is saved in ${EN_APPS[provider]}: ${url}\nPlease check it before sending.`,
 		failed: (link) =>
-			`Preparing the reply to this mail could not go on. Please look at it in Gmail: ${link}`,
-		unavailable: (mention, query) =>
-			`${mention} Gmail cannot be read, so the mail of the watch "${query}" cannot be checked. Please check the Google link and its permissions to read mail and save drafts. The watch goes on once it can be read.`,
-		digest: (query, count) =>
-			`**${count} mail(s) found to need no reply** (watch "${query}")`,
-		digestLine: (subject, link) => `- ${subject} ${link}`,
+			`Preparing the reply to this mail could not go on. ${enGoAnd(link, "Please look at it")}`,
+		unavailable: (mention, provider, watch) =>
+			provider === "gmail"
+				? `${mention} Gmail cannot be read, so the mail of the watch "${watch}" cannot be checked. Please check the Google link and its permissions to read mail and save drafts. The watch goes on once it can be read.`
+				: `${mention} The mailbox cannot be read, so the mail of the watch "${watch}" cannot be checked. Please check ${provider === "outlook" ? "the Microsoft link and its permissions to read mail and save drafts" : "the IMAP server, user name and password"}. The watch goes on once it can be read.`,
+		digest: (watch, count) =>
+			`**${count} mail(s) found to need no reply** (watch "${watch}")`,
+		digestLine: (subject, link) =>
+			`- ${subject} ${link.url ?? EN_OPEN_IN_APP}`,
 		digestRest: (count) => `and ${count} more`,
 		noSubject: "(no subject)",
 		unreadableSubject: "(the subject could not be read)",
