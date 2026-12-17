@@ -170,11 +170,11 @@ export const mailWords = dictionary({
 		connectNotConfigured: (provider: MailProvider) =>
 			`${NAMES[provider]} との連携はまだ設定されていません。agent の管理者に設定を頼んでください`,
 		disconnectGmail: `Gmail の連携だけを解除することはできません。Gmail は Google との連携で読んでいるので、解除するとカレンダーや Google ドライブの資料など、Google を使うほかの機能も使えなくなります。それでも解除するなら、${GOOGLE_CONNECTIONS_URL} を開き、agent のアクセスを削除してください`,
-		disconnected: (provider: Exclude<MailProvider, "gmail">) =>
+		disconnected: (provider: Exclude<MailProvider, "gmail">): string =>
 			provider === "outlook"
 				? "Outlook との連携を解除しました。保存していた Microsoft のトークンは消しました"
 				: "IMAP のメールボックスの登録を解除しました。保存していたパスワードは消しました",
-		notConnected: (provider: Exclude<MailProvider, "gmail">) =>
+		notConnected: (provider: Exclude<MailProvider, "gmail">): string =>
 			provider === "outlook"
 				? "Outlook とは連携していません"
 				: "IMAP のメールボックスは登録されていません",

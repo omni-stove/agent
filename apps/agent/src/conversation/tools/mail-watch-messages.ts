@@ -2,7 +2,7 @@ import { dictionary } from "../../i18n/locale";
 import type { ConfidentialChannelRefusal } from "../../mail-replies/channels";
 import type { MailProvider } from "../../mail-replies/types";
 
-// The mailbox watched, as the post names it.
+// Japanese text puts spaces around Latin names, so some values carry a leading or trailing space.
 const JA_MAILBOXES: Record<MailProvider, string> = {
 	gmail: "Gmail ",
 	outlook: "Outlook ",
@@ -15,7 +15,6 @@ const EN_MAILBOXES: Record<MailProvider, string> = {
 	imap: "the IMAP mailbox",
 };
 
-// Where the drafts of the replies are saved.
 const JA_DRAFTS: Record<MailProvider, string> = {
 	gmail: " Gmail の下書き",
 	outlook: " Outlook の下書き",
