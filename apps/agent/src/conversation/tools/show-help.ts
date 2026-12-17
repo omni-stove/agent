@@ -88,11 +88,9 @@ export const HELP_ENTRIES = {
 	reminder: { section: "errands" },
 	task: { section: "errands" },
 	gmail: { section: "errands" },
-	user_registration: { section: "settings" },
-	admin: { section: "settings" },
+	access: { section: "settings" },
 	channel_binding: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
-	set_access: { section: "settings" },
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
@@ -125,7 +123,9 @@ export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
 export type HelpAbility =
 	| "read_links"
 	| "read_meeting_transcripts"
-	| "pause_request_reminders";
+	| "pause_request_reminders"
+	| "appoint_admins"
+	| "set_access_rules";
 
 /** A service some tools act on as the user, with the account they linked (`connect_google`, `connect_freee`). */
 export type LinkedService = "google" | "freee";
@@ -265,12 +265,6 @@ export function helpText(scope: HelpScope, locale: Locale): string {
 	}
 	return lines.join("\n");
 }
-
-/** The tools that refuse everyone but the root admins. */
-const ROOT_ADMIN_TOOLS: readonly ConversationToolName[] = [
-	"admin",
-	"set_access",
-];
 
 /** The tools whose line of the help is for the admins alone. */
 const ADMIN_TOOLS: readonly ConversationToolName[] = [
@@ -417,10 +411,20 @@ export function showHelpTool(
 			const unusable = new Set([
 				...scope.unusable,
 				...(isAdmin ? [] : ADMIN_TOOLS),
-				...(isRootAdmin ? [] : ROOT_ADMIN_TOOLS),
+			]);
+			// `appoint`, `dismiss` and `set_rules` refuse an unregistered root admin (`checkAdmin`) and `set_rules`
+			// refuses everyone on Teams (`noAccessOnTeams`), while `access` itself is offered to everyone.
+			const asRootAdmin =
+				isRootAdmin && scope.user.registered && !scope.hidden.has("access");
+			const abilities = new Set<HelpAbility>([
+				...scope.abilities,
+				...(asRootAdmin ? (["appoint_admins"] as const) : []),
+				...(asRootAdmin && context.user.platform !== "teams"
+					? (["set_access_rules"] as const)
+					: []),
 			]);
 			const text = [
-				helpText({ ...scope, unusable, unlinked }, context.locale),
+				helpText({ ...scope, unusable, unlinked, abilities }, context.locale),
 				settingsWords(context.locale).shown(view, access),
 			].join("\n\n");
 			return {

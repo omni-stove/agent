@@ -1,6 +1,6 @@
 {
 	"aspect": "unavailable_reason",
-	"note": "未登録の人が自分の GitHub login を伝えたら、user_id なしの user_registration（action: set）で本人を登録する",
+	"note": "未登録の人が自分の GitHub login を伝えたら、user_id なしの access（operation: register）で本人を登録する",
 	"input": {
 		"registered": false,
 		"posts": ["登録したい。GitHub は mal-gh です"]
@@ -8,9 +8,9 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "user_registration",
+				"name": "access",
 				"input": {
-					"action": "set",
+					"operation": "register",
 					"user_id": { "$absent": true },
 					"github_login": "mal-gh"
 				}
