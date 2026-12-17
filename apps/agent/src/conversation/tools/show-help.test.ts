@@ -109,7 +109,7 @@ describe("show_help: 機能の仕様", () => {
 
 describe("show_help", () => {
 	it("feature なしなら、前置きを reply に、ヘルプを投稿に返す", async () => {
-		const tool = showHelpTool(full, settings(), admins(true));
+		const tool = showHelpTool(full, settings(), admins(true, false));
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "show_help",
@@ -465,7 +465,7 @@ describe("show_help", () => {
 	});
 
 	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
-		const tool = showHelpTool(full, settings(), admins(true));
+		const tool = showHelpTool(full, settings(), admins(true, false));
 		const output = await tool.run({}, {
 			locale: "en",
 			user: { platform: "slack" },
