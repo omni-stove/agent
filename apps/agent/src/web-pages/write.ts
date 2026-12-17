@@ -181,6 +181,11 @@ const LOADING_ELEMENTS = new Set([
 const SCRIPT_FETCHES =
 	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*(?:https?:|\/\/|\b(?:src|srcset)\s*=)|\bimport\s*\(|\.(?:src|srcset)\s*=/;
 
+// The browser lowercases only ASCII letters in names; `toLowerCase()` would also fold U+212A (Kelvin sign) to `k`.
+function asciiLower(name: string): string {
+	return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
 /** Returns the URL of each candidate in a `srcset` value, split as the browser does (a `data:` URL may hold commas). */
 function srcsetUrls(value: string): string[] {
 	const urls: string[] = [];
@@ -246,61 +251,22 @@ export function externalLoadIn(html: string): string | null {
 	const hasForeign = /<(?:svg|math)[\s/>]/i.test(html);
 	const styles: string[] = [];
 	const scripts: string[] = [];
-	// Comments, text elements and tags are taken in one pass from the start, as each can hold what looks like the start of
-	// another; removing one kind before scanning for the next would take real tags with it.
-	const markup = new RegExp(MARKUP, "g");
-	for (
-		let match = markup.exec(html);
-		match !== null;
-		match = markup.exec(html)
-	) {
-		const [tag, slash, name, attributes = ""] = match;
-		if (name === undefined || slash === "/") {
-			continue;
-		}
-		const element = name.toLowerCase();
+	const inspect = (
+		tag: string,
+		element: string,
+		attributes: string,
+	): string | null => {
 		if (LOADING_ELEMENTS.has(element)) {
 			return `a <${element}> element`;
-		}
-		if (TEXT_ELEMENTS.has(element)) {
-			// In <svg> or <math> `<script/>` ends itself, but in HTML it does not; a scan cannot tell which applies.
-			if (hasForeign && tag.endsWith("/>")) {
-				return `a self-closing <${element}> in a page with svg or math`;
-			}
-			const close = new RegExp(`<\\/${element}[\\t\\n\\f\\r />]`, "gi");
-			close.lastIndex = markup.lastIndex;
-			const end = close.exec(html)?.index ?? html.length;
-			const body = html.slice(markup.lastIndex, end);
-			markup.lastIndex = end;
-			// After `<!--`, a `</script>` may not end the script, and in <svg> or <math> a `</style>` does not end the style.
-			if (body.includes("<!--")) {
-				return `a comment start inside a <${element}> element`;
-			}
-			// Inside <svg> or <math>, these elements are foreign content, where a tag such as <img> breaks out and loads.
-			// Script code legitimately contains `<` before a letter (`i<rows.length`, `'<tr>'`), and where <svg> and <math>
-			// close cannot be told by a scan, so a page that has one checks every script, only for start-tag shapes that
-			// break out of foreign content.
-			const isScript = element === "script";
-			const tagShape = isScript
-				? /<(?:img|image|iframe|frame|video|audio|source|track|object|embed|link|input|base|form|meta|script|style|picture|b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|h[1-6]|head|hr|i|li|listing|menu|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var|font)(?:[\s/>]|$)/i
-				: /<[a-zA-Z][^>]*>?/;
-			const nested = !isScript || hasForeign ? tagShape.exec(body) : null;
-			if (nested !== null) {
-				return `a tag inside a text element such as script or style: ${nested[0].slice(0, 80)}`;
-			}
-			if (isScript) {
-				scripts.push(decodeCharacterReferences(body));
-			} else if (element === "style") {
-				styles.push(decodeCharacterReferences(body));
-			}
 		}
 		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
 			/([^\t\n\f\r />][^\t\n\f\r /=>]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g,
 		)) {
-			if (!values.has(attribute.toLowerCase())) {
+			const key = asciiLower(attribute);
+			if (!values.has(key)) {
 				values.set(
-					attribute.toLowerCase(),
+					key,
 					decodeCharacterReferences(raw.replace(/^["']|["']$/g, "")),
 				);
 			}
@@ -340,6 +306,70 @@ export function externalLoadIn(html: string): string | null {
 			) {
 				return `${key} of ${tag.slice(0, 80)}`;
 			}
+		}
+		return null;
+	};
+	// Comments, text elements and tags are taken in one pass from the start, as each can hold what looks like the start of
+	// another; removing one kind before scanning for the next would take real tags with it.
+	const markup = new RegExp(MARKUP, "g");
+	for (
+		let match = markup.exec(html);
+		match !== null;
+		match = markup.exec(html)
+	) {
+		const [tag, slash, name, attributes = ""] = match;
+		if (name === undefined || slash === "/") {
+			continue;
+		}
+		const element = asciiLower(name);
+		if (TEXT_ELEMENTS.has(element)) {
+			// In <svg> or <math> `<script/>` ends itself, but in HTML it does not; a scan cannot tell which applies.
+			if (hasForeign && tag.endsWith("/>")) {
+				return `a self-closing <${element}> in a page with svg or math`;
+			}
+			const close = new RegExp(`<\\/${element}[\\t\\n\\f\\r />]`, "gi");
+			close.lastIndex = markup.lastIndex;
+			const end = close.exec(html)?.index ?? html.length;
+			const body = html.slice(markup.lastIndex, end);
+			markup.lastIndex = end;
+			// After `<!--`, a `</script>` may not end the script, and in <svg> or <math> a `</style>` does not end the style.
+			if (body.includes("<!--")) {
+				return `a comment start inside a <${element}> element`;
+			}
+			// Where <svg> and <math> close cannot be told by a scan, so in a page that has one a script's contents may be
+			// markup. Script code legitimately contains `<` before a letter (`i<rows.length`, `'<li>'`), so its tags are
+			// not refused by name but put through the same checks as the page's own tags.
+			const isScript = element === "script";
+			if (!isScript) {
+				const nested = /<[a-zA-Z][^>]*>?/.exec(body);
+				if (nested !== null) {
+					return `a tag inside a text element such as script or style: ${nested[0].slice(0, 80)}`;
+				}
+			} else if (hasForeign) {
+				const inner = new RegExp(MARKUP, "g");
+				for (let m = inner.exec(body); m !== null; m = inner.exec(body)) {
+					if (m[2] === undefined || m[1] === "/") {
+						continue;
+					}
+					const innerName = asciiLower(m[2]);
+					if (TEXT_ELEMENTS.has(innerName)) {
+						return `a tag inside a text element such as script or style: ${m[0].slice(0, 80)}`;
+					}
+					const found = inspect(m[0], innerName, m[3] ?? "");
+					if (found !== null) {
+						return found;
+					}
+				}
+			}
+			if (isScript) {
+				scripts.push(decodeCharacterReferences(body));
+			} else if (element === "style") {
+				styles.push(decodeCharacterReferences(body));
+			}
+		}
+		const found = inspect(tag, element, attributes);
+		if (found !== null) {
+			return found;
 		}
 	}
 	for (const css of [html, ...styles.map(unescapeCss)]) {
