@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Locale } from "../../i18n/locale";
+import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { handoverCard } from "../../progress/card";
 import { HandoverStore } from "../../progress/store";
 import { ThreadStore } from "../../questions/store";
@@ -14,12 +15,14 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReminderTarget } from "../../reminders/reminders";
-import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { jstLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { postedRejection } from "../posted-error.test-helper";
-import { type HandOverRequestInput, handOverComment } from "./hand-over-request";
+import {
+	type HandOverRequestInput,
+	handOverComment,
+} from "./hand-over-request";
 import { reminderTool } from "./reminder";
 import { requestTool } from "./request";
 

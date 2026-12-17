@@ -63,7 +63,11 @@ export async function handOverRequest(
 		throw new ToolError(actor.reason, { final: true });
 	}
 	const words = requestWords(context.locale);
-	const request = requestToActOn(deps.store, input.issue_number, context.locale);
+	const request = requestToActOn(
+		deps.store,
+		input.issue_number,
+		context.locale,
+	);
 	const name = requestName(request);
 	const userId = mentionedUserId(context.user.platform, input.user_id);
 	if (!isPlatformId(userId)) {
