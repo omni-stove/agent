@@ -19,6 +19,7 @@ export type SystemFolder =
 	| "archive"
 	| "outbox"
 	| "flagged"
+	| "important"
 	| "other";
 
 /** Why {@link mailCriteriaOf} refused what it was given. */
@@ -74,9 +75,9 @@ const SYSTEM_FOLDERS: Readonly<Record<string, SystemFolder>> = {
 	送信トレイ: "outbox",
 	flagged: "flagged",
 	starred: "flagged",
-	important: "flagged",
+	important: "important",
 	スター付き: "flagged",
-	重要: "flagged",
+	重要: "important",
 	unread: "other",
 	read: "other",
 	chat: "other",
@@ -143,7 +144,11 @@ export function mailCriteriaOf(input: {
 	for (const field of ["subject", "folder"] as const) {
 		const raw = input[field];
 		const value =
-			typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+			typeof raw === "string"
+				? (field === "subject" ? raw.replaceAll('"', " ") : raw)
+						.replace(/\s+/g, " ")
+						.trim()
+				: "";
 		if ([...value].length > MAX_CRITERIA_TEXT_LENGTH) {
 			return {
 				problem: { kind: "tooLong", field, max: MAX_CRITERIA_TEXT_LENGTH },

@@ -736,6 +736,8 @@ function gmailFolderTerm(folder: string): string {
 			return "in:anywhere";
 		case "flagged":
 			return "is:starred";
+		case "important":
+			return "is:important";
 		default:
 			// Gmail's search names a label with its spaces and slashes (nesting) as hyphens, in lowercase.
 			return `label:"${folder
