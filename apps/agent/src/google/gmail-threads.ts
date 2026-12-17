@@ -2,7 +2,9 @@ import { systemFolderOf } from "../mail-replies/criteria";
 import {
 	AGENT_REPLY_HEADER,
 	MAX_MESSAGE_BODY_LENGTH,
+	MAX_THREAD_LENGTH,
 	messageBodyText,
+	withinThreadLength,
 } from "../mail-replies/text";
 import type {
 	FoundMailMessages,
@@ -39,11 +41,7 @@ import {
 export const GMAIL_THREADS_URL =
 	"https://gmail.googleapis.com/gmail/v1/users/me/threads";
 
-/**
- * The most characters of all the bodies of a thread {@link GoogleMailReplies.readThread} returns together; past it,
- * messages between the first and the newest are left out.
- */
-export const MAX_THREAD_LENGTH = 40000;
+export { MAX_THREAD_LENGTH } from "../mail-replies/text";
 
 /** How many messages {@link GoogleMailReplies.newMessages} returns when no `limit` is given. */
 export const DEFAULT_NEW_MESSAGES = 20;
@@ -235,7 +233,7 @@ export class GoogleMailReplies {
 				`Gmail thread ${threadId} has no message out of the trash`,
 			);
 		}
-		const kept = withinLength(messages, MAX_THREAD_LENGTH);
+		const kept = withinThreadLength(messages, MAX_THREAD_LENGTH);
 		return {
 			id: thread.id ?? threadId,
 			messages: kept,
@@ -789,32 +787,6 @@ function threadMessage(
 			? gmailDraftUrl(googleEmail, id)
 			: gmailMessageUrl(googleEmail, id),
 	};
-}
-
-/**
- * Returns the first of `messages` and as many of the newest as fit, with the first, in `max` characters of
- * bodies; the newest is kept even when it does not fit.
- */
-function withinLength(
-	messages: GmailThreadMessage[],
-	max: number,
-): GmailThreadMessage[] {
-	const length = (message: GmailThreadMessage) => [...message.body].length;
-	const total = messages.reduce((sum, message) => sum + length(message), 0);
-	if (total <= max || messages.length <= 2) {
-		return messages;
-	}
-	const newest: GmailThreadMessage[] = [];
-	let used = length(messages[0]);
-	for (let index = messages.length - 1; index > 0; index -= 1) {
-		const size = length(messages[index]);
-		if (newest.length > 0 && used + size > max) {
-			break;
-		}
-		newest.unshift(messages[index]);
-		used += size;
-	}
-	return [messages[0], ...newest];
 }
 
 function receivedAt(message: ThreadMessageResponse): number {
