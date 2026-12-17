@@ -377,9 +377,12 @@ export function externalLoadIn(html: string): string | null {
 					}
 				}
 			}
-			if (isScript) {
+			// A `<script>` or `<style>` nested in a text element of such a page is not seen as a tag of its own, so
+			// the contents of every text element are checked as both script and style.
+			if (isScript || hasForeign) {
 				scripts.push(decodeCharacterReferences(body));
-			} else if (element === "style") {
+			}
+			if (element === "style" || hasForeign) {
 				styles.push(decodeCharacterReferences(body));
 				sheets.push(decodeCharacterReferences(body));
 			}
