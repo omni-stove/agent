@@ -386,7 +386,9 @@ async function tryLogin(
 		return await Promise.race([check(login), timeout]);
 	} catch (error) {
 		const text =
-			error instanceof Error ? `${error.name}: ${error.message}` : "a non-error";
+			error instanceof Error
+				? `${error.name}: ${error.message}`
+				: "a non-error";
 		console.error(
 			`checking the IMAP sign-in to ${login.host}:${login.port} threw`,
 			text.replaceAll(login.password, "[password]"),

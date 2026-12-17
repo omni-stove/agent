@@ -40,9 +40,9 @@ describe("checkImapHost", () => {
 		["0x7f.0.0.1"],
 	])("IP アドレスの直書き %s を断る", async (host) => {
 		const fake = fakeDoh(zone);
-		expect(await checkImapHost(host, { allowedHosts: [], fetch: fake })).toEqual(
-			{ ok: false, reason: "literal" },
-		);
+		expect(
+			await checkImapHost(host, { allowedHosts: [], fetch: fake }),
+		).toEqual({ ok: false, reason: "literal" });
 		expect(fake.asked).toEqual([]);
 	});
 
@@ -128,9 +128,9 @@ describe("checkImapHost", () => {
 	});
 
 	it("IMAP_ALLOWED_HOSTS にあっても、内側のアドレスに解決されれば断る", async () => {
-		expect(await check("intranet.example.com", ["intranet.example.com"])).toEqual(
-			{ ok: false, reason: "private" },
-		);
+		expect(
+			await check("intranet.example.com", ["intranet.example.com"]),
+		).toEqual({ ok: false, reason: "private" });
 	});
 });
 

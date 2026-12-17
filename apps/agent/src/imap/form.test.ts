@@ -9,11 +9,7 @@ import {
 	importImapKeys,
 } from "./accounts";
 import { fakeDoh, type Zone } from "./doh.test-helper";
-import {
-	type ImapLoginCheck,
-	type ImapLoginResult,
-	imapForm,
-} from "./form";
+import { type ImapLoginCheck, type ImapLoginResult, imapForm } from "./form";
 import { IMAP_CONNECT_PATH, imapConnectUrl } from "./link";
 
 const ORIGIN = "https://agent.example.com";
@@ -100,7 +96,9 @@ function open(url: string) {
 /** A browser sending the form of the page `url` opened. */
 function send(
 	url: string,
-	fields: Partial<Record<"host" | "port" | "username" | "password", string>> = {},
+	fields: Partial<
+		Record<"host" | "port" | "username" | "password", string>
+	> = {},
 	headers: Record<string, string> = { "Sec-Fetch-Site": "same-origin" },
 ) {
 	return app().request(
@@ -300,7 +298,9 @@ describe("フォームを送る", () => {
 		loginAnswer = async () => ({ ok: false, reason: "unreachable" });
 		const unreachable = await send(url, { port: "143" });
 		expect(unreachable.status).toBe(502);
-		expect(await unreachable.text()).toContain("ポート 143 に TLS でつながりませんでした");
+		expect(await unreachable.text()).toContain(
+			"ポート 143 に TLS でつながりませんでした",
+		);
 
 		loginAnswer = async () => ({ ok: false, reason: "no_inbox" });
 		const noInbox = await send(url);
@@ -380,7 +380,11 @@ describe("D1ImapAccounts", () => {
 		clock += MINUTE;
 		await store.save(alice, { ...login, password: "new-password" });
 		expect(storedRows()).toMatchObject([
-			{ drafts_folder: "Drafts", created_at: START, updated_at: START + MINUTE },
+			{
+				drafts_folder: "Drafts",
+				created_at: START,
+				updated_at: START + MINUTE,
+			},
 		]);
 		await store.save(alice, { ...login, host: "mail.example.jp" });
 		expect(storedRows()).toMatchObject([

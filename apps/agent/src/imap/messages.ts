@@ -110,15 +110,13 @@ export const imapWords = dictionary({
 			`${host} points to a private or reserved address, so it cannot be used. Enter an IMAP server open to the internet.`,
 		hostLookupFailed:
 			"The IMAP server's name could not be looked up. Please wait a while and send it again.",
-		portInvalid:
-			"Enter the port as a number from 1 to 65535 (usually 993).",
+		portInvalid: "Enter the port as a number from 1 to 65535 (usually 993).",
 		usernameMissing: "Enter the user name.",
 		passwordMissing: "Enter the password.",
 		tooLong: "The input is too long.",
 		unreachable: (host, port) =>
 			`Could not connect to ${host} on port ${port} over TLS. Please check the server's name and port (IMAP over TLS is usually 993).`,
-		unauthorized:
-			"Could not sign in. Please check the user name and password.",
+		unauthorized: "Could not sign in. Please check the user name and password.",
 		unauthorizedNeedsAppPassword: (guide) =>
 			`Could not sign in. Please check the user name and password. ${guide}`,
 		noInbox:
