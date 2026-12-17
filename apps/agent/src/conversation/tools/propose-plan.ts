@@ -115,7 +115,9 @@ export const REQUEST_DESCRIPTION = [
 	"the user picked, their answers, and what the files given as material are. Drop the options the user turned",
 	"down or passed over and talk unrelated to the request, so the planner does not take them for candidates. The",
 	'planner cannot see the thread, so do not point to it ("the last one", "as above"); say what it is. Add no way',
-	"to build it the user did not ask for; the planner decides that. Leave out personal and customer details: names",
+	"to build it the user did not ask for; the planner decides that. State how the product works now only as the user",
+	"did. Name a feature as <repository_overview> does; when the posts leave unclear which feature or screen they",
+	"mean, keep the user's words and say it is unclear. Leave out personal and customer details: names",
 	"of people and companies outside the team, email addresses, phone numbers, addresses, and figures that",
 	'identify a customer; write their role instead ("a customer", "the person in charge").',
 ].join(" ");

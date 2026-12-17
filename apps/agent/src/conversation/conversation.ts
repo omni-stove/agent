@@ -93,7 +93,7 @@ import { toolErrorMessage } from "./errors";
 import type { HistoryEntry } from "./history";
 import {
 	type ChannelAccess,
-	type DesignDecisionsView,
+	type RepoDocumentView,
 	SYSTEM_PROMPT,
 	turnMessage,
 	type UserAccess,
@@ -743,6 +743,12 @@ export interface ConversationDeps {
 	 * registered user's turn in a bound channel shows the model as `<design_decisions>`. Without it nothing is read.
 	 */
 	designDecisions?: (repo: RepoName) => Promise<string | null>;
+	/**
+	 * Reads the bound repo's `README.md`, `null` when it has none, which a registered user's turn in a bound channel
+	 * shows the model as `<repository_overview>`, so that a request is written in the repo's own names for its
+	 * features. Without it nothing is read.
+	 */
+	overview?: (repo: RepoName) => Promise<string | null>;
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
@@ -905,7 +911,7 @@ export interface ConversationDeps {
  * (`unattendedPrompt`); and it may take {@link MAX_UNATTENDED_ROUNDS} rounds. It ends as soon as `stay_silent` runs.
  * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
  * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
- * is answered; and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
+ * is answered, and the start of its README ({@link ConversationDeps.overview}); and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
  * of a rejection goes to `proposal`, and a turn in a release demo card's thread shows that draft, so that a reply
  * there with what to change goes to `release_demo`.
  * Build one per turn inside the thread's Agent: the store is that Agent's SQLite, read and written synchronously.
@@ -1474,30 +1480,41 @@ export class Conversation {
 				: [];
 		const reminders = watched ? noticeDeps?.store.active() : undefined;
 
-		const [threadProposal, threadReleaseDemo, designDecisions, channelNotes] =
-			await Promise.all([
-				watched &&
-				bound.ok &&
-				deps.proposals !== undefined &&
-				!hidden.has("proposal")
-					? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
-					: null,
-				watched &&
-				bound.ok &&
-				deps.releaseDemos !== undefined &&
-				!hidden.has("release_demo")
-					? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
-					: null,
-				watched &&
-				bound.ok &&
-				registered.ok &&
-				deps.designDecisions !== undefined
-					? designDecisionsOf(deps.designDecisions, bound.repo)
-					: null,
-				deps.channelNotes !== undefined && !disabled.has("notes")
-					? channelNotesOf(deps.channelNotes, turn.channel)
-					: [],
-			]);
+		const [
+			threadProposal,
+			threadReleaseDemo,
+			designDecisions,
+			overview,
+			channelNotes,
+		] = await Promise.all([
+			watched &&
+			bound.ok &&
+			deps.proposals !== undefined &&
+			!hidden.has("proposal")
+				? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
+				: null,
+			watched &&
+			bound.ok &&
+			deps.releaseDemos !== undefined &&
+			!hidden.has("release_demo")
+				? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
+				: null,
+			watched && bound.ok && registered.ok && deps.designDecisions !== undefined
+				? repoDocumentOf(deps.designDecisions, bound.repo, {
+						name: "design decisions",
+						max: MAX_DESIGN_DECISIONS_LENGTH,
+					})
+				: null,
+			watched && bound.ok && registered.ok && deps.overview !== undefined
+				? repoDocumentOf(deps.overview, bound.repo, {
+						name: "README",
+						max: MAX_OVERVIEW_LENGTH,
+					})
+				: null,
+			deps.channelNotes !== undefined && !disabled.has("notes")
+				? channelNotesOf(deps.channelNotes, turn.channel)
+				: [],
+		]);
 
 		const context: ToolContext = {
 			env: deps.env,
@@ -1528,6 +1545,7 @@ export class Conversation {
 				proposal: threadProposal,
 				releaseDemo: threadReleaseDemo,
 				designDecisions,
+				overview,
 				channelNotes,
 				history: turn.history ?? [],
 				files: context.files,
@@ -1829,28 +1847,35 @@ async function channelNotesOf(
 }
 
 /**
- * Reads `repo`'s design decisions for the turn, cut at {@link MAX_DESIGN_DECISIONS_LENGTH} characters, as every
- * round of the turn resends them; `null` when it has none or they are blank. A failure to read them is logged and
- * read as none, as they are only background for the model.
+ * The most characters of the bound repo's README shown to the model; every one goes into each round of the turn, and
+ * the overview a request needs is at the start of a README.
  */
-async function designDecisionsOf(
+export const MAX_OVERVIEW_LENGTH = 12_000;
+
+/**
+ * Reads a file of `repo` for the turn with `read`, cut at `max` characters, as every round of the turn resends it;
+ * `null` when there is none or it is blank. A failure to read it is logged with `name` and read as none, as it is
+ * only background for the model.
+ */
+async function repoDocumentOf(
 	read: (repo: RepoName) => Promise<string | null>,
 	repo: RepoName,
-): Promise<DesignDecisionsView | null> {
+	file: { name: string; max: number },
+): Promise<RepoDocumentView | null> {
 	let text: string | null;
 	try {
 		text = await read(repo);
 	} catch (error) {
-		console.warn(`could not read the design decisions of ${repo}`, error);
+		console.warn(`could not read the ${file.name} of ${repo}`, error);
 		return null;
 	}
 	if (text === null || text.trim() === "") {
 		return null;
 	}
-	const truncated = text.length > MAX_DESIGN_DECISIONS_LENGTH;
+	const truncated = text.length > file.max;
 	return {
 		repo,
-		text: truncated ? text.slice(0, MAX_DESIGN_DECISIONS_LENGTH) : text,
+		text: truncated ? text.slice(0, file.max) : text,
 		truncated,
 	};
 }

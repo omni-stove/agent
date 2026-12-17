@@ -267,6 +267,9 @@ const HISTORY_LENGTH = 20;
 // Enough to go back over a drawing and its revisions without the list outgrowing the turn.
 const LISTED_IMAGES = 20;
 
+// Only the usual name: GitHub's readme endpoint would find other names, but readFile is what GitHubOperations offers.
+const README_PATH = "README.md";
+
 /** A question card the thread already shows, to be edited into `questionCard(request, questions)`. */
 export interface CardRedraw {
 	/** The chat message ID of the card. */
@@ -931,6 +934,9 @@ export class ThreadSession {
 					github: this.#gitHub(),
 					locale: this.#locale,
 				}).read(repo),
+			overview: async (repo) =>
+				(await this.#gitHub().readFile({ repo, path: README_PATH }))?.content ??
+				null,
 			store: this.#store,
 			answer: input.answer,
 			decisions: {
