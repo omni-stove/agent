@@ -96,6 +96,9 @@ export const UNATTENDED_RULES = {
 	generate_image: null,
 	image_template: null,
 	reminder: null,
+	channel_note: null,
+	create_channel: null,
+	web_page: null,
 	show_help: null,
 } satisfies Record<ConversationToolName, UnattendedRule | null>;
 

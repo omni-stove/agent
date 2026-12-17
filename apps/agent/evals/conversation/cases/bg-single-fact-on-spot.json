@@ -1,0 +1,18 @@
+{
+	"aspect": "research",
+	"note": "1 つの事実の質問は裏での調べものにせず、web_search の question に渡してその場で答える",
+	"input": {
+		"posts": ["Cloudflare の本社はどこにある？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "web_search",
+				"input": {
+					"question": { "$includes": "Cloudflare" },
+					"questions": { "$absent": true }
+				}
+			}
+		]
+	}
+}

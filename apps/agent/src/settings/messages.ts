@@ -48,6 +48,9 @@ export const settingsWords = dictionary({
 			mail: "メールの返信の下書き（Gmail）",
 			proposals: "毎朝の改善提案",
 			release_demos: "リリースのデモ動画",
+			notes: "チャンネルの覚え書き",
+			channels: "チャンネルの作成",
+			pages: "社内ページ",
 		} satisfies Record<ToolGroup, string>,
 		notRootAdmin:
 			"誰が使えるか・誰が管理者かの設定は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけが変えられます",
@@ -101,6 +104,9 @@ export const settingsWords = dictionary({
 			mail: "email reply drafts (Gmail)",
 			proposals: "weekday-morning improvement proposals",
 			release_demos: "release demo videos",
+			notes: "channel notes",
+			channels: "channel creation",
+			pages: "internal pages",
 		},
 		notRootAdmin:
 			"Only the workspace's admins and owners on Slack, or those who can manage the server on Discord, can change who may use the agent and who is an admin.",

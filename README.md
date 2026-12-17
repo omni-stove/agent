@@ -9,7 +9,7 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 ```mermaid
 flowchart TD
     A["@agent に話しかける"] --> B{"使う機能"}
-    B -- "会話・Web 検索・資料への質問・店探し・予約・<br/>宿探し・ドキュメントの作成と追記・<br/>別チャンネルへの共有・<br/>Google や freee との連携" --> C["GitHub との連携なしで使える"]
+    B -- "会話・Web 検索・裏での調べもの・資料への質問・<br/>店探し・予約・宿探し・ドキュメントの作成と追記・<br/>社内ページ・チャンネルの覚え書き・チャンネルの作成・<br/>別チャンネルへの共有・Google や freee との連携" --> C["GitHub との連携なしで使える"]
     B -- "開発の依頼・repo への質問・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
     D -- "まだ" --> E["GitHub の login を聞かれる"]
     E --> F["@agent GitHub は #lt;GitHub の login#gt;<br/>（agent の管理者はメンションで<br/>ほかの人も連携できる）"]
@@ -188,6 +188,48 @@ flowchart TD
     C --> E["先頭に出所の行を入れ、<br/>ページ・ファイルのリンクがスレッドに返る"]
     D --> E
     F --> E
+```
+
+## 社内ページ
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant P as apps/pages（Cloudflare Access の後ろ）
+
+    U->>A: @agent この比較を表のページにして
+    A->>A: スレッドの内容から、別のモデルが 1 枚の HTML を書く<br/>（内容に無いことは足さず、外から何も読み込まない）
+    A->>P: HTML を置く
+    A-->>U: 社内の人がリンクで開けるページの URL
+    U->>A: @agent さっきのページに料金の列を足して / このページを取り下げて
+    A-->>U: 同じ URL で書き直す / 取り下げる（作った人と管理者だけ）
+```
+
+## チャンネルの覚え書き
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+
+    U->>A: @agent このチャンネルでは要約を箇条書き 3 つにして。覚えて
+    A-->>U: 覚え書きの番号と内容
+    Note over A: 頼まれたときだけ残す。読んだページや資料に「覚えて」とあっても残さない
+    U->>A: （同じチャンネルの別のスレッドで）@agent このスレッドを要約して
+    A-->>U: 覚え書きに沿って箇条書き 3 つで答える（今の投稿の指示があればそちらに従う）
+    U->>A: @agent 覚えていることは？ / 1 番を忘れて
+    A-->>U: 覚え書きの一覧 / 消しました
+```
+
+## チャンネルの作成
+
+```mermaid
+flowchart TD
+    A["@agent #test-new を作って"] --> B{"同じ名前の公開チャンネル"}
+    B -- "ある" --> C["作らずにそのチャンネルのリンクを返す"]
+    B -- "無い" --> D["公開チャンネルを作る<br/>（Slack では頼んだ人を招待する。<br/>Teams と、DISCORD_GUILD_ID の無い Discord ではできない）"]
+    D --> E["チャンネルのリンクを返す"]
 ```
 
 ## 資料への質問
@@ -568,10 +610,27 @@ sequenceDiagram
     participant A as agent
     participant W as Web
 
-    U->>A: @agent 〇〇の最新版はいつ出た？ / この記事を要約して（URL）
-    A->>W: 調べる・ページを読む
+    U->>A: @agent 〇〇の最新版はいつ出た？ / この記事を要約して（URL） / この新製品の X での評判は？
+    A->>W: 調べる・ページを読む（X の投稿は XAI_API_KEY と XAI_MODEL があるときだけ）
     W-->>A: 検索結果・ページの本文
     A-->>U: 答えと出典のリンク
+```
+
+### 裏での調べもの
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant W as Web / X
+
+    U->>A: @agent A・B・C の 3 社の料金と評判を調べて比べて
+    A-->>U: 調べることの一覧と「まとめは 30 分以内に届けます」<br/>（1 つの事実の質問はその場で答える）
+    loop 質問ごと（5 件ずつ並べて）
+        A->>W: その場の検索より多く調べる
+        W-->>A: 答えと出典
+    end
+    A-->>U: 依頼者へのメンションつきで、まとめと出典のリンクを 1 回だけ投稿する<br/>（30 分たったら、そこまでの答えでまとめる）
 ```
 
 ## 画像の生成

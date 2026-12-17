@@ -79,6 +79,8 @@ export const helpWords = dictionary<HelpWords>({
 				"スレッドの内容から Notion のページを作る・既存のページの末尾に追記する。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この結論を（Notion のページのリンク）に追記して」）",
 			google_doc:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この内容を（Google ドキュメントのリンク）に追記して」）",
+			web_page:
+				"スレッドの内容から 1 枚の Web ページを作り、社内の人がリンクで開ける URL に置く。書き直し・一覧・取り下げも（「この比較を表のページにして」「さっきのページに料金の列を足して」「このページを取り下げて」）",
 			create_freee_expense: "レシートの画像から freee の経費申請の下書きを作る",
 			booking:
 				"飲食店の空き枠を調べ、予約ページを埋めて承認カードを出す（確定はカードの「予約する」で）。探した店なら TableCheck の予約ページを agent が探す（「2 つ目の店を金曜19時に2人で予約して」）",
@@ -103,6 +105,10 @@ export const helpWords = dictionary<HelpWords>({
 				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「*.example.pages.dev のプレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
+			channel_note:
+				"このチャンネルでの好みや決まりを覚え書きに残し、このチャンネルのどのスレッドでも守る。頼まれたときだけ残す（「このチャンネルでは要約を箇条書き 3 つにして。覚えて」「覚えていることは？」「1 番を忘れて」）",
+			create_channel:
+				"公開チャンネルを作る。Slack では頼んだ人を招待する（「#test-new を作って」）",
 			read_slack_thread:
 				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
 			read_this_thread:
@@ -133,6 +139,14 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: "Google Meet の会議の文字起こしを読んで、要約・決まったこと・担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）",
 					needs: "read_meeting_transcripts",
+				},
+				{
+					text: "X（Twitter）の投稿を調べて、投稿のリンクを添えて答える（「この新製品の X での評判は？」）",
+					needs: "search_x",
+				},
+				{
+					text: "いくつもの調べものや時間のかかる調査を裏で進め、終わったらまとめを 1 回このスレッドに届ける（「A・B・C の 3 社の料金と評判を調べて比べて」）",
+					needs: "background_research",
 				},
 			],
 			settings: [
@@ -195,6 +209,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Create a Notion page from the thread, or add to the end of an existing page, with a line saying the agent created or added it and a link to the thread ("Add this conclusion to (a Notion page link)")',
 			google_doc:
 				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread ("Add this to (a Google Docs link)")',
+			web_page:
+				'Make a single web page from the thread at a link anyone in the company can open; rewrite, list and withdraw such pages too ("Make this comparison a page with a table", "Add a price column to that page", "Take this page down")',
 			create_freee_expense:
 				"Draft a freee expense application from a photo of a receipt",
 			booking:
@@ -220,6 +236,10 @@ export const helpWords = dictionary<HelpWords>({
 				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews on *.example.pages.dev at /login with #email and #password"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
 			connect_freee: 'Link your freee account ("Link my freee account")',
+			channel_note:
+				'Keep notes of this channel\'s preferences and rules, followed in every thread of the channel; kept only when you ask ("In this channel, summarize in three bullets. Remember that", "What do you remember?", "Forget number 1")',
+			create_channel:
+				'Create a public channel; on Slack, you are invited to it ("Create #test-new")',
 			read_slack_thread:
 				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
 			read_this_thread:
@@ -250,6 +270,14 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: 'Read the transcript of a Google Meet meeting and write its minutes: a summary, what was decided and the to-dos with who does them; needs your Google account linked and the transcript turned on in the meeting ("Write the minutes of the weekly meeting we just had")',
 					needs: "read_meeting_transcripts",
+				},
+				{
+					text: 'Search posts on X (Twitter), and answer with links to them ("How is this new product received on X?")',
+					needs: "search_x",
+				},
+				{
+					text: 'Look into several questions or a long piece of research in the background, and post one summary to this thread when done ("Compare the prices and reputation of companies A, B and C")',
+					needs: "background_research",
 				},
 			],
 			settings: [

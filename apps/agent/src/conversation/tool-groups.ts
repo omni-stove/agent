@@ -9,6 +9,10 @@ import type { ConversationToolName } from "./conversation";
  * and `resume_request` in its schema (no `send` to another channel either), as stopping the agent's own reminders
  * about a request is part of the requests, not of the integration the group turns off.
  *
+ * Turning `notes` off also keeps the channel's notes from being shown to the model, so a channel that stops them
+ * is answered as if it had none. Turning `web` off takes the search of posts on X and the background research away
+ * with `web_search`.
+ *
  * @feature set_disabled_tools
  */
 export const TOOL_GROUPS = {
@@ -34,6 +38,9 @@ export const TOOL_GROUPS = {
 	proposals: ["proposal"],
 	// Turning it off in every channel bound to a repo also keeps the cards of its release demos from being posted.
 	release_demos: ["release_demo"],
+	notes: ["channel_note"],
+	channels: ["create_channel"],
+	pages: ["web_page"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */
