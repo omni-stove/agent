@@ -271,9 +271,10 @@ export function externalLoadIn(html: string): string | null {
 				);
 			}
 		}
-		const style = values.get("style");
-		if (style !== undefined) {
-			styles.push(style);
+		for (const [key, value] of values) {
+			if (!key.startsWith("on")) {
+				styles.push(value);
+			}
 		}
 		if (
 			element === "meta" &&
