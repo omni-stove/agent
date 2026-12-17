@@ -472,12 +472,24 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 					key === "confidential-decided",
 			)
 		) {
+			await this.#tellSupersededElsewhere(
+				job,
+				earlier.filter((other) => other.status === "superseded"),
+				[],
+				true,
+			);
 			await this.#confidential(run, triage);
 			return;
 		}
 		run.public = true;
 		// One asked for by hand is answered even when the triage finds no reply needed: whoever asked judged it does.
 		if (!triage.needsReply && job.watchId !== null) {
+			await this.#tellSupersededElsewhere(
+				job,
+				earlier.filter((other) => other.status === "superseded"),
+				[],
+				true,
+			);
 			await this.#move(run, "not_needed");
 			return;
 		}
@@ -566,14 +578,16 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		job: MailJob,
 		superseded: readonly MailJob[],
 		earlier: readonly MailJob[],
+		endsWithoutThread = false,
 	): Promise<void> {
-		const continuing =
-			job.threadId ??
+		const continuing = endsWithoutThread
+			? null
+			: (job.threadId ??
 			earlier.findLast(
 				(other) =>
 					other.threadId !== null && sameChannel(other.channel, job.channel),
 			)?.threadId ??
-			null;
+			null);
 		for (const other of superseded) {
 			const threadId = other.threadId;
 			if (threadId === null || threadId === continuing) {
