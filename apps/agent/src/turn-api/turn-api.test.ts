@@ -4,6 +4,7 @@ import { fakeD1 } from "../d1.test-helper";
 import type { ChatUser, Env, UnattendedRunInput } from "../types";
 import { defuseMentions } from "./mentions";
 import {
+	type ApiTurnJob,
 	MAX_PROMPT_LENGTH,
 	TURNS_API_PATH,
 	TURNS_PER_WINDOW,
@@ -25,6 +26,7 @@ async function setup(
 	options: {
 		answer?: (input: UnattendedRunInput) => Promise<string | null>;
 		postToChannel?: () => Promise<string>;
+		defer?: (job: ApiTurnJob) => Promise<void>;
 	} = {},
 ) {
 	const { db, sqlite } = fakeD1();
@@ -47,7 +49,7 @@ async function setup(
 	const channelPosts: { channelId: string; markdown: string }[] = [];
 	const threadPosts: { threadId: string; markdown: string }[] = [];
 	const runs: UnattendedRunInput[] = [];
-	const state = { admin: true, member: true, public: true };
+	const state = { admin: true, member: true, public: true, api: true };
 	let posted = 0;
 	const deps: TurnApiDeps = {
 		tokens,
@@ -74,7 +76,9 @@ async function setup(
 			isAdmin: async (user) => state.admin && user.userId === alice.userId,
 			mayUse: async () => state.member,
 			isPublic: async () => state.public,
+			allowsApi: async () => state.api,
 		},
+		...(options.defer === undefined ? {} : { defer: options.defer }),
 	};
 	const app = turnApi(() => deps);
 	const pending: Promise<unknown>[] = [];
@@ -245,6 +249,7 @@ describe("POST /api/turns", () => {
 		["発行した人が管理者でなくなった", "admin", "no longer an admin"],
 		["発行した人が agent を使えなくなった", "member", "may no longer use"],
 		["チャンネルが公開でなくなった", "public", "no longer a public channel"],
+		["チャンネルで API を止めた", "api", "turned off"],
 	] as const)("%sトークンは 403 で断る", async (_, flag, error) => {
 		const t = await setup();
 		t.state[flag] = false;
@@ -257,6 +262,48 @@ describe("POST /api/turns", () => {
 		expect(t.runs).toEqual([]);
 		expect(t.channelPosts).toEqual([]);
 		expect(t.turnRows()).toEqual([]);
+	});
+
+	it("defer があれば、実行をそれに渡してこの要求の中では実行しない", async () => {
+		const jobs: ApiTurnJob[] = [];
+		const t = await setup({
+			defer: async (job) => {
+				jobs.push(job);
+			},
+		});
+		const response = await t.send();
+		expect(response.status).toBe(202);
+		expect(jobs).toEqual([
+			{
+				id: expect.any(Number),
+				token: t.token,
+				threadId: "slack:C0DEV:1700000100.000001",
+				prompt: PROMPT,
+			},
+		]);
+		expect(t.runs).toEqual([]);
+		expect(t.threadPosts).toEqual([]);
+		expect(t.turnRows()).toEqual([
+			expect.objectContaining({ status: "running" }),
+		]);
+	});
+
+	it("defer が失敗したら、この要求の中で実行して答えを返信する", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const t = await setup({
+			defer: async () => {
+				throw new Error("the schedule could not be written");
+			},
+		});
+		const response = await t.send();
+		expect(response.status).toBe(202);
+		expect(t.runs).toHaveLength(1);
+		expect(t.threadPosts).toEqual([
+			{
+				threadId: "slack:C0DEV:1700000100.000001",
+				markdown: "障害は 2 件でした",
+			},
+		]);
 	});
 
 	it(`トークンごとに 1 時間 ${TURNS_PER_WINDOW} 件を超えたら 429 を返し、1 時間たてばまた受け付ける`, async () => {

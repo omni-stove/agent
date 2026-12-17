@@ -96,6 +96,7 @@ export const HELP_ENTRIES = {
 	connect_freee: { section: "settings" },
 	channel_note: { section: "settings" },
 	create_channel: { section: "settings" },
+	api_token: { section: "settings" },
 	read_slack_thread: { section: "documents" },
 	read_this_thread: { section: "documents" },
 	search_messages: { section: "documents" },
@@ -127,6 +128,7 @@ export type HelpAbility =
 	| "read_meeting_transcripts"
 	| "search_x"
 	| "background_research"
+	| "run_prompts"
 	| "pause_request_reminders"
 	| "appoint_admins"
 	| "set_access_rules";

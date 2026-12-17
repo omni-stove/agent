@@ -1,6 +1,8 @@
 import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
+import type { PublicChannelCheck } from "../api-tokens/checks";
+import type { ApiTokenStore } from "../api-tokens/store";
 import { bookingUpdatePosts } from "../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
@@ -68,6 +70,8 @@ import type {
 	ToolBlocksOutput,
 	ToolContext,
 	ToolResultBlock,
+	UnattendedRun,
+	UnattendedRunInput,
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
@@ -97,6 +101,7 @@ import {
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { accessTool } from "./tools/access";
+import { apiTokenTool } from "./tools/api-token";
 import { askRepoTool } from "./tools/ask-repo";
 import { bookingTool } from "./tools/booking";
 import {
@@ -156,10 +161,15 @@ import {
 	type HelpChannel,
 	showHelpTool,
 } from "./tools/show-help";
+import { STAY_SILENT_TOOL } from "./tools/stay-silent";
 import { taskTool } from "./tools/tasks";
-import { unavailableTool } from "./tools/unavailable-tool";
+import {
+	UNAVAILABLE_TOOL_DESCRIPTION,
+	unavailableTool,
+} from "./tools/unavailable-tool";
 import { type WebPageToolDeps, webPageTool } from "./tools/web-page";
 import { webSearchTool } from "./tools/web-search";
+import { unattendedPrompt, unattendedTools } from "./unattended";
 
 /**
  * The one Messages API call the conversation makes. `anthropicMessages` gives the real one; tests pass a fake
@@ -215,6 +225,7 @@ export type ConversationToolName =
 	| "channel_note"
 	| "create_channel"
 	| "web_page"
+	| "api_token"
 	| "show_help";
 
 /**
@@ -225,6 +236,17 @@ export interface ConversationNotices {
 	store: NoticeStore;
 	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
 	cancelNotice: (scheduleId: string) => Promise<boolean>;
+	/**
+	 * Runs the thread's prompts when they are due (`ThreadSession.runUnattended`), as `handleNotice` is given it. Only
+	 * while it is given does `reminder`'s `set` take `prompt`; the conversation never calls it.
+	 */
+	unattendedRun?: UnattendedRun;
+}
+
+/** What `api_token` reaches: the deployment's API tokens and the check that a channel is public. */
+export interface ConversationApiTokens {
+	tokens: ApiTokenStore;
+	isPublic: PublicChannelCheck;
 }
 
 /** The tools offered only when {@link ConversationDeps.tasks} is given. */
@@ -433,6 +455,9 @@ function threadReaderFor(
 // Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
 // the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
+// A run no one watches cannot ask back, so it searches, reads the pages found and searches again on its own where a
+// watched turn would stop to ask.
+const MAX_UNATTENDED_ROUNDS = 8;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
 // What a turn asks for once, after a tool call was cut off at MAX_TOKENS. Not the first limit, as every round's
@@ -473,6 +498,13 @@ export interface ConversationTurn {
 	 * `search_messages` needs on Slack. Absent elsewhere and when the user has not mentioned the agent in the thread.
 	 */
 	slackActionToken?: string;
+	/**
+	 * Set for a run no one watches (a `prompt` reminder's or an API request's), whose only post is the prompt: the
+	 * tools are narrowed to those that read (`unattendedTools`, with `stay_silent`), the thread's requests, questions,
+	 * decisions, bookings and reminders are not shown, and the model is told no one will answer (`unattendedPrompt`).
+	 * Read what to post from the reply with `unattendedResult`.
+	 */
+	unattended?: Pick<UnattendedRunInput, "trigger" | "previousResult">;
 }
 
 /** A tool the model called during a turn, for logs and tests. */
@@ -660,6 +692,11 @@ export interface ConversationDeps {
 	 */
 	research?: ResearchStarter;
 	/**
+	 * What `api_token` issues, lists and revokes. Without it, or with the `api` group turned off, the tool is not
+	 * offered.
+	 */
+	apiTokens?: ConversationApiTokens;
+	/**
 	 * D1's `proposals`: what `proposal` answers and lists, and where the turn finds whether its thread is a proposal
 	 * card's (shown to the model as `proposal`). Without it the tool is not offered and no thread is a proposal's.
 	 */
@@ -786,7 +823,8 @@ export interface ConversationDeps {
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, find an email in the user's Gmail and save a reply to it as a draft, keep, list, change or forget the
  * channel's notes, create a public channel, publish, rewrite, list or withdraw an in-house web page, search posts on
- * X, take several questions to research in the background, or post what it can do.
+ * X, take several questions to research in the background, issue, list or revoke the channel's API tokens, or post
+ * what it can do; and runs a prompt no one watches, only reading.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools; each of the rest that is not
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
@@ -826,7 +864,14 @@ export interface ConversationDeps {
  * {@link ConversationDeps.createChannel} is given, on Slack and on Discord with `DISCORD_GUILD_ID`; `web_page` when
  * {@link ConversationDeps.pages} is given; `web_search` searches X with {@link ConversationDeps.xSearch} and takes
  * research to the background with {@link ConversationDeps.research}, both going with it when the `web` group is
- * turned off. The tokens of the page-writing model and of the X search count in the turn's usage.
+ * turned off. The tokens of the page-writing model and of the X search count in the turn's usage. `api_token` is
+ * offered to every user when {@link ConversationDeps.apiTokens} is given and the `api` group is not turned off, and
+ * refuses those who are not admins.
+ * A turn with `unattended` set is a run no one watches (a prompt reminder's or an API request's): of the tools built
+ * as above, it is offered only those `UNATTENDED_RULES` lets its trigger use, cut down to their reading operations,
+ * and `stay_silent`; it is not shown the thread's request, questions, decisions, bookings, reminders, proposal, demo
+ * or design decisions (the channel's notes are shown); it is told no one will answer and what its previous run found
+ * (`unattendedPrompt`); and it may take {@link MAX_UNATTENDED_ROUNDS} rounds. It ends as soon as `stay_silent` runs.
  * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
  * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
  * is answered; and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
@@ -864,6 +909,7 @@ export class Conversation {
 			};
 		}
 		const deps = this.#deps;
+		const { unattended } = turn;
 		const locale = deps.locale();
 		const words = conversationWords(locale);
 		const registered = await checkRegistered(deps.users, turn.user, locale);
@@ -910,6 +956,7 @@ export class Conversation {
 				? (["create_channel"] as const)
 				: []),
 			...(deps.pages === undefined ? (["web_page"] as const) : []),
+			...(deps.apiTokens === undefined ? (["api_token"] as const) : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 		]);
@@ -1209,6 +1256,17 @@ export class Conversation {
 		if (deps.createChannel !== undefined) {
 			offer(createChannelTool({ create: deps.createChannel }));
 		}
+		if (deps.apiTokens !== undefined) {
+			offer(
+				apiTokenTool({
+					tokens: deps.apiTokens.tokens,
+					isPublic: deps.apiTokens.isPublic,
+					admins,
+					channel: turn.channel,
+					...(turn.origin === undefined ? {} : { origin: turn.origin }),
+				}),
+			);
+		}
 		if (deps.pages !== undefined) {
 			offer(
 				webPageTool({
@@ -1289,6 +1347,9 @@ export class Conversation {
 			...(!unusable.has("web_search") && deps.research !== undefined
 				? (["background_research"] as const)
 				: []),
+			...(noticeDeps?.unattendedRun !== undefined
+				? (["run_prompts"] as const)
+				: []),
 		]);
 		offer(
 			showHelpTool(
@@ -1319,32 +1380,46 @@ export class Conversation {
 				registry.register(unavailableTool(name, reason));
 			}
 		}
+		const offered =
+			unattended === undefined
+				? registry
+				: unattendedRegistry(registry, unattended.trigger);
+		// A run no one watches acts on none of the thread's requests and bookings, and a card it redrew would wait for
+		// a press no one is there to make.
+		const watched = unattended === undefined;
 		// Matched before they are listed, so that the model is not shown a booking errand finished long ago as still
 		// being confirmed.
 		const reconciled: (BookingRecord & { restored?: true })[] =
-			bookingDeps !== undefined
+			watched && bookingDeps !== undefined
 				? await new BookingDesk({
 						...bookingDeps,
 						locale: () => locale,
 					}).reconcileAll()
 				: [];
 		const bookings: BookingRecord[] =
-			bookingDeps !== undefined
+			watched && bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
-		const reminders = noticeDeps?.store.active();
+		const reminders = watched ? noticeDeps?.store.active() : undefined;
 
 		const [threadProposal, threadReleaseDemo, designDecisions, channelNotes] =
 			await Promise.all([
-				bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
+				watched &&
+				bound.ok &&
+				deps.proposals !== undefined &&
+				!hidden.has("proposal")
 					? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
 					: null,
+				watched &&
 				bound.ok &&
 				deps.releaseDemos !== undefined &&
 				!hidden.has("release_demo")
 					? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
 					: null,
-				bound.ok && registered.ok && deps.designDecisions !== undefined
+				watched &&
+				bound.ok &&
+				registered.ok &&
+				deps.designDecisions !== undefined
 					? designDecisionsOf(deps.designDecisions, bound.repo)
 					: null,
 				deps.channelNotes !== undefined && !disabled.has("notes")
@@ -1360,7 +1435,7 @@ export class Conversation {
 			files: turn.files ?? [],
 			locale,
 		};
-		const tools = registry.definitions();
+		const tools = offered.definitions();
 		const attachments =
 			context.files.length > 0
 				? await readAttachments(deps.files, context.files, locale)
@@ -1373,9 +1448,9 @@ export class Conversation {
 				author: turn.user,
 				user,
 				channel,
-				request,
-				questions,
-				decisions,
+				request: watched ? request : null,
+				questions: watched ? questions : [],
+				decisions: watched ? decisions : [],
 				bookings,
 				reminders,
 				proposal: threadProposal,
@@ -1422,23 +1497,29 @@ export class Conversation {
 			toolCalls,
 			usage: [...usage.values()],
 		});
-		let model = registry.defaultModel;
+		const system: Anthropic.Messages.TextBlockParam[] = [
+			{
+				type: "text",
+				text: SYSTEM_PROMPT,
+				cache_control: { type: "ephemeral" },
+			},
+			...(unattended === undefined
+				? []
+				: [{ type: "text" as const, text: unattendedPrompt(unattended) }]),
+		];
+		let model = offered.defaultModel;
 		let maxTokens = MAX_TOKENS;
-		for (let round = 0; round < MAX_ROUNDS; round++) {
+		const maxRounds = watched ? MAX_ROUNDS : MAX_UNATTENDED_ROUNDS;
+		for (let round = 0; round < maxRounds; round++) {
 			let response: Anthropic.Messages.Message;
 			try {
 				response = await deps.messages.create({
 					model,
 					max_tokens: maxTokens,
 					// The tools and the system prompt are the same for every turn in the same thread state, and
-					// each round of a turn resends the whole turn so far, so both are cached.
-					system: [
-						{
-							type: "text",
-							text: SYSTEM_PROMPT,
-							cache_control: { type: "ephemeral" },
-						},
-					],
+					// each round of a turn resends the whole turn so far, so both are cached. What a run no one watches
+					// is told differs with each prompt's previous result, so it follows the cached part.
+					system,
 					cache_control: { type: "ephemeral" },
 					messages,
 					...(tools.length > 0 ? { tools } : {}),
@@ -1526,11 +1607,11 @@ export class Conversation {
 				const earlier = earlierCalls.get(key);
 				if (
 					earlier !== undefined &&
-					!readsOnly(registry.get(use.name), use.input)
+					!readsOnly(offered.get(use.name), use.input)
 				) {
 					return { use, earlier };
 				}
-				const ran = callTool(registry, use, context, words);
+				const ran = callTool(offered, use, context, words);
 				earlierCalls.set(
 					key,
 					ran.then((result) => result.call),
@@ -1586,7 +1667,7 @@ export class Conversation {
 						call.output as ToolBlocksOutput;
 					call.output = rest;
 				}
-				const pageSources = registry.get(use.name)?.pageSources;
+				const pageSources = offered.get(use.name)?.pageSources;
 				if (call.error === null && pageSources !== undefined) {
 					for (const text of pageSources(call.output)) {
 						sources.add(text);
@@ -1594,11 +1675,20 @@ export class Conversation {
 				}
 				results.push(result);
 			}
+			// Nothing written after it is posted, so another round would only be paid for.
+			if (
+				!watched &&
+				toolCalls.some(
+					(call) => call.name === STAY_SILENT_TOOL && call.error === null,
+				)
+			) {
+				return done(null);
+			}
 			messages.push({ role: "user", content: results });
-			model = registry.modelAfter(
+			model = offered.modelAfter(
 				uses
 					.map((use) => use.name)
-					.filter((name) => registry.get(name) !== undefined),
+					.filter((name) => offered.get(name) !== undefined),
 			);
 		}
 		return done(replyAfterTools(words.tooManyRounds, toolCalls, words));
@@ -1691,6 +1781,25 @@ async function designDecisionsOf(
 		text: truncated ? text.slice(0, MAX_DESIGN_DECISIONS_LENGTH) : text,
 		truncated,
 	};
+}
+
+/**
+ * Returns a registry of what `registry` holds narrowed for a run no one watches started by `trigger`
+ * (`unattendedTools`, which adds `stay_silent`), on the same default model. The stand-ins of held-back tools are left
+ * out: the reason they return is for a person to act on, and no one is there.
+ */
+function unattendedRegistry(
+	registry: ToolRegistry,
+	trigger: UnattendedRunInput["trigger"],
+): ToolRegistry {
+	const narrowed = new ToolRegistry(registry.defaultModel);
+	const usable = registry
+		.tools()
+		.filter((tool) => tool.description !== UNAVAILABLE_TOOL_DESCRIPTION);
+	for (const tool of unattendedTools(usable, trigger)) {
+		narrowed.register(tool);
+	}
+	return narrowed;
 }
 
 /**

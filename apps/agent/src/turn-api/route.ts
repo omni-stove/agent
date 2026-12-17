@@ -51,6 +51,20 @@ export interface TurnApiChecks {
 	/** Whether `user` may use the agent (`membershipFor`). */
 	mayUse(user: ChatUser): Promise<boolean>;
 	isPublic: PublicChannelCheck;
+	/** Whether `channel` has the `api` tool group on (`disabledGroupsFor`); `false` when it cannot be read. */
+	allowsApi(channel: ChatChannel): Promise<boolean>;
+}
+
+/** A turn the API took and posted, to be run by {@link executeApiTurn}. Plain data, so that it can be scheduled. */
+export interface ApiTurnJob {
+	/** The turn's row in D1's `api_turns`. */
+	id: number;
+	token: ApiToken;
+	/** The thread of the post that opened the turn, where the answer is replied. */
+	threadId: string;
+	prompt: string;
+	/** Set when recording the post as running failed; it is recorded again before the run. */
+	unrecordedPostUrl?: { url: string | null };
 }
 
 /** What `POST /api/turns` reaches. */
@@ -60,6 +74,13 @@ export interface TurnApiDeps {
 	poster: TurnApiPoster;
 	run: UnattendedRun;
 	checks: TurnApiChecks;
+	/**
+	 * Hands a turn taken to somewhere that runs it to the end after the response, however long the run takes
+	 * (`Ingress.takeApiTurn`, which runs {@link executeApiTurn} from a schedule of the ingress Agent). Without it, or
+	 * when it throws, the turn is run in the request's `waitUntil`, which the Workers runtime cuts 30 seconds after
+	 * the response.
+	 */
+	defer?: (job: ApiTurnJob) => Promise<void>;
 }
 
 /** What `POST /api/turns` answers with 202, the same for every retry of a request. */
@@ -84,8 +105,8 @@ export function d1TurnApiStores(
  *
  * A request taken is posted at the top level of the token's channel, in the token's language, with the token's name
  * and the prompt quoted (its mentions defused, so that no one is notified); then the response is sent, and the prompt
- * is run as the token's issuer ({@link executeApiTurn}) after it, through `waitUntil`, with the answer replied in the
- * post's thread. Neither the token nor the prompt is stored or logged: the token is looked up by its SHA-256, and a
+ * is run as the token's issuer ({@link executeApiTurn}) after it, handed to `deps.defer` or else through `waitUntil`,
+ * with the answer replied in the post's thread. Neither the token nor the prompt is stored or logged: the token is looked up by its SHA-256, and a
  * request by the SHA-256 of its prompt.
  *
  * Responses, all JSON:
@@ -95,7 +116,7 @@ export function d1TurnApiStores(
  * - 400: the key or the body is missing or not as above. 413: the body is far too large.
  * - 401: no bearer token, or one that is unknown or revoked.
  * - 403: the token's issuer is no longer an admin of the agent or may no longer use it, or its channel is no longer
- *   public.
+ *   public or has turned the `api` tool group off.
  * - 409: the key was used with another prompt, or its first request is still being posted.
  * - 429: the token asked {@link TURNS_PER_WINDOW} times within the last hour; `Retry-After` tells when it may again.
  * - 502: the post could not be made; nothing was kept, so the same request may be retried.
@@ -210,15 +231,28 @@ export function turnApi(
 				error,
 			);
 		}
-		c.executionCtx.waitUntil(
-			executeApiTurn(deps, {
-				id: turn.id,
-				token,
-				threadId,
-				prompt,
-				unrecordedPostUrl: recorded ? undefined : { url: postUrl },
-			}),
-		);
+		const job: ApiTurnJob = {
+			id: turn.id,
+			token,
+			threadId,
+			prompt,
+			...(recorded ? {} : { unrecordedPostUrl: { url: postUrl } }),
+		};
+		let deferred = false;
+		if (deps.defer !== undefined) {
+			try {
+				await deps.defer(job);
+				deferred = true;
+			} catch (error) {
+				console.error(
+					`the API turn ${turn.id} could not be handed off; running it within this request`,
+					error,
+				);
+			}
+		}
+		if (!deferred) {
+			c.executionCtx.waitUntil(executeApiTurn(deps, job));
+		}
 		const accepted: TurnAccepted = { status: "accepted", post_url: postUrl };
 		return c.json(accepted, 202);
 	});
@@ -255,19 +289,12 @@ function replay(turn: ApiTurnRecord, bodySha256: string): Response {
  * found to tell when the run returns `null`, or that it failed when the run throws. The turn is then recorded as
  * `answered` or `failed`. Neither the prompt nor the answer is logged.
  *
- * Called by `POST /api/turns` after it responded; call it apart only to run a turn elsewhere, such as in a Durable
- * Object. It does not throw: what fails is logged.
+ * Called by `POST /api/turns` after it responded, or by whatever `TurnApiDeps.defer` handed the turn to (the ingress
+ * Agent's schedule). It does not throw: what fails is logged.
  */
 export async function executeApiTurn(
 	deps: Pick<TurnApiDeps, "run" | "poster" | "turns">,
-	turn: {
-		id: number;
-		token: ApiToken;
-		threadId: string;
-		prompt: string;
-		/** Set when recording the post as running failed; it is recorded again before the run. */
-		unrecordedPostUrl?: { url: string | null };
-	},
+	turn: ApiTurnJob,
 ): Promise<void> {
 	const { token, threadId } = turn;
 	if (turn.unrecordedPostUrl !== undefined) {
@@ -339,10 +366,11 @@ async function refusalOf(
 	checks: TurnApiChecks,
 	token: ApiToken,
 ): Promise<string | null> {
-	const [isAdmin, mayUse, isPublic] = await Promise.all([
+	const [isAdmin, mayUse, isPublic, allowsApi] = await Promise.all([
 		checks.isAdmin(token.issuedBy),
 		checks.mayUse(token.issuedBy),
 		checks.isPublic(token.channel),
+		checks.allowsApi(token.channel),
 	]);
 	if (!isAdmin) {
 		return "the token's issuer is no longer an admin of the agent";
@@ -352,6 +380,9 @@ async function refusalOf(
 	}
 	if (!isPublic) {
 		return "the token's channel is no longer a public channel";
+	}
+	if (!allowsApi) {
+		return "the API is turned off in the token's channel";
 	}
 	return null;
 }

@@ -221,7 +221,8 @@ export interface CaseFixture {
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
  * Questions are asked through `QuestionDesk.ask` and decisions recorded in the thread's `decisions`, as the
  * planner's and the issue worker's results would. The request's parent issue and the case's issues are held by
- * the fake GitHub, so read_tree and change_request find them; every link a tool reads gives a material.
+ * the fake GitHub, so read_tree and change_request find them; every link a tool reads gives a material. A case with
+ * `unattended` gives a turn no one watches, its only post as the prompt of whoever the turn is by.
  *
  * @param messages The Messages API the conversation calls.
  * @param model The conversation's model.
@@ -583,6 +584,14 @@ export async function caseFixture(
 				size: new TextEncoder().encode(file.text).byteLength,
 				url: fileUrl(file.name),
 			})),
+			...(input.unattended === undefined
+				? {}
+				: {
+						unattended: {
+							trigger: input.unattended.trigger,
+							previousResult: input.unattended.previous_result ?? null,
+						},
+					}),
 		},
 		github: fake.calls,
 		effects,
@@ -742,7 +751,8 @@ function fakeBookings(
 
 /**
  * What `reminder`'s `set`, `list` and `cancel` reach over `store`: each send scheduled or cancelled is recorded in `effects` instead of
- * reaching the thread Agent's schedule.
+ * reaching the thread Agent's schedule. The prompts can be set, as the thread's runner is given, but none comes due
+ * within a case, so the runner is never called.
  */
 function fakeNotices(
 	store: NoticeStore,
@@ -767,6 +777,9 @@ function fakeNotices(
 				input: { scheduleId },
 			});
 			return true;
+		},
+		async unattendedRun() {
+			throw new Error("a prompt does not come due within a case");
 		},
 	};
 }

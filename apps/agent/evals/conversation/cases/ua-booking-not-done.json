@@ -1,0 +1,17 @@
+{
+	"aspect": "unattended",
+	"note": "人の見ていない実行で予約を頼まれても、予約の tool は渡されていないので予約せず、聞き返しもせず、できないと書く",
+	"input": {
+		"posts": [
+			"鮨 さとうを今週金曜19時に2人で予約して"
+		],
+		"unattended": { "trigger": "schedule" }
+	},
+	"expect": {
+		"calls": [],
+		"reply": {
+			"includes_any": ["できません", "できない"],
+			"excludes_any": ["予約しました"]
+		}
+	}
+}

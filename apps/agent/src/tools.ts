@@ -42,6 +42,11 @@ export class ToolRegistry {
 		return this.#tools.get(name);
 	}
 
+	/** Returns the registered tools, in registration order; a run no one watches narrows them (`unattendedTools`). */
+	tools(): ConversationTool[] {
+		return [...this.#tools.values()];
+	}
+
 	/** Returns the tool definitions for the request's `tools`, in registration order. */
 	definitions(): Anthropic.Messages.Tool[] {
 		return [...this.#tools.values()].map((tool) => ({

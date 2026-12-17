@@ -222,6 +222,38 @@ sequenceDiagram
     A-->>U: 覚え書きの一覧 / 消しました
 ```
 
+## 外のプログラムから頼む（API）
+
+管理者が「@agent API のトークンを作って」と頼むと、そのチャンネル用のトークンを頼んだ人にだけ見せる。外のプログラムはそのトークンで `POST /api/turns` を呼ぶ。
+
+```sh
+curl -X POST https://<agent の Worker>/api/turns \
+  -H "Authorization: Bearer agt_…" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "今日の障害の件数を調べて"}'
+```
+
+```mermaid
+sequenceDiagram
+    actor M as 管理者
+    participant A as agent
+    participant C as チャンネル
+    participant X as 外のプログラム
+
+    M->>A: @agent API のトークンを作って（公開チャンネルで。管理者だけ）
+    A-->>M: トークンと使い方（本人にだけ見える。agent はトークンを残さない）
+    X->>A: POST /api/turns（Bearer トークン・Idempotency-Key・prompt）
+    A->>C: トークンの名前と依頼を投稿する（メンションは通知しない形にする）
+    A-->>X: 202 と投稿のリンク（同じ Idempotency-Key ならもう 1 度呼んでも増えない）
+    A->>A: 発行した人として調べる（Web とページを読むだけ。<br/>発行した人の予定・ToDo・メール・スレッドは読まない）
+    A->>C: 投稿のスレッドに答えを返信する
+    M->>A: @agent API トークンの一覧 / 監視 bot のトークンを取り消して
+    A-->>M: 一覧 / 取り消しました（取り消したトークンは 401 になる）
+```
+
+トークンは、取り消したとき、発行した人が管理者でなくなったか agent を使えなくなったとき、チャンネルが公開でなくなったか `api` のツールを止めたときに使えなくなる。1 つのトークンで頼めるのは 1 時間に 30 回まで。
+
 ## チャンネルの作成
 
 ```mermaid
@@ -526,6 +558,25 @@ sequenceDiagram
     A-->>U: 番号・内容・次の日時
     U->>A: @agent 3番を取り消して
     A-->>U: 取り消しました
+```
+
+### 決まった時刻の調べもの
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+
+    U->>A: @agent 3 分後に、東京の今日の天気を調べて雨なら知らせて /<br/>毎時0分に〇〇の最新版を調べて、前と変わっていたら知らせて
+    A-->>U: リマインダーの番号と、次に調べる日時
+    Note over A: 時刻になる。頼んだ人が今も agent を使えるかと、<br/>チャンネルで止められているツールを確かめ直す
+    A->>A: 頼んだ人として調べる（Web・ページ・頼んだ人の予定や ToDo やメールを読むだけ。<br/>予約・予定の変更・開発の依頼などはしない）。前の回の結果と比べる
+    alt 条件に合う・前と変わった
+        A-->>U: 調べた結果を知らせる
+    else 条件に合わない・変わっていない
+        Note over A: 何も投稿しない
+    end
+    Note over A: チャンネルでリマインダーを止めると、調べものも止まる
 ```
 
 ### 別のチャンネルに届ける

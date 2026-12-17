@@ -531,6 +531,10 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
+			postToChannel: (channel, markdown) =>
+				ingress.postToChannel(channel, { markdown }),
+			runUnattended: async () => null,
+			takeApiTurn: async () => {},
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
@@ -2672,6 +2676,10 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
+			postToChannel: (channel, markdown) =>
+				ingress.postToChannel(channel, { markdown }),
+			runUnattended: async () => null,
+			takeApiTurn: async () => {},
 			watchRuns: async () => {},
 			status: async () => agentStatus("default", env),
 		}),

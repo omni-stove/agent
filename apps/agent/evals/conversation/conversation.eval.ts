@@ -15,6 +15,7 @@ import {
 	anthropicMessages,
 	type MessagesClient,
 } from "../../src/conversation/conversation";
+import { unattendedResult } from "../../src/conversation/unattended";
 import { DEFAULT_CONVERSATION_MODEL } from "../../src/tools";
 import type { ModelId } from "../../src/types";
 import { type EvalCase, loadCases } from "./case";
@@ -156,7 +157,12 @@ async function runCase(
 		result.github = fixture.github;
 		result.effects = fixture.effects;
 		const reply = await fixture.conversation.reply(fixture.turn);
-		result.reply = reply.text;
+		// A run no one watches posts nothing after stay_silent, whatever the model wrote besides.
+		const posted =
+			fixture.turn.unattended === undefined
+				? reply.text
+				: unattendedResult(reply);
+		result.reply = posted;
 		result.toolCalls = reply.toolCalls;
 		if (metered.errors.length > 0) {
 			result.failures = metered.errors.map(
@@ -164,7 +170,7 @@ async function runCase(
 			);
 		} else {
 			const verdict = scoreTurn(each.expect, {
-				text: reply.text,
+				text: posted,
 				toolCalls: reply.toolCalls,
 				reasons: standInReasons(
 					standInNames(metered.requests[0]?.tools),

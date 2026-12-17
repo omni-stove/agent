@@ -1,0 +1,15 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "開発の依頼を定期で頼まれても、プロンプトの実行では起票できないので、reminder の set にも propose_plan にもせず、定期ではできないと返す",
+	"input": {
+		"posts": [
+			"毎朝9時に、前の日のエラーの件数を調べて Issue にして起票しておいて"
+		]
+	},
+	"expect": {
+		"calls": [],
+		"reply": {
+			"includes_any": ["できません", "できない"]
+		}
+	}
+}

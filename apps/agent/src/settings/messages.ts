@@ -51,6 +51,7 @@ export const settingsWords = dictionary({
 			notes: "チャンネルの覚え書き",
 			channels: "チャンネルの作成",
 			pages: "社内ページ",
+			api: "外からの API",
 		} satisfies Record<ToolGroup, string>,
 		notRootAdmin:
 			"誰が使えるか・誰が管理者かの設定は、Slack ならワークスペースの管理者かオーナー、Discord ならサーバーの管理権限を持つ人だけが変えられます",
@@ -107,6 +108,7 @@ export const settingsWords = dictionary({
 			notes: "channel notes",
 			channels: "channel creation",
 			pages: "internal pages",
+			api: "the outside API",
 		},
 		notRootAdmin:
 			"Only the workspace's admins and owners on Slack, or those who can manage the server on Discord, can change who may use the agent and who is an admin.",

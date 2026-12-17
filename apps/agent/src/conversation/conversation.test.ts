@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
+import { D1ApiTokenStore } from "../api-tokens/store";
 import { D1ChannelNoteStore } from "../channel-notes/store";
 import type { ChannelCreator } from "../channels/create";
 import { channelWords } from "../channels/messages";
@@ -76,6 +77,7 @@ import { HELP_LEAD } from "./tools/show-help";
 import { helpWords } from "./tools/show-help-messages";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
+import { unattendedResult } from "./unattended";
 
 // No tool returns `posts` yet, so a test that needs one puts a fake in place of `access`, which every user is
 // offered; the other tests get the real one.
@@ -5648,5 +5650,211 @@ describe("Conversation: X の検索と裏での調べもの", () => {
 			})
 			.reply(t.turn(["調べて"]));
 		expect(toolNames(t.api.requests[0])).not.toContain("web_search");
+	});
+});
+
+describe("Conversation: 人の見ていない turn", () => {
+	const PROMPT = "東京の今日の天気を調べて、雨なら知らせて";
+	const unattendedTurn = (
+		t: ReturnType<typeof setup>,
+		trigger: "schedule" | "api",
+		previousResult: string | null = null,
+	) => ({
+		...t.turn([PROMPT]),
+		unattended: { trigger, previousResult },
+	});
+
+	it("読み取りの tool と stay_silent だけを出し、依頼・予約・リマインダーの状態は見せない", async () => {
+		const t = setup();
+		insertRequest(t.run, "planning");
+		t.api.respond(text("雨です"));
+		const reply = await t
+			.conversation({
+				notices: {
+					store: new NoticeStore(t.run, () => 0),
+					scheduleNotice: async () => "s1",
+					cancelNotice: async () => true,
+				},
+				calendarAgenda: { listEvents: async () => null },
+			})
+			.reply(unattendedTurn(t, "schedule"));
+
+		const offered = toolNames(t.api.requests[0]) ?? [];
+		expect(offered).toContain("stay_silent");
+		expect(offered).toContain("web_search");
+		expect(offered).toContain("calendar");
+		for (const name of [
+			"propose_plan",
+			"change_request",
+			"reminder",
+			"access",
+			"show_help",
+			"notion_page",
+		]) {
+			expect(offered).not.toContain(name);
+		}
+		expect(standInNames(t.api.requests[0])).toEqual([]);
+		expect(calendarOperations(t.api.requests[0])).toEqual(["list"]);
+		const state = threadState(t.api.requests[0]) as Record<string, unknown>;
+		expect(state.request).toBeNull();
+		expect(state.open_questions).toEqual([]);
+		expect(state.bookings).toEqual([]);
+		expect(state).not.toHaveProperty("reminders");
+		const system = t.api.requests[0]?.system as { text: string }[];
+		expect(system).toHaveLength(2);
+		expect(system[1]?.text).toContain("No one is watching it");
+		expect(unattendedResult(reply)).toBe("雨です");
+	});
+
+	it("API からの turn では、頼んだ人の予定・ToDo・メールを読む tool を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ calendarAgenda: { listEvents: async () => null } })
+			.reply(unattendedTurn(t, "api"));
+		const offered = toolNames(t.api.requests[0]) ?? [];
+		expect(offered).toContain("web_search");
+		expect(offered).not.toContain("calendar");
+		expect(offered).not.toContain("read_this_thread");
+	});
+
+	it("前回の結果を、指示ではなく比べる相手として伝える", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation()
+			.reply(unattendedTurn(t, "schedule", "v1.2.0 が最新です"));
+		const system = t.api.requests[0]?.system as { text: string }[];
+		expect(system[1]?.text).toContain(
+			"<previous_result>\nv1.2.0 が最新です\n</previous_result>",
+		);
+	});
+
+	it("stay_silent を呼んだらそこで終え、何も投稿しない", async () => {
+		const t = setup();
+		t.api.respond(toolUse("stay_silent", { reason: "雨ではない" }));
+		const reply = await t.conversation().reply(unattendedTurn(t, "schedule"));
+		expect(t.api.requests).toHaveLength(1);
+		expect(reply.toolCalls.map((call) => call.name)).toEqual(["stay_silent"]);
+		expect(unattendedResult(reply)).toBeNull();
+	});
+
+	it("書き込みの tool を呼んでも実行しない", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("propose_plan", { request: "天気の通知を作る" }),
+			text("定期の実行では起票できません"),
+		);
+		const reply = await t.conversation().reply(unattendedTurn(t, "schedule"));
+		expect(reply.toolCalls[0]?.name).toBe("propose_plan");
+		expect(reply.toolCalls[0]?.output).toBeNull();
+		expect(reply.toolCalls[0]?.error).not.toBeNull();
+		expect(t.store.latestRequest()).toBeNull();
+		expect(unattendedResult(reply)).toBe("定期の実行では起票できません");
+	});
+
+	it("人の見ている turn より多く tool を呼べる", async () => {
+		const rounds = (t: ReturnType<typeof setup>) => {
+			for (let index = 0; index < 5; index++) {
+				t.api.respond(toolUse("no_such_tool", { index }, `toolu_${index}`));
+			}
+			t.api.respond(text("見つかりました"));
+		};
+		const watched = setup();
+		rounds(watched);
+		const watchedReply = await watched
+			.conversation()
+			.reply(watched.turn([PROMPT]));
+		expect(watchedReply.text).toBe(TOO_MANY_ROUNDS_REPLY);
+
+		const unwatched = setup();
+		rounds(unwatched);
+		const reply = await unwatched
+			.conversation()
+			.reply(unattendedTurn(unwatched, "api"));
+		expect(unattendedResult(reply)).toBe("見つかりました");
+	});
+
+	it("notices に実行する関数を渡したときだけ、reminder の set が prompt を受ける", async () => {
+		const notices = (t: ReturnType<typeof setup>) => ({
+			store: new NoticeStore(t.run, () => 0),
+			scheduleNotice: async () => "s1",
+			cancelNotice: async () => true,
+		});
+		const promptOf = (
+			request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+		) =>
+			(
+				request?.tools?.find(
+					(each) => "name" in each && each.name === "reminder",
+				) as { input_schema: { properties: Record<string, unknown> } }
+			)?.input_schema.properties.prompt;
+
+		const without = setup();
+		without.api.respond(text("…"));
+		await without
+			.conversation({ notices: notices(without) })
+			.reply(without.turn(["毎朝調べて"]));
+		expect(promptOf(without.api.requests[0])).toBeUndefined();
+
+		const withRun = setup();
+		withRun.api.respond(text("…"));
+		await withRun
+			.conversation({
+				notices: { ...notices(withRun), unattendedRun: async () => null },
+			})
+			.reply(withRun.turn(["毎朝調べて"]));
+		expect(promptOf(withRun.api.requests[0])).toBeDefined();
+	});
+});
+
+describe("Conversation: API のトークン", () => {
+	function apiTokens() {
+		const { db } = fakeD1();
+		return {
+			tokens: new D1ApiTokenStore({ db }),
+			isPublic: async () => true,
+		};
+	}
+
+	it("apiTokens があれば api_token を出し、管理者でない人には理由を返す", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("api_token", { operation: "issue", name: "監視 bot" }),
+			text("…"),
+		);
+		const reply = await t
+			.conversation({ apiTokens: apiTokens() })
+			.reply(t.turn(["API のトークンを作って"], bob));
+		expect(toolNames(t.api.requests[0])).toContain("api_token");
+		expect(reply.toolCalls[0]?.posted).toBeDefined();
+		expect(reply.text).toContain("管理者");
+		expect(reply.ephemeral).toBeNull();
+	});
+
+	it("管理者が発行したトークンは本人にだけ見せ、モデルとスレッドには渡さない", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("api_token", { operation: "issue", name: "監視 bot" }),
+			text("発行しました"),
+		);
+		const reply = await t
+			.conversation({ apiTokens: apiTokens() })
+			.reply(t.turn(["API のトークンを作って"]));
+		expect(reply.ephemeral).toContain("agt_");
+		expect(reply.text ?? "").not.toContain("agt_");
+		expect(JSON.stringify(t.api.requests[1]?.messages)).not.toContain("agt_");
+	});
+
+	it("api のグループを止めたチャンネルでは api_token を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({
+				apiTokens: apiTokens(),
+				disabledTools: new Set(["api"]),
+			})
+			.reply(t.turn(["API のトークンを作って"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("api_token");
 	});
 });

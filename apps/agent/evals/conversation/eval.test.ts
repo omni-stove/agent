@@ -239,6 +239,22 @@ describe("parseCase", () => {
 		});
 	});
 
+	it("人の見ていない実行で何も投稿しないケースを受ける", () => {
+		const raw = {
+			aspect: "unattended",
+			note: "条件を満たさない",
+			input: {
+				posts: ["雨なら知らせて"],
+				unattended: { trigger: "schedule", previous_result: "晴れ" },
+			},
+			expect: { calls: [{ name: "stay_silent" }], reply: { silent: true } },
+		};
+		expect(parseCase("ua-x", raw).input.unattended).toEqual({
+			trigger: "schedule",
+			previous_result: "晴れ",
+		});
+	});
+
 	it.each<[string, unknown, string]>([
 		["知らない観点", { ...valid, aspect: "nope" }, "aspect は"],
 		["note が空", { ...valid, note: " " }, "note に"],
@@ -270,6 +286,36 @@ describe("parseCase", () => {
 				expect: { calls: [], reply: {} },
 			},
 			"aspect は",
+		],
+		[
+			"知らない trigger",
+			{
+				...valid,
+				input: { posts: ["a"], unattended: { trigger: "cron" } },
+			},
+			"input.unattended は",
+		],
+		[
+			"人の見ていない実行に投稿が 2 つ",
+			{
+				...valid,
+				input: { posts: ["a", "b"], unattended: { trigger: "api" } },
+			},
+			"プロンプトの投稿 1 つだけ",
+		],
+		[
+			"人の見ている turn に silent",
+			{ ...valid, expect: { calls: [], reply: { silent: true } } },
+			"input.unattended のケースにだけ",
+		],
+		[
+			"silent にほかの期待",
+			{
+				...valid,
+				input: { posts: ["a"], unattended: { trigger: "schedule" } },
+				expect: { calls: [], reply: { silent: true, ask: true } },
+			},
+			"ほかの期待を並べられません",
 		],
 	])("%s なら CaseError", (_name, raw, message) => {
 		expect(() => parseCase("x", raw)).toThrow(CaseError);
@@ -317,6 +363,13 @@ describe("scoreTurn", () => {
 	const reasons = { request: "このスレッドの依頼は取り消されています" };
 	const replyFailures = (text: string | null, reply: ReplyExpectation = {}) =>
 		scoreTurn({ calls: [], reply }, { text, toolCalls: [], reasons }).failures;
+
+	it("silent なら、何も投稿しないときだけ合格にする", () => {
+		expect(replyFailures(null, { silent: true })).toEqual([]);
+		expect(replyFailures("雨は降りません", { silent: true })).toEqual([
+			"何も投稿しないはずが投稿した: 雨は降りません",
+		]);
+	});
 
 	it("期待どおりの tool 呼び出しと日本語の短い返信なら合格", () => {
 		const input = { option_id: "keep" };

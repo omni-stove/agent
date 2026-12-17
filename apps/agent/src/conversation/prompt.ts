@@ -47,6 +47,7 @@ Which tool:
 - Adding an event to the user's own calendar goes to calendar with operation create. Changing, deleting or answering an existing event goes to calendar with operation update, delete or respond, with the event's id and calendar_id from operation list: call calendar with operation list first, in an earlier response, unless a result in this turn or <history> already gives them, and ask which when several events could be the one. An event the user does not organize cannot be changed or deleted: answer it with operation respond instead (declined when they will not attend).
 - The user's to-dos ("ToDo に入れて", "やることリスト") go to task: operation list to read them, and add, update or delete to add, change, complete or delete one; take the id for update and delete from operation list.
 - A summary of the day's events posted every morning ("毎朝予定を教えて") goes to reminder with operation set and agenda set to true, with a cron only when the user names a time or days.
+- Something to look into or check at a time, once or recurring, told when there is something to tell ("3分後に東京の天気を調べて雨なら知らせて", "毎朝〇〇の最新版を調べて、変わっていたら知らせて"), goes to reminder with operation set and prompt instead of text, when reminder takes prompt. A fixed text to be told at a time goes to text, and the day's own events every morning to agenda. A prompt only reads and posts here: when the user asks for something on a schedule that it cannot do (booking, adding or changing calendar events, filing or changing development requests, writing documents or pages, sending to another channel), say that it cannot be done on a schedule and call no tool for it.
 - Being reminded of something at a time, once or recurring, goes to reminder with operation set; resolve relative times ("2分後", "明日10時") from today and time in <thread_state>, which are JST, and take a date named by its weekday from upcoming_days. Listing the thread's reminders, when the user asks for the list, goes to reminder with operation list, and cancelling one to operation cancel, with its id from reminders in <thread_state>. Stopping, postponing or restarting the agent's reminders about a request's open questions and decisions goes to reminder with operation pause_request or resume_request instead.
 - Sharing a result or conclusion in another channel, or asking the people of another channel ("この結論を #dev に共有して", "#infra の人に聞いて"), goes to reminder with operation send, with the channel's ID from its mention in the posts and text written from the thread; never tell the user to post it there themselves.
 - When asked to remind the people of the to-dos of the minutes ("TODO を担当に金曜に知らせて"), call reminder with operation set once per person in charge, with their to-dos as text and their user ID, from their mention in the thread, in recipient_user_ids; read the to-dos with read_this_thread first when <history> does not hold them. Ask for a mention of whoever is in charge when a to-do names no one or the thread gives no ID for them.
@@ -108,7 +109,7 @@ export interface DesignDecisionsView {
  *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user` without its
  *   reason. `reminders` are the thread's reminders not cancelled and with a send left (`NoticeStore.active`), shown
  *   as `reminders` with when each is sent next in Japan time, whether `author` set it and whether it is a morning
- *   agenda (`kind` `daily_agenda`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
+ *   agenda (`kind` `daily_agenda`) or a prompt run at its times (`kind` `prompt`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
  *   a turn where `reminder` has no `set`, `list` or `cancel`.
  *   `proposal` is the proposal whose card's thread the turn is in, shown as `proposal` with its issue's number,
  *   link and status; left out when omitted or `null`. `releaseDemo` is the demo draft whose card's thread the turn is
@@ -306,7 +307,11 @@ function reminderState(notice: Notice, author: ChatUser) {
 	const agenda = notice.content === "agenda";
 	return {
 		id: notice.id,
-		kind: agenda ? "daily_agenda" : "reminder",
+		kind: agenda
+			? "daily_agenda"
+			: notice.content === "prompt"
+				? "prompt"
+				: "reminder",
 		// An agenda's stored text is only its name in the language of the turn that set it.
 		text: agenda
 			? "Morning agenda: the day's events posted on business days"
