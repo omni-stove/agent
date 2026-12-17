@@ -180,12 +180,14 @@ export class ImapMailbox implements Mailbox {
 					(field): ImapSearchKey => ({ kind: "header", field, value: root }),
 				);
 				for (const folder of await headerFolders(session, sent)) {
-					// The other folders are searched until the inbox or the sent folder holds the root message itself: a reply
-					// of ours in the sent folder does not mean the earlier mails filtered into another folder are there.
+					// The other folders are searched until the inbox holds the root message itself: a root in the sent folder
+					// says nothing about replies filtered into another folder.
 					if (
 						folder !== INBOX &&
 						folder !== sent &&
-						found.some(({ message }) => message.messageId === root)
+						found.some(
+							({ message, inSent }) => !inSent && message.messageId === root,
+						)
 					) {
 						break;
 					}
