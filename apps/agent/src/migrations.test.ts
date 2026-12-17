@@ -1208,6 +1208,38 @@ describe("microsoft_links と imap_accounts", () => {
 	});
 });
 
+it("connect_links は IMAP のフォームと Outlook のリンクを受け、作り直す前のリンクを残す", () => {
+	const before = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const at = files.indexOf("0035_connect_links_imap.sql");
+	const apply = (names: string[]) => {
+		for (const file of names) {
+			before.exec(readFileSync(join(migrationsDir, file), "utf8"));
+		}
+	};
+	const insert = (id: string, service: string) =>
+		before
+			.prepare(
+				`INSERT INTO connect_links (id, service, platform, user_id, created_at, expires_at)
+				VALUES (?, ?, 'slack', 'U1', 0, 600000)`,
+			)
+			.run(id, service);
+	apply(files.slice(0, at));
+	insert("g1", "google");
+	expect(() => insert("i0", "imap")).toThrow(/CHECK/);
+	apply(files.slice(at));
+	insert("i1", "imap");
+	insert("m1", "microsoft");
+	expect(() => insert("x1", "outlook")).toThrow(/CHECK/);
+	expect(
+		before.prepare("SELECT id, service FROM connect_links ORDER BY id").all(),
+	).toEqual([
+		{ id: "g1", service: "google" },
+		{ id: "i1", service: "imap" },
+		{ id: "m1", service: "microsoft" },
+	]);
+});
+
 it("0034_microsoft_connect_links は今あるリンクを残し、Microsoft のリンクを持てるようにする", () => {
 	const old = new DatabaseSync(":memory:");
 	const files = readdirSync(migrationsDir).sort();
@@ -1227,7 +1259,7 @@ it("0034_microsoft_connect_links は今あるリンクを残し、Microsoft の�
 			.run(id, service);
 	insert("g1", "google");
 	expect(() => insert("m0", "microsoft")).toThrow(/CHECK/);
-	apply(files.slice(at));
+	apply(files.slice(at, at + 1));
 
 	expect(old.prepare("SELECT * FROM connect_links").all()).toEqual([
 		{
