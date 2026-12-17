@@ -179,7 +179,7 @@ const LOADING_ELEMENTS = new Set([
 	"form",
 ]);
 const SCRIPT_FETCHES =
-	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*(?:https?:|\/\/|\b(?:src|srcset|href)\s*=)|\bimport\s*\(|\.(?:src|href|srcset)\s*=/;
+	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*(?:https?:|\/\/|\b(?:src|srcset)\s*=)|\bimport\s*\(|\.(?:src|srcset)\s*=/;
 
 /** Returns the URL of each candidate in a `srcset` value, split as the browser does (a `data:` URL may hold commas). */
 function srcsetUrls(value: string): string[] {
@@ -263,6 +263,10 @@ export function externalLoadIn(html: string): string | null {
 			return `a <${element}> element`;
 		}
 		if (TEXT_ELEMENTS.has(element)) {
+			// In <svg> or <math> `<script/>` ends itself, but in HTML it does not; a scan cannot tell which applies.
+			if (hasForeign && tag.endsWith("/>")) {
+				return `a self-closing <${element}> in a page with svg or math`;
+			}
 			const close = new RegExp(`<\\/${element}[\\t\\n\\f\\r />]`, "gi");
 			close.lastIndex = markup.lastIndex;
 			const end = close.exec(html)?.index ?? html.length;
