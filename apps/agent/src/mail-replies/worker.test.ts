@@ -8,8 +8,8 @@ import {
 import { GMAIL_THREADS_URL, GmailMailbox } from "../google/gmail-threads";
 import type { ChatUser } from "../types";
 import { MailboxError } from "./errors";
+import { mailboxesOver } from "./mailboxes";
 import { AGENT_REPLY_HEADER } from "./text";
-import { mailboxesOver } from "./worker";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
