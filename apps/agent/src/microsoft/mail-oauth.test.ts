@@ -247,9 +247,9 @@ describe("/oauth/microsoft/start", () => {
 			'<form method="post" action="/oauth/microsoft/start">',
 		);
 		expect(html).toContain(`value="${stateOf(link)}"`);
-		expect(
-			sqlite.prepare("SELECT service FROM connect_links").all(),
-		).toEqual([{ service: "microsoft" }]);
+		expect(sqlite.prepare("SELECT service FROM connect_links").all()).toEqual([
+			{ service: "microsoft" },
+		]);
 	});
 
 	it("リンクは1度だけ使え、別のサイトから押されたボタンは 403 でリンクを使わない", async () => {
@@ -370,9 +370,7 @@ describe("GET /oauth/microsoft/callback", () => {
 			client_secret: CLIENT_SECRET,
 		});
 		expect(exchange.code_verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
-		expect(meRequests[0]?.headers.get("Authorization")).toBe(
-			"Bearer access-1",
-		);
+		expect(meRequests[0]?.headers.get("Authorization")).toBe("Bearer access-1");
 		const [row] = storedLinks();
 		expect(row).toMatchObject({
 			user_id: "U0ALICE",
@@ -443,15 +441,18 @@ describe("GET /oauth/microsoft/callback", () => {
 				error_description: "AADSTS90094: Admin consent is required.",
 			},
 		],
-	])("管理者の同意が要るテナント（%s）では、管理者に同意を頼むよう案内する", async (_, query) => {
-		const response = await linkThroughFlow(alice, "ja", query);
-		expect(response.status).toBe(400);
-		const html = await response.text();
-		expect(html).toContain("管理者の同意が要ります");
-		expect(html).toContain(CLIENT_ID);
-		expect(tokenRequests).toEqual([]);
-		expect(storedLinks()).toEqual([]);
-	});
+	])(
+		"管理者の同意が要るテナント（%s）では、管理者に同意を頼むよう案内する",
+		async (_, query) => {
+			const response = await linkThroughFlow(alice, "ja", query);
+			expect(response.status).toBe(400);
+			const html = await response.text();
+			expect(html).toContain("管理者の同意が要ります");
+			expect(html).toContain(CLIENT_ID);
+			expect(tokenRequests).toEqual([]);
+			expect(storedLinks()).toEqual([]);
+		},
+	);
 
 	it("code の交換で AADSTS65001 が返っても、管理者の同意の案内を英語のスレッドなら英語で出す", async () => {
 		tokenAnswer = () =>

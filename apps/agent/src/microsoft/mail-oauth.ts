@@ -159,13 +159,7 @@ export function microsoftMailOAuth(deps: MicrosoftMailOAuthDeps = {}): Hono<{
 		if (link === undefined) {
 			return page(c, 400, words.linkInvalid, locale);
 		}
-		const used = await useConnectLink(
-			c.env.DB,
-			"microsoft",
-			link,
-			user,
-			now(),
-		);
+		const used = await useConnectLink(c.env.DB, "microsoft", link, user, now());
 		if (used === null) {
 			return page(c, 400, words.linkUsed, locale);
 		}
@@ -231,15 +225,8 @@ export function microsoftMailOAuth(deps: MicrosoftMailOAuthDeps = {}): Hono<{
 		});
 		const denied = c.req.query("error");
 		if (denied !== undefined) {
-			if (
-				needsAdminConsent(denied, c.req.query("error_description") ?? "")
-			) {
-				return page(
-					c,
-					400,
-					words.adminConsent(setup.config.clientId),
-					locale,
-				);
+			if (needsAdminConsent(denied, c.req.query("error_description") ?? "")) {
+				return page(c, 400, words.adminConsent(setup.config.clientId), locale);
 			}
 			return page(
 				c,
