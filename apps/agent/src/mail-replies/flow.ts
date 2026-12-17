@@ -583,11 +583,11 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const continuing = endsWithoutThread
 			? null
 			: (job.threadId ??
-			earlier.findLast(
-				(other) =>
-					other.threadId !== null && sameChannel(other.channel, job.channel),
-			)?.threadId ??
-			null);
+				earlier.findLast(
+					(other) =>
+						other.threadId !== null && sameChannel(other.channel, job.channel),
+				)?.threadId ??
+				null);
 		for (const other of superseded) {
 			const threadId = other.threadId;
 			if (threadId === null || threadId === continuing) {
