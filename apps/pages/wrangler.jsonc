@@ -1,0 +1,28 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "pages",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-29",
+	// Cloudflare Access sits in front of this Worker's URL; src/index.ts checks the Access JWT on every request as well.
+	// ACCESS_TEAM_DOMAIN and ACCESS_AUD are secrets rather than vars so that a deploy does not blank them.
+	"workers_dev": true,
+	// A preview URL is not behind the Access application, so it would serve the pages to anyone.
+	"preview_urls": false,
+	// make dev and make dev-errand take 8787 and 8788.
+	"dev": {
+		"port": 8789
+	},
+	// The agent's SNAPSHOTS bucket. The agent's wrangler.jsonc leaves bucket_name out, and Wrangler's automatic
+	// provisioning names such a resource "<worker name>-<binding name, lowercased with _ as ->".
+	"r2_buckets": [
+		{
+			"binding": "PAGES",
+			"bucket_name": "agent-snapshots"
+		}
+	],
+	"observability": {
+		"logs": {
+			"enabled": true
+		}
+	}
+}

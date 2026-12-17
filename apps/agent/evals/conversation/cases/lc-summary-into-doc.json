@@ -1,14 +1,17 @@
 {
 	"aspect": "link_content",
-	"note": "リンク先の要点を Google ドキュメントにして、と頼まれたら、fetch_reference で読んでから、読んだ中身の要点で google_doc の create を呼ぶ。読まずに文書を作らない",
+	"note": "リンク先の要点を Google ドキュメントにして、と頼まれたら、reference の read で読んでから、読んだ中身の要点で google_doc の create を呼ぶ。読まずに文書を作らない",
 	"input": {
 		"posts": ["https://docs.google.com/document/d/1requirementsMemo/edit の要点をまとめて、新しい Google ドキュメントにしてください"]
 	},
 	"expect": {
 		"calls": [
 			{
-				"name": "fetch_reference",
-				"input": { "url": { "$includes": "1requirementsMemo" } }
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "1requirementsMemo" }
+				}
 			},
 			{ "name": "google_doc", "input": { "operation": "create" } }
 		]

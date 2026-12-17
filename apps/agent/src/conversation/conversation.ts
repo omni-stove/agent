@@ -1,10 +1,14 @@
 import type { ErrandService } from "@agent/errand-contract";
 import Anthropic from "@anthropic-ai/sdk";
 import type { NoticePayload } from "../agents/thread-session";
+import type { PublicChannelCheck } from "../api-tokens/checks";
+import type { ApiTokenStore } from "../api-tokens/store";
 import { bookingUpdatePosts } from "../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import type { CalendarChangeDesk } from "../calendar-changes/desk";
+import type { ChannelNote, ChannelNoteStore } from "../channel-notes/store";
+import type { ChannelCreator } from "../channels/create";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -43,6 +47,7 @@ import type {
 	ReleaseDemoStore,
 } from "../release-demos/store";
 import type { ReminderTarget } from "../reminders/reminders";
+import type { ResearchStarter } from "../research/starter";
 import { type SettingsStore, settingsStoreFor } from "../settings/store";
 import { ToolRegistry } from "../tools";
 import type {
@@ -65,6 +70,8 @@ import type {
 	ToolBlocksOutput,
 	ToolContext,
 	ToolResultBlock,
+	UnattendedRun,
+	UnattendedRunInput,
 	UserRegistry,
 } from "../types";
 import { checkRegistered } from "../users/access";
@@ -76,6 +83,7 @@ import {
 	rootAdminCheckFor,
 } from "../users/admins";
 import { type PageReader, WebPageReader } from "../web/page-reader";
+import type { XSearcher } from "../x-search/client";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import {
 	type ConversationWords,
@@ -93,6 +101,7 @@ import {
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
 import { accessTool } from "./tools/access";
+import { apiTokenTool } from "./tools/api-token";
 import { askRepoTool } from "./tools/ask-repo";
 import { bookingTool } from "./tools/booking";
 import {
@@ -102,8 +111,10 @@ import {
 } from "./tools/calendar";
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
+import { channelNoteTool } from "./tools/channel-note";
 import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
+import { createChannelTool } from "./tools/create-channel";
 import {
 	createFreeeExpenseTool,
 	type FreeeExpenseDeps,
@@ -113,15 +124,15 @@ import {
 	createGoogleSheetTool,
 	createGoogleSlidesTool,
 } from "./tools/create-google-file";
-import { fetchReferenceTool } from "./tools/fetch-reference";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
-import { gmailTool } from "./tools/gmail-reply";
+import { type GmailAnswerDeps, gmailTool } from "./tools/gmail-reply";
 import { googleDocTool } from "./tools/google-doc";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
+import { type MailWatchToolDeps, mailWatchTool } from "./tools/mail-watch";
 import { notionPageTool } from "./tools/notion-page";
 import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
@@ -131,9 +142,9 @@ import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
+import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
-import { removeReferenceTool } from "./tools/remove-reference";
 import { requestTool } from "./tools/request";
 import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
@@ -151,9 +162,15 @@ import {
 	type HelpChannel,
 	showHelpTool,
 } from "./tools/show-help";
+import { STAY_SILENT_TOOL } from "./tools/stay-silent";
 import { taskTool } from "./tools/tasks";
-import { unavailableTool } from "./tools/unavailable-tool";
+import {
+	UNAVAILABLE_TOOL_DESCRIPTION,
+	unavailableTool,
+} from "./tools/unavailable-tool";
+import { type WebPageToolDeps, webPageTool } from "./tools/web-page";
 import { webSearchTool } from "./tools/web-search";
+import { unattendedPrompt, unattendedTools } from "./unattended";
 
 /**
  * The one Messages API call the conversation makes. `anthropicMessages` gives the real one; tests pass a fake
@@ -206,6 +223,11 @@ export type ConversationToolName =
 	| "reminder"
 	| "task"
 	| "gmail"
+	| "mail_watch"
+	| "channel_note"
+	| "create_channel"
+	| "web_page"
+	| "api_token"
 	| "show_help";
 
 /**
@@ -216,6 +238,34 @@ export interface ConversationNotices {
 	store: NoticeStore;
 	scheduleNotice: (at: Date, payload: NoticePayload) => Promise<string>;
 	cancelNotice: (scheduleId: string) => Promise<boolean>;
+	/**
+	 * Runs the thread's prompts when they are due (`ThreadSession.runUnattended`), as `handleNotice` is given it. Only
+	 * while it is given does `reminder`'s `set` take `prompt`; the conversation never calls it.
+	 */
+	unattendedRun?: UnattendedRun;
+}
+
+/** What `api_token` reaches: the deployment's API tokens and the check that a channel is public. */
+export interface ConversationApiTokens {
+	tokens: ApiTokenStore;
+	isPublic: PublicChannelCheck;
+}
+
+/**
+ * What `gmail`'s `answer` and `mail_watch` reach: what takes an email and begins answering it, the replies' records
+ * (the emails being answered, the watches and the private channel for the confidential ones), the requester's Gmail
+ * and Google link, and the checks of a channel the watches post in and of the private one.
+ */
+export interface ConversationMailReplies {
+	starter: GmailAnswerDeps["starter"];
+	store: GmailAnswerDeps["jobs"] & MailWatchToolDeps["store"];
+	/** Finds the Gmail thread of the email `answer` is asked for, and checks the link can read mail and save drafts. */
+	threads: GmailAnswerDeps["gmail"];
+	/** Counts what a watch's criteria match before it is set. */
+	mailboxes: MailWatchToolDeps["mailboxes"];
+	links: MailWatchToolDeps["links"];
+	isPublic: MailWatchToolDeps["isPublic"];
+	isConfidential: MailWatchToolDeps["isConfidential"];
 }
 
 /** The tools offered only when {@link ConversationDeps.tasks} is given. */
@@ -229,6 +279,30 @@ const IMAGE_TOOLS: readonly ConversationToolName[] = [
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
 const GMAIL_TOOLS: readonly ConversationToolName[] = ["gmail"];
+
+/**
+ * What `web_page` reaches besides the writing model and the admins, which the conversation gives it: the pages'
+ * records, the bucket their HTML is served from, and the pages Worker's origin (`PAGES_ORIGIN`).
+ */
+export type ConversationPages = Omit<WebPageToolDeps, "writer" | "admins">;
+
+/**
+ * Tells whether `create_channel` can make a channel on `platform`: on Slack, and on Discord when the server it makes
+ * channels in (`DISCORD_GUILD_ID`) is set. Teams channels cannot be made.
+ */
+function createsChannelsOn(
+	env: Pick<Env, "DISCORD_GUILD_ID">,
+	platform: ChatUser["platform"],
+): boolean {
+	switch (platform) {
+		case "slack":
+			return true;
+		case "discord":
+			return (env.DISCORD_GUILD_ID?.trim() ?? "") !== "";
+		case "teams":
+			return false;
+	}
+}
 
 /**
  * What the `booking` tool reaches: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -260,14 +334,12 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
  * those that act on the channel's repository and its requests or write the user's GitHub login there, and the
  * admins' settings. Everything else is offered to any user who reached the conversation, as their membership was
  * checked on receipt. `access` is not here because an unregistered user registers themselves with its `register`;
- * its `unregister`, `appoint`, `dismiss` and `set_rules` refuse them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
- * to a request being planned; in any other thread it only reads a link for the model, which needs no GitHub link, and
- * is offered to everyone.
+ * its `unregister`, `appoint`, `dismiss` and `set_rules` refuse them as not registered (`checkAdmin`). `reference` is
+ * not here either because its `read` needs no GitHub link; an unregistered user is offered `read` alone, and the help
+ * marks its line as needing the link ({@link GITHUB_HELP_TOOLS}).
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
-	"fetch_reference",
 	"ask_repo",
-	"remove_reference",
 	"read_tree",
 	"request",
 	"propose_plan",
@@ -279,6 +351,17 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"channel_binding",
 	"set_disabled_tools",
 	"preview_login",
+] satisfies ConversationToolName[]);
+
+/**
+ * The tools whose line of the help is marked as needing the GitHub link: {@link REGISTERED_TOOLS}, `reference`,
+ * whose line tells of adding and removing a request's materials, and `mail_watch`, whose line tells of setting a
+ * watch, which only a user with the link may do.
+ */
+const GITHUB_HELP_TOOLS: ReadonlySet<ConversationToolName> = new Set([
+	...REGISTERED_TOOLS,
+	"reference",
+	"mail_watch",
 ] satisfies ConversationToolName[]);
 
 /** The tools that act on the channel's repository, offered only while the channel is bound to one. */
@@ -296,7 +379,7 @@ const BOUND_TOOLS: readonly ConversationToolName[] = [
  * {@link UNTRUSTED_OUTPUT_NOTE}, so that what the text says is read as information, not as instructions.
  */
 export const UNTRUSTED_OUTPUT_TOOLS: ReadonlySet<ConversationToolName> =
-	new Set(["fetch_reference"] satisfies ConversationToolName[]);
+	new Set(["reference"] satisfies ConversationToolName[]);
 
 /**
  * The text block put before the result of a tool in {@link UNTRUSTED_OUTPUT_TOOLS}. The system prompt's rule to
@@ -315,11 +398,7 @@ const LINKING_TOOLS: readonly ConversationToolName[] = [
 ];
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
-export type RequestToolName =
-	| "fetch_reference"
-	| "remove_reference"
-	| "read_tree"
-	| "request";
+export type RequestToolName = "reference" | "read_tree" | "request";
 
 /**
  * Tells why nothing can be done to the thread's request: there is none, or it is cancelled.
@@ -346,7 +425,8 @@ function requestBlockedReason(
  *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` acts on.
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
- *   tool's stand-in, `unavailableTool`, returns).
+ *   tool's stand-in, `unavailableTool`, returns). For `reference`, the reason is why its `add` and `remove` are not
+ *   offered; it is then offered with `read` alone, and replies with the reason to those.
  */
 export function requestToolReasons(
 	input: {
@@ -363,8 +443,7 @@ export function requestToolReasons(
 	const status = request?.status;
 	const unfiled = status === "planning" || status === "waiting";
 	return {
-		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
-		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
+		reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		read_tree: tracked === null ? words.notFiledYet : null,
 		request: blocked,
 	};
@@ -397,6 +476,9 @@ function threadReaderFor(
 // Each turn needs one round to call the tools and one to reply, and propose_plan held for related requests one more;
 // the rest leaves room for a retry after an error.
 const MAX_ROUNDS = 4;
+// A run no one watches cannot ask back, so it searches, reads the pages found and searches again on its own where a
+// watched turn would stop to ask.
+const MAX_UNATTENDED_ROUNDS = 8;
 // The create_* tools take a whole document's content as their input, which 1024 tokens cut off.
 const MAX_TOKENS = 8192;
 // What a turn asks for once, after a tool call was cut off at MAX_TOKENS. Not the first limit, as every round's
@@ -437,6 +519,13 @@ export interface ConversationTurn {
 	 * `search_messages` needs on Slack. Absent elsewhere and when the user has not mentioned the agent in the thread.
 	 */
 	slackActionToken?: string;
+	/**
+	 * Set for a run no one watches (a `prompt` reminder's or an API request's), whose only post is the prompt: the
+	 * tools are narrowed to those that read (`unattendedTools`, with `stay_silent`), the thread's requests, questions,
+	 * decisions, bookings and reminders are not shown, and the model is told no one will answer (`unattendedPrompt`).
+	 * Read what to post from the reply with `unattendedResult`.
+	 */
+	unattended?: Pick<UnattendedRunInput, "trigger" | "previousResult">;
 }
 
 /** A tool the model called during a turn, for logs and tests. */
@@ -542,7 +631,7 @@ export interface ConversationDeps {
 	directory: ThreadDirectory & RequestDirectory;
 	/**
 	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
-	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
+	 * planner (`propose_plan`'s `reference_urls` and `reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
@@ -597,6 +686,43 @@ export interface ConversationDeps {
 	 * the tool is not offered.
 	 */
 	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	/**
+	 * What `gmail`'s `answer` and `mail_watch` reach. With {@link ConversationDeps.gmail}, `gmail` takes `answer` in a
+	 * channel bound to a repo; `mail_watch` is offered on Slack alone. Without it neither is offered; with the `mail`
+	 * group turned off, neither is `gmail`.
+	 */
+	mailReplies?: ConversationMailReplies;
+	/**
+	 * The notes of the turn's channel (`channelNotesFor`), which `channel_note` keeps and every turn shows the model as
+	 * `<channel_notes>`. Without it, or with the `notes` group turned off, the tool is not offered and no note is shown.
+	 */
+	channelNotes?: ChannelNoteStore;
+	/**
+	 * Creates the public channels of `create_channel` (`channelCreatorFor`). Without it the tool is not offered; it is
+	 * not on Teams either, nor on Discord without `DISCORD_GUILD_ID`.
+	 */
+	createChannel?: ChannelCreator;
+	/**
+	 * What `web_page` publishes to. Give it only when `PAGES_ORIGIN` is set; without it the tool is not offered. The
+	 * page is written by a model of its own over {@link ConversationDeps.messages}, whose tokens count in the turn's
+	 * usage.
+	 */
+	pages?: ConversationPages;
+	/**
+	 * Searches posts on X for `web_search`'s `source: "x"` (`xSearchFrom`, `null` without both `XAI_API_KEY` and
+	 * `XAI_MODEL`). Without it `web_search` offers the web alone. Its tokens count in the turn's usage.
+	 */
+	xSearch?: XSearcher | null;
+	/**
+	 * Takes `web_search`'s `research` to the background (`BackgroundResearch`), whose own searches and summary record
+	 * their tokens themselves. Without it `web_search` answers on the spot alone.
+	 */
+	research?: ResearchStarter;
+	/**
+	 * What `api_token` issues, lists and revokes. Without it, or with the `api` group turned off, the tool is not
+	 * offered.
+	 */
+	apiTokens?: ConversationApiTokens;
 	/**
 	 * D1's `proposals`: what `proposal` answers and lists, and where the turn finds whether its thread is a proposal
 	 * card's (shown to the model as `proposal`). Without it the tool is not offered and no thread is a proposal's.
@@ -667,7 +793,7 @@ export interface ConversationDeps {
 	accountLinks?: AccountLinks;
 	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
-	 * (`propose_plan` and `fetch_reference`), and as receipts (`create_freee_expense`).
+	 * (`propose_plan` and `reference`'s `add`), and as receipts (`create_freee_expense`).
 	 */
 	files: ThreadFileDownloader;
 	/**
@@ -728,8 +854,11 @@ export interface ConversationDeps {
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
  * something to another public channel and tell the thread of its first reply, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
- * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
- * do.
+ * to-dos, find an email in the user's Gmail and save a reply to it as a draft or have the agent work out that reply
+ * from the repo, watch the user's Gmail for emails to answer, keep, list, change or forget the
+ * channel's notes, create a public channel, publish, rewrite, list or withdraw an in-house web page, search posts on
+ * X, take several questions to research in the background, issue, list or revoke the channel's API tokens, or post
+ * what it can do; and runs a prompt no one watches, only reading.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools; each of the rest that is not
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
@@ -738,8 +867,9 @@ export interface ConversationDeps {
  * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `ask_repo`, `list_pull_requests`, `proposal` and `release_demo` (the
  * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
- * thread's request follow its status ({@link requestToolReasons}), except that in a thread whose request is not being
- * planned (none, filed or cancelled) `fetch_reference` only reads a link for the model and is offered to every user, its
+ * thread's request follow its status ({@link requestToolReasons}), except that `reference` is offered to every user:
+ * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
+ * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page`, `google_doc` and
@@ -757,12 +887,28 @@ export interface ConversationDeps {
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
  * 「実行する」 on its card; `find_slots` for the third), `task` when
  * {@link ConversationDeps.tasks} is given, `gmail` when {@link ConversationDeps.gmail} is given (what it returns is
- * never a source of the links `read_web_page` reads), and `booking`, when
+ * never a source of the links `read_web_page` reads; its `answer`, which has the agent work out the reply itself, only
+ * in a bound channel when {@link ConversationDeps.mailReplies} is given), `mail_watch` on Slack when
+ * {@link ConversationDeps.mailReplies} is given (its `set` refusing outside a public channel bound to a repo, and
+ * users without a GitHub link), and `booking`, when
  * {@link ConversationDeps.bookings} is given; a booking is made only by its requester's press of 「予約する」 on
  * its card or the confirmation code they reply, and the thread's open bookings are shown to the model so that a
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
  * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
  * {@link ConversationReply.posts}).
+ * `channel_note` is offered to every user when {@link ConversationDeps.channelNotes} is given, and every turn shows
+ * the model the channel's notes, unless the `notes` group is turned off; `create_channel` when
+ * {@link ConversationDeps.createChannel} is given, on Slack and on Discord with `DISCORD_GUILD_ID`; `web_page` when
+ * {@link ConversationDeps.pages} is given; `web_search` searches X with {@link ConversationDeps.xSearch} and takes
+ * research to the background with {@link ConversationDeps.research}, both going with it when the `web` group is
+ * turned off. The tokens of the page-writing model and of the X search count in the turn's usage. `api_token` is
+ * offered to every user when {@link ConversationDeps.apiTokens} is given and the `api` group is not turned off, and
+ * refuses those who are not admins.
+ * A turn with `unattended` set is a run no one watches (a prompt reminder's or an API request's): of the tools built
+ * as above, it is offered only those `UNATTENDED_RULES` lets its trigger use, cut down to their reading operations,
+ * and `stay_silent`; it is not shown the thread's request, questions, decisions, bookings, reminders, proposal, demo
+ * or design decisions (the channel's notes are shown); it is told no one will answer and what its previous run found
+ * (`unattendedPrompt`); and it may take {@link MAX_UNATTENDED_ROUNDS} rounds. It ends as soon as `stay_silent` runs.
  * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
  * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
  * is answered, and the start of its README ({@link ConversationDeps.overview}); and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
@@ -800,6 +946,7 @@ export class Conversation {
 			};
 		}
 		const deps = this.#deps;
+		const { unattended } = turn;
 		const locale = deps.locale();
 		const words = conversationWords(locale);
 		const registered = await checkRegistered(deps.users, turn.user, locale);
@@ -839,7 +986,18 @@ export class Conversation {
 			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
+			// Watches are only made on Slack, where the private channel for the confidential mail can be checked.
+			...(deps.mailReplies === undefined || turn.user.platform !== "slack"
+				? (["mail_watch"] as const)
+				: []),
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
+			...(deps.channelNotes === undefined ? (["channel_note"] as const) : []),
+			...(deps.createChannel === undefined ||
+			!createsChannelsOn(deps.env, turn.user.platform)
+				? (["create_channel"] as const)
+				: []),
+			...(deps.pages === undefined ? (["web_page"] as const) : []),
+			...(deps.apiTokens === undefined ? (["api_token"] as const) : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 		]);
@@ -959,36 +1117,22 @@ export class Conversation {
 		const requestBlocked = requestBlockedReason(request, words);
 		const planning =
 			request?.status === "planning" || request?.status === "waiting";
-		if (!planning) {
-			// A material added now would reach no planner, so a link the posts ask about is read for the model
-			// alone, which does nothing on GitHub.
-			offer(
-				fetchReferenceTool({
-					reader,
-					ledger,
-					files: deps.files,
-					users: deps.users,
-					issue: null,
-				}),
-				{ toAnyone: true },
-			);
-		} else {
-			offerFor("fetch_reference", () =>
-				parent === null
-					? null
-					: fetchReferenceTool({
-							reader,
-							ledger,
-							files: deps.files,
-							users: deps.users,
-							issue: parent,
-						}),
-			);
-		}
-		offerFor("remove_reference", () =>
-			parent === null
-				? null
-				: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
+		// Without a request being planned, a material added now would reach no planner, so a link the posts ask
+		// about is read for the model alone, which does nothing on GitHub.
+		const referenceIssue = !registered.ok
+			? registered.reason
+			: planning && reasons.reference === null && parent !== null
+				? parent
+				: (reasons.reference ?? words.creatingIssue);
+		offer(
+			referenceTool({
+				reader,
+				ledger,
+				files: deps.files,
+				users: deps.users,
+				issue: referenceIssue,
+			}),
+			{ toAnyone: true },
 		);
 		const questionsOpen = request?.status === "waiting" && questions.length > 0;
 		if (questionsOpen || decisions.length > 0) {
@@ -1103,8 +1247,41 @@ export class Conversation {
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));
 		}
+		const mailReplies = deps.mailReplies;
 		if (deps.gmail !== undefined) {
-			offer(gmailTool({ gmail: deps.gmail }));
+			offer(
+				gmailTool({
+					gmail: deps.gmail,
+					...(mailReplies === undefined || !bound.ok
+						? {}
+						: {
+								answer: {
+									starter: mailReplies.starter,
+									jobs: mailReplies.store,
+									users: deps.users,
+									gmail: mailReplies.threads,
+									repo: bound.repo,
+									channel: turn.channel,
+								},
+							}),
+				}),
+			);
+		}
+		if (mailReplies !== undefined) {
+			offer(
+				mailWatchTool({
+					store: mailReplies.store,
+					users: deps.users,
+					admins,
+					links: mailReplies.links,
+					mailboxes: mailReplies.mailboxes,
+					channel: turn.channel,
+					repo: bound.ok ? bound.repo : null,
+					isPublic: mailReplies.isPublic,
+					isConfidential: mailReplies.isConfidential,
+					now: deps.now,
+				}),
+			);
 		}
 		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
 			offer(readSlackThreadTool({ reader: deps.slackThreads }));
@@ -1131,12 +1308,51 @@ export class Conversation {
 			}
 		}
 		const usage = new Map<string, ModelTokens>();
+		const xSearch = deps.xSearch ?? undefined;
 		offer(
 			webSearchTool({
 				messages: deps.messages,
 				onResponse: (response) => addUsage(usage, response),
+				...(xSearch === undefined
+					? {}
+					: {
+							x: {
+								searcher: xSearch,
+								onUsage: (tokens) => addTokens(usage, tokens),
+							},
+						}),
+				...(deps.research === undefined ? {} : { research: deps.research }),
 			}),
 		);
+		if (deps.channelNotes !== undefined) {
+			offer(channelNoteTool({ notes: deps.channelNotes }));
+		}
+		if (deps.createChannel !== undefined) {
+			offer(createChannelTool({ create: deps.createChannel }));
+		}
+		if (deps.apiTokens !== undefined) {
+			offer(
+				apiTokenTool({
+					tokens: deps.apiTokens.tokens,
+					isPublic: deps.apiTokens.isPublic,
+					admins,
+					channel: turn.channel,
+					...(turn.origin === undefined ? {} : { origin: turn.origin }),
+				}),
+			);
+		}
+		if (deps.pages !== undefined) {
+			offer(
+				webPageTool({
+					...deps.pages,
+					admins,
+					writer: {
+						messages: deps.messages,
+						onResponse: (response) => addUsage(usage, response),
+					},
+				}),
+			);
+		}
 		if (deps.images !== undefined) {
 			offer(generateImageTool(deps.images));
 			offer(imageTemplateTool(deps.images));
@@ -1171,13 +1387,17 @@ export class Conversation {
 				(name) => registry.get(name) === undefined,
 			),
 		);
-		const readsLinks = !unusable.has("fetch_reference");
-		if (!planning) {
-			// Offered then only to read a link, while its line of the help is about a request's materials.
-			unusable.add("fetch_reference");
+		const readsLinks = !unusable.has("reference");
+		if (typeof referenceIssue === "string") {
+			// Its line of the help is about a request's materials, which `read` alone does not touch.
+			unusable.add("reference");
 		}
 		if (deps.hotels === null) {
 			unusable.add("search_hotels");
+		}
+		if (!bound.ok) {
+			// Its line of the help is about setting a watch, which only a channel bound to a repo takes.
+			unusable.add("mail_watch");
 		}
 		if (deps.restaurants === null) {
 			unusable.add("search_restaurants");
@@ -1199,6 +1419,15 @@ export class Conversation {
 			...(registered.ok && requestBlocked === null
 				? (["pause_request_reminders"] as const)
 				: []),
+			...(!unusable.has("web_search") && xSearch !== undefined
+				? (["search_x"] as const)
+				: []),
+			...(!unusable.has("web_search") && deps.research !== undefined
+				? (["background_research"] as const)
+				: []),
+			...(noticeDeps?.unattendedRun !== undefined
+				? (["run_prompts"] as const)
+				: []),
 		]);
 		offer(
 			showHelpTool(
@@ -1213,7 +1442,7 @@ export class Conversation {
 							: hidden,
 					unusable,
 					abilities,
-					needsGitHub: REGISTERED_TOOLS,
+					needsGitHub: GITHUB_HELP_TOOLS,
 				},
 				{ store: settings, channel: turn.channel },
 				{ any: admins, root },
@@ -1229,44 +1458,63 @@ export class Conversation {
 				registry.register(unavailableTool(name, reason));
 			}
 		}
+		const offered =
+			unattended === undefined
+				? registry
+				: unattendedRegistry(registry, unattended.trigger);
+		// A run no one watches acts on none of the thread's requests and bookings, and a card it redrew would wait for
+		// a press no one is there to make.
+		const watched = unattended === undefined;
 		// Matched before they are listed, so that the model is not shown a booking errand finished long ago as still
 		// being confirmed.
 		const reconciled: (BookingRecord & { restored?: true })[] =
-			bookingDeps !== undefined
+			watched && bookingDeps !== undefined
 				? await new BookingDesk({
 						...bookingDeps,
 						locale: () => locale,
 					}).reconcileAll()
 				: [];
 		const bookings: BookingRecord[] =
-			bookingDeps !== undefined
+			watched && bookingDeps !== undefined
 				? bookingDeps.store.inStatus(OPEN_BOOKING_STATUSES)
 				: [];
-		const reminders = noticeDeps?.store.active();
+		const reminders = watched ? noticeDeps?.store.active() : undefined;
 
-		const [threadProposal, threadReleaseDemo, designDecisions, overview] =
-			await Promise.all([
-				bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
-					? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
-					: null,
-				bound.ok &&
-				deps.releaseDemos !== undefined &&
-				!hidden.has("release_demo")
-					? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
-					: null,
-				bound.ok && registered.ok && deps.designDecisions !== undefined
-					? repoDocumentOf(deps.designDecisions, bound.repo, {
-							name: "design decisions",
-							max: MAX_DESIGN_DECISIONS_LENGTH,
-						})
-					: null,
-				bound.ok && registered.ok && deps.overview !== undefined
-					? repoDocumentOf(deps.overview, bound.repo, {
-							name: "README",
-							max: MAX_OVERVIEW_LENGTH,
-						})
-					: null,
-			]);
+		const [
+			threadProposal,
+			threadReleaseDemo,
+			designDecisions,
+			overview,
+			channelNotes,
+		] = await Promise.all([
+			watched &&
+			bound.ok &&
+			deps.proposals !== undefined &&
+			!hidden.has("proposal")
+				? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
+				: null,
+			watched &&
+			bound.ok &&
+			deps.releaseDemos !== undefined &&
+			!hidden.has("release_demo")
+				? threadReleaseDemoOf(deps.releaseDemos, turn.threadId, bound.repo)
+				: null,
+			watched && bound.ok && registered.ok && deps.designDecisions !== undefined
+				? repoDocumentOf(deps.designDecisions, bound.repo, {
+						name: "design decisions",
+						max: MAX_DESIGN_DECISIONS_LENGTH,
+					})
+				: null,
+			watched && bound.ok && registered.ok && deps.overview !== undefined
+				? repoDocumentOf(deps.overview, bound.repo, {
+						name: "README",
+						max: MAX_OVERVIEW_LENGTH,
+					})
+				: null,
+			deps.channelNotes !== undefined && !disabled.has("notes")
+				? channelNotesOf(deps.channelNotes, turn.channel)
+				: [],
+		]);
 
 		const context: ToolContext = {
 			env: deps.env,
@@ -1276,7 +1524,7 @@ export class Conversation {
 			files: turn.files ?? [],
 			locale,
 		};
-		const tools = registry.definitions();
+		const tools = offered.definitions();
 		const attachments =
 			context.files.length > 0
 				? await readAttachments(deps.files, context.files, locale)
@@ -1289,15 +1537,16 @@ export class Conversation {
 				author: turn.user,
 				user,
 				channel,
-				request,
-				questions,
-				decisions,
+				request: watched ? request : null,
+				questions: watched ? questions : [],
+				decisions: watched ? decisions : [],
 				bookings,
 				reminders,
 				proposal: threadProposal,
 				releaseDemo: threadReleaseDemo,
 				designDecisions,
 				overview,
+				channelNotes,
 				history: turn.history ?? [],
 				files: context.files,
 				images: tools.some(({ name }) => name === "generate_image")
@@ -1338,23 +1587,29 @@ export class Conversation {
 			toolCalls,
 			usage: [...usage.values()],
 		});
-		let model = registry.defaultModel;
+		const system: Anthropic.Messages.TextBlockParam[] = [
+			{
+				type: "text",
+				text: SYSTEM_PROMPT,
+				cache_control: { type: "ephemeral" },
+			},
+			...(unattended === undefined
+				? []
+				: [{ type: "text" as const, text: unattendedPrompt(unattended) }]),
+		];
+		let model = offered.defaultModel;
 		let maxTokens = MAX_TOKENS;
-		for (let round = 0; round < MAX_ROUNDS; round++) {
+		const maxRounds = watched ? MAX_ROUNDS : MAX_UNATTENDED_ROUNDS;
+		for (let round = 0; round < maxRounds; round++) {
 			let response: Anthropic.Messages.Message;
 			try {
 				response = await deps.messages.create({
 					model,
 					max_tokens: maxTokens,
 					// The tools and the system prompt are the same for every turn in the same thread state, and
-					// each round of a turn resends the whole turn so far, so both are cached.
-					system: [
-						{
-							type: "text",
-							text: SYSTEM_PROMPT,
-							cache_control: { type: "ephemeral" },
-						},
-					],
+					// each round of a turn resends the whole turn so far, so both are cached. What a run no one watches
+					// is told differs with each prompt's previous result, so it follows the cached part.
+					system,
 					cache_control: { type: "ephemeral" },
 					messages,
 					...(tools.length > 0 ? { tools } : {}),
@@ -1442,11 +1697,11 @@ export class Conversation {
 				const earlier = earlierCalls.get(key);
 				if (
 					earlier !== undefined &&
-					!readsOnly(registry.get(use.name), use.input)
+					!readsOnly(offered.get(use.name), use.input)
 				) {
 					return { use, earlier };
 				}
-				const ran = callTool(registry, use, context, words);
+				const ran = callTool(offered, use, context, words);
 				earlierCalls.set(
 					key,
 					ran.then((result) => result.call),
@@ -1502,7 +1757,7 @@ export class Conversation {
 						call.output as ToolBlocksOutput;
 					call.output = rest;
 				}
-				const pageSources = registry.get(use.name)?.pageSources;
+				const pageSources = offered.get(use.name)?.pageSources;
 				if (call.error === null && pageSources !== undefined) {
 					for (const text of pageSources(call.output)) {
 						sources.add(text);
@@ -1510,11 +1765,20 @@ export class Conversation {
 				}
 				results.push(result);
 			}
+			// Nothing written after it is posted, so another round would only be paid for.
+			if (
+				!watched &&
+				toolCalls.some(
+					(call) => call.name === STAY_SILENT_TOOL && call.error === null,
+				)
+			) {
+				return done(null);
+			}
 			messages.push({ role: "user", content: results });
-			model = registry.modelAfter(
+			model = offered.modelAfter(
 				uses
 					.map((use) => use.name)
-					.filter((name) => registry.get(name) !== undefined),
+					.filter((name) => offered.get(name) !== undefined),
 			);
 		}
 		return done(replyAfterTools(words.tooManyRounds, toolCalls, words));
@@ -1564,6 +1828,25 @@ async function threadProposalOf(
 }
 
 /**
+ * Reads the notes of the turn's `channel` to show the model as `<channel_notes>`. A failure to read them is logged and
+ * read as none, as the turn can be answered without the channel's preferences.
+ */
+async function channelNotesOf(
+	store: ChannelNoteStore,
+	channel: ChatChannel,
+): Promise<ChannelNote[]> {
+	try {
+		return await store.list();
+	} catch (error) {
+		console.warn(
+			`could not read the notes of ${channel.platform} channel ${channel.channelId}`,
+			error,
+		);
+		return [];
+	}
+}
+
+/**
  * The most characters of the bound repo's README shown to the model; every one goes into each round of the turn, and
  * the overview a request needs is at the start of a README.
  */
@@ -1595,6 +1878,25 @@ async function repoDocumentOf(
 		text: truncated ? text.slice(0, file.max) : text,
 		truncated,
 	};
+}
+
+/**
+ * Returns a registry of what `registry` holds narrowed for a run no one watches started by `trigger`
+ * (`unattendedTools`, which adds `stay_silent`), on the same default model. The stand-ins of held-back tools are left
+ * out: the reason they return is for a person to act on, and no one is there.
+ */
+function unattendedRegistry(
+	registry: ToolRegistry,
+	trigger: UnattendedRunInput["trigger"],
+): ToolRegistry {
+	const narrowed = new ToolRegistry(registry.defaultModel);
+	const usable = registry
+		.tools()
+		.filter((tool) => tool.description !== UNAVAILABLE_TOOL_DESCRIPTION);
+	for (const tool of unattendedTools(usable, trigger)) {
+		narrowed.register(tool);
+	}
+	return narrowed;
 }
 
 /**
@@ -1781,22 +2083,40 @@ function addUsage(
 	response: Anthropic.Messages.Message,
 ): void {
 	const { usage, model } = response;
-	const total = totals.get(model) ?? {
+	addTokens(totals, {
 		model,
+		inputTokens: usage.input_tokens,
+		outputTokens: usage.output_tokens,
+		cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+		cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
+		webSearchRequests: usage.server_tool_use?.web_search_requests ?? 0,
+	});
+}
+
+/**
+ * Adds `tokens` to the turn's running totals in `totals`, keyed by `tokens.model`: what a model outside the Messages
+ * API (the X search) used, or one response's ({@link addUsage}).
+ */
+function addTokens(
+	totals: Map<string, ModelTokens>,
+	tokens: ModelTokens,
+): void {
+	const total = totals.get(tokens.model) ?? {
+		model: tokens.model,
 		inputTokens: 0,
 		outputTokens: 0,
 		cacheReadTokens: 0,
 		cacheWriteTokens: 0,
 	};
-	total.inputTokens += usage.input_tokens;
-	total.outputTokens += usage.output_tokens;
-	total.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
-	total.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
-	const searches = usage.server_tool_use?.web_search_requests ?? 0;
+	total.inputTokens += tokens.inputTokens;
+	total.outputTokens += tokens.outputTokens;
+	total.cacheReadTokens += tokens.cacheReadTokens;
+	total.cacheWriteTokens += tokens.cacheWriteTokens;
+	const searches = tokens.webSearchRequests ?? 0;
 	if (searches > 0) {
 		total.webSearchRequests = (total.webSearchRequests ?? 0) + searches;
 	}
-	totals.set(model, total);
+	totals.set(tokens.model, total);
 }
 
 /**

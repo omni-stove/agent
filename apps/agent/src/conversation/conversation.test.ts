@@ -1,6 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
+import { D1ApiTokenStore } from "../api-tokens/store";
+import { D1ChannelNoteStore } from "../channel-notes/store";
+import type { ChannelCreator } from "../channels/create";
 import { channelWords } from "../channels/messages";
 import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { D1ChannelBindings } from "../channels/store";
@@ -19,6 +22,7 @@ import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
 import { investigationWords } from "../investigations/messages";
 import { D1InvestigationStore } from "../investigations/store";
+import type { MailJob, NewMailJob } from "../mail-replies/types";
 import type { MeetingDesk } from "../meetings/desk";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import { NoticeStore } from "../notices/store";
@@ -56,9 +60,13 @@ import type {
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry } from "../users/registry";
+import { D1WebPageStore } from "../web-pages/store";
+import { WEB_PAGE_MODEL } from "../web-pages/write";
+import type { XSearcher } from "../x-search/client";
 import {
 	Conversation,
 	type ConversationDeps,
+	type ConversationMailReplies,
 	MAX_OVERVIEW_LENGTH,
 	type MessagesClient,
 	type RequestToolName,
@@ -72,6 +80,7 @@ import { HELP_LEAD } from "./tools/show-help";
 import { helpWords } from "./tools/show-help-messages";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
+import { unattendedResult } from "./unattended";
 
 // No tool returns `posts` yet, so a test that needs one puts a fake in place of `access`, which every user is
 // offered; the other tests get the real one.
@@ -942,7 +951,7 @@ describe("Conversation: 依頼", () => {
 			"ask_repo",
 			"list_pull_requests",
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1111,7 +1120,7 @@ describe("Conversation: 依頼", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1428,18 +1437,25 @@ describe("Conversation: 判断材料", () => {
 		expect(store.latestRequest()?.status).toBe("cancelled");
 	});
 
-	it("計画中の依頼に fetch_reference で資料を足し、同じリンクは読み直して差し替える", async () => {
+	it("計画中の依頼に reference の add で資料を足し、同じリンクは読み直して差し替える", async () => {
 		const { api, conversation, turn, run, sqlite, snapshots, readable } =
 			setup();
 		insertRequest(run, "planning");
 		readable.set(slackUrl, snapshot);
-		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		api.respond(
+			toolUse("reference", { operation: "add", url: slackUrl }),
+			text("ok"),
+		);
 		const first = await conversation().reply(turn([`これも見て ${slackUrl}`]));
 
-		expect(toolNames(api.requests[0])).toContain("fetch_reference");
+		expect(toolNames(api.requests[0])).toContain("reference");
+		expect(operationsOf(api.requests[0], "reference")).toEqual([
+			"add",
+			"remove",
+		]);
 		expect(first.toolCalls).toMatchObject([
 			{
-				name: "fetch_reference",
+				name: "reference",
 				error: null,
 				output: {
 					reply: `判断材料に足しました: ${snapshot.title}\nplanner は次に計画するときにこの資料を読みます`,
@@ -1449,7 +1465,10 @@ describe("Conversation: 判断材料", () => {
 		]);
 
 		readable.set(slackUrl, { ...snapshot, body: '{"messages":[1]}' });
-		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		api.respond(
+			toolUse("reference", { operation: "add", url: slackUrl }),
+			text("ok"),
+		);
 		const second = await conversation().reply(turn(["さっきのを読み直して"]));
 
 		expect(second.toolCalls[0]?.output).toMatchObject({ refreshed: true });
@@ -1470,20 +1489,32 @@ describe("Conversation: 判断材料", () => {
 		expect(snapshots.get("references/ref1")).toBe('{"messages":[1]}');
 	});
 
-	it("依頼の無いスレッドと起票済みの依頼のスレッドでは、資料を足さずに読むだけの fetch_reference を渡す", async () => {
+	it("依頼の無い・起票済み・取り消し済み・Issue 作成中のスレッドでは、資料を足さずに読むだけの reference を渡す", async () => {
 		const { api, conversation, turn, run } = setup();
 		api.respond(text("まず依頼をください"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
 		insertRequest(run, "filed");
 		api.respond(text("起票済みです"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+		insertRequest(run, "cancelled");
+		api.respond(text("取り消し済みです"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+		run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
+		);
+		api.respond(text("Issue を作っています"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
 
+		expect(api.requests).toHaveLength(4);
 		for (const request of api.requests) {
 			const [readOnly] = (request.tools ?? []).filter(
-				(tool) => "name" in tool && tool.name === "fetch_reference",
+				(tool) => "name" in tool && tool.name === "reference",
 			);
 			expect(readOnly).toMatchObject({
-				input_schema: { required: ["url"] },
+				input_schema: {
+					properties: { operation: { enum: ["read"] } },
+					required: ["operation", "url"],
+				},
 			});
 			expect(JSON.stringify(readOnly)).not.toContain('"file"');
 		}
@@ -1499,7 +1530,7 @@ describe("Conversation: 判断材料", () => {
 			body: "# 要件\n- 国内でデータを処理する",
 		});
 		api.respond(
-			toolUse("fetch_reference", { url: docUrl }),
+			toolUse("reference", { operation: "read", url: docUrl }),
 			text("国内でのデータ処理が要件です"),
 		);
 		const reply = await conversation().reply(
@@ -1508,7 +1539,7 @@ describe("Conversation: 判断材料", () => {
 
 		expect(reply.text).toBe("国内でのデータ処理が要件です");
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "fetch_reference",
+			name: "reference",
 			error: null,
 			output: { title: "要件メモ", url: docUrl, truncated: false },
 		});
@@ -1519,6 +1550,52 @@ describe("Conversation: 判断材料", () => {
 		});
 		expect(JSON.stringify(content)).toContain("国内でデータを処理する");
 		expect(snapshots.size).toBe(0);
+	});
+
+	it("計画中のスレッドでも GitHub と連携していない人には reference の read だけを出し、add と remove には連携を求める理由を返す", async () => {
+		const docUrl = "https://docs.google.com/document/d/DOC1/edit";
+		const planning = () => {
+			const fixture = setup();
+			insertRequest(fixture.run, "planning");
+			fixture.readable.set(docUrl, {
+				url: docUrl,
+				title: "要件メモ",
+				contentType: "text/markdown",
+				body: "# 要件\n- 国内でデータを処理する",
+			});
+			return fixture;
+		};
+
+		const reading = planning();
+		reading.api.respond(
+			toolUse("reference", { operation: "read", url: docUrl }),
+			text("国内でのデータ処理が要件です"),
+		);
+		const read = await reading
+			.conversation()
+			.reply(reading.turn([`このドキュメントの要点は？ ${docUrl}`], mallory));
+		expect(operationsOf(reading.api.requests[0], "reference")).toEqual([
+			"read",
+		]);
+		expect(read.text).toBe("国内でのデータ処理が要件です");
+		expect(read.toolCalls[0]).toMatchObject({
+			name: "reference",
+			error: null,
+			output: { title: "要件メモ", url: docUrl },
+		});
+
+		for (const operation of ["add", "remove"]) {
+			const fixture = planning();
+			fixture.api.respond(
+				toolUse("reference", { operation, url: docUrl }),
+				text("…"),
+			);
+			const reply = await fixture
+				.conversation()
+				.reply(fixture.turn([`資料をお願い ${docUrl}`], mallory));
+			expect(reply.text, operation).toBe(NOT_REGISTERED_REASON);
+			expect(fixture.snapshots.size).toBe(0);
+		}
 	});
 });
 
@@ -1683,13 +1760,13 @@ describe("Conversation: 添付ファイル", () => {
 		);
 	});
 
-	it("fetch_reference の file で添付を計画中の依頼の判断材料に足し、無い番号は断る", async () => {
+	it("reference の add の file で添付を計画中の依頼の判断材料に足し、無い番号は断る", async () => {
 		const { api, conversation, turn, run, sqlite } = setup();
 		insertRequest(run, "planning");
 		api.respond(
-			toolUse("fetch_reference", { file: 2 }),
+			toolUse("reference", { operation: "add", file: 2 }),
 			text("ありません"),
-			toolUse("fetch_reference", { file: 1 }),
+			toolUse("reference", { operation: "add", file: 1 }),
 			text("ok"),
 		);
 		const missing = await conversation({ files }).reply({
@@ -1721,7 +1798,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			"create_freee_expense",
 			"search_restaurants",
@@ -2296,7 +2373,7 @@ describe("Conversation: 未登録の人", () => {
 
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
-			"fetch_reference",
+			"reference",
 			"access",
 			"connect_google",
 			"connect_freee",
@@ -2648,8 +2725,7 @@ describe("Conversation: needs_decision への回答", () => {
 
 describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
 	const REQUEST_TOOLS: RequestToolName[] = [
-		"fetch_reference",
-		"remove_reference",
+		"reference",
 		"read_tree",
 		"request",
 	];
@@ -2685,8 +2761,15 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		state: string;
 		prepare: (fixture: Fixture) => void | Promise<void>;
 		offered: string[];
+		/** The `operation` enum of `reference` offered then. */
+		references: string[];
 	}[] = [
-		{ state: "依頼なし", prepare: () => {}, offered: ["fetch_reference"] },
+		{
+			state: "依頼なし",
+			prepare: () => {},
+			offered: ["reference"],
+			references: ["read"],
+		},
 		{
 			state: "親 Issue を作っている途中",
 			prepare: ({ run }) => {
@@ -2694,46 +2777,45 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 					"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
 				);
 			},
-			offered: ["request"],
+			offered: ["reference", "request"],
+			references: ["read"],
 		},
 		{
 			state: "計画中",
 			prepare: ({ run }) => {
 				insertRequest(run, "planning");
 			},
-			offered: ["fetch_reference", "remove_reference", "read_tree", "request"],
+			offered: ["reference", "read_tree", "request"],
+			references: ["add", "remove"],
 		},
 		{
 			state: "回答待ち",
 			prepare: async ({ run, desk }) => {
 				await desk.ask(insertRequest(run), twoQuestions);
 			},
-			offered: [
-				"fetch_reference",
-				"remove_reference",
-				"answer_question",
-				"read_tree",
-				"request",
-			],
+			offered: ["reference", "answer_question", "read_tree", "request"],
+			references: ["add", "remove"],
 		},
 		{
 			state: "起票済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: ["fetch_reference", "read_tree", "request"],
+			offered: ["reference", "read_tree", "request"],
+			references: ["read"],
 		},
 		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
 			},
-			offered: ["fetch_reference"],
+			offered: ["reference"],
+			references: ["read"],
 		},
 	];
 
-	for (const { state, prepare, offered } of states) {
-		it(`${state}: 状態に合う tool だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
+	for (const { state, prepare, offered, references } of states) {
+		it(`${state}: 状態に合う tool と reference の操作だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
 			const fixture = setup();
 			await prepare(fixture);
 			fixture.api.respond(text("…"));
@@ -2741,6 +2823,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 			const [request] = fixture.api.requests;
 			expect(requestTools(request)).toEqual(offered);
+			expect(operationsOf(request, "reference")).toEqual(references);
 			expect(
 				standInNames(request)
 					.filter((name) => REQUEST_TOOLS.includes(name as RequestToolName))
@@ -2766,9 +2849,23 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(await replyOf(() => {}, "read_tree")).toBe(
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
 		);
-		expect(await replyOf(inStatus("filed"), "remove_reference")).toBe(
-			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
-		);
+		for (const operation of ["add", "remove"]) {
+			expect(
+				await replyOf(inStatus("filed"), "reference", {
+					operation,
+					url: "https://a.example/1",
+				}),
+				operation,
+			).toBe(
+				"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
+			);
+		}
+		expect(
+			await replyOf(() => {}, "reference", {
+				operation: "remove",
+				url: "https://a.example/1",
+			}),
+		).toBe(noRequest);
 		expect(await replyOf(inStatus("cancelled"), "request", cancel)).toBe(
 			cancelled,
 		);
@@ -2855,12 +2952,12 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	it("ヘルプには、スレッドの依頼の状態で今使える tool の行だけを出す", async () => {
 		const { lines } = helpWords("ja");
 		const onRequest = [
-			"fetch_reference",
+			"reference",
 			"answer_question",
 			"read_tree",
 			"request",
 		] as const;
-		for (const { state, prepare, offered } of states) {
+		for (const { state, prepare, offered, references } of states) {
 			const help = await helpOf(async (fixture) => {
 				await prepare(fixture);
 				fixture.run(
@@ -2868,11 +2965,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				);
 			});
 			const shown = onRequest.filter((name) => help.includes(lines[name]));
-			// Without a request being planned, fetch_reference is offered but takes no materials.
+			// With read alone, reference is offered but takes no materials.
 			const usable = onRequest.filter((name) =>
-				offered.includes(
-					name === "fetch_reference" ? "remove_reference" : name,
-				),
+				name === "reference"
+					? references.includes("add")
+					: offered.includes(name),
 			);
 			expect(shown, state).toEqual(usable);
 		}
@@ -3285,7 +3382,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("remove_reference で判断材料を外す", async () => {
+	it("reference の remove で判断材料を外す", async () => {
 		const { api, conversation, turn, run, ledger } = setup();
 		insertRequest(run, "planning");
 		const url = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
@@ -3297,10 +3394,10 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			body: "{}",
 		});
 
-		api.respond(toolUse("remove_reference", { url }), text("…"));
+		api.respond(toolUse("reference", { operation: "remove", url }), text("…"));
 		const removed = await conversation().reply(turn([`${url} は外して`]));
 		expect(removed.toolCalls[0]).toMatchObject({
-			name: "remove_reference",
+			name: "reference",
 			error: null,
 			output: { title: "Slack #spec のスレッド", url },
 		});
@@ -3882,7 +3979,7 @@ describe("Conversation: モデル", () => {
 			}) as unknown as Scripted;
 		api.respond(
 			withUsage(
-				toolUse("fetch_reference", { url: "https://example.com" }),
+				toolUse("reference", { operation: "read", url: "https://example.com" }),
 				"claude-haiku-5-5",
 				{
 					input_tokens: 100,
@@ -3892,7 +3989,11 @@ describe("Conversation: モデル", () => {
 				},
 			),
 			withUsage(
-				toolUse("fetch_reference", { url: "https://example.com" }, "toolu_2"),
+				toolUse(
+					"reference",
+					{ operation: "read", url: "https://example.com" },
+					"toolu_2",
+				),
 				"claude-sonnet-5-5",
 				{ input_tokens: 7, output_tokens: 3 },
 			),
@@ -5037,6 +5138,113 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			expect(toolNames(request)).not.toContain("gmail");
 		}
 	});
+
+	const unusedGmail = {
+		search: async () => [],
+		draftReply: async () => {
+			throw new Error("not called");
+		},
+	};
+
+	/** What `gmail`'s `answer` and `mail_watch` reach, recording the emails taken in `started`. */
+	function mailReplies(started: NewMailJob[]): ConversationMailReplies {
+		return {
+			starter: {
+				async start(input) {
+					started.push(input);
+					return {
+						status: "started",
+						job: { id: started.length, ...input } as unknown as MailJob,
+					};
+				},
+			},
+			store: {
+				openJobFor: async () => null,
+				activeWatches: async () => [],
+			} as unknown as ConversationMailReplies["store"],
+			threads: { threadToAnswer: async () => "t1" },
+			mailboxes: () => ({
+				newMessages: async () => ({ messages: [], more: false }),
+			}),
+			links: { find: async () => null },
+			isPublic: async () => true,
+			isConfidential: async () => ({ ok: true }),
+		};
+	}
+
+	it("repo を紐付けたチャンネルでは gmail に answer を足し、メールをスレッドで答え始める", async () => {
+		const { api, conversation, turn } = setup();
+		const started: NewMailJob[] = [];
+		api.respond(
+			toolUse("gmail", { operation: "answer", message_id: "m1" }),
+			text("調べています"),
+		);
+		const reply = await conversation({
+			gmail: unusedGmail,
+			mailReplies: mailReplies(started),
+		}).reply(turn(["田中さんからの質問に返信を考えて"]));
+
+		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+			"find",
+			"draft_reply",
+			"answer",
+		]);
+		expect(toolNames(api.requests[0])).toContain("mail_watch");
+		expect(reply.toolCalls[0]).toMatchObject({ name: "gmail", error: null });
+		expect(started).toEqual([
+			{
+				watchId: null,
+				requester: { ...alice, githubLogin: "alice-gh" },
+				provider: "gmail",
+				messageId: "m1",
+				mailThreadId: "t1",
+				repo: "acme/app",
+				channel,
+				threadId,
+				locale: "ja",
+			},
+		]);
+	});
+
+	it("repo を紐付けていないチャンネルでは gmail に answer を出さず、ヘルプに見張りの行を出さない", async () => {
+		const { api, conversation, turn } = setup({ bound: false });
+		api.respond(toolUse("show_help", {}), text("…"));
+		const reply = await conversation({
+			gmail: unusedGmail,
+			mailReplies: mailReplies([]),
+		}).reply(turn(["何ができる？"]));
+
+		expect(operationsOf(api.requests[0], "gmail")).toEqual([
+			"find",
+			"draft_reply",
+		]);
+		const help = reply.posts[0];
+		expect(help?.kind === "markdown" ? help.text : "").not.toContain(
+			helpWords("ja").lines.mail_watch,
+		);
+	});
+
+	it("mail_watch は Slack だけで出し、mail グループを止めたチャンネルでは出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"), text("…"), text("…"));
+		const deps = { gmail: unusedGmail, mailReplies: mailReplies([]) };
+		await conversation(deps).reply(turn(["メールを見張って"]));
+		await conversation(deps).reply(
+			turn(["メールを見張って"], {
+				platform: "discord",
+				userId: "1500000000000000001",
+			}),
+		);
+		await conversation({
+			...deps,
+			disabledTools: new Set(["mail"]),
+		}).reply(turn(["メールを見張って"]));
+
+		expect(toolNames(api.requests[0])).toContain("mail_watch");
+		expect(toolNames(api.requests[1])).not.toContain("mail_watch");
+		expect(toolNames(api.requests[2])).not.toContain("mail_watch");
+		expect(toolNames(api.requests[2])).not.toContain("gmail");
+	});
 });
 
 describe("Conversation: 改善提案と設計で採らなかった案", () => {
@@ -5367,5 +5575,476 @@ describe("Conversation: 改善提案と設計で採らなかった案", () => {
 				message,
 			);
 		expect(block?.[1]?.length).toBeLessThanOrEqual(MAX_OVERVIEW_LENGTH + 1);
+	});
+});
+
+describe("Conversation: チャンネルの覚え書き", () => {
+	it("チャンネルの覚え書きを毎ターン <channel_notes> として見せ、channel_note を出す", async () => {
+		const t = setup();
+		const notes = new D1ChannelNoteStore(t.db, channel);
+		await notes.create("要約は箇条書き 3 つにする", alice, 20);
+		t.api.respond(text("了解です"));
+		await t
+			.conversation({ channelNotes: notes })
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(userText(t.api.requests[0])).toContain(
+			"<channel_notes>\n[1] 要約は箇条書き 3 つにする\n</channel_notes>\n",
+		);
+		expect(toolNames(t.api.requests[0])).toContain("channel_note");
+	});
+
+	it("notes を止めたチャンネルでは、覚え書きをモデルに見せず channel_note も出さない", async () => {
+		const t = setup();
+		const notes = new D1ChannelNoteStore(t.db, channel);
+		await notes.create("要約は箇条書き 3 つにする", alice, 20);
+		t.api.respond(text("了解です"));
+		await t
+			.conversation({ channelNotes: notes, disabledTools: new Set(["notes"]) })
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(userText(t.api.requests[0])).not.toContain("<channel_notes>");
+		expect(toolNames(t.api.requests[0])).not.toContain("channel_note");
+	});
+
+	it("覚え書きが読めなければログに出し、無いものとして答える", async () => {
+		const t = setup();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		t.api.respond(text("了解です"));
+		const reply = await t
+			.conversation({
+				channelNotes: {
+					list: async () => {
+						throw new Error("D1 is down");
+					},
+					create: async () => null,
+					update: async () => null,
+					delete: async () => null,
+				},
+			})
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(reply.text).toBe("了解です");
+		expect(userText(t.api.requests[0])).not.toContain("<channel_notes>");
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("could not read the notes"),
+			expect.any(Error),
+		);
+	});
+});
+
+describe("Conversation: チャンネルの作成", () => {
+	const create: ChannelCreator = async () => ({ status: "unsupported" });
+
+	it("Slack では create_channel を出す", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ createChannel: create })
+			.reply(t.turn(["#test-new を作って"]));
+		expect(toolNames(t.api.requests[0])).toContain("create_channel");
+	});
+
+	it("Discord では DISCORD_GUILD_ID があるときだけ create_channel を出す", async () => {
+		const discordUser: ChatUser = { platform: "discord", userId: "150000" };
+		const without = setup();
+		without.api.respond(text("…"));
+		await without
+			.conversation({ createChannel: create })
+			.reply(without.turn(["#test-new を作って"], discordUser));
+		expect(toolNames(without.api.requests[0])).not.toContain("create_channel");
+
+		const withGuild = setup();
+		withGuild.api.respond(text("…"));
+		await withGuild
+			.conversation({
+				createChannel: create,
+				env: { DISCORD_GUILD_ID: "120000" } as Env,
+			})
+			.reply(withGuild.turn(["#test-new を作って"], discordUser));
+		expect(toolNames(withGuild.api.requests[0])).toContain("create_channel");
+	});
+
+	it("Teams では create_channel を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ createChannel: create })
+			.reply(
+				t.turn(["#test-new を作って"], { platform: "teams", userId: "29:1" }),
+			);
+		expect(toolNames(t.api.requests[0])).not.toContain("create_channel");
+	});
+});
+
+describe("Conversation: 社内ページ", () => {
+	const HTML =
+		"<!DOCTYPE html><html><head><title>比較</title></head><body><h1>比較</h1></body></html>";
+
+	function pages() {
+		const html = new Map<string, string>();
+		const { db } = fakeD1();
+		return {
+			html,
+			deps: {
+				pages: new D1WebPageStore(db),
+				bucket: {
+					put: async (key: string, value: string) => {
+						html.set(key, value);
+						return null;
+					},
+					get: async (key: string) => {
+						const value = html.get(key);
+						return value === undefined ? null : { text: async () => value };
+					},
+					delete: async (key: string) => {
+						html.delete(key);
+					},
+				},
+				origin: "https://pages.example.com",
+				newId: () => "pageAAAAAAAAAAAAAAAAAAAA",
+			},
+		};
+	}
+
+	it("pages が無ければ web_page を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation().reply(t.turn(["ページにして"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("web_page");
+	});
+
+	it("ページを書くモデルのトークンを会話の費用に入れる", async () => {
+		const t = setup();
+		const { deps, html } = pages();
+		t.api.respond(
+			toolUse("web_page", {
+				operation: "publish",
+				title: "比較",
+				content: "A と B の比較",
+			}),
+			{
+				content: [{ type: "text", text: HTML, citations: null }],
+				stop_reason: "end_turn",
+			} as unknown as Scripted,
+			text("作りました"),
+		);
+		const reply = await t
+			.conversation({ pages: deps })
+			.reply(t.turn(["この比較をページにして"]));
+
+		expect(t.api.requests[1]?.model).toBe(WEB_PAGE_MODEL);
+		expect(html.get("pages/pageAAAAAAAAAAAAAAAAAAAA.html")).toBe(HTML);
+		expect(reply.text).toContain(
+			"https://pages.example.com/pageAAAAAAAAAAAAAAAAAAAA",
+		);
+		expect(reply.usage.map((tokens) => tokens.model)).toContain(WEB_PAGE_MODEL);
+	});
+});
+
+describe("Conversation: X の検索と裏での調べもの", () => {
+	function propertiesOf(
+		request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+	): Record<string, unknown> {
+		const tool = request?.tools?.find(
+			(each) => "name" in each && each.name === "web_search",
+		) as { input_schema: { properties: Record<string, unknown> } } | undefined;
+		return tool?.input_schema.properties ?? {};
+	}
+
+	it("xSearch も research も無ければ、web_search はその場の Web 検索だけを出す", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation().reply(t.turn(["調べて"]));
+		const properties = propertiesOf(t.api.requests[0]);
+		expect(properties).not.toHaveProperty("source");
+		expect(properties).not.toHaveProperty("operation");
+	});
+
+	it("X の検索のトークンを会話の費用に入れる", async () => {
+		const t = setup();
+		const xSearch: XSearcher = {
+			search: async () => ({
+				answer: "好評です",
+				citations: [{ url: "https://x.com/a/status/1", title: null }],
+				usage: {
+					model: "grok-test",
+					inputTokens: 100,
+					cachedInputTokens: 40,
+					outputTokens: 10,
+					toolCalls: 2,
+					costUsd: 0.01,
+				},
+			}),
+		};
+		t.api.respond(
+			toolUse("web_search", { question: "評判は？", source: "x" }),
+			text("好評です"),
+		);
+		const reply = await t
+			.conversation({ xSearch })
+			.reply(t.turn(["X での評判は？"]));
+
+		expect(propertiesOf(t.api.requests[0])).toHaveProperty("source");
+		expect(reply.usage).toContainEqual({
+			model: "grok-test",
+			inputTokens: 60,
+			outputTokens: 10,
+			cacheReadTokens: 40,
+			cacheWriteTokens: 0,
+		});
+	});
+
+	it("research を受けたら、受け付けの返事を投稿する", async () => {
+		const t = setup();
+		const started: unknown[] = [];
+		t.api.respond(
+			toolUse("web_search", {
+				operation: "research",
+				topic: "3 社の比較",
+				questions: [{ question: "A の料金" }, { question: "B の料金" }],
+			}),
+			text("…"),
+		);
+		const reply = await t
+			.conversation({
+				research: {
+					sources: ["web"],
+					async start(input) {
+						started.push(input.questions);
+						return { kind: "accepted", requestId: 1, reply: "2 件を調べます" };
+					},
+				},
+			})
+			.reply(t.turn(["3 社を調べて比べて"]));
+
+		expect(started).toEqual([
+			[{ question: "A の料金" }, { question: "B の料金" }],
+		]);
+		expect(reply.text).toBe("2 件を調べます");
+	});
+
+	it("web を止めたチャンネルでは、X も裏での調べものも出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({
+				xSearch: {
+					search: async () => ({ answer: "", citations: [], usage: null }),
+				},
+				research: {
+					sources: ["web"],
+					start: async () => ({ kind: "refused", reason: "", final: true }),
+				},
+				disabledTools: new Set(["web"]),
+			})
+			.reply(t.turn(["調べて"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("web_search");
+	});
+});
+
+describe("Conversation: 人の見ていない turn", () => {
+	const PROMPT = "東京の今日の天気を調べて、雨なら知らせて";
+	const unattendedTurn = (
+		t: ReturnType<typeof setup>,
+		trigger: "schedule" | "api",
+		previousResult: string | null = null,
+	) => ({
+		...t.turn([PROMPT]),
+		unattended: { trigger, previousResult },
+	});
+
+	it("読み取りの tool と stay_silent だけを出し、依頼・予約・リマインダーの状態は見せない", async () => {
+		const t = setup();
+		insertRequest(t.run, "planning");
+		t.api.respond(text("雨です"));
+		const reply = await t
+			.conversation({
+				notices: {
+					store: new NoticeStore(t.run, () => 0),
+					scheduleNotice: async () => "s1",
+					cancelNotice: async () => true,
+				},
+				calendarAgenda: { listEvents: async () => null },
+			})
+			.reply(unattendedTurn(t, "schedule"));
+
+		const offered = toolNames(t.api.requests[0]) ?? [];
+		expect(offered).toContain("stay_silent");
+		expect(offered).toContain("web_search");
+		expect(offered).toContain("calendar");
+		for (const name of [
+			"propose_plan",
+			"change_request",
+			"reminder",
+			"access",
+			"show_help",
+			"notion_page",
+		]) {
+			expect(offered).not.toContain(name);
+		}
+		expect(standInNames(t.api.requests[0])).toEqual([]);
+		expect(calendarOperations(t.api.requests[0])).toEqual(["list"]);
+		const state = threadState(t.api.requests[0]) as Record<string, unknown>;
+		expect(state.request).toBeNull();
+		expect(state.open_questions).toEqual([]);
+		expect(state.bookings).toEqual([]);
+		expect(state).not.toHaveProperty("reminders");
+		const system = t.api.requests[0]?.system as { text: string }[];
+		expect(system).toHaveLength(2);
+		expect(system[1]?.text).toContain("No one is watching it");
+		expect(unattendedResult(reply)).toBe("雨です");
+	});
+
+	it("API からの turn では、頼んだ人の予定・ToDo・メールを読む tool を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ calendarAgenda: { listEvents: async () => null } })
+			.reply(unattendedTurn(t, "api"));
+		const offered = toolNames(t.api.requests[0]) ?? [];
+		expect(offered).toContain("web_search");
+		expect(offered).not.toContain("calendar");
+		expect(offered).not.toContain("read_this_thread");
+	});
+
+	it("前回の結果を、指示ではなく比べる相手として伝える", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation()
+			.reply(unattendedTurn(t, "schedule", "v1.2.0 が最新です"));
+		const system = t.api.requests[0]?.system as { text: string }[];
+		expect(system[1]?.text).toContain(
+			"<previous_result>\nv1.2.0 が最新です\n</previous_result>",
+		);
+	});
+
+	it("stay_silent を呼んだらそこで終え、何も投稿しない", async () => {
+		const t = setup();
+		t.api.respond(toolUse("stay_silent", { reason: "雨ではない" }));
+		const reply = await t.conversation().reply(unattendedTurn(t, "schedule"));
+		expect(t.api.requests).toHaveLength(1);
+		expect(reply.toolCalls.map((call) => call.name)).toEqual(["stay_silent"]);
+		expect(unattendedResult(reply)).toBeNull();
+	});
+
+	it("書き込みの tool を呼んでも実行しない", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("propose_plan", { request: "天気の通知を作る" }),
+			text("定期の実行では起票できません"),
+		);
+		const reply = await t.conversation().reply(unattendedTurn(t, "schedule"));
+		expect(reply.toolCalls[0]?.name).toBe("propose_plan");
+		expect(reply.toolCalls[0]?.output).toBeNull();
+		expect(reply.toolCalls[0]?.error).not.toBeNull();
+		expect(t.store.latestRequest()).toBeNull();
+		expect(unattendedResult(reply)).toBe("定期の実行では起票できません");
+	});
+
+	it("人の見ている turn より多く tool を呼べる", async () => {
+		const rounds = (t: ReturnType<typeof setup>) => {
+			for (let index = 0; index < 5; index++) {
+				t.api.respond(toolUse("no_such_tool", { index }, `toolu_${index}`));
+			}
+			t.api.respond(text("見つかりました"));
+		};
+		const watched = setup();
+		rounds(watched);
+		const watchedReply = await watched
+			.conversation()
+			.reply(watched.turn([PROMPT]));
+		expect(watchedReply.text).toBe(TOO_MANY_ROUNDS_REPLY);
+
+		const unwatched = setup();
+		rounds(unwatched);
+		const reply = await unwatched
+			.conversation()
+			.reply(unattendedTurn(unwatched, "api"));
+		expect(unattendedResult(reply)).toBe("見つかりました");
+	});
+
+	it("notices に実行する関数を渡したときだけ、reminder の set が prompt を受ける", async () => {
+		const notices = (t: ReturnType<typeof setup>) => ({
+			store: new NoticeStore(t.run, () => 0),
+			scheduleNotice: async () => "s1",
+			cancelNotice: async () => true,
+		});
+		const promptOf = (
+			request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+		) =>
+			(
+				request?.tools?.find(
+					(each) => "name" in each && each.name === "reminder",
+				) as { input_schema: { properties: Record<string, unknown> } }
+			)?.input_schema.properties.prompt;
+
+		const without = setup();
+		without.api.respond(text("…"));
+		await without
+			.conversation({ notices: notices(without) })
+			.reply(without.turn(["毎朝調べて"]));
+		expect(promptOf(without.api.requests[0])).toBeUndefined();
+
+		const withRun = setup();
+		withRun.api.respond(text("…"));
+		await withRun
+			.conversation({
+				notices: { ...notices(withRun), unattendedRun: async () => null },
+			})
+			.reply(withRun.turn(["毎朝調べて"]));
+		expect(promptOf(withRun.api.requests[0])).toBeDefined();
+	});
+});
+
+describe("Conversation: API のトークン", () => {
+	function apiTokens() {
+		const { db } = fakeD1();
+		return {
+			tokens: new D1ApiTokenStore({ db }),
+			isPublic: async () => true,
+		};
+	}
+
+	it("apiTokens があれば api_token を出し、管理者でない人には理由を返す", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("api_token", { operation: "issue", name: "監視 bot" }),
+			text("…"),
+		);
+		const reply = await t
+			.conversation({ apiTokens: apiTokens() })
+			.reply(t.turn(["API のトークンを作って"], bob));
+		expect(toolNames(t.api.requests[0])).toContain("api_token");
+		expect(reply.toolCalls[0]?.posted).toBeDefined();
+		expect(reply.text).toContain("管理者");
+		expect(reply.ephemeral).toBeNull();
+	});
+
+	it("管理者が発行したトークンは本人にだけ見せ、モデルとスレッドには渡さない", async () => {
+		const t = setup();
+		t.api.respond(
+			toolUse("api_token", { operation: "issue", name: "監視 bot" }),
+			text("発行しました"),
+		);
+		const reply = await t
+			.conversation({ apiTokens: apiTokens() })
+			.reply(t.turn(["API のトークンを作って"]));
+		expect(reply.ephemeral).toContain("agt_");
+		expect(reply.text ?? "").not.toContain("agt_");
+		expect(JSON.stringify(t.api.requests[1]?.messages)).not.toContain("agt_");
+	});
+
+	it("api のグループを止めたチャンネルでは api_token を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({
+				apiTokens: apiTokens(),
+				disabledTools: new Set(["api"]),
+			})
+			.reply(t.turn(["API のトークンを作って"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("api_token");
 	});
 });

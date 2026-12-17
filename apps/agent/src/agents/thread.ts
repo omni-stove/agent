@@ -36,6 +36,7 @@ import type {
 	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
+	UnattendedRunInput,
 	WorkflowResultEnvelope,
 } from "../types";
 import { INGRESS_NAME } from "./ingress-name";
@@ -96,6 +97,11 @@ export class ThreadAgent extends Agent<Env> {
 	/** See {@link ThreadSession.converse}. */
 	converse(turn: ConversationTurn): Promise<ThreadReply> {
 		return this.#threadSession().converse(turn);
+	}
+
+	/** See {@link ThreadSession.runUnattended}; the ingress Agent runs the API's turns through this. */
+	runUnattended(input: UnattendedRunInput): Promise<string | null> {
+		return this.#threadSession().runUnattended(input);
 	}
 
 	/** See {@link ThreadSession.rememberCard}; schedules the card's reminders when it waits for answers. */
@@ -351,6 +357,12 @@ export class ThreadAgent extends Agent<Env> {
 					channel,
 					markdown,
 				),
+			postToThread: async (threadId, markdown) =>
+				(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postToThread(
+					threadId,
+					markdown,
+				),
+			defer: (task) => this.ctx.waitUntil(task),
 		});
 		return this.#session;
 	}

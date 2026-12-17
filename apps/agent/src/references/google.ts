@@ -49,7 +49,7 @@ interface DriveFile {
  *
  * Needs the OAuth scopes `drive.readonly` (or `drive`) and `spreadsheets.readonly` on the linked account.
  *
- * @feature fetch_reference
+ * @feature reference
  */
 export class GoogleReferenceReader implements SourceReader {
 	readonly #tokens: GoogleAccessTokens;

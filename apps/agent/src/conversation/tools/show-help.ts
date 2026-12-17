@@ -70,8 +70,7 @@ export const HELP_ENTRIES = {
 	request: { section: "dev" },
 	ask_repo: { section: "dev" },
 	answer_question: { section: "dev" },
-	fetch_reference: { section: "dev" },
-	remove_reference: { sameLineAs: "fetch_reference" },
+	reference: { section: "dev" },
 	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
 	proposal: { section: "dev" },
@@ -80,6 +79,7 @@ export const HELP_ENTRIES = {
 	google_doc: { section: "documents" },
 	create_google_sheet: { sameLineAs: "google_doc" },
 	create_google_slides: { sameLineAs: "google_doc" },
+	web_page: { section: "documents" },
 	create_freee_expense: { section: "errands" },
 	booking: { section: "errands" },
 	search_restaurants: { section: "errands" },
@@ -88,12 +88,16 @@ export const HELP_ENTRIES = {
 	reminder: { section: "errands" },
 	task: { section: "errands" },
 	gmail: { section: "errands" },
+	mail_watch: { section: "errands" },
 	access: { section: "settings" },
 	channel_binding: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
+	channel_note: { section: "settings" },
+	create_channel: { section: "settings" },
+	api_token: { section: "settings" },
 	read_slack_thread: { section: "documents" },
 	read_this_thread: { section: "documents" },
 	search_messages: { section: "documents" },
@@ -123,6 +127,9 @@ export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
 export type HelpAbility =
 	| "read_links"
 	| "read_meeting_transcripts"
+	| "search_x"
+	| "background_research"
+	| "run_prompts"
 	| "pause_request_reminders"
 	| "appoint_admins"
 	| "set_access_rules";
@@ -145,6 +152,7 @@ const LINKED_LINES: Partial<Record<HelpLineTool, LinkedService>> = {
 	calendar: "google",
 	task: "google",
 	gmail: "google",
+	mail_watch: "google",
 	create_freee_expense: "freee",
 };
 

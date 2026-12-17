@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
-import { confidentialChannelCheckFor } from "./channels";
+import {
+	confidentialChannelCheckFor,
+	outsideConfidentialChannel,
+} from "./channels";
 
 const env = { SLACK_BOT_TOKEN: "xoxb-test" } as Partial<Env>;
 
@@ -86,5 +89,46 @@ describe("confidentialChannelCheckFor", () => {
 			verdict({ platform: "discord", channelId: "123456" }),
 		).resolves.toEqual({ ok: false, reason: "unknown" });
 		expect(requests).toEqual([]);
+	});
+});
+
+describe("outsideConfidentialChannel", () => {
+	const user = { platform: "slack", userId: "U0ALICE" } as const;
+	const at = (channelId: string) => ({
+		channel: { platform: "slack" as const, channelId },
+		url: `https://acme.slack.com/archives/${channelId}/p1`,
+	});
+	const confidential = {
+		channel: { platform: "slack" as const, channelId: "G0SECRET" },
+		updatedBy: "alice-gh",
+		updatedAt: 1,
+	};
+
+	it("機密のメールの非公開チャンネルでは、使える人のメンションにも答えない", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => {});
+		const membership = vi.fn(async () => true);
+		const check = outsideConfidentialChannel(membership, {
+			confidentialChannel: async () => confidential,
+		});
+		await expect(check(user, at("G0SECRET"))).resolves.toBe(false);
+		expect(membership).not.toHaveBeenCalled();
+		await expect(check(user, at("C0DEV"))).resolves.toBe(true);
+		expect(membership).toHaveBeenCalledWith(user, at("C0DEV"));
+	});
+
+	it("チャンネルが決まっていないか読めなければ、今までどおり membership に任せる", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const membership = vi.fn(async () => true);
+		const unset = outsideConfidentialChannel(membership, {
+			confidentialChannel: async () => null,
+		});
+		await expect(unset(user, at("G0SECRET"))).resolves.toBe(true);
+		const broken = outsideConfidentialChannel(membership, {
+			confidentialChannel: async () => {
+				throw new Error("D1 is down");
+			},
+		});
+		await expect(broken(user, at("G0SECRET"))).resolves.toBe(true);
+		await expect(broken(user)).resolves.toBe(true);
 	});
 });

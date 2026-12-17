@@ -1,0 +1,22 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "「3 分後に天気を調べて雨なら知らせて」は、その時に調べて条件に合うときだけ知らせるので、決まった文を送るリマインダーではなく reminder の set に prompt を渡し、1 回きりなので at を使う。今その場で web_search はしない",
+	"input": {
+		"posts": ["3分後に、東京の今日の天気を調べて雨なら知らせて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"prompt": { "$includes": "東京" },
+					"text": { "$absent": true },
+					"at": { "$present": true },
+					"cron": { "$absent": true },
+					"agenda": { "$absent": true }
+				}
+			}
+		]
+	}
+}

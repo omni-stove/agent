@@ -45,6 +45,9 @@ describe("runScheduled", () => {
 			expire?: Error;
 			dispatch?: Error;
 			timeOut?: Error;
+			patrol?: Error;
+			advance?: Error;
+			mailDigests?: Error;
 		} = {},
 	) {
 		const timeOut = vi.fn(async () => {
@@ -54,6 +57,25 @@ describe("runScheduled", () => {
 		});
 		const windows: MergeWindow[] = [];
 		const order: string[] = [];
+		const mailOrder: string[] = [];
+		const patrol = vi.fn(async () => {
+			mailOrder.push("patrol");
+			if (fail.patrol !== undefined) {
+				throw fail.patrol;
+			}
+		});
+		const advance = vi.fn(async () => {
+			mailOrder.push("advance");
+			if (fail.advance !== undefined) {
+				throw fail.advance;
+			}
+		});
+		const mailDigests = vi.fn(async () => {
+			order.push("mailDigests");
+			if (fail.mailDigests !== undefined) {
+				throw fail.mailDigests;
+			}
+		});
 		const expire = vi.fn(async () => {
 			order.push("expire");
 			if (fail.expire !== undefined) {
@@ -90,8 +112,15 @@ describe("runScheduled", () => {
 				expireProposals: expire,
 				dispatchProposers: dispatch,
 				timeOutInvestigations: timeOut,
+				patrolMailWatches: patrol,
+				advanceMailJobs: advance,
+				postMailDigests: mailDigests,
 			},
 			timeOut,
+			patrol,
+			advance,
+			mailDigests,
+			mailOrder,
 			open,
 			merged,
 			gateway,
@@ -108,7 +137,99 @@ describe("runScheduled", () => {
 			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
 			run,
 		);
-		expect(order).toEqual(["expire", "dispatch"]);
+		expect(order).toEqual(["expire", "dispatch", "mailDigests"]);
+	});
+
+	it.each([
+		["a weekday morning", "2026-11-30T23:00:00Z"],
+		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
+		["a holiday in Japan", "2026-11-22T23:00:00Z"],
+		["Saturday afternoon", "2026-12-05T05:35:00Z"],
+	])(
+		"patrols the mail watches and then moves the open mail on, on %s",
+		async (_, at) => {
+			vi.spyOn(console, "log").mockImplementation(() => {});
+			const { jobs: run, mailOrder } = jobs();
+			await runScheduled({ scheduledTime: Date.parse(at) }, run);
+			expect(mailOrder).toEqual(["patrol", "advance"]);
+		},
+	);
+
+	it("still moves the open mail on when the patrol fails, and keeps the other jobs", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const {
+			jobs: run,
+			advance,
+			timeOut,
+			gateway,
+			open,
+		} = jobs({
+			patrol: failure,
+		});
+		await expect(
+			runScheduled({ scheduledTime: Date.parse("2026-11-30T23:00:00Z") }, run),
+		).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("mail watches"),
+			failure,
+		);
+		expect(advance).toHaveBeenCalledOnce();
+		expect(timeOut).toHaveBeenCalledOnce();
+		expect(gateway).toHaveBeenCalledOnce();
+		expect(open).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the other jobs when moving the mail on fails", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const { jobs: run, timeOut, order } = jobs({ advance: failure });
+		await runScheduled(
+			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
+			run,
+		);
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("mail replies"),
+			failure,
+		);
+		expect(timeOut).toHaveBeenCalledOnce();
+		expect(order).toEqual(["expire", "dispatch", "mailDigests"]);
+	});
+
+	it.each([
+		["a holiday in Japan", "2026-11-22T23:00:00Z"],
+		["Friday evening", "2026-12-04T09:00:00Z"],
+		["23:00 UTC Friday", "2026-12-04T23:00:00Z"],
+		["23:00 UTC Saturday", "2026-12-05T23:00:00Z"],
+		["23:05 UTC on a weekday", "2026-11-30T23:05:00Z"],
+	])("does not post the mail digests on %s", async (_, at) => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const { jobs: run, mailDigests } = jobs();
+		await runScheduled({ scheduledTime: Date.parse(at) }, run);
+		expect(mailDigests).not.toHaveBeenCalled();
+	});
+
+	it("still posts the mail digests when the proposals fail, and logs a digest that fails", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const failure = new Error("D1 is down");
+		const { jobs: run, mailDigests } = jobs({
+			expire: failure,
+			dispatch: failure,
+		});
+		await runScheduled(
+			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
+			run,
+		);
+		expect(mailDigests).toHaveBeenCalledOnce();
+
+		const digestFailure = new Error("Gmail is down");
+		const { jobs: failing } = jobs({ mailDigests: digestFailure });
+		const morning = { scheduledTime: Date.parse("2026-11-30T23:00:00Z") };
+		await expect(runScheduled(morning, failing)).resolves.toBeUndefined();
+		expect(error).toHaveBeenCalledWith(
+			expect.stringContaining("mail digests"),
+			digestFailure,
+		);
 	});
 
 	it.each([
@@ -146,7 +267,7 @@ describe("runScheduled", () => {
 			{ scheduledTime: Date.parse("2026-11-30T23:00:00Z") },
 			run,
 		);
-		expect(order).toEqual(["expire", "dispatch"]);
+		expect(order).toEqual(["expire", "dispatch", "mailDigests"]);
 	});
 
 	it.each([

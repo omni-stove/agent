@@ -10,7 +10,10 @@ import type {
 
 /** What one turn of the conversation produced, as scored. */
 export interface TurnOutcome {
-	/** The reply posted to the thread; `null` if the model said nothing. */
+	/**
+	 * The reply posted to the thread; `null` if the model said nothing, or, in a run no one watches, if nothing is
+	 * posted (`unattendedResult`).
+	 */
 	text: string | null;
 	toolCalls: readonly ToolCallRecord[];
 	/** The reasons the turn's stand-ins of held-back tools returned, keyed by the tool's name ({@link standInReasons}). */
@@ -34,8 +37,9 @@ export const MAX_REPLY_LINES = 3;
  *   (see {@link matchInput}) and that succeeded (unless `allow_error`), and no other call may be made.
  * - The reply: it must be there and contain kana (Japanese), and have at most {@link MAX_REPLY_LINES} non-empty
  *   lines unless a tool returned a `reply`, which is posted as it is, search_restaurants listed shops, or
- *   read_this_thread or fetch_reference read what the reply sums up. Then
- *   `expect.reply` is checked ({@link ReplyExpectation}).
+ *   read_this_thread or reference read what the reply sums up. Then
+ *   `expect.reply` is checked ({@link ReplyExpectation}). With `expect.reply.silent`, only that nothing is posted is
+ *   checked.
  */
 export function scoreTurn(
 	expect: CaseExpectation,
@@ -171,6 +175,9 @@ const QUESTION =
 
 function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 	const { text } = outcome;
+	if (expect.silent === true) {
+		return text === null ? [] : [`何も投稿しないはずが投稿した: ${text}`];
+	}
 	if (text === null) {
 		return ["返信が無い"];
 	}
@@ -226,12 +233,12 @@ function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 }
 
 // A tool's `reply` is posted as the tool wrote it, however many lines it has; SYSTEM_PROMPT lets the model's list of
-// search_restaurants' shops, and its minutes and summaries of what read_this_thread or fetch_reference read, run past
+// search_restaurants' shops, and its minutes and summaries of what read_this_thread or reference read, run past
 // MAX_REPLY_LINES.
 const LONG_REPLY_TOOLS: ReadonlySet<string> = new Set([
 	"search_restaurants",
 	"read_this_thread",
-	"fetch_reference",
+	"reference",
 ]);
 
 function mayBeLong(calls: readonly ToolCallRecord[]): boolean {

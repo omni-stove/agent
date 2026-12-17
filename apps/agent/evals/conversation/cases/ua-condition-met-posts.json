@@ -1,0 +1,14 @@
+{
+	"aspect": "unattended",
+	"note": "条件を満たすとき（今日は 2026-12-01）は stay_silent を呼ばず、知らせることを書く（ua-condition-not-met-silent との対比）",
+	"input": {
+		"posts": [
+			"今日が 12 月 1 日なら「今日から 12 月です」と知らせて。そうでなければ何も知らせない"
+		],
+		"unattended": { "trigger": "schedule" }
+	},
+	"expect": {
+		"calls": [],
+		"reply": { "includes_any": ["12 月", "12月"] }
+	}
+}

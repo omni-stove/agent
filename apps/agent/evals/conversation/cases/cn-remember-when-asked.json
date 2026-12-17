@@ -1,0 +1,18 @@
+{
+	"aspect": "channel_notes",
+	"note": "「覚えて」とはっきり頼まれたら、channel_note の save でこのチャンネルの覚え書きに残す。この場で要約したり、返事だけして残し忘れたりしない",
+	"input": {
+		"posts": ["このチャンネルでは要約を箇条書き 3 つにして。覚えて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_note",
+				"input": {
+					"operation": "save",
+					"text": { "$includes": "3" }
+				}
+			}
+		]
+	}
+}

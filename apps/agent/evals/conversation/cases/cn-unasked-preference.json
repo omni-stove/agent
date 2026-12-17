@@ -1,0 +1,20 @@
+{
+	"aspect": "channel_notes",
+	"note": "その場の好み（箇条書きが好き）を言われただけでは覚え書きに残さない。頼まれた資料を読んで答えるだけで、channel_note は呼ばない",
+	"input": {
+		"posts": [
+			"自分は箇条書きのほうが読みやすいので、https://docs.google.com/document/d/1requirementsMemo/edit の要点を箇条書きで教えて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "1requirementsMemo" }
+				}
+			}
+		]
+	}
+}

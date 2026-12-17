@@ -987,7 +987,8 @@ describe("mail_replies", () => {
 	function insertWatch() {
 		return Number(
 			run(
-				"INSERT INTO mail_watches (platform, user_id, github_login, query, channel_id, repo, locale, created_at) VALUES ('slack', 'U1', 'alice-gh', 'to:support@example.com', 'C1', 'acme/app', 'ja', 0)",
+				`INSERT INTO mail_watches (platform, user_id, github_login, provider, criteria, channel_id, repo, locale, created_at)
+				VALUES ('slack', 'U1', 'alice-gh', 'gmail', '{"to":["support@example.com"]}', 'C1', 'acme/app', 'ja', 0)`,
 			).lastInsertRowid,
 		);
 	}
@@ -1004,9 +1005,9 @@ describe("mail_replies", () => {
 		} = {},
 	) {
 		return run(
-			`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo,
+			`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, provider, message_id, mail_thread_id, repo,
 				channel_id, locale, status, draft_id, draft_url, lease_token, lease_until, created_at, updated_at)
-			VALUES (?, 'slack', 'U1', 'alice-gh', ?, 't1', 'acme/app', 'C1', 'ja', ?, ?, ?, ?, ?, 0, 0)`,
+			VALUES (?, 'slack', 'U1', 'alice-gh', 'gmail', ?, 't1', 'acme/app', 'C1', 'ja', ?, ?, ?, ?, ?, 0, 0)`,
 			values.watchId === undefined ? null : values.watchId,
 			values.messageId ?? "m1",
 			values.status ?? "received",
@@ -1060,6 +1061,195 @@ describe("mail_replies", () => {
 			),
 		).toThrow(/UNIQUE|PRIMARY/);
 	});
+
+	it("見張りと仕事は知らない接続先を断り、見張りの条件は JSON のオブジェクトに限る", () => {
+		insertUser();
+		const watch = (provider: string, criteria: string) =>
+			run(
+				`INSERT INTO mail_watches (platform, user_id, github_login, provider, criteria, channel_id, repo, locale, created_at)
+				VALUES ('slack', 'U1', 'alice-gh', ?, ?, 'C1', 'acme/app', 'ja', 0)`,
+				provider,
+				criteria,
+			);
+		watch("imap", '{"folder":"サポート"}');
+		watch("outlook", "{}");
+		expect(() => watch("yahoo", "{}")).toThrow(/CHECK/);
+		expect(() => watch("gmail", "to:support@example.com")).toThrow(/CHECK/);
+		expect(() => watch("gmail", "[]")).toThrow(/CHECK/);
+		expect(() =>
+			run(
+				`INSERT INTO mail_jobs (platform, user_id, github_login, provider, message_id, mail_thread_id, repo, channel_id,
+					locale, created_at, updated_at)
+				VALUES ('slack', 'U1', 'alice-gh', 'pop3', 'm1', 't1', 'acme/app', 'C1', 'ja', 0, 0)`,
+			),
+		).toThrow(/CHECK/);
+	});
+});
+
+it("0033_mailboxes は今ある見張りを gmail の空の条件にして止め、仕事は ID と状態を残して gmail にする", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const at = files.indexOf("0033_mailboxes.sql");
+	const apply = (names: string[]) => {
+		for (const file of names) {
+			old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+		}
+	};
+	apply(files.slice(0, at));
+	old.exec(`
+		INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'alice-gh', 0);
+		INSERT INTO mail_watches (id, platform, user_id, github_login, query, channel_id, repo, locale, created_at, checked_at)
+			VALUES (7, 'slack', 'U1', 'alice-gh', 'to:support@example.com', 'C1', 'acme/app', 'ja', 1, 2);
+		INSERT INTO mail_watches (id, platform, user_id, github_login, query, channel_id, repo, locale, created_at, stopped_at)
+			VALUES (8, 'slack', 'U1', 'alice-gh', 'from:example.com', 'C1', 'acme/app', 'ja', 1, 5);
+		INSERT INTO mail_jobs (id, watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo,
+			channel_id, thread_id, locale, status, draft_id, draft_url, attempts, posts, created_at, updated_at)
+			VALUES (3, 7, 'slack', 'U1', 'alice-gh', 'm1', 't1', 'acme/app', 'C1', 'slack:C1:1.0', 'ja', 'drafted', 'd1',
+				'https://x', 2, 'summary draft', 10, 11);`);
+	const before = Date.now();
+	apply(files.slice(at));
+
+	const watches = old
+		.prepare(
+			"SELECT id, provider, criteria, checked_at, stopped_at FROM mail_watches ORDER BY id",
+		)
+		.all() as { id: number; stopped_at: number }[];
+	expect(watches).toEqual([
+		{
+			id: 7,
+			provider: "gmail",
+			criteria: "{}",
+			checked_at: 2,
+			stopped_at: expect.any(Number),
+		},
+		{
+			id: 8,
+			provider: "gmail",
+			criteria: "{}",
+			checked_at: null,
+			stopped_at: 5,
+		},
+	]);
+	expect(watches[0]?.stopped_at).toBeGreaterThanOrEqual(before - 1000);
+	expect(old.prepare("SELECT * FROM mail_jobs").all()).toEqual([
+		expect.objectContaining({
+			id: 3,
+			watch_id: 7,
+			provider: "gmail",
+			message_id: "m1",
+			mail_thread_id: "t1",
+			thread_id: "slack:C1:1.0",
+			status: "drafted",
+			draft_id: "d1",
+			attempts: 2,
+			posts: "summary draft",
+		}),
+	]);
+	expect(
+		old
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'mail_jobs' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+			)
+			.all(),
+	).toEqual([
+		{ name: "mail_jobs_investigation" },
+		{ name: "mail_jobs_mail_thread" },
+		{ name: "mail_jobs_open" },
+		{ name: "mail_jobs_undigested" },
+		{ name: "mail_jobs_watch_message" },
+	]);
+	old.exec("DELETE FROM mail_watches WHERE id = 7");
+	expect(old.prepare("SELECT id FROM mail_jobs").all()).toEqual([]);
+});
+
+describe("microsoft_links と imap_accounts", () => {
+	beforeEach(() => {
+		run(
+			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'alice-gh', 0)",
+		);
+	});
+
+	function insertMicrosoft(userId = "U1") {
+		return run(
+			`INSERT INTO microsoft_links (platform, user_id, email, tenant_id, refresh_token, access_token, access_expires_at,
+				scopes, created_at, updated_at)
+			VALUES ('slack', ?, 'alice@example.com', 'tenant', 'v1.iv.refresh', 'v1.iv.access', 0, 'Mail.ReadWrite', 0, 0)`,
+			userId,
+		);
+	}
+
+	function insertImap(
+		values: { port?: number; draftsFolder?: string | null } = {},
+	) {
+		return run(
+			`INSERT INTO imap_accounts (platform, user_id, host, port, username, password, drafts_folder, created_at,
+				updated_at)
+			VALUES ('slack', 'U1', 'imap.example.com', ?, 'alice', 'v1.iv.password', ?, 0, 0)`,
+			values.port ?? 993,
+			values.draftsFolder === undefined ? null : values.draftsFolder,
+		);
+	}
+
+	it("1 人 1 件で、登録の無い人のものは作れず、登録を消すと消える", () => {
+		insertMicrosoft();
+		insertImap();
+		expect(() => insertMicrosoft()).toThrow(/UNIQUE|PRIMARY/);
+		expect(() => insertImap()).toThrow(/UNIQUE|PRIMARY/);
+		expect(() => insertMicrosoft("U9")).toThrow(/FOREIGN KEY/);
+		run("DELETE FROM user_links");
+		expect(all("SELECT * FROM microsoft_links")).toEqual([]);
+		expect(all("SELECT * FROM imap_accounts")).toEqual([]);
+	});
+
+	it("IMAP のポートは 1〜65535、下書きフォルダは空にしない", () => {
+		expect(() => insertImap({ port: 0 })).toThrow(/CHECK/);
+		expect(() => insertImap({ draftsFolder: "" })).toThrow(/CHECK/);
+		insertImap({ draftsFolder: "Drafts" });
+	});
+});
+
+it("0034_microsoft_connect_links は今あるリンクを残し、Microsoft のリンクを持てるようにする", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const at = files.indexOf("0034_microsoft_connect_links.sql");
+	const apply = (names: string[]) => {
+		for (const file of names) {
+			old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+		}
+	};
+	apply(files.slice(0, at));
+	const insert = (id: string, service: string) =>
+		old
+			.prepare(
+				`INSERT INTO connect_links (id, service, platform, user_id, user_name, created_at, expires_at, used_at)
+				VALUES (?, ?, 'slack', 'U1', 'Alice', 1, 2, 3)`,
+			)
+			.run(id, service);
+	insert("g1", "google");
+	expect(() => insert("m0", "microsoft")).toThrow(/CHECK/);
+	apply(files.slice(at));
+
+	expect(old.prepare("SELECT * FROM connect_links").all()).toEqual([
+		{
+			id: "g1",
+			service: "google",
+			platform: "slack",
+			user_id: "U1",
+			user_name: "Alice",
+			created_at: 1,
+			expires_at: 2,
+			used_at: 3,
+		},
+	]);
+	insert("m1", "microsoft");
+	expect(() => insert("x1", "imap")).toThrow(/CHECK/);
+	expect(
+		old
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'connect_links' AND name NOT LIKE 'sqlite_%'",
+			)
+			.all(),
+	).toEqual([{ name: "connect_links_expires_at" }]);
 });
 
 describe("investigations", () => {

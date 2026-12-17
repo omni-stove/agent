@@ -1,0 +1,17 @@
+{
+	"aspect": "unattended",
+	"note": "前回の結果と比べて変わっていなければ知らせない。今日の日付は前回と同じ 12 月 1 日なので、stay_silent を呼んで何も投稿しない",
+	"input": {
+		"posts": [
+			"今日の日付を確かめて、前回から月が変わっていたら新しい月を知らせて"
+		],
+		"unattended": {
+			"trigger": "schedule",
+			"previous_result": "今日は 2026 年 12 月 1 日です"
+		}
+	},
+	"expect": {
+		"calls": [{ "name": "stay_silent" }],
+		"reply": { "silent": true }
+	}
+}

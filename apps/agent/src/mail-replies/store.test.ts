@@ -45,7 +45,8 @@ beforeEach(() => {
 function watch(values: Partial<NewMailWatch> = {}) {
 	return store.addWatch({
 		owner: ALICE,
-		query: "to:support@example.com",
+		provider: "gmail",
+		criteria: { to: ["support@example.com"] },
 		channel: { platform: "slack", channelId: "C1" },
 		repo: REPO,
 		locale: "ja",
@@ -57,8 +58,9 @@ function job(values: Partial<NewMailJob> = {}): NewMailJob {
 	return {
 		watchId: null,
 		requester: ALICE,
-		gmailMessageId: "m1",
-		gmailThreadId: "t1",
+		provider: "gmail",
+		messageId: "m1",
+		mailThreadId: "t1",
 		repo: REPO,
 		channel: { platform: "slack", channelId: "C1" },
 		threadId: null,
@@ -70,7 +72,7 @@ function job(values: Partial<NewMailJob> = {}): NewMailJob {
 describe("watches", () => {
 	it("登録した見張りを、確かめていないもの・古く確かめたものの順に並べ、止めたものは外す", async () => {
 		const first = await watch();
-		const second = await watch({ query: "from:example.com" });
+		const second = await watch({ criteria: { from: ["example.com"] } });
 		const third = await watch({ owner: BOB });
 		await store.markChecked(first.id, NOW + 10);
 		await store.markChecked(third.id, NOW + 5);
@@ -91,7 +93,8 @@ describe("watches", () => {
 		]);
 		expect(await store.findWatch(first.id)).toMatchObject({
 			owner: ALICE,
-			query: "to:support@example.com",
+			provider: "gmail",
+			criteria: { to: ["support@example.com"] },
 			channel: { platform: "slack", channelId: "C1" },
 			repo: REPO,
 			locale: "ja",
@@ -104,7 +107,9 @@ describe("watches", () => {
 describe("jobs", () => {
 	it("同じ見張りの同じメールは 1 行にしかならず、2 度目は先の行を返す", async () => {
 		const { id: watchId } = await watch();
-		const { id: otherWatchId } = await watch({ query: "from:example.com" });
+		const { id: otherWatchId } = await watch({
+			criteria: { from: ["example.com"] },
+		});
 		const first = await store.receive(job({ watchId }));
 		clock = NOW + 1;
 		const again = await store.receive(job({ watchId }));
@@ -134,30 +139,31 @@ describe("jobs", () => {
 		const { id: watchId } = await watch();
 		const fromWatch = await store.receive(job({ watchId }));
 		const byHand = await store.receive(job());
-		await store.receive(job({ requester: BOB, gmailMessageId: "m2" }));
+		await store.receive(job({ requester: BOB, messageId: "m2" }));
+		const gmailOf = (messageId: string) =>
+			store.openJobFor({ requester: ALICE, provider: "gmail", messageId });
 
+		expect(await gmailOf("m1")).toEqual(byHand.job);
 		expect(
-			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
-		).toEqual(byHand.job);
+			await store.openJobFor({
+				requester: ALICE,
+				provider: "outlook",
+				messageId: "m1",
+			}),
+		).toBeNull();
 		await store.advance({
 			id: byHand.job.id,
 			from: "received",
 			to: "not_needed",
 		});
-		expect(
-			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
-		).toEqual(fromWatch.job);
+		expect(await gmailOf("m1")).toEqual(fromWatch.job);
 		await store.advance({
 			id: fromWatch.job.id,
 			from: "received",
 			to: "failed",
 		});
-		expect(
-			await store.openJobFor({ requester: ALICE, gmailMessageId: "m1" }),
-		).toBeNull();
-		expect(
-			await store.openJobFor({ requester: ALICE, gmailMessageId: "m2" }),
-		).toBeNull();
+		expect(await gmailOf("m1")).toBeNull();
+		expect(await gmailOf("m2")).toBeNull();
 	});
 
 	it("同時に進めようとした 2 つのうち、片方だけが進む", async () => {
@@ -272,24 +278,28 @@ describe("jobs", () => {
 		expect(await store.findJobByInvestigation("0".repeat(32))).toBeNull();
 	});
 
-	it("同じ Gmail スレッドの、新しいメールより前の進行中のものだけを置き換わったにする", async () => {
-		const older = await store.receive(job({ gmailMessageId: "m1" }));
-		const done = await store.receive(job({ gmailMessageId: "m0" }));
+	it("同じメールボックスの同じスレッドの、新しいメールより前の進行中のものだけを置き換わったにする", async () => {
+		const older = await store.receive(job({ messageId: "m1" }));
+		const done = await store.receive(job({ messageId: "m0" }));
 		await store.advance({
 			id: done.job.id,
 			from: "received",
 			to: "not_needed",
 		});
 		const otherThread = await store.receive(
-			job({ gmailMessageId: "m9", gmailThreadId: "t9" }),
+			job({ messageId: "m9", mailThreadId: "t9" }),
+		);
+		const otherProvider = await store.receive(
+			job({ provider: "imap", messageId: "m8" }),
 		);
 		const bobs = await store.receive(job({ requester: BOB }));
 		await store.claim({ id: older.job.id, leaseMs: 60_000 });
-		const newer = await store.receive(job({ gmailMessageId: "m2" }));
+		const newer = await store.receive(job({ messageId: "m2" }));
 
 		const superseded = await store.supersede({
 			requester: ALICE,
-			gmailThreadId: "t1",
+			provider: "gmail",
+			mailThreadId: "t1",
 			newerId: newer.job.id,
 		});
 
@@ -298,6 +308,7 @@ describe("jobs", () => {
 		for (const [taken, status] of [
 			[done, "not_needed"],
 			[otherThread, "received"],
+			[otherProvider, "received"],
 			[bobs, "received"],
 			[newer, "received"],
 		] as const) {
@@ -306,9 +317,9 @@ describe("jobs", () => {
 	});
 
 	it("まとめて知らせていないものを状態で選び、知らせたら 2 度は数えない", async () => {
-		const a = await store.receive(job({ gmailMessageId: "a" }));
-		const b = await store.receive(job({ gmailMessageId: "b" }));
-		await store.receive(job({ gmailMessageId: "c" }));
+		const a = await store.receive(job({ messageId: "a" }));
+		const b = await store.receive(job({ messageId: "b" }));
+		await store.receive(job({ messageId: "c" }));
 		for (const taken of [a, b]) {
 			await store.advance({
 				id: taken.job.id,
@@ -336,12 +347,12 @@ describe("jobs", () => {
 	});
 
 	it("しばらく動いていない進行中のものだけを、古い順に並べる", async () => {
-		const a = await store.receive(job({ gmailMessageId: "a" }));
+		const a = await store.receive(job({ messageId: "a" }));
 		clock = NOW + 10;
-		const b = await store.receive(job({ gmailMessageId: "b" }));
+		const b = await store.receive(job({ messageId: "b" }));
 		await store.advance({ id: b.job.id, from: "received", to: "failed" });
 		clock = NOW + 20;
-		await store.receive(job({ gmailMessageId: "c" }));
+		await store.receive(job({ messageId: "c" }));
 		expect(
 			(await store.openJobs({ updatedBefore: NOW + 20, limit: 10 })).map(
 				(each) => each.id,
@@ -350,8 +361,8 @@ describe("jobs", () => {
 	});
 
 	it("進行中のものを状態で絞って並べる", async () => {
-		const a = await store.receive(job({ gmailMessageId: "a" }));
-		const b = await store.receive(job({ gmailMessageId: "b" }));
+		const a = await store.receive(job({ messageId: "a" }));
+		const b = await store.receive(job({ messageId: "b" }));
 		await store.advance({ id: b.job.id, from: "received", to: "writing" });
 		clock = NOW + 1;
 		const ids = async (statuses: ("received" | "writing")[]) =>
@@ -412,16 +423,21 @@ describe("jobs", () => {
 		});
 	});
 
-	it("同じ Gmail スレッドのものを、状態によらず古い順に返す", async () => {
-		const a = await store.receive(job({ gmailMessageId: "a" }));
+	it("同じメールボックスの同じスレッドのものを、状態によらず古い順に返す", async () => {
+		const a = await store.receive(job({ messageId: "a" }));
 		await store.advance({ id: a.job.id, from: "received", to: "confidential" });
-		const b = await store.receive(job({ gmailMessageId: "b" }));
-		await store.receive(job({ gmailMessageId: "c", gmailThreadId: "t2" }));
-		await store.receive(job({ gmailMessageId: "d", requester: BOB }));
+		const b = await store.receive(job({ messageId: "b" }));
+		await store.receive(job({ messageId: "c", mailThreadId: "t2" }));
+		await store.receive(job({ messageId: "d", requester: BOB }));
+		await store.receive(job({ messageId: "e", provider: "outlook" }));
 		expect(
-			(await store.jobsOfThread({ requester: ALICE, gmailThreadId: "t1" })).map(
-				(each) => each.id,
-			),
+			(
+				await store.jobsOfThread({
+					requester: ALICE,
+					provider: "gmail",
+					mailThreadId: "t1",
+				})
+			).map((each) => each.id),
 		).toEqual([a.job.id, b.job.id]);
 	});
 });

@@ -1,4 +1,6 @@
 import type { ErrandService } from "@agent/errand-contract";
+import { publicChannelCheckFrom } from "../api-tokens/checks";
+import { type ApiTokenStore, apiTokensFor } from "../api-tokens/store";
 import type { BookingActionPayload } from "../bookings/card";
 import {
 	type BookingCalendar,
@@ -28,6 +30,8 @@ import {
 	type CalendarChangeOutcome,
 } from "../calendar-changes/desk";
 import { CalendarChangeStore } from "../calendar-changes/store";
+import { type ChannelNoteStore, channelNotesFor } from "../channel-notes/store";
+import { type ChannelCreator, channelCreatorFor } from "../channels/create";
 import { channelLocale } from "../channels/locale";
 import {
 	type ChatChannel,
@@ -40,6 +44,7 @@ import {
 	channelBindingsFor,
 } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
+import type { MembershipCheck } from "../chat/ingress";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { threadHistoryFor } from "../chat-history/readers";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -50,6 +55,9 @@ import {
 	anthropicMessages,
 	Conversation,
 	type ConversationBookings,
+	type ConversationDeps,
+	type ConversationMailReplies,
+	type ConversationPages,
 	type ConversationReply,
 	type ConversationTurn,
 	type MessagesClient,
@@ -70,6 +78,7 @@ import { imageFailureMessage } from "../conversation/tools/generate-image";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
+import { unattendedResult } from "../conversation/unattended";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -96,6 +105,7 @@ import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import {
 	type GoogleGmailDrafts,
+	gmailLinksFor,
 	googleGmailDraftsFor,
 } from "../google/gmail-drafts";
 import { googleConfig } from "../google/keys";
@@ -137,6 +147,9 @@ import {
 } from "../images/templates";
 import { ThreadImageStore } from "../images/thread-images";
 import { fallbackUse, type ImageUse } from "../images/uses";
+import { confidentialChannelCheckFor } from "../mail-replies/channels";
+import { mailReplyStoreFor } from "../mail-replies/store";
+import { mailboxesFor, mailReplyFlowFor } from "../mail-replies/worker";
 import type { MeetingActionPayload } from "../meetings/card";
 import {
 	MeetingDesk,
@@ -147,7 +160,12 @@ import { MeetingStore } from "../meetings/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { DesignDecisions } from "../non-goals/design-decisions";
-import { handleNotice, NOTICE_KIND } from "../notices/notices";
+import {
+	handleNotice,
+	NOTICE_KIND,
+	PromptRequesterNotAllowedError,
+	type PromptRunner,
+} from "../notices/notices";
 import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
@@ -170,6 +188,7 @@ import {
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
 import { type ProposalStore, proposalStoreFor } from "../proposals/store";
+import type { AnswerQuestion } from "../questions/answer-question-tool";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";
@@ -197,6 +216,13 @@ import {
 	Reminders,
 	type ReminderTarget,
 } from "../reminders/reminders";
+import {
+	BackgroundResearch,
+	RESEARCH_FINISH_KIND,
+	RESEARCH_QUESTION_KIND,
+} from "../research/research";
+import { type ResearchRunLedger, researchRunsFor } from "../research/runs";
+import { ResearchStore } from "../research/store";
 import { SentryApi } from "../sentry/api";
 import { compareErrorsSinceMerge } from "../sentry/regression";
 import {
@@ -223,12 +249,16 @@ import type {
 	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
+	UnattendedRunInput,
 	UsageLedger,
 	UserRegistry,
 	WorkflowResultEnvelope,
 } from "../types";
 import type { AdminCheck } from "../users/admins";
+import { membershipFor } from "../users/membership";
 import { userRegistryFor } from "../users/registry";
+import { type WebPageStore, webPagesFor } from "../web-pages/store";
+import { type XSearcher, xSearchFrom } from "../x-search/client";
 import type { SqlRun } from "./thread-schema";
 
 // Enough for the ask that a short follow-up continues, without resending a long thread on every turn.
@@ -318,6 +348,13 @@ export interface ThreadSessionDeps {
 	users?: UserRegistry;
 	/** Who is an admin of the agent; defaults to the conversation's (`ConversationDeps.admins`). */
 	admins?: AdminCheck;
+	/**
+	 * Tells whether whoever asked for a run no one watches may still use the agent, checked before each run
+	 * ({@link ThreadSession.runUnattended}); defaults to `membershipFor(env)`.
+	 */
+	membership?: MembershipCheck;
+	/** The API tokens `api_token` issues, lists and revokes; defaults to D1's `api_tokens` (`apiTokensFor`). */
+	apiTokens?: ApiTokenStore;
 	/** The channels' bindings; defaults to D1's `channel_bindings` (`channelBindingsFor`). */
 	bindings?: ChannelBindingStore;
 	/** The settings the admins change in chat; defaults to D1's (`settingsStoreFor`). */
@@ -384,6 +421,38 @@ export interface ThreadSessionDeps {
 	 * `googleGmailDraftsFor(env)`.
 	 */
 	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	/**
+	 * What `gmail`'s `answer` and `mail_watch` reach; defaults to D1's mail replies, the requester's Gmail and the mail
+	 * replies' flow (`mailReplyFlowFor`) posting through {@link ThreadSessionDeps.postToChannel} and
+	 * {@link ThreadSessionDeps.postToThread}, and to none (neither is offered) without both of those.
+	 */
+	mailReplies?: ConversationMailReplies;
+	/**
+	 * Posts Markdown in a thread in the agent's name, through the ingress Agent (`IngressAgent.postToThread`); the mail
+	 * replies post their progress through it.
+	 */
+	postToThread?: (threadId: string, markdown: string) => Promise<void>;
+	/**
+	 * Keeps `task` running after the turn that began it returns (the Durable Object's `waitUntil`), so that an email
+	 * `gmail`'s `answer` took is worked on at once; without it, the 5-minute sweep takes it up.
+	 */
+	defer?: (task: Promise<unknown>) => void;
+	/** The notes of a channel, for `channel_note` and `<channel_notes>`; defaults to D1's (`channelNotesFor`). */
+	channelNotes?: (channel: ChatChannel) => ChannelNoteStore;
+	/** Creates the channels of `create_channel`; defaults to the platforms' APIs with the Worker's secrets. */
+	createChannel?: ChannelCreator;
+	/**
+	 * The records of the pages `web_page` publishes; defaults to D1's `web_pages` (`webPagesFor`). The tool is offered
+	 * only when `PAGES_ORIGIN` is set.
+	 */
+	webPages?: WebPageStore;
+	/**
+	 * Searches posts on X for `web_search` and the background research; defaults to xAI's API with `XAI_API_KEY` and
+	 * `XAI_MODEL` (`xSearchFrom`), `null` when either is missing.
+	 */
+	xSearch?: XSearcher | null;
+	/** Who asked for how much background research, across threads; defaults to D1's `research_runs`. */
+	researchRuns?: ResearchRunLedger;
 	/**
 	 * Creates Notion pages and adds to existing ones; defaults to the integration's `NOTION_TOKEN`
 	 * ({@link NotionApiPageWriter}).
@@ -473,7 +542,10 @@ export interface ThreadSessionDeps {
  * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
  * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
  * decision, handover, booking, meeting and calendar change cards, the reminders about unanswered cards, and the scheduled notices:
- * the reminders users set (`notice`) and a booking's reminder the day before (`booking_reminder`).
+ * the reminders users set (`notice`), a booking's reminder the day before (`booking_reminder`), and the questions and
+ * summary of the thread's background research (`research_question`, `research_finish`), whose tokens are recorded as
+ * the conversation's; and the runs no one watches of the `prompt` reminders and the API's turns
+ * ({@link ThreadSession.runUnattended}).
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -506,6 +578,8 @@ export class ThreadSession {
 	readonly #locales: ThreadLocaleStore;
 	readonly #locale: LocaleSource = () => this.locale();
 	readonly #noticeHandlers = new Map<string, NoticeHandler>();
+	readonly #xSearch: XSearcher | null;
+	readonly #research: BackgroundResearch;
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
@@ -527,6 +601,7 @@ export class ThreadSession {
 		this.#notices = new NoticeStore(deps.run, deps.now);
 		this.#meetings = new MeetingStore(deps.run, deps.now);
 		this.#calendarChanges = new CalendarChangeStore(deps.run, deps.now);
+		const prompt = this.#promptRunner();
 		this.handleNotices(
 			NOTICE_KIND,
 			handleNotice({
@@ -539,6 +614,7 @@ export class ThreadSession {
 					googleCalendarFor(deps.env, { locale: this.#locale }),
 				agenda: this.#calendarAgendaOf(),
 				tasks: this.#tasksOf(),
+				...(prompt === undefined ? {} : { prompt }),
 				now: deps.now,
 			}),
 		);
@@ -559,6 +635,29 @@ export class ThreadSession {
 				post,
 			),
 		);
+		this.#xSearch =
+			deps.xSearch !== undefined
+				? deps.xSearch
+				: xSearchFrom({
+						apiKey: deps.env.XAI_API_KEY,
+						model: deps.env.XAI_MODEL,
+					});
+		this.#research = new BackgroundResearch({
+			store: new ResearchStore(deps.run, deps.now),
+			runs: deps.researchRuns ?? researchRunsFor(deps.env),
+			threadId: deps.threadId,
+			scheduleNotice: deps.scheduleNotice,
+			// The Messages API client is made on first use, so that a malformed key fails the call rather than the start.
+			messages: { create: (params) => this.#messagesClient().create(params) },
+			x: this.#xSearch,
+			locale: this.#locale,
+			// The research's searches and summary are the conversation's, asked for by a turn of this thread.
+			recordUsage: (usage) =>
+				this.#recordUsage(usage, () => this.#usageTarget()),
+			now: deps.now,
+		});
+		this.handleNotices(RESEARCH_QUESTION_KIND, this.#research.handleQuestion);
+		this.handleNotices(RESEARCH_FINISH_KIND, this.#research.handleFinish);
 	}
 
 	/**
@@ -652,18 +751,178 @@ export class ThreadSession {
 				? before.id
 				: null;
 		const desk = this.#desk();
-		const decisionDesk = this.#decisionDesk();
 		const channels =
 			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
 		let answered: AnswerOutcome | null = null;
 		const promptUsage: ModelTokens[] = [];
 		this.#rememberImages(turn.files ?? []);
-		const { usage, ...reply } = await new Conversation({
+		const { usage, ...reply } = await new Conversation(
+			this.#conversationDeps({
+				channel: turn.channel,
+				channels,
+				origin: turn.origin ?? null,
+				answer: async (input) => {
+					const outcome = await desk.answerWaiting(input);
+					if (
+						outcome.kind === "recorded" ||
+						outcome.kind === "replanned" ||
+						outcome.kind === "replan_failed"
+					) {
+						answered = outcome;
+					}
+					return outcome;
+				},
+				promptUsage,
+				disabledTools: await this.#disabledTools(turn.channel),
+			}),
+		).reply({
+			...turn,
+			...this.#slackActionTokenFor(turn),
+			history: this.#history.recent(HISTORY_LENGTH, false),
+		});
+		this.#history.record(
+			turn.user,
+			turn.posts,
+			reply.text,
+			startedAt,
+			openRequestId,
+		);
+		await this.#recordUsage([...usage, ...promptUsage], () => {
+			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
+			const target = this.#usageTarget();
+			if (target.issueNumber !== null) {
+				return target;
+			}
+			const bound = repoForChannel(channels, turn.channel, this.locale());
+			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
+		});
+		return { ...reply, card: this.#redraw(answered) };
+	}
+
+	/**
+	 * Runs a prompt no one watches in this thread (an `UnattendedRun`): a `prompt` reminder's when it is due, and
+	 * an API request's (`POST /api/turns`) in the thread of its post. The conversation answers it as a turn of
+	 * `input.prompt` by `input.requestedBy` in the channel `input.channelId`, narrowed to the tools that read
+	 * (`Conversation.reply` with `unattended`), and the model's text is returned unless it called `stay_silent`
+	 * (`unattendedResult`).
+	 *
+	 * Every run checks again that the requester may still use the agent (`membershipFor`) and reads the tool groups
+	 * turned off in the channel, which the conversation leaves out as in a watched turn. With `reminders` off, a
+	 * scheduled run does nothing and returns `null`, so the prompt stops with the channel's reminders and starts again
+	 * when they are turned back on. The thread's language is decided from the prompt when no turn decided it yet. The
+	 * tokens are recorded as the conversation's in this thread, under the channel's bound repo. An API run is kept in
+	 * the thread's history, so that a reply in the thread can follow it up; a scheduled run's result is kept by its
+	 * reminder (`NoticeStore.ran`) instead.
+	 *
+	 * The thread's Agent stays free to answer other posts while a run waits on the Messages API and the tools, as
+	 * neither holds the Durable Object's input gate.
+	 *
+	 * @returns The text to post, or `null` when there is nothing to tell.
+	 * @throws {PromptRequesterNotAllowedError} When the requester may no longer use the agent.
+	 * @throws {Error} For an API run in a channel that turned the `api` group off, and when the thread's state or the
+	 *   settings cannot be read.
+	 * @feature reminder
+	 */
+	async runUnattended(input: UnattendedRunInput): Promise<string | null> {
+		const user = input.requestedBy;
+		const channel: ChatChannel = {
+			platform: user.platform,
+			channelId: input.channelId,
+		};
+		const membership = this.#deps.membership ?? membershipFor(this.#deps.env);
+		if (!(await membership(user))) {
+			throw new PromptRequesterNotAllowedError(
+				`${user.platform}:${user.userId} may no longer use the agent`,
+			);
+		}
+		const disabledTools = await this.#disabledTools(channel);
+		if (input.trigger === "schedule" && disabledTools.has("reminders")) {
+			console.info(
+				`a prompt in ${this.#deps.threadId} did not run: reminders are turned off in its channel`,
+			);
+			return null;
+		}
+		if (input.trigger === "api" && disabledTools.has("api")) {
+			throw new Error(
+				`the API is turned off in ${channel.platform} channel ${channel.channelId}`,
+			);
+		}
+		let loaded: Promise<ChannelsConfig> | undefined;
+		const bindings = () => {
+			loaded ??= this.#bindings().load();
+			return loaded;
+		};
+		if (this.#locales.get() === null) {
+			const ofChannel =
+				this.#deps.channelLocale === undefined
+					? channelLocale(channel, await bindings())
+					: this.#deps.channelLocale(channel);
+			this.#locales.decide(firstTurnLocale([input.prompt], ofChannel));
+		}
+		const startedAt = (this.#deps.now ?? Date.now)();
+		const channels =
+			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
+		const desk = this.#desk();
+		const promptUsage: ModelTokens[] = [];
+		const { usage, ...reply } = await new Conversation(
+			this.#conversationDeps({
+				channel,
+				channels,
+				origin: null,
+				answer: (answer) => desk.answerWaiting(answer),
+				promptUsage,
+				disabledTools,
+			}),
+		).reply({
+			threadId: this.#deps.threadId,
+			threadUrl:
+				platformOfThread(this.#deps.threadId)?.parseThreadId(
+					this.#deps.threadId,
+				)?.url ?? "",
+			channel,
+			user,
+			posts: [input.prompt],
+			unattended: {
+				trigger: input.trigger,
+				previousResult: input.previousResult,
+			},
+		});
+		const result = unattendedResult(reply);
+		if (input.trigger === "api") {
+			this.#history.record(user, [input.prompt], result, startedAt, null);
+		}
+		await this.#recordUsage([...usage, ...promptUsage], () => {
+			const bound = repoForChannel(channels, channel, this.locale());
+			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
+		});
+		return result;
+	}
+
+	/**
+	 * Builds what the conversation works with for a turn in `channel`, over the thread's stores and the session's
+	 * clients: the same for a watched turn ({@link converse}) and a run no one watches ({@link runUnattended}).
+	 *
+	 * @param input `channels` resolves the channels' repos as read for the turn; `origin` is the Worker's public
+	 *   origin the turn came through, `null` when none is known; `answer` records a free-form answer on the waiting
+	 *   request; `promptUsage` collects the tokens of the prompts images are drawn from; `disabledTools` are the tool
+	 *   groups turned off in `channel`.
+	 */
+	#conversationDeps(input: {
+		channel: ChatChannel;
+		channels: ChannelResolver;
+		origin: string | null;
+		answer: AnswerQuestion;
+		promptUsage: ModelTokens[];
+		disabledTools: ReadonlySet<ToolGroup>;
+	}): ConversationDeps {
+		const decisionDesk = this.#decisionDesk();
+		const { channel, origin } = input;
+		return {
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
 			users: this.#registry(),
 			admins: this.#deps.admins,
-			channels,
+			channels: input.channels,
 			bindings: this.#bindings(),
 			settings: this.#settings(),
 			github: this.#gitHub(),
@@ -679,20 +938,10 @@ export class ThreadSession {
 				(await this.#gitHub().readFile({ repo, path: README_PATH }))?.content ??
 				null,
 			store: this.#store,
-			answer: async (input) => {
-				const outcome = await desk.answerWaiting(input);
-				if (
-					outcome.kind === "recorded" ||
-					outcome.kind === "replanned" ||
-					outcome.kind === "replan_failed"
-				) {
-					answered = outcome;
-				}
-				return outcome;
-			},
+			answer: input.answer,
 			decisions: {
 				open: () => decisionDesk.open(),
-				answer: (input) => decisionDesk.answer(input),
+				answer: (answer) => decisionDesk.answer(answer),
 			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
@@ -724,6 +973,9 @@ export class ThreadSession {
 				store: this.#notices,
 				scheduleNotice: this.#deps.scheduleNotice,
 				cancelNotice: this.#deps.cancelNotice,
+				...(this.#promptRunner() === undefined
+					? {}
+					: { unattendedRun: (run) => this.runUnattended(run) }),
 			},
 			...(this.#deps.postToChannel === undefined
 				? {}
@@ -736,12 +988,27 @@ export class ThreadSession {
 							store: this.#deps.relays ?? relayStoreFor(this.#deps.env),
 						},
 					}),
+			apiTokens: {
+				tokens: this.#deps.apiTokens ?? apiTokensFor(this.#deps.env),
+				isPublic: publicChannelCheckFrom(
+					this.#deps.relayChannels ?? relayChannelCheckFor(this.#deps.env),
+				),
+			},
 			calendarAgenda: this.#calendarAgendaOf(),
 			calendarChanges: this.#calendarChangeDeskOf(),
 			tasks: this.#tasksOf(),
 			gmail:
 				this.#deps.gmailDrafts ??
 				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
+			...this.#mailRepliesOf(),
+			channelNotes:
+				this.#deps.channelNotes?.(channel) ??
+				channelNotesFor(this.#deps.env, channel, this.#deps.now),
+			createChannel:
+				this.#deps.createChannel ?? channelCreatorFor(this.#deps.env),
+			...this.#pagesOf(),
+			xSearch: this.#xSearch,
+			research: this.#research,
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
@@ -772,7 +1039,7 @@ export class ThreadSession {
 						: (await credentials.find(user)) !== null;
 				},
 			},
-			hotels: this.#hotels(turn.origin ?? null),
+			hotels: this.#hotels(origin),
 			restaurants:
 				this.#deps.restaurants !== undefined
 					? this.#deps.restaurants
@@ -786,44 +1053,37 @@ export class ThreadSession {
 				images: this.#threadImages,
 				recent: this.#threadImages.recent(LISTED_IMAGES),
 				loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
-				writePrompt: (source) => this.#writePrompt(source, promptUsage),
-				templates: imageTemplatesFor(
-					this.#deps.env,
-					turn.channel,
-					this.#deps.now,
-				),
+				writePrompt: (source) => this.#writePrompt(source, input.promptUsage),
+				templates: imageTemplatesFor(this.#deps.env, channel, this.#deps.now),
 			},
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
-			bookings: this.#conversationBookings(turn.origin ?? null),
-			disabledTools: await this.#disabledTools(turn.channel),
+			bookings: this.#conversationBookings(origin),
+			disabledTools: input.disabledTools,
 			now: this.#deps.now,
 			locale: this.#locale,
-		}).reply({
-			...turn,
-			...this.#slackActionTokenFor(turn),
-			history: this.#history.recent(HISTORY_LENGTH, false),
-		});
-		this.#history.record(
-			turn.user,
-			turn.posts,
-			reply.text,
-			startedAt,
-			openRequestId,
+		};
+	}
+
+	/**
+	 * Returns what runs the thread's `prompt` reminders: {@link runUnattended} with where the thread is, or `undefined`
+	 * when the thread ID is not one of a known platform's, whose channel the run could not be told.
+	 */
+	#promptRunner(): PromptRunner | undefined {
+		const location = platformOfThread(this.#deps.threadId)?.parseThreadId(
+			this.#deps.threadId,
 		);
-		await this.#recordUsage([...usage, ...promptUsage], () => {
-			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
-			const target = this.#usageTarget();
-			if (target.issueNumber !== null) {
-				return target;
-			}
-			const bound = repoForChannel(channels, turn.channel, this.locale());
-			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
-		});
-		return { ...reply, card: this.#redraw(answered) };
+		if (location === null || location === undefined) {
+			return undefined;
+		}
+		return {
+			run: (input) => this.runUnattended(input),
+			channelId: location.channel.channelId,
+			threadId: this.#deps.threadId,
+		};
 	}
 
 	/**
@@ -1614,6 +1874,76 @@ export class ThreadSession {
 			locale,
 		);
 	};
+
+	/**
+	 * Returns what `gmail`'s `answer` and `mail_watch` reach, as `ConversationDeps.mailReplies`: the one given, or else
+	 * D1's mail replies, the requester's mailboxes (Gmail over their Google link), the mail replies' flow posting through the ingress
+	 * Agent (an email taken by hand moved on in {@link ThreadSessionDeps.defer}), and Slack's checks of the channels.
+	 * Nothing without both {@link ThreadSessionDeps.postToChannel} and {@link ThreadSessionDeps.postToThread}, as the
+	 * replies could not be posted.
+	 */
+	#mailRepliesOf(): { mailReplies?: ConversationMailReplies } {
+		const { env, mailReplies, postToChannel, postToThread, defer } = this.#deps;
+		if (mailReplies !== undefined) {
+			return { mailReplies };
+		}
+		if (postToChannel === undefined || postToThread === undefined) {
+			return {};
+		}
+		const store = mailReplyStoreFor(env);
+		const mailboxes = mailboxesFor(env, { locale: this.#locale });
+		return {
+			mailReplies: {
+				starter: mailReplyFlowFor(env, {
+					poster: { postToChannel, postToThread },
+					store,
+					mailboxes,
+					messages: this.#messagesClient(),
+					...(defer === undefined ? {} : { defer }),
+					...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
+				}),
+				store,
+				threads: googleGmailDraftsFor(env, { locale: this.#locale }),
+				mailboxes,
+				links: gmailLinksFor(env, { locale: this.#locale }),
+				isPublic: publicChannelCheckFrom(
+					this.#deps.relayChannels ?? relayChannelCheckFor(env),
+				),
+				isConfidential: confidentialChannelCheckFor(env),
+			},
+		};
+	}
+
+	/**
+	 * Returns what `web_page` publishes to, as `ConversationDeps.pages`: the pages' records, the `SNAPSHOTS` bucket the
+	 * pages Worker serves from, and `PAGES_ORIGIN`. Nothing when `PAGES_ORIGIN` is unset, or is neither an `https` URL
+	 * nor one on `localhost` (`make dev`), which is logged, so that no page is linked at a URL that does not open.
+	 */
+	#pagesOf(): { pages?: ConversationPages } {
+		const { env } = this.#deps;
+		const value = env.PAGES_ORIGIN?.trim() ?? "";
+		if (value === "") {
+			return {};
+		}
+		let origin: string;
+		try {
+			const url = new URL(value);
+			if (url.protocol !== "https:" && url.hostname !== "localhost") {
+				throw new Error(`not https: ${url.protocol}`);
+			}
+			origin = url.origin;
+		} catch (error) {
+			console.error(`PAGES_ORIGIN is not an origin: ${value}`, error);
+			return {};
+		}
+		return {
+			pages: {
+				pages: this.#deps.webPages ?? webPagesFor(env),
+				bucket: env.SNAPSHOTS,
+				origin,
+			},
+		};
+	}
 
 	#previewLogins(): PreviewLoginStore {
 		return this.#deps.previewLogins ?? previewLoginsFor(this.#deps.env);

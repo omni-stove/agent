@@ -531,6 +531,10 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
+			postToChannel: (channel, markdown) =>
+				ingress.postToChannel(channel, { markdown }),
+			runUnattended: async () => null,
+			takeApiTurn: async () => {},
 			watchRuns: async () => {
 				watchRuns += 1;
 			},
@@ -680,7 +684,7 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 		);
 	};
 	// The App's own authentication and login lookups are covered by github/auth.test.ts and client.test.ts, and the
-	// read of the design decisions each turn in a bound channel makes by conversation.test.ts.
+	// reads of the design decisions and the README each turn in a bound channel makes by conversation.test.ts.
 	const gitHubOperations = () =>
 		github.requests
 			.filter(
@@ -688,7 +692,8 @@ function setup(script: Scripted[], envOverrides: Partial<Env> = {}) {
 					request.path !== "/app" &&
 					!request.path.endsWith("/installation") &&
 					!request.path.startsWith("/app/installations/") &&
-					!request.path.endsWith("/contents/docs/design-decisions.md"),
+					!request.path.endsWith("/contents/docs/design-decisions.md") &&
+					!request.path.endsWith("/contents/README.md"),
 			)
 			.map((request) => ({
 				method: request.method,
@@ -2672,6 +2677,10 @@ function platformFlow(c: PlatformCase, script: Scripted[]) {
 				ingress.deleteFromChannel(channel, messageId),
 			postCardToThread: (threadId, card) => ingress.postCard(threadId, card),
 			postToThread: (threadId, markdown) => ingress.post(threadId, markdown),
+			postToChannel: (channel, markdown) =>
+				ingress.postToChannel(channel, { markdown }),
+			runUnattended: async () => null,
+			takeApiTurn: async () => {},
 			watchRuns: async () => {},
 			status: async () => agentStatus("default", env),
 		}),

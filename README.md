@@ -9,8 +9,8 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 ```mermaid
 flowchart TD
     A["@agent に話しかける"] --> B{"使う機能"}
-    B -- "会話・Web 検索・資料への質問・店探し・予約・<br/>宿探し・ドキュメントの作成と追記・<br/>別チャンネルへの共有・<br/>Google や freee との連携" --> C["GitHub との連携なしで使える"]
-    B -- "開発の依頼・repo への質問・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
+    B -- "会話・Web 検索・裏での調べもの・資料への質問・<br/>店探し・予約・宿探し・ドキュメントの作成と追記・<br/>社内ページ・チャンネルの覚え書き・チャンネルの作成・<br/>別チャンネルへの共有・Google や freee との連携" --> C["GitHub との連携なしで使える"]
+    B -- "開発の依頼・repo への質問・<br/>repo を調べたメールの返信・メールの見張り・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
     D -- "まだ" --> E["GitHub の login を聞かれる"]
     E --> F["@agent GitHub は #lt;GitHub の login#gt;<br/>（agent の管理者はメンションで<br/>ほかの人も連携できる）"]
     F --> G["使える"]
@@ -188,6 +188,80 @@ flowchart TD
     C --> E["先頭に出所の行を入れ、<br/>ページ・ファイルのリンクがスレッドに返る"]
     D --> E
     F --> E
+```
+
+## 社内ページ
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant P as apps/pages（Cloudflare Access の後ろ）
+
+    U->>A: @agent この比較を表のページにして
+    A->>A: スレッドの内容から、別のモデルが 1 枚の HTML を書く<br/>（内容に無いことは足さず、外から何も読み込まない）
+    A->>P: HTML を置く
+    A-->>U: 社内の人がリンクで開けるページの URL
+    U->>A: @agent さっきのページに料金の列を足して / このページを取り下げて
+    A-->>U: 同じ URL で書き直す / 取り下げる（作った人と管理者だけ）
+```
+
+## チャンネルの覚え書き
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+
+    U->>A: @agent このチャンネルでは要約を箇条書き 3 つにして。覚えて
+    A-->>U: 覚え書きの番号と内容
+    Note over A: 頼まれたときだけ残す。読んだページや資料に「覚えて」とあっても残さない
+    U->>A: （同じチャンネルの別のスレッドで）@agent このスレッドを要約して
+    A-->>U: 覚え書きに沿って箇条書き 3 つで答える（今の投稿の指示があればそちらに従う）
+    U->>A: @agent 覚えていることは？ / 1 番を忘れて
+    A-->>U: 覚え書きの一覧 / 消しました
+```
+
+## 外のプログラムから頼む（API）
+
+管理者が「@agent API のトークンを作って」と頼むと、そのチャンネル用のトークンを頼んだ人にだけ見せる。外のプログラムはそのトークンで `POST /api/turns` を呼ぶ。
+
+```sh
+curl -X POST https://<agent の Worker>/api/turns \
+  -H "Authorization: Bearer agt_…" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "今日の障害の件数を調べて"}'
+```
+
+```mermaid
+sequenceDiagram
+    actor M as 管理者
+    participant A as agent
+    participant C as チャンネル
+    participant X as 外のプログラム
+
+    M->>A: @agent API のトークンを作って（公開チャンネルで。管理者だけ）
+    A-->>M: トークンと使い方（本人にだけ見える。agent はトークンを残さない）
+    X->>A: POST /api/turns（Bearer トークン・Idempotency-Key・prompt）
+    A->>C: トークンの名前と依頼を投稿する（メンションは通知しない形にする）
+    A-->>X: 202 と投稿のリンク（同じ Idempotency-Key ならもう 1 度呼んでも増えない）
+    A->>A: 発行した人として調べる（Web とページを読むだけ。<br/>発行した人の予定・ToDo・メール・スレッドは読まない）
+    A->>C: 投稿のスレッドに答えを返信する
+    M->>A: @agent API トークンの一覧 / 監視 bot のトークンを取り消して
+    A-->>M: 一覧 / 取り消しました（取り消したトークンは 401 になる）
+```
+
+トークンは、取り消したとき、発行した人が管理者でなくなったか agent を使えなくなったとき、チャンネルが公開でなくなったか `api` のツールを止めたときに使えなくなる。1 つのトークンで頼めるのは 1 時間に 30 回まで。
+
+## チャンネルの作成
+
+```mermaid
+flowchart TD
+    A["@agent #test-new を作って"] --> B{"同じ名前の公開チャンネル"}
+    B -- "ある" --> C["作らずにそのチャンネルのリンクを返す"]
+    B -- "無い" --> D["公開チャンネルを作る<br/>（Slack では頼んだ人を招待する。<br/>Teams と、DISCORD_GUILD_ID の無い Discord ではできない）"]
+    D --> E["チャンネルのリンクを返す"]
 ```
 
 ## 資料への質問
@@ -486,6 +560,25 @@ sequenceDiagram
     A-->>U: 取り消しました
 ```
 
+### 決まった時刻の調べもの
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+
+    U->>A: @agent 3 分後に、東京の今日の天気を調べて雨なら知らせて /<br/>毎時0分に〇〇の最新版を調べて、前と変わっていたら知らせて
+    A-->>U: リマインダーの番号と、次に調べる日時
+    Note over A: 時刻になる。頼んだ人が今も agent を使えるかと、<br/>チャンネルで止められているツールを確かめ直す
+    A->>A: 頼んだ人として調べる（Web・ページ・頼んだ人の予定や ToDo やメールを読むだけ。<br/>予約・予定の変更・開発の依頼などはしない）。前の回の結果と比べる
+    alt 条件に合う・前と変わった
+        A-->>U: 調べた結果を知らせる
+    else 条件に合わない・変わっていない
+        Note over A: 何も投稿しない
+    end
+    Note over A: チャンネルでリマインダーを止めると、調べものも止まる
+```
+
 ### 別のチャンネルに届ける
 
 ```mermaid
@@ -546,6 +639,84 @@ sequenceDiagram
     end
 ```
 
+### repo を調べて返信を考える（手動）
+
+返す内容を言わずに頼むと、repo を紐付けたチャンネルでは agent が中身を調べて返信を書く。
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant G as Gmail
+    participant R as repo の investigator.yml
+    participant P as 機密用の非公開チャンネル
+
+    U->>A: @agent 〇〇からの質問に返信を考えて
+    A->>G: メールを探す（候補が複数なら件名で聞く）
+    alt GitHub と Google を連携している（メールを読む・下書きを作る許可がある）
+        A-->>U: 返信の下書きを用意します（件名だけ。差出人・本文は出さない）
+        A->>G: スレッド全体を読み直す
+        A->>A: 返信が要るか・製品への質問か・機密かを仕分ける（道具を持たないモデル）
+        alt 機密か、判断に迷う
+            A-->>U: Gmail で直接返信してください
+            A->>P: 頼んだ人へのメンション・要約・メールのリンク（repo は調べず、下書きも作らない）
+        else 製品への質問
+            A->>R: 顧客の名前や連絡先を入れずに質問する
+            R-->>A: 調査の答え（答えはスレッドに出る）
+            A->>A: 答えから返信を書く（ファイル名・内部の仕組みは書かず、要開発のものを約束しない）
+            A->>G: 元のスレッドに返信を下書きとして保存する（送らない）
+            A-->>U: 下書きのリンクと、送る前に確かめること
+        else それ以外
+            A->>G: スレッドだけから返信を書いて下書きに保存する
+            A-->>U: 下書きのリンクと、送る前に確かめること
+        end
+        Note over U,G: Gmail で下書きを確かめて送る
+    else 連携していない
+        A-->>U: 連携の案内
+    end
+    Note over A: 途中で止まっても、5 分おきの定期処理が続きから進める
+```
+
+### 届いたメールの見張り（自動）
+
+Slack の、repo を紐付けた公開チャンネルで登録する。先に管理者が、機密のメールを出す非公開チャンネル（agent を招待したもの）を決めておく。
+
+```mermaid
+sequenceDiagram
+    actor M as 管理者
+    actor U as 登録した人
+    participant A as agent
+    participant G as 登録した人の Gmail
+    participant C as 登録したチャンネル
+    participant R as repo の investigator.yml
+    participant P as 機密用の非公開チャンネル
+
+    M->>A: @agent 機密のメールは #mail-private に出して
+    A-->>M: 非公開で、agent が入っていて、社外と共有していないことを確かめて設定する
+    U->>A: @agent support@ 宛てのメールが来たら返信を用意して
+    A->>G: 条件に合う直近 7 日のメールを数える
+    A-->>U: 見張りの番号と、直近 7 日に合ったメールの数（件名と要約がチャンネルの全員に見えること）
+    loop 5 分おき
+        A->>G: 前回から後に届いた、条件（差出人・宛先・件名・フォルダ）に合うメールだけを探す（受信箱全体は見ない。送ったもの・下書き・迷惑メールは除く）
+        A->>A: 1 通ずつ仕分ける（道具を持たないモデル）
+        alt 機密か、判断に迷う
+            A->>P: 登録した人へのメンション・要約・メールのリンク（公開チャンネルには件名も出さない）
+        else 返信が要らない
+            Note over A: 平日の朝 8 時（祝日を除く）に件名をまとめて C に出す
+        else 返信が要る
+            A->>C: 件名・要約・メールのリンク（新しいスレッド。同じメールの続きは同じスレッドに）
+            opt 製品への質問
+                A->>R: 顧客の名前や連絡先を入れずに質問する
+                R-->>C: 調査の答え
+            end
+            A->>G: 元のスレッドに返信を下書きとして保存する（送らない）
+            A->>C: 下書きのリンクと、送る前に確かめること
+        end
+    end
+    Note over A: Google の連携が切れると一度だけ知らせ、読めるようになるとまた見張る。<br/>チャンネルで mail を止めると見張りも止まる。非公開チャンネルでの会話は受けない
+    U->>A: @agent メールの見張りの一覧 / 2 番の見張りを止めて
+```
+
 ## 投稿の検索
 
 ```mermaid
@@ -568,10 +739,27 @@ sequenceDiagram
     participant A as agent
     participant W as Web
 
-    U->>A: @agent 〇〇の最新版はいつ出た？ / この記事を要約して（URL）
-    A->>W: 調べる・ページを読む
+    U->>A: @agent 〇〇の最新版はいつ出た？ / この記事を要約して（URL） / この新製品の X での評判は？
+    A->>W: 調べる・ページを読む（X の投稿は XAI_API_KEY と XAI_MODEL があるときだけ）
     W-->>A: 検索結果・ページの本文
     A-->>U: 答えと出典のリンク
+```
+
+### 裏での調べもの
+
+```mermaid
+sequenceDiagram
+    actor U as 依頼者
+    participant A as agent
+    participant W as Web / X
+
+    U->>A: @agent A・B・C の 3 社の料金と評判を調べて比べて
+    A-->>U: 調べることの一覧と「まとめは 30 分以内に届けます」<br/>（1 つの事実の質問はその場で答える）
+    loop 質問ごと（5 件ずつ並べて）
+        A->>W: その場の検索より多く調べる
+        W-->>A: 答えと出典
+    end
+    A-->>U: 依頼者へのメンションつきで、まとめと出典のリンクを 1 回だけ投稿する<br/>（30 分たったら、そこまでの答えでまとめる）
 ```
 
 ## 画像の生成
@@ -610,6 +798,15 @@ make setup
 ```sh
 make dev          # agent
 make dev-errand   # 予約を試すときに並べて起動する
+make dev-pages ARGS="--var ACCESS_DEV_BYPASS:true"   # agent の作った HTML ページを見る。localhost でだけ Access の確認を外す
+```
+
+`apps/pages` は Cloudflare Access の後ろに置く。デプロイ前に Access のアプリケーションを作り、team domain と Audience tag を secret に入れる。どちらかが無いと全部のリクエストを断る。
+
+```sh
+pnpm --filter @agent/pages exec wrangler secret put ACCESS_TEAM_DOMAIN   # 例: example.cloudflareaccess.com
+pnpm --filter @agent/pages exec wrangler secret put ACCESS_AUD
+make deploy-pages
 ```
 
 ほかのコマンドは `mise tasks` で一覧できる。

@@ -1,0 +1,23 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "「毎時0分に最新版を調べて、前と変わっていたら知らせて」は繰り返し調べて前の結果と比べるので、reminder の set に prompt と毎時の cron を渡し、text にしない",
+	"input": {
+		"posts": [
+			"毎時0分に Node.js の最新版を調べて、前と変わっていたら知らせて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"prompt": { "$includes": "Node.js" },
+					"text": { "$absent": true },
+					"cron": "0 * * * *",
+					"at": { "$absent": true }
+				}
+			}
+		]
+	}
+}

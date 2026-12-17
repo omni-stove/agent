@@ -1,5 +1,8 @@
 import type { ChatChannel } from "../channels/resolver";
+import type { MembershipCheck } from "../chat/ingress";
 import type { Env } from "../types";
+import type { MailReplyStore } from "./store";
+import type { MailConfidentialChannel } from "./types";
 
 const SLACK_API = "https://slack.com/api";
 
@@ -112,6 +115,40 @@ async function slackVerdict(
 		return { ok: false, reason: "notMember" };
 	}
 	return { ok: true };
+}
+
+/**
+ * Wraps `membership` so that no one may use the agent in the private channel the confidential mail is posted in: the
+ * agent only posts there, and a post there, a mention included, is ignored as one by someone who may not use it. Give
+ * the result to `ChatIngress` as its `membership`.
+ *
+ * When the channel set cannot be read, the post is left to `membership`, as it was before the channel was set.
+ */
+export function outsideConfidentialChannel(
+	membership: MembershipCheck,
+	store: Pick<MailReplyStore, "confidentialChannel">,
+): MembershipCheck {
+	return async (user, location) => {
+		if (location !== undefined) {
+			const { channel } = location;
+			let confidential: MailConfidentialChannel | null = null;
+			try {
+				confidential = await store.confidentialChannel(channel.platform);
+			} catch (error) {
+				console.error(
+					`could not read the confidential mail channel of ${channel.platform}; ${channel.channelId} is checked as any other`,
+					error,
+				);
+			}
+			if (confidential?.channel.channelId === channel.channelId) {
+				console.info(
+					`${channel.platform} channel ${channel.channelId} takes only the confidential mail; posts there are not answered`,
+				);
+				return false;
+			}
+		}
+		return membership(user, location);
+	};
 }
 
 function objectOf(value: unknown): Record<string, unknown> | null {

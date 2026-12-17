@@ -1,21 +1,35 @@
+import { systemFolderOf } from "../mail-replies/criteria";
+import {
+	AGENT_REPLY_HEADER,
+	MAX_MESSAGE_BODY_LENGTH,
+	MAX_THREAD_LENGTH,
+	messageBodyText,
+	withinThreadLength,
+} from "../mail-replies/text";
+import type {
+	FoundMailMessages,
+	Mailbox,
+	MailCriteria,
+	MailSearch,
+	MailSearchResult,
+	MailThread,
+	SavedMailDraft,
+} from "../mail-replies/types";
 import type { ChatUser, Env } from "../types";
 import type { GoogleCredentialsDeps } from "./credentials";
-import { decodeEntities, GMAIL_MESSAGES_URL, grantsMailSearch } from "./gmail";
+import { GMAIL_MESSAGES_URL, grantsMailSearch } from "./gmail";
 import {
 	attachmentNames,
 	bodySource,
 	callGmailApi,
-	cutText,
 	GMAIL_ID,
 	GmailDraftsError,
 	type GmailLinks,
 	gmailToken,
 	headerValue,
-	htmlText,
 	type MessagePart,
 } from "./gmail-api";
 import {
-	AGENT_REPLY_HEADER,
 	GMAIL_DRAFTS_URL,
 	type GmailReplyDraft,
 	GoogleGmailDrafts,
@@ -27,14 +41,7 @@ import {
 export const GMAIL_THREADS_URL =
 	"https://gmail.googleapis.com/gmail/v1/users/me/threads";
 
-/** The most characters of one message's body {@link GoogleMailReplies.readThread} returns; the rest is cut. */
-export const MAX_THREAD_MESSAGE_LENGTH = 8000;
-
-/**
- * The most characters of all the bodies of a thread {@link GoogleMailReplies.readThread} returns together; past it,
- * messages between the first and the newest are left out.
- */
-export const MAX_THREAD_LENGTH = 40000;
+export { MAX_THREAD_LENGTH } from "../mail-replies/text";
 
 /** How many messages {@link GoogleMailReplies.newMessages} returns when no `limit` is given. */
 export const DEFAULT_NEW_MESSAGES = 20;
@@ -51,16 +58,6 @@ const GET_BATCH = 10;
 // A message with one of these is never new mail to answer, whatever the search says.
 const NOT_RECEIVED_LABELS = new Set(["SENT", "DRAFT", "SPAM", "TRASH"]);
 
-// Lines that start what a mail client appends below a reply: the message replied to, with its headers.
-const ORIGINAL_MESSAGE =
-	/^\s*-{2,}\s*(original message|元のメッセージ|元のメール)\s*-{2,}\s*$/i;
-const QUOTED_FROM = /^\s*\**(from|差出人|送信者)\**\s*[:：]/i;
-const QUOTED_SENT = /^\s*\**(sent|date|送信日時|日時|日付)\**\s*[:：]/i;
-
-// The line a client writes above a quote: "On … wrote:", "2026年12月1日(火) 10:00 田中 <…>:".
-const ATTRIBUTION_END = /[:：]\s*$/;
-const ATTRIBUTION_WHO = /@|wrote|書きました/i;
-
 /** One message of a thread read by {@link GoogleMailReplies.readThread}. */
 export interface GmailThreadMessage {
 	/** Gmail's message id. */
@@ -75,7 +72,7 @@ export interface GmailThreadMessage {
 	receivedAt: number;
 	/**
 	 * The text of the body (its `text/plain` part, else its `text/html` part without the markup, else Gmail's
-	 * excerpt), without what it quotes of the earlier messages, cut to {@link MAX_THREAD_MESSAGE_LENGTH} characters.
+	 * excerpt), without what it quotes of the earlier messages, cut to {@link MAX_MESSAGE_BODY_LENGTH} characters.
 	 */
 	body: string;
 	/** Whether {@link body} was cut. */
@@ -103,13 +100,6 @@ export interface GmailThread {
 	messages: GmailThreadMessage[];
 	/** How many messages were left out after the first to keep the thread within {@link MAX_THREAD_LENGTH}. */
 	omitted: number;
-}
-
-/** What {@link withoutQuotes} returns. */
-export interface UnquotedText {
-	text: string;
-	/** Whether anything was taken out. */
-	removed: boolean;
 }
 
 /** A message found by {@link GoogleMailReplies.newMessages}. */
@@ -243,7 +233,7 @@ export class GoogleMailReplies {
 				`Gmail thread ${threadId} has no message out of the trash`,
 			);
 		}
-		const kept = withinLength(messages, MAX_THREAD_LENGTH);
+		const kept = withinThreadLength(messages, MAX_THREAD_LENGTH);
 		return {
 			id: thread.id ?? threadId,
 			messages: kept,
@@ -529,6 +519,111 @@ export class GoogleMailReplies {
 }
 
 /**
+ * The Gmail of the Google account each person linked, as the {@link Mailbox} the replies read and write:
+ * {@link GoogleMailReplies} reads threads, lists new mail and saves drafts, and {@link GoogleGmailDrafts} searches and
+ * finds the thread a message is in. Every failure of Gmail is a {@link GmailDraftsError}, which is a `MailboxError`.
+ *
+ * - `readThread` leaves the thread's drafts out, as the model is to answer the mail, not the drafts.
+ * - `newMessages` and `find` search with {@link gmailSearchOf} of the criteria.
+ * - `findReplyDraft` finds the thread of the message and returns the agent's newest draft in it only when it replies
+ *   to that message.
+ * - `messageUrl` opens the message in the account `user` linked; Gmail always has one.
+ */
+export class GmailMailbox implements Mailbox {
+	readonly #links: GmailLinks;
+	readonly #replies: GoogleMailReplies;
+	readonly #drafts: GoogleGmailDrafts;
+
+	/** @param deps `fetch` defaults to the global one; tests pass a fake Gmail API. */
+	constructor(deps: { links: GmailLinks; fetch?: typeof fetch }) {
+		this.#links = deps.links;
+		this.#replies = new GoogleMailReplies(deps);
+		this.#drafts = new GoogleGmailDrafts(deps);
+	}
+
+	async readThread(user: ChatUser, threadId: string): Promise<MailThread> {
+		const thread = await this.#replies.readThread(user, threadId);
+		return {
+			id: thread.id,
+			messages: thread.messages
+				.filter((message) => !message.draft)
+				.map((message) => ({
+					id: message.id,
+					from: message.from,
+					to: message.to,
+					cc: message.cc,
+					subject: message.subject,
+					receivedAt: message.receivedAt,
+					fromMe: message.fromSelf,
+					body: message.body,
+					bodyTruncated: message.bodyTruncated,
+				})),
+		};
+	}
+
+	/** @throws {RangeError} Also when `criteria` are empty, as Gmail would list the whole mailbox. */
+	async newMessages(
+		user: ChatUser,
+		input: { criteria: MailCriteria; after: number },
+	): Promise<FoundMailMessages> {
+		const found = await this.#replies.newMessages(user, {
+			query: gmailSearchOf(input.criteria),
+			after: input.after,
+		});
+		return { messages: found.messages, more: found.more };
+	}
+
+	async find(user: ChatUser, input: MailSearch): Promise<MailSearchResult[]> {
+		if (
+			input.days !== null &&
+			(!Number.isInteger(input.days) || input.days < 1)
+		) {
+			throw new RangeError(
+				`the days must be a positive whole number: ${input.days}`,
+			);
+		}
+		const query = [
+			gmailSearchOf(input.criteria),
+			input.words.trim(),
+			input.days === null ? "" : `newer_than:${input.days}d`,
+		]
+			.filter((part) => part !== "")
+			.join(" ");
+		if (query === "") {
+			throw new RangeError("the search matches the whole mailbox");
+		}
+		return this.#drafts.search(user, query);
+	}
+
+	async saveReplyDraft(
+		user: ChatUser,
+		input: { messageId: string; body: string },
+	): Promise<SavedMailDraft> {
+		const draft = await this.#replies.saveReplyDraft(user, input);
+		return { id: draft.draftId, url: draft.url };
+	}
+
+	async findReplyDraft(
+		user: ChatUser,
+		{ messageId }: { messageId: string },
+	): Promise<SavedMailDraft | null> {
+		const threadId = await this.#drafts.threadToAnswer(user, messageId);
+		const draft = await this.#replies.findReplyDraft(user, threadId);
+		return draft !== null && draft.replyTo === messageId
+			? { id: draft.draftId, url: draft.url }
+			: null;
+	}
+
+	async messageUrl(user: ChatUser, messageId: string): Promise<string> {
+		const link = await this.#links.find(user);
+		if (link === null) {
+			throw new GmailDraftsError("notLinked", "no Google link");
+		}
+		return gmailMessageUrl(link.googleEmail, messageId);
+	}
+}
+
+/**
  * Returns the {@link GoogleMailReplies} over the users' links in D1 (`D1GoogleCredentials`), as
  * `googleGmailDraftsFor` builds its links.
  *
@@ -539,6 +634,22 @@ export function googleMailRepliesFor(
 	deps: GoogleCredentialsDeps,
 ): GoogleMailReplies {
 	return new GoogleMailReplies({
+		links: gmailLinksFor(env, deps),
+		fetch: deps.fetch,
+	});
+}
+
+/**
+ * Returns the {@link GmailMailbox} over the users' links in D1 (`gmailLinksFor`), built on the first call so that a
+ * Worker without the Google secrets refuses only Gmail.
+ *
+ * @param deps As for `googleCredentialsFor`; `fetch` is also used for the Gmail API.
+ */
+export function gmailMailboxFor(
+	env: Env,
+	deps: GoogleCredentialsDeps,
+): GmailMailbox {
+	return new GmailMailbox({
 		links: gmailLinksFor(env, deps),
 		fetch: deps.fetch,
 	});
@@ -556,6 +667,36 @@ export function gmailMessageUrl(
 	url.searchParams.set("authuser", googleEmail);
 	url.hash = `all/${encodeURIComponent(messageId)}`;
 	return url.href;
+}
+
+/**
+ * Returns the Gmail search of `criteria`: `from:(…)` and `to:(…)` with their addresses or domains joined by `OR`,
+ * `subject:"…"`, and the folder as `label:…` (a system folder, by any provider's name of it, as Gmail's own `in:` or
+ * `is:`); `""` for empty criteria. Double quotes in the subject, which Gmail cannot escape, become spaces.
+ *
+ * @example
+ *   gmailSearchOf({ from: ["a@example.com", "example.jp"], subject: "見積" });
+ *   // 'from:(a@example.com OR example.jp) subject:"見積"'
+ */
+export function gmailSearchOf(criteria: MailCriteria): string {
+	const parts: string[] = [];
+	const addresses = (operator: string, list: string[] | undefined) => {
+		const values = (list ?? []).filter((value) => value !== "");
+		if (values.length > 0) {
+			parts.push(`${operator}:(${values.join(" OR ")})`);
+		}
+	};
+	addresses("from", criteria.from);
+	addresses("to", criteria.to);
+	const subject = (criteria.subject ?? "").replaceAll('"', " ").trim();
+	if (subject !== "") {
+		parts.push(`subject:"${subject}"`);
+	}
+	const folder = (criteria.folder ?? "").trim();
+	if (folder !== "") {
+		parts.push(gmailFolderTerm(folder));
+	}
+	return parts.join(" ");
 }
 
 /**
@@ -577,132 +718,32 @@ export function newMailSearch(query: string, after: number): string {
 	].join(" ");
 }
 
-/**
- * Returns `text` without what it quotes of earlier mail: lines starting with `>`, the line(s) introducing such a
- * quote ("On … wrote:"), and everything from an Outlook-style "-----Original Message-----" or a `From:` line
- * followed by a `Sent:` line. Trailing blank lines are dropped.
- */
-export function withoutQuotes(text: string): UnquotedText {
-	const lines = text.replace(/\r\n?/g, "\n").split("\n");
-	let end = lines.length;
-	for (const [index, line] of lines.entries()) {
-		const sentBelow = lines
-			.slice(index + 1, index + 4)
-			.some((next) => QUOTED_SENT.test(next));
-		if (ORIGINAL_MESSAGE.test(line) || (QUOTED_FROM.test(line) && sentBelow)) {
-			end = index;
-			break;
-		}
+function gmailFolderTerm(folder: string): string {
+	switch (systemFolderOf(folder)) {
+		case "inbox":
+			return "in:inbox";
+		case "sent":
+			return "in:sent";
+		case "drafts":
+			return "in:drafts";
+		case "spam":
+			return "in:spam";
+		case "trash":
+			return "in:trash";
+		case "archive":
+			return "in:anywhere";
+		case "flagged":
+			return "is:starred";
+		case "important":
+			return "is:important";
+		default:
+			// Gmail's search names a label with its spaces and slashes (nesting) as hyphens, in lowercase.
+			return `label:"${folder
+				.replaceAll('"', " ")
+				.trim()
+				.replace(/[\s/]+/g, "-")
+				.toLowerCase()}"`;
 	}
-	let removed = end < lines.length;
-	const kept: string[] = [];
-	let quoting = false;
-	// Counting the trailing blank lines again for every quote start is quadratic on ">", "" alternating input, so a
-	// check that found nothing is not repeated until a non-blank line follows.
-	let lastText = -1;
-	let checkedAt = -2;
-	const dropChecked = (): void => {
-		if (checkedAt === lastText) {
-			return;
-		}
-		dropAttribution(kept);
-		lastText = kept.length - 1;
-		while (lastText >= 0 && kept[lastText].trim() === "") {
-			lastText -= 1;
-		}
-		checkedAt = lastText;
-	};
-	for (const line of lines.slice(0, end)) {
-		if (!/^\s*>/.test(line)) {
-			kept.push(line);
-			if (line.trim() !== "") {
-				lastText = kept.length - 1;
-			}
-			quoting = false;
-			continue;
-		}
-		if (!quoting) {
-			dropChecked();
-		}
-		quoting = true;
-		removed = true;
-	}
-	if (end < lines.length) {
-		dropAttribution(kept);
-	}
-	while (kept.length > 0 && kept[kept.length - 1].trim() === "") {
-		kept.pop();
-	}
-	return { text: kept.join("\n"), removed };
-}
-
-/** Removes from the end of `lines` the attribution of a quote that followed them, and the blank lines before it. */
-function dropAttribution(lines: string[]): void {
-	let last = lines.length - 1;
-	while (last >= 0 && lines[last].trim() === "") {
-		last -= 1;
-	}
-	if (last < 0 || !ATTRIBUTION_END.test(lines[last])) {
-		return;
-	}
-	// A client wraps a long attribution: "On Mon, … Tanaka <tanaka@example.com>" and "wrote:" on the next line.
-	const wrapped =
-		last > 0 &&
-		lines[last - 1].trim() !== "" &&
-		/^\s*(on\s|20\d\d[年/-])/i.test(lines[last - 1]) &&
-		!/^\s*(on\s|20\d\d[年/-])/i.test(lines[last]);
-	const first = wrapped ? last - 1 : last;
-	const attribution = lines.slice(first, last + 1).join(" ");
-	// A line of the reply's own that ends with a colon ("2 点お伺いします:") names no one and writes no "wrote".
-	if (!/\d/.test(attribution) || !ATTRIBUTION_WHO.test(attribution)) {
-		return;
-	}
-	lines.length = first;
-}
-
-/** Returns the HTML `html` without its `<blockquote>`s, Gmail's attribution lines, and Outlook's quoted original. */
-function htmlWithoutQuotes(html: string): {
-	html: string;
-	removed: boolean;
-	cut: boolean;
-} {
-	// Each pass removes one nesting level, so the cost grows with depth times length; the input is bounded to keep it finite.
-	let current = html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
-	const outlook = current.search(
-		/<div\b[^>]*\bid="?(divRplyFwdMsg|appendonsend)\b/i,
-	);
-	if (outlook >= 0) {
-		current = current.slice(0, outlook);
-	}
-	for (;;) {
-		// The innermost first, so that a quote inside a quote does not end the outer one early.
-		const next = current.replace(
-			/<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote\s*>/gi,
-			"",
-		);
-		if (next === current) {
-			break;
-		}
-		current = next;
-	}
-	// The cut above can leave a quote without its closing tag; everything after its opening is quoted text.
-	const unclosed = current.search(/<blockquote\b/i);
-	if (unclosed >= 0) {
-		current = current.slice(0, unclosed);
-	}
-	current = current.replace(
-		/<div\b[^>]*\bclass="[^"]*\bgmail_attr\b[^"]*"[^>]*>[\s\S]*?<\/div\s*>/gi,
-		"",
-	);
-	return {
-		html: current,
-		removed: current !== html.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8),
-		// Past a quote marker everything dropped was quoted text, so nothing of the reply was lost.
-		cut:
-			html.length > MAX_THREAD_MESSAGE_LENGTH * 8 &&
-			outlook < 0 &&
-			unclosed < 0,
-	};
 }
 
 function threadMessage(
@@ -723,33 +764,11 @@ function threadMessage(
 	const labels = message.labelIds ?? [];
 	const from = headerValue(headers, "From");
 	const draft = labels.includes("DRAFT");
-
-	// The first message quotes nothing of the thread, so what it quotes (a forwarded mail…) is kept.
-	let text: string;
-	let quoteRemoved = false;
-	let inputCut = false;
-	const source = bodySource(message.payload);
-	if (source === null) {
-		text = decodeEntities(message.snippet ?? "");
-	} else if (!afterOthers) {
-		const capped = source.text.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
-		inputCut = source.text.length > capped.length;
-		text = source.html ? htmlText(capped) : capped;
-	} else if (source.html) {
-		const html = htmlWithoutQuotes(source.text);
-		const plain = withoutQuotes(htmlText(html.html));
-		text = plain.text;
-		quoteRemoved = html.removed || plain.removed;
-		inputCut = html.cut;
-	} else {
-		const capped = source.text.slice(0, MAX_THREAD_MESSAGE_LENGTH * 8);
-		const plain = withoutQuotes(capped);
-		text = plain.text;
-		quoteRemoved = plain.removed;
-		inputCut = source.text.length > capped.length;
-	}
-	const body = cutText(text.trim(), MAX_THREAD_MESSAGE_LENGTH);
-
+	const body = messageBodyText(
+		bodySource(message.payload),
+		message.snippet ?? "",
+		afterOthers,
+	);
 	return {
 		id,
 		threadId: message.threadId ?? threadId,
@@ -758,9 +777,9 @@ function threadMessage(
 		cc: headerValue(headers, "Cc"),
 		subject: headerValue(headers, "Subject"),
 		receivedAt: at,
-		body: body.text,
-		bodyTruncated: inputCut || body.truncated,
-		quoteRemoved,
+		body: body.body,
+		bodyTruncated: body.truncated,
+		quoteRemoved: body.quoteRemoved,
 		attachments: attachmentNames(message.payload),
 		fromSelf: labels.includes("SENT") || isOwnAddress(from, googleEmail),
 		draft,
@@ -768,32 +787,6 @@ function threadMessage(
 			? gmailDraftUrl(googleEmail, id)
 			: gmailMessageUrl(googleEmail, id),
 	};
-}
-
-/**
- * Returns the first of `messages` and as many of the newest as fit, with the first, in `max` characters of
- * bodies; the newest is kept even when it does not fit.
- */
-function withinLength(
-	messages: GmailThreadMessage[],
-	max: number,
-): GmailThreadMessage[] {
-	const length = (message: GmailThreadMessage) => [...message.body].length;
-	const total = messages.reduce((sum, message) => sum + length(message), 0);
-	if (total <= max || messages.length <= 2) {
-		return messages;
-	}
-	const newest: GmailThreadMessage[] = [];
-	let used = length(messages[0]);
-	for (let index = messages.length - 1; index > 0; index -= 1) {
-		const size = length(messages[index]);
-		if (newest.length > 0 && used + size > max) {
-			break;
-		}
-		newest.unshift(messages[index]);
-		used += size;
-	}
-	return [messages[0], ...newest];
 }
 
 function receivedAt(message: ThreadMessageResponse): number {

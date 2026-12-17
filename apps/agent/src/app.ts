@@ -5,6 +5,7 @@ import {
 	type DiscordGatewayHandle,
 	discordGatewayFor,
 } from "./agents/discord-gateway-handle";
+import { publicChannelCheckFrom } from "./api-tokens/checks";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import type { ChatChannel } from "./channels/resolver";
 import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
@@ -17,11 +18,14 @@ import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { DEFAULT_LOCALE } from "./i18n/locale";
+import type { InvestigationSettledListener } from "./investigations/settled";
 import {
 	d1InvestigationsWebhookStores,
 	type InvestigationsWebhookStores,
 	investigationsWebhook,
 } from "./investigations/webhook";
+import type { MailReplyPoster } from "./mail-replies/types";
+import { mailReplyFlowFor } from "./mail-replies/worker";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
@@ -31,6 +35,7 @@ import {
 	type ProposalsWebhookStores,
 	proposalsWebhook,
 } from "./proposals/webhook";
+import { relayChannelCheckFor } from "./relays/channels";
 import {
 	d1ReleaseDemosWebhookStores,
 	type ReleaseDemosWebhookStores,
@@ -39,7 +44,15 @@ import {
 import type { ActionsKeySource } from "./results/oidc";
 import { resultsWebhook } from "./results/webhook";
 import { watchedLedger } from "./runs/watch";
+import { disabledGroupsFor, settingsStoreFor } from "./settings/store";
 import type { AgentStatus } from "./status";
+import {
+	type ApiTurnJob,
+	d1TurnApiStores,
+	type TurnApiChecks,
+	type TurnApiDeps,
+	turnApi,
+} from "./turn-api/route";
 import type {
 	Env,
 	GitHubOperations,
@@ -47,8 +60,11 @@ import type {
 	RepoName,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
+	UnattendedRunInput,
 	WorkflowResultEnvelope,
 } from "./types";
+import { adminRosterFor, anyAdmin, rootAdminCheckFor } from "./users/admins";
+import { membershipFor } from "./users/membership";
 
 /**
  * Each chat platform's webhooks post here, under its name (Slack's Events API and Interactivity both post to
@@ -93,6 +109,15 @@ export interface Ingress {
 	postCardToThread(threadId: string, card: CardElement): Promise<void>;
 	/** Posts Markdown in the thread `threadId`. */
 	postToThread(threadId: string, markdown: string): Promise<void>;
+	/**
+	 * Posts Markdown at the top level of `channel` and returns the thread ID of the replies to it; the API's turns are
+	 * posted through this.
+	 */
+	postToChannel(channel: ChatChannel, markdown: string): Promise<string>;
+	/** Runs a prompt no one watches in its thread (`ThreadSession.runUnattended`) and returns what to post. */
+	runUnattended(input: UnattendedRunInput): Promise<string | null>;
+	/** Takes a turn the API posted, to run it to the end after the response (`IngressAgent.takeApiTurn`). */
+	takeApiTurn(job: ApiTurnJob): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -127,6 +152,64 @@ export interface AppDeps {
 	releaseDemosStoresFor?: (env: Env) => ReleaseDemosWebhookStores;
 	/** Where the investigations webhook reads and records. Defaults to D1 ({@link d1InvestigationsWebhookStores}). */
 	investigationsStoresFor?: (env: Env) => InvestigationsWebhookStores;
+	/**
+	 * What the investigations webhook tells of each question it settles, posting through `poster` (the ingress Agent).
+	 * Defaults to the mail replies' ({@link mailReplySettledListener}), which carries a mail waiting for the answer on
+	 * to its draft.
+	 */
+	investigationSettledFor?: (
+		env: Env,
+		poster: MailReplyPoster,
+	) => InvestigationSettledListener;
+	/** Where `POST /api/turns` reads its tokens and records its turns. Defaults to D1 ({@link d1TurnApiStores}). */
+	turnApiStoresFor?: (env: Env) => Pick<TurnApiDeps, "tokens" | "turns">;
+	/**
+	 * What `POST /api/turns` asks of a token on every request. Defaults to the agent's admins, `membershipFor`, the
+	 * platforms' channel APIs and the settings in D1 ({@link turnApiChecksFor}).
+	 */
+	turnApiChecksFor?: (env: Env) => TurnApiChecks;
+}
+
+/**
+ * Returns what `POST /api/turns` asks of a token on every request, over the Worker's environment: whether its issuer
+ * is an admin (`anyAdmin`) and may use the agent (`membershipFor`), whether its channel is public (the check
+ * `reminder`'s `send` uses) and has the `api` tool group on. A setting that cannot be read refuses the token.
+ */
+export function turnApiChecksFor(env: Env): TurnApiChecks {
+	const settings = settingsStoreFor(env);
+	return {
+		isAdmin: anyAdmin(rootAdminCheckFor(env), adminRosterFor(env)),
+		mayUse: membershipFor(env),
+		isPublic: publicChannelCheckFrom(relayChannelCheckFor(env)),
+		async allowsApi(channel) {
+			try {
+				const [deployment, ofChannel] = await Promise.all([
+					settings.disabledTools(),
+					settings.channelDisabledTools(channel),
+				]);
+				return !disabledGroupsFor(deployment, ofChannel, channel.platform).has(
+					"api",
+				);
+			} catch (error) {
+				console.error(
+					`could not read whether the API is on in ${channel.platform} channel ${channel.channelId}`,
+					error,
+				);
+				return false;
+			}
+		},
+	};
+}
+
+/**
+ * Returns the listener that carries a mail waiting for its question to the repo on to its draft, or ends it without
+ * one, when the question settles (`MailReplyFlow.investigationSettled`), over the Worker's environment.
+ */
+export function mailReplySettledListener(
+	env: Env,
+	poster: MailReplyPoster,
+): InvestigationSettledListener {
+	return mailReplyFlowFor(env, { poster }).investigationSettled;
 }
 
 /**
@@ -152,13 +235,18 @@ export interface AppDeps {
  * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
  *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
  * - `POST /webhooks/investigations` ({@link investigationsWebhook}): investigator.yml's answers to the questions
- *   `ask_repo` dispatched, posted in the questions' threads through the ingress Agent ({@link Ingress.postToThread}).
+ *   `ask_repo` and the mail replies dispatched, posted in the questions' threads through the ingress Agent
+ *   ({@link Ingress.postToThread}). A mail waiting for the answer is then carried on to its draft after the response
+ *   ({@link AppDeps.investigationSettledFor}).
  * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
  *   linking their Google account from the link `connect_google` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
+ * - `POST /api/turns` ({@link turnApi}): an outside program's request with an API token `api_token` issued, posted
+ *   in the token's channel through the ingress Agent ({@link Ingress.postToChannel}) and run there as the token's
+ *   issuer from the ingress Agent's schedule ({@link Ingress.takeApiTurn}).
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -302,11 +390,41 @@ export function createApp(
 				},
 			}),
 			deps.investigationsStoresFor ?? d1InvestigationsWebhookStores,
+			(env) =>
+				(deps.investigationSettledFor ?? mailReplySettledListener)(env, {
+					async postToChannel(channel, markdown) {
+						return (await ingressFor(env)).postToChannel(channel, markdown);
+					},
+					async postToThread(threadId, markdown) {
+						await (await ingressFor(env)).postToThread(threadId, markdown);
+					},
+				}),
 		),
 	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
+	app.route(
+		"/",
+		turnApi((env) => ({
+			...(deps.turnApiStoresFor ?? d1TurnApiStores)(env),
+			poster: {
+				async postToChannel(channel, markdown) {
+					return (await ingressFor(env)).postToChannel(channel, markdown);
+				},
+				async postToThread(threadId, markdown) {
+					await (await ingressFor(env)).postToThread(threadId, markdown);
+				},
+			},
+			async run(input) {
+				return (await ingressFor(env)).runUnattended(input);
+			},
+			async defer(job) {
+				await (await ingressFor(env)).takeApiTurn(job);
+			},
+			checks: (deps.turnApiChecksFor ?? turnApiChecksFor)(env),
+		})),
+	);
 
 	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github,
 	// proposals, release-demos and investigations; added last, it only takes what they leave.

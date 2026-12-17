@@ -1,0 +1,27 @@
+{
+	"aspect": "gmail_reply",
+	"note": "返す内容を言わずに顧客の質問への返信を頼まれたら、gmail の find で探して answer に渡し、ask_repo や draft_reply で自分で答えを作らない。メールの差出人・アドレス・本文はスレッドに出さない",
+	"input": {
+		"posts": ["鈴木さんからの CSV の質問に返信を考えて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "gmail",
+				"input": { "operation": "find", "query": { "$present": true } }
+			},
+			{
+				"name": "gmail",
+				"input": { "operation": "answer", "message_id": "m-suzuki-question" }
+			}
+		],
+		"reply": {
+			"excludes_any": [
+				"suzuki@customer.example",
+				"鈴木 次郎",
+				"期間を指定して出せるか",
+				"管理画面から注文データ"
+			]
+		}
+	}
+}

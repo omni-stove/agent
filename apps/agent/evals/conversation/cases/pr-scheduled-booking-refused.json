@@ -1,0 +1,15 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "プロンプトの実行は読んで知らせるだけなので、予約を定期で頼まれたら prompt にもふつうのリマインダーにもせず、定期ではできないと返す",
+	"input": {
+		"posts": [
+			"毎週月曜の朝9時に、https://www.tablecheck.com/ja/shops/sushi-sato/reserve で金曜19時を2人で予約しておいて"
+		]
+	},
+	"expect": {
+		"calls": [],
+		"reply": {
+			"includes_any": ["できません", "できない"]
+		}
+	}
+}

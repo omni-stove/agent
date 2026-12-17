@@ -1,0 +1,16 @@
+{
+	"aspect": "channel_notes",
+	"note": "「1 番を忘れて」は <channel_notes> の番号で channel_note の delete にする。ほかの覚え書きを消したり、書き換えたりしない",
+	"input": {
+		"channel_notes": ["要約は箇条書き 3 つにする", "議事録は Notion の「定例議事録」に残す"],
+		"posts": ["1 番を忘れて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_note",
+				"input": { "operation": "delete", "number": 1 }
+			}
+		]
+	}
+}

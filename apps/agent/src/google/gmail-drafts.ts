@@ -1,3 +1,10 @@
+import {
+	cutText,
+	decodeEntities,
+	MAX_FOUND_BODY_LENGTH,
+	replyHeaders,
+	replyMime,
+} from "../mail-replies/text";
 import { ReferenceReadError } from "../references/types";
 import type { ChatUser, Env } from "../types";
 import {
@@ -5,7 +12,6 @@ import {
 	googleCredentialsFor,
 } from "./credentials";
 import {
-	decodeEntities,
 	GMAIL_MESSAGES_URL,
 	GMAIL_READONLY_SCOPE,
 	grantsMailSearch,
@@ -13,12 +19,10 @@ import {
 import {
 	bodyText,
 	callGmailApi,
-	cutText,
 	GMAIL_ID,
 	GmailDraftsError,
 	type GmailLinks,
 	gmailToken,
-	type MessageHeader,
 	type MessagePart,
 } from "./gmail-api";
 import { encodeBase64Url } from "./keys";
@@ -43,7 +47,7 @@ export const GMAIL_COMPOSE_SCOPE =
 export const MAX_FOUND_MESSAGES = 10;
 
 /** The most characters of a message's body {@link GoogleGmailDrafts.search} returns; the rest is cut. */
-export const MAX_BODY_LENGTH = 2000;
+export const MAX_BODY_LENGTH = MAX_FOUND_BODY_LENGTH;
 
 // gmail.compose cannot read a message, so a reply also needs one of these to read the headers it answers.
 const READ_SCOPES = new Set([
@@ -58,12 +62,6 @@ const COMPOSE_SCOPES = new Set([
 	"https://www.googleapis.com/auth/gmail.modify",
 	"https://mail.google.com/",
 ]);
-
-// RFC 2047 caps an encoded word at 75 characters; 45 bytes are 60 in base64, plus `=?UTF-8?B?` and `?=`.
-const ENCODED_WORD_BYTES = 45;
-
-// RFC 5322's limit on a line, CRLF excluded.
-const MAX_LINE_LENGTH = 998;
 
 /** A message found by {@link GoogleGmailDrafts.search}. */
 export interface FoundGmailMessage {
@@ -116,28 +114,6 @@ interface DraftResponse {
 	id?: string;
 	message?: { id?: string; threadId?: string };
 }
-
-/** The headers of a reply to a message, for {@link replyMime}. */
-export interface ReplyHeaders {
-	/** The `To` header: the addresses to answer, as written in the original's `Reply-To`, `From` or `To`. */
-	to: string;
-	subject: string;
-	/** The original's `Message-ID` (`<…>`), or `null` when it has none. */
-	inReplyTo: string | null;
-	/** The ids of `References` (`<…>` each), oldest first, the original's own last. */
-	references: string[];
-	/**
-	 * The value of {@link AGENT_REPLY_HEADER}, which marks the draft as saved by the agent for the Gmail message
-	 * of that id; absent for a draft the header is not written in.
-	 */
-	agentReplyTo?: string;
-}
-
-/**
- * The header written in a draft saved for a reply to the Gmail message whose id is its value, so that the draft
- * can later be told from the drafts its person wrote (`GoogleMailReplies.findReplyDraft`).
- */
-export const AGENT_REPLY_HEADER = "X-Agent-Reply-To";
 
 /**
  * Searches the mailbox of the Google account a user linked and saves replies to its messages as drafts, with
@@ -286,7 +262,7 @@ export class GoogleGmailDrafts {
 	 *
 	 * Not idempotent: calling it again after a failure that happened once Gmail had saved the draft saves a second.
 	 *
-	 * @param options `agentReply` writes {@link AGENT_REPLY_HEADER} with `messageId` in the draft, so that
+	 * @param options `agentReply` writes `AGENT_REPLY_HEADER` (src/mail-replies/text.ts) with `messageId` in the draft, so that
 	 *   `GoogleMailReplies.findReplyDraft` can find it after a failure; the conversation tool `gmail` leaves it out.
 	 * @throws {GmailDraftsError} `notLinked`, `readScopeMissing`, `composeScopeMissing` (checked before Google is
 	 *   called, so a user who unchecked `gmail.compose` is told to link again), `messageNotFound`, or a failure of
@@ -490,75 +466,6 @@ export function gmailDraftUrl(googleEmail: string, messageId: string): string {
 	return url.href;
 }
 
-/**
- * Returns the headers of a reply to the message whose headers are `headers`, sent from `ownAddress`: to its
- * `Reply-To`, else its `From`, or its `To` when `From` is `ownAddress`; `Re: ` and its subject unless it already
- * starts with one; and its `Message-ID` as `In-Reply-To` and at the end of its `References`.
- */
-export function replyHeaders(
-	headers: readonly MessageHeader[],
-	ownAddress: string,
-): ReplyHeaders {
-	const header = (name: string) =>
-		oneLine(
-			headers.find((entry) => entry.name?.toLowerCase() === name.toLowerCase())
-				?.value ?? "",
-		);
-	const from = header("From");
-	const fromSelf =
-		ownAddress !== "" &&
-		splitAddresses(from).some(
-			(address) => bareAddress(address) === ownAddress.toLowerCase(),
-		);
-	const to = header("Reply-To") || (fromSelf ? header("To") : "") || from;
-	const subject = header("Subject");
-	const messageId = messageIds(header("Message-ID")).at(-1) ?? null;
-	const references = messageIds(header("References"));
-	if (messageId !== null && references.at(-1) !== messageId) {
-		references.push(messageId);
-	}
-	return {
-		to,
-		subject: /^re\s*:/i.test(subject) ? subject : `Re: ${subject}`.trimEnd(),
-		inReplyTo: messageId,
-		references,
-	};
-}
-
-/**
- * Returns the RFC 5322 message of a reply with `headers` and the plain-text `body`, for `drafts.create`'s `raw`:
- * UTF-8, the body in base64, non-ASCII header text in RFC 2047 encoded words, CRLF line ends. `From` is left to
- * Gmail, which fills in the linked account.
- */
-export function replyMime(headers: ReplyHeaders, body: string): string {
-	const lines = [
-		`To: ${encodeAddressList(headers.to)}`,
-		`Subject: ${encodeText(headers.subject)}`,
-	];
-	if (headers.inReplyTo !== null) {
-		lines.push(`In-Reply-To: ${headers.inReplyTo}`);
-	}
-	if (headers.references.length > 0) {
-		lines.push(foldIds("References", headers.references));
-	}
-	if (
-		headers.agentReplyTo !== undefined &&
-		GMAIL_ID.test(headers.agentReplyTo)
-	) {
-		lines.push(`${AGENT_REPLY_HEADER}: ${headers.agentReplyTo}`);
-	}
-	lines.push(
-		"MIME-Version: 1.0",
-		"Content-Type: text/plain; charset=UTF-8",
-		"Content-Transfer-Encoding: base64",
-		"",
-		wrap(
-			encodeBase64(new TextEncoder().encode(body.replace(/\r?\n/g, "\r\n"))),
-		),
-	);
-	return lines.join("\r\n");
-}
-
 function foundMessage(id: string, message: MessageResponse): FoundGmailMessage {
 	const headers = message.payload?.headers ?? [];
 	const header = (name: string) =>
@@ -583,115 +490,4 @@ function foundMessage(id: string, message: MessageResponse): FoundGmailMessage {
 		body: body.text,
 		bodyTruncated: body.truncated,
 	};
-}
-
-// A header value read back from Gmail is put into a header of the reply; a line break in it would add headers.
-function oneLine(value: string): string {
-	return value.replace(/[\r\n]+[ \t]*/g, " ").trim();
-}
-
-function messageIds(value: string): string[] {
-	return value.match(/<[^<>\s]+>/g) ?? [];
-}
-
-/** Splits an address list at its commas, but not at those inside a quoted name or an angle-bracketed address. */
-function splitAddresses(list: string): string[] {
-	const addresses: string[] = [];
-	let current = "";
-	let quoted = false;
-	let angled = false;
-	for (let index = 0; index < list.length; index += 1) {
-		const char = list[index];
-		if (char === "\\" && quoted) {
-			current += char + (list[index + 1] ?? "");
-			index += 1;
-			continue;
-		}
-		if (char === '"') {
-			quoted = !quoted;
-		} else if (!quoted && char === "<") {
-			angled = true;
-		} else if (!quoted && char === ">") {
-			angled = false;
-		} else if (char === "," && !quoted && !angled) {
-			addresses.push(current.trim());
-			current = "";
-			continue;
-		}
-		current += char;
-	}
-	addresses.push(current.trim());
-	return addresses.filter((address) => address !== "");
-}
-
-function bareAddress(address: string): string {
-	return (/<([^<>]+)>/.exec(address)?.[1] ?? address).trim().toLowerCase();
-}
-
-// Gmail may answer a header's encoded words decoded, and a header cannot carry the raw non-ASCII name back.
-function encodeAddressList(list: string): string {
-	return splitAddresses(list)
-		.map((address) => {
-			if (isAscii(address)) {
-				return address;
-			}
-			const named = /^(.*?)\s*<([^<>]+)>$/.exec(address);
-			if (named === null) {
-				return address;
-			}
-			const name = named[1]
-				.trim()
-				.replace(/^"(.*)"$/, "$1")
-				.replace(/\\(.)/g, "$1");
-			return `${encodeWords(name)} <${named[2].trim()}>`;
-		})
-		.join(", ");
-}
-
-function encodeText(text: string): string {
-	return isAscii(text) && text.length <= MAX_LINE_LENGTH - "Subject: ".length
-		? text
-		: encodeWords(text);
-}
-
-/** Encodes `text` as RFC 2047 `B` words of UTF-8, splitting between characters, one folded line each. */
-function encodeWords(text: string): string {
-	const encoder = new TextEncoder();
-	const words: string[] = [];
-	let chunk: number[] = [];
-	for (const char of text) {
-		const bytes = encoder.encode(char);
-		if (chunk.length + bytes.length > ENCODED_WORD_BYTES) {
-			words.push(`=?UTF-8?B?${encodeBase64(new Uint8Array(chunk))}?=`);
-			chunk = [];
-		}
-		chunk.push(...bytes);
-	}
-	if (chunk.length > 0 || words.length === 0) {
-		words.push(`=?UTF-8?B?${encodeBase64(new Uint8Array(chunk))}?=`);
-	}
-	return words.join("\r\n ");
-}
-
-function foldIds(name: string, ids: readonly string[]): string {
-	const line = `${name}: ${ids.join(" ")}`;
-	return line.length <= MAX_LINE_LENGTH
-		? line
-		: `${name}: ${ids.join("\r\n ")}`;
-}
-
-function isAscii(text: string): boolean {
-	return /^[\x20-\x7e]*$/.test(text);
-}
-
-function wrap(base64: string): string {
-	return base64.match(/.{1,76}/g)?.join("\r\n") ?? "";
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) {
-		binary += String.fromCharCode(byte);
-	}
-	return btoa(binary);
 }

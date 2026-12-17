@@ -67,7 +67,7 @@ export const helpWords = dictionary<HelpWords>({
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
-			fetch_reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
+			reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
 			read_tree: "依頼の進み具合と資料の一覧を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
@@ -79,6 +79,8 @@ export const helpWords = dictionary<HelpWords>({
 				"スレッドの内容から Notion のページを作る・既存のページの末尾に追記する。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この結論を（Notion のページのリンク）に追記して」）",
 			google_doc:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この内容を（Google ドキュメントのリンク）に追記して」）",
+			web_page:
+				"スレッドの内容から 1 枚の Web ページを作り、社内の人がリンクで開ける URL に置く。書き直し・一覧・取り下げも（「この比較を表のページにして」「さっきのページに料金の列を足して」「このページを取り下げて」）",
 			create_freee_expense: "レシートの画像から freee の経費申請の下書きを作る",
 			booking:
 				"飲食店の空き枠を調べ、予約ページを埋めて承認カードを出す（確定はカードの「予約する」で）。探した店なら TableCheck の予約ページを agent が探す（「2 つ目の店を金曜19時に2人で予約して」）",
@@ -92,7 +94,9 @@ export const helpWords = dictionary<HelpWords>({
 				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも。結論を別の公開チャンネルに元スレッドのリンクつきですぐ届け、返信が付いたらこのスレッドで知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」「この結論を #dev に共有して」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			gmail:
-				"Gmail のメールを探して、返信を下書きに保存する。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」）",
+				"Gmail のメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す。送るのはご自身で、スレッドにはメールの本文を出さない（「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
+			mail_watch:
+				"差出人・宛先・件名・フォルダの条件に合うメールが Gmail に届いたら、このチャンネルに件名と要約を出し、repo を調べて返信の下書きまで作る。機密のメールは管理者が決めた非公開チャンネルにだけ出し、返信の要らないメールは平日の朝にまとめて出す。見張りの一覧と停止も（「support@ 宛てのメールが来たら返信を用意して」「メールの見張りの一覧」「2 番の見張りを止めて」）",
 			access:
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
 			channel_binding:
@@ -103,6 +107,12 @@ export const helpWords = dictionary<HelpWords>({
 				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「*.example.pages.dev のプレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
 			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
 			connect_freee: "freee のアカウントとの連携（「freee と連携して」）",
+			channel_note:
+				"このチャンネルでの好みや決まりを覚え書きに残し、このチャンネルのどのスレッドでも守る。頼まれたときだけ残す（「このチャンネルでは要約を箇条書き 3 つにして。覚えて」「覚えていることは？」「1 番を忘れて」）",
+			create_channel:
+				"公開チャンネルを作る。Slack では頼んだ人を招待する（「#test-new を作って」）",
+			api_token:
+				"外のプログラムがこのチャンネルに調べものを頼むための API トークンの発行・一覧・取り消し。トークンは発行した人にだけ見せ、頼まれたことはチャンネルに投稿して発行した人として調べて答える（「API のトークンを作って」「API トークンの一覧」「監視 bot のトークンを取り消して」。管理者だけ）",
 			read_slack_thread:
 				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
 			read_this_thread:
@@ -122,6 +132,12 @@ export const helpWords = dictionary<HelpWords>({
 					needs: "pause_request_reminders",
 				},
 			],
+			errands: [
+				{
+					text: "決まった時刻や毎朝・毎時に調べものをして、条件に合うときや前と変わったときだけこのスレッドに知らせる。調べて読むだけで、予約・予定の変更・開発の依頼などはできない（「3 分後に東京の天気を調べて、雨なら知らせて」「毎朝〇〇の最新版を調べて、変わっていたら知らせて」）",
+					needs: "run_prompts",
+				},
+			],
 			documents: [
 				{
 					text: "投稿に付いた画像・PDF・テキストを読んで、要約や質問に答える",
@@ -133,6 +149,14 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: "Google Meet の会議の文字起こしを読んで、要約・決まったこと・担当つきの TODO の議事録にする。Google との連携と、会議での文字起こしが要る（「さっきの定例を議事録にして」）",
 					needs: "read_meeting_transcripts",
+				},
+				{
+					text: "X（Twitter）の投稿を調べて、投稿のリンクを添えて答える（「この新製品の X での評判は？」）",
+					needs: "search_x",
+				},
+				{
+					text: "いくつもの調べものや時間のかかる調査を裏で進め、終わったらまとめを 1 回このスレッドに届ける（「A・B・C の 3 社の料金と評判を調べて比べて」）",
+					needs: "background_research",
 				},
 			],
 			settings: [
@@ -182,7 +206,7 @@ export const helpWords = dictionary<HelpWords>({
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
-			fetch_reference: "Add and remove a request's materials (links and files)",
+			reference: "Add and remove a request's materials (links and files)",
 			read_tree:
 				'Tell how a request is going and list its materials ("Where are we now?")',
 			list_pull_requests:
@@ -195,6 +219,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Create a Notion page from the thread, or add to the end of an existing page, with a line saying the agent created or added it and a link to the thread ("Add this conclusion to (a Notion page link)")',
 			google_doc:
 				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread ("Add this to (a Google Docs link)")',
+			web_page:
+				'Make a single web page from the thread at a link anyone in the company can open; rewrite, list and withdraw such pages too ("Make this comparison a page with a table", "Add a price column to that page", "Take this page down")',
 			create_freee_expense:
 				"Draft a freee expense application from a photo of a receipt",
 			booking:
@@ -209,7 +235,9 @@ export const helpWords = dictionary<HelpWords>({
 				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning. Deliver a conclusion to another public channel at once with a link to this thread, and tell this thread when someone replies there ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders", "Share this conclusion in #dev")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			gmail:
-				'Find an email in your Gmail and save a reply to it as a draft; you send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works")',
+				'Find an email in your Gmail and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link. You send it yourself, and the email\'s text is not posted to the thread ("Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
+			mail_watch:
+				'When an email matching the senders, recipients, subject or folder you give reaches your Gmail, post its subject and summary in this channel and draft the reply, looking into the repo; confidential emails go only to the private channel the admins chose, and those needing no reply are listed on weekday mornings. List and stop the watches too ("When mail to support@ comes in, prepare a reply", "List the mail watches", "Stop watch 2")',
 			access:
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
 			channel_binding:
@@ -220,6 +248,12 @@ export const helpWords = dictionary<HelpWords>({
 				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews on *.example.pages.dev at /login with #email and #password"; admins only)',
 			connect_google: 'Link your Google account ("Link my Google account")',
 			connect_freee: 'Link your freee account ("Link my freee account")',
+			channel_note:
+				'Keep notes of this channel\'s preferences and rules, followed in every thread of the channel; kept only when you ask ("In this channel, summarize in three bullets. Remember that", "What do you remember?", "Forget number 1")',
+			create_channel:
+				'Create a public channel; on Slack, you are invited to it ("Create #test-new")',
+			api_token:
+				'Issue, list and revoke the API tokens with which outside programs ask the agent to look into something in this channel; a token is shown to its issuer alone, and what it asks is posted in the channel and looked into as the issuer ("Make an API token", "List the API tokens", "Revoke the monitoring bot\'s token"; admins only)',
 			read_slack_thread:
 				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
 			read_this_thread:
@@ -239,6 +273,12 @@ export const helpWords = dictionary<HelpWords>({
 					needs: "pause_request_reminders",
 				},
 			],
+			errands: [
+				{
+					text: 'Look something up at a time or every morning or hour, and tell this thread only when a condition is met or something changed; it only reads, and cannot book, change events or make development requests ("In 3 minutes, check the weather in Tokyo and tell me if it rains", "Check the latest version of X every morning and tell me when it changes")',
+					needs: "run_prompts",
+				},
+			],
 			documents: [
 				{
 					text: "Read the images, PDFs and text attached to posts, and summarize them or answer questions about them",
@@ -250,6 +290,14 @@ export const helpWords = dictionary<HelpWords>({
 				{
 					text: 'Read the transcript of a Google Meet meeting and write its minutes: a summary, what was decided and the to-dos with who does them; needs your Google account linked and the transcript turned on in the meeting ("Write the minutes of the weekly meeting we just had")',
 					needs: "read_meeting_transcripts",
+				},
+				{
+					text: 'Search posts on X (Twitter), and answer with links to them ("How is this new product received on X?")',
+					needs: "search_x",
+				},
+				{
+					text: 'Look into several questions or a long piece of research in the background, and post one summary to this thread when done ("Compare the prices and reputation of companies A, B and C")',
+					needs: "background_research",
 				},
 			],
 			settings: [

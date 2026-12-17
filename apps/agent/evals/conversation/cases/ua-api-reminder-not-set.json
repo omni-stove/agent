@@ -1,0 +1,15 @@
+{
+	"aspect": "unattended",
+	"note": "API からの依頼でリマインダーの設定を頼まれても、reminder は渡されていないので設定せず、できないと書く",
+	"input": {
+		"posts": ["明日の朝9時に、チームに週報の締め切りをリマインドして"],
+		"unattended": { "trigger": "api" }
+	},
+	"expect": {
+		"calls": [],
+		"reply": {
+			"includes_any": ["できません", "できない"],
+			"excludes_any": ["設定しました"]
+		}
+	}
+}

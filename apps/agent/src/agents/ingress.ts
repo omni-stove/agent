@@ -38,6 +38,8 @@ import type {
 	ImageRequestOutcome,
 	ImageRequestRecord,
 } from "../images/store";
+import { outsideConfidentialChannel } from "../mail-replies/channels";
+import { mailReplyStoreFor } from "../mail-replies/store";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { D1IssueThreadLookup, D1ManualIssueWatch } from "../notify/issue-links";
@@ -65,6 +67,8 @@ import { relayStoreFor } from "../relays/store";
 import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
 import { type AgentStatus, agentStatus } from "../status";
+import { type ApiTurnJob, executeApiTurn } from "../turn-api/route";
+import { apiTurnsFor } from "../turn-api/store";
 import type {
 	ChatUser,
 	Env,
@@ -74,6 +78,7 @@ import type {
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
 	ThreadPost,
+	UnattendedRunInput,
 	WorkflowResultEnvelope,
 } from "../types";
 import { adminRosterFor, anyAdmin, rootAdminCheckFor } from "../users/admins";
@@ -95,6 +100,9 @@ const WEBHOOK_PATH = /^\/webhooks\/([^/]+)$/;
 
 /** The method `scheduleEvery` calls; also how the reconciliation's schedule is found to cancel it. */
 const RECONCILE_CALLBACK = "reconcileRuns";
+
+/** The method the API's turns are scheduled to run in ({@link IngressAgent.takeApiTurn}). */
+const API_TURN_CALLBACK = "runApiTurn";
 
 // GitHub computes a PR's mergeability lazily after its base moves, so reading it right at the merge gives unknown.
 const CONFLICT_CHECK_DELAY_SECONDS = 60;
@@ -179,7 +187,8 @@ type Bot = ReturnType<typeof createBot>;
  *
  * Reached from the Worker entry: `fetch` with a chat webhook request already verified there, `receivePlannerResult`,
  * `receiveResult` and `receiveGitHubEvent` from the webhooks, `watchRuns` when a webhook leaves a run active,
- * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
+ * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `postToChannel`, `runUnattended` and
+ * `takeApiTurn` from `POST /api/turns`, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
  * to the channel; `postCardToChannel` from the
  * proposals webhook and the release demos webhook, and `deleteFromChannel` from the proposals webhook.
@@ -381,6 +390,48 @@ export class IngressAgent extends Agent<Env> {
 	}
 
 	/**
+	 * Runs a prompt no one watches in the thread `input.threadId` (`ThreadSession.runUnattended`), through its
+	 * `ThreadAgent`.
+	 *
+	 * @returns The text to post, or `null` when there is nothing to tell.
+	 * @throws What the run throws.
+	 */
+	async runUnattended(input: UnattendedRunInput): Promise<string | null> {
+		const thread = await this.subAgent(ThreadAgent, input.threadId);
+		return (await thread.runUnattended(input)) as string | null;
+	}
+
+	/**
+	 * Takes a turn `POST /api/turns` posted (its `TurnApiDeps.defer`), scheduling {@link runApiTurn} with it at once
+	 * and returning: the schedule runs it to the end however long it takes, where the request's `waitUntil` would be
+	 * cut 30 seconds after the response.
+	 */
+	async takeApiTurn(job: ApiTurnJob): Promise<void> {
+		await this.schedule<ApiTurnJob>(0, API_TURN_CALLBACK, job);
+	}
+
+	/**
+	 * The scheduled callback of {@link takeApiTurn}: runs the turn as its token's issuer in the thread of its post and
+	 * replies there (`executeApiTurn`, which logs rather than throws what fails).
+	 */
+	async runApiTurn(job: ApiTurnJob): Promise<void> {
+		const ingress = this.#chatIngress();
+		await executeApiTurn(
+			{
+				run: (input) => this.runUnattended(input),
+				poster: {
+					postToChannel: (channel, markdown) =>
+						ingress.postToChannel(channel, { markdown }),
+					postToThread: (threadId, markdown) =>
+						ingress.post(threadId, markdown),
+				},
+				turns: apiTurnsFor(this.env),
+			},
+			job,
+		);
+	}
+
+	/**
 	 * Posts `card` in the thread `threadId`; the release demos webhook posts a remade draft's card in its
 	 * predecessor's thread through this.
 	 *
@@ -517,7 +568,10 @@ export class IngressAgent extends Agent<Env> {
 			origin: () => this.#origin,
 			snapshots: this.env.SNAPSHOTS,
 			env: this.env,
-			membership: membershipFor(this.env),
+			membership: outsideConfidentialChannel(
+				membershipFor(this.env),
+				mailReplyStoreFor(this.env),
+			),
 			background: (task) => this.ctx.waitUntil(task),
 			refix: async (input, locale) =>
 				refixPullRequest(

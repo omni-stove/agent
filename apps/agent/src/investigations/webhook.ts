@@ -78,7 +78,8 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
  * run twice.
  *
  * Once the answer or the failure is posted, the listener of `settledListenerFor`, when given, is told of it with the
- * question and the result; its failure is logged and changes neither the post nor the response.
+ * question and the result; its failure is logged and changes neither the post nor the response. In the Worker the
+ * response does not wait for it: it goes on in the request's `waitUntil`.
  *
  * Mount it on the Worker's app with `app.route("/", investigationsWebhook(connect))`.
  *
@@ -244,16 +245,39 @@ export function investigationsWebhook(
 			);
 		}
 		if (settledListenerFor !== undefined) {
-			await tellSettled(
+			const telling = tellSettled(
 				listenerOf(settledListenerFor, c.env),
 				settlementOf(webhook, settled),
 			);
+			// A listener may write a mail reply with a model, longer than investigator.yml waits for the response; what it
+			// leaves unfinished when the Worker stops is taken up by the mail replies' 5-minute sweep.
+			if (!deferred(c, telling)) {
+				await telling;
+			}
 		}
 		await recordUsage(settled.threadId);
 		return c.json({ status: outcome });
 	});
 
 	return app;
+}
+
+/**
+ * Hands `task` to the request's `waitUntil`, and returns whether it could; it cannot without an ExecutionContext, as
+ * under Node in tests, where the caller awaits `task` instead.
+ */
+function deferred(
+	c: { executionCtx: Pick<ExecutionContext, "waitUntil"> },
+	task: Promise<unknown>,
+): boolean {
+	let context: Pick<ExecutionContext, "waitUntil">;
+	try {
+		context = c.executionCtx;
+	} catch {
+		return false;
+	}
+	context.waitUntil(task);
+	return true;
 }
 
 /**

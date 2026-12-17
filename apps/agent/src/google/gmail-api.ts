@@ -1,42 +1,26 @@
+import { MailboxError, type MailboxFailure } from "../mail-replies/errors";
+import { htmlText, type MailHeader } from "../mail-replies/text";
 import type { ChatUser } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
-import { decodeEntities } from "./gmail";
 
 /**
- * Why Gmail could not be read or a draft saved, as far as what to tell the user depends on it.
- *
- * - `notLinked`: the user has not linked a Google account.
- * - `readScopeMissing`: the link cannot read mail (no `gmail.readonly`), or Google says so.
- * - `composeScopeMissing`: the link cannot save drafts (no `gmail.compose`), or Google says so.
- * - `messageNotFound`: the message (or thread) asked for is not in the mailbox, or its id is malformed.
- * - `unauthorized`: Google refused the access token.
- * - `rateLimited`, `apiDisabled`: Google's rate limit, or the Gmail API is not enabled on the project.
- * - `unreachable`: the Gmail API could not be called.
- * - `failed`: Google failed or answered something that cannot be read.
+ * Why Gmail could not be read or a draft saved: {@link MailboxFailure}, where the link is the Google one, reading mail
+ * needs `gmail.readonly` and saving drafts `gmail.compose`.
  */
-export type GmailDraftsFailure =
-	| "notLinked"
-	| "readScopeMissing"
-	| "composeScopeMissing"
-	| "messageNotFound"
-	| "unauthorized"
-	| "rateLimited"
-	| "apiDisabled"
-	| "unreachable"
-	| "failed";
+export type GmailDraftsFailure = MailboxFailure;
 
-/** Raised when Gmail could not be read or a draft saved; `kind` says why, the original error is its `cause`. */
-export class GmailDraftsError extends Error {
-	readonly kind: GmailDraftsFailure;
-
+/**
+ * Raised when Gmail could not be read or a draft saved; `kind` says why, the original error is its `cause`. It is a
+ * {@link MailboxError}, so that the replies judge Gmail's failures as any mailbox's.
+ */
+export class GmailDraftsError extends MailboxError {
 	constructor(
 		kind: GmailDraftsFailure,
 		message: string,
 		options?: ErrorOptions,
 	) {
-		super(message, options);
+		super(kind, message, options);
 		this.name = "GmailDraftsError";
-		this.kind = kind;
 	}
 }
 
@@ -53,10 +37,7 @@ export interface GmailLinks {
 }
 
 /** A header of a message as Gmail's API answers it. */
-export interface MessageHeader {
-	name?: string;
-	value?: string;
-}
+export type MessageHeader = MailHeader;
 
 /** A MIME part of a message read with `format=full`, as far as it is read here. */
 export interface MessagePart {
@@ -240,20 +221,6 @@ function decodePart(part: MessagePart): string {
 	}
 }
 
-/** Returns the text of the HTML `html`, without its markup, styles and scripts, a line per block. */
-export function htmlText(html: string): string {
-	return decodeEntities(
-		html
-			.replace(/<(style|script|head)\b[\s\S]*?<\/\1\s*>/gi, "")
-			.replace(/<br\s*\/?>/gi, "\n")
-			.replace(/<\/(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n")
-			.replace(/<[^>]*>/g, ""),
-	)
-		.replace(/[ \t ]+/g, " ")
-		.replace(/ *\n */g, "\n")
-		.replace(/\n{3,}/g, "\n\n");
-}
-
 /** Decodes Gmail's base64url `data`; malformed data is read as no bytes. */
 export function decodeBase64Url(data: string): Uint8Array {
 	const base64 = data.replaceAll("-", "+").replaceAll("_", "/");
@@ -265,15 +232,4 @@ export function decodeBase64Url(data: string): Uint8Array {
 	} catch {
 		return new Uint8Array();
 	}
-}
-
-/** Returns `text`, cut to `max` characters (code points) with `…` when it is longer, and whether it was cut. */
-export function cutText(
-	text: string,
-	max: number,
-): { text: string; truncated: boolean } {
-	const chars = [...text];
-	return chars.length > max
-		? { text: `${chars.slice(0, max).join("")}…`, truncated: true }
-		: { text, truncated: false };
 }
