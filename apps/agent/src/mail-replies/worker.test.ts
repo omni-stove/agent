@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
 import { GMAIL_MESSAGES_URL, GMAIL_READONLY_SCOPE } from "../google/gmail";
 import {
 	GMAIL_COMPOSE_SCOPE,
@@ -6,10 +7,11 @@ import {
 	GmailDraftsError,
 } from "../google/gmail-drafts";
 import { GMAIL_THREADS_URL, GmailMailbox } from "../google/gmail-threads";
-import type { ChatUser } from "../types";
+import type { ChatUser, Env } from "../types";
 import { MailboxError } from "./errors";
 import { mailboxesOver } from "./mailboxes";
 import { AGENT_REPLY_HEADER } from "./text";
+import { mailboxesFor } from "./worker";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -234,5 +236,78 @@ describe("mailboxesOver", () => {
 		await expect(
 			mailboxes("outlook").messageUrl(alice, "m1"),
 		).rejects.toMatchObject({ kind: "notLinked" });
+	});
+});
+
+describe("mailboxesFor", () => {
+	it("Microsoft の秘密が無いデプロイでは Outlook を、IMAP の接続が無ければ IMAP を、notLinked で断り外へ出ない", async () => {
+		const { db } = fakeD1();
+		const fetcher = vi.fn(async () => {
+			throw new Error("nothing is fetched");
+		}) as unknown as typeof fetch;
+		const mailboxes = mailboxesFor({ DB: db } as unknown as Env, {
+			fetch: fetcher,
+		});
+
+		await expect(
+			mailboxes("outlook").readThread(alice, "AAMkAD"),
+		).rejects.toMatchObject({ kind: "notLinked" });
+		await expect(
+			mailboxes("imap").readThread(alice, "PGFAZXhhbXBsZS5jb20-"),
+		).rejects.toMatchObject({ kind: "notLinked" });
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+
+	it("秘密がそろっていても、連携していない人の Outlook と IMAP は notLinked で断る", async () => {
+		const { db } = fakeD1();
+		const key = Buffer.alloc(32, 3).toString("base64");
+		const env = {
+			DB: db,
+			MICROSOFT_MAIL_CLIENT_ID: "client",
+			MICROSOFT_MAIL_CLIENT_SECRET: "secret",
+			MICROSOFT_TOKEN_KEY: key,
+			IMAP_TOKEN_KEY: key,
+		} as unknown as Env;
+		const connect = vi.fn(() => {
+			throw new Error("nothing is connected");
+		});
+		const mailboxes = mailboxesFor(env, { imapConnect: connect });
+
+		await expect(
+			mailboxes("outlook").find(alice, {
+				criteria: {},
+				words: "CSV",
+				days: null,
+			}),
+		).rejects.toMatchObject({ kind: "notLinked" });
+		await expect(
+			mailboxes("imap").find(alice, { criteria: {}, words: "CSV", days: null }),
+		).rejects.toMatchObject({ kind: "notLinked" });
+		expect(connect).not.toHaveBeenCalled();
+	});
+
+	it("MICROSOFT_TOKEN_KEY と IMAP_TOKEN_KEY が壊れていれば failed で断る", async () => {
+		const { db } = fakeD1();
+		const env = {
+			DB: db,
+			MICROSOFT_MAIL_CLIENT_ID: "client",
+			MICROSOFT_MAIL_CLIENT_SECRET: "secret",
+			MICROSOFT_TOKEN_KEY: "short",
+			IMAP_TOKEN_KEY: "short",
+		} as unknown as Env;
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		const mailboxes = mailboxesFor(env, {
+			imapConnect: () => {
+				throw new Error("nothing is connected");
+			},
+		});
+
+		await expect(
+			mailboxes("outlook").messageUrl(alice, "AAMkAD"),
+		).rejects.toMatchObject({ kind: "failed" });
+		await expect(
+			mailboxes("imap").readThread(alice, "PGFAZXhhbXBsZS5jb20-"),
+		).rejects.toMatchObject({ kind: "failed" });
+		errors.mockRestore();
 	});
 });

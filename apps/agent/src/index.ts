@@ -2,6 +2,7 @@ import { getAgentByName } from "agents";
 import { discordGatewayFor } from "./agents/discord-gateway-handle";
 import { INGRESS_NAME } from "./agents/ingress-name";
 import { createApp, type Ingress, mailReplySettledListener } from "./app";
+import { workersImapConnect } from "./imap/socket";
 import { investigationJobsFor } from "./investigations/jobs";
 import type { MailReplyPoster } from "./mail-replies/types";
 import { mailReplyJobsFor } from "./mail-replies/worker";
@@ -48,7 +49,7 @@ async function ingressFor(env: Env): Promise<Ingress> {
 	};
 }
 
-const app = createApp(ingressFor);
+const app = createApp(ingressFor, { imapConnect: workersImapConnect });
 
 export default {
 	fetch: app.fetch,
@@ -80,9 +81,11 @@ export default {
 						post: async (threadId, markdown) =>
 							(await ingress()).postToThread(threadId, markdown),
 					},
-					mailReplySettledListener(env, mailPoster),
+					mailReplySettledListener(env, mailPoster, workersImapConnect),
 				),
-				...mailReplyJobsFor(env, mailPoster),
+				...mailReplyJobsFor(env, mailPoster, {
+					imapConnect: workersImapConnect,
+				}),
 			}),
 		);
 	},

@@ -134,6 +134,38 @@ describe("D1UserRegistry", () => {
 		await expect(users.find(bob)).resolves.toBeNull();
 	});
 
+	it("登録を解除すると、その人の Outlook と IMAP のメールボックスの連携も消え、ほかの人のものは残す", async () => {
+		const { users, sqlite } = setup();
+		await users.register({ user: bob, githubLogin: "b", registeredBy: alice });
+		for (const user of [alice, bob]) {
+			sqlite
+				.prepare(
+					`INSERT INTO microsoft_links (platform, user_id, email, tenant_id, refresh_token, access_token,
+						access_expires_at, scopes, created_at, updated_at)
+					VALUES (?, ?, 'someone@example.com', 'tenant', 'v1.iv.refresh', 'v1.iv.access', 0, 'Mail.ReadWrite', 0, 0)`,
+				)
+				.run(user.platform, user.userId);
+			sqlite
+				.prepare(
+					`INSERT INTO imap_accounts (platform, user_id, host, port, username, password, created_at, updated_at)
+					VALUES (?, ?, 'imap.example.com', 993, 'someone', 'v1.iv.password', 0, 0)`,
+				)
+				.run(user.platform, user.userId);
+		}
+		const owners = (table: "microsoft_links" | "imap_accounts") =>
+			sqlite
+				.prepare(`SELECT user_id FROM ${table} ORDER BY user_id`)
+				.all()
+				.map((row) => row.user_id);
+
+		await expect(
+			users.unregister({ user: bob, unregisteredBy: alice }),
+		).resolves.toBe(true);
+
+		expect(owners("microsoft_links")).toEqual([alice.userId]);
+		expect(owners("imap_accounts")).toEqual([alice.userId]);
+	});
+
 	it("解除する人が登録されていないか本人なら解除せず、最後の1人は残る", async () => {
 		const { users, count } = setup();
 		await expect(

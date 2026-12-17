@@ -7,9 +7,14 @@ import { gitHubClientFor } from "../github/client";
 import { gmailLinksFor } from "../google/gmail-drafts";
 import { GmailMailbox } from "../google/gmail-threads";
 import { DEFAULT_LOCALE, type LocaleSource } from "../i18n/locale";
+import { imapAccountSourceFor } from "../imap/accounts";
+import type { ImapConnect } from "../imap/client";
+import { ImapMailbox } from "../imap/mailbox";
 import { askRepo } from "../investigations/dispatch";
 import { investigationStoreFor } from "../investigations/store";
 import { usageLedgerFor } from "../metrics/ledger";
+import { outlookAccountSourceFor } from "../microsoft/mail-credentials";
+import { OutlookMailbox } from "../microsoft/outlook-mailbox";
 import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
 import type { Env } from "../types";
 import { membershipFor } from "../users/membership";
@@ -29,26 +34,46 @@ import {
 import { type MailReplyStore, mailReplyStoreFor } from "./store";
 import type { Mailboxes, MailReplyPoster } from "./types";
 
-/** The tool group whose turning off in a channel stops `gmail` and `mail_watch` there, and the watches posting there. */
+/** The tool group whose turning off in a channel stops `mail` and `mail_watch` there, and the watches posting there. */
 export const MAIL_GROUP = "mail" satisfies ToolGroup;
 
+/** What {@link mailboxesFor} reads the mailboxes with besides the Worker's environment. */
+export interface MailboxesDeps {
+	/** The language of the reasons given when the Google secrets cannot be used; defaults to {@link DEFAULT_LOCALE}. */
+	locale?: LocaleSource;
+	/** For Gmail, Graph and Entra ID's token endpoint; defaults to the global one. */
+	fetch?: typeof fetch;
+	/**
+	 * Opens the TLS connections of IMAP (`workersImapConnect` in the Worker). Without it no IMAP mailbox is read, and
+	 * each refuses as {@link mailboxesOver} says: `cloudflare:sockets` only loads in the Workers runtime.
+	 */
+	imapConnect?: ImapConnect;
+}
+
 /**
- * Returns the {@link Mailboxes} over the users' links in D1: Gmail over their Google links (`gmailLinksFor`). Outlook
- * and IMAP are not connected yet, and refuse as {@link mailboxesOver} says.
- *
- * @param deps `locale` is the language of the reasons given when the secrets cannot be used; defaults to
- *   {@link DEFAULT_LOCALE}. `fetch` defaults to the global one.
+ * Returns the {@link Mailboxes} over the users' links in D1: Gmail over their Google links (`gmailLinksFor`), Outlook
+ * over their Microsoft links (`outlookAccountSourceFor`) and IMAP over their registered mailboxes
+ * (`imapAccountSourceFor`), the last only with {@link MailboxesDeps.imapConnect}.
  */
-export function mailboxesFor(
-	env: Env,
-	deps: { locale?: LocaleSource; fetch?: typeof fetch } = {},
-): Mailboxes {
+export function mailboxesFor(env: Env, deps: MailboxesDeps = {}): Mailboxes {
 	const locale = deps.locale ?? (() => DEFAULT_LOCALE);
 	return mailboxesOver({
 		gmail: new GmailMailbox({
 			links: gmailLinksFor(env, { locale, fetch: deps.fetch }),
 			fetch: deps.fetch,
 		}),
+		outlook: new OutlookMailbox({
+			account: outlookAccountSourceFor(env, { fetch: deps.fetch }),
+			fetch: deps.fetch,
+		}),
+		...(deps.imapConnect === undefined
+			? {}
+			: {
+					imap: new ImapMailbox({
+						accounts: imapAccountSourceFor(env),
+						connect: deps.imapConnect,
+					}),
+				}),
 	});
 }
 
@@ -82,7 +107,8 @@ export function mailWatchGatesFor(env: Env): MailWatchGates {
  * The Messages API client is made on the first call, so that a malformed key fails that call rather than the build.
  *
  * @param deps `poster` posts in chat (the ingress Agent's `postToChannel` and `postToThread`); `defer` lets a message
- *   taken by hand move on after `start` returns; the others default to the environment's own, and tests pass fakes.
+ *   taken by hand move on after `start` returns; `imapConnect` is what {@link mailboxesFor} reads IMAP with, when
+ *   `mailboxes` is not given; the others default to the environment's own, and tests pass fakes.
  */
 export function mailReplyFlowFor(
 	env: Env,
@@ -91,6 +117,7 @@ export function mailReplyFlowFor(
 		defer?: (task: Promise<unknown>) => void;
 		store?: MailReplyStore;
 		mailboxes?: Mailboxes;
+		imapConnect?: ImapConnect;
 		messages?: MessagesClient;
 		now?: () => number;
 	},
@@ -99,7 +126,8 @@ export function mailReplyFlowFor(
 	const investigations = investigationStoreFor(env);
 	return new MailReplyFlow({
 		store: deps.store ?? mailReplyStoreFor(env),
-		mailboxes: deps.mailboxes ?? mailboxesFor(env),
+		mailboxes:
+			deps.mailboxes ?? mailboxesFor(env, { imapConnect: deps.imapConnect }),
 		model: new AnthropicMailReplyModel({
 			messages: {
 				create: (params) => {
@@ -139,14 +167,16 @@ export interface MailReplyJobs {
  * anything. Pass them to `runScheduled` from the Worker's `scheduled` handler.
  *
  * @param poster Posts in chat; the ingress Agent's `postToChannel` and `postToThread` in the Worker.
+ * @param deps `imapConnect` opens IMAP's connections (`workersImapConnect` in the Worker); see {@link mailboxesFor}.
  * @throws From a job, if D1 fails to list the watches or the messages.
  */
 export function mailReplyJobsFor(
 	env: Env,
 	poster: MailReplyPoster,
+	deps: { imapConnect?: ImapConnect } = {},
 ): MailReplyJobs {
 	const store = mailReplyStoreFor(env);
-	const mailboxes = mailboxesFor(env);
+	const mailboxes = mailboxesFor(env, { imapConnect: deps.imapConnect });
 	const flow = () => mailReplyFlowFor(env, { poster, store, mailboxes });
 	return {
 		async patrolMailWatches() {

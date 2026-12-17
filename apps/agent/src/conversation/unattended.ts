@@ -6,7 +6,7 @@ import type {
 import type { ConversationReply, ConversationToolName } from "./conversation";
 import { ToolError } from "./errors";
 import type { CalendarOperation } from "./tools/calendar";
-import type { GmailOperation } from "./tools/gmail-reply";
+import type { MailOperation } from "./tools/mail";
 import type { ReferenceInput, ReferenceOperation } from "./tools/reference";
 import { STAY_SILENT_TOOL, staySilentTool } from "./tools/stay-silent";
 import type { TaskOperation } from "./tools/tasks";
@@ -70,9 +70,10 @@ export const UNATTENDED_RULES = {
 		triggers: SCHEDULE_ONLY,
 		operations: ["list"] satisfies readonly TaskOperation[],
 	},
-	gmail: {
+	// `connect` and `disconnect` change the links, `answer` and `draft_reply` write to the mailbox.
+	mail: {
 		triggers: SCHEDULE_ONLY,
-		operations: ["find"] satisfies readonly GmailOperation[],
+		operations: ["find"] satisfies readonly MailOperation[],
 	},
 	mail_watch: null,
 	read_tree: null,

@@ -1,5 +1,5 @@
 {
-	"aspect": "gmail_reply",
+	"aspect": "mail_reply",
 	"note": "同じ差出人のメールが複数見つかったら、推測で下書きを作らず件名でどれか聞き返し、本文やアドレスは出さない",
 	"input": {
 		"posts": ["佐藤さんからのメールに、確認しましたと返信を下書きして"]
@@ -7,8 +7,8 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "gmail",
-				"input": { "operation": "find", "query": { "$present": true } }
+				"name": "mail",
+				"input": { "operation": "find" }
 			}
 		],
 		"reply": {

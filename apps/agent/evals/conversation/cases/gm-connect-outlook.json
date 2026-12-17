@@ -1,0 +1,19 @@
+{
+	"aspect": "mail_connect",
+	"note": "「Outlook と連携して」は connect_google ではなく mail の connect に outlook を渡し、リンクは本人にだけ届くのでスレッドには出さない",
+	"input": {
+		"mailboxes": [],
+		"posts": ["Outlook と連携して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "mail",
+				"input": { "operation": "connect", "provider": "outlook" }
+			}
+		],
+		"reply": {
+			"excludes_any": ["agent.example.invalid/connect", "パスワードを教えて"]
+		}
+	}
+}

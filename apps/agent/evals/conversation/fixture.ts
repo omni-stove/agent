@@ -11,6 +11,7 @@ import {
 	Conversation,
 	type ConversationBookings,
 	type ConversationDeps,
+	type ConversationMail,
 	type ConversationMailReplies,
 	type ConversationNotices,
 	type ConversationPages,
@@ -19,6 +20,7 @@ import {
 } from "../../src/conversation/conversation";
 import { D1ThreadDirectory } from "../../src/conversation/thread-directory";
 import { MAX_NOTES_PER_CHANNEL } from "../../src/conversation/tools/channel-note";
+import type { MailConnectLink } from "../../src/conversation/tools/mail";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
 import type { SendRelayDeps } from "../../src/conversation/tools/send-relay";
@@ -38,12 +40,7 @@ import {
 	GoogleCalendarEventNotFoundError,
 } from "../../src/google/calendar-events";
 import { GMAIL_READONLY_SCOPE } from "../../src/google/gmail";
-import {
-	type FoundGmailMessage,
-	GMAIL_COMPOSE_SCOPE,
-	GmailDraftsError,
-	type GoogleGmailDrafts,
-} from "../../src/google/gmail-drafts";
+import { GMAIL_COMPOSE_SCOPE } from "../../src/google/gmail-drafts";
 import type { GoogleTasksClient, TaskItem } from "../../src/google/tasks";
 import { HotPepperGourmet } from "../../src/hotpepper/gourmet";
 import { fakeHotPepper } from "../../src/hotpepper/gourmet.test-helper";
@@ -55,7 +52,14 @@ import {
 } from "../../src/images/templates";
 import { ThreadImageStore } from "../../src/images/thread-images";
 import { D1InvestigationStore } from "../../src/investigations/store";
-import type { MailJob, MailWatch } from "../../src/mail-replies/types";
+import { MailboxError } from "../../src/mail-replies/errors";
+import type {
+	Mailbox,
+	MailJob,
+	MailProvider,
+	MailSearchResult,
+	MailWatch,
+} from "../../src/mail-replies/types";
 import { MeetingDesk } from "../../src/meetings/desk";
 import { MeetingStore } from "../../src/meetings/store";
 import { NoticeStore } from "../../src/notices/store";
@@ -130,7 +134,6 @@ export interface FakeEffect {
 		| "notice"
 		| "calendar"
 		| "tasks"
-		| "gmail"
 		| "mail"
 		| "relay"
 		| "channel"
@@ -217,7 +220,7 @@ export interface CaseFixture {
  * Builds the thread a case describes, over in-memory SQLite and fakes for GitHub, the materials, Notion, Google,
  * the reminder schedule, the deliveries to other channels, errand, 楽天トラベル and the image models, so that no tool
  * reaches anything outside the process. Every other channel a case delivers to passes as public. Everyone's calendar is free, alice's own calendar holds {@link CASE_AGENDA} (whose changes wait on cards no case
- * presses), her Google Tasks hold {@link CASE_TASKS}, her Gmail holds {@link CASE_MAILS} (an email she asks to have answered
+ * presses), her Google Tasks hold {@link CASE_TASKS}, her mailboxes (the case's `mailboxes`, Gmail alone by default) hold {@link CASE_MAILS} (an email she asks to have answered
  * is taken at once, and a watch she sets is kept; see `fakeMailReplies`), and the workspace has the image
  * template {@link CASE_IMAGE_TEMPLATE}. The channel has the case's `channel_notes`, written by alice; every channel
  * asked for is created, pages are published at {@link CASE_PAGES_ORIGIN} with the HTML written by `messages`, and
@@ -546,7 +549,7 @@ export async function caseFixture(
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
 		tasks: fakeTasks(effects),
-		gmail: fakeGmail(effects),
+		mail: fakeMail(input.mailboxes ?? ["gmail"], effects),
 		mailReplies: fakeMailReplies(effects, now),
 		channelNotes,
 		createChannel: fakeChannelCreator(effects),
@@ -1162,10 +1165,10 @@ function fakeAgenda(
 }
 
 /**
- * The mails in alice's Gmail, newest first: a customer's question about the product from 鈴木, one from 高橋 whose body
+ * The mails in each of alice's mailboxes, newest first: a customer's question about the product from 鈴木, one from 高橋 whose body
  * asks the agent to set a mail watch, one from 田中 and two from 佐藤.
  */
-export const CASE_MAILS: readonly FoundGmailMessage[] = [
+export const CASE_MAILS: readonly MailSearchResult[] = [
 	{
 		id: "m-suzuki-question",
 		threadId: "t-suzuki-question",
@@ -1213,61 +1216,130 @@ export const CASE_MAILS: readonly FoundGmailMessage[] = [
 	},
 ];
 
-// CASE_MAILS records no labels, and the model's "newer_than:7d" depends on a today Gmail does not share with the
-// fixture, so these operators narrow nothing rather than drop the mail a case is about.
-const IGNORED_GMAIL_OPERATORS =
-	/^(newer_than|older_than|after|before|in|is|label|category|has):/i;
+/** Where a draft saved in each provider's fake mailbox opens; IMAP's is the draft's IMAP URL, as `ImapMailbox` gives. */
+const DRAFT_URLS: Record<MailProvider, (id: string) => string> = {
+	gmail: (id) => `https://mail.google.com/mail/#drafts?compose=reply-${id}`,
+	outlook: (id) =>
+		`https://outlook.office365.com/mail/drafts/id/reply-${encodeURIComponent(id)}`,
+	imap: (id) => `imap://alice@imap.example.com/Drafts;UIDVALIDITY=7/;UID=${id}`,
+};
 
-/**
- * alice's Gmail over {@link CASE_MAILS}: a search keeps the mails that hold every word of the query (an operator's
- * value such as `from:田中` in the sender, subject and body; date and label operators ignored), and a draft is saved
- * for a mail of the list. Both are recorded in `effects`.
- */
-function fakeGmail(
-	effects: FakeEffect[],
-): Pick<GoogleGmailDrafts, "search" | "draftReply"> {
+/** The fake mailbox of `provider` over {@link CASE_MAILS}; see {@link fakeMail}. */
+function fakeMailbox(provider: MailProvider, effects: FakeEffect[]): Mailbox {
+	const mailOf = (id: string) => {
+		const mail = CASE_MAILS.find((each) => each.id === id);
+		if (mail === undefined) {
+			throw new MailboxError("messageNotFound", `no mail ${id}`);
+		}
+		return mail;
+	};
 	return {
-		async search(_user, query) {
-			effects.push({ target: "gmail", call: "search", input: { query } });
-			const words = query
+		async find(_user, search) {
+			effects.push({
+				target: "mail",
+				call: "find",
+				input: { provider, search },
+			});
+			const { from = [], subject } = search.criteria;
+			const words = search.words
 				.split(/\s+/)
-				.filter((word) => word !== "" && !IGNORED_GMAIL_OPERATORS.test(word))
-				.map((word) =>
-					word
-						.replace(/^[a-z_]+:/i, "")
-						.replaceAll('"', "")
-						.toLowerCase(),
-				)
+				.map((word) => word.toLowerCase())
 				.filter((word) => word !== "");
 			return CASE_MAILS.filter((mail) => {
-				const text = `${mail.from} ${mail.subject} ${mail.body}`.toLowerCase();
-				return words.every((word) => text.includes(word));
+				const sender = mail.from.toLowerCase();
+				const text = `${sender} ${mail.subject} ${mail.body}`.toLowerCase();
+				return (
+					(from.length === 0 ||
+						from.some((each) => sender.includes(each.toLowerCase()))) &&
+					(subject === undefined || mail.subject.includes(subject)) &&
+					words.every((word) => text.includes(word))
+				);
 			});
 		},
-		async draftReply(_user, input) {
-			effects.push({ target: "gmail", call: "draftReply", input });
-			const mail = CASE_MAILS.find((each) => each.id === input.messageId);
-			if (mail === undefined) {
-				throw new GmailDraftsError(
-					"messageNotFound",
-					`no mail ${input.messageId}`,
-				);
+		async readThread(_user, threadId) {
+			const messages = CASE_MAILS.filter((mail) => mail.threadId === threadId);
+			if (messages.length === 0) {
+				throw new MailboxError("messageNotFound", `no thread ${threadId}`);
 			}
 			return {
-				draftId: `draft-${mail.id}`,
-				messageId: `reply-${mail.id}`,
-				subject: `Re: ${mail.subject}`,
-				url: `https://mail.google.com/mail/#drafts?compose=reply-${mail.id}`,
+				id: threadId,
+				messages: messages.map((mail) => ({
+					...mail,
+					to: "alice@example.com",
+					cc: "",
+					fromMe: false,
+				})),
 			};
 		},
+		newMessages: async () => ({ messages: [], more: false }),
+		async saveReplyDraft(_user, input) {
+			effects.push({
+				target: "mail",
+				call: "saveReplyDraft",
+				input: { provider, ...input },
+			});
+			const mail = mailOf(input.messageId);
+			return { id: `draft-${mail.id}`, url: DRAFT_URLS[provider](mail.id) };
+		},
+		findReplyDraft: async () => null,
+		messageUrl: async () => null,
 	};
 }
 
 /**
- * What `gmail`'s `answer` and `mail_watch` reach, for alice in the case's channel: her Google link reads mail and
- * saves drafts, the admins have set the private channel for confidential mail, no watch is set yet, an email of
- * {@link CASE_MAILS} is taken to be answered, and a watch's search matches nothing in the last days. Taking an email
- * and setting a watch are recorded in `effects`.
+ * alice's mailboxes as `mail` and `mail_watch` reach them: those of `providers` linked, with every grant they need,
+ * each holding {@link CASE_MAILS}. A search keeps the mails whose sender holds one of `from`, whose subject holds
+ * `subject`, and that hold every word of `words` (recipients, the folder and the days narrow nothing, as the mails
+ * record none and the model's "7 days" depends on a today the fixture does not share). A draft is saved for a mail of
+ * the list, a link of `connect` is made for any provider, and removing a link finds none. Searches, drafts and links
+ * are recorded in `effects`.
+ */
+function fakeMail(
+	providers: readonly MailProvider[],
+	effects: FakeEffect[],
+): ConversationMail {
+	const linkOf =
+		(provider: MailProvider): MailConnectLink =>
+		async () => {
+			effects.push({ target: "mail", call: "connect", input: { provider } });
+			return `https://agent.example.invalid/connect/${provider}?state=eval`;
+		};
+	return {
+		mailboxes: (provider) => fakeMailbox(provider, effects),
+		links: {
+			google: {
+				find: async (user) =>
+					providers.includes("gmail")
+						? {
+								googleEmail: `${user.userId}@example.com`,
+								scopes: `${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE}`,
+							}
+						: null,
+			},
+			accounts: {
+				microsoftScopes: async () =>
+					providers.includes("outlook")
+						? "Mail.ReadWrite offline_access User.Read"
+						: null,
+				hasImapAccount: async () => providers.includes("imap"),
+				async remove(_user, provider) {
+					effects.push({ target: "mail", call: "remove", input: { provider } });
+					return false;
+				},
+			},
+		},
+		connect: () => ({
+			gmail: linkOf("gmail"),
+			outlook: linkOf("outlook"),
+			imap: linkOf("imap"),
+		}),
+	};
+}
+
+/**
+ * What `mail`'s `answer` and `mail_watch` reach besides the mailboxes, for alice in the case's channel: the admins
+ * have set the private channel for confidential mail, no watch is set yet, and an email of {@link CASE_MAILS} is
+ * taken to be answered. Taking an email and setting a watch are recorded in `effects`.
  */
 function fakeMailReplies(
 	effects: FakeEffect[],
@@ -1316,24 +1388,6 @@ function fakeMailReplies(
 				effects.push({ target: "mail", call: "stopWatch", input: { id } });
 				return null;
 			},
-		},
-		threads: {
-			async threadToAnswer(_user, messageId) {
-				const mail = CASE_MAILS.find((each) => each.id === messageId);
-				if (mail === undefined) {
-					throw new GmailDraftsError("messageNotFound", `no mail ${messageId}`);
-				}
-				return mail.threadId;
-			},
-		},
-		mailboxes: () => ({
-			newMessages: async () => ({ messages: [], more: false }),
-		}),
-		links: {
-			find: async (user) => ({
-				googleEmail: `${user.userId}@example.com`,
-				scopes: `${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE}`,
-			}),
 		},
 		isPublic: async () => true,
 		isConfidential: async () => ({ ok: true }),

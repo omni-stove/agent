@@ -12,6 +12,7 @@ import {
 	MicrosoftTokenError,
 	type MicrosoftTokens,
 } from "./mail-token-endpoint";
+import type { OutlookAccountSource } from "./outlook-mailbox";
 
 /** An access token is refreshed this long before it expires, so that it does not run out during a call. */
 const ACCESS_MARGIN_MS = 5 * 60 * 1000;
@@ -51,6 +52,43 @@ export async function microsoftMailCredentialsFor(
 		endpoint: new MicrosoftTokenEndpoint(config, { fetch: deps.fetch }),
 		now: deps.now,
 	});
+}
+
+/**
+ * Returns where `OutlookMailbox` reads each person's Outlook account from: their link in `microsoft_links`, with an
+ * access token refreshed as needed (`D1MicrosoftMailCredentials.accessToken`). A deployment without the Microsoft mail
+ * secrets has no one linked.
+ *
+ * @param deps `fetch` for Entra ID's token endpoint, defaulting to the global one; `now` defaults to `Date.now`.
+ * @returns A source that throws `MailboxError` `failed` when `MICROSOFT_TOKEN_KEY` is malformed, and what
+ *   `accessToken` throws.
+ */
+export function outlookAccountSourceFor(
+	env: Env,
+	deps: { fetch?: typeof fetch; now?: () => number } = {},
+): OutlookAccountSource {
+	return async (user) => {
+		let credentials: D1MicrosoftMailCredentials | null;
+		try {
+			credentials = await microsoftMailCredentialsFor(env, deps);
+		} catch (error) {
+			console.error("MICROSOFT_TOKEN_KEY cannot be used", error);
+			throw new MailboxError("failed", "MICROSOFT_TOKEN_KEY cannot be used", {
+				cause: error,
+			});
+		}
+		if (credentials === null) {
+			return null;
+		}
+		const link = await credentials.find(user);
+		if (link === null) {
+			return null;
+		}
+		return {
+			address: link.email,
+			accessToken: await credentials.accessToken(user),
+		};
+	};
 }
 
 interface MicrosoftLinkRow {

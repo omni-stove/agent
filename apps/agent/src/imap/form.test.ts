@@ -9,7 +9,13 @@ import {
 	importImapKeys,
 } from "./accounts";
 import { fakeDoh, type Zone } from "./doh.test-helper";
-import { type ImapLoginCheck, type ImapLoginResult, imapForm } from "./form";
+import { type FakeFolder, fakeImapServer } from "./fake-server.test-helper";
+import {
+	type ImapLoginCheck,
+	type ImapLoginResult,
+	imapForm,
+	imapLoginCheck,
+} from "./form";
 import { IMAP_CONNECT_PATH, imapConnectUrl } from "./link";
 
 const ORIGIN = "https://agent.example.com";
@@ -421,5 +427,58 @@ describe("D1ImapAccounts", () => {
 		const replaced = await imapAccountsFor(env, () => clock);
 		expect(await replaced?.read(alice)).toEqual({ status: "lost" });
 		expect(storedRows()).toEqual([]);
+	});
+});
+
+describe("imapLoginCheck", () => {
+	const login: ImapLogin = {
+		host: "imap.example.com",
+		port: 993,
+		username: "alice@example.com",
+		password: "secret",
+	};
+	const inbox = (): FakeFolder => ({
+		path: "INBOX",
+		flags: [],
+		uidValidity: 7,
+		messages: [],
+	});
+
+	it("サインインして INBOX を開けたら ok にし、INBOX は読み取り専用で開く", async () => {
+		const server = fakeImapServer({ folders: [inbox()] });
+		await expect(imapLoginCheck(server.connect)(login)).resolves.toEqual({
+			ok: true,
+		});
+		expect(
+			server.commands.some((line) => / EXAMINE "?INBOX"?$/.test(line)),
+		).toBe(true);
+		expect(server.commands.some((line) => / SELECT /.test(line))).toBe(false);
+	});
+
+	it("サインインを断られたら unauthorized、INBOX を開けなければ no_inbox にする", async () => {
+		const refused = fakeImapServer({ folders: [inbox()], password: "other" });
+		await expect(imapLoginCheck(refused.connect)(login)).resolves.toEqual({
+			ok: false,
+			reason: "unauthorized",
+		});
+		const empty = fakeImapServer({ folders: [] });
+		await expect(imapLoginCheck(empty.connect)(login)).resolves.toEqual({
+			ok: false,
+			reason: "no_inbox",
+		});
+	});
+
+	it("つながらない・応答の無いサーバーは unreachable にする", async () => {
+		const refused = imapLoginCheck(() => {
+			throw new Error("connection refused");
+		});
+		await expect(refused(login)).resolves.toEqual({
+			ok: false,
+			reason: "unreachable",
+		});
+		const silent = fakeImapServer({ folders: [inbox()], silent: true });
+		await expect(
+			imapLoginCheck(silent.connect, { timeoutMs: 30 })(login),
+		).resolves.toEqual({ ok: false, reason: "unreachable" });
 	});
 });

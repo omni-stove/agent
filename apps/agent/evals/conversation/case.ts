@@ -1,6 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ConversationToolName } from "../../src/conversation/conversation";
+import {
+	isMailProvider,
+	MAIL_PROVIDERS,
+	type MailProvider,
+} from "../../src/mail-replies/types";
 import type {
 	DecisionOption,
 	IssueKind,
@@ -124,6 +129,11 @@ export interface CaseInput {
 	related_requests?: CaseRelatedRequest[];
 	/** The channel's notes, numbered from 1 in this order, shown as `<channel_notes>`. Defaults to none. */
 	channel_notes?: string[];
+	/**
+	 * The mailboxes the case's user has linked, each holding the same mails (`CASE_MAILS`). Defaults to `["gmail"]`;
+	 * `[]` for none.
+	 */
+	mailboxes?: MailProvider[];
 	/**
 	 * The thread's earlier exchanges, oldest first: the case's user's posts (`user`) and the agent's replies
 	 * (`agent`). Defaults to none.
@@ -463,6 +473,19 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 		)
 	) {
 		return fail("input.channel_notes は空でない文字列の配列にしてください");
+	}
+	const mailboxes = input.mailboxes;
+	if (
+		mailboxes !== undefined &&
+		!(
+			Array.isArray(mailboxes) &&
+			mailboxes.every((each) => isMailProvider(each)) &&
+			new Set(mailboxes).size === mailboxes.length
+		)
+	) {
+		return fail(
+			`input.mailboxes は ${MAIL_PROVIDERS.join("・")} を重ねずに並べた配列にしてください`,
+		);
 	}
 	const unattended = input.unattended;
 	if (unattended !== undefined) {

@@ -18,6 +18,8 @@ import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { DEFAULT_LOCALE } from "./i18n/locale";
+import type { ImapConnect } from "./imap/client";
+import { type ImapFormDeps, imapForm, imapLoginCheck } from "./imap/form";
 import type { InvestigationSettledListener } from "./investigations/settled";
 import {
 	d1InvestigationsWebhookStores,
@@ -26,6 +28,10 @@ import {
 } from "./investigations/webhook";
 import type { MailReplyPoster } from "./mail-replies/types";
 import { mailReplyFlowFor } from "./mail-replies/worker";
+import {
+	type MicrosoftMailOAuthDeps,
+	microsoftMailOAuth,
+} from "./microsoft/mail-oauth";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
@@ -133,6 +139,16 @@ export interface AppDeps {
 	google?: GoogleOAuthDeps;
 	/** What the freee linking routes reach. Defaults to freee's token endpoint and API, and the clock. */
 	freee?: FreeeOAuthDeps;
+	/** What the Outlook linking routes reach. Defaults to Entra ID's token endpoint, Graph and the clock. */
+	microsoft?: MicrosoftMailOAuthDeps;
+	/**
+	 * Opens IMAP's TLS connections (`workersImapConnect` in the Worker): the IMAP form tries a sign-in with it
+	 * (`imapLoginCheck`), and the mail replies read IMAP mailboxes with it. Without it the IMAP form is not served and
+	 * no IMAP mailbox is read, as `cloudflare:sockets` only loads in the Workers runtime.
+	 */
+	imapConnect?: ImapConnect;
+	/** Overrides what the IMAP form reaches; defaults to the sign-in of {@link AppDeps.imapConnect} and the clock. */
+	imapForm?: ImapFormDeps;
 	/** Returns the workspace ID `SLACK_BOT_TOKEN` belongs to. Defaults to Slack's `auth.test` ({@link botTeamId}). */
 	slackTeam?: (env: Env) => Promise<string>;
 	/**
@@ -204,12 +220,15 @@ export function turnApiChecksFor(env: Env): TurnApiChecks {
 /**
  * Returns the listener that carries a mail waiting for its question to the repo on to its draft, or ends it without
  * one, when the question settles (`MailReplyFlow.investigationSettled`), over the Worker's environment.
+ *
+ * @param imapConnect Opens IMAP's connections, for a mail in an IMAP mailbox; see `mailboxesFor`.
  */
 export function mailReplySettledListener(
 	env: Env,
 	poster: MailReplyPoster,
+	imapConnect?: ImapConnect,
 ): InvestigationSettledListener {
-	return mailReplyFlowFor(env, { poster }).investigationSettled;
+	return mailReplyFlowFor(env, { poster, imapConnect }).investigationSettled;
 }
 
 /**
@@ -242,6 +261,10 @@ export function mailReplySettledListener(
  *   linking their Google account from the link `connect_google` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `connect_freee` showed them alone.
+ * - `GET` and `POST /oauth/microsoft/start` and `GET /oauth/microsoft/callback` ({@link microsoftMailOAuth}): a user's
+ *   browser linking their Outlook mailbox from the link `mail`'s `connect` showed them alone.
+ * - `GET` and `POST /imap/connect` ({@link imapForm}): the form with which a user registers an IMAP mailbox from the
+ *   link `mail`'s `connect` showed them alone; served only with {@link AppDeps.imapConnect} or {@link AppDeps.imapForm}.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
  * - `POST /api/turns` ({@link turnApi}): an outside program's request with an API token `api_token` issued, posted
@@ -390,19 +413,32 @@ export function createApp(
 				},
 			}),
 			deps.investigationsStoresFor ?? d1InvestigationsWebhookStores,
-			(env) =>
-				(deps.investigationSettledFor ?? mailReplySettledListener)(env, {
+			(env) => {
+				const poster: MailReplyPoster = {
 					async postToChannel(channel, markdown) {
 						return (await ingressFor(env)).postToChannel(channel, markdown);
 					},
 					async postToThread(threadId, markdown) {
 						await (await ingressFor(env)).postToThread(threadId, markdown);
 					},
-				}),
+				};
+				return deps.investigationSettledFor === undefined
+					? mailReplySettledListener(env, poster, deps.imapConnect)
+					: deps.investigationSettledFor(env, poster);
+			},
 		),
 	);
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
+	app.route("/", microsoftMailOAuth(deps.microsoft));
+	const imapFormDeps =
+		deps.imapForm ??
+		(deps.imapConnect === undefined
+			? undefined
+			: { checkLogin: imapLoginCheck(deps.imapConnect) });
+	if (imapFormDeps !== undefined) {
+		app.route("/", imapForm(imapFormDeps));
+	}
 	app.route("/", bookingScreenshotRoutes());
 	app.route(
 		"/",

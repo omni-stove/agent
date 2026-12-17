@@ -15,6 +15,7 @@ import type {
 	ImageRequestRecord,
 } from "../images/store";
 import type { ImageUse } from "../images/uses";
+import { workersImapConnect } from "../imap/socket";
 import type { MeetingActionPayload } from "../meetings/card";
 import type { MeetingOutcome } from "../meetings/desk";
 import { rescheduleLapsedNotices } from "../notices/notices";
@@ -363,6 +364,7 @@ export class ThreadAgent extends Agent<Env> {
 					markdown,
 				),
 			defer: (task) => this.ctx.waitUntil(task),
+			imapConnect: workersImapConnect,
 		});
 		return this.#session;
 	}

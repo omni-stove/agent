@@ -56,6 +56,20 @@ Google (`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` / `GOOGLE_TOKEN_
 - The consent screen lists `openid`, `email`, `https://www.googleapis.com/auth/drive.readonly`, `https://www.googleapis.com/auth/spreadsheets.readonly`, `https://www.googleapis.com/auth/drive.file`, `https://www.googleapis.com/auth/documents`, `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/gmail.compose`, `https://www.googleapis.com/auth/calendar.events` and `https://www.googleapis.com/auth/calendar.freebusy`. A user who linked before `calendar.freebusy`, `gmail.compose` or `documents` was added links again from the thread to grant it. `gmail.readonly` is a restricted scope and `gmail.compose` a sensitive one: until the app passes Google's verification, add the users as test users.
 - `GOOGLE_TOKEN_KEY` is `openssl rand -base64 32`.
 
+Outlook (`MICROSOFT_MAIL_CLIENT_ID` / `MICROSOFT_MAIL_CLIENT_SECRET` / `MICROSOFT_TOKEN_KEY`)
+
+- An app registered in the Microsoft Entra admin center (App registrations > New registration) with the supported account types 「任意の組織ディレクトリ内のアカウントと個人用 Microsoft アカウント」 (any organizational directory and personal Microsoft accounts), since users sign in through the `common` authority.
+- A Web platform redirect URI `<origin>/oauth/microsoft/callback` (Authentication).
+- API permissions: Microsoft Graph delegated `Mail.ReadWrite`, `offline_access` and `User.Read`. A tenant that does not let its users consent to apps needs its admin to grant them; the agent tells the user so with the app's ID.
+- `MICROSOFT_MAIL_CLIENT_ID` is its Application (client) ID on the Overview page, and `MICROSOFT_MAIL_CLIENT_SECRET` the value (not the ID) of a client secret made in Certificates & secrets. Note when the secret expires: replace it before then, or every user's Outlook stops until it is.
+- `MICROSOFT_TOKEN_KEY` is `openssl rand -base64 32`.
+
+IMAP (`IMAP_TOKEN_KEY` / `IMAP_ALLOWED_HOSTS`)
+
+- For mailboxes such as iCloud or a company's own mail server. Users type the host, the account and an app password in a form the agent's link opens; the password never goes in the thread.
+- `IMAP_TOKEN_KEY` is `openssl rand -base64 32`; it encrypts the passwords, so replacing it later makes every IMAP mailbox be registered again. Unset, no IMAP mailbox can be registered.
+- `IMAP_ALLOWED_HOSTS` is the IMAP hosts a mailbox may be on, separated by commas (e.g. `imap.mail.me.com,imap.example.co.jp`). Ask the user which; empty allows any public host.
+
 freee (`FREEE_OAUTH_CLIENT_ID` / `FREEE_OAUTH_CLIENT_SECRET` / `FREEE_TOKEN_KEY`)
 
 - An app made in the freee app store's developer console (アプリ管理), with the callback URL `<origin>/oauth/freee/callback`.

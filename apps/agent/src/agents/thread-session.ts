@@ -56,6 +56,7 @@ import {
 	Conversation,
 	type ConversationBookings,
 	type ConversationDeps,
+	type ConversationMail,
 	type ConversationMailReplies,
 	type ConversationPages,
 	type ConversationReply,
@@ -103,11 +104,7 @@ import {
 } from "../google/calendar-agenda";
 import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
-import {
-	type GoogleGmailDrafts,
-	gmailLinksFor,
-	googleGmailDraftsFor,
-} from "../google/gmail-drafts";
+import { gmailLinksFor } from "../google/gmail-drafts";
 import { googleConfig } from "../google/keys";
 import { type GoogleTasksClient, googleTasksFor } from "../google/tasks";
 import { googleFileWriterFor } from "../google/writer";
@@ -147,7 +144,9 @@ import {
 } from "../images/templates";
 import { ThreadImageStore } from "../images/thread-images";
 import { fallbackUse, type ImageUse } from "../images/uses";
+import type { ImapConnect } from "../imap/client";
 import { confidentialChannelCheckFor } from "../mail-replies/channels";
+import { mailAccountsFor } from "../mail-replies/mailboxes";
 import { mailReplyStoreFor } from "../mail-replies/store";
 import { mailboxesFor, mailReplyFlowFor } from "../mail-replies/worker";
 import type { MeetingActionPayload } from "../meetings/card";
@@ -417,14 +416,19 @@ export interface ThreadSessionDeps {
 	 */
 	tasks?: GoogleTasksClient;
 	/**
-	 * Searches the requester's Gmail and saves reply drafts in it for `gmail`; defaults to
-	 * `googleGmailDraftsFor(env)`.
+	 * The people's mailboxes and their links, for `mail` and `mail_watch`; defaults to Gmail, Outlook and IMAP over the
+	 * users' links in D1 (`mailboxesFor` with {@link ThreadSessionDeps.imapConnect}, `gmailLinksFor`, `mailAccountsFor`).
 	 */
-	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	mail?: ConversationMail;
 	/**
-	 * What `gmail`'s `answer` and `mail_watch` reach; defaults to D1's mail replies, the requester's Gmail and the mail
-	 * replies' flow (`mailReplyFlowFor`) posting through {@link ThreadSessionDeps.postToChannel} and
-	 * {@link ThreadSessionDeps.postToThread}, and to none (neither is offered) without both of those.
+	 * Opens IMAP's TLS connections (`workersImapConnect` in the thread's Agent); without it no IMAP mailbox is read, as
+	 * `cloudflare:sockets` only loads in the Workers runtime.
+	 */
+	imapConnect?: ImapConnect;
+	/**
+	 * What `mail`'s `answer` and `mail_watch` reach besides {@link ThreadSessionDeps.mail}; defaults to D1's mail
+	 * replies and the mail replies' flow (`mailReplyFlowFor`) posting through {@link ThreadSessionDeps.postToChannel}
+	 * and {@link ThreadSessionDeps.postToThread}, and to none (neither is offered) without both of those.
 	 */
 	mailReplies?: ConversationMailReplies;
 	/**
@@ -434,7 +438,7 @@ export interface ThreadSessionDeps {
 	postToThread?: (threadId: string, markdown: string) => Promise<void>;
 	/**
 	 * Keeps `task` running after the turn that began it returns (the Durable Object's `waitUntil`), so that an email
-	 * `gmail`'s `answer` took is worked on at once; without it, the 5-minute sweep takes it up.
+	 * `mail`'s `answer` took is worked on at once; without it, the 5-minute sweep takes it up.
 	 */
 	defer?: (task: Promise<unknown>) => void;
 	/** The notes of a channel, for `channel_note` and `<channel_notes>`; defaults to D1's (`channelNotesFor`). */
@@ -575,6 +579,7 @@ export class ThreadSession {
 	#users: UserRegistry | undefined;
 	#events: RequestEventLog | undefined;
 	#googleLinks: BookingGoogleLinks | undefined;
+	#mail: ConversationMail | undefined;
 	readonly #locales: ThreadLocaleStore;
 	readonly #locale: LocaleSource = () => this.locale();
 	readonly #noticeHandlers = new Map<string, NoticeHandler>();
@@ -997,9 +1002,7 @@ export class ThreadSession {
 			calendarAgenda: this.#calendarAgendaOf(),
 			calendarChanges: this.#calendarChangeDeskOf(),
 			tasks: this.#tasksOf(),
-			gmail:
-				this.#deps.gmailDrafts ??
-				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
+			mail: this.#mailOf(),
 			...this.#mailRepliesOf(),
 			channelNotes:
 				this.#deps.channelNotes?.(channel) ??
@@ -1876,11 +1879,34 @@ export class ThreadSession {
 	};
 
 	/**
-	 * Returns what `gmail`'s `answer` and `mail_watch` reach, as `ConversationDeps.mailReplies`: the one given, or else
-	 * D1's mail replies, the requester's mailboxes (Gmail over their Google link), the mail replies' flow posting through the ingress
-	 * Agent (an email taken by hand moved on in {@link ThreadSessionDeps.defer}), and Slack's checks of the channels.
-	 * Nothing without both {@link ThreadSessionDeps.postToChannel} and {@link ThreadSessionDeps.postToThread}, as the
-	 * replies could not be posted.
+	 * Returns the people's mailboxes and links, as `ConversationDeps.mail`: the ones given, or else Gmail, Outlook and
+	 * IMAP over the users' links in D1, made once per session so that the conversation and the mail replies' flow share
+	 * them.
+	 */
+	#mailOf(): ConversationMail {
+		if (this.#deps.mail !== undefined) {
+			return this.#deps.mail;
+		}
+		const { env, imapConnect } = this.#deps;
+		this.#mail ??= {
+			mailboxes: mailboxesFor(env, {
+				locale: this.#locale,
+				...(imapConnect === undefined ? {} : { imapConnect }),
+			}),
+			links: {
+				google: gmailLinksFor(env, { locale: this.#locale }),
+				accounts: mailAccountsFor(env),
+			},
+		};
+		return this.#mail;
+	}
+
+	/**
+	 * Returns what `mail`'s `answer` and `mail_watch` reach besides the mailboxes, as `ConversationDeps.mailReplies`:
+	 * the one given, or else D1's mail replies, the mail replies' flow over {@link #mailOf}'s mailboxes posting through
+	 * the ingress Agent (an email taken by hand moved on in {@link ThreadSessionDeps.defer}), and Slack's checks of the
+	 * channels. Nothing without both {@link ThreadSessionDeps.postToChannel} and {@link ThreadSessionDeps.postToThread},
+	 * as the replies could not be posted.
 	 */
 	#mailRepliesOf(): { mailReplies?: ConversationMailReplies } {
 		const { env, mailReplies, postToChannel, postToThread, defer } = this.#deps;
@@ -1891,21 +1917,17 @@ export class ThreadSession {
 			return {};
 		}
 		const store = mailReplyStoreFor(env);
-		const mailboxes = mailboxesFor(env, { locale: this.#locale });
 		return {
 			mailReplies: {
 				starter: mailReplyFlowFor(env, {
 					poster: { postToChannel, postToThread },
 					store,
-					mailboxes,
+					mailboxes: this.#mailOf().mailboxes,
 					messages: this.#messagesClient(),
 					...(defer === undefined ? {} : { defer }),
 					...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
 				}),
 				store,
-				threads: googleGmailDraftsFor(env, { locale: this.#locale }),
-				mailboxes,
-				links: gmailLinksFor(env, { locale: this.#locale }),
 				isPublic: publicChannelCheckFrom(
 					this.#deps.relayChannels ?? relayChannelCheckFor(env),
 				),

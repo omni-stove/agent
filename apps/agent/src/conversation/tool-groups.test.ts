@@ -32,10 +32,8 @@ describe("toolsOf", () => {
 		expect(toolsOf(new Set(["proposals"]))).toEqual(new Set(["proposal"]));
 	});
 
-	it("Gmail の検索と返信の下書き、メールの見張りは mail グループにある", () => {
+	it("メールボックスの検索・返信の下書き・連携と、メールの見張りは mail グループにある", () => {
 		expect(isToolGroup("mail")).toBe(true);
-		expect(toolsOf(new Set(["mail"]))).toEqual(
-			new Set(["gmail", "mail_watch"]),
-		);
+		expect(toolsOf(new Set(["mail"]))).toEqual(new Set(["mail", "mail_watch"]));
 	});
 });
