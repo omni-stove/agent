@@ -270,7 +270,10 @@ function followUpLines(booking: BookingRecord, words: BookingWords): string[] {
 				break;
 		}
 	}
-	if (booking.mail === "unavailable" || calendar?.state === "unavailable") {
+	if (booking.mail === "unavailable") {
+		lines.push(words.linkMail);
+	}
+	if (calendar?.state === "unavailable") {
 		lines.push(words.relinkGoogle);
 	}
 	return lines;

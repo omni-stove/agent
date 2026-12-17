@@ -106,11 +106,11 @@ export interface BookingScreenshots {
 	put(bookingId: string, png: PngBytes): Promise<string>;
 }
 
-/** The requester's mailbox, as `GoogleGmail` (src/google/gmail.ts) searches it. */
+/** The requester's mailboxes, as `bookingMailboxesOver` (./mailbox.ts) searches them. */
 export interface BookingMailbox {
 	/**
 	 * Returns the newest mail from `query.from`, received at or after `query.after`, that contains all of
-	 * `query.keywords`; `null` when there is none, or `user` has no Google link that can search mail.
+	 * `query.keywords`; `null` when there is none, or `user` has no mailbox that can be searched.
 	 */
 	findBookingConfirmation(
 		user: ChatUser,
@@ -140,13 +140,13 @@ export interface BookingCalendar {
 	deleteEvent(user: ChatUser, eventId: string): Promise<boolean | null>;
 }
 
-/** What the requester's Google link allows of the follow-ups after a booking. */
+/** What the requester's links allow of the follow-ups after a booking. */
 export interface BookingGoogleGrants {
 	/**
-	 * Returns whether `user`'s Google link has a scope that searches mail (`mail`) and one that writes calendar
-	 * events (`calendar`); both are `false` when they have not linked.
+	 * Returns whether `user` has a mailbox that can be searched (`mail`) and a Google link with a scope that writes
+	 * calendar events (`calendar`).
 	 *
-	 * @throws When the link cannot be read.
+	 * @throws When a link cannot be read.
 	 */
 	grants(user: ChatUser): Promise<{ mail: boolean; calendar: boolean }>;
 }
@@ -159,14 +159,14 @@ export interface BookingDeskDeps {
 	errand: BookingErrand;
 	/** Keeps errand's screenshots for the card. */
 	screenshots: BookingScreenshots;
-	/** The requester's Gmail (`googleGmailFor`). */
+	/** The requester's mailboxes (`bookingMailboxesOver`). */
 	mailbox: BookingMailbox;
 	/** The requester's Google Calendar (`googleCalendarEventsFor`). */
 	calendar: BookingCalendar;
 	/**
-	 * The scopes of the requester's Google link, read before the follow-ups so that a link without one is told
-	 * apart from a mail not found. Without it both follow-ups are tried, and a missing scope shows as `not_found`
-	 * and `unavailable`.
+	 * Whether the requester has a mailbox to search and a Google link that writes events, read before the follow-ups
+	 * so that a missing one is told apart from a mail not found. Without it both follow-ups are tried, and a missing
+	 * one shows as `not_found` and `unavailable`.
 	 */
 	grants?: BookingGoogleGrants;
 	/**
@@ -204,7 +204,7 @@ const LOST_REASONS: readonly string[] = LOCALES.map(
 	(locale) => bookingWords(locale).confirmLost,
 );
 
-// The site sends its mail after the booking, but the Worker's clock and Gmail's may disagree by a little.
+// The site sends its mail after the booking, but the Worker's clock and the mailbox's may disagree by a little.
 const MAIL_CLOCK_SLACK_MS = 10 * 60 * 1000;
 
 // Senders of the sites errand books on, by the booking page's host; others are searched by the page's own domain.
@@ -219,9 +219,10 @@ const MAIL_SENDERS: readonly { host: RegExp; from: string }[] = [
  * nothing.
  *
  * When the slot changed since the card was posted, nothing is submitted: errand prepares the nearest free slot
- * again and the same card asks for approval of that. Once booked, the requester's Gmail is searched for the
+ * again and the same card asks for approval of that. Once booked, the requester's mailboxes are searched for the
  * site's confirmation mail and the booking is put on their Google Calendar; neither undoes the booking when it
- * fails, and each is skipped (`unavailable`) when the requester's Google link lacks its scope. A reminder for the
+ * fails, and each is skipped (`unavailable`) when the requester has no mailbox to search, or their Google link lacks
+ * the scope that writes events. A reminder for the
  * day before the visit is scheduled too, when the desk was given `scheduleNotice`.
  *
  * It also hands errand the confirmation code the requester replied in the thread ({@link submitCode}) and
@@ -814,7 +815,7 @@ export class BookingDesk {
 			return await this.#grants.grants(booking.requestedBy);
 		} catch (error) {
 			console.error(
-				`reading the Google scopes for booking ${booking.bookingId} failed`,
+				`reading the links for the follow-ups of booking ${booking.bookingId} failed`,
 				error,
 			);
 			return { mail: true, calendar: true };

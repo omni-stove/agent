@@ -470,7 +470,7 @@ describe("英語のスレッドの予約カードと報告", () => {
 		).toContain("Nothing was booked (<@U1> dropped it).");
 	});
 
-	it("確定の報告を英語で出し、Google の連携のやり直しも英語で頼む", () => {
+	it("確定の報告を英語で出し、メールボックスの連携も英語で頼む", () => {
 		const report = bookedReport(
 			stored({
 				status: "booked",
@@ -488,9 +488,9 @@ describe("英語のスレッドの予約カードと報告", () => {
 			[
 				"✅ <@U1> Your booking at 鮨 さとう on Thu, Dec 24, 2026 at 19:30 for 2 people is confirmed.",
 				"Booking number: R-123456",
-				"📧 The confirmation mail was not checked, as there is no Google connection that can read Gmail.",
+				"📧 The confirmation mail was not checked, as no mailbox that can be searched is connected.",
 				"📅 Added the event to your calendar: https://calendar.google.com/event?eid=1",
-				bookingWords("en").relinkGoogle,
+				bookingWords("en").linkMail,
 			].join("\n"),
 		);
 	});
@@ -910,7 +910,7 @@ describe("BookingDesk.press", () => {
 		});
 	});
 
-	it("Google の連携に権限が無ければ、メールも予定も呼ばずに unavailable にする", async () => {
+	it("探せるメールボックスが無ければメールを探さず、カレンダーが連携の無さを返せば、どちらも unavailable にする", async () => {
 		const run = bookingsDatabase();
 		const store = new BookingStore(run);
 		const mailbox = { findBookingConfirmation: vi.fn(async () => null) };
@@ -947,7 +947,8 @@ describe("BookingDesk.press", () => {
 		const card = cardText(
 			bookingCard((outcome as { booking: BookingRecord }).booking, "ja"),
 		);
-		expect(card).toContain("Gmail を読める Google 連携が無いため");
+		expect(card).toContain("メールを探せる連携が無いため");
+		expect(card).toContain(bookingWords("ja").linkMail);
 		expect(card).toContain(bookingWords("ja").relinkGoogle);
 	});
 

@@ -152,7 +152,7 @@ function setup(env: Partial<Env>) {
 		usageLedger: metrics.usageLedger,
 		errand,
 		bookingScreenshots: () => ({ put: unused }),
-		mailbox: { findBookingConfirmation: unused },
+		mailbox: { findBookingConfirmation: unused, canSearch: unused },
 		calendarEvents: { addEvent: unused, deleteEvent: unused },
 		freeBusy: { busyIntervals: unused },
 		googleLinks: { find: async () => null },

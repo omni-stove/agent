@@ -788,7 +788,7 @@ describe("booking の submit_code", () => {
 		);
 	});
 
-	it("Google の連携に Gmail と Calendar の権限が無ければ、照合と予定を飛ばして連携のやり直しを伝える", async () => {
+	it("探せるメールボックスも Calendar の権限も無ければ、照合と予定を飛ばしてメールの連携と Google の連携のやり直しを伝える", async () => {
 		const env = setup();
 		awaitingCode(env);
 		const submit = submitOf(
@@ -806,6 +806,7 @@ describe("booking の submit_code", () => {
 			mail: "unavailable",
 			calendar: { state: "unavailable" },
 		});
+		expect(output.reply).toContain("「メールと連携して」");
 		expect(output.reply).toContain("「Google と連携して」");
 	});
 
