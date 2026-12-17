@@ -1,8 +1,11 @@
 import type { ChatUser } from "../types";
 import { encodeBase64Url, STATE_LIFETIME_MS } from "./keys";
 
-/** The services a user links an account of with a link from the chat. */
-export type ConnectService = "google" | "freee";
+/**
+ * The services a user links an account of with a link from the chat: an OAuth flow (Google, freee), or the form
+ * with which an IMAP mailbox is registered (`imap`).
+ */
+export type ConnectService = "google" | "freee" | "imap";
 
 /** The chat user a link links an account to, with the name they go by in the thread when the platform gave one. */
 export interface ConnectRequester extends ChatUser {
@@ -23,7 +26,8 @@ const MAX_NAME_LENGTH = 100;
  * Records a new link with which `user` links their `service` account, valid for {@link STATE_LIFETIME_MS} from
  * `now`, and deletes the links that have expired.
  *
- * Used by `googleConnectUrl` and `freeeConnectUrl`, which sign the returned ID into the link's `state`.
+ * Used by `googleConnectUrl`, `freeeConnectUrl` and `imapConnectUrl`, which sign the returned ID into the link's
+ * `state`.
  *
  * @returns The link's random ID.
  */
