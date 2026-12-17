@@ -448,8 +448,14 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			threadId: job.threadId,
 		});
 		const triage = run.triage;
+		// The triage is asked again on a retry and may differ; once the subject and summary are public, the public flow
+		// goes on, since branching off would leave that thread with nothing after them.
+		const announced =
+			job.posts.includes("summary") ||
+			(job.watchId !== null && job.threadId !== null);
 		if (
-			triage.sensitivity !== "low" ||
+			!announced &&
+			(triage.sensitivity !== "low" ||
 			earlier.some(
 				(other) =>
 					other.status === "confidential" ||
@@ -465,14 +471,14 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 					key === "confidential" ||
 					key === "confidential-thread" ||
 					key === "confidential-decided",
-			)
+			))
 		) {
 			await this.#confidential(run, triage);
 			return;
 		}
 		run.public = true;
 		// One asked for by hand is answered even when the triage finds no reply needed: whoever asked judged it does.
-		if (!triage.needsReply && job.watchId !== null) {
+		if (!announced && !triage.needsReply && job.watchId !== null) {
 			await this.#tellSupersededElsewhere(run, earlier, null);
 			await this.#move(run, "not_needed");
 			return;
