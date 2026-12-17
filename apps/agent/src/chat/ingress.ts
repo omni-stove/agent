@@ -273,12 +273,13 @@ export interface PreviewLoginModals {
 /**
  * Tells whether `user` may use the agent in the thread at `location`, e.g. whether they are a member of the
  * workspace or server rather than a guest. It is asked before anything is done for a post or a button press.
+ * `location` is left out when there is no thread to name, as for an API turn or a prompt that runs on a schedule.
  *
  * @returns `true` if they may; `false` has their posts and presses ignored without a reply.
  */
 export type MembershipCheck = (
 	user: ChatUser,
-	location: ThreadLocation,
+	location?: ThreadLocation,
 ) => Promise<boolean>;
 
 /** The part of the Chat SDK's `Thread` that {@link ChatIngress} uses. The SDK's thread satisfies it. */
