@@ -1,6 +1,7 @@
 import {
 	cutText,
 	decodeEntities,
+	MAX_FOUND_BODY_LENGTH,
 	replyHeaders,
 	replyMime,
 } from "../mail-replies/text";
@@ -46,7 +47,7 @@ export const GMAIL_COMPOSE_SCOPE =
 export const MAX_FOUND_MESSAGES = 10;
 
 /** The most characters of a message's body {@link GoogleGmailDrafts.search} returns; the rest is cut. */
-export const MAX_BODY_LENGTH = 2000;
+export const MAX_BODY_LENGTH = MAX_FOUND_BODY_LENGTH;
 
 // gmail.compose cannot read a message, so a reply also needs one of these to read the headers it answers.
 const READ_SCOPES = new Set([

@@ -8,6 +8,15 @@
 export const MAX_MESSAGE_BODY_LENGTH = 8000;
 
 /**
+ * The most characters of all the bodies of a thread a `Mailbox` reads together ({@link withinThreadLength}); past it,
+ * messages between the first and the newest are left out.
+ */
+export const MAX_THREAD_LENGTH = 40000;
+
+/** The most characters of a message's body a `Mailbox`'s `find` returns; the rest is cut. */
+export const MAX_FOUND_BODY_LENGTH = 2000;
+
+/**
  * The header written in a draft saved for a reply to the message whose provider id is its value, so that the draft can
  * later be told from the drafts its person wrote (`Mailbox.findReplyDraft`).
  */
@@ -127,6 +136,36 @@ export function cutText(
 	return chars.length > max
 		? { text: `${chars.slice(0, max).join("")}…`, truncated: true }
 		: { text, truncated: false };
+}
+
+/**
+ * Returns the first of `messages` (a thread, oldest first) and as many of the newest as fit with it in `max`
+ * characters of bodies; the newest is kept even when it does not fit. A thread that fits is returned whole.
+ *
+ * @example
+ *   const kept = withinThreadLength(messages);
+ *   const omitted = messages.length - kept.length;
+ */
+export function withinThreadLength<T extends { body: string }>(
+	messages: readonly T[],
+	max: number = MAX_THREAD_LENGTH,
+): T[] {
+	const length = (message: T) => [...message.body].length;
+	const total = messages.reduce((sum, message) => sum + length(message), 0);
+	if (total <= max || messages.length <= 2) {
+		return [...messages];
+	}
+	const newest: T[] = [];
+	let used = length(messages[0]);
+	for (let index = messages.length - 1; index > 0; index -= 1) {
+		const size = length(messages[index]);
+		if (newest.length > 0 && used + size > max) {
+			break;
+		}
+		newest.unshift(messages[index]);
+		used += size;
+	}
+	return [messages[0], ...newest];
 }
 
 /**
