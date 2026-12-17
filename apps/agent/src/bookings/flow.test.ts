@@ -22,6 +22,7 @@ import {
 import { ChatIngress } from "../chat/ingress";
 import type { MessagesClient } from "../conversation/conversation";
 import { fakeD1 } from "../d1.test-helper";
+import { grantsMailSearch } from "../google/gmail";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
 import {
 	fakeGitHubOperations,
@@ -30,6 +31,7 @@ import {
 } from "../questions/thread.test-helper";
 import { D1SettingsStore } from "../settings/store";
 import type { ChatUser, Env } from "../types";
+import type { BookingMailConfirmation } from "./mailbox";
 import { bookingWords } from "./messages";
 import { R2BookingScreenshots } from "./screenshots";
 import { BookingStore } from "./store";
@@ -208,9 +210,9 @@ function fakeBucket() {
 }
 
 /**
- * The chat ingress over one thread's real {@link ThreadSession} and the fake Slack, with errand, Google (Gmail,
- * Calendar and the users' links) and the Messages API swapped out. `scopes` are the scopes of alice's Google
- * link.
+ * The chat ingress over one thread's real {@link ThreadSession} and the fake Slack, with errand, the mailboxes, Google
+ * (Calendar and the users' links) and the Messages API swapped out. `scopes` are the scopes of alice's Google link;
+ * she has a mailbox to search when they let Gmail be searched.
  */
 function setup(options: { scopes?: string } = {}) {
 	const slack = fakeSlackChat();
@@ -220,10 +222,21 @@ function setup(options: { scopes?: string } = {}) {
 	const metrics = fakeMetrics();
 	const run = threadDatabase();
 	let shots = 0;
+	const scopes = options.scopes ?? LINKED_SCOPES;
 	const mailbox = {
 		findBookingConfirmation: vi.fn(
 			async (_user: ChatUser, _query: unknown) =>
-				({ messageId: "18c0ffee" }) as { messageId: string } | null,
+				({
+					messageId: "18c0ffee",
+					subject: "ご予約の確認",
+					excerpt: "鮨 さとう R-123456",
+					receivedAt: Date.parse("2026-12-01T00:00:00Z"),
+					provider: "gmail",
+				}) as BookingMailConfirmation | null,
+		),
+		canSearch: vi.fn(
+			async (user: ChatUser) =>
+				user.userId === ALICE && grantsMailSearch(scopes),
 		),
 	};
 	const calendarEvents = {
@@ -270,7 +283,7 @@ function setup(options: { scopes?: string } = {}) {
 				return user.userId === ALICE
 					? {
 							googleEmail: "alice@example.com",
-							scopes: options.scopes ?? LINKED_SCOPES,
+							scopes,
 						}
 					: null;
 			},
@@ -571,6 +584,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(report).toContain(CALENDAR_URL);
 		expect(report).toContain("確認メールが届いていることを確かめました");
 		expect(report).not.toContain(bookingWords("ja").relinkGoogle);
+		expect(report).not.toContain(bookingWords("ja").linkMail);
 		expect(t.store.find("bk-1")).toMatchObject({
 			status: "booked",
 			mail: "matched",
@@ -606,7 +620,7 @@ describe("予約: 依頼から確定・報告まで", () => {
 		expect(t.store.find("bk-1")?.status).toBe("awaiting_approval");
 	});
 
-	it("Google の連携に Gmail と Calendar の権限が無ければ、照合と予定を飛ばし、連携のやり直しを伝える", async () => {
+	it("探せるメールボックスも Calendar の権限も無ければ、照合と予定を飛ばし、メールの連携と Google の連携のやり直しを伝える", async () => {
 		const t = setup({
 			scopes:
 				"openid email https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets.readonly",
@@ -623,10 +637,11 @@ describe("予約: 依頼から確定・報告まで", () => {
 		});
 		const report = texts(t.slack.outbound).at(-1) ?? "";
 		expect(report).toContain("予約番号: R-123456");
+		expect(report).toContain(bookingWords("ja").linkMail);
 		expect(report).toContain(bookingWords("ja").relinkGoogle);
-		expect(cardText(shown(t.slack.outbound, cardId).card)).toContain(
-			bookingWords("ja").relinkGoogle,
-		);
+		const card = cardText(shown(t.slack.outbound, cardId).card);
+		expect(card).toContain(bookingWords("ja").linkMail);
+		expect(card).toContain(bookingWords("ja").relinkGoogle);
 	});
 
 	it("確認コードを求められたら、スレッドに返信したコードで確定し、同じカードを書き換えて報告する", async () => {

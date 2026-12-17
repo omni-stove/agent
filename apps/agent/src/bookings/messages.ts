@@ -116,14 +116,16 @@ export const bookingWords = dictionary({
 			number === null
 				? "✅ 予約が確定しました（予約番号は表示されませんでした）"
 				: `✅ 予約が確定しました。予約番号: ${number}`,
+		linkMail:
+			"🔗 確認メールを探せるメールボックスと連携していません。「メールと連携して」と頼んでメールボックスを連携すると、次の予約から確認メールも照合します",
 		relinkGoogle:
-			"🔗 Google の連携に Gmail を読む権限かカレンダーに書く権限がありません。「Google と連携して」と頼んで連携をやり直すと、次の予約から確認メールの照合と予定の登録もします",
+			"🔗 Google の連携にカレンダーに書く権限がありません。「Google と連携して」と頼んで連携をやり直すと、次の予約から予定の登録もします",
 		mail: {
 			matched: "📧 確認メールが届いていることを確かめました",
 			not_found:
 				"📧 確認メールはまだ見つかりませんでした。届かなければ予約サイトで確かめてください",
 			unavailable:
-				"📧 Gmail を読める Google 連携が無いため、確認メールは照合していません",
+				"📧 メールを探せる連携が無いため、確認メールは照合していません",
 			failed: "📧 確認メールを探せませんでした",
 		},
 		calendarAdded: (url: string | null) =>
@@ -358,14 +360,16 @@ export const bookingWords = dictionary({
 			number === null
 				? "✅ The booking is confirmed (no booking number was shown)."
 				: `✅ The booking is confirmed. Booking number: ${number}`,
+		linkMail:
+			'🔗 No mailbox that the confirmation mail can be searched in is connected. Ask me to "connect my mail" to connect one, and from your next booking on I will also check the confirmation mail.',
 		relinkGoogle:
-			'🔗 Your Google connection cannot read Gmail or write to your calendar. Ask me to "connect Google" to connect it again, and from your next booking on I will also check the confirmation mail and add the event.',
+			'🔗 Your Google connection cannot write to your calendar. Ask me to "connect Google" to connect it again, and from your next booking on I will also add the event.',
 		mail: {
 			matched: "📧 The confirmation mail has arrived.",
 			not_found:
 				"📧 No confirmation mail was found yet. If none arrives, please check on the booking site.",
 			unavailable:
-				"📧 The confirmation mail was not checked, as there is no Google connection that can read Gmail.",
+				"📧 The confirmation mail was not checked, as no mailbox that can be searched is connected.",
 			failed: "📧 Could not search for the confirmation mail.",
 		},
 		calendarAdded: (url: string | null) =>

@@ -33,11 +33,11 @@ export type BookingStatus =
 	| "replaced";
 
 /**
- * Whether the confirmation mail of a booked booking was found in the requester's Gmail.
+ * Whether the confirmation mail of a booked booking was found in the requester's mailboxes.
  *
  * - `matched`: a mail from the site with the booking number was found.
  * - `not_found`: no such mail was found.
- * - `unavailable`: the requester has no Google link that can search mail, so it was not searched.
+ * - `unavailable`: the requester has no mailbox that can be searched, so none was.
  * - `failed`: the search failed.
  */
 export type BookingMailCheck =

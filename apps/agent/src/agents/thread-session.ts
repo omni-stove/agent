@@ -6,7 +6,6 @@ import {
 	type BookingCalendar,
 	BookingDesk,
 	type BookingDeskDeps,
-	type BookingMailbox,
 	type BookingOutcome,
 	type BookingScreenshots,
 } from "../bookings/desk";
@@ -15,6 +14,10 @@ import {
 	bookingGoogleGrants,
 	bookingGoogleLinksFor,
 } from "../bookings/google";
+import {
+	type BookingMailboxes,
+	bookingMailboxesOver,
+} from "../bookings/mailbox";
 import {
 	BOOKING_CHECK_KIND,
 	BOOKING_REMINDER_KIND,
@@ -516,8 +519,11 @@ export interface ThreadSessionDeps {
 	 * while it is not known); defaults to the `SNAPSHOTS` bucket ({@link R2BookingScreenshots}).
 	 */
 	bookingScreenshots?: (origin: string | null) => BookingScreenshots;
-	/** The requester's Gmail, searched for a booking's confirmation mail; defaults to `googleGmailFor(env)`. */
-	mailbox?: BookingMailbox;
+	/**
+	 * The requester's mailboxes, searched for a booking's confirmation mail; defaults to `bookingMailboxesOver` with
+	 * {@link ThreadSessionDeps.mail}'s mailboxes and links and `googleGmailFor(env)` for Gmail.
+	 */
+	mailbox?: BookingMailboxes;
 	/** The requester's calendar, which a booking is added to; defaults to `googleCalendarEventsFor(env)`. */
 	calendarEvents?: BookingCalendar;
 	/** The requester's free/busy, which free slots are checked against; defaults to `googleCalendarFor(env)`. */
@@ -1580,8 +1586,8 @@ export class ThreadSession {
 
 	/**
 	 * Does what a pressed booking card button asks for (see `BookingDesk.press`): 「予約する」 has errand book it,
-	 * then searches the requester's Gmail for the confirmation mail and adds the booking to their calendar, as far
-	 * as their Google link allows. Pass it to `handleBookingAction`.
+	 * then searches the requester's mailboxes for the confirmation mail and adds the booking to their calendar, as far
+	 * as their links allow. Pass it to `handleBookingAction`.
 	 *
 	 * @param origin The Worker's public origin, which the card's new screenshots are served from; `null` while it
 	 *   is not known, when the card keeps the screenshot it has.
@@ -2006,18 +2012,18 @@ export class ThreadSession {
 
 	#bookingDeskDeps(origin: string | null): BookingDeskDeps {
 		const { env } = this.#deps;
+		const mailbox = this.#bookingMailboxesOf();
 		return {
 			store: this.#bookings,
 			errand: this.#errand(),
 			screenshots:
 				this.#deps.bookingScreenshots?.(origin) ??
 				new R2BookingScreenshots({ bucket: env.SNAPSHOTS, origin }),
-			mailbox:
-				this.#deps.mailbox ?? googleGmailFor(env, { locale: this.#locale }),
+			mailbox,
 			calendar:
 				this.#deps.calendarEvents ??
 				googleCalendarEventsFor(env, { locale: this.#locale }),
-			grants: bookingGoogleGrants(this.#googleLinksOf()),
+			grants: bookingGoogleGrants(this.#googleLinksOf(), mailbox),
 			locale: this.#locale,
 			scheduleNotice: this.#deps.scheduleNotice,
 			now: this.#deps.now,
@@ -2162,6 +2168,23 @@ export class ThreadSession {
 		return (
 			this.#deps.errand ?? (this.#deps.env.ERRAND as unknown as ErrandService)
 		);
+	}
+
+	/**
+	 * Returns the requester's mailboxes the bookings search for the confirmation mail: the ones given, or else those of
+	 * {@link #mailOf}, with Gmail searched by `googleGmailFor`.
+	 */
+	#bookingMailboxesOf(): BookingMailboxes {
+		if (this.#deps.mailbox !== undefined) {
+			return this.#deps.mailbox;
+		}
+		const mail = this.#mailOf();
+		return bookingMailboxesOver({
+			links: mail.links,
+			mailboxes: mail.mailboxes,
+			gmail: googleGmailFor(this.#deps.env, { locale: this.#locale }),
+			...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
+		});
 	}
 
 	#googleLinksOf(): BookingGoogleLinks {

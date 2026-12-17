@@ -24,13 +24,16 @@ const SEARCH_SCOPES = new Set([
 
 /** A booking confirmation found in the user's mailbox. */
 export interface BookingConfirmation {
-	/** Gmail's message id. */
+	/** The mailbox's message id. */
 	messageId: string;
 	/** The `Subject` header, `""` when the message has none. */
 	subject: string;
-	/** Gmail's plain-text excerpt of the body (`snippet`), with its HTML entities decoded. */
+	/**
+	 * A plain-text excerpt of the body: Gmail's `snippet` with its HTML entities decoded, or the start of the body of
+	 * another mailbox's message.
+	 */
 	excerpt: string;
-	/** When Gmail received the message (`internalDate`), in Unix epoch milliseconds. */
+	/** When the mailbox received the message (Gmail's `internalDate`), in Unix epoch milliseconds. */
 	receivedAt: number;
 }
 

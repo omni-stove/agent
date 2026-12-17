@@ -150,7 +150,14 @@ async function setup() {
 		errand: fakeErrand(),
 		bookingScreenshots: () => ({ put: async () => `${ORIGIN}/shot.png` }),
 		mailbox: {
-			findBookingConfirmation: async () => ({ messageId: "18c0ffee" }),
+			findBookingConfirmation: async () => ({
+				messageId: "18c0ffee",
+				subject: "ご予約の確認",
+				excerpt: "",
+				receivedAt: Date.parse("2026-12-01T00:00:00Z"),
+				provider: "gmail",
+			}),
+			canSearch: async () => true,
 		},
 		calendarEvents: {
 			addEvent: async () => ({

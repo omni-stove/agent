@@ -3,13 +3,13 @@ import {
 	type GoogleCredentialsDeps,
 	googleCredentialsFor,
 } from "../google/credentials";
-import { grantsMailSearch } from "../google/gmail";
 import type { ChatUser, Env } from "../types";
 import type { BookingGoogleGrants } from "./desk";
+import type { BookingMailboxes } from "./mailbox";
 
 /**
  * The users' linked Google accounts as the `booking` tool and desk read them: the address `booking`'s `prepare`
- * books with, and the scopes that decide whether a booking's mail is checked and its event added.
+ * books with, and the scopes that decide whether a booking's event is added.
  */
 export interface BookingGoogleLinks {
 	/**
@@ -41,21 +41,24 @@ export function bookingGoogleLinksFor(
 }
 
 /**
- * Returns the {@link BookingGoogleGrants} that read the scopes of the users' Google links from `links`: a user
- * without a link is granted neither.
+ * Returns the {@link BookingGoogleGrants} that tell whether a user has a mailbox (Gmail, Outlook or IMAP) to search
+ * for the confirmation mail by `mailboxes`, and whether the booking can be added to their calendar by the scopes of
+ * their Google link in `links`: a user without a Google link is granted no calendar.
  */
 export function bookingGoogleGrants(
 	links: BookingGoogleLinks,
+	mailboxes: Pick<BookingMailboxes, "canSearch">,
 ): BookingGoogleGrants {
 	return {
 		async grants(user) {
-			const link = await links.find(user);
-			return link === null
-				? { mail: false, calendar: false }
-				: {
-						mail: grantsMailSearch(link.scopes),
-						calendar: grantsCalendarEvents(link.scopes),
-					};
+			const [link, mail] = await Promise.all([
+				links.find(user),
+				mailboxes.canSearch(user),
+			]);
+			return {
+				mail,
+				calendar: link !== null && grantsCalendarEvents(link.scopes),
+			};
 		},
 	};
 }

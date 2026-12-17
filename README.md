@@ -363,7 +363,7 @@ sequenceDiagram
     actor U as 依頼者
     participant A as agent
     participant E as TableCheck
-    participant G as Gmail / Calendar
+    participant G as メール / Calendar
 
     U->>A: @agent この店を 12/24 19時台に2人で予約して + 予約ページのリンク
     A->>E: 空きを調べる
@@ -377,11 +377,11 @@ sequenceDiagram
         A->>E: 確定する
         alt 確定した
             E-->>A: 予約番号
-            alt Google と連携している（Gmail と Calendar の許可がある）
-                A->>G: 確認メールを照合し、予定を入れる
+            alt メールボックス（Gmail・Outlook・IMAP）と、Calendar の許可がある Google と連携している
+                A->>G: 連携したメールボックスで確認メールを照合し、予定を入れる
                 A-->>U: カードを「予約しました」に書き換え、予約番号とカレンダーのリンクを報告
             else 無い
-                A-->>U: 予約番号と、Google との連携の案内
+                A-->>U: 予約番号と、メールボックスや Google との連携の案内
             end
         else 確認コードが要る
             E-->>A: SMS かメールにコードを送った
