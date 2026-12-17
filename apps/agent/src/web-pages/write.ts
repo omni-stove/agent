@@ -364,7 +364,8 @@ export function externalLoadIn(html: string): string | null {
 			// markup. Script code legitimately contains `<` before a letter (`i<rows.length`, `'<li>'`), so its tags are
 			// not refused by name but put through the same checks as the page's own tags.
 			const isScript = element === "script";
-			if (hasForeign) {
+			// <noscript> is raw text only when scripts run; for a viewer without scripts its contents are ordinary markup.
+			if (hasForeign || element === "noscript") {
 				const inner = new RegExp(MARKUP, "g");
 				for (let m = inner.exec(body); m !== null; m = inner.exec(body)) {
 					if (m[2] === undefined || m[1] === "/") {
