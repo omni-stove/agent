@@ -28,11 +28,21 @@ export type MailboxFailure =
  */
 export class MailboxError extends Error {
 	readonly kind: MailboxFailure;
+	/**
+	 * How long the provider asked to wait before it is called again, in milliseconds, when it said so with a
+	 * `rateLimited` refusal (`Retry-After`); `null` otherwise.
+	 */
+	readonly retryAfterMs: number | null;
 
-	constructor(kind: MailboxFailure, message: string, options?: ErrorOptions) {
+	constructor(
+		kind: MailboxFailure,
+		message: string,
+		options?: ErrorOptions & { retryAfterMs?: number | null },
+	) {
 		super(message, options);
 		this.name = "MailboxError";
 		this.kind = kind;
+		this.retryAfterMs = options?.retryAfterMs ?? null;
 	}
 }
 

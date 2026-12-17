@@ -14,12 +14,12 @@ import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
 import type { Env } from "../types";
 import { membershipFor } from "../users/membership";
 import { type MailDigestReport, postNotNeededDigests } from "./digest";
-import { MailboxError } from "./errors";
 import {
 	advanceOpenMailJobs,
 	type MailJobSweepReport,
 	MailReplyFlow,
 } from "./flow";
+import { mailboxesOver } from "./mailboxes";
 import { AnthropicMailReplyModel } from "./model";
 import {
 	type MailPatrolReport,
@@ -27,25 +27,10 @@ import {
 	patrolMailWatches,
 } from "./patrol";
 import { type MailReplyStore, mailReplyStoreFor } from "./store";
-import type {
-	Mailbox,
-	Mailboxes,
-	MailProvider,
-	MailReplyPoster,
-} from "./types";
+import type { Mailboxes, MailReplyPoster } from "./types";
 
 /** The tool group whose turning off in a channel stops `gmail` and `mail_watch` there, and the watches posting there. */
 export const MAIL_GROUP = "mail" satisfies ToolGroup;
-
-/**
- * Returns the {@link Mailboxes} of the mailboxes given; a provider without one has a mailbox that refuses every call
- * with `MailboxError` `notLinked`, as no one can have linked a mailbox of it.
- */
-export function mailboxesOver(
-	given: Partial<Record<MailProvider, Mailbox>>,
-): Mailboxes {
-	return (provider) => given[provider] ?? unlinkableMailbox(provider);
-}
 
 /**
  * Returns the {@link Mailboxes} over the users' links in D1: Gmail over their Google links (`gmailLinksFor`). Outlook
@@ -65,23 +50,6 @@ export function mailboxesFor(
 			fetch: deps.fetch,
 		}),
 	});
-}
-
-function unlinkableMailbox(provider: MailProvider): Mailbox {
-	const refuse = async (): Promise<never> => {
-		throw new MailboxError(
-			"notLinked",
-			`no ${provider} mailbox can be linked on this deployment`,
-		);
-	};
-	return {
-		readThread: refuse,
-		newMessages: refuse,
-		find: refuse,
-		saveReplyDraft: refuse,
-		findReplyDraft: refuse,
-		messageUrl: refuse,
-	};
 }
 
 /**

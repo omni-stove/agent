@@ -1240,6 +1240,50 @@ it("connect_links は IMAP のフォームと Outlook のリンクを受け、�
 	]);
 });
 
+it("0034_microsoft_connect_links は今あるリンクを残し、Microsoft のリンクを持てるようにする", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	const at = files.indexOf("0034_microsoft_connect_links.sql");
+	const apply = (names: string[]) => {
+		for (const file of names) {
+			old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+		}
+	};
+	apply(files.slice(0, at));
+	const insert = (id: string, service: string) =>
+		old
+			.prepare(
+				`INSERT INTO connect_links (id, service, platform, user_id, user_name, created_at, expires_at, used_at)
+				VALUES (?, ?, 'slack', 'U1', 'Alice', 1, 2, 3)`,
+			)
+			.run(id, service);
+	insert("g1", "google");
+	expect(() => insert("m0", "microsoft")).toThrow(/CHECK/);
+	apply(files.slice(at));
+
+	expect(old.prepare("SELECT * FROM connect_links").all()).toEqual([
+		{
+			id: "g1",
+			service: "google",
+			platform: "slack",
+			user_id: "U1",
+			user_name: "Alice",
+			created_at: 1,
+			expires_at: 2,
+			used_at: 3,
+		},
+	]);
+	insert("m1", "microsoft");
+	expect(() => insert("x1", "imap")).toThrow(/CHECK/);
+	expect(
+		old
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'connect_links' AND name NOT LIKE 'sqlite_%'",
+			)
+			.all(),
+	).toEqual([{ name: "connect_links_expires_at" }]);
+});
+
 describe("investigations", () => {
 	const ID = "0123456789abcdef0123456789abcdef";
 
