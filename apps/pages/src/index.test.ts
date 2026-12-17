@@ -28,7 +28,10 @@ async function rsaKeyPair(): Promise<CryptoKeyPair> {
 beforeAll(async () => {
 	const pair = await rsaKeyPair();
 	signingKey = pair.privateKey;
-	publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+	publicJwk = (await crypto.subtle.exportKey(
+		"jwk",
+		pair.publicKey,
+	)) as JsonWebKey;
 	otherKey = (await rsaKeyPair()).privateKey;
 });
 
