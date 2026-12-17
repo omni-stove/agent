@@ -26,9 +26,7 @@ async function setup(checks: Partial<TurnApiChecks> = {}) {
 	}
 	const channelPosts: { channel: ChatChannel; markdown: string }[] = [];
 	const jobs: ApiTurnJob[] = [];
-	const runUnattended = vi.fn<Ingress["runUnattended"]>(
-		async () => "晴れです",
-	);
+	const runUnattended = vi.fn<Ingress["runUnattended"]>(async () => "晴れです");
 	const ingress = {
 		async postToChannel(to: ChatChannel, markdown: string) {
 			channelPosts.push({ channel: to, markdown });
