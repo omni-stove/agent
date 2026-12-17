@@ -18,12 +18,12 @@ import { type DocumentOrigin, DocumentWriteError } from "../documents/types";
 import { FreeeAccounting } from "../freee/accounting";
 import { fakeFreee } from "../freee/accounting.test-helper";
 import { parentIssueBody } from "../github/parent-issue";
+import { GMAIL_READONLY_SCOPE } from "../google/gmail";
+import { GMAIL_COMPOSE_SCOPE } from "../google/gmail-drafts";
 import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
 import { investigationWords } from "../investigations/messages";
 import { D1InvestigationStore } from "../investigations/store";
-import { GMAIL_READONLY_SCOPE } from "../google/gmail";
-import { GMAIL_COMPOSE_SCOPE } from "../google/gmail-drafts";
 import type {
 	Mailbox,
 	MailJob,

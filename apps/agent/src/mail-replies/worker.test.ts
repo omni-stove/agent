@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fakeD1 } from "../d1.test-helper";
 import { GMAIL_MESSAGES_URL, GMAIL_READONLY_SCOPE } from "../google/gmail";
 import {
 	GMAIL_COMPOSE_SCOPE,
@@ -6,7 +7,6 @@ import {
 	GmailDraftsError,
 } from "../google/gmail-drafts";
 import { GMAIL_THREADS_URL, GmailMailbox } from "../google/gmail-threads";
-import { fakeD1 } from "../d1.test-helper";
 import type { ChatUser, Env } from "../types";
 import { MailboxError } from "./errors";
 import { mailboxesOver } from "./mailboxes";

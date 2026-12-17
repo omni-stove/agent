@@ -1271,8 +1271,7 @@ export class Conversation {
 				mailTool({
 					mailboxes: mail.mailboxes,
 					links: mail.links,
-					connect:
-						mail.connect?.(origin) ?? mailConnectLinks(deps.env, origin),
+					connect: mail.connect?.(origin) ?? mailConnectLinks(deps.env, origin),
 					users: deps.users,
 					...(mailReplies === undefined || !bound.ok
 						? {}

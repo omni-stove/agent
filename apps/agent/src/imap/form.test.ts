@@ -449,9 +449,9 @@ describe("imapLoginCheck", () => {
 		await expect(imapLoginCheck(server.connect)(login)).resolves.toEqual({
 			ok: true,
 		});
-		expect(server.commands.some((line) => / EXAMINE "?INBOX"?$/.test(line))).toBe(
-			true,
-		);
+		expect(
+			server.commands.some((line) => / EXAMINE "?INBOX"?$/.test(line)),
+		).toBe(true);
 		expect(server.commands.some((line) => / SELECT /.test(line))).toBe(false);
 	});
 

@@ -1235,7 +1235,11 @@ function fakeMailbox(provider: MailProvider, effects: FakeEffect[]): Mailbox {
 	};
 	return {
 		async find(_user, search) {
-			effects.push({ target: "mail", call: "find", input: { provider, search } });
+			effects.push({
+				target: "mail",
+				call: "find",
+				input: { provider, search },
+			});
 			const { from = [], subject } = search.criteria;
 			const words = search.words
 				.split(/\s+/)
