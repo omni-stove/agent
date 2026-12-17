@@ -8,6 +8,7 @@ import {
 	GmailDraftsError,
 } from "../../google/gmail-drafts";
 import { confidentialChannelCheckFor } from "../../mail-replies/channels";
+import { D1MailAccounts } from "../../mail-replies/mailboxes";
 import { D1MailReplyStore } from "../../mail-replies/store";
 import type { FoundMailMessages, MailProvider } from "../../mail-replies/types";
 import type {
@@ -56,7 +57,10 @@ const PRIVATE_INFO = {
 	is_ext_shared: false,
 };
 
+const OUTLOOK_SCOPES = "User.Read Mail.ReadWrite offline_access";
+
 let sqlite: DatabaseSync;
+let db: D1Database;
 let store: D1MailReplyStore;
 let slackChannel: Record<string, unknown>;
 
@@ -74,6 +78,7 @@ const admins = async (user: ChatUser) => user.userId === admin.userId;
 beforeEach(() => {
 	const d1 = fakeD1();
 	sqlite = d1.sqlite;
+	db = d1.db;
 	store = new D1MailReplyStore(d1.db, () => NOW);
 	for (const [userId, githubLogin] of Object.entries(LOGINS)) {
 		sqlite
@@ -140,6 +145,17 @@ function setup(
 				locale: "ja",
 			} as unknown as ToolContext) as Promise<MailWatchOutput>,
 	};
+}
+
+/** Records `user`'s Microsoft link with `scopes`, as the Outlook connection would. */
+function linkOutlook(user: ChatUser, scopes: string) {
+	sqlite
+		.prepare(
+			`INSERT INTO microsoft_links (platform, user_id, email, tenant_id, refresh_token, access_token,
+				access_expires_at, scopes, created_at, updated_at)
+			VALUES (?, ?, 'alice@example.onmicrosoft.com', 'tenant', 'refresh', 'access', 0, ?, 0, 0)`,
+		)
+		.run(user.platform, user.userId, scopes);
 }
 
 /** Runs `run` and returns the refusal as the thread is told it. */
@@ -316,11 +332,110 @@ describe("mail_watch: set", () => {
 		expect(await refusal(readOnly.run(input))).toMatchObject({
 			message: expect.stringContaining("下書きを作る権限がありません"),
 		});
-		const unlinked = setup({ links: { find: vi.fn(async () => null) } });
-		expect(await refusal(unlinked.run(input))).toMatchObject({
-			message: expect.stringContaining("Google と連携して"),
-		});
 		expect(readOnly.newMessages).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("メールボックスを 1 つも連携していない人には、登録せずに連携の案内を返す", async () => {
+		await setConfidential();
+		const unlinked = setup({ links: { find: vi.fn(async () => null) } });
+
+		const output = await unlinked.run({
+			operation: "set",
+			to: ["support@example.com"],
+		});
+
+		expect(output).toEqual({
+			reply: expect.stringContaining("「Outlook と連携して」"),
+			status: "no_mailbox",
+			mailboxes: [],
+		});
+		expect(unlinked.newMessages).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("連携が Gmail だけなら、mailbox を指定しなくても Gmail を見張る", async () => {
+		await setConfidential();
+		const { deps, run } = setup({ accounts: new D1MailAccounts(db) });
+
+		await run({ operation: "set", to: ["support@example.com"] });
+
+		expect(deps.mailboxes).toHaveBeenCalledWith("gmail");
+		expect(await store.watchesOf(alice)).toMatchObject([{ provider: "gmail" }]);
+	});
+
+	it("Gmail と Outlook を連携していて mailbox の指定が無ければ、登録せずにどちらを使うか聞き返す", async () => {
+		await setConfidential();
+		linkOutlook(alice, OUTLOOK_SCOPES);
+		const { deps, run } = setup({ accounts: new D1MailAccounts(db) });
+
+		const output = await run({
+			operation: "set",
+			to: ["support@example.com"],
+		});
+
+		expect(output).toEqual({
+			reply:
+				"使えるメールボックスが 2 つあります（Gmail・Outlook）。どれを使うか教えてください",
+			status: "choose_mailbox",
+			mailboxes: ["gmail", "outlook"],
+		});
+		expect(deps.mailboxes).not.toHaveBeenCalled();
+		expect(await store.watchesOf(alice)).toEqual([]);
+	});
+
+	it("mailbox に outlook を指定すると、Outlook を数えて見張りに provider を残す", async () => {
+		await setConfidential();
+		linkOutlook(alice, OUTLOOK_SCOPES);
+		const { deps, newMessages, run } = setup({
+			accounts: new D1MailAccounts(db),
+		});
+
+		const output = await run({
+			operation: "set",
+			mailbox: "outlook",
+			to: ["support@example.com"],
+		});
+
+		expect(deps.mailboxes).toHaveBeenCalledWith("outlook");
+		expect(newMessages).toHaveBeenCalledTimes(1);
+		const watches = await store.watchesOf(alice);
+		expect(watches).toMatchObject([
+			{ provider: "outlook", criteria: { to: ["support@example.com"] } },
+		]);
+		expect(output.watches).toEqual([
+			expect.objectContaining({ provider: "outlook" }),
+		]);
+		expect(output.reply).toContain("Outlook の見張りを登録しました");
+		expect(output.reply).toContain("返信を Outlook の下書きに保存します");
+	});
+
+	it("Outlook の連携に下書きの権限が無ければ断り、連携していない接続先の指定には連携の案内を返す", async () => {
+		await setConfidential();
+		linkOutlook(alice, "User.Read Mail.Read offline_access");
+		const { newMessages, run } = setup({ accounts: new D1MailAccounts(db) });
+		const input: MailWatchInput = {
+			operation: "set",
+			to: ["support@example.com"],
+		};
+
+		const noCompose = await refusal(run({ ...input, mailbox: "outlook" }));
+		expect(noCompose).toMatchObject({
+			message: expect.stringContaining(
+				"Outlook に下書きを作る権限がありません",
+			),
+			final: true,
+		});
+		expect(await run({ ...input, mailbox: "imap" })).toEqual({
+			reply: expect.stringContaining("IMAP とはまだ連携していません"),
+			status: "not_linked",
+			mailboxes: ["gmail", "outlook"],
+		});
+		expect(await refusal(run({ ...input, mailbox: "yahoo" }))).toMatchObject({
+			message: expect.stringContaining("mailbox は gmail・outlook・imap"),
+			final: false,
+		});
+		expect(newMessages).not.toHaveBeenCalled();
 		expect(await store.watchesOf(alice)).toEqual([]);
 	});
 

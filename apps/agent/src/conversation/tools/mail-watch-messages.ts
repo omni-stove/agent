@@ -1,5 +1,31 @@
 import { dictionary } from "../../i18n/locale";
 import type { ConfidentialChannelRefusal } from "../../mail-replies/channels";
+import type { MailProvider } from "../../mail-replies/types";
+
+// Japanese text puts spaces around Latin names, so some values carry a leading or trailing space.
+const JA_MAILBOXES: Record<MailProvider, string> = {
+	gmail: "Gmail ",
+	outlook: "Outlook ",
+	imap: "IMAP のメールボックス",
+};
+
+const EN_MAILBOXES: Record<MailProvider, string> = {
+	gmail: "Gmail",
+	outlook: "Outlook",
+	imap: "the IMAP mailbox",
+};
+
+const JA_DRAFTS: Record<MailProvider, string> = {
+	gmail: " Gmail の下書き",
+	outlook: " Outlook の下書き",
+	imap: "メールボックスの下書きフォルダ",
+};
+
+const EN_DRAFTS: Record<MailProvider, string> = {
+	gmail: "a Gmail draft",
+	outlook: "an Outlook draft",
+	imap: "a draft in the mailbox's drafts folder",
+};
 
 /** One watch as a line of `mail_watch` `list`. */
 export interface MailWatchLine {
@@ -46,16 +72,17 @@ export const mailWatchWords = dictionary({
 			`同じ条件の見張りがこのチャンネルにもうあります（#${id}）`,
 		watched: (input: {
 			id: number;
+			provider: MailProvider;
 			criteria: string;
 			matched: number;
 			channel: string;
 			repo: string;
 		}) =>
 			[
-				`メールの見張りを登録しました（#${input.id}）: ${input.criteria}`,
+				`${JA_MAILBOXES[input.provider]}の見張りを登録しました（#${input.id}）: ${input.criteria}`,
 				`この条件には直近 7 日で ${input.matched} 通のメールが当たりました。`,
 				`これから届く、条件に合うメールの件名と要約は ${input.channel} に投稿され、このチャンネルの全員に見えます。`,
-				`製品についての質問なら ${input.repo} のコードを調べ、返信を Gmail の下書きに保存します（送りはしません）。機密のメールは、管理者が登録した非公開チャンネルにだけ出します。`,
+				`製品についての質問なら ${input.repo} のコードを調べ、返信を${JA_DRAFTS[input.provider]}に保存します（送りはしません）。機密のメールは、管理者が登録した非公開チャンネルにだけ出します。`,
 			].join("\n"),
 		none: "このチャンネルにメールの見張りはありません",
 		listed: (count: number) =>
@@ -117,10 +144,10 @@ export const mailWatchWords = dictionary({
 			`This channel already has a mail watch with the same criteria (#${id})`,
 		watched: (input) =>
 			[
-				`Set a mail watch (#${input.id}): ${input.criteria}`,
+				`Set a mail watch on ${EN_MAILBOXES[input.provider]} (#${input.id}): ${input.criteria}`,
 				`${input.matched} ${input.matched === 1 ? "email" : "emails"} matched these criteria in the last 7 days.`,
 				`From now on, the subject and a summary of every matching email will be posted in ${input.channel}, where everyone in this channel can see them.`,
-				`For questions about the product, I'll look into ${input.repo}'s code and save a reply as a Gmail draft (nothing is sent). Confidential mail is only posted in the private channel the admins set.`,
+				`For questions about the product, I'll look into ${input.repo}'s code and save a reply as ${EN_DRAFTS[input.provider]} (nothing is sent). Confidential mail is only posted in the private channel the admins set.`,
 			].join("\n"),
 		none: "This channel has no mail watches",
 		listed: (count) =>
