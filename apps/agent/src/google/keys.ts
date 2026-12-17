@@ -105,7 +105,8 @@ export async function importTokenKeys(
 }
 
 /**
- * Encrypts a token for `user`'s row of `google_links` or `freee_links`: a refresh token, or freee's access token.
+ * Encrypts a token for `user`'s row of `google_links`, `freee_links` or `microsoft_links`: a refresh token, or freee's
+ * or Microsoft's access token.
  *
  * @returns `v1.<iv>.<ciphertext>` in base64url. The user is bound in as associated data, so the ciphertext cannot
  *   be moved to another user's row.
@@ -131,8 +132,8 @@ export async function encryptRefreshToken(
 /**
  * Decrypts what {@link encryptRefreshToken} stored for `user`.
  *
- * @returns The token, or `null` if it cannot be decrypted (it was encrypted under a replaced `GOOGLE_TOKEN_KEY`
- *   or `FREEE_TOKEN_KEY`, for another user, or is malformed).
+ * @returns The token, or `null` if it cannot be decrypted (it was encrypted under a replaced `GOOGLE_TOKEN_KEY`,
+ *   `FREEE_TOKEN_KEY` or `MICROSOFT_TOKEN_KEY`, for another user, or is malformed).
  */
 export async function decryptRefreshToken(
 	keys: GoogleKeys,
