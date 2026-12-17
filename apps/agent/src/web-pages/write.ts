@@ -250,6 +250,8 @@ export function externalLoadIn(html: string): string | null {
 	}
 	const hasForeign = /<(?:svg|math)[\s/>]/i.test(html);
 	const styles: string[] = [];
+	// `@import` only takes effect in a stylesheet, so it is checked on <style> contents alone.
+	const sheets: string[] = [];
 	const scripts: string[] = [];
 	const inspect = (
 		tag: string,
@@ -272,9 +274,16 @@ export function externalLoadIn(html: string): string | null {
 			}
 		}
 		for (const [key, value] of values) {
-			if (!key.startsWith("on")) {
+			if (
+				!key.startsWith("on") &&
+				!(key === "href" && (element === "a" || element === "area"))
+			) {
 				styles.push(value);
 			}
+		}
+		// A data: script runs in place and the script scan never sees its code, so any src or href on a script is refused.
+		if (element === "script" && (values.has("src") || values.has("href"))) {
+			return `src or href of ${tag.slice(0, 80)}`;
 		}
 		if (
 			element === "meta" &&
@@ -377,6 +386,7 @@ export function externalLoadIn(html: string): string | null {
 				scripts.push(decodeCharacterReferences(body));
 			} else if (element === "style") {
 				styles.push(decodeCharacterReferences(body));
+				sheets.push(decodeCharacterReferences(body));
 			}
 		}
 		const found = inspect(tag, element, attributes);
@@ -393,6 +403,8 @@ export function externalLoadIn(html: string): string | null {
 		if (/\bimage-set\s*\(/i.test(css)) {
 			return "an image-set()";
 		}
+	}
+	for (const css of sheets.map(unescapeCss)) {
 		if (/@import\b/i.test(css)) {
 			return "an @import";
 		}
