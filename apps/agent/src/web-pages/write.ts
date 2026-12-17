@@ -221,7 +221,7 @@ const TEXT_ELEMENTS = new Set([
 // and unquoted value to run to its delimiter, and `(?![\t\n\f\r ]*=)` stops a name from also being read as a bare one;
 // this leaves one way to split the text, so a failed match stays linear instead of retrying every split. `\s` would also
 // take a no-break space, which the browser reads as part of a name or value.
-const TAG_ATTRIBUTES = `(?:[\\t\\n\\f\\r /]|[^\\t\\n\\f\\r />][^\\t\\n\\f\\r /=>]*(?=[\\t\\n\\f\\r /=>])(?:[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >]+(?=[\\t\\n\\f\\r >])|(?=>))|(?![\\t\\n\\f\\r ]*=)))*`;
+const TAG_ATTRIBUTES = `(?:[\\t\\n\\f\\r /]|[^\\t\\n\\f\\r />][^\\t\\n\\f\\r /=>]*(?=[\\t\\n\\f\\r /=>])(?:[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >"'][^\\t\\n\\f\\r >]*(?=[\\t\\n\\f\\r >])|(?=>))|(?![\\t\\n\\f\\r ]*=)))*`;
 
 // A comment (`<!-->` and `<!--->` close at once), what the browser reads as a comment up to the first `>`, or a tag.
 const MARKUP = `<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))|<(?:[!?]|\\/(?![a-zA-Z]))[^>]*(?:>|$)|<(\\/?)([a-zA-Z][^\\t\\n\\f\\r />]*)(?=[\\t\\n\\f\\r />])(${TAG_ATTRIBUTES})>`;
@@ -263,7 +263,7 @@ export function externalLoadIn(html: string): string | null {
 		}
 		const values = new Map<string, string>();
 		for (const [, attribute = "", raw = ""] of attributes.matchAll(
-			/([^\t\n\f\r />][^\t\n\f\r /=>]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*"|'[^']*'|[^\t\n\f\r >]+))?/g,
+			/([^\t\n\f\r />][^\t\n\f\r /=>]*)(?:[\t\n\f\r ]*=[\t\n\f\r ]*("[^"]*"|'[^']*'|[^\t\n\f\r >"'][^\t\n\f\r >]*))?/g,
 		)) {
 			const key = asciiLower(attribute);
 			if (!values.has(key)) {
@@ -360,25 +360,17 @@ export function externalLoadIn(html: string): string | null {
 			if (body.includes("<!--")) {
 				return `a comment start inside a <${element}> element`;
 			}
-			// Where <svg> and <math> close cannot be told by a scan, so in a page that has one a script's contents may be
+			// Where <svg> and <math> close cannot be told by a scan, so in a page that has one a text element's contents may be
 			// markup. Script code legitimately contains `<` before a letter (`i<rows.length`, `'<li>'`), so its tags are
 			// not refused by name but put through the same checks as the page's own tags.
 			const isScript = element === "script";
-			if (!isScript) {
-				const nested = /<[a-zA-Z][^>]*>?/.exec(body);
-				if (nested !== null) {
-					return `a tag inside a text element such as script or style: ${nested[0].slice(0, 80)}`;
-				}
-			} else if (hasForeign) {
+			if (hasForeign) {
 				const inner = new RegExp(MARKUP, "g");
 				for (let m = inner.exec(body); m !== null; m = inner.exec(body)) {
 					if (m[2] === undefined || m[1] === "/") {
 						continue;
 					}
 					const innerName = asciiLower(m[2]);
-					if (TEXT_ELEMENTS.has(innerName)) {
-						return `a tag inside a text element such as script or style: ${m[0].slice(0, 80)}`;
-					}
 					const found = inspect(m[0], innerName, m[3] ?? "");
 					if (found !== null) {
 						return found;
