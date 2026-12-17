@@ -148,6 +148,9 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+      postal-mime:
+        specifier: ^2.4.3
+        version: 2.7.6
     devDependencies:
       '@types/node':
         specifier: ^26.0.1
