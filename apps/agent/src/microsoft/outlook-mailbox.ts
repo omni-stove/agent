@@ -1129,9 +1129,9 @@ function failureOf(status: number, call: GraphCall): MailboxFailure {
 
 /** Returns Graph's error code of a refusal, when it is a plain code; its message may quote the mail and is never read. */
 async function errorCode(response: Response): Promise<string | null> {
-	const body: { error?: { code?: unknown } } | null = await response
-		.json()
-		.catch(() => null);
+	const body = (await response.json().catch(() => null)) as {
+		error?: { code?: unknown };
+	} | null;
 	const code = body?.error?.code;
 	return typeof code === "string" && /^[A-Za-z0-9_.-]{1,80}$/.test(code)
 		? code
