@@ -26,7 +26,7 @@ export const PLATFORM_NAMES: Record<Platform, string> = {
 
 /**
  * The words of the settings the admins change in chat, in each language: the reasons a change is refused, and the
- * lines `set_access`, `set_disabled_tools` and `show_help` post.
+ * lines `access`'s `set_rules`, `set_disabled_tools` and `show_help` post.
  *
  * @example
  *   settingsWords(locale).toolsView(view);

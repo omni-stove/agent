@@ -96,9 +96,10 @@ export interface ReferenceToolDeps {
 	files: ThreadFileDownloader;
 	users: UserRegistry;
 	/**
-	 * The thread's request's parent issue, while it is being planned or waits for answers, which offers `add` and
-	 * `remove`; or else the reason, in the thread's language, why materials cannot be added or removed now (no
-	 * request, filed, cancelled, the issue still being created), which offers `read` alone.
+	 * The thread's request's parent issue, while it is being planned or waits for answers and the caller is
+	 * registered, which offers `add` and `remove`; or else the reason, in the thread's language, why the caller cannot
+	 * add or remove materials now (not registered, no request, filed, cancelled, the issue still being created), which
+	 * offers `read` alone.
 	 */
 	issue: { repo: RepoName; issueNumber: number } | string;
 }

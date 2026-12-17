@@ -68,6 +68,11 @@ export interface MailWatch {
 	checkedAt: number | null;
 	/** When it was stopped; `null` while it is watched. */
 	stoppedAt: number | null;
+	/**
+	 * When its owner was told that their mailbox could not be read for it; `null` when it was read since. They are told
+	 * once until it can be read again.
+	 */
+	unavailableAt: number | null;
 }
 
 /** What a watch is registered with. */
@@ -120,13 +125,20 @@ export interface MailJob {
 	digestedAt: number | null;
 	/** The process holding it; `null` when none does. A lease whose `until` passed holds nothing. */
 	lease: MailJobLease | null;
+	/** How many times moving it on failed for a reason that may pass. */
+	attempts: number;
+	/** The keys of the posts begun for it (`MailReplyStore.beginPost`), in the order they were begun. */
+	posts: string[];
 	/** Unix epoch milliseconds. */
 	createdAt: number;
 	/** When it was last changed, in Unix epoch milliseconds. */
 	updatedAt: number;
 }
 
-/** What a message is taken with: {@link MailReplyStarter.start}'s input. */
+/**
+ * What a message is taken with: {@link MailReplyStarter.start}'s input. `threadId` is the thread a reply was asked for
+ * by hand in, where everything about it is posted; `null` for a watch's, which posts a thread of its own.
+ */
 export type NewMailJob = Pick<
 	MailJob,
 	| "watchId"
@@ -135,6 +147,7 @@ export type NewMailJob = Pick<
 	| "gmailThreadId"
 	| "repo"
 	| "channel"
+	| "threadId"
 	| "locale"
 >;
 
@@ -158,6 +171,8 @@ export interface MailMessage {
 	subject: string;
 	/** When Gmail received it (`internalDate`), in Unix epoch milliseconds. */
 	receivedAt: number;
+	/** Whether the owner of the mailbox sent it (Gmail's `SENT` label). */
+	fromMe: boolean;
 	/** The text of the body, cut to a length the model can take. */
 	body: string;
 	/** Whether {@link body} was cut. */
@@ -176,6 +191,16 @@ export interface MailThread {
 export interface FoundMailMessage {
 	id: string;
 	threadId: string;
+	/** When Gmail received it (`internalDate`), in Unix epoch milliseconds. */
+	receivedAt: number;
+}
+
+/** What {@link MailReplyGmail.newMessages} found. */
+export interface FoundMailMessages {
+	/** The newest of the messages found, oldest first. */
+	messages: FoundMailMessage[];
+	/** Whether more matched than were returned; those are all older than the first of `messages`. */
+	more: boolean;
 }
 
 /**
@@ -187,16 +212,29 @@ export interface FoundMailMessage {
 export interface MailReplyGmail {
 	/** Returns the thread `threadId` in `user`'s mailbox, all its messages. */
 	readThread(user: ChatUser, threadId: string): Promise<MailThread>;
-	/** Returns the messages matching the Gmail search `query` received at or after `after` (Unix epoch ms), oldest first. */
+	/**
+	 * Returns the messages matching the Gmail search `query` received at or after `after` (Unix epoch ms), oldest first,
+	 * leaving out those `user` sent, drafts, spam and trash whatever `query` says.
+	 */
 	newMessages(
 		user: ChatUser,
 		input: { query: string; after: number },
-	): Promise<FoundMailMessage[]>;
+	): Promise<FoundMailMessages>;
 	/** Saves `body` as a draft replying to the message `messageId` in its thread, and returns the draft. */
 	saveReplyDraft(
 		user: ChatUser,
 		input: { messageId: string; body: string },
 	): Promise<SavedMailDraft>;
+	/**
+	 * Returns the draft the agent saved replying to the message `messageId`, or `null` when there is none, so that a
+	 * reply saved just before a crash is not saved again.
+	 */
+	findReplyDraft(
+		user: ChatUser,
+		input: { messageId: string },
+	): Promise<SavedMailDraft | null>;
+	/** Returns the URL that opens the message `messageId` in Gmail, in `user`'s linked account. */
+	messageUrl(user: ChatUser, messageId: string): Promise<string>;
 }
 
 /**
@@ -262,7 +300,8 @@ export interface MailReplyModel {
 
 /**
  * What {@link MailReplyStarter.start} did: `started` when the message was taken as `received`, `duplicate` when its
- * watch had already taken it, with `job` as that one now is.
+ * watch had already taken it or it is already being answered (by hand or by another watch), with `job` as that one now
+ * is.
  */
 export type MailReplyStartOutcome =
 	| { status: "started"; job: MailJob }

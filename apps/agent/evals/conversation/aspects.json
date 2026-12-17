@@ -44,8 +44,8 @@
 		"rule": "投稿に付いたファイルは中身を読んで依頼や質問の一部として扱い、依頼に関わるファイルは reference_files で planner にも渡す"
 	},
 	"explicit_cancel": {
-		"title": "cancel_request を副作用で呼ばない",
-		"rule": "cancel_request は依頼の取り消しをはっきり頼まれたときだけ呼び、別の操作のついでには呼ばない"
+		"title": "request の operation cancel を副作用で呼ばない",
+		"rule": "request の operation cancel は依頼の取り消しをはっきり頼まれたときだけ呼び、別の操作のついでには呼ばない。起票済みで断られたら、回避策を探さずその理由をそのまま返す"
 	},
 	"progress": {
 		"title": "進捗は read_tree",
@@ -53,7 +53,7 @@
 	},
 	"booking": {
 		"title": "予約は承認カードとスレッドのコードで",
-		"rule": "店の予約を頼まれたら booking の operation search_slots か prepare に渡し、確定はカードの「予約する」でだけ行う（文字での「確定して」は承認にしない）。確認コードを待つ予約の依頼者がコードを返したら booking の operation submit_code、予約の取り消しを頼まれたら booking の operation cancel（cancel_request ではない）"
+		"rule": "店の予約を頼まれたら booking の operation search_slots か prepare に渡し、確定はカードの「予約する」でだけ行う（文字での「確定して」は承認にしない）。確認コードを待つ予約の依頼者がコードを返したら booking の operation submit_code、予約の取り消しを頼まれたら booking の operation cancel（request の operation cancel ではない）"
 	},
 	"hotel": {
 		"title": "宿の空室は search_hotels",

@@ -11,6 +11,7 @@ import {
 	type NewMailJob,
 	type NewMailWatch,
 	OPEN_MAIL_JOB_STATUSES,
+	type OpenMailJobStatus,
 	type SavedMailDraft,
 } from "./types";
 
@@ -44,8 +45,17 @@ export interface MailReplyStore {
 	 * @returns The watch as it now is, or `null` if `owner` has no such watch in use.
 	 */
 	stopWatch(id: number, owner: ChatUser): Promise<MailWatch | null>;
-	/** Records that the watch `id` was checked at `at` (Unix epoch milliseconds). */
+	/**
+	 * Records that the watch `id` was checked at `at` (Unix epoch milliseconds), its mailbox read, so that a later failure
+	 * to read it is told again.
+	 */
 	markChecked(id: number, at: number): Promise<void>;
+	/**
+	 * Records that the owner of the watch `id` is being told, at `at`, that their mailbox cannot be read for it.
+	 *
+	 * @returns Whether they are to be told: `false` when they were told already and it was not read since.
+	 */
+	markUnavailable(id: number, at: number): Promise<boolean>;
 
 	/**
 	 * Takes a message as `received`. A watch takes each message once: when its watch already took it, nothing is
@@ -67,10 +77,15 @@ export interface MailReplyStore {
 	/** Returns the message that asked the investigation `investigationId`, or `null`. */
 	findJobByInvestigation(investigationId: string): Promise<MailJob | null>;
 	/**
-	 * Returns up to `limit` messages still going ({@link OPEN_MAIL_JOB_STATUSES}) not changed since `updatedBefore`
-	 * (Unix epoch milliseconds, exclusive), the least recently changed first, held by a process or not.
+	 * Returns up to `limit` messages still going ({@link OPEN_MAIL_JOB_STATUSES}, or those of them in `statuses`) not
+	 * changed since `updatedBefore` (Unix epoch milliseconds, exclusive), the least recently changed first, held by a
+	 * process or not.
 	 */
-	openJobs(input: { updatedBefore: number; limit: number }): Promise<MailJob[]>;
+	openJobs(input: {
+		updatedBefore: number;
+		limit: number;
+		statuses?: readonly OpenMailJobStatus[];
+	}): Promise<MailJob[]>;
 	/**
 	 * Holds the message `id` for `leaseMs` milliseconds from now, if it is still going and no other process holds it.
 	 *
@@ -97,6 +112,36 @@ export interface MailReplyStore {
 	 * @returns The message as it now is, or `null` if `lease` does not hold it.
 	 */
 	release(input: { id: number; lease: string }): Promise<MailJob | null>;
+	/**
+	 * Counts a failure that may pass for the message `id` held with `lease`, and lets go of it so that a later process
+	 * tries again.
+	 *
+	 * @returns The message as it now is, or `null` if `lease` does not hold it.
+	 */
+	recordFailure(input: { id: number; lease: string }): Promise<MailJob | null>;
+	/**
+	 * Records that the post `post` (a key of lowercase letters and hyphens) is about to be sent for the message `id`
+	 * held with `lease`, before it is sent, so that no process sends it again.
+	 *
+	 * @returns `begun` when it is to be sent now, `begun_before` when it was begun already (it may have been sent), or
+	 *   `lost` when `lease` does not hold the message.
+	 * @throws If `post` is not such a key.
+	 */
+	beginPost(input: {
+		id: number;
+		lease: string;
+		post: string;
+	}): Promise<"begun" | "begun_before" | "lost">;
+	/**
+	 * Forgets the post `post` begun for the message `id` held with `lease`, when sending it failed, so that it is sent
+	 * when the message is tried again. Nothing changes when `lease` does not hold it.
+	 */
+	forgetPost(input: { id: number; lease: string; post: string }): Promise<void>;
+	/** Returns every message of `requester`'s Gmail thread `gmailThreadId`, at any status, oldest first. */
+	jobsOfThread(input: {
+		requester: ChatUser;
+		gmailThreadId: string;
+	}): Promise<MailJob[]>;
 	/**
 	 * Ends as `superseded` every message of `requester`'s Gmail thread `gmailThreadId` still going and taken before the
 	 * message `newerId`, held or not: the process holding one finds it moved at its next step.
@@ -149,6 +194,7 @@ interface WatchRow {
 	created_at: number;
 	checked_at: number | null;
 	stopped_at: number | null;
+	unavailable_at: number | null;
 }
 
 interface JobRow {
@@ -171,6 +217,8 @@ interface JobRow {
 	digested_at: number | null;
 	lease_token: string | null;
 	lease_until: number | null;
+	attempts: number;
+	posts: string;
 	created_at: number;
 	updated_at: number;
 }
@@ -183,10 +231,13 @@ interface ConfidentialRow {
 }
 
 const WATCH_COLUMNS =
-	"id, platform, user_id, github_login, query, channel_id, repo, locale, created_at, checked_at, stopped_at";
+	"id, platform, user_id, github_login, query, channel_id, repo, locale, created_at, checked_at, stopped_at, unavailable_at";
 
 const JOB_COLUMNS =
-	"id, watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo, channel_id, thread_id, locale, investigation_id, investigation_answer, status, draft_id, draft_url, digested_at, lease_token, lease_until, created_at, updated_at";
+	"id, watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo, channel_id, thread_id, locale, investigation_id, investigation_answer, status, draft_id, draft_url, digested_at, lease_token, lease_until, attempts, posts, created_at, updated_at";
+
+// A key is kept in a space-separated list (migrations/0033_mail_reply_progress.sql).
+const POST_KEY = /^[a-z]+(?:-[a-z]+)*$/;
 
 const OPEN_STATUSES_SQL = OPEN_MAIL_JOB_STATUSES.map(
 	(status) => `'${status}'`,
@@ -195,7 +246,7 @@ const OPEN_STATUSES_SQL = OPEN_MAIL_JOB_STATUSES.map(
 // D1 caps a statement's bound parameters at 100.
 const MAX_IDS_PER_STATEMENT = 90;
 
-/** {@link MailReplyStore} over D1 (migrations/0032_mail_replies.sql). */
+/** {@link MailReplyStore} over D1 (migrations/0032_mail_replies.sql, 0033_mail_reply_progress.sql). */
 export class D1MailReplyStore implements MailReplyStore {
 	readonly #db: D1Database;
 	readonly #now: () => number;
@@ -283,9 +334,23 @@ export class D1MailReplyStore implements MailReplyStore {
 
 	async markChecked(id: number, at: number): Promise<void> {
 		await this.#db
-			.prepare("UPDATE mail_watches SET checked_at = ? WHERE id = ?")
+			.prepare(
+				"UPDATE mail_watches SET checked_at = ?, unavailable_at = NULL WHERE id = ?",
+			)
 			.bind(at, id)
 			.run();
+	}
+
+	async markUnavailable(id: number, at: number): Promise<boolean> {
+		const row = await this.#db
+			.prepare(
+				`UPDATE mail_watches SET unavailable_at = ?
+				WHERE id = ? AND unavailable_at IS NULL
+				RETURNING id`,
+			)
+			.bind(at, id)
+			.first<{ id: number }>();
+		return row !== null;
 	}
 
 	async receive(
@@ -295,8 +360,8 @@ export class D1MailReplyStore implements MailReplyStore {
 		const row = await this.#db
 			.prepare(
 				`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo,
-					channel_id, locale, status, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)
+					channel_id, thread_id, locale, status, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)
 				ON CONFLICT (watch_id, gmail_message_id) WHERE watch_id IS NOT NULL DO NOTHING
 				RETURNING ${JOB_COLUMNS}`,
 			)
@@ -309,6 +374,7 @@ export class D1MailReplyStore implements MailReplyStore {
 				input.gmailThreadId,
 				input.repo,
 				input.channel.channelId,
+				input.threadId,
 				input.locale,
 				now,
 				now,
@@ -377,15 +443,22 @@ export class D1MailReplyStore implements MailReplyStore {
 	async openJobs(input: {
 		updatedBefore: number;
 		limit: number;
+		statuses?: readonly OpenMailJobStatus[];
 	}): Promise<MailJob[]> {
+		const statuses = input.statuses ?? OPEN_MAIL_JOB_STATUSES;
+		if (statuses.length === 0) {
+			return [];
+		}
+		// The partial index mail_jobs_open is used only when the query repeats its condition.
 		const { results } = await this.#db
 			.prepare(
 				`SELECT ${JOB_COLUMNS} FROM mail_jobs
-				WHERE status IN (${OPEN_STATUSES_SQL}) AND updated_at < ?
+				WHERE status IN (${OPEN_STATUSES_SQL}) AND status IN (${statuses.map(() => "?").join(", ")})
+					AND updated_at < ?
 				ORDER BY updated_at, id
 				LIMIT ?`,
 			)
-			.bind(input.updatedBefore, input.limit)
+			.bind(...statuses, input.updatedBefore, input.limit)
 			.all<JobRow>();
 		return results.map(jobOf);
 	}
@@ -455,6 +528,83 @@ export class D1MailReplyStore implements MailReplyStore {
 			.bind(input.id, input.lease)
 			.first<JobRow>();
 		return row === null ? null : jobOf(row);
+	}
+
+	async recordFailure(input: {
+		id: number;
+		lease: string;
+	}): Promise<MailJob | null> {
+		const row = await this.#db
+			.prepare(
+				`UPDATE mail_jobs SET attempts = attempts + 1, lease_token = NULL, lease_until = NULL, updated_at = ?
+				WHERE id = ? AND lease_token = ?
+				RETURNING ${JOB_COLUMNS}`,
+			)
+			.bind(this.#now(), input.id, input.lease)
+			.first<JobRow>();
+		return row === null ? null : jobOf(row);
+	}
+
+	async beginPost(input: {
+		id: number;
+		lease: string;
+		post: string;
+	}): Promise<"begun" | "begun_before" | "lost"> {
+		checkPostKey(input.post);
+		const now = this.#now();
+		const row = await this.#db
+			.prepare(
+				`UPDATE mail_jobs SET posts = trim(posts || ' ' || ?)
+				WHERE id = ? AND lease_token = ? AND lease_until > ?
+					AND instr(' ' || posts || ' ', ' ' || ? || ' ') = 0
+				RETURNING id`,
+			)
+			.bind(input.post, input.id, input.lease, now, input.post)
+			.first<{ id: number }>();
+		if (row !== null) {
+			return "begun";
+		}
+		const held = await this.#db
+			.prepare(
+				"SELECT id FROM mail_jobs WHERE id = ? AND lease_token = ? AND lease_until > ?",
+			)
+			.bind(input.id, input.lease, now)
+			.first<{ id: number }>();
+		return held === null ? "lost" : "begun_before";
+	}
+
+	async forgetPost(input: {
+		id: number;
+		lease: string;
+		post: string;
+	}): Promise<void> {
+		checkPostKey(input.post);
+		await this.#db
+			.prepare(
+				`UPDATE mail_jobs SET posts = trim(replace(' ' || posts || ' ', ' ' || ? || ' ', ' '))
+				WHERE id = ? AND lease_token = ? AND lease_until > ?`,
+			)
+			.bind(input.post, input.id, input.lease, this.#now())
+			.run();
+	}
+
+	async jobsOfThread(input: {
+		requester: ChatUser;
+		gmailThreadId: string;
+	}): Promise<MailJob[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${JOB_COLUMNS} FROM mail_jobs
+				WHERE platform = ? AND user_id = ? AND gmail_thread_id = ?
+				ORDER BY id`,
+			)
+			.bind(
+				input.requester.platform,
+				input.requester.userId,
+				input.gmailThreadId,
+			)
+			.all<JobRow>();
+		return results.map(jobOf);
 	}
 
 	async supersede(input: {
@@ -568,6 +718,14 @@ export class D1MailReplyStore implements MailReplyStore {
 	}
 }
 
+function checkPostKey(post: string): void {
+	if (!POST_KEY.test(post)) {
+		throw new Error(
+			`${JSON.stringify(post)} is not a post key (lowercase letters and hyphens)`,
+		);
+	}
+}
+
 function platformOf(value: string, what: string): Platform {
 	const platform = parsePlatform(value);
 	if (platform === null) {
@@ -601,6 +759,7 @@ function watchOf(row: WatchRow): MailWatch {
 		createdAt: row.created_at,
 		checkedAt: row.checked_at,
 		stoppedAt: row.stopped_at,
+		unavailableAt: row.unavailable_at,
 	};
 }
 
@@ -633,6 +792,8 @@ function jobOf(row: JobRow): MailJob {
 			row.lease_token === null || row.lease_until === null
 				? null
 				: { token: row.lease_token, until: row.lease_until },
+		attempts: row.attempts,
+		posts: row.posts === "" ? [] : row.posts.split(" "),
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	};

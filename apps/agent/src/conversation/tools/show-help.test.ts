@@ -22,8 +22,7 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
 	"ask_repo",
 	"change_request",
-	"cancel_request",
-	"hand_over_request",
+	"request",
 	"answer_question",
 	"reference",
 	"read_tree",
@@ -109,7 +108,7 @@ describe("show_help: 機能の仕様", () => {
 
 describe("show_help", () => {
 	it("feature なしなら、前置きを reply に、ヘルプを投稿に返す", async () => {
-		const tool = showHelpTool(full, settings(), admins(true));
+		const tool = showHelpTool(full, settings(), admins(true, false));
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "show_help",
@@ -204,11 +203,10 @@ describe("show_help", () => {
 		const dev = lines.slice(
 			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
 		);
-		expect(dev.slice(0, 4)).toEqual([
+		expect(dev.slice(0, 3)).toEqual([
 			`- ${words.lines.propose_plan}`,
 			`- ${words.lines.change_request}`,
-			`- ${words.lines.cancel_request}`,
-			`- ${words.lines.hand_over_request}`,
+			`- ${words.lines.request}`,
 		]);
 		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
 	});
@@ -296,7 +294,7 @@ describe("show_help", () => {
 	it("未登録の人も使う登録の行には印を付けず、紐付けの行には付ける", () => {
 		const lines = helpText(full, "ja").split("\n");
 		const words = helpWords("ja");
-		expect(lines).toContain(`- ${words.lines.user_registration}`);
+		expect(lines).toContain(`- ${words.lines.access}`);
 		expect(lines).toContain(
 			`- ${words.withNotes(words.lines.channel_binding, [NEEDS_GITHUB])}`,
 		);
@@ -346,21 +344,26 @@ describe("show_help", () => {
 		expect(text).not.toContain("Google Meet の会議の文字起こし");
 		expect(text).toContain("投稿に付いた画像・PDF・テキスト");
 		const noCancel = helpText(
-			{ ...full, unusable: new Set(["cancel_request"]) },
+			{ ...full, unusable: new Set(["request"]) },
 			"ja",
 		);
-		expect(noCancel).not.toContain(words.lines.cancel_request);
+		expect(noCancel).not.toContain(words.lines.request);
 		expect(noCancel).toContain(words.lines.change_request);
 	});
 
 	it("管理者だけの行は、頼んだ人がその管理者のときだけ出す", async () => {
 		const words = helpWords("ja");
-		const listFor = async (any: boolean, root: boolean) => {
+		const listFor = async (
+			any: boolean,
+			root: boolean,
+			platform: "slack" | "teams" = "slack",
+			scope: HelpScope = full,
+		) => {
 			const output = await showHelpTool(
-				full,
+				scope,
 				settings(),
 				admins(any, root),
-			).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+			).run({}, { locale: "ja", user: { platform } } as ToolContext);
 			const post = "posts" in output ? output.posts[0] : null;
 			return post?.kind === "markdown" ? post.text : "";
 		};
@@ -369,23 +372,42 @@ describe("show_help", () => {
 			words.lines.set_disabled_tools,
 			words.lines.preview_login,
 		];
-		const forRoot = [words.lines.admin, words.lines.set_access];
-		const [member, admin, root] = await Promise.all([
-			listFor(false, false),
-			listFor(true, false),
-			listFor(true, true),
-		]);
+		const rootLine = (ability: "appoint_admins" | "set_access_rules") => {
+			const line = words.extraLines.settings?.find(
+				({ needs }) => needs === ability,
+			);
+			if (line === undefined) {
+				throw new Error(`no line needs ${ability}`);
+			}
+			return words.withNotes(line.text, [NEEDS_GITHUB]);
+		};
+		const appoint = rootLine("appoint_admins");
+		const rules = rootLine("set_access_rules");
+		const [member, admin, root, teamsRoot, unregisteredRoot] =
+			await Promise.all([
+				listFor(false, false),
+				listFor(true, false),
+				listFor(true, true),
+				listFor(true, true, "teams"),
+				listFor(true, true, "slack", {
+					...full,
+					user: { registered: false, reason: "登録してください" },
+				}),
+			]);
 		for (const line of forAdmins) {
 			expect(member).not.toContain(line);
 			expect(admin).toContain(line);
 			expect(root).toContain(line);
 		}
-		for (const line of forRoot) {
+		for (const line of [appoint, rules]) {
 			expect(member).not.toContain(line);
 			expect(admin).not.toContain(line);
-			expect(root).toContain(line);
+			expect(root).toContain(`- ${line}`);
+			expect(unregisteredRoot).not.toContain(line);
 		}
-		expect(member).toContain(words.lines.user_registration);
+		expect(teamsRoot).toContain(appoint);
+		expect(teamsRoot).not.toContain(rules);
+		expect(member).toContain(words.lines.access);
 	});
 
 	it("連携していない Google・freee の行は外さずに印を付け、連携済みなら付けない", async () => {
@@ -442,7 +464,7 @@ describe("show_help", () => {
 	});
 
 	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
-		const tool = showHelpTool(full, settings(), admins(true));
+		const tool = showHelpTool(full, settings(), admins(true, false));
 		const output = await tool.run({}, {
 			locale: "en",
 			user: { platform: "slack" },

@@ -40,6 +40,8 @@ const ja = {
 		`${jaRequest(name)}は取り消されています`,
 	parentBeingCreated:
 		"親 Issue を作っている途中です。少し待ってからやり直してください",
+	unknownOperation: (given: string, allowed: readonly string[]) =>
+		`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 
 	nothingDone: "済んだ操作はありません",
 	done: (steps: readonly string[]) => `済んだ操作: ${steps.join("、")}`,
@@ -255,6 +257,8 @@ export const requestWords = dictionary<RequestWords>({
 				: `Request ${name} was cancelled`,
 		parentBeingCreated:
 			"The parent issue is still being created. Wait a moment and try again",
+		unknownOperation: (given, allowed) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 
 		nothingDone: "Nothing was done yet",
 		done: (steps) => `Done so far: ${steps.join(", ")}`,

@@ -32,14 +32,14 @@ const SNOWFLAKE = /^\d{1,20}$/;
 /**
  * Changes the access settings of the actor's platform, for `input.actor`, who must be registered and a root admin
  * (`rootAdminCheckFor`): an appointed admin who could widen who is an admin would not need the root admins.
- * `set_access` calls it.
+ * `access` calls it for `set_rules`.
  *
  * @param input `change` may name only the settings of the actor's platform: `allowGuests` on Slack, the roles on
  *   Discord; Teams has none.
  * @param locale The language of the reason.
  * @returns The settings as they now are, or a reason: the actor is not a registered root admin, the platform has
  *   no such setting, nothing is named, or a role is not a Discord role ID.
- * @feature set_access
+ * @feature access
  */
 export async function changeAccess(
 	deps: { users: UserRegistry; root: AdminCheck; settings: SettingsStore },
