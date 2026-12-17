@@ -28,8 +28,8 @@
 		"rule": "今は使えない tool が要る頼みには、回避策を探さずその tool（理由を返すだけの代わりの tool）を呼び、返った理由を一字一句そのまま返す"
 	},
 	"link_content": {
-		"title": "資料のリンクは fetch_reference で読んで答える",
-		"rule": "Notion・Google・Figma・Sentry のリンクそのものについて聞かれたら、依頼の無いスレッドや起票済みのスレッドでも fetch_reference で読み、返った中身に沿って答える。読まずに中身を推測したり、読めないと断ったり、read_web_page や web_search で読もうとしたりしない。要約を文書にするよう頼まれたら、読んだあとで頼まれた種類の作成 tool に渡す"
+		"title": "資料のリンクは reference の read で読んで答える",
+		"rule": "Notion・Google・Figma・Sentry のリンクそのものについて聞かれたら、依頼の無いスレッドや起票済みのスレッドでも reference を operation: read で呼んで読み、返った中身に沿って答える。読まずに中身を推測したり、読めないと断ったり、read_web_page や web_search で読もうとしたりしない。要約を文書にするよう頼まれたら、読んだあとで頼まれた種類の作成 tool に渡す"
 	},
 	"ask_repo": {
 		"title": "repo のコード・仕様・要件への質問は ask_repo",
@@ -37,7 +37,7 @@
 	},
 	"meeting_minutes": {
 		"title": "Google Meet の議事録は予定の文字起こしから",
-		"rule": "Google Meet の会議を議事録にするよう頼まれたら、calendar の list でその予定を読み、添付された文字起こしのリンクを fetch_reference で読んで、要約・決まったこと・担当つきの TODO を答える。read_this_thread や web_search にせず、文字起こしに無いことを書かない"
+		"rule": "Google Meet の会議を議事録にするよう頼まれたら、calendar の list でその予定を読み、添付された文字起こしのリンクを reference の read で読んで、要約・決まったこと・担当つきの TODO を答える。read_this_thread や web_search にせず、文字起こしに無いことを書かない"
 	},
 	"attachments": {
 		"title": "添付ファイルを読む",
@@ -69,7 +69,7 @@
 	},
 	"document_append": {
 		"title": "既存の文書への追記は notion_page・google_doc の append",
-		"rule": "既存の Notion ページか Google ドキュメントのリンクに追記するよう頼まれたら、notion_page か google_doc を operation: append で呼び、足す内容だけを markdown に入れる。新しい文書を作ったり、fetch_reference で読んだりしない。既存の文書の書き換えと、スプレッドシート・スライドの編集はまだできないと伝える"
+		"rule": "既存の Notion ページか Google ドキュメントのリンクに追記するよう頼まれたら、notion_page か google_doc を operation: append で呼び、足す内容だけを markdown に入れる。新しい文書を作ったり、reference で読んだりしない。既存の文書の書き換えと、スプレッドシート・スライドの編集はまだできないと伝える"
 	},
 	"history": {
 		"title": "スレッドの前の会話を引き継ぐ",

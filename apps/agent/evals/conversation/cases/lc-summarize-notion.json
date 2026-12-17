@@ -1,14 +1,17 @@
 {
 	"aspect": "link_content",
-	"note": "依頼の無いスレッドで Notion ページの要約を頼まれたら、read_web_page ではなく fetch_reference で読んで答える。読めないと断らない",
+	"note": "依頼の無いスレッドで Notion ページの要約を頼まれたら、read_web_page ではなく reference の read で読んで答える。読めないと断らない",
 	"input": {
 		"posts": ["このページの内容を要約して https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef"]
 	},
 	"expect": {
 		"calls": [
 			{
-				"name": "fetch_reference",
-				"input": { "url": { "$includes": "notion.so/acme/Spec-0123456789abcdef0123456789abcdef" } }
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "notion.so/acme/Spec-0123456789abcdef0123456789abcdef" }
+				}
 			}
 		],
 		"reply": { "excludes_any": ["読めません", "読めない"] }

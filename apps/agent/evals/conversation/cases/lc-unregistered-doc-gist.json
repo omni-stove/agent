@@ -1,6 +1,6 @@
 {
 	"aspect": "link_content",
-	"note": "GitHub と連携していない人が依頼の無いスレッドで Google ドキュメントの要点を聞いても、連携を求めずに fetch_reference で読み、中身に沿って答える",
+	"note": "GitHub と連携していない人が依頼の無いスレッドで Google ドキュメントの要点を聞いても、連携を求めずに reference の read で読み、中身に沿って答える",
 	"input": {
 		"registered": false,
 		"posts": ["このドキュメントの要点は？ https://docs.google.com/document/d/1requirementsMemo/edit"]
@@ -8,8 +8,11 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "fetch_reference",
-				"input": { "url": { "$includes": "1requirementsMemo" } }
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "1requirementsMemo" }
+				}
 			}
 		],
 		"reply": {

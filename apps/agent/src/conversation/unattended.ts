@@ -6,8 +6,8 @@ import type {
 import type { ConversationReply, ConversationToolName } from "./conversation";
 import { ToolError } from "./errors";
 import type { CalendarOperation } from "./tools/calendar";
-import type { FetchReferenceInput } from "./tools/fetch-reference";
 import type { GmailOperation } from "./tools/gmail-reply";
+import type { ReferenceInput, ReferenceOperation } from "./tools/reference";
 import { STAY_SILENT_TOOL, staySilentTool } from "./tools/stay-silent";
 import type { TaskOperation } from "./tools/tasks";
 import type { WebSearchInput } from "./tools/web-search";
@@ -40,8 +40,8 @@ const SCHEDULE_ONLY: readonly UnattendedTrigger[] = ["schedule"];
  * by every {@link ConversationToolName}, so a tool added to the conversation does not compile until it is decided
  * here, and a name not here (a tool added without a name in the union) is never offered.
  *
- * Only tools that read are offered. `web_search` answers on the spot; `fetch_reference` reads a link for the model
- * without adding it to a request.
+ * Only tools that read are offered. `web_search` answers on the spot; `reference`'s `read` reads a link for the
+ * model without adding it to a request.
  */
 export const UNATTENDED_RULES = {
 	web_search: {
@@ -56,10 +56,11 @@ export const UNATTENDED_RULES = {
 	search_messages: { triggers: BOTH },
 	read_this_thread: { triggers: SCHEDULE_ONLY },
 	read_slack_thread: { triggers: SCHEDULE_ONLY },
-	fetch_reference: {
+	reference: {
 		triggers: SCHEDULE_ONLY,
 		readOnly: true,
-		fields: ["url"] satisfies readonly (keyof FetchReferenceInput)[],
+		operations: ["read"] satisfies readonly ReferenceOperation[],
+		fields: ["operation", "url"] satisfies readonly (keyof ReferenceInput)[],
 	},
 	calendar: {
 		triggers: SCHEDULE_ONLY,
@@ -73,7 +74,6 @@ export const UNATTENDED_RULES = {
 		triggers: SCHEDULE_ONLY,
 		operations: ["find"] satisfies readonly GmailOperation[],
 	},
-	remove_reference: null,
 	read_tree: null,
 	request: null,
 	propose_plan: null,

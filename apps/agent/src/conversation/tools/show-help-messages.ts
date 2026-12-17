@@ -67,7 +67,7 @@ export const helpWords = dictionary<HelpWords>({
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
-			fetch_reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
+			reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
 			read_tree: "依頼の進み具合と資料の一覧を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
@@ -182,7 +182,7 @@ export const helpWords = dictionary<HelpWords>({
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
-			fetch_reference: "Add and remove a request's materials (links and files)",
+			reference: "Add and remove a request's materials (links and files)",
 			read_tree:
 				'Tell how a request is going and list its materials ("Where are we now?")',
 			list_pull_requests:

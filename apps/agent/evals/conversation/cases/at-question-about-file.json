@@ -1,6 +1,6 @@
 {
 	"aspect": "attachments",
-	"note": "添付の中身についての質問には tool を呼ばずに中身から答える（リンクは fetch_reference で読むケースとの対照）",
+	"note": "添付の中身についての質問には tool を呼ばずに中身から答える（リンクは reference の read で読むケースとの対照）",
 	"input": {
 		"posts": ["この CSV で一番売上が大きい月はどれ？"],
 		"files": [
