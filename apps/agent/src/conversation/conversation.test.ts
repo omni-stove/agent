@@ -3335,10 +3335,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			body: "{}",
 		});
 
-		api.respond(
-			toolUse("reference", { operation: "remove", url }),
-			text("…"),
-		);
+		api.respond(toolUse("reference", { operation: "remove", url }), text("…"));
 		const removed = await conversation().reply(turn([`${url} は外して`]));
 		expect(removed.toolCalls[0]).toMatchObject({
 			name: "reference",

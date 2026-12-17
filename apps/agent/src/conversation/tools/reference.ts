@@ -188,10 +188,7 @@ export function referenceTool(
 			const operation = (["read", "add", "remove"] as const).find(
 				(value) => value === input.operation,
 			);
-			if (
-				blocked !== null &&
-				(operation === "add" || operation === "remove")
-			) {
+			if (blocked !== null && (operation === "add" || operation === "remove")) {
 				// Posted as it is, as the stand-in of a held-back tool would, so the thread hears the reason from code.
 				throw new ToolError(blocked, { final: true });
 			}
