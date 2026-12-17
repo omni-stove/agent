@@ -28,10 +28,7 @@ import {
 	type CalendarChangeOutcome,
 } from "../calendar-changes/desk";
 import { CalendarChangeStore } from "../calendar-changes/store";
-import {
-	type ChannelNoteStore,
-	channelNotesFor,
-} from "../channel-notes/store";
+import { type ChannelNoteStore, channelNotesFor } from "../channel-notes/store";
 import { type ChannelCreator, channelCreatorFor } from "../channels/create";
 import { channelLocale } from "../channels/locale";
 import {

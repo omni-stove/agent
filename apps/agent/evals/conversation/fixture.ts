@@ -874,9 +874,7 @@ function fakeResearch(effects: FakeEffect[]): ResearchStarter {
 				input: { topic: input.topic, questions: input.questions },
 			});
 			started += 1;
-			const count = Array.isArray(input.questions)
-				? input.questions.length
-				: 0;
+			const count = Array.isArray(input.questions) ? input.questions.length : 0;
 			return {
 				kind: "accepted",
 				requestId: started,

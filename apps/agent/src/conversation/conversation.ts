@@ -1891,7 +1891,10 @@ function addUsage(
  * Adds `tokens` to the turn's running totals in `totals`, keyed by `tokens.model`: what a model outside the Messages
  * API (the X search) used, or one response's ({@link addUsage}).
  */
-function addTokens(totals: Map<string, ModelTokens>, tokens: ModelTokens): void {
+function addTokens(
+	totals: Map<string, ModelTokens>,
+	tokens: ModelTokens,
+): void {
 	const total = totals.get(tokens.model) ?? {
 		model: tokens.model,
 		inputTokens: 0,

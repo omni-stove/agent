@@ -5478,7 +5478,9 @@ describe("Conversation: チャンネルの作成", () => {
 		t.api.respond(text("…"));
 		await t
 			.conversation({ createChannel: create })
-			.reply(t.turn(["#test-new を作って"], { platform: "teams", userId: "29:1" }));
+			.reply(
+				t.turn(["#test-new を作って"], { platform: "teams", userId: "29:1" }),
+			);
 		expect(toolNames(t.api.requests[0])).not.toContain("create_channel");
 	});
 });
@@ -5635,7 +5637,9 @@ describe("Conversation: X の検索と裏での調べもの", () => {
 		t.api.respond(text("…"));
 		await t
 			.conversation({
-				xSearch: { search: async () => ({ answer: "", citations: [], usage: null }) },
+				xSearch: {
+					search: async () => ({ answer: "", citations: [], usage: null }),
+				},
 				research: {
 					sources: ["web"],
 					start: async () => ({ kind: "refused", reason: "", final: true }),
