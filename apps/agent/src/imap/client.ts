@@ -191,9 +191,13 @@ export async function withImapSession<T>(
 			if (error instanceof ImapError) {
 				throw error;
 			}
-			throw new ImapError("unreachable", "the IMAP server cannot be connected", {
-				cause: error,
-			});
+			throw new ImapError(
+				"unreachable",
+				"the IMAP server cannot be connected",
+				{
+					cause: error,
+				},
+			);
 		}
 		const session = await ImapSession.open(connection, login);
 		const result = await work(session);
@@ -301,10 +305,7 @@ export class ImapSession {
 
 	/** Opens `path` read-only (`EXAMINE`) and returns its `UIDVALIDITY` and message count. */
 	async examine(path: string): Promise<ImapFolderStatus> {
-		const { untagged } = await this.#run("EXAMINE", [
-			"EXAMINE",
-			astring(path),
-		]);
+		const { untagged } = await this.#run("EXAMINE", ["EXAMINE", astring(path)]);
 		let uidValidity: number | null = null;
 		let exists = 0;
 		for (const response of untagged) {
@@ -399,7 +400,10 @@ export class ImapSession {
 			const date = valueText(item.get("INTERNALDATE") ?? null);
 			const receivedAt = date === null ? null : internalDate(date);
 			if (receivedAt === null) {
-				throw new ImapError("failed", "FETCH answered no readable INTERNALDATE");
+				throw new ImapError(
+					"failed",
+					"FETCH answered no readable INTERNALDATE",
+				);
 			}
 			const flags = item.get("FLAGS");
 			messages.push({
@@ -561,9 +565,7 @@ class Connection {
 				continue;
 			}
 			if ("literal" in arg) {
-				await this.#write(
-					`${text}${separated(`{${arg.literal.length}}`)}\r\n`,
-				);
+				await this.#write(`${text}${separated(`{${arg.literal.length}}`)}\r\n`);
 			} else {
 				await this.#write(`${text}\r\n`);
 			}

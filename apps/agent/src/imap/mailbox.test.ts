@@ -452,9 +452,10 @@ describe("ImapMailbox", () => {
 
 	it("認証の失敗は unauthorized、タイムアウトは unreachable にする", async () => {
 		const refused = mailboxServer({ password: "changed" });
-		await expect(refused.mailbox.readThread(alice, Q1)).rejects.toMatchObject(
-			{ name: "MailboxError", kind: "unauthorized" },
-		);
+		await expect(refused.mailbox.readThread(alice, Q1)).rejects.toMatchObject({
+			name: "MailboxError",
+			kind: "unauthorized",
+		});
 
 		const silent = mailboxServer({ silent: true });
 		await expect(silent.mailbox.readThread(alice, Q1)).rejects.toMatchObject({

@@ -165,8 +165,7 @@ function openSession(
 					send(`${tag} NO [TRYCREATE] no such folder\r\n`);
 					return;
 				}
-				const uid =
-					Math.max(0, ...folder.messages.map((each) => each.uid)) + 1;
+				const uid = Math.max(0, ...folder.messages.map((each) => each.uid)) + 1;
 				folder.messages.push({
 					uid,
 					raw: String(message),
@@ -217,7 +216,9 @@ function openSession(
 			}
 			const matcher = matchAll(keys);
 			const uids = selected.messages.filter(matcher).map((each) => each.uid);
-			send(`* SEARCH${uids.map((uid) => ` ${uid}`).join("")}\r\n${tag} OK done\r\n`);
+			send(
+				`* SEARCH${uids.map((uid) => ` ${uid}`).join("")}\r\n${tag} OK done\r\n`,
+			);
 			return;
 		}
 		if (name === "FETCH") {

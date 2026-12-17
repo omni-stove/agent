@@ -188,9 +188,7 @@ export class ImapMailbox implements Mailbox {
 						{ kind: "draft", set: false },
 						{ kind: "or", keys: mentions },
 					]);
-					const fetched = await session.fetch(
-						uids.slice(-MAX_THREAD_MESSAGES),
-					);
+					const fetched = await session.fetch(uids.slice(-MAX_THREAD_MESSAGES));
 					for (const raw of fetched) {
 						const message = await parseMessage(raw, folder.path, uidValidity);
 						if (
