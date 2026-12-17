@@ -2,8 +2,8 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The words of the users' registrations (their GitHub links) and of the agent's admins in each language: the reasons an operation is
- * refused, the lines `user_registration` and `admin` post, and the request to the admins `channel_binding` posts
- * for one who is not an admin.
+ * refused, the lines `access`'s `register`, `unregister`, `appoint` and `dismiss` post, and the request to the admins
+ * `channel_binding` posts for one who is not an admin.
  *
  * @example
  *   userWords(locale).registered(mention(user), user.githubLogin);
@@ -49,6 +49,8 @@ export const userWords = dictionary({
 			`${who} の GitHub のログインを ${previous} から ${login} に直しました`,
 		unregistered: (who: string, login: string) =>
 			`${who}（GitHub の ${login}）の登録を外しました`,
+		unknownOperation: (given: string, allowed: readonly string[]) =>
+			`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 	},
 	en: {
 		notRegistered:
@@ -85,5 +87,7 @@ export const userWords = dictionary({
 			`Changed ${who}'s GitHub login from ${previous} to ${login}.`,
 		unregistered: (who, login) =>
 			`Removed the registration of ${who} (${login} on GitHub).`,
+		unknownOperation: (given, allowed) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 	},
 });
