@@ -31,8 +31,8 @@ import {
 } from "../questions/thread.test-helper";
 import { D1SettingsStore } from "../settings/store";
 import type { ChatUser, Env } from "../types";
-import { bookingWords } from "./messages";
 import type { BookingMailConfirmation } from "./mailbox";
+import { bookingWords } from "./messages";
 import { R2BookingScreenshots } from "./screenshots";
 import { BookingStore } from "./store";
 
