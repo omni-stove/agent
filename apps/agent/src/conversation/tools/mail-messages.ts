@@ -36,7 +36,8 @@ const EN_DRAFTS: Record<MailProvider, string> = {
 };
 
 /** Where a person removes the agent's access to their Google account, which also ends every other use of Google. */
-export const GOOGLE_CONNECTIONS_URL = "https://myaccount.google.com/connections";
+export const GOOGLE_CONNECTIONS_URL =
+	"https://myaccount.google.com/connections";
 
 const JA_FAILURES: Record<
 	Exclude<MailProvider, "gmail">,

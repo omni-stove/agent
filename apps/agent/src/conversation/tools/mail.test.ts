@@ -102,9 +102,7 @@ const users = {
 		user.userId === alice.userId ? registered : null,
 } as unknown as UserRegistry;
 
-const started = async (
-	input: NewMailJob,
-): Promise<MailReplyStartOutcome> => ({
+const started = async (input: NewMailJob): Promise<MailReplyStartOutcome> => ({
 	status: "started",
 	job: { ...input, id: 1, status: "received" } as unknown as MailJob,
 });

@@ -129,9 +129,7 @@ function outlookScopes(scopes: string): string[] {
 
 /** Whether the space-separated `scopes` of a Microsoft link include one that reads mail. */
 export function grantsOutlookRead(scopes: string): boolean {
-	return outlookScopes(scopes).some((scope) =>
-		OUTLOOK_READ_SCOPES.has(scope),
-	);
+	return outlookScopes(scopes).some((scope) => OUTLOOK_READ_SCOPES.has(scope));
 }
 
 /** Whether the space-separated `scopes` of a Microsoft link include one that saves drafts. */
