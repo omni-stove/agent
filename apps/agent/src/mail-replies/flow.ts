@@ -216,11 +216,6 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			console.info(
 				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its Gmail thread`,
 			);
-			await this.#tellSupersededElsewhere(
-				job,
-				superseded,
-				others.filter((other) => other.id < job.id),
-			);
 		}
 		const { defer } = this.#deps;
 		if (defer !== undefined) {
@@ -472,28 +467,18 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 					key === "confidential-decided",
 			)
 		) {
-			await this.#tellSupersededElsewhere(
-				job,
-				earlier.filter((other) => other.status === "superseded"),
-				[],
-				true,
-			);
 			await this.#confidential(run, triage);
 			return;
 		}
 		run.public = true;
 		// One asked for by hand is answered even when the triage finds no reply needed: whoever asked judged it does.
 		if (!triage.needsReply && job.watchId !== null) {
-			await this.#tellSupersededElsewhere(
-				job,
-				earlier.filter((other) => other.status === "superseded"),
-				[],
-				true,
-			);
+			await this.#tellSupersededElsewhere(run, earlier, null);
 			await this.#move(run, "not_needed");
 			return;
 		}
 		const threadId = await this.#announce(run, message, triage, earlier);
+		await this.#tellSupersededElsewhere(run, earlier, threadId);
 		const question = triage.productQuestion
 			? (triage.repoQuestion?.trim() ?? "")
 			: "";
@@ -572,39 +557,39 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	}
 
 	/**
-	 * Tells the Slack threads of superseded jobs, other than the one the new job goes on in, that no draft follows. A failed post is logged and does not stop the new job.
+	 * Tells the Slack threads of the superseded jobs among `earlier`, other than `continuing` (the one the new job goes on
+	 * in, or null when it goes on in none), that no draft follows. Only called on the public path, since a confidential
+	 * message must not be hinted at in a public thread. It is recorded as one post of the job, so that it is not repeated
+	 * when the job is tried again. A failed post is logged and does not stop the new job.
 	 */
 	async #tellSupersededElsewhere(
-		job: MailJob,
-		superseded: readonly MailJob[],
+		run: Run,
 		earlier: readonly MailJob[],
-		endsWithoutThread = false,
+		continuing: string | null,
 	): Promise<void> {
-		const continuing = endsWithoutThread
-			? null
-			: (job.threadId ??
-				earlier.findLast(
-					(other) =>
-						other.threadId !== null && sameChannel(other.channel, job.channel),
-				)?.threadId ??
-				null);
-		for (const other of superseded) {
-			const threadId = other.threadId;
-			if (threadId === null || threadId === continuing) {
-				continue;
+		await this.#post(run, "superseded-told", async () => {
+			for (const other of earlier) {
+				const threadId = other.threadId;
+				if (
+					other.status !== "superseded" ||
+					threadId === null ||
+					threadId === continuing
+				) {
+					continue;
+				}
+				try {
+					const link = await this.#link(other);
+					await this.#deps.poster.postToThread(
+						threadId,
+						mailReplyWords(other.locale).followedUpElsewhere(link),
+					);
+				} catch (error) {
+					console.error(
+						`telling the thread of superseded mail job ${other.id} failed: ${describeError(error)}`,
+					);
+				}
 			}
-			try {
-				const link = await this.#link(other);
-				await this.#deps.poster.postToThread(
-					threadId,
-					mailReplyWords(other.locale).followedUpElsewhere(link),
-				);
-			} catch (error) {
-				console.error(
-					`telling the thread of superseded mail job ${other.id} failed: ${describeError(error)}`,
-				);
-			}
-		}
+		});
 	}
 
 	/**
