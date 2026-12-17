@@ -286,12 +286,12 @@ async function set(
 		reply: words.watched({
 			id: watch.id,
 			query: watch.query,
-			matched: matched.length,
+			matched: matched.messages.length,
 			channel: channelMention(watch.channel),
 			repo: watch.repo,
 		}),
 		watches: [summaryOf(watch)],
-		matched_last_7_days: matched.length,
+		matched_last_7_days: matched.messages.length,
 	};
 }
 

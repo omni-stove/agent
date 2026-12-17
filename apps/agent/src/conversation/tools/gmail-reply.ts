@@ -249,6 +249,7 @@ async function answerMessage(
 		gmailThreadId,
 		repo: deps.repo,
 		channel: deps.channel,
+		threadId: context.threadId,
 		locale,
 	});
 	return outcome.status === "started"
