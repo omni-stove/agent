@@ -74,6 +74,7 @@ export const UNATTENDED_RULES = {
 		triggers: SCHEDULE_ONLY,
 		operations: ["find"] satisfies readonly GmailOperation[],
 	},
+	mail_watch: null,
 	read_tree: null,
 	request: null,
 	propose_plan: null,

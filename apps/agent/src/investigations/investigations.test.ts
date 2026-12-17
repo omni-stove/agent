@@ -440,6 +440,55 @@ describe("POST /webhooks/investigations", () => {
 			]);
 		});
 
+		it("Worker では、知らせる関数の終わりを待たずに応答し、waitUntil に渡す", async () => {
+			await record();
+			let release = () => {};
+			const listening = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const waited: Promise<unknown>[] = [];
+			const app = investigationsWebhook(
+				() => ({
+					poster: {
+						post: async (threadId, markdown) => {
+							posts.push({ threadId, markdown });
+						},
+					},
+				}),
+				(e) => ({ ...d1InvestigationsWebhookStores(e), investigations: store }),
+				() => async (settlement) => {
+					await listening;
+					told.push(settlement);
+				},
+			);
+			const body = JSON.stringify(webhook());
+			const response = await app.request(
+				"https://agent.example.com/webhooks/investigations",
+				{
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Investigator-Signature": sign(body),
+					},
+					body,
+				},
+				env,
+				{
+					waitUntil: (task: Promise<unknown>) => {
+						waited.push(task);
+					},
+					passThroughOnException: () => {},
+					props: {},
+				} as unknown as ExecutionContext,
+			);
+			expect(await response.json()).toEqual({ status: "answered" });
+			expect(told).toEqual([]);
+			expect(waited).toHaveLength(1);
+			release();
+			await Promise.all(waited);
+			expect(told).toHaveLength(1);
+		});
+
 		it("知らせる関数が失敗しても、投稿と応答と usage は変わらずログに出す", async () => {
 			await record();
 			const response = await send(webhook(), undefined, async () => {
@@ -670,6 +719,51 @@ describe("Worker への配線", () => {
 		expect(await res.json()).toEqual({ status: "answered" });
 		expect(posts).toEqual([
 			{ threadId: THREAD, markdown: expect.stringContaining(COMMIT) },
+		]);
+	});
+
+	it("createApp は答えたあと、メールの返信の流れに調査の終わりを ingress から投稿できる形で知らせる", async () => {
+		await record();
+		const posts: { threadId: string; markdown: string }[] = [];
+		const ingress = {
+			async postToThread(threadId: string, markdown: string) {
+				posts.push({ threadId, markdown });
+			},
+		} as unknown as Ingress;
+		const told: InvestigationSettlement[] = [];
+		const app = createApp(() => ingress, {
+			investigationsStoresFor: (e) => ({
+				...d1InvestigationsWebhookStores(e),
+				investigations: store,
+			}),
+			investigationSettledFor: (_env, poster) => async (settlement) => {
+				told.push(settlement);
+				await poster.postToThread(THREAD, "下書きを保存しました");
+			},
+		});
+		const body = JSON.stringify(webhook());
+		await app.request(
+			"https://agent.example.com/webhooks/investigations",
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-Investigator-Signature": `sha256=${createHmac("sha256", SECRET).update(body).digest("hex")}`,
+				},
+				body,
+			},
+			env,
+		);
+
+		expect(told).toEqual([
+			expect.objectContaining({
+				outcome: "answered",
+				investigation: expect.objectContaining({ id: ID }),
+			}),
+		]);
+		expect(posts.map((post) => post.markdown)).toEqual([
+			expect.stringContaining(COMMIT),
+			"下書きを保存しました",
 		]);
 	});
 

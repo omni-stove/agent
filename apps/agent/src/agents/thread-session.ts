@@ -56,6 +56,7 @@ import {
 	Conversation,
 	type ConversationBookings,
 	type ConversationDeps,
+	type ConversationMailReplies,
 	type ConversationPages,
 	type ConversationReply,
 	type ConversationTurn,
@@ -104,6 +105,7 @@ import { googleCalendarEventsFor } from "../google/calendar-events";
 import { googleGmailFor } from "../google/gmail";
 import {
 	type GoogleGmailDrafts,
+	gmailLinksFor,
 	googleGmailDraftsFor,
 } from "../google/gmail-drafts";
 import { googleConfig } from "../google/keys";
@@ -145,6 +147,9 @@ import {
 } from "../images/templates";
 import { ThreadImageStore } from "../images/thread-images";
 import { fallbackUse, type ImageUse } from "../images/uses";
+import { confidentialChannelCheckFor } from "../mail-replies/channels";
+import { mailReplyStoreFor } from "../mail-replies/store";
+import { mailReplyFlowFor, mailReplyGmailFor } from "../mail-replies/worker";
 import type { MeetingActionPayload } from "../meetings/card";
 import {
 	MeetingDesk,
@@ -413,6 +418,22 @@ export interface ThreadSessionDeps {
 	 * `googleGmailDraftsFor(env)`.
 	 */
 	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	/**
+	 * What `gmail`'s `answer` and `mail_watch` reach; defaults to D1's mail replies, the requester's Gmail and the mail
+	 * replies' flow (`mailReplyFlowFor`) posting through {@link ThreadSessionDeps.postToChannel} and
+	 * {@link ThreadSessionDeps.postToThread}, and to none (neither is offered) without both of those.
+	 */
+	mailReplies?: ConversationMailReplies;
+	/**
+	 * Posts Markdown in a thread in the agent's name, through the ingress Agent (`IngressAgent.postToThread`); the mail
+	 * replies post their progress through it.
+	 */
+	postToThread?: (threadId: string, markdown: string) => Promise<void>;
+	/**
+	 * Keeps `task` running after the turn that began it returns (the Durable Object's `waitUntil`), so that an email
+	 * `gmail`'s `answer` took is worked on at once; without it, the 5-minute sweep takes it up.
+	 */
+	defer?: (task: Promise<unknown>) => void;
 	/** The notes of a channel, for `channel_note` and `<channel_notes>`; defaults to D1's (`channelNotesFor`). */
 	channelNotes?: (channel: ChatChannel) => ChannelNoteStore;
 	/** Creates the channels of `create_channel`; defaults to the platforms' APIs with the Worker's secrets. */
@@ -973,6 +994,7 @@ export class ThreadSession {
 			gmail:
 				this.#deps.gmailDrafts ??
 				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
+			...this.#mailRepliesOf(),
 			channelNotes:
 				this.#deps.channelNotes?.(channel) ??
 				channelNotesFor(this.#deps.env, channel, this.#deps.now),
@@ -1846,6 +1868,45 @@ export class ThreadSession {
 			locale,
 		);
 	};
+
+	/**
+	 * Returns what `gmail`'s `answer` and `mail_watch` reach, as `ConversationDeps.mailReplies`: the one given, or else
+	 * D1's mail replies, the requester's Gmail over their Google link, the mail replies' flow posting through the ingress
+	 * Agent (an email taken by hand moved on in {@link ThreadSessionDeps.defer}), and Slack's checks of the channels.
+	 * Nothing without both {@link ThreadSessionDeps.postToChannel} and {@link ThreadSessionDeps.postToThread}, as the
+	 * replies could not be posted.
+	 */
+	#mailRepliesOf(): { mailReplies?: ConversationMailReplies } {
+		const { env, mailReplies, postToChannel, postToThread, defer } = this.#deps;
+		if (mailReplies !== undefined) {
+			return { mailReplies };
+		}
+		if (postToChannel === undefined || postToThread === undefined) {
+			return {};
+		}
+		const store = mailReplyStoreFor(env);
+		const gmail = mailReplyGmailFor(env, { locale: this.#locale });
+		return {
+			mailReplies: {
+				starter: mailReplyFlowFor(env, {
+					poster: { postToChannel, postToThread },
+					store,
+					gmail,
+					messages: this.#messagesClient(),
+					...(defer === undefined ? {} : { defer }),
+					...(this.#deps.now === undefined ? {} : { now: this.#deps.now }),
+				}),
+				store,
+				threads: googleGmailDraftsFor(env, { locale: this.#locale }),
+				gmail,
+				links: gmailLinksFor(env, { locale: this.#locale }),
+				isPublic: publicChannelCheckFrom(
+					this.#deps.relayChannels ?? relayChannelCheckFor(env),
+				),
+				isConfidential: confidentialChannelCheckFor(env),
+			},
+		};
+	}
 
 	/**
 	 * Returns what `web_page` publishes to, as `ConversationDeps.pages`: the pages' records, the `SNAPSHOTS` bucket the

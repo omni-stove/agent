@@ -14,6 +14,7 @@ Slack app
 - Bot events: `app_mention`, `message.channels`, `message.groups` for private channels, and `reaction_added`, by which 🤖 (`robot_face`) on a post in a public channel asks the agent about it.
 - Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:read`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
 - Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.
+- Mail watches (`mail_watch`) post confidential mail only in one private channel an admin sets (「機密のメールは #mail-private に出して」). Invite the agent to that channel first (`/invite @agent` there): the agent checks that it is private, that it is in it and that it is not shared outside the company, and refuses it otherwise. No scope is added for it. The agent only posts there and answers nothing posted in it, mentions included.
 - The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.
 
 Teams bot (`TEAMS_APP_ID` / `TEAMS_APP_PASSWORD` / `TEAMS_APP_TENANT_ID`, optional `TEAMS_SERVICE_URL`)

@@ -18,11 +18,14 @@ import { gitHubClientFor } from "./github/client";
 import { type AppGitHub, githubWebhook } from "./github-events/webhook";
 import { type GoogleOAuthDeps, googleOAuth } from "./google/oauth";
 import { DEFAULT_LOCALE } from "./i18n/locale";
+import type { InvestigationSettledListener } from "./investigations/settled";
 import {
 	d1InvestigationsWebhookStores,
 	type InvestigationsWebhookStores,
 	investigationsWebhook,
 } from "./investigations/webhook";
+import type { MailReplyPoster } from "./mail-replies/types";
+import { mailReplyFlowFor } from "./mail-replies/worker";
 import { D1RunLedger } from "./notify/runs";
 import { plannerApi } from "./planner/api";
 import type { PlannerWebhook } from "./planner/types";
@@ -149,6 +152,15 @@ export interface AppDeps {
 	releaseDemosStoresFor?: (env: Env) => ReleaseDemosWebhookStores;
 	/** Where the investigations webhook reads and records. Defaults to D1 ({@link d1InvestigationsWebhookStores}). */
 	investigationsStoresFor?: (env: Env) => InvestigationsWebhookStores;
+	/**
+	 * What the investigations webhook tells of each question it settles, posting through `poster` (the ingress Agent).
+	 * Defaults to the mail replies' ({@link mailReplySettledListener}), which carries a mail waiting for the answer on
+	 * to its draft.
+	 */
+	investigationSettledFor?: (
+		env: Env,
+		poster: MailReplyPoster,
+	) => InvestigationSettledListener;
 	/** Where `POST /api/turns` reads its tokens and records its turns. Defaults to D1 ({@link d1TurnApiStores}). */
 	turnApiStoresFor?: (env: Env) => Pick<TurnApiDeps, "tokens" | "turns">;
 	/**
@@ -190,6 +202,17 @@ export function turnApiChecksFor(env: Env): TurnApiChecks {
 }
 
 /**
+ * Returns the listener that carries a mail waiting for its question to the repo on to its draft, or ends it without
+ * one, when the question settles (`MailReplyFlow.investigationSettled`), over the Worker's environment.
+ */
+export function mailReplySettledListener(
+	env: Env,
+	poster: MailReplyPoster,
+): InvestigationSettledListener {
+	return mailReplyFlowFor(env, { poster }).investigationSettled;
+}
+
+/**
  * Builds the Worker's HTTP routes:
  *
  * - `GET /`: the ingress Agent's {@link AgentStatus}; 200 when ready, 503 when a secret is missing or the
@@ -212,7 +235,9 @@ export function turnApiChecksFor(env: Env): TurnApiChecks {
  * - `POST /webhooks/release-demos` ({@link releaseDemosWebhook}): release-demo.yml's drafts and what came of them,
  *   whose cards and notices are posted to the repo's channel and the cards' threads through the ingress Agent.
  * - `POST /webhooks/investigations` ({@link investigationsWebhook}): investigator.yml's answers to the questions
- *   `ask_repo` dispatched, posted in the questions' threads through the ingress Agent ({@link Ingress.postToThread}).
+ *   `ask_repo` and the mail replies dispatched, posted in the questions' threads through the ingress Agent
+ *   ({@link Ingress.postToThread}). A mail waiting for the answer is then carried on to its draft after the response
+ *   ({@link AppDeps.investigationSettledFor}).
  * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
  *   linking their Google account from the link `connect_google` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
@@ -365,6 +390,15 @@ export function createApp(
 				},
 			}),
 			deps.investigationsStoresFor ?? d1InvestigationsWebhookStores,
+			(env) =>
+				(deps.investigationSettledFor ?? mailReplySettledListener)(env, {
+					async postToChannel(channel, markdown) {
+						return (await ingressFor(env)).postToChannel(channel, markdown);
+					},
+					async postToThread(threadId, markdown) {
+						await (await ingressFor(env)).postToThread(threadId, markdown);
+					},
+				}),
 		),
 	);
 	app.route("/", googleOAuth(deps.google));

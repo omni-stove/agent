@@ -3,7 +3,7 @@ import type { MergeWindow } from "./pulls/digest";
 
 /**
  * The one Cron Trigger: every 5 minutes. The Workers Free plan allows 5 cron triggers per account, so the Discord
- * Gateway's watch, the time-out of unanswered questions to repos, the weekday-morning digests and proposals, and the Friday-evening digest share this one and {@link runScheduled} tells
+ * Gateway's watch, the time-out of unanswered questions to repos, the mail watches and replies, the weekday-morning digests and proposals, and the Friday-evening digest share this one and {@link runScheduled} tells
  * them apart by `scheduledTime`. It must equal the cron in wrangler.jsonc, which cannot import it.
  */
 export const SCHEDULED_CRON = "*/5 * * * *";
@@ -28,6 +28,12 @@ export interface ScheduledJobs {
 	 * (`timeOutInvestigations`).
 	 */
 	timeOutInvestigations(): Promise<unknown>;
+	/** Searches each mail watch's mailbox for new mail matching it and takes what it finds (`patrolMailWatches`). */
+	patrolMailWatches(): Promise<unknown>;
+	/** Moves on the mail being answered that no process holds, as far as each can go (`advanceOpenMailJobs`). */
+	advanceMailJobs(): Promise<unknown>;
+	/** Posts each mail watch's digest of the mail found to need no reply (`postNotNeededDigests`). */
+	postMailDigests(): Promise<unknown>;
 }
 
 /**
@@ -35,12 +41,14 @@ export interface ScheduledJobs {
  *
  * - Every run: keeps the Discord Gateway connected, so that a connection whose Durable Object was evicted, or that
  *   stopped after Discord refused the bot, comes back within 5 minutes; and tells the threads of the questions asked
- *   of a repo whose answer did not come in time, so that the asker hears within 5 minutes of the time-out.
+ *   of a repo whose answer did not come in time, so that the asker hears within 5 minutes of the time-out; and
+ *   searches the mail watches' mailboxes, then moves on the mail being answered, so that a message taken by the
+ *   patrol, or one whose process stopped halfway, goes on within 5 minutes.
  * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
- *   then the open pull requests, then closes the proposals left unanswered and dispatches the proposers. The
- *   expiry comes before the dispatch, so that a repo whose unanswered proposals have just expired is sent the
- *   proposer again the same morning.
+ *   then the open pull requests, then closes the proposals left unanswered and dispatches the proposers, then posts
+ *   the mail watches' digests of the mail that needed no reply. The expiry comes before the dispatch, so that a repo
+ *   whose unanswered proposals have just expired is sent the proposer again the same morning.
  * - 9:00 UTC Friday (18:00 JST Friday): posts what was merged in the 7 days before `scheduledTime`, on a day off
  *   too, as that week would otherwise have no summary.
  *
@@ -62,8 +70,19 @@ export async function runScheduled(
 		attempt("investigations: the unanswered ones could not be timed out", () =>
 			jobs.timeOutInvestigations(),
 		),
+		answerMail(jobs),
 		postDigests(event.scheduledTime, jobs),
 	]);
+}
+
+async function answerMail(jobs: ScheduledJobs): Promise<void> {
+	// The patrol comes first, so that the mail it takes is moved on in the same run.
+	await attempt("mail watches: could not be patrolled", () =>
+		jobs.patrolMailWatches(),
+	);
+	await attempt("mail replies: the open ones could not be moved on", () =>
+		jobs.advanceMailJobs(),
+	);
 }
 
 async function postDigests(until: number, jobs: ScheduledJobs): Promise<void> {
@@ -107,6 +126,9 @@ async function postDigests(until: number, jobs: ScheduledJobs): Promise<void> {
 	);
 	await attempt("proposals: the proposers could not be dispatched", () =>
 		jobs.dispatchProposers(),
+	);
+	await attempt("mail digests: could not be posted", () =>
+		jobs.postMailDigests(),
 	);
 }
 
