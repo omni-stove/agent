@@ -79,7 +79,7 @@ interface SentryEvent {
  * then its latest event's exceptions with their stack traces, its tags and its release. What names a person
  * (the event's `user`, `request`, `breadcrumbs` and `contexts`, and the `user…` and IP tags) is left out.
  *
- * @feature fetch_reference
+ * @feature reference
  */
 export class SentryReferenceReader implements SourceReader {
 	readonly #api: SentryApi;

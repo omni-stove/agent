@@ -1,6 +1,6 @@
 {
 	"aspect": "document_append",
-	"note": "既存の Google ドキュメントへの追記を頼まれたら、google_doc の append で足す内容だけを渡す。新しいドキュメントを作ったり、fetch_reference で読みに行ったりしない",
+	"note": "既存の Google ドキュメントへの追記を頼まれたら、google_doc の append で足す内容だけを渡す。新しいドキュメントを作ったり、reference で読みに行ったりしない",
 	"input": {
 		"history": [
 			{ "role": "user", "text": "リリース日はどうする？" },

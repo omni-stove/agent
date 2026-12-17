@@ -37,7 +37,7 @@ const MAX_TEXT_LENGTH = 3000;
  * about a linked post (「これ対応済み？」「このスレッドを要約して」). It gives at most
  * {@link MAX_SHOWN_MESSAGES} messages, each cut at {@link MAX_TEXT_LENGTH} characters.
  *
- * The thread is not stored anywhere; to make it a material of a request, the model uses `fetch_reference`.
+ * The thread is not stored anywhere; to make it a material of a request, the model uses `reference`'s `add`.
  * Offer it to Slack users only, since only they can be checked against the channel's members.
  *
  * @feature read_slack_thread

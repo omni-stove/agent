@@ -42,7 +42,7 @@ export type ReadableReference =
 
 /**
  * Turns a snapshot read by a `ReferenceReader` into what the conversation model can read, for a material read
- * without a request (`fetch_reference` in a thread with no parent issue).
+ * without a request (`reference`'s `read`).
  *
  * Notion pages and databases become Markdown, Google Sheets become each sheet's cell values as tab-separated
  * lines under its title, and other text (Google Docs' and Sentry's Markdown, Slack's JSON, text files) is given
@@ -52,7 +52,7 @@ export type ReadableReference =
  * @param locale The language of the reasons it throws.
  * @throws {ReferenceReadError} When the snapshot is of a kind the model cannot read (a Word or Excel file on
  *   Drive), or is an image larger than the Messages API takes.
- * @feature fetch_reference
+ * @feature reference
  */
 export function readableReference(
 	snapshot: ReferenceSnapshot,

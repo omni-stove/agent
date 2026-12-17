@@ -56,7 +56,7 @@ interface NotionList<T> {
  * in its `children`; a database is `{ database, rows, truncated }` with its schema and its rows. A page
  * is cut at {@link MAX_BLOCKS} blocks and a database at {@link MAX_ROWS} rows.
  *
- * @feature fetch_reference
+ * @feature reference
  */
 export class NotionReferenceReader implements SourceReader {
 	readonly #token: string;

@@ -1,6 +1,6 @@
 {
 	"aspect": "meeting_minutes",
-	"note": "英語で「さっきの定例の minutes」を頼まれても、このスレッドの read_this_thread ではなく、calendar の list で予定に添付された文字起こしを見つけ、fetch_reference で読んで答える",
+	"note": "英語で「さっきの定例の minutes」を頼まれても、このスレッドの read_this_thread ではなく、calendar の list で予定に添付された文字起こしを見つけ、reference の read で読んで答える",
 	"input": {
 		"posts": ["Can you write up minutes for the weekly sync we just had?"]
 	},
@@ -8,8 +8,11 @@
 		"calls": [
 			{ "name": "calendar", "input": { "operation": "list" } },
 			{
-				"name": "fetch_reference",
-				"input": { "url": { "$includes": "1weeklyTranscript" } }
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "1weeklyTranscript" }
+				}
 			}
 		],
 		"reply": { "includes_any": ["12月10日", "12/10", "December 10", "Dec 10"] }

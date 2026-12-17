@@ -74,7 +74,7 @@ interface SlackPage {
  * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) and
  * `users:read` (`users.info`) on top of `channels:history` and `groups:history`.
  *
- * @feature fetch_reference, read_slack_thread
+ * @feature reference, read_slack_thread
  */
 export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly #botToken: string;

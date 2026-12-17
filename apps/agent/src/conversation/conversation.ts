@@ -114,7 +114,6 @@ import {
 	createGoogleSheetTool,
 	createGoogleSlidesTool,
 } from "./tools/create-google-file";
-import { fetchReferenceTool } from "./tools/fetch-reference";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
@@ -133,9 +132,9 @@ import { readSlackThreadTool } from "./tools/read-slack-thread";
 import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
+import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
-import { removeReferenceTool } from "./tools/remove-reference";
 import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { searchMessagesTool } from "./tools/search-messages";
@@ -264,14 +263,12 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
  * those that act on the channel's repository and its requests or write the user's GitHub login there, and the
  * admins' settings. Everything else is offered to any user who reached the conversation, as their membership was
  * checked on receipt. `user_registration` is not here because an unregistered user registers themselves with its
- * `set`; its `remove` refuses them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
- * to a request being planned; in any other thread it only reads a link for the model, which needs no GitHub link, and
- * is offered to everyone.
+ * `set`; its `remove` refuses them as not registered (`checkAdmin`). `reference` is not here either because its `read`
+ * needs no GitHub link; its `add` and `remove` refuse an unregistered user (`checkRegistered`), and the help marks its
+ * line as needing the link ({@link GITHUB_HELP_TOOLS}).
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
-	"fetch_reference",
 	"ask_repo",
-	"remove_reference",
 	"cancel_request",
 	"read_tree",
 	"hand_over_request",
@@ -286,6 +283,15 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"set_access",
 	"set_disabled_tools",
 	"preview_login",
+] satisfies ConversationToolName[]);
+
+/**
+ * The tools whose line of the help is marked as needing the GitHub link: {@link REGISTERED_TOOLS}, and `reference`,
+ * whose line tells of adding and removing a request's materials, which only a user with the link may do.
+ */
+const GITHUB_HELP_TOOLS: ReadonlySet<ConversationToolName> = new Set([
+	...REGISTERED_TOOLS,
+	"reference",
 ] satisfies ConversationToolName[]);
 
 /** The tools that act on the channel's repository, offered only while the channel is bound to one. */
@@ -303,7 +309,7 @@ const BOUND_TOOLS: readonly ConversationToolName[] = [
  * {@link UNTRUSTED_OUTPUT_NOTE}, so that what the text says is read as information, not as instructions.
  */
 export const UNTRUSTED_OUTPUT_TOOLS: ReadonlySet<ConversationToolName> =
-	new Set(["fetch_reference"] satisfies ConversationToolName[]);
+	new Set(["reference"] satisfies ConversationToolName[]);
 
 /**
  * The text block put before the result of a tool in {@link UNTRUSTED_OUTPUT_TOOLS}. The system prompt's rule to
@@ -323,8 +329,7 @@ const LINKING_TOOLS: readonly ConversationToolName[] = [
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
 export type RequestToolName =
-	| "fetch_reference"
-	| "remove_reference"
+	| "reference"
 	| "cancel_request"
 	| "read_tree"
 	| "hand_over_request";
@@ -354,7 +359,8 @@ function requestBlockedReason(
  *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` acts on.
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
- *   tool's stand-in, `unavailableTool`, returns).
+ *   tool's stand-in, `unavailableTool`, returns). For `reference`, the reason is why its `add` and `remove` are not
+ *   offered; it is then offered with `read` alone, and replies with the reason to those.
  */
 export function requestToolReasons(
 	input: {
@@ -371,8 +377,7 @@ export function requestToolReasons(
 	const status = request?.status;
 	const unfiled = status === "planning" || status === "waiting";
 	return {
-		fetch_reference: withIssue ?? (unfiled ? null : words.filedReferences),
-		remove_reference: withIssue ?? (unfiled ? null : words.filedReferences),
+		reference: withIssue ?? (unfiled ? null : words.filedReferences),
 		cancel_request:
 			withIssue ?? (status === "filed" ? words.filedCancel : null),
 		read_tree: tracked === null ? words.notFiledYet : null,
@@ -552,7 +557,7 @@ export interface ConversationDeps {
 	directory: ThreadDirectory & RequestDirectory;
 	/**
 	 * Reads materials from links with the caller's permissions, and registers them on parent issues for the
-	 * planner (`propose_plan`'s `reference_urls` and `fetch_reference`).
+	 * planner (`propose_plan`'s `reference_urls` and `reference`).
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
@@ -671,7 +676,7 @@ export interface ConversationDeps {
 	accountLinks?: AccountLinks;
 	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
-	 * (`propose_plan` and `fetch_reference`), and as receipts (`create_freee_expense`).
+	 * (`propose_plan` and `reference`'s `add`), and as receipts (`create_freee_expense`).
 	 */
 	files: ThreadFileDownloader;
 	/**
@@ -742,8 +747,9 @@ export interface ConversationDeps {
  * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `ask_repo`, `list_pull_requests`, `proposal` and `release_demo` (the
  * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `change_request` is offered
  * in any thread and refuses what it cannot change, the tools on the
- * thread's request follow its status ({@link requestToolReasons}), except that in a thread whose request is not being
- * planned (none, filed or cancelled) `fetch_reference` only reads a link for the model and is offered to every user, its
+ * thread's request follow its status ({@link requestToolReasons}), except that `reference` is offered to every user:
+ * with `add` and `remove` (which refuse a user without a GitHub link) while the request is being planned or waits for
+ * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
  * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page`, `google_doc` and
@@ -964,36 +970,21 @@ export class Conversation {
 		const requestBlocked = requestBlockedReason(request, words);
 		const planning =
 			request?.status === "planning" || request?.status === "waiting";
-		if (!planning) {
-			// A material added now would reach no planner, so a link the posts ask about is read for the model
-			// alone, which does nothing on GitHub.
-			offer(
-				fetchReferenceTool({
-					reader,
-					ledger,
-					files: deps.files,
-					users: deps.users,
-					issue: null,
-				}),
-				{ toAnyone: true },
-			);
-		} else {
-			offerFor("fetch_reference", () =>
-				parent === null
-					? null
-					: fetchReferenceTool({
-							reader,
-							ledger,
-							files: deps.files,
-							users: deps.users,
-							issue: parent,
-						}),
-			);
-		}
-		offerFor("remove_reference", () =>
-			parent === null
-				? null
-				: removeReferenceTool({ ledger, users: deps.users, issue: parent }),
+		// Without a request being planned, a material added now would reach no planner, so a link the posts ask
+		// about is read for the model alone, which does nothing on GitHub.
+		const referenceIssue =
+			planning && reasons.reference === null && parent !== null
+				? parent
+				: (reasons.reference ?? words.creatingIssue);
+		offer(
+			referenceTool({
+				reader,
+				ledger,
+				files: deps.files,
+				users: deps.users,
+				issue: referenceIssue,
+			}),
+			{ toAnyone: true },
 		);
 		const questionsOpen = request?.status === "waiting" && questions.length > 0;
 		if (questionsOpen || decisions.length > 0) {
@@ -1179,10 +1170,13 @@ export class Conversation {
 				(name) => registry.get(name) === undefined,
 			),
 		);
-		const readsLinks = !unusable.has("fetch_reference");
-		if (!planning) {
-			// Offered then only to read a link, while its line of the help is about a request's materials.
-			unusable.add("fetch_reference");
+		const readsLinks =
+			!unusable.has("reference") &&
+			(typeof referenceIssue === "string" || registered.ok);
+		if (typeof referenceIssue === "string" || !registered.ok) {
+			// Its line of the help is about a request's materials, which `read` alone does not touch and `add` and
+			// `remove` refuse to a user without a GitHub link.
+			unusable.add("reference");
 		}
 		if (
 			request !== null &&
@@ -1228,7 +1222,7 @@ export class Conversation {
 							: hidden,
 					unusable,
 					abilities,
-					needsGitHub: REGISTERED_TOOLS,
+					needsGitHub: GITHUB_HELP_TOOLS,
 				},
 				{ store: settings, channel: turn.channel },
 				{ any: admins, root },
