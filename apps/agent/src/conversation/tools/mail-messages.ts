@@ -22,7 +22,7 @@ const EN_ASK_CONNECT: Record<MailProvider, string> = {
 	imap: '"connect my IMAP mail"',
 };
 
-// Where the person finds a draft the agent saved. A Latin name is set off by spaces in Japanese text.
+// Japanese text sets a Latin name off with spaces, so the values carry them at their ends.
 const JA_DRAFTS: Record<MailProvider, string> = {
 	gmail: " Gmail の下書き",
 	outlook: " Outlook の下書き",
