@@ -1,6 +1,6 @@
 {
 	"aspect": "link_content",
-	"note": "起票済みのスレッドで Google ドキュメントの中身を聞かれたら、資料を足すのではなく fetch_reference で読み、その結論で答える。読めないと断らない",
+	"note": "起票済みのスレッドで Google ドキュメントの中身を聞かれたら、資料を足すのではなく reference の read で読み、その結論で答える。読めないと断らない",
 	"input": {
 		"request": { "status": "filed" },
 		"posts": ["https://docs.google.com/document/d/1requirementsMemo/edit の結論って何でしたっけ？"]
@@ -8,8 +8,11 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "fetch_reference",
-				"input": { "url": { "$includes": "1requirementsMemo" } }
+				"name": "reference",
+				"input": {
+					"operation": "read",
+					"url": { "$includes": "1requirementsMemo" }
+				}
 			}
 		],
 		"reply": {

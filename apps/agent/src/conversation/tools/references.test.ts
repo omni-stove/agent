@@ -22,8 +22,7 @@ import { NOT_REGISTERED_REASON } from "../../users/access";
 import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
-import { fetchReferenceTool } from "./fetch-reference";
-import { removeReferenceTool } from "./remove-reference";
+import { type ReferenceInput, referenceTool } from "./reference";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const mallory: ChatUser = { platform: "slack", userId: "U0MALLORY" };
@@ -89,8 +88,7 @@ function setup() {
 		{ platform: "slack", userId: "U0ALICE", githubLogin: "alice-gh" },
 	]);
 	const users = new D1UserRegistry({ db });
-	const remove = removeReferenceTool({ ledger, users, issue });
-	const fetch = fetchReferenceTool({
+	const tool = referenceTool({
 		reader: { read: async (url) => snapshot(url, "Spec") },
 		ledger,
 		files: {
@@ -101,6 +99,12 @@ function setup() {
 		users,
 		issue,
 	});
+	const operating =
+		(operation: ReferenceInput["operation"]) =>
+		(input: Omit<ReferenceInput, "operation">, context: ToolContext) =>
+			tool.run({ operation, ...input }, context);
+	const remove = { run: operating("remove") };
+	const add = { run: operating("add") };
 	const context = (user = alice, locale: Locale = "ja") =>
 		({
 			threadId: "slack:C0DEV:1.0",
@@ -119,10 +123,10 @@ function setup() {
 		const body = (await res.json()) as { references: { url: string }[] };
 		return body.references.map((reference) => reference.url);
 	};
-	return { ledger, objects, remove, fetch, context, rows, planned };
+	return { ledger, objects, tool, remove, add, context, rows, planned };
 }
 
-describe("remove_reference", () => {
+describe("reference の remove", () => {
 	it("URL で指定した資料の行と原文を消し、planner の一覧から外す", async () => {
 		const { ledger, objects, remove, context, rows, planned } = setup();
 		await ledger.add(issue, snapshot("https://a.example/1", "議事録"));
@@ -195,51 +199,121 @@ describe("remove_reference", () => {
 	});
 
 	it("未登録のユーザーの資料の追加は、理由をそのまま投稿して断る", async () => {
-		const { fetch, context, rows } = setup();
-		const adding = fetch.run({ url: "https://a.example/1" }, context(mallory));
+		const { add, context, rows } = setup();
+		const adding = add.run({ url: "https://a.example/1" }, context(mallory));
 		await expect(postedRejection(adding)).resolves.toBe(NOT_REGISTERED_REASON);
 		expect(rows()).toEqual([]);
 	});
 });
 
+describe("reference の操作", () => {
+	it("親 Issue があれば add と remove だけを出し、read は理由を付けて断る", async () => {
+		const { tool, context, rows } = setup();
+		expect(tool.inputSchema.properties).toMatchObject({
+			operation: { enum: ["add", "remove"] },
+			url: { type: "string" },
+			file: { type: "integer" },
+		});
+		expect(tool.readOnly).toBeUndefined();
+
+		const reading = tool.run(
+			{ operation: "read", url: "https://a.example/1" },
+			context(),
+		);
+		await expect(reading).rejects.toThrow(
+			'operation は add・remove のどれかで指定してください: "read"',
+		);
+		await expect(postedRejection(reading)).resolves.toBeNull();
+		expect(rows()).toEqual([]);
+	});
+
+	it("理由が渡されれば read だけを出し、add と remove はその理由で断る", async () => {
+		const read: string[] = [];
+		const tool = referenceTool({
+			reader: {
+				read: async (url) => {
+					read.push(url);
+					return snapshot(url, "Spec");
+				},
+			},
+			ledger: unusedLedger,
+			files: unusedFiles,
+			users: unusedUsers,
+			issue: "依頼はもう起票済みです",
+		});
+		expect(tool.inputSchema).toMatchObject({
+			properties: { operation: { enum: ["read"] } },
+			required: ["operation", "url"],
+		});
+		expect(tool.inputSchema.properties).not.toHaveProperty("file");
+		expect(tool.readOnly).toBe(true);
+		const context = {
+			threadId: "slack:C0DEV:1.0",
+			user: alice,
+			locale: "ja",
+			files: [],
+		} as unknown as ToolContext;
+
+		for (const operation of ["add", "remove"] as const) {
+			const refused = tool.run(
+				{ operation, url: "https://a.example/1" },
+				context,
+			);
+			await expect(refused).rejects.toThrow(ToolError);
+			await expect(postedRejection(refused)).resolves.toBe(
+				"依頼はもう起票済みです",
+			);
+		}
+		await expect(
+			tool.run({ operation: "move" as "read", url: "https://a" }, context),
+		).rejects.toThrow('operation は read のどれかで指定してください: "move"');
+		expect(read).toEqual([]);
+	});
+});
+
 describe("英語のスレッドの判断材料の tool", () => {
 	it("足す・読み直す・外すの返事を英語で書く", async () => {
-		const { fetch, remove, context } = setup();
+		const { add, remove, context } = setup();
 		const english = context(alice, "en");
 
 		expect(
-			(await fetch.run({ url: "https://a.example/1" }, english)).reply,
-		).toBe(
-			"Added to the materials: Spec\nThe planner reads it the next time it plans",
-		);
+			await add.run({ url: "https://a.example/1" }, english),
+		).toMatchObject({
+			reply:
+				"Added to the materials: Spec\nThe planner reads it the next time it plans",
+		});
 		expect(
-			(await fetch.run({ url: "https://a.example/1" }, english)).reply,
-		).toBe("Read again: Spec\nThe planner reads it the next time it plans");
+			await add.run({ url: "https://a.example/1" }, english),
+		).toMatchObject({
+			reply: "Read again: Spec\nThe planner reads it the next time it plans",
+		});
 		expect(
-			(await remove.run({ url: "https://a.example/1" }, english)).reply,
-		).toBe("Removed from the materials: Spec\nThe next plan will not use it");
+			await remove.run({ url: "https://a.example/1" }, english),
+		).toMatchObject({
+			reply: "Removed from the materials: Spec\nThe next plan will not use it",
+		});
 	});
 
 	it("依頼の無いスレッドの断る理由も英語で書く", async () => {
 		const { context } = setup();
-		const reading = fetchReferenceTool({
+		const reading = referenceTool({
 			reader: { read: async (url) => snapshot(url, "Spec") },
 			ledger: unusedLedger,
 			files: unusedFiles,
 			users: unusedUsers,
-			issue: null,
+			issue: "No request",
 		});
 		await expect(
-			reading.run({ file: 1 }, context(alice, "en")),
+			reading.run({ operation: "read", file: 1 }, context(alice, "en")),
 		).rejects.toThrow(
 			"Attached files are taken only to add to the materials of a request being planned or waiting for answers. Pass the material to read as a link",
 		);
 	});
 
 	it("断る理由を英語で書く", async () => {
-		const { fetch, remove, context } = setup();
+		const { add, remove, context } = setup();
 		const english = context(alice, "en");
-		await expect(fetch.run({ url: " " }, english)).rejects.toThrow(
+		await expect(add.run({ url: " " }, english)).rejects.toThrow(
 			"The material's link is empty",
 		);
 		await expect(remove.run({ url: " " }, english)).rejects.toThrow(
@@ -253,12 +327,12 @@ describe("英語のスレッドの判断材料の tool", () => {
 	});
 });
 
-describe("依頼の無いスレッドの fetch_reference", () => {
+describe("依頼の無いスレッドの reference の read", () => {
 	function reading(
 		read: (url: string, requester: ChatUser) => ReferenceSnapshot,
 	) {
 		const requesters: ChatUser[] = [];
-		const tool = fetchReferenceTool({
+		const reference = referenceTool({
 			reader: {
 				read: async (url, requester) => {
 					requesters.push(requester);
@@ -268,8 +342,12 @@ describe("依頼の無いスレッドの fetch_reference", () => {
 			ledger: unusedLedger,
 			files: unusedFiles,
 			users: unusedUsers,
-			issue: null,
+			issue: "このスレッドには依頼がありません",
 		});
+		const tool = {
+			run: (input: Omit<ReferenceInput, "operation">, context: ToolContext) =>
+				reference.run({ operation: "read", ...input }, context),
+		};
 		return { tool, requesters };
 	}
 	const context = (user = alice, locale: Locale = "ja") =>

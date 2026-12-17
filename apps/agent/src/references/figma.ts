@@ -39,7 +39,7 @@ interface FigmaImages {
  *
  * Needs the token scope `file_content:read`.
  *
- * @feature fetch_reference
+ * @feature reference
  */
 export class FigmaReferenceReader implements SourceReader {
 	readonly #token: string;

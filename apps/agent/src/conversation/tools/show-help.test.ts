@@ -24,8 +24,7 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"change_request",
 	"request",
 	"answer_question",
-	"fetch_reference",
-	"remove_reference",
+	"reference",
 	"read_tree",
 	"list_pull_requests",
 	"proposal",
@@ -103,7 +102,7 @@ describe("show_help: 機能の仕様", () => {
 	});
 
 	it("知らない機能は、選べる名前を添えて断る", async () => {
-		await expect(ask("remove_reference")).rejects.toThrow("fetch_reference");
+		await expect(ask("create_google_sheet")).rejects.toThrow("google_doc");
 	});
 });
 
@@ -305,11 +304,11 @@ describe("show_help", () => {
 		const changes = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.includes("依頼の資料（リンク・ファイル）"));
-		expect(changes(["fetch_reference"])).not.toContain(NEEDS_GITHUB);
-		expect(changes(["fetch_reference", "remove_reference"])).toContain(
-			NEEDS_GITHUB,
-		);
+				.find((line) => line.includes("Google のドキュメント"));
+		expect(changes(["google_doc"])).not.toContain(NEEDS_GITHUB);
+		expect(
+			changes(["google_doc", "create_google_sheet", "create_google_slides"]),
+		).toContain(NEEDS_GITHUB);
 	});
 
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {

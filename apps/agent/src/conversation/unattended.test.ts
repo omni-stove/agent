@@ -9,11 +9,8 @@ import type {
 import type { ConversationReply } from "./conversation";
 import { ToolError } from "./errors";
 import { calendarTool } from "./tools/calendar";
-import {
-	type FetchReferenceDeps,
-	fetchReferenceTool,
-} from "./tools/fetch-reference";
 import { gmailTool } from "./tools/gmail-reply";
+import { type ReferenceToolDeps, referenceTool } from "./tools/reference";
 import { STAY_SILENT_TOOL } from "./tools/stay-silent";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
@@ -92,7 +89,7 @@ const referenceDeps = {
 	ledger: { add: vi.fn() },
 	files: {},
 	users: {},
-} as unknown as FetchReferenceDeps;
+} as unknown as Omit<ReferenceToolDeps, "issue">;
 
 /**
  * Every tool of the conversation, as a turn offering all of them would build them: the real build for the tools
@@ -104,9 +101,9 @@ function everyTool(): ConversationTool[] {
 		calendar: calendarTool({ agenda, changes }) as ConversationTool,
 		task: taskTool({ tasks: tasksClient }) as ConversationTool,
 		gmail: gmailTool({ gmail: gmailClient }) as ConversationTool,
-		fetch_reference: fetchReferenceTool({
+		reference: referenceTool({
 			...referenceDeps,
-			issue: null,
+			issue: "依頼はありません",
 		}) as ConversationTool,
 		web_search: webSearchTool({
 			messages: { create: vi.fn() },
@@ -153,10 +150,10 @@ const BOTH = [
 
 const SCHEDULE_ONLY = [
 	"calendar",
-	"fetch_reference",
 	"gmail",
 	"read_slack_thread",
 	"read_this_thread",
+	"reference",
 	"task",
 ];
 
@@ -277,8 +274,8 @@ describe("unattendedTools", () => {
 		expect(gmailClient.draftReply).not.toHaveBeenCalled();
 	});
 
-	it("依頼に資料を足す fetch_reference は出さず、読むだけのものは url だけで出す", async () => {
-		const adding = fetchReferenceTool({
+	it("依頼に資料を足す reference は出さず、読むだけのものは read と url だけで出す", async () => {
+		const adding = referenceTool({
 			...referenceDeps,
 			issue: { repo: "o/r", issueNumber: 1 },
 		}) as ConversationTool;
@@ -286,20 +283,29 @@ describe("unattendedTools", () => {
 			STAY_SILENT_TOOL,
 		]);
 
-		const readOnly = fetchReferenceTool({
+		const readOnly = referenceTool({
 			...referenceDeps,
-			issue: null,
+			issue: "依頼はありません",
 		}) as ConversationTool;
 		const reading = toolNamed(
 			unattendedTools([readOnly], "schedule"),
-			"fetch_reference",
+			"reference",
 		);
+		expect(operationEnum(reading)).toEqual(["read"]);
 		expect(Object.keys(reading.inputSchema.properties as object)).toEqual([
+			"operation",
 			"url",
 		]);
 		await expect(
-			reading.run({ url: "https://example.com", file: 1 }, context()),
-		).rejects.toThrow("fetch_reference に file は渡せません");
+			reading.run(
+				{ operation: "read", url: "https://example.com", file: 1 },
+				context(),
+			),
+		).rejects.toThrow("reference に file は渡せません");
+		await expect(
+			reading.run({ operation: "add", url: "https://example.com" }, context()),
+		).rejects.toThrow(ToolError);
+		expect(referenceDeps.ledger.add).not.toHaveBeenCalled();
 		expect(reading.readOnly).toBe(true);
 	});
 

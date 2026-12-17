@@ -941,7 +941,7 @@ describe("Conversation: 依頼", () => {
 			"ask_repo",
 			"list_pull_requests",
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1110,7 +1110,7 @@ describe("Conversation: 依頼", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1427,18 +1427,25 @@ describe("Conversation: 判断材料", () => {
 		expect(store.latestRequest()?.status).toBe("cancelled");
 	});
 
-	it("計画中の依頼に fetch_reference で資料を足し、同じリンクは読み直して差し替える", async () => {
+	it("計画中の依頼に reference の add で資料を足し、同じリンクは読み直して差し替える", async () => {
 		const { api, conversation, turn, run, sqlite, snapshots, readable } =
 			setup();
 		insertRequest(run, "planning");
 		readable.set(slackUrl, snapshot);
-		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		api.respond(
+			toolUse("reference", { operation: "add", url: slackUrl }),
+			text("ok"),
+		);
 		const first = await conversation().reply(turn([`これも見て ${slackUrl}`]));
 
-		expect(toolNames(api.requests[0])).toContain("fetch_reference");
+		expect(toolNames(api.requests[0])).toContain("reference");
+		expect(operationsOf(api.requests[0], "reference")).toEqual([
+			"add",
+			"remove",
+		]);
 		expect(first.toolCalls).toMatchObject([
 			{
-				name: "fetch_reference",
+				name: "reference",
 				error: null,
 				output: {
 					reply: `判断材料に足しました: ${snapshot.title}\nplanner は次に計画するときにこの資料を読みます`,
@@ -1448,7 +1455,10 @@ describe("Conversation: 判断材料", () => {
 		]);
 
 		readable.set(slackUrl, { ...snapshot, body: '{"messages":[1]}' });
-		api.respond(toolUse("fetch_reference", { url: slackUrl }), text("ok"));
+		api.respond(
+			toolUse("reference", { operation: "add", url: slackUrl }),
+			text("ok"),
+		);
 		const second = await conversation().reply(turn(["さっきのを読み直して"]));
 
 		expect(second.toolCalls[0]?.output).toMatchObject({ refreshed: true });
@@ -1469,20 +1479,32 @@ describe("Conversation: 判断材料", () => {
 		expect(snapshots.get("references/ref1")).toBe('{"messages":[1]}');
 	});
 
-	it("依頼の無いスレッドと起票済みの依頼のスレッドでは、資料を足さずに読むだけの fetch_reference を渡す", async () => {
+	it("依頼の無い・起票済み・取り消し済み・Issue 作成中のスレッドでは、資料を足さずに読むだけの reference を渡す", async () => {
 		const { api, conversation, turn, run } = setup();
 		api.respond(text("まず依頼をください"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
 		insertRequest(run, "filed");
 		api.respond(text("起票済みです"));
 		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+		insertRequest(run, "cancelled");
+		api.respond(text("取り消し済みです"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
+		run(
+			"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
+		);
+		api.respond(text("Issue を作っています"));
+		await conversation().reply(turn([`これ読んで ${slackUrl}`]));
 
+		expect(api.requests).toHaveLength(4);
 		for (const request of api.requests) {
 			const [readOnly] = (request.tools ?? []).filter(
-				(tool) => "name" in tool && tool.name === "fetch_reference",
+				(tool) => "name" in tool && tool.name === "reference",
 			);
 			expect(readOnly).toMatchObject({
-				input_schema: { required: ["url"] },
+				input_schema: {
+					properties: { operation: { enum: ["read"] } },
+					required: ["operation", "url"],
+				},
 			});
 			expect(JSON.stringify(readOnly)).not.toContain('"file"');
 		}
@@ -1498,7 +1520,7 @@ describe("Conversation: 判断材料", () => {
 			body: "# 要件\n- 国内でデータを処理する",
 		});
 		api.respond(
-			toolUse("fetch_reference", { url: docUrl }),
+			toolUse("reference", { operation: "read", url: docUrl }),
 			text("国内でのデータ処理が要件です"),
 		);
 		const reply = await conversation().reply(
@@ -1507,7 +1529,7 @@ describe("Conversation: 判断材料", () => {
 
 		expect(reply.text).toBe("国内でのデータ処理が要件です");
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "fetch_reference",
+			name: "reference",
 			error: null,
 			output: { title: "要件メモ", url: docUrl, truncated: false },
 		});
@@ -1518,6 +1540,52 @@ describe("Conversation: 判断材料", () => {
 		});
 		expect(JSON.stringify(content)).toContain("国内でデータを処理する");
 		expect(snapshots.size).toBe(0);
+	});
+
+	it("計画中のスレッドでも GitHub と連携していない人には reference の read だけを出し、add と remove には連携を求める理由を返す", async () => {
+		const docUrl = "https://docs.google.com/document/d/DOC1/edit";
+		const planning = () => {
+			const fixture = setup();
+			insertRequest(fixture.run, "planning");
+			fixture.readable.set(docUrl, {
+				url: docUrl,
+				title: "要件メモ",
+				contentType: "text/markdown",
+				body: "# 要件\n- 国内でデータを処理する",
+			});
+			return fixture;
+		};
+
+		const reading = planning();
+		reading.api.respond(
+			toolUse("reference", { operation: "read", url: docUrl }),
+			text("国内でのデータ処理が要件です"),
+		);
+		const read = await reading
+			.conversation()
+			.reply(reading.turn([`このドキュメントの要点は？ ${docUrl}`], mallory));
+		expect(operationsOf(reading.api.requests[0], "reference")).toEqual([
+			"read",
+		]);
+		expect(read.text).toBe("国内でのデータ処理が要件です");
+		expect(read.toolCalls[0]).toMatchObject({
+			name: "reference",
+			error: null,
+			output: { title: "要件メモ", url: docUrl },
+		});
+
+		for (const operation of ["add", "remove"]) {
+			const fixture = planning();
+			fixture.api.respond(
+				toolUse("reference", { operation, url: docUrl }),
+				text("…"),
+			);
+			const reply = await fixture
+				.conversation()
+				.reply(fixture.turn([`資料をお願い ${docUrl}`], mallory));
+			expect(reply.text, operation).toBe(NOT_REGISTERED_REASON);
+			expect(fixture.snapshots.size).toBe(0);
+		}
 	});
 });
 
@@ -1682,13 +1750,13 @@ describe("Conversation: 添付ファイル", () => {
 		);
 	});
 
-	it("fetch_reference の file で添付を計画中の依頼の判断材料に足し、無い番号は断る", async () => {
+	it("reference の add の file で添付を計画中の依頼の判断材料に足し、無い番号は断る", async () => {
 		const { api, conversation, turn, run, sqlite } = setup();
 		insertRequest(run, "planning");
 		api.respond(
-			toolUse("fetch_reference", { file: 2 }),
+			toolUse("reference", { operation: "add", file: 2 }),
 			text("ありません"),
-			toolUse("fetch_reference", { file: 1 }),
+			toolUse("reference", { operation: "add", file: 1 }),
 			text("ok"),
 		);
 		const missing = await conversation({ files }).reply({
@@ -1720,7 +1788,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 
 		expect(toolNames(api.requests[0])).toEqual([
 			"change_request",
-			"fetch_reference",
+			"reference",
 			...ACCOUNT_TOOLS,
 			"create_freee_expense",
 			"search_restaurants",
@@ -2295,7 +2363,7 @@ describe("Conversation: 未登録の人", () => {
 
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
-			"fetch_reference",
+			"reference",
 			"access",
 			"connect_google",
 			"connect_freee",
@@ -2647,8 +2715,7 @@ describe("Conversation: needs_decision への回答", () => {
 
 describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
 	const REQUEST_TOOLS: RequestToolName[] = [
-		"fetch_reference",
-		"remove_reference",
+		"reference",
 		"read_tree",
 		"request",
 	];
@@ -2684,8 +2751,15 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		state: string;
 		prepare: (fixture: Fixture) => void | Promise<void>;
 		offered: string[];
+		/** The `operation` enum of `reference` offered then. */
+		references: string[];
 	}[] = [
-		{ state: "依頼なし", prepare: () => {}, offered: ["fetch_reference"] },
+		{
+			state: "依頼なし",
+			prepare: () => {},
+			offered: ["reference"],
+			references: ["read"],
+		},
 		{
 			state: "親 Issue を作っている途中",
 			prepare: ({ run }) => {
@@ -2693,46 +2767,45 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 					"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
 				);
 			},
-			offered: ["request"],
+			offered: ["reference", "request"],
+			references: ["read"],
 		},
 		{
 			state: "計画中",
 			prepare: ({ run }) => {
 				insertRequest(run, "planning");
 			},
-			offered: ["fetch_reference", "remove_reference", "read_tree", "request"],
+			offered: ["reference", "read_tree", "request"],
+			references: ["add", "remove"],
 		},
 		{
 			state: "回答待ち",
 			prepare: async ({ run, desk }) => {
 				await desk.ask(insertRequest(run), twoQuestions);
 			},
-			offered: [
-				"fetch_reference",
-				"remove_reference",
-				"answer_question",
-				"read_tree",
-				"request",
-			],
+			offered: ["reference", "answer_question", "read_tree", "request"],
+			references: ["add", "remove"],
 		},
 		{
 			state: "起票済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: ["fetch_reference", "read_tree", "request"],
+			offered: ["reference", "read_tree", "request"],
+			references: ["read"],
 		},
 		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
 			},
-			offered: ["fetch_reference"],
+			offered: ["reference"],
+			references: ["read"],
 		},
 	];
 
-	for (const { state, prepare, offered } of states) {
-		it(`${state}: 状態に合う tool だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
+	for (const { state, prepare, offered, references } of states) {
+		it(`${state}: 状態に合う tool と reference の操作だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
 			const fixture = setup();
 			await prepare(fixture);
 			fixture.api.respond(text("…"));
@@ -2740,6 +2813,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 			const [request] = fixture.api.requests;
 			expect(requestTools(request)).toEqual(offered);
+			expect(operationsOf(request, "reference")).toEqual(references);
 			expect(
 				standInNames(request)
 					.filter((name) => REQUEST_TOOLS.includes(name as RequestToolName))
@@ -2765,9 +2839,23 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(await replyOf(() => {}, "read_tree")).toBe(
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
 		);
-		expect(await replyOf(inStatus("filed"), "remove_reference")).toBe(
-			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
-		);
+		for (const operation of ["add", "remove"]) {
+			expect(
+				await replyOf(inStatus("filed"), "reference", {
+					operation,
+					url: "https://a.example/1",
+				}),
+				operation,
+			).toBe(
+				"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
+			);
+		}
+		expect(
+			await replyOf(() => {}, "reference", {
+				operation: "remove",
+				url: "https://a.example/1",
+			}),
+		).toBe(noRequest);
 		expect(await replyOf(inStatus("cancelled"), "request", cancel)).toBe(
 			cancelled,
 		);
@@ -2854,12 +2942,12 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	it("ヘルプには、スレッドの依頼の状態で今使える tool の行だけを出す", async () => {
 		const { lines } = helpWords("ja");
 		const onRequest = [
-			"fetch_reference",
+			"reference",
 			"answer_question",
 			"read_tree",
 			"request",
 		] as const;
-		for (const { state, prepare, offered } of states) {
+		for (const { state, prepare, offered, references } of states) {
 			const help = await helpOf(async (fixture) => {
 				await prepare(fixture);
 				fixture.run(
@@ -2867,11 +2955,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				);
 			});
 			const shown = onRequest.filter((name) => help.includes(lines[name]));
-			// Without a request being planned, fetch_reference is offered but takes no materials.
+			// With read alone, reference is offered but takes no materials.
 			const usable = onRequest.filter((name) =>
-				offered.includes(
-					name === "fetch_reference" ? "remove_reference" : name,
-				),
+				name === "reference"
+					? references.includes("add")
+					: offered.includes(name),
 			);
 			expect(shown, state).toEqual(usable);
 		}
@@ -3284,7 +3372,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("remove_reference で判断材料を外す", async () => {
+	it("reference の remove で判断材料を外す", async () => {
 		const { api, conversation, turn, run, ledger } = setup();
 		insertRequest(run, "planning");
 		const url = "https://acme.slack.com/archives/C0SPEC/p1700000000000200";
@@ -3296,10 +3384,10 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			body: "{}",
 		});
 
-		api.respond(toolUse("remove_reference", { url }), text("…"));
+		api.respond(toolUse("reference", { operation: "remove", url }), text("…"));
 		const removed = await conversation().reply(turn([`${url} は外して`]));
 		expect(removed.toolCalls[0]).toMatchObject({
-			name: "remove_reference",
+			name: "reference",
 			error: null,
 			output: { title: "Slack #spec のスレッド", url },
 		});
@@ -3881,7 +3969,7 @@ describe("Conversation: モデル", () => {
 			}) as unknown as Scripted;
 		api.respond(
 			withUsage(
-				toolUse("fetch_reference", { url: "https://example.com" }),
+				toolUse("reference", { operation: "read", url: "https://example.com" }),
 				"claude-haiku-5-5",
 				{
 					input_tokens: 100,
@@ -3891,7 +3979,11 @@ describe("Conversation: モデル", () => {
 				},
 			),
 			withUsage(
-				toolUse("fetch_reference", { url: "https://example.com" }, "toolu_2"),
+				toolUse(
+					"reference",
+					{ operation: "read", url: "https://example.com" },
+					"toolu_2",
+				),
 				"claude-sonnet-5-5",
 				{ input_tokens: 7, output_tokens: 3 },
 			),

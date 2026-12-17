@@ -9,7 +9,7 @@ const TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 /**
  * The set of tools offered to the conversation model, and the model to use after each of them.
  *
- * Build one per conversation turn: `new ToolRegistry().register(fetchReference).register(answerQuestion)`.
+ * Build one per conversation turn: `new ToolRegistry().register(reference).register(answerQuestion)`.
  * Pass {@link definitions} as the request's `tools`, look a `tool_use` block up with {@link get}, and pick the
  * model of the follow-up request with {@link modelAfter}.
  */

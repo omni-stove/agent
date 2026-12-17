@@ -22,12 +22,12 @@ function tool(
 describe("ToolRegistry", () => {
 	it("登録した順に API の tool 定義を返し、strict は指定したものだけに付ける", () => {
 		const registry = new ToolRegistry()
-			.register(tool("fetch_reference"))
+			.register(tool("reference"))
 			.register(tool("answer_question", { strict: true }));
 		expect(registry.definitions()).toEqual([
 			{
-				name: "fetch_reference",
-				description: "fetch_reference の説明",
+				name: "reference",
+				description: "reference の説明",
 				input_schema: tool("x").inputSchema,
 			},
 			{

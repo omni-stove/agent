@@ -213,6 +213,8 @@ const ja = {
 	yourTurn: "あなたの番:",
 	yourTurnNone: "あなたの番: なし",
 
+	unknownReferenceOperation: (given: string, allowed: readonly string[]) =>
+		`operation は ${allowed.join("・")} のどれかで指定してください: ${given}`,
 	emptyReferenceLink: "資料のリンクが空です",
 	referenceAdded: (title: string, refreshed: boolean) =>
 		`${refreshed ? "読み直しました" : "判断材料に足しました"}: ${title}\nplanner は次に計画するときにこの資料を読みます`,
@@ -421,6 +423,8 @@ export const requestWords = dictionary<RequestWords>({
 		yourTurn: "Your turn:",
 		yourTurnNone: "Your turn: none",
 
+		unknownReferenceOperation: (given, allowed) =>
+			`Give the operation as one of ${allowed.join(", ")}: ${given}`,
 		emptyReferenceLink: "The material's link is empty",
 		referenceAdded: (title, refreshed) =>
 			`${refreshed ? "Read again" : "Added to the materials"}: ${title}\nThe planner reads it the next time it plans`,
