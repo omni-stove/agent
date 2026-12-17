@@ -478,6 +478,9 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			return;
 		}
 		const threadId = await this.#announce(run, message, triage, earlier);
+		if (run.job.threadId !== threadId) {
+			await this.#move(run, "received", { threadId });
+		}
 		await this.#tellSupersededElsewhere(run, earlier, threadId);
 		const question = triage.productQuestion
 			? (triage.repoQuestion?.trim() ?? "")
@@ -485,9 +488,6 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		if (question === "") {
 			await this.#move(run, "writing", { threadId });
 			return;
-		}
-		if (run.job.threadId !== threadId) {
-			await this.#move(run, "received", { threadId });
 		}
 		const outcome = await this.#deps.askRepo({
 			repo: job.repo,
