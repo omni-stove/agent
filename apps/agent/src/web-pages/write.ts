@@ -179,7 +179,7 @@ const LOADING_ELEMENTS = new Set([
 	"form",
 ]);
 const SCRIPT_FETCHES =
-	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*(?:https?:|\/\/|\b(?:src|srcset)\s*=)|\bimport\s*\(|\bimport\s*["'`]|\b(?:import|export)\b[^;"'`]*\bfrom\s*["'`]|\.(?:src|srcset)\s*=/;
+	/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|importScripts)\b|\bnew\s+(?:Image|Audio)\b|\blocation\s*(?:=(?!=)|\.(?:assign|replace)\b)|\bsetAttribute\s*\(\s*["'`]\s*(?:src|srcset|href|xlink:href|poster|background|action|formaction|data)\b|\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b[^;]*\b(?:src|srcset)\s*=|\bimport\s*\(|\bimport\s*["'`]|\b(?:import|export)\b[^;"'`]*\bfrom\s*["'`]|\.(?:src|srcset)\s*=/;
 
 // The browser lowercases only ASCII letters in names; `toLowerCase()` would also fold U+212A (Kelvin sign) to `k`.
 function asciiLower(name: string): string {
