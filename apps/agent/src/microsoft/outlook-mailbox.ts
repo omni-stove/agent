@@ -316,11 +316,14 @@ export class OutlookMailbox implements Mailbox {
 			$top: String(NEW_MESSAGES_PAGE_SIZE),
 		})}`;
 		for (let page = 0; url !== null && page < MAX_LIST_PAGES; page += 1) {
-			const list: GraphList<GraphMessage> =
-				await this.#listPage<GraphMessage>(account, url, {
+			const list: GraphList<GraphMessage> = await this.#listPage<GraphMessage>(
+				account,
+				url,
+				{
 					operation: "messages.list",
 					scopeMissing: "readScopeMissing",
-				});
+				},
+			);
 			url = nextLink(list);
 			const values = list.value ?? [];
 			for (const [index, message] of values.entries()) {
@@ -726,8 +729,11 @@ export class OutlookMailbox implements Mailbox {
 		const values: GraphMessage[] = [];
 		let next: string | null = url;
 		for (let page = 0; next !== null && page < MAX_LIST_PAGES; page += 1) {
-			const list: GraphList<GraphMessage> =
-				await this.#listPage<GraphMessage>(account, next, call);
+			const list: GraphList<GraphMessage> = await this.#listPage<GraphMessage>(
+				account,
+				next,
+				call,
+			);
 			values.push(...(list.value ?? []));
 			next = nextLink(list);
 		}
