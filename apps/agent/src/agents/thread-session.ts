@@ -1,4 +1,6 @@
 import type { ErrandService } from "@agent/errand-contract";
+import { publicChannelCheckFrom } from "../api-tokens/checks";
+import { type ApiTokenStore, apiTokensFor } from "../api-tokens/store";
 import type { BookingActionPayload } from "../bookings/card";
 import {
 	type BookingCalendar,
@@ -42,6 +44,7 @@ import {
 	channelBindingsFor,
 } from "../channels/store";
 import { ThreadFileError } from "../chat/files";
+import type { MembershipCheck } from "../chat/ingress";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { threadHistoryFor } from "../chat-history/readers";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -52,6 +55,7 @@ import {
 	anthropicMessages,
 	Conversation,
 	type ConversationBookings,
+	type ConversationDeps,
 	type ConversationPages,
 	type ConversationReply,
 	type ConversationTurn,
@@ -73,6 +77,7 @@ import { imageFailureMessage } from "../conversation/tools/generate-image";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
+import { unattendedResult } from "../conversation/unattended";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
 	type AskOutcome,
@@ -150,7 +155,12 @@ import { MeetingStore } from "../meetings/store";
 import { requestEventLogFor, usageLedgerFor } from "../metrics/ledger";
 import { estimateCostUsd } from "../metrics/pricing";
 import { DesignDecisions } from "../non-goals/design-decisions";
-import { handleNotice, NOTICE_KIND } from "../notices/notices";
+import {
+	handleNotice,
+	NOTICE_KIND,
+	PromptRequesterNotAllowedError,
+	type PromptRunner,
+} from "../notices/notices";
 import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
@@ -173,6 +183,7 @@ import {
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
 import { type ProposalStore, proposalStoreFor } from "../proposals/store";
+import type { AnswerQuestion } from "../questions/answer-question-tool";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";
@@ -233,11 +244,13 @@ import type {
 	ThreadFile,
 	ThreadGitHubEvent,
 	ThreadPost,
+	UnattendedRunInput,
 	UsageLedger,
 	UserRegistry,
 	WorkflowResultEnvelope,
 } from "../types";
 import type { AdminCheck } from "../users/admins";
+import { membershipFor } from "../users/membership";
 import { userRegistryFor } from "../users/registry";
 import { type WebPageStore, webPagesFor } from "../web-pages/store";
 import { type XSearcher, xSearchFrom } from "../x-search/client";
@@ -327,6 +340,13 @@ export interface ThreadSessionDeps {
 	users?: UserRegistry;
 	/** Who is an admin of the agent; defaults to the conversation's (`ConversationDeps.admins`). */
 	admins?: AdminCheck;
+	/**
+	 * Tells whether whoever asked for a run no one watches may still use the agent, checked before each run
+	 * ({@link ThreadSession.runUnattended}); defaults to `membershipFor(env)`.
+	 */
+	membership?: MembershipCheck;
+	/** The API tokens `api_token` issues, lists and revokes; defaults to D1's `api_tokens` (`apiTokensFor`). */
+	apiTokens?: ApiTokenStore;
 	/** The channels' bindings; defaults to D1's `channel_bindings` (`channelBindingsFor`). */
 	bindings?: ChannelBindingStore;
 	/** The settings the admins change in chat; defaults to D1's (`settingsStoreFor`). */
@@ -500,7 +520,8 @@ export interface ThreadSessionDeps {
  * decision, handover, booking, meeting and calendar change cards, the reminders about unanswered cards, and the scheduled notices:
  * the reminders users set (`notice`), a booking's reminder the day before (`booking_reminder`), and the questions and
  * summary of the thread's background research (`research_question`, `research_finish`), whose tokens are recorded as
- * the conversation's.
+ * the conversation's; and the runs no one watches of the `prompt` reminders and the API's turns
+ * ({@link ThreadSession.runUnattended}).
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -556,6 +577,7 @@ export class ThreadSession {
 		this.#notices = new NoticeStore(deps.run, deps.now);
 		this.#meetings = new MeetingStore(deps.run, deps.now);
 		this.#calendarChanges = new CalendarChangeStore(deps.run, deps.now);
+		const prompt = this.#promptRunner();
 		this.handleNotices(
 			NOTICE_KIND,
 			handleNotice({
@@ -568,6 +590,7 @@ export class ThreadSession {
 					googleCalendarFor(deps.env, { locale: this.#locale }),
 				agenda: this.#calendarAgendaOf(),
 				tasks: this.#tasksOf(),
+				...(prompt === undefined ? {} : { prompt }),
 				now: deps.now,
 			}),
 		);
@@ -704,18 +727,178 @@ export class ThreadSession {
 				? before.id
 				: null;
 		const desk = this.#desk();
-		const decisionDesk = this.#decisionDesk();
 		const channels =
 			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
 		let answered: AnswerOutcome | null = null;
 		const promptUsage: ModelTokens[] = [];
 		this.#rememberImages(turn.files ?? []);
-		const { usage, ...reply } = await new Conversation({
+		const { usage, ...reply } = await new Conversation(
+			this.#conversationDeps({
+				channel: turn.channel,
+				channels,
+				origin: turn.origin ?? null,
+				answer: async (input) => {
+					const outcome = await desk.answerWaiting(input);
+					if (
+						outcome.kind === "recorded" ||
+						outcome.kind === "replanned" ||
+						outcome.kind === "replan_failed"
+					) {
+						answered = outcome;
+					}
+					return outcome;
+				},
+				promptUsage,
+				disabledTools: await this.#disabledTools(turn.channel),
+			}),
+		).reply({
+			...turn,
+			...this.#slackActionTokenFor(turn),
+			history: this.#history.recent(HISTORY_LENGTH, false),
+		});
+		this.#history.record(
+			turn.user,
+			turn.posts,
+			reply.text,
+			startedAt,
+			openRequestId,
+		);
+		await this.#recordUsage([...usage, ...promptUsage], () => {
+			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
+			const target = this.#usageTarget();
+			if (target.issueNumber !== null) {
+				return target;
+			}
+			const bound = repoForChannel(channels, turn.channel, this.locale());
+			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
+		});
+		return { ...reply, card: this.#redraw(answered) };
+	}
+
+	/**
+	 * Runs a prompt no one watches in this thread (an `UnattendedRun`): a `prompt` reminder's when it is due, and
+	 * an API request's (`POST /api/turns`) in the thread of its post. The conversation answers it as a turn of
+	 * `input.prompt` by `input.requestedBy` in the channel `input.channelId`, narrowed to the tools that read
+	 * (`Conversation.reply` with `unattended`), and the model's text is returned unless it called `stay_silent`
+	 * (`unattendedResult`).
+	 *
+	 * Every run checks again that the requester may still use the agent (`membershipFor`) and reads the tool groups
+	 * turned off in the channel, which the conversation leaves out as in a watched turn. With `reminders` off, a
+	 * scheduled run does nothing and returns `null`, so the prompt stops with the channel's reminders and starts again
+	 * when they are turned back on. The thread's language is decided from the prompt when no turn decided it yet. The
+	 * tokens are recorded as the conversation's in this thread, under the channel's bound repo. An API run is kept in
+	 * the thread's history, so that a reply in the thread can follow it up; a scheduled run's result is kept by its
+	 * reminder (`NoticeStore.ran`) instead.
+	 *
+	 * The thread's Agent stays free to answer other posts while a run waits on the Messages API and the tools, as
+	 * neither holds the Durable Object's input gate.
+	 *
+	 * @returns The text to post, or `null` when there is nothing to tell.
+	 * @throws {PromptRequesterNotAllowedError} When the requester may no longer use the agent.
+	 * @throws {Error} For an API run in a channel that turned the `api` group off, and when the thread's state or the
+	 *   settings cannot be read.
+	 * @feature reminder
+	 */
+	async runUnattended(input: UnattendedRunInput): Promise<string | null> {
+		const user = input.requestedBy;
+		const channel: ChatChannel = {
+			platform: user.platform,
+			channelId: input.channelId,
+		};
+		const membership = this.#deps.membership ?? membershipFor(this.#deps.env);
+		if (!(await membership(user))) {
+			throw new PromptRequesterNotAllowedError(
+				`${user.platform}:${user.userId} may no longer use the agent`,
+			);
+		}
+		const disabledTools = await this.#disabledTools(channel);
+		if (input.trigger === "schedule" && disabledTools.has("reminders")) {
+			console.info(
+				`a prompt in ${this.#deps.threadId} did not run: reminders are turned off in its channel`,
+			);
+			return null;
+		}
+		if (input.trigger === "api" && disabledTools.has("api")) {
+			throw new Error(
+				`the API is turned off in ${channel.platform} channel ${channel.channelId}`,
+			);
+		}
+		let loaded: Promise<ChannelsConfig> | undefined;
+		const bindings = () => {
+			loaded ??= this.#bindings().load();
+			return loaded;
+		};
+		if (this.#locales.get() === null) {
+			const ofChannel =
+				this.#deps.channelLocale === undefined
+					? channelLocale(channel, await bindings())
+					: this.#deps.channelLocale(channel);
+			this.#locales.decide(firstTurnLocale([input.prompt], ofChannel));
+		}
+		const startedAt = (this.#deps.now ?? Date.now)();
+		const channels =
+			this.#deps.channels ?? new ConfigChannelResolver(await bindings());
+		const desk = this.#desk();
+		const promptUsage: ModelTokens[] = [];
+		const { usage, ...reply } = await new Conversation(
+			this.#conversationDeps({
+				channel,
+				channels,
+				origin: null,
+				answer: (answer) => desk.answerWaiting(answer),
+				promptUsage,
+				disabledTools,
+			}),
+		).reply({
+			threadId: this.#deps.threadId,
+			threadUrl:
+				platformOfThread(this.#deps.threadId)?.parseThreadId(
+					this.#deps.threadId,
+				)?.url ?? "",
+			channel,
+			user,
+			posts: [input.prompt],
+			unattended: {
+				trigger: input.trigger,
+				previousResult: input.previousResult,
+			},
+		});
+		const result = unattendedResult(reply);
+		if (input.trigger === "api") {
+			this.#history.record(user, [input.prompt], result, startedAt, null);
+		}
+		await this.#recordUsage([...usage, ...promptUsage], () => {
+			const bound = repoForChannel(channels, channel, this.locale());
+			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
+		});
+		return result;
+	}
+
+	/**
+	 * Builds what the conversation works with for a turn in `channel`, over the thread's stores and the session's
+	 * clients: the same for a watched turn ({@link converse}) and a run no one watches ({@link runUnattended}).
+	 *
+	 * @param input `channels` resolves the channels' repos as read for the turn; `origin` is the Worker's public
+	 *   origin the turn came through, `null` when none is known; `answer` records a free-form answer on the waiting
+	 *   request; `promptUsage` collects the tokens of the prompts images are drawn from; `disabledTools` are the tool
+	 *   groups turned off in `channel`.
+	 */
+	#conversationDeps(input: {
+		channel: ChatChannel;
+		channels: ChannelResolver;
+		origin: string | null;
+		answer: AnswerQuestion;
+		promptUsage: ModelTokens[];
+		disabledTools: ReadonlySet<ToolGroup>;
+	}): ConversationDeps {
+		const decisionDesk = this.#decisionDesk();
+		const { channel, origin } = input;
+		return {
 			env: this.#deps.env,
 			messages: this.#messagesClient(),
 			users: this.#registry(),
 			admins: this.#deps.admins,
-			channels,
+			channels: input.channels,
 			bindings: this.#bindings(),
 			settings: this.#settings(),
 			github: this.#gitHub(),
@@ -728,20 +911,10 @@ export class ThreadSession {
 					locale: this.#locale,
 				}).read(repo),
 			store: this.#store,
-			answer: async (input) => {
-				const outcome = await desk.answerWaiting(input);
-				if (
-					outcome.kind === "recorded" ||
-					outcome.kind === "replanned" ||
-					outcome.kind === "replan_failed"
-				) {
-					answered = outcome;
-				}
-				return outcome;
-			},
+			answer: input.answer,
 			decisions: {
 				open: () => decisionDesk.open(),
-				answer: (input) => decisionDesk.answer(input),
+				answer: (answer) => decisionDesk.answer(answer),
 			},
 			directory:
 				this.#deps.directory ?? new D1ThreadDirectory(this.#deps.env.DB),
@@ -773,6 +946,9 @@ export class ThreadSession {
 				store: this.#notices,
 				scheduleNotice: this.#deps.scheduleNotice,
 				cancelNotice: this.#deps.cancelNotice,
+				...(this.#promptRunner() === undefined
+					? {}
+					: { unattendedRun: (run) => this.runUnattended(run) }),
 			},
 			...(this.#deps.postToChannel === undefined
 				? {}
@@ -785,6 +961,12 @@ export class ThreadSession {
 							store: this.#deps.relays ?? relayStoreFor(this.#deps.env),
 						},
 					}),
+			apiTokens: {
+				tokens: this.#deps.apiTokens ?? apiTokensFor(this.#deps.env),
+				isPublic: publicChannelCheckFrom(
+					this.#deps.relayChannels ?? relayChannelCheckFor(this.#deps.env),
+				),
+			},
 			calendarAgenda: this.#calendarAgendaOf(),
 			calendarChanges: this.#calendarChangeDeskOf(),
 			tasks: this.#tasksOf(),
@@ -792,8 +974,8 @@ export class ThreadSession {
 				this.#deps.gmailDrafts ??
 				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
 			channelNotes:
-				this.#deps.channelNotes?.(turn.channel) ??
-				channelNotesFor(this.#deps.env, turn.channel, this.#deps.now),
+				this.#deps.channelNotes?.(channel) ??
+				channelNotesFor(this.#deps.env, channel, this.#deps.now),
 			createChannel:
 				this.#deps.createChannel ?? channelCreatorFor(this.#deps.env),
 			...this.#pagesOf(),
@@ -829,7 +1011,7 @@ export class ThreadSession {
 						: (await credentials.find(user)) !== null;
 				},
 			},
-			hotels: this.#hotels(turn.origin ?? null),
+			hotels: this.#hotels(origin),
 			restaurants:
 				this.#deps.restaurants !== undefined
 					? this.#deps.restaurants
@@ -843,44 +1025,37 @@ export class ThreadSession {
 				images: this.#threadImages,
 				recent: this.#threadImages.recent(LISTED_IMAGES),
 				loadReference: (id, maxBytes) => this.#loadReference(id, maxBytes),
-				writePrompt: (source) => this.#writePrompt(source, promptUsage),
-				templates: imageTemplatesFor(
-					this.#deps.env,
-					turn.channel,
-					this.#deps.now,
-				),
+				writePrompt: (source) => this.#writePrompt(source, input.promptUsage),
+				templates: imageTemplatesFor(this.#deps.env, channel, this.#deps.now),
 			},
 			links: this.#links(),
 			runs:
 				this.#deps.runs ?? new D1RunLedger(this.#deps.env.DB, this.#deps.now),
 			events: this.#eventLog(),
 			schedule: this.#deps.schedule,
-			bookings: this.#conversationBookings(turn.origin ?? null),
-			disabledTools: await this.#disabledTools(turn.channel),
+			bookings: this.#conversationBookings(origin),
+			disabledTools: input.disabledTools,
 			now: this.#deps.now,
 			locale: this.#locale,
-		}).reply({
-			...turn,
-			...this.#slackActionTokenFor(turn),
-			history: this.#history.recent(HISTORY_LENGTH, false),
-		});
-		this.#history.record(
-			turn.user,
-			turn.posts,
-			reply.text,
-			startedAt,
-			openRequestId,
+		};
+	}
+
+	/**
+	 * Returns what runs the thread's `prompt` reminders: {@link runUnattended} with where the thread is, or `undefined`
+	 * when the thread ID is not one of a known platform's, whose channel the run could not be told.
+	 */
+	#promptRunner(): PromptRunner | undefined {
+		const location = platformOfThread(this.#deps.threadId)?.parseThreadId(
+			this.#deps.threadId,
 		);
-		await this.#recordUsage([...usage, ...promptUsage], () => {
-			// The request is read after the turn, so that the parent issue `propose_plan` just created is counted.
-			const target = this.#usageTarget();
-			if (target.issueNumber !== null) {
-				return target;
-			}
-			const bound = repoForChannel(channels, turn.channel, this.locale());
-			return { repo: bound.ok ? bound.repo : null, issueNumber: null };
-		});
-		return { ...reply, card: this.#redraw(answered) };
+		if (location === null || location === undefined) {
+			return undefined;
+		}
+		return {
+			run: (input) => this.runUnattended(input),
+			channelId: location.channel.channelId,
+			threadId: this.#deps.threadId,
+		};
 	}
 
 	/**

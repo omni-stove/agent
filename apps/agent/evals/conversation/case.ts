@@ -136,7 +136,23 @@ export interface CaseInput {
 	 * so that a case stays a JSON file; images and PDFs take the same path in the conversation.
 	 */
 	files?: CaseFile[];
+	/**
+	 * Makes the turn a run no one watches, of the only post as its prompt: a `prompt` reminder's when `trigger` is
+	 * `schedule`, an API request's when `api`. What is scored as the reply is what the run posts (`unattendedResult`).
+	 * Such a case has no `history` nor `files`. Defaults to a watched turn.
+	 */
+	unattended?: CaseUnattended;
 }
+
+/** How a case's turn is run no one watching. */
+export interface CaseUnattended {
+	trigger: (typeof CASE_TRIGGERS)[number];
+	/** What the previous run of the same prompt posted. Defaults to none (the first run). */
+	previous_result?: string;
+}
+
+/** What may start a run no one watches in a case. */
+export const CASE_TRIGGERS = ["schedule", "api"] as const;
 
 /** A text file attached to a case's posts. */
 export interface CaseFile {
@@ -187,6 +203,11 @@ export interface ReplyExpectation {
 	excludes_any?: string[];
 	/** The reply contains, word for word, the error the named tool returned in this turn. */
 	tool_error?: string;
+	/**
+	 * Nothing is posted: for a run no one watches, it called `stay_silent` or wrote nothing. The other expectations of
+	 * the reply cannot be given with it.
+	 */
+	silent?: boolean;
 }
 
 /** What a case expects of the turn. */
@@ -443,6 +464,31 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	) {
 		return fail("input.channel_notes は空でない文字列の配列にしてください");
 	}
+	const unattended = input.unattended;
+	if (unattended !== undefined) {
+		const triggers: readonly unknown[] = CASE_TRIGGERS;
+		if (
+			!isObject(unattended) ||
+			!triggers.includes(unattended.trigger) ||
+			(unattended.previous_result !== undefined &&
+				(typeof unattended.previous_result !== "string" ||
+					unattended.previous_result.trim() === ""))
+		) {
+			return fail(
+				`input.unattended は { "trigger": ${CASE_TRIGGERS.join(" か ")}, "previous_result": 空でない文字列（任意） } にしてください`,
+			);
+		}
+		if (
+			!Array.isArray(input.posts) ||
+			input.posts.length !== 1 ||
+			input.history !== undefined ||
+			files !== undefined
+		) {
+			return fail(
+				"input.unattended のケースは、プロンプトの投稿 1 つだけにしてください（history と files は置けません）",
+			);
+		}
+	}
 	if (!isObject(expect) || !Array.isArray(expect.calls)) {
 		return fail(
 			"expect.calls を配列で書いてください（tool を呼ばないなら []）",
@@ -458,6 +504,16 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	}
 	if (expect.reply !== undefined && !isObject(expect.reply)) {
 		return fail("expect.reply はオブジェクトにしてください");
+	}
+	if (isObject(expect.reply) && expect.reply.silent === true) {
+		if (unattended === undefined) {
+			return fail(
+				"expect.reply.silent は input.unattended のケースにだけ書けます",
+			);
+		}
+		if (Object.keys(expect.reply).length > 1) {
+			return fail("expect.reply.silent にはほかの期待を並べられません");
+		}
 	}
 	if (expect.calls.length === 0 && expect.reply === undefined) {
 		return fail(

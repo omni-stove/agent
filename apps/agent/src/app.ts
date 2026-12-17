@@ -5,6 +5,7 @@ import {
 	type DiscordGatewayHandle,
 	discordGatewayFor,
 } from "./agents/discord-gateway-handle";
+import { publicChannelCheckFrom } from "./api-tokens/checks";
 import { bookingScreenshotRoutes } from "./bookings/screenshots";
 import type { ChatChannel } from "./channels/resolver";
 import { GATEWAY_TOKEN_HEADER } from "./chat/discord-signature";
@@ -31,6 +32,7 @@ import {
 	type ProposalsWebhookStores,
 	proposalsWebhook,
 } from "./proposals/webhook";
+import { relayChannelCheckFor } from "./relays/channels";
 import {
 	d1ReleaseDemosWebhookStores,
 	type ReleaseDemosWebhookStores,
@@ -39,7 +41,15 @@ import {
 import type { ActionsKeySource } from "./results/oidc";
 import { resultsWebhook } from "./results/webhook";
 import { watchedLedger } from "./runs/watch";
+import { disabledGroupsFor, settingsStoreFor } from "./settings/store";
 import type { AgentStatus } from "./status";
+import {
+	type ApiTurnJob,
+	d1TurnApiStores,
+	type TurnApiChecks,
+	type TurnApiDeps,
+	turnApi,
+} from "./turn-api/route";
 import type {
 	Env,
 	GitHubOperations,
@@ -47,8 +57,11 @@ import type {
 	RepoName,
 	StalledPullRequestNotice,
 	ThreadGitHubEvent,
+	UnattendedRunInput,
 	WorkflowResultEnvelope,
 } from "./types";
+import { adminRosterFor, anyAdmin, rootAdminCheckFor } from "./users/admins";
+import { membershipFor } from "./users/membership";
 
 /**
  * Each chat platform's webhooks post here, under its name (Slack's Events API and Interactivity both post to
@@ -93,6 +106,15 @@ export interface Ingress {
 	postCardToThread(threadId: string, card: CardElement): Promise<void>;
 	/** Posts Markdown in the thread `threadId`. */
 	postToThread(threadId: string, markdown: string): Promise<void>;
+	/**
+	 * Posts Markdown at the top level of `channel` and returns the thread ID of the replies to it; the API's turns are
+	 * posted through this.
+	 */
+	postToChannel(channel: ChatChannel, markdown: string): Promise<string>;
+	/** Runs a prompt no one watches in its thread (`ThreadSession.runUnattended`) and returns what to post. */
+	runUnattended(input: UnattendedRunInput): Promise<string | null>;
+	/** Takes a turn the API posted, to run it to the end after the response (`IngressAgent.takeApiTurn`). */
+	takeApiTurn(job: ApiTurnJob): Promise<void>;
 	/** Starts the periodic reconciliation of runs, if it is not running already. */
 	watchRuns(): Promise<void>;
 	status(): Promise<AgentStatus>;
@@ -127,6 +149,44 @@ export interface AppDeps {
 	releaseDemosStoresFor?: (env: Env) => ReleaseDemosWebhookStores;
 	/** Where the investigations webhook reads and records. Defaults to D1 ({@link d1InvestigationsWebhookStores}). */
 	investigationsStoresFor?: (env: Env) => InvestigationsWebhookStores;
+	/** Where `POST /api/turns` reads its tokens and records its turns. Defaults to D1 ({@link d1TurnApiStores}). */
+	turnApiStoresFor?: (env: Env) => Pick<TurnApiDeps, "tokens" | "turns">;
+	/**
+	 * What `POST /api/turns` asks of a token on every request. Defaults to the agent's admins, `membershipFor`, the
+	 * platforms' channel APIs and the settings in D1 ({@link turnApiChecksFor}).
+	 */
+	turnApiChecksFor?: (env: Env) => TurnApiChecks;
+}
+
+/**
+ * Returns what `POST /api/turns` asks of a token on every request, over the Worker's environment: whether its issuer
+ * is an admin (`anyAdmin`) and may use the agent (`membershipFor`), whether its channel is public (the check
+ * `reminder`'s `send` uses) and has the `api` tool group on. A setting that cannot be read refuses the token.
+ */
+export function turnApiChecksFor(env: Env): TurnApiChecks {
+	const settings = settingsStoreFor(env);
+	return {
+		isAdmin: anyAdmin(rootAdminCheckFor(env), adminRosterFor(env)),
+		mayUse: membershipFor(env),
+		isPublic: publicChannelCheckFrom(relayChannelCheckFor(env)),
+		async allowsApi(channel) {
+			try {
+				const [deployment, ofChannel] = await Promise.all([
+					settings.disabledTools(),
+					settings.channelDisabledTools(channel),
+				]);
+				return !disabledGroupsFor(deployment, ofChannel, channel.platform).has(
+					"api",
+				);
+			} catch (error) {
+				console.error(
+					`could not read whether the API is on in ${channel.platform} channel ${channel.channelId}`,
+					error,
+				);
+				return false;
+			}
+		},
+	};
 }
 
 /**
@@ -159,6 +219,9 @@ export interface AppDeps {
  *   their freee account from the link `connect_freee` showed them alone.
  * - `GET /bookings/screenshots/{bookingId}/{name}` ({@link bookingScreenshotRoutes}): the booking page's
  *   screenshot a booking card shows.
+ * - `POST /api/turns` ({@link turnApi}): an outside program's request with an API token `api_token` issued, posted
+ *   in the token's channel through the ingress Agent ({@link Ingress.postToChannel}) and run there as the token's
+ *   issuer from the ingress Agent's schedule ({@link Ingress.takeApiTurn}).
  *
  * Kept apart from src/index.ts so that tests can build it under Node with a stand-in Agent: the entry
  * imports `agents`, which needs the Workers runtime (`cloudflare:workers`).
@@ -307,6 +370,27 @@ export function createApp(
 	app.route("/", googleOAuth(deps.google));
 	app.route("/", freeeOAuth(deps.freee));
 	app.route("/", bookingScreenshotRoutes());
+	app.route(
+		"/",
+		turnApi((env) => ({
+			...(deps.turnApiStoresFor ?? d1TurnApiStores)(env),
+			poster: {
+				async postToChannel(channel, markdown) {
+					return (await ingressFor(env)).postToChannel(channel, markdown);
+				},
+				async postToThread(threadId, markdown) {
+					await (await ingressFor(env)).postToThread(threadId, markdown);
+				},
+			},
+			async run(input) {
+				return (await ingressFor(env)).runUnattended(input);
+			},
+			async defer(job) {
+				await (await ingressFor(env)).takeApiTurn(job);
+			},
+			checks: (deps.turnApiChecksFor ?? turnApiChecksFor)(env),
+		})),
+	);
 
 	// Hono tries routes in the order they are added, and this one also matches /webhooks/planner, results, github,
 	// proposals, release-demos and investigations; added last, it only takes what they leave.

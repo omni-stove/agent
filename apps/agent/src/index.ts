@@ -36,6 +36,11 @@ async function ingressFor(env: Env): Promise<Ingress> {
 			agent.postCardToThread(threadId, card),
 		postToThread: (threadId, markdown) =>
 			agent.postToThread(threadId, markdown),
+		postToChannel: (channel, markdown) =>
+			agent.postToChannel(channel, markdown),
+		runUnattended: (input) =>
+			agent.runUnattended(input) as Promise<string | null>,
+		takeApiTurn: (job) => agent.takeApiTurn(job),
 		watchRuns: () => agent.watchRuns(),
 		status: () => agent.status() as Promise<AgentStatus>,
 	};

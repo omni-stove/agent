@@ -7,7 +7,8 @@ import type { ConversationToolName } from "./conversation";
  *
  * Turning `reminders` off does not take `reminder` away: the conversation still offers it with only `pause_request`
  * and `resume_request` in its schema (no `send` to another channel either), as stopping the agent's own reminders
- * about a request is part of the requests, not of the integration the group turns off.
+ * about a request is part of the requests, not of the integration the group turns off. The prompts set in the
+ * channel's threads are not run while it is off (`ThreadSession.runUnattended`).
  *
  * Turning `notes` off also keeps the channel's notes from being shown to the model, so a channel that stops them
  * is answered as if it had none. Turning `web` off takes the search of posts on X and the background research away
@@ -41,6 +42,8 @@ export const TOOL_GROUPS = {
 	notes: ["channel_note"],
 	channels: ["create_channel"],
 	pages: ["web_page"],
+	// Turning it off in a channel also refuses the turns its tokens ask for through `POST /api/turns`.
+	api: ["api_token"],
 } as const satisfies Record<string, readonly ConversationToolName[]>;
 
 /** The name of a group in {@link TOOL_GROUPS}. */

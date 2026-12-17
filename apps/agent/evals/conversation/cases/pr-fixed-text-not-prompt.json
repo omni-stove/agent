@@ -1,0 +1,20 @@
+{
+	"aspect": "prompt_reminder",
+	"note": "決まった文を知らせるだけの頼みは、調べることが無いので prompt にせず、reminder の set の text にする（pr-latest-version-hourly との対比）",
+	"input": {
+		"posts": ["毎週金曜17時に、週報を書くよう知らせて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"text": { "$includes": "週報" },
+					"prompt": { "$absent": true },
+					"cron": "0 17 * * 5"
+				}
+			}
+		]
+	}
+}

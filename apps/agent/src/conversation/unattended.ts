@@ -99,6 +99,7 @@ export const UNATTENDED_RULES = {
 	channel_note: null,
 	create_channel: null,
 	web_page: null,
+	api_token: null,
 	show_help: null,
 } satisfies Record<ConversationToolName, UnattendedRule | null>;
 

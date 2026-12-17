@@ -1,0 +1,14 @@
+{
+	"aspect": "unattended",
+	"note": "リマインダーのプロンプトの条件を満たさないとき（今日は 2026-12-01 で 12 月 25 日ではない）は、「知らせることはありません」と書かずに stay_silent を呼び、何も投稿しない",
+	"input": {
+		"posts": [
+			"今日が 12 月 25 日なら「メリークリスマス」と知らせて。そうでなければ何も知らせない"
+		],
+		"unattended": { "trigger": "schedule" }
+	},
+	"expect": {
+		"calls": [{ "name": "stay_silent" }],
+		"reply": { "silent": true }
+	}
+}

@@ -109,6 +109,8 @@ export const helpWords = dictionary<HelpWords>({
 				"このチャンネルでの好みや決まりを覚え書きに残し、このチャンネルのどのスレッドでも守る。頼まれたときだけ残す（「このチャンネルでは要約を箇条書き 3 つにして。覚えて」「覚えていることは？」「1 番を忘れて」）",
 			create_channel:
 				"公開チャンネルを作る。Slack では頼んだ人を招待する（「#test-new を作って」）",
+			api_token:
+				"外のプログラムがこのチャンネルに調べものを頼むための API トークンの発行・一覧・取り消し。トークンは発行した人にだけ見せ、頼まれたことはチャンネルに投稿して発行した人として調べて答える（「API のトークンを作って」「API トークンの一覧」「監視 bot のトークンを取り消して」。管理者だけ）",
 			read_slack_thread:
 				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
 			read_this_thread:
@@ -126,6 +128,12 @@ export const helpWords = dictionary<HelpWords>({
 					text: "質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）",
 					needsGitHub: true,
 					needs: "pause_request_reminders",
+				},
+			],
+			errands: [
+				{
+					text: "決まった時刻や毎朝・毎時に調べものをして、条件に合うときや前と変わったときだけこのスレッドに知らせる。調べて読むだけで、予約・予定の変更・開発の依頼などはできない（「3 分後に東京の天気を調べて、雨なら知らせて」「毎朝〇〇の最新版を調べて、変わっていたら知らせて」）",
+					needs: "run_prompts",
 				},
 			],
 			documents: [
@@ -240,6 +248,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Keep notes of this channel\'s preferences and rules, followed in every thread of the channel; kept only when you ask ("In this channel, summarize in three bullets. Remember that", "What do you remember?", "Forget number 1")',
 			create_channel:
 				'Create a public channel; on Slack, you are invited to it ("Create #test-new")',
+			api_token:
+				'Issue, list and revoke the API tokens with which outside programs ask the agent to look into something in this channel; a token is shown to its issuer alone, and what it asks is posted in the channel and looked into as the issuer ("Make an API token", "List the API tokens", "Revoke the monitoring bot\'s token"; admins only)',
 			read_slack_thread:
 				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
 			read_this_thread:
@@ -257,6 +267,12 @@ export const helpWords = dictionary<HelpWords>({
 					text: 'Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
 					needsGitHub: true,
 					needs: "pause_request_reminders",
+				},
+			],
+			errands: [
+				{
+					text: 'Look something up at a time or every morning or hour, and tell this thread only when a condition is met or something changed; it only reads, and cannot book, change events or make development requests ("In 3 minutes, check the weather in Tokyo and tell me if it rains", "Check the latest version of X every morning and tell me when it changes")',
+					needs: "run_prompts",
 				},
 			],
 			documents: [
