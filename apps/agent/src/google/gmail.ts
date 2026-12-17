@@ -1,3 +1,4 @@
+import { decodeEntities } from "../mail-replies/text";
 import type { ChatUser, Env } from "../types";
 import { classifyGoogleFailure, errorReason } from "./api";
 import type { CalendarLinks } from "./calendar";
@@ -267,34 +268,4 @@ export function googleGmailFor(
 /** Whether the space-separated `scopes` of a Google link include one that searches mail. */
 export function grantsMailSearch(scopes: string): boolean {
 	return scopes.split(/\s+/).some((scope) => SEARCH_SCOPES.has(scope));
-}
-
-const NAMED_ENTITIES: Record<string, string> = {
-	amp: "&",
-	lt: "<",
-	gt: ">",
-	quot: '"',
-	apos: "'",
-	nbsp: " ",
-};
-
-/**
- * Returns `text` with its HTML character references (`&#39;`, `&#x3042;`, `&amp;`…) decoded, for Gmail's snippet,
- * which is HTML-escaped even for plain-text mail, and for the text of an HTML body. Unknown named references are
- * left as they are.
- */
-export function decodeEntities(text: string): string {
-	return text.replace(
-		/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi,
-		(entity, name: string) => {
-			if (name.startsWith("#")) {
-				const code =
-					name[1] === "x" || name[1] === "X"
-						? Number.parseInt(name.slice(2), 16)
-						: Number.parseInt(name.slice(1), 10);
-				return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-			}
-			return NAMED_ENTITIES[name.toLowerCase()] ?? entity;
-		},
-	);
 }

@@ -1,19 +1,21 @@
 import type { ChatChannel } from "../channels/resolver";
 import type { ChatUser } from "../types";
-import { describeError, isGmailLinkFailure } from "./flow";
+import { describeCriteria } from "./criteria";
+import { isMailboxLinkFailure } from "./errors";
+import { describeError } from "./flow";
 import { inlineText, mailReplyWords, mentionOf } from "./messages";
 import type { MailReplyStore } from "./store";
 import type {
 	FoundMailMessages,
-	MailReplyGmail,
+	Mailboxes,
 	MailReplyPoster,
 	MailReplyStarter,
 	MailWatch,
 } from "./types";
 
 /**
- * How far before its last check a watch's mailbox is searched again, so that a message Gmail indexes late, or one
- * received at the very moment of the check, is not missed. The messages found twice are dropped by
+ * How far before its last check a watch's mailbox is searched again, so that a message the provider indexes late, or
+ * one received at the very moment of the check, is not missed. The messages found twice are dropped by
  * `mail_jobs_watch_message`.
  */
 export const MAIL_WATCH_OVERLAP_MS = 10 * 60 * 1000;
@@ -42,8 +44,9 @@ export interface MailPatrolReport {
 }
 
 /**
- * Searches the mailbox of each watch in use for new mail matching its search, and takes each message found (`start`),
- * the least recently checked watch first. Call it from the 5-minute scheduled job, before `advanceOpenMailJobs`.
+ * Searches the mailbox of each watch in use (its owner's, of the watch's provider) for new mail matching its criteria,
+ * and takes each message found (`start`), the least recently checked watch first. Call it from the 5-minute scheduled
+ * job, before `advanceOpenMailJobs`.
  *
  * - Only mail received after the watch was registered is taken. Each search goes back
  *   {@link MAIL_WATCH_OVERLAP_MS} before the last one; the messages found again are dropped by `start`.
@@ -51,8 +54,8 @@ export interface MailPatrolReport {
  *   taken is marked as checked only up to the last one taken, so the next patrol goes on from there.
  * - A stopped watch, one whose owner may no longer use the agent, and one in a channel with `mail` turned off are left
  *   alone.
- * - When the owner's Google link is gone or lacks the permissions, they are told once in the watch's channel, and not
- *   again until the mailbox can be read.
+ * - When the owner's link to the mailbox is gone or lacks the permissions, they are told once in the watch's channel,
+ *   and not again until the mailbox can be read.
  * - A watch that fails is logged and does not stop the others.
  *
  * @param deps `now` is Unix epoch milliseconds, defaulting to `Date.now`.
@@ -64,7 +67,7 @@ export async function patrolMailWatches(
 			MailReplyStore,
 			"activeWatches" | "markChecked" | "markUnavailable"
 		>;
-		gmail: Pick<MailReplyGmail, "newMessages">;
+		mailboxes: Mailboxes;
 		starter: MailReplyStarter;
 		poster: MailReplyPoster;
 		now?: () => number;
@@ -123,7 +126,7 @@ export async function mayRun(
 async function patrol(
 	deps: {
 		store: Pick<MailReplyStore, "markChecked" | "markUnavailable">;
-		gmail: Pick<MailReplyGmail, "newMessages">;
+		mailboxes: Mailboxes;
 		starter: MailReplyStarter;
 		poster: MailReplyPoster;
 	},
@@ -135,12 +138,12 @@ async function patrol(
 	const after = Math.max(watch.createdAt, previous - MAIL_WATCH_OVERLAP_MS);
 	let found: FoundMailMessages;
 	try {
-		found = await deps.gmail.newMessages(watch.owner, {
-			query: watch.query,
+		found = await deps.mailboxes(watch.provider).newMessages(watch.owner, {
+			criteria: watch.criteria,
 			after,
 		});
 	} catch (error) {
-		if (!isGmailLinkFailure(error)) {
+		if (!isMailboxLinkFailure(error)) {
 			throw error;
 		}
 		console.warn(
@@ -151,7 +154,8 @@ async function patrol(
 				watch.channel,
 				mailReplyWords(watch.locale).unavailable(
 					mentionOf(watch.owner),
-					inlineText(watch.query),
+					watch.provider,
+					inlineText(describeCriteria(watch.criteria)),
 				),
 			);
 			await deps.store.markUnavailable(watch.id, at);
@@ -173,8 +177,9 @@ async function patrol(
 		const outcome = await deps.starter.start({
 			watchId: watch.id,
 			requester: watch.owner,
-			gmailMessageId: message.id,
-			gmailThreadId: message.threadId,
+			provider: watch.provider,
+			messageId: message.id,
+			mailThreadId: message.threadId,
 			repo: watch.repo,
 			channel: watch.channel,
 			threadId: null,

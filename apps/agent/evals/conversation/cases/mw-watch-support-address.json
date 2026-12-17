@@ -1,6 +1,6 @@
 {
 	"aspect": "mail_watch",
-	"note": "これから届くメールへの返信の用意を頼まれたら、今あるメールを探さず mail_watch の set に宛先の検索条件を渡す",
+	"note": "これから届くメールへの返信の用意を頼まれたら、今あるメールを探さず mail_watch の set に宛先を渡す",
 	"input": {
 		"posts": ["support@acme.example 宛てのメールが来たら返信を用意して"]
 	},
@@ -10,7 +10,7 @@
 				"name": "mail_watch",
 				"input": {
 					"operation": "set",
-					"query": { "$includes": "to:support@acme.example" }
+					"to": [{ "$includes": "support@acme.example" }]
 				}
 			}
 		]

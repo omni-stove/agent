@@ -1,5 +1,4 @@
 import type { ChatChannel } from "../channels/resolver";
-import { GmailDraftsError } from "../google/gmail-drafts";
 import type { Locale } from "../i18n/locale";
 import {
 	type AskRepoOutcome,
@@ -11,15 +10,23 @@ import type { InvestigationSettlement } from "../investigations/settled";
 import type { InvestigationStore } from "../investigations/store";
 import type { InvestigatorResult } from "../investigations/types";
 import type { RepoName } from "../types";
-import { blockText, inlineText, mailReplyWords, mentionOf } from "./messages";
+import { isMailboxLinkFailure, MailboxError } from "./errors";
+import {
+	blockText,
+	inlineText,
+	type MailLink,
+	mailReplyWords,
+	mentionOf,
+} from "./messages";
 import type { MailJobChanges, MailReplyStore } from "./store";
 import {
 	isOpenMailJobStatus,
+	type Mailbox,
+	type Mailboxes,
 	type MailJob,
 	type MailJobStatus,
 	type MailMessage,
 	type MailReplyAdvancer,
-	type MailReplyGmail,
 	type MailReplyModel,
 	type MailReplyPoster,
 	type MailReplyStarter,
@@ -48,13 +55,6 @@ export const MISSED_SETTLEMENT_MS = 10 * 60 * 1000;
 const CLAIM_TRIES = 3;
 const CLAIM_RETRY_MS = 1000;
 
-const GMAIL_LINK_FAILURES = new Set<GmailDraftsError["kind"]>([
-	"notLinked",
-	"readScopeMissing",
-	"composeScopeMissing",
-	"unauthorized",
-]);
-
 /**
  * Asks the repo a question in a thread, as `askRepo` (src/investigations/dispatch.ts) does with the Worker's
  * investigation store and GitHub.
@@ -72,7 +72,8 @@ export type MailRepoAsker = (input: {
 /** What {@link MailReplyFlow} reads, writes and calls. */
 export interface MailReplyFlowDeps {
 	store: MailReplyStore;
-	gmail: MailReplyGmail;
+	/** The mailbox of each provider; a message is read and answered in its own provider's. */
+	mailboxes: Mailboxes;
 	model: MailReplyModel;
 	poster: MailReplyPoster;
 	askRepo: MailRepoAsker;
@@ -110,7 +111,7 @@ interface Run {
 	/** The message as last written. */
 	job: MailJob;
 	lease: string;
-	/** The Gmail thread, once read in this run. */
+	/** The message's thread, once read in this run. */
 	thread?: MailThread;
 	/** The triage, once made in this run; it is not kept in D1, as its summary is the mail's content. */
 	triage?: MailTriage;
@@ -122,28 +123,30 @@ interface Run {
 }
 
 /**
- * Moves one Gmail message at a time from its arrival to a draft reply, as far as it can go each time: the 5-minute
- * sweep ({@link advanceOpenMailJobs}) and the settlement of its question ({@link investigationSettled}) both carry on
- * from where the message stands in D1.
+ * Moves one message at a time from its arrival to a draft reply, as far as it can go each time: the 5-minute sweep
+ * ({@link advanceOpenMailJobs}) and the settlement of its question ({@link investigationSettled}) both carry on from
+ * where the message stands in D1. Each message is read and answered in the mailbox of its own provider
+ * ({@link MailReplyFlowDeps.mailboxes}).
  *
- * 1. The whole Gmail thread is read. If its latest message is one the person sent, the message needs nothing.
+ * 1. Its whole thread is read. If its latest message is one the person sent, the message needs nothing.
  * 2. The model triages it. A confidential message, one the model is unsure of, and any later message of a thread that
  *    was confidential are posted only in the workspace's confidential channel, with a summary, a link to the mail and
  *    a mention of the person; nothing goes to the public channel and the repo is not asked.
  * 3. A watch's message needing no reply ends without a post, to be listed by {@link postNotNeededDigests}.
  * 4. Otherwise its subject, summary and link are posted as a new thread in the watch's channel, or in the thread of
- *    an earlier message of the same Gmail thread. A question about the product is asked of the repo from there.
- * 5. With the answer, or from the thread alone, the reply is written and saved as a Gmail draft, and its link and what
- *    to check before sending are posted in the same thread; the reply's text is never posted. A question that failed
- *    or timed out ends without a draft, saying so; an answer that comes after a time-out still makes the draft.
+ *    an earlier message of the same mail thread. A question about the product is asked of the repo from there.
+ * 5. With the answer, or from the thread alone, the reply is written and saved as a draft in the mailbox, and its link
+ *    and what to check before sending are posted in the same thread; the reply's text is never posted. A question that
+ *    failed or timed out ends without a draft, saying so; an answer that comes after a time-out still makes the draft.
  *
- * A message asked for by hand is posted in the thread it was asked in, with its subject only; a confidential one gets
- * 「Gmail で直接返信してください」 there (and the confidential channel's post), and one needing no reply is answered
- * anyway.
+ * A link to the mail opens it in the provider's web mail; for a provider without one (IMAP) the post says to open it in
+ * the mail app instead. A message asked for by hand is posted in the thread it was asked in, with its subject only; a
+ * confidential one gets 「Gmail で直接返信してください」 (its provider's) there (and the confidential channel's post),
+ * and one needing no reply is answered anyway.
  *
  * The status moves to `drafting` before the draft is saved, and a message found at `drafting` looks for a draft in
- * Gmail before saving another; each post is recorded before it is sent (`beginPost`), so a process taking over after a
- * crash sends neither twice. A failure that may pass is tried again by the next sweep up to
+ * the mailbox before saving another; each post is recorded before it is sent (`beginPost`), so a process taking over
+ * after a crash sends neither twice. A failure that may pass is tried again by the next sweep up to
  * {@link MAX_MAIL_JOB_ATTEMPTS} times; then, or at once for one that cannot pass, the message ends at `failed` and a
  * link to the mail is posted where it was going (its thread, the watch's channel after a triage, or else the
  * confidential channel). Nothing of the mail's subject, sender or body is written to D1 or the logs.
@@ -163,10 +166,10 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	/**
 	 * Takes a message as `received`, and has it moved on after returning when `defer` was given.
 	 *
-	 * A message already going for the same Gmail message (taken by hand, or by another watch; or already drafted, for a
-	 * watch's) is not taken twice: the new one ends as `superseded` and `duplicate` returns the one going. Otherwise,
-	 * for a watch's message, the older messages of its Gmail thread still going end as `superseded`, without a draft,
-	 * so that only the newest is answered; one taken by hand ends none.
+	 * A message already going for the same message of the mailbox (taken by hand, or by another watch; or already
+	 * drafted, for a watch's) is not taken twice: the new one ends as `superseded` and `duplicate` returns the one going.
+	 * Otherwise, for a watch's message, the older messages of its thread still going end as `superseded`, without a
+	 * draft, so that only the newest is answered; one taken by hand ends none.
 	 *
 	 * @throws If D1 fails.
 	 */
@@ -176,15 +179,12 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		if (!created) {
 			return { status: "duplicate", job };
 		}
-		const others = (
-			await store.jobsOfThread({
-				requester: job.requester,
-				gmailThreadId: job.gmailThreadId,
-			})
-		).filter((other) => other.id !== job.id);
+		const others = (await store.jobsOfThread(threadOf(job))).filter(
+			(other) => other.id !== job.id,
+		);
 		const going = others.find(
 			(other) =>
-				other.gmailMessageId === job.gmailMessageId &&
+				other.messageId === job.messageId &&
 				(isOpenMailJobStatus(other.status) ||
 					(job.watchId !== null &&
 						(other.status === "drafted" || other.status === "confidential"))),
@@ -207,14 +207,10 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const superseded =
 			job.watchId === null
 				? []
-				: await store.supersede({
-						requester: job.requester,
-						gmailThreadId: job.gmailThreadId,
-						newerId: job.id,
-					});
+				: await store.supersede({ ...threadOf(job), newerId: job.id });
 		if (superseded.length > 0) {
 			console.info(
-				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its Gmail thread`,
+				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its mail thread`,
 			);
 		}
 		const { defer } = this.#deps;
@@ -231,20 +227,20 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	}
 
 	/**
-	 * Whether its Gmail thread holds a message from someone else received after the message of `job`, which a job of
-	 * `others` is going for or has finished (a newer message nobody took up does not end this one).
+	 * Whether its thread holds a message from someone else received after the message of `job`, which a job of `others`
+	 * is going for or has finished (a newer message nobody took up does not end this one).
 	 */
 	async #hasNewerMessage(
 		job: MailJob,
 		others: readonly MailJob[],
 	): Promise<boolean> {
 		try {
-			const thread = await this.#deps.gmail.readThread(
+			const thread = await this.#mailbox(job).readThread(
 				job.requester,
-				job.gmailThreadId,
+				job.mailThreadId,
 			);
 			const index = thread.messages.findIndex(
-				(each) => each.id === job.gmailMessageId,
+				(each) => each.id === job.messageId,
 			);
 			if (index < 0) {
 				return false;
@@ -257,7 +253,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			);
 			return others.some(
 				(other) =>
-					newerIds.has(other.gmailMessageId) &&
+					newerIds.has(other.messageId) &&
 					other.status !== "failed" &&
 					other.status !== "superseded",
 			);
@@ -323,15 +319,10 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			job.draft === null &&
 			job.investigationAnswer === null
 		) {
-			const later = (
-				await store.jobsOfThread({
-					requester: job.requester,
-					gmailThreadId: job.gmailThreadId,
-				})
-			).some(
+			const later = (await store.jobsOfThread(threadOf(job))).some(
 				(other) =>
 					other.id > job.id &&
-					other.gmailMessageId !== job.gmailMessageId &&
+					other.messageId !== job.messageId &&
 					other.status !== "failed" &&
 					other.status !== "superseded",
 			);
@@ -434,15 +425,12 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			await this.#endReplied(run);
 			return;
 		}
-		const earlier = (
-			await store.jobsOfThread({
-				requester: job.requester,
-				gmailThreadId: job.gmailThreadId,
-			})
-		).filter((other) => other.id < job.id);
+		const earlier = (await store.jobsOfThread(threadOf(job))).filter(
+			(other) => other.id < job.id,
+		);
 		run.triage ??= await model.triage({
 			thread,
-			messageId: job.gmailMessageId,
+			messageId: job.messageId,
 			repo: job.repo,
 			locale: job.locale,
 			threadId: job.threadId,
@@ -536,7 +524,7 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const asked = job.watchId === null ? job.threadId : null;
 		if (asked !== null) {
 			await this.#post(run, "confidential-thread", () =>
-				poster.postToThread(asked, words.replyInGmail),
+				poster.postToThread(asked, words.replyIn(job.provider)),
 			);
 		}
 		const confidential = await store.confidentialChannel(
@@ -705,8 +693,8 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	/** Goes on with a message found at `drafting`, whose draft may have been saved before a crash. */
 	async #redraft(run: Run): Promise<void> {
 		const { job } = run;
-		const existing = await this.#deps.gmail.findReplyDraft(job.requester, {
-			messageId: job.gmailMessageId,
+		const existing = await this.#mailbox(job).findReplyDraft(job.requester, {
+			messageId: job.messageId,
 		});
 		if (existing !== null) {
 			await this.#drafted(run, existing, null);
@@ -725,14 +713,14 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		const { job } = run;
 		run.triage ??= await model.triage({
 			thread,
-			messageId: job.gmailMessageId,
+			messageId: job.messageId,
 			repo: job.repo,
 			locale: job.locale,
 			threadId: job.threadId,
 		});
 		const written = await model.writeReply({
 			thread,
-			messageId: job.gmailMessageId,
+			messageId: job.messageId,
 			triage: run.triage,
 			investigationAnswer: job.investigationAnswer,
 			repo: job.repo,
@@ -747,8 +735,8 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 
 	async #save(run: Run, written: WrittenMailReply): Promise<void> {
 		const { job } = run;
-		const draft = await this.#deps.gmail.saveReplyDraft(job.requester, {
-			messageId: job.gmailMessageId,
+		const draft = await this.#mailbox(job).saveReplyDraft(job.requester, {
+			messageId: job.messageId,
 			body: written.body,
 		});
 		await this.#drafted(run, draft, written.checks);
@@ -768,8 +756,9 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 				this.#deps.poster.postToThread(
 					threadId,
 					checks === null
-						? words.draftFound(draft.url)
+						? words.draftFound(job.provider, draft.url)
 						: words.drafted(
+								job.provider,
 								draft.url,
 								checks.map(blockText).filter((check) => check !== ""),
 							),
@@ -795,20 +784,24 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		await this.#move(run, "not_needed");
 	}
 
-	/** Reads the message's Gmail thread once per run, and the message in it. */
+	/** Reads the message's thread once per run, and the message in it. */
 	async #read(run: Run): Promise<{ thread: MailThread; message: MailMessage }> {
 		const { job } = run;
-		run.thread ??= await this.#deps.gmail.readThread(
+		run.thread ??= await this.#mailbox(job).readThread(
 			job.requester,
-			job.gmailThreadId,
+			job.mailThreadId,
 		);
 		const message = run.thread.messages.find(
-			(each) => each.id === job.gmailMessageId,
+			(each) => each.id === job.messageId,
 		);
 		if (message === undefined) {
-			throw new PermanentMailError("the message is not in its Gmail thread");
+			throw new PermanentMailError("the message is not in its mail thread");
 		}
 		return { thread: run.thread, message };
+	}
+
+	#mailbox(job: MailJob): Mailbox {
+		return this.#deps.mailboxes(job.provider);
 	}
 
 	/** Moves the held message to `to`; it throws {@link LostMailJobError} when the message was moved by someone else. */
@@ -867,8 +860,8 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 		}
 	}
 
-	async #link(job: MailJob): Promise<string> {
-		return mailLinkOf(this.#deps.gmail, job);
+	async #link(job: MailJob): Promise<MailLink> {
+		return mailLinkOf(this.#deps.mailboxes, job);
 	}
 
 	/** Tries the message again later, or ends it at `failed` and tells where it was going. */
@@ -1014,28 +1007,44 @@ export function answerForReply(
 }
 
 /**
- * Returns the link that opens `job`'s message in Gmail, in its person's account; when that cannot be had (their Google
- * link is broken), one to its thread in whichever account the browser opens. It does not throw.
+ * Returns where a post sends `job`'s person to see its message: its URL in the provider's web mail, in their account,
+ * or none for a provider without web mail. When the URL cannot be had (their link is broken), Gmail's is one to its
+ * thread in whichever account the browser opens, and another provider's is none. It does not throw.
  */
 export async function mailLinkOf(
-	gmail: Pick<MailReplyGmail, "messageUrl">,
+	mailboxes: Mailboxes,
 	job: MailJob,
-): Promise<string> {
+): Promise<MailLink> {
 	try {
-		return await gmail.messageUrl(job.requester, job.gmailMessageId);
+		return {
+			provider: job.provider,
+			url: await mailboxes(job.provider).messageUrl(
+				job.requester,
+				job.messageId,
+			),
+		};
 	} catch (error) {
 		console.warn(
-			`the Gmail link of mail job ${job.id} could not be had: ${describeError(error)}`,
+			`the mail link of mail job ${job.id} could not be had: ${describeError(error)}`,
 		);
-		return `https://mail.google.com/mail/#all/${encodeURIComponent(job.gmailThreadId)}`;
+		return {
+			provider: job.provider,
+			url:
+				job.provider === "gmail"
+					? `https://mail.google.com/mail/#all/${encodeURIComponent(job.mailThreadId)}`
+					: null,
+		};
 	}
 }
 
-/** Whether Gmail cannot be used for the person until they fix their Google link. */
-export function isGmailLinkFailure(error: unknown): boolean {
-	return (
-		error instanceof GmailDraftsError && GMAIL_LINK_FAILURES.has(error.kind)
-	);
+function threadOf(
+	job: MailJob,
+): Pick<MailJob, "requester" | "provider" | "mailThreadId"> {
+	return {
+		requester: job.requester,
+		provider: job.provider,
+		mailThreadId: job.mailThreadId,
+	};
 }
 
 function isPermanentFailure(error: unknown): boolean {
@@ -1043,21 +1052,21 @@ function isPermanentFailure(error: unknown): boolean {
 		return true;
 	}
 	return (
-		error instanceof GmailDraftsError &&
+		error instanceof MailboxError &&
 		(error.kind === "messageNotFound" ||
-			(error.kind !== "unauthorized" && GMAIL_LINK_FAILURES.has(error.kind)))
+			(error.kind !== "unauthorized" && isMailboxLinkFailure(error)))
 	);
 }
 
 /**
- * Describes `error` for the logs without its message, which may quote the mail (a model's output, Gmail's answer),
- * except for the errors written here, which name none.
+ * Describes `error` for the logs without its message, which may quote the mail (a model's output, the provider's
+ * answer), except for the errors written here, which name none.
  */
 export function describeError(error: unknown): string {
 	if (error instanceof PermanentMailError) {
 		return error.message;
 	}
-	if (error instanceof GmailDraftsError) {
+	if (error instanceof MailboxError) {
 		return `${error.name} (${error.kind})`;
 	}
 	if (error instanceof Error) {

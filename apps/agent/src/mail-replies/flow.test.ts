@@ -19,8 +19,10 @@ import { patrolMailWatches } from "./patrol";
 import { D1MailReplyStore } from "./store";
 import type {
 	FoundMailMessage,
+	Mailbox,
+	Mailboxes,
+	MailCriteria,
 	MailMessage,
-	MailReplyGmail,
 	MailReplyModel,
 	MailReplyPoster,
 	MailRequester,
@@ -73,15 +75,20 @@ let investigations: Map<string, InvestigationRecord>;
 let flow: MailReplyFlow;
 let logged: string[];
 
-class FakeGmail implements MailReplyGmail {
+// Every provider's mailbox is the one fake; the jobs and watches name the provider they are of.
+const mailboxes: Mailboxes = () => gmail;
+
+/** A mailbox; with `webMail` false it has no web mail to link to, as an IMAP one. */
+class FakeGmail implements Mailbox {
 	threads = new Map<string, MailThread>();
 	drafts: { messageId: string; body: string; draft: SavedMailDraft }[] = [];
 	found: FoundMailMessage[] = [];
 	more = false;
-	searches: { query: string; after: number }[] = [];
+	searches: { criteria: MailCriteria; after: number }[] = [];
 	failRead: (threadId: string) => Error | null = () => null;
 	failSearch: Error | null = null;
 	failSaveAfterSaving: Error | null = null;
+	webMail = true;
 
 	async readThread(_user: unknown, threadId: string): Promise<MailThread> {
 		const failure = this.failRead(threadId);
@@ -95,7 +102,10 @@ class FakeGmail implements MailReplyGmail {
 		return structuredClone(thread);
 	}
 
-	async newMessages(_user: unknown, input: { query: string; after: number }) {
+	async newMessages(
+		_user: unknown,
+		input: { criteria: MailCriteria; after: number },
+	) {
 		this.searches.push(input);
 		if (this.failSearch !== null) {
 			throw this.failSearch;
@@ -133,8 +143,14 @@ class FakeGmail implements MailReplyGmail {
 		);
 	}
 
-	async messageUrl(_user: unknown, messageId: string): Promise<string> {
-		return `https://mail.google.com/mail/?authuser=a#all/${messageId}`;
+	async find(): Promise<never> {
+		throw new Error("the replies do not search");
+	}
+
+	async messageUrl(_user: unknown, messageId: string): Promise<string | null> {
+		return this.webMail
+			? `https://mail.google.com/mail/?authuser=a#all/${messageId}`
+			: null;
 	}
 }
 
@@ -224,8 +240,9 @@ function newJob(values: Partial<NewMailJob> = {}): NewMailJob {
 	return {
 		watchId: null,
 		requester: ALICE,
-		gmailMessageId: "m1",
-		gmailThreadId: "t1",
+		provider: "gmail",
+		messageId: "m1",
+		mailThreadId: "t1",
 		repo: REPO,
 		channel: PUBLIC,
 		threadId: null,
@@ -237,7 +254,8 @@ function newJob(values: Partial<NewMailJob> = {}): NewMailJob {
 async function watch(values: Partial<MailWatch> = {}): Promise<MailWatch> {
 	const added = await store.addWatch({
 		owner: ALICE,
-		query: "to:support@acme.example",
+		provider: "gmail",
+		criteria: { to: ["support@acme.example"] },
 		channel: PUBLIC,
 		repo: REPO,
 		locale: "ja",
@@ -317,7 +335,7 @@ function investigationOf(id: string): InvestigationRecord {
 function newFlow(): MailReplyFlow {
 	return new MailReplyFlow({
 		store,
-		gmail,
+		mailboxes,
 		model,
 		poster,
 		askRepo: async (input) => {
@@ -521,7 +539,7 @@ describe("機密", () => {
 
 		const done = await startAndAdvance({
 			watchId: found.id,
-			gmailMessageId: "m2",
+			messageId: "m2",
 		});
 
 		expect(done?.status).toBe("confidential");
@@ -546,6 +564,46 @@ describe("機密", () => {
 		expect(poster.in("CPRIVATE")).toHaveLength(1);
 		expect(asked).toEqual([]);
 		expect(gmail.drafts).toEqual([]);
+	});
+
+	it("Web で開くリンクの無い接続先なら、メールソフトで返信するよう返し、非公開チャンネルにもリンクを出さない", async () => {
+		gmail.webMail = false;
+		model.triages.set("m1", triage({ sensitivity: "high" }));
+		await store.setConfidentialChannel({
+			channel: PRIVATE,
+			updatedBy: "admin-gh",
+		});
+
+		await startAndAdvance({ provider: "imap", threadId: "slack:CPUBLIC:9" });
+
+		expect(poster.in("slack:CPUBLIC:9")).toEqual([
+			"この件はメールソフトで直接返信してください。",
+		]);
+		const [posted] = poster.in("CPRIVATE");
+		expect(posted).toContain("メールソフトで開いてください。");
+		expect(posted).not.toContain("https://");
+	});
+});
+
+describe("Web で開くリンクの無い接続先", () => {
+	it("投稿にリンクを出さず、メールソフトで開くよう書く", async () => {
+		gmail.webMail = false;
+		const found = await watch({ provider: "imap" });
+
+		const waiting = await startAndAdvance({
+			watchId: found.id,
+			provider: "imap",
+		});
+
+		const [announced] = poster.in("CPUBLIC");
+		expect(announced).toContain(SUMMARY);
+		expect(announced).toContain("メールソフトで開いてください。");
+		expect(announced).not.toContain("Gmail");
+		expect(announced).not.toContain("https://");
+		expect(waiting).toMatchObject({
+			provider: "imap",
+			status: "investigating",
+		});
 	});
 });
 
@@ -672,7 +730,7 @@ describe("2 つ作らない", () => {
 
 		const newer = await startAndAdvance({
 			watchId: found.id,
-			gmailMessageId: "m2",
+			messageId: "m2",
 		});
 		await answer(olderQuestion);
 
@@ -709,7 +767,7 @@ describe("失敗", () => {
 		const found = await watch();
 		const broken = await flow.start(newJob({ watchId: found.id }));
 		const fine = await flow.start(
-			newJob({ watchId: found.id, gmailMessageId: "m2", gmailThreadId: "t2" }),
+			newJob({ watchId: found.id, messageId: "m2", mailThreadId: "t2" }),
 		);
 
 		clock += 1;
@@ -797,20 +855,20 @@ describe("D1 とログ", () => {
 		model.triages.set("m2", triage({ sensitivity: "high" }));
 		await startAndAdvance({
 			watchId: found.id,
-			gmailMessageId: "m2",
-			gmailThreadId: "t2",
+			messageId: "m2",
+			mailThreadId: "t2",
 		});
 		gmail.threads.set("t3", { id: "t3", messages: [message("m3")] });
 		model.triages.set("m3", triage({ needsReply: false }));
 		await startAndAdvance({
 			watchId: found.id,
-			gmailMessageId: "m3",
-			gmailThreadId: "t3",
+			messageId: "m3",
+			mailThreadId: "t3",
 		});
 		gmail.failRead = () => new GmailDraftsError("rateLimited", SUBJECT);
 		gmail.threads.set("t4", { id: "t4", messages: [message("m4")] });
 		const failing = await flow.start(
-			newJob({ watchId: found.id, gmailMessageId: "m4", gmailThreadId: "t4" }),
+			newJob({ watchId: found.id, messageId: "m4", mailThreadId: "t4" }),
 		);
 		for (let attempt = 0; attempt < MAX_MAIL_JOB_ATTEMPTS; attempt++) {
 			await flow.advance(failing.job.id);
@@ -840,7 +898,7 @@ describe("見張りの巡回", () => {
 
 		const report = await patrolMailWatches({
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -850,11 +908,14 @@ describe("見張りの巡回", () => {
 
 		expect(report).toMatchObject({ checked: 1, started: 1 });
 		const rows = sqlite
-			.prepare("SELECT gmail_message_id FROM mail_jobs")
+			.prepare("SELECT message_id FROM mail_jobs")
 			.all()
-			.map((row) => row.gmail_message_id);
+			.map((row) => row.message_id);
 		expect(rows).toEqual(["m1"]);
-		expect(gmail.searches[0]?.after).toBe(found.createdAt);
+		expect(gmail.searches[0]).toEqual({
+			criteria: { to: ["support@acme.example"] },
+			after: found.createdAt,
+		});
 	});
 
 	it("前回の確認と重ねて調べ、重なった分は 1 通にしかならない", async () => {
@@ -862,7 +923,7 @@ describe("見張りの巡回", () => {
 		gmail.found = [{ id: "m1", threadId: "t1", receivedAt: NOW + 10 }];
 		const deps = {
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -891,7 +952,7 @@ describe("見張りの巡回", () => {
 		}));
 		const deps = {
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -913,7 +974,7 @@ describe("見張りの巡回", () => {
 
 		const report = await patrolMailWatches({
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => false,
@@ -922,7 +983,7 @@ describe("見張りの巡回", () => {
 		});
 		const off = await patrolMailWatches({
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -941,7 +1002,7 @@ describe("見張りの巡回", () => {
 
 		await patrolMailWatches({
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -956,7 +1017,7 @@ describe("見張りの巡回", () => {
 		await watch();
 		const deps = {
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -983,7 +1044,8 @@ describe("見張りの巡回", () => {
 		await watch();
 		await store.addWatch({
 			owner: ALICE,
-			query: "from:partner.example",
+			provider: "gmail",
+			criteria: { from: ["partner.example"] },
 			channel: { platform: "slack", channelId: "COTHER" },
 			repo: REPO,
 			locale: "ja",
@@ -1001,7 +1063,7 @@ describe("見張りの巡回", () => {
 
 		const report = await patrolMailWatches({
 			store,
-			gmail,
+			mailboxes,
 			starter: flow,
 			poster,
 			mayUseAgent: async () => true,
@@ -1030,19 +1092,19 @@ describe("対応不要のまとめ", () => {
 		await startAndAdvance({ watchId: found.id });
 		await startAndAdvance({
 			watchId: found.id,
-			gmailMessageId: "m2",
-			gmailThreadId: "t2",
+			messageId: "m2",
+			mailThreadId: "t2",
 		});
 
 		const first = await postNotNeededDigests({
 			store,
-			gmail,
+			mailboxes,
 			poster,
 			...gates,
 		});
 		const second = await postNotNeededDigests({
 			store,
-			gmail,
+			mailboxes,
 			poster,
 			...gates,
 		});
@@ -1062,7 +1124,7 @@ describe("対応不要のまとめ", () => {
 
 		const report = await postNotNeededDigests({
 			store,
-			gmail,
+			mailboxes,
 			poster,
 			...gates,
 		});
@@ -1079,13 +1141,13 @@ describe("対応不要のまとめ", () => {
 
 		const failed = await postNotNeededDigests({
 			store,
-			gmail,
+			mailboxes,
 			poster,
 			...gates,
 		});
 		const again = await postNotNeededDigests({
 			store,
-			gmail,
+			mailboxes,
 			poster,
 			...gates,
 		});

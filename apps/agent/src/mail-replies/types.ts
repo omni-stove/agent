@@ -9,11 +9,11 @@ import type { ChatUser, RepoName } from "../types";
  * - `received`: taken, not triaged yet.
  * - `investigating`: a question was asked of the repo and its answer is awaited.
  * - `writing`: the reply is to be written.
- * - `drafting`: the reply is written and to be saved as a Gmail draft.
- * - `drafted`: the reply waits in the person's Gmail drafts.
+ * - `drafting`: the reply is written and to be saved as a draft in the mailbox.
+ * - `drafted`: the reply waits in the person's drafts.
  * - `not_needed`: the triage found no reply is needed.
  * - `confidential`: the triage found it confidential; it is only posted in the confidential channel.
- * - `superseded`: a newer message of its Gmail thread is answered instead.
+ * - `superseded`: a newer message of its thread is answered instead.
  * - `failed`: it could not go on.
  */
 export type MailJobStatus =
@@ -45,7 +45,37 @@ export function isOpenMailJobStatus(
 	return (OPEN_MAIL_JOB_STATUSES as readonly MailJobStatus[]).includes(status);
 }
 
-/** A registered person a mailbox is read for: the chat user, whose Google link is used, and their GitHub login. */
+/** Where a mailbox is read from: Gmail, Outlook (Microsoft Graph), or a mailbox reached over IMAP. */
+export type MailProvider = "gmail" | "outlook" | "imap";
+
+/** Every {@link MailProvider}. */
+export const MAIL_PROVIDERS = [
+	"gmail",
+	"outlook",
+	"imap",
+] as const satisfies readonly MailProvider[];
+
+/** Whether `value` is a {@link MailProvider}. */
+export function isMailProvider(value: unknown): value is MailProvider {
+	return (MAIL_PROVIDERS as readonly unknown[]).includes(value);
+}
+
+/**
+ * What mail is looked for, in terms every provider can search. Mail has to match each field given; a field left out
+ * matches any mail. An address matches that address alone, a domain (`example.com`) any address at it.
+ */
+export interface MailCriteria {
+	/** Senders: addresses or domains, any one of which matches. */
+	from?: string[];
+	/** Recipients (To or Cc): addresses or domains, any one of which matches. */
+	to?: string[];
+	/** Words the subject contains. */
+	subject?: string;
+	/** The folder (a label, on Gmail) the mail is in, by its name as the person sees it. */
+	folder?: string;
+}
+
+/** A registered person a mailbox is read for: the chat user, whose mailbox link is used, and their GitHub login. */
 export interface MailRequester extends ChatUser {
 	githubLogin: string;
 }
@@ -54,8 +84,10 @@ export interface MailRequester extends ChatUser {
 export interface MailWatch {
 	id: number;
 	owner: MailRequester;
-	/** A Gmail search, as typed in Gmail's search box. */
-	query: string;
+	/** The mailbox watched: the owner's of this provider. */
+	provider: MailProvider;
+	/** What is watched; `{}` for the Gmail searches stopped by migrations/0033_mailboxes.sql. */
+	criteria: MailCriteria;
 	/** Where the mail found is posted. */
 	channel: ChatChannel;
 	/** The repo whose code the questions are asked of. */
@@ -78,14 +110,14 @@ export interface MailWatch {
 /** What a watch is registered with. */
 export type NewMailWatch = Pick<
 	MailWatch,
-	"owner" | "query" | "channel" | "repo" | "locale"
+	"owner" | "provider" | "criteria" | "channel" | "repo" | "locale"
 >;
 
-/** A Gmail draft saved for a reply. */
+/** A draft saved for a reply. */
 export interface SavedMailDraft {
-	/** Gmail's draft id. */
+	/** The provider's draft id. */
 	id: string;
-	/** The URL that opens it in Gmail, in the linked account. */
+	/** The URL that opens it in the provider's web mail, in the linked account. */
 	url: string;
 }
 
@@ -97,8 +129,8 @@ export interface MailJobLease {
 }
 
 /**
- * One message to be answered. Its subject, sender and body are not kept; they are read from Gmail
- * ({@link MailReplyGmail.readThread}) each time they are needed.
+ * One message to be answered. Its subject, sender and body are not kept; they are read from its mailbox
+ * ({@link Mailbox.readThread}) each time they are needed.
  */
 export interface MailJob {
 	id: number;
@@ -106,8 +138,12 @@ export interface MailJob {
 	watchId: number | null;
 	/** Who it is done for; the mailbox is theirs. */
 	requester: MailRequester;
-	gmailMessageId: string;
-	gmailThreadId: string;
+	/** The mailbox it is in: its person's of this provider. */
+	provider: MailProvider;
+	/** The provider's id of the message. */
+	messageId: string;
+	/** The provider's id of the thread (conversation) it is in; not {@link threadId}, the chat thread. */
+	mailThreadId: string;
 	repo: RepoName;
 	/** Where it is posted. */
 	channel: ChatChannel;
@@ -143,8 +179,9 @@ export type NewMailJob = Pick<
 	MailJob,
 	| "watchId"
 	| "requester"
-	| "gmailMessageId"
-	| "gmailThreadId"
+	| "provider"
+	| "messageId"
+	| "mailThreadId"
 	| "repo"
 	| "channel"
 	| "threadId"
@@ -160,18 +197,18 @@ export interface MailConfidentialChannel {
 	updatedAt: number;
 }
 
-/** One message of a Gmail thread, as read for the model. */
+/** One message of a thread, as read for the model. */
 export interface MailMessage {
-	/** Gmail's message id. */
+	/** The provider's message id. */
 	id: string;
 	/** The headers as written, `""` when the message has none. */
 	from: string;
 	to: string;
 	cc: string;
 	subject: string;
-	/** When Gmail received it (`internalDate`), in Unix epoch milliseconds. */
+	/** When the mailbox received it, in Unix epoch milliseconds. */
 	receivedAt: number;
-	/** Whether the owner of the mailbox sent it (Gmail's `SENT` label). */
+	/** Whether the owner of the mailbox sent it. */
 	fromMe: boolean;
 	/** The text of the body, cut to a length the model can take. */
 	body: string;
@@ -179,23 +216,23 @@ export interface MailMessage {
 	bodyTruncated: boolean;
 }
 
-/** A whole Gmail thread. */
+/** A whole thread (conversation) of a mailbox. */
 export interface MailThread {
-	/** Gmail's thread id. */
+	/** The provider's thread id. */
 	id: string;
 	/** Its messages, oldest first; drafts are left out. */
 	messages: MailMessage[];
 }
 
-/** A new message found by {@link MailReplyGmail.newMessages}. */
+/** A new message found by {@link Mailbox.newMessages}. */
 export interface FoundMailMessage {
 	id: string;
 	threadId: string;
-	/** When Gmail received it (`internalDate`), in Unix epoch milliseconds. */
+	/** When the mailbox received it, in Unix epoch milliseconds. */
 	receivedAt: number;
 }
 
-/** What {@link MailReplyGmail.newMessages} found. */
+/** What {@link Mailbox.newMessages} found. */
 export interface FoundMailMessages {
 	/** The newest of the messages found, oldest first. */
 	messages: FoundMailMessage[];
@@ -203,23 +240,61 @@ export interface FoundMailMessages {
 	more: boolean;
 }
 
+/** {@link Mailbox.find}'s input. */
+export interface MailSearch {
+	/** What the mail has to match. */
+	criteria: MailCriteria;
+	/** Words the mail has to contain, in its subject or body; `""` for none. */
+	words: string;
+	/** How many days back from now it looks; `null` for no limit. */
+	days: number | null;
+}
+
+/** A message found by {@link Mailbox.find}, with what is read of it to write a reply. */
+export interface MailSearchResult {
+	/** The provider's message id. */
+	id: string;
+	/** The provider's id of its thread. */
+	threadId: string;
+	/** The `Subject` header, `""` when the message has none. */
+	subject: string;
+	/** The `From` header as written, `""` when the message has none. */
+	from: string;
+	/** When the mailbox received it, in Unix epoch milliseconds. */
+	receivedAt: number;
+	/** The text of the body, cut to a length the model can take. */
+	body: string;
+	/** Whether {@link body} was cut. */
+	bodyTruncated: boolean;
+}
+
 /**
- * The mailbox of the Google account a person linked, read and written for the replies. Nothing is ever sent.
+ * The mailbox a person linked with one provider, read and written for the replies. Nothing is ever sent.
  *
- * Each method throws `GmailDraftsError` (src/google/gmail-drafts.ts), whose `kind` says why, when Gmail cannot be
- * used for `user` (no link, a missing scope, a message that is gone, Google failing).
+ * Each method throws `MailboxError` (./errors.ts), whose `kind` says why, when the mailbox cannot be used for `user`
+ * (no link, a missing permission, a message that is gone, the provider failing).
  */
-export interface MailReplyGmail {
-	/** Returns the thread `threadId` in `user`'s mailbox, all its messages. */
+export interface Mailbox {
+	/** Returns the thread `threadId` in `user`'s mailbox, all its messages but its drafts. */
 	readThread(user: ChatUser, threadId: string): Promise<MailThread>;
 	/**
-	 * Returns the messages matching the Gmail search `query` received at or after `after` (Unix epoch ms), oldest first,
-	 * leaving out those `user` sent, drafts, spam and trash whatever `query` says.
+	 * Returns the messages matching `criteria` received at or after `after` (Unix epoch ms), oldest first, leaving out
+	 * those `user` sent, drafts, spam and trash whatever `criteria` says.
+	 *
+	 * @throws {RangeError} When `criteria` are empty, so that the whole mailbox would be listed, or `after` is not a
+	 *   finite time.
 	 */
 	newMessages(
 		user: ChatUser,
-		input: { query: string; after: number },
+		input: { criteria: MailCriteria; after: number },
 	): Promise<FoundMailMessages>;
+	/**
+	 * Returns the messages matching `input`, newest first, a few at most.
+	 *
+	 * @throws {RangeError} When `input` would match the whole mailbox (no criteria, no words and no days), or `days` is
+	 *   not a positive whole number.
+	 */
+	find(user: ChatUser, input: MailSearch): Promise<MailSearchResult[]>;
 	/** Saves `body` as a draft replying to the message `messageId` in its thread, and returns the draft. */
 	saveReplyDraft(
 		user: ChatUser,
@@ -233,9 +308,15 @@ export interface MailReplyGmail {
 		user: ChatUser,
 		input: { messageId: string },
 	): Promise<SavedMailDraft | null>;
-	/** Returns the URL that opens the message `messageId` in Gmail, in `user`'s linked account. */
-	messageUrl(user: ChatUser, messageId: string): Promise<string>;
+	/**
+	 * Returns the URL that opens the message `messageId` in the provider's web mail, in `user`'s linked account, or
+	 * `null` for a provider without one (IMAP), whose mail the person opens in their mail app.
+	 */
+	messageUrl(user: ChatUser, messageId: string): Promise<string | null>;
 }
+
+/** Returns the {@link Mailbox} of `provider`; the person whose mailbox is used is the `user` its methods are given. */
+export type Mailboxes = (provider: MailProvider) => Mailbox;
 
 /**
  * How confidential a message is: `high` keeps it out of the watch's channel, `unsure` is treated as `high` until a

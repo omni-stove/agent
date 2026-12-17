@@ -5162,7 +5162,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 				activeWatches: async () => [],
 			} as unknown as ConversationMailReplies["store"],
 			threads: { threadToAnswer: async () => "t1" },
-			gmail: { newMessages: async () => ({ messages: [], more: false }) },
+			mailboxes: () => ({
+				newMessages: async () => ({ messages: [], more: false }),
+			}),
 			links: { find: async () => null },
 			isPublic: async () => true,
 			isConfidential: async () => ({ ok: true }),
@@ -5192,8 +5194,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			{
 				watchId: null,
 				requester: { ...alice, githubLogin: "alice-gh" },
-				gmailMessageId: "m1",
-				gmailThreadId: "t1",
+				provider: "gmail",
+				messageId: "m1",
+				mailThreadId: "t1",
 				repo: "acme/app",
 				channel,
 				threadId,

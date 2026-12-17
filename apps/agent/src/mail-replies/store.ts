@@ -2,11 +2,14 @@ import type { ChatChannel } from "../channels/resolver";
 import { parsePlatform } from "../chat/platforms";
 import { type Locale, parseLocale } from "../i18n/locale";
 import type { ChatUser, Env, Platform, RepoName } from "../types";
+import { parseStoredCriteria, storedCriteria } from "./criteria";
 import {
+	isMailProvider,
 	isOpenMailJobStatus,
 	type MailConfidentialChannel,
 	type MailJob,
 	type MailJobStatus,
+	type MailProvider,
 	type MailWatch,
 	type NewMailJob,
 	type NewMailWatch,
@@ -25,7 +28,8 @@ export interface MailJobChanges {
 
 /**
  * The watches, the messages being answered and the confidential channels, kept in D1
- * (migrations/0032_mail_replies.sql).
+ * (migrations/0032_mail_replies.sql, 0033_mailboxes.sql). A message is told by its person, its provider and the
+ * provider's ids, as two mailboxes of one person may use the same ids.
  *
  * Every change of a message's status checks, in the same statement, the status it moves from and that no other
  * process holds it, so that two processes at once never move one message twice.
@@ -67,12 +71,13 @@ export interface MailReplyStore {
 	/** Returns the message `id`, or `null`. */
 	findJob(id: number): Promise<MailJob | null>;
 	/**
-	 * Returns the newest of `requester`'s messages still going ({@link OPEN_MAIL_JOB_STATUSES}) for the Gmail message
-	 * `gmailMessageId`, from a watch or by hand, or `null` when none is.
+	 * Returns the newest of `requester`'s messages still going ({@link OPEN_MAIL_JOB_STATUSES}) for the message
+	 * `messageId` of their `provider` mailbox, from a watch or by hand, or `null` when none is.
 	 */
 	openJobFor(input: {
 		requester: ChatUser;
-		gmailMessageId: string;
+		provider: MailProvider;
+		messageId: string;
 	}): Promise<MailJob | null>;
 	/** Returns the message that asked the investigation `investigationId`, or `null`. */
 	findJobByInvestigation(investigationId: string): Promise<MailJob | null>;
@@ -137,20 +142,22 @@ export interface MailReplyStore {
 	 * when the message is tried again. Nothing changes when `lease` does not hold it.
 	 */
 	forgetPost(input: { id: number; lease: string; post: string }): Promise<void>;
-	/** Returns every message of `requester`'s Gmail thread `gmailThreadId`, at any status, oldest first. */
+	/** Returns every message of the thread `mailThreadId` of `requester`'s `provider` mailbox, at any status, oldest first. */
 	jobsOfThread(input: {
 		requester: ChatUser;
-		gmailThreadId: string;
+		provider: MailProvider;
+		mailThreadId: string;
 	}): Promise<MailJob[]>;
 	/**
-	 * Ends as `superseded` every message of `requester`'s Gmail thread `gmailThreadId` still going and taken before the
-	 * message `newerId`, held or not: the process holding one finds it moved at its next step.
+	 * Ends as `superseded` every message of the thread `mailThreadId` of `requester`'s `provider` mailbox still going and
+	 * taken before the message `newerId`, held or not: the process holding one finds it moved at its next step.
 	 *
 	 * @returns The messages ended, oldest first.
 	 */
 	supersede(input: {
 		requester: ChatUser;
-		gmailThreadId: string;
+		provider: MailProvider;
+		mailThreadId: string;
 		newerId: number;
 	}): Promise<MailJob[]>;
 	/** Returns `requester`'s messages at one of `statuses` not told in a digest yet, oldest first. */
@@ -187,7 +194,8 @@ interface WatchRow {
 	platform: string;
 	user_id: string;
 	github_login: string;
-	query: string;
+	provider: string;
+	criteria: string;
 	channel_id: string;
 	repo: string;
 	locale: string;
@@ -203,8 +211,9 @@ interface JobRow {
 	platform: string;
 	user_id: string;
 	github_login: string;
-	gmail_message_id: string;
-	gmail_thread_id: string;
+	provider: string;
+	message_id: string;
+	mail_thread_id: string;
 	repo: string;
 	channel_id: string;
 	thread_id: string | null;
@@ -231,10 +240,10 @@ interface ConfidentialRow {
 }
 
 const WATCH_COLUMNS =
-	"id, platform, user_id, github_login, query, channel_id, repo, locale, created_at, checked_at, stopped_at, unavailable_at";
+	"id, platform, user_id, github_login, provider, criteria, channel_id, repo, locale, created_at, checked_at, stopped_at, unavailable_at";
 
 const JOB_COLUMNS =
-	"id, watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo, channel_id, thread_id, locale, investigation_id, investigation_answer, status, draft_id, draft_url, digested_at, lease_token, lease_until, attempts, posts, created_at, updated_at";
+	"id, watch_id, platform, user_id, github_login, provider, message_id, mail_thread_id, repo, channel_id, thread_id, locale, investigation_id, investigation_answer, status, draft_id, draft_url, digested_at, lease_token, lease_until, attempts, posts, created_at, updated_at";
 
 // A key is kept in a space-separated list (migrations/0033_mail_reply_progress.sql).
 const POST_KEY = /^[a-z]+(?:-[a-z]+)*$/;
@@ -246,7 +255,7 @@ const OPEN_STATUSES_SQL = OPEN_MAIL_JOB_STATUSES.map(
 // D1 caps a statement's bound parameters at 100.
 const MAX_IDS_PER_STATEMENT = 90;
 
-/** {@link MailReplyStore} over D1 (migrations/0032_mail_replies.sql, 0033_mail_reply_progress.sql). */
+/** {@link MailReplyStore} over D1 (migrations/0032_mail_replies.sql, 0033_mail_reply_progress.sql, 0033_mailboxes.sql). */
 export class D1MailReplyStore implements MailReplyStore {
 	readonly #db: D1Database;
 	readonly #now: () => number;
@@ -269,15 +278,17 @@ export class D1MailReplyStore implements MailReplyStore {
 	async addWatch(input: NewMailWatch): Promise<MailWatch> {
 		const row = await this.#db
 			.prepare(
-				`INSERT INTO mail_watches (platform, user_id, github_login, query, channel_id, repo, locale, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO mail_watches (platform, user_id, github_login, provider, criteria, channel_id, repo, locale,
+					created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				RETURNING ${WATCH_COLUMNS}`,
 			)
 			.bind(
 				input.owner.platform,
 				input.owner.userId,
 				input.owner.githubLogin,
-				input.query,
+				input.provider,
+				storedCriteria(input.criteria),
 				input.channel.channelId,
 				input.repo,
 				input.locale,
@@ -359,10 +370,10 @@ export class D1MailReplyStore implements MailReplyStore {
 		const now = this.#now();
 		const row = await this.#db
 			.prepare(
-				`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, gmail_message_id, gmail_thread_id, repo,
+				`INSERT INTO mail_jobs (watch_id, platform, user_id, github_login, provider, message_id, mail_thread_id, repo,
 					channel_id, thread_id, locale, status, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)
-				ON CONFLICT (watch_id, gmail_message_id) WHERE watch_id IS NOT NULL DO NOTHING
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?)
+				ON CONFLICT (watch_id, message_id) WHERE watch_id IS NOT NULL DO NOTHING
 				RETURNING ${JOB_COLUMNS}`,
 			)
 			.bind(
@@ -370,8 +381,9 @@ export class D1MailReplyStore implements MailReplyStore {
 				input.requester.platform,
 				input.requester.userId,
 				input.requester.githubLogin,
-				input.gmailMessageId,
-				input.gmailThreadId,
+				input.provider,
+				input.messageId,
+				input.mailThreadId,
 				input.repo,
 				input.channel.channelId,
 				input.threadId,
@@ -387,14 +399,14 @@ export class D1MailReplyStore implements MailReplyStore {
 		if (input.watchId !== null) {
 			existing = await this.#db
 				.prepare(
-					`SELECT ${JOB_COLUMNS} FROM mail_jobs WHERE watch_id = ? AND gmail_message_id = ?`,
+					`SELECT ${JOB_COLUMNS} FROM mail_jobs WHERE watch_id = ? AND message_id = ?`,
 				)
-				.bind(input.watchId, input.gmailMessageId)
+				.bind(input.watchId, input.messageId)
 				.first<JobRow>();
 		}
 		if (existing === null) {
 			throw new Error(
-				`taking the message ${input.gmailMessageId} of watch ${input.watchId ?? "-"} returned no row`,
+				`taking the message ${input.messageId} of watch ${input.watchId ?? "-"} returned no row`,
 			);
 		}
 		return { job: jobOf(existing), created: false };
@@ -410,19 +422,22 @@ export class D1MailReplyStore implements MailReplyStore {
 
 	async openJobFor(input: {
 		requester: ChatUser;
-		gmailMessageId: string;
+		provider: MailProvider;
+		messageId: string;
 	}): Promise<MailJob | null> {
 		const row = await this.#db
 			.prepare(
 				`SELECT ${JOB_COLUMNS} FROM mail_jobs
-				WHERE platform = ? AND user_id = ? AND gmail_message_id = ? AND status IN (${OPEN_STATUSES_SQL})
+				WHERE platform = ? AND user_id = ? AND provider = ? AND message_id = ?
+					AND status IN (${OPEN_STATUSES_SQL})
 				ORDER BY id DESC
 				LIMIT 1`,
 			)
 			.bind(
 				input.requester.platform,
 				input.requester.userId,
-				input.gmailMessageId,
+				input.provider,
+				input.messageId,
 			)
 			.first<JobRow>();
 		return row === null ? null : jobOf(row);
@@ -590,18 +605,20 @@ export class D1MailReplyStore implements MailReplyStore {
 
 	async jobsOfThread(input: {
 		requester: ChatUser;
-		gmailThreadId: string;
+		provider: MailProvider;
+		mailThreadId: string;
 	}): Promise<MailJob[]> {
 		const { results } = await this.#db
 			.prepare(
 				`SELECT ${JOB_COLUMNS} FROM mail_jobs
-				WHERE platform = ? AND user_id = ? AND gmail_thread_id = ?
+				WHERE platform = ? AND user_id = ? AND provider = ? AND mail_thread_id = ?
 				ORDER BY id`,
 			)
 			.bind(
 				input.requester.platform,
 				input.requester.userId,
-				input.gmailThreadId,
+				input.provider,
+				input.mailThreadId,
 			)
 			.all<JobRow>();
 		return results.map(jobOf);
@@ -609,13 +626,14 @@ export class D1MailReplyStore implements MailReplyStore {
 
 	async supersede(input: {
 		requester: ChatUser;
-		gmailThreadId: string;
+		provider: MailProvider;
+		mailThreadId: string;
 		newerId: number;
 	}): Promise<MailJob[]> {
 		const { results } = await this.#db
 			.prepare(
 				`UPDATE mail_jobs SET status = 'superseded', lease_token = NULL, lease_until = NULL, updated_at = ?
-				WHERE platform = ? AND user_id = ? AND gmail_thread_id = ? AND id < ?
+				WHERE platform = ? AND user_id = ? AND provider = ? AND mail_thread_id = ? AND id < ?
 					AND status IN (${OPEN_STATUSES_SQL})
 				RETURNING ${JOB_COLUMNS}`,
 			)
@@ -623,7 +641,8 @@ export class D1MailReplyStore implements MailReplyStore {
 				this.#now(),
 				input.requester.platform,
 				input.requester.userId,
-				input.gmailThreadId,
+				input.provider,
+				input.mailThreadId,
 				input.newerId,
 			)
 			.all<JobRow>();
@@ -746,13 +765,21 @@ function localeOf(value: string, what: string): Locale {
 	return locale;
 }
 
+function providerOf(value: string, what: string): MailProvider {
+	if (!isMailProvider(value)) {
+		throw new Error(`${what} names ${value}, not a mail provider`);
+	}
+	return value;
+}
+
 function watchOf(row: WatchRow): MailWatch {
 	const what = `the mail watch ${row.id}`;
 	const platform = platformOf(row.platform, what);
 	return {
 		id: row.id,
 		owner: { platform, userId: row.user_id, githubLogin: row.github_login },
-		query: row.query,
+		provider: providerOf(row.provider, what),
+		criteria: parseStoredCriteria(row.criteria),
 		channel: { platform, channelId: row.channel_id },
 		repo: row.repo as RepoName,
 		locale: localeOf(row.locale, what),
@@ -774,8 +801,9 @@ function jobOf(row: JobRow): MailJob {
 			userId: row.user_id,
 			githubLogin: row.github_login,
 		},
-		gmailMessageId: row.gmail_message_id,
-		gmailThreadId: row.gmail_thread_id,
+		provider: providerOf(row.provider, what),
+		messageId: row.message_id,
+		mailThreadId: row.mail_thread_id,
 		repo: row.repo as RepoName,
 		channel: { platform, channelId: row.channel_id },
 		threadId: row.thread_id,

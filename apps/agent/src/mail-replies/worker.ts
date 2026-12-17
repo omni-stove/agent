@@ -4,13 +4,8 @@ import {
 } from "../conversation/conversation";
 import type { ToolGroup } from "../conversation/tool-groups";
 import { gitHubClientFor } from "../github/client";
-import {
-	GmailDraftsError,
-	type GmailLinks,
-	GoogleGmailDrafts,
-	gmailLinksFor,
-} from "../google/gmail-drafts";
-import { GoogleMailReplies, gmailMessageUrl } from "../google/gmail-threads";
+import { gmailLinksFor } from "../google/gmail-drafts";
+import { GmailMailbox } from "../google/gmail-threads";
 import { DEFAULT_LOCALE, type LocaleSource } from "../i18n/locale";
 import { askRepo } from "../investigations/dispatch";
 import { investigationStoreFor } from "../investigations/store";
@@ -19,6 +14,7 @@ import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
 import type { Env } from "../types";
 import { membershipFor } from "../users/membership";
 import { type MailDigestReport, postNotNeededDigests } from "./digest";
+import { MailboxError } from "./errors";
 import {
 	advanceOpenMailJobs,
 	type MailJobSweepReport,
@@ -31,88 +27,61 @@ import {
 	patrolMailWatches,
 } from "./patrol";
 import { type MailReplyStore, mailReplyStoreFor } from "./store";
-import type { MailReplyGmail, MailReplyPoster } from "./types";
+import type {
+	Mailbox,
+	Mailboxes,
+	MailProvider,
+	MailReplyPoster,
+} from "./types";
 
 /** The tool group whose turning off in a channel stops `gmail` and `mail_watch` there, and the watches posting there. */
 export const MAIL_GROUP = "mail" satisfies ToolGroup;
 
 /**
- * Returns the {@link MailReplyGmail} over `links`: {@link GoogleMailReplies} to read threads, list new mail and save
- * drafts, and {@link GoogleGmailDrafts} to find the thread a message is in.
- *
- * - `readThread` leaves the thread's drafts out, as the model is to answer the mail, not the drafts.
- * - `findReplyDraft` finds the thread of the message and returns the agent's newest draft in it only when it replies
- *   to that message.
- * - `messageUrl` opens the message in the account `user` linked.
- *
- * @param deps `fetch` defaults to the global one; tests pass a fake Gmail API.
+ * Returns the {@link Mailboxes} of the mailboxes given; a provider without one has a mailbox that refuses every call
+ * with `MailboxError` `notLinked`, as no one can have linked a mailbox of it.
  */
-export function mailReplyGmailOver(deps: {
-	links: GmailLinks;
-	fetch?: typeof fetch;
-}): MailReplyGmail {
-	const replies = new GoogleMailReplies(deps);
-	const drafts = new GoogleGmailDrafts(deps);
-	return {
-		async readThread(user, threadId) {
-			const thread = await replies.readThread(user, threadId);
-			return {
-				id: thread.id,
-				messages: thread.messages
-					.filter((message) => !message.draft)
-					.map((message) => ({
-						id: message.id,
-						from: message.from,
-						to: message.to,
-						cc: message.cc,
-						subject: message.subject,
-						receivedAt: message.receivedAt,
-						fromMe: message.fromSelf,
-						body: message.body,
-						bodyTruncated: message.bodyTruncated,
-					})),
-			};
-		},
-		async newMessages(user, input) {
-			const found = await replies.newMessages(user, input);
-			return { messages: found.messages, more: found.more };
-		},
-		async saveReplyDraft(user, input) {
-			const draft = await replies.saveReplyDraft(user, input);
-			return { id: draft.draftId, url: draft.url };
-		},
-		async findReplyDraft(user, { messageId }) {
-			const threadId = await drafts.threadToAnswer(user, messageId);
-			const draft = await replies.findReplyDraft(user, threadId);
-			return draft !== null && draft.replyTo === messageId
-				? { id: draft.draftId, url: draft.url }
-				: null;
-		},
-		async messageUrl(user, messageId) {
-			const link = await deps.links.find(user);
-			if (link === null) {
-				throw new GmailDraftsError("notLinked", "no Google link");
-			}
-			return gmailMessageUrl(link.googleEmail, messageId);
-		},
-	};
+export function mailboxesOver(
+	given: Partial<Record<MailProvider, Mailbox>>,
+): Mailboxes {
+	return (provider) => given[provider] ?? unlinkableMailbox(provider);
 }
 
 /**
- * Returns the {@link MailReplyGmail} over the users' Google links in D1 (`gmailLinksFor`).
+ * Returns the {@link Mailboxes} over the users' links in D1: Gmail over their Google links (`gmailLinksFor`). Outlook
+ * and IMAP are not connected yet, and refuse as {@link mailboxesOver} says.
  *
- * @param deps `locale` is the language of the reasons given when the Google secrets cannot be used; defaults to
- *   {@link DEFAULT_LOCALE}.
+ * @param deps `locale` is the language of the reasons given when the secrets cannot be used; defaults to
+ *   {@link DEFAULT_LOCALE}. `fetch` defaults to the global one.
  */
-export function mailReplyGmailFor(
+export function mailboxesFor(
 	env: Env,
 	deps: { locale?: LocaleSource; fetch?: typeof fetch } = {},
-): MailReplyGmail {
+): Mailboxes {
 	const locale = deps.locale ?? (() => DEFAULT_LOCALE);
-	return mailReplyGmailOver({
-		links: gmailLinksFor(env, { locale, fetch: deps.fetch }),
-		fetch: deps.fetch,
+	return mailboxesOver({
+		gmail: new GmailMailbox({
+			links: gmailLinksFor(env, { locale, fetch: deps.fetch }),
+			fetch: deps.fetch,
+		}),
 	});
+}
+
+function unlinkableMailbox(provider: MailProvider): Mailbox {
+	const refuse = async (): Promise<never> => {
+		throw new MailboxError(
+			"notLinked",
+			`no ${provider} mailbox can be linked on this deployment`,
+		);
+	};
+	return {
+		readThread: refuse,
+		newMessages: refuse,
+		find: refuse,
+		saveReplyDraft: refuse,
+		findReplyDraft: refuse,
+		messageUrl: refuse,
+	};
 }
 
 /**
@@ -139,7 +108,7 @@ export function mailWatchGatesFor(env: Env): MailWatchGates {
 
 /**
  * Builds the {@link MailReplyFlow} over the Worker's environment: D1's mail replies and investigations, the users'
- * Gmail, the mail models on the Messages API (their tokens recorded in `llm_usage` as `mail`), and the repos'
+ * mailboxes ({@link mailboxesFor}), the mail models on the Messages API (their tokens recorded in `llm_usage` as `mail`), and the repos'
  * investigator.yml dispatched with the agent's GitHub App.
  *
  * The Messages API client is made on the first call, so that a malformed key fails that call rather than the build.
@@ -153,7 +122,7 @@ export function mailReplyFlowFor(
 		poster: MailReplyPoster;
 		defer?: (task: Promise<unknown>) => void;
 		store?: MailReplyStore;
-		gmail?: MailReplyGmail;
+		mailboxes?: Mailboxes;
 		messages?: MessagesClient;
 		now?: () => number;
 	},
@@ -162,7 +131,7 @@ export function mailReplyFlowFor(
 	const investigations = investigationStoreFor(env);
 	return new MailReplyFlow({
 		store: deps.store ?? mailReplyStoreFor(env),
-		gmail: deps.gmail ?? mailReplyGmailFor(env),
+		mailboxes: deps.mailboxes ?? mailboxesFor(env),
 		model: new AnthropicMailReplyModel({
 			messages: {
 				create: (params) => {
@@ -209,14 +178,14 @@ export function mailReplyJobsFor(
 	poster: MailReplyPoster,
 ): MailReplyJobs {
 	const store = mailReplyStoreFor(env);
-	const gmail = mailReplyGmailFor(env);
-	const flow = () => mailReplyFlowFor(env, { poster, store, gmail });
+	const mailboxes = mailboxesFor(env);
+	const flow = () => mailReplyFlowFor(env, { poster, store, mailboxes });
 	return {
 		async patrolMailWatches() {
 			const report = await patrolMailWatches({
 				...mailWatchGatesFor(env),
 				store,
-				gmail,
+				mailboxes,
 				starter: flow(),
 				poster,
 			});
@@ -239,7 +208,7 @@ export function mailReplyJobsFor(
 			const report = await postNotNeededDigests({
 				...mailWatchGatesFor(env),
 				store,
-				gmail,
+				mailboxes,
 				poster,
 			});
 			console.log(

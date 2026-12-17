@@ -1326,7 +1326,9 @@ function fakeMailReplies(
 				return mail.threadId;
 			},
 		},
-		gmail: { newMessages: async () => ({ messages: [], more: false }) },
+		mailboxes: () => ({
+			newMessages: async () => ({ messages: [], more: false }),
+		}),
 		links: {
 			find: async (user) => ({
 				googleEmail: `${user.userId}@example.com`,
