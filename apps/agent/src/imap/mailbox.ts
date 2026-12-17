@@ -180,14 +180,22 @@ export class ImapMailbox implements Mailbox {
 					(field): ImapSearchKey => ({ kind: "header", field, value: root }),
 				);
 				for (const folder of await headerFolders(session, sent)) {
+					// The other folders are searched only when the inbox and the sent folder hold nothing.
+					if (found.length > 0 && folder !== INBOX && folder !== sent) {
+						break;
+					}
 					const { uidValidity } = await session.examine(folder.path);
 					const uids = await session.search([
 						{ kind: "deleted", set: false },
 						{ kind: "draft", set: false },
 						{ kind: "or", keys: mentions },
 					]);
-					const fetched = await session.fetch(uids.slice(-MAX_THREAD_MESSAGES));
-					for (const raw of fetched) {
+					for (const uid of uids.slice(-MAX_THREAD_MESSAGES)) {
+						// One message per command keeps a thread's attachments from piling up in memory.
+						const [raw] = await session.fetch([uid]);
+						if (raw === undefined) {
+							continue;
+						}
 						const message = await parseMessage(raw, folder.path, uidValidity);
 						if (
 							message.threadId === threadId ||
@@ -513,7 +521,7 @@ export function imapMessageRef(id: string): ImapMessageRef | null {
 				.replaceAll("_", "/")
 				.padEnd(Math.ceil(id.length / 4) * 4, "="),
 		);
-		text = new TextDecoder("utf-8", { fatal: true }).decode(
+		text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
 			Uint8Array.from(binary, (char) => char.charCodeAt(0)),
 		);
 	} catch {
