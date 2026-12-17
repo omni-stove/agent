@@ -92,7 +92,7 @@ import {
 } from "./prompt";
 import type { RequestDirectory, ThreadDirectory } from "./thread-directory";
 import { type ToolGroup, toolsOf } from "./tool-groups";
-import { adminTool } from "./tools/admin";
+import { accessTool } from "./tools/access";
 import { askRepoTool } from "./tools/ask-repo";
 import { bookingTool } from "./tools/booking";
 import {
@@ -144,7 +144,7 @@ import {
 	searchRestaurantsTool,
 } from "./tools/search-restaurants";
 import type { SendRelayDeps } from "./tools/send-relay";
-import { setAccessTool, setDisabledToolsTool } from "./tools/settings";
+import { setDisabledToolsTool } from "./tools/settings";
 import {
 	type AccountLinks,
 	HELP_ENTRIES,
@@ -154,7 +154,6 @@ import {
 } from "./tools/show-help";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
-import { userRegistrationTool } from "./tools/user-registration";
 import { webSearchTool } from "./tools/web-search";
 
 /**
@@ -183,10 +182,8 @@ export type ConversationToolName =
 	| "proposal"
 	| "release_demo"
 	| "answer_question"
-	| "user_registration"
-	| "admin"
+	| "access"
 	| "channel_binding"
-	| "set_access"
 	| "set_disabled_tools"
 	| "preview_login"
 	| "connect_google"
@@ -263,8 +260,8 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
  * The tools that need the user's GitHub link (their registered GitHub login), offered only to a user who has one:
  * those that act on the channel's repository and its requests or write the user's GitHub login there, and the
  * admins' settings. Everything else is offered to any user who reached the conversation, as their membership was
- * checked on receipt. `user_registration` is not here because an unregistered user registers themselves with its
- * `set`; its `remove` refuses them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
+ * checked on receipt. `access` is not here because an unregistered user registers themselves with its `register`;
+ * its `unregister`, `appoint`, `dismiss` and `set_rules` refuse them as not registered (`checkAdmin`). `fetch_reference` is here for adding a material
  * to a request being planned; in any other thread it only reads a link for the model, which needs no GitHub link, and
  * is offered to everyone.
  */
@@ -281,9 +278,7 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"proposal",
 	"release_demo",
 	"answer_question",
-	"admin",
 	"channel_binding",
-	"set_access",
 	"set_disabled_tools",
 	"preview_login",
 ] satisfies ConversationToolName[]);
@@ -506,14 +501,14 @@ export interface ConversationDeps {
 	messages: MessagesClient;
 	users: UserRegistry;
 	/**
-	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`user_registration` for
-	 * someone else, `channel_binding`, `set_disabled_tools` and `preview_login`); defaults to `anyAdmin` over
+	 * Tells who is an admin of the agent, for the tools that change what everyone shares (`access`'s `register` for
+	 * someone else and `unregister`, `channel_binding`, `set_disabled_tools` and `preview_login`); defaults to `anyAdmin` over
 	 * {@link ConversationDeps.rootAdmins} and {@link ConversationDeps.adminRoster}.
 	 */
 	admins?: AdminCheck;
 	/**
-	 * Tells who is a root admin, who alone may appoint and dismiss admins (`admin`) and change who may use the agent
-	 * (`set_access`); defaults to `rootAdminCheckFor(env)`.
+	 * Tells who is a root admin, who alone may appoint and dismiss admins (`access`'s `appoint` and `dismiss`) and
+	 * change who may use the agent (`access`'s `set_rules`); defaults to `rootAdminCheckFor(env)`.
 	 */
 	rootAdmins?: AdminCheck;
 	/** The admins appointed in chat; defaults to `adminRosterFor(env)`, D1's `agent_admins`. */
@@ -522,7 +517,7 @@ export interface ConversationDeps {
 	/** Where `channel_binding` changes the bindings `channels` resolves from. */
 	bindings: ChannelBindingStore;
 	/**
-	 * Where `set_access` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
+	 * Where `access`'s `set_rules` and `set_disabled_tools` change the settings and `show_help` reads them; defaults to
 	 * `settingsStoreFor(env)`, D1's.
 	 */
 	settings?: SettingsStore;
@@ -846,7 +841,6 @@ export class Conversation {
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
-			...(turn.user.platform === "teams" ? (["set_access"] as const) : []),
 		]);
 		const request = deps.store.latestRequest();
 		const tracked = deps.store.latestRequestWithIssue();
@@ -1028,8 +1022,8 @@ export class Conversation {
 		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
 		const admins = deps.admins ?? anyAdmin(root, roster);
-		offer(userRegistrationTool({ users: deps.users, admins }));
-		offer(adminTool({ users: deps.users, root, roster }));
+		const settings = deps.settings ?? settingsStoreFor(deps.env);
+		offer(accessTool({ users: deps.users, admins, root, roster, settings }));
 		offer(
 			channelBindingTool({
 				users: deps.users,
@@ -1038,8 +1032,6 @@ export class Conversation {
 				channel: turn.channel,
 			}),
 		);
-		const settings = deps.settings ?? settingsStoreFor(deps.env);
-		offer(setAccessTool({ users: deps.users, root, settings }));
 		offer(
 			setDisabledToolsTool({
 				users: deps.users,

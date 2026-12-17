@@ -72,19 +72,19 @@ import { helpWords } from "./tools/show-help-messages";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
 
-// No tool returns `posts` yet, so a test that needs one puts a fake in place of `user_registration`, which every
-// registered user is offered; the other tests get the real one.
+// No tool returns `posts` yet, so a test that needs one puts a fake in place of `access`, which every user is
+// offered; the other tests get the real one.
 const fakeTool = vi.hoisted(() => ({
 	registerUser: null as ConversationTool | null,
 }));
-vi.mock("./tools/user-registration", async (importOriginal) => {
-	type UserRegistration = typeof import("./tools/user-registration");
-	type Deps = Parameters<UserRegistration["userRegistrationTool"]>[0];
-	const actual = await importOriginal<UserRegistration>();
+vi.mock("./tools/access", async (importOriginal) => {
+	type Access = typeof import("./tools/access");
+	type Deps = Parameters<Access["accessTool"]>[0];
+	const actual = await importOriginal<Access>();
 	return {
 		...actual,
-		userRegistrationTool: (deps: Deps) =>
-			fakeTool.registerUser ?? actual.userRegistrationTool(deps),
+		accessTool: (deps: Deps) =>
+			fakeTool.registerUser ?? actual.accessTool(deps),
 	};
 });
 
@@ -110,10 +110,8 @@ const NEW_GOOGLE_SLIDES_URL =
 	"https://docs.google.com/presentation/d/NEWSLIDES/edit";
 /** The tools on users, the agent's admins and the channel binding, offered to every registered user. */
 const ACCOUNT_TOOLS = [
-	"user_registration",
-	"admin",
+	"access",
 	"channel_binding",
-	"set_access",
 	"set_disabled_tools",
 	"preview_login",
 ];
@@ -519,7 +517,7 @@ describe("Conversation: tool が返す posts", () => {
 	const postingTool = (): ConversationTool => {
 		let calls = 0;
 		return {
-			name: "user_registration",
+			name: "access",
 			description: "posts を返す fake",
 			inputSchema: { type: "object", properties: {} },
 			async run() {
@@ -536,8 +534,8 @@ describe("Conversation: tool が返す posts", () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = postingTool();
 		api.respond(
-			toolUse("user_registration", { step: 1 }),
-			toolUse("user_registration", { step: 2 }, "toolu_2"),
+			toolUse("access", { step: 1 }),
+			toolUse("access", { step: 2 }, "toolu_2"),
 			text("カードを出しました"),
 		);
 		const reply = await conversation().reply(turn(["予約して"]));
@@ -563,7 +561,7 @@ describe("Conversation: tool が返す posts", () => {
 		const { api, conversation, turn } = setup();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		fakeTool.registerUser = postingTool();
-		api.respond(toolUse("user_registration", {}));
+		api.respond(toolUse("access", {}));
 		const reply = await conversation().reply(turn(["予約して"]));
 
 		expect(reply.text).toContain("準備しました 1");
@@ -587,7 +585,7 @@ describe("Conversation: PR 一覧のカード", () => {
 	it("ほかの tool も reply で答えたターンは、その reply だけを出す", async () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = {
-			name: "user_registration",
+			name: "access",
 			description: "fake",
 			inputSchema: { type: "object", properties: {} },
 			async run() {
@@ -596,7 +594,7 @@ describe("Conversation: PR 一覧のカード", () => {
 		};
 		api.respond(
 			toolUse("list_pull_requests", {}),
-			toolUse("user_registration", {}, "toolu_2"),
+			toolUse("access", {}, "toolu_2"),
 			text("登録して、PR 一覧を出しました"),
 		);
 		const reply = await conversation().reply(
@@ -609,7 +607,7 @@ describe("Conversation: PR 一覧のカード", () => {
 	it("reply も posts も返さなかった tool があるターンは、reply のあとにモデルの文を出す", async () => {
 		const { api, conversation, turn } = setup();
 		fakeTool.registerUser = {
-			name: "user_registration",
+			name: "access",
 			description: "fake",
 			inputSchema: { type: "object", properties: {} },
 			async run() {
@@ -617,7 +615,7 @@ describe("Conversation: PR 一覧のカード", () => {
 			},
 		};
 		api.respond(
-			toolUse("user_registration", {}),
+			toolUse("access", {}),
 			toolUse("no_such_tool", {}, "toolu_2"),
 			text("もう一つは今はできません"),
 		);
@@ -631,7 +629,7 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 	const countingTool = (): ConversationTool & { runs: () => number } => {
 		let calls = 0;
 		return {
-			name: "user_registration",
+			name: "access",
 			description: "呼ばれた回数を返す fake",
 			inputSchema: { type: "object", properties: {} },
 			async run() {
@@ -648,8 +646,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		const tool = countingTool();
 		fakeTool.registerUser = tool;
 		api.respond(
-			toolUse("user_registration", { login: "bob" }),
-			toolUse("user_registration", { login: "bob" }, "toolu_2"),
+			toolUse("access", { login: "bob" }),
+			toolUse("access", { login: "bob" }, "toolu_2"),
 			text("登録しました"),
 		);
 		const reply = await conversation().reply(turn(["bob を登録して"]));
@@ -657,13 +655,13 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		expect(tool.runs()).toBe(1);
 		expect(reply.toolCalls).toEqual([
 			{
-				name: "user_registration",
+				name: "access",
 				input: { login: "bob" },
 				output: { reply: "登録しました 1" },
 				error: null,
 			},
 			{
-				name: "user_registration",
+				name: "access",
 				input: { login: "bob" },
 				output: { reply: "登録しました 1" },
 				error: null,
@@ -680,8 +678,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		const tool = countingTool();
 		fakeTool.registerUser = tool;
 		api.respond(
-			toolUse("user_registration", { login: "bob" }),
-			toolUse("user_registration", { login: "carol" }, "toolu_2"),
+			toolUse("access", { login: "bob" }),
+			toolUse("access", { login: "carol" }, "toolu_2"),
 			text("登録しました"),
 		);
 		await conversation().reply(turn(["bob と carol を登録して"]));
@@ -696,8 +694,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		fakeTool.registerUser = tool;
 		api.respond(
 			toolUses(
-				{ name: "user_registration", input: { login: "bob" } },
-				{ name: "user_registration", input: { login: "bob" } },
+				{ name: "access", input: { login: "bob" } },
+				{ name: "access", input: { login: "bob" } },
 			),
 			text("登録しました"),
 		);
@@ -715,7 +713,7 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 	): ConversationTool & { runs: () => number } => {
 		let calls = 0;
 		return {
-			name: "user_registration",
+			name: "access",
 			description: "操作を引数で受け、呼ばれた回数を返す fake",
 			inputSchema: { type: "object", properties: {} },
 			readOnly,
@@ -734,8 +732,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		const tool = operationTool(readsOnList);
 		fakeTool.registerUser = tool;
 		api.respond(
-			toolUse("user_registration", { operation: "list" }),
-			toolUse("user_registration", { operation: "list" }, "toolu_2"),
+			toolUse("access", { operation: "list" }),
+			toolUse("access", { operation: "list" }, "toolu_2"),
 			text("一覧です"),
 		);
 		const reply = await conversation().reply(turn(["一覧を見せて"]));
@@ -756,8 +754,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		const tool = operationTool(readsOnList);
 		fakeTool.registerUser = tool;
 		api.respond(
-			toolUse("user_registration", { operation: "add" }),
-			toolUse("user_registration", { operation: "add" }, "toolu_2"),
+			toolUse("access", { operation: "add" }),
+			toolUse("access", { operation: "add" }, "toolu_2"),
 			text("足しました"),
 		);
 		const reply = await conversation().reply(turn(["足して"]));
@@ -780,8 +778,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		});
 		fakeTool.registerUser = tool;
 		api.respond(
-			toolUse("user_registration", { operation: "list" }),
-			toolUse("user_registration", { operation: "list" }, "toolu_2"),
+			toolUse("access", { operation: "list" }),
+			toolUse("access", { operation: "list" }, "toolu_2"),
 			text("一覧です"),
 		);
 		const reply = await conversation().reply(turn(["一覧を見せて"]));
@@ -799,8 +797,8 @@ describe("Conversation: 同じ tool の呼び直し", () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		fakeTool.registerUser = countingTool();
 		api.respond(
-			toolUse("user_registration", { login: "bob" }),
-			toolUse("user_registration", { login: "bob" }, "toolu_2"),
+			toolUse("access", { login: "bob" }),
+			toolUse("access", { login: "bob" }, "toolu_2"),
 		);
 		const reply = await conversation().reply(turn(["bob を登録して"]));
 
@@ -816,7 +814,7 @@ describe("Conversation: 1つの応答の複数の tool", () => {
 			carolStarted = resolve;
 		});
 		fakeTool.registerUser = {
-			name: "user_registration",
+			name: "access",
 			description: "bob の分は carol の分が始まるまで終わらない fake",
 			inputSchema: { type: "object", properties: {} },
 			async run(input) {
@@ -831,8 +829,8 @@ describe("Conversation: 1つの応答の複数の tool", () => {
 		};
 		api.respond(
 			toolUses(
-				{ name: "user_registration", input: { login: "bob" } },
-				{ name: "user_registration", input: { login: "carol" } },
+				{ name: "access", input: { login: "bob" } },
+				{ name: "access", input: { login: "carol" } },
 			),
 			text("登録しました"),
 		);
@@ -2298,7 +2296,7 @@ describe("Conversation: 未登録の人", () => {
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
 			"fetch_reference",
-			"user_registration",
+			"access",
 			"connect_google",
 			"connect_freee",
 			"notion_page",
@@ -2332,10 +2330,10 @@ describe("Conversation: 未登録の人", () => {
 		expect(store.latestRequest()).toBe(null);
 	});
 
-	it("GitHub の login を伝えると、user_id なしの user_registration の set で本人を登録する", async () => {
+	it("GitHub の login を伝えると、user_id なしの access の register で本人を登録する", async () => {
 		const { api, conversation, turn, users } = setup();
 		api.respond(
-			toolUse("user_registration", { action: "set", github_login: "mal-gh" }),
+			toolUse("access", { operation: "register", github_login: "mal-gh" }),
 			text("登録しました"),
 		);
 		const reply = await conversation().reply(
@@ -2344,7 +2342,7 @@ describe("Conversation: 未登録の人", () => {
 
 		expect(reply.toolCalls).toMatchObject([
 			{
-				name: "user_registration",
+				name: "access",
 				error: null,
 				output: {
 					reply: "<@U0MALLORY> を GitHub の mal-gh として登録しました",
@@ -2360,8 +2358,8 @@ describe("Conversation: 未登録の人", () => {
 	it("ほかの人を登録しようとしても断り、理由をそのまま1回だけ投稿する", async () => {
 		const { api, conversation, turn, users } = setup();
 		api.respond(
-			toolUse("user_registration", {
-				action: "set",
+			toolUse("access", {
+				operation: "register",
 				user_id: "<@U0BOB>",
 				github_login: "bob-gh",
 			}),
@@ -2373,7 +2371,7 @@ describe("Conversation: 未登録の人", () => {
 
 		expect(reply.toolCalls).toMatchObject([
 			{
-				name: "user_registration",
+				name: "access",
 				error: postedToolError(NOT_REGISTERED_REASON),
 				posted: NOT_REGISTERED_REASON,
 			},
@@ -2890,7 +2888,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const unregistered = await helpOf(() => {}, mallory);
 		expect(unregistered).not.toContain("開発の依頼");
 		expect(unregistered).toContain(NOT_REGISTERED_REASON);
-		expect(unregistered).toContain(lines.user_registration);
+		expect(unregistered).toContain(lines.access);
 		expect(unregistered).not.toContain(lines.channel_binding);
 
 		const unbound = await helpOf(() => {}, alice, { bound: false });
@@ -3357,11 +3355,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 });
 
 describe("Conversation: 登録と紐付け", () => {
-	it("登録の依頼で user_registration の set を呼び、メンションの相手を GitHub login とともに登録する", async () => {
+	it("登録の依頼で access の register を呼び、メンションの相手を GitHub login とともに登録する", async () => {
 		const { api, conversation, turn, users } = setup();
 		api.respond(
-			toolUse("user_registration", {
-				action: "set",
+			toolUse("access", {
+				operation: "register",
 				user_id: "<@U0BOB>",
 				github_login: "@bob-gh",
 			}),
@@ -3373,7 +3371,7 @@ describe("Conversation: 登録と紐付け", () => {
 
 		expect(reply.toolCalls).toMatchObject([
 			{
-				name: "user_registration",
+				name: "access",
 				output: {
 					user_id: "U0BOB",
 					github_login: "bob-gh",
@@ -3391,8 +3389,8 @@ describe("Conversation: 登録と紐付け", () => {
 	it("GitHub login として読めなければ登録せず、理由を返す", async () => {
 		const { api, conversation, turn, users } = setup();
 		api.respond(
-			toolUse("user_registration", {
-				action: "set",
+			toolUse("access", {
+				operation: "register",
 				user_id: "U0BOB",
 				github_login: "bob_gh",
 			}),
@@ -3435,7 +3433,7 @@ describe("Conversation: 登録と紐付け", () => {
 		});
 	});
 
-	it("登録の解除の依頼で user_registration の remove を呼び、メンションの相手の登録を外す", async () => {
+	it("登録の解除の依頼で access の unregister を呼び、メンションの相手の登録を外す", async () => {
 		const { api, conversation, turn, users } = setup();
 		await users.register({
 			user: bob,
@@ -3443,15 +3441,15 @@ describe("Conversation: 登録と紐付け", () => {
 			registeredBy: alice,
 		});
 		api.respond(
-			toolUse("user_registration", { action: "remove", user_id: "<@U0BOB>" }),
+			toolUse("access", { operation: "unregister", user_id: "<@U0BOB>" }),
 			text("<@U0BOB>（bob-gh）の登録を外しました"),
 		);
 		const reply = await conversation().reply(turn(["<@U0BOB> の登録を外して"]));
 
 		expect(reply.toolCalls).toEqual([
 			{
-				name: "user_registration",
-				input: { action: "remove", user_id: "<@U0BOB>" },
+				name: "access",
+				input: { operation: "unregister", user_id: "<@U0BOB>" },
 				output: {
 					reply: "<@U0BOB>（GitHub の bob-gh）の登録を外しました",
 					user_id: "U0BOB",
