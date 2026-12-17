@@ -216,7 +216,11 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 			console.info(
 				`mail job ${job.id} superseded the jobs ${superseded.map((each) => each.id).join(", ")} of its Gmail thread`,
 			);
-			await this.#tellSupersededElsewhere(job, superseded);
+			await this.#tellSupersededElsewhere(
+				job,
+				superseded,
+				others.filter((other) => other.id < job.id),
+			);
 		}
 		const { defer } = this.#deps;
 		if (defer !== undefined) {
@@ -561,10 +565,11 @@ export class MailReplyFlow implements MailReplyStarter, MailReplyAdvancer {
 	async #tellSupersededElsewhere(
 		job: MailJob,
 		superseded: readonly MailJob[],
+		earlier: readonly MailJob[],
 	): Promise<void> {
 		const continuing =
 			job.threadId ??
-			superseded.findLast(
+			earlier.findLast(
 				(other) =>
 					other.threadId !== null && sameChannel(other.channel, job.channel),
 			)?.threadId ??
