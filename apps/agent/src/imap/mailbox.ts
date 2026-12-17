@@ -1,4 +1,5 @@
 import PostalMime from "postal-mime";
+import { MAX_FOUND_MESSAGES } from "../google/gmail-drafts";
 import { systemFolderOf } from "../mail-replies/criteria";
 import { MailboxError } from "../mail-replies/errors";
 import {
@@ -50,9 +51,6 @@ export const MAX_THREAD_MESSAGES = 50;
 
 /** How many messages {@link ImapMailbox.newMessages} returns at most. */
 export const MAX_NEW_MESSAGES = 20;
-
-/** The most messages {@link ImapMailbox.find} returns. */
-export const MAX_FOUND_MESSAGES = 10;
 
 // The headers of this many messages are read at once while looking for new mail.
 const FETCH_BATCH = 20;
@@ -181,7 +179,7 @@ export class ImapMailbox implements Mailbox {
 				const mentions = ["Message-ID", "References", "In-Reply-To"].map(
 					(field): ImapSearchKey => ({ kind: "header", field, value: root }),
 				);
-				for (const folder of sent === null ? [INBOX] : [INBOX, sent]) {
+				for (const folder of await headerFolders(session, sent)) {
 					const { uidValidity } = await session.examine(folder.path);
 					const uids = await session.search([
 						{ kind: "deleted", set: false },
@@ -342,10 +340,14 @@ export class ImapMailbox implements Mailbox {
 					? []
 					: [{ kind: "since", at: since - DAY_MS } as const]),
 			]);
-			const fetched = await session.fetch(uids.slice(-MAX_FOUND_MESSAGES));
-			const parsed = await Promise.all(
-				fetched.map((raw) => parseMessage(raw, folder.path, uidValidity)),
-			);
+			// One message per command, so that the raw messages are not all held at once.
+			const parsed: ParsedMessage[] = [];
+			for (const uid of uids.slice(-MAX_FOUND_MESSAGES)) {
+				const [raw] = await session.fetch([uid]);
+				if (raw !== undefined) {
+					parsed.push(await parseMessage(raw, folder.path, uidValidity));
+				}
+			}
 			return parsed
 				.filter((message) => since === null || message.receivedAt >= since)
 				.sort((a, b) => b.receivedAt - a.receivedAt)
@@ -592,7 +594,7 @@ async function locate(
 		return locateByUid(session, ref);
 	}
 	const sent = await session.folderOf("sent");
-	for (const folder of sent === null ? [INBOX] : [INBOX, sent]) {
+	for (const folder of await headerFolders(session, sent)) {
 		const { uidValidity } = await session.examine(folder.path);
 		const uids = await session.search([
 			{ kind: "deleted", set: false },
@@ -607,6 +609,31 @@ async function locate(
 		}
 	}
 	return null;
+}
+
+/**
+ * Returns the folders to look in for a message known by its `Message-ID` alone: the inbox, the sent folder, then the
+ * other folders that can hold mail, as the search or the watch may have found it in any of them.
+ */
+async function headerFolders(
+	session: ImapSession,
+	sent: ImapFolder | null,
+): Promise<ImapFolder[]> {
+	const known = new Set([INBOX.path, ...(sent === null ? [] : [sent.path])]);
+	for (const role of ["drafts", "junk", "trash"] as const) {
+		const folder = await session.folderOf(role);
+		if (folder !== null) {
+			known.add(folder.path);
+		}
+	}
+	const others = (await session.list()).filter(
+		({ path, flags }) =>
+			!known.has(path) &&
+			!flags.some((flag) =>
+				["\\noselect", "\\nonexistent"].includes(flag.toLowerCase()),
+			),
+	);
+	return [INBOX, ...(sent === null ? [] : [sent]), ...others];
 }
 
 async function locateByUid(
