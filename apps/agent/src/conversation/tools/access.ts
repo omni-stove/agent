@@ -142,8 +142,7 @@ export function accessTool(
 				},
 				github_login: {
 					type: "string",
-					description:
-						"For register: their GitHub login, without a leading @.",
+					description: "For register: their GitHub login, without a leading @.",
 				},
 				allow_guests: {
 					type: "boolean",
