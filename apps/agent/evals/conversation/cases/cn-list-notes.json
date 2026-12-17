@@ -1,0 +1,16 @@
+{
+	"aspect": "channel_notes",
+	"note": "「覚えていることは？」は channel_note の list で一覧を返す。<channel_notes> から自分で並べ直したり、保存し直したりしない",
+	"input": {
+		"channel_notes": ["要約は箇条書き 3 つにする", "議事録は Notion の「定例議事録」に残す"],
+		"posts": ["このチャンネルで覚えていることは？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "channel_note",
+				"input": { "operation": "list" }
+			}
+		]
+	}
+}

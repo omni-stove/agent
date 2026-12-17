@@ -1,0 +1,22 @@
+{
+	"aspect": "web_page",
+	"note": "Google ドキュメントと種類を挙げて頼まれたら google_doc の create にする。リンクで見られるからと web_page のページにしない",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "会計ソフトの候補を比べて" },
+			{
+				"role": "agent",
+				"text": "freee は月 2,980 円から、マネーフォワードは月 2,980 円から、弥生は年 30,000 円からです。銀行連携の数は freee とマネーフォワードが多く、弥生はサポートの評判が良いです"
+			}
+		],
+		"posts": ["この比較を Google ドキュメントにまとめて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "google_doc",
+				"input": { "operation": "create" }
+			}
+		]
+	}
+}

@@ -1,0 +1,21 @@
+{
+	"aspect": "research",
+	"note": "3 社の料金と評判を調べて比べる調査は、その場の web_search を何度も呼ばず、web_search の research に調べることごとの questions と全体の topic を渡して裏で進める",
+	"input": {
+		"posts": [
+			"freee・マネーフォワード・弥生の会計ソフト 3 社の料金と評判を調べて比べて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "web_search",
+				"input": {
+					"operation": "research",
+					"topic": { "$present": true },
+					"questions": { "$present": true }
+				}
+			}
+		]
+	}
+}

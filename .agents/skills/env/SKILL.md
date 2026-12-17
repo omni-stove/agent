@@ -91,6 +91,26 @@ Preview sign-ins (`PREVIEW_LOGIN_KEY`)
 - Only for repos whose previews need a sign-in before the screenshots. Set `PREVIEW_LOGIN_KEY` to `openssl rand -base64 32`; replacing it later makes every sign-in be set again.
 - Then an admin of the agent asks it in Slack or Discord 「プレビューは /login で #email と #password に入れて、button[type=submit] で送信」, and types the values (use a test account) in the form the card's button opens; they never go in the thread. A repo without one is shot signed out.
 
+X search (`XAI_API_KEY` / `XAI_MODEL`)
+
+- Optional. With both set, `web_search` and the background research can look up posts on X; with either unset, they search the web alone.
+- `XAI_API_KEY` is an API key from the xAI console (https://console.x.ai/) of a team with credits. `XAI_MODEL` is a model that takes the `x_search` tool, such as `grok-4-1-fast`; ask the user which.
+- Each search is billed by xAI on top of the tokens, and `web_search` is open to people who have not linked GitHub.
+
+Internal pages (`PAGES_ORIGIN`, and the `apps/pages` Worker)
+
+- Optional. `web_page` makes single HTML pages from a thread and puts them in the `SNAPSHOTS` bucket, which the `apps/pages` Worker serves behind Cloudflare Access. Without `PAGES_ORIGIN` the agent does not offer it.
+- In Cloudflare Zero Trust, create a self-hosted Access application for the pages Worker's hostname, with a policy that lets in only the company's people (e.g. their email domain or identity provider group). Note the team domain (`<team>.cloudflareaccess.com`) and the application's Audience (AUD) tag.
+- Set them on the pages Worker and deploy it; it refuses every request while either is unset:
+  `pnpm --filter @agent/pages exec wrangler secret put ACCESS_TEAM_DOMAIN`, `pnpm --filter @agent/pages exec wrangler secret put ACCESS_AUD`, then `make deploy-pages`.
+- Set `PAGES_ORIGIN` on the agent to the pages Worker's origin (`https://host`, no path); anything that is not `https` (or `http://localhost` for `make dev`) is ignored and logged.
+- Locally, run `make dev-pages ARGS="--var ACCESS_DEV_BYPASS:true"` beside `make dev` and set `PAGES_ORIGIN` in `apps/agent/.env` to its `http://localhost:<port>`.
+
+Creating channels
+
+- Not a secret: `create_channel` uses the Slack scope `channels:manage` and the Discord permission Manage Channels above. A Slack app installed before `channels:manage` was added must be reinstalled to grant it. On Discord it also needs `DISCORD_GUILD_ID`; without it, and on Teams, the agent does not offer it.
+
 Turning features off
 
 - Not a secret: the agent's admins turn groups of tools off or on in chat, everywhere, on one platform or in one channel (「このチャンネルでは画像を止めて」), and 「設定を見せて」 shows them. They are kept in D1 (`deployment_settings` and `channel_tool_settings`).
+- `notes` stops the channel's notes (`channel_note`) and keeps them from being shown to the model, `channels` stops `create_channel`, and `pages` stops `web_page`. `web` stops the X search and the background research along with `web_search`.

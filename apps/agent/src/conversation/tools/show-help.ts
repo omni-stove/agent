@@ -79,6 +79,7 @@ export const HELP_ENTRIES = {
 	google_doc: { section: "documents" },
 	create_google_sheet: { sameLineAs: "google_doc" },
 	create_google_slides: { sameLineAs: "google_doc" },
+	web_page: { section: "documents" },
 	create_freee_expense: { section: "errands" },
 	booking: { section: "errands" },
 	search_restaurants: { section: "errands" },
@@ -93,6 +94,8 @@ export const HELP_ENTRIES = {
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
 	connect_freee: { section: "settings" },
+	channel_note: { section: "settings" },
+	create_channel: { section: "settings" },
 	read_slack_thread: { section: "documents" },
 	read_this_thread: { section: "documents" },
 	search_messages: { section: "documents" },
@@ -122,6 +125,8 @@ export type HelpChannel = { repo: RepoName } | { repo: null; reason: string };
 export type HelpAbility =
 	| "read_links"
 	| "read_meeting_transcripts"
+	| "search_x"
+	| "background_research"
 	| "pause_request_reminders"
 	| "appoint_admins"
 	| "set_access_rules";

@@ -1,0 +1,26 @@
+{
+	"aspect": "web_page",
+	"note": "リンクで開けるページにするよう頼まれたら web_page の publish に、スレッドの比較の中身を content に入れて渡す。Google ドキュメントや Notion のページにはしない",
+	"input": {
+		"history": [
+			{ "role": "user", "text": "会計ソフトの候補を比べて" },
+			{
+				"role": "agent",
+				"text": "freee は月 2,980 円から、マネーフォワードは月 2,980 円から、弥生は年 30,000 円からです。銀行連携の数は freee とマネーフォワードが多く、弥生はサポートの評判が良いです"
+			}
+		],
+		"posts": ["この比較を、みんながリンクで見られるページにして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "web_page",
+				"input": {
+					"operation": "publish",
+					"title": { "$present": true },
+					"content": { "$includes": "弥生" }
+				}
+			}
+		]
+	}
+}

@@ -1,6 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoticePayload } from "../agents/thread-session";
+import { D1ChannelNoteStore } from "../channel-notes/store";
+import type { ChannelCreator } from "../channels/create";
 import { channelWords } from "../channels/messages";
 import { type ChatChannel, ConfigChannelResolver } from "../channels/resolver";
 import { D1ChannelBindings } from "../channels/store";
@@ -56,6 +58,9 @@ import type {
 } from "../types";
 import { NOT_REGISTERED_REASON } from "../users/access";
 import { D1UserRegistry } from "../users/registry";
+import { D1WebPageStore } from "../web-pages/store";
+import { WEB_PAGE_MODEL } from "../web-pages/write";
+import type { XSearcher } from "../x-search/client";
 import {
 	Conversation,
 	type ConversationDeps,
@@ -5378,5 +5383,270 @@ describe("Conversation: 改善提案と設計で採らなかった案", () => {
 		const block =
 			/<design_decisions[^>]*>\n([\s\S]*?)\n<\/design_decisions>/.exec(message);
 		expect(block?.[1]?.length).toBeLessThanOrEqual(MAX_DESIGN_DECISIONS_LENGTH);
+	});
+});
+
+describe("Conversation: チャンネルの覚え書き", () => {
+	it("チャンネルの覚え書きを毎ターン <channel_notes> として見せ、channel_note を出す", async () => {
+		const t = setup();
+		const notes = new D1ChannelNoteStore(t.db, channel);
+		await notes.create("要約は箇条書き 3 つにする", alice, 20);
+		t.api.respond(text("了解です"));
+		await t
+			.conversation({ channelNotes: notes })
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(userText(t.api.requests[0])).toContain(
+			"<channel_notes>\n[1] 要約は箇条書き 3 つにする\n</channel_notes>\n",
+		);
+		expect(toolNames(t.api.requests[0])).toContain("channel_note");
+	});
+
+	it("notes を止めたチャンネルでは、覚え書きをモデルに見せず channel_note も出さない", async () => {
+		const t = setup();
+		const notes = new D1ChannelNoteStore(t.db, channel);
+		await notes.create("要約は箇条書き 3 つにする", alice, 20);
+		t.api.respond(text("了解です"));
+		await t
+			.conversation({ channelNotes: notes, disabledTools: new Set(["notes"]) })
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(userText(t.api.requests[0])).not.toContain("<channel_notes>");
+		expect(toolNames(t.api.requests[0])).not.toContain("channel_note");
+	});
+
+	it("覚え書きが読めなければログに出し、無いものとして答える", async () => {
+		const t = setup();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		t.api.respond(text("了解です"));
+		const reply = await t
+			.conversation({
+				channelNotes: {
+					list: async () => {
+						throw new Error("D1 is down");
+					},
+					create: async () => null,
+					update: async () => null,
+					delete: async () => null,
+				},
+			})
+			.reply(t.turn(["このスレッドを要約して"]));
+
+		expect(reply.text).toBe("了解です");
+		expect(userText(t.api.requests[0])).not.toContain("<channel_notes>");
+		expect(warn).toHaveBeenCalledWith(
+			expect.stringContaining("could not read the notes"),
+			expect.any(Error),
+		);
+	});
+});
+
+describe("Conversation: チャンネルの作成", () => {
+	const create: ChannelCreator = async () => ({ status: "unsupported" });
+
+	it("Slack では create_channel を出す", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ createChannel: create })
+			.reply(t.turn(["#test-new を作って"]));
+		expect(toolNames(t.api.requests[0])).toContain("create_channel");
+	});
+
+	it("Discord では DISCORD_GUILD_ID があるときだけ create_channel を出す", async () => {
+		const discordUser: ChatUser = { platform: "discord", userId: "150000" };
+		const without = setup();
+		without.api.respond(text("…"));
+		await without
+			.conversation({ createChannel: create })
+			.reply(without.turn(["#test-new を作って"], discordUser));
+		expect(toolNames(without.api.requests[0])).not.toContain("create_channel");
+
+		const withGuild = setup();
+		withGuild.api.respond(text("…"));
+		await withGuild
+			.conversation({
+				createChannel: create,
+				env: { DISCORD_GUILD_ID: "120000" } as Env,
+			})
+			.reply(withGuild.turn(["#test-new を作って"], discordUser));
+		expect(toolNames(withGuild.api.requests[0])).toContain("create_channel");
+	});
+
+	it("Teams では create_channel を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({ createChannel: create })
+			.reply(
+				t.turn(["#test-new を作って"], { platform: "teams", userId: "29:1" }),
+			);
+		expect(toolNames(t.api.requests[0])).not.toContain("create_channel");
+	});
+});
+
+describe("Conversation: 社内ページ", () => {
+	const HTML =
+		"<!DOCTYPE html><html><head><title>比較</title></head><body><h1>比較</h1></body></html>";
+
+	function pages() {
+		const html = new Map<string, string>();
+		const { db } = fakeD1();
+		return {
+			html,
+			deps: {
+				pages: new D1WebPageStore(db),
+				bucket: {
+					put: async (key: string, value: string) => {
+						html.set(key, value);
+						return null;
+					},
+					get: async (key: string) => {
+						const value = html.get(key);
+						return value === undefined ? null : { text: async () => value };
+					},
+					delete: async (key: string) => {
+						html.delete(key);
+					},
+				},
+				origin: "https://pages.example.com",
+				newId: () => "pageAAAAAAAAAAAAAAAAAAAA",
+			},
+		};
+	}
+
+	it("pages が無ければ web_page を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation().reply(t.turn(["ページにして"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("web_page");
+	});
+
+	it("ページを書くモデルのトークンを会話の費用に入れる", async () => {
+		const t = setup();
+		const { deps, html } = pages();
+		t.api.respond(
+			toolUse("web_page", {
+				operation: "publish",
+				title: "比較",
+				content: "A と B の比較",
+			}),
+			{
+				content: [{ type: "text", text: HTML, citations: null }],
+				stop_reason: "end_turn",
+			} as unknown as Scripted,
+			text("作りました"),
+		);
+		const reply = await t
+			.conversation({ pages: deps })
+			.reply(t.turn(["この比較をページにして"]));
+
+		expect(t.api.requests[1]?.model).toBe(WEB_PAGE_MODEL);
+		expect(html.get("pages/pageAAAAAAAAAAAAAAAAAAAA.html")).toBe(HTML);
+		expect(reply.text).toContain(
+			"https://pages.example.com/pageAAAAAAAAAAAAAAAAAAAA",
+		);
+		expect(reply.usage.map((tokens) => tokens.model)).toContain(WEB_PAGE_MODEL);
+	});
+});
+
+describe("Conversation: X の検索と裏での調べもの", () => {
+	function propertiesOf(
+		request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
+	): Record<string, unknown> {
+		const tool = request?.tools?.find(
+			(each) => "name" in each && each.name === "web_search",
+		) as { input_schema: { properties: Record<string, unknown> } } | undefined;
+		return tool?.input_schema.properties ?? {};
+	}
+
+	it("xSearch も research も無ければ、web_search はその場の Web 検索だけを出す", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation().reply(t.turn(["調べて"]));
+		const properties = propertiesOf(t.api.requests[0]);
+		expect(properties).not.toHaveProperty("source");
+		expect(properties).not.toHaveProperty("operation");
+	});
+
+	it("X の検索のトークンを会話の費用に入れる", async () => {
+		const t = setup();
+		const xSearch: XSearcher = {
+			search: async () => ({
+				answer: "好評です",
+				citations: [{ url: "https://x.com/a/status/1", title: null }],
+				usage: {
+					model: "grok-test",
+					inputTokens: 100,
+					cachedInputTokens: 40,
+					outputTokens: 10,
+					toolCalls: 2,
+					costUsd: 0.01,
+				},
+			}),
+		};
+		t.api.respond(
+			toolUse("web_search", { question: "評判は？", source: "x" }),
+			text("好評です"),
+		);
+		const reply = await t
+			.conversation({ xSearch })
+			.reply(t.turn(["X での評判は？"]));
+
+		expect(propertiesOf(t.api.requests[0])).toHaveProperty("source");
+		expect(reply.usage).toContainEqual({
+			model: "grok-test",
+			inputTokens: 60,
+			outputTokens: 10,
+			cacheReadTokens: 40,
+			cacheWriteTokens: 0,
+		});
+	});
+
+	it("research を受けたら、受け付けの返事を投稿する", async () => {
+		const t = setup();
+		const started: unknown[] = [];
+		t.api.respond(
+			toolUse("web_search", {
+				operation: "research",
+				topic: "3 社の比較",
+				questions: [{ question: "A の料金" }, { question: "B の料金" }],
+			}),
+			text("…"),
+		);
+		const reply = await t
+			.conversation({
+				research: {
+					sources: ["web"],
+					async start(input) {
+						started.push(input.questions);
+						return { kind: "accepted", requestId: 1, reply: "2 件を調べます" };
+					},
+				},
+			})
+			.reply(t.turn(["3 社を調べて比べて"]));
+
+		expect(started).toEqual([
+			[{ question: "A の料金" }, { question: "B の料金" }],
+		]);
+		expect(reply.text).toBe("2 件を調べます");
+	});
+
+	it("web を止めたチャンネルでは、X も裏での調べものも出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t
+			.conversation({
+				xSearch: {
+					search: async () => ({ answer: "", citations: [], usage: null }),
+				},
+				research: {
+					sources: ["web"],
+					start: async () => ({ kind: "refused", reason: "", final: true }),
+				},
+				disabledTools: new Set(["web"]),
+			})
+			.reply(t.turn(["調べて"]));
+		expect(toolNames(t.api.requests[0])).not.toContain("web_search");
 	});
 });

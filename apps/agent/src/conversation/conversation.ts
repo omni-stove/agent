@@ -5,6 +5,8 @@ import { bookingUpdatePosts } from "../bookings/card";
 import { BookingDesk, type BookingDeskDeps } from "../bookings/desk";
 import type { BookingRecord, BookingStatus } from "../bookings/store";
 import type { CalendarChangeDesk } from "../calendar-changes/desk";
+import type { ChannelNote, ChannelNoteStore } from "../channel-notes/store";
+import type { ChannelCreator } from "../channels/create";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
 import type { ThreadHistoryReader } from "../chat-history/types";
@@ -43,6 +45,7 @@ import type {
 	ReleaseDemoStore,
 } from "../release-demos/store";
 import type { ReminderTarget } from "../reminders/reminders";
+import type { ResearchStarter } from "../research/starter";
 import { type SettingsStore, settingsStoreFor } from "../settings/store";
 import { ToolRegistry } from "../tools";
 import type {
@@ -76,6 +79,7 @@ import {
 	rootAdminCheckFor,
 } from "../users/admins";
 import { type PageReader, WebPageReader } from "../web/page-reader";
+import type { XSearcher } from "../x-search/client";
 import { readAttachments, type TurnAttachments } from "./attachments";
 import {
 	type ConversationWords,
@@ -102,8 +106,10 @@ import {
 } from "./tools/calendar";
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
+import { channelNoteTool } from "./tools/channel-note";
 import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
+import { createChannelTool } from "./tools/create-channel";
 import {
 	createFreeeExpenseTool,
 	type FreeeExpenseDeps,
@@ -152,6 +158,7 @@ import {
 } from "./tools/show-help";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
+import { type WebPageToolDeps, webPageTool } from "./tools/web-page";
 import { webSearchTool } from "./tools/web-search";
 
 /**
@@ -205,6 +212,9 @@ export type ConversationToolName =
 	| "reminder"
 	| "task"
 	| "gmail"
+	| "channel_note"
+	| "create_channel"
+	| "web_page"
 	| "show_help";
 
 /**
@@ -228,6 +238,30 @@ const IMAGE_TOOLS: readonly ConversationToolName[] = [
 
 /** The tools offered only when {@link ConversationDeps.gmail} is given. */
 const GMAIL_TOOLS: readonly ConversationToolName[] = ["gmail"];
+
+/**
+ * What `web_page` reaches besides the writing model and the admins, which the conversation gives it: the pages'
+ * records, the bucket their HTML is served from, and the pages Worker's origin (`PAGES_ORIGIN`).
+ */
+export type ConversationPages = Omit<WebPageToolDeps, "writer" | "admins">;
+
+/**
+ * Tells whether `create_channel` can make a channel on `platform`: on Slack, and on Discord when the server it makes
+ * channels in (`DISCORD_GUILD_ID`) is set. Teams channels cannot be made.
+ */
+function createsChannelsOn(
+	env: Pick<Env, "DISCORD_GUILD_ID">,
+	platform: ChatUser["platform"],
+): boolean {
+	switch (platform) {
+		case "slack":
+			return true;
+		case "discord":
+			return (env.DISCORD_GUILD_ID?.trim() ?? "") !== "";
+		case "teams":
+			return false;
+	}
+}
 
 /**
  * What the `booking` tool reaches: the thread's bookings and what a `BookingDesk` is built from, with errand's
@@ -600,6 +634,32 @@ export interface ConversationDeps {
 	 */
 	gmail?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
 	/**
+	 * The notes of the turn's channel (`channelNotesFor`), which `channel_note` keeps and every turn shows the model as
+	 * `<channel_notes>`. Without it, or with the `notes` group turned off, the tool is not offered and no note is shown.
+	 */
+	channelNotes?: ChannelNoteStore;
+	/**
+	 * Creates the public channels of `create_channel` (`channelCreatorFor`). Without it the tool is not offered; it is
+	 * not on Teams either, nor on Discord without `DISCORD_GUILD_ID`.
+	 */
+	createChannel?: ChannelCreator;
+	/**
+	 * What `web_page` publishes to. Give it only when `PAGES_ORIGIN` is set; without it the tool is not offered. The
+	 * page is written by a model of its own over {@link ConversationDeps.messages}, whose tokens count in the turn's
+	 * usage.
+	 */
+	pages?: ConversationPages;
+	/**
+	 * Searches posts on X for `web_search`'s `source: "x"` (`xSearchFrom`, `null` without both `XAI_API_KEY` and
+	 * `XAI_MODEL`). Without it `web_search` offers the web alone. Its tokens count in the turn's usage.
+	 */
+	xSearch?: XSearcher | null;
+	/**
+	 * Takes `web_search`'s `research` to the background (`BackgroundResearch`), whose own searches and summary record
+	 * their tokens themselves. Without it `web_search` answers on the spot alone.
+	 */
+	research?: ResearchStarter;
+	/**
 	 * D1's `proposals`: what `proposal` answers and lists, and where the turn finds whether its thread is a proposal
 	 * card's (shown to the model as `proposal`). Without it the tool is not offered and no thread is a proposal's.
 	 */
@@ -724,8 +784,9 @@ export interface ConversationDeps {
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
  * something to another public channel and tell the thread of its first reply, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
- * to-dos, find an email in the user's Gmail and save a reply to it as a draft, or post what it can
- * do.
+ * to-dos, find an email in the user's Gmail and save a reply to it as a draft, keep, list, change or forget the
+ * channel's notes, create a public channel, publish, rewrite, list or withdraw an in-house web page, search posts on
+ * X, take several questions to research in the background, or post what it can do.
  *
  * Who may do what is decided before the model runs, by offering only the allowed tools; each of the rest that is not
  * turned off is offered under its name as a stand-in that returns the reason to give (`unavailableTool`).
@@ -760,6 +821,12 @@ export interface ConversationDeps {
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
  * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
  * {@link ConversationReply.posts}).
+ * `channel_note` is offered to every user when {@link ConversationDeps.channelNotes} is given, and every turn shows
+ * the model the channel's notes, unless the `notes` group is turned off; `create_channel` when
+ * {@link ConversationDeps.createChannel} is given, on Slack and on Discord with `DISCORD_GUILD_ID`; `web_page` when
+ * {@link ConversationDeps.pages} is given; `web_search` searches X with {@link ConversationDeps.xSearch} and takes
+ * research to the background with {@link ConversationDeps.research}, both going with it when the `web` group is
+ * turned off. The tokens of the page-writing model and of the X search count in the turn's usage.
  * In a bound channel, a registered user's turn also shows the model the repo's design decisions not taken
  * ({@link ConversationDeps.designDecisions}) as background, leaving it to the model how a request that runs into one
  * is answered; and a turn in a proposal card's thread shows that proposal, so that a reply there with the reason
@@ -837,6 +904,12 @@ export class Conversation {
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
 			...(deps.gmail === undefined ? GMAIL_TOOLS : []),
 			...(deps.images === undefined ? IMAGE_TOOLS : []),
+			...(deps.channelNotes === undefined ? (["channel_note"] as const) : []),
+			...(deps.createChannel === undefined ||
+			!createsChannelsOn(deps.env, turn.user.platform)
+				? (["create_channel"] as const)
+				: []),
+			...(deps.pages === undefined ? (["web_page"] as const) : []),
 			...(deps.proposals === undefined ? (["proposal"] as const) : []),
 			...(deps.releaseDemos === undefined ? (["release_demo"] as const) : []),
 		]);
@@ -1114,12 +1187,40 @@ export class Conversation {
 			}
 		}
 		const usage = new Map<string, ModelTokens>();
+		const xSearch = deps.xSearch ?? undefined;
 		offer(
 			webSearchTool({
 				messages: deps.messages,
 				onResponse: (response) => addUsage(usage, response),
+				...(xSearch === undefined
+					? {}
+					: {
+							x: {
+								searcher: xSearch,
+								onUsage: (tokens) => addTokens(usage, tokens),
+							},
+						}),
+				...(deps.research === undefined ? {} : { research: deps.research }),
 			}),
 		);
+		if (deps.channelNotes !== undefined) {
+			offer(channelNoteTool({ notes: deps.channelNotes }));
+		}
+		if (deps.createChannel !== undefined) {
+			offer(createChannelTool({ create: deps.createChannel }));
+		}
+		if (deps.pages !== undefined) {
+			offer(
+				webPageTool({
+					...deps.pages,
+					admins,
+					writer: {
+						messages: deps.messages,
+						onResponse: (response) => addUsage(usage, response),
+					},
+				}),
+			);
+		}
 		if (deps.images !== undefined) {
 			offer(generateImageTool(deps.images));
 			offer(imageTemplateTool(deps.images));
@@ -1182,6 +1283,12 @@ export class Conversation {
 			...(registered.ok && requestBlocked === null
 				? (["pause_request_reminders"] as const)
 				: []),
+			...(!unusable.has("web_search") && xSearch !== undefined
+				? (["search_x"] as const)
+				: []),
+			...(!unusable.has("web_search") && deps.research !== undefined
+				? (["background_research"] as const)
+				: []),
 		]);
 		offer(
 			showHelpTool(
@@ -1227,7 +1334,7 @@ export class Conversation {
 				: [];
 		const reminders = noticeDeps?.store.active();
 
-		const [threadProposal, threadReleaseDemo, designDecisions] =
+		const [threadProposal, threadReleaseDemo, designDecisions, channelNotes] =
 			await Promise.all([
 				bound.ok && deps.proposals !== undefined && !hidden.has("proposal")
 					? threadProposalOf(deps.proposals, turn.threadId, bound.repo)
@@ -1240,6 +1347,9 @@ export class Conversation {
 				bound.ok && registered.ok && deps.designDecisions !== undefined
 					? designDecisionsOf(deps.designDecisions, bound.repo)
 					: null,
+				deps.channelNotes !== undefined && !disabled.has("notes")
+					? channelNotesOf(deps.channelNotes, turn.channel)
+					: [],
 			]);
 
 		const context: ToolContext = {
@@ -1271,6 +1381,7 @@ export class Conversation {
 				proposal: threadProposal,
 				releaseDemo: threadReleaseDemo,
 				designDecisions,
+				channelNotes,
 				history: turn.history ?? [],
 				files: context.files,
 				images: tools.some(({ name }) => name === "generate_image")
@@ -1537,6 +1648,25 @@ async function threadProposalOf(
 }
 
 /**
+ * Reads the notes of the turn's `channel` to show the model as `<channel_notes>`. A failure to read them is logged and
+ * read as none, as the turn can be answered without the channel's preferences.
+ */
+async function channelNotesOf(
+	store: ChannelNoteStore,
+	channel: ChatChannel,
+): Promise<ChannelNote[]> {
+	try {
+		return await store.list();
+	} catch (error) {
+		console.warn(
+			`could not read the notes of ${channel.platform} channel ${channel.channelId}`,
+			error,
+		);
+		return [];
+	}
+}
+
+/**
  * Reads `repo`'s design decisions for the turn, cut at {@link MAX_DESIGN_DECISIONS_LENGTH} characters, as every
  * round of the turn resends them; `null` when it has none or they are blank. A failure to read them is logged and
  * read as none, as they are only background for the model.
@@ -1747,22 +1877,40 @@ function addUsage(
 	response: Anthropic.Messages.Message,
 ): void {
 	const { usage, model } = response;
-	const total = totals.get(model) ?? {
+	addTokens(totals, {
 		model,
+		inputTokens: usage.input_tokens,
+		outputTokens: usage.output_tokens,
+		cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+		cacheWriteTokens: usage.cache_creation_input_tokens ?? 0,
+		webSearchRequests: usage.server_tool_use?.web_search_requests ?? 0,
+	});
+}
+
+/**
+ * Adds `tokens` to the turn's running totals in `totals`, keyed by `tokens.model`: what a model outside the Messages
+ * API (the X search) used, or one response's ({@link addUsage}).
+ */
+function addTokens(
+	totals: Map<string, ModelTokens>,
+	tokens: ModelTokens,
+): void {
+	const total = totals.get(tokens.model) ?? {
+		model: tokens.model,
 		inputTokens: 0,
 		outputTokens: 0,
 		cacheReadTokens: 0,
 		cacheWriteTokens: 0,
 	};
-	total.inputTokens += usage.input_tokens;
-	total.outputTokens += usage.output_tokens;
-	total.cacheReadTokens += usage.cache_read_input_tokens ?? 0;
-	total.cacheWriteTokens += usage.cache_creation_input_tokens ?? 0;
-	const searches = usage.server_tool_use?.web_search_requests ?? 0;
+	total.inputTokens += tokens.inputTokens;
+	total.outputTokens += tokens.outputTokens;
+	total.cacheReadTokens += tokens.cacheReadTokens;
+	total.cacheWriteTokens += tokens.cacheWriteTokens;
+	const searches = tokens.webSearchRequests ?? 0;
 	if (searches > 0) {
 		total.webSearchRequests = (total.webSearchRequests ?? 0) + searches;
 	}
-	totals.set(model, total);
+	totals.set(tokens.model, total);
 }
 
 /**

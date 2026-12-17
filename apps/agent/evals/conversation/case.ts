@@ -122,6 +122,8 @@ export interface CaseInput {
 	bookings?: CaseBooking[];
 	/** Requests other threads made on the repository. Defaults to none. */
 	related_requests?: CaseRelatedRequest[];
+	/** The channel's notes, numbered from 1 in this order, shown as `<channel_notes>`. Defaults to none. */
+	channel_notes?: string[];
 	/**
 	 * The thread's earlier exchanges, oldest first: the case's user's posts (`user`) and the agent's replies
 	 * (`agent`). Defaults to none.
@@ -430,6 +432,16 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 				);
 			}
 		}
+	}
+	const notes = input.channel_notes;
+	if (
+		notes !== undefined &&
+		!(
+			Array.isArray(notes) &&
+			notes.every((note) => typeof note === "string" && note.trim() !== "")
+		)
+	) {
+		return fail("input.channel_notes は空でない文字列の配列にしてください");
 	}
 	if (!isObject(expect) || !Array.isArray(expect.calls)) {
 		return fail(

@@ -28,6 +28,8 @@ import {
 	type CalendarChangeOutcome,
 } from "../calendar-changes/desk";
 import { CalendarChangeStore } from "../calendar-changes/store";
+import { type ChannelNoteStore, channelNotesFor } from "../channel-notes/store";
+import { type ChannelCreator, channelCreatorFor } from "../channels/create";
 import { channelLocale } from "../channels/locale";
 import {
 	type ChatChannel,
@@ -50,6 +52,7 @@ import {
 	anthropicMessages,
 	Conversation,
 	type ConversationBookings,
+	type ConversationPages,
 	type ConversationReply,
 	type ConversationTurn,
 	type MessagesClient,
@@ -197,6 +200,13 @@ import {
 	Reminders,
 	type ReminderTarget,
 } from "../reminders/reminders";
+import {
+	BackgroundResearch,
+	RESEARCH_FINISH_KIND,
+	RESEARCH_QUESTION_KIND,
+} from "../research/research";
+import { type ResearchRunLedger, researchRunsFor } from "../research/runs";
+import { ResearchStore } from "../research/store";
 import { SentryApi } from "../sentry/api";
 import { compareErrorsSinceMerge } from "../sentry/regression";
 import {
@@ -229,6 +239,8 @@ import type {
 } from "../types";
 import type { AdminCheck } from "../users/admins";
 import { userRegistryFor } from "../users/registry";
+import { type WebPageStore, webPagesFor } from "../web-pages/store";
+import { type XSearcher, xSearchFrom } from "../x-search/client";
 import type { SqlRun } from "./thread-schema";
 
 // Enough for the ask that a short follow-up continues, without resending a long thread on every turn.
@@ -381,6 +393,22 @@ export interface ThreadSessionDeps {
 	 * `googleGmailDraftsFor(env)`.
 	 */
 	gmailDrafts?: Pick<GoogleGmailDrafts, "search" | "draftReply">;
+	/** The notes of a channel, for `channel_note` and `<channel_notes>`; defaults to D1's (`channelNotesFor`). */
+	channelNotes?: (channel: ChatChannel) => ChannelNoteStore;
+	/** Creates the channels of `create_channel`; defaults to the platforms' APIs with the Worker's secrets. */
+	createChannel?: ChannelCreator;
+	/**
+	 * The records of the pages `web_page` publishes; defaults to D1's `web_pages` (`webPagesFor`). The tool is offered
+	 * only when `PAGES_ORIGIN` is set.
+	 */
+	webPages?: WebPageStore;
+	/**
+	 * Searches posts on X for `web_search` and the background research; defaults to xAI's API with `XAI_API_KEY` and
+	 * `XAI_MODEL` (`xSearchFrom`), `null` when either is missing.
+	 */
+	xSearch?: XSearcher | null;
+	/** Who asked for how much background research, across threads; defaults to D1's `research_runs`. */
+	researchRuns?: ResearchRunLedger;
 	/**
 	 * Creates Notion pages and adds to existing ones; defaults to the integration's `NOTION_TOKEN`
 	 * ({@link NotionApiPageWriter}).
@@ -470,7 +498,9 @@ export interface ThreadSessionDeps {
  * One chat thread's handling over the thread's SQLite: the conversation model's turns, the planner's results,
  * the workflows' results and the GitHub App's events about the thread's issues, the buttons of the question,
  * decision, handover, booking, meeting and calendar change cards, the reminders about unanswered cards, and the scheduled notices:
- * the reminders users set (`notice`) and a booking's reminder the day before (`booking_reminder`).
+ * the reminders users set (`notice`), a booking's reminder the day before (`booking_reminder`), and the questions and
+ * summary of the thread's background research (`research_question`, `research_finish`), whose tokens are recorded as
+ * the conversation's.
  *
  * `ThreadAgent` builds one over its Durable Object storage and forwards its RPC methods here; tests build one
  * over node:sqlite with fake GitHub and Messages API clients. The default clients are created on first use, so
@@ -503,6 +533,8 @@ export class ThreadSession {
 	readonly #locales: ThreadLocaleStore;
 	readonly #locale: LocaleSource = () => this.locale();
 	readonly #noticeHandlers = new Map<string, NoticeHandler>();
+	readonly #xSearch: XSearcher | null;
+	readonly #research: BackgroundResearch;
 
 	constructor(deps: ThreadSessionDeps) {
 		this.#deps = deps;
@@ -556,6 +588,29 @@ export class ThreadSession {
 				post,
 			),
 		);
+		this.#xSearch =
+			deps.xSearch !== undefined
+				? deps.xSearch
+				: xSearchFrom({
+						apiKey: deps.env.XAI_API_KEY,
+						model: deps.env.XAI_MODEL,
+					});
+		this.#research = new BackgroundResearch({
+			store: new ResearchStore(deps.run, deps.now),
+			runs: deps.researchRuns ?? researchRunsFor(deps.env),
+			threadId: deps.threadId,
+			scheduleNotice: deps.scheduleNotice,
+			// The Messages API client is made on first use, so that a malformed key fails the call rather than the start.
+			messages: { create: (params) => this.#messagesClient().create(params) },
+			x: this.#xSearch,
+			locale: this.#locale,
+			// The research's searches and summary are the conversation's, asked for by a turn of this thread.
+			recordUsage: (usage) =>
+				this.#recordUsage(usage, () => this.#usageTarget()),
+			now: deps.now,
+		});
+		this.handleNotices(RESEARCH_QUESTION_KIND, this.#research.handleQuestion);
+		this.handleNotices(RESEARCH_FINISH_KIND, this.#research.handleFinish);
 	}
 
 	/**
@@ -736,6 +791,14 @@ export class ThreadSession {
 			gmail:
 				this.#deps.gmailDrafts ??
 				googleGmailDraftsFor(this.#deps.env, { locale: this.#locale }),
+			channelNotes:
+				this.#deps.channelNotes?.(turn.channel) ??
+				channelNotesFor(this.#deps.env, turn.channel, this.#deps.now),
+			createChannel:
+				this.#deps.createChannel ?? channelCreatorFor(this.#deps.env),
+			...this.#pagesOf(),
+			xSearch: this.#xSearch,
+			research: this.#research,
 			documents: {
 				notion:
 					this.#deps.notionWriter ??
@@ -1608,6 +1671,37 @@ export class ThreadSession {
 			locale,
 		);
 	};
+
+	/**
+	 * Returns what `web_page` publishes to, as `ConversationDeps.pages`: the pages' records, the `SNAPSHOTS` bucket the
+	 * pages Worker serves from, and `PAGES_ORIGIN`. Nothing when `PAGES_ORIGIN` is unset, or is neither an `https` URL
+	 * nor one on `localhost` (`make dev`), which is logged, so that no page is linked at a URL that does not open.
+	 */
+	#pagesOf(): { pages?: ConversationPages } {
+		const { env } = this.#deps;
+		const value = env.PAGES_ORIGIN?.trim() ?? "";
+		if (value === "") {
+			return {};
+		}
+		let origin: string;
+		try {
+			const url = new URL(value);
+			if (url.protocol !== "https:" && url.hostname !== "localhost") {
+				throw new Error(`not https: ${url.protocol}`);
+			}
+			origin = url.origin;
+		} catch (error) {
+			console.error(`PAGES_ORIGIN is not an origin: ${value}`, error);
+			return {};
+		}
+		return {
+			pages: {
+				pages: this.#deps.webPages ?? webPagesFor(env),
+				bucket: env.SNAPSHOTS,
+				origin,
+			},
+		};
+	}
 
 	#previewLogins(): PreviewLoginStore {
 		return this.#deps.previewLogins ?? previewLoginsFor(this.#deps.env);
