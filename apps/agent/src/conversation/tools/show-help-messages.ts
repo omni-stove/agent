@@ -61,10 +61,8 @@ export const helpWords = dictionary<HelpWords>({
 				"作りたい・直したいことを頼むと、planner が計画して Issue にします。「Issue にしといて」も planner が計画します（「通知設定の画面を作り直したい」）",
 			change_request:
 				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
-			cancel_request:
-				"起票する前の依頼を取り消す。取り消せるのは依頼した人だけ（「この依頼はやめて」）",
-			hand_over_request:
-				"このスレッドの依頼の依頼者をほかの人に替える（「この依頼は @bob に引き継いで」）",
+			request:
+				"このスレッドの依頼を取り消す・ほかの人に引き継ぐ。取り消せるのは起票する前の依頼を、依頼した人だけ（「この依頼はやめて」「この依頼は @bob に引き継いで」）",
 			ask_repo:
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
@@ -178,10 +176,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Ask for something to build or fix, and the planner plans it and files it as issues; "File this as an issue" is planned too ("I want to rebuild the notification settings screen")',
 			change_request:
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
-			cancel_request:
-				'Cancel a request before it is filed; only the person who made it can ("Drop this request")',
-			hand_over_request:
-				'Hand this thread\'s request over to someone else ("Hand this request over to @bob")',
+			request:
+				'Cancel this thread\'s request or hand it over to someone else; only the person who made it can cancel it, and only before it is filed ("Drop this request", "Hand this request over to @bob")',
 			ask_repo:
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:

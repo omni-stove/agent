@@ -1084,7 +1084,7 @@ describe("Conversation: 依頼", () => {
 			throw forbidden();
 		};
 		api.respond(
-			toolUse("cancel_request", {}),
+			toolUse("request", { operation: "cancel" }),
 			text("GitHub に断られたため、取り消せませんでした"),
 		);
 		const reply = await conversation().reply(turn(["この依頼を取り消して"]));
@@ -2318,7 +2318,7 @@ describe("Conversation: 未登録の人", () => {
 				"list_pull_requests",
 				"change_request",
 				"answer_question",
-				"cancel_request",
+				"request",
 				"channel_binding",
 			]),
 		);
@@ -2649,9 +2649,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	const REQUEST_TOOLS: RequestToolName[] = [
 		"fetch_reference",
 		"remove_reference",
-		"cancel_request",
 		"read_tree",
-		"hand_over_request",
+		"request",
 	];
 	const parentUrl = "https://github.com/omni-stove/agent/issues/42";
 
@@ -2668,14 +2667,15 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 	type Fixture = ReturnType<typeof setup>;
 
-	/** Calls the tool `name` in a thread readied by `prepare`, and returns what the thread is told. */
+	/** Calls the tool `name` with `input` in a thread readied by `prepare`, and returns what the thread is told. */
 	async function replyOf(
 		prepare: (fixture: Fixture) => void,
 		name: string,
+		input: Record<string, unknown> = {},
 	): Promise<string | null> {
 		const fixture = setup();
 		prepare(fixture);
-		fixture.api.respond(toolUse(name, {}), text("…"));
+		fixture.api.respond(toolUse(name, input), text("…"));
 		const reply = await fixture.conversation().reply(fixture.turn(["お願い"]));
 		return reply.text;
 	}
@@ -2693,20 +2693,14 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 					"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
 				);
 			},
-			offered: ["hand_over_request"],
+			offered: ["request"],
 		},
 		{
 			state: "計画中",
 			prepare: ({ run }) => {
 				insertRequest(run, "planning");
 			},
-			offered: [
-				"fetch_reference",
-				"remove_reference",
-				"cancel_request",
-				"read_tree",
-				"hand_over_request",
-			],
+			offered: ["fetch_reference", "remove_reference", "read_tree", "request"],
 		},
 		{
 			state: "回答待ち",
@@ -2717,9 +2711,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				"fetch_reference",
 				"remove_reference",
 				"answer_question",
-				"cancel_request",
 				"read_tree",
-				"hand_over_request",
+				"request",
 			],
 		},
 		{
@@ -2727,7 +2720,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: ["fetch_reference", "read_tree", "hand_over_request"],
+			offered: ["fetch_reference", "read_tree", "request"],
 		},
 		{
 			state: "取り消し済み",
@@ -2767,22 +2760,37 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			};
 		}
 
-		expect(await replyOf(() => {}, "cancel_request")).toBe(noRequest);
+		const cancel = { operation: "cancel" };
+		expect(await replyOf(() => {}, "request", cancel)).toBe(noRequest);
 		expect(await replyOf(() => {}, "read_tree")).toBe(
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
-		);
-		expect(await replyOf(inStatus("filed"), "cancel_request")).toBe(
-			"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
 		);
 		expect(await replyOf(inStatus("filed"), "remove_reference")).toBe(
 			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
 		);
-		expect(await replyOf(inStatus("cancelled"), "cancel_request")).toBe(
+		expect(await replyOf(inStatus("cancelled"), "request", cancel)).toBe(
 			cancelled,
 		);
-		expect(await replyOf(inStatus("cancelled"), "hand_over_request")).toBe(
-			cancelled,
-		);
+		expect(
+			await replyOf(inStatus("cancelled"), "request", {
+				operation: "hand_over",
+				user_id: "U0BOB",
+			}),
+		).toBe(cancelled);
+	});
+
+	it("起票済みの依頼で request の cancel を呼ぶと、取り消せない理由をそのまま返事にし、GitHub に何も書かない", async () => {
+		const fixture = setup();
+		insertRequest(fixture.run, "filed");
+		fixture.api.respond(toolUse("request", { operation: "cancel" }), text("…"));
+		const reply = await fixture
+			.conversation()
+			.reply(fixture.turn(["この依頼はやめて"]));
+		expect(reply.text).toBe(requestWords("ja").filedCannotCancel);
+		const methods = fixture.calls.map((call) => call.method);
+		expect(methods).not.toContain("removeLabel");
+		expect(methods).not.toContain("closeIssue");
+		expect(fixture.store.latestRequest()?.status).toBe("filed");
 	});
 
 	it("依頼が無い・取り消し済みのとき、reminder は出したまま pause_request と resume_request がその理由を返事にする", async () => {
@@ -2848,9 +2856,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const onRequest = [
 			"fetch_reference",
 			"answer_question",
-			"cancel_request",
 			"read_tree",
-			"hand_over_request",
+			"request",
 		] as const;
 		for (const { state, prepare, offered } of states) {
 			const help = await helpOf(async (fixture) => {
@@ -2870,8 +2877,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		}
 	});
 
-	it("ヘルプの取り消しの行は、依頼した人にだけ出す", async () => {
-		const line = helpWords("ja").lines.cancel_request;
+	it("ヘルプの依頼の取り消し・引き継ぎの行は、依頼した人にもほかの人にも出す", async () => {
+		const line = helpWords("ja").lines.request;
 		const requestedBy = (userId: string) => (fixture: Fixture) => {
 			insertRequest(fixture.run, "planning");
 			fixture.run(
@@ -2880,7 +2887,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			);
 		};
 		expect(await helpOf(requestedBy("U0ALICE"))).toContain(line);
-		expect(await helpOf(requestedBy("U0BOB"))).not.toContain(line);
+		expect(await helpOf(requestedBy("U0BOB"))).toContain(line);
 	});
 
 	it("未登録の人や紐付いていないチャンネルのヘルプは、使えない開発の行を外して理由を添え、設定の無い検索も外す", async () => {
@@ -2943,13 +2950,16 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			status: "planning",
 		});
 
-		api.respond(toolUse("cancel_request", {}), text("取り消しました"));
+		api.respond(
+			toolUse("request", { operation: "cancel" }),
+			text("取り消しました"),
+		);
 		const cancelled = await conversation().reply(turn(["やっぱりやめる"]));
-		expect(toolNames(api.requests[2])).toContain("cancel_request");
+		expect(toolNames(api.requests[2])).toContain("request");
 		expect(cancelled.toolCalls).toEqual([
 			{
-				name: "cancel_request",
-				input: {},
+				name: "request",
+				input: { operation: "cancel" },
 				output: {
 					reply: "依頼を取り消しました: https://github.com/acme/app/issues/1",
 					issue_url: "https://github.com/acme/app/issues/1",
@@ -2979,7 +2989,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 		await conversation().reply(turn(["代わりに通知をメールで送りたい"]));
 		expect(toolNames(api.requests[4])).toContain("propose_plan");
-		expect(toolNames(api.requests[4])).not.toContain("cancel_request");
+		expect(toolNames(api.requests[4])).not.toContain("request");
 		expect(store.latestRequest()).toMatchObject({
 			issueNumber: 2,
 			status: "planning",
@@ -3323,7 +3333,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 	});
 
-	it("hand_over_request で依頼者を替え、親 Issue にコメントする", async () => {
+	it("request の hand_over で依頼者を替え、親 Issue にコメントする", async () => {
 		const { api, conversation, turn, run, store, users, calls } = setup();
 		insertRequest(run, "filed");
 		await users.register({
@@ -3332,7 +3342,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			registeredBy: alice,
 		});
 		api.respond(
-			toolUse("hand_over_request", { user_id: "<@U0BOB>" }),
+			toolUse("request", { operation: "hand_over", user_id: "<@U0BOB>" }),
 			text("…"),
 		);
 		const reply = await conversation().reply(
@@ -3340,7 +3350,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "hand_over_request",
+			name: "request",
 			error: null,
 			output: {
 				request: "omni-stove/agent#42",
@@ -4055,7 +4065,7 @@ describe("Conversation: モデル", () => {
 		const refused = await conversation().reply(turn(["Can you do this?"]));
 		expect(refused.text).toBe("I couldn't answer that");
 
-		api.respond(toolUse("cancel_request", {}), text("…"));
+		api.respond(toolUse("request", { operation: "cancel" }), text("…"));
 		const cancel = await conversation().reply(turn(["Cancel it"]));
 		expect(cancel.text).toBe("This thread has no request yet");
 

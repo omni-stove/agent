@@ -22,8 +22,7 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
 	"ask_repo",
 	"change_request",
-	"cancel_request",
-	"hand_over_request",
+	"request",
 	"answer_question",
 	"fetch_reference",
 	"remove_reference",
@@ -205,11 +204,10 @@ describe("show_help", () => {
 		const dev = lines.slice(
 			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
 		);
-		expect(dev.slice(0, 4)).toEqual([
+		expect(dev.slice(0, 3)).toEqual([
 			`- ${words.lines.propose_plan}`,
 			`- ${words.lines.change_request}`,
-			`- ${words.lines.cancel_request}`,
-			`- ${words.lines.hand_over_request}`,
+			`- ${words.lines.request}`,
 		]);
 		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
 	});
@@ -347,10 +345,10 @@ describe("show_help", () => {
 		expect(text).not.toContain("Google Meet の会議の文字起こし");
 		expect(text).toContain("投稿に付いた画像・PDF・テキスト");
 		const noCancel = helpText(
-			{ ...full, unusable: new Set(["cancel_request"]) },
+			{ ...full, unusable: new Set(["request"]) },
 			"ja",
 		);
-		expect(noCancel).not.toContain(words.lines.cancel_request);
+		expect(noCancel).not.toContain(words.lines.request);
 		expect(noCancel).toContain(words.lines.change_request);
 	});
 
