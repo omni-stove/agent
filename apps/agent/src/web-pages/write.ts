@@ -384,7 +384,7 @@ export function externalLoadIn(html: string): string | null {
 			return found;
 		}
 	}
-	for (const css of [html, ...styles.map(unescapeCss)]) {
+	for (const css of styles.map(unescapeCss)) {
 		for (const [, url = ""] of css.matchAll(/\burl\(\s*([^)]*)\)?/gi)) {
 			if (!isInlineUrl(url.replace(/^["']|["']$/g, ""))) {
 				return `url(${url.slice(0, 80)})`;
