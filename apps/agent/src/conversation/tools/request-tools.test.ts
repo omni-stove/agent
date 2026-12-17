@@ -14,12 +14,14 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReminderTarget } from "../../reminders/reminders";
+import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { jstLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { postedRejection } from "../posted-error.test-helper";
-import { handOverComment, handOverRequestTool } from "./hand-over-request";
+import { type HandOverRequestInput, handOverComment } from "./hand-over-request";
 import { reminderTool } from "./reminder";
+import { requestTool } from "./request";
 
 const context = (user: ChatUser = alice, locale: Locale = "ja") =>
 	({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
@@ -50,20 +52,34 @@ function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 		},
 	});
 	const fake = fakeGitHubOperations();
-	const handOver = handOverRequestTool({
+	const request = requestTool({
 		store,
 		users: fakeUsers(),
 		github: fake.github,
+		events: fakeMetrics().eventLog,
 	});
-	return { run, store, requestId, scheduled, pause, handOver, ...fake };
+	const handOver = {
+		run: (input: HandOverRequestInput, at: ToolContext) =>
+			request.run({ operation: "hand_over", ...input }, at),
+	};
+	return {
+		run,
+		store,
+		requestId,
+		scheduled,
+		pause,
+		request,
+		handOver,
+		...fake,
+	};
 }
 
 describe("reminder: pause_request・resume_request", () => {
 	it("tool として登録できる", () => {
-		const { pause, handOver } = setup();
-		const registry = new ToolRegistry().register(pause).register(handOver);
+		const { pause, request } = setup();
+		const registry = new ToolRegistry().register(pause).register(request);
 		const names = registry.definitions().map((tool) => tool.name);
-		expect(names).toEqual(["reminder", "hand_over_request"]);
+		expect(names).toEqual(["reminder", "request"]);
 	});
 
 	it("期限なしで止め、何も予約しない", async () => {
@@ -212,7 +228,22 @@ describe("reminder: pause_request・resume_request", () => {
 	});
 });
 
-describe("hand_over_request", () => {
+describe("request", () => {
+	it("知らない operation は断り、理由をモデルに返す", async () => {
+		const { request, calls } = setup();
+		const unknown = { operation: "reopen" } as unknown as Parameters<
+			typeof request.run
+		>[0];
+		const run = request.run(unknown, context());
+		await expect(run).rejects.toThrow(
+			'operation は cancel・hand_over のどれかで指定してください: "reopen"',
+		);
+		await expect(postedRejection(run)).resolves.toBeNull();
+		expect(calls).toEqual([]);
+	});
+});
+
+describe("request: hand_over", () => {
 	it("登録済みの別ユーザーに依頼者を替え、親 Issue にコメントする", async () => {
 		const { handOver, store, requestId, calls } = setup("filed");
 		const output = await handOver.run({ user_id: "<@U2|bob>" }, context());

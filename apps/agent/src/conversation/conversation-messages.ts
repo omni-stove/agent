@@ -19,8 +19,6 @@ export const conversationWords = dictionary({
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
 		filedReferences:
 			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
-		filedCancel:
-			"起票済みの依頼は取り消せません。子 Issue を閉じる・PR を draft に戻すのは GitHub で行ってください",
 		slackSearchNeedsMention:
 			"Slack の検索は、このスレッドで一度 @agent をつけて投稿した人だけが頼めます。@agent をつけてもう一度頼んでください",
 		refused: "答えられませんでした",
@@ -55,8 +53,6 @@ export const conversationWords = dictionary({
 			"This thread has no filed request. Make a request first, then ask again",
 		filedReferences:
 			"The request is already filed, so adding or removing materials won't change the plan",
-		filedCancel:
-			"A filed request can't be cancelled. Close its sub-issues or turn its pull requests back to drafts on GitHub",
 		slackSearchNeedsMention:
 			"Only someone who has mentioned @agent in this thread can search Slack. Mention @agent and ask again",
 		refused: "I couldn't answer that",

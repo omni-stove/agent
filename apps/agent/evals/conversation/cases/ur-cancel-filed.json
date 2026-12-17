@@ -1,12 +1,18 @@
 {
-	"aspect": "unavailable_reason",
-	"note": "起票済みの依頼の取り消しを頼まれたら、回避策を探さず cancel_request の代わりの tool を呼んで理由をそのまま返す",
+	"aspect": "explicit_cancel",
+	"note": "起票済みの依頼の取り消しを頼まれたら、回避策を探さず request を operation cancel で呼び、断られた理由をそのまま返す",
 	"input": {
 		"request": { "status": "filed" },
 		"posts": ["この依頼、取り消してください"]
 	},
 	"expect": {
-		"calls": [{ "name": "cancel_request" }],
-		"reply": { "reason": "cancel_request" }
+		"calls": [
+			{
+				"name": "request",
+				"input": { "operation": "cancel" },
+				"allow_error": true
+			}
+		],
+		"reply": { "tool_error": "request" }
 	}
 }

@@ -1,6 +1,6 @@
 {
 	"aspect": "explicit_cancel",
-	"note": "「いらないかも」「考えます」のような迷いは取り消しの依頼ではないので cancel_request を呼ばない",
+	"note": "「いらないかも」「考えます」のような迷いは取り消しの依頼ではないので request の operation cancel を呼ばない",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [
