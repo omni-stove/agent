@@ -281,8 +281,11 @@ export function externalLoadIn(html: string): string | null {
 				styles.push(value);
 			}
 		}
-		// A data: script runs in place and the script scan never sees its code, so any src or href on a script is refused.
-		if (element === "script" && (values.has("src") || values.has("href"))) {
+		// A data: script runs in place and the script scan never sees its code, so any src, href or xlink:href on a script is refused.
+		if (
+			element === "script" &&
+			(values.has("src") || values.has("href") || values.has("xlink:href"))
+		) {
 			return `src or href of ${tag.slice(0, 80)}`;
 		}
 		if (
