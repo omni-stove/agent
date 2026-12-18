@@ -477,10 +477,10 @@ describe("chat_thread: read_linked", () => {
 			},
 		});
 		const run = async (url: string, locale = "ja") =>
-			(await tool.run(
-				{ operation: "read_linked", url },
-				{ ...linkedContext, locale } as ToolContext,
-			)) as LinkedThreadOutput;
+			(await tool.run({ operation: "read_linked", url }, {
+				...linkedContext,
+				locale,
+			} as ToolContext)) as LinkedThreadOutput;
 		return { run, reads };
 	}
 

@@ -173,13 +173,7 @@ const BOTH = [
 	"web_search",
 ];
 
-const SCHEDULE_ONLY = [
-	"calendar",
-	"chat_thread",
-	"mail",
-	"reference",
-	"task",
-];
+const SCHEDULE_ONLY = ["calendar", "chat_thread", "mail", "reference", "task"];
 
 describe("unattendedTools", () => {
 	it("定期実行には両方で使えるツールと、頼んだ人の権限で読むツールと stay_silent だけを出す", () => {

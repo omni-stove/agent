@@ -4573,9 +4573,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			threadHistory: { slack: reader(["金曜に出す", "bob が担当"]) },
 		}).reply(turn(["このスレッド要約して"]));
 
-		expect(operationsOf(api.requests[0], "chat_thread")).toEqual([
-			"read_this",
-		]);
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			messages: [
 				{ author: "bob", text: "金曜に出す" },
@@ -4620,9 +4618,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			turn(["この会議の議事録にして"], { platform: "teams", userId: "29:abc" }),
 		);
 
-		expect(operationsOf(api.requests[0], "chat_thread")).toEqual([
-			"read_this",
-		]);
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			messages: [{ author: "Alice", text: "見積もりは Bob が金曜に出す" }],
 			truncated: false,
@@ -4637,9 +4633,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			threadHistory: { discord: reader([]) },
 		}).reply(turn(["要約して"], { platform: "discord", userId: "100" }));
 
-		expect(operationsOf(api.requests[0], "chat_thread")).toEqual([
-			"read_this",
-		]);
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
 	});
 
 	it("読み手の無いプラットフォームには chat_thread を渡さない", async () => {

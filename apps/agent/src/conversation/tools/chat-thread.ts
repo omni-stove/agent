@@ -143,9 +143,7 @@ export function chatThreadTool(
 							? ["read_this: read the thread you are in;"]
 							: []),
 						...(linked !== undefined
-							? [
-									"read_linked: read the Slack thread of the message link url;",
-								]
+							? ["read_linked: read the Slack thread of the message link url;"]
 							: []),
 					]
 						.join(" ")
