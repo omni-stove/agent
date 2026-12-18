@@ -10,6 +10,10 @@ const LANGUAGES: Record<Locale, string> = { ja: "Japanese", en: "English" };
 const MAX_POINTS = 3;
 const BULLET = "• ";
 
+// The model's thinking counts toward max_tokens and grows with the number of titles: at 1024, a day with many merges
+// could spend it all before the first point.
+const MAX_TOKENS = 8192;
+
 function instructions(locale: Locale): string {
 	return `Summarize, from the titles of merged pull requests, only the biggest changes that people using the product would notice. Do not try to cover everything: leave out small fixes, refactoring, and changes only developers would see. Say what changed for users; do not enumerate features (for example, do not write "search hotels, shops, the web and past posts"). Leave out pull request numbers, authors, and every name the implementation uses: functions, files, environment variables, tool names, internal components such as the planner, and the README. Use only what the titles say.
 
@@ -39,7 +43,8 @@ export async function mergedGist(
 	try {
 		response = await messages.create({
 			model: DEFAULT_CONVERSATION_MODEL,
-			max_tokens: 1024,
+			max_tokens: MAX_TOKENS,
+			output_config: { effort: "low" },
 			system: instructions(locale),
 			messages: [
 				{

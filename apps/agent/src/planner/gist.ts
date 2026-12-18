@@ -7,6 +7,10 @@ import type { PlannerResult } from "./types";
 
 const LANGUAGES: Record<Locale, string> = { ja: "Japanese", en: "English" };
 
+// The model's thinking counts toward max_tokens and grows with the plan: at 1024, a large plan could leave the
+// summary cut off or empty.
+const MAX_TOKENS = 8192;
+
 function instructions(locale: Locale): string {
 	return `Summarize the plan for the requester. Say what will be built or changed and how. Keep every point that changes what gets built, said by what it does rather than by the names the implementation uses (functions, tables, files, environment variables, API methods); name one only when the request is about that very thing. Leave out why the request was made and what only the person implementing or checking the work needs. Use only what the plan says. Make it as long as the plan needs.
 
@@ -51,7 +55,8 @@ export async function planGist(
 	try {
 		response = await messages.create({
 			model: DEFAULT_CONVERSATION_MODEL,
-			max_tokens: 1024,
+			max_tokens: MAX_TOKENS,
+			output_config: { effort: "low" },
 			system: instructions(locale),
 			messages: [{ role: "user", content: JSON.stringify(plan, null, 2) }],
 		});

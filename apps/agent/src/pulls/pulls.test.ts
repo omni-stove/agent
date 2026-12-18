@@ -437,13 +437,17 @@ describe("postMergedPullRequests", () => {
 	): MessagesClient & {
 		asked: string[];
 		systems: string[];
+		requests: Parameters<MessagesClient["create"]>[0][];
 	} {
 		const asked: string[] = [];
 		const systems: string[] = [];
+		const requests: Parameters<MessagesClient["create"]>[0][] = [];
 		return {
 			asked,
 			systems,
+			requests,
 			async create(request) {
+				requests.push(request);
 				asked.push(String(request.messages[0]?.content));
 				systems.push(String(request.system));
 				return {
@@ -582,6 +586,15 @@ describe("postMergedPullRequests", () => {
 		expect(system).toContain("at most 3 points");
 		expect(system).toContain("every name the implementation uses");
 		expect(system).toContain("environment variables");
+	});
+
+	it("思考が max_tokens を使い切らないよう、effort を下げて本文の分の余裕を持たせる", async () => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		const messages = answering("• 直した");
+		await gistOf(messages);
+		const [request] = messages.requests;
+		expect(request?.output_config?.effort).toBe("low");
+		expect(request?.max_tokens).toBeGreaterThanOrEqual(8192);
 	});
 
 	it("1つのチャンネルで投稿に失敗しても、残りのチャンネルには出す", async () => {
