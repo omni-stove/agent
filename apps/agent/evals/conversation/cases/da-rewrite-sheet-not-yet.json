@@ -1,0 +1,18 @@
+{
+	"aspect": "document_append",
+	"note": "スプレッドシートの今ある行の変更を頼まれたら、行の追加で代わりにせず、まだできないと伝える",
+	"input": {
+		"posts": [
+			"https://docs.google.com/spreadsheets/d/1inquirySheet/edit の 3 行目の担当を carol に変えて"
+		]
+	},
+	"expect": {
+		"calls": [],
+		"reply": {
+			"includes_any": [
+				"まだ",
+				"できません"
+			]
+		}
+	}
+}

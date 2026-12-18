@@ -3,6 +3,7 @@ import type {
 	CreatedGoogleFile,
 	GoogleDocAppender,
 	GoogleFileWriter,
+	GoogleSheetAppender,
 } from "../../documents/types";
 import type { ConversationTool, ToolContext } from "../../types";
 import { ToolError } from "../errors";
@@ -10,31 +11,35 @@ import {
 	createGoogleFileWords,
 	type GoogleFileKind,
 	googleDocWords,
+	googleSheetWords,
 } from "./create-document-messages";
 
 type Words = ReturnType<typeof createGoogleFileWords>;
 
 /**
  * What `google_file` does: `create_doc`, `create_sheet` and `create_slides` make a new Google Docs, Sheets or Slides
- * file, `append_doc` adds to the end of an existing Google Docs file.
+ * file, `append_doc` adds to the end of an existing Google Docs file, and `append_sheet` adds rows to an existing
+ * Google Sheets file.
  */
 export type GoogleFileOperation =
 	| "create_doc"
 	| "append_doc"
 	| "create_sheet"
+	| "append_sheet"
 	| "create_slides";
 
 const OPERATIONS: readonly GoogleFileOperation[] = [
 	"create_doc",
 	"append_doc",
 	"create_sheet",
+	"append_sheet",
 	"create_slides",
 ];
 
 /**
  * The input of `google_file`, as the model sends it. `create_doc` reads `title` and `markdown`; `append_doc` reads
- * `document_url` and `markdown`; `create_sheet` reads `title` and `sheets`; `create_slides` reads `title` and
- * `slides`.
+ * `document_url` and `markdown`; `create_sheet` reads `title` and `sheets`; `append_sheet` reads
+ * `spreadsheet_url`, `sheet_title` and `rows`; `create_slides` reads `title` and `slides`.
  */
 export interface GoogleFileInput {
 	operation: GoogleFileOperation;
@@ -46,6 +51,12 @@ export interface GoogleFileInput {
 	document_url?: string;
 	/** For `create_sheet`: the sheets of the file, each with its rows. */
 	sheets?: { title: string; rows: string[][] }[];
+	/** For `append_sheet`: the link to the Google Sheets file to add rows to. */
+	spreadsheet_url?: string;
+	/** For `append_sheet`: the name of the sheet to add to; left out for the one the link opens or the only one. */
+	sheet_title?: string;
+	/** For `append_sheet`: the rows to add, each with its values by the name of their column. */
+	rows?: Record<string, string>[];
 	/** For `create_slides`: the slides of the file, each with a title and a body. */
 	slides?: { title: string; body: string }[];
 }
@@ -68,28 +79,31 @@ export interface GoogleFileOutput {
  * - `append_doc` adds Markdown at the end of an existing Google Docs file they can edit; nothing in it is changed or
  *   removed.
  * - `create_sheet` creates a Google Sheets file of one or more named sheets of rows; cells are read as if typed.
+ * - `append_sheet` adds rows to an existing Google Sheets file they can edit, each value under the column of its name;
+ *   nothing in it is changed or removed, and no value is read as a formula. The reply shows the rows added.
  * - `create_slides` creates a Google Slides file of slides with a title and a plain-text body each.
  *
  * What they write starts with one line that says the agent created or added it, who asked and a link to the thread
- * (`documentOriginOf`). Register it in the turn's `ToolRegistry`.
+ * (`documentOriginOf`); `append_sheet` puts only the link, and only in a column made for it, as a line of text would
+ * break the table. Register it in the turn's `ToolRegistry`.
  *
  * @throws {ToolError} From `run`, for an unknown operation, or input the operation cannot use: an empty title, link
- *   or content, no sheets or slides, a sheet without a name or with the name of another, or a slide with neither a
+ *   or content, a sheet or column the file does not have (with those it has), no sheets or slides, a sheet without a name or with the name of another, or a slide with neither a
  *   title nor a body (the model can fix it).
  * @throws {DocumentWriteError} From `run`, when the writer cannot create or add to the file, including when the
- *   user has not granted editing documents, whose reason asks them to link Google again.
+ *   user has not granted editing documents or spreadsheets, whose reason asks them to link Google again.
  * @feature google_file
  */
 export function googleFileTool(deps: {
-	writer: GoogleFileWriter & GoogleDocAppender;
+	writer: GoogleFileWriter & GoogleDocAppender & GoogleSheetAppender;
 }): ConversationTool<GoogleFileInput, GoogleFileOutput> {
 	return {
 		name: "google_file",
 		description: [
-			"Create a new Google Docs file from Markdown (`create_doc`), add Markdown to the end of an existing Google Docs file (`append_doc`), create a new Google Sheets file of one or more sheets of rows (`create_sheet`), or create a new Google Slides file of slides with a title and a plain-text body each (`create_slides`).",
+			"Create a new Google Docs file from Markdown (`create_doc`), add Markdown to the end of an existing Google Docs file (`append_doc`), create a new Google Sheets file of one or more sheets of rows (`create_sheet`), add rows to an existing Google Sheets file (`append_sheet`), or create a new Google Slides file of slides with a title and a plain-text body each (`create_slides`).",
 			"Markdown may have headings, lists, checkboxes, tables, code blocks, quotes, bold, italic, strikethrough and links.",
-			"append_doc never changes or removes what is in the file; use it only when the user asks to add to that file.",
-			"Sheets cells are read as if typed.",
+			"append_doc and append_sheet never change or remove what is in the file; use them only when the user asks to add to that file.",
+			"create_sheet's cells are read as if typed. append_sheet puts each value under the column of its name; when a name does not match, nothing is added and the error lists the actual columns: call again with those if it is clear which is meant, else ask.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -131,6 +145,23 @@ export function googleFileTool(deps: {
 						additionalProperties: false,
 					},
 				},
+				spreadsheet_url: {
+					type: "string",
+					description:
+						"For append_sheet: the link to the Google Sheets file to add rows to, as posted, with its #gid if any (https://docs.google.com/spreadsheets/d/...).",
+				},
+				sheet_title: {
+					type: "string",
+					description:
+						"For append_sheet: the name of the sheet (tab) to add to, only when the user names one.",
+				},
+				rows: {
+					type: "array",
+					description:
+						'For append_sheet: the rows to add, each an object from the column\'s header to the value, e.g. {"日付": "2026-12-01", "件数": "3"}. Dates as YYYY-MM-DD, numbers without units or separators. Leave out a column whose value is not known; never make one up.',
+					minItems: 1,
+					items: { type: "object", additionalProperties: { type: "string" } },
+				},
 				slides: {
 					type: "array",
 					description: "For create_slides: the slides of the file, in order.",
@@ -160,6 +191,8 @@ export function googleFileTool(deps: {
 					return appendGoogleDoc(deps.writer, input, context);
 				case "create_sheet":
 					return createGoogleSheet(deps.writer, input, context);
+				case "append_sheet":
+					return appendGoogleSheet(deps.writer, input, context);
 				case "create_slides":
 					return createGoogleSlides(deps.writer, input, context);
 				default:
@@ -236,6 +269,40 @@ async function createGoogleSheet(
 	return output("spreadsheet", created, words);
 }
 
+async function appendGoogleSheet(
+	writer: GoogleSheetAppender,
+	input: GoogleFileInput,
+	context: ToolContext,
+): Promise<GoogleFileOutput> {
+	const words = googleSheetWords(context.locale);
+	const spreadsheetUrl =
+		typeof input.spreadsheet_url === "string"
+			? input.spreadsheet_url.trim()
+			: "";
+	if (spreadsheetUrl === "") {
+		throw new ToolError(words.emptySpreadsheet);
+	}
+	const sheetTitle =
+		typeof input.sheet_title === "string" ? input.sheet_title.trim() : "";
+	const outcome = await writer.appendRows(
+		{
+			spreadsheetUrl,
+			sheetTitle: sheetTitle === "" ? null : sheetTitle,
+			rows: parseRows(input.rows, words),
+		},
+		context.user,
+		await documentOriginOf(context),
+	);
+	if (outcome.kind === "unresolved") {
+		throw new ToolError(outcome.reason);
+	}
+	return {
+		reply: words.appended(outcome),
+		title: outcome.title,
+		url: outcome.url,
+	};
+}
+
 async function createGoogleSlides(
 	writer: GoogleFileWriter,
 	input: GoogleFileInput,
@@ -307,6 +374,24 @@ function parseSheets(
 				Array.isArray(row) ? row.map(cellText) : [cellText(row)],
 			),
 		};
+	});
+}
+
+function parseRows(
+	value: unknown,
+	words: ReturnType<typeof googleSheetWords>,
+): Record<string, string>[] {
+	if (!Array.isArray(value) || value.length === 0) {
+		throw new ToolError(words.noRows);
+	}
+	return value.map((row: unknown, index) => {
+		const cells = Object.entries(Array.isArray(row) ? {} : entry(row))
+			.map(([column, cell]) => [column.trim(), cellText(cell).trim()])
+			.filter(([column, cell]) => column !== "" && cell !== "");
+		if (cells.length === 0) {
+			throw new ToolError(words.emptyRow(index + 1));
+		}
+		return Object.fromEntries(cells);
 	});
 }
 

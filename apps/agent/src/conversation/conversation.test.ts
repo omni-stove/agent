@@ -309,6 +309,9 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 				created.push({ writer: "doc_append", input, user, origin });
 				return { title: "議事録", url: input.documentUrl };
 			},
+			async appendRows() {
+				throw new Error("appendRows is not expected");
+			},
 			async createDocument(input, user) {
 				created.push({ writer: "doc", input, user });
 				return {

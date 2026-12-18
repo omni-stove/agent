@@ -12,12 +12,14 @@ import {
 	requesterLabel,
 } from "../documents/origin";
 import {
+	type AppendRowsOutcome,
 	type CreatedDocument,
 	type CreatedGoogleFile,
 	type DocumentOrigin,
 	DocumentWriteError,
 	type GoogleDocAppender,
 	type GoogleFileWriter,
+	type GoogleSheetAppender,
 } from "../documents/types";
 import type { LocaleSource } from "../i18n/locale";
 import type { GoogleAccessTokens } from "../references/types";
@@ -33,6 +35,18 @@ import {
 	type DocumentShape,
 	documentEnd,
 } from "./docs-append";
+import {
+	appendRowsRequest,
+	chooseSheet,
+	findHeader,
+	gridSheets,
+	HEADER_FIELDS,
+	HEADER_ROWS,
+	type HeaderRowShape,
+	layOutRow,
+	SPREADSHEET_FIELDS,
+	type SpreadsheetShape,
+} from "./sheets-append";
 import { type GoogleWriterWords, googleWriterWords } from "./writer-messages";
 
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
@@ -54,17 +68,23 @@ const CONSUMER_DOMAINS = new Set(["gmail.com", "googlemail.com"]);
 const LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 const CELL_STYLE = "border:1px solid #000;padding:4px";
 
-// `/d/e/<token>` is a document published to the web, whose token is not its ID.
-const DOCUMENT_PATH = /^\/document\/d\/(?!e\/)([A-Za-z0-9_-]+)/;
-const OTHER_FILE_PATH = /^\/(spreadsheets|presentation)\/d\//;
+// `/d/e/<token>` is a file published to the web, whose token is not its ID.
+const FILE_PATHS = {
+	document: /^\/document\/d\/(?!e\/)([A-Za-z0-9_-]+)/,
+	spreadsheets: /^\/spreadsheets\/d\/(?!e\/)([A-Za-z0-9_-]+)/,
+};
+const DOCS_FILE_PATH = /^\/(document|spreadsheets|presentation)\/d\//;
 const DRIVE_FILE_PATH = /^\/file\/d\/([A-Za-z0-9_-]+)/;
 const FILE_ID = /^[A-Za-z0-9_-]+$/;
 
 /** The Google API a call goes to, for the messages that name it and for the logs. */
 type GoogleApi = "Drive API" | "Sheets API" | "Slides API" | "Docs API";
 
-/** Whether a call is part of creating a file or of adding to an existing document, for the reason of a failure. */
-type WriteAction = "create" | "append";
+/**
+ * What a call is part of, for the reason of a failure: creating a file, adding to an existing document, or, for adding
+ * rows to a spreadsheet, reading it first or the write itself.
+ */
+type WriteAction = "create" | "append" | "readSheet" | "appendRows";
 
 /** Drive's `files.create` with `fields=id,name,webViewLink`. */
 interface CreatedDriveFile {
@@ -121,13 +141,16 @@ interface CreatedPresentation {
  * It also adds to the end of an existing Google Docs file the user can edit, with the Docs API's `batchUpdate`
  * ({@link appendRequests}), leaving what is there as it is.
  *
- * Needs the OAuth scopes `drive.file` (creating) and `documents` (adding) on the linked account, and the Drive,
+ * And it adds rows to an existing Google Sheets file the user can edit, under the columns of its header
+ * ({@link appendRowsRequest}).
+ *
+ * Needs the OAuth scopes `drive.file` (creating), `documents` and `spreadsheets` (adding) on the linked account, and the Drive,
  * Sheets, Slides and Docs APIs enabled on the Google Cloud project.
  *
  * @feature google_file
  */
 export class GoogleDriveFileWriter
-	implements GoogleFileWriter, GoogleDocAppender
+	implements GoogleFileWriter, GoogleDocAppender, GoogleSheetAppender
 {
 	readonly #tokens: GoogleAccessTokens;
 	readonly #fetch: typeof fetch;
@@ -411,6 +434,105 @@ export class GoogleDriveFileWriter
 	}
 
 	/**
+	 * Adds `rows` after the last row with data of a sheet in the Google Sheets file `spreadsheetUrl` links to, in one
+	 * Sheets API `batchUpdate` ({@link appendRowsRequest}) that Google applies whole or not at all, so rows others add
+	 * meanwhile are not overwritten. The header is looked for in the sheet's first {@link HEADER_ROWS} rows. Nothing
+	 * already in the file is changed or removed.
+	 *
+	 * @param input `sheetTitle` `null` takes the sheet the link was opened at (its `gid`), else the only one.
+	 * @param origin Its thread link fills the header's column for it, if any ({@link layOutRow}).
+	 * @returns `unresolved`, with nothing added, when the sheet or a column is not found or is ambiguous.
+	 * @throws {DocumentWriteError} When the link is not a Google Sheets or Drive file link, `requester` has not linked
+	 *   a Google account or has not granted `spreadsheets`, the file is not a Google Sheets file they can edit, or
+	 *   Google refuses or fails, with a reason for the thread. A write whose outcome is not known is not retried, and
+	 *   its reason says to check the file.
+	 * @throws {ReferenceReadError} When the linked account's access token cannot be had.
+	 */
+	async appendRows(
+		input: {
+			spreadsheetUrl: string;
+			sheetTitle: string | null;
+			rows: Record<string, string>[];
+		},
+		requester: ChatUser,
+		origin?: DocumentOrigin,
+	): Promise<AppendRowsOutcome> {
+		const words = this.#words();
+		const { id, gid } = parseSpreadsheetLink(input.spreadsheetUrl, words);
+		const token = await this.#token(requester);
+		const fileUrl = `${SHEETS_API}/${encodeURIComponent(id)}`;
+		const read = <T>(query: Record<string, string>) =>
+			this.#call<T>(
+				"Sheets API",
+				`${fileUrl}?${new URLSearchParams(query)}`,
+				token,
+				undefined,
+				{ action: "readSheet" },
+			);
+		const file = await read<SpreadsheetShape>({ fields: SPREADSHEET_FIELDS });
+		const sheets = gridSheets(file);
+		const sheet = chooseSheet(sheets, input.sheetTitle, gid);
+		if (sheet === null) {
+			const titles = sheets.map(({ title }) => title);
+			return {
+				kind: "unresolved",
+				reason:
+					input.sheetTitle === null
+						? words.whichSheet(titles)
+						: words.noSuchSheet(input.sheetTitle, titles),
+			};
+		}
+		// One row more than the header is looked for in, for the formats below a header in the last of them.
+		const lastRow = Math.min(sheet.rowCount, HEADER_ROWS + 1);
+		const top = await read<{
+			sheets?: { data?: { rowData?: HeaderRowShape[] }[] }[];
+		}>({
+			ranges: `${quoteSheetTitle(sheet.title)}!1:${lastRow}`,
+			fields: HEADER_FIELDS,
+		});
+		const search = findHeader(top.sheets?.[0]?.data?.[0]?.rowData ?? [], [
+			...new Set(input.rows.flatMap((row) => Object.keys(row))),
+		]);
+		if (search.kind !== "found") {
+			return {
+				kind: "unresolved",
+				reason:
+					search.kind === "duplicate"
+						? words.duplicateColumn(sheet.title, search.column)
+						: search.columns.length === 0
+							? words.noHeader(sheet.title)
+							: words.noSuchColumns(
+									sheet.title,
+									search.missing,
+									search.columns,
+								),
+			};
+		}
+		const { header } = search;
+		const rows = input.rows.map((row) =>
+			layOutRow(header, row, origin?.threadUrl ?? null),
+		);
+		await this.#call(
+			"Sheets API",
+			`${fileUrl}:batchUpdate`,
+			token,
+			JSON.stringify({ requests: [appendRowsRequest(sheet.id, header, rows)] }),
+			{ action: "appendRows" },
+		);
+		return {
+			kind: "appended",
+			title: file.properties?.title ?? "",
+			url: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit#gid=${sheet.id}`,
+			sheetTitle: sheet.title,
+			rows: rows.map((row) =>
+				row.flatMap((value, index) =>
+					value === "" ? [] : [{ column: header.columns[index], value }],
+				),
+			),
+		};
+	}
+
+	/**
 	 * Names the requester for the line of `origin`: by `origin.requesterName`, else by the linked account's address,
 	 * which is read only then and handed on so that sharing does not read it again.
 	 *
@@ -571,7 +693,7 @@ export class GoogleDriveFileWriter
 	 * Calls a Google API with the requester's token: `GET` without `body`, else `options.method` (`POST` by default)
 	 * with `body` as `options.contentType` (JSON by default).
 	 *
-	 * @param options `action` picks the wording of a refusal (creating a file, or adding to a document).
+	 * @param options `action` picks the wording of a failure.
 	 * @throws {DocumentWriteError} When the call fails or is refused, with a reason for the thread.
 	 */
 	async #call<T>(
@@ -586,6 +708,7 @@ export class GoogleDriveFileWriter
 		} = {},
 	): Promise<T> {
 		const words = this.#words();
+		const action = options.action ?? "create";
 		let response: Response;
 		try {
 			response = await this.#fetch(
@@ -604,7 +727,9 @@ export class GoogleDriveFileWriter
 			);
 		} catch (error) {
 			console.error(`Google ${api} could not be called`, error);
-			throw new DocumentWriteError(words.unreachable);
+			throw new DocumentWriteError(
+				action === "appendRows" ? words.rowsUnconfirmed : words.unreachable,
+			);
 		}
 		if (!response.ok) {
 			const reason = await errorReason(response);
@@ -612,20 +737,18 @@ export class GoogleDriveFileWriter
 				`Google ${api} ${new URL(url).pathname} failed: ${response.status} ${reason ?? ""}`.trim(),
 			);
 			throw new DocumentWriteError(
-				messageFor(
-					api,
-					response.status,
-					reason,
-					words,
-					options.action ?? "create",
-				),
+				messageFor(api, response.status, reason, words, action),
 			);
 		}
 		try {
 			return (await response.json()) as T;
 		} catch {
 			console.error(`Google ${api} answered without JSON`);
-			throw new DocumentWriteError(words.noAnswer(api, response.status));
+			throw new DocumentWriteError(
+				action === "appendRows"
+					? words.rowsUnconfirmed
+					: words.noAnswer(api, response.status),
+			);
 		}
 	}
 }
@@ -681,18 +804,53 @@ function htmlDocument(blocks: MarkdownBlock[], title: string): string {
  * @throws {DocumentWriteError} If `url` is not a URL, links to a Sheets or Slides file, or is no such link.
  */
 function parseDocumentId(url: string, words: GoogleWriterWords): string {
+	return parseFileLink(url, "document", {
+		notUrl: words.notDocumentUrl(url),
+		otherKind: words.notDocument,
+		notLink: words.notDocumentLink,
+	}).id;
+}
+
+/** Returns the file's ID and the sheet the link was opened at (`gid`, in its fragment or query), if it says. */
+function parseSpreadsheetLink(
+	url: string,
+	words: GoogleWriterWords,
+): { id: string; gid: number | null } {
+	const { id, parsed } = parseFileLink(url, "spreadsheets", {
+		notUrl: words.notSpreadsheetUrl(url),
+		otherKind: words.notSpreadsheet,
+		notLink: words.notSpreadsheetLink,
+	});
+	const gid =
+		new URLSearchParams(parsed.hash.slice(1)).get("gid") ??
+		parsed.searchParams.get("gid");
+	return { id, gid: gid !== null && /^\d+$/.test(gid) ? Number(gid) : null };
+}
+
+/**
+ * Reads the link to a Google file of one kind, or to any file on Drive.
+ *
+ * @param kind The kind, as `docs.google.com` links name it.
+ * @param reasons What is thrown for text that is not a URL, a link to another kind of Google file, and any other link.
+ */
+function parseFileLink(
+	url: string,
+	kind: keyof typeof FILE_PATHS,
+	reasons: { notUrl: string; otherKind: string; notLink: string },
+): { id: string; parsed: URL } {
 	let parsed: URL;
 	try {
 		parsed = new URL(url.trim());
 	} catch {
-		throw new DocumentWriteError(words.notDocumentUrl(url));
+		throw new DocumentWriteError(reasons.notUrl);
 	}
 	let id: string | null | undefined;
 	if (parsed.protocol === "https:" && parsed.hostname === "docs.google.com") {
-		if (OTHER_FILE_PATH.test(parsed.pathname)) {
-			throw new DocumentWriteError(words.notDocument);
+		id = FILE_PATHS[kind].exec(parsed.pathname)?.[1];
+		const linked = DOCS_FILE_PATH.exec(parsed.pathname)?.[1];
+		if (linked !== undefined && linked !== kind) {
+			throw new DocumentWriteError(reasons.otherKind);
 		}
-		id = DOCUMENT_PATH.exec(parsed.pathname)?.[1];
 	} else if (
 		parsed.protocol === "https:" &&
 		parsed.hostname === "drive.google.com"
@@ -703,9 +861,9 @@ function parseDocumentId(url: string, words: GoogleWriterWords): string {
 				: DRIVE_FILE_PATH.exec(parsed.pathname)?.[1];
 	}
 	if (id === null || id === undefined || !FILE_ID.test(id)) {
-		throw new DocumentWriteError(words.notDocumentLink);
+		throw new DocumentWriteError(reasons.notLink);
 	}
-	return id;
+	return { id, parsed };
 }
 
 function blocksToHtml(blocks: MarkdownBlock[]): string {
@@ -867,6 +1025,9 @@ function messageFor(
 	if (reason === "storageQuotaExceeded") {
 		return words.storageQuota;
 	}
+	if (action === "readSheet" || action === "appendRows") {
+		return sheetMessageFor(api, status, reason, words, action);
+	}
 	const append = action === "append";
 	switch (classifyGoogleFailure(status, reason)) {
 		case "rateLimited":
@@ -891,5 +1052,39 @@ function messageFor(
 			return append
 				? words.appendNotAccepted(detail)
 				: words.notAccepted(detail);
+	}
+}
+
+function sheetMessageFor(
+	api: GoogleApi,
+	status: number,
+	reason: string | undefined,
+	words: GoogleWriterWords,
+	action: "readSheet" | "appendRows",
+): string {
+	const detail = `${status}${reason === undefined ? "" : `: ${reason}`}`;
+	switch (classifyGoogleFailure(status, reason)) {
+		case "rateLimited":
+			return words.rateLimited;
+		case "apiDisabled":
+			return words.sheetApiDisabled(api);
+		case "unauthorized":
+			return words.unauthorized;
+		case "insufficientScope":
+			return words.insufficientSheetsScope;
+		case "forbiddenOrMissing":
+			// A link made before `spreadsheets` was asked for can read the file, and its `drive.file` is refused the
+			// write as a file out of reach rather than as a missing scope.
+			return action === "appendRows"
+				? words.cannotEditSpreadsheet(detail)
+				: words.cannotOpenSpreadsheet(detail);
+		case "tooLarge":
+		case "other":
+			if (status >= 500) {
+				return action === "appendRows"
+					? words.rowsUnconfirmed
+					: words.sheetServerError(detail);
+			}
+			return words.rowsNotAccepted(detail);
 	}
 }

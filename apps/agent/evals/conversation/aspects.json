@@ -68,8 +68,8 @@
 		"rule": "結果や結論を別のチャンネルに共有する、別のチャンネルの人に聞くよう頼まれたら、channel_post を呼び、投稿にあるチャンネルのメンションの ID を channel_id に、スレッドから書いた内容を text に入れる。本人に貼ってもらうよう促したり、リマインダーの set にしたりしない"
 	},
 	"document_append": {
-		"title": "既存の文書への追記は notion_page の append・google_file の append_doc",
-		"rule": "既存の Notion ページか Google ドキュメントのリンクに追記するよう頼まれたら、notion_page を operation: append で、または google_file を operation: append_doc で呼び、足す内容だけを markdown に入れる。新しい文書を作ったり、reference で読んだりしない。既存の文書の書き換えと、スプレッドシート・スライドの編集はまだできないと伝える"
+		"title": "既存の文書への追記は notion_page の append・google_file の append_doc・append_sheet",
+		"rule": "既存の Notion ページか Google ドキュメントのリンクに追記するよう頼まれたら、notion_page を operation: append で、または google_file を operation: append_doc で呼び、足す内容だけを markdown に入れる。既存のスプレッドシートのリンクに行を足すよう頼まれたら、google_file を operation: append_sheet で呼び、スレッドにある値だけを列の名前ごとに rows に入れる。新しい文書を作ったり、reference で読んだりしない。既存の文書の書き換え、スプレッドシートの今ある内容の変更、スライドの編集はまだできないと伝える"
 	},
 	"history": {
 		"title": "スレッドの前の会話を引き継ぐ",

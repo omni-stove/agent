@@ -18,6 +18,7 @@ import type { AnswerDecision } from "../decisions/answer-decision-tool";
 import type {
 	GoogleDocAppender,
 	GoogleFileWriter,
+	GoogleSheetAppender,
 	NotionPageAppender,
 	NotionPageWriter,
 } from "../documents/types";
@@ -776,7 +777,7 @@ export interface ConversationDeps {
 	 */
 	documents: {
 		notion: NotionPageWriter & NotionPageAppender;
-		google: GoogleFileWriter & GoogleDocAppender;
+		google: GoogleFileWriter & GoogleDocAppender & GoogleSheetAppender;
 	};
 	/**
 	 * What `booking` reaches. Without it `booking` is not offered and the thread's bookings are not shown.

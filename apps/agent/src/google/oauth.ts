@@ -27,6 +27,7 @@ import {
 } from "./keys";
 import { GOOGLE_OAUTH_CALLBACK_PATH, GOOGLE_OAUTH_START_PATH } from "./link";
 import { googleWords } from "./messages";
+import { SPREADSHEETS_SCOPE } from "./sheets-append";
 import { TASKS_SCOPE } from "./tasks";
 import {
 	type ExchangedCode,
@@ -46,8 +47,8 @@ const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
  * The scopes asked for: the account's address, reading Drive files and spreadsheets, creating Docs, Sheets and
  * Slides files in the account's Drive (`drive.file`, which reaches only the files the agent created), adding to the
  * end of a Google Docs file the user names (`documents`, since a file the agent did not create is out of
- * `drive.file`'s reach), and, for a
- * booking, searching Gmail for the site's confirmation mail (`gmail.readonly`) and adding the booking to and
+ * `drive.file`'s reach), adding rows to a Google Sheets file the user names (`spreadsheets`, for the same reason), and,
+ * for a booking, searching Gmail for the site's confirmation mail (`gmail.readonly`) and adding the booking to and
  * removing it from the primary calendar (`calendar.events`), and, before a reminder is sent, reading when the
  * account is busy (`calendar.freebusy`) to hold it while they are away. Gmail is also read to find a mail to answer,
  * and a reply to it is saved as a draft, never sent (`gmail.compose`). `calendar.events` also reads the events for
@@ -64,6 +65,7 @@ export const GOOGLE_SCOPES = [
 	SHEETS_SCOPE,
 	DRIVE_FILE_SCOPE,
 	DOCUMENTS_SCOPE,
+	SPREADSHEETS_SCOPE,
 	GMAIL_READONLY_SCOPE,
 	GMAIL_COMPOSE_SCOPE,
 	CALENDAR_EVENTS_SCOPE,
@@ -74,7 +76,7 @@ export const GOOGLE_SCOPES = [
 
 // Google lets the user uncheck scopes on the consent screen; without these the link could read nothing.
 // The others are not among them so that a user who unchecks one keeps reading: creating a file then fails with a
-// reason that asks them to link again (as does adding to a document), and a booking skips its mail check and calendar event and says the same, as
+// reason that asks them to link again (as does adding to a document or a spreadsheet), and a booking skips its mail check and calendar event and says the same, as
 // do a Gmail draft, a calendar change and a to-do.
 const REQUIRED_SCOPES = [DRIVE_SCOPE, SHEETS_SCOPE];
 

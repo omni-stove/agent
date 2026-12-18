@@ -1,7 +1,7 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The reasons a Google file cannot be created or a Google Docs file appended to (`DocumentWriteError`'s message
+ * The reasons a Google file cannot be created or a Google Docs or Sheets file added to (`DocumentWriteError`'s message
  * from `GoogleDriveFileWriter`), which `google_file` relays to the thread. `api` is
  * the API's own name (`Drive API`, `Sheets API`, `Slides API`, `Docs API`).
  *
@@ -41,7 +41,7 @@ export const googleWriterWords = dictionary({
 		notDocumentLink:
 			"追記する Google ドキュメントのリンク（https://docs.google.com/document/d/...）を渡してください",
 		notDocument:
-			"追記できるのは Google ドキュメントだけです。スプレッドシートとスライドには追記できません",
+			"文章を追記できるのは Google ドキュメントだけです。スプレッドシートには行の追加を頼んでください。スライドには追記できません",
 		nothingToAppend: "追記する内容が空です",
 		noDocumentBody:
 			"Google の Docs API がドキュメントの本文を返しませんでした。しばらくしてからやり直してください",
@@ -55,6 +55,39 @@ export const googleWriterWords = dictionary({
 			`Google でエラーが起きたため、ドキュメントに追記できませんでした（${detail}）。しばらくしてからやり直してください`,
 		appendNotAccepted: (detail: string) =>
 			`Google がドキュメントへの追記を受け付けませんでした（${detail}）。リンクが Google ドキュメントのものか確かめてください`,
+		notSpreadsheetUrl: (url: string) =>
+			`${url} は URL として読めません。行を足す Google スプレッドシートのリンクを渡してください`,
+		notSpreadsheetLink:
+			"行を足す Google スプレッドシートのリンク（https://docs.google.com/spreadsheets/d/...）を渡してください",
+		notSpreadsheet: "行を足せるのは Google スプレッドシートだけです",
+		whichSheet: (titles: readonly string[]) =>
+			`どのシートに足すかを指定してください。このファイルのシート: ${titles.join("、")}`,
+		noSuchSheet: (title: string, titles: readonly string[]) =>
+			`シート「${title}」がありません。このファイルのシート: ${titles.join("、")}`,
+		noHeader: (sheet: string) =>
+			`シート「${sheet}」の上の方に見出しの行が見つからないため、どの列に入れるか決められません`,
+		noSuchColumns: (
+			sheet: string,
+			missing: readonly string[],
+			columns: readonly string[],
+		) =>
+			`シート「${sheet}」の見出しと合わない列があります${missing.length === 0 ? "" : `: ${missing.join("、")}`}。実際の見出し: ${columns.join("、")}`,
+		duplicateColumn: (sheet: string, column: string) =>
+			`シート「${sheet}」に見出し「${column}」の列が複数あり、どちらに入れるか決められません`,
+		insufficientSheetsScope:
+			"Google スプレッドシートに行を足す権限がありません。もう一度「Google と連携して」と頼み、スプレッドシートの編集も許可してください",
+		sheetApiDisabled: (api: string) =>
+			`Google Cloud のプロジェクトで ${api} が有効になっていないため、スプレッドシートに行を足せません。管理者に ${api} を有効にしてもらってください`,
+		cannotOpenSpreadsheet: (detail: string) =>
+			`その Google スプレッドシートが見つからないか、あなたのアカウントに開く権限がありません（${detail}）`,
+		cannotEditSpreadsheet: (detail: string) =>
+			`その Google スプレッドシートに行を足せませんでした（${detail}）。あなたのアカウントで編集できるファイルなら、もう一度「Google と連携して」と頼み、スプレッドシートの編集も許可してください`,
+		sheetServerError: (detail: string) =>
+			`Google でエラーが起きたため、スプレッドシートに行を足せませんでした（${detail}）。しばらくしてからやり直してください`,
+		rowsNotAccepted: (detail: string) =>
+			`Google がスプレッドシートへの行の追加を受け付けませんでした（${detail}）。Excel 形式のままのファイルや、保護されたシートには足せません`,
+		rowsUnconfirmed:
+			"Google から結果が返らず、行を足せたかどうか分かりません。二重に足さないよう、やり直す前にスプレッドシートを確かめてください",
 	},
 	en: {
 		notLinked:
@@ -87,7 +120,7 @@ export const googleWriterWords = dictionary({
 		notDocumentLink:
 			"Pass the link to the Google Docs file to add to (https://docs.google.com/document/d/...)",
 		notDocument:
-			"Only Google Docs files can be added to; Sheets and Slides files can't",
+			"Text can only be added to Google Docs files. For a Sheets file, ask to add rows; Slides files can't be added to",
 		nothingToAppend: "There is nothing to add",
 		noDocumentBody:
 			"Google's Docs API didn't return the document's body. Try again in a while",
@@ -101,6 +134,39 @@ export const googleWriterWords = dictionary({
 			`An error occurred at Google, so nothing could be added to the document (${detail}). Try again in a while`,
 		appendNotAccepted: (detail: string) =>
 			`Google didn't accept adding to the document (${detail}). Check that the link is to a Google Docs file`,
+		notSpreadsheetUrl: (url: string) =>
+			`${url} is not a valid URL. Pass the link to the Google Sheets file to add rows to`,
+		notSpreadsheetLink:
+			"Pass the link to the Google Sheets file to add rows to (https://docs.google.com/spreadsheets/d/...)",
+		notSpreadsheet: "Rows can only be added to Google Sheets files",
+		whichSheet: (titles: readonly string[]) =>
+			`Say which sheet to add to. The sheets in this file: ${titles.join(", ")}`,
+		noSuchSheet: (title: string, titles: readonly string[]) =>
+			`There is no sheet "${title}". The sheets in this file: ${titles.join(", ")}`,
+		noHeader: (sheet: string) =>
+			`No header row was found near the top of the sheet "${sheet}", so there is no telling which columns to fill`,
+		noSuchColumns: (
+			sheet: string,
+			missing: readonly string[],
+			columns: readonly string[],
+		) =>
+			`Some columns don't match the header of the sheet "${sheet}"${missing.length === 0 ? "" : `: ${missing.join(", ")}`}. The actual header: ${columns.join(", ")}`,
+		duplicateColumn: (sheet: string, column: string) =>
+			`The sheet "${sheet}" has more than one column "${column}", so there is no telling which to fill`,
+		insufficientSheetsScope:
+			'There is no permission to add rows to Google Sheets files. Ask to "connect Google" again and allow editing spreadsheets too',
+		sheetApiDisabled: (api: string) =>
+			`The ${api} isn't enabled in the Google Cloud project, so no rows can be added to the spreadsheet. Ask an administrator to enable the ${api}`,
+		cannotOpenSpreadsheet: (detail: string) =>
+			`The Google Sheets file wasn't found, or your account can't open it (${detail})`,
+		cannotEditSpreadsheet: (detail: string) =>
+			`No rows could be added to the Google Sheets file (${detail}). If your account can edit it, ask to "connect Google" again and allow editing spreadsheets too`,
+		sheetServerError: (detail: string) =>
+			`An error occurred at Google, so no rows could be added to the spreadsheet (${detail}). Try again in a while`,
+		rowsNotAccepted: (detail: string) =>
+			`Google didn't accept adding rows to the spreadsheet (${detail}). Rows can't be added to a file still in Excel format or to a protected sheet`,
+		rowsUnconfirmed:
+			"Google didn't return a result, so it isn't known whether the rows were added. Check the spreadsheet before trying again, so they aren't added twice",
 	},
 });
 

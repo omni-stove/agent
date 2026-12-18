@@ -77,6 +77,65 @@ export const googleDocWords = dictionary({
 	},
 });
 
+/** The rows `google_file`'s `append_sheet` added, as its reply tells them. */
+interface AppendedRows {
+	title: string;
+	url: string;
+	sheetTitle: string;
+	rows: readonly (readonly { column: string; value: string }[])[];
+}
+
+/** How many of the added rows the reply shows. */
+const SHOWN_ROWS = 5;
+
+function rowLines({ rows }: AppendedRows): string[] {
+	return rows
+		.slice(0, SHOWN_ROWS)
+		.map(
+			(row) =>
+				`- ${row.map(({ column, value }) => `${column}: ${value.replace(/\s+/g, " ")}`).join(" / ")}`,
+		);
+}
+
+/**
+ * The words of `google_file`'s `append_sheet`: the reasons it refuses the input (`ToolError`) and the `reply` it
+ * posts, which shows the first {@link SHOWN_ROWS} rows added for the user to check.
+ *
+ * @example
+ *   googleSheetWords(locale).appended(outcome);
+ */
+export const googleSheetWords = dictionary({
+	ja: {
+		emptySpreadsheet: "行を足す Google スプレッドシートのリンクが空です",
+		noRows: "足す行がありません",
+		emptyRow: (number: number) => `${number} 行目に入れる値がありません`,
+		appended: (added: AppendedRows) =>
+			[
+				`Google スプレッドシートに ${added.rows.length} 行足しました: ${added.title}（シート「${added.sheetTitle}」）`,
+				...rowLines(added),
+				...(added.rows.length > SHOWN_ROWS
+					? [`ほか ${added.rows.length - SHOWN_ROWS} 行`]
+					: []),
+				added.url,
+			].join("\n"),
+	},
+	en: {
+		emptySpreadsheet:
+			"The link to the Google Sheets file to add rows to is empty",
+		noRows: "There are no rows to add",
+		emptyRow: (number: number) => `Row ${number} has no values`,
+		appended: (added: AppendedRows) =>
+			[
+				`Added ${added.rows.length} ${added.rows.length === 1 ? "row" : "rows"} to the Google Sheets file: ${added.title} (sheet "${added.sheetTitle}")`,
+				...rowLines(added),
+				...(added.rows.length > SHOWN_ROWS
+					? [`and ${added.rows.length - SHOWN_ROWS} more`]
+					: []),
+				added.url,
+			].join("\n"),
+	},
+});
+
 /**
  * The words of `google_file`'s `create_doc`, `create_sheet` and `create_slides`: the reasons they refuse the input
  * (`ToolError`) and the `reply` they post.
