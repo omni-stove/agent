@@ -113,9 +113,7 @@ const MAX_TEXT = 250;
 const MAX_RECEIPT_BYTES = 20 * 1024 * 1024;
 const MAX_CANDIDATES = 20;
 
-const OPERATIONS_WITHOUT_ORIGIN: readonly FreeeOperation[] = [
-	"create_expense",
-];
+const OPERATIONS_WITHOUT_ORIGIN: readonly FreeeOperation[] = ["create_expense"];
 
 const OPERATIONS: readonly FreeeOperation[] = ["connect", "create_expense"];
 
@@ -195,8 +193,7 @@ export function freeeTool(
 				},
 				partner_name: {
 					type: "string",
-					description:
-						"For create_expense: the shop that issued the receipt.",
+					description: "For create_expense: the shop that issued the receipt.",
 				},
 			},
 			required: ["operation"],
