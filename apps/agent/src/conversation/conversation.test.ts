@@ -140,9 +140,7 @@ const ACCOUNT_TOOLS = [
  */
 const DOCUMENT_TOOLS = [
 	"notion_page",
-	"google_doc",
-	"create_google_sheet",
-	"create_google_slides",
+	"google_file",
 	"freee",
 	"search_hotels",
 	"search_restaurants",
@@ -2386,9 +2384,7 @@ describe("Conversation: 未登録の人", () => {
 			"access",
 			"connect_google",
 			"notion_page",
-			"google_doc",
-			"create_google_sheet",
-			"create_google_slides",
+			"google_file",
 			"freee",
 			"search_hotels",
 			"search_restaurants",
@@ -3776,7 +3772,7 @@ describe("Conversation: Notion と Google の作成", () => {
 		]);
 	});
 
-	it("notion_page と google_doc の append は、リンクの文書に追記する内容と元スレッドを writer に渡す", async () => {
+	it("notion_page の append と google_file の append_doc は、リンクの文書に追記する内容と元スレッドを writer に渡す", async () => {
 		const { api, conversation, turn, created } = setup();
 		const pageUrl =
 			"https://www.notion.so/acme/Retro-0123456789abcdef0123456789abcdef";
@@ -3792,9 +3788,9 @@ describe("Conversation: Notion と Google の作成", () => {
 					},
 				},
 				{
-					name: "google_doc",
+					name: "google_file",
 					input: {
-						operation: "append",
+						operation: "append_doc",
 						document_url: documentUrl,
 						markdown: "- 夜間は送らない",
 					},
@@ -3837,7 +3833,7 @@ describe("Conversation: Notion と Google の作成", () => {
 		]);
 	});
 
-	it("create_google_sheet・google_doc の create・create_google_slides はそれぞれの形で writer に渡す", async () => {
+	it("google_file の create_sheet・create_doc・create_slides はそれぞれの形で writer に渡す", async () => {
 		const { api, conversation, turn, created } = setup();
 		api.respond(
 			{
@@ -3845,8 +3841,9 @@ describe("Conversation: Notion と Google の作成", () => {
 					{
 						type: "tool_use",
 						id: "toolu_sheet",
-						name: "create_google_sheet",
+						name: "google_file",
 						input: {
+							operation: "create_sheet",
 							title: "担当表",
 							sheets: [
 								{
@@ -3862,9 +3859,9 @@ describe("Conversation: Notion と Google の作成", () => {
 					{
 						type: "tool_use",
 						id: "toolu_doc",
-						name: "google_doc",
+						name: "google_file",
 						input: {
-							operation: "create",
+							operation: "create_doc",
 							title: "議事録",
 							markdown: "# 決まったこと\n\n画面は alice",
 						},
@@ -3872,8 +3869,9 @@ describe("Conversation: Notion と Google の作成", () => {
 					{
 						type: "tool_use",
 						id: "toolu_slides",
-						name: "create_google_slides",
+						name: "google_file",
 						input: {
+							operation: "create_slides",
 							title: "報告",
 							slides: [{ title: "担当", body: "画面は alice" }],
 						},
@@ -3937,8 +3935,8 @@ describe("Conversation: Notion と Google の作成", () => {
 		const reason =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
 		api.respond(
-			toolUse("google_doc", {
-				operation: "create",
+			toolUse("google_file", {
+				operation: "create_doc",
 				title: "議事録",
 				markdown: "x",
 			}),
@@ -3968,7 +3966,8 @@ describe("Conversation: Notion と Google の作成", () => {
 		const { api, conversation, turn } = setup();
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		api.respond(
-			toolUse("create_google_sheet", {
+			toolUse("google_file", {
+				operation: "create_sheet",
 				title: "担当表",
 				sheets: [{ title: "担当", rows: [["alice"]] }],
 			}),
@@ -4096,8 +4095,8 @@ describe("Conversation: モデル", () => {
 	it("tool を実行した後にモデルが拒否したら、実行済みの結果を添えて返す", async () => {
 		const { api, conversation, turn, created } = setup();
 		api.respond(
-			toolUse("google_doc", {
-				operation: "create",
+			toolUse("google_file", {
+				operation: "create_doc",
 				title: "議事録",
 				markdown: "x",
 			}),
@@ -4109,7 +4108,7 @@ describe("Conversation: モデル", () => {
 
 		expect(created).toHaveLength(1);
 		expect(reply.text).toContain(NEW_GOOGLE_DOC_URL);
-		expect(reply.text).toContain("google_doc は実行済みです");
+		expect(reply.text).toContain("google_file は実行済みです");
 	});
 
 	/** A response cut off at the output limit in the middle of a call of `name`. */
@@ -4126,9 +4125,9 @@ describe("Conversation: モデル", () => {
 		const { api, conversation, turn, created } = setup();
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		api.respond(
-			cutOffCall("google_doc"),
-			toolUse("google_doc", {
-				operation: "create",
+			cutOffCall("google_file"),
+			toolUse("google_file", {
+				operation: "create_doc",
 				title: "議事録",
 				markdown: "長い本文",
 			}),
@@ -4157,8 +4156,8 @@ describe("Conversation: モデル", () => {
 				title: "目次",
 				markdown: "x",
 			}),
-			cutOffCall("google_doc"),
-			cutOffCall("google_doc"),
+			cutOffCall("google_file"),
+			cutOffCall("google_file"),
 		);
 		const reply = await conversation().reply(
 			turn(["目次を Notion に、議事録を Google ドキュメントにして"]),

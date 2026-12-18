@@ -17,12 +17,7 @@ import type { ConversationToolName } from "./conversation";
  * @feature set_disabled_tools
  */
 export const TOOL_GROUPS = {
-	documents: [
-		"notion_page",
-		"google_doc",
-		"create_google_sheet",
-		"create_google_slides",
-	],
+	documents: ["notion_page", "google_file"],
 	expenses: ["freee"],
 	bookings: ["booking"],
 	hotels: ["search_hotels"],

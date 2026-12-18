@@ -117,16 +117,12 @@ import { channelNoteTool } from "./tools/channel-note";
 import { chatThreadTool } from "./tools/chat-thread";
 import { connectGoogleTool } from "./tools/connect-google";
 import { createChannelTool } from "./tools/create-channel";
-import {
-	createGoogleSheetTool,
-	createGoogleSlidesTool,
-} from "./tools/create-google-file";
 import { type FreeeExpenseDeps, freeeTool } from "./tools/freee";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
-import { googleDocTool } from "./tools/google-doc";
+import { googleFileTool } from "./tools/google-file";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import {
@@ -206,9 +202,7 @@ export type ConversationToolName =
 	| "connect_google"
 	| "freee"
 	| "notion_page"
-	| "google_doc"
-	| "create_google_sheet"
-	| "create_google_slides"
+	| "google_file"
 	| "booking"
 	| "search_hotels"
 	| "search_restaurants"
@@ -776,8 +770,8 @@ export interface ConversationDeps {
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
 	 * Creates documents from what the posts say, and adds to existing ones: Notion pages with the integration's token
-	 * (`notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive (`google_doc`,
-	 * `create_google_sheet` and `create_google_slides`).
+	 * (`notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive
+	 * (`google_file`).
 	 */
 	documents: {
 		notion: NotionPageWriter & NotionPageAppender;
@@ -879,8 +873,7 @@ export interface ConversationDeps {
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `freee`'s `connect` a turn that
  * knows the Worker's origin, though not a GitHub link; `freee` is offered without `connect` otherwise.
- * The document tools (`notion_page`, `google_doc` and
- * `create_google_*`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
+ * The document tools (`notion_page` and `google_file`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `chat_thread` with `read_this` on a platform
@@ -1206,10 +1199,7 @@ export class Conversation {
 			offer(connectGoogleTool({ origin: turn.origin }));
 		}
 		offer(notionPageTool({ writer: deps.documents.notion }));
-		const google = { writer: deps.documents.google };
-		offer(googleDocTool(google));
-		offer(createGoogleSheetTool(google));
-		offer(createGoogleSlidesTool(google));
+		offer(googleFileTool({ writer: deps.documents.google }));
 		if (bookingDeps !== undefined) {
 			offer(bookingTool({ ...bookingDeps, now: deps.now }));
 		}

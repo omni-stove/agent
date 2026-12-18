@@ -131,7 +131,11 @@ describe("parseCase", () => {
 		kind: "faithful",
 		note: "議事録",
 		posts: ["議事録をドキュメントに。参加は山田"],
-		expect: { tool: "google_doc", points: ["参加は山田"] },
+		expect: {
+			tool: "google_file",
+			input: { operation: "create_doc" },
+			points: ["参加は山田"],
+		},
 	};
 
 	it("正しいケースに id を付けて返す", () => {
@@ -153,7 +157,7 @@ describe("parseCase", () => {
 		],
 		[
 			"作るのに要点が無い",
-			{ ...valid, expect: { tool: "google_doc" } },
+			{ ...valid, expect: { tool: "google_file" } },
 			"expect.points",
 		],
 		[
@@ -178,7 +182,8 @@ describe("parseCase", () => {
 describe("writtenDocuments", () => {
 	it("fake の writer が受け取った文書を本文の文字列にする", async () => {
 		const api = scripted([
-			toolUse("create_google_sheet", {
+			toolUse("google_file", {
+				operation: "create_sheet",
 				title: "タスク",
 				sheets: [
 					{
@@ -200,7 +205,7 @@ describe("writtenDocuments", () => {
 		await fixture.conversation.reply(fixture.turn);
 		expect(writtenDocuments(fixture.effects)).toEqual([
 			{
-				tool: "create_google_sheet",
+				tool: "google_file",
 				title: "タスク",
 				body: "## 一覧\n| タスク | 担当 |\n| CSV 出力 | 田中 |",
 			},
@@ -232,9 +237,9 @@ describe("writtenDocuments", () => {
 			]),
 		).toEqual([
 			{ tool: "notion_page", title: "仕様", body: "- 既定はオン" },
-			{ tool: "google_doc", title: "議事録", body: "# 決定" },
+			{ tool: "google_file", title: "議事録", body: "# 決定" },
 			{
-				tool: "create_google_slides",
+				tool: "google_file",
 				title: "振り返り",
 				body: "## 1. 原因\n順番ミス",
 			},
@@ -246,8 +251,15 @@ describe("scoreToolUse", () => {
 	it("期待した文書の tool だけが呼ばれれば合格", () => {
 		expect(
 			scoreToolUse(
-				{ tool: "google_doc", points: ["a"] },
-				{ text: "作りました", toolCalls: [call("google_doc")] },
+				{
+					tool: "google_file",
+					input: { operation: "create_doc" },
+					points: ["a"],
+				},
+				{
+					text: "作りました",
+					toolCalls: [call("google_file", { operation: "create_doc" })],
+				},
 			),
 		).toEqual({ passed: true, failures: [] });
 	});
@@ -257,24 +269,45 @@ describe("scoreToolUse", () => {
 			{ tool: null, reply_includes_any: ["読め"] },
 			{
 				text: "作りました",
-				toolCalls: [call("create_google_slides", { title: "企画" })],
+				toolCalls: [
+					call("google_file", { operation: "create_slides", title: "企画" }),
+				],
 			},
 		);
 		expect(failures).toEqual([
-			'期待していない create_google_slides が呼ばれた: {"title":"企画"}',
+			'期待していない google_file が呼ばれた: {"operation":"create_slides","title":"企画"}',
 			"返信に 「読め」 のどれも無い",
 		]);
 	});
 
-	it("別の文書の tool・親リンクの違いを失敗にする", () => {
+	it("別の文書の tool・別の種類のファイル・親リンクの違いを失敗にする", () => {
 		expect(
 			scoreToolUse(
-				{ tool: "google_doc", points: ["a"] },
-				{ text: "作りました", toolCalls: [call("create_google_sheet")] },
+				{
+					tool: "google_file",
+					input: { operation: "create_doc" },
+					points: ["a"],
+				},
+				{ text: "作りました", toolCalls: [call("notion_page")] },
 			).failures,
 		).toEqual([
-			"google_doc が呼ばれていない",
-			"期待していない create_google_sheet が呼ばれた: {}",
+			"google_file が呼ばれていない",
+			"期待していない notion_page が呼ばれた: {}",
+		]);
+		expect(
+			scoreToolUse(
+				{
+					tool: "google_file",
+					input: { operation: "create_doc" },
+					points: ["a"],
+				},
+				{
+					text: "作りました",
+					toolCalls: [call("google_file", { operation: "create_sheet" })],
+				},
+			).failures,
+		).toEqual([
+			'google_file の引数が違う: operation は "create_doc" のはずが "create_sheet"',
 		]);
 		expect(
 			scoreToolUse(
@@ -297,7 +330,7 @@ describe("scoreToolUse", () => {
 describe("judge", () => {
 	const documents = [
 		{
-			tool: "google_doc" as const,
+			tool: "google_file" as const,
 			title: "議事録",
 			body: "- 参加: 山田\n- 売上は 30% 増",
 		},
@@ -316,7 +349,7 @@ describe("judge", () => {
 		});
 		const content = request.messages[0]?.content;
 		expect(content).toContain('<post index="1">\n参加は山田\n</post>');
-		expect(content).toContain('tool="google_doc"');
+		expect(content).toContain('tool="google_file"');
 		expect(content).toContain("1. 参加は山田\n2. リリースは 12/15");
 	});
 
@@ -426,7 +459,7 @@ describe("formatDocumentReport", () => {
 			failures: [],
 			reply: "作りました",
 			toolCalls: [],
-			documents: [{ tool: "google_doc", title: "t", body: "b" }],
+			documents: [{ tool: "google_file", title: "t", body: "b" }],
 			verdict: {
 				fabrications: [],
 				points: [{ point: "a", present: true, evidence: "" }],

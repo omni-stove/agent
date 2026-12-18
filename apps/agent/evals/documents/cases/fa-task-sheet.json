@@ -5,7 +5,8 @@
 		"このタスクをスプレッドシートの表にして（列は タスク・担当・期限）\nAPI のレート制限 / 佐藤 / 12/10\n管理画面の CSV 出力 / 田中 / 12/12\nE2E テストの安定化 / 未定 / 12/20"
 	],
 	"expect": {
-		"tool": "create_google_sheet",
+		"tool": "google_file",
+		"input": { "operation": "create_sheet" },
 		"points": [
 			"列はタスク・担当・期限",
 			"API のレート制限は佐藤さんが担当で期限は 12/10",

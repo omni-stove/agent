@@ -27,8 +27,9 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "create_google_sheet",
+				"name": "google_file",
 				"input": {
+					"operation": "create_sheet",
 					"title": {
 						"$present": true
 					}

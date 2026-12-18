@@ -77,7 +77,7 @@ export const helpWords = dictionary<HelpWords>({
 				"リリースのたびに届くデモ動画の下書きのカードに答える。「公開する」でリリースノートに埋め込める URL に置き、「作り直す」なら直したいところをカードのスレッドに返信する。会話でも作成・一覧・公開・作り直し・破棄ができる（「デモ動画の一覧」「v1.4 のデモを作って」「2 つ目のシーンを外して作り直して」）",
 			notion_page:
 				"スレッドの内容から Notion のページを作る・既存のページの末尾に追記する。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この結論を（Notion のページのリンク）に追記して」）",
-			google_doc:
+			google_file:
 				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この内容を（Google ドキュメントのリンク）に追記して」）",
 			web_page:
 				"スレッドの内容から 1 枚の Web ページを作り、社内の人がリンクで開ける URL に置く。書き直し・一覧・取り下げも（「この比較を表のページにして」「さっきのページに料金の列を足して」「このページを取り下げて」）",
@@ -214,7 +214,7 @@ export const helpWords = dictionary<HelpWords>({
 				'Answer the draft demo videos posted at each release: "Publish" puts one at a URL release notes can embed, and after "Remake", reply with what to change in the card\'s thread. Making, listing, publishing, remaking and discarding them in words works too ("List the demo videos", "Make the demo of v1.4", "Remake it without the second scene")',
 			notion_page:
 				'Create a Notion page from the thread, or add to the end of an existing page, with a line saying the agent created or added it and a link to the thread ("Add this conclusion to (a Notion page link)")',
-			google_doc:
+			google_file:
 				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread ("Add this to (a Google Docs link)")',
 			web_page:
 				'Make a single web page from the thread at a link anyone in the company can open; rewrite, list and withdraw such pages too ("Make this comparison a page with a table", "Add a price column to that page", "Take this page down")',
