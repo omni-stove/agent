@@ -78,7 +78,7 @@ export const HELP_ENTRIES = {
 	notion_page: { section: "documents" },
 	google_file: { section: "documents" },
 	web_page: { section: "documents" },
-	create_freee_expense: { section: "errands" },
+	freee: { section: "errands" },
 	booking: { section: "errands" },
 	search_restaurants: { section: "errands" },
 	search_hotels: { section: "errands" },
@@ -92,7 +92,6 @@ export const HELP_ENTRIES = {
 	set_disabled_tools: { section: "settings" },
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },
-	connect_freee: { section: "settings" },
 	channel_note: { section: "settings" },
 	create_channel: { section: "settings" },
 	api_token: { section: "settings" },
@@ -131,7 +130,7 @@ export type HelpAbility =
 	| "appoint_admins"
 	| "set_access_rules";
 
-/** A service some tools act on as the user, with the account they linked (`connect_google`, `connect_freee`). */
+/** A service some tools act on as the user, with the account they linked (`connect_google`, `freee`'s `connect`). */
 export type LinkedService = "google" | "freee";
 
 /**
@@ -148,7 +147,7 @@ const LINKED_LINES: Partial<Record<HelpLineTool, LinkedService>> = {
 	google_file: "google",
 	calendar: "google",
 	task: "google",
-	create_freee_expense: "freee",
+	freee: "freee",
 };
 
 /** What decides which parts of the help apply to the turn. */

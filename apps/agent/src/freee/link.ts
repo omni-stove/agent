@@ -27,7 +27,7 @@ export const FREEE_OAUTH_CALLBACK_PATH = "/oauth/freee/callback";
  * @param now Unix epoch milliseconds; defaults to `Date.now()`.
  * @returns The link, or `null` if the freee secrets are not all set.
  * @throws If `FREEE_TOKEN_KEY` is not 32 bytes in base64.
- * @feature connect_freee
+ * @feature freee
  */
 export async function freeeConnectUrl(
 	env: Env,

@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { ThreadFileError } from "../chat/files";
+import { type ThreadFileDownloader, ThreadFileError } from "../chat/files";
 import type { ThreadFile } from "../types";
 import { attachmentSnapshot, readAttachments } from "./attachments";
 import { ToolError } from "./errors";
 import { postedRejection } from "./posted-error.test-helper";
-import type { ThreadFileDownloader } from "./tools/create-freee-expense";
 
 const MB = 1024 * 1024;
 

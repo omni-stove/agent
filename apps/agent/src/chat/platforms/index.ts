@@ -1,7 +1,6 @@
-import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
 import type { LocaleSource } from "../../i18n/locale";
 import type { Env, Platform } from "../../types";
-import { ThreadFileError } from "../files";
+import { type ThreadFileDownloader, ThreadFileError } from "../files";
 import { threadFileWords } from "../files-messages";
 import { discordPlatform } from "./discord";
 import { slackPlatform } from "./slack";

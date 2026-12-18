@@ -203,8 +203,8 @@ describe("show_help", () => {
 		expect(without(images.slice(1))).toContain(imageLine);
 		expect(without(images.slice(0, 1))).toContain(imageLine);
 		expect(without(["google_file"])).not.toContain("Google のドキュメント");
-		const unlinked = without(["connect_google", "connect_freee"]);
-		expect(unlinked).not.toContain("アカウントとの連携");
+		const unlinked = without(["connect_google"]);
+		expect(unlinked).not.toContain("Google のアカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
@@ -453,7 +453,7 @@ describe("show_help", () => {
 			),
 		);
 		expect(marked(none, freee)).toEqual([
-			`- ${words.withNotes(words.lines.create_freee_expense, [freee])}`,
+			`- ${words.withNotes(words.lines.freee, [freee])}`,
 		]);
 
 		const linked = await listFor({

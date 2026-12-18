@@ -12,7 +12,7 @@ describe("isToolGroup", () => {
 describe("toolsOf", () => {
 	it("グループの tool をまとめて返す", () => {
 		expect(toolsOf(new Set(["expenses", "restaurants"]))).toEqual(
-			new Set(["create_freee_expense", "connect_freee", "search_restaurants"]),
+			new Set(["freee", "search_restaurants"]),
 		);
 	});
 

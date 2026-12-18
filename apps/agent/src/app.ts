@@ -260,7 +260,7 @@ export function mailReplySettledListener(
  * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
  *   linking their Google account from the link `connect_google` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
- *   their freee account from the link `connect_freee` showed them alone.
+ *   their freee account from the link `freee`'s `connect` showed them alone.
  * - `GET` and `POST /oauth/microsoft/start` and `GET /oauth/microsoft/callback` ({@link microsoftMailOAuth}): a user's
  *   browser linking their Outlook mailbox from the link `mail`'s `connect` showed them alone.
  * - `GET` and `POST /imap/connect` ({@link imapForm}): the form with which a user registers an IMAP mailbox from the

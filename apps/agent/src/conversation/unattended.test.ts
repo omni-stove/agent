@@ -214,7 +214,7 @@ describe("unattendedTools", () => {
 				"reminder",
 				"notion_page",
 				"generate_image",
-				"create_freee_expense",
+				"freee",
 			]) {
 				expect(offered).not.toContain(name);
 			}

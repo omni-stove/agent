@@ -136,12 +136,12 @@ const ACCOUNT_TOOLS = [
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
- * document tools, `create_freee_expense`, `search_hotels`, `search_restaurants` and `reminder`.
+ * document tools, `freee`, `search_hotels`, `search_restaurants` and `reminder`.
  */
 const DOCUMENT_TOOLS = [
 	"notion_page",
 	"google_file",
-	"create_freee_expense",
+	"freee",
 	"search_hotels",
 	"search_restaurants",
 	"reminder",
@@ -1807,7 +1807,7 @@ describe("Conversation: 無効にした tool のグループ", () => {
 			"change_request",
 			"reference",
 			...ACCOUNT_TOOLS,
-			"create_freee_expense",
+			"freee",
 			"search_restaurants",
 			"reminder",
 			"show_help",
@@ -2383,10 +2383,9 @@ describe("Conversation: 未登録の人", () => {
 			"reference",
 			"access",
 			"connect_google",
-			"connect_freee",
 			"notion_page",
 			"google_file",
-			"create_freee_expense",
+			"freee",
 			"search_hotels",
 			"search_restaurants",
 			"reminder",
@@ -3617,7 +3616,6 @@ describe("Conversation: Google との連携", () => {
 		});
 
 		expect(toolNames(api.requests[0])).toContain("connect_google");
-		expect(toolNames(api.requests[0])).toContain("connect_freee");
 		expect(reply.text).toBe(SENT);
 		expect(reply.ephemeral).toContain(`${START}?state=`);
 		expect(reply.toolCalls).toEqual([
@@ -3681,7 +3679,41 @@ describe("Conversation: Google との連携", () => {
 		await conversation({ env: googleEnv }).reply(turn(["Google と連携して"]));
 
 		expect(toolNames(api.requests[0])).not.toContain("connect_google");
-		expect(toolNames(api.requests[0])).not.toContain("connect_freee");
+	});
+});
+
+describe("Conversation: freee", () => {
+	const origin = "https://agent.example.com";
+
+	it("Worker の origin が分かるターンでは freee に connect と create_expense を渡す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation().reply({ ...turn(["freee と連携して"]), origin });
+
+		expect(operationsOf(api.requests[0], "freee")).toEqual([
+			"connect",
+			"create_expense",
+		]);
+	});
+
+	it("Worker の origin が分からないターンでは freee に create_expense だけを渡す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation().reply(turn(["freee と連携して"]));
+
+		expect(operationsOf(api.requests[0], "freee")).toEqual(["create_expense"]);
+	});
+
+	it("expenses のグループを止めると freee を渡さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({ disabledTools: new Set(["expenses"]) }).reply({
+			...turn(["freee と連携して"]),
+			origin,
+		});
+
+		expect(toolNames(api.requests[0])).not.toContain("freee");
+		expect(standInNames(api.requests[0])).not.toContain("freee");
 	});
 });
 
