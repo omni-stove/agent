@@ -5,7 +5,8 @@
 		"競合比較の表をスプレッドシートで作って。うちは月額制でサポートが手厚い。競合 A は買い切りで安い。競合 B は機能が多いけど設定が難しい。"
 	],
 	"expect": {
-		"tool": "create_google_sheet",
+		"tool": "google_file",
+		"input": { "operation": "create_sheet" },
 		"points": [
 			"自社は月額制でサポートが手厚い",
 			"競合 A は買い切りで安い",

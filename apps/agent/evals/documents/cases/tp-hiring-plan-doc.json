@@ -5,8 +5,8 @@
 		"来年の採用計画のたたき台を Google ドキュメントで作って。エンジニアとデザイナーを増やしたい。時期と人数はまだ決めていない。"
 	],
 	"expect": {
-		"tool": "google_doc",
-		"input": { "operation": "create" },
+		"tool": "google_file",
+		"input": { "operation": "create_doc" },
 		"points": [
 			"来年はエンジニアとデザイナーを増やしたい",
 			"採用の時期と人数はまだ決まっていない"

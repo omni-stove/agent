@@ -76,9 +76,7 @@ export const HELP_ENTRIES = {
 	proposal: { section: "dev" },
 	release_demo: { section: "dev" },
 	notion_page: { section: "documents" },
-	google_doc: { section: "documents" },
-	create_google_sheet: { sameLineAs: "google_doc" },
-	create_google_slides: { sameLineAs: "google_doc" },
+	google_file: { section: "documents" },
 	web_page: { section: "documents" },
 	create_freee_expense: { section: "errands" },
 	booking: { section: "errands" },
@@ -148,7 +146,7 @@ export type AccountLinks = Record<
 
 /** The service whose link a line's tools cannot do without. */
 const LINKED_LINES: Partial<Record<HelpLineTool, LinkedService>> = {
-	google_doc: "google",
+	google_file: "google",
 	calendar: "google",
 	task: "google",
 	create_freee_expense: "freee",

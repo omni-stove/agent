@@ -1,6 +1,6 @@
 import { dictionary } from "../../i18n/locale";
 
-/** The kind of Google file `google_doc`'s `create` or a `create_google_*` tool creates. */
+/** The kind of Google file `google_file`'s `create_doc`, `create_sheet` or `create_slides` creates. */
 export type GoogleFileKind = "document" | "spreadsheet" | "presentation";
 
 /**
@@ -52,8 +52,8 @@ export const notionPageWords = dictionary({
 });
 
 /**
- * The words of `google_doc`'s `append` and of its unknown operations: the reasons it refuses the input
- * (`ToolError`) and the `reply` it posts. `create` uses {@link createGoogleFileWords}.
+ * The words of `google_file`'s `append_doc` and of its unknown operations: the reasons it refuses the input
+ * (`ToolError`) and the `reply` it posts. The create operations use {@link createGoogleFileWords}.
  *
  * @example
  *   googleDocWords(locale).appended(document.title, document.url);
@@ -78,7 +78,7 @@ export const googleDocWords = dictionary({
 });
 
 /**
- * The words of `google_doc`'s `create` and the `create_google_*` tools: the reasons they refuse the input
+ * The words of `google_file`'s `create_doc`, `create_sheet` and `create_slides`: the reasons they refuse the input
  * (`ToolError`) and the `reply` they post.
  *
  * @example

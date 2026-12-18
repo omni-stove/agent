@@ -10,15 +10,11 @@ export type CaseKind = keyof typeof kinds;
 export const KINDS = kinds as Record<CaseKind, { title: string; rule: string }>;
 
 /**
- * The conversation tools that create a document, which this eval scores; `notion_page` and `google_doc` with
- * `operation: "create"`, which the cases check in `expect.input`.
+ * The conversation tools that create a document, which this eval scores: `notion_page` with `operation: "create"`,
+ * and `google_file` with `operation` `create_doc`, `create_sheet` or `create_slides` for the kind of file, which the
+ * cases check in `expect.input`.
  */
-export const DOCUMENT_TOOLS = [
-	"notion_page",
-	"google_doc",
-	"create_google_sheet",
-	"create_google_slides",
-] as const;
+export const DOCUMENT_TOOLS = ["notion_page", "google_file"] as const;
 
 /** One of {@link DOCUMENT_TOOLS}. */
 export type DocumentToolName = (typeof DOCUMENT_TOOLS)[number];

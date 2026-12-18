@@ -101,8 +101,18 @@ describe("show_help: 機能の仕様", () => {
 		});
 	});
 
+	it("Google のドキュメント・スプレッドシート・スライドは google_file の説明で返す", async () => {
+		await expect(ask("google_file")).resolves.toMatchObject({
+			feature: "google_file",
+			available_here: true,
+			documentation: expect.stringContaining(
+				"Builds the conversation tool `google_file`",
+			),
+		});
+	});
+
 	it("知らない機能は、選べる名前を添えて断る", async () => {
-		await expect(ask("create_google_sheet")).rejects.toThrow("google_doc");
+		await expect(ask("edit_document")).rejects.toThrow("google_file");
 	});
 });
 
@@ -184,14 +194,12 @@ describe("show_help", () => {
 	it("環境に無い tool の行は、その行の tool がすべて無いときだけ外す", () => {
 		const without = (names: ConversationToolName[]) =>
 			helpText({ ...full, hidden: new Set(names) }, "ja");
-		const google: ConversationToolName[] = [
-			"google_doc",
-			"create_google_sheet",
-			"create_google_slides",
-		];
-		expect(without(google)).not.toContain("Google のドキュメント");
-		expect(without(google.slice(1))).toContain("Google のドキュメント");
-		expect(without(google.slice(0, 2))).toContain("Google のドキュメント");
+		const images: ConversationToolName[] = ["generate_image", "image_template"];
+		const imageLine = helpWords("ja").lines.generate_image;
+		expect(without(images)).not.toContain(imageLine);
+		expect(without(images.slice(1))).toContain(imageLine);
+		expect(without(images.slice(0, 1))).toContain(imageLine);
+		expect(without(["google_file"])).not.toContain("Google のドキュメント");
 		const unlinked = without(["connect_google", "connect_freee"]);
 		expect(unlinked).not.toContain("アカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");
@@ -306,14 +314,15 @@ describe("show_help", () => {
 	});
 
 	it("行の tool のうち GitHub の連携が要らないものが出ていれば、その行に印を付けない", () => {
+		const imageLine = helpWords("ja").lines.generate_image;
 		const changes = (needsGitHub: ConversationToolName[]) =>
 			helpText({ ...full, needsGitHub: new Set(needsGitHub) }, "ja")
 				.split("\n")
-				.find((line) => line.includes("Google のドキュメント"));
-		expect(changes(["google_doc"])).not.toContain(NEEDS_GITHUB);
-		expect(
-			changes(["google_doc", "create_google_sheet", "create_google_slides"]),
-		).toContain(NEEDS_GITHUB);
+				.find((line) => line.startsWith(`- ${imageLine}`));
+		expect(changes(["generate_image"])).not.toContain(NEEDS_GITHUB);
+		expect(changes(["generate_image", "image_template"])).toContain(
+			NEEDS_GITHUB,
+		);
 	});
 
 	it("未登録の人には登録の理由を、紐付いていないチャンネルでは紐付けの理由を末尾に添える", () => {
@@ -436,7 +445,7 @@ describe("show_help", () => {
 			freee: async () => false,
 		});
 		expect(marked(none, google)).toEqual(
-			(["google_doc", "calendar", "task"] as const).map(
+			(["google_file", "calendar", "task"] as const).map(
 				(name) => `- ${words.withNotes(words.lines[name], [google])}`,
 			),
 		);

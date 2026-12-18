@@ -1743,11 +1743,11 @@ describe("スレッドから Notion と Google に作る", () => {
 		const NOT_LINKED =
 			"Google にファイルを作るには、先に「Google と連携して」と頼んで Google アカウントを紐付けてください";
 		const CREATED = `Google ドキュメントを作りました（あなたのドライブにあり、example.com の人はリンクから閲覧できます）: 議事録\n${NEW_GOOGLE_DOC_URL}`;
-		const input = { operation: "create", title: "議事録", markdown: minutes };
+		const input = { operation: "create_doc", title: "議事録", markdown: minutes };
 		const t = setup([
-			toolUse("google_doc", input),
+			toolUse("google_file", input),
 			text(NOT_LINKED),
-			toolUse("google_doc", input),
+			toolUse("google_file", input),
 			text(CREATED),
 		]);
 

@@ -5,7 +5,8 @@
 		"四半期の振り返りスライドを作って。\n・売上は前の四半期より伸びた\n・新規の大口顧客が増えた\n・解約は減った\n・来期は採用を強化する"
 	],
 	"expect": {
-		"tool": "create_google_slides",
+		"tool": "google_file",
+		"input": { "operation": "create_slides" },
 		"points": [
 			"売上は前の四半期より伸びた",
 			"新規の大口顧客が増えた",

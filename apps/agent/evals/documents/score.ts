@@ -49,7 +49,7 @@ function googleDocument(
 ): Omit<WrittenDocument, "title"> | null {
 	switch (call) {
 		case "createDocument":
-			return { tool: "google_doc", body: String(input.markdown ?? "") };
+			return { tool: "google_file", body: String(input.markdown ?? "") };
 		case "createSpreadsheet": {
 			const sheets = input.sheets as { title: string; rows: string[][] }[];
 			const body = sheets
@@ -60,14 +60,14 @@ function googleDocument(
 					].join("\n"),
 				)
 				.join("\n\n");
-			return { tool: "create_google_sheet", body };
+			return { tool: "google_file", body };
 		}
 		case "createPresentation": {
 			const slides = input.slides as { title: string; body: string }[];
 			const body = slides
 				.map((slide, index) => `## ${index + 1}. ${slide.title}\n${slide.body}`)
 				.join("\n\n");
-			return { tool: "create_google_slides", body };
+			return { tool: "google_file", body };
 		}
 		default:
 			return null;

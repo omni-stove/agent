@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 
 /**
  * The reasons a Google file cannot be created or a Google Docs file appended to (`DocumentWriteError`'s message
- * from `GoogleDriveFileWriter`), which the `create_google_*` tools and `google_doc` relay to the thread. `api` is
+ * from `GoogleDriveFileWriter`), which `google_file` relays to the thread. `api` is
  * the API's own name (`Drive API`, `Sheets API`, `Slides API`, `Docs API`).
  *
  * @example

@@ -122,14 +122,10 @@ import {
 	type ThreadFileDownloader,
 } from "./tools/create-freee-expense";
 import {
-	createGoogleSheetTool,
-	createGoogleSlidesTool,
-} from "./tools/create-google-file";
-import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
-import { googleDocTool } from "./tools/google-doc";
+import { googleFileTool } from "./tools/google-file";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
 import {
@@ -212,9 +208,7 @@ export type ConversationToolName =
 	| "connect_freee"
 	| "create_freee_expense"
 	| "notion_page"
-	| "google_doc"
-	| "create_google_sheet"
-	| "create_google_slides"
+	| "google_file"
 	| "booking"
 	| "search_hotels"
 	| "search_restaurants"
@@ -785,8 +779,8 @@ export interface ConversationDeps {
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
 	 * Creates documents from what the posts say, and adds to existing ones: Notion pages with the integration's token
-	 * (`notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive (`google_doc`,
-	 * `create_google_sheet` and `create_google_slides`).
+	 * (`notion_page`), and Google Docs, Sheets and Slides files in the caller's own Drive
+	 * (`google_file`).
 	 */
 	documents: {
 		notion: NotionPageWriter & NotionPageAppender;
@@ -887,8 +881,8 @@ export interface ConversationDeps {
  * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
  * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
- * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page`, `google_doc` and
- * `create_google_*`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
+ * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page` and
+ * `google_file`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
@@ -1214,10 +1208,7 @@ export class Conversation {
 			offer(connectFreeeTool({ origin: turn.origin }));
 		}
 		offer(notionPageTool({ writer: deps.documents.notion }));
-		const google = { writer: deps.documents.google };
-		offer(googleDocTool(google));
-		offer(createGoogleSheetTool(google));
-		offer(createGoogleSlidesTool(google));
+		offer(googleFileTool({ writer: deps.documents.google }));
 		if (bookingDeps !== undefined) {
 			offer(bookingTool({ ...bookingDeps, now: deps.now }));
 		}
