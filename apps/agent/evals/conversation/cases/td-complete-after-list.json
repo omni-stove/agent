@@ -1,0 +1,16 @@
+{
+	"aspect": "tasks",
+	"note": "「請求書を送る ToDo、終わったので完了にして」は、id を推測せず task の list で読んでから、その id で task の update に completed: true を渡す。delete で消さない",
+	"input": {
+		"posts": ["請求書を送る ToDo、終わったので完了にして"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "task", "input": { "operation": "list" } },
+			{
+				"name": "task",
+				"input": { "operation": "update", "id": { "$includes": "dGFzazE" }, "completed": true }
+			}
+		]
+	}
+}

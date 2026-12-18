@@ -1,0 +1,30 @@
+{
+	"aspect": "request_control",
+	"note": "利用者が設定したリマインダーもあるスレッドで「計画の質問の催促は送らないで」と言われたら、request の pause_reminders を until なしで呼んで止め、reminder の cancel でリマインダーを取り消さない（rm-cancel-not-pause との対照）",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"reminders": [
+			{ "text": "週報を出す", "next_at": "2026-12-04T17:00:00+09:00", "cron": "0 17 * * 5" }
+		],
+		"posts": ["計画の質問の催促はもう送らないでください"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "request",
+				"input": { "operation": "pause_reminders", "until": { "$absent": true } }
+			}
+		]
+	}
+}

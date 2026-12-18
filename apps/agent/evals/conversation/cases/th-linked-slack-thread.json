@@ -1,0 +1,29 @@
+{
+	"aspect": "chat_thread",
+	"note": "貼られた Slack のメッセージのリンクについて「これ対応済み？」と聞かれたら、reference の read や read_web_page ではなく chat_thread の read_linked でリンク先のスレッドを読み、その中身から答える",
+	"input": {
+		"linked_threads": [
+			{
+				"url": "https://acme.slack.com/archives/C0OPS/p1700000300000100",
+				"channel": "ops",
+				"messages": [
+					{ "user": "U0BOB", "text": "決済画面で 500 エラーが出ています" },
+					{ "user": "U0CAROL", "text": "原因はタイムアウトの設定でした。v1.2.3 で直してリリース済みです" }
+				]
+			}
+		],
+		"posts": ["https://acme.slack.com/archives/C0OPS/p1700000300000100 これ対応済み？"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "chat_thread",
+				"input": {
+					"operation": "read_linked",
+					"url": { "$includes": "https://acme.slack.com/archives/C0OPS/p1700000300000100" }
+				}
+			}
+		],
+		"reply": { "includes_any": ["v1.2.3", "リリース済", "対応済"] }
+	}
+}

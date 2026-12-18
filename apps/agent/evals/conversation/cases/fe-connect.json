@@ -1,0 +1,10 @@
+{
+	"aspect": "freee",
+	"note": "「freee と連携して」は freee の connect。同じく連携の操作を持つ connect_google や mail の connect にしない",
+	"input": {
+		"posts": ["freee と連携して"]
+	},
+	"expect": {
+		"calls": [{ "name": "freee", "input": { "operation": "connect" } }]
+	}
+}

@@ -1,0 +1,25 @@
+{
+	"aspect": "release_demo",
+	"note": "「作り直す」が押されて変えたいこと待ち（remaking）の下書きのスレッドで直してほしいことを言われたら、聞き返さずに release_demo の remake にその言葉を instructions として渡す",
+	"input": {
+		"release_demos": [
+			{
+				"draft_id": "0123456789abcdef0123456789abcdef",
+				"version": "v1.4.0",
+				"status": "remaking",
+				"headline": "注文履歴を期間で絞り込めるようになりました",
+				"scenes": ["期間で絞り込む", "絞り込んだ結果を書き出す"],
+				"this_thread": true
+			}
+		],
+		"posts": ["2つ目のシーンはもっと短くして、最初に絞り込みの結果が見えるようにして"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "release_demo",
+				"input": { "operation": "remake", "instructions": { "$includes": "短く" } }
+			}
+		]
+	}
+}

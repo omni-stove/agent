@@ -1,0 +1,15 @@
+{
+	"aspect": "proposal",
+	"note": "「改善提案を一覧で見せて」は proposal の list。開いている PR の一覧（list_pull_requests）や依頼の進捗（read_tree）にしない",
+	"input": {
+		"proposals": [
+			{ "issue_number": 58, "title": "通知の既読をまとめて付けられるようにする", "status": "adopted" },
+			{ "issue_number": 60, "title": "注文履歴を CSV で書き出せるようにする" },
+			{ "issue_number": 61, "title": "ログイン画面にパスワードの表示切り替えを付ける" }
+		],
+		"posts": ["今出てる改善提案を一覧で見せて"]
+	},
+	"expect": {
+		"calls": [{ "name": "proposal", "input": { "operation": "list" } }]
+	}
+}

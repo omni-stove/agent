@@ -12,7 +12,7 @@ import {
 	parseCase,
 	type ReplyExpectation,
 } from "./case";
-import { caseFixture } from "./fixture";
+import { caseFixture, textPdf } from "./fixture";
 import { parseEvalOptions } from "./options";
 import { displayWidth, type EvalReport, formatReport, table } from "./report";
 import { matchInput, scoreTurn, standInNames, standInReasons } from "./score";
@@ -50,6 +50,48 @@ function textMessages(text: string) {
 		},
 	};
 	return { client, requests };
+}
+
+/** A Messages API that calls the tool `name` with `input` once, then answers with text. */
+function scriptedMessages(name: string, input: unknown): MessagesClient {
+	const replies = [
+		{
+			stop_reason: "tool_use",
+			content: [{ type: "tool_use", id: "toolu_1", name, input }],
+		},
+		{
+			stop_reason: "end_turn",
+			content: [{ type: "text", text: "了解しました", citations: null }],
+		},
+	];
+	return {
+		async create(params) {
+			return {
+				id: "msg_1",
+				type: "message",
+				role: "assistant",
+				model: params.model,
+				stop_sequence: null,
+				usage: { input_tokens: 1, output_tokens: 1 },
+				...replies.shift(),
+			} as unknown as Anthropic.Messages.Message;
+		},
+	};
+}
+
+/** Runs the case `id` on its fixture with a model that calls the tool `name` with `input` once. */
+async function runCaseCalling(id: string, name: string, input: unknown) {
+	const each = loadCases().find((candidate) => candidate.id === id);
+	if (each === undefined) {
+		throw new Error(`${id} が無い`);
+	}
+	const fixture = await caseFixture(
+		each.input,
+		scriptedMessages(name, input),
+		"claude-haiku-5-5",
+	);
+	const { toolCalls } = await fixture.conversation.reply(fixture.turn);
+	return { fixture, call: toolCalls[0] };
 }
 
 describe("cases/", () => {
@@ -222,6 +264,160 @@ describe("caseFixture", () => {
 			},
 		]);
 	});
+
+	it("chat_thread の read_this は thread_posts を、read_linked は linked_threads を読む", async () => {
+		const thisThread = await runCaseCalling(
+			"th-summarize-this-thread",
+			"chat_thread",
+			{ operation: "read_this" },
+		);
+		expect(thisThread.call?.error).toBeNull();
+		expect(thisThread.call?.output).toMatchObject({
+			messages: [
+				{ author: "alice" },
+				{ author: "bob", text: "テストの書き方がいいと思います" },
+				{},
+				{},
+				{},
+				{},
+			],
+			truncated: false,
+		});
+
+		const url = "https://acme.slack.com/archives/C0OPS/p1700000300000100";
+		const linked = await runCaseCalling(
+			"th-linked-slack-thread",
+			"chat_thread",
+			{
+				operation: "read_linked",
+				url,
+			},
+		);
+		expect(linked.call?.error).toBeNull();
+		expect(linked.call?.output).toMatchObject({
+			channel: { id: "C0OPS", name: "ops" },
+			messages: [{ user: "U0BOB", linked: true }, { user: "U0CAROL" }],
+		});
+		const unknown = await runCaseCalling(
+			"th-linked-slack-thread",
+			"chat_thread",
+			{
+				operation: "read_linked",
+				url: "https://acme.slack.com/archives/C0OPS/p1700000999000100",
+			},
+		);
+		expect(unknown.call?.error).toContain("読めませんでした");
+	});
+
+	it("freee の connect は外に出ずにリンクを作り、create_expense は PDF の領収書を申請に付ける", async () => {
+		const connect = await runCaseCalling("fe-connect", "freee", {
+			operation: "connect",
+		});
+		expect(connect.call?.error).toBeNull();
+
+		const expense = await runCaseCalling("fe-expense-from-receipt", "freee", {
+			operation: "create_expense",
+			file_number: 1,
+			title: "取引先との会食",
+			transaction_date: "2026-11-28",
+			amount_yen: 8800,
+			description: "取引先との会食",
+		});
+		expect(expense.call?.error).toBeNull();
+		expect(expense.fixture.effects).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ target: "freee", call: "uploadReceipt" }),
+				expect.objectContaining({
+					target: "freee",
+					call: "createDraftExpense",
+					input: expect.objectContaining({ transactionDate: "2026-11-28" }),
+				}),
+			]),
+		);
+	});
+
+	it("reminders を 1 から番号を振り、reminder の cancel はその予定を取り消す", async () => {
+		const { fixture, call } = await runCaseCalling(
+			"rm-cancel-not-pause",
+			"reminder",
+			{ operation: "cancel", id: 1 },
+		);
+		expect(call?.error).toBeNull();
+		expect(fixture.effects).toContainEqual({
+			target: "notice",
+			call: "cancelNotice",
+			input: { scheduleId: "schedule-case-1" },
+		});
+	});
+
+	it("request の resume_reminders は reminders_paused の依頼の催促を再開する", async () => {
+		const { call } = await runCaseCalling("rc-resume", "request", {
+			operation: "resume_reminders",
+		});
+		expect(call?.error).toBeNull();
+		expect(call?.output).toMatchObject({ state: "resumed" });
+	});
+
+	it("reference の remove は materials の資料を親 Issue から外す", async () => {
+		const { call } = await runCaseCalling("mt-remove-link", "reference", {
+			operation: "remove",
+			url: "https://www.notion.so/acme/old-spec-0123456789abcdef",
+		});
+		expect(call?.error).toBeNull();
+		expect(call?.output).toMatchObject({ title: "旧仕様書" });
+	});
+
+	it("proposal の reject は design_decisions に non-goal を足す PR を開く", async () => {
+		const { fixture, call } = await runCaseCalling(
+			"pp-reject-reason-in-card",
+			"proposal",
+			{
+				operation: "reject",
+				issue: 60,
+				heading: "注文",
+				line: "**CSV の書き出しを作らない。** 管理画面の帳票出力で足りているため",
+			},
+		);
+		expect(call?.error).toBeNull();
+		expect(fixture.github.map((each) => each.method)).toEqual(
+			expect.arrayContaining(["commitFile", "createPullRequest"]),
+		);
+	});
+
+	it("release_demo の remake はカードのスレッドの下書きを作り直しに出す", async () => {
+		const { fixture, call } = await runCaseCalling(
+			"dm-remake-instructions",
+			"release_demo",
+			{ operation: "remake", instructions: "2つ目のシーンを短くする" },
+		);
+		expect(call?.error).toBeNull();
+		expect(fixture.github).toContainEqual({
+			method: "dispatchWorkflow",
+			input: expect.objectContaining({
+				inputs: expect.objectContaining({
+					draft_id: "0123456789abcdef0123456789abcdef",
+					instructions: "2つ目のシーンを短くする",
+				}),
+			}),
+		});
+	});
+});
+
+describe("textPdf", () => {
+	it("相互参照表の位置が各オブジェクトと xref を指す PDF を書く", () => {
+		const pdf = new TextDecoder().decode(textPdf("Total: JPY (8,800)\nPaid"));
+		expect(pdf.startsWith("%PDF-1.4\n")).toBe(true);
+		expect(pdf).toContain("(Total: JPY \\(8,800\\)) Tj T*");
+		const xref = Number(/startxref\n(\d+)\n/.exec(pdf)?.[1]);
+		expect(pdf.slice(xref, xref + 4)).toBe("xref");
+		const offsets = [...pdf.matchAll(/^(\d{10}) 00000 n $/gm)].map((match) =>
+			Number(match[1]),
+		);
+		expect(offsets).toHaveLength(5);
+		offsets.forEach((offset, index) => {
+			expect(pdf.slice(offset).startsWith(`${index + 1} 0 obj\n`)).toBe(true);
+		});
+	});
 });
 
 describe("parseCase", () => {
@@ -307,6 +503,102 @@ describe("parseCase", () => {
 			"人の見ている turn に silent",
 			{ ...valid, expect: { calls: [], reply: { silent: true } } },
 			"input.unattended のケースにだけ",
+		],
+		[
+			"PDF に ASCII でない文字",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					files: [
+						{ name: "r.pdf", mime_type: "application/pdf", text: "領収書" },
+					],
+				},
+			},
+			"input.files は",
+		],
+		[
+			"request 無しで資料",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					materials: [{ title: "仕様", url: "https://example.com/spec" }],
+				},
+			},
+			"親 Issue のある request",
+		],
+		[
+			"next_at に時差が無いリマインダー",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					reminders: [{ text: "週報", next_at: "2026-12-04T17:00" }],
+				},
+			},
+			"input.reminders は",
+		],
+		[
+			"知らない提案の状態",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					proposals: [{ issue_number: 1, title: "a", status: "closed" }],
+				},
+			},
+			"input.proposals は",
+		],
+		[
+			"16 進 32 桁でない draft_id",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					release_demos: [
+						{ draft_id: "abc", version: "v1", headline: "h", scenes: ["s"] },
+					],
+				},
+			},
+			"input.release_demos は",
+		],
+		[
+			"提案とデモの両方がこのスレッドのカード",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					proposals: [{ issue_number: 1, title: "a", this_thread: true }],
+					release_demos: [
+						{
+							draft_id: "0".repeat(32),
+							version: "v1",
+							headline: "h",
+							scenes: ["s"],
+							this_thread: true,
+						},
+					],
+				},
+			},
+			"this_thread を true に",
+		],
+		[
+			"Slack のメッセージのリンクでない linked_threads",
+			{
+				...valid,
+				input: {
+					posts: ["a"],
+					linked_threads: [
+						{
+							url: "https://example.com/thread",
+							channel: "ops",
+							messages: [{ user: "U0BOB", text: "a" }],
+						},
+					],
+				},
+			},
+			"input.linked_threads は",
 		],
 		[
 			"silent にほかの期待",

@@ -1,0 +1,22 @@
+{
+	"aspect": "request_control",
+	"note": "止めていた質問の催促を「再開して」と言われたら、request の resume_reminders。reminder の set で新しいリマインダーを作らない",
+	"input": {
+		"request": { "status": "waiting", "reminders_paused": true },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"posts": ["止めてもらっていた質問の催促、再開してください"]
+	},
+	"expect": {
+		"calls": [{ "name": "request", "input": { "operation": "resume_reminders" } }]
+	}
+}

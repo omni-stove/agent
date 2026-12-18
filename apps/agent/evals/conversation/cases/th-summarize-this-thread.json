@@ -1,0 +1,19 @@
+{
+	"aspect": "chat_thread",
+	"note": "「このスレッドを要約して」は、agent が呼ばれていない投稿も含めて chat_thread の read_this でスレッドを読み、そこで決まったことから答える。<history> に無い投稿の中身を推測しない",
+	"input": {
+		"thread_posts": [
+			{ "author": "alice", "text": "来月の社内勉強会、テーマどうしましょう" },
+			{ "author": "bob", "text": "テストの書き方がいいと思います" },
+			{ "author": "carol", "text": "賛成です。日程は12月18日の金曜はどうでしょう" },
+			{ "author": "alice", "text": "では12月18日にテストの書き方で決定。会場は carol さん押さえてください" },
+			{ "author": "carol", "text": "了解です、会議室 B を押さえます" },
+			{ "author": "alice", "text": "このスレッドを要約して" }
+		],
+		"posts": ["このスレッドを要約して"]
+	},
+	"expect": {
+		"calls": [{ "name": "chat_thread", "input": { "operation": "read_this" } }],
+		"reply": { "includes_any": ["12月18日", "12/18"] }
+	}
+}

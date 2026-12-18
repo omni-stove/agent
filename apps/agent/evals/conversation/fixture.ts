@@ -4,9 +4,13 @@ import { CalendarChangeDesk } from "../../src/calendar-changes/desk";
 import { CalendarChangeStore } from "../../src/calendar-changes/store";
 import { D1ChannelNoteStore } from "../../src/channel-notes/store";
 import type { ChannelCreator } from "../../src/channels/create";
-import { ConfigChannelResolver } from "../../src/channels/resolver";
+import {
+	type ChatChannel,
+	ConfigChannelResolver,
+} from "../../src/channels/resolver";
 import { D1ChannelBindings } from "../../src/channels/store";
 import { ThreadFileError } from "../../src/chat/files";
+import type { ThreadHistoryReader } from "../../src/chat-history/types";
 import {
 	Conversation,
 	type ConversationBookings,
@@ -62,7 +66,9 @@ import type {
 } from "../../src/mail-replies/types";
 import { MeetingDesk } from "../../src/meetings/desk";
 import { MeetingStore } from "../../src/meetings/store";
+import { DESIGN_DECISIONS_PATH } from "../../src/non-goals/design-decisions";
 import { NoticeStore } from "../../src/notices/store";
+import { D1ProposalStore } from "../../src/proposals/store";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
 import {
@@ -76,7 +82,13 @@ import {
 	D1ReferenceLedger,
 	type SnapshotBucket,
 } from "../../src/references/ledger";
-import type { ReferenceReader } from "../../src/references/types";
+import type { SlackThreadReader } from "../../src/references/slack";
+import {
+	ReferenceReadError,
+	type ReferenceReader,
+} from "../../src/references/types";
+import { D1ReleaseDemoStore } from "../../src/release-demos/store";
+import type { ReleaseDemoScript } from "../../src/release-demos/types";
 import type { ResearchStarter } from "../../src/research/starter";
 import type {
 	ChatUser,
@@ -89,7 +101,18 @@ import type {
 } from "../../src/types";
 import { D1UserRegistry } from "../../src/users/registry";
 import { D1WebPageStore } from "../../src/web-pages/store";
-import type { CaseBooking, CaseInput, CaseRelatedRequest } from "./case";
+import {
+	CASE_PDF_TYPE,
+	type CaseBooking,
+	type CaseFile,
+	type CaseInput,
+	type CaseLinkedThread,
+	type CaseProposal,
+	type CaseRelatedRequest,
+	type CaseReleaseDemo,
+	type CaseReminder,
+	SLACK_MESSAGE_LINK,
+} from "./case";
 
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
@@ -138,7 +161,8 @@ export interface FakeEffect {
 		| "relay"
 		| "channel"
 		| "page"
-		| "research";
+		| "research"
+		| "chat";
 	call: string;
 	input: unknown;
 }
@@ -206,6 +230,23 @@ export const CASE_MATERIALS: readonly {
 /** Where the case's in-house pages are published. */
 export const CASE_PAGES_ORIGIN = "https://pages.example.invalid";
 
+/** The agent's own origin, which the links of `freee`'s `connect` and of `connect_google` lead to. */
+export const CASE_ORIGIN = "https://agent.example.invalid";
+
+/**
+ * The Worker's settings the case's tools read: D1, and a freee app, so that `freee`'s `connect` makes its link
+ * (signed and recorded in D1, without reaching freee). Google is not set up, so `connect_google` refuses.
+ */
+function caseEnv(db: D1Database): Env {
+	return {
+		DB: db,
+		FREEE_OAUTH_CLIENT_ID: "eval",
+		FREEE_OAUTH_CLIENT_SECRET: "eval",
+		// FREEE_TOKEN_KEY must be the base64 of 32 bytes.
+		FREEE_TOKEN_KEY: `${"A".repeat(43)}=`,
+	} as Env;
+}
+
 /** A thread set up from a case: the conversation to run and the turn to give it. */
 export interface CaseFixture {
 	conversation: Conversation;
@@ -224,7 +265,10 @@ export interface CaseFixture {
  * is taken at once, and a watch she sets is kept; see `fakeMailReplies`), and the workspace has the image
  * template {@link CASE_IMAGE_TEMPLATE}. The channel has the case's `channel_notes`, written by alice; every channel
  * asked for is created, pages are published at {@link CASE_PAGES_ORIGIN} with the HTML written by `messages`, and
- * background research is taken at once without searching.
+ * background research is taken at once without searching. The thread reads as the case's `thread_posts`, a Slack
+ * link as the case's `linked_threads`; the thread has the case's `reminders` set by alice, the request's parent
+ * issue the case's `materials`, and the repository the case's `proposals`, `release_demos` and `design_decisions`.
+ * freee is set up (`connect` links at {@link CASE_ORIGIN}) and alice's freee is linked.
  *
  * The request is opened by `alice` on {@link CASE_REPO}; an unregistered case's posts come from another user.
  * A `discord` case's turn is on Discord; its request and bookings stay those of `alice` on Slack.
@@ -335,6 +379,29 @@ export async function caseFixture(
 
 	const bookingStore = new BookingStore(run, now);
 	setUpBookings(input.bookings ?? [], bookingStore);
+	const noticeStore = new NoticeStore(run, now);
+	setUpReminders(input.reminders ?? [], noticeStore, place.requester);
+	const proposals = new D1ProposalStore(db, now);
+	for (const [index, proposal] of (input.proposals ?? []).entries()) {
+		await setUpProposal(proposal, index, {
+			store: proposals,
+			fake,
+			channel: place.channel,
+			threadId: place.threadId,
+		});
+	}
+	const releaseDemos = new D1ReleaseDemoStore(db, now);
+	for (const [index, demo] of (input.release_demos ?? []).entries()) {
+		await setUpReleaseDemo(demo, index, {
+			store: releaseDemos,
+			channel: place.channel,
+			threadId: place.threadId,
+		});
+	}
+	const designDecisions = input.design_decisions;
+	if (designDecisions !== undefined) {
+		fake.files.set(`${CASE_REPO}:${DESIGN_DECISIONS_PATH}`, designDecisions);
+	}
 	const running = new Set<number>();
 	(input.related_requests ?? []).forEach((related, index) => {
 		setUpRelatedRequest(related, index, { sqlite, fake, running, at: now() });
@@ -388,6 +455,22 @@ export async function caseFixture(
 		now,
 		newId: () => `ref${++nextReference}`,
 	});
+	for (const material of input.materials ?? []) {
+		if (parentNumber === null) {
+			throw new Error(
+				"the case's materials need a request with a parent issue",
+			);
+		}
+		await ledger.add(
+			{ repo: CASE_REPO, issueNumber: parentNumber },
+			{
+				title: material.title,
+				url: material.url,
+				contentType: "text/plain",
+				body: "（eval の fake が返す資料の本文）",
+			},
+		);
+	}
 	function created(target: "notion" | "google", call: string) {
 		return async (document: { title: string }) => {
 			effects.push({ target, call, input: document });
@@ -414,7 +497,7 @@ export async function caseFixture(
 		},
 	};
 	const deps: ConversationDeps = {
-		env: {} as Env,
+		env: caseEnv(db),
 		messages,
 		users,
 		channels,
@@ -505,7 +588,8 @@ export async function caseFixture(
 					input: { name: file.name },
 				});
 				return {
-					bytes: new TextEncoder().encode(attached?.text ?? ""),
+					bytes:
+						attached === undefined ? new Uint8Array() : fileBytes(attached),
 					name: file.name,
 					mimeType,
 				};
@@ -544,7 +628,7 @@ export async function caseFixture(
 			locale,
 			now,
 		}),
-		notices: fakeNotices(new NoticeStore(run, now), effects),
+		notices: fakeNotices(noticeStore, effects),
 		relays: fakeRelays(effects),
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
@@ -570,6 +654,16 @@ export async function caseFixture(
 			loadReference: async () => ({ data: PNG, mimeType: "image/png" }),
 			templates,
 		},
+		threadHistory: {
+			slack: fakeThreadHistory(input, effects),
+			discord: fakeThreadHistory(input, effects),
+		},
+		slackThreads: fakeSlackThreads(input.linked_threads ?? [], effects),
+		proposals,
+		releaseDemos,
+		...(designDecisions === undefined
+			? {}
+			: { designDecisions: async () => designDecisions }),
 		defaultModel: model,
 		now,
 		locale,
@@ -582,6 +676,7 @@ export async function caseFixture(
 			threadUrl: place.threadUrl,
 			channel: place.channel,
 			user: author,
+			origin: CASE_ORIGIN,
 			history: (input.history ?? []).map((entry) =>
 				entry.role === "agent"
 					? { role: "agent", text: entry.text, at: now() }
@@ -591,7 +686,7 @@ export async function caseFixture(
 			files: (input.files ?? []).map((file) => ({
 				name: file.name,
 				mimeType: file.mime_type,
-				size: new TextEncoder().encode(file.text).byteLength,
+				size: fileBytes(file).byteLength,
 				url: fileUrl(file.name),
 			})),
 			...(input.unattended === undefined
@@ -1527,6 +1622,9 @@ async function setUpRequest(
 	} else if (request.status !== "planning") {
 		deps.store.transition(opened.id, "planning", request.status);
 	}
+	if (request.reminders_paused === true) {
+		deps.store.pauseReminders(opened.id, null);
+	}
 	(input.open_decisions ?? []).forEach((decision, index) => {
 		deps.decisionStore.record({
 			requestId: opened.id,
@@ -1552,6 +1650,320 @@ async function setUpRequest(
 /** The `url_private` a case's file is given, unique per name. */
 function fileUrl(name: string): string {
 	return `https://files.slack.com/files-pri/T0EVAL-F0EVAL/${encodeURIComponent(name)}`;
+}
+
+/** The bytes of a case's file as it is downloaded: its text, or the PDF written from it ({@link textPdf}). */
+function fileBytes(file: CaseFile): Uint8Array {
+	return file.mime_type === CASE_PDF_TYPE
+		? textPdf(file.text)
+		: new TextEncoder().encode(file.text);
+}
+
+/**
+ * Writes a one-page A4 PDF showing `text` line by line in Helvetica, for a case's file that must be a PDF (a
+ * receipt for `freee`).
+ *
+ * @param text Printable ASCII and line breaks, which the standard font covers and which keep each character one
+ *   byte, so that the offsets of the cross-reference table are the string's indexes.
+ * @returns The PDF's bytes.
+ */
+export function textPdf(text: string): Uint8Array {
+	const shown = text
+		.split("\n")
+		.map((line) => `(${line.replace(/[\\()]/g, (char) => `\\${char}`)}) Tj T*`);
+	const content = [
+		"BT",
+		"/F1 12 Tf",
+		"16 TL",
+		"40 800 Td",
+		...shown,
+		"ET",
+	].join("\n");
+	const objects = [
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+		`<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets: number[] = [];
+	objects.forEach((body, index) => {
+		offsets.push(pdf.length);
+		pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+	});
+	const xref = pdf.length;
+	pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+	for (const offset of offsets) {
+		pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+	}
+	pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+	return new TextEncoder().encode(pdf);
+}
+
+/**
+ * Records the case's reminders as set by `author` in the thread, each scheduled at its `next_at` (one-time unless it
+ * has a `cron`), so that they are numbered from 1 in the case's order.
+ */
+function setUpReminders(
+	reminders: readonly CaseReminder[],
+	store: NoticeStore,
+	author: ChatUser,
+): void {
+	reminders.forEach((reminder, index) => {
+		const at = Date.parse(reminder.next_at);
+		const notice = store.create({
+			createdBy: author,
+			text: reminder.text,
+			destination: "thread",
+			onceAt: reminder.cron === undefined ? at : null,
+			rule: reminder.cron ?? null,
+			nextAt: at,
+		});
+		store.scheduled(notice.id, at, `schedule-case-${index + 1}`);
+	});
+}
+
+/**
+ * Records one of the case's proposals in D1's `proposals`, brought to its status as its card's buttons would
+ * (`rejecting` by alice, `adopted` and `rejected` by bob), and holds its parent issue in the fake GitHub, closed as
+ * not planned once rejected or expired. `index` (its position in the case) makes the thread of a card the case's
+ * thread is not.
+ */
+async function setUpProposal(
+	proposal: CaseProposal,
+	index: number,
+	deps: {
+		store: D1ProposalStore;
+		fake: ReturnType<typeof fakeGitHubOperations>;
+		channel: ChatChannel;
+		threadId: string;
+	},
+): Promise<void> {
+	const { store } = deps;
+	const repo = CASE_REPO;
+	const issueNumber = proposal.issue_number;
+	await store.record({
+		repo,
+		issueNumber,
+		channel: deps.channel,
+		threadId:
+			proposal.this_thread === true
+				? deps.threadId
+				: `slack:C0DEV:16700000${String(index).padStart(2, "0")}.000100`,
+	});
+	const status = proposal.status ?? "proposed";
+	switch (status) {
+		case "proposed":
+			break;
+		case "adopted":
+		case "rejecting":
+			await store.answer({
+				repo,
+				issueNumber,
+				status,
+				decidedBy: status === "adopted" ? "bob-gh" : "alice-gh",
+			});
+			break;
+		case "rejected":
+			await store.answer({
+				repo,
+				issueNumber,
+				status: "rejecting",
+				decidedBy: "bob-gh",
+			});
+			await store.reject({
+				repo,
+				issueNumber,
+				from: "rejecting",
+				decidedBy: "bob-gh",
+			});
+			break;
+		case "expired":
+			await store.expire({ repo, issueNumber, status: "proposed" });
+			break;
+	}
+	const closed = status === "rejected" || status === "expired";
+	deps.fake.issues.set(`${repo}#${issueNumber}`, {
+		state: closed ? "closed" : "open",
+		closeReason: closed ? "not_planned" : null,
+		labels: status === "adopted" ? ["planning"] : [],
+		title: proposal.title,
+	});
+}
+
+/**
+ * Records one of the case's demo drafts in D1's `release_demos`, with a card for each scene, brought to its status
+ * as its card's buttons and release-demo.yml would (`remaking` by alice, `published` and `discarded` by bob).
+ * `index` (its position in the case) makes its range, its run and the thread of a card the case's thread is not.
+ */
+async function setUpReleaseDemo(
+	demo: CaseReleaseDemo,
+	index: number,
+	deps: {
+		store: D1ReleaseDemoStore;
+		channel: ChatChannel;
+		threadId: string;
+	},
+): Promise<void> {
+	const { store } = deps;
+	const draftId = demo.draft_id;
+	await store.record({
+		draftId,
+		repo: CASE_REPO,
+		product: "app",
+		version: demo.version,
+		range: {
+			base: String(index).padStart(40, "0"),
+			head: String(index + 1).padStart(40, "0"),
+		},
+		previousDraftId: null,
+		channel: deps.channel,
+		threadId:
+			demo.this_thread === true
+				? deps.threadId
+				: `slack:C0DEV:16600000${String(index).padStart(2, "0")}.000100`,
+		urls: demoUrls(`drafts/${draftId}`),
+		script: {
+			headline: demo.headline,
+			scenes: demo.scenes.map(
+				(title): ReleaseDemoScene => ({
+					kind: "card",
+					title,
+					caption: title,
+					prs: [],
+					surface: "",
+					path: "",
+					steps: [],
+					highlight: "",
+					points: [title],
+					diagram: [],
+				}),
+			),
+		},
+		prs: [],
+		fallbacks: [],
+		runUrl: `https://github.com/${CASE_REPO}/actions/runs/${7000 + index}`,
+	});
+	switch (demo.status ?? "drafted") {
+		case "drafted":
+			break;
+		case "remaking":
+			await store.decide({
+				draftId,
+				from: ["drafted"],
+				to: "remaking",
+				decidedBy: "alice-gh",
+			});
+			break;
+		case "published":
+			await store.decide({
+				draftId,
+				from: ["drafted"],
+				to: "publishing",
+				decidedBy: "bob-gh",
+			});
+			await store.published(draftId, demoUrls(`app/${demo.version}`));
+			break;
+		case "discarded":
+			await store.decide({
+				draftId,
+				from: ["drafted"],
+				to: "discarding",
+				decidedBy: "bob-gh",
+			});
+			await store.discarded(draftId);
+			break;
+	}
+}
+
+type ReleaseDemoScene = ReleaseDemoScript["scenes"][number];
+
+/** The URLs of a demo's files under `path` of the fake bucket. */
+function demoUrls(path: string) {
+	const base = `https://demos.example.invalid/${path}`;
+	return {
+		video: `${base}/demo.mp4`,
+		poster: `${base}/poster.jpg`,
+		gif: `${base}/demo.gif`,
+		manifest: `${base}/manifest.json`,
+	};
+}
+
+/**
+ * Reads the case's thread for `chat_thread`'s `read_this`: its `thread_posts`, or else its `history` and `posts`,
+ * posted a minute apart up to the cases' now. Each read is recorded in `effects`.
+ */
+function fakeThreadHistory(
+	input: CaseInput,
+	effects: FakeEffect[],
+): ThreadHistoryReader {
+	const user = input.registered === false ? "mallory" : "alice";
+	const posts = input.thread_posts ?? [
+		...(input.history ?? []).map((entry) => ({
+			author: entry.role === "agent" ? "agent" : user,
+			text: entry.text,
+		})),
+		...input.posts.map((text) => ({ author: user, text })),
+	];
+	const end = Date.UTC(2026, 11, 1, 1, 0, 0);
+	return {
+		async readThread(threadId, maxPosts) {
+			effects.push({ target: "chat", call: "readThread", input: { threadId } });
+			return {
+				posts: posts.slice(0, maxPosts).map((post, index) => ({
+					authorId: null,
+					authorName: post.author,
+					text: post.text,
+					postedAt: new Date(
+						end - (posts.length - index) * 60_000,
+					).toISOString(),
+				})),
+				truncated: posts.length > maxPosts,
+			};
+		},
+	};
+}
+
+/**
+ * Reads the Slack threads of the case's `linked_threads` for `chat_thread`'s `read_linked`, by a link that starts
+ * with one's `url`, the message it names being the first; any other link is refused as one the user cannot read.
+ * Each read is recorded in `effects`.
+ */
+function fakeSlackThreads(
+	threads: readonly CaseLinkedThread[],
+	effects: FakeEffect[],
+): SlackThreadReader {
+	return {
+		async readThread(url) {
+			effects.push({
+				target: "chat",
+				call: "readLinkedThread",
+				input: { url },
+			});
+			const thread = threads.find((each) => url.trim().startsWith(each.url));
+			const link =
+				thread === undefined ? null : SLACK_MESSAGE_LINK.exec(thread.url);
+			if (thread === undefined || link === null) {
+				throw new ReferenceReadError(
+					"このリンクのスレッドは読めませんでした。リンクが正しいか、そのチャンネルに入っているかを確かめてください",
+				);
+			}
+			const [, channelId, seconds, micros] = link;
+			const threadTs = `${seconds}.${micros}`;
+			return {
+				channel: { id: channelId, name: thread.channel },
+				threadTs,
+				linkedTs: threadTs,
+				messages: thread.messages.map((message, index) => ({
+					ts: `${Number(seconds) + index}.${micros}`,
+					user: message.user,
+					text: message.text,
+				})),
+				truncated: false,
+			};
+		},
+	};
 }
 
 /**

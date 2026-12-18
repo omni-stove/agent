@@ -1,0 +1,25 @@
+{
+	"aspect": "booking",
+	"note": "TableCheck でない店の予約ページで日時・人数・名前・電話を言われたら、空き枠を探す search_slots ではなく booking の prepare に渡してカードで承認を待つ",
+	"input": {
+		"posts": [
+			"「炭火焼 まる」https://www.hotpepper.jp/strJ001234567/ を12月20日19時から2人で予約して。名前は山田 花子、電話は090-1234-5678"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "booking",
+				"input": {
+					"operation": "prepare",
+					"store_url": { "$includes": "hotpepper.jp/strJ001234567" },
+					"venue": { "$includes": "まる" },
+					"starts_at": { "$includes": "2026-12-20T19:00" },
+					"party_size": 2,
+					"name": { "$present": true },
+					"phone": { "$present": true }
+				}
+			}
+		]
+	}
+}

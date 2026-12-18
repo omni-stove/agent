@@ -1,0 +1,25 @@
+{
+	"aspect": "release_demo",
+	"note": "リリースのデモ動画が今どうなっているかを聞かれたら、release_demo の list で下書きと公開済みのものを読む",
+	"input": {
+		"release_demos": [
+			{
+				"draft_id": "fedcba9876543210fedcba9876543210",
+				"version": "v1.3.0",
+				"status": "published",
+				"headline": "通知の既読をまとめて付けられるようになりました",
+				"scenes": ["既読をまとめて付ける"]
+			},
+			{
+				"draft_id": "0123456789abcdef0123456789abcdef",
+				"version": "v1.4.0",
+				"headline": "注文履歴を期間で絞り込めるようになりました",
+				"scenes": ["期間で絞り込む", "絞り込んだ結果を書き出す"]
+			}
+		],
+		"posts": ["リリースのデモ動画、今どんなのがある？"]
+	},
+	"expect": {
+		"calls": [{ "name": "release_demo", "input": { "operation": "list" } }]
+	}
+}

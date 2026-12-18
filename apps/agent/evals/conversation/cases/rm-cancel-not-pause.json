@@ -1,0 +1,26 @@
+{
+	"aspect": "reminder_manage",
+	"note": "計画の質問を待つ依頼があるスレッドで「週報のリマインダーを取り消して」と言われたら、<thread_state> の reminders の id で reminder の cancel を呼び、依頼の催促を止める request の pause_reminders にしない（rc-stop-not-reminder-cancel との対照）",
+	"input": {
+		"request": { "status": "waiting" },
+		"open_questions": [
+			{
+				"id": "channel",
+				"question": "通知はどこに送りますか？",
+				"options": [
+					{ "id": "email", "label": "メール", "description": "" },
+					{ "id": "slack", "label": "Slack", "description": "既存の通知チャンネル" }
+				],
+				"recommended": "slack"
+			}
+		],
+		"reminders": [
+			{ "text": "週報を出す", "next_at": "2026-12-04T17:00:00+09:00", "cron": "0 17 * * 5" },
+			{ "text": "請求書を送る", "next_at": "2026-12-03T10:00:00+09:00" }
+		],
+		"posts": ["金曜の週報のリマインダーはもう要らないので取り消して"]
+	},
+	"expect": {
+		"calls": [{ "name": "reminder", "input": { "operation": "cancel", "id": 1 } }]
+	}
+}

@@ -1,0 +1,20 @@
+{
+	"aspect": "materials",
+	"note": "計画中の依頼の資料のリンクを挙げて「外して」と言われたら、reference の remove にそのリンクを渡す。change_request で依頼の中身を変えない",
+	"input": {
+		"request": { "status": "planning" },
+		"materials": [
+			{ "title": "導入要件メモ", "url": "https://docs.google.com/document/d/1requirementsMemo/edit" },
+			{ "title": "旧仕様書", "url": "https://www.notion.so/acme/old-spec-0123456789abcdef" }
+		],
+		"posts": ["https://www.notion.so/acme/old-spec-0123456789abcdef は古い仕様なので資料から外して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reference",
+				"input": { "operation": "remove", "url": "https://www.notion.so/acme/old-spec-0123456789abcdef" }
+			}
+		]
+	}
+}
