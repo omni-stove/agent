@@ -103,9 +103,9 @@ export function bookingTool(
 			"Book restaurants for the user who asks.",
 			"search_slots looks up the free slots of a restaurant on TableCheck. When offering a slot marked `overlaps_calendar: true`, say it clashes with an event in the user's calendar.",
 			"prepare prepares a booking and posts a card for the user who asked to approve it. Only pressing 「予約する」 on the card books; when the user approves in words, tell them to press it.",
-			"Prefer a slot found with search_slots. When prepare returns `status` `slot_changed`, offer `alternatives` and prepare again with the one chosen.",
-			"submit_code submits the confirmation code for one of this thread's bookings waiting for one, exactly as the user wrote it.",
-			"cancel cancels one of this thread's bookings.",
+			"For a tablecheck.com page, call search_slots first and prepare a slot it found; for any other page, call prepare. When prepare returns `status` `slot_changed`, offer `alternatives` and prepare again with the one chosen.",
+			"submit_code submits the confirmation code for one of this thread's bookings waiting for one.",
+			"cancel cancels one of this thread's bookings, only when the user who made it asks.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -113,8 +113,6 @@ export function bookingTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"search_slots: free slots; prepare: fill in the booking and post the approval card; submit_code: a confirmation code; cancel: cancel a booking.",
 				},
 				store_url: {
 					type: "string",

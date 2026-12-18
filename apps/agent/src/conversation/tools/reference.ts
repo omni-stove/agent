@@ -146,11 +146,9 @@ export function referenceTool(
 			? [
 					"add adds a material, a link or a file in <files>, to the thread's request, or reads one already added again.",
 					"remove takes a material off the thread's request by its link.",
-					"Post `reply` as the result.",
 				]
 			: [
 					"read reads a material from a link (Notion, Google Docs/Sheets/Slides/Drive, Figma, Sentry, Slack) with the caller's permissions, to answer from it.",
-					"Nothing is stored; the content is returned to you.",
 				]
 		).join(" "),
 		inputSchema: {
@@ -159,10 +157,6 @@ export function referenceTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
-					description:
-						blocked === null
-							? "add: add or read again a material of the request; remove: take one off it."
-							: "read: read a material for you to answer from.",
 				},
 				url: {
 					type: "string",

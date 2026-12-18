@@ -87,7 +87,6 @@ export function apiTokenTool(
 			"Manage the tokens with which outside programs ask the agent to look into something in this channel (admins only).",
 			"issue makes a token for this channel under a name, list returns the tokens in use, revoke stops one.",
 			"The token itself is shown to the user alone and is not given to you; never ask for it or repeat it.",
-			"Post `reply` as the result.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -95,14 +94,12 @@ export function apiTokenTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"issue: make a token for this channel; list: the tokens in use; revoke: stop one.",
 				},
 				name: {
 					type: "string",
 					maxLength: MAX_TOKEN_NAME_LENGTH,
 					description:
-						"For issue and revoke: the token's name, as the user calls it (e.g. the program that uses it).",
+						"For issue and revoke: the token's name, as the user calls it.",
 				},
 			},
 			required: ["operation"],

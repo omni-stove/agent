@@ -86,25 +86,21 @@ export function reminderTool(
 		name: "reminder",
 		description: [
 			"set, list and cancel handle the reminders users ask for in this thread.",
-			"set reminds the user, or the people they name, of something at a time: give `at` for a one-time reminder or `cron` for a recurring one, never both, both in JST.",
-			"Weekdays are `1-5` in the cron's weekday field. Holidays are sent on unless `skip_holidays` is true: when the user says 平日, 営業日, weekdays or business days, also give `skip_holidays: true` with the cron so that nothing is sent on Japanese holidays.",
-			"Set `destination` to `channel` only when the user asks to be reminded in the channel, and give `recipient_user_ids` only when the user asks to remind someone else.",
+			"set reminds the user, or the people they name, of something at a time: give `at` for a one-time reminder or `cron` for a recurring one, never both.",
 			...(withPrompt
 				? [
-						`When the user asks for something to be looked into or checked at a time (once or recurring) and told only when there is something to tell, give \`prompt\` instead of \`text\`: it runs then with the user's permissions and posts its result, or nothing when there is nothing to tell. Write the prompt to be read on its own later, without this conversation: the condition, what to look into and how to tell it, within ${MAX_PROMPT_LENGTH} characters. It only reads and posts here; it cannot write, book, change events or make requests. A thread runs at most ${MAX_ACTIVE_PROMPTS} prompts.`,
+						`When the user asks for something to be looked into or checked at a time (once or recurring) and told only when there is something to tell, give \`prompt\` instead of \`text\`: it runs then with the user's permissions and only reads and posts here. A thread runs at most ${MAX_ACTIVE_PROMPTS} prompts.`,
 						"With `prompt`, give `recipient_user_ids` only for the people the user asks to mention; otherwise no one is mentioned.",
 					]
 				: []),
 			...(withAgenda
 				? [
-						`With \`agenda: true\`, set instead posts the user's own calendar events of the day (and their due to-dos) to them on a recurring \`cron\` (default \`${DEFAULT_AGENDA_CRON}\`), skipping Japanese holidays; give no text, at or recipients then.`,
+						`With \`agenda: true\`, set instead posts the user's own calendar events of the day (and their due to-dos) to them on a recurring \`cron\`, skipping Japanese holidays; give no text, at or recipients then.`,
 						"Setting an agenda again replaces the user's earlier one in this thread.",
 					]
 				: []),
 			"list returns the thread's active reminders with their ids, whom each reminds and when each is sent next.",
 			"cancel cancels one by its id from list or from reminders of <thread_state>; only who set it or an admin may.",
-			"These are not the agent's own reminders about a request's unanswered questions and decisions.",
-			"Post `reply` as the result.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -112,8 +108,6 @@ export function reminderTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"set: set a reminder; list: list the thread's reminders; cancel: cancel one.",
 				},
 				text: {
 					type: "string",
@@ -135,7 +129,7 @@ export function reminderTool(
 				cron: {
 					type: "string",
 					description: withAgenda
-						? `For set, a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON}.`
+						? `For set, a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON} unless the user names a time or days.`
 						: "For set, a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
 				},
 				skip_holidays: {
@@ -147,7 +141,7 @@ export function reminderTool(
 					? {
 							prompt: {
 								type: "string",
-								description: `For set, instead of text: the prompt to run at the time with the user's permissions, posting its result only when there is something to tell. Self-contained (condition, what to look into, how to tell it), in the user's language, at most ${MAX_PROMPT_LENGTH} characters.`,
+								description: `For set, instead of text: the prompt to run at the time, to be read without this conversation: the condition, what to look into and how to tell it, in the user's language, at most ${MAX_PROMPT_LENGTH} characters.`,
 							},
 						}
 					: {}),
@@ -156,7 +150,7 @@ export function reminderTool(
 							agenda: {
 								type: "boolean",
 								description:
-									"For set: true to post the user's own events of the day instead of a text, as a morning agenda.",
+									"For set: true to set the morning agenda instead of a text.",
 							},
 						}
 					: {}),

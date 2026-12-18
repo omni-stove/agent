@@ -51,7 +51,7 @@ export function notionPageTool(deps: {
 		name: "notion_page",
 		description: [
 			"Create a new Notion page under a Notion page or database (`create`), or add content to the end of an existing Notion page (`append`).",
-			"append never changes or removes what is on the page; use it only when the user asks to add to that page.",
+			"append never changes or removes what is on the page; it credits this thread itself.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

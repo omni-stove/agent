@@ -123,7 +123,6 @@ export function chatThreadTool(
 						"read_this reads every post of the thread you are in, oldest first, including those that did not mention you.",
 						"In a Teams meeting chat, read_this reads the meeting's transcript instead: one message per stretch a speaker spoke, author being the speaker.",
 						"When Microsoft 365 Copilot summarized the meeting, its notes and action items (with owners) come as meeting_summary; use them as a guide and check them against the transcript.",
-						"Use read_this to summarize this thread or the meeting, or to write its minutes.",
 					]
 				: []),
 			...(linked !== undefined
@@ -138,16 +137,6 @@ export function chatThreadTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
-					description: [
-						...(thisThread !== undefined
-							? ["read_this: read the thread you are in;"]
-							: []),
-						...(linked !== undefined
-							? ["read_linked: read the Slack thread of the message link url;"]
-							: []),
-					]
-						.join(" ")
-						.replace(/;$/, "."),
 				},
 				...(linked !== undefined
 					? {

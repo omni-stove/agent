@@ -123,11 +123,9 @@ export function releaseDemoTool(
 		description: [
 			"Handle the demo videos made of the channel's repository's releases.",
 			"list returns the drafts with their draft_id, version, status and scenes.",
-			"create makes a new one for a range: leave base and head out for the latest release, or pass commit SHAs or tags.",
+			"create makes a new one of the latest release, or of a range.",
 			"publish puts a drafted one at its public URL; discard deletes it.",
-			"remake makes it again with instructions: what to change, as the user said it.",
-			"Leave draft_id out for the draft whose card's thread this is (<thread_state> release_demo).",
-			"Post `reply` as the result.",
+			"remake makes it again with what to change.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -135,17 +133,15 @@ export function releaseDemoTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"list: the drafts; create: make one; publish: publish a draft; remake: make a draft again with instructions; discard: delete a draft.",
 				},
 				draft_id: {
 					type: "string",
 					description:
-						"For publish, remake and discard: the draft_id from list. Omit it for the draft of this card's thread.",
+						"For publish, remake and discard: the draft_id from list. Omit it for the release_demo of <thread_state>.",
 				},
 				instructions: {
 					type: "string",
-					description: `For remake: what to change, at most ${MAX_REMAKE_INSTRUCTIONS_LENGTH} characters.`,
+					description: `For remake: what to change, as the user said it, at most ${MAX_REMAKE_INSTRUCTIONS_LENGTH} characters.`,
 				},
 				base: {
 					type: "string",

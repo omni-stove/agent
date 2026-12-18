@@ -194,8 +194,7 @@ export function mailWatchTool(
 			"and drafts a reply, looking into this channel's repository when the email asks about the product. Nothing is sent.",
 			"set starts a watch for the user, list returns this channel's watches, remove stops one,",
 			"and set_private_channel sets the private channel confidential mail goes to (admins only).",
-			"When the user has several mailboxes, give `mailbox` to set; without it, set returns a question to post, so ask the user which one and call again.",
-			"Post `reply` as the result.",
+			"When the user has several mailboxes, give `mailbox` to set; without it, set posts the question of which; call again with the answer.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -203,8 +202,6 @@ export function mailWatchTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"set: watch the user's mailbox; list: this channel's watches; remove: stop one; set_private_channel: set the private channel for confidential mail.",
 				},
 				mailbox: {
 					type: "string",
@@ -229,7 +226,7 @@ export function mailWatchTool(
 				subject: {
 					type: "string",
 					maxLength: MAX_CRITERIA_TEXT_LENGTH,
-					description: "For set: words the subject contains, e.g. `質問`.",
+					description: "For set: words the subject contains.",
 				},
 				folder: {
 					type: "string",

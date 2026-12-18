@@ -102,8 +102,8 @@ export function googleFileTool(deps: {
 		description: [
 			"Create a new Google Docs file from Markdown (`create_doc`), add Markdown to the end of an existing Google Docs file (`append_doc`), create a new Google Sheets file of one or more sheets of rows (`create_sheet`), add rows to an existing Google Sheets file (`append_sheet`), or create a new Google Slides file of slides with a title and a plain-text body each (`create_slides`).",
 			"Markdown may have headings, lists, checkboxes, tables, code blocks, quotes, bold, italic, strikethrough and links.",
-			"append_doc and append_sheet never change or remove what is in the file; use them only when the user asks to add to that file.",
-			"create_sheet's cells are read as if typed. append_sheet puts each value under the column of its name; when a name does not match, nothing is added and the error lists the actual columns: call again with those if it is clear which is meant, else ask.",
+			"append_doc and append_sheet never change or remove what is in the file; they credit this thread themselves.",
+			"create_sheet's cells are read as if typed. append_sheet puts each value under the column of its name: guess the names from what the user says when the columns are not known. When a name does not match, nothing is added and the error lists the actual columns: call again with those if it is clear which is meant, else ask.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -117,7 +117,7 @@ export function googleFileTool(deps: {
 				markdown: {
 					type: "string",
 					description:
-						"For create_doc: the document's content in Markdown, without the title as a first heading unless wanted. For append_doc: only what to add, in Markdown.",
+						"For create_doc: the document's content in Markdown, without the title as a first heading unless wanted. For append_doc: only what to add.",
 				},
 				document_url: {
 					type: "string",

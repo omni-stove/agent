@@ -133,7 +133,7 @@ ${UNTRUSTED_MAIL}
 
 body: the reply, in plain text without Markdown and without quoting the original.
 - Write in the language of the target message, at its level of politeness, opening and closing as the thread does. Add a signature only when the team's earlier replies in the thread show one.
-- Answer every question and request of the target message, each of them.
+- Answer every question and request of the target message.
 - State only what the thread or <investigation> says. Where they do not settle something the reply needs, write a marker of the form ${marker} in its place, saying what is to be confirmed, instead of guessing. Never make up figures, dates, prices, names or plans.
 - A verdict of supported or configurable: say it works, or can be set up, as far as the product itself goes. Whether it is released to this customer or covered by their contract is not known: when that matters to the answer, add a ${marker} marker for it. A verdict of needs_development or unsupported: say it is not possible now, and do not promise that or when it will be built.
 - Promise no discount, price, contract terms, compensation or damages.

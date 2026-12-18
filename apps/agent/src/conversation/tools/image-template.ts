@@ -91,7 +91,6 @@ export function imageTemplateTool(deps: {
 			"Keep the workspace's image templates, shared by all its channels: what images are drawn with again and again, under a name.",
 			"save adds one, update changes the fields given of an existing one, list returns them all, delete removes one, set_default has this channel draw with one unless a request says otherwise, clear_default undoes that.",
 			"Take the contents from the posts, or from the image of the thread they point at; ask only for a name when the posts give none.",
-			"Post `reply` as the result.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -99,8 +98,6 @@ export function imageTemplateTool(deps: {
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"save: add a template; update: change one; list: the workspace's templates; delete: remove one; set_default: make one this channel's default; clear_default: leave this channel without a default.",
 				},
 				name: {
 					type: "string",

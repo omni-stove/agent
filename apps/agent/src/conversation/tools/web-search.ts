@@ -150,7 +150,7 @@ function researchProperties(research: ResearchStarter) {
 			type: "string",
 			enum: ["answer", "research"],
 			description:
-				"answer when omitted: research `question` now and get the answer. research: look into `questions` in the background, for long research the poster can wait for; a summary answering `topic` is posted to the thread later.",
+				"answer (when omitted): get the answer to `question` now, for a single fact. research: look into `questions`, for several things to find out or research that takes time.",
 		},
 		topic: {
 			type: "string",
@@ -162,7 +162,7 @@ function researchProperties(research: ResearchStarter) {
 			minItems: 1,
 			maxItems: MAX_RESEARCH_QUESTIONS,
 			description:
-				"For research: the questions to look into, each researched on its own without the thread.",
+				"For research: one question per thing to find out, each researched on its own without the thread.",
 			items: {
 				type: "object",
 				properties: withX
@@ -212,7 +212,7 @@ export function webSearchTool(
 		...(research === undefined
 			? []
 			: [
-					"With operation research, several questions are researched in the background and one summary is posted to the thread later; post `reply` as the result.",
+					"With operation research, several questions are researched in the background and one summary is posted to the thread later.",
 				]),
 	].join(" ");
 	const properties = {
