@@ -105,7 +105,10 @@ describe("request: pause_reminders・resume_reminders", () => {
 
 	it("延期は期限を平日の業務時間に寄せ、その時刻に1回だけの送り直しを予約する", async () => {
 		const { pause, store, requestId, scheduled } = setup();
-		const input = { operation: "pause_reminders", until: "2026-12-05" } as const;
+		const input = {
+			operation: "pause_reminders",
+			until: "2026-12-05",
+		} as const;
 		const output = await pause.run(input, context());
 		expect(output).toEqual({
 			reply:
@@ -127,7 +130,10 @@ describe("request: pause_reminders・resume_reminders", () => {
 	it("止めているリマインダーを解除し、止まっていなければ断る", async () => {
 		const { pause, store, requestId } = setup();
 		await pause.run({ operation: "pause_reminders" }, context());
-		const output = await pause.run({ operation: "resume_reminders" }, context());
+		const output = await pause.run(
+			{ operation: "resume_reminders" },
+			context(),
+		);
 		expect(output).toMatchObject({ state: "resumed", until: null });
 		expect(store.reminderPause(requestId)).toBe(null);
 		const again = pause.run({ operation: "resume_reminders" }, context());
@@ -142,7 +148,10 @@ describe("request: pause_reminders・resume_reminders", () => {
 	];
 	it.each(refused)("期限 %s は断り、何も止めない", async (until, reason) => {
 		const { pause, store, requestId, scheduled } = setup();
-		const paused = pause.run({ operation: "pause_reminders", until }, context());
+		const paused = pause.run(
+			{ operation: "pause_reminders", until },
+			context(),
+		);
 		await expect(paused).rejects.toThrow(reason);
 		await expect(postedRejection(paused)).resolves.toBeNull();
 		expect(store.reminderPause(requestId)).toBe(null);
@@ -164,7 +173,9 @@ describe("request: pause_reminders・resume_reminders", () => {
 		);
 		const cancelled = setup("cancelled").pause;
 		await expect(
-			postedRejection(cancelled.run({ operation: "pause_reminders" }, context())),
+			postedRejection(
+				cancelled.run({ operation: "pause_reminders" }, context()),
+			),
 		).resolves.toBe(`${REQUEST}は取り消されています`);
 		const missing = { operation: "pause_reminders", issue_number: 7 } as const;
 		await expect(
@@ -173,7 +184,10 @@ describe("request: pause_reminders・resume_reminders", () => {
 	});
 
 	it("読めない親 Issue の番号は、理由をモデルに返す", async () => {
-		const unreadable = { operation: "pause_reminders", issue_number: 0 } as const;
+		const unreadable = {
+			operation: "pause_reminders",
+			issue_number: 0,
+		} as const;
 		await expect(
 			postedRejection(setup().pause.run(unreadable, context())),
 		).resolves.toBeNull();

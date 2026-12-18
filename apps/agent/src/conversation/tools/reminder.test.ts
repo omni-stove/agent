@@ -48,7 +48,11 @@ describe("reminder の入力 schema", () => {
 		const schema = tool.inputSchema as {
 			properties: Record<string, { enum?: string[] }>;
 		};
-		expect(schema.properties.operation?.enum).toEqual(["set", "list", "cancel"]);
+		expect(schema.properties.operation?.enum).toEqual([
+			"set",
+			"list",
+			"cancel",
+		]);
 		expect(schema.properties).toHaveProperty("text");
 		expect(schema.properties).toHaveProperty("id");
 		expect(schema.properties).not.toHaveProperty("agenda");
