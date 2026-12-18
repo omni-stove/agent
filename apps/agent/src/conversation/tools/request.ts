@@ -103,7 +103,6 @@ export function requestTool(
 			"cancel cancels this thread's latest request; use it only when the user who made the request asks to drop it.",
 			"hand_over makes another registered user the requester.",
 			"pause_reminders stops the agent's own reminders about a request's unanswered questions and decisions, or with `until` holds them until that date; resume_reminders restarts them.",
-			"These are not the reminders users set in the thread.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -111,8 +110,6 @@ export function requestTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"cancel: cancel this thread's latest request; hand_over: change the requester; pause_reminders: stop or postpone the agent's reminders about a request; resume_reminders: restart them.",
 				},
 				user_id: {
 					type: "string",

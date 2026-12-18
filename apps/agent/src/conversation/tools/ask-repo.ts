@@ -34,7 +34,7 @@ export const QUESTION_DESCRIPTION = [
 	"What to find out from the repository's code, in the user's language, written so that someone who reads only",
 	"the code and this text can answer it. Take it from the posts and the attached files: when the user asks whether",
 	"the product meets requirements (a customer's request, an RFP, a spec sheet), write every requirement out in",
-	'full, one per line, rather than pointing to the file or the thread ("the attached list", "as above"). The',
+	"full, one per line, rather than pointing to the file or the thread. The",
 	"investigator cannot see the thread. Leave out personal and customer details: names of people and companies",
 	"outside the team, email addresses, phone numbers, addresses, and figures that identify a customer; write their",
 	'role instead ("a customer", "the person in charge"). The text stays in the repository\'s Actions logs.',
@@ -76,7 +76,7 @@ export function askRepoTool(
 		description: [
 			"Ask the channel's repository's code a question: how something works, or whether the product meets",
 			"requirements, each judged as supported, configurable, needing development or unsupported. The answer comes",
-			"to this thread later with links to the lines it rests on. Post `reply` as the result.",
+			"to this thread later with links to the lines it rests on.",
 		].join(" "),
 		inputSchema: {
 			type: "object",

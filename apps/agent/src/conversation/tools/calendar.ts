@@ -113,19 +113,17 @@ export function calendarTool(
 						"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
 						"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
 						"When the output of list has a note, tell it to the user.",
-						withSlots
-							? "list reads only the user's calendars; to find times when several people are free, use find_slots."
-							: "list reads only the user's calendars.",
+						"list reads only the user's calendars.",
 					]
 				: []),
 			...(withChanges
 				? [
-						"create, update, delete and respond add, change or delete an event in the user's own Google Calendar, or answer an invitation, after the user confirms on a card they post; nothing is written before that.",
+						"create, update, delete and respond add, change or delete an event in the user's own Google Calendar, or answer an invitation, only once the user confirms on the card they post.",
 						withSlots
 							? "create adds an event to the user's calendar and invites no one; to find a time several people are free and invite them, use find_slots."
 							: "create adds an event to the user's calendar and invites no one.",
 						withList
-							? "update, delete and respond name an existing event by the id and calendar_id list returned: call list first, in an earlier response, to find them."
+							? "update, delete and respond name an existing event by the id and calendar_id list returned: call list first, in an earlier response, unless <history> or an earlier result gives them, and ask which when several events could be the one."
 							: "update, delete and respond name an existing event by its id and calendar_id.",
 						"update and delete work only on an event the user organizes, and its guests are notified.",
 						"For an event someone else organizes, the user can only answer it: use respond, with declined when they will not attend.",
@@ -144,19 +142,6 @@ export function calendarTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
-					description: [
-						...(withList ? ["list: read the user's own events;"] : []),
-						...(withChanges
-							? [
-									"create: add a new event; update: change one the user organizes; delete: delete one the user organizes; respond: answer an invitation from someone else;",
-								]
-							: []),
-						...(withSlots
-							? ["find_slots: find times to meet with the people mentioned;"]
-							: []),
-					]
-						.join(" ")
-						.replace(/;$/, "."),
 				},
 				...(withList || withSlots
 					? {
@@ -195,7 +180,7 @@ export function calendarTool(
 							calendar: {
 								type: "string",
 								description:
-									'For list: part of the name of the one calendar to read, as the user calls it ("チーム", "Holidays"). Omit to read every calendar.',
+									"For list: part of the name of the one calendar to read, as the user calls it. Omit to read every calendar.",
 							},
 						}
 					: {}),

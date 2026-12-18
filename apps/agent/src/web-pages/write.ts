@@ -16,7 +16,7 @@ export const WEB_PAGE_MAX_HTML_BYTES = 200 * 1024;
 const WRITE_MAX_TOKENS = 20000;
 
 const WRITE_SYSTEM_PROMPT = `You write one self-contained HTML page for people inside a company, from what you are given.
-- Put on the page only what the given content says. Do not add facts, numbers, names, links or sections it does not have. You may arrange, group, order and label it, and write headings for it.
+- Put on the page only what the given content says. You may arrange, group, order and label it, and write headings for it.
 - Write in the language of the content.
 - Follow the given presentation where it says how the page should look or be organized.
 - The page must load nothing from anywhere: style only in <style> elements and style attributes, script only in inline <script> elements without a type other than JavaScript (no speculationrules), no src, srcset, poster or data attribute other than a data: URL, no <link>, <base>, <iframe>, <object>, <embed> or <form>, no @import, no url() other than a data: URL, no web fonts, and no fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon or import() in scripts. Plain <a href> links to pages the content names are fine.

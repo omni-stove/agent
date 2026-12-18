@@ -142,10 +142,9 @@ export function proposalTool(
 			"Answer or list the improvement proposals posted for the channel's repository.",
 			"list returns each proposal's issue number, title and status, and the repository's docs/design-decisions.md (its non-goals).",
 			"adopt adopts a proposed one, which starts planning it.",
-			"reject rejects one with its reason: compare the reason with the non-goals from list, then pass the `##` heading to add it under (an existing one that fits, or a new one) and the reason as one line `**〜しない。** 理由`, in the language of the existing non-goals.",
+			"reject rejects one with its reason: compare the reason with the non-goals in <design_decisions>, or from list when it is not given, then pass the `##` heading to add it under (an existing one that fits, or a new one) and the reason as one line `**〜しない。** 理由`, in the language of the existing non-goals.",
 			"If the same non-goal is already there, pass that line with already_recorded: true instead, and the proposal is closed without adding one.",
-			"The line goes into a public repository: replace customers' names, companies and contact details with their roles (e.g. 「ある顧客」「営業担当」).",
-			"Post `reply` as the result.",
+			"The line goes into a public repository: replace customers' names, companies and contact details with their roles.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -153,13 +152,11 @@ export function proposalTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"adopt: adopt a proposal; reject: reject it with its reason; list: the proposals and the non-goals.",
 				},
 				issue: {
 					type: "integer",
 					description:
-						"For adopt and reject: the issue number of the proposal, as list returns it.",
+						"For adopt and reject: the issue number of the proposal, from list or <thread_state>.",
 				},
 				heading: {
 					type: "string",
@@ -168,7 +165,7 @@ export function proposalTool(
 				},
 				line: {
 					type: "string",
-					description: `For reject: one line \`**〜しない。** 理由\`, at most ${MAX_NON_GOAL_LINE_LENGTH} characters, with customers' names and contact details replaced by their roles.`,
+					description: `For reject: one line \`**〜しない。** 理由\`, at most ${MAX_NON_GOAL_LINE_LENGTH} characters.`,
 				},
 				already_recorded: {
 					type: "boolean",

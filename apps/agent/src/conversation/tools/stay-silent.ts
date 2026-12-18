@@ -29,7 +29,6 @@ export function staySilentTool(): ConversationTool<
 		name: STAY_SILENT_TOOL,
 		description: [
 			"Post nothing from this run.",
-			"Call it when the prompt's conditions are not met or there is nothing new to tell, instead of writing that there is nothing.",
 			"Once called, nothing you write in this run is posted.",
 		].join(" "),
 		inputSchema: {

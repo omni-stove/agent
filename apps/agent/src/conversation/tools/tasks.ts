@@ -106,10 +106,8 @@ export function taskTool(deps: {
 		name: "task",
 		description: [
 			"Read, add, change or delete the to-dos in the user's own Google Tasks; add, update and delete are made right away.",
-			"list returns the open to-dos with their notes and due dates (YYYY-MM-DD, JST).",
-			"add takes a title, optional notes, an optional due date (YYYY-MM-DD, JST) and an optional list.",
-			"update and delete name the to-do by the `id` that list or an earlier add returned; update takes only what changes, and marks it done with completed: true (to mark one done, use update, not delete).",
-			"Post `reply` as the result of add, update and delete.",
+			"list returns the open to-dos with their notes and due dates.",
+			"update takes only what changes; mark a to-do done with it, not with delete.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -117,8 +115,6 @@ export function taskTool(deps: {
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"list: read the open to-dos; add: a new to-do; update: change one or mark it done; delete: remove one.",
 				},
 				id: {
 					type: "string",

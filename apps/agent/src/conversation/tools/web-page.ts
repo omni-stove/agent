@@ -122,10 +122,9 @@ export function webPageTool(
 	return {
 		name: "web_page",
 		description: [
-			"Make a single web page from what the thread gives, published at a link anyone in the company can open; or rewrite, list or withdraw such pages.",
+			"Make a single web page from what the thread gives, published at a link anyone in the company can open.",
 			"publish makes a new page, update rewrites one at the same link, list returns the pages made in this thread, withdraw takes one down.",
-			"Another model writes the page from the title and content you give, adding nothing the content does not say.",
-			"Post `reply` as the result.",
+			"Another model writes the page from what you give alone.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -133,8 +132,6 @@ export function webPageTool(
 				operation: {
 					type: "string",
 					enum: [...OPERATIONS],
-					description:
-						"publish: make a new page; update: rewrite one; list: the pages made in this thread; withdraw: take one down.",
 				},
 				title: {
 					type: "string",
@@ -146,13 +143,13 @@ export function webPageTool(
 					type: "string",
 					maxLength: WEB_PAGE_MAX_CONTENT_LENGTH,
 					description:
-						"For publish: everything that goes on the page, taken from the thread, with every fact, number, name and link it needs. Nothing else is put on it.",
+						"For publish: everything that goes on the page, taken from the thread, with every fact, number, name and link it needs.",
 				},
 				presentation: {
 					type: "string",
 					maxLength: WEB_PAGE_MAX_INSTRUCTION_LENGTH,
 					description:
-						"For publish: how the page should look or be organized (a table, a timeline, tabs, colours), when the user says.",
+						"For publish: how the page should look or be organized, when the user says.",
 				},
 				page: {
 					type: "string",

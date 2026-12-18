@@ -22,10 +22,8 @@ export function channelPostTool(
 	return {
 		name: "channel_post",
 		description: [
-			"Post `text` right now at the top level of another public channel `channel_id`, in the agent's name with who asked and a link to this thread, when the user asks to send or share something there or to ask the people there.",
-			"Write `text` from the thread's conclusion, give `channel_id` from the channel's mention in the post, and give `recipient_user_ids` only for the people the user asks to mention there.",
+			"Post right now at the top level of another public channel, in the agent's name with who asked and a link to this thread.",
 			"Private channels and DMs are refused. When someone replies to the delivered post, this thread is told.",
-			"Post `reply` as the result.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -44,7 +42,7 @@ export function channelPostTool(
 					type: "array",
 					items: { type: "string" },
 					description:
-						"The chat user IDs of the people to mention in the delivered post. Omit to mention no one.",
+						"The chat user IDs of the people the user asks to mention in the delivered post. Omit to mention no one.",
 				},
 			},
 			required: ["text", "channel_id"],

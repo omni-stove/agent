@@ -294,15 +294,15 @@ export function mailTool(
 		description: [
 			"Use the mailboxes the user linked (Gmail, Outlook or IMAP): search them and save replies as drafts. Nothing is sent.",
 			"find reads up to 10 matching emails, newest first.",
-			"draft_reply saves a reply to one email as a draft in its thread, addressed to its sender; its `message_id` is the `id` that find returned.",
+			"draft_reply saves a reply to one email as a draft in its thread, addressed to its sender; use it when the user says what the reply is to say. When several emails could be the one, ask which by their subjects.",
 			...(answer === undefined
 				? []
 				: [
-						"answer has the agent work out the reply to one email itself, looking into this channel's repository when the email asks about the product, and save it as a draft; use it when the user asks you to answer or reply to an email rather than giving the reply's text. Its `message_id` and `thread_id` are those that find returned.",
+						"answer has the agent work out the reply to one email itself, looking into this channel's repository when the email asks about the product, and save it as a draft; use it when the user leaves what to answer to you.",
 					]),
-			"When the user has several mailboxes, give `mailbox`; without it, the tool returns a question to post, so ask the user which one and call again.",
-			"connect returns a link with which the user links a mailbox (also when they ask to connect Gmail, Outlook or IMAP mail); disconnect unlinks one.",
-			"The thread may be public: post only `reply` there (the subjects, or the draft's link), and never quote a sender, a body or the reply's text.",
+			"When the user has several mailboxes, give `mailbox`; without it, the tool posts the question of which; call again with the answer.",
+			"connect gives the user a link with which they link a mailbox, where any password is typed: never ask for one in the thread. disconnect unlinks one.",
+			"The thread may be public: never quote a sender, an address, a body or the reply's text there.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
@@ -310,13 +310,6 @@ export function mailTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
-					description: [
-						"find: search the emails;",
-						answer === undefined
-							? "draft_reply: save a reply to one as a draft;"
-							: "draft_reply: save a reply you wrote to one as a draft; answer: have the agent work out and draft the reply to one;",
-						"connect: link a mailbox; disconnect: unlink one.",
-					].join(" "),
 				},
 				mailbox: {
 					type: "string",
@@ -340,13 +333,13 @@ export function mailTool(
 				subject: {
 					type: "string",
 					maxLength: MAX_CRITERIA_TEXT_LENGTH,
-					description: "For find: words the subject contains, e.g. `見積`.",
+					description: "For find: words the subject contains.",
 				},
 				text: {
 					type: "string",
 					maxLength: MAX_TEXT_LENGTH,
 					description:
-						"For find: words the email contains in its subject or body, e.g. `invoice 2026-12`.",
+						"For find: words the email contains in its subject or body.",
 				},
 				days: {
 					type: "integer",
@@ -374,13 +367,13 @@ export function mailTool(
 				body: {
 					type: "string",
 					description:
-						"For draft_reply: the reply's plain text, with greeting and sign-off, without quoting the original.",
+						"For draft_reply: the reply's plain text, written from the user's points, with greeting and sign-off, without quoting the original.",
 				},
 				provider: {
 					type: "string",
 					enum: [...MAIL_PROVIDERS],
 					description:
-						"For connect and disconnect: gmail (Google Workspace or Gmail), outlook (Microsoft 365 or Outlook.com), or imap (any other mail).",
+						"For connect and disconnect: gmail (Gmail or Google Workspace), outlook (Outlook, Hotmail or Microsoft 365), or imap (any other mail, such as iCloud, Yahoo or a company's own server).",
 				},
 			},
 			required: ["operation"],
