@@ -63,8 +63,6 @@ export const imapWords = dictionary({
 			`ログインできませんでした。ユーザー名とパスワードを確かめてください。${guide}`,
 		noInbox:
 			"ログインはできましたが、受信トレイ（INBOX）を開けませんでした。このアカウントのメールボックスを確かめてください",
-		notRegistered:
-			"メールボックスを連携する前に、スレッドで GitHub のアカウントを登録してください",
 		linkUsed: `このリンクはもう使われました。${JA_ASK_AGAIN}`,
 		linkExpired: `リンクの期限（10分）が切れました。${JA_ASK_AGAIN}`,
 		linkInvalid: `リンクが正しくありません。${JA_ASK_AGAIN}`,
@@ -121,8 +119,6 @@ export const imapWords = dictionary({
 			`Could not sign in. Please check the user name and password. ${guide}`,
 		noInbox:
 			"Signed in, but the inbox (INBOX) could not be opened. Please check the account's mailbox.",
-		notRegistered:
-			"Please register your GitHub account in the thread before linking a mailbox.",
 		linkUsed: `This link has already been used. ${EN_ASK_AGAIN}`,
 		linkExpired: `This link has expired (links last 10 minutes). ${EN_ASK_AGAIN}`,
 		linkInvalid: `This link is not valid. ${EN_ASK_AGAIN}`,

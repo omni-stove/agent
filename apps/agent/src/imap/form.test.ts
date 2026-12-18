@@ -58,11 +58,6 @@ beforeEach(() => {
 		});
 	}
 	env = { DB: d1.db, IMAP_TOKEN_KEY: TOKEN_KEY } as unknown as Env;
-	sqlite
-		.prepare(
-			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES (?, ?, 'alice', 0)",
-		)
-		.run(alice.platform, alice.userId);
 });
 
 afterEach(() => {
@@ -180,12 +175,6 @@ describe("フォームを開く", () => {
 		const response = await open(url.href);
 		expect(response.status).toBe(400);
 		expect(await response.text()).toContain("リンクが正しくありません");
-	});
-
-	it("GitHub を登録していない人のリンクは開けない", async () => {
-		const response = await open(await linkFor(bob));
-		expect(response.status).toBe(400);
-		expect(await response.text()).toContain("GitHub");
 	});
 
 	it("IMAP_TOKEN_KEY が無ければリンクを作らず、フォームも開かない", async () => {
@@ -374,11 +363,6 @@ describe("D1ImapAccounts", () => {
 		password: PASSWORD,
 	};
 
-	it("登録の無い人のものは保存しない", async () => {
-		expect(await (await accounts()).save(bob, login)).toBe(false);
-		expect(storedRows()).toEqual([]);
-	});
-
 	it("保存し直すと最初の日時を残し、サーバーかユーザー名が変われば下書きフォルダを忘れる", async () => {
 		const store = await accounts();
 		await store.save(alice, login);
@@ -409,11 +393,6 @@ describe("D1ImapAccounts", () => {
 	it("別の人の行に移したパスワードと、鍵を替えたあとのパスワードは読めず、消す", async () => {
 		const store = await accounts();
 		await store.save(alice, login);
-		sqlite
-			.prepare(
-				"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES (?, ?, 'bob', 0)",
-			)
-			.run(bob.platform, bob.userId);
 		sqlite.exec(
 			`INSERT INTO imap_accounts (platform, user_id, host, port, username, password, created_at, updated_at)
 			SELECT platform, 'U0BOB', host, port, username, password, created_at, updated_at FROM imap_accounts`,

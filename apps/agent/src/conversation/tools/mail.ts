@@ -250,7 +250,7 @@ export interface MailToolDeps {
 	links: MailboxLinks & { accounts: MailAccounts };
 	/** Makes the link of `connect`, by provider: the Google link, the start of Microsoft's OAuth, the IMAP form. */
 	connect: Record<MailProvider, MailConnectLink>;
-	/** Tells who has a GitHub link, which `answer` and linking Outlook or IMAP need. */
+	/** Tells who has a GitHub link, which `answer` needs. */
 	users: UserRegistry;
 	/** Without it, the tool has no `answer` operation. */
 	answer?: MailAnswerDeps;
@@ -268,8 +268,7 @@ export interface MailToolDeps {
  *   needed, looks into the repo's code when the email asks about the product, and saves the reply as a draft, posting
  *   its progress in the channel. It needs a GitHub link and a link of the mailbox that can read mail and save drafts.
  *   Asked again while the same email is under way, it says so instead of beginning again.
- * - `connect` returns the link with which the caller links a mailbox of `provider`, shown to them alone. Outlook and
- *   IMAP need a GitHub link, as the link is kept with the person's registration.
+ * - `connect` returns the link with which the caller links a mailbox of `provider`, shown to them alone.
  * - `disconnect` removes the caller's Outlook or IMAP link. Gmail is read over the Google link, which other features
  *   use as well, so for it the way to remove the Google link is returned instead.
  *
@@ -279,7 +278,7 @@ export interface MailToolDeps {
  * to post.
  *
  * @throws {ToolError} From `run`, when the operation, the mailbox or the provider is not one it has, its input is
- *   missing or too long, the caller of `answer` or of linking Outlook or IMAP has no GitHub link (final), linking a
+ *   missing or too long, the caller of `answer` has no GitHub link (final), linking a
  *   provider is not set up (final), the mailbox's link cannot read mail or save drafts (final), or the mailbox refuses
  *   or fails (final, except for an email that is not found).
  * @feature mail
@@ -757,13 +756,6 @@ async function connect(
 	const provider = providerOrThrow(input.provider, words.providerInvalid);
 	if (provider === null) {
 		throw new ToolError(words.providerInvalid("undefined"));
-	}
-	// Outlook's and IMAP's links are kept with the person's registration (user_links), which the Google link is not.
-	if (provider !== "gmail") {
-		const actor = await checkRegistered(deps.users, user, locale);
-		if (!actor.ok) {
-			throw new ToolError(actor.reason, { final: true });
-		}
 	}
 	const url = await deps.connect[provider](
 		{ ...user, name: context.userName },

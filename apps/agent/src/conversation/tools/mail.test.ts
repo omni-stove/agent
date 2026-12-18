@@ -549,21 +549,14 @@ describe("mail: connect", () => {
 		expect(mailboxes).not.toHaveBeenCalled();
 	});
 
-	it("Outlook のリンクは GitHub と連携していない人には作らず、Gmail のリンクは作る", async () => {
+	it("GitHub と連携していない人にも、どの接続先のリンクも作る", async () => {
 		const { connect, run } = setup();
 		const asStranger = context("ja", stranger);
 
-		const refused = await refusal(
-			run({ operation: "connect", provider: "outlook" }, asStranger),
-		);
-		await run({ operation: "connect", provider: "gmail" }, asStranger);
-
-		expect(refused).toMatchObject({
-			message: expect.stringContaining("GitHub との連携が要ります"),
-			final: true,
-		});
-		expect(connect.outlook).not.toHaveBeenCalled();
-		expect(connect.gmail).toHaveBeenCalledTimes(1);
+		for (const provider of ["gmail", "outlook", "imap"] as const) {
+			await run({ operation: "connect", provider }, asStranger);
+			expect(connect[provider]).toHaveBeenCalledTimes(1);
+		}
 	});
 
 	it("連携を設定していない接続先と、知らない接続先は断る", async () => {

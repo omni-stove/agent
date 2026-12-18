@@ -133,9 +133,6 @@ export class D1MicrosoftMailCredentials {
 
 	/**
 	 * Stores `user`'s Microsoft account and its tokens, replacing an earlier link but keeping when they first linked.
-	 * `user` must be registered (`user_links`); the row is deleted with their registration.
-	 *
-	 * @throws If `user` is not registered (the foreign key of `microsoft_links`).
 	 */
 	async save(input: {
 		user: ChatUser;

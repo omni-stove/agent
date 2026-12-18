@@ -74,7 +74,7 @@ type AppContext = Context<{ Bindings: Env }>;
  *   carries.
  *
  * All answer HTML for a browser. A malformed, tampered or expired `state` (10 minutes), a link without an ID or
- * already used, an unregistered user, a consent the user declined, a tenant that needs its administrator's consent
+ * already used, a consent the user declined, a tenant that needs its administrator's consent
  * (a page asking the user to get it), `Mail.ReadWrite` not granted, a code Entra ID no longer accepts, an account
  * without a mailbox, and a callback opened in another browser than the start are 400; a button posted from another
  * site is 403. Microsoft failing is 502, and unset Microsoft secrets 500. Mount it with
@@ -111,9 +111,6 @@ export function microsoftMailOAuth(deps: MicrosoftMailOAuthDeps = {}): Hono<{
 		}
 		if (found.used) {
 			return page(c, 400, words.linkUsed, locale);
-		}
-		if (!(await isRegistered(c.env.DB, user))) {
-			return page(c, 400, words.notRegistered, locale);
 		}
 		return page(
 			c,
@@ -241,10 +238,6 @@ export function microsoftMailOAuth(deps: MicrosoftMailOAuthDeps = {}): Hono<{
 		}
 		if (verifier === undefined || verifier === "") {
 			return page(c, 400, words.otherBrowser, locale);
-		}
-		// microsoft_links needs the registration, so the code is not redeemed for a link that could not be stored.
-		if (!(await isRegistered(c.env.DB, user))) {
-			return page(c, 400, words.notRegistered, locale);
 		}
 		const endpoint = new MicrosoftTokenEndpoint(setup.config, {
 			fetch: fetcher,
@@ -382,16 +375,6 @@ async function mailboxAddress(
 		return { ok: true, email: userPrincipalName };
 	}
 	return { ok: false, reason: "noMailbox" };
-}
-
-async function isRegistered(db: D1Database, user: ChatUser): Promise<boolean> {
-	const row = await db
-		.prepare(
-			"SELECT 1 AS found FROM user_links WHERE platform = ?1 AND user_id = ?2",
-		)
-		.bind(user.platform, user.userId)
-		.first<{ found: number }>();
-	return row !== null;
 }
 
 type Setup =
