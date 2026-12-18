@@ -23,7 +23,7 @@ export const TOOL_GROUPS = {
 		"create_google_sheet",
 		"create_google_slides",
 	],
-	expenses: ["create_freee_expense", "connect_freee"],
+	expenses: ["freee"],
 	bookings: ["booking"],
 	hotels: ["search_hotels"],
 	restaurants: ["search_restaurants"],

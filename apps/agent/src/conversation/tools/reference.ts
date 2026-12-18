@@ -1,3 +1,4 @@
+import type { ThreadFileDownloader } from "../../chat/files";
 import { referenceWords } from "../../references/messages";
 import {
 	MAX_READABLE_LENGTH,
@@ -18,7 +19,6 @@ import type {
 import { checkRegistered } from "../../users/access";
 import { attachmentSnapshot } from "../attachments";
 import { ToolError } from "../errors";
-import type { ThreadFileDownloader } from "./create-freee-expense";
 import { requestWords } from "./request-messages";
 
 /**

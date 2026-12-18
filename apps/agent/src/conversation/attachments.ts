@@ -1,11 +1,10 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { ThreadFileError } from "../chat/files";
+import { type ThreadFileDownloader, ThreadFileError } from "../chat/files";
 import type { Locale } from "../i18n/locale";
 import type { ReferenceSnapshot } from "../references/types";
 import type { ThreadFile } from "../types";
 import { attachmentWords } from "./attachments-messages";
 import { ToolError } from "./errors";
-import type { ThreadFileDownloader } from "./tools/create-freee-expense";
 
 const MB = 1024 * 1024;
 // The Messages API refuses an image over 5 MB once base64-encoded, which is 4/3 of the bytes.

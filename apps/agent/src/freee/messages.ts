@@ -6,7 +6,7 @@ const EN_ASK_AGAIN =
 
 /**
  * The words of the freee link in each language: the pages the OAuth routes answer, the reasons a linked user's
- * freee session cannot be had, and what `connect_freee` tells the user.
+ * freee session cannot be had, and what `freee`'s `connect` tells the user.
  *
  * @example
  *   freeeWords(locale).linkUsed;
