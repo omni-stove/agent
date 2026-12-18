@@ -34,6 +34,7 @@ const DRIVE = "https://www.googleapis.com/auth/drive.readonly";
 const SHEETS = "https://www.googleapis.com/auth/spreadsheets.readonly";
 const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
 const DOCUMENTS = "https://www.googleapis.com/auth/documents";
+const SPREADSHEETS = "https://www.googleapis.com/auth/spreadsheets";
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const GMAIL_COMPOSE = "https://www.googleapis.com/auth/gmail.compose";
 const CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events";
@@ -392,7 +393,7 @@ describe("/oauth/google/start", () => {
 			client_id: CLIENT_ID,
 			redirect_uri: `${ORIGIN}/oauth/google/callback`,
 			response_type: "code",
-			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE} ${DOCUMENTS} ${GMAIL} ${GMAIL_COMPOSE} ${CALENDAR_EVENTS} ${CALENDAR_FREEBUSY} ${CALENDAR_LIST} ${TASKS}`,
+			scope: `openid email ${DRIVE} ${SHEETS} ${DRIVE_FILE} ${DOCUMENTS} ${SPREADSHEETS} ${GMAIL} ${GMAIL_COMPOSE} ${CALENDAR_EVENTS} ${CALENDAR_FREEBUSY} ${CALENDAR_LIST} ${TASKS}`,
 			access_type: "offline",
 			prompt: "consent",
 			code_challenge_method: "S256",

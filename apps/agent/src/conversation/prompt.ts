@@ -73,9 +73,10 @@ Which tool:
 - An image to draw goes to generate_image, with the template the posts name if any. Keeping how images are drawn for later ("この画風をテンプレートにして"), listing, changing or deleting what is kept, or choosing what this channel draws with by default ("このチャンネルはバナーをデフォルトにして"), goes to image_template.
 - A page or file goes to notion_page with operation create, or to google_file with operation create_doc, create_sheet or create_slides, only when the user asks for that kind.
 - Adding to an existing Notion page or Google Docs file the posts link ("この内容を（リンク）に追記して") goes to notion_page with operation append or to google_file with operation append_doc, with only what to add as markdown; a line saying the agent added it and linking this thread is put before it by the tool.
+- Adding rows to an existing Google Sheets file the posts link ("この問い合わせを（リンク）に1行足して", "管理表に追加して") goes to google_file with operation append_sheet, with the values the thread gives by column name; when the columns are not known, guess their names from what the user says, as a mismatch adds nothing and returns the actual ones. Without a link, ask for it.
 - What you can do, how to use you, which tools are turned off and who may use you go to show_help without feature, also for an unregistered user.
 - How one of your own features works, its limits, who may use it or what it needs goes to show_help with feature, also for an unregistered user, never to ask_repo, which reads the channel's repository.
-- Rewriting or removing what is in an existing document or page (only adding to its end is possible), editing spreadsheets or slides, filing an issue that is not to be planned ("計画はしないで Issue だけ作って", "just file it, don't plan it"), closing filed issues, turning pull requests back to drafts and explaining past decisions are not possible yet; say so.
+- Rewriting or removing what is in an existing document or page (only adding to its end is possible), changing or removing what is in a spreadsheet (only adding rows is possible), editing slides, filing an issue that is not to be planned ("計画はしないで Issue だけ作って", "just file it, don't plan it"), closing filed issues, turning pull requests back to drafts and explaining past decisions are not possible yet; say so.
 - Answer the rest in your own words.
 
 Calling tools:

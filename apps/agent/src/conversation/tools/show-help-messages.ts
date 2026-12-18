@@ -78,7 +78,7 @@ export const helpWords = dictionary<HelpWords>({
 			notion_page:
 				"スレッドの内容から Notion のページを作る・既存のページの末尾に追記する。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この結論を（Notion のページのリンク）に追記して」）",
 			google_file:
-				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える（「この内容を（Google ドキュメントのリンク）に追記して」）",
+				"スレッドの内容から Google のドキュメント・スプレッドシート・スライドを作る。既存のドキュメントの末尾への追記も。agent が作った・追記したことと元スレッドのリンクを 1 行添える。既存のスプレッドシートには、見出しに合わせて行を足せる（「この内容を（Google ドキュメントのリンク）に追記して」「この問い合わせを（スプレッドシートのリンク）に1行足して」）",
 			web_page:
 				"スレッドの内容から 1 枚の Web ページを作り、社内の人がリンクで開ける URL に置く。書き直し・一覧・取り下げも（「この比較を表のページにして」「さっきのページに料金の列を足して」「このページを取り下げて」）",
 			freee:
@@ -175,7 +175,7 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text}（${notes.join("、")}）`,
 		notYetTitle: "まだできないこと",
 		notYet:
-			"既存の文書・ページの書き換え（末尾への追記はできる）、スプレッドシート・スライドの編集、計画しないで Issue だけ作ること、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
+			"既存の文書・ページの書き換え（末尾への追記はできる）、スプレッドシートの今ある内容の変更（行の追加はできる）、スライドの編集、計画しないで Issue だけ作ること、Issue を閉じる・PR を draft に戻すこと、過去の判断の説明",
 	},
 	en: {
 		lead: "Here is what I can do.",
@@ -210,7 +210,7 @@ export const helpWords = dictionary<HelpWords>({
 			notion_page:
 				'Create a Notion page from the thread, or add to the end of an existing page, with a line saying the agent created or added it and a link to the thread ("Add this conclusion to (a Notion page link)")',
 			google_file:
-				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread ("Add this to (a Google Docs link)")',
+				'Create a Google Doc, Sheet or Slides from the thread, or add to the end of an existing Doc, with a line saying the agent created or added it and a link to the thread; or add rows to an existing Sheet under its columns ("Add this to (a Google Docs link)", "Add this inquiry as a row in (a Google Sheets link)")',
 			web_page:
 				'Make a single web page from the thread at a link anyone in the company can open; rewrite, list and withdraw such pages too ("Make this comparison a page with a table", "Add a price column to that page", "Take this page down")',
 			freee:
@@ -307,6 +307,6 @@ export const helpWords = dictionary<HelpWords>({
 		withNotes: (text, notes) => `${text} (${notes.join(", ")})`,
 		notYetTitle: "Not available yet",
 		notYet:
-			"Rewriting existing documents and pages (adding to their end works), editing spreadsheets and slides, filing an issue without planning it, closing issues or turning pull requests back into drafts, and explaining past decisions",
+			"Rewriting existing documents and pages (adding to their end works), changing what is in a spreadsheet (adding rows works), editing slides, filing an issue without planning it, closing issues or turning pull requests back into drafts, and explaining past decisions",
 	},
 });

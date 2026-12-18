@@ -119,6 +119,44 @@ export interface GoogleDocAppender {
 	): Promise<CreatedDocument>;
 }
 
+/** What adding rows to a Google Sheets file came to. */
+export type AppendRowsOutcome =
+	| {
+			kind: "appended";
+			/** The file's title and the link that opens it at the sheet added to. */
+			title: string;
+			url: string;
+			/** The name of the sheet (tab) added to. */
+			sheetTitle: string;
+			/** What each added row holds, by the header's own column names, without its empty cells. */
+			rows: { column: string; value: string }[][];
+	  }
+	/** Nothing was added because the sheet or a column was not found; `reason` lists those there are. */
+	| { kind: "unresolved"; reason: string };
+
+/** Adds rows to existing Google Sheets files with the requester's access token, never changing or removing what is there. */
+export interface GoogleSheetAppender {
+	/**
+	 * Adds `rows` after the last row with data of a sheet in the file `spreadsheetUrl` links to, each value under the
+	 * column whose header has its name.
+	 *
+	 * @param input `sheetTitle` is the sheet's name, or `null` for the one the link was opened at or the only one.
+	 * @param origin Its thread link fills a column made for it, when the header has one and the row leaves it out.
+	 * @throws {DocumentWriteError} When `requester` has not linked a Google account or has not granted the scope to
+	 *   edit spreadsheets, the link is not a Google Sheets file they can edit, or Google refuses or fails, with a
+	 *   reason for the thread. When it is not known whether the rows were added, the reason says to check the file.
+	 */
+	appendRows(
+		input: {
+			spreadsheetUrl: string;
+			sheetTitle: string | null;
+			rows: Record<string, string>[];
+		},
+		requester: ChatUser,
+		origin: DocumentOrigin,
+	): Promise<AppendRowsOutcome>;
+}
+
 /**
  * A document that cannot be created, with a Japanese message that can be returned to the conversation model
  * and shown to the user as is.

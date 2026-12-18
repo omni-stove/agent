@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+	type AppendRowsOutcome,
 	DocumentWriteError,
 	type GoogleDocAppender,
 	type GoogleFileWriter,
+	type GoogleSheetAppender,
 } from "../../documents/types";
 import type { Locale } from "../../i18n/locale";
 import { ToolRegistry } from "../../tools";
@@ -12,6 +14,8 @@ import { type GoogleFileInput, googleFileTool } from "./google-file";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const DOC_URL = "https://docs.google.com/document/d/DOC1/edit";
+
+const SHEET_URL = "https://docs.google.com/spreadsheets/d/S1/edit#gid=7";
 
 /** The origin of what the tool writes in the test thread, whose context has no database to name alice from. */
 const ORIGIN = {
@@ -40,7 +44,21 @@ function setup() {
 			sharedDomain: "example.com" as string | null,
 		})),
 		appendDocument: vi.fn(async () => ({ title: "設計メモ", url: DOC_URL })),
-	} satisfies GoogleFileWriter & GoogleDocAppender;
+		appendRows: vi.fn(
+			async (): Promise<AppendRowsOutcome> => ({
+				kind: "appended",
+				title: "管理表",
+				url: SHEET_URL,
+				sheetTitle: "問い合わせ",
+				rows: [
+					[
+						{ column: "件名", value: "文字\n化け" },
+						{ column: "件数", value: "3" },
+					],
+				],
+			}),
+		),
+	} satisfies GoogleFileWriter & GoogleDocAppender & GoogleSheetAppender;
 	const context = (locale: Locale = "ja") =>
 		({
 			threadId: "slack:C0DEV:1.0",
@@ -66,7 +84,13 @@ describe("google_file の定義", () => {
 				properties: {
 					operation: {
 						type: "string",
-						enum: ["create_doc", "append_doc", "create_sheet", "create_slides"],
+						enum: [
+							"create_doc",
+							"append_doc",
+							"create_sheet",
+							"append_sheet",
+							"create_slides",
+						],
 					},
 				},
 			},
@@ -77,6 +101,9 @@ describe("google_file の定義", () => {
 			"markdown",
 			"document_url",
 			"sheets",
+			"spreadsheet_url",
+			"sheet_title",
+			"rows",
 			"slides",
 		]);
 	});
@@ -271,6 +298,72 @@ describe("google_file の create_sheet", () => {
 	});
 });
 
+describe("google_file の append_sheet", () => {
+	it("列の名前ごとの値と出所を渡し、足した行とリンクを返す", async () => {
+		const { run, writer } = setup();
+
+		const output = await run({
+			operation: "append_sheet",
+			spreadsheet_url: ` ${SHEET_URL} `,
+			rows: [{ 件名: " 文字化け ", 件数: 3, 担当: "" }],
+		});
+
+		expect(writer.appendRows).toHaveBeenCalledWith(
+			{
+				spreadsheetUrl: SHEET_URL,
+				sheetTitle: null,
+				rows: [{ 件名: "文字化け", 件数: "3" }],
+			},
+			alice,
+			ORIGIN,
+		);
+		expect(output).toEqual({
+			reply: `Google スプレッドシートに 1 行足しました: 管理表（シート「問い合わせ」）\n- 件名: 文字 化け / 件数: 3\n${SHEET_URL}`,
+			title: "管理表",
+			url: SHEET_URL,
+		});
+	});
+
+	it("列が合わなければ、モデルが直せるエラーで実際の見出しを返す", async () => {
+		const { run, writer } = setup();
+		writer.appendRows.mockResolvedValueOnce({
+			kind: "unresolved",
+			reason: "実際の見出し: 件名",
+		});
+
+		await expect(
+			run({
+				operation: "append_sheet",
+				spreadsheet_url: SHEET_URL,
+				rows: [{ 題: "x" }],
+			}),
+		).rejects.toMatchObject({
+			name: "ToolError",
+			message: "実際の見出し: 件名",
+			final: false,
+		});
+	});
+
+	it.each([
+		[
+			{ rows: [{ a: "x" }] },
+			"行を足す Google スプレッドシートのリンクが空です",
+		],
+		[{ spreadsheet_url: SHEET_URL, rows: [] }, "足す行がありません"],
+		[
+			{ spreadsheet_url: SHEET_URL, rows: [{ a: "x" }, { a: " " }] },
+			"2 行目に入れる値がありません",
+		],
+	])("入力が %j なら writer を呼ばずに断る", async (input, message) => {
+		const { run, writer } = setup();
+
+		await expect(run({ operation: "append_sheet", ...input })).rejects.toThrow(
+			new ToolError(message),
+		);
+		expect(writer.appendRows).not.toHaveBeenCalled();
+	});
+});
+
 describe("google_file の create_slides", () => {
 	it("タイトルと本文のスライドと出所を渡してスライドを作る", async () => {
 		const { run, writer } = setup();
@@ -330,7 +423,7 @@ describe("google_file の operation", () => {
 			run({ operation: "create", title: "a", markdown: "x" }),
 		).rejects.toThrow(
 			new ToolError(
-				'operation は create_doc・append_doc・create_sheet・create_slides のどれかで指定してください: "create"',
+				'operation は create_doc・append_doc・create_sheet・append_sheet・create_slides のどれかで指定してください: "create"',
 			),
 		);
 		expect(writer.createDocument).not.toHaveBeenCalled();

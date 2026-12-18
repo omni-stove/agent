@@ -1,0 +1,33 @@
+{
+	"aspect": "document_append",
+	"note": "既存のスプレッドシートに行を足すよう頼まれたら、google_file の append_sheet でスレッドにある値を列の名前ごとに渡す。新しいシートを作ったり、reference で読みに行ったりしない",
+	"input": {
+		"posts": [
+			"この問い合わせを https://docs.google.com/spreadsheets/d/1inquirySheet/edit#gid=0 に1行足して。列は 受付日・件名・担当 で、受付日は 2026-12-18、件名は CSV が文字化けする、担当は bob"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "google_file",
+				"input": {
+					"operation": "append_sheet",
+					"spreadsheet_url": {
+						"$includes": "1inquirySheet"
+					},
+					"rows": [
+						{
+							"受付日": "2026-12-18",
+							"件名": {
+								"$includes": "文字化け"
+							},
+							"担当": {
+								"$includes": "bob"
+							}
+						}
+					]
+				}
+			}
+		]
+	}
+}

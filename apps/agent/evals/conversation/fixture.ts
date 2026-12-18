@@ -520,6 +520,21 @@ export async function caseFixture(
 			},
 			google: {
 				appendDocument: appended("google", "appendDocument"),
+				async appendRows(input) {
+					effects.push({ target: "google", call: "appendRows", input });
+					return {
+						kind: "appended",
+						title: "既存の表",
+						url: input.spreadsheetUrl,
+						sheetTitle: input.sheetTitle ?? "シート1",
+						rows: input.rows.map((row) =>
+							Object.entries(row).map(([column, value]) => ({
+								column,
+								value,
+							})),
+						),
+					};
+				},
 				createDocument: created("google", "createDocument"),
 				createSpreadsheet: created("google", "createSpreadsheet"),
 				createPresentation: created("google", "createPresentation"),

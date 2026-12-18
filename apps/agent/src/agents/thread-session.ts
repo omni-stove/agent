@@ -92,6 +92,7 @@ import { DecisionStore } from "../decisions/store";
 import type {
 	GoogleDocAppender,
 	GoogleFileWriter,
+	GoogleSheetAppender,
 	NotionPageAppender,
 	NotionPageWriter,
 } from "../documents/types";
@@ -465,11 +466,11 @@ export interface ThreadSessionDeps {
 	 */
 	notionWriter?: NotionPageWriter & NotionPageAppender;
 	/**
-	 * Creates Google Docs, Sheets and Slides files, adds to existing Docs files, and creates the minutes documents of
+	 * Creates Google Docs, Sheets and Slides files, adds to existing Docs and Sheets files, and creates the minutes documents of
 	 * meetings; defaults to the requester's linked Google account (`googleFileWriterFor`, over
 	 * `googleAccessTokensFor(env)`).
 	 */
-	googleWriter?: GoogleFileWriter & GoogleDocAppender;
+	googleWriter?: GoogleFileWriter & GoogleDocAppender & GoogleSheetAppender;
 	/**
 	 * Posts Markdown at the top level of another channel in the agent's name, through the ingress Agent
 	 * (`IngressAgent.postToChannel`), and returns the thread ID of the replies to it; `channel_post` delivers
@@ -2087,7 +2088,9 @@ export class ThreadSession {
 	}
 
 	/** Returns the writer of the requester's Google Docs, Sheets and Slides files (`ThreadSessionDeps.googleWriter`). */
-	#googleWriterOf(): GoogleFileWriter & GoogleDocAppender {
+	#googleWriterOf(): GoogleFileWriter &
+		GoogleDocAppender &
+		GoogleSheetAppender {
 		return (
 			this.#deps.googleWriter ??
 			googleFileWriterFor(this.#deps.env, { locale: this.#locale })
