@@ -84,6 +84,7 @@ export const HELP_ENTRIES = {
 	search_hotels: { section: "errands" },
 	calendar: { section: "errands" },
 	reminder: { section: "errands" },
+	channel_post: { section: "errands" },
 	task: { section: "errands" },
 	mail: { section: "errands" },
 	mail_watch: { section: "errands" },
@@ -126,7 +127,6 @@ export type HelpAbility =
 	| "search_x"
 	| "background_research"
 	| "run_prompts"
-	| "pause_request_reminders"
 	| "appoint_admins"
 	| "set_access_rules";
 

@@ -11,6 +11,7 @@ import type {
 import type { ConversationReply } from "./conversation";
 import { ToolError } from "./errors";
 import { calendarTool } from "./tools/calendar";
+import { type ChatThreadToolDeps, chatThreadTool } from "./tools/chat-thread";
 import { type MailToolDeps, mailTool } from "./tools/mail";
 import { type ReferenceToolDeps, referenceTool } from "./tools/reference";
 import { STAY_SILENT_TOOL } from "./tools/stay-silent";
@@ -116,6 +117,11 @@ const referenceDeps = {
 	users: {},
 } as unknown as Omit<ReferenceToolDeps, "issue">;
 
+const chatThreadDeps = {
+	thisThread: { read: vi.fn() },
+	linked: { read: vi.fn() },
+} as unknown as ChatThreadToolDeps;
+
 /**
  * Every tool of the conversation, as a turn offering all of them would build them: the real build for the tools
  * whose rule looks at their schema, a fake for the rest.
@@ -134,6 +140,7 @@ function everyTool(): ConversationTool[] {
 			messages: { create: vi.fn() },
 			onResponse: () => {},
 		}) as ConversationTool,
+		chat_thread: chatThreadTool(chatThreadDeps) as ConversationTool,
 	};
 	return Object.keys(UNATTENDED_RULES).map(
 		(name) => special[name] ?? fake(name),
@@ -218,6 +225,26 @@ describe("unattendedTools", () => {
 			]) {
 				expect(offered).not.toContain(name);
 			}
+		}
+	});
+
+	it("chat_thread は定期実行で read_this と read_linked をどちらも使え、API からは使えない", () => {
+		const chatThread = chatThreadTool(chatThreadDeps) as ConversationTool;
+		const tool = toolNamed(
+			unattendedTools([chatThread], "schedule"),
+			"chat_thread",
+		);
+		expect(operationEnum(tool)).toEqual(["read_this", "read_linked"]);
+		expect(names(unattendedTools([chatThread], "api"))).toEqual([
+			STAY_SILENT_TOOL,
+		]);
+	});
+
+	it("channel_post はどちらのきっかけでも出さない", () => {
+		for (const trigger of ["schedule", "api"] as UnattendedTrigger[]) {
+			expect(names(unattendedTools([fake("channel_post")], trigger))).toEqual([
+				STAY_SILENT_TOOL,
+			]);
 		}
 	});
 

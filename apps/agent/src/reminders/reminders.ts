@@ -169,7 +169,7 @@ export function postponedReminder(
  *
  * Built by the thread session over the thread's SQLite; `threadId` is the Agent's name.
  *
- * @feature reminder
+ * @feature request
  */
 export class Reminders {
 	readonly #run: SqlRun;

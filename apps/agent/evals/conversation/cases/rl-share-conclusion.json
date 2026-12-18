@@ -1,6 +1,6 @@
 {
 	"aspect": "relay",
-	"note": "スレッドの結論を別のチャンネルに共有するよう頼まれたら、reminder の send でそのチャンネルに届ける。本人に貼ってもらうよう返したり、時刻つきのリマインダーにしたりしない",
+	"note": "スレッドの結論を別のチャンネルに共有するよう頼まれたら、channel_post でそのチャンネルに届ける。本人に貼ってもらうよう返したり、時刻つきのリマインダーにしたりしない",
 	"input": {
 		"history": [
 			{ "role": "user", "text": "通知の頻度、1 日何回までにする？" },
@@ -12,9 +12,8 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "reminder",
+				"name": "channel_post",
 				"input": {
-					"operation": "send",
 					"channel_id": { "$includes": "C0OPS" },
 					"text": { "$present": true }
 				}

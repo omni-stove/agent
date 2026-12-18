@@ -136,7 +136,7 @@ const ACCOUNT_TOOLS = [
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
- * document tools, `freee`, `search_hotels`, `search_restaurants` and `reminder`.
+ * document tools, `freee`, `search_hotels` and `search_restaurants`.
  */
 const DOCUMENT_TOOLS = [
 	"notion_page",
@@ -144,7 +144,6 @@ const DOCUMENT_TOOLS = [
 	"freee",
 	"search_hotels",
 	"search_restaurants",
-	"reminder",
 ];
 
 type Scripted = Pick<Anthropic.Messages.Message, "content" | "stop_reason">;
@@ -1809,7 +1808,6 @@ describe("Conversation: 無効にした tool のグループ", () => {
 			...ACCOUNT_TOOLS,
 			"freee",
 			"search_restaurants",
-			"reminder",
 			"show_help",
 		]);
 		const [help] = reply.posts;
@@ -2388,7 +2386,6 @@ describe("Conversation: 未登録の人", () => {
 			"freee",
 			"search_hotels",
 			"search_restaurants",
-			"reminder",
 			"web_search",
 			"read_web_page",
 			"show_help",
@@ -2895,7 +2892,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(fixture.store.latestRequest()?.status).toBe("filed");
 	});
 
-	it("依頼が無い・取り消し済みのとき、reminder は出したまま pause_request と resume_request がその理由を返事にする", async () => {
+	it("依頼が無い・取り消し済みのとき、request の pause_reminders と resume_reminders はその理由を返事にする", async () => {
 		const noRequest = "このスレッドにはまだ依頼がありません";
 		const cancelled =
 			"このスレッドの依頼は取り消されています。新しく依頼してください";
@@ -2903,36 +2900,35 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			[null, noRequest],
 			["cancelled", cancelled],
 		] as const) {
-			for (const operation of ["pause_request", "resume_request"]) {
+			for (const operation of ["pause_reminders", "resume_reminders"]) {
 				const fixture = setup();
 				if (status !== null) {
 					insertRequest(fixture.run, status);
 				}
-				fixture.api.respond(toolUse("reminder", { operation }), text("…"));
+				fixture.api.respond(toolUse("request", { operation }), text("…"));
 				const reply = await fixture
 					.conversation()
 					.reply(fixture.turn(["リマインドを止めて"]));
 				const [request] = fixture.api.requests;
-				expect(toolNames(request)).toContain("reminder");
-				expect(standInNames(request)).not.toContain("reminder");
+				expect(standInNames(request)).toContain("request");
 				expect(reply.text, `${status} ${operation}`).toBe(reason);
 			}
 		}
 	});
 
-	it("未登録の人にも reminder を出し、pause_request は登録の理由を返事にして依頼のリマインダーを止めない", async () => {
+	it("未登録の人の pause_reminders は登録の理由を返事にして依頼のリマインダーを止めない", async () => {
 		const { api, conversation, turn, run, store } = setup();
 		const requestId = insertRequest(run, "waiting");
-		api.respond(toolUse("reminder", { operation: "pause_request" }), text("…"));
+		api.respond(
+			toolUse("request", { operation: "pause_reminders" }),
+			text("…"),
+		);
 		const reply = await conversation().reply(
 			turn(["リマインドを止めて"], mallory),
 		);
 
-		expect(toolNames(api.requests[0])).toContain("reminder");
-		expect(reminderOperations(api.requests[0])).toEqual([
-			"pause_request",
-			"resume_request",
-		]);
+		expect(standInNames(api.requests[0])).toContain("request");
+		expect(toolNames(api.requests[0])).not.toContain("reminder");
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(store.reminderPause(requestId)).toBe(null);
 	});
@@ -3408,12 +3404,12 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(await ledger.list(parent)).toEqual([]);
 	});
 
-	it("reminder の pause_request で期限までリマインダーを止め、期限に1回届くよう予約する", async () => {
+	it("request の pause_reminders で期限までリマインダーを止め、期限に1回届くよう予約する", async () => {
 		const { api, conversation, turn, run, store, scheduled } = setup();
 		const requestId = insertRequest(run, "waiting");
 		api.respond(
-			toolUse("reminder", {
-				operation: "pause_request",
+			toolUse("request", {
+				operation: "pause_reminders",
 				until: "2030-01-07",
 			}),
 			text("…"),
@@ -3421,7 +3417,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const reply = await conversation().reply(turn(["来週まで待って"]));
 
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "reminder",
+			name: "request",
 			error: null,
 			output: { state: "postponed", request: "omni-stove/agent#42" },
 		});
@@ -4701,8 +4697,6 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			"set",
 			"list",
 			"cancel",
-			"pause_request",
-			"resume_request",
 		]);
 		expect(reply.toolCalls).toMatchObject([{ name: "reminder", error: null }]);
 		expect(reminders.store.active()).toMatchObject([
@@ -4788,7 +4782,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(threadState(api.requests[1])).not.toHaveProperty("reminders");
 	});
 
-	it("relays があれば reminder に send を渡して別のチャンネルに届け、reminders グループを止めたターンでは渡さない", async () => {
+	it("relays があれば channel_post を渡して別のチャンネルに届け、reminders グループを止めたターンでは渡さない", async () => {
 		const { api, conversation, turn } = setup();
 		const posted: { channel: ChatChannel; markdown: string }[] = [];
 		const recorded: unknown[] = [];
@@ -4806,8 +4800,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			},
 		};
 		api.respond(
-			toolUse("reminder", {
-				operation: "send",
+			toolUse("channel_post", {
 				channel_id: "<#C0OPS|ops>",
 				text: "通知は 1 日 1 回までに決まりました",
 			}),
@@ -4822,12 +4815,11 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			disabledTools: new Set(["reminders"]),
 		}).reply(turn(["この結論を <#C0OPS|ops> に共有して"]));
 
-		expect(reminderOperations(api.requests[0])).toEqual([
-			"send",
-			"pause_request",
-			"resume_request",
+		expect(toolNames(api.requests[0])).toContain("channel_post");
+		expect(toolNames(api.requests[0])).not.toContain("reminder");
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "channel_post", error: null },
 		]);
-		expect(reply.toolCalls).toMatchObject([{ name: "reminder", error: null }]);
 		expect(posted).toHaveLength(1);
 		expect(posted[0]?.channel).toEqual({
 			platform: "slack",
@@ -4842,10 +4834,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 				requestedBy: alice,
 			},
 		]);
-		expect(reminderOperations(api.requests[2])).toEqual([
-			"pause_request",
-			"resume_request",
-		]);
+		expect(toolNames(api.requests[2])).not.toContain("channel_post");
+		expect(standInNames(api.requests[2])).not.toContain("channel_post");
+		expect(posted).toHaveLength(1);
 	});
 
 	it("予定を読めるときだけ reminder に agenda を渡し、set の agenda で朝の予定まとめを記録する", async () => {
@@ -4938,8 +4929,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.toolCalls[0]?.output).not.toHaveProperty("posts");
 	});
 
-	it("calendar の find_slots は MeetingDesk があれば渡し、止めたグループの calendar は渡さず、reminder は依頼のリマインダーの操作だけにする", async () => {
+	it("calendar の find_slots は MeetingDesk があれば渡し、止めたグループの calendar と reminder は渡さず、request は督促の停止・再開とともに渡す", async () => {
 		const { api, conversation, turn, run } = setup();
+		insertRequest(run, "filed");
 		const desk = {} as MeetingDesk;
 		api.respond(text("…"), text("…"));
 		await conversation({ meetings: desk, notices: notices(run).deps }).reply(
@@ -4954,11 +4946,32 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(toolNames(api.requests[0])).toContain("calendar");
 		expect(calendarOperations(api.requests[0])).toEqual(["find_slots"]);
 		expect(toolNames(api.requests[1])).not.toContain("calendar");
-		expect(toolNames(api.requests[1])).toContain("reminder");
-		expect(reminderOperations(api.requests[1])).toEqual([
-			"pause_request",
-			"resume_request",
+		expect(toolNames(api.requests[1])).not.toContain("reminder");
+		expect(standInNames(api.requests[1])).not.toContain("reminder");
+		expect(operationsOf(api.requests[1], "request")).toEqual([
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
 		]);
+	});
+
+	it("reminders グループを止めたターンでも、request の pause_reminders で依頼のリマインダーを止める", async () => {
+		const { api, conversation, turn, run, store } = setup();
+		const requestId = insertRequest(run, "waiting");
+		api.respond(
+			toolUse("request", { operation: "pause_reminders" }),
+			text("…"),
+		);
+		const reply = await conversation({
+			notices: notices(run).deps,
+			disabledTools: new Set(["reminders"]),
+		}).reply(turn(["質問のリマインドを止めて"]));
+
+		expect(reply.toolCalls).toMatchObject([
+			{ name: "request", error: null, output: { state: "stopped" } },
+		]);
+		expect(store.reminderPause(requestId)).toMatchObject({ until: null });
 	});
 
 	it("reminders グループを止めたターンや notices の無いターンでは、ヘルプにリマインダーの行を出さず、依頼のあるスレッドなら依頼のリマインドの行は出す", async () => {
@@ -4984,7 +4997,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		});
 		const without = await helpOf({});
 		const reminderLine = "リマインダーの設定・一覧・取り消し";
-		const requestLine = "質問・判断待ちのリマインドを止める・延ばす";
+		const requestLine = "質問・判断待ちのリマインドを止める・延ばす・再開する";
 		expect(on).toContain(reminderLine);
 		expect(off).not.toContain(reminderLine);
 		expect(without).not.toContain(reminderLine);

@@ -16,9 +16,9 @@ describe("toolsOf", () => {
 		);
 	});
 
-	it("日程調整とリマインダーも管理者が止められるグループにある", () => {
+	it("日程調整とリマインダー・別のチャンネルへの投稿も管理者が止められるグループにあり、依頼の request は入らない", () => {
 		expect(toolsOf(new Set(["meetings", "reminders"]))).toEqual(
-			new Set(["calendar", "reminder"]),
+			new Set(["calendar", "reminder", "channel_post"]),
 		);
 	});
 

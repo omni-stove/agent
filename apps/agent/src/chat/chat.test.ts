@@ -342,7 +342,7 @@ describe("ChatIngress", () => {
 		author: { userId, isMe },
 	});
 
-	describe("reminder の send で届けた投稿への返信", () => {
+	describe("channel_post で届けた投稿への返信", () => {
 		const SOURCE = "slack:C0SRC:1699999000.000100";
 
 		/** D1's `relays` holding one delivered post, whose replies are in `threadId`. */

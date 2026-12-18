@@ -34,7 +34,7 @@ export type RelayChannelVerdict =
 
 /**
  * Tells whether `channel` is a public channel of the workspace or server the agent (and so whoever asks through
- * it) is in, that `reminder`'s `send` may post to. It does not throw: what it cannot tell is `unknown`.
+ * it) is in, that `channel_post` may post to. It does not throw: what it cannot tell is `unknown`.
  */
 export type RelayChannelCheck = (
 	channel: ChatChannel,
@@ -55,7 +55,7 @@ export type RelayChannelCheck = (
  * Failures are logged and answered `unknown`, so that nothing is delivered where it was not checked.
  *
  * @param deps `fetch` defaults to the global one; tests pass a fake.
- * @feature reminder
+ * @feature channel_post
  */
 export function relayChannelCheckFor(
 	env: Readonly<Partial<Env>>,

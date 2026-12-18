@@ -22,7 +22,7 @@ export const MAX_REMINDERS = REMINDER_DELAYS_MS.length;
  * @param at Unix epoch milliseconds.
  * @returns `at` itself if it is within business hours; otherwise 9:00 JST of the same day when `at` is a
  *   weekday before 9:00, else 9:00 JST of the next weekday.
- * @feature reminder
+ * @feature request
  */
 export function withinBusinessHours(at: number): number {
 	const local = at + JST_OFFSET_MS;
@@ -68,7 +68,7 @@ export function businessDay(at: number): BusinessDay {
  *
  * @param postedAt When the card was posted, in Unix epoch milliseconds.
  * @returns The send times in order, strictly increasing, as Dates for the Agent's `this.schedule(Date, …)`.
- * @feature reminder
+ * @feature request
  */
 export function reminderTimes(postedAt: number): Date[] {
 	const times: number[] = [];

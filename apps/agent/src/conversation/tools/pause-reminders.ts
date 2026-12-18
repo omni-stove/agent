@@ -19,7 +19,7 @@ import { ToolError } from "../errors";
 import { type RequestName, requestWords } from "./request-messages";
 import { requestName, requestToActOn } from "./thread-request";
 
-/** What the `reminder` tool's `pause_request` and `resume_request` return to the model. */
+/** What the `request` tool's `pause_reminders` and `resume_reminders` return to the model. */
 export interface PauseRemindersOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -51,7 +51,7 @@ export interface RequestRemindersDeps {
 
 /**
  * Stops a request's reminders (「止めて」), or with `until` postpones them to a date (「来週まで」). Only a registered
- * user may. The `pause_request` operation of the `reminder` tool runs it.
+ * user may. The `pause_reminders` operation of the `request` tool runs it.
  *
  * A postponement ends at the given time moved into business hours (`withinBusinessHours`). The reminders that
  * fall in the pause are not sent, and one reminder covering every card still waiting is scheduled through
@@ -62,7 +62,7 @@ export interface RequestRemindersDeps {
  * @returns The line to post, and the state the reminders are left in.
  * @throws {ToolError} When `until` is unreadable or passed, or (final) the user is not registered or there is no
  *   request to act on.
- * @feature reminder
+ * @feature request
  */
 export async function pauseRequestReminders(
 	deps: RequestRemindersDeps,
@@ -109,13 +109,13 @@ export async function pauseRequestReminders(
 
 /**
  * Lifts the pause of a request's reminders set by {@link pauseRequestReminders}, so that the next planned reminders
- * are sent. Only a registered user may. The `resume_request` operation of the `reminder` tool runs it.
+ * are sent. Only a registered user may. The `resume_reminders` operation of the `request` tool runs it.
  *
  * @param input The request's `issue_number`, as the model gave it.
  * @returns The line to post, with the state `resumed`.
  * @throws {ToolError} When the issue number is unreadable, or (final) the user is not registered, there is no
  *   request to act on, or its reminders are not paused.
- * @feature reminder
+ * @feature request
  */
 export async function resumeRequestReminders(
 	deps: RequestRemindersDeps,

@@ -391,7 +391,7 @@ export interface ThreadPoster {
  * - On Slack, `SUMMON_REACTION` put on a post in a public channel ({@link reaction}) asks the agent about the post
  *   as if whoever put it on had mentioned the agent with it: the post is answered in its thread, marked as a
  *   mention is, and the thread is subscribed.
- * - The first post someone makes in the thread of a post `reminder`'s `send` delivered, whether the thread is
+ * - The first post someone makes in the thread of a post `channel_post` delivered, whether the thread is
  *   followed, mentions the agent or neither ({@link otherMessage}), is told to the thread it was asked from
  *   (`notifyRelayReply`) before anything else is done with it.
  * - A button goes to the thread's `pressQuestionButton`, `pressDecisionButton`, `pressHandoverButton`,
@@ -514,7 +514,7 @@ export class ChatIngress {
 
 	/**
 	 * Handles a post in a thread the agent does not follow and that does not mention it (`onNewMessage`): when it is
-	 * the first reply to a post `reminder`'s `send` delivered, tells the thread that asked for it. Nothing else is
+	 * the first reply to a post `channel_post` delivered, tells the thread that asked for it. Nothing else is
 	 * done with it, and a post by the agent or by a user `membership` refuses is ignored.
 	 */
 	async otherMessage(thread: ChatThread, message: ChatMessage): Promise<void> {

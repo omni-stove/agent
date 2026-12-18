@@ -23,7 +23,6 @@ import {
 	type HandOverRequestInput,
 	handOverComment,
 } from "./hand-over-request";
-import { reminderTool } from "./reminder";
 import { requestTool } from "./request";
 
 const context = (user: ChatUser = alice, locale: Locale = "ja") =>
@@ -44,23 +43,18 @@ function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	);
 	const requestId = insertRequest(run, status);
 	const scheduled: { at: Date; target: ReminderTarget }[] = [];
-	const pause = reminderTool({
-		requests: {
-			store,
-			users: fakeUsers(),
-			schedule: async (at, target) => {
-				scheduled.push({ at, target });
-			},
-			now: () => NOW,
-		},
-	});
 	const fake = fakeGitHubOperations();
 	const request = requestTool({
 		store,
 		users: fakeUsers(),
 		github: fake.github,
 		events: fakeMetrics().eventLog,
+		schedule: async (at, target) => {
+			scheduled.push({ at, target });
+		},
+		now: () => NOW,
 	});
+	const pause = request;
 	const handOver = {
 		run: (input: HandOverRequestInput, at: ToolContext) =>
 			request.run({ operation: "hand_over", ...input }, at),
@@ -77,17 +71,27 @@ function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	};
 }
 
-describe("reminder: pause_request・resume_request", () => {
-	it("tool として登録できる", () => {
-		const { pause, request } = setup();
-		const registry = new ToolRegistry().register(pause).register(request);
+describe("request: pause_reminders・resume_reminders", () => {
+	it("tool として登録でき、operation に督促の停止と再開を出す", () => {
+		const { request } = setup();
+		const registry = new ToolRegistry().register(request);
 		const names = registry.definitions().map((tool) => tool.name);
-		expect(names).toEqual(["reminder", "request"]);
+		expect(names).toEqual(["request"]);
+		const schema = request.inputSchema as {
+			properties: Record<string, { enum?: string[] }>;
+		};
+		expect(schema.properties.operation?.enum).toEqual([
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
+		]);
+		expect(schema.properties).toHaveProperty("until");
 	});
 
 	it("期限なしで止め、何も予約しない", async () => {
 		const { pause, store, requestId, scheduled } = setup();
-		const output = await pause.run({ operation: "pause_request" }, context());
+		const output = await pause.run({ operation: "pause_reminders" }, context());
 		expect(output).toEqual({
 			reply: "依頼 omni-stove/agent#42 のリマインダーを止めました",
 			state: "stopped",
@@ -101,7 +105,7 @@ describe("reminder: pause_request・resume_request", () => {
 
 	it("延期は期限を平日の業務時間に寄せ、その時刻に1回だけの送り直しを予約する", async () => {
 		const { pause, store, requestId, scheduled } = setup();
-		const input = { operation: "pause_request", until: "2026-12-05" } as const;
+		const input = { operation: "pause_reminders", until: "2026-12-05" } as const;
 		const output = await pause.run(input, context());
 		expect(output).toEqual({
 			reply:
@@ -122,11 +126,11 @@ describe("reminder: pause_request・resume_request", () => {
 
 	it("止めているリマインダーを解除し、止まっていなければ断る", async () => {
 		const { pause, store, requestId } = setup();
-		await pause.run({ operation: "pause_request" }, context());
-		const output = await pause.run({ operation: "resume_request" }, context());
+		await pause.run({ operation: "pause_reminders" }, context());
+		const output = await pause.run({ operation: "resume_reminders" }, context());
 		expect(output).toMatchObject({ state: "resumed", until: null });
 		expect(store.reminderPause(requestId)).toBe(null);
-		const again = pause.run({ operation: "resume_request" }, context());
+		const again = pause.run({ operation: "resume_reminders" }, context());
 		await expect(postedRejection(again)).resolves.toBe(
 			`${REQUEST}のリマインダーは止まっていません`,
 		);
@@ -138,7 +142,7 @@ describe("reminder: pause_request・resume_request", () => {
 	];
 	it.each(refused)("期限 %s は断り、何も止めない", async (until, reason) => {
 		const { pause, store, requestId, scheduled } = setup();
-		const paused = pause.run({ operation: "pause_request", until }, context());
+		const paused = pause.run({ operation: "pause_reminders", until }, context());
 		await expect(paused).rejects.toThrow(reason);
 		await expect(postedRejection(paused)).resolves.toBeNull();
 		expect(store.reminderPause(requestId)).toBe(null);
@@ -147,12 +151,12 @@ describe("reminder: pause_request・resume_request", () => {
 
 	it("未登録のユーザー・取り消された依頼・無い親 Issue は断り、理由をそのまま投稿する", async () => {
 		const byMallory = setup().pause.run(
-			{ operation: "pause_request" },
+			{ operation: "pause_reminders" },
 			context(mallory),
 		);
 		await expect(postedRejection(byMallory)).resolves.toMatch(NOT_REGISTERED);
 		const resumedByMallory = setup().pause.run(
-			{ operation: "resume_request" },
+			{ operation: "resume_reminders" },
 			context(mallory),
 		);
 		await expect(postedRejection(resumedByMallory)).resolves.toMatch(
@@ -160,31 +164,31 @@ describe("reminder: pause_request・resume_request", () => {
 		);
 		const cancelled = setup("cancelled").pause;
 		await expect(
-			postedRejection(cancelled.run({ operation: "pause_request" }, context())),
+			postedRejection(cancelled.run({ operation: "pause_reminders" }, context())),
 		).resolves.toBe(`${REQUEST}は取り消されています`);
-		const missing = { operation: "pause_request", issue_number: 7 } as const;
+		const missing = { operation: "pause_reminders", issue_number: 7 } as const;
 		await expect(
 			postedRejection(setup().pause.run(missing, context())),
 		).resolves.toBe("#7 を親 Issue とする依頼はこのスレッドにありません");
 	});
 
 	it("読めない親 Issue の番号は、理由をモデルに返す", async () => {
-		const unreadable = { operation: "pause_request", issue_number: 0 } as const;
+		const unreadable = { operation: "pause_reminders", issue_number: 0 } as const;
 		await expect(
 			postedRejection(setup().pause.run(unreadable, context())),
 		).resolves.toBeNull();
 	});
 
 	it("依頼の無いスレッドでは断り、理由をそのまま投稿する", async () => {
-		const tool = reminderTool({
-			requests: {
-				store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
-				users: fakeUsers(),
-				schedule: async () => {},
-			},
+		const tool = requestTool({
+			store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
+			users: fakeUsers(),
+			github: fakeGitHubOperations().github,
+			events: fakeMetrics().eventLog,
+			schedule: async () => {},
 		});
 		await expect(
-			postedRejection(tool.run({ operation: "pause_request" }, context())),
+			postedRejection(tool.run({ operation: "pause_reminders" }, context())),
 		).resolves.toBe("このスレッドにはまだ依頼がありません");
 	});
 
@@ -192,7 +196,7 @@ describe("reminder: pause_request・resume_request", () => {
 		const { pause } = setup();
 		const english = context(alice, "en");
 		await expect(
-			pause.run({ operation: "pause_request" }, english),
+			pause.run({ operation: "pause_reminders" }, english),
 		).resolves.toEqual({
 			reply: "Stopped the reminders of request omni-stove/agent#42",
 			state: "stopped",
@@ -200,7 +204,7 @@ describe("reminder: pause_request・resume_request", () => {
 			until: null,
 		});
 		await expect(
-			pause.run({ operation: "resume_request" }, english),
+			pause.run({ operation: "resume_reminders" }, english),
 		).resolves.toEqual({
 			reply: "Restarted the reminders of request omni-stove/agent#42",
 			state: "resumed",
@@ -208,17 +212,17 @@ describe("reminder: pause_request・resume_request", () => {
 			until: null,
 		});
 		await expect(
-			pause.run({ operation: "resume_request" }, english),
+			pause.run({ operation: "resume_reminders" }, english),
 		).rejects.toThrow(
 			"The reminders of request omni-stove/agent#42 are not paused",
 		);
 		await expect(
-			pause.run({ operation: "pause_request", until: "next week" }, english),
+			pause.run({ operation: "pause_reminders", until: "next week" }, english),
 		).rejects.toThrow(
 			'Could not read "next week" as a date or time. Give the date, or the date and time, to hold them until',
 		);
 		const postponed = await pause.run(
-			{ operation: "pause_request", until: "2026-12-05" },
+			{ operation: "pause_reminders", until: "2026-12-05" },
 			english,
 		);
 		expect(postponed).toMatchObject({
@@ -226,7 +230,7 @@ describe("reminder: pause_request・resume_request", () => {
 			until: jstLabel(MONDAY, "en"),
 		});
 		await expect(
-			setup("cancelled").pause.run({ operation: "pause_request" }, english),
+			setup("cancelled").pause.run({ operation: "pause_reminders" }, english),
 		).rejects.toThrow("Request omni-stove/agent#42 was cancelled");
 	});
 });
@@ -239,7 +243,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は cancel・hand_over のどれかで指定してください: "reopen"',
+			'operation は cancel・hand_over・pause_reminders・resume_reminders のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);

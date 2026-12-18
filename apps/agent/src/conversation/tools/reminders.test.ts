@@ -54,21 +54,18 @@ function setup(
 	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
 	const admins = input.admins ?? [];
 	const tool = reminderTool({
-		notices: {
-			store,
-			scheduleNotice,
-			cancelNotice,
-			channel: input.channel === undefined ? channel : input.channel,
-			admins: async (user) =>
-				admins.some(
-					(admin) =>
-						admin.platform === user.platform && admin.userId === user.userId,
-				),
-			agenda: false,
-			unattendedRun: input.unattendedRun,
-			now: () => now,
-		},
-		requests: "依頼のリマインダーはこのテストでは使わない",
+		store,
+		scheduleNotice,
+		cancelNotice,
+		channel: input.channel === undefined ? channel : input.channel,
+		admins: async (user) =>
+			admins.some(
+				(admin) =>
+					admin.platform === user.platform && admin.userId === user.userId,
+			),
+		agenda: false,
+		unattendedRun: input.unattendedRun,
+		now: () => now,
 	});
 	const set = {
 		run: async (input: SetReminderInput, context: ToolContext) =>
@@ -145,7 +142,7 @@ describe("reminder: set", () => {
 			input_schema: {
 				properties: {
 					operation: {
-						enum: ["set", "list", "cancel", "pause_request", "resume_request"],
+						enum: ["set", "list", "cancel"],
 					},
 					text: { type: "string" },
 					at: { type: "string" },

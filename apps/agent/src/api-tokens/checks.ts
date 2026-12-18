@@ -8,7 +8,7 @@ import type { RelayChannelCheck } from "../relays/channels";
 export type PublicChannelCheck = (channel: ChatChannel) => Promise<boolean>;
 
 /**
- * Builds the {@link PublicChannelCheck} from the check `reminder`'s `send` uses (`relayChannelCheckFor`), so that a
+ * Builds the {@link PublicChannelCheck} from the check `channel_post` uses (`relayChannelCheckFor`), so that a
  * token is used where a relayed post could be delivered: not a private, direct, archived or shared channel, and never
  * on Teams, where whether a channel is private cannot be read.
  */

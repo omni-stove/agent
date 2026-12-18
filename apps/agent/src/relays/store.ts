@@ -3,7 +3,7 @@ import { parsePlatform } from "../chat/platforms";
 import { DEFAULT_LOCALE, type Locale, parseLocale } from "../i18n/locale";
 import type { ChatUser, Env } from "../types";
 
-/** One post `reminder`'s `send` delivered to another channel, and the thread it was asked from. */
+/** One post `channel_post` delivered to another channel, and the thread it was asked from. */
 export interface RelayRecord {
 	id: number;
 	/** The channel it was posted to, at the top level. */
@@ -24,7 +24,7 @@ export interface RelayRecord {
 	replyMessageId: string | null;
 }
 
-/** The posts `reminder`'s `send` delivered, kept in D1's `relays`. Get the Worker's with {@link relayStoreFor}. */
+/** The posts `channel_post` delivered, kept in D1's `relays`. Get the Worker's with {@link relayStoreFor}. */
 export interface RelayStore {
 	/**
 	 * Records a post just delivered to `channel`, whose replies are in `threadId`, as asked by `requestedBy` in

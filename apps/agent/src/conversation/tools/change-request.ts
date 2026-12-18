@@ -132,8 +132,7 @@ export function changeRequestTool(
 			"pull request (review feedback, a change of approach, resolving its conflicts and CI failures). Name the",
 			"issue or pull request and say what to change; which step it takes is decided from where it stands. When",
 			"it returns status ask_target, nothing was done: show the user the candidates (number, title, state) and",
-			"ask which one they mean, then call it again with that target. When it is refused, tell the user why and",
-			"never file the change as a new request with propose_plan.",
+			"ask which one they mean, then call it again with that target.",
 		].join(" "),
 		strict: true,
 		inputSchema: {

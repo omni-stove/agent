@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 import type { RelayRefusal } from "./channels";
 
 /**
- * The words of `reminder`'s `send`: the post delivered to the other channel, the reply and refusals (`ToolError`)
+ * The words of `channel_post`: the post delivered to the other channel, the reply and refusals (`ToolError`)
  * in the source thread, and the notice of the first reply to the delivered post (`notifyRelayReply`). `to`,
  * `requester` and `channel` are passed as the platform's mentions, links as URLs.
  *

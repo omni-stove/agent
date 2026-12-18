@@ -146,7 +146,7 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onSubscribedMessage((thread, message, context?: unknown) =>
 		ingress.message(thread, message, context),
 	);
-	// The thread of a post `reminder`'s `send` delivered is not subscribed, as the agent is not to answer every post
+	// The thread of a post `channel_post` delivered is not subscribed, as the agent is not to answer every post
 	// there; its first reply reaches the ingress only through a pattern that takes every other post.
 	chat.onNewMessage(ANY_TEXT, (thread, message) =>
 		ingress.otherMessage(thread, message),
@@ -353,7 +353,7 @@ export class IngressAgent extends Agent<Env> {
 
 	/**
 	 * Posts Markdown at the top level of `channel`, outside of any thread; a `ThreadAgent` sends the notices meant
-	 * for its bound channel, and what `reminder`'s `send` delivers, through this.
+	 * for its bound channel, and what `channel_post` delivers, through this.
 	 *
 	 * @returns The thread ID of the replies to the post.
 	 * @throws See `ChatIngress.postToChannel`.

@@ -114,6 +114,7 @@ import {
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { channelNoteTool } from "./tools/channel-note";
+import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
 import { connectGoogleTool } from "./tools/connect-google";
 import { createChannelTool } from "./tools/create-channel";
@@ -214,6 +215,7 @@ export type ConversationToolName =
 	| "image_template"
 	| "calendar"
 	| "reminder"
+	| "channel_post"
 	| "task"
 	| "mail"
 	| "mail_watch"
@@ -404,7 +406,7 @@ export type RequestToolName = "reference" | "read_tree" | "request";
  *
  * @param request The thread's newest request (`ThreadStore.latestRequest`).
  * @returns The reason in `words`' language, or `null` when the request can be acted on. {@link requestToolReasons}
- *   holds back `request` with it, and `reminder`'s `pause_request` and `resume_request` reply with it.
+ *   holds back `request` with it.
  */
 function requestBlockedReason(
 	request: RequestRecord | null,
@@ -656,13 +658,12 @@ export interface ConversationDeps {
 	 */
 	meetings?: MeetingDesk;
 	/**
-	 * What `reminder`'s `set`, `list` and `cancel` reach. Without it `reminder` offers only `pause_request` and
-	 * `resume_request`.
+	 * What `reminder` reaches. Without it, or with the `reminders` group turned off, `reminder` is not offered.
 	 */
 	notices?: ConversationNotices;
 	/**
-	 * What `reminder`'s `send` delivers to another public channel with. Without it, or with the `reminders` group
-	 * turned off, `send` is not offered.
+	 * What `channel_post` delivers to another public channel with. Without it, or with the `reminders` group turned
+	 * off, `channel_post` is not offered.
 	 */
 	relays?: SendRelayDeps;
 	/**
@@ -765,7 +766,7 @@ export interface ConversationDeps {
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
-	 * a postponement by `reminder`'s `pause_request`.
+	 * a postponement by `request`'s `pause_reminders`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
@@ -819,9 +820,7 @@ export interface ConversationDeps {
 	/**
 	 * The tool groups turned off in the turn's channel (`disabledGroupsFor`): their tools are
 	 * neither offered nor listed in the help, and with `bookings` among them the thread's bookings are not shown.
-	 * `reminders` instead takes `set`, `list`, `cancel` and `send` away from `reminder`, as if
-	 * {@link ConversationDeps.notices} and {@link ConversationDeps.relays} were not given (see `TOOL_GROUPS`). Unset
-	 * turns nothing off.
+	 * Unset turns nothing off.
 	 */
 	disabledTools?: ReadonlySet<ToolGroup>;
 	/** The model of the conversation; defaults to Haiku 5.5. */
@@ -878,11 +877,8 @@ export interface ConversationDeps {
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `chat_thread` with `read_this` on a platform
  * {@link ConversationDeps.threadHistory} reads and with `read_linked` to a Slack user when
- * {@link ConversationDeps.slackThreads} is given,`reminder` in every turn (its `set`,
- * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
- * off, `cancel` refusing all but who set it and the admins; its `send` only when {@link ConversationDeps.relays} is
- * given and that group is not turned off; its `pause_request` and `resume_request` replying with
- * the reason a user without a GitHub link or a thread without a request to act on gets),
+ * {@link ConversationDeps.slackThreads} is given, `reminder` when {@link ConversationDeps.notices} is given (its
+ * `cancel` refusing all but who set it and the admins), `channel_post` when {@link ConversationDeps.relays} is given,
  * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
@@ -973,10 +969,10 @@ export class Conversation {
 			turn.user.platform === "slack" ? deps.slackThreads : undefined;
 		const thisThread = threadReaderFor(deps, turn.user.platform) ?? undefined;
 		const hidden = new Set<ConversationToolName>([
-			// Turning the reminders group off narrows `reminder` through `noticeDeps` rather than taking it away (see
-			// TOOL_GROUPS).
-			...[...toolsOf(disabled)].filter((name) => name !== "reminder"),
+			...toolsOf(disabled),
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
+			...(noticeDeps === undefined ? (["reminder"] as const) : []),
+			...(relayDeps === undefined ? (["channel_post"] as const) : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(linkedThreads === undefined && thisThread === undefined
 				? (["chat_thread"] as const)
@@ -1117,7 +1113,6 @@ export class Conversation {
 			}),
 		);
 		const { reader, ledger } = deps.references;
-		const requestBlocked = requestBlockedReason(request, words);
 		const planning =
 			request?.status === "planning" || request?.status === "waiting";
 		// Without a request being planned, a material added now would reach no planner, so a link the posts ask
@@ -1164,7 +1159,12 @@ export class Conversation {
 			}),
 		);
 		offerFor("request", () =>
-			requestTool({ ...onRequest, events: deps.events }),
+			requestTool({
+				...onRequest,
+				events: deps.events,
+				schedule: deps.schedule,
+				now: deps.now,
+			}),
 		);
 		const root = deps.rootAdmins ?? rootAdminCheckFor(deps.env);
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
@@ -1220,30 +1220,20 @@ export class Conversation {
 		if (hasCalendarOperations(calendarDeps)) {
 			offer(calendarTool(calendarDeps));
 		}
-		offer(
-			reminderTool({
-				...(noticeDeps === undefined
-					? {}
-					: {
-							notices: {
-								...noticeDeps,
-								channel: bound.ok ? turn.channel : null,
-								admins,
-								agenda: deps.calendarAgenda !== undefined,
-								now: deps.now,
-							},
-						}),
-				...(relayDeps === undefined ? {} : { relays: relayDeps }),
-				requests: !registered.ok
-					? registered.reason
-					: (requestBlocked ?? {
-							store: deps.store,
-							users: deps.users,
-							schedule: deps.schedule,
-							now: deps.now,
-						}),
-			}),
-		);
+		if (noticeDeps !== undefined) {
+			offer(
+				reminderTool({
+					...noticeDeps,
+					channel: bound.ok ? turn.channel : null,
+					admins,
+					agenda: deps.calendarAgenda !== undefined,
+					now: deps.now,
+				}),
+			);
+		}
+		if (relayDeps !== undefined) {
+			offer(channelPostTool(relayDeps));
+		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));
 		}
@@ -1413,9 +1403,6 @@ export class Conversation {
 			!hidden.has("calendar")
 				? (["read_meeting_transcripts"] as const)
 				: []),
-			...(registered.ok && requestBlocked === null
-				? (["pause_request_reminders"] as const)
-				: []),
 			...(!unusable.has("web_search") && xSearch !== undefined
 				? (["search_x"] as const)
 				: []),
@@ -1431,12 +1418,7 @@ export class Conversation {
 				{
 					user,
 					channel: helpChannel,
-					// The help's line of `reminder` is about `set`, `list`, `cancel` and `send`; the requests' operations have
-					// a line of their own.
-					hidden:
-						noticeDeps === undefined && relayDeps === undefined
-							? new Set<ConversationToolName>([...hidden, "reminder"])
-							: hidden,
+					hidden,
 					unusable,
 					abilities,
 					needsGitHub: GITHUB_HELP_TOOLS,
