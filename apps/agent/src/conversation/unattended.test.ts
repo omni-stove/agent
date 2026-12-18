@@ -175,9 +175,8 @@ const BOTH = [
 
 const SCHEDULE_ONLY = [
 	"calendar",
+	"chat_thread",
 	"mail",
-	"read_slack_thread",
-	"read_this_thread",
 	"reference",
 	"task",
 ];
