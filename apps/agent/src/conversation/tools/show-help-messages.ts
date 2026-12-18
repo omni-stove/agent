@@ -112,10 +112,8 @@ export const helpWords = dictionary<HelpWords>({
 				"公開チャンネルを作る。Slack では頼んだ人を招待する（「#test-new を作って」）",
 			api_token:
 				"外のプログラムがこのチャンネルに調べものを頼むための API トークンの発行・一覧・取り消し。トークンは発行した人にだけ見せ、頼まれたことはチャンネルに投稿して発行した人として調べて答える（「API のトークンを作って」「API トークンの一覧」「監視 bot のトークンを取り消して」。管理者だけ）",
-			read_slack_thread:
-				"Slack の投稿のリンクを読んで、要約や質問に答える（「これ対応済み？」）",
-			read_this_thread:
-				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる。Teams の会議チャットでは会議の文字起こしを読む（「このスレッド要約して」「この会議の議事録にして」）",
+			chat_thread:
+				"このスレッドの投稿を読んで、要約・決まったこと・TODO や議事録にまとめる。Teams の会議チャットでは会議の文字起こしを読む。Slack の投稿のリンクを貼れば、そのスレッドも読んで要約や質問に答える（「このスレッド要約して」「この会議の議事録にして」「（リンクを貼って）これ対応済み？」）",
 			search_messages:
 				"このワークスペース・サーバーの過去の投稿を検索して、リンクを添えて答える（「先月のリリースの話どこだっけ」）",
 			web_search:
@@ -252,10 +250,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Create a public channel; on Slack, you are invited to it ("Create #test-new")',
 			api_token:
 				'Issue, list and revoke the API tokens with which outside programs ask the agent to look into something in this channel; a token is shown to its issuer alone, and what it asks is posted in the channel and looked into as the issuer ("Make an API token", "List the API tokens", "Revoke the monitoring bot\'s token"; admins only)',
-			read_slack_thread:
-				'Read a link to a Slack post and summarize it or answer questions about it ("Has this been dealt with?")',
-			read_this_thread:
-				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes; in a Teams meeting chat, read the meeting\'s transcript ("Summarize this thread", "Write the minutes of this meeting")',
+			chat_thread:
+				'Read this thread\'s posts and sum them up with what was decided and the to-dos, or write its minutes; in a Teams meeting chat, read the meeting\'s transcript. Given a link to a Slack post, read its thread too and summarize it or answer questions about it ("Summarize this thread", "Write the minutes of this meeting", "(with a link) Has this been dealt with?")',
 			search_messages:
 				'Search past posts in this workspace or server, and answer with links to them ("Where did we talk about the release last month?")',
 			web_search:

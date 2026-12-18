@@ -37,7 +37,7 @@ export const MAX_REPLY_LINES = 3;
  *   (see {@link matchInput}) and that succeeded (unless `allow_error`), and no other call may be made.
  * - The reply: it must be there and contain kana (Japanese), and have at most {@link MAX_REPLY_LINES} non-empty
  *   lines unless a tool returned a `reply`, which is posted as it is, search_restaurants listed shops, or
- *   read_this_thread or reference read what the reply sums up. Then
+ *   chat_thread or reference read what the reply sums up. Then
  *   `expect.reply` is checked ({@link ReplyExpectation}). With `expect.reply.silent`, only that nothing is posted is
  *   checked.
  */
@@ -233,11 +233,11 @@ function checkReply(expect: ReplyExpectation, outcome: TurnOutcome): string[] {
 }
 
 // A tool's `reply` is posted as the tool wrote it, however many lines it has; SYSTEM_PROMPT lets the model's list of
-// search_restaurants' shops, and its minutes and summaries of what read_this_thread or reference read, run past
+// search_restaurants' shops, and its minutes and summaries of what chat_thread or reference read, run past
 // MAX_REPLY_LINES.
 const LONG_REPLY_TOOLS: ReadonlySet<string> = new Set([
 	"search_restaurants",
-	"read_this_thread",
+	"chat_thread",
 	"reference",
 ]);
 

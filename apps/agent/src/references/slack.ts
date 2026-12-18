@@ -74,7 +74,7 @@ interface SlackPage {
  * Needs the Bot scopes `channels:read` and `groups:read` (`conversations.info`, `conversations.members`) and
  * `users:read` (`users.info`) on top of `channels:history` and `groups:history`.
  *
- * @feature reference, read_slack_thread
+ * @feature reference, chat_thread
  */
 export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 	readonly #botToken: string;
@@ -132,7 +132,7 @@ export class SlackReferenceReader implements SourceReader, SlackThreadReader {
 
 	/**
 	 * Reads the thread the permalink points into, from its first message, as Slack's messages; used by
-	 * {@link read} and by the conversation's `read_slack_thread`.
+	 * {@link read} and by the conversation's `chat_thread` (`read_linked`).
 	 *
 	 * @throws {ReferenceReadError} When the URL is not a message permalink, `requester` is not a Slack user or
 	 *   cannot read the channel (a private one, or as a guest one they are not in), the channel is a direct

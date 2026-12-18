@@ -4309,15 +4309,20 @@ describe("Conversation: Slack のスレッドを読む", () => {
 		},
 	};
 
-	it("Slack のユーザーには read_slack_thread を渡し、読んだ投稿を model に返す", async () => {
+	it("Slack のユーザーには chat_thread の read_linked を渡し、読んだ投稿を model に返す", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(toolUse("read_slack_thread", { url: link }), text("…"));
+		api.respond(
+			toolUse("chat_thread", { operation: "read_linked", url: link }),
+			text("…"),
+		);
 		const reply = await conversation({ slackThreads }).reply(
 			turn([`${link} これ対応済み？`]),
 		);
-		expect(toolNames(api.requests[0])).toContain("read_slack_thread");
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual([
+			"read_linked",
+		]);
 		expect(reply.toolCalls[0]).toMatchObject({
-			name: "read_slack_thread",
+			name: "chat_thread",
 			error: null,
 			output: {
 				channel: { id: "C0OPS", name: "ops" },
@@ -4334,11 +4339,42 @@ describe("Conversation: Slack のスレッドを読む", () => {
 		});
 	});
 
-	it("reader が無ければ read_slack_thread を渡さない", async () => {
+	it("Slack ではこのスレッドの読み手もあれば、read_this と read_linked の両方を出す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({
+			slackThreads,
+			threadHistory: {
+				slack: {
+					async readThread() {
+						return { posts: [], truncated: false };
+					},
+				},
+			},
+		}).reply(turn([`${link} これ対応済み？`]));
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual([
+			"read_this",
+			"read_linked",
+		]);
+	});
+
+	it("Slack でないユーザーには、Slack の読み手があっても read_linked を出さない", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({ slackThreads }).reply(
+			turn([`${link} これ対応済み？`], {
+				platform: "discord",
+				userId: "100",
+			}),
+		);
+		expect(toolNames(api.requests[0])).not.toContain("chat_thread");
+	});
+
+	it("どちらの読み手も無ければ chat_thread を渡さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"));
 		await conversation().reply(turn([`${link} これ対応済み？`]));
-		expect(toolNames(api.requests[0])).not.toContain("read_slack_thread");
+		expect(toolNames(api.requests[0])).not.toContain("chat_thread");
 	});
 });
 
@@ -4526,14 +4562,17 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 	});
 
-	it("read_this_thread は読み手のあるプラットフォームで渡し、スレッドの投稿を model に返す", async () => {
+	it("chat_thread の read_this は読み手のあるプラットフォームで渡し、スレッドの投稿を model に返す", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(toolUse("read_this_thread", {}), text("要約です"));
+		api.respond(
+			toolUse("chat_thread", { operation: "read_this" }),
+			text("要約です"),
+		);
 		const reply = await conversation({
 			threadHistory: { slack: reader(["金曜に出す", "bob が担当"]) },
 		}).reply(turn(["このスレッド要約して"]));
 
-		expect(toolNames(api.requests[0])).toContain("read_this_thread");
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			messages: [
 				{ author: "bob", text: "金曜に出す" },
@@ -4544,10 +4583,18 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).toBe("要約です");
 	});
 
-	it("Teams のスレッドでも、Teams の読み手があれば read_this_thread を渡して文字起こしを返す", async () => {
+	it("Teams のスレッドでも、Teams の読み手があれば read_this だけを渡して文字起こしを返す", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(toolUse("read_this_thread", {}), text("議事録です"));
+		api.respond(
+			toolUse("chat_thread", { operation: "read_this" }),
+			text("議事録です"),
+		);
 		const reply = await conversation({
+			slackThreads: {
+				async readThread() {
+					throw new Error("a Teams turn must not read a Slack link");
+				},
+			},
 			threadHistory: {
 				teams: {
 					async readThread() {
@@ -4570,7 +4617,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			turn(["この会議の議事録にして"], { platform: "teams", userId: "29:abc" }),
 		);
 
-		expect(toolNames(api.requests[0])).toContain("read_this_thread");
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			messages: [{ author: "Alice", text: "見積もりは Bob が金曜に出す" }],
 			truncated: false,
@@ -4578,7 +4625,17 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(reply.text).toBe("議事録です");
 	});
 
-	it("読み手の無いプラットフォームには read_this_thread を渡さない", async () => {
+	it("Discord のスレッドでは、Discord の読み手があれば read_this だけを渡す", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(text("…"));
+		await conversation({
+			threadHistory: { discord: reader([]) },
+		}).reply(turn(["要約して"], { platform: "discord", userId: "100" }));
+
+		expect(operationsOf(api.requests[0], "chat_thread")).toEqual(["read_this"]);
+	});
+
+	it("読み手の無いプラットフォームには chat_thread を渡さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"), text("…"));
 		await conversation({
@@ -4588,8 +4645,8 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			threadHistory: { discord: reader([]) },
 		}).reply(turn(["要約して"]));
 
-		expect(toolNames(api.requests[0])).not.toContain("read_this_thread");
-		expect(toolNames(api.requests[1])).not.toContain("read_this_thread");
+		expect(toolNames(api.requests[0])).not.toContain("chat_thread");
+		expect(toolNames(api.requests[1])).not.toContain("chat_thread");
 	});
 
 	it("reminder は未登録の人にも渡し、set で記録して送る時刻を予約する", async () => {
@@ -5997,7 +6054,7 @@ describe("Conversation: 人の見ていない turn", () => {
 		const offered = toolNames(t.api.requests[0]) ?? [];
 		expect(offered).toContain("web_search");
 		expect(offered).not.toContain("calendar");
-		expect(offered).not.toContain("read_this_thread");
+		expect(offered).not.toContain("chat_thread");
 	});
 
 	it("前回の結果を、指示ではなく比べる相手として伝える", async () => {
