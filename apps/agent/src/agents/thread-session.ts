@@ -328,7 +328,7 @@ export interface ThreadSessionDeps {
 	threadId: string;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`); the
-	 * conversation's `reminder` uses it for the end of a postponement by `pause_request`.
+	 * conversation's `request` uses it for the end of a postponement by `pause_reminders`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
 	/**
@@ -472,8 +472,8 @@ export interface ThreadSessionDeps {
 	googleWriter?: GoogleFileWriter & GoogleDocAppender;
 	/**
 	 * Posts Markdown at the top level of another channel in the agent's name, through the ingress Agent
-	 * (`IngressAgent.postToChannel`), and returns the thread ID of the replies to it; `reminder`'s `send` delivers
-	 * through it. Without it `send` is not offered.
+	 * (`IngressAgent.postToChannel`), and returns the thread ID of the replies to it; `channel_post` delivers
+	 * through it. Without it `channel_post` is not offered.
 	 */
 	postToChannel?: (channel: ChatChannel, markdown: string) => Promise<string>;
 	/**

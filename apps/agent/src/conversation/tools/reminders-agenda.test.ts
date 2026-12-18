@@ -43,16 +43,13 @@ function setup(
 	});
 	const cancelNotice = vi.fn(async (_scheduleId: string) => true);
 	const tool = reminderTool({
-		notices: {
-			store,
-			scheduleNotice,
-			cancelNotice,
-			channel: input.channel === undefined ? channel : input.channel,
-			admins: async () => false,
-			agenda: input.agenda !== false,
-			now: () => now,
-		},
-		requests: "依頼のリマインダーはこのテストでは使わない",
+		store,
+		scheduleNotice,
+		cancelNotice,
+		channel: input.channel === undefined ? channel : input.channel,
+		admins: async () => false,
+		agenda: input.agenda !== false,
+		now: () => now,
 	});
 	const set = {
 		run: async (input: SetReminderInput, context: ToolContext) =>

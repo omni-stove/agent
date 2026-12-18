@@ -71,7 +71,7 @@ function setup(initial: RequestStatus) {
 				{ store, github: fake.github, links, events: metrics.eventLog },
 				{ note, login: "alice-gh", threadId, locale },
 			),
-		cancel: requestTool(deps),
+		cancel: requestTool({ ...deps, schedule: async () => {} }),
 		context: (user = alice, locale: Locale = "ja") =>
 			({ threadId, user, locale }) as unknown as ToolContext,
 		methods: () => fake.calls.map((call) => call.method),
@@ -473,6 +473,7 @@ describe("request: cancel", () => {
 			github: empty.github,
 			users: empty.users,
 			events: empty.metrics.eventLog,
+			schedule: async () => {},
 		});
 		await expect(
 			postedRejection(bare.run(CANCEL, empty.context())),
@@ -494,6 +495,7 @@ describe("request: cancel", () => {
 			github: fixture.github,
 			users: fixture.users,
 			events: fixture.metrics.eventLog,
+			schedule: async () => {},
 		});
 		await expect(
 			postedRejection(cancel.run(CANCEL, fixture.context())),

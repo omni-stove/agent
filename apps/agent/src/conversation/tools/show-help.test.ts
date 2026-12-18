@@ -36,11 +36,7 @@ const full: HelpScope = {
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
 	unusable: new Set(),
-	abilities: new Set([
-		"read_links",
-		"read_meeting_transcripts",
-		"pause_request_reminders",
-	]),
+	abilities: new Set(["read_links", "read_meeting_transcripts"]),
 	unlinked: new Set(),
 	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };
@@ -243,27 +239,38 @@ describe("show_help", () => {
 		expect(noReminders).not.toContain("リマインダーの設定・一覧・取り消し");
 	});
 
-	it("依頼のリマインドを止める・延ばす行は reminder が隠れていても開発の節に出し、GitHub の連携が要る印を付ける", () => {
-		const line =
-			"質問・判断待ちのリマインドを止める・延ばす（「金曜まで止めて」）";
+	it("依頼のリマインドを止める・延ばす・再開することは、reminders を止めていても request の行に出す", () => {
 		const devOf = (scope: HelpScope) => {
 			const lines = helpText(scope, "ja").split("\n");
 			const start = lines.findIndex((each) => each.startsWith("**開発の依頼"));
 			const end = lines.indexOf("", start);
 			return lines.slice(start + 1, end);
 		};
-		expect(devOf({ ...full, hidden: new Set(["reminder"]) }).at(-1)).toBe(
-			`- ${line}`,
+		const hidden = new Set<ConversationToolName>(["reminder", "channel_post"]);
+		expect(devOf({ ...full, hidden })).toContain(
+			`- ${helpWords("ja").lines.request}`,
 		);
-		expect(devOf(full)).toContain(`- ${line}`);
-		const withUnmarked = {
-			...full,
-			needsGitHub: new Set<ConversationToolName>(["propose_plan"]),
-		};
-		expect(devOf(withUnmarked)).toContain(`- ${line}（${NEEDS_GITHUB}）`);
-		expect(helpText(full, "en")).toContain(
-			'- Pause or postpone the reminders about pending questions and decisions ("Pause them until Friday")',
+		expect(helpWords("ja").lines.request).toContain(
+			"質問・判断待ちのリマインドを止める・延ばす・再開する",
 		);
+		expect(helpWords("en").lines.request).toContain(
+			"pause, postpone or resume the reminders about its pending questions and decisions",
+		);
+		expect(
+			devOf({ ...full, unusable: new Set<ConversationToolName>(["request"]) }),
+		).not.toContain(`- ${helpWords("ja").lines.request}`);
+	});
+
+	it("別のチャンネルへの投稿は channel_post の行に出し、channel_post が隠れていれば外す", () => {
+		const line = `- ${helpWords("ja").lines.channel_post}`;
+		expect(helpText(full, "ja")).toContain(line);
+		expect(helpWords("ja").lines.reminder).not.toContain("#dev");
+		expect(
+			helpText(
+				{ ...full, hidden: new Set<ConversationToolName>(["channel_post"]) },
+				"ja",
+			),
+		).not.toContain(line);
 	});
 
 	it("予定の確認・Meet と議事録・担当へのリマインダー・Gmail の返信の下書きの行を出し、止めたものの行は外す", () => {

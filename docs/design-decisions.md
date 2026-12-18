@@ -9,6 +9,15 @@
 ## 会話ツール
 
 - **会話のモデルに repo のファイルを読ませない。** 例外は紐付いた repo の `docs/design-decisions.md` だけで、パスは固定してモデルに選ばせない。repo への質問は会話のモデルが答えず、`ask_repo` で起動した Actions の run（investigator.yml）が repo を checkout して読み、答えを webhook で返す。agent 自身の仕様は例外で、ビルド時に自分のコードの JSDoc から `@feature` の付いたものを抜き出して Worker に同梱し、`show_help` で渡す。機能ごとの説明を手で書いて持つと、コードとずれる。コードの索引（埋め込みのベクトル検索）も作らない。意味の近さで引いた断片からは呼び出しをたどれず、push ごとに索引を同期する仕組みを抱えることになる
+- **次の組は1つのツールにまとめない。** 操作を引数で受ける1つのツールにまとめるのは、対象と確認が同じ操作だけにする。次の組は対象か、使える人・使える場所が違う
+  - `propose_plan` と `change_request`: 新しい依頼と、すでにある依頼・Issue・PR で対象が違う。入力も、依頼の文と資料に対して、直す先（Issue・PR の番号やリンク）と直す内容で違う。`propose_plan` は repo を紐付けたチャンネルだけで使え、`change_request` は依頼の無いスレッドでも、ほかのスレッドの Issue・PR に使える
+  - `mail` と `mail_watch`: メールそのもの（探す・返信を下書きする）と、届くメールの見張りの設定で対象が違う。`mail_watch` は Slack の、repo を紐付けた公開チャンネルで、GitHub と連携した人だけが見張りを置ける
+  - `reminder` と `channel_post` と `request`: スレッドのリマインダー、別のチャンネルへの投稿、スレッドの依頼で対象が違う。依頼の質問・判断待ちの督促を止める・再開するのは依頼に対する操作なので `request` に置き、`reminders` グループを止めても使える。`request` は GitHub と連携した人だけが、取り消されていない依頼のあるスレッドで使える
+  - `read_tree` と `list_pull_requests`: スレッドの依頼（親 Issue と子 Issue）と、repo 全体の PR で対象が違う。`read_tree` は親 Issue のある依頼があるスレッドで、`list_pull_requests` は repo を紐付けたチャンネルで使える
+  - `generate_image` と `image_template`: 1枚の画像と、ワークスペースの全チャンネルで共有するテンプレートで対象が違う
+  - `connect_google` と、Google を使う各ツール（`google_file`・`calendar`・`task`、Google の資料を読む `reference`）: 1つの Google の連携を複数のツールが使うので、連携をどれか1つのツールの操作にしない
+  - `notion_page` と `google_file`: 書く先のサービスと権限が違う。Notion はインテグレーションのトークンで共有されたページに書き、Google は頼んだ人の連携したアカウントでその人の Drive に書く
+  - リンクを読む `chat_thread` の `read_linked`、`reference` の `read`、`read_web_page`: 読む先が違う。Slack のスレッド、Notion・Google・Figma・Sentry の資料（結果をスレッドの外で書かれたものとして扱う）、公開の Web ページで、読める条件もそれぞれ違う
 
 ## 顧客情報
 

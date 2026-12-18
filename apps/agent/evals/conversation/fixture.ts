@@ -795,7 +795,7 @@ function fakeNotices(
 }
 
 /**
- * What `reminder`'s `send` reaches: every channel is a public one of the workspace, and each delivery is recorded in
+ * What `channel_post` reaches: every channel is a public one of the workspace, and each delivery is recorded in
  * `effects` instead of being posted.
  */
 function fakeRelays(effects: FakeEffect[]): SendRelayDeps {

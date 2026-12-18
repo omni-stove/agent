@@ -25,7 +25,7 @@ const CHANNEL_ID: Readonly<Record<Platform, RegExp>> = {
 	teams: /^\S+$/,
 };
 
-/** The input of `reminder`'s `send`, as the model sends it. */
+/** The input of `channel_post`, as the model sends it. */
 export interface SendRelayInput {
 	/** What to deliver, written by the model from the thread's conclusion. */
 	text?: string;
@@ -35,7 +35,7 @@ export interface SendRelayInput {
 	recipient_user_ids?: string[];
 }
 
-/** What `reminder`'s `send` returns to the model. */
+/** What `channel_post` returns to the model. */
 export interface SendRelayOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -61,8 +61,8 @@ export interface SendRelayDeps {
 
 /**
  * Delivers `text` at once to the top level of another channel, in the agent's name, with a mention of who asked
- * and a link to the thread it was asked from, mentioning `recipient_user_ids` when given. The `send` operation of
- * the `reminder` tool runs it; anyone in the thread may.
+ * and a link to the thread it was asked from, mentioning `recipient_user_ids` when given. The `channel_post` tool
+ * runs it; anyone in the thread may.
  *
  * The channel is taken on the user's platform and must be a public channel of the workspace or server the agent is
  * in (`deps.check`); a private channel, a DM, or one that cannot be checked is refused with the reason, and nothing
@@ -73,7 +73,7 @@ export interface SendRelayDeps {
  * @throws {ToolError} When the text is empty or longer than {@link MAX_RELAY_TEXT_LENGTH}, the channel or a
  *   recipient is missing or unreadable, more than {@link MAX_RELAY_RECIPIENTS} people are named, or (final) the
  *   channel is refused as above.
- * @feature reminder
+ * @feature channel_post
  */
 export async function sendRelay(
 	deps: SendRelayDeps,

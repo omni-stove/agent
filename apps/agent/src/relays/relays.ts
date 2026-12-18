@@ -37,7 +37,7 @@ export interface RelayReplyDeps {
 }
 
 /**
- * Tells the thread a post was delivered from (`reminder`'s `send`) that the post got its first reply: posts there,
+ * Tells the thread a post was delivered from (`channel_post`) that the post got its first reply: posts there,
  * in that thread's language, a mention of who asked for it and a link to the reply. Call it for every reply people
  * (not the agent) post in a thread; a thread that is no delivered post's, and every reply after the first, are
  * ignored.
@@ -47,7 +47,7 @@ export interface RelayReplyDeps {
  *
  * @returns `true` when the source thread was told, `false` when the reply was ignored.
  * @throws When posting to the source thread fails, after taking the claim back.
- * @feature reminder
+ * @feature channel_post
  */
 export async function notifyRelayReply(
 	deps: RelayReplyDeps,

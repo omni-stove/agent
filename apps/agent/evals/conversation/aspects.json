@@ -64,8 +64,8 @@
 		"rule": "店名の挙がっていない食べる場所を頼まれたら search_restaurants で探し、場所が無ければ聞き返す。店の予約ページのリンクがあれば booking の operation search_slots に渡し、search_restaurants は使わない。結果の投稿にはクレジット表記を残す。search_restaurants で出した店の予約を頼まれたら、リンクを求める前に web_search でその店の TableCheck のページを探し、見つかれば booking の operation search_slots に渡し、見つからなければ予約ページのリンクを送ってもらう"
 	},
 	"relay": {
-		"title": "別のチャンネルへの共有・質問は reminder の send",
-		"rule": "結果や結論を別のチャンネルに共有する、別のチャンネルの人に聞くよう頼まれたら、reminder を operation: send で呼び、投稿にあるチャンネルのメンションの ID を channel_id に、スレッドから書いた内容を text に入れる。本人に貼ってもらうよう促したり、リマインダーの set にしたりしない"
+		"title": "別のチャンネルへの共有・質問は channel_post",
+		"rule": "結果や結論を別のチャンネルに共有する、別のチャンネルの人に聞くよう頼まれたら、channel_post を呼び、投稿にあるチャンネルのメンションの ID を channel_id に、スレッドから書いた内容を text に入れる。本人に貼ってもらうよう促したり、リマインダーの set にしたりしない"
 	},
 	"document_append": {
 		"title": "既存の文書への追記は notion_page の append・google_file の append_doc",

@@ -189,7 +189,7 @@ export interface AppDeps {
 /**
  * Returns what `POST /api/turns` asks of a token on every request, over the Worker's environment: whether its issuer
  * is an admin (`anyAdmin`) and may use the agent (`membershipFor`), whether its channel is public (the check
- * `reminder`'s `send` uses) and has the `api` tool group on. A setting that cannot be read refuses the token.
+ * `channel_post` uses) and has the `api` tool group on. A setting that cannot be read refuses the token.
  */
 export function turnApiChecksFor(env: Env): TurnApiChecks {
 	const settings = settingsStoreFor(env);

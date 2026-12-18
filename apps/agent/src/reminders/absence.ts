@@ -57,7 +57,7 @@ export function absenceWindow(
  * @param input `busy` over at least {@link absenceWindow}, in any order; `dueAt` and `now` in Unix epoch
  *   milliseconds.
  * @param locale The thread's language, which `handover` is written in.
- * @feature reminder
+ * @feature request
  */
 export function judgeAbsence(
 	input: {

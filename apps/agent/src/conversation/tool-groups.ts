@@ -3,12 +3,12 @@ import type { ConversationToolName } from "./conversation";
 /**
  * The groups of conversation tools the admins can turn off with `set_disabled_tools`, for the deployment or a
  * channel (`SettingsStore`), and the tools in each.
- * Only the integrations are listed: the request, registration and help tools are what the agent is for.
+ * Only the integrations are listed: the request, registration and help tools are what the agent is for, so pausing
+ * the agent's own reminders about a request (`request`'s `pause_reminders`) stays while `reminders` is off.
  *
- * Turning `reminders` off does not take `reminder` away: the conversation still offers it with only `pause_request`
- * and `resume_request` in its schema (no `send` to another channel either), as stopping the agent's own reminders
- * about a request is part of the requests, not of the integration the group turns off. The prompts set in the
- * channel's threads are not run while it is off (`ThreadSession.runUnattended`).
+ * Turning `reminders` off also keeps the prompts set in the channel's threads from being run
+ * (`ThreadSession.runUnattended`), and takes `channel_post` away, which had been part of `reminder` when the group
+ * was made, so that a channel that turned it off does not start posting to other channels.
  *
  * Turning `notes` off also keeps the channel's notes from being shown to the model, so a channel that stops them
  * is answered as if it had none. Turning `web` off takes the search of posts on X and the background research away
@@ -26,7 +26,7 @@ export const TOOL_GROUPS = {
 	chat_search: ["search_messages"],
 	images: ["generate_image", "image_template"],
 	meetings: ["calendar"],
-	reminders: ["reminder"],
+	reminders: ["reminder", "channel_post"],
 	tasks: ["task"],
 	// Turning it off in a channel also stops the watches that post there (`patrolMailWatches`) and their digests.
 	mail: ["mail", "mail_watch"],
@@ -54,8 +54,7 @@ export function isToolGroup(value: string): value is ToolGroup {
  * Returns the tools of the given groups.
  *
  * @param groups The groups turned off, as `disabledGroupsFor` returns them.
- * @returns Every tool of those groups, for the conversation to leave out of the request and the help (`reminder`
- *   aside, which it narrows instead; see {@link TOOL_GROUPS}).
+ * @returns Every tool of those groups, for the conversation to leave out of the request and the help.
  */
 export function toolsOf(
 	groups: ReadonlySet<ToolGroup>,

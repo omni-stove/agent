@@ -6,6 +6,7 @@ import type {
 import type { ConversationReply, ConversationToolName } from "./conversation";
 import { ToolError } from "./errors";
 import type { CalendarOperation } from "./tools/calendar";
+import type { ChatThreadOperation } from "./tools/chat-thread";
 import type { MailOperation } from "./tools/mail";
 import type { ReferenceInput, ReferenceOperation } from "./tools/reference";
 import { STAY_SILENT_TOOL, staySilentTool } from "./tools/stay-silent";
@@ -54,7 +55,13 @@ export const UNATTENDED_RULES = {
 	search_hotels: { triggers: BOTH },
 	search_restaurants: { triggers: BOTH },
 	search_messages: { triggers: BOTH },
-	chat_thread: { triggers: SCHEDULE_ONLY },
+	chat_thread: {
+		triggers: SCHEDULE_ONLY,
+		operations: [
+			"read_this",
+			"read_linked",
+		] satisfies readonly ChatThreadOperation[],
+	},
 	reference: {
 		triggers: SCHEDULE_ONLY,
 		readOnly: true,
@@ -94,6 +101,7 @@ export const UNATTENDED_RULES = {
 	generate_image: null,
 	image_template: null,
 	reminder: null,
+	channel_post: null,
 	channel_note: null,
 	create_channel: null,
 	web_page: null,
