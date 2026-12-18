@@ -80,12 +80,21 @@ export const readWebPageWords = dictionary({
 });
 
 /**
- * The reason `read_slack_thread` refuses a link before reading it (`ToolError`).
+ * The reasons `chat_thread` refuses a call before reading (`ToolError`): an operation it does not offer, or an
+ * empty link for `read_linked`.
  *
  * @example
- *   readSlackThreadWords(locale).emptyLink;
+ *   chatThreadWords(locale).emptyLink;
  */
-export const readSlackThreadWords = dictionary({
-	ja: { emptyLink: "Slack のリンクが空です" },
-	en: { emptyLink: "The Slack link is empty" },
+export const chatThreadWords = dictionary({
+	ja: {
+		emptyLink: "Slack のリンクが空です",
+		unknownOperation: (given: string, operations: readonly string[]) =>
+			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
+	},
+	en: {
+		emptyLink: "The Slack link is empty",
+		unknownOperation: (given: string, operations: readonly string[]) =>
+			`Give operation as one of ${operations.join(", ")}: ${given}`,
+	},
 });

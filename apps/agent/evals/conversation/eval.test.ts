@@ -457,9 +457,9 @@ describe("scoreTurn", () => {
 		).toEqual(["返信が 4 行ある（3 行まで）"]);
 	});
 
-	it("reference と read_this_thread で読んだものをまとめた返信は行数を問わない", () => {
+	it("reference と chat_thread で読んだものをまとめた返信は行数を問わない", () => {
 		const text = "要約\n決まったこと\nTODO\n- bob: リリースノート";
-		for (const name of ["reference", "read_this_thread"]) {
+		for (const name of ["reference", "chat_thread"]) {
 			expect(
 				scoreTurn(
 					{ calls: [{ name }] },

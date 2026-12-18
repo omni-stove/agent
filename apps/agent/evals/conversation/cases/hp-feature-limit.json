@@ -11,7 +11,7 @@
 			{
 				"name": "show_help",
 				"input": {
-					"feature": "read_this_thread"
+					"feature": "chat_thread"
 				}
 			}
 		],

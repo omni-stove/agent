@@ -79,12 +79,15 @@ describe("show_help: 機能の仕様", () => {
 	});
 
 	it("聞かれた機能の JSDoc と上限の値を、同じ行の tool の分もあわせて返し、何も投稿しない", async () => {
-		const thread = await ask("read_this_thread");
+		const thread = await ask("chat_thread");
 		expect(thread).toMatchObject({
-			feature: "read_this_thread",
+			feature: "chat_thread",
 			available_here: true,
 			needs_github_link: false,
 			documentation: expect.stringContaining("MAX_TRANSCRIPT_LENGTH = 60_000"),
+		});
+		expect(thread).toMatchObject({
+			documentation: expect.stringContaining("MAX_SHOWN_MESSAGES = 100"),
 		});
 		expect(thread).not.toHaveProperty("posts");
 		expect(featureDocumentation("generate_image")).toContain(
@@ -221,7 +224,7 @@ describe("show_help", () => {
 		expect(text).toContain("会議の候補を出し");
 		expect(text).toContain("リマインダーの設定・一覧・取り消し");
 		const unreadable = helpText(
-			{ ...full, hidden: new Set(["read_this_thread"]) },
+			{ ...full, hidden: new Set(["chat_thread"]) },
 			"ja",
 		);
 		expect(unreadable).not.toContain("このスレッドの投稿を読んで");
