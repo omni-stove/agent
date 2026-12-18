@@ -35,7 +35,7 @@ interface DiscordMessage {
  * System messages (joins, pins, renames) are left out. Needs the bot's View Channel and Read Message History
  * permissions on the thread, and the Message Content intent, as the Gateway already does.
  *
- * @feature read_this_thread
+ * @feature chat_thread
  */
 export class DiscordThreadHistory implements ThreadHistoryReader {
 	readonly #botToken: string;

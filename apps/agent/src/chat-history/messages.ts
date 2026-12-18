@@ -1,8 +1,8 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The reasons a thread's posts cannot be read (`ChatHistoryError`'s message), which `read_this_thread` relays to
- * the thread.
+ * The reasons a thread's posts cannot be read (`ChatHistoryError`'s message), which `chat_thread`'s `read_this`
+ * relays to the thread.
  *
  * @example
  *   chatHistoryWords(locale).slack.unreachable;

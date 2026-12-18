@@ -2,23 +2,44 @@ import { describe, expect, it } from "vitest";
 import { DiscordThreadHistory } from "../../chat-history/discord";
 import { SlackThreadHistory } from "../../chat-history/slack";
 import { TeamsThreadHistory } from "../../chat-history/teams";
-import { ChatHistoryError } from "../../chat-history/types";
+import {
+	ChatHistoryError,
+	type ThreadHistoryReader,
+} from "../../chat-history/types";
 import type { MeetingCopilotNotes } from "../../microsoft/copilot-notes";
+import type { SlackThread, SlackThreadReader } from "../../references/slack";
 import type { ChatUser, ToolContext } from "../../types";
-import { toolErrorMessage } from "../errors";
-import { readThisThreadTool } from "./read-this-thread";
+import { ToolError, toolErrorMessage } from "../errors";
+import {
+	chatThreadTool,
+	type LinkedThreadOutput,
+	type ThisThreadOutput,
+} from "./chat-thread";
 
 const slackUser: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const discordUser: ChatUser = { platform: "discord", userId: "100" };
 
-const context = (threadId: string, user: ChatUser) =>
-	({ threadId, user, locale: "ja" }) as unknown as ToolContext;
+const context = (threadId: string, user: ChatUser, locale = "ja") =>
+	({ threadId, user, files: [], locale }) as unknown as ToolContext;
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
 		status,
 		headers: { "Content-Type": "application/json" },
 	});
+
+/** Runs `read_this` of a `chat_thread` over `reader` in the thread `threadId`. */
+async function readThis(
+	reader: ThreadHistoryReader,
+	threadId: string,
+	user: ChatUser,
+): Promise<ThisThreadOutput> {
+	const tool = chatThreadTool({ thisThread: reader });
+	return (await tool.run(
+		{ operation: "read_this" },
+		context(threadId, user),
+	)) as ThisThreadOutput;
+}
 
 /** A fake Slack API whose thread holds `count` posts by alice, oldest first, in one page. */
 function fakeSlack(count: number, text = (index: number) => `post ${index}`) {
@@ -64,19 +85,96 @@ function fakeDiscord(count: number) {
 	}) as typeof fetch;
 }
 
-describe("read_this_thread", () => {
+const unusedThisThread: ThreadHistoryReader = {
+	async readThread() {
+		throw new Error("this thread must not be read");
+	},
+};
+
+const unusedLinked: SlackThreadReader = {
+	async readThread() {
+		throw new Error("the linked thread must not be read");
+	},
+};
+
+/** The JSON schema of `tool`'s input, as the tests read it. */
+function schemaOf(tool: ReturnType<typeof chatThreadTool>) {
+	return tool.inputSchema as {
+		properties: Record<string, { enum?: string[] }>;
+	};
+}
+
+describe("chat_thread: 出す操作", () => {
+	it("両方の読み手があれば read_this と read_linked を出し、url を置く", () => {
+		const tool = chatThreadTool({
+			thisThread: unusedThisThread,
+			linked: unusedLinked,
+		});
+
+		const schema = schemaOf(tool);
+		expect(schema.properties.operation.enum).toEqual([
+			"read_this",
+			"read_linked",
+		]);
+		expect(schema.properties.url).toBeDefined();
+		expect(tool.description).toContain("read_this");
+		expect(tool.description).toContain("read_linked");
+	});
+
+	it("このスレッドの読み手だけなら read_this だけを出し、url を置かない", () => {
+		const tool = chatThreadTool({ thisThread: unusedThisThread });
+
+		const schema = schemaOf(tool);
+		expect(schema.properties.operation.enum).toEqual(["read_this"]);
+		expect(schema.properties.url).toBeUndefined();
+		expect(tool.description).not.toContain("read_linked");
+	});
+
+	it("リンク先の読み手だけなら read_linked だけを出す", () => {
+		const tool = chatThreadTool({ linked: unusedLinked });
+
+		const schema = schemaOf(tool);
+		expect(schema.properties.operation.enum).toEqual(["read_linked"]);
+		expect(tool.description).not.toContain("read_this");
+	});
+
+	it("出していない操作や不明な operation は ToolError で断る", async () => {
+		const tool = chatThreadTool({ thisThread: unusedThisThread });
+
+		const offOperation = await tool
+			.run(
+				{ operation: "read_linked", url: "https://acme.slack.com/x" },
+				context("slack:C0DEV:1", slackUser),
+			)
+			.catch((thrown: unknown) => thrown);
+		expect(offOperation).toBeInstanceOf(ToolError);
+		expect((offOperation as Error).message).toBe(
+			'operation は read_this のどれかで指定してください: "read_linked"',
+		);
+
+		const unknown = await tool
+			.run(
+				{ operation: "summarize" } as never,
+				context("slack:C0DEV:1", slackUser, "en"),
+			)
+			.catch((thrown: unknown) => thrown);
+		expect(unknown).toBeInstanceOf(ToolError);
+		expect((unknown as Error).message).toBe(
+			'Give operation as one of read_this: "summarize"',
+		);
+	});
+});
+
+describe("chat_thread: read_this", () => {
 	it("Slack のスレッドの投稿を古い順に、投稿者の名前と JST の時刻で返す", async () => {
-		const tool = readThisThreadTool({
-			reader: new SlackThreadHistory({
+		const output = await readThis(
+			new SlackThreadHistory({
 				botToken: "xoxb",
 				fetch: fakeSlack(2),
 				locale: () => "ja",
 			}),
-		});
-
-		const output = await tool.run(
-			{},
-			context("slack:C0DEV:1795000000.000100", slackUser),
+			"slack:C0DEV:1795000000.000100",
+			slackUser,
 		);
 
 		expect(output).toEqual({
@@ -97,17 +195,14 @@ describe("read_this_thread", () => {
 	});
 
 	it("100件を超える Slack のスレッドは古い100件にして truncated を立てる", async () => {
-		const tool = readThisThreadTool({
-			reader: new SlackThreadHistory({
+		const output = await readThis(
+			new SlackThreadHistory({
 				botToken: "xoxb",
 				fetch: fakeSlack(150),
 				locale: () => "ja",
 			}),
-		});
-
-		const output = await tool.run(
-			{},
-			context("slack:C0DEV:1795000000.000100", slackUser),
+			"slack:C0DEV:1795000000.000100",
+			slackUser,
 		);
 
 		expect(output.messages).toHaveLength(100);
@@ -117,19 +212,16 @@ describe("read_this_thread", () => {
 	});
 
 	it("長すぎる投稿は 3000 文字で切って truncated を立てる", async () => {
-		const tool = readThisThreadTool({
-			reader: new SlackThreadHistory({
+		const output = await readThis(
+			new SlackThreadHistory({
 				botToken: "xoxb",
 				fetch: fakeSlack(2, (index) =>
 					index === 0 ? "あ".repeat(3001) : "短い",
 				),
 				locale: () => "ja",
 			}),
-		});
-
-		const output = await tool.run(
-			{},
-			context("slack:C0DEV:1795000000.000100", slackUser),
+			"slack:C0DEV:1795000000.000100",
+			slackUser,
 		);
 
 		expect(output.messages[0].text).toBe(`${"あ".repeat(3000)}…`);
@@ -138,23 +230,17 @@ describe("read_this_thread", () => {
 	});
 
 	it("Discord のスレッドの投稿を古い順に返し、100件を超えると切って truncated を立てる", async () => {
-		const short = readThisThreadTool({
-			reader: new DiscordThreadHistory({
+		const threadId = "discord:900:300:500";
+
+		const first = await readThis(
+			new DiscordThreadHistory({
 				botToken: "bot",
 				fetch: fakeDiscord(3),
 				locale: () => "ja",
 			}),
-		});
-		const long = readThisThreadTool({
-			reader: new DiscordThreadHistory({
-				botToken: "bot",
-				fetch: fakeDiscord(250),
-				locale: () => "ja",
-			}),
-		});
-		const threadId = "discord:900:300:500";
-
-		const first = await short.run({}, context(threadId, discordUser));
+			threadId,
+			discordUser,
+		);
 		expect(first).toEqual({
 			messages: [
 				{ author: "Bob", text: "post 0", posted_at: "2026-11-20 12:00" },
@@ -163,7 +249,15 @@ describe("read_this_thread", () => {
 			],
 			truncated: false,
 		});
-		const output = await long.run({}, context(threadId, discordUser));
+		const output = await readThis(
+			new DiscordThreadHistory({
+				botToken: "bot",
+				fetch: fakeDiscord(250),
+				locale: () => "ja",
+			}),
+			threadId,
+			discordUser,
+		);
 		expect(output.messages.map((message) => message.text)).toEqual(
 			Array.from({ length: 100 }, (_, index) => `post ${index}`),
 		);
@@ -217,14 +311,14 @@ describe("read_this_thread", () => {
 			});
 
 		it("会議の文字起こしを話者ごとに返す", async () => {
-			const tool = readThisThreadTool({
-				reader: meetingReader([
+			const output = await readThis(
+				meetingReader([
 					["Alice", "見積もりは金曜に出すことにします"],
 					["Bob", "では私が作ります"],
 				]),
-			});
-
-			const output = await tool.run({}, context(meetingThread, teamsUser));
+				meetingThread,
+				teamsUser,
+			);
 
 			expect(output).toEqual({
 				messages: [
@@ -244,8 +338,8 @@ describe("read_this_thread", () => {
 		});
 
 		it("Copilot のメモと TODO があれば meeting_summary として文字起こしに添える", async () => {
-			const tool = readThisThreadTool({
-				reader: meetingReader(
+			const output = await readThis(
+				meetingReader(
 					[["Alice", "見積もりは金曜に出すことにします"]],
 					[
 						{
@@ -264,9 +358,9 @@ describe("read_this_thread", () => {
 						},
 					],
 				),
-			});
-
-			const output = await tool.run({}, context(meetingThread, teamsUser));
+				meetingThread,
+				teamsUser,
+			);
 
 			expect(output.messages).toHaveLength(1);
 			expect(output.meeting_summary).toEqual({
@@ -289,9 +383,12 @@ describe("read_this_thread", () => {
 				(_, index) => [index % 2 === 0 ? "Alice" : "Bob", "あ".repeat(100)],
 			);
 			entries[0] = ["Alice", "い".repeat(4000)];
-			const tool = readThisThreadTool({ reader: meetingReader(entries) });
 
-			const output = await tool.run({}, context(meetingThread, teamsUser));
+			const output = await readThis(
+				meetingReader(entries),
+				meetingThread,
+				teamsUser,
+			);
 
 			expect(output.messages).toHaveLength(400);
 			expect(output.messages[0].text).toBe("い".repeat(4000));
@@ -304,9 +401,12 @@ describe("read_this_thread", () => {
 				(_, index) => [index % 2 === 0 ? "Alice" : "Bob", "あ".repeat(1000)],
 			);
 			entries[59] = ["Bob", "う".repeat(1500)];
-			const tool = readThisThreadTool({ reader: meetingReader(entries) });
 
-			const output = await tool.run({}, context(meetingThread, teamsUser));
+			const output = await readThis(
+				meetingReader(entries),
+				meetingThread,
+				teamsUser,
+			);
 
 			expect(output.messages).toHaveLength(60);
 			expect(output.messages[59].text).toBe(`${"う".repeat(1000)}…`);
@@ -320,22 +420,17 @@ describe("read_this_thread", () => {
 		});
 
 		it("会議チャットでない Teams のスレッドでは、読めない理由をそのままモデルに返す", async () => {
-			const tool = readThisThreadTool({
-				reader: new TeamsThreadHistory({
+			const error = await readThis(
+				new TeamsThreadHistory({
 					config,
 					fetch: (async () => {
 						throw new Error("Graph must not be called");
 					}) as typeof fetch,
 					locale: () => "ja",
 				}),
-			});
-
-			const error = await tool
-				.run(
-					{},
-					context(teamsThread("19:abc@thread.tacv2;messageid=1"), teamsUser),
-				)
-				.catch((thrown: unknown) => thrown);
+				teamsThread("19:abc@thread.tacv2;messageid=1"),
+				teamsUser,
+			).catch((thrown: unknown) => thrown);
 
 			expect(error).toBeInstanceOf(ChatHistoryError);
 			expect(toolErrorMessage(error, "ja")).toMatchObject({
@@ -347,17 +442,15 @@ describe("read_this_thread", () => {
 	});
 
 	it("読めないスレッドでは、理由をそのままモデルに返す", async () => {
-		const tool = readThisThreadTool({
-			reader: new SlackThreadHistory({
+		const error = await readThis(
+			new SlackThreadHistory({
 				botToken: "xoxb",
 				fetch: fakeSlack(0),
 				locale: () => "ja",
 			}),
-		});
-
-		const error = await tool
-			.run({}, context("slack:D0DM:", slackUser))
-			.catch((thrown: unknown) => thrown);
+			"slack:D0DM:",
+			slackUser,
+		).catch((thrown: unknown) => thrown);
 
 		expect(error).toBeInstanceOf(ChatHistoryError);
 		expect(toolErrorMessage(error, "ja")).toEqual({
@@ -365,6 +458,111 @@ describe("read_this_thread", () => {
 			expected: true,
 			final: true,
 		});
+	});
+});
+
+describe("chat_thread: read_linked", () => {
+	const link = "https://acme.slack.com/archives/C0OPS/p1700000000000200";
+	const linkedContext = context("slack:C0DEV:1", slackUser);
+
+	function toolOver(thread: SlackThread) {
+		const reads: { url: string; user: ChatUser }[] = [];
+		const tool = chatThreadTool({
+			thisThread: unusedThisThread,
+			linked: {
+				async readThread(url, user) {
+					reads.push({ url, user });
+					return thread;
+				},
+			},
+		});
+		const run = async (url: string, locale = "ja") =>
+			(await tool.run({ operation: "read_linked", url }, {
+				...linkedContext,
+				locale,
+			} as ToolContext)) as LinkedThreadOutput;
+		return { run, reads };
+	}
+
+	it("依頼した人の権限で読み、リンク先の投稿に linked を付ける", async () => {
+		const { run, reads } = toolOver({
+			channel: { id: "C0OPS", name: "ops" },
+			threadTs: "1700000000.000200",
+			linkedTs: "1700000001.000000",
+			messages: [
+				{ ts: "1700000000.000200", user: "U0BOB", text: "ログインが落ちる" },
+				{ ts: "1700000001.000000", bot_id: "B0BOT", text: "調べます" },
+			],
+			truncated: false,
+		});
+
+		const output = await run(` ${link} `);
+
+		expect(reads).toEqual([{ url: link, user: slackUser }]);
+		expect(output).toEqual({
+			channel: { id: "C0OPS", name: "ops" },
+			messages: [
+				{ ts: "1700000000.000200", user: "U0BOB", text: "ログインが落ちる" },
+				{
+					ts: "1700000001.000000",
+					user: "B0BOT",
+					text: "調べます",
+					linked: true,
+				},
+			],
+			truncated: false,
+		});
+	});
+
+	it("長いスレッドは先頭 100 件で切り、リンク先の投稿はその後に足す", async () => {
+		const messages = Array.from({ length: 150 }, (_, index) => ({
+			ts: `1700000000.${String(index).padStart(6, "0")}`,
+			user: "U0BOB",
+			text: `投稿 ${index}`,
+		}));
+		const { run } = toolOver({
+			channel: { id: "C0OPS", name: "ops" },
+			threadTs: messages[0].ts,
+			linkedTs: messages[120].ts,
+			messages,
+			truncated: false,
+		});
+
+		const output = await run(link);
+
+		expect(output.messages).toHaveLength(101);
+		expect(output.messages[100]).toMatchObject({
+			text: "投稿 120",
+			linked: true,
+		});
+		expect(output.truncated).toBe(true);
+	});
+
+	it("長すぎる投稿は 3000 文字で切る", async () => {
+		const { run } = toolOver({
+			channel: { id: "C0OPS", name: "ops" },
+			threadTs: "1",
+			linkedTs: "1",
+			messages: [{ ts: "1", user: "U0BOB", text: "あ".repeat(3001) }],
+			truncated: false,
+		});
+
+		const output = await run(link);
+
+		expect(output.messages[0].text).toBe(`${"あ".repeat(3000)}…`);
+	});
+
+	it("空のリンクは断る", async () => {
+		const { run, reads } = toolOver({
+			channel: { id: "C0OPS", name: null },
+			threadTs: "1",
+			linkedTs: "1",
+			messages: [],
+			truncated: false,
+		});
+		await expect(run(" ")).rejects.toThrow("Slack のリンクが空です");
+		await expect(run(" ", "en")).rejects.toThrow("The Slack link is empty");
+		expect(reads).toEqual([]);
 	});
 });
 

@@ -1,6 +1,6 @@
 {
 	"aspect": "meeting_minutes",
-	"note": "「さっきの定例を議事録にして」は、このスレッドの read_this_thread ではなく、calendar の list で今日の予定に添付された文字起こしを見つけ、reference の read で読んで要約・決まったこと・担当つきの TODO を答える",
+	"note": "「さっきの定例を議事録にして」は、このスレッドを読む chat_thread の read_this ではなく、calendar の list で今日の予定に添付された文字起こしを見つけ、reference の read で読んで要約・決まったこと・担当つきの TODO を答える",
 	"input": {
 		"posts": ["さっきの定例を議事録にして"]
 	},

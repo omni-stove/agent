@@ -385,7 +385,7 @@ export interface ThreadSessionDeps {
 	reader?: ReferenceReader;
 	/** Defaults to D1's `issue_references` and the `SNAPSHOTS` bucket. */
 	ledger?: ReferenceLedger;
-	/** Reads Slack threads for `read_slack_thread`; defaults to the bot's `SLACK_BOT_TOKEN`. */
+	/** Reads Slack threads for `chat_thread`'s `read_linked`; defaults to the bot's `SLACK_BOT_TOKEN`. */
 	slackThreads?: SlackThreadReader;
 	/**
 	 * Searches the Slack workspace's and Discord server's posts for `search_messages`; defaults to
@@ -393,8 +393,8 @@ export interface ThreadSessionDeps {
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/**
-	 * Reads the thread itself for `read_this_thread` (a Slack or Discord thread's posts, a Teams meeting chat's
-	 * transcript); defaults to {@link threadHistoryFor} over the env.
+	 * Reads the thread itself for `chat_thread`'s `read_this` (a Slack or Discord thread's posts, a Teams meeting
+	 * chat's transcript); defaults to {@link threadHistoryFor} over the env.
 	 */
 	threadHistory?: Partial<Record<Platform, ThreadHistoryReader>>;
 	/**

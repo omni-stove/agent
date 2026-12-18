@@ -7,7 +7,7 @@ import { TeamsThreadHistory } from "./teams";
 import type { ThreadHistoryReader } from "./types";
 
 /**
- * Builds the readers of `read_this_thread` from the env: Slack's when `SLACK_BOT_TOKEN` is set, Discord's when
+ * Builds the readers of `chat_thread`'s `read_this` from the env: Slack's when `SLACK_BOT_TOKEN` is set, Discord's when
  * `DISCORD_BOT_TOKEN` is, and Teams' (a meeting chat's transcript) when `TEAMS_APP_ID`, `TEAMS_APP_PASSWORD` and
  * `TEAMS_APP_TENANT_ID` all are.
  *

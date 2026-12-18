@@ -37,7 +37,7 @@
 	},
 	"meeting_minutes": {
 		"title": "Google Meet の議事録は予定の文字起こしから",
-		"rule": "Google Meet の会議を議事録にするよう頼まれたら、calendar の list でその予定を読み、添付された文字起こしのリンクを reference の read で読んで、要約・決まったこと・担当つきの TODO を答える。read_this_thread や web_search にせず、文字起こしに無いことを書かない"
+		"rule": "Google Meet の会議を議事録にするよう頼まれたら、calendar の list でその予定を読み、添付された文字起こしのリンクを reference の read で読んで、要約・決まったこと・担当つきの TODO を答える。chat_thread の read_this や web_search にせず、文字起こしに無いことを書かない"
 	},
 	"attachments": {
 		"title": "添付ファイルを読む",

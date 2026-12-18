@@ -114,6 +114,7 @@ import {
 import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { channelNoteTool } from "./tools/channel-note";
+import { chatThreadTool } from "./tools/chat-thread";
 import { connectGoogleTool } from "./tools/connect-google";
 import { createChannelTool } from "./tools/create-channel";
 import {
@@ -140,8 +141,6 @@ import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
-import { readSlackThreadTool } from "./tools/read-slack-thread";
-import { readThisThreadTool } from "./tools/read-this-thread";
 import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { referenceTool } from "./tools/reference";
@@ -213,8 +212,7 @@ export type ConversationToolName =
 	| "booking"
 	| "search_hotels"
 	| "search_restaurants"
-	| "read_slack_thread"
-	| "read_this_thread"
+	| "chat_thread"
 	| "search_messages"
 	| "web_search"
 	| "read_web_page"
@@ -471,7 +469,8 @@ function searcherFor(
 }
 
 /**
- * Returns the reader `read_this_thread` uses for a turn on `platform`, or `null` when the deps give none for it.
+ * Returns the reader `chat_thread`'s `read_this` uses for a turn on `platform`, or `null` when the deps give none
+ * for it.
  */
 function threadReaderFor(
 	deps: ConversationDeps,
@@ -642,8 +641,8 @@ export interface ConversationDeps {
 	 */
 	references: { reader: ReferenceReader; ledger: ReferenceLedger };
 	/**
-	 * Reads a Slack thread from a message link for the model itself (`read_slack_thread`). Without it, or when the
-	 * turn's user is not on Slack, the tool is not offered.
+	 * Reads a Slack thread from a message link for the model itself (`chat_thread`'s `read_linked`). Without it, or
+	 * when the turn's user is not on Slack, the operation is not offered.
 	 */
 	slackThreads?: SlackThreadReader;
 	/**
@@ -652,9 +651,9 @@ export interface ConversationDeps {
 	 */
 	chatSearch?: Partial<Record<"slack" | "discord", MessageSearcher>>;
 	/**
-	 * Reads the turn's own thread for `read_this_thread`, by platform (`threadHistoryFor`): the posts of a Slack or
-	 * Discord thread, or the transcript of the meeting of a Teams meeting chat. The tool is offered only on a
-	 * platform that has one.
+	 * Reads the turn's own thread for `chat_thread`'s `read_this`, by platform (`threadHistoryFor`): the posts of a
+	 * Slack or Discord thread, or the transcript of the meeting of a Teams meeting chat. The operation is offered
+	 * only on a platform that has one.
 	 */
 	threadHistory?: Partial<Record<ChatUser["platform"], ThreadHistoryReader>>;
 	/**
@@ -884,8 +883,9 @@ export interface ConversationDeps {
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
- * {@link ConversationDeps.images} is given, `read_this_thread` on a platform {@link ConversationDeps.threadHistory}
- * reads, `reminder` in every turn (its `set`,
+ * {@link ConversationDeps.images} is given, `chat_thread` with `read_this` on a platform
+ * {@link ConversationDeps.threadHistory} reads and with `read_linked` to a Slack user when
+ * {@link ConversationDeps.slackThreads} is given,`reminder` in every turn (its `set`,
  * `list` and `cancel` only when {@link ConversationDeps.notices} is given and the `reminders` group is not turned
  * off, `cancel` refusing all but who set it and the admins; its `send` only when {@link ConversationDeps.relays} is
  * given and that group is not turned off; its `pause_request` and `resume_request` replying with
@@ -976,20 +976,20 @@ export class Conversation {
 			meetings: deps.meetings,
 			now: deps.now,
 		};
+		const linkedThreads =
+			turn.user.platform === "slack" ? deps.slackThreads : undefined;
+		const thisThread = threadReaderFor(deps, turn.user.platform) ?? undefined;
 		const hidden = new Set<ConversationToolName>([
 			// Turning the reminders group off narrows `reminder` through `noticeDeps` rather than taking it away (see
 			// TOOL_GROUPS).
 			...[...toolsOf(disabled)].filter((name) => name !== "reminder"),
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
-			...(deps.slackThreads === undefined || turn.user.platform !== "slack"
-				? (["read_slack_thread"] as const)
+			...(linkedThreads === undefined && thisThread === undefined
+				? (["chat_thread"] as const)
 				: []),
 			...(searcherFor(deps, turn.user.platform) === null
 				? (["search_messages"] as const)
-				: []),
-			...(threadReaderFor(deps, turn.user.platform) === null
-				? (["read_this_thread"] as const)
 				: []),
 			...(hasCalendarOperations(calendarDeps) ? [] : (["calendar"] as const)),
 			...(deps.tasks === undefined ? TASK_TOOLS : []),
@@ -1296,13 +1296,7 @@ export class Conversation {
 				}),
 			);
 		}
-		if (deps.slackThreads !== undefined && !hidden.has("read_slack_thread")) {
-			offer(readSlackThreadTool({ reader: deps.slackThreads }));
-		}
-		const threadReader = threadReaderFor(deps, turn.user.platform);
-		if (threadReader !== null) {
-			offer(readThisThreadTool({ reader: threadReader }));
-		}
+		offer(chatThreadTool({ thisThread, linked: linkedThreads }));
 		const searcher = searcherFor(deps, turn.user.platform);
 		if (searcher !== null && !hidden.has("search_messages")) {
 			if (
