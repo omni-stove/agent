@@ -1,3 +1,4 @@
+import type { ThreadFileDownloader } from "../../chat/files";
 import {
 	openFollowUpIssue,
 	openParentIssue,
@@ -21,7 +22,6 @@ import { checkRegistered } from "../../users/access";
 import { attachmentSnapshot } from "../attachments";
 import { ToolError } from "../errors";
 import type { RequestDirectory, ThreadDirectory } from "../thread-directory";
-import type { ThreadFileDownloader } from "./create-freee-expense";
 import {
 	describeRequest,
 	findRelatedRequests,

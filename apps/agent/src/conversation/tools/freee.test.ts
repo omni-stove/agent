@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ThreadFileError } from "../../chat/files";
+import { type ThreadFileDownloader, ThreadFileError } from "../../chat/files";
 import {
 	type ExpenseLineTemplate,
 	FreeeAccounting,
@@ -16,12 +16,13 @@ import { ToolRegistry } from "../../tools";
 import type { ChatUser, ThreadFile, ToolContext } from "../../types";
 import { ToolError, toolErrorMessage } from "../errors";
 import {
-	type CreateFreeeExpenseInput,
-	createFreeeExpenseTool,
+	type FreeeInput,
 	type FreeeSessions,
+	freeeTool,
 	resolveCategory,
-	type ThreadFileDownloader,
-} from "./create-freee-expense";
+} from "./freee";
+
+const ORIGIN = "https://agent.example.com";
 
 const SESSION: FreeeSession = {
 	accessToken: "freee-access",
@@ -41,11 +42,13 @@ function setup(
 		answers?: Parameters<typeof fakeFreee>[0];
 		freee?: FreeeSessions;
 		files?: ThreadFileDownloader;
+		origin?: string | null;
 	} = {},
 ) {
 	const api = fakeFreee(options.answers);
 	const downloads: ThreadFile[] = [];
-	const tool = createFreeeExpenseTool({
+	const tool = freeeTool({
+		origin: options.origin === undefined ? ORIGIN : options.origin,
 		freee: options.freee ?? {
 			async session() {
 				return SESSION;
@@ -81,10 +84,9 @@ function setup(
 	};
 }
 
-function input(
-	overrides: Partial<CreateFreeeExpenseInput> = {},
-): CreateFreeeExpenseInput {
+function input(overrides: Partial<FreeeInput> = {}): FreeeInput {
 	return {
+		operation: "create_expense",
 		file_number: 1,
 		title: "12/24 取引先との会食",
 		transaction_date: "2026-12-24",
@@ -112,24 +114,59 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("create_freee_expense の定義", () => {
-	it("登録でき、経費科目と支払先は省略できる", () => {
+function operationsOf(tool: ReturnType<typeof setup>["tool"]) {
+	const properties = tool.inputSchema.properties as Record<
+		string,
+		{ enum?: string[] }
+	>;
+	return properties.operation?.enum;
+}
+
+describe("freee の定義", () => {
+	it("登録でき、operation だけを必須にする", () => {
 		const [definition] = new ToolRegistry()
 			.register(setup().tool)
 			.definitions();
 
-		expect(definition.name).toBe("create_freee_expense");
-		expect(definition.input_schema.required).toEqual([
-			"file_number",
-			"title",
-			"transaction_date",
-			"amount_yen",
-			"description",
+		expect(definition.name).toBe("freee");
+		expect(definition.input_schema.required).toEqual(["operation"]);
+	});
+
+	it("origin があれば connect と create_expense を、無ければ create_expense だけを受ける", () => {
+		expect(operationsOf(setup().tool)).toEqual(["connect", "create_expense"]);
+		expect(operationsOf(setup({ origin: null }).tool)).toEqual([
+			"create_expense",
 		]);
+	});
+
+	it("知らない operation は、受け付ける operation を並べて断る", async () => {
+		const env = setup();
+
+		await expect(
+			env.tool.run(
+				{ operation: "delete" } as unknown as FreeeInput,
+				env.context(),
+			),
+		).rejects.toThrow(
+			new ToolError(
+				'operation は connect・create_expense のどれかで指定してください: "delete"',
+			),
+		);
+	});
+
+	it("origin が無ければ connect も知らない operation として断る", async () => {
+		const env = setup({ origin: null });
+
+		await expect(
+			env.tool.run({ operation: "connect" }, env.context(alice, [], "en")),
+		).rejects.toThrow(
+			new ToolError('Give the operation as create_expense: "connect"'),
+		);
+		expect(env.api.calls).toHaveLength(0);
 	});
 });
 
-describe("create_freee_expense", () => {
+describe("freee の create_expense", () => {
 	it("領収書をファイルボックスに上げ、それを付けた下書きの経費申請を作る", async () => {
 		const env = setup();
 

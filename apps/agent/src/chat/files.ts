@@ -63,6 +63,14 @@ export interface DownloadOptions {
 }
 
 /**
+ * Downloads a file uploaded to the thread from its chat platform; get one with `threadFileDownloader`, and see
+ * {@link SlackFileDownloader.download} or {@link DiscordFileDownloader.download} for how each platform's works.
+ */
+export interface ThreadFileDownloader {
+	download(file: ThreadFile, options: DownloadOptions): Promise<DownloadedFile>;
+}
+
+/**
  * Downloads a file attached to a Slack post ({@link ThreadFile}) with the bot token, when a tool needs its bytes.
  * The URL of a file known by its ID alone is asked of `files.info`. Nothing is kept: the caller hands the bytes on and drops them.
  *

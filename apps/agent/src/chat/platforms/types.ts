@@ -1,7 +1,7 @@
 import type { Adapter } from "chat";
-import type { ThreadFileDownloader } from "../../conversation/tools/create-freee-expense";
 import type { Locale, LocaleSource } from "../../i18n/locale";
 import type { Env, Platform, ThreadFile } from "../../types";
+import type { ThreadFileDownloader } from "../files";
 import type { SentMessage, ThreadPoster } from "../ingress";
 
 /** The Chat SDK adapter a platform registers, which also posts outside of a webhook. */

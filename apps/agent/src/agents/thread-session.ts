@@ -46,7 +46,7 @@ import {
 	type ChannelBindingStore,
 	channelBindingsFor,
 } from "../channels/store";
-import { ThreadFileError } from "../chat/files";
+import { type ThreadFileDownloader, ThreadFileError } from "../chat/files";
 import type { MembershipCheck } from "../chat/ingress";
 import { platformOfThread, threadFileDownloader } from "../chat/platforms";
 import { threadHistoryFor } from "../chat-history/readers";
@@ -76,8 +76,7 @@ import type { ToolGroup } from "../conversation/tool-groups";
 import type {
 	FreeeExpenseDeps,
 	FreeeSessions,
-	ThreadFileDownloader,
-} from "../conversation/tools/create-freee-expense";
+} from "../conversation/tools/freee";
 import { imageFailureMessage } from "../conversation/tools/generate-image";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
@@ -2253,7 +2252,7 @@ function card(asked: {
 	};
 }
 
-/** The part of freee's API that `create_freee_expense` calls. */
+/** The part of freee's API that `freee`'s `create_expense` calls. */
 type FreeeExpenseAccounting = FreeeExpenseDeps["accounting"];
 
 /**

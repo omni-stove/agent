@@ -1,6 +1,6 @@
 import { dictionary } from "../../i18n/locale";
 
-/** The fields of `create_freee_expense`'s input whose text is checked. */
+/** The fields of `freee` `create_expense`'s input whose text is checked. */
 export type ExpenseField = "title" | "description" | "partner" | "category";
 
 const JA_FIELDS: Record<ExpenseField, string> = {
@@ -25,14 +25,22 @@ function saidEn(messages: readonly string[]): string {
 	return messages.length === 0 ? "" : ` (${messages.join(" / ")})`;
 }
 
+function orList(items: readonly string[]): string {
+	return items.length < 2
+		? items.join("")
+		: `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
+}
+
 /**
- * The reasons `create_freee_expense` refuses the input or fails (`ToolError`).
+ * The reasons `freee` refuses the input or fails (`ToolError`).
  *
  * @example
  *   freeeExpenseWords(locale).tooLong("title", MAX_TEXT);
  */
 export const freeeExpenseWords = dictionary({
 	ja: {
+		operationInvalid: (operations: readonly string[], value: string) =>
+			`operation は ${operations.join("・")} のどれかで指定してください: ${value}`,
 		notLinked:
 			"freee と連携していないため、経費を申請できません。先に「freee と連携して」と頼んでください",
 		receiptLeft: (message: string) =>
@@ -64,6 +72,8 @@ export const freeeExpenseWords = dictionary({
 		badAmount: "金額は 1 円以上の整数で指定してください",
 	},
 	en: {
+		operationInvalid: (operations, value) =>
+			`Give the operation as ${orList(operations)}: ${value}`,
 		notLinked:
 			"You haven't linked freee, so the expense can't be filed. First ask me to link freee",
 		receiptLeft: (message: string) =>

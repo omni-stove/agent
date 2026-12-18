@@ -1,4 +1,8 @@
-import { type DownloadedFile, ThreadFileError } from "../../chat/files";
+import {
+	type DownloadedFile,
+	type ThreadFileDownloader,
+	ThreadFileError,
+} from "../../chat/files";
 import {
 	type ExpenseLineTemplate,
 	type FreeeAccounting,
@@ -6,33 +10,55 @@ import {
 	MAX_LINE_AMOUNT,
 } from "../../freee/accounting";
 import { type FreeeSession, FreeeSessionError } from "../../freee/credentials";
-import type { ChatUser, ConversationTool, ThreadFile } from "../../types";
+import { freeeConnectUrl } from "../../freee/link";
+import { freeeWords } from "../../freee/messages";
+import type {
+	ChatUser,
+	ConversationTool,
+	ThreadFile,
+	ToolContext,
+} from "../../types";
 import { ToolError } from "../errors";
-import {
-	type ExpenseField,
-	freeeExpenseWords,
-} from "./create-freee-expense-messages";
+import { type ExpenseField, freeeExpenseWords } from "./freee-messages";
 
 type Words = ReturnType<typeof freeeExpenseWords>;
 
-/** The input of `create_freee_expense`, as the model sends it. */
-export interface CreateFreeeExpenseInput {
+/** What `freee` does: link the caller's freee account, or file a draft expense application from a receipt. */
+export type FreeeOperation = "connect" | "create_expense";
+
+/**
+ * The input of `freee`, as the model sends it. `connect` reads nothing else; `create_expense` reads the rest, of
+ * which `file_number`, `title`, `transaction_date`, `amount_yen` and `description` are required.
+ */
+export interface FreeeInput {
+	operation: FreeeOperation;
 	/** The number of the receipt in the turn's `<files>`, from 1. */
-	file_number: number;
-	title: string;
+	file_number?: number;
+	title?: string;
 	/** `YYYY-MM-DD`, the day of the expense as the receipt shows it. */
-	transaction_date: string;
-	amount_yen: number;
+	transaction_date?: string;
+	amount_yen?: number;
 	/** What was paid for. */
-	description: string;
+	description?: string;
 	/** A 経費科目 name, or one of the `candidates` a previous call returned. */
 	category?: string;
 	/** Who issued the receipt (the shop's name). */
 	partner_name?: string;
 }
 
+/** What `freee` `connect` returns. */
+export interface ConnectFreeeOutput {
+	/**
+	 * The sentence with the link, to show to the caller alone: whoever opens the link links their own freee
+	 * account to the caller, so it must not reach the thread, nor the model that writes to it.
+	 */
+	ephemeral: string;
+	/** The line to post to the thread. */
+	reply: string;
+}
+
 /**
- * What `create_freee_expense` returns to the model.
+ * What `freee` `create_expense` returns to the model.
  *
  * - `created`: the receipt was put in freee's file box and a draft expense application made with it, which the
  *   user checks and submits in freee. `category` is `null` when none was given, left for the user to choose.
@@ -55,6 +81,9 @@ export type CreateFreeeExpenseOutput =
 			candidates: string[];
 	  };
 
+/** What `freee` returns, by operation. */
+export type FreeeOutput = ConnectFreeeOutput | CreateFreeeExpenseOutput;
+
 /** Gives the freee session of a linked user; see `D1FreeeCredentials.session`. */
 export interface FreeeSessions {
 	/**
@@ -65,7 +94,7 @@ export interface FreeeSessions {
 	session(user: ChatUser): Promise<FreeeSession | null>;
 }
 
-/** What `create_freee_expense` reaches besides the user registry. */
+/** What `freee` `create_expense` reaches besides the user registry. */
 export interface FreeeExpenseDeps {
 	/** Gives the caller's freee session. */
 	freee: FreeeSessions;
@@ -78,171 +107,216 @@ export interface FreeeExpenseDeps {
 	files: ThreadFileDownloader;
 }
 
-/**
- * Downloads a file uploaded to the thread from its chat platform; get one with `threadFileDownloader`, and see
- * `SlackFileDownloader.download` or `DiscordFileDownloader.download` for how each platform's works.
- */
-export interface ThreadFileDownloader {
-	download(file: ThreadFile, options: DownloadOptions): Promise<DownloadedFile>;
-}
-
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_TEXT = 250;
 /** freee takes up to 64 MB, but the whole file is held in the Worker's memory on its way. */
 const MAX_RECEIPT_BYTES = 20 * 1024 * 1024;
 const MAX_CANDIDATES = 20;
 
+const OPERATIONS_WITHOUT_ORIGIN: readonly FreeeOperation[] = ["create_expense"];
+
+const OPERATIONS: readonly FreeeOperation[] = ["connect", "create_expense"];
+
 /**
- * Builds the conversation tool `create_freee_expense`, with which a user who linked freee
- * (`connect_freee`) turns a receipt they uploaded to the thread into a draft expense application on freee 会計,
- * filed as them to the company they linked. The receipt goes to freee's file box and is attached to the draft;
- * nothing is submitted for approval. The receipt is at most {@link MAX_RECEIPT_BYTES}, and the title and the description
- * at most {@link MAX_TEXT} characters each.
+ * Builds the conversation tool `freee`, which takes the operation as `operation`:
  *
- * @param deps See {@link FreeeExpenseDeps}.
- * @feature create_freee_expense
+ * - `connect`: a user asks to link their freee account (「freee と連携して」) so that expense applications are filed
+ *   as them, to the company they choose. It shows the caller alone the link to the OAuth routes (`freeeOAuth`) and
+ *   needs no GitHub registration: only a user whose membership was checked reaches the conversation.
+ * - `create_expense`: a user who linked freee turns a receipt they uploaded to the thread into a draft expense
+ *   application on freee 会計, filed as them to the company they linked. The receipt goes to freee's file box and is
+ *   attached to the draft; nothing is submitted for approval. The receipt is at most {@link MAX_RECEIPT_BYTES}, and
+ *   the title and the description at most {@link MAX_TEXT} characters each.
+ *
+ * @param deps See {@link FreeeExpenseDeps}. `origin` is the Worker's public origin, where the OAuth routes are
+ *   mounted; when it is `null` the tool has no `connect` operation.
+ * @throws {ToolError} From `run`, when the operation is not one it has, the input of `create_expense` is missing or
+ *   wrong, freee is not set up (final), the caller has not linked freee (final), or freee refuses or fails.
+ * @feature freee
  */
-export function createFreeeExpenseTool(
-	deps: FreeeExpenseDeps,
-): ConversationTool<CreateFreeeExpenseInput, CreateFreeeExpenseOutput> {
+export function freeeTool(
+	deps: FreeeExpenseDeps & { origin: string | null },
+): ConversationTool<FreeeInput, FreeeOutput> {
+	const origin = deps.origin;
+	const operations = origin === null ? OPERATIONS_WITHOUT_ORIGIN : OPERATIONS;
 	return {
-		name: "create_freee_expense",
+		name: "freee",
 		description: [
-			"Make a draft expense application (経費申請) on freee from a receipt. When `status` is",
-			"`ask_category`, show the user `candidates` and call again with the one chosen.",
+			"Link the user's own freee account, and make a draft expense application (経費申請) on freee from a receipt.",
+			"When create_expense returns `status` `ask_category`, show the user `candidates` and call again with the one chosen.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
+				operation: {
+					type: "string",
+					enum: [...operations],
+					description:
+						origin === null
+							? "create_expense: make a draft expense application from a receipt in <files>."
+							: "connect: link the user's own freee account; create_expense: make a draft expense application from a receipt in <files>.",
+				},
 				file_number: {
 					type: "integer",
 					minimum: 1,
-					description: "The number of the receipt in <files>.",
+					description:
+						"For create_expense (required): the number of the receipt in <files>.",
 				},
 				title: {
 					type: "string",
 					maxLength: MAX_TEXT,
-					description: "The application's title in Japanese.",
+					description:
+						"For create_expense (required): the application's title in Japanese.",
 				},
 				transaction_date: {
 					type: "string",
-					description: "The day of the expense, YYYY-MM-DD.",
+					description:
+						"For create_expense (required): the day of the expense, YYYY-MM-DD.",
 				},
 				amount_yen: {
 					type: "integer",
 					minimum: 1,
 					maximum: MAX_LINE_AMOUNT,
-					description: "The amount paid, in yen, tax included.",
+					description:
+						"For create_expense (required): the amount paid, in yen, tax included.",
 				},
 				description: {
 					type: "string",
 					maxLength: MAX_TEXT,
-					description: "What was paid for, in Japanese.",
+					description:
+						"For create_expense (required): what was paid for, in Japanese.",
 				},
 				category: {
 					type: "string",
-					description: "The 経費科目, only when the user names one.",
+					description:
+						"For create_expense: the 経費科目, only when the user names one.",
 				},
 				partner_name: {
 					type: "string",
-					description: "The shop that issued the receipt.",
+					description: "For create_expense: the shop that issued the receipt.",
 				},
 			},
-			required: [
-				"file_number",
-				"title",
-				"transaction_date",
-				"amount_yen",
-				"description",
-			],
+			required: ["operation"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const words = freeeExpenseWords(context.locale);
-			const file = requireFile(context.files, input.file_number, words);
-			const title = requireText(input.title, "title", words);
-			const description = requireText(input.description, "description", words);
-			const date = requireDate(input.transaction_date, words);
-			const amount = requireAmount(input.amount_yen, words);
-			const partner = optionalText(input.partner_name, "partner", words);
-			const wanted = optionalText(input.category, "category", words);
-
-			const session = await sessionOf(deps.freee, context.user, words);
-			let template: ExpenseLineTemplate | null = null;
-			if (wanted !== null) {
-				const templates = await call(
-					() =>
-						deps.accounting.expenseLineTemplates(
-							session.accessToken,
-							session.companyId,
-						),
-					words,
+			const operation = operations.find((value) => value === input.operation);
+			if (operation === undefined) {
+				throw new ToolError(
+					freeeExpenseWords(context.locale).operationInvalid(
+						operations,
+						String(JSON.stringify(input.operation)),
+					),
 				);
-				const resolved = resolveCategory(templates, wanted);
-				if (resolved.kind !== "found") {
-					return {
-						status: "ask_category",
-						reason: resolved.kind,
-						category: wanted,
-						candidates: resolved.candidates,
-					};
-				}
-				template = resolved.template;
 			}
-
-			const receipt = await download(deps.files, file, words);
-			const uploaded = await call(
-				() =>
-					deps.accounting.uploadReceipt(session.accessToken, {
-						companyId: session.companyId,
-						file: receipt,
-						description,
-						issueDate: date,
-						amount,
-						partnerName: partner,
-					}),
-				words,
-			);
-			let created: Awaited<ReturnType<FreeeAccounting["createDraftExpense"]>>;
-			try {
-				created = await call(
-					() =>
-						deps.accounting.createDraftExpense(session.accessToken, {
-							companyId: session.companyId,
-							title,
-							description: null,
-							transactionDate: date,
-							receiptId: uploaded.id,
-							lines: [
-								{ templateId: template?.id ?? null, description, amount },
-							],
-						}),
-					words,
-				);
-			} catch (error) {
-				if (!(error instanceof ToolError)) {
-					throw error;
+			if (operation === "connect") {
+				if (origin === null) {
+					throw new Error("freee connect is not offered without an origin");
 				}
-				// Even a mistake the model could fix is left to the user, since calling again uploads the receipt again.
-				throw new ToolError(words.receiptLeft(error.message), { final: true });
+				return connect(origin, context);
 			}
-			return {
-				status: "created",
-				company: session.companyName,
-				application_number: created.applicationNumber,
-				title,
-				amount_yen: amount,
-				category: template?.name ?? null,
-			};
+			return createExpense(deps, input, context);
 		},
 	};
 }
 
-/** What the receipt download is limited to. */
-type DownloadOptions = {
-	maxBytes: number;
-	accept: (mimeType: string) => boolean;
-};
+async function connect(
+	origin: string,
+	context: ToolContext,
+): Promise<ConnectFreeeOutput> {
+	const url = await freeeConnectUrl(
+		context.env,
+		origin,
+		{ ...context.user, name: context.userName },
+		context.locale,
+	);
+	const words = freeeWords(context.locale);
+	if (url === null) {
+		throw new ToolError(words.notConfigured, { final: true });
+	}
+	return { ephemeral: words.connectLink(url), reply: words.linkSent };
+}
+
+async function createExpense(
+	deps: FreeeExpenseDeps,
+	input: FreeeInput,
+	context: ToolContext,
+): Promise<CreateFreeeExpenseOutput> {
+	const words = freeeExpenseWords(context.locale);
+	const file = requireFile(context.files, input.file_number, words);
+	const title = requireText(input.title, "title", words);
+	const description = requireText(input.description, "description", words);
+	const date = requireDate(input.transaction_date, words);
+	const amount = requireAmount(input.amount_yen, words);
+	const partner = optionalText(input.partner_name, "partner", words);
+	const wanted = optionalText(input.category, "category", words);
+
+	const session = await sessionOf(deps.freee, context.user, words);
+	let template: ExpenseLineTemplate | null = null;
+	if (wanted !== null) {
+		const templates = await call(
+			() =>
+				deps.accounting.expenseLineTemplates(
+					session.accessToken,
+					session.companyId,
+				),
+			words,
+		);
+		const resolved = resolveCategory(templates, wanted);
+		if (resolved.kind !== "found") {
+			return {
+				status: "ask_category",
+				reason: resolved.kind,
+				category: wanted,
+				candidates: resolved.candidates,
+			};
+		}
+		template = resolved.template;
+	}
+
+	const receipt = await download(deps.files, file, words);
+	const uploaded = await call(
+		() =>
+			deps.accounting.uploadReceipt(session.accessToken, {
+				companyId: session.companyId,
+				file: receipt,
+				description,
+				issueDate: date,
+				amount,
+				partnerName: partner,
+			}),
+		words,
+	);
+	let created: Awaited<ReturnType<FreeeAccounting["createDraftExpense"]>>;
+	try {
+		created = await call(
+			() =>
+				deps.accounting.createDraftExpense(session.accessToken, {
+					companyId: session.companyId,
+					title,
+					description: null,
+					transactionDate: date,
+					receiptId: uploaded.id,
+					lines: [{ templateId: template?.id ?? null, description, amount }],
+				}),
+			words,
+		);
+	} catch (error) {
+		if (!(error instanceof ToolError)) {
+			throw error;
+		}
+		// Even a mistake the model could fix is left to the user, since calling again uploads the receipt again.
+		throw new ToolError(words.receiptLeft(error.message), { final: true });
+	}
+	return {
+		status: "created",
+		company: session.companyName,
+		application_number: created.applicationNumber,
+		title,
+		amount_yen: amount,
+		category: template?.name ?? null,
+	};
+}
 
 async function sessionOf(
 	freee: FreeeSessions,

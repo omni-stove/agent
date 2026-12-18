@@ -11,6 +11,7 @@ import type { ChannelNote, ChannelNoteStore } from "../channel-notes/store";
 import type { ChannelCreator } from "../channels/create";
 import { type ChatChannel, repoForChannel } from "../channels/resolver";
 import type { ChannelBindingStore } from "../channels/store";
+import type { ThreadFileDownloader } from "../chat/files";
 import type { ThreadHistoryReader } from "../chat-history/types";
 import type { MessageSearcher } from "../chat-search/types";
 import type { AnswerDecision } from "../decisions/answer-decision-tool";
@@ -114,18 +115,13 @@ import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { channelNoteTool } from "./tools/channel-note";
 import { chatThreadTool } from "./tools/chat-thread";
-import { connectFreeeTool } from "./tools/connect-freee";
 import { connectGoogleTool } from "./tools/connect-google";
 import { createChannelTool } from "./tools/create-channel";
-import {
-	createFreeeExpenseTool,
-	type FreeeExpenseDeps,
-	type ThreadFileDownloader,
-} from "./tools/create-freee-expense";
 import {
 	createGoogleSheetTool,
 	createGoogleSlidesTool,
 } from "./tools/create-google-file";
+import { type FreeeExpenseDeps, freeeTool } from "./tools/freee";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
@@ -208,8 +204,7 @@ export type ConversationToolName =
 	| "set_disabled_tools"
 	| "preview_login"
 	| "connect_google"
-	| "connect_freee"
-	| "create_freee_expense"
+	| "freee"
 	| "notion_page"
 	| "google_doc"
 	| "create_google_sheet"
@@ -405,10 +400,7 @@ export const UNTRUSTED_OUTPUT_NOTE = [
 ].join(" ");
 
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
-const LINKING_TOOLS: readonly ConversationToolName[] = [
-	"connect_google",
-	"connect_freee",
-];
+const LINKING_TOOLS: readonly ConversationToolName[] = ["connect_google"];
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
 export type RequestToolName = "reference" | "read_tree" | "request";
@@ -797,7 +789,7 @@ export interface ConversationDeps {
 	bookings?: ConversationBookings;
 	/**
 	 * Files draft expense applications on freee as the caller, from a receipt uploaded with the posts
-	 * (`create_freee_expense`): the caller's linked freee session and freee's API.
+	 * (`freee`'s `create_expense`): the caller's linked freee session and freee's API.
 	 */
 	expenses: Omit<FreeeExpenseDeps, "files">;
 	/**
@@ -807,7 +799,7 @@ export interface ConversationDeps {
 	accountLinks?: AccountLinks;
 	/**
 	 * Downloads the files attached to the posts with the bot token: for the model to read them, as planner materials
-	 * (`propose_plan` and `reference`'s `add`), and as receipts (`create_freee_expense`).
+	 * (`propose_plan` and `reference`'s `add`), and as receipts (`freee`'s `create_expense`).
 	 */
 	files: ThreadFileDownloader;
 	/**
@@ -885,8 +877,9 @@ export interface ConversationDeps {
  * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
  * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
- * waiting for answers or an open decision, and `connect_google` and `connect_freee` a turn that
- * knows the Worker's origin, though not a GitHub link. The document tools (`notion_page`, `google_doc` and
+ * waiting for answers or an open decision, and `connect_google` and `freee`'s `connect` a turn that
+ * knows the Worker's origin, though not a GitHub link; `freee` is offered without `connect` otherwise.
+ * The document tools (`notion_page`, `google_doc` and
  * `create_google_*`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
@@ -1211,7 +1204,6 @@ export class Conversation {
 		);
 		if (turn.origin !== undefined) {
 			offer(connectGoogleTool({ origin: turn.origin }));
-			offer(connectFreeeTool({ origin: turn.origin }));
 		}
 		offer(notionPageTool({ writer: deps.documents.notion }));
 		const google = { writer: deps.documents.google };
@@ -1222,9 +1214,10 @@ export class Conversation {
 			offer(bookingTool({ ...bookingDeps, now: deps.now }));
 		}
 		offer(
-			createFreeeExpenseTool({
+			freeeTool({
 				...deps.expenses,
 				files: deps.files,
+				origin: turn.origin ?? null,
 			}),
 		);
 		offer(

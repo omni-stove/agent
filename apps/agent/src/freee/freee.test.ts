@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToolError } from "../conversation/errors";
 import { postedRejection } from "../conversation/posted-error.test-helper";
-import { connectFreeeTool } from "../conversation/tools/connect-freee";
+import { freeeTool } from "../conversation/tools/freee";
 import { fakeD1 } from "../d1.test-helper";
 import {
 	decryptRefreshToken,
@@ -703,18 +703,41 @@ describe("D1FreeeCredentials", () => {
 	});
 });
 
-describe("connect_freee", () => {
+describe("freee の connect", () => {
 	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
 		return { env, threadId: "slack:C1:1.0", user, files: [], locale };
+	}
+
+	/** Runs `freee` `connect` with an origin; it reaches none of what `create_expense` uses. */
+	async function connect(user: ChatUser, locale: Locale = "ja") {
+		const unused = () => {
+			throw new Error("connect does not file expenses");
+		};
+		const tool = freeeTool({
+			origin: ORIGIN,
+			freee: { session: unused },
+			accounting: {
+				uploadReceipt: unused,
+				expenseLineTemplates: unused,
+				createDraftExpense: unused,
+			},
+			files: { download: unused },
+		});
+		const output = await tool.run(
+			{ operation: "connect" },
+			context(user, locale),
+		);
+		if (!("ephemeral" in output)) {
+			throw new Error("connect returned no link");
+		}
+		return output;
 	}
 
 	it.each([
 		["GitHub を登録済みの人", alice],
 		["GitHub を登録していない人", bob],
 	])("%sに本人だけに見せるリンクを返す", async (_, user) => {
-		const tool = connectFreeeTool({ origin: ORIGIN });
-
-		const output = await tool.run({}, context(user));
+		const output = await connect(user);
 
 		expect(output.reply).toBe("リンクをあなたにだけ送りました");
 		expect(output.reply).not.toContain(ORIGIN);
@@ -730,8 +753,7 @@ describe("connect_freee", () => {
 
 	it("freee の secret が無ければ設定されていないと返す", async () => {
 		env = { ...env, FREEE_OAUTH_CLIENT_ID: undefined };
-		const tool = connectFreeeTool({ origin: ORIGIN });
-		const failure = tool.run({}, context(alice));
+		const failure = connect(alice);
 		await expect(failure).rejects.toThrow(ToolError);
 		await expect(postedRejection(failure)).resolves.toMatch(
 			"まだ設定されていません",
@@ -739,9 +761,7 @@ describe("connect_freee", () => {
 	});
 
 	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {
-		const tool = connectFreeeTool({ origin: ORIGIN });
-
-		const output = await tool.run({}, context(alice, "en"));
+		const output = await connect(alice, "en");
 
 		expect(output.reply).toBe("I sent the link to you only.");
 		const [sentence, url] = output.ephemeral.split("\n");
@@ -756,7 +776,7 @@ describe("connect_freee", () => {
 		});
 
 		env = { ...env, FREEE_OAUTH_CLIENT_ID: undefined };
-		await expect(tool.run({}, context(alice, "en"))).rejects.toThrow(
+		await expect(connect(alice, "en")).rejects.toThrow(
 			"Linking freee is not set up yet. Please ask an administrator to set up the freee app.",
 		);
 	});
