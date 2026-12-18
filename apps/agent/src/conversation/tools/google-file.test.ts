@@ -202,7 +202,11 @@ describe("google_file の create_sheet", () => {
 			{ title: "メモ", rows: [] },
 		];
 
-		const output = await run({ operation: "create_sheet", title: "売上", sheets });
+		const output = await run({
+			operation: "create_sheet",
+			title: "売上",
+			sheets,
+		});
 
 		expect(writer.createSpreadsheet).toHaveBeenCalledWith(
 			{ title: "売上", sheets },
@@ -373,7 +377,11 @@ describe("google_file を英語のスレッドで使う", () => {
 		);
 		await expect(
 			run(
-				{ operation: "create_slides", title: "a", slides: [{ title: " ", body: "" }] },
+				{
+					operation: "create_slides",
+					title: "a",
+					slides: [{ title: " ", body: "" }],
+				},
 				"en",
 			),
 		).rejects.toThrow("Slide 1 has neither a title nor a body");
