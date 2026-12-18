@@ -31,8 +31,6 @@ export const microsoftMailWords = dictionary({
 		noMailbox:
 			"この Microsoft アカウントにはメールボックス（メールアドレス）がありません。Outlook のメールボックスがあるアカウントで連携してください",
 		scopesMissing: `メールの読み取りと下書きの保存（Mail.ReadWrite）が許可されませんでした。${JA_ASK_AGAIN}`,
-		notRegistered:
-			"Outlook と連携する前に、スレッドで GitHub のユーザー名を伝えて登録してください",
 		confirm: (platform: string, name: string) =>
 			`${platform}の${name}さんのアカウントに、これから選ぶ Microsoft アカウントの Outlook のメールボックスを連携します。メールを読み、返信の下書きを保存します（送信はしません）。${name}さんご本人でなければ、このページを閉じてください`,
 		proceed: "Microsoft アカウントを選ぶ",
@@ -64,8 +62,6 @@ export const microsoftMailWords = dictionary({
 		noMailbox:
 			"This Microsoft account has no mailbox (email address). Please link an account that has an Outlook mailbox.",
 		scopesMissing: `Reading mail and saving drafts (Mail.ReadWrite) was not allowed. ${EN_ASK_AGAIN}`,
-		notRegistered:
-			"Before linking Outlook, please tell me your GitHub username in the thread to register.",
 		confirm: (platform, name) =>
 			`This links the Outlook mailbox of the Microsoft account you choose next to ${name}'s account on ${platform}. The agent reads your mail and saves reply drafts (it sends nothing). If you are not ${name}, close this page.`,
 		proceed: "Choose a Microsoft account",

@@ -122,16 +122,16 @@ interface FormValues {
 /**
  * The routes with which a user registers an IMAP mailbox, opened from the link of `imapConnectUrl`:
  *
- * - `GET /imap/connect?state=…` checks the signed `state`, that its link in `connect_links` has not been used and that
- *   the user has registered a GitHub login, and answers a form of the server, port (993 to start with), user name and
- *   password, naming whose chat account (platform and name) the mailbox is linked to.
+ * - `GET /imap/connect?state=…` checks the signed `state` and that its link in `connect_links` has not been used, and
+ *   answers a form of the server, port (993 to start with), user name and password, naming whose chat account (platform
+ *   and name) the mailbox is linked to.
  * - `POST /imap/connect` (the form, from the agent's own page only) checks the host (`checkImapHost`), tries the
  *   sign-in and INBOX with `deps.checkLogin`, and only when both pass uses the link up and stores the mailbox with its
  *   password encrypted (`D1ImapAccounts.save`), replacing an earlier one. A refused form is answered again with the
  *   reason and what was typed, except the password, and the link stays usable until it expires.
  *
  * All answer HTML for a browser in the thread's language that `state` carries, and never carry the password. A
- * malformed, tampered or expired `state` (10 minutes), a link without an ID or already used, an unregistered user, and
+ * malformed, tampered or expired `state` (10 minutes), a link without an ID or already used, and
  * a refused host, port, user name, password or sign-in are 400; a form posted from another site is 403; a host whose
  * name cannot be looked up or that cannot be connected to is 502; an unset or broken `IMAP_TOKEN_KEY` is 500. Mount it
  * with `app.route("/", imapForm(deps))`.
@@ -252,9 +252,7 @@ export function imapForm(deps: ImapFormDeps): Hono<{ Bindings: Env }> {
 		if (used === null) {
 			return messagePage(c, 400, words.linkUsed, link.locale);
 		}
-		if (!(await setup.accounts.save(link.user, login))) {
-			return messagePage(c, 400, words.notRegistered, link.locale);
-		}
+		await setup.accounts.save(link.user, login);
 		return messagePage(
 			c,
 			200,
@@ -359,12 +357,6 @@ async function openLink(
 		return {
 			ok: false,
 			response: messagePage(c, 400, words.linkUsed, locale),
-		};
-	}
-	if (!(await setup.accounts.registered(user))) {
-		return {
-			ok: false,
-			response: messagePage(c, 400, words.notRegistered, locale),
 		};
 	}
 	return {

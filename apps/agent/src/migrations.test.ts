@@ -694,6 +694,32 @@ it("google_links と freee_links を作り直しても連携の行は残り、Gi
 	]);
 });
 
+it("microsoft_links と imap_accounts を作り直しても連携の行は残り、GitHub の登録を外しても消えない", () => {
+	const old = new DatabaseSync(":memory:");
+	const files = readdirSync(migrationsDir).sort();
+	for (const file of files.filter((file) => file < "0036")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	old.exec(
+		`INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'octocat', 0);
+		INSERT INTO microsoft_links (platform, user_id, email, tenant_id, refresh_token, access_token, access_expires_at, scopes, created_at, updated_at) VALUES ('slack', 'U1', 'a@example.com', 'tenant', 'v1.iv.refresh', 'v1.iv.access', 1, 'Mail.ReadWrite', 2, 3);
+		INSERT INTO imap_accounts (platform, user_id, host, port, username, password, drafts_folder, created_at, updated_at) VALUES ('slack', 'U1', 'imap.example.com', 993, 'a', 'v1.iv.password', 'Drafts', 4, 5);`,
+	);
+	const rows = () => ({
+		microsoft: old.prepare("SELECT * FROM microsoft_links").all(),
+		imap: old.prepare("SELECT * FROM imap_accounts").all(),
+	});
+	const before = rows();
+	for (const file of files.filter((file) => file >= "0036")) {
+		old.exec(readFileSync(join(migrationsDir, file), "utf8"));
+	}
+	expect(before.microsoft).toHaveLength(1);
+	expect(before.imap).toHaveLength(1);
+	expect(rows()).toEqual(before);
+	old.exec("DELETE FROM user_links");
+	expect(rows()).toEqual(before);
+});
+
 describe("issue_references", () => {
 	function insert(id: string, issue: number, position: number) {
 		return run(
@@ -1163,12 +1189,6 @@ it("0033_mailboxes は今ある見張りを gmail の空の条件にして止め
 });
 
 describe("microsoft_links と imap_accounts", () => {
-	beforeEach(() => {
-		run(
-			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES ('slack', 'U1', 'alice-gh', 0)",
-		);
-	});
-
 	function insertMicrosoft(userId = "U1") {
 		return run(
 			`INSERT INTO microsoft_links (platform, user_id, email, tenant_id, refresh_token, access_token, access_expires_at,
@@ -1190,15 +1210,15 @@ describe("microsoft_links と imap_accounts", () => {
 		);
 	}
 
-	it("1 人 1 件で、登録の無い人のものは作れず、登録を消すと消える", () => {
+	it("GitHub を登録していない人も連携でき、1 人 1 件だけ持てる", () => {
 		insertMicrosoft();
 		insertImap();
 		expect(() => insertMicrosoft()).toThrow(/UNIQUE|PRIMARY/);
 		expect(() => insertImap()).toThrow(/UNIQUE|PRIMARY/);
-		expect(() => insertMicrosoft("U9")).toThrow(/FOREIGN KEY/);
-		run("DELETE FROM user_links");
-		expect(all("SELECT * FROM microsoft_links")).toEqual([]);
-		expect(all("SELECT * FROM imap_accounts")).toEqual([]);
+		insertMicrosoft("U9");
+		expect(all("SELECT user_id FROM microsoft_links ORDER BY user_id")).toEqual(
+			[{ user_id: "U1" }, { user_id: "U9" }],
+		);
 	});
 
 	it("IMAP のポートは 1〜65535、下書きフォルダは空にしない", () => {

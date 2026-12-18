@@ -108,36 +108,22 @@ export class D1ImapAccounts {
 		this.#now = deps.now ?? Date.now;
 	}
 
-	/** Tells whether `user` has registered a GitHub login, without which no mailbox of theirs can be stored. */
-	async registered(user: ChatUser): Promise<boolean> {
-		const row = await this.#db
-			.prepare(
-				"SELECT 1 AS found FROM user_links WHERE platform = ?1 AND user_id = ?2",
-			)
-			.bind(user.platform, user.userId)
-			.first<{ found: number }>();
-		return row !== null;
-	}
-
 	/**
 	 * Stores `login` as `user`'s mailbox, replacing an earlier one but keeping when they first registered. The drafts
 	 * folder found for the earlier one is kept only when the server and the user name stay the same.
-	 *
-	 * @returns `false`, storing nothing, when `user` has not registered a GitHub login.
 	 */
-	async save(user: ChatUser, login: ImapLogin): Promise<boolean> {
+	async save(user: ChatUser, login: ImapLogin): Promise<void> {
 		const now = this.#now();
 		const password = await encryptRefreshToken(
 			this.#keys,
 			user,
 			login.password,
 		);
-		const result = await this.#db
+		await this.#db
 			.prepare(
 				`INSERT INTO imap_accounts (platform, user_id, host, port, username, password, drafts_folder, created_at,
 					updated_at)
-				SELECT ?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?7
-				FROM user_links WHERE platform = ?1 AND user_id = ?2
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?7)
 				ON CONFLICT (platform, user_id) DO UPDATE SET
 					drafts_folder = CASE
 						WHEN imap_accounts.host = excluded.host AND imap_accounts.port = excluded.port
@@ -160,7 +146,6 @@ export class D1ImapAccounts {
 				now,
 			)
 			.run();
-		return (result.meta.changes ?? 0) > 0;
 	}
 
 	/** Reads `user`'s mailbox with its password decrypted; see {@link ImapAccountRead}. */

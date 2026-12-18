@@ -134,7 +134,7 @@ describe("D1UserRegistry", () => {
 		await expect(users.find(bob)).resolves.toBeNull();
 	});
 
-	it("登録を解除すると、その人の Outlook と IMAP のメールボックスの連携も消え、ほかの人のものは残す", async () => {
+	it("登録を解除しても、その人の Outlook と IMAP のメールボックスの連携は残す", async () => {
 		const { users, sqlite } = setup();
 		await users.register({ user: bob, githubLogin: "b", registeredBy: alice });
 		for (const user of [alice, bob]) {
@@ -162,8 +162,8 @@ describe("D1UserRegistry", () => {
 			users.unregister({ user: bob, unregisteredBy: alice }),
 		).resolves.toBe(true);
 
-		expect(owners("microsoft_links")).toEqual([alice.userId]);
-		expect(owners("imap_accounts")).toEqual([alice.userId]);
+		expect(owners("microsoft_links")).toEqual([alice.userId, bob.userId]);
+		expect(owners("imap_accounts")).toEqual([alice.userId, bob.userId]);
 	});
 
 	it("解除する人が登録されていないか本人なら解除せず、最後の1人は残る", async () => {

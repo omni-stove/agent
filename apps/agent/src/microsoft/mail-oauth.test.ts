@@ -79,16 +79,7 @@ beforeEach(() => {
 		MICROSOFT_MAIL_CLIENT_SECRET: CLIENT_SECRET,
 		MICROSOFT_TOKEN_KEY: TOKEN_KEY,
 	} as unknown as Env;
-	register(alice);
 });
-
-function register(user: ChatUser) {
-	sqlite
-		.prepare(
-			"INSERT INTO user_links (platform, user_id, github_login, created_at) VALUES (?, ?, ?, 0)",
-		)
-		.run(user.platform, user.userId, user.userId.toLowerCase());
-}
 
 function idToken(claims: Record<string, unknown> = {}): string {
 	const part = (value: object) =>
@@ -331,13 +322,6 @@ describe("/oauth/microsoft/start", () => {
 		);
 		expect(foreignCallback.status).toBe(400);
 		expect(tokenRequests).toEqual([]);
-	});
-
-	it("GitHub を登録していない人には、登録するよう案内する", async () => {
-		const link = await microsoftMailConnectUrl(env, ORIGIN, bob, "ja", START);
-		const response = await get(link ?? "");
-		expect(response.status).toBe(400);
-		expect(await response.text()).toContain("GitHub のユーザー名");
 	});
 
 	it("Microsoft の secret が無ければ 500 で、リンクも作らない", async () => {
@@ -746,7 +730,6 @@ describe("D1MicrosoftMailCredentials", () => {
 	});
 
 	it("連携を解除すると、その人の連携だけが消える", async () => {
-		register(bob);
 		await link(alice);
 		await link(bob);
 		const store = await credentials();
@@ -756,11 +739,5 @@ describe("D1MicrosoftMailCredentials", () => {
 
 		expect(storedLinks().map((row) => row.user_id)).toEqual(["U0BOB"]);
 		expect(((await failure(alice)) as MailboxError).kind).toBe("notLinked");
-	});
-
-	it("GitHub の登録を外すと連携も消える", async () => {
-		await link();
-		sqlite.prepare("DELETE FROM user_links").run();
-		expect(storedLinks()).toEqual([]);
 	});
 });

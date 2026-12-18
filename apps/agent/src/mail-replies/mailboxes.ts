@@ -33,7 +33,7 @@ export function isRemovableMailProvider(
 
 /**
  * The Outlook and IMAP links of the people, as kept in D1 (`microsoft_links` and `imap_accounts`,
- * migrations/0033_mailboxes.sql).
+ * migrations/0036_mailboxes_without_registration.sql).
  */
 export interface MailAccounts {
 	/** Returns the scopes Microsoft granted `user`'s link, space-separated, or `null` when they linked none. */

@@ -8,9 +8,9 @@ Slack・Teams・Discord のチャットで頼まれた仕事を、そのまま�
 
 ```mermaid
 flowchart TD
-    A["@agent に話しかける"] --> B{"使う機能"}
-    B -- "会話・Web 検索・裏での調べもの・資料への質問・<br/>店探し・予約・宿探し・ドキュメントの作成と追記・<br/>社内ページ・チャンネルの覚え書き・チャンネルの作成・<br/>別チャンネルへの共有・Google や freee との連携・<br/>Gmail でのメールの返信の下書き" --> C["GitHub との連携なしで使える"]
-    B -- "開発の依頼・repo への質問・<br/>repo を調べたメールの返信・メールの見張り・<br/>Outlook や IMAP のメールボックスの連携・<br/>チャンネルの紐付け" --> D{"GitHub と連携済みか"}
+    A["@agent に話しかける"] --> B{"repo を使うか"}
+    B -- "いいえ" --> C["GitHub との連携なしで使える"]
+    B -- "はい" --> D{"GitHub と連携済みか"}
     D -- "まだ" --> E["GitHub の login を聞かれる"]
     E --> F["@agent GitHub は #lt;GitHub の login#gt;<br/>（agent の管理者はメンションで<br/>ほかの人も連携できる）"]
     F --> G["使える"]
@@ -630,23 +630,18 @@ sequenceDiagram
     participant W as 連携のページ
 
     U->>A: @agent Outlook と連携して / IMAP のメールと連携して
-    alt Outlook か IMAP で、GitHub と連携していない
-        A-->>U: GitHub の login を聞く
-    else
-        A-->>U: 本人にだけ見えるリンク（10 分・1 度だけ使える）
-        alt Gmail
-            U->>W: Google の同意画面で、メールを読む・下書きを作る許可を出す
-        else Outlook
-            U->>W: Microsoft の同意画面で、メールの読み書きを許可する（職場・個人どちらのアカウントも）
-        else IMAP
-            U->>W: サーバー・ポート・ユーザー名・パスワード（アプリパスワード）を入れる
-            W->>W: ログインして受信箱を開けるか試す（だめなら理由を出して入れ直してもらう）
-        end
-        W-->>U: どのチャットのアカウントに、どのメールボックスを連携したか
+    A-->>U: 本人にだけ見えるリンク（10 分・1 度だけ使える）
+    alt Gmail
+        U->>W: Google の同意画面で、メールを読む・下書きを作る許可を出す
+    else Outlook
+        U->>W: Microsoft の同意画面で、メールの読み書きを許可する（職場・個人どちらのアカウントも）
+    else IMAP
+        U->>W: サーバー・ポート・ユーザー名・パスワード（アプリパスワード）を入れる
+        W->>W: ログインして受信箱を開けるか試す（だめなら理由を出して入れ直してもらう）
     end
+    W-->>U: どのチャットのアカウントに、どのメールボックスを連携したか
     U->>A: @agent Outlook の連携を解除して
     A-->>U: 保存していたトークンやパスワードを消した（Gmail は Google の連携ごと解除する案内）
-    Note over A: GitHub との連携を解除すると、Outlook と IMAP の連携も消える
 ```
 
 ### 返す内容を伝えて下書きにする
