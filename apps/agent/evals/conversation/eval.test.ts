@@ -285,10 +285,14 @@ describe("caseFixture", () => {
 		});
 
 		const url = "https://acme.slack.com/archives/C0OPS/p1700000300000100";
-		const linked = await runCaseCalling("th-linked-slack-thread", "chat_thread", {
-			operation: "read_linked",
-			url,
-		});
+		const linked = await runCaseCalling(
+			"th-linked-slack-thread",
+			"chat_thread",
+			{
+				operation: "read_linked",
+				url,
+			},
+		);
 		expect(linked.call?.error).toBeNull();
 		expect(linked.call?.output).toMatchObject({
 			channel: { id: "C0OPS", name: "ops" },

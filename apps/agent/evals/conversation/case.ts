@@ -826,9 +826,7 @@ function checkThreads(input: Record<string, unknown>): string | null {
 					each.messages.length > 0 &&
 					each.messages.every(
 						(message) =>
-							isObject(message) &&
-							isText(message.user) &&
-							isText(message.text),
+							isObject(message) && isText(message.user) && isText(message.text),
 					),
 			)
 		)

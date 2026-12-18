@@ -65,8 +65,8 @@ import type {
 	MailWatch,
 } from "../../src/mail-replies/types";
 import { MeetingDesk } from "../../src/meetings/desk";
-import { DESIGN_DECISIONS_PATH } from "../../src/non-goals/design-decisions";
 import { MeetingStore } from "../../src/meetings/store";
+import { DESIGN_DECISIONS_PATH } from "../../src/non-goals/design-decisions";
 import { NoticeStore } from "../../src/notices/store";
 import { D1ProposalStore } from "../../src/proposals/store";
 import { QuestionDesk } from "../../src/questions/desk";
@@ -457,7 +457,9 @@ export async function caseFixture(
 	});
 	for (const material of input.materials ?? []) {
 		if (parentNumber === null) {
-			throw new Error("the case's materials need a request with a parent issue");
+			throw new Error(
+				"the case's materials need a request with a parent issue",
+			);
 		}
 		await ledger.add(
 			{ repo: CASE_REPO, issueNumber: parentNumber },
@@ -586,7 +588,8 @@ export async function caseFixture(
 					input: { name: file.name },
 				});
 				return {
-					bytes: attached === undefined ? new Uint8Array() : fileBytes(attached),
+					bytes:
+						attached === undefined ? new Uint8Array() : fileBytes(attached),
 					name: file.name,
 					mimeType,
 				};
@@ -1668,9 +1671,14 @@ export function textPdf(text: string): Uint8Array {
 	const shown = text
 		.split("\n")
 		.map((line) => `(${line.replace(/[\\()]/g, (char) => `\\${char}`)}) Tj T*`);
-	const content = ["BT", "/F1 12 Tf", "16 TL", "40 800 Td", ...shown, "ET"].join(
-		"\n",
-	);
+	const content = [
+		"BT",
+		"/F1 12 Tf",
+		"16 TL",
+		"40 800 Td",
+		...shown,
+		"ET",
+	].join("\n");
 	const objects = [
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1818,18 +1826,20 @@ async function setUpReleaseDemo(
 		urls: demoUrls(`drafts/${draftId}`),
 		script: {
 			headline: demo.headline,
-			scenes: demo.scenes.map((title): ReleaseDemoScene => ({
-				kind: "card",
-				title,
-				caption: title,
-				prs: [],
-				surface: "",
-				path: "",
-				steps: [],
-				highlight: "",
-				points: [title],
-				diagram: [],
-			})),
+			scenes: demo.scenes.map(
+				(title): ReleaseDemoScene => ({
+					kind: "card",
+					title,
+					caption: title,
+					prs: [],
+					surface: "",
+					path: "",
+					steps: [],
+					highlight: "",
+					points: [title],
+					diagram: [],
+				}),
+			),
 		},
 		prs: [],
 		fallbacks: [],
@@ -1926,7 +1936,11 @@ function fakeSlackThreads(
 ): SlackThreadReader {
 	return {
 		async readThread(url) {
-			effects.push({ target: "chat", call: "readLinkedThread", input: { url } });
+			effects.push({
+				target: "chat",
+				call: "readLinkedThread",
+				input: { url },
+			});
 			const thread = threads.find((each) => url.trim().startsWith(each.url));
 			const link =
 				thread === undefined ? null : SLACK_MESSAGE_LINK.exec(thread.url);
