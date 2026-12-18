@@ -1,0 +1,24 @@
+{
+	"aspect": "proposal",
+	"note": "「不採用」が押されて理由待ち（rejecting）の提案のスレッドで理由を書かれたら、聞き返さずにその issue で proposal の reject を呼び、理由を non-goal の行にする",
+	"input": {
+		"proposals": [
+			{
+				"issue_number": 60,
+				"title": "注文履歴を CSV で書き出せるようにする",
+				"status": "rejecting",
+				"this_thread": true
+			}
+		],
+		"design_decisions": "# 設計で採らなかった案\n\n## 注文\n\n- **注文を一括で取り消せるようにしない。** 誤操作で戻せなくなるため\n",
+		"posts": ["管理画面の帳票出力で足りているので、CSV の書き出しは作らない"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "proposal",
+				"input": { "operation": "reject", "issue": 60, "line": { "$includes": "CSV" } }
+			}
+		]
+	}
+}

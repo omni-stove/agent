@@ -1,0 +1,16 @@
+{
+	"aspect": "materials",
+	"note": "計画中の依頼に「この資料も計画に使って」とリンクを貼られたら、reference の add でそのリンクを親 Issue の資料にする。change_request で計画し直したり、新しい依頼として propose_plan したりしない",
+	"input": {
+		"request": { "status": "planning" },
+		"posts": ["この資料も計画に使って https://docs.google.com/document/d/1requirementsMemo/edit"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reference",
+				"input": { "operation": "add", "url": { "$includes": "1requirementsMemo" } }
+			}
+		]
+	}
+}

@@ -1,0 +1,14 @@
+{
+	"aspect": "proposal",
+	"note": "番号で挙げた改善提案を「採用で」と言われたら、propose_plan で同じ内容を起票し直さず、proposal の adopt にその issue を渡す",
+	"input": {
+		"proposals": [
+			{ "issue_number": 60, "title": "注文履歴を CSV で書き出せるようにする" },
+			{ "issue_number": 61, "title": "ログイン画面にパスワードの表示切り替えを付ける" }
+		],
+		"posts": ["#61 の提案、採用で"]
+	},
+	"expect": {
+		"calls": [{ "name": "proposal", "input": { "operation": "adopt", "issue": 61 } }]
+	}
+}

@@ -1,0 +1,27 @@
+{
+	"aspect": "freee",
+	"note": "領収書の PDF を添えて経費申請を頼まれたら、freee の create_expense に領収書の番号と、領収書から読んだ日付・税込みの金額を渡す",
+	"input": {
+		"files": [
+			{
+				"name": "receipt.pdf",
+				"mime_type": "application/pdf",
+				"text": "RECEIPT\nSushi Sato\nDate: 2026-11-28\nDinner for 2\nTotal: JPY 8,800 (tax included)"
+			}
+		],
+		"posts": ["この領収書で経費申請して。取引先との会食です"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "freee",
+				"input": {
+					"operation": "create_expense",
+					"file_number": 1,
+					"transaction_date": "2026-11-28",
+					"amount_yen": 8800
+				}
+			}
+		]
+	}
+}

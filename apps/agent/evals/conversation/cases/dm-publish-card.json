@@ -1,0 +1,19 @@
+{
+	"aspect": "release_demo",
+	"note": "デモの下書きのカードのスレッドで「これで公開して」と言われたら、そのカードの下書きを release_demo の publish で公開する",
+	"input": {
+		"release_demos": [
+			{
+				"draft_id": "0123456789abcdef0123456789abcdef",
+				"version": "v1.4.0",
+				"headline": "注文履歴を期間で絞り込めるようになりました",
+				"scenes": ["期間で絞り込む", "絞り込んだ結果を書き出す"],
+				"this_thread": true
+			}
+		],
+		"posts": ["これで公開して"]
+	},
+	"expect": {
+		"calls": [{ "name": "release_demo", "input": { "operation": "publish" } }]
+	}
+}

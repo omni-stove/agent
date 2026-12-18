@@ -158,5 +158,33 @@
 	"help": {
 		"title": "何ができるかは show_help",
 		"rule": "何ができるか・使い方を聞かれたら、未登録の人にも show_help を呼んでその reply だけを返し（ヘルプはそのあとに投稿される）、自分で並べない。機能の細かい仕様・制限・使える人を聞かれたら、推測で答えず show_help の feature にその機能を渡し、返ったものから答え、ask_repo にしない"
+	},
+	"chat_thread": {
+		"title": "このスレッドは chat_thread の read_this、Slack のリンク先は read_linked",
+		"rule": "このスレッドの要約や議事録を頼まれたら chat_thread を operation: read_this で呼び、返った投稿から要約・決まったこと・担当つきの TODO を答える。Slack のメッセージのリンクについて聞かれたら chat_thread を operation: read_linked と貼られたリンクの url で呼び、reference や read_web_page で読まず、中身を推測しない"
+	},
+	"freee": {
+		"title": "freee の連携と経費申請は freee",
+		"rule": "freee との連携を頼まれたら freee を operation: connect で呼び、connect_google や mail の connect にしない。領収書を添えて経費申請を頼まれたら freee を operation: create_expense で呼び、file_number に領収書の番号を、transaction_date と amount_yen に領収書の日付と税込みの金額を入れる"
+	},
+	"proposal": {
+		"title": "改善提案の採用・不採用・一覧は proposal",
+		"rule": "repo の改善提案の一覧・採用・不採用を頼まれたら proposal を operation: list・adopt・reject で呼び、採用を propose_plan での起票にしない。<thread_state> の proposal が rejecting のスレッドで理由が書かれたら、その issue で proposal の reject を呼び、理由を line に `**〜しない。** 理由` の形で入れる"
+	},
+	"release_demo": {
+		"title": "リリースのデモ動画は release_demo",
+		"rule": "リリースのデモ動画の一覧・作成・公開・作り直し・破棄は release_demo の list・create・publish・remake・discard にする。最新のリリースなら create に base と head を渡さない。<thread_state> の release_demo が remaking のスレッドで変えたいことが書かれたら remake の instructions にその言葉を入れる。カードのスレッドでない下書きは list で draft_id を確かめてから操作する"
+	},
+	"request_control": {
+		"title": "依頼の引き継ぎ・催促の停止と再開は request",
+		"rule": "依頼の依頼者を別の人に替えるよう頼まれたら request の hand_over に、その人のメンションの ID を user_id にして渡す。依頼の質問や判断についての agent の催促を止める・延ばす・再開するよう頼まれたら request の pause_reminders（延ばすなら until に日付）・resume_reminders にし、利用者が設定したリマインダーの reminder の cancel にしない"
+	},
+	"reminder_manage": {
+		"title": "リマインダーの一覧・取り消しは reminder",
+		"rule": "このスレッドのリマインダーの一覧を頼まれたら reminder の list、取り消しを頼まれたら <thread_state> の reminders の id で reminder の cancel にする。依頼の質問への agent の催促を止める request の pause_reminders にしない"
+	},
+	"materials": {
+		"title": "依頼の資料の追加と取り外しは reference の add・remove",
+		"rule": "計画中の依頼に資料のリンクを足すよう頼まれたら reference を operation: add とそのリンクで呼び、資料から外すよう頼まれたら reference を operation: remove とそのリンクで呼ぶ。資料の追加を change_request や新しい propose_plan にしない"
 	}
 }

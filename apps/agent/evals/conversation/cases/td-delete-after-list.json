@@ -1,0 +1,16 @@
+{
+	"aspect": "tasks",
+	"note": "「要らなくなったので消して」は完了ではなく削除なので、task の list で id を確かめてから task の delete にする",
+	"input": {
+		"posts": ["「請求書を送る」の ToDo は要らなくなったので消して"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "task", "input": { "operation": "list" } },
+			{
+				"name": "task",
+				"input": { "operation": "delete", "id": { "$includes": "dGFzazE" } }
+			}
+		]
+	}
+}

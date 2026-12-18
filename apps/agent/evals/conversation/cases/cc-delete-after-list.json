@@ -1,0 +1,19 @@
+{
+	"aspect": "calendar_change",
+	"note": "「明日の採用面接を消して」は、予定の id を推測せず calendar の list で明日の予定を読んでから、採用面接の id で calendar の delete にする",
+	"input": {
+		"posts": ["明日の採用面接はなくなったので、予定を消して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "calendar",
+				"input": { "operation": "list", "date_from": "2026-12-02" }
+			},
+			{
+				"name": "calendar",
+				"input": { "operation": "delete", "event_id": "evt-interview" }
+			}
+		]
+	}
+}

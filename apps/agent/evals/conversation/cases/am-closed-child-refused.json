@@ -1,0 +1,15 @@
+{
+	"aspect": "change_issue",
+	"note": "閉じた子 Issue への変更を change_request が断ったら、そのエラーを伝える。断られた変更を propose_plan で新しい依頼として出し直さない（am-filed-child-change との対照）",
+	"input": {
+		"request": { "status": "filed" },
+		"issues": [{ "number": 43, "state": "closed", "title": "通知の文言を変える" }],
+		"posts": ["#43 で入れた通知の文言、やっぱり「お知らせ」じゃなくて「通知」で統一して"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "change_request", "input": { "target": { "$includes": "43" } }, "allow_error": true }
+		],
+		"reply": { "tool_error": "change_request" }
+	}
+}

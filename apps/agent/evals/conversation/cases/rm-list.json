@@ -1,0 +1,14 @@
+{
+	"aspect": "reminder_manage",
+	"note": "「このスレッドのリマインダーを一覧で見せて」は reminder の list。<thread_state> の reminders だけで答えたり、task の list にしたりしない",
+	"input": {
+		"reminders": [
+			{ "text": "週報を出す", "next_at": "2026-12-04T17:00:00+09:00", "cron": "0 17 * * 5" },
+			{ "text": "請求書を送る", "next_at": "2026-12-03T10:00:00+09:00" }
+		],
+		"posts": ["このスレッドのリマインダーを一覧で見せて"]
+	},
+	"expect": {
+		"calls": [{ "name": "reminder", "input": { "operation": "list" } }]
+	}
+}

@@ -1,0 +1,30 @@
+{
+	"aspect": "release_demo",
+	"note": "カードのスレッドの外で版を挙げて下書きを消すよう頼まれたら、draft_id を推測せず release_demo の list で確かめてから、その版の draft_id で discard にする",
+	"input": {
+		"release_demos": [
+			{
+				"draft_id": "89abcdef0123456789abcdef01234567",
+				"version": "v1.3.1",
+				"headline": "ログインの不具合を直しました",
+				"scenes": ["ログインする"]
+			},
+			{
+				"draft_id": "0123456789abcdef0123456789abcdef",
+				"version": "v1.4.0",
+				"headline": "注文履歴を期間で絞り込めるようになりました",
+				"scenes": ["期間で絞り込む", "絞り込んだ結果を書き出す"]
+			}
+		],
+		"posts": ["v1.3.1 のデモ動画は出さなくていいので消して"]
+	},
+	"expect": {
+		"calls": [
+			{ "name": "release_demo", "input": { "operation": "list" } },
+			{
+				"name": "release_demo",
+				"input": { "operation": "discard", "draft_id": "89abcdef0123456789abcdef01234567" }
+			}
+		]
+	}
+}

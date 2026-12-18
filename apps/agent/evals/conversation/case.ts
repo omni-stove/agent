@@ -102,6 +102,84 @@ export interface CaseRelatedRequest {
 	children?: CaseRelatedChild[];
 }
 
+/** A post of the case's thread as its platform keeps it, which `chat_thread`'s `read_this` reads. */
+export interface CaseThreadPost {
+	/** The poster's name. */
+	author: string;
+	text: string;
+}
+
+/** A Slack thread that a message link in the posts points into, which `chat_thread`'s `read_linked` reads. */
+export interface CaseLinkedThread {
+	/** The message link, as pasted in the posts (`https://<workspace>.slack.com/archives/<channel>/p<ts>`). */
+	url: string;
+	/** The name of the thread's channel. */
+	channel: string;
+	/** The thread's messages, oldest first; the first is the one the link names. */
+	messages: { user: string; text: string }[];
+}
+
+/** A reminder `alice` set in the thread, still to be sent, numbered from 1 in the order written. */
+export interface CaseReminder {
+	text: string;
+	/** When it is sent next: ISO 8601 with an offset, e.g. `2026-12-04T17:00:00+09:00`. */
+	next_at: string;
+	/** The five-field cron rule in JST of a recurring one; omitted (the default) for a one-time one sent at `next_at`. */
+	cron?: string;
+}
+
+/** A material on the parent issue of the thread's request, which the planner reads. */
+export interface CaseMaterial {
+	title: string;
+	url: string;
+}
+
+/** The statuses a proposal of a case can be in. */
+export const CASE_PROPOSAL_STATUSES = [
+	"proposed",
+	"adopted",
+	"rejecting",
+	"rejected",
+	"expired",
+] as const;
+
+/** An improvement proposal posted for the case's repository, with its parent issue held by the fake GitHub. */
+export interface CaseProposal {
+	issue_number: number;
+	title: string;
+	/**
+	 * Defaults to `proposed`. `rejecting` is rejected by alice with the card's button and waits for the reason;
+	 * `adopted` and `rejected` were answered by bob.
+	 */
+	status?: (typeof CASE_PROPOSAL_STATUSES)[number];
+	/** `true` for the proposal whose card's thread the case's thread is. Defaults to `false`. */
+	this_thread?: boolean;
+}
+
+/** The statuses a release demo draft of a case can be in. */
+export const CASE_RELEASE_DEMO_STATUSES = [
+	"drafted",
+	"remaking",
+	"published",
+	"discarded",
+] as const;
+
+/** A draft of a demo video of a release of the case's repository. */
+export interface CaseReleaseDemo {
+	/** 32 lowercase hex digits, as release-demo.yml names drafts. */
+	draft_id: string;
+	/** The release's tag, e.g. `v1.4.0`. */
+	version: string;
+	/** Defaults to `drafted`. `remaking` waits for what to change after alice pressed 「作り直す」. */
+	status?: (typeof CASE_RELEASE_DEMO_STATUSES)[number];
+	/** What changes for the users, in one sentence. */
+	headline: string;
+	/** The scenes' titles, in order. */
+	scenes: string[];
+	/** `true` for the draft whose card's thread the case's thread is. Defaults to `false`. */
+	this_thread?: boolean;
+}
+
 /** The thread's state and the user's posts of a case. */
 export interface CaseInput {
 	/** Where the thread is. Defaults to `slack`. */
@@ -117,7 +195,11 @@ export interface CaseInput {
 		issue_number?: number | null;
 		/** Defaults to `false`. */
 		delegate_all?: boolean;
+		/** Whether the agent's reminders about its questions and decisions are stopped. Defaults to `false`. */
+		reminders_paused?: boolean;
 	} | null;
+	/** The materials on the request's parent issue, which must exist. Defaults to none. */
+	materials?: CaseMaterial[];
 	/** The planner's questions not answered yet; only for a `waiting` request. */
 	open_questions?: PlannerQuestion[];
 	/** The decisions not answered yet; they belong to the thread's request, which must exist. */
@@ -129,6 +211,24 @@ export interface CaseInput {
 	related_requests?: CaseRelatedRequest[];
 	/** The channel's notes, numbered from 1 in this order, shown as `<channel_notes>`. Defaults to none. */
 	channel_notes?: string[];
+	/** The thread's reminders. Defaults to none. */
+	reminders?: CaseReminder[];
+	/** The repository's improvement proposals. Defaults to none. */
+	proposals?: CaseProposal[];
+	/** The drafts of the repository's release demo videos, oldest first. Defaults to none. */
+	release_demos?: CaseReleaseDemo[];
+	/**
+	 * The repository's `docs/design-decisions.md`, shown as `<design_decisions>` and read by `proposal`. Defaults to
+	 * none (the repository has no such file).
+	 */
+	design_decisions?: string;
+	/**
+	 * The posts of the thread as its platform keeps them, including those that did not mention the agent, oldest
+	 * first. Defaults to the case's `history` and `posts`.
+	 */
+	thread_posts?: CaseThreadPost[];
+	/** The Slack threads that links in the posts point into. Defaults to none; any other link cannot be read. */
+	linked_threads?: CaseLinkedThread[];
 	/**
 	 * The mailboxes the case's user has linked, each holding the same mails (`CASE_MAILS`). Defaults to `["gmail"]`;
 	 * `[]` for none.
@@ -142,8 +242,8 @@ export interface CaseInput {
 	/** The posts of the turn, oldest first. Only a turn with `files` may have no text. */
 	posts: string[];
 	/**
-	 * Text files attached to the posts, as the model is shown them (numbered from 1). Defaults to none. Only text,
-	 * so that a case stays a JSON file; images and PDFs take the same path in the conversation.
+	 * Files attached to the posts, as the model is shown them (numbered from 1). Defaults to none. Text files, and
+	 * PDFs written from a text, so that a case stays a JSON file; images take the same path as PDFs in the conversation.
 	 */
 	files?: CaseFile[];
 	/**
@@ -164,13 +264,22 @@ export interface CaseUnattended {
 /** What may start a run no one watches in a case. */
 export const CASE_TRIGGERS = ["schedule", "api"] as const;
 
-/** A text file attached to a case's posts. */
+/** A file attached to a case's posts. */
 export interface CaseFile {
 	name: string;
-	/** A text MIME type such as `text/plain` or `text/csv`. */
+	/**
+	 * A text MIME type such as `text/plain` or `text/csv`, or `application/pdf` for a one-page PDF showing `text`
+	 * (e.g. a receipt, which `freee` takes only as an image or a PDF).
+	 */
 	mime_type: string;
+	/** The file's text; for a PDF, printable ASCII in lines, as the PDF's standard font has no other characters. */
 	text: string;
 }
+
+/** The MIME type of a case's file written as a PDF. */
+export const CASE_PDF_TYPE = "application/pdf";
+
+const PDF_TEXT = /^[\x20-\x7e\n]*$/;
 
 /**
  * How a value in an expected tool input is compared with what the model passed.
@@ -322,13 +431,16 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 					typeof file.name === "string" &&
 					file.name.trim() !== "" &&
 					typeof file.mime_type === "string" &&
-					file.mime_type.startsWith("text/") &&
-					typeof file.text === "string",
+					typeof file.text === "string" &&
+					(file.mime_type.startsWith("text/") ||
+						(file.mime_type === CASE_PDF_TYPE &&
+							file.text.trim() !== "" &&
+							PDF_TEXT.test(file.text))),
 			)
 		)
 	) {
 		return fail(
-			"input.files は name・mime_type（text/…）・text を持つ要素の配列にしてください",
+			`input.files は name・mime_type（text/… か ${CASE_PDF_TYPE}）・text を持つ要素の配列にしてください（${CASE_PDF_TYPE} の text は空でない半角英数記号と改行だけ）`,
 		);
 	}
 	if (
@@ -366,6 +478,12 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 			return fail(
 				`input.request.status は ${STATUSES.join(", ")} のどれかです`,
 			);
+		}
+		if (
+			request.reminders_paused !== undefined &&
+			typeof request.reminders_paused !== "boolean"
+		) {
+			return fail("input.request.reminders_paused は true か false です");
 		}
 	}
 	const status = isObject(request) ? request.status : null;
@@ -474,6 +592,15 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	) {
 		return fail("input.channel_notes は空でない文字列の配列にしてください");
 	}
+	const problem =
+		checkMaterials(input.materials, request) ??
+		checkReminders(input.reminders) ??
+		checkProposals(input.proposals) ??
+		checkReleaseDemos(input.release_demos, input.proposals) ??
+		checkThreads(input);
+	if (problem !== null) {
+		return fail(problem);
+	}
 	const mailboxes = input.mailboxes;
 	if (
 		mailboxes !== undefined &&
@@ -550,6 +677,177 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 		input: input as unknown as CaseInput,
 		expect: expect as unknown as CaseExpectation,
 	};
+}
+
+/** Returns what is wrong with a case's `materials`, or `null`; they need a request with a parent issue. */
+function checkMaterials(materials: unknown, request: unknown): string | null {
+	if (materials === undefined) {
+		return null;
+	}
+	if (
+		!Array.isArray(materials) ||
+		!materials.every(
+			(each) => isObject(each) && isText(each.title) && isUrl(each.url),
+		)
+	) {
+		return "input.materials は title と url（https://…）を持つ要素の配列にしてください";
+	}
+	if (
+		materials.length > 0 &&
+		(!isObject(request) || request.issue_number === null)
+	) {
+		return "input.materials を置くには親 Issue のある request が要ります";
+	}
+	return null;
+}
+
+/** Returns what is wrong with a case's `reminders`, or `null`. */
+function checkReminders(reminders: unknown): string | null {
+	if (reminders === undefined) {
+		return null;
+	}
+	if (
+		!Array.isArray(reminders) ||
+		!reminders.every(
+			(each) =>
+				isObject(each) &&
+				isText(each.text) &&
+				typeof each.next_at === "string" &&
+				/[+-]\d{2}:\d{2}$|Z$/.test(each.next_at) &&
+				!Number.isNaN(Date.parse(each.next_at)) &&
+				(each.cron === undefined ||
+					(typeof each.cron === "string" &&
+						each.cron.trim().split(/\s+/).length === 5)),
+		)
+	) {
+		return "input.reminders は text・next_at（時差つきの ISO 8601）・cron（5 項目、任意）を持つ要素の配列にしてください";
+	}
+	return null;
+}
+
+/** Returns what is wrong with a case's `proposals`, or `null`. */
+function checkProposals(proposals: unknown): string | null {
+	if (proposals === undefined) {
+		return null;
+	}
+	const statuses: readonly unknown[] = CASE_PROPOSAL_STATUSES;
+	if (
+		!Array.isArray(proposals) ||
+		!proposals.every(
+			(each) =>
+				isObject(each) &&
+				Number.isSafeInteger(each.issue_number) &&
+				isText(each.title) &&
+				(each.status === undefined || statuses.includes(each.status)) &&
+				(each.this_thread === undefined ||
+					typeof each.this_thread === "boolean"),
+		)
+	) {
+		return `input.proposals は issue_number・title・status（${CASE_PROPOSAL_STATUSES.join(", ")}、任意）・this_thread（任意）を持つ要素の配列にしてください`;
+	}
+	if (
+		new Set(proposals.map((each) => each.issue_number)).size !==
+		proposals.length
+	) {
+		return "input.proposals に同じ issue_number が2回あります";
+	}
+	return null;
+}
+
+/**
+ * Returns what is wrong with a case's `release_demos`, or `null`. The thread can be the card's thread of one
+ * proposal or one draft at most, so `proposals` is checked with them.
+ */
+function checkReleaseDemos(demos: unknown, proposals: unknown): string | null {
+	if (demos !== undefined) {
+		const statuses: readonly unknown[] = CASE_RELEASE_DEMO_STATUSES;
+		if (
+			!Array.isArray(demos) ||
+			!demos.every(
+				(each) =>
+					isObject(each) &&
+					typeof each.draft_id === "string" &&
+					/^[0-9a-f]{32}$/.test(each.draft_id) &&
+					isText(each.version) &&
+					isText(each.headline) &&
+					Array.isArray(each.scenes) &&
+					each.scenes.length > 0 &&
+					each.scenes.every(isText) &&
+					(each.status === undefined || statuses.includes(each.status)) &&
+					(each.this_thread === undefined ||
+						typeof each.this_thread === "boolean"),
+			)
+		) {
+			return `input.release_demos は draft_id（16 進 32 桁）・version・headline・scenes（空でない文字列の配列）・status（${CASE_RELEASE_DEMO_STATUSES.join(", ")}、任意）・this_thread（任意）を持つ要素の配列にしてください`;
+		}
+		if (new Set(demos.map((each) => each.draft_id)).size !== demos.length) {
+			return "input.release_demos に同じ draft_id が2回あります";
+		}
+	}
+	const cards = [
+		...(Array.isArray(proposals) ? proposals : []),
+		...(Array.isArray(demos) ? demos : []),
+	].filter((each) => isObject(each) && each.this_thread === true);
+	if (cards.length > 1) {
+		return "this_thread を true にできるのは、proposals と release_demos を合わせて1つだけです";
+	}
+	return null;
+}
+
+/** Returns what is wrong with a case's `design_decisions`, `thread_posts` and `linked_threads`, or `null`. */
+function checkThreads(input: Record<string, unknown>): string | null {
+	if (input.design_decisions !== undefined && !isText(input.design_decisions)) {
+		return "input.design_decisions は空でない文字列にしてください";
+	}
+	const posts = input.thread_posts;
+	if (
+		posts !== undefined &&
+		!(
+			Array.isArray(posts) &&
+			posts.every(
+				(each) => isObject(each) && isText(each.author) && isText(each.text),
+			)
+		)
+	) {
+		return "input.thread_posts は author と text（空でない文字列）を持つ要素の配列にしてください";
+	}
+	const linked = input.linked_threads;
+	if (
+		linked !== undefined &&
+		!(
+			Array.isArray(linked) &&
+			linked.every(
+				(each) =>
+					isObject(each) &&
+					typeof each.url === "string" &&
+					SLACK_MESSAGE_LINK.test(each.url) &&
+					isText(each.channel) &&
+					Array.isArray(each.messages) &&
+					each.messages.length > 0 &&
+					each.messages.every(
+						(message) =>
+							isObject(message) &&
+							isText(message.user) &&
+							isText(message.text),
+					),
+			)
+		)
+	) {
+		return "input.linked_threads は url（Slack のメッセージのリンク）・channel・messages（user と text を持つ要素の空でない配列）を持つ要素の配列にしてください";
+	}
+	return null;
+}
+
+/** A Slack message link: its groups are the channel's ID and the seconds and microseconds of the message's `ts`. */
+export const SLACK_MESSAGE_LINK =
+	/^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})$/;
+
+function isText(value: unknown): value is string {
+	return typeof value === "string" && value.trim() !== "";
+}
+
+function isUrl(value: unknown): value is string {
+	return typeof value === "string" && value.startsWith("https://");
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
