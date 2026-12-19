@@ -107,11 +107,31 @@ export interface SurveyStore {
 	 */
 	markReminded(id: number): Promise<boolean>;
 	/**
-	 * Changes the `open` question `id` that no process holds: its text, options, deadline and reminder, and whom it asks.
-	 * A person added again after being taken off is asked again with their earlier answer. Answers keep the option texts
-	 * they chose.
+	 * Records, before it is posted, that the process holding the question `id` with `lease` is posting its question
+	 * card (at `sending`) or its results (at `closing`), so that no process posts it twice.
 	 *
-	 * @returns The question as it now is, or `null` (nothing changed) if it is not recorded, not `open`, or held.
+	 * @returns Whether to post: `false` when a process began posting it before, or `lease` does not hold it at that status.
+	 */
+	markPosting(input: {
+		id: number;
+		lease: string;
+		post: "question" | "results";
+	}): Promise<boolean>;
+	/**
+	 * Returns up to `limit` `open` questions that no process holds at `now` and that every person still asked answered,
+	 * the oldest first.
+	 */
+	allAnswered(input: { now: number; limit: number }): Promise<Survey[]>;
+	/** Deletes the answers to the `closed` question `id` whose results show only counts, so none is tied to a person. */
+	forgetAnswers(id: number): Promise<void>;
+	/**
+	 * Changes the `open` question `id` that no process holds: its text, answer type, options, visibility, deadline and
+	 * reminder, and whom it asks. A person added again after being taken off is asked again with their earlier answer.
+	 * Answers keep the option texts they chose. The text, answer type, options and visibility change only while no one
+	 * still asked has answered.
+	 *
+	 * @returns The question as it now is, or `null` (nothing changed) if it is not recorded, not `open`, held, or
+	 *   answered while the revision changes what is asked.
 	 * @throws If `revision` does not fit the question (options for free text, a reminder not before the deadline).
 	 */
 	revise(input: {
@@ -121,12 +141,14 @@ export interface SurveyStore {
 	/**
 	 * Records that `userIds` among those asked by the question `id` were mentioned with it at `at`; one mentioned before
 	 * keeps their time.
+	 *
+	 * @returns Those of `userIds` whose time it recorded: the ones not mentioned before.
 	 */
 	markNotified(input: {
 		id: number;
 		userIds: readonly string[];
 		at: number;
-	}): Promise<void>;
+	}): Promise<string[]>;
 	/** Returns the recipients the requester named for the question `id`, in the order they were given. */
 	recipients(id: number): Promise<SurveyRecipient[]>;
 	/** Returns everyone the question `id` asks or asked, taken off or not, in the order they were added. */
@@ -267,6 +289,20 @@ export class D1SurveyStore implements SurveyStore {
 					),
 				),
 		];
+		const asked = new Set(targets.map((target) => target.userId));
+		const excluded = [...new Set(input.excluded ?? [])].filter(
+			(userId) => userId !== "" && !asked.has(userId),
+		);
+		if (excluded.length > 0) {
+			statements.push(
+				this.#db
+					.prepare(
+						`INSERT INTO survey_targets (survey_id, user_id, removed_at)
+						SELECT ?, value, ? FROM json_each(?)`,
+					)
+					.bind(row.id, now, JSON.stringify(excluded)),
+			);
+		}
 		if (recipients.length > 0) {
 			statements.push(
 				this.#db
@@ -461,6 +497,59 @@ export class D1SurveyStore implements SurveyStore {
 		return row !== null;
 	}
 
+	async markPosting(input: {
+		id: number;
+		lease: string;
+		post: "question" | "results";
+	}): Promise<boolean> {
+		const [column, status] =
+			input.post === "question"
+				? ["question_posting_at", "sending"]
+				: ["results_posting_at", "closing"];
+		const now = this.#now();
+		const row = await this.#db
+			.prepare(
+				`UPDATE surveys SET ${column} = ?
+				WHERE id = ? AND status = ? AND lease_token = ? AND lease_until > ? AND ${column} IS NULL
+				RETURNING id`,
+			)
+			.bind(now, input.id, status, input.lease, now)
+			.first<{ id: number }>();
+		return row !== null;
+	}
+
+	async allAnswered(input: { now: number; limit: number }): Promise<Survey[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${SURVEY_COLUMNS} FROM surveys s
+				WHERE s.status = 'open' AND (s.lease_token IS NULL OR s.lease_until <= ?)
+					AND EXISTS (SELECT 1 FROM survey_targets t WHERE t.survey_id = s.id AND t.removed_at IS NULL)
+					AND NOT EXISTS (
+						SELECT 1 FROM survey_targets t
+						WHERE t.survey_id = s.id AND t.removed_at IS NULL
+							AND NOT EXISTS (
+								SELECT 1 FROM survey_answers a WHERE a.survey_id = t.survey_id AND a.user_id = t.user_id
+							)
+					)
+				ORDER BY s.id
+				LIMIT ?`,
+			)
+			.bind(input.now, input.limit)
+			.all<SurveyRow>();
+		return results.map(surveyOf);
+	}
+
+	async forgetAnswers(id: number): Promise<void> {
+		await this.#db
+			.prepare(
+				`DELETE FROM survey_answers
+				WHERE survey_id = ?1
+					AND EXISTS (SELECT 1 FROM surveys WHERE id = ?1 AND status = 'closed' AND visibility = 'aggregate')`,
+			)
+			.bind(id)
+			.run();
+	}
+
 	async revise(input: {
 		id: number;
 		revision: SurveyRevision;
@@ -478,11 +567,19 @@ export class D1SurveyStore implements SurveyStore {
 			set.push("question = ?");
 			values.push(revision.question.trim());
 		}
-		if (revision.options !== undefined) {
-			set.push("options = ?");
+		if (revision.answerType !== undefined || revision.options !== undefined) {
+			const answerType = revision.answerType ?? current.answerType;
+			set.push("answer_type = ?", "options = ?");
 			values.push(
-				JSON.stringify(revision.options.map((option) => option.trim())),
+				answerType,
+				JSON.stringify(
+					optionsAfter(current, revision).map((option) => option.trim()),
+				),
 			);
+		}
+		if (revision.visibility !== undefined) {
+			set.push("visibility = ?");
+			values.push(revision.visibility);
 		}
 		if (revision.deadlineAt !== undefined) {
 			set.push("deadline_at = ?");
@@ -492,15 +589,22 @@ export class D1SurveyStore implements SurveyStore {
 			set.push("remind_at = ?", "reminded_at = NULL");
 			values.push(revision.remindAt);
 		}
+		// An answer written after `current` was read would no longer fit a changed question, so the statement that
+		// changes it checks again that there is none.
+		const unanswered = changesWhatIsAsked(revision)
+			? `AND NOT EXISTS (SELECT 1 FROM survey_answers a
+				JOIN survey_targets t ON t.survey_id = a.survey_id AND t.user_id = a.user_id
+				WHERE a.survey_id = s.id AND t.removed_at IS NULL)`
+			: "";
 		// Each statement of the batch checks again that the question is open and not held, so that a close begun after
 		// it was read leaves whom it asks as they were; a batch is one transaction, so either all apply or none.
-		const open = `EXISTS (SELECT 1 FROM surveys WHERE id = ?1 AND status = 'open'
-			AND (lease_token IS NULL OR lease_until <= ?2))`;
+		const open = `EXISTS (SELECT 1 FROM surveys s WHERE s.id = ?1 AND s.status = 'open'
+			AND (s.lease_token IS NULL OR s.lease_until <= ?2) ${unanswered})`;
 		const statements: D1PreparedStatement[] = [
 			this.#db
 				.prepare(
-					`UPDATE surveys SET ${set.join(", ")}
-					WHERE id = ? AND status = 'open' AND (lease_token IS NULL OR lease_until <= ?)
+					`UPDATE surveys AS s SET ${set.join(", ")}
+					WHERE s.id = ? AND s.status = 'open' AND (s.lease_token IS NULL OR s.lease_until <= ?) ${unanswered}
 					RETURNING ${SURVEY_COLUMNS}`,
 				)
 				.bind(...values, input.id, now),
@@ -538,17 +642,19 @@ export class D1SurveyStore implements SurveyStore {
 		id: number;
 		userIds: readonly string[];
 		at: number;
-	}): Promise<void> {
+	}): Promise<string[]> {
 		if (input.userIds.length === 0) {
-			return;
+			return [];
 		}
-		await this.#db
+		const { results } = await this.#db
 			.prepare(
 				`UPDATE survey_targets SET notified_at = ?
-				WHERE survey_id = ? AND notified_at IS NULL AND user_id IN (SELECT value FROM json_each(?))`,
+				WHERE survey_id = ? AND notified_at IS NULL AND user_id IN (SELECT value FROM json_each(?))
+				RETURNING user_id`,
 			)
 			.bind(input.at, input.id, JSON.stringify(input.userIds))
-			.run();
+			.all<{ user_id: string }>();
+		return results.map((row) => row.user_id);
 	}
 
 	async recipients(id: number): Promise<SurveyRecipient[]> {
@@ -681,12 +787,39 @@ function checkRevision(survey: Survey, revision: SurveyRevision): void {
 	if (revision.question !== undefined && revision.question.trim() === "") {
 		throw new Error("the survey's question is blank");
 	}
-	if (revision.options !== undefined) {
-		checkOptions(survey.answerType, revision.options);
+	if (revision.answerType !== undefined || revision.options !== undefined) {
+		checkOptions(
+			revision.answerType ?? survey.answerType,
+			optionsAfter(survey, revision),
+		);
 	}
 	checkReminder(
 		revision.remindAt === undefined ? survey.remindAt : revision.remindAt,
 		revision.deadlineAt ?? survey.deadlineAt,
+	);
+}
+
+/**
+ * Returns the options `survey` has after `revision`: those it gives, none when it turns the question to free text, or
+ * the ones it has.
+ */
+function optionsAfter(survey: Survey, revision: SurveyRevision): string[] {
+	if (revision.options !== undefined) {
+		return revision.options;
+	}
+	return revision.answerType === "free_text" ? [] : survey.options;
+}
+
+/**
+ * Whether `revision` changes what is asked, how it is answered or how the answers are shown: what those who answered
+ * already did not answer to, so it may change only while no one did.
+ */
+export function changesWhatIsAsked(revision: SurveyRevision): boolean {
+	return (
+		revision.question !== undefined ||
+		revision.answerType !== undefined ||
+		revision.options !== undefined ||
+		revision.visibility !== undefined
 	);
 }
 

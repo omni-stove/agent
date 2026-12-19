@@ -564,10 +564,159 @@ describe("送った後に直す", () => {
 	});
 });
 
+describe("回答がある質問を直す", () => {
+	it("回答があれば質問・答え方・選択肢・結果の見せ方を変えず、締め切りだけなら変える", async () => {
+		const { id } = await opened();
+		await answerOf(id, "U1", { choices: ["月"] });
+		for (const revision of [
+			{ question: "x" },
+			{ options: ["月", "金"] },
+			{ answerType: "free_text" as const },
+			{ visibility: "aggregate" as const },
+		]) {
+			const withRemoval = { ...revision, removeTargets: ["U3"] };
+			expect(await store.revise({ id, revision: withRemoval })).toBeNull();
+		}
+		expect(await store.find(id)).toMatchObject({
+			question: "来週の出社日は？",
+			answerType: "multiple",
+			options: ["月", "水", "木"],
+			visibility: "named",
+		});
+		expect((await store.targets(id)).every((t) => t.removedAt === null)).toBe(
+			true,
+		);
+		const deadlineAt = NOW + 72 * HOUR;
+		expect(await store.revise({ id, revision: { deadlineAt } })).toMatchObject({
+			deadlineAt,
+		});
+	});
+
+	it("外した人の回答は、書き換えを止めない", async () => {
+		const { id } = await opened();
+		await answerOf(id, "U1", { choices: ["月"] });
+		await store.revise({ id, revision: { removeTargets: ["U1"] } });
+		const revised = await store.revise({
+			id,
+			revision: { answerType: "free_text" },
+		});
+		expect(revised).toMatchObject({ answerType: "free_text", options: [] });
+	});
+
+	it("自由記述から選ぶ形にするには選択肢が要る", async () => {
+		const { id } = await opened({ answerType: "free_text", options: [] });
+		const without = store.revise({ id, revision: { answerType: "single" } });
+		await expect(without).rejects.toThrow();
+		const revised = await store.revise({
+			id,
+			revision: { answerType: "single", options: ["はい", "いいえ"] },
+		});
+		expect(revised).toMatchObject({
+			answerType: "single",
+			options: ["はい", "いいえ"],
+		});
+	});
+});
+
+it("送る前に外した人は、外した人として残り、答えられない", async () => {
+	const created = await store.create(
+		survey({
+			targets: [
+				{ userId: "U1", via: { kind: "usergroup", id: "S1" } },
+				{ userId: "U3", via: { kind: "user", id: "U3" } },
+			],
+			excluded: ["U2", "U1"],
+		}),
+	);
+	const targets = await store.targets(created.id);
+	expect(targets.map((each) => [each.userId, each.removedAt])).toEqual([
+		["U1", null],
+		["U3", null],
+		["U2", NOW],
+	]);
+});
+
+describe("投稿の印", () => {
+	it("同じ質問の同じ投稿は、1 度しか印を付けられない", async () => {
+		const created = await store.create(survey());
+		const sending = await hold(created.id, "pending", "sending");
+		const lease = sending?.lease?.token ?? "";
+		const mark = () =>
+			store.markPosting({ id: created.id, lease, post: "question" });
+		expect(await mark()).toBe(true);
+		expect(await mark()).toBe(false);
+		expect(
+			await store.markPosting({ id: created.id, lease, post: "results" }),
+		).toBe(false);
+	});
+
+	it("取り直した処理は、前の処理が付けた印を見て投稿しない", async () => {
+		const created = await store.create(survey());
+		const sending = await hold(created.id, "pending", "sending");
+		const first = sending?.lease?.token ?? "";
+		const marked = await store.markPosting({
+			id: created.id,
+			lease: first,
+			post: "question",
+		});
+		expect(marked).toBe(true);
+		clock += LEASE_MS;
+		const claimed = await store.claim({ id: created.id, leaseMs: LEASE_MS });
+		const lease = claimed?.lease?.token ?? "";
+		expect(
+			await store.markPosting({ id: created.id, lease, post: "question" }),
+		).toBe(false);
+	});
+});
+
+it("対象者が全員答えた受付中の質問だけを返す", async () => {
+	const all = await opened();
+	const some = await opened();
+	for (const userId of ["U1", "U2", "U3"]) {
+		await answerOf(all.id, userId, { choices: ["月"] });
+	}
+	await answerOf(some.id, "U1", { choices: ["月"] });
+	await store.revise({ id: some.id, revision: { removeTargets: ["U2"] } });
+	expect(
+		(await store.allAnswered({ now: clock, limit: 10 })).map((s) => s.id),
+	).toEqual([all.id]);
+	await answerOf(some.id, "U3", { choices: ["月"] });
+	expect(
+		(await store.allAnswered({ now: clock, limit: 10 })).map((s) => s.id),
+	).toEqual([all.id, some.id]);
+});
+
+it("集計だけの質問の回答は、締め切った後にだけ消せる", async () => {
+	const named = await opened();
+	const aggregate = await opened({ visibility: "aggregate" });
+	for (const { id } of [named, aggregate]) {
+		await answerOf(id, "U1", { choices: ["月"] });
+	}
+	await store.forgetAnswers(aggregate.id);
+	expect(answerRows()).toHaveLength(2);
+	for (const { id } of [named, aggregate]) {
+		const closing = await hold(id, "open", "closing");
+		await store.advance({
+			id,
+			from: "closing",
+			to: "closed",
+			lease: closing?.lease?.token,
+		});
+		await store.forgetAnswers(id);
+	}
+	expect(sqlite.prepare("SELECT survey_id FROM survey_answers").all()).toEqual(
+		[{ survey_id: named.id }],
+	);
+});
+
 it("通知した日時は、初めて通知したときのものを残す", async () => {
 	const { id } = await opened();
-	await store.markNotified({ id, userIds: ["U1", "U2"], at: NOW });
-	await store.markNotified({ id, userIds: ["U2", "U3"], at: NOW + 1000 });
+	expect(
+		await store.markNotified({ id, userIds: ["U1", "U2"], at: NOW }),
+	).toEqual(["U1", "U2"]);
+	expect(
+		await store.markNotified({ id, userIds: ["U2", "U3"], at: NOW + 1000 }),
+	).toEqual(["U3"]);
 	const targets = await store.targets(id);
 	expect(targets.map((each) => [each.userId, each.notifiedAt])).toEqual([
 		["U1", NOW],
