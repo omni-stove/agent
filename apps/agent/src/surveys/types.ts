@@ -338,7 +338,7 @@ export interface SurveyCardInput {
 	 */
 	names: ReadonlyMap<string, string>;
 	/** Who of those still asked answered; with `aggregate`, only to be counted. */
-	answeredUserIds: readonly string[];
+	answeredUserIds?: readonly string[];
 	/** Those asked who are not in its channel; while there are any, the confirmation card offers no 送る. */
 	notInChannel?: readonly string[];
 }
@@ -380,15 +380,17 @@ export interface SurveyQuestionInput extends SurveyCardInput {
  */
 export interface SurveyPoster {
 	/** Posts the confirmation card (送る / やめる) in the thread it was asked in, without mentioning anyone. */
-	postConfirmation(input: SurveyConfirmationInput): Promise<SurveyPost>;
+	postConfirmation(input: SurveyCardInput): Promise<SurveyPost>;
 	/** Rewrites the confirmation card `messageId`, e.g. to show it was sent, discarded or replaced. */
 	updateConfirmation(
-		input: SurveyConfirmationInput & { messageId: string },
+		input: SurveyCardInput & { messageId: string },
 	): Promise<void>;
 	/** Posts the question card (回答する) in its channel, mentioning `mentions` (user IDs, or user group IDs). */
-	postQuestion(input: SurveyQuestionInput): Promise<SurveyPost>;
+	postQuestion(
+		input: SurveyCardInput & { mentions: SurveyRecipient[] },
+	): Promise<SurveyPost>;
 	/** Rewrites the question card, e.g. after a revision, an answer, or once it stopped taking answers. */
-	updateQuestion(input: SurveyQuestionInput): Promise<void>;
+	updateQuestion(input: SurveyCardInput): Promise<void>;
 	/** Posts a reminder under the question card, mentioning `userIds`. */
 	postReminder(input: {
 		survey: Survey;

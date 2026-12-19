@@ -840,7 +840,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (failure === null && closed.visibility === "aggregate") {
 			await this.#store.forgetAnswers(closed.id);
 		}
-		await this.#updateQuestion(closed);
+		await this.#updateQuestion(closed, { ...card, survey: closed });
 		if (failure !== null) {
 			await this.#notice(closed, failure);
 		}
@@ -953,12 +953,15 @@ export class StoreSurveyDesk implements SurveyDesk {
 		}
 	}
 
-	async #updateQuestion(survey: Survey): Promise<void> {
+	async #updateQuestion(
+		survey: Survey,
+		read?: SurveyCardInput,
+	): Promise<void> {
 		if (survey.questionPost === null) {
 			return;
 		}
 		try {
-			await this.#poster.updateQuestion(await this.#card(survey));
+			await this.#poster.updateQuestion(read ?? (await this.#card(survey)));
 		} catch (error) {
 			console.error(
 				`could not rewrite the question card of the survey ${survey.id}`,

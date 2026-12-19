@@ -59,7 +59,9 @@ export const surveyDeskWords = dictionary({
 					return "もう回答があるので、質問・答え方・選択肢・結果の見せ方は変えない。今の質問を締めて聞き直すか決めて。";
 			}
 		},
-		answer: (kind: Exclude<SurveyAnswerOutcome["kind"], "recorded">) => {
+		answer: (
+			kind: Exclude<SurveyAnswerOutcome["kind"], "recorded">,
+		): string => {
 			switch (kind) {
 				case "not_found":
 					return "この質問は見つからない。";
