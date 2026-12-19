@@ -6,6 +6,8 @@ import {
 	DiscordGatewaySession,
 } from "./discord-gateway-session";
 
+const REGISTRATION_RETRY_MS = 10 * 60 * 1000;
+
 /**
  * The Durable Object that holds the agent's one connection to Discord's Gateway, through which Discord sends
  * messages (only interactions, such as buttons, come by webhook). What it receives is forwarded to the Worker's
@@ -23,6 +25,7 @@ import {
 export class DiscordGateway extends DurableObject<Env> {
 	readonly #session: DiscordGatewaySession;
 	#commandsRegistered = false;
+	#nextRegistrationAt = 0;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -38,15 +41,19 @@ export class DiscordGateway extends DurableObject<Env> {
 	/**
 	 * Connects to the Gateway unless the connection is already up or being opened, however often it is called, and
 	 * schedules the alarm that keeps it up. See {@link DiscordGatewaySession.ensureRunning}. The first call of an
-	 * instance, so the first after each deploy, also registers the agent's slash commands; a failure to is logged and
-	 * the next call tries again.
+	 * instance, so the first after each deploy, also registers the agent's slash commands, unless `DISCORD_GUILD_ID` is
+	 * empty; a failure to is logged and the next try comes after ten minutes.
 	 *
 	 * @param webhookUrl The Worker's `/webhooks/discord` on its public origin, which the ingress Agent also takes
 	 *   as the origin of the links it gives. Omit it to keep the one given last.
 	 */
 	async ensureRunning(webhookUrl?: string): Promise<void> {
 		await this.#session.ensureRunning(webhookUrl);
-		if (this.#commandsRegistered) {
+		if (
+			this.#commandsRegistered ||
+			(this.env.DISCORD_GUILD_ID?.trim() ?? "") === "" ||
+			Date.now() < this.#nextRegistrationAt
+		) {
 			return;
 		}
 		this.#commandsRegistered = true;
@@ -54,6 +61,7 @@ export class DiscordGateway extends DurableObject<Env> {
 			await registerDiscordCommands(this.env);
 		} catch (error) {
 			this.#commandsRegistered = false;
+			this.#nextRegistrationAt = Date.now() + REGISTRATION_RETRY_MS;
 			console.error("registering Discord's slash commands failed", error);
 		}
 	}
