@@ -116,6 +116,15 @@ import { handleReleaseDemoAction } from "../release-demos/actions";
 import { parseReleaseDemoAction } from "../release-demos/card";
 import type { ReleaseDemoDeskDeps } from "../release-demos/desk";
 import type { ThreadNotices } from "../runs/reconcile";
+import {
+	handleSurveyAction,
+	type SurveyActionDeps,
+	submitSurveyAnswer,
+} from "../surveys/actions";
+import { parseSurveyAction } from "../surveys/card";
+import { parseAnswerModalMetadata } from "../surveys/modal";
+import type { SurveyChat } from "../surveys/poster";
+import type { SurveyDesk } from "../surveys/types";
 import { defuseMentions } from "../turn-api/mentions";
 import type {
 	ChatUser,
@@ -144,6 +153,7 @@ import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
 import { PartlyPostedError } from "./platforms/discord-post";
 import { FileInputError } from "./platforms/slack-file-input";
+import { withSlackGroupMentions } from "./platforms/slack-mentions";
 import type { CommandPlace, ThreadLocation } from "./platforms/types";
 import {
 	acknowledge,
@@ -398,6 +408,14 @@ export interface ThreadPoster {
 }
 
 /**
+ * What the buttons of a question's cards and its answer modal reach (`handleSurveyAction`, `submitSurveyAnswer`): the
+ * desk that sends, discards, adds to and answers questions.
+ */
+export interface SurveyIngressDeps extends SurveyActionDeps {
+	desk: Pick<SurveyDesk, "send" | "discard" | "add" | "answer">;
+}
+
+/**
  * The ingress Agent's handling of chat events, planner and workflow results, GitHub App events and the
  * reconciliation's findings, kept free of the Agents runtime so that it runs under Node in tests.
  *
@@ -483,6 +501,7 @@ export class ChatIngress {
 		| ((threadId: string) => ChatThread | Promise<ChatThread>)
 		| null;
 	readonly #reactionClaims: ReactionClaims;
+	readonly #surveys: (() => SurveyIngressDeps) | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -504,6 +523,7 @@ export class ChatIngress {
 		reactedPosts?: ReactedPostReader;
 		openThread?: (threadId: string) => ChatThread | Promise<ChatThread>;
 		reactionClaims?: ReactionClaims;
+		surveys?: () => SurveyIngressDeps;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -522,6 +542,7 @@ export class ChatIngress {
 		this.#reactedPosts = deps.reactedPosts ?? null;
 		this.#openThread = deps.openThread ?? null;
 		this.#reactionClaims = deps.reactionClaims ?? memoryReactionClaims();
+		this.#surveys = deps.surveys ?? null;
 	}
 
 	/**
@@ -907,6 +928,15 @@ export class ChatIngress {
 				return;
 			}
 		}
+		// Before the others, which may read D1 first: a press of 回答する has its modal opened within Slack's 3 seconds.
+		const surveys = this.#surveys;
+		if (
+			surveys !== null &&
+			parseSurveyAction(event.actionId, event.value) !== null
+		) {
+			await handleSurveyAction(event, surveys());
+			return;
+		}
 		if (await this.#handleRefix(event)) {
 			return;
 		}
@@ -1067,6 +1097,95 @@ export class ChatIngress {
 	async postCard(threadId: string, card: CardElement): Promise<void> {
 		const poster = await this.#posterOf(threadId);
 		await poster.postMessage(threadId, card);
+	}
+
+	/**
+	 * Posts `message` to the thread `threadId` outside of a chat event and returns its message ID, such as a question's
+	 * confirmation card, which is rewritten later.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postInThread(
+		threadId: string,
+		message: CardElement | { markdown: string },
+	): Promise<string> {
+		const poster = await this.#posterOf(threadId);
+		return (await poster.postMessage(threadId, message)).id;
+	}
+
+	/**
+	 * Rewrites the post `messageId` of the thread `threadId` as `card`, outside of a chat event.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async editInThread(
+		threadId: string,
+		messageId: string,
+		card: CardElement,
+	): Promise<void> {
+		const poster = await this.#posterOf(threadId);
+		await poster.editMessage(threadId, messageId, card);
+	}
+
+	/**
+	 * Returns what the questions' cards are posted and rewritten with in Slack ({@link SurveyChat}) through this
+	 * ingress: {@link postInThread}, {@link postCardToChannel} at a Slack channel's top level, and {@link editInThread}.
+	 */
+	surveyChat(): SurveyChat {
+		return {
+			postInThread: (threadId, message) => this.postInThread(threadId, message),
+			postInChannel: async (channelId, card) => {
+				const post = await this.postCardToChannel(
+					{ platform: "slack", channelId },
+					card,
+				);
+				return { messageId: post.messageId, threadId: post.threadId };
+			},
+			edit: (threadId, messageId, card) =>
+				this.editInThread(threadId, messageId, card),
+		};
+	}
+
+	/**
+	 * Handles the submit of a question's answer modal (`onModalSubmit` of `SURVEY_ANSWER_MODAL`): records the answer
+	 * (`submitSurveyAnswer`) unless `membership` refuses its user in the question's channel.
+	 *
+	 * @returns The errors to show in the modal when the answer was not recorded; nothing closes it.
+	 */
+	async submitSurveyAnswer(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		raw?: unknown;
+		user: { userId: string };
+	}): Promise<
+		{ action: "errors"; errors: Record<string, string> } | undefined
+	> {
+		const surveys = this.#surveys;
+		if (surveys === null) {
+			console.info(
+				"an answer modal was submitted where questions are not set up; ignored",
+			);
+			return undefined;
+		}
+		const deps = surveys();
+		const metadata = parseAnswerModalMetadata(event.privateMetadata);
+		const survey =
+			metadata === null ? null : await deps.store.find(metadata.surveyId);
+		if (survey !== null) {
+			const location: ThreadLocation = {
+				channel: { platform: "slack", channelId: survey.channelId },
+				url: "",
+			};
+			if (
+				!(await this.#mayUse(event.user.userId, location, survey.channelId))
+			) {
+				console.info(
+					`an answer to the survey ${survey.id} by ${event.user.userId} is from a user who may not use the agent; ignored`,
+				);
+				return undefined;
+			}
+		}
+		return submitSurveyAnswer(event, deps);
 	}
 
 	/**
@@ -2135,11 +2254,15 @@ export class ChatIngress {
 				channel: location.channel,
 				user: { platform: location.channel.platform, userId: run.userId },
 				...authorNameOf(run.posts),
-				posts: run.posts.map((post) =>
-					mentioned || post.isMention === true
-						? platform.stripLeadingMention(post.text)
-						: post.text,
-				),
+				posts: run.posts.map((post) => {
+					const text =
+						platform.name === "slack"
+							? withSlackGroupMentions(post.text, post.raw)
+							: post.text;
+					return mentioned || post.isMention === true
+						? platform.stripLeadingMention(text)
+						: text;
+				}),
 				...(run.files.length === 0 ? {} : { files: run.files }),
 				...(origin === null ? {} : { origin }),
 				...slackActionTokenOf(run.posts),

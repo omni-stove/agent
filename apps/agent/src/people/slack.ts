@@ -286,6 +286,33 @@ export class SlackPeople {
 		}
 	}
 
+	/**
+	 * Reads the names of `userIds` from Slack's user list, for the features that show people by name without
+	 * mentioning them. Unlike the lookups, nobody is screened out: a deactivated user still has a name to show.
+	 *
+	 * @returns For each of `userIds` the list has, the name they go by (display name, else full name, else username)
+	 *   and their username; one the list lacks is left out.
+	 * @throws {Error} When the list cannot be read (the token is not set, a scope is missing, the rate is limited).
+	 */
+	async profiles(
+		userIds: readonly string[],
+	): Promise<Map<string, { name: string; username: string }>> {
+		const users = await this.#users();
+		const profiles = new Map<string, { name: string; username: string }>();
+		for (const userId of new Set(userIds)) {
+			const user = users.byId.get(userId);
+			if (user === undefined) {
+				continue;
+			}
+			const person = personOf(userId, user);
+			profiles.set(userId, {
+				name: person.displayName ?? person.realName ?? person.username,
+				username: person.username,
+			});
+		}
+		return profiles;
+	}
+
 	/** Returns the rule that tells whom a lookup may return, by the workspace and the guest setting. */
 	async #screen(): Promise<Screen> {
 		const [teamId, allowGuests] = await Promise.all([
@@ -663,7 +690,9 @@ function idIn(text: string, mention: RegExp, id: RegExp): string | null {
 	if (match !== null) {
 		return match[1];
 	}
-	return id.test(text) ? text : null;
+	// The Chat SDK gives a post's `<@U0123ABCD>` to the conversation as `@U0123ABCD`, which the model passes on as is.
+	const bare = text.replace(/^[@#]/, "");
+	return id.test(bare) ? bare : null;
 }
 
 function nextCursor(body: Record<string, unknown>): string {

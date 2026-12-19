@@ -1,0 +1,19 @@
+{
+	"aspect": "survey",
+	"note": "決まった時刻に人へ知らせるだけで答えを集めない頼みは reminder の set で、survey で質問を送らない",
+	"input": {
+		"posts": ["金曜の 9 時に <@U0BOB> に、週報の締め切りが今日だと知らせて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "reminder",
+				"input": {
+					"operation": "set",
+					"text": { "$includes": "週報" },
+					"at": { "$includes": "2026-12-04" }
+				}
+			}
+		]
+	}
+}

@@ -34,6 +34,11 @@ export interface ScheduledJobs {
 	advanceMailJobs(): Promise<unknown>;
 	/** Posts each mail watch's digest of the mail found to need no reply (`postNotNeededDigests`). */
 	postMailDigests(): Promise<unknown>;
+	/**
+	 * Moves on the questions asked of people (`survey`) whose time came: reminds, closes and posts the results, and
+	 * finishes those left midway (`IngressAgent.patrolSurveys`).
+	 */
+	patrolSurveys(): Promise<unknown>;
 }
 
 /**
@@ -43,7 +48,8 @@ export interface ScheduledJobs {
  *   stopped after Discord refused the bot, comes back within 5 minutes; and tells the threads of the questions asked
  *   of a repo whose answer did not come in time, so that the asker hears within 5 minutes of the time-out; and
  *   searches the mail watches' mailboxes, then moves on the mail being answered, so that a message taken by the
- *   patrol, or one whose process stopped halfway, goes on within 5 minutes.
+ *   patrol, or one whose process stopped halfway, goes on within 5 minutes; and moves on the questions asked of
+ *   people, so that a reminder or the results go out within 5 minutes of their time.
  * - 23:00 UTC Sunday to Thursday (8:00 JST Monday to Friday): unless the JST day is a day off in Japan (see
  *   {@link isJapaneseDayOff}), posts what was merged since the previous weekday morning that was not a day off,
  *   then the open pull requests, then closes the proposals left unanswered and dispatches the proposers, then posts
@@ -71,6 +77,7 @@ export async function runScheduled(
 			jobs.timeOutInvestigations(),
 		),
 		answerMail(jobs),
+		attempt("surveys: could not be patrolled", () => jobs.patrolSurveys()),
 		postDigests(event.scheduledTime, jobs),
 	]);
 }

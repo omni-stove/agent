@@ -12,7 +12,9 @@ import type {
 	PlannerQuestion,
 	RequestStatus,
 } from "../../src/types";
+import type { SurveyVisibility } from "../../src/surveys/types";
 import aspects from "./aspects.json";
+import { caseSlackRecipient } from "./slack-workspace";
 
 /** The ID of a rule of SYSTEM_PROMPT that cases are grouped by, as listed in aspects.json. */
 export type AspectId = keyof typeof aspects;
@@ -128,6 +130,24 @@ export interface CaseReminder {
 	cron?: string;
 }
 
+/**
+ * A question `alice` asked in the thread with `survey`, whose confirmation card waits for her 送る: nothing has been
+ * sent to anyone yet. Whom it asks is of the cases' Slack workspace (`slack-workspace.ts`).
+ */
+export interface CaseSurvey {
+	question: string;
+	/** The handles of the user groups and the usernames of the people it asks, e.g. `design`, `carol`. */
+	to: string[];
+	/** The usernames of the members of `to` left out. Defaults to none. */
+	exclude?: string[];
+	/** The options to choose one of; omitted (the default) for free text. */
+	options?: string[];
+	/** ISO 8601 with an offset, e.g. `2026-12-04T18:00:00+09:00`. */
+	deadline: string;
+	/** Defaults to `named`. */
+	visibility?: SurveyVisibility;
+}
+
 /** A material on the parent issue of the thread's request, which the planner reads. */
 export interface CaseMaterial {
 	title: string;
@@ -213,6 +233,8 @@ export interface CaseInput {
 	channel_notes?: string[];
 	/** The thread's reminders. Defaults to none. */
 	reminders?: CaseReminder[];
+	/** The thread's questions awaiting 送る, oldest first; only on Slack. Defaults to none. */
+	surveys?: CaseSurvey[];
 	/** The repository's improvement proposals. Defaults to none. */
 	proposals?: CaseProposal[];
 	/** The drafts of the repository's release demo videos, oldest first. Defaults to none. */
@@ -595,6 +617,7 @@ export function parseCase(id: string, raw: unknown, where = id): EvalCase {
 	const problem =
 		checkMaterials(input.materials, request) ??
 		checkReminders(input.reminders) ??
+		checkSurveys(input.surveys, input.platform) ??
 		checkProposals(input.proposals) ??
 		checkReleaseDemos(input.release_demos, input.proposals) ??
 		checkThreads(input);
@@ -721,6 +744,46 @@ function checkReminders(reminders: unknown): string | null {
 		)
 	) {
 		return "input.reminders は text・next_at（時差つきの ISO 8601）・cron（5 項目、任意）を持つ要素の配列にしてください";
+	}
+	return null;
+}
+
+/** Returns what is wrong with a case's `surveys`, or `null`; they are only on Slack. */
+function checkSurveys(surveys: unknown, platform: unknown): string | null {
+	if (surveys === undefined) {
+		return null;
+	}
+	const visibilities: readonly unknown[] = ["named", "aggregate"];
+	const names = (value: unknown, people: boolean) =>
+		Array.isArray(value) &&
+		value.every((name) => {
+			const found = typeof name === "string" ? caseSlackRecipient(name) : null;
+			return found !== null && (!people || found.kind === "user");
+		});
+	if (
+		!Array.isArray(surveys) ||
+		!surveys.every(
+			(each) =>
+				isObject(each) &&
+				isText(each.question) &&
+				names(each.to, false) &&
+				(each.to as unknown[]).length > 0 &&
+				(each.exclude === undefined || names(each.exclude, true)) &&
+				(each.options === undefined ||
+					(Array.isArray(each.options) &&
+						each.options.length >= 2 &&
+						each.options.every(isText))) &&
+				typeof each.deadline === "string" &&
+				/[+-]\d{2}:\d{2}$|Z$/.test(each.deadline) &&
+				!Number.isNaN(Date.parse(each.deadline)) &&
+				(each.visibility === undefined ||
+					visibilities.includes(each.visibility)),
+		)
+	) {
+		return "input.surveys は question・to（slack-workspace.ts のグループの handle か人の username）・exclude（人の username、任意）・options（2 つ以上、任意）・deadline（時差つきの ISO 8601）・visibility（named か aggregate、任意）を持つ要素の配列にしてください";
+	}
+	if (surveys.length > 0 && platform !== undefined && platform !== "slack") {
+		return "input.surveys は Slack のケースにだけ置けます";
 	}
 	return null;
 }

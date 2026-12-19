@@ -79,6 +79,14 @@ export const surveyCardWords = dictionary({
 				failed: "送れなかった。",
 			},
 		},
+		addition: {
+			title: "この人たちを質問に加える？",
+			people: "加える人",
+			add: "加える",
+			hint: "［加える］を押すと、質問カードの下でこの人たちにだけ知らせる。",
+			added: "加えた。",
+			closed: "この質問はもう回答を受け付けていないので、加えられない。",
+		},
 		question: {
 			title: "質問",
 			mentions: (mentions: string) => `${mentions} へ`,
@@ -97,6 +105,7 @@ export const surveyCardWords = dictionary({
 				failed: "送れなかった。回答は受け付けていない。",
 			} satisfies Partial<Record<SurveyStatus, string>>,
 		},
+		notice: (requester: string, text: string) => `${requester} ${text}`,
 		reminder: (mentions: string, question: string, time: string) =>
 			`${mentions}\nまだ回答していない質問がある: 「${question}」\n締め切りは ${time}。上の質問の［回答する］から答えて。`,
 		added: (mentions: string, question: string, time: string) =>
@@ -190,6 +199,14 @@ export const surveyCardWords = dictionary({
 				failed: "Could not be sent.",
 			},
 		},
+		addition: {
+			title: "Add these people to the question?",
+			people: "To add",
+			add: "Add",
+			hint: "Pressing Add tells only these people, under the question card.",
+			added: "Added.",
+			closed: "This question no longer takes answers, so no one can be added.",
+		},
 		question: {
 			title: "Question",
 			mentions: (mentions: string) => `To ${mentions}`,
@@ -209,6 +226,7 @@ export const surveyCardWords = dictionary({
 				failed: "Could not be sent. It takes no answers.",
 			},
 		},
+		notice: (requester: string, text: string) => `${requester} ${text}`,
 		reminder: (mentions: string, question: string, time: string) =>
 			`${mentions}\nYou have not answered yet: "${question}"\nThe deadline is ${time}. Answer with the Answer button above.`,
 		added: (mentions: string, question: string, time: string) =>

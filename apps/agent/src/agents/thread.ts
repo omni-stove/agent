@@ -363,6 +363,24 @@ export class ThreadAgent extends Agent<Env> {
 					threadId,
 					markdown,
 				),
+			surveyChat: {
+				postInThread: async (threadId, message) =>
+					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postInThread(
+						threadId,
+						message,
+					),
+				postInChannel: async (channelId, card) =>
+					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).postSurveyCard(
+						channelId,
+						card,
+					),
+				edit: async (threadId, messageId, card) =>
+					(await getAgentByName(this.env.INGRESS, INGRESS_NAME)).editInThread(
+						threadId,
+						messageId,
+						card,
+					),
+			},
 			defer: (task) => this.ctx.waitUntil(task),
 			imapConnect: workersImapConnect,
 		});

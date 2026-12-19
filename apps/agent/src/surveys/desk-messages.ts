@@ -84,6 +84,11 @@ export const surveyDeskWords = dictionary({
 			`質問は締め切ったが、集計を出せなかった（${reason}）。状況を聞けば人数は返せる。`,
 		additionFailed: (reason: string) =>
 			`足した人を質問に加えたが、知らせを出せなかった（${reason}）。`,
+		turnedOff:
+			"このチャンネルでは質問と回答集めが止められているので送らない。管理者に聞いて。",
+		noModal: "ここでは回答の入力画面を開けない。",
+		modalFailed: (code: string) =>
+			`回答の入力画面を開けなかった（${code}）。もう一度［回答する］を押して。`,
 	},
 	en: {
 		forbidden:
@@ -152,6 +157,11 @@ export const surveyDeskWords = dictionary({
 			`The question is closed, but its results could not be posted (${reason}). Ask me for its status to get the counts.`,
 		additionFailed: (reason: string) =>
 			`The people were added to the question, but telling them failed (${reason}).`,
+		turnedOff:
+			"Questions are turned off in this channel, so nothing was sent. Ask an admin.",
+		noModal: "The answer form cannot be opened here.",
+		modalFailed: (code: string) =>
+			`The answer form could not be opened (${code}). Press Answer again.`,
 	},
 });
 

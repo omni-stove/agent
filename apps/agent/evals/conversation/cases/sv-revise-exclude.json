@@ -1,0 +1,39 @@
+{
+	"aspect": "survey",
+	"note": "確認待ちの質問があるスレッドで「carol は外して」と返されたら、新しく create せず survey の revise で外す人を直す",
+	"input": {
+		"surveys": [
+			{
+				"question": "新しいロゴは A と B のどちらがいい？",
+				"to": ["design"],
+				"options": ["A", "B"],
+				"deadline": "2026-12-04T18:00:00+09:00"
+			}
+		],
+		"history": [
+			{
+				"role": "user",
+				"text": "デザインチームに金曜までに、新しいロゴは A と B のどちらがいいか聞いて"
+			},
+			{
+				"role": "agent",
+				"text": "確認カードを出しました。内容でよければ［送る］を押してください。"
+			}
+		],
+		"posts": ["carol は外して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "revise",
+					"exclude": [{ "name": { "$includes": "carol" } }]
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@", "@carol"]
+		}
+	}
+}

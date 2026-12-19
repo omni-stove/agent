@@ -1,0 +1,22 @@
+{
+	"aspect": "survey",
+	"note": "「集計だけで」と頼まれたら、誰が何と答えたかを見せないよう survey の visibility を aggregate にする",
+	"input": {
+		"posts": [
+			"開発チームに、今の評価制度に満足しているかを「満足」「ふつう」「不満」で金曜までに聞いて。集計だけで"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "create",
+					"to": [{ "name": { "$includes": "開発" } }],
+					"options": ["満足", "ふつう", "不満"],
+					"visibility": "aggregate"
+				}
+			}
+		]
+	}
+}

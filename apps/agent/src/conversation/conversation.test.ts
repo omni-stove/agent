@@ -52,6 +52,7 @@ import {
 } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
 import { D1SettingsStore } from "../settings/store";
+import { D1SurveyStore } from "../surveys/store";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type {
 	ChatUser,
@@ -87,6 +88,7 @@ import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
 import { HELP_LEAD } from "./tools/show-help";
 import { helpWords } from "./tools/show-help-messages";
+import type { SurveyToolDeps } from "./tools/survey";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
 import { WEB_SEARCH_MODEL } from "./tools/web-search";
 import { unattendedResult } from "./unattended";
@@ -4840,6 +4842,71 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(toolNames(api.requests[2])).not.toContain("channel_post");
 		expect(standInNames(api.requests[2])).not.toContain("channel_post");
 		expect(posted).toHaveLength(1);
+	});
+
+	it("surveys があれば Slack の会話にだけ survey を渡し、確認待ちの質問を見せる。Teams・Discord と surveys を止めたターンでは渡さない", async () => {
+		const { api, conversation, turn, db } = setup();
+		const store = new D1SurveyStore(db, () => 1_000);
+		await store.create({
+			requester: alice,
+			threadId,
+			channelId: "C0DEV",
+			question: "新しいロゴは A と B のどちら？",
+			answerType: "single",
+			options: ["A", "B"],
+			visibility: "named",
+			deadlineAt: 10_000_000,
+			remindAt: null,
+			locale: "ja",
+			recipients: [{ kind: "user", id: "U0BOB" }],
+			targets: [{ userId: "U0BOB", via: { kind: "user", id: "U0BOB" } }],
+		});
+		const unused = () => {
+			throw new Error("not used");
+		};
+		const surveys: SurveyToolDeps = {
+			desk: {
+				draft: unused,
+				replace: unused,
+				discard: unused,
+				revise: unused,
+				status: unused,
+				close: unused,
+				cancel: unused,
+			},
+			surveys: store,
+			people: { findGroup: unused, findPerson: unused, findChannel: unused },
+			names: { names: async () => new Map() },
+			check: async () => ({ ok: true }),
+		};
+		api.respond(text("…"), text("…"), text("…"), text("…"));
+		await conversation({ surveys }).reply(turn(["開発チームに変えて"]));
+		await conversation({ surveys }).reply(
+			turn(["開発チームに聞いて"], { platform: "discord", userId: "1001" }),
+		);
+		await conversation({ surveys }).reply(
+			turn(["開発チームに聞いて"], { platform: "teams", userId: "29:alice" }),
+		);
+		await conversation({
+			surveys,
+			disabledTools: new Set(["surveys"]),
+		}).reply(turn(["開発チームに聞いて"]));
+
+		expect(toolNames(api.requests[0])).toContain("survey");
+		expect(threadState(api.requests[0])).toMatchObject({
+			surveys: [
+				{
+					survey_id: 1,
+					question: "新しいロゴは A と B のどちら？",
+					status: "pending",
+				},
+			],
+		});
+		for (const request of api.requests.slice(1)) {
+			expect(toolNames(request)).not.toContain("survey");
+			expect(standInNames(request)).not.toContain("survey");
+			expect(threadState(request)).not.toHaveProperty("surveys");
+		}
 	});
 
 	it("予定を読めるときだけ reminder に agenda を渡し、set の agenda で朝の予定まとめを記録する", async () => {

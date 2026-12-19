@@ -1,8 +1,58 @@
 const BROADCAST = /<!(channel|here|everyone)(?:\|[^>]*)?>/g;
 const SUBTEAM = /<!subteam\^[^|>]*(?:\|@?([^>]*))?>/g;
+const GROUP_MENTION = /<!subteam\^(S[A-Z0-9]+)(?:\|@?([^>]*))?>/g;
 
 // Between `@` and the name, so that the text cannot become a mention again where Slack links bare names.
 const ZERO_WIDTH_SPACE = "​";
+
+/**
+ * Puts back the user group mentions of a Slack post into its text as the Chat SDK gives it, so that the conversation
+ * can tell which group was meant by its ID (`survey` looks a group up by it).
+ *
+ * The SDK writes a post's `<!subteam^S0123|@design>` its own way, or drops it; the mention as Slack sent it is read
+ * from the post's own event (`raw.text`). Each group mention not already in `text` replaces the first `@design` there,
+ * or is added at the end when `text` has none.
+ *
+ * @param raw The post's Slack event, as the SDK keeps it; anything without a string `text` leaves `text` as it is.
+ * @example
+ *   withSlackGroupMentions("@design に聞いて", { text: "<!subteam^S0123|@design> に聞いて" });
+ *   // "<!subteam^S0123|@design> に聞いて"
+ */
+export function withSlackGroupMentions(text: string, raw: unknown): string {
+	const source = (raw as { text?: unknown } | null | undefined)?.text;
+	if (typeof source !== "string") {
+		return text;
+	}
+	let restored = text;
+	const added: string[] = [];
+	for (const [mention, groupId, handle] of source.matchAll(GROUP_MENTION)) {
+		if (restored.includes(`subteam^${groupId}`)) {
+			continue;
+		}
+		const name = handle?.trim() ?? "";
+		const written = name === "" ? -1 : plainAt(restored, `@${name}`);
+		if (written === -1) {
+			added.push(mention);
+			continue;
+		}
+		restored = `${restored.slice(0, written)}${mention}${restored.slice(written + name.length + 1)}`;
+	}
+	return added.length === 0 ? restored : `${restored} ${added.join(" ")}`;
+}
+
+/** Where `handle` is written in `text` other than inside a mention put back already, or -1. */
+function plainAt(text: string, handle: string): number {
+	for (
+		let at = text.indexOf(handle);
+		at !== -1;
+		at = text.indexOf(handle, at + 1)
+	) {
+		if (text[at - 1] !== "|") {
+			return at;
+		}
+	}
+	return -1;
+}
 
 /**
  * Rewrites the mentions of `text` that notify a whole channel or a user group (`<!channel>`, `<!here>`,
