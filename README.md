@@ -49,7 +49,7 @@ flowchart TD
     D["Discord のスレッドで打つ"] --> E["そのスレッドで答える"]
 ```
 
-使えるコマンドは、それぞれの項目に書いてある。
+使えるコマンドは、それぞれの項目に書いてある。どれもコマンドだけで送れ、足りない内容は agent が聞く。
 
 ## 開発の依頼
 
@@ -119,6 +119,8 @@ flowchart TD
 ```
 
 ## 毎朝の改善提案
+
+`/proposals`
 
 ```mermaid
 flowchart TD
@@ -221,6 +223,8 @@ sequenceDiagram
 ```
 
 ## チャンネルの覚え書き
+
+`/note`
 
 ```mermaid
 sequenceDiagram
@@ -347,6 +351,8 @@ sequenceDiagram
 
 ## 店探し
 
+`/shop`
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -437,6 +443,8 @@ sequenceDiagram
 ```
 
 ## 日程調整
+
+`/meet`
 
 ```mermaid
 sequenceDiagram
