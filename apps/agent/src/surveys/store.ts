@@ -716,8 +716,8 @@ function checkReminder(remindAt: number | null, deadlineAt: number): void {
 }
 
 /**
- * 対象者を userId で重複なく並べ直す。複数の宛先に含まれる人は 1 回だけ、最初に見つかった宛先の行を残す。
- * 入力は対象者の配列、出力は重複を除いた配列で、入力の順を保つ。
+ * Returns `targets` with each userId once, in the input order, so that a person in several recipients is asked once.
+ * The entry kept is the first one, which names the first recipient they were found in.
  */
 function uniqueTargets(targets: NewSurveyTarget[]): NewSurveyTarget[] {
 	const seen = new Map<string, NewSurveyTarget>();
