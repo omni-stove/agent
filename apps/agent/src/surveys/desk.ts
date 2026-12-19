@@ -953,10 +953,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		}
 	}
 
-	async #updateQuestion(
-		survey: Survey,
-		read?: SurveyCardInput,
-	): Promise<void> {
+	async #updateQuestion(survey: Survey, read?: SurveyCardInput): Promise<void> {
 		if (survey.questionPost === null) {
 			return;
 		}
