@@ -2,6 +2,7 @@ import { SlackAdapter, type SlackAdapterConfig } from "@chat-adapter/slack";
 import { ConsoleLogger } from "chat";
 import { MAX_REFERENCES } from "../../images/references";
 import { silenceBroadcasts } from "./slack-mentions";
+import { withMultiSelects } from "./slack-multi-select";
 
 /** A Slack block as far as {@link withFileInputs} reads it. */
 interface ViewBlock {
@@ -50,23 +51,30 @@ type OpenOptions = Parameters<SlackAdapter["_client"]["views"]["open"]>[0];
 type UpdateOptions = Parameters<SlackAdapter["_client"]["views"]["update"]>[0];
 
 /**
- * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs. The modal opens without
- * them, and is then updated to have them. A modal updated with {@link updateModal} keeps its private metadata. The text of a message of text (a string, `markdown` or `raw`) notifies no
- * channel or user group ({@link silenceBroadcasts}).
+ * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs, and the selects of some
+ * IDs as selects of many ({@link withMultiSelects}). The modal opens without the file inputs, and is then updated to
+ * have them. A modal updated with {@link updateModal} keeps its private metadata. The text of a message of text (a
+ * string, `markdown` or `raw`) notifies no channel or user group ({@link silenceBroadcasts}).
  */
-// The SDK's modals have no file input and their conversion to blocks is not exported, so the view is changed on its
-// way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the view it opens.
+// The SDK's modals have neither a file input nor a select of many, and their conversion to blocks is not exported, so
+// the view is changed on its way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the
+// view it opens.
 export class FileInputSlackAdapter extends SlackAdapter {
 	/** The private metadata of the views being updated, by view ID. */
 	readonly #updating = new Map<string, string>();
 
 	/**
 	 * @param fields `files` are the IDs of the text inputs shown as file inputs (see {@link withFileInputs}), and `with`
-	 *   those of the inputs shown only together with them.
+	 *   those of the inputs shown only together with them. `multiple` are the IDs of the selects shown as selects of
+	 *   many; read what was chosen in them with `slackModalSelections`.
 	 */
 	constructor(
 		config: SlackAdapterConfig,
-		fields: { files: readonly string[]; with: readonly string[] },
+		fields: {
+			files: readonly string[];
+			with: readonly string[];
+			multiple?: readonly string[];
+		},
 	) {
 		super({ ...config, logger: new ConsoleLogger("info").child("slack") });
 		const client = this._client;
@@ -75,25 +83,33 @@ export class FileInputSlackAdapter extends SlackAdapter {
 			retryConfig: { value: { retries: 0 } },
 		});
 		const later = [...fields.files, ...fields.with];
+		const multiple = fields.multiple ?? [];
 		const update = client.views.update.bind(client.views);
 		Object.assign(client.views, {
 			update: (options: UpdateOptions) => {
 				const metadata = this.#updating.get(
 					"view_id" in options ? String(options.view_id) : "",
 				);
-				return update(
-					metadata === undefined
-						? options
-						: {
-								...options,
-								view: { ...options.view, private_metadata: metadata },
-							},
-				);
+				const view = {
+					...options.view,
+					blocks: withMultiSelects(options.view.blocks, multiple),
+				};
+				return update({
+					...options,
+					view:
+						metadata === undefined
+							? view
+							: { ...view, private_metadata: metadata },
+				});
 			},
 			open: async (options: OpenOptions) => {
 				const { view } = options;
-				const blocks = view.blocks.filter(
-					({ block_id }) => block_id === undefined || !later.includes(block_id),
+				const blocks = withMultiSelects(
+					view.blocks.filter(
+						({ block_id }) =>
+							block_id === undefined || !later.includes(block_id),
+					),
+					multiple,
 				);
 				const opened = (await once.apiCall("views.open", {
 					...options,
@@ -107,7 +123,10 @@ export class FileInputSlackAdapter extends SlackAdapter {
 							view_id: viewId,
 							view: {
 								...view,
-								blocks: withFileInputs(view.blocks, fields.files),
+								blocks: withMultiSelects(
+									withFileInputs(view.blocks, fields.files),
+									multiple,
+								),
 							},
 						});
 					} catch (cause) {

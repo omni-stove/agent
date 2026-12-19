@@ -332,12 +332,46 @@ export interface SurveyCardInput {
 	survey: Survey;
 	recipients: SurveyRecipient[];
 	targets: SurveyTarget[];
-	/** Display names by user ID, read with {@link SlackNameReader}. */
+	/**
+	 * Display names by user ID, read with {@link SlackNameReader}: of the people asked, those left out and the
+	 * requester. One missing is shown as their bare user ID, which notifies no one.
+	 */
 	names: ReadonlyMap<string, string>;
 	/** Who of those still asked answered; with `aggregate`, only to be counted. */
 	answeredUserIds: readonly string[];
 	/** Those asked who are not in its channel; while there are any, the confirmation card offers no 送る. */
 	notInChannel?: readonly string[];
+}
+
+/** A user group or a channel named as a recipient, as the confirmation card shows it. */
+export interface SurveyGroupLabel {
+	/** The group's name (デザインチーム) or the channel's name without `#` (design). */
+	name: string;
+	/** How many of its members are asked. */
+	members: number;
+}
+
+/** What the confirmation card shows besides {@link SurveyCardInput}. */
+export interface SurveyConfirmationInput extends SurveyCardInput {
+	/** Slack usernames (`tanaka`) by user ID, shown after the names of the people named one by one. */
+	usernames: ReadonlyMap<string, string>;
+	/** The user groups and channels among the recipients, by their IDs (S…, C…). */
+	groups: ReadonlyMap<string, SurveyGroupLabel>;
+	/** The user IDs of those the requester left out of the recipients. */
+	excluded: readonly string[];
+	/** The user IDs of those asked who are not in the channel it is posted in; while any is, it cannot be sent. */
+	outsideChannel: readonly string[];
+}
+
+/** What the question card shows besides {@link SurveyCardInput}. */
+export interface SurveyQuestionInput extends SurveyCardInput {
+	/**
+	 * Whom the card mentions: user groups and people, as `questionMentions` decides. A rewrite of the card notifies no
+	 * one, as Slack does not notify the mentions of an edited message.
+	 */
+	mentions: SurveyRecipient[];
+	/** The answers so far, which only their count is shown of. */
+	answers: readonly SurveyAnswer[];
 }
 
 /**
@@ -346,23 +380,30 @@ export interface SurveyCardInput {
  */
 export interface SurveyPoster {
 	/** Posts the confirmation card (送る / やめる) in the thread it was asked in, without mentioning anyone. */
-	postConfirmation(input: SurveyCardInput): Promise<SurveyPost>;
+	postConfirmation(input: SurveyConfirmationInput): Promise<SurveyPost>;
 	/** Rewrites the confirmation card `messageId`, e.g. to show it was sent, discarded or replaced. */
 	updateConfirmation(
-		input: SurveyCardInput & { messageId: string },
+		input: SurveyConfirmationInput & { messageId: string },
 	): Promise<void>;
 	/** Posts the question card (回答する) in its channel, mentioning `mentions` (user IDs, or user group IDs). */
-	postQuestion(
-		input: SurveyCardInput & { mentions: SurveyRecipient[] },
-	): Promise<SurveyPost>;
-	/** Rewrites the question card, e.g. after a revision or once it stopped taking answers. */
-	updateQuestion(input: SurveyCardInput): Promise<void>;
+	postQuestion(input: SurveyQuestionInput): Promise<SurveyPost>;
+	/** Rewrites the question card, e.g. after a revision, an answer, or once it stopped taking answers. */
+	updateQuestion(input: SurveyQuestionInput): Promise<void>;
 	/** Posts a reminder under the question card, mentioning `userIds`. */
 	postReminder(input: {
 		survey: Survey;
 		userIds: string[];
 	}): Promise<SurveyPost>;
-	/** Posts the results in the thread it was asked in, mentioning its requester. */
+	/** Posts under the question card to tell `userIds`, added after it was sent, that they are asked, mentioning them. */
+	postAddition(input: {
+		survey: Survey;
+		userIds: string[];
+	}): Promise<SurveyPost>;
+	/**
+	 * Posts the results in the thread it was asked in, mentioning its requester, in as many posts as they need.
+	 *
+	 * @returns The first post.
+	 */
 	postResults(
 		input: SurveyCardInput & { answers: SurveyAnswer[] },
 	): Promise<SurveyPost>;
