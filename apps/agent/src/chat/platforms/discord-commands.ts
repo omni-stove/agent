@@ -1,5 +1,5 @@
 import type { Env } from "../../types";
-import { commandRequest, commandsOn, commandWords } from "../commands";
+import { commandsOn, commandWords } from "../commands";
 
 const API = "https://discord.com/api/v10";
 
@@ -28,7 +28,7 @@ export function discordCommands() {
 				name: "text",
 				description: cut(`例: ${ja[name].example}`),
 				description_localizations: english(`e.g. ${en[name].example}`),
-				required: commandRequest(name, "", "ja") === null,
+				required: false,
 			},
 		],
 	}));

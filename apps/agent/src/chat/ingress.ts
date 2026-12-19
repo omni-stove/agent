@@ -145,7 +145,6 @@ import {
 	type ChatCommand,
 	type CommandName,
 	commandRequest,
-	commandWords,
 	parseCommand,
 } from "./commands";
 import { isLeaveCommand } from "./leave";
@@ -737,9 +736,8 @@ export class ChatIngress {
 	 * `/imagen-template` with nothing after it instead opens the modal that saves an image template ({@link submitImageTemplate}),
 	 * where a command can open one and images are not turned off.
 	 *
-	 * Only its user is told how to use a command that needs some text and got none, that it was used where the agent
-	 * cannot talk, or that its post failed. A command by someone `membership` refuses, and one the agent does not have,
-	 * are ended with nothing shown.
+	 * Only its user is told that it was used where the agent cannot talk, or that its post failed. A command by someone
+	 * `membership` refuses, and one the agent does not have, are ended with nothing shown.
 	 */
 	async command(event: ChatCommand): Promise<void> {
 		const platform = platformOfThread(event.channel.id);
@@ -819,12 +817,6 @@ export class ChatIngress {
 			return;
 		}
 		const request = commandRequest(name, event.text, locale);
-		if (request === null) {
-			await tell(
-				words.commandUsage(`/${name}`, commandWords(locale)[name].example),
-			);
-			return;
-		}
 		let posted: { thread: ChatThread; messageId: string };
 		try {
 			posted = await this.#postCommand(event, name, place, locale);

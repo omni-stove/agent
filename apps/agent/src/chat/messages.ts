@@ -21,8 +21,6 @@ export const chatWords = dictionary({
 			"会話を追うのをやめられませんでした。しばらくしてからもう一度お願いします",
 		commandPost: (user: string, command: string, text: string) =>
 			`${user} さんの依頼: \`${command}\` ${text}`.trimEnd(),
-		commandUsage: (command: string, example: string) =>
-			`\`${command}\` のあとに内容を書いてください。例: \`${command} ${example}\``,
 		commandElsewhere:
 			"ここでは使えません。agent のいるチャンネルで使ってください",
 		commandFailed:
@@ -39,8 +37,6 @@ export const chatWords = dictionary({
 			"Couldn't stop following this conversation. Please try again in a while",
 		commandPost: (user, command, text) =>
 			`Request from ${user}: \`${command}\` ${text}`.trimEnd(),
-		commandUsage: (command, example) =>
-			`Write what you want after \`${command}\`, e.g. \`${command} ${example}\``,
 		commandElsewhere:
 			"This doesn't work here. Use it in a channel the agent is in",
 		commandFailed:

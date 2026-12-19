@@ -38,12 +38,10 @@ describe("registerDiscordCommands", () => {
 		expect(JSON.parse(String(init?.body))).toEqual(discordCommands());
 	});
 
-	it("内容の要るコマンドだけ、入力を必須にする", () => {
+	it("どのコマンドも、内容を入力しなくても送れる", () => {
 		expect(
-			discordCommands()
-				.filter(({ options }) => !options[0]?.required)
-				.map(({ name }) => name),
-		).toEqual(["prs", "imagen-template", "guide"]);
+			discordCommands().filter(({ options }) => options[0]?.required),
+		).toEqual([]);
 	});
 });
 

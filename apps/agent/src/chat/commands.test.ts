@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationTurn } from "../conversation/conversation";
 import { fakeD1 } from "../d1.test-helper";
 import { imageTemplatesFor } from "../images/templates";
-import { type ChatCommand, commandWords } from "./commands";
+import { type ChatCommand, commandsOn, commandWords } from "./commands";
 import {
 	ChatIngress,
 	type ChatThread,
@@ -173,6 +173,17 @@ describe("ChatIngress.command", () => {
 		expect(t.turns[0]?.threadId).toBe(threadId);
 	});
 
+	it.each(commandsOn("discord"))(
+		"/%s だけでも、依頼として答える",
+		async (name) => {
+			const t = setup();
+			await t.ingress.command(onDiscord(`/${name}`, " "));
+			expect(t.turns.map(({ posts }) => posts)).toEqual([
+				[commandWords("ja")[name].askAlone],
+			]);
+		},
+	);
+
 	it("英語で頼まれたら英語の依頼にする", async () => {
 		const t = setup();
 		await t.ingress.command(onSlack("/plan", "Rebuild the settings screen"));
@@ -182,12 +193,6 @@ describe("ChatIngress.command", () => {
 	});
 
 	it.each([
-		[
-			"内容が無い",
-			onSlack("/plan", " "),
-			{},
-			chatWords("ja").commandUsage("/plan", commandWords("ja").plan.example),
-		],
 		["DM", onSlack("/prs", "", "D0DM"), {}, chatWords("ja").commandElsewhere],
 		[
 			"投稿できない",
