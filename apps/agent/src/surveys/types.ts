@@ -215,7 +215,7 @@ export interface SurveyStatusReport {
 	 */
 	answers: SurveyAnswer[];
 	/** Who of those still asked answered, in the order they are asked. */
-	answeredUserIds: string[];
+	answeredUserIds?: string[];
 }
 
 /**

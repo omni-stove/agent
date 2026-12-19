@@ -817,11 +817,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		let failure: string | null = posting ? null : words.resultsUnknown;
 		if (posting) {
 			try {
-				await this.#poster.postResults({
-					...card,
-					answers:
-						closing.visibility === "aggregate" ? anonymous(answers) : answers,
-				});
+				await this.#poster.postResults({ ...card, answers });
 			} catch (error) {
 				console.error(
 					`could not post the results of the survey ${closing.id}`,

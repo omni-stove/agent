@@ -1,6 +1,7 @@
 import { dictionary } from "../../i18n/locale";
 import type { RelayRefusal } from "../../relays/channels";
-import type { SurveyStatus } from "../../surveys/types";
+import { surveyDeskWords } from "../../surveys/desk-messages";
+import type { SurveyRefusal, SurveyStatus } from "../../surveys/types";
 
 /** The fields of `survey`'s input whose text is checked. */
 export type SurveyField = "question" | "option" | "name";
@@ -118,6 +119,7 @@ export const surveyWords = dictionary({
 		conflict: (status: SurveyStatus) =>
 			`この質問は今「${JA_STATUSES[status]}」のため、その操作はできません`,
 		failed: (reason: string) => `Slack に出せませんでした（${reason}）`,
+		refused: (reason: SurveyRefusal) => surveyDeskWords("ja").refusal(reason),
 		notChangeableAfterSent: (fields: readonly string[]) =>
 			`送った後の質問では ${fields.join("・")} を変えられません。取り消して作り直してください`,
 		nothingToRevise: "変えるところを指定してください",
@@ -188,6 +190,7 @@ export const surveyWords = dictionary({
 		conflict: (status: SurveyStatus) =>
 			`This question is now ${EN_STATUSES[status]}, so that cannot be done.`,
 		failed: (reason: string) => `It could not be posted to Slack (${reason}).`,
+		refused: (reason: SurveyRefusal) => surveyDeskWords("en").refusal(reason),
 		notChangeableAfterSent: (fields: readonly string[]) =>
 			`${fields.join(", ")} cannot be changed once the question is sent. Withdraw it and make it again.`,
 		nothingToRevise: "Give what to change.",

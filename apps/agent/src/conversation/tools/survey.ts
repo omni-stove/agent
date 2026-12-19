@@ -954,6 +954,8 @@ function done(outcome: SurveyOperationOutcome, words: Words): Survey {
 			});
 		case "failed":
 			throw new ToolError(words.failed(outcome.reason), { final: true });
+		case "refused":
+			throw new ToolError(words.refused(outcome.reason), { final: true });
 	}
 }
 
