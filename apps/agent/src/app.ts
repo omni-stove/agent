@@ -73,8 +73,8 @@ import { adminRosterFor, anyAdmin, rootAdminCheckFor } from "./users/admins";
 import { membershipFor } from "./users/membership";
 
 /**
- * Each chat platform's webhooks post here, under its name (Slack's Events API and Interactivity both post to
- * `/webhooks/slack`, one Request URL for both).
+ * Each chat platform's webhooks post here, under its name (Slack's Events API, Interactivity and slash commands all
+ * post to `/webhooks/slack`, one Request URL for all).
  */
 export const CHAT_WEBHOOK_PATH = "/webhooks/:platform";
 
@@ -236,7 +236,7 @@ export function mailReplySettledListener(
  *
  * - `GET /`: the ingress Agent's {@link AgentStatus}; 200 when ready, 503 when a secret is missing or the
  *   Agent does not answer.
- * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API and Interactivity; Teams: the Bot
+ * - `POST /webhooks/:platform`: a chat platform's webhooks (Slack: Events API, Interactivity and slash commands; Teams: the Bot
  *   Framework's activities; Discord: interactions, and the Gateway's events forwarded by `DiscordGateway`), passed
  *   to the ingress Agent once the platform's module verified them (`ChatPlatform.verifyWebhook`); 404 for a
  *   platform the agent does not talk on, 500 for one whose secrets are not all set. Slack's must also be sent from

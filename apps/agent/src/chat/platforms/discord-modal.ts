@@ -217,6 +217,20 @@ export class ModalDiscordAdapter extends DiscordAdapter {
 		return postDiscordText(this.#botToken, threadId, text, files);
 	}
 
+	/**
+	 * Starts the thread `threadId`, as `ChatPlatform.postThreadId` gives it, from the post it names.
+	 * A thread already started is left as it is.
+	 *
+	 * @throws If Discord refuses.
+	 */
+	async startThread(threadId: string): Promise<void> {
+		const { channelId, threadId: postId } = this.decodeThreadId(threadId);
+		if (postId === undefined) {
+			throw new Error(`${threadId} names no post to start a thread from`);
+		}
+		await this.createDiscordThread(channelId, postId);
+	}
+
 	override async handleWebhook(
 		request: Request,
 		options?: WebhookOptions,
