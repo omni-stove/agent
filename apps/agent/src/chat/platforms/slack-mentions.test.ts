@@ -1,10 +1,7 @@
 import { SlackAdapter } from "@chat-adapter/slack";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FileInputSlackAdapter } from "./slack-file-input";
-import {
-	silenceBroadcasts,
-	withSlackGroupMentions,
-} from "./slack-mentions";
+import { silenceBroadcasts, withSlackGroupMentions } from "./slack-mentions";
 
 afterEach(() => {
 	vi.restoreAllMocks();

@@ -73,10 +73,7 @@ export async function surveysTurnedOff(
 		platformOfThread(survey.threadId)?.parseThreadId(survey.threadId)?.channel
 			.channelId ?? null;
 	const channels = [
-		...new Set([
-			...(asked === null ? [] : [asked]),
-			survey.channelId,
-		]),
+		...new Set([...(asked === null ? [] : [asked]), survey.channelId]),
 	];
 	const deployment = await settings.disabledTools();
 	for (const channelId of channels) {

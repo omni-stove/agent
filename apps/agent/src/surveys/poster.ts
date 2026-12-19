@@ -142,7 +142,10 @@ export class ChatSurveyPoster implements SurveyPoster {
 		return { messageId, threadId };
 	}
 
-	async postNotice(input: { survey: Survey; text: string }): Promise<SurveyPost> {
+	async postNotice(input: {
+		survey: Survey;
+		text: string;
+	}): Promise<SurveyPost> {
 		const { survey } = input;
 		const messageId = await this.#chat.postInThread(survey.threadId, {
 			markdown: surveyCardWords(survey.locale).notice(
@@ -223,9 +226,7 @@ function mentionsOnEdit(
 	return [
 		...groups,
 		...active
-			.filter(
-				(target) => target.via === null || !grouped.has(target.via.id),
-			)
+			.filter((target) => target.via === null || !grouped.has(target.via.id))
 			.map((target): SurveyRecipient => ({ kind: "user", id: target.userId })),
 	];
 }

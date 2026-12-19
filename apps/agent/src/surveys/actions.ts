@@ -199,10 +199,13 @@ async function openAnswer(
 		const code =
 			(error as { data?: { error?: string } } | null)?.data?.error ??
 			(error instanceof Error ? error.message : "unknown");
-		console.error(`could not open the answer modal of the survey ${survey.id}`, {
-			code,
-			error,
-		});
+		console.error(
+			`could not open the answer modal of the survey ${survey.id}`,
+			{
+				code,
+				error,
+			},
+		);
 		await tell(words.modalFailed(code));
 	}
 }

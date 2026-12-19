@@ -102,7 +102,8 @@ export const settingsWords = dictionary({
 			images: "images",
 			meetings: "meeting scheduling and calendar",
 			reminders: "reminders, morning agendas and posts to other channels",
-			surveys: "questions to people and collecting answers (new questions and reminders)",
+			surveys:
+				"questions to people and collecting answers (new questions and reminders)",
 			tasks: "to-dos (Google Tasks)",
 			mail: "email reply drafts and mail watches (Gmail)",
 			proposals: "weekday-morning improvement proposals",

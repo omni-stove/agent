@@ -1255,7 +1255,9 @@ export class Conversation {
 		}
 		if (surveyDeps !== undefined) {
 			const now = surveyDeps.now ?? deps.now;
-			offer(surveyTool({ ...surveyDeps, ...(now === undefined ? {} : { now }) }));
+			offer(
+				surveyTool({ ...surveyDeps, ...(now === undefined ? {} : { now }) }),
+			);
 		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));

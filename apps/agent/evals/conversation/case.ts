@@ -6,13 +6,13 @@ import {
 	MAIL_PROVIDERS,
 	type MailProvider,
 } from "../../src/mail-replies/types";
+import type { SurveyVisibility } from "../../src/surveys/types";
 import type {
 	DecisionOption,
 	IssueKind,
 	PlannerQuestion,
 	RequestStatus,
 } from "../../src/types";
-import type { SurveyVisibility } from "../../src/surveys/types";
 import aspects from "./aspects.json";
 import { caseSlackRecipient } from "./slack-workspace";
 
