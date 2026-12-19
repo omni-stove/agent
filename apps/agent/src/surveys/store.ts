@@ -715,7 +715,10 @@ function checkReminder(remindAt: number | null, deadlineAt: number): void {
 	}
 }
 
-// A person in several recipients is asked once, from the first recipient they were found in.
+/**
+ * 対象者を userId で重複なく並べ直す。複数の宛先に含まれる人は 1 回だけ、最初に見つかった宛先の行を残す。
+ * 入力は対象者の配列、出力は重複を除いた配列で、入力の順を保つ。
+ */
 function uniqueTargets(targets: NewSurveyTarget[]): NewSurveyTarget[] {
 	const seen = new Map<string, NewSurveyTarget>();
 	for (const target of targets) {
