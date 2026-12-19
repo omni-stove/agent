@@ -376,6 +376,15 @@ export class D1SurveyStore implements SurveyStore {
 
 	async claim(input: { id: number; leaseMs: number }): Promise<Survey | null> {
 		const now = this.#now();
+		// Skip minting a token when the lease is plainly held; the UPDATE below still decides atomically.
+		const free = await this.#db
+			.prepare(
+				`SELECT 1 AS free FROM surveys
+				WHERE id = ? AND status IN (${HELD_STATUSES_SQL}) AND (lease_token IS NULL OR lease_until <= ?)`,
+			)
+			.bind(input.id, now)
+			.first();
+		if (free === null) return null;
 		const row = await this.#db
 			.prepare(
 				`UPDATE surveys SET lease_token = ?, lease_until = ?
