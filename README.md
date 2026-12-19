@@ -53,7 +53,7 @@ flowchart TD
 
 ## 開発の依頼
 
-`/plan` でも頼める。
+`/plan`
 
 ```mermaid
 flowchart TD
@@ -101,7 +101,7 @@ flowchart TD
 
 ## 開発状況の確認
 
-`/prs` でも見られる。
+`/prs`
 
 ```mermaid
 flowchart TD
@@ -164,7 +164,7 @@ flowchart TD
 
 ## repo への質問
 
-`/ask` でも聞ける。
+`/ask`
 
 ```mermaid
 sequenceDiagram
@@ -181,7 +181,7 @@ sequenceDiagram
 
 ## agent の使い方への質問
 
-`/guide` でも聞ける。
+`/guide`
 
 ```mermaid
 flowchart TD
@@ -467,7 +467,7 @@ sequenceDiagram
 
 ## 予定の管理
 
-`/cal` でも見たり変えたりできる。
+`/cal`
 
 ### 予定の確認
 
@@ -540,7 +540,7 @@ sequenceDiagram
 
 ### ToDo
 
-`/todo` でも見たり足したりできる。
+`/todo`
 
 ```mermaid
 sequenceDiagram
@@ -559,7 +559,7 @@ sequenceDiagram
 
 ## リマインダー
 
-`/reminder` でも設定したり一覧を見たりできる。
+`/reminder`
 
 ```mermaid
 sequenceDiagram
@@ -633,7 +633,7 @@ sequenceDiagram
 
 ## メールの返信の下書き
 
-`/mail` でも、メールを探したり返信を下書きしたりできる。
+`/mail`
 
 ### メールボックスの連携
 
@@ -764,7 +764,7 @@ sequenceDiagram
 
 ## 投稿の検索
 
-Discord では `/find` でも探せる。
+`/find`（Discord のみ）
 
 ```mermaid
 sequenceDiagram
@@ -811,7 +811,7 @@ sequenceDiagram
 
 ## 画像の生成
 
-`/imagen` でも頼める。テンプレートは `/imagen-template` でも扱え、Slack ではこれだけを打つと登録のフォームが開く。
+`/imagen`・`/imagen-template`
 
 ```mermaid
 sequenceDiagram
