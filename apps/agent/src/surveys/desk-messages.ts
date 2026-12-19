@@ -16,7 +16,8 @@ import type {
  */
 export const surveyDeskWords = dictionary({
 	ja: {
-		forbidden: "この質問を操作できるのは、頼んだ人（送った後は agent の管理者も）だけ。",
+		forbidden:
+			"この質問を操作できるのは、頼んだ人（送った後は agent の管理者も）だけ。",
 		notFound: "この質問は見つからない。",
 		status: (status: SurveyStatus): string => {
 			switch (status) {

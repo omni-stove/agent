@@ -207,13 +207,13 @@ describe("催促の時刻", () => {
 
 	it("祝日と年末年始に当たると、その前の営業日に寄せる", () => {
 		// Monday, January 11, 2027 is 成人の日.
-		expect(
-			surveyReminderAt(jst(2027, 1, 8, 10), jst(2027, 1, 12, 15)),
-		).toBe(jst(2027, 1, 8, 17, 55));
+		expect(surveyReminderAt(jst(2027, 1, 8, 10), jst(2027, 1, 12, 15))).toBe(
+			jst(2027, 1, 8, 17, 55),
+		);
 		// January 3 and the days back to December 29 are the year-end break.
-		expect(
-			surveyReminderAt(jst(2026, 12, 28, 10), jst(2027, 1, 4, 12)),
-		).toBe(jst(2026, 12, 28, 17, 55));
+		expect(surveyReminderAt(jst(2026, 12, 28, 10), jst(2027, 1, 4, 12))).toBe(
+			jst(2026, 12, 28, 17, 55),
+		);
 	});
 
 	it("締め切りまで短ければ送信と締め切りの中間、夜と朝は前の営業時間に寄せる", () => {
@@ -225,9 +225,9 @@ describe("催促の時刻", () => {
 			jst(2026, 12, 16, 17, 55),
 		);
 		// Halfway is 2:00 the next morning.
-		expect(
-			surveyReminderAt(jst(2026, 12, 16, 17), jst(2026, 12, 17, 11)),
-		).toBe(jst(2026, 12, 16, 17, 55));
+		expect(surveyReminderAt(jst(2026, 12, 16, 17), jst(2026, 12, 17, 11))).toBe(
+			jst(2026, 12, 16, 17, 55),
+		);
 	});
 
 	it("寄せた時刻が送信より前なら催促しない", () => {
@@ -291,9 +291,9 @@ describe("確認待ち", () => {
 		const by: ChatUser = { platform: "slack", userId: "U1" };
 		expect(await desk.send({ id, by })).toEqual({ kind: "forbidden" });
 		expect(await desk.discard({ id, by })).toEqual({ kind: "forbidden" });
-		expect(
-			await desk.replace({ id, by, survey: newSurvey() }),
-		).toEqual({ kind: "forbidden" });
+		expect(await desk.replace({ id, by, survey: newSurvey() })).toEqual({
+			kind: "forbidden",
+		});
 		expect(await desk.send({ id, by: ADMIN })).toEqual({ kind: "forbidden" });
 		expect(poster.of("postQuestion")).toHaveLength(0);
 		expect((await store.find(id))?.status).toBe("pending");
@@ -429,9 +429,7 @@ describe("途中で止まった質問", () => {
 			holdMs: SURVEY_LEASE_MS,
 		});
 		const lease = sending?.lease?.token ?? "";
-		expect(await store.markPosting({ id, lease, post: "question" })).toBe(
-			true,
-		);
+		expect(await store.markPosting({ id, lease, post: "question" })).toBe(true);
 
 		clock += SURVEY_LEASE_MS + MINUTE;
 		const report = await patrol();

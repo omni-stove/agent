@@ -704,9 +704,9 @@ it("集計だけの質問の回答は、締め切った後にだけ消せる", a
 		});
 		await store.forgetAnswers(id);
 	}
-	expect(sqlite.prepare("SELECT survey_id FROM survey_answers").all()).toEqual(
-		[{ survey_id: named.id }],
-	);
+	expect(sqlite.prepare("SELECT survey_id FROM survey_answers").all()).toEqual([
+		{ survey_id: named.id },
+	]);
 });
 
 it("通知した日時は、初めて通知したときのものを残す", async () => {

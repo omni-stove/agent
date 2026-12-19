@@ -493,8 +493,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			survey,
 			recipients,
 			targets,
-			answers:
-				survey.visibility === "aggregate" ? anonymous(answers) : answers,
+			answers: survey.visibility === "aggregate" ? anonymous(answers) : answers,
 			answeredUserIds: answeredOf(targets, answers),
 		};
 	}
@@ -745,8 +744,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			return { kind: "failed", reason: text };
 		}
 		if (resumed && this.#now() >= sending.deadlineAt) {
-			const failed =
-				(await this.#advanceHeld(sending, "failed")) ?? sending;
+			const failed = (await this.#advanceHeld(sending, "failed")) ?? sending;
 			await this.#updateConfirmation(failed);
 			await this.#notice(failed, words.questionLate(sending.channelId));
 			return { kind: "refused", reason: "past_deadline", survey: failed };
@@ -786,8 +784,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		let scheduled = open;
 		if (remindAt !== open.remindAt) {
 			const revision = { remindAt };
-			scheduled =
-				(await this.#store.revise({ id: open.id, revision })) ?? open;
+			scheduled = (await this.#store.revise({ id: open.id, revision })) ?? open;
 		}
 		await this.#updateConfirmation(scheduled);
 		return { kind: "done", survey: scheduled };
@@ -898,10 +895,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			recipients.map((recipient) => this.#audience.members(recipient)),
 		);
 		return new Map(
-			recipients.map((recipient, index) => [
-				keyOf(recipient),
-				readings[index],
-			]),
+			recipients.map((recipient, index) => [keyOf(recipient), readings[index]]),
 		);
 	}
 
