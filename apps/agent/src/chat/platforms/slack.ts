@@ -1,4 +1,5 @@
 import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../../images/fields";
+import { SURVEY_CHOICES_FIELD } from "../../surveys/fields";
 import type { ThreadFile } from "../../types";
 import { SlackFileDownloader } from "../files";
 import { verifySlackSignature } from "../slack-signature";
@@ -58,7 +59,11 @@ export const slackPlatform: ChatPlatform = {
 				botToken: env.SLACK_BOT_TOKEN ?? "",
 				signingSecret: env.SLACK_SIGNING_SECRET ?? "",
 			},
-			{ files: [UPLOAD_FIELD], with: [UPLOAD_ROLE_FIELD] },
+			{
+				files: [UPLOAD_FIELD],
+				with: [UPLOAD_ROLE_FIELD],
+				multiple: [SURVEY_CHOICES_FIELD],
+			},
 		);
 	},
 
