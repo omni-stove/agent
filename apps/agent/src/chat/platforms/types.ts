@@ -55,6 +55,11 @@ export interface CommandSupport {
 		text: string | null,
 		env: Readonly<Partial<Env>>,
 	): Promise<void>;
+	/**
+	 * Returns the part of `raw` that {@link answer} reads, for a modal the command opened to carry in its private metadata.
+	 * Left out where a command cannot open a modal.
+	 */
+	receipt?(raw: unknown): object;
 }
 
 /**

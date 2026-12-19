@@ -29,6 +29,10 @@ export const imageTemplateWords = dictionary({
 		unknownOperation: (given: string, operations: readonly string[]) =>
 			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
 		nameMissing: "テンプレートの名前がありません",
+		descriptionMissing: "画風などの説明を入力してください",
+		turnedOff: "このチャンネルでは画像の機能が止められています",
+		formFailed: (code: string) =>
+			`登録のフォームを開けませんでした（${code}）。もう一度お願いします`,
 		nameTooLong: (max: number) =>
 			`テンプレートの名前は ${max} 文字以内にしてください`,
 		descriptionTooLong: (max: number) =>
@@ -63,6 +67,10 @@ export const imageTemplateWords = dictionary({
 		unknownOperation: (given, operations) =>
 			`Give operation as one of ${operations.join(", ")}: ${given}`,
 		nameMissing: "The template has no name",
+		descriptionMissing: "Enter the art style or other details",
+		turnedOff: "Images are turned off in this channel",
+		formFailed: (code) =>
+			`Could not open the form to save a template (${code}). Please try again`,
 		nameTooLong: (max) => `Keep the template's name within ${max} characters`,
 		descriptionTooLong: (max) =>
 			`Keep the template's description within ${max} characters`,

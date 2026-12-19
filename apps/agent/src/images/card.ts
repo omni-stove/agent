@@ -10,11 +10,13 @@ import {
 	SelectOption,
 	TextInput,
 } from "chat";
-import type { Locale } from "../i18n/locale";
+import { MAX_TEMPLATE_NAME_LENGTH } from "../conversation/tools/image-template";
+import { DEFAULT_LOCALE, type Locale, parseLocale } from "../i18n/locale";
 import type { Platform } from "../types";
 import { orderLabel } from "./draw";
 import {
 	IMAGE_ACTION_PREFIX,
+	NEW_TEMPLATE_ACTION,
 	OPEN_ACTION,
 	UPLOAD_FIELD,
 	UPLOAD_ROLE_FIELD,
@@ -28,7 +30,12 @@ import {
 } from "./references";
 import type { FormImage, ImageDraft, ImageRequestRecord } from "./store";
 import type { ImageTemplate } from "./templates";
-import { IMAGE_ASPECTS, type ImageAspect } from "./uses";
+import {
+	IMAGE_ASPECTS,
+	IMAGE_USE_NAMES,
+	type ImageAspect,
+	isImageUse,
+} from "./uses";
 
 /** The callback ID of the modal in which the requester fills in an image request. */
 export const IMAGE_DETAILS_MODAL = "image_purpose";
@@ -36,8 +43,23 @@ export const IMAGE_DETAILS_MODAL = "image_purpose";
 /** The callback ID of {@link previewModal}, in which the requester approves the prompt. */
 export const IMAGE_PREVIEW_MODAL = "image_preview";
 
-/** The ID of the modal's select of image templates; read its value with {@link parseTemplateField}. */
+/** The callback ID of {@link templateModal}, in which the requester saves an image template. */
+export const IMAGE_TEMPLATE_MODAL = "image_template";
+
+/**
+ * The ID of the modal's select of image templates, or what it starts with ({@link templateFieldId}); read its value with
+ * {@link parseTemplateField}.
+ */
 export const TEMPLATE_FIELD = "template";
+
+/** The ID of the input of the name in {@link templateModal}. */
+export const TEMPLATE_NAME_FIELD = "template_name";
+
+/** The ID of the input of the description in {@link templateModal}. */
+export const TEMPLATE_DESCRIPTION_FIELD = "template_description";
+
+const TEMPLATE_USE_FIELD = "template_use";
+const TEMPLATE_ASPECT_FIELD = "template_aspect";
 
 /** The ID of the modal's input of what to draw. */
 export const DESCRIPTION_FIELD = "description";
@@ -159,12 +181,13 @@ export function referenceFields(
 /**
  * Builds the modal in which the requester fills in `request`: the image template, what to draw and the shape,
  * each starting as what the thread said, and the shape otherwise as the template's own. Without `templates` there is no
- * select of them. Its private metadata carries the
+ * select of them. On Slack a button opens {@link templateModal} to save one. Its private metadata carries the
  * thread and the request, for the submit handler to find them.
  *
  * @param locale The thread's language, which the modal's own words are in.
  * @param references The images listed, each starting in its role, and whether files can be added (`upload`).
- * @param offered The workspace's templates, and the name of the channel's default.
+ * @param offered The workspace's templates, and the name of the channel's default. `added` is the one just saved from
+ *   this modal, which is picked whatever was picked before.
  * @feature generate_image
  */
 export function detailsModal(
@@ -178,21 +201,41 @@ export function detailsModal(
 	offered: {
 		templates: readonly ImageTemplate[];
 		defaultTemplate: string | null;
+		added?: string;
 	} = { templates: [], defaultTemplate: null },
 ): ModalElement {
 	const words = imageWords(locale);
 	const { platform } = request.requestedBy;
 	const templated = offered.templates.length > 0;
+	const privateMetadata = JSON.stringify({ threadId, requestId: request.id });
 	return Modal({
 		callbackId: IMAGE_DETAILS_MODAL,
 		title: words.modal.title(
 			request.use === null ? null : words.uses[request.use],
 		),
 		submitLabel: words.modal.submit,
-		privateMetadata: JSON.stringify({ threadId, requestId: request.id }),
+		privateMetadata,
 		children: [
 			...(templated
-				? [templateSelect(request.template, offered, platform, locale)]
+				? [
+						templateSelect(
+							offered.added ?? request.template,
+							offered,
+							platform,
+							locale,
+						),
+					]
+				: []),
+			// A Discord modal has no buttons, and none can be opened from it.
+			...(platform === "slack"
+				? [
+						TextInput({
+							id: NEW_TEMPLATE_ACTION,
+							label: words.modal.newTemplate,
+							// A press in a modal does not tell its thread.
+							initialValue: privateMetadata,
+						}),
+					]
 				: []),
 			TextInput({
 				id: DESCRIPTION_FIELD,
@@ -273,6 +316,7 @@ function templateSelect(
 	offered: {
 		templates: readonly ImageTemplate[];
 		defaultTemplate: string | null;
+		added?: string;
 	},
 	platform: Platform,
 	locale: Locale,
@@ -290,7 +334,11 @@ function templateSelect(
 			: MAX_TEMPLATE_OPTIONS.slack) - 1,
 	);
 	return Select({
-		id: TEMPLATE_FIELD,
+		// Slack keeps what was picked in a select whose ID stays, over its initial option.
+		id:
+			offered.added === undefined
+				? TEMPLATE_FIELD
+				: `${TEMPLATE_FIELD}:${offered.added}`,
 		label: words.template(ordered.length - listed.length),
 		initialOption:
 			first[0] === undefined
@@ -316,6 +364,128 @@ function templateSelect(
 			),
 		],
 	});
+}
+
+/** Returns the ID of the select of templates in a submitted {@link detailsModal}; `undefined` when it had none. */
+export function templateFieldId(
+	values: Readonly<Record<string, string>>,
+): string | undefined {
+	return Object.keys(values).find(
+		(id) => id === TEMPLATE_FIELD || id.startsWith(`${TEMPLATE_FIELD}:`),
+	);
+}
+
+/**
+ * Where {@link templateModal} was opened: from the {@link detailsModal} shown as `viewId`, which is to offer the template
+ * once it is saved, or by a slash command in `channelId` (the Chat SDK's ID), whose user is told in `locale` by way of
+ * `receipt` (`CommandSupport.receipt`).
+ */
+export type TemplateModalOrigin =
+	| { threadId: string; requestId: number; viewId: string }
+	| { channelId: string; locale: Locale; receipt: object };
+
+/**
+ * Builds the modal that saves an image template for the whole workspace: its name, its description, and the use and
+ * shape, which may be left open. On Slack the button 「テンプレートを登録」 of {@link detailsModal} opens it on top of that
+ * modal, and `/imagen-template` with nothing after it opens it on its own. Read what was submitted with
+ * {@link parseTemplateForm}, and its private metadata with {@link parseTemplateModalMetadata}.
+ *
+ * @param locale The language the modal's own words are in.
+ * @feature image_template
+ */
+export function templateModal(
+	origin: TemplateModalOrigin,
+	locale: Locale,
+): ModalElement {
+	const { newTemplate: words, uses, aspects } = imageWords(locale);
+	const open = SelectOption({ label: words.open, value: UNUSED });
+	return Modal({
+		callbackId: IMAGE_TEMPLATE_MODAL,
+		title: words.title,
+		submitLabel: words.submit,
+		closeLabel: "viewId" in origin ? words.back : words.close,
+		privateMetadata: JSON.stringify(origin),
+		children: [
+			TextInput({
+				id: TEMPLATE_NAME_FIELD,
+				label: words.name,
+				placeholder: words.namePlaceholder,
+				maxLength: MAX_TEMPLATE_NAME_LENGTH,
+			}),
+			TextInput({
+				id: TEMPLATE_DESCRIPTION_FIELD,
+				label: words.description,
+				placeholder: words.descriptionPlaceholder,
+				multiline: true,
+				maxLength: DESCRIPTION_MAX_LENGTH,
+			}),
+			Select({
+				id: TEMPLATE_USE_FIELD,
+				label: words.use,
+				initialOption: UNUSED,
+				options: [
+					open,
+					...IMAGE_USE_NAMES.map((use) =>
+						SelectOption({ label: uses[use], value: use }),
+					),
+				],
+			}),
+			Select({
+				id: TEMPLATE_ASPECT_FIELD,
+				label: words.aspect,
+				initialOption: UNUSED,
+				options: [
+					open,
+					...IMAGE_ASPECTS.map((aspect) =>
+						SelectOption({ label: aspects[aspect], value: aspect }),
+					),
+				],
+			}),
+		],
+	});
+}
+
+/** Reads the template of a submitted {@link templateModal}, its name and description as they were typed. */
+export function parseTemplateForm(
+	values: Readonly<Record<string, string>>,
+): ImageTemplate & { description: string } {
+	const use = values[TEMPLATE_USE_FIELD] ?? "";
+	return {
+		name: values[TEMPLATE_NAME_FIELD] ?? "",
+		description: values[TEMPLATE_DESCRIPTION_FIELD] ?? "",
+		use: isImageUse(use) ? use : null,
+		aspect:
+			IMAGE_ASPECTS.find((each) => each === values[TEMPLATE_ASPECT_FIELD]) ??
+			null,
+	};
+}
+
+/**
+ * Reads the private metadata of {@link templateModal}.
+ *
+ * @returns `null` if it does not parse.
+ */
+export function parseTemplateModalMetadata(
+	metadata: string | undefined,
+): TemplateModalOrigin | null {
+	const parsed = metadata === undefined ? null : parseJson(metadata);
+	if (parsed === null) {
+		return null;
+	}
+	const { channelId, receipt, viewId } = parsed;
+	if (typeof channelId === "string") {
+		return typeof receipt === "object" && receipt !== null
+			? {
+					channelId,
+					locale: parseLocale(parsed.locale) ?? DEFAULT_LOCALE,
+					receipt,
+				}
+			: null;
+	}
+	const form = parseDetailsModalMetadata(metadata);
+	return form === null || typeof viewId !== "string"
+		? null
+		: { ...form, viewId };
 }
 
 /** Reads the value of {@link TEMPLATE_FIELD} in a submitted {@link detailsModal}: a template's name, or `null`. */

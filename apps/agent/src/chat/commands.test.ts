@@ -1,5 +1,8 @@
+import type { ModalElement } from "chat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationTurn } from "../conversation/conversation";
+import { fakeD1 } from "../d1.test-helper";
+import { imageTemplatesFor } from "../images/templates";
 import { type ChatCommand, commandWords } from "./commands";
 import {
 	ChatIngress,
@@ -23,7 +26,12 @@ afterEach(() => {
 
 /** An ingress that records, in order, what is posted, answered, started, subscribed and reacted. */
 function setup(
-	options: { allowed?: boolean; postFails?: boolean; postId?: string } = {},
+	options: {
+		allowed?: boolean;
+		postFails?: boolean;
+		postId?: string;
+		imagesOff?: boolean;
+	} = {},
 ) {
 	const turns: ConversationTurn[] = [];
 	const log: string[] = [];
@@ -68,7 +76,12 @@ function setup(
 			},
 		},
 	});
+	const templates = imageTemplatesFor(
+		{ DB: fakeD1().db },
+		{ platform: "slack", channelId: "C0DEV" },
+	);
 	const ingress = new ChatIngress({
+		imageTemplates: async () => (options.imagesOff === true ? null : templates),
 		threads: async () => handle,
 		poster: () => ({
 			openDM: async () => "",
@@ -88,7 +101,7 @@ function setup(
 		membership: async () => options.allowed ?? true,
 		openThread,
 	});
-	return { ingress, turns, log, answers };
+	return { ingress, turns, log, answers, templates };
 }
 
 const onDiscord = (
@@ -205,4 +218,78 @@ describe("ChatIngress.command", () => {
 		expect(t.turns).toEqual([]);
 		expect(t.answers).toMatchObject([{ method: "DELETE" }]);
 	});
+
+	it("Slack の /imagen-template だけなら登録のモーダルを開き、登録したら本人にだけ知らせる", async () => {
+		const t = setup();
+		const opened: ModalElement[] = [];
+		await t.ingress.command({
+			...onSlack("/imagen-template", ""),
+			openModal: async (modal) => opened.push(modal),
+		});
+		expect(t.log).toEqual([]);
+		expect(opened).toMatchObject([{ callbackId: "image_template" }]);
+
+		const submit = () =>
+			t.ingress.submitImageTemplate({
+				privateMetadata: opened[0]?.privateMetadata,
+				values: {
+					template_name: "バナー",
+					template_description: "フラット",
+					template_use: "general",
+					template_aspect: "landscape",
+				},
+				user: { userId: "U0ALICE" },
+			});
+		expect(await submit()).toBeUndefined();
+		expect(await t.templates.list()).toEqual([
+			{
+				name: "バナー",
+				description: "フラット",
+				use: "general",
+				aspect: "landscape",
+			},
+		]);
+		expect(t.answers).toMatchObject([
+			{
+				url: RESPONSE_URL,
+				body: {
+					response_type: "ephemeral",
+					text: expect.stringContaining("「バナー」を保存しました"),
+				},
+			},
+		]);
+		expect(await submit()).toMatchObject({ action: "errors" });
+	});
+
+	it("/imagen-template のモーダルを開けなければ、本人にだけ伝える", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup();
+		await t.ingress.command({
+			...onSlack("/imagen-template", ""),
+			openModal: async () => {
+				throw Object.assign(new Error("x"), {
+					data: { error: "expired_trigger_id" },
+				});
+			},
+		});
+		expect(t.answers).toMatchObject([
+			{ body: { text: expect.stringContaining("expired_trigger_id") } },
+		]);
+		expect(t.turns).toEqual([]);
+	});
+
+	it.each([
+		["文を付けた", onSlack("/imagen-template", "一覧を見せて"), {}],
+		["画像を止めた", onSlack("/imagen-template", ""), { imagesOff: true }],
+		["Discord の", onDiscord("/imagen-template", ""), {}],
+	])(
+		"%s /imagen-template は、モーダルを開かず会話で答える",
+		async (_, event, options) => {
+			const t = setup(options);
+			const openModal = vi.fn(async () => undefined);
+			await t.ingress.command({ ...event, openModal });
+			expect(openModal).not.toHaveBeenCalled();
+			expect(t.turns[0]?.posts[0]).toContain("画像のテンプレート");
+		},
+	);
 });

@@ -11,6 +11,18 @@ interface ViewBlock {
 	element?: object;
 }
 
+/** The Slack block of a row of buttons, as {@link withButtons} builds it. */
+interface ActionsBlock {
+	type: "actions";
+	block_id: string;
+	elements: {
+		type: "button";
+		action_id: string;
+		text: { type: "plain_text"; text: string };
+		value: string;
+	}[];
+}
+
 /**
  * Replaces each text input of `blocks` whose ID is in `fieldIds` with a file input of the same ID, label and
  * optionality for images, its placeholder becoming the hint. Other blocks are returned as they are.
@@ -39,6 +51,37 @@ export function withFileInputs<Block extends ViewBlock>(
 }
 
 /**
+ * Replaces each text input of `blocks` whose ID is in `actionIds` with a button of that action ID, its label and its
+ * initial value becoming the button's. Other blocks are returned as they are.
+ */
+export function withButtons<Block extends ViewBlock>(
+	blocks: readonly Block[],
+	actionIds: readonly string[],
+): (Block | ActionsBlock)[] {
+	return blocks.map((block) => {
+		if (block.block_id === undefined || !actionIds.includes(block.block_id)) {
+			return block;
+		}
+		const { label, element } = block as {
+			label?: { text: string };
+			element?: { initial_value?: string };
+		};
+		return {
+			type: "actions",
+			block_id: block.block_id,
+			elements: [
+				{
+					type: "button",
+					action_id: block.block_id,
+					text: { type: "plain_text", text: label?.text ?? "" },
+					value: element?.initial_value ?? "",
+				},
+			],
+		};
+	});
+}
+
+/**
  * Thrown by {@link FileInputSlackAdapter.openModal} when the modal opened, but without its file inputs; `cause` is why.
  */
 export class FileInputError extends Error {
@@ -51,22 +94,26 @@ type OpenOptions = Parameters<SlackAdapter["_client"]["views"]["open"]>[0];
 type UpdateOptions = Parameters<SlackAdapter["_client"]["views"]["update"]>[0];
 
 /**
- * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs, and the selects of some
- * IDs as selects of many ({@link withMultiSelects}). The modal opens without the file inputs, and is then updated to
- * have them. A modal updated with {@link updateModal} keeps its private metadata. The text of a message of text (a
- * string, `markdown` or `raw`) notifies no channel or user group ({@link silenceBroadcasts}).
+ * The Chat SDK's Slack adapter, whose modals show the text inputs of some IDs as file inputs or buttons, and the selects
+ * of some IDs as selects of many ({@link withMultiSelects}). The modal opens without the file inputs, and is then updated
+ * to have them. {@link pushModal} opens a modal on top of another. A modal updated with {@link updateModal} keeps its
+ * private metadata. The text of a message of text (a string, `markdown` or `raw`) notifies no channel or user group
+ * ({@link silenceBroadcasts}).
  */
-// The SDK's modals have neither a file input nor a select of many, and their conversion to blocks is not exported, so
+// The SDK's modals have no file input, button or select of many, and their conversion to blocks is not exported, so
 // the view is changed on its way out. A refused view can use up the trigger ID, so what Slack may refuse is not in the
 // view it opens.
 export class FileInputSlackAdapter extends SlackAdapter {
 	/** The private metadata of the views being updated, by view ID. */
 	readonly #updating = new Map<string, string>();
+	/** The trigger IDs whose modal goes on top of the one they were pressed in. */
+	readonly #pushing = new Set<string>();
 
 	/**
 	 * @param fields `files` are the IDs of the text inputs shown as file inputs (see {@link withFileInputs}), and `with`
 	 *   those of the inputs shown only together with them. `multiple` are the IDs of the selects shown as selects of
-	 *   many; read what was chosen in them with `slackModalSelections`.
+	 *   many; read what was chosen in them with `slackModalSelections`. `buttons` are those of the text inputs shown as
+	 *   buttons (see {@link withButtons}).
 	 */
 	constructor(
 		config: SlackAdapterConfig,
@@ -74,6 +121,7 @@ export class FileInputSlackAdapter extends SlackAdapter {
 			files: readonly string[];
 			with: readonly string[];
 			multiple?: readonly string[];
+			buttons?: readonly string[];
 		},
 	) {
 		super({ ...config, logger: new ConsoleLogger("info").child("slack") });
@@ -85,36 +133,37 @@ export class FileInputSlackAdapter extends SlackAdapter {
 		const later = [...fields.files, ...fields.with];
 		const multiple = fields.multiple ?? [];
 		const update = client.views.update.bind(client.views);
+		const shown = (blocks: OpenOptions["view"]["blocks"]) =>
+			withButtons(
+				withMultiSelects(withFileInputs(blocks, fields.files), multiple),
+				fields.buttons ?? [],
+			) as typeof blocks;
 		Object.assign(client.views, {
 			update: (options: UpdateOptions) => {
 				const metadata = this.#updating.get(
 					"view_id" in options ? String(options.view_id) : "",
 				);
-				const view = {
-					...options.view,
-					blocks: withMultiSelects(options.view.blocks, multiple),
-				};
 				return update({
 					...options,
-					view:
-						metadata === undefined
-							? view
-							: { ...view, private_metadata: metadata },
+					view: {
+						...options.view,
+						blocks: shown(options.view.blocks),
+						...(metadata === undefined ? {} : { private_metadata: metadata }),
+					},
 				});
 			},
 			open: async (options: OpenOptions) => {
 				const { view } = options;
-				const blocks = withMultiSelects(
-					view.blocks.filter(
-						({ block_id }) =>
-							block_id === undefined || !later.includes(block_id),
-					),
-					multiple,
+				const blocks = view.blocks.filter(
+					({ block_id }) => block_id === undefined || !later.includes(block_id),
 				);
-				const opened = (await once.apiCall("views.open", {
-					...options,
-					view: { ...view, blocks },
-				})) as Awaited<ReturnType<typeof client.views.open>>;
+				const pushed =
+					"trigger_id" in options &&
+					this.#pushing.has(String(options.trigger_id));
+				const opened = (await once.apiCall(
+					pushed ? "views.push" : "views.open",
+					{ ...options, view: { ...view, blocks: shown(blocks) } },
+				)) as Awaited<ReturnType<typeof client.views.open>>;
 				const viewId = opened.view?.id;
 				if (blocks.length < view.blocks.length && viewId !== undefined) {
 					try {
@@ -123,10 +172,7 @@ export class FileInputSlackAdapter extends SlackAdapter {
 							view_id: viewId,
 							view: {
 								...view,
-								blocks: withMultiSelects(
-									withFileInputs(view.blocks, fields.files),
-									multiple,
-								),
+								blocks: shown(view.blocks),
 							},
 						});
 					} catch (cause) {
@@ -138,6 +184,22 @@ export class FileInputSlackAdapter extends SlackAdapter {
 				return opened;
 			},
 		});
+	}
+
+	/**
+	 * Opens `modal` on top of the one in which the button of `triggerId` was pressed, as {@link openModal} opens one on
+	 * its own. Submitting or closing it shows the one below again.
+	 */
+	async pushModal(
+		triggerId: string,
+		modal: Parameters<SlackAdapter["openModal"]>[1],
+	): ReturnType<SlackAdapter["openModal"]> {
+		this.#pushing.add(triggerId);
+		try {
+			return await this.openModal(triggerId, modal);
+		} finally {
+			this.#pushing.delete(triggerId);
+		}
 	}
 
 	// The SDK leaves the private metadata out of an update, and the submit would then not tell its thread.

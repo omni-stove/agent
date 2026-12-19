@@ -129,7 +129,7 @@ export function imageTemplateTool(deps: {
 		async run(input, context) {
 			switch (input.operation) {
 				case "save":
-					return save(templates, input, context);
+					return saveTemplate(templates, input, context);
 				case "update":
 					return update(templates, input, context);
 				case "list":
@@ -169,11 +169,17 @@ export async function requireTemplate(
 	return template;
 }
 
-async function save(
-	templates: ImageTemplateStore,
-	input: ImageTemplateInput,
-	{ locale, user }: ToolContext,
-): Promise<ImageTemplateOutput> {
+/**
+ * Adds the template `input` gives to `templates`, for the tool's `save` and for the form that saves one.
+ *
+ * @throws {ToolError} When the name is missing, too long or taken, the description is too long, or `input` gives nothing
+ *   to keep.
+ */
+export async function saveTemplate(
+	templates: Pick<ImageTemplateStore, "create">,
+	input: Omit<ImageTemplateInput, "operation">,
+	{ locale, user }: Pick<ToolContext, "locale" | "user">,
+): Promise<ImageTemplateOutput & { templates: [ImageTemplate] }> {
 	const words = imageTemplateWords(locale);
 	const name = requireName(input.name, locale);
 	const contents = readContents(input, locale);
@@ -318,7 +324,7 @@ function requireName(value: unknown, locale: Locale): string {
 
 /** Reads what `input` gives for a template; `null` when it gives nothing. */
 function readContents(
-	input: ImageTemplateInput,
+	input: Omit<ImageTemplateInput, "operation">,
 	locale: Locale,
 ): Omit<ImageTemplate, "name"> | null {
 	const words = imageTemplateWords(locale);
