@@ -115,8 +115,7 @@ export function rankByName<T>(
 	}));
 	const exact = normalized.filter(
 		({ entry, names }) =>
-			ids.has(entry.id) ||
-			names.some((name) => name !== "" && texts.has(name)),
+			ids.has(entry.id) || names.some((name) => name !== "" && texts.has(name)),
 	);
 	if (exact.length > 0) {
 		return {
