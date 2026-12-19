@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detailsModal, imageRequestCard, previewModal } from "../images/card";
+import { fakeD1 } from "../d1.test-helper";
+import {
+	detailsModal,
+	imageRequestCard,
+	previewModal,
+	templateModal,
+} from "../images/card";
 import {
 	detailsRefusal,
 	type FormImage,
@@ -7,6 +13,7 @@ import {
 	type ImageRequestOutcome,
 	type ImageRequestRecord,
 } from "../images/store";
+import { imageTemplatesFor } from "../images/templates";
 import type {
 	ChatUser,
 	IssueThreadLink,
@@ -111,14 +118,26 @@ function setup(
 		},
 	};
 	const background: Promise<unknown>[] = [];
+	const templates = imageTemplatesFor(
+		{ DB: fakeD1().db },
+		{ platform: "slack", channelId: "C0DEV" },
+	);
 	const ingress = new ChatIngress({
 		threads: async () => thread,
 		poster: () => poster,
+		imageTemplates: async () => templates,
 		...(options.background === true
 			? { background: (task) => background.push(task) }
 			: {}),
 	});
-	return { ingress, log, background, thread, current: () => current };
+	return {
+		ingress,
+		log,
+		background,
+		thread,
+		templates,
+		current: () => current,
+	};
 }
 
 /** A press of an image card's button by `userId` on `platform`, recording what is told and the modal opened. */
@@ -452,7 +471,7 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 
 	it("モーダルの形は、頼まれた形か、無ければおまかせを選んだ状態で開く", () => {
 		const initial = (request: ImageRequestRecord) =>
-			detailsModal(request, slackThread, "ja").children[1];
+			detailsModal(request, slackThread, "ja").children[2];
 		expect(initial(awaiting(alice))).toMatchObject({
 			id: "aspect",
 			initialOption: "auto",
@@ -537,5 +556,103 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 			errors: { template: "内容を決められるのは画像を頼んだ人だけです" },
 		});
 		expect(t.background).toEqual([]);
+	});
+});
+
+describe("フォームからのテンプレートの登録", () => {
+	const template = {
+		name: "バナー",
+		use: null,
+		description: "フラット",
+		aspect: null,
+	};
+	const below = { threadId: slackThread, requestId: 1, viewId: "V1" };
+	const values = {
+		template_name: "バナー",
+		template_description: "フラット",
+		template_use: "unused",
+		template_aspect: "unused",
+	};
+
+	it("ボタンを押すと、押されたフォームに重ねて登録のモーダルを開く", async () => {
+		const t = setup(awaiting(alice));
+		const pushModal = vi.fn(async () => {});
+		const pressed = {
+			actionId: "image:new_template",
+			value: JSON.stringify({ threadId: slackThread, requestId: 1 }),
+			triggerId: "T1",
+			user: { userId: "U1" },
+			adapter: { pushModal },
+			raw: { view: { id: "V1" } },
+		};
+		await t.ingress.modalAction({ ...pressed, actionId: "other" });
+		expect(pushModal).not.toHaveBeenCalled();
+		await t.ingress.modalAction(pressed);
+		expect(pushModal.mock.calls).toEqual([["T1", templateModal(below, "ja")]]);
+	});
+
+	it("登録すると、元のフォームを、そのテンプレートを選んだ状態に替え、そのまま描ける", async () => {
+		const t = setup(awaiting(alice), { background: true });
+		Object.assign(t.thread, {
+			imageRequest: () => ({
+				request: t.current(),
+				images: [],
+				acceptsReferences: false,
+				templates: [template],
+				defaultTemplate: null,
+			}),
+		});
+		const updateModal = vi.fn(async (_viewId: string, _modal: object) => {});
+		expect(
+			await t.ingress.submitImageTemplate({
+				privateMetadata: JSON.stringify(below),
+				values,
+				user: { userId: "U1" },
+				adapter: { updateModal },
+			}),
+		).toBeUndefined();
+		await Promise.all(t.background);
+		expect(await t.templates.list()).toEqual([template]);
+		expect(updateModal.mock.calls).toMatchObject([
+			[
+				"V1",
+				{
+					callbackId: "image_purpose",
+					children: [
+						{ id: "template:バナー", initialOption: "template:バナー" },
+						{ id: "image:new_template" },
+						{ id: "description" },
+						{ id: "aspect" },
+					],
+				},
+			],
+		]);
+
+		await t.ingress.submitImageDetails({
+			privateMetadata: JSON.stringify({ threadId: slackThread, requestId: 1 }),
+			values: { "template:バナー": "template:バナー", description: "猫" },
+			user: { userId: "U1" },
+		});
+		await Promise.all(t.background);
+		expect(t.current()).toMatchObject({ template: "バナー", status: "drawn" });
+	});
+
+	it("保存できない名前や空白だけの説明は、その欄に理由を出す", async () => {
+		const t = setup(awaiting(alice));
+		await t.templates.create({ ...template, name: "バナー" }, alice);
+		const submit = (changed: object) =>
+			t.ingress.submitImageTemplate({
+				privateMetadata: JSON.stringify(below),
+				values: { ...values, ...changed },
+				user: { userId: "U1" },
+			});
+		expect(await submit({})).toEqual({
+			action: "errors",
+			errors: { template_name: expect.stringContaining("もうあります") },
+		});
+		expect(await submit({ template_description: " " })).toEqual({
+			action: "errors",
+			errors: { template_description: "画風などの説明を入力してください" },
+		});
 	});
 });

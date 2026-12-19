@@ -74,7 +74,7 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 		expect(text).toContain(
 			"e.g. A silver-haired knight in a blue cloak, with a calm expression",
 		);
-		const [description, aspect] = modal.children;
+		const [, description, aspect] = modal.children;
 		expect(description).toMatchObject({ label: "What to draw" });
 		expect(aspect).toMatchObject({
 			label: "Shape",
@@ -123,7 +123,8 @@ describe("テンプレートのあるモーダル", () => {
 		).children;
 
 	it("複数のテンプレートから選べ、依頼のテンプレートを選んだ状態で開き", () => {
-		const [select, description, aspect] = modalOf("slack", 2, "T1");
+		const [select, button, description, aspect] = modalOf("slack", 2, "T1");
+		expect(button).toMatchObject({ label: "テンプレートを登録" });
 		expect(select).toEqual({
 			type: "select",
 			id: "template",

@@ -49,20 +49,11 @@ flowchart TD
     D["Discord のスレッドで打つ"] --> E["そのスレッドで答える"]
 ```
 
-| コマンド    | すること                           |
-| ----------- | ---------------------------------- |
-| `/plan`     | 開発を依頼する                     |
-| `/ask`      | repo のコードに質問する            |
-| `/prs`      | 開発状況を見る                     |
-| `/cal`      | 予定を見る・変更する               |
-| `/reminder` | リマインダーを設定する・一覧を見る |
-| `/todo`     | ToDo を見る・足す                  |
-| `/mail`     | メールを探す・返信を下書きする     |
-| `/image`    | 画像を描く                         |
-| `/find`     | Discord で過去の投稿を検索する     |
-| `/guide`    | agent にできることを見る           |
+使えるコマンドは、それぞれの項目に書いてある。
 
 ## 開発の依頼
+
+`/plan`
 
 ```mermaid
 flowchart TD
@@ -109,6 +100,8 @@ flowchart TD
 ```
 
 ## 開発状況の確認
+
+`/prs`
 
 ```mermaid
 flowchart TD
@@ -171,6 +164,8 @@ flowchart TD
 
 ## repo への質問
 
+`/ask`
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -185,6 +180,8 @@ sequenceDiagram
 ```
 
 ## agent の使い方への質問
+
+`/guide`
 
 ```mermaid
 flowchart TD
@@ -470,6 +467,8 @@ sequenceDiagram
 
 ## 予定の管理
 
+`/cal`
+
 ### 予定の確認
 
 ```mermaid
@@ -541,6 +540,8 @@ sequenceDiagram
 
 ### ToDo
 
+`/todo`
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -557,6 +558,8 @@ sequenceDiagram
 ```
 
 ## リマインダー
+
+`/reminder`
 
 ```mermaid
 sequenceDiagram
@@ -629,6 +632,8 @@ sequenceDiagram
 ```
 
 ## メールの返信の下書き
+
+`/mail`
 
 ### メールボックスの連携
 
@@ -759,6 +764,8 @@ sequenceDiagram
 
 ## 投稿の検索
 
+`/find`（Discord のみ）
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -804,6 +811,8 @@ sequenceDiagram
 
 ## 画像の生成
 
+`/imagen`・`/imagen-template`
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -816,6 +825,9 @@ sequenceDiagram
     U->>A: @agent 銀髪の騎士のキャラクター画像をちょうだい
     opt 描くのに要ることが足りない
         A-->>U: 「画像の詳細を入力」ボタン
+        opt 使いたいテンプレートがまだ無い（Slack のみ）
+            U->>A: 「テンプレートを登録」から残す
+        end
         U->>A: テンプレートを選び、何を描くかを入力する
         A-->>U: 入力欄に、テンプレートの空欄を埋めたプロンプトを出す（Slack のみ）
         U->>A: 直して「描く」

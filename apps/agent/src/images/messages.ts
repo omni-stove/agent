@@ -39,6 +39,24 @@ interface ImageWords {
 		upload: string;
 		uploadHint: string;
 		uploadRole: string;
+		/** The button that opens {@link ImageWords.newTemplate}. */
+		newTemplate: string;
+	};
+	/** The modal that saves an image template. */
+	newTemplate: {
+		title: string;
+		name: string;
+		namePlaceholder: string;
+		description: string;
+		descriptionPlaceholder: string;
+		use: string;
+		aspect: string;
+		/** Leaves the use or the shape to each image. */
+		open: string;
+		submit: string;
+		/** Goes back to the form the modal was opened from. */
+		back: string;
+		close: string;
 	};
 	/** The modal that shows the prompt before it is drawn. */
 	preview: {
@@ -156,6 +174,21 @@ export const imageWords = dictionary<ImageWords>({
 			uploadHint:
 				"PNG・JPEG・WebP。追加した画像は、このスレッドの他の人も後から参照できます",
 			uploadRole: "追加した画像の使い方",
+			newTemplate: "テンプレートを登録",
+		},
+		newTemplate: {
+			title: "画像テンプレートの登録",
+			name: "名前",
+			namePlaceholder: "例: バナー",
+			description: "画風などの説明",
+			descriptionPlaceholder:
+				"例: フラットなイラスト。[背景色] の背景の中央に [主役]。[ ] の空欄は、描くたびに内容に合わせて埋めます",
+			use: "用途",
+			aspect: "形",
+			open: "決めない",
+			submit: "登録",
+			back: "戻る",
+			close: "やめる",
 		},
 		preview: {
 			title: "プロンプトの確認",
@@ -260,6 +293,21 @@ export const imageWords = dictionary<ImageWords>({
 			uploadHint:
 				"PNG, JPEG or WebP. Others in this thread can refer to the images you add later",
 			uploadRole: "How to use the added images",
+			newTemplate: "Save a new template",
+		},
+		newTemplate: {
+			title: "New image template",
+			name: "Name",
+			namePlaceholder: "e.g. Banner",
+			description: "Art style and other details",
+			descriptionPlaceholder:
+				"e.g. Flat illustration, [main subject] centered on a [color] background. [Blanks] are filled to fit each image",
+			use: "Use",
+			aspect: "Shape",
+			open: "Leave open",
+			submit: "Save",
+			back: "Back",
+			close: "Cancel",
 		},
 		preview: {
 			title: "Check the prompt",

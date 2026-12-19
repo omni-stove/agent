@@ -13,8 +13,8 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import type { Env, ThreadFile } from "../types";
-import { detailsModal, parseReferenceFields } from "./card";
-import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "./fields";
+import { detailsModal, parseReferenceFields, templateModal } from "./card";
+import { NEW_TEMPLATE_ACTION, UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "./fields";
 import { ImageRequestStore } from "./store";
 import { ThreadImageStore } from "./thread-images";
 
@@ -67,7 +67,7 @@ it("貼られた画像は、拾われた役割か「使わない」を選んだ�
 		images: form.images,
 		upload: form.acceptsReferences,
 	});
-	expect(children.slice(2)).toMatchObject([
+	expect(children.slice(3)).toMatchObject([
 		{
 			id: "reference:1",
 			label: "参照画像: a.png",
@@ -215,7 +215,11 @@ async function slackAdapter(
 				},
 			},
 		},
-		{ files: [UPLOAD_FIELD], with: [UPLOAD_ROLE_FIELD] },
+		{
+			files: [UPLOAD_FIELD],
+			with: [UPLOAD_ROLE_FIELD],
+			buttons: [NEW_TEMPLATE_ACTION],
+		},
 	);
 	const form = await setup(3).session.imageRequest(1);
 	if (form === null) {
@@ -250,6 +254,43 @@ it("Slack のモーダルは、ファイル欄なしで開いてから、欄を�
 		{ block_id: UPLOAD_ROLE_FIELD },
 	]);
 	expect(t.sent[1].view).toMatchObject({ callback_id: "image_purpose" });
+});
+
+it("登録のボタンは、開くときも差し替えるときも、スレッドを示す値を持つボタンになる", async () => {
+	const t = await slackAdapter(() => opened);
+	await t.open();
+	const button = {
+		type: "actions",
+		block_id: NEW_TEMPLATE_ACTION,
+		elements: [
+			{
+				type: "button",
+				action_id: NEW_TEMPLATE_ACTION,
+				text: { type: "plain_text", text: "テンプレートを登録" },
+				value: JSON.stringify({ threadId: THREAD_ID, requestId: 1 }),
+			},
+		],
+	};
+	for (const { view } of t.sent) {
+		expect(view.blocks).toContainEqual(button);
+	}
+});
+
+it("登録のモーダルは、開いているフォームに重ねる", async () => {
+	const t = await slackAdapter(() => opened);
+	const below = { threadId: THREAD_ID, requestId: 1, viewId: "V1" };
+	await t.adapter.pushModal("T2", templateModal(below, "ja"));
+	expect(t.sent).toMatchObject([
+		{
+			url: expect.stringContaining("views.push"),
+			view: {
+				callback_id: "image_template",
+				private_metadata: JSON.stringify({ m: JSON.stringify(below) }),
+			},
+		},
+	]);
+	await t.open();
+	expect(t.sent[1]?.url).toContain("views.open");
 });
 
 it("開いた後に差し替えたモーダルにも、スレッドを示す情報を残す", async () => {

@@ -30,7 +30,11 @@ import type { DecisionActionPayload } from "../decisions/card";
 import type { DecisionOutcome } from "../decisions/desk";
 import { gitHubClientFor } from "../github/client";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
-import { IMAGE_DETAILS_MODAL, IMAGE_PREVIEW_MODAL } from "../images/card";
+import {
+	IMAGE_DETAILS_MODAL,
+	IMAGE_PREVIEW_MODAL,
+	IMAGE_TEMPLATE_MODAL,
+} from "../images/card";
 import type {
 	ImageDetails,
 	ImageDraft,
@@ -38,6 +42,7 @@ import type {
 	ImageRequestOutcome,
 	ImageRequestRecord,
 } from "../images/store";
+import { imageTemplatesFor } from "../images/templates";
 import { outsideConfidentialChannel } from "../mail-replies/channels";
 import { mailReplyStoreFor } from "../mail-replies/store";
 import type { MeetingActionPayload } from "../meetings/card";
@@ -66,6 +71,7 @@ import type { AnswerOutcome } from "../questions/desk";
 import { relayStoreFor } from "../relays/store";
 import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
+import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
 import { type AgentStatus, agentStatus } from "../status";
 import { type ApiTurnJob, executeApiTurn } from "../turn-api/route";
 import { apiTurnsFor } from "../turn-api/store";
@@ -155,9 +161,10 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onReaction((event) => ingress.reaction(event));
 	chat.onSlashCommand((event) => ingress.command(event));
 	chat.onAction(async (event) => {
-		// The SDK has no thread for a press outside of one (e.g. a message in a DM-less surface); there is nowhere to answer.
+		// The SDK has no thread for a press in a modal, nor for one in a surface without threads.
 		const { thread } = event;
 		if (thread === null) {
+			await ingress.modalAction(event);
 			return;
 		}
 		await ingress.action({ ...event, thread });
@@ -167,6 +174,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 	);
 	chat.onModalSubmit(IMAGE_PREVIEW_MODAL, (event) =>
 		ingress.submitImagePreview(event),
+	);
+	chat.onModalSubmit(IMAGE_TEMPLATE_MODAL, (event) =>
+		ingress.submitImageTemplate(event),
 	);
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),
@@ -589,6 +599,17 @@ export class IngressAgent extends Agent<Env> {
 			channelLocale: async (channel) =>
 				channelLocale(channel, await channelBindingsFor(this.env).load()),
 			previewLogins: this.#previewLoginModals(),
+			imageTemplates: async (channel) => {
+				const settings = settingsStoreFor(this.env);
+				const off = disabledGroupsFor(
+					...(await Promise.all([
+						settings.disabledTools(),
+						settings.channelDisabledTools(channel),
+					])),
+					channel.platform,
+				);
+				return off.has("images") ? null : imageTemplatesFor(this.env, channel);
+			},
 			proposals: (locale) => ({
 				store: proposalStoreFor(this.env),
 				github: gitHubClientFor(this.env, () => locale),

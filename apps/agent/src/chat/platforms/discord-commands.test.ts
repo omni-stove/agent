@@ -43,7 +43,7 @@ describe("registerDiscordCommands", () => {
 			discordCommands()
 				.filter(({ options }) => !options[0]?.required)
 				.map(({ name }) => name),
-		).toEqual(["prs", "guide"]);
+		).toEqual(["prs", "imagen-template", "guide"]);
 	});
 });
 
