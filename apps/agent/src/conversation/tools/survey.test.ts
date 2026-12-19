@@ -140,9 +140,7 @@ function build() {
 	);
 	const moved = async (id: number): Promise<SurveyOperationOutcome> => {
 		const survey = await store.find(id);
-		return survey === null
-			? { kind: "not_found" }
-			: { kind: "done", survey };
+		return survey === null ? { kind: "not_found" } : { kind: "done", survey };
 	};
 	const revise = vi.fn(
 		async (input: { id: number; by: ChatUser; revision: SurveyRevision }) =>

@@ -167,7 +167,8 @@ export const surveyWords = dictionary({
 			"The agent may not read Slack user groups, so a group cannot be asked. Ask the agent's admin to add the usergroups:read scope to the Slack app.",
 		scopeMissing: (scope: string) =>
 			`The agent may not read Slack (${scope}), so the recipients cannot be looked up. Ask the agent's admin to add this scope to the Slack app.`,
-		slackRateLimited: "Slack limited the rate of lookups. Try again in a while.",
+		slackRateLimited:
+			"Slack limited the rate of lookups. Try again in a while.",
 		slackNotConfigured:
 			"Slack is not set up, so the recipients cannot be looked up.",
 		slackFailed:

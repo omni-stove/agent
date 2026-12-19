@@ -198,11 +198,7 @@ const ANSWER_TYPES: readonly SurveyAnswerType[] = [
 	"free_text",
 ];
 const VISIBILITIES: readonly SurveyVisibility[] = ["named", "aggregate"];
-const NAME_KINDS: readonly SurveyNameKind[] = [
-	"group",
-	"person",
-	"channel",
-];
+const NAME_KINDS: readonly SurveyNameKind[] = ["group", "person", "channel"];
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -421,12 +417,7 @@ async function create(
 	context: ToolContext,
 	words: Words,
 ): Promise<SurveyOutput> {
-	const question = requireText(
-		input.question,
-		"question",
-		MAX_QUESTION,
-		words,
-	);
+	const question = requireText(input.question, "question", MAX_QUESTION, words);
 	const answerType = readAnswerType(input.answer_type, input.options, words);
 	const options = readOptions(answerType, input.options, words);
 	const visibility = readVisibility(input.visibility, words) ?? "named";
@@ -835,9 +826,7 @@ async function pick(
 	if (listed.length === 0) {
 		throw new ToolError(words.noSurvey, { final: true });
 	}
-	const candidates = listed.filter((survey) =>
-		active.includes(survey.status),
-	);
+	const candidates = listed.filter((survey) => active.includes(survey.status));
 	if (candidates.length === 1) {
 		return candidates[0];
 	}
@@ -1351,9 +1340,7 @@ async function resolveChannel(
 						field: "channel",
 						name,
 						reason: "not_found",
-						candidates: lookup.near.map((each) =>
-							candidateOf("channel", each),
-						),
+						candidates: lookup.near.map((each) => candidateOf("channel", each)),
 						more: false,
 						list_cut: lookup.truncated,
 					},
@@ -1468,10 +1455,7 @@ function readAnswerType(
 	return found;
 }
 
-function readVisibility(
-	value: unknown,
-	words: Words,
-): SurveyVisibility | null {
+function readVisibility(value: unknown, words: Words): SurveyVisibility | null {
 	if (value === undefined || value === null) {
 		return null;
 	}
