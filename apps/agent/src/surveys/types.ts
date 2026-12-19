@@ -165,13 +165,21 @@ export interface NewSurvey {
 	locale: Locale;
 	recipients: SurveyRecipient[];
 	targets: NewSurveyTarget[];
+	/**
+	 * Members of the recipients the requester took off before it was sent. They are kept as taken off, so that the
+	 * people asked can be read again from the recipients when it is sent, and a group they are in is not mentioned.
+	 */
+	excluded?: string[];
 }
 
 /** What can be changed of a question after it was sent; a field left out is kept as it is. */
 export interface SurveyRevision {
 	question?: string;
+	/** Changing it to free text drops the options; changing it from free text needs `options`. */
+	answerType?: SurveyAnswerType;
 	/** Only for a question answered with options; answers keep the texts they chose. */
 	options?: string[];
+	visibility?: SurveyVisibility;
 	deadlineAt?: number;
 	/** Setting it again lets the reminder be sent again. */
 	remindAt?: number | null;
@@ -201,9 +209,39 @@ export interface SurveyStatusReport {
 	survey: Survey;
 	recipients: SurveyRecipient[];
 	targets: SurveyTarget[];
-	/** The answers of those still asked; with `aggregate`, only for counting, never to be shown by person. */
+	/**
+	 * The answers of those still asked; with `aggregate`, only for counting, never to be shown by person: their `userId`
+	 * is blank and they are in the order of what was answered.
+	 */
 	answers: SurveyAnswer[];
+	/** Who of those still asked answered, in the order they are asked. */
+	answeredUserIds?: string[];
 }
+
+/**
+ * Why an operation on a question was refused, for the one who asked for it to be told.
+ *
+ * - `past_deadline`: its deadline passed, or the new one is not in the future.
+ * - `channel_not_public`: the channel it is posted in is not a public channel (any more).
+ * - `unreadable`: whom it asks, or the channel's members, could not be read from Slack.
+ * - `too_many_targets`: it would ask more than {@link MAX_SURVEY_TARGETS} people.
+ * - `no_targets`: it would ask no one.
+ * - `audience_changed`: whom its recipients reach changed since its confirmation card; a new card replaced it.
+ * - `not_in_channel`: someone asked is not in its channel; a new card naming them replaced it, or no one was added.
+ * - `answered`: what is asked or how it is answered cannot change once someone answered; close it and ask anew.
+ */
+export type SurveyRefusal =
+	| "past_deadline"
+	| "channel_not_public"
+	| "unreadable"
+	| "too_many_targets"
+	| "no_targets"
+	| "audience_changed"
+	| "not_in_channel"
+	| "answered";
+
+/** How many people one question asks at most. */
+export const MAX_SURVEY_TARGETS = 100;
 
 /**
  * What came of an operation on a question.
@@ -214,12 +252,15 @@ export interface SurveyStatusReport {
  * - `conflict`: it is no longer at a status the operation applies to (e.g. sent or discarded by another click); `survey`
  *   is how it now is.
  * - `failed`: posting to Slack failed; `reason` can be shown.
+ * - `refused`: it was not done, for `reason`; `survey` is the question that now stands, which is a new one when a new
+ *   confirmation card replaced it.
  */
 export type SurveyOperationOutcome =
 	| { kind: "done"; survey: Survey }
 	| { kind: "forbidden" | "not_found" }
 	| { kind: "conflict"; survey: Survey }
-	| { kind: "failed"; reason: string };
+	| { kind: "failed"; reason: string }
+	| { kind: "refused"; reason: SurveyRefusal; survey?: Survey };
 
 /**
  * The operations on questions, which the conversation tool, the card's buttons, the answer modal and the sweep go
@@ -247,11 +288,23 @@ export interface SurveyDesk {
 		by: ChatUser;
 		answer: SurveyAnswerInput;
 	}): Promise<SurveyAnswerOutcome>;
-	/** Changes the open question `id` and its card. Only its requester and the agent's admins may. */
+	/**
+	 * Changes the open question `id` and its card. Only its requester and the agent's admins may. People to add are not
+	 * added here: a confirmation card for them is posted in its thread, whose 送る calls {@link SurveyDesk.add}.
+	 */
 	revise(input: {
 		id: number;
 		by: ChatUser;
 		revision: SurveyRevision;
+	}): Promise<SurveyOperationOutcome>;
+	/**
+	 * Adds `userIds` to the open question `id` once the confirmation card for them is pressed, and mentions only those
+	 * not told of it before. Only its requester and the agent's admins may.
+	 */
+	add(input: {
+		id: number;
+		by: ChatUser;
+		userIds: string[];
 	}): Promise<SurveyOperationOutcome>;
 	/**
 	 * Returns where the question `id` stands for `by`. Answers by person are left out with `aggregate`.
@@ -284,6 +337,10 @@ export interface SurveyCardInput {
 	 * requester. One missing is shown as their bare user ID, which notifies no one.
 	 */
 	names: ReadonlyMap<string, string>;
+	/** Who of those still asked answered; with `aggregate`, only to be counted. */
+	answeredUserIds?: readonly string[];
+	/** Those asked who are not in its channel; while there are any, the confirmation card offers no 送る. */
+	notInChannel?: readonly string[];
 }
 
 /** A user group or a channel named as a recipient, as the confirmation card shows it. */
@@ -323,15 +380,17 @@ export interface SurveyQuestionInput extends SurveyCardInput {
  */
 export interface SurveyPoster {
 	/** Posts the confirmation card (送る / やめる) in the thread it was asked in, without mentioning anyone. */
-	postConfirmation(input: SurveyConfirmationInput): Promise<SurveyPost>;
+	postConfirmation(input: SurveyCardInput): Promise<SurveyPost>;
 	/** Rewrites the confirmation card `messageId`, e.g. to show it was sent, discarded or replaced. */
 	updateConfirmation(
-		input: SurveyConfirmationInput & { messageId: string },
+		input: SurveyCardInput & { messageId: string },
 	): Promise<void>;
 	/** Posts the question card (回答する) in its channel, mentioning `mentions` (user IDs, or user group IDs). */
-	postQuestion(input: SurveyQuestionInput): Promise<SurveyPost>;
+	postQuestion(
+		input: SurveyCardInput & { mentions: SurveyRecipient[] },
+	): Promise<SurveyPost>;
 	/** Rewrites the question card, e.g. after a revision, an answer, or once it stopped taking answers. */
-	updateQuestion(input: SurveyQuestionInput): Promise<void>;
+	updateQuestion(input: SurveyCardInput): Promise<void>;
 	/** Posts a reminder under the question card, mentioning `userIds`. */
 	postReminder(input: {
 		survey: Survey;
@@ -350,6 +409,39 @@ export interface SurveyPoster {
 	postResults(
 		input: SurveyCardInput & { answers: SurveyAnswer[] },
 	): Promise<SurveyPost>;
+	/**
+	 * Posts the confirmation card (送る) for adding `userIds` to the open question, in the thread it was asked in,
+	 * without mentioning anyone. Its 送る calls {@link SurveyDesk.add} with them.
+	 */
+	postAdditionConfirmation(
+		input: SurveyCardInput & { userIds: string[] },
+	): Promise<SurveyPost>;
+	/** Posts under the question card that `userIds` were added, mentioning only them. */
+	postAddition(input: {
+		survey: Survey;
+		userIds: string[];
+	}): Promise<SurveyPost>;
+	/** Posts `text` in the thread it was asked in, mentioning its requester. */
+	postNotice(input: { survey: Survey; text: string }): Promise<SurveyPost>;
+}
+
+/** Whom a recipient reaches in Slack now. */
+export interface SurveyAudienceMembers {
+	/** The user IDs who may be asked; one who may not (deactivated, a bot, of another organization) is left out. */
+	members: string[];
+	/** Whether mentioning the recipient itself reaches no one but `members`: no member was left out or went unread. */
+	whole: boolean;
+}
+
+/**
+ * Reads from Slack whom a question's recipients reach and who is in its channel, when it is drafted and sent. Each
+ * throws when Slack could not be read (a missing scope, a rate limit).
+ */
+export interface SurveyAudience {
+	/** Returns whom `recipient` reaches now: a group's or a channel's members, or the person themself. */
+	members(recipient: SurveyRecipient): Promise<SurveyAudienceMembers>;
+	/** Returns the members of `channelId`, or `null` if it is not a public channel that is not archived. */
+	channelMembers(channelId: string): Promise<string[] | null>;
 }
 
 /** Reads people's display names from Slack. */
