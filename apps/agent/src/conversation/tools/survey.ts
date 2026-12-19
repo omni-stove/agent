@@ -560,12 +560,9 @@ async function revisePending(
 		if (to.length + exclude.length > MAX_NAMES) {
 			throw new ToolError(words.tooManyNames(MAX_NAMES));
 		}
-		const [asked, left, before] = await Promise.all([
+		const [asked, left] = await Promise.all([
 			resolveNames(deps.people, to, "to", words),
 			resolveNames(deps.people, exclude, "exclude", words),
-			input.exclude === undefined
-				? resolveNames(deps.people, storedAsNames, "to", words)
-				: null,
 		]);
 		unresolved.push(...asked.unresolved, ...left.unresolved);
 		if (to.length === 0) {
@@ -573,11 +570,13 @@ async function revisePending(
 		}
 		if (unresolved.length === 0) {
 			const excluded = excludedIds(left.found);
-			if (before !== null) {
+			if (input.exclude === undefined) {
+				// Only a person asked by name is known to have been left out; a group's or channel's members now may
+				// include people who joined since, who were never left out.
 				const kept = new Set(targets.map((target) => target.userId));
-				for (const userId of membersOfAll(before.found, words)) {
-					if (!kept.has(userId)) {
-						excluded.add(userId);
+				for (const recipient of recipients) {
+					if (recipient.kind === "user" && !kept.has(recipient.id)) {
+						excluded.add(recipient.id);
 					}
 				}
 			}
@@ -1562,11 +1561,20 @@ function remindAtFor(deadlineAt: number, now: number): number | null {
  *   plainText("<!subteam^S1|@design> と <@U1>"); // "＠design と U1"
  */
 export function plainText(text: string): string {
-	return text
-		.replace(MARKUP, (_, id: string, label: string | undefined) =>
-			label === undefined || label === "" ? id : label,
-		)
-		.replaceAll("@", "＠");
+	let current = text;
+	// A replacement can join the text around it into new markup, so go on until nothing changes.
+	for (;;) {
+		const next = current.replace(
+			MARKUP,
+			(_, id: string, label: string | undefined) =>
+				label === undefined || label === "" ? id : label,
+		);
+		if (next === current) {
+			break;
+		}
+		current = next;
+	}
+	return current.replaceAll("@", "＠");
 }
 
 function plainOutput<T>(value: T): T {
