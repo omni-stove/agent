@@ -49,21 +49,11 @@ flowchart TD
     D["Discord のスレッドで打つ"] --> E["そのスレッドで答える"]
 ```
 
-| コマンド           | すること                           |
-| ------------------ | ---------------------------------- |
-| `/plan`            | 開発を依頼する                     |
-| `/ask`             | repo のコードに質問する            |
-| `/prs`             | 開発状況を見る                     |
-| `/cal`             | 予定を見る・変更する               |
-| `/reminder`        | リマインダーを設定する・一覧を見る |
-| `/todo`            | ToDo を見る・足す                  |
-| `/mail`            | メールを探す・返信を下書きする     |
-| `/imagen`          | 画像を描く                         |
-| `/imagen-template` | 画像のテンプレートを登録する       |
-| `/find`            | Discord で過去の投稿を検索する     |
-| `/guide`           | agent にできることを見る           |
+使えるコマンドは、それぞれの項目に書いてある。
 
 ## 開発の依頼
+
+`/plan` でも頼める。
 
 ```mermaid
 flowchart TD
@@ -110,6 +100,8 @@ flowchart TD
 ```
 
 ## 開発状況の確認
+
+`/prs` でも見られる。
 
 ```mermaid
 flowchart TD
@@ -172,6 +164,8 @@ flowchart TD
 
 ## repo への質問
 
+`/ask` でも聞ける。
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -186,6 +180,8 @@ sequenceDiagram
 ```
 
 ## agent の使い方への質問
+
+`/guide` でも聞ける。
 
 ```mermaid
 flowchart TD
@@ -471,6 +467,8 @@ sequenceDiagram
 
 ## 予定の管理
 
+`/cal` でも見たり変えたりできる。
+
 ### 予定の確認
 
 ```mermaid
@@ -542,6 +540,8 @@ sequenceDiagram
 
 ### ToDo
 
+`/todo` でも見たり足したりできる。
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -558,6 +558,8 @@ sequenceDiagram
 ```
 
 ## リマインダー
+
+`/reminder` でも設定したり一覧を見たりできる。
 
 ```mermaid
 sequenceDiagram
@@ -630,6 +632,8 @@ sequenceDiagram
 ```
 
 ## メールの返信の下書き
+
+`/mail` でも、メールを探したり返信を下書きしたりできる。
 
 ### メールボックスの連携
 
@@ -760,6 +764,8 @@ sequenceDiagram
 
 ## 投稿の検索
 
+Discord では `/find` でも探せる。
+
 ```mermaid
 sequenceDiagram
     actor U as 依頼者
@@ -804,6 +810,8 @@ sequenceDiagram
 ```
 
 ## 画像の生成
+
+`/imagen` でも頼める。テンプレートは `/imagen-template` でも扱え、Slack ではこれだけを打つと登録のフォームが開く。
 
 ```mermaid
 sequenceDiagram
