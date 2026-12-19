@@ -83,7 +83,7 @@ export interface Ranked<T> {
  * Matches the queries against the entries by name, after {@link normalizeName}.
  *
  * @param queries The name as written and the other spellings of it, such as a romanization; a query `idOf` reads
- *   an ID from (a mention) matches the entry of that ID only.
+ *   an ID from matches the entry of that ID, and is also matched as a name, since a capitalized name looks like an ID.
  * @param idOf Reads the ID a query names; `null` when it names none.
  * @returns The matched entries; each appears once, at its best match.
  */
@@ -98,7 +98,6 @@ export function rankByName<T>(
 		const id = idOf(query.trim());
 		if (id !== null) {
 			ids.add(id);
-			continue;
 		}
 		const text = normalizeName(query);
 		if (text !== "") {
