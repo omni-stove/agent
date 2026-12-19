@@ -606,7 +606,7 @@ describe("締める", () => {
 			((results ?? {}) as { answers: { userId: string }[] }).answers.map(
 				(each) => each.userId,
 			),
-		).toEqual([""]);
+		).toEqual(["U1"]);
 		expect(sqlite.prepare("SELECT * FROM survey_answers").all()).toEqual([]);
 	});
 
