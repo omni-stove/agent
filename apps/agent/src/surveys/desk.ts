@@ -383,7 +383,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (adding.length > 0) {
 			try {
 				await this.#poster.postAdditionConfirmation({
-					...(await this.#card(revised)),
+					...(await this.#card(revised, undefined, adding)),
 					userIds: adding,
 				});
 			} catch (error) {
@@ -899,6 +899,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 	async #card(
 		survey: Survey,
 		notInChannel?: readonly string[],
+		alsoNamed: readonly string[] = [],
 	): Promise<SurveyCardInput> {
 		const [recipients, targets, answers] = await Promise.all([
 			this.#store.recipients(survey.id),
@@ -911,6 +912,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 				unique([
 					survey.requester.userId,
 					...targets.map((target) => target.userId),
+					...alsoNamed,
 				]),
 			);
 		} catch (error) {
