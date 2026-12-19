@@ -41,6 +41,11 @@ export interface SurveyStore {
 	/** Returns the newest question at `pending` asked in the Chat SDK thread `threadId`, or `null`. */
 	pendingInThread(threadId: string): Promise<Survey | null>;
 	/**
+	 * Returns up to `limit` questions asked in the Chat SDK thread `threadId`, at any status but `superseded`, the newest
+	 * first. The `survey` conversation tool reads it to find the question a call is about.
+	 */
+	inThread(input: { threadId: string; limit: number }): Promise<Survey[]>;
+	/**
 	 * Records the confirmation card posted for the pending question `id`.
 	 *
 	 * @returns The question as it now is, or `null` if it is not recorded or no longer `pending`.
@@ -308,6 +313,22 @@ export class D1SurveyStore implements SurveyStore {
 			.bind(threadId)
 			.first<SurveyRow>();
 		return row === null ? null : surveyOf(row);
+	}
+
+	async inThread(input: {
+		threadId: string;
+		limit: number;
+	}): Promise<Survey[]> {
+		const { results } = await this.#db
+			.prepare(
+				`SELECT ${SURVEY_COLUMNS} FROM surveys
+				WHERE thread_id = ? AND status <> 'superseded'
+				ORDER BY id DESC
+				LIMIT ?`,
+			)
+			.bind(input.threadId, input.limit)
+			.all<SurveyRow>();
+		return results.map(surveyOf);
 	}
 
 	async setConfirmationMessage(input: {
