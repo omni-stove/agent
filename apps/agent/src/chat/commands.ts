@@ -1,3 +1,4 @@
+import type { ModalElement } from "chat";
 import { dictionary, type Locale } from "../i18n/locale";
 import type { Platform } from "../types";
 
@@ -57,10 +58,16 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 			example: "〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして",
 			ask: (text) => `連携したメールボックスのメールについて: ${text}`,
 		},
-		image: {
+		imagen: {
 			description: "画像を描く",
 			example: "銀髪の騎士の三面図",
 			ask: (text) => `次の画像を描いて: ${text}`,
+		},
+		"imagen-template": {
+			description: "画像のテンプレートを登録する・一覧を見る",
+			example: "「バナー」をこのチャンネルのデフォルトにして",
+			ask: (text) => `画像のテンプレートについて: ${text}`,
+			askAlone: "画像のテンプレートを一覧にして",
 		},
 		find: {
 			description: "過去の投稿を検索する",
@@ -112,10 +119,16 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 			example: "Draft a reply to Alice's mail saying next week is fine",
 			ask: (text) => `About the mail in my linked mailbox: ${text}`,
 		},
-		image: {
+		imagen: {
 			description: "Draw an image",
 			example: "A silver-haired knight from three sides",
 			ask: (text) => `Draw this image: ${text}`,
+		},
+		"imagen-template": {
+			description: "Save or list image templates",
+			example: "Make Banner the default in this channel",
+			ask: (text) => `About the image templates: ${text}`,
+			askAlone: "List the image templates",
 		},
 		find: {
 			description: "Search past posts",
@@ -140,7 +153,8 @@ const COMMAND_NAMES = [
 	"reminder",
 	"todo",
 	"mail",
-	"image",
+	"imagen",
+	"imagen-template",
 	"find",
 	"guide",
 ] as const;
@@ -197,4 +211,6 @@ export interface ChatCommand {
 	channel: { id: string };
 	/** The platform's own payload, with which `CommandSupport.answer` answers the command. */
 	raw: unknown;
+	/** Opens a modal in answer to the command, where the platform can (`CommandSupport.receipt`). */
+	openModal?: (modal: ModalElement) => Promise<unknown>;
 }

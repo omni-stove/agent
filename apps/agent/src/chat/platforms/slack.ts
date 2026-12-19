@@ -1,4 +1,8 @@
-import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../../images/fields";
+import {
+	NEW_TEMPLATE_ACTION,
+	UPLOAD_FIELD,
+	UPLOAD_ROLE_FIELD,
+} from "../../images/fields";
 import { SURVEY_CHOICES_FIELD } from "../../surveys/fields";
 import type { ThreadFile } from "../../types";
 import { SlackFileDownloader } from "../files";
@@ -63,6 +67,7 @@ export const slackPlatform: ChatPlatform = {
 				files: [UPLOAD_FIELD],
 				with: [UPLOAD_ROLE_FIELD],
 				multiple: [SURVEY_CHOICES_FIELD],
+				buttons: [NEW_TEMPLATE_ACTION],
 			},
 		);
 	},
@@ -143,6 +148,10 @@ export const slackPlatform: ChatPlatform = {
 						channel: { platform: "slack", channelId: match[1] },
 						threadId: null,
 					};
+		},
+		receipt(raw) {
+			const { response_url } = raw as { response_url?: unknown };
+			return { response_url };
 		},
 		async answer(raw, text) {
 			if (text === null) {

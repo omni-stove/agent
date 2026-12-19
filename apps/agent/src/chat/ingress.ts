@@ -17,6 +17,8 @@ import {
 import type { CalendarChangeOutcome } from "../calendar-changes/desk";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
+import { ToolError } from "../conversation/errors";
+import { saveTemplate } from "../conversation/tools/image-template";
 import { handleDecisionAction } from "../decisions/actions";
 import {
 	type DecisionActionPayload,
@@ -40,11 +42,20 @@ import {
 	parseReferenceFields,
 	parseRole,
 	parseTemplateField,
+	parseTemplateForm,
+	parseTemplateModalMetadata,
 	previewModal,
 	referenceFields,
-	TEMPLATE_FIELD,
+	TEMPLATE_DESCRIPTION_FIELD,
+	TEMPLATE_NAME_FIELD,
+	templateFieldId,
+	templateModal,
 } from "../images/card";
-import { UPLOAD_FIELD, UPLOAD_ROLE_FIELD } from "../images/fields";
+import {
+	NEW_TEMPLATE_ACTION,
+	UPLOAD_FIELD,
+	UPLOAD_ROLE_FIELD,
+} from "../images/fields";
 import { imageWords } from "../images/messages";
 import {
 	detailsRefusal,
@@ -54,6 +65,8 @@ import {
 	type ImageRequestOutcome,
 	type ImageRequestRecord,
 } from "../images/store";
+import { imageTemplateWords } from "../images/template-messages";
+import type { ImageTemplateStore } from "../images/templates";
 import type { ImageUse } from "../images/uses";
 import { handleMeetingAction } from "../meetings/actions";
 import {
@@ -442,7 +455,8 @@ export interface ThreadPoster {
  *   are ignored); `relays` where the posts `send` delivered are recorded (without it, no reply to one is told);
  *   `reactedPosts` reads the Slack post a reaction is on (without it, reactions are ignored); `openThread` returns
  *   the thread of a Chat SDK thread ID outside of a chat event, to answer a reaction or a slash command in (without
- *   it, reactions are ignored and commands fail); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
+ *   it, reactions are ignored and commands fail); `imageTemplates` returns the image templates a channel works with, or
+ *   `null` where images are turned off (without it, they are everywhere); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
  *   while this ingress does).
  */
 export class ChatIngress {
@@ -458,6 +472,9 @@ export class ChatIngress {
 	readonly #background: ((task: Promise<unknown>) => void) | null;
 	readonly #channelLocale: (channel: ChatChannel) => Promise<Locale | null>;
 	readonly #previewLogins: PreviewLoginModals | null;
+	readonly #imageTemplates: (
+		channel: ChatChannel,
+	) => Promise<ImageTemplateStore | null>;
 	readonly #proposals: ((locale: Locale) => ProposalDeskDeps) | null;
 	readonly #releaseDemos: ((locale: Locale) => ReleaseDemoDeskDeps) | null;
 	readonly #relays: RelayReplyDeps["store"] | null;
@@ -478,6 +495,9 @@ export class ChatIngress {
 		background?: (task: Promise<unknown>) => void;
 		channelLocale?: (channel: ChatChannel) => Promise<Locale | null>;
 		previewLogins?: PreviewLoginModals;
+		imageTemplates?: (
+			channel: ChatChannel,
+		) => Promise<ImageTemplateStore | null>;
 		proposals?: (locale: Locale) => ProposalDeskDeps;
 		releaseDemos?: (locale: Locale) => ReleaseDemoDeskDeps;
 		relays?: RelayReplyDeps["store"];
@@ -495,6 +515,7 @@ export class ChatIngress {
 		this.#background = deps.background ?? null;
 		this.#channelLocale = deps.channelLocale ?? (async () => null);
 		this.#previewLogins = deps.previewLogins ?? null;
+		this.#imageTemplates = deps.imageTemplates ?? (async () => null);
 		this.#proposals = deps.proposals ?? null;
 		this.#releaseDemos = deps.releaseDemos ?? null;
 		this.#relays = deps.relays ?? null;
@@ -692,6 +713,9 @@ export class ChatIngress {
 	 * inside a Discord thread is posted and answered in that thread. The post gets {@link MENTION_REACTION}, then
 	 * `DONE_REACTION` or `FAILED_REACTION`, as a mention does.
 	 *
+	 * `/imagen-template` with nothing after it instead opens the modal that saves an image template ({@link submitImageTemplate}),
+	 * where a command can open one and images are not turned off.
+	 *
 	 * Only its user is told how to use a command that needs some text and got none, that it was used where the agent
 	 * cannot talk, or that its post failed. A command by someone `membership` refuses, and one the agent does not have,
 	 * are ended with nothing shown.
@@ -743,6 +767,34 @@ export class ChatIngress {
 		const words = chatWords(locale);
 		if (place === null) {
 			await tell(words.commandElsewhere);
+			return;
+		}
+		if (
+			name === "imagen-template" &&
+			event.text.trim() === "" &&
+			support.receipt !== undefined &&
+			event.openModal !== undefined &&
+			(await this.#imageTemplates(place.channel)) !== null
+		) {
+			try {
+				await event.openModal(
+					templateModal(
+						{
+							channelId: event.channel.id,
+							locale,
+							receipt: support.receipt(event.raw),
+						},
+						locale,
+					),
+				);
+			} catch (error) {
+				const { code, details } = modalError(error);
+				console.error("opening the image template modal failed", {
+					code,
+					details,
+				});
+				await tell(imageTemplateWords(locale).formFailed(code));
+			}
 			return;
 		}
 		const request = commandRequest(name, event.text, locale);
@@ -1136,19 +1188,9 @@ export class ChatIngress {
 				await tell(refusals.noModal);
 				return true;
 			}
-			const fields = referenceFields(platform, form.images.length);
 			try {
 				await event.openModal(
-					detailsModal(
-						form.request,
-						event.threadId,
-						locale,
-						{
-							images: fields.list ? form.images : [],
-							upload: form.acceptsReferences && fields.upload,
-						},
-						form,
-					),
+					formModal(form, platform, event.threadId, locale),
 				);
 			} catch (error) {
 				const withoutFiles = error instanceof FileInputError;
@@ -1247,11 +1289,14 @@ export class ChatIngress {
 			};
 		}
 		const show = modalUpdater(event);
+		const templateField = templateFieldId(event.values);
 		const outcome = await thread.completeImageRequest(
 			metadata.requestId,
 			{
 				preview: show !== null,
-				template: parseTemplateField(event.values[TEMPLATE_FIELD]),
+				template: parseTemplateField(
+					templateField === undefined ? undefined : event.values[templateField],
+				),
 				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
 				...(references === undefined ? {} : { references }),
@@ -1266,9 +1311,7 @@ export class ChatIngress {
 				outcome.field === "references" &&
 				event.values[UPLOAD_ROLE_FIELD] !== undefined
 					? UPLOAD_FIELD
-					: event.values[TEMPLATE_FIELD] !== undefined
-						? TEMPLATE_FIELD
-						: DESCRIPTION_FIELD;
+					: (templateField ?? DESCRIPTION_FIELD);
 			return { action: "errors", errors: { [field]: outcome.reason } };
 		}
 		if (outcome.kind === "drafted") {
@@ -1279,6 +1322,150 @@ export class ChatIngress {
 			thread,
 			outcome.request,
 			locale,
+		);
+		return undefined;
+	}
+
+	/**
+	 * Handles a button press in a modal (`onAction` without a thread): 「テンプレートを登録」 in an image request's form opens
+	 * `templateModal` on top of it. Any other press is ignored.
+	 */
+	async modalAction(event: {
+		actionId: string;
+		value?: string;
+		triggerId?: string;
+		user: { userId: string };
+		adapter: object;
+		raw?: unknown;
+	}): Promise<void> {
+		if (event.actionId !== NEW_TEMPLATE_ACTION) {
+			return;
+		}
+		const metadata = parseDetailsModalMetadata(event.value);
+		const location =
+			metadata === null ? null : parseThreadId(metadata.threadId);
+		const viewId = (event.raw as { view?: { id?: string } } | undefined)?.view
+			?.id;
+		// Not in the SDK's type of an adapter, as only Slack's has it.
+		const adapter = event.adapter as {
+			pushModal?: (triggerId: string, modal: ModalElement) => Promise<unknown>;
+		};
+		if (
+			metadata === null ||
+			location === null ||
+			viewId === undefined ||
+			event.triggerId === undefined ||
+			adapter.pushModal === undefined
+		) {
+			console.warn("a press for a new image template lacks its modal; ignored");
+			return;
+		}
+		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
+			return;
+		}
+		const thread = await this.#threads(metadata.threadId);
+		try {
+			await adapter.pushModal(
+				event.triggerId,
+				templateModal({ ...metadata, viewId }, await thread.locale()),
+			);
+		} catch (error) {
+			console.error(
+				"opening the image template modal failed",
+				modalError(error),
+			);
+		}
+	}
+
+	/**
+	 * Handles the submit of the modal that saves an image template (`onModalSubmit` of `IMAGE_TEMPLATE_MODAL`): saves it,
+	 * and has the form below offer it, picked, or tells the user of the command that opened the modal.
+	 *
+	 * @returns The error to show in the modal when it is not saved; nothing closes it, which shows the form below again.
+	 */
+	async submitImageTemplate(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+		adapter?: object;
+	}): Promise<ImageModalResponse | undefined> {
+		const origin = parseTemplateModalMetadata(event.privateMetadata);
+		const id =
+			origin === null
+				? ""
+				: "viewId" in origin
+					? origin.threadId
+					: origin.channelId;
+		const support = platformOfThread(id)?.commands;
+		const channel = support?.place(id)?.channel;
+		const location =
+			parseThreadId(id) ??
+			(channel === undefined ? null : { channel, url: "" });
+		if (origin === null || location === null) {
+			console.info(
+				"an image template modal of no known channel was submitted; ignored",
+			);
+			return undefined;
+		}
+		const user = {
+			platform: location.channel.platform,
+			userId: event.user.userId,
+		};
+		if (!(await this.#mayUse(user.userId, location, id))) {
+			return undefined;
+		}
+		const thread = "viewId" in origin ? await this.#threads(id) : null;
+		const locale =
+			"viewId" in origin
+				? ((await thread?.locale()) ?? DEFAULT_LOCALE)
+				: origin.locale;
+		const words = imageTemplateWords(locale);
+		const refuse = (field: string, reason: string): ImageModalResponse => ({
+			action: "errors",
+			errors: { [field]: reason },
+		});
+		const { name, description, use, aspect } = parseTemplateForm(event.values);
+		if (description.trim() === "") {
+			return refuse(TEMPLATE_DESCRIPTION_FIELD, words.descriptionMissing);
+		}
+		const templates = await this.#imageTemplates(location.channel);
+		if (templates === null) {
+			return refuse(TEMPLATE_NAME_FIELD, words.turnedOff);
+		}
+		let saved: Awaited<ReturnType<typeof saveTemplate>>;
+		try {
+			saved = await saveTemplate(
+				templates,
+				{
+					name,
+					description,
+					...(use === null ? {} : { use }),
+					...(aspect === null ? {} : { aspect }),
+				},
+				{ locale, user },
+			);
+		} catch (error) {
+			if (!(error instanceof ToolError)) {
+				throw error;
+			}
+			return refuse(TEMPLATE_NAME_FIELD, error.message);
+		}
+		const tell = async () => {
+			if (!("viewId" in origin)) {
+				await support?.answer(origin.receipt, saved.reply, this.#env);
+				return;
+			}
+			const form = await thread?.imageRequest(origin.requestId);
+			if (form) {
+				const [{ name: added }] = saved.templates;
+				await modalUpdater({ ...event, viewId: origin.viewId })?.(
+					formModal(form, user.platform, id, locale, added),
+				);
+			}
+		};
+		await this.#inBackground(
+			tell(),
+			`telling of a new image template in ${id}`,
 		);
 		return undefined;
 	}
@@ -2309,6 +2496,35 @@ type ImageActionEvent = QuestionActionEvent & {
 type ImageModalResponse =
 	| { action: "errors"; errors: Record<string, string> }
 	| { action: "update"; modal: ModalElement };
+
+/**
+ * Returns the `detailsModal` of `form` with the fields `platform` has room for.
+ *
+ * @param added The name of the template just saved from it, to be picked.
+ */
+function formModal(
+	form: ImageForm,
+	platform: Platform,
+	threadId: string,
+	locale: Locale,
+	added?: string,
+): ModalElement {
+	const fields = referenceFields(platform, form.images.length);
+	return detailsModal(
+		form.request,
+		threadId,
+		locale,
+		{
+			images: fields.list ? form.images : [],
+			upload: form.acceptsReferences && fields.upload,
+		},
+		{
+			templates: form.templates,
+			defaultTemplate: form.defaultTemplate,
+			...(added === undefined ? {} : { added }),
+		},
+	);
+}
 
 /** Returns what replaces the submitted modal of `event`, or `null` where the platform cannot update one. */
 function modalUpdater(event: {
