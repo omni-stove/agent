@@ -176,7 +176,10 @@ describe("readAnswerModal", () => {
 			errors: { [SURVEY_TEXT_FIELD]: "回答を書いて" },
 		});
 		expect(
-			readAnswerModal(text, submitted(modal, { [SURVEY_TEXT_FIELD]: " 木曜 " })),
+			readAnswerModal(
+				text,
+				submitted(modal, { [SURVEY_TEXT_FIELD]: " 木曜 " }),
+			),
 		).toEqual({ kind: "answer", answer: { text: "木曜" } });
 	});
 
@@ -375,9 +378,10 @@ describe("Slack の複数選ぶ欄", () => {
 			"1",
 			"2",
 		]);
-		expect(
-			field?.element?.initial_options?.map(({ value }) => value),
-		).toEqual(["0", "2"]);
+		expect(field?.element?.initial_options?.map(({ value }) => value)).toEqual([
+			"0",
+			"2",
+		]);
 		expect(field?.element).not.toHaveProperty("initial_option");
 	});
 
@@ -405,6 +409,8 @@ describe("Slack の複数選ぶ欄", () => {
 			options?.[2] ?? { value: "" },
 		]);
 		expect(response.status).toBe(200);
-		expect(read).toEqual([{ kind: "answer", answer: { choices: ["火", "水"] } }]);
+		expect(read).toEqual([
+			{ kind: "answer", answer: { choices: ["火", "水"] } },
+		]);
 	});
 });

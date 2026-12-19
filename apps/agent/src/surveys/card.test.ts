@@ -89,7 +89,11 @@ function confirmation(
 	return {
 		survey: survey(),
 		recipients: [GROUP, BOB],
-		targets: [target("UAKI00001"), target("UKEN00001"), target("UBOB00001", BOB)],
+		targets: [
+			target("UAKI00001"),
+			target("UKEN00001"),
+			target("UBOB00001", BOB),
+		],
 		names: NAMES,
 		usernames: new Map([
 			["UKEN00001", "tanaka"],
@@ -470,7 +474,9 @@ describe("parseSurveyAction", () => {
 		expect(parseSurveyAction("survey:toString", '{"surveyId":7}')).toBeNull();
 		expect(parseSurveyAction("question:option", '{"surveyId":7}')).toBeNull();
 		expect(parseSurveyAction(SURVEY_SEND_ACTION, "{")).toBeNull();
-		expect(parseSurveyAction(SURVEY_SEND_ACTION, '{"surveyId":"7"}')).toBeNull();
+		expect(
+			parseSurveyAction(SURVEY_SEND_ACTION, '{"surveyId":"7"}'),
+		).toBeNull();
 	});
 });
 

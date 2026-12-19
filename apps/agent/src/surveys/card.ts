@@ -398,10 +398,9 @@ export function resultsMessages(
 				),
 	);
 	const continued = `${results.continued}\n`;
-	return splitMessage(
-		lines.join("\n"),
-		MAX_POST_LENGTH - continued.length,
-	).map((part, index) => (index === 0 ? part : `${continued}${part}`));
+	return splitMessage(lines.join("\n"), MAX_POST_LENGTH - continued.length).map(
+		(part, index) => (index === 0 ? part : `${continued}${part}`),
+	);
 }
 
 /**
@@ -492,8 +491,7 @@ function recipientLabel(
 		group?.members ??
 			activeTargets(input.targets).filter(
 				(target) =>
-					target.via?.kind === recipient.kind &&
-					target.via.id === recipient.id,
+					target.via?.kind === recipient.kind && target.via.id === recipient.id,
 			).length,
 	);
 	const name = inertText(group?.name ?? recipient.id);

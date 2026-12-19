@@ -1,9 +1,5 @@
 import { dictionary } from "../i18n/locale";
-import type {
-	SurveyAnswerType,
-	SurveyStatus,
-	SurveyVisibility,
-} from "./types";
+import type { SurveyAnswerType, SurveyStatus, SurveyVisibility } from "./types";
 
 /** The parts of a JST time the words put together, e.g. for 「12/20（金）18:00」. */
 export interface SurveyTimeParts {
@@ -93,8 +89,7 @@ export const surveyCardWords = dictionary({
 			progress: (answered: number, total: number) =>
 				`${total} 人中 ${answered} 人が回答`,
 			answer: "回答する",
-			answerHint:
-				"［回答する］から答えて。締め切りまでは答え直せる。",
+			answerHint: "［回答する］から答えて。締め切りまでは答え直せる。",
 			ended: {
 				closing: "締め切った。集計している。",
 				closed: "締め切った。",
@@ -133,7 +128,8 @@ export const surveyCardWords = dictionary({
 			multiple: "当てはまるものをすべて選んで",
 			text: "回答",
 			textPlaceholder: "自由に書いて",
-			aggregateNote: "集計だけの質問。誰が何と答えたかは、頼んだ人にも見せない。",
+			aggregateNote:
+				"集計だけの質問。誰が何と答えたかは、頼んだ人にも見せない。",
 			namedNote: "結果は名前つきで見せる。",
 			previous: "前の回答が入っている。直して送ると上書きする。",
 		},

@@ -89,8 +89,9 @@ export function slackModalSelections(
 	raw: unknown,
 	fieldId: string,
 ): string[] | null {
-	const block = (raw as SlackViewSubmission | undefined)?.view?.state
-		?.values?.[fieldId];
+	const block = (raw as SlackViewSubmission | undefined)?.view?.state?.values?.[
+		fieldId
+	];
 	// The block's ID is the field's, and the action's is not ours to choose but the SDK's.
 	const selected = Object.values(block ?? {}).find(({ selected_options }) =>
 		Array.isArray(selected_options),
