@@ -153,6 +153,7 @@ function createBot(env: Env, ingress: ChatIngress) {
 	);
 	// Without an emoji filter: the SDK filters by its own emoji names, and the ingress matches Slack's name instead.
 	chat.onReaction((event) => ingress.reaction(event));
+	chat.onSlashCommand((event) => ingress.command(event));
 	chat.onAction(async (event) => {
 		// The SDK has no thread for a press outside of one (e.g. a message in a DM-less surface); there is nowhere to answer.
 		const { thread } = event;

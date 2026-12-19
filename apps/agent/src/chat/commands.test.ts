@@ -1,0 +1,208 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConversationTurn } from "../conversation/conversation";
+import { type ChatCommand, commandWords } from "./commands";
+import {
+	ChatIngress,
+	type ChatThread,
+	DONE_REACTION,
+	MENTION_REACTION,
+	type ThreadHandle,
+} from "./ingress";
+import { chatWords } from "./messages";
+
+const GUILD = "1200000000000000000";
+const CHANNEL = "1300000000000000000";
+const THREAD = "1400000000000000000";
+const POST = "1600000000000000001";
+const RESPONSE_URL = "https://hooks.slack.com/commands/T0/1/x";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+/** An ingress that records, in order, what is posted, answered, started, subscribed and reacted. */
+function setup(
+	options: { allowed?: boolean; postFails?: boolean; postId?: string } = {},
+) {
+	const turns: ConversationTurn[] = [];
+	const log: string[] = [];
+	const answers: { method?: string; url: string; body: unknown }[] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (url: string, init: RequestInit) => {
+			answers.push({
+				method: init.method,
+				url,
+				body: init.body === undefined ? null : JSON.parse(String(init.body)),
+			});
+			return new Response(null, { status: 204 });
+		}),
+	);
+	const handle = {
+		locale: () => "ja",
+		async converse(turn: ConversationTurn) {
+			turns.push(turn);
+			return {
+				text: "答えです",
+				ephemeral: null,
+				posts: [],
+				toolCalls: [],
+				usage: [],
+				card: null,
+			};
+		},
+	} as unknown as ThreadHandle;
+	const openThread = (id: string): ChatThread => ({
+		id,
+		post: async ({ markdown }) => log.push(`reply ${id} ${markdown}`),
+		postEphemeral: async () => null,
+		subscribe: async () => log.push(`subscribe ${id}`),
+		unsubscribe: async () => undefined,
+		adapter: {
+			addReaction: async (_, messageId, emoji) => {
+				log.push(`+${emoji} ${messageId}`);
+			},
+			removeReaction: async (_, messageId, emoji) => {
+				log.push(`-${emoji} ${messageId}`);
+			},
+		},
+	});
+	const ingress = new ChatIngress({
+		threads: async () => handle,
+		poster: () => ({
+			openDM: async () => "",
+			editMessage: async () => undefined,
+			postMessage: async (id, message) => {
+				if (options.postFails === true) {
+					throw new Error("not_in_channel");
+				}
+				log.push(`post ${id} ${(message as { markdown: string }).markdown}`);
+				return { id: options.postId ?? POST };
+			},
+			startThread: async (id) => {
+				log.push(`start ${id}`);
+			},
+		}),
+		env: { DISCORD_GUILD_ID: GUILD, DISCORD_APPLICATION_ID: "11" },
+		membership: async () => options.allowed ?? true,
+		openThread,
+	});
+	return { ingress, turns, log, answers };
+}
+
+const onDiscord = (
+	command: string,
+	text: string,
+	thread = "",
+): ChatCommand => ({
+	command,
+	text,
+	user: { userId: "15", fullName: "Alice" },
+	channel: { id: `discord:${GUILD}:${CHANNEL}${thread}` },
+	raw: { token: "tok" },
+});
+const onSlack = (
+	command: string,
+	text: string,
+	channelId = "C0DEV",
+): ChatCommand => ({
+	command,
+	text,
+	user: { userId: "U0ALICE" },
+	channel: { id: `slack:${channelId}` },
+	raw: { response_url: RESPONSE_URL },
+});
+
+describe("ChatIngress.command", () => {
+	it("Slack では依頼をチャンネルに投稿し、そのスレッドで答えて購読する", async () => {
+		const ts = "1700000000.000100";
+		const t = setup({ postId: ts });
+		await t.ingress.command(onSlack("/plan", "設定画面を直したい <!channel>"));
+		const threadId = `slack:C0DEV:${ts}`;
+		expect(t.turns).toMatchObject([
+			{
+				threadId,
+				channel: { platform: "slack", channelId: "C0DEV" },
+				user: { platform: "slack", userId: "U0ALICE" },
+				posts: ["次の開発を計画して: 設定画面を直したい <!channel>"],
+			},
+		]);
+		expect(t.log[0]).toContain("post slack:C0DEV: <@U0ALICE> さんの依頼");
+		expect(t.log[0]).not.toContain("<!channel>");
+		expect(t.log.slice(1)).toEqual([
+			`start ${threadId}`,
+			`subscribe ${threadId}`,
+			`+${MENTION_REACTION} ${ts}`,
+			`reply ${threadId} 答えです`,
+			`-${MENTION_REACTION} ${ts}`,
+			`+${DONE_REACTION} ${ts}`,
+		]);
+		expect(t.answers).toEqual([]);
+	});
+
+	it("Discord では投稿からスレッドを始め、考え中の表示を消す", async () => {
+		const t = setup();
+		await t.ingress.command(onDiscord("/prs", ""));
+		expect(t.log[1]).toBe(`start discord:${GUILD}:${CHANNEL}:${POST}`);
+		expect(t.turns).toMatchObject([
+			{ posts: ["開発状況は？"], userName: "Alice" },
+		]);
+		expect(t.answers).toMatchObject([{ method: "DELETE" }]);
+	});
+
+	it("Discord のスレッドの中ではそのスレッドで答える", async () => {
+		const t = setup();
+		await t.ingress.command(onDiscord("/ask", "仕様は？", `:${THREAD}`));
+		const threadId = `discord:${GUILD}:${CHANNEL}:${THREAD}`;
+		expect(t.log[0]).toContain(`post ${threadId} `);
+		expect(t.log.some((line) => line.startsWith("start"))).toBe(false);
+		expect(t.turns[0]?.threadId).toBe(threadId);
+	});
+
+	it("英語で頼まれたら英語の依頼にする", async () => {
+		const t = setup();
+		await t.ingress.command(onSlack("/plan", "Rebuild the settings screen"));
+		expect(t.turns[0]?.posts).toEqual([
+			"Plan this development work: Rebuild the settings screen",
+		]);
+	});
+
+	it.each([
+		[
+			"内容が無い",
+			onSlack("/plan", " "),
+			{},
+			chatWords("ja").commandUsage("/plan", commandWords("ja").plan.example),
+		],
+		["DM", onSlack("/prs", "", "D0DM"), {}, chatWords("ja").commandElsewhere],
+		[
+			"投稿できない",
+			onSlack("/prs", ""),
+			{ postFails: true },
+			chatWords("ja").commandFailed,
+		],
+	])("%s ときは本人にだけ理由を見せる", async (_, event, options, text) => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const t = setup(options);
+		await t.ingress.command(event);
+		expect(t.answers).toEqual([
+			{
+				method: "POST",
+				url: RESPONSE_URL,
+				body: { response_type: "ephemeral", text },
+			},
+		]);
+		expect(t.turns).toEqual([]);
+		expect(t.log).toEqual([]);
+	});
+
+	it("agent を使えない人には何も見せず、Discord の考え中の表示だけ消す", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const t = setup({ allowed: false });
+		await t.ingress.command(onDiscord("/prs", ""));
+		expect(t.log).toEqual([]);
+		expect(t.turns).toEqual([]);
+		expect(t.answers).toMatchObject([{ method: "DELETE" }]);
+	});
+});

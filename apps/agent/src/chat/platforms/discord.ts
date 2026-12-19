@@ -1,3 +1,4 @@
+import { DiscordInteractionResponseFlag } from "@chat-adapter/discord";
 import { OPEN_ACTION, UPLOAD_FIELD } from "../../images/fields";
 import { PREVIEW_LOGIN_OPEN_ACTION } from "../../preview/login-card";
 import {
@@ -6,6 +7,7 @@ import {
 	verifyGatewayToken,
 } from "../discord-signature";
 import { DiscordFileDownloader } from "../files";
+import { answerDiscordCommand } from "./discord-commands";
 import { discordModalFiles, ModalDiscordAdapter } from "./discord-modal";
 import type { ChatPlatform } from "./types";
 
@@ -45,6 +47,9 @@ export const discordPlatform: ChatPlatform = {
 				botToken: env.DISCORD_BOT_TOKEN ?? "",
 				publicKey: env.DISCORD_PUBLIC_KEY ?? "",
 				applicationId: env.DISCORD_APPLICATION_ID ?? "",
+				// The request is posted as a message of its own, which a thread can be started from; what answers the
+				// command itself is for its user alone.
+				interactionFlags: () => DiscordInteractionResponseFlag.Ephemeral,
 			},
 			{
 				actions: [OPEN_ACTION, PREVIEW_LOGIN_OPEN_ACTION],
@@ -138,6 +143,20 @@ export const discordPlatform: ChatPlatform = {
 	postThreadId(channelId, messageId, env) {
 		// A thread started from a post takes that post's ID.
 		return `${discordPlatform.channelThreadId(channelId, env)}:${messageId}`;
+	},
+
+	commands: {
+		place(channelId) {
+			const location = discordPlatform.parseThreadId(channelId);
+			return location === null
+				? null
+				: {
+						channel: location.channel,
+						threadId:
+							THREAD_ID.exec(channelId)?.[3] === undefined ? null : channelId,
+					};
+		},
+		answer: answerDiscordCommand,
 	},
 
 	uploadedFiles(sent) {

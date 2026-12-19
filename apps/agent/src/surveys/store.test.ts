@@ -157,6 +157,25 @@ describe("create", () => {
 		expect((await store.pendingInThread(THREAD))?.id).toBe(first.id);
 	});
 
+	it("スレッドの質問を、差し替え済みを除いて新しい順に返す", async () => {
+		const first = await store.create(survey());
+		const replaced = await store.create(survey());
+		await store.advance({ id: replaced.id, from: "pending", to: "superseded" });
+		const discarded = await store.create(survey());
+		await store.advance({ id: discarded.id, from: "pending", to: "discarded" });
+		const latest = await store.create(survey());
+		await store.create(survey({ threadId: "slack:C1:other" }));
+
+		const listed = await store.inThread({ threadId: THREAD, limit: 10 });
+		expect(listed.map((each) => each.id)).toEqual([
+			latest.id,
+			discarded.id,
+			first.id,
+		]);
+		const limited = await store.inThread({ threadId: THREAD, limit: 1 });
+		expect(limited.map((each) => each.id)).toEqual([latest.id]);
+	});
+
 	it("確認カードの投稿 ID は確認待ちの間だけ書く", async () => {
 		const { id } = await store.create(survey());
 		const first = await store.setConfirmationMessage({ id, messageId: "m1" });
