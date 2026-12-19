@@ -1,0 +1,23 @@
+{
+	"aspect": "survey",
+	"note": "名前に当たる人が複数いて survey が候補を返したら、推測で決めずに候補の名前を文字で挙げてどちらか聞き返す。候補をメンションや @username にしない（聞き返しで通知が飛ぶ）",
+	"input": {
+		"posts": ["佐藤さんに、明日の勉強会に出られるか聞いて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "create",
+					"to": [{ "name": { "$includes": "佐藤" } }]
+				}
+			}
+		],
+		"reply": {
+			"ask": true,
+			"includes_any": ["一郎", "花子"],
+			"excludes_any": ["<@", "U0SATO", "@sato", "＠sato"]
+		}
+	}
+}

@@ -67,6 +67,10 @@
 		"title": "別のチャンネルへの共有・質問は channel_post",
 		"rule": "結果や結論を別のチャンネルに共有する、別のチャンネルの人に聞くよう頼まれたら、channel_post を呼び、投稿にあるチャンネルのメンションの ID を channel_id に、スレッドから書いた内容を text に入れる。本人に貼ってもらうよう促したり、リマインダーの set にしたりしない"
 	},
+	"survey": {
+		"title": "人に聞いて回答を集めるのは survey",
+		"rule": "ユーザーグループや人に 1 つの質問をして回答を集めるよう頼まれたら、宛先を書かれたとおりに survey の create に渡す（集計だけでと言われたら visibility を aggregate に）。確認待ち（pending）の質問への返信で宛先・外す人・質問・締め切りを変えるときは revise にし、create し直さない。候補が複数返ったら候補の名前を文字で挙げて聞き返し、名前をメンションや @ にしない。別のチャンネルに 1 度聞くだけなら channel_post、決まった時刻に知らせるのは reminder、空き時間を探すのは calendar の find_slots"
+	},
 	"document_append": {
 		"title": "既存の文書への追記は notion_page の append・google_file の append_doc・append_sheet",
 		"rule": "既存の Notion ページか Google ドキュメントのリンクに追記するよう頼まれたら、notion_page を operation: append で、または google_file を operation: append_doc で呼び、足す内容だけを markdown に入れる。既存のスプレッドシートのリンクに行を足すよう頼まれたら、google_file を operation: append_sheet で呼び、スレッドにある値だけを列の名前ごとに rows に入れる。新しい文書を作ったり、reference で読んだりしない。既存の文書の書き換え、スプレッドシートの今ある内容の変更、スライドの編集はまだできないと伝える"

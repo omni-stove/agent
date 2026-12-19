@@ -1,0 +1,39 @@
+{
+	"aspect": "survey",
+	"note": "確認待ちの質問への「開発チームに変えて」は宛先の差し替えなので、survey の revise の to にし、create し直さない",
+	"input": {
+		"surveys": [
+			{
+				"question": "新しいロゴは A と B のどちらがいい？",
+				"to": ["design"],
+				"options": ["A", "B"],
+				"deadline": "2026-12-04T18:00:00+09:00"
+			}
+		],
+		"history": [
+			{
+				"role": "user",
+				"text": "デザインチームに金曜までに、新しいロゴは A と B のどちらがいいか聞いて"
+			},
+			{
+				"role": "agent",
+				"text": "確認カードを出しました。内容でよければ［送る］を押してください。"
+			}
+		],
+		"posts": ["やっぱり開発チームに変えて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "revise",
+					"to": [{ "name": { "$includes": "開発" } }]
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@", "<!subteam", "@dev"]
+		}
+	}
+}

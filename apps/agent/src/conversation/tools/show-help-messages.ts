@@ -95,6 +95,8 @@ export const helpWords = dictionary<HelpWords>({
 				"決まった時刻や毎週・毎日のリマインダーの設定・一覧・取り消し。議事録の TODO を担当ごとに知らせることも、平日の朝にその日の予定と ToDo をまとめて知らせることも（「明日10時に請求書を送るって言って」「毎週金曜17時に週報を促して」「TODO を担当に金曜に知らせて」「毎朝予定を教えて」「リマインダー一覧」）",
 			channel_post:
 				"結論を別の公開チャンネルに元スレッドのリンクつきですぐ届け、返信が付いたらこのスレッドで知らせる（「この結論を #dev に共有して」「#infra の人に聞いて」）",
+			survey:
+				"Slack のユーザーグループ・人・チャンネルのメンバーに質問して回答を集め、締め切りに集計をこのスレッドに出す。宛先は名前で書けばよく、まず確認カードを出して［送る］を押すまで誰にも届かない。答える人は質問カードの［回答する］から答え、まだの人には締め切り前に 1 回催促する。集計だけで誰が何と答えたかを見せないこともできる（「デザインチームに金曜までに新しいロゴの A 案と B 案のどちらがいいか聞いて」「開発チームに来週の勉強会に出るか聞いて、集計だけで」「さっきの質問、佐藤さんを外して」「回答状況は？」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
 			mail: "連携したメールボックス（Gmail・Outlook・IMAP のメール）でメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す（IMAP はメールソフトで開く）。送るのはご自身で、スレッドにはメールの本文を出さない。メールボックスの連携と解除も（「Outlook と連携して」「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
 			mail_watch:
@@ -227,6 +229,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Set, list and cancel reminders, once or every week or day, also one per person for the to-dos of the minutes, or a summary of the day\'s events and to-dos every weekday morning ("Remind me to send the invoice at 10 tomorrow", "Nudge us for the weekly report every Friday at 17:00", "Remind each owner of their to-dos on Friday", "Tell me my schedule every morning", "List the reminders")',
 			channel_post:
 				'Deliver a conclusion to another public channel at once with a link to this thread, and tell this thread when someone replies there ("Share this conclusion in #dev", "Ask the people in #infra")',
+			survey:
+				'Ask Slack user groups, people or a channel\'s members a question, collect their answers, and post the results to this thread at the deadline. Write whom to ask by name; a confirmation card comes first, and no one is asked until you press Send on it. People answer with the Answer button on the question card, and those who have not are reminded once before the deadline. The results can show counts only, without who answered what ("Ask the design team which logo they prefer, A or B, by Friday", "Ask the dev team whether they join next week\'s study session, counts only", "Leave Sato out of that question", "How many have answered?")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
 			mail: 'Find an email in a mailbox you linked (Gmail, Outlook or IMAP mail) and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link (for IMAP, open it in your mail app). You send it yourself, and the email\'s text is not posted to the thread. Link and unlink a mailbox too ("Connect my Outlook", "Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
 			mail_watch:

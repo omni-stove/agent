@@ -73,6 +73,14 @@ import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
 import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
 import { type AgentStatus, agentStatus } from "../status";
+import { SURVEY_ANSWER_MODAL } from "../surveys/modal";
+import type { SurveyPatrolReport } from "../surveys/patrol";
+import {
+	surveyServiceFor,
+	surveysTurnedOff,
+	sweepSurveys,
+} from "../surveys/service";
+import type { SurveyPost } from "../surveys/types";
 import { type ApiTurnJob, executeApiTurn } from "../turn-api/route";
 import { apiTurnsFor } from "../turn-api/store";
 import type {
@@ -181,6 +189,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),
 	);
+	chat.onModalSubmit(SURVEY_ANSWER_MODAL, (event) =>
+		ingress.submitSurveyAnswer(event),
+	);
 	return { chat, adapters };
 }
 
@@ -201,8 +212,10 @@ type Bot = ReturnType<typeof createBot>;
  * `notifyStalledPullRequest` and `watchConflicts` from the GitHub webhook, `postToChannel`, `runUnattended` and
  * `takeApiTurn` from `POST /api/turns`, `status` for `GET /`, `postOpenPullRequests` and `postMergedPullRequests` from the Cron Triggers; and from a `ThreadAgent`, `postToThread` for
  * its reminders and notices, `publishToThread` for the cards its notices redraw, and `postToChannel` for its notices
- * to the channel; `postCardToChannel` from the
- * proposals webhook and the release demos webhook, and `deleteFromChannel` from the proposals webhook.
+ * to the channel, and `postInThread`, `postSurveyCard` and `editInThread` for the cards of its questions; `postCardToChannel` from the
+ * proposals webhook and the release demos webhook, `deleteFromChannel` from the proposals webhook, and `patrolSurveys`
+ * from the Cron Trigger. The buttons of the questions' cards and their answer modal are handled here, outside of any
+ * thread's Agent.
  *
  * While D1's `runs` has active runs, {@link reconcileRuns} runs every {@link RECONCILE_INTERVAL_SECONDS} seconds;
  * it stops itself once none is left.
@@ -453,6 +466,63 @@ export class IngressAgent extends Agent<Env> {
 	}
 
 	/**
+	 * Posts `message` in the thread `threadId` and returns its message ID; a `ThreadAgent` posts the cards of its
+	 * questions (`survey`) through this.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async postInThread(
+		threadId: string,
+		message: CardElement | { markdown: string },
+	): Promise<string> {
+		return this.#chatIngress().postInThread(threadId, message);
+	}
+
+	/**
+	 * Posts `card` at the top level of the Slack channel `channelId`; a `ThreadAgent` posts the question card of a
+	 * question it sends through this.
+	 *
+	 * @returns The post and the thread under it.
+	 * @throws See `ChatIngress.postToChannel`.
+	 */
+	async postSurveyCard(
+		channelId: string,
+		card: CardElement,
+	): Promise<SurveyPost> {
+		return this.#chatIngress().surveyChat().postInChannel(channelId, card);
+	}
+
+	/**
+	 * Rewrites the post `messageId` of the thread `threadId` as `card`; a `ThreadAgent` rewrites the cards of its
+	 * questions through this.
+	 *
+	 * @throws If the chat platform fails.
+	 */
+	async editInThread(
+		threadId: string,
+		messageId: string,
+		card: CardElement,
+	): Promise<void> {
+		await this.#chatIngress().editInThread(threadId, messageId, card);
+	}
+
+	/**
+	 * Moves on the questions whose time came (`sweepSurveys`): finishes those left midway, closes those past their
+	 * deadline or answered by everyone, and sends the reminders due where questions are not turned off. The Worker's
+	 * Cron Trigger calls it every 5 minutes.
+	 *
+	 * @returns What the sweep did.
+	 */
+	async patrolSurveys(): Promise<SurveyPatrolReport> {
+		const report = await sweepSurveys(
+			surveyServiceFor(this.env, this.#chatIngress().surveyChat()),
+			settingsStoreFor(this.env),
+		);
+		console.log(`surveys: ${JSON.stringify(report)}`);
+		return report;
+	}
+
+	/**
 	 * Starts {@link reconcileRuns} every {@link RECONCILE_INTERVAL_SECONDS} seconds. Calling it while the schedule
 	 * exists does nothing: `scheduleEvery` keeps one schedule per callback, interval and payload.
 	 */
@@ -621,6 +691,19 @@ export class IngressAgent extends Agent<Env> {
 				users: userRegistryFor(this.env),
 			}),
 			relays: relayStoreFor(this.env),
+			surveys: () => {
+				const service = surveyServiceFor(
+					this.env,
+					this.#chatIngress().surveyChat(),
+				);
+				const settings = settingsStoreFor(this.env);
+				return {
+					desk: service.desk,
+					store: service.store,
+					names: service.directory,
+					turnedOff: (survey) => surveysTurnedOff(settings, survey),
+				};
+			},
 			reactedPosts: slackReactedPosts(this.env),
 			openThread: (threadId) => this.#openThread(threadId),
 			reactionClaims: {

@@ -81,6 +81,7 @@ import { imageFailureMessage } from "../conversation/tools/generate-image";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
+import type { SurveyToolDeps } from "../conversation/tools/survey";
 import { unattendedResult } from "../conversation/unattended";
 import type { DecisionActionPayload } from "../decisions/card";
 import {
@@ -172,6 +173,7 @@ import { NoticeStore } from "../notices/store";
 import { D1IssueThreadLookup } from "../notify/issue-links";
 import { D1RunLedger } from "../notify/runs";
 import { NotionApiPageWriter } from "../notion/writer";
+import { slackPeopleFor } from "../people/slack";
 import { planGist } from "../planner/gist";
 import { plannerWords } from "../planner/messages";
 import { plannerSummary } from "../planner/summary";
@@ -232,6 +234,8 @@ import {
 	type SettingsStore,
 	settingsStoreFor,
 } from "../settings/store";
+import type { SurveyChat } from "../surveys/poster";
+import { surveyServiceFor } from "../surveys/service";
 import type {
 	ChannelResolver,
 	ChannelsConfig,
@@ -484,6 +488,14 @@ export interface ThreadSessionDeps {
 	relayChannels?: RelayChannelCheck;
 	/** Where `send` records what it delivered; defaults to D1's `relays` (`relayStoreFor`). */
 	relays?: Pick<RelayStore, "record">;
+	/**
+	 * Posts and rewrites the cards of `survey`'s questions in Slack, through the ingress Agent. With it, `survey` works
+	 * over D1's questions and Slack with the Worker's secrets (`surveyServiceFor`); without it or
+	 * {@link ThreadSessionDeps.surveys}, `survey` is not offered.
+	 */
+	surveyChat?: SurveyChat;
+	/** What `survey` reaches, in place of what {@link ThreadSessionDeps.surveyChat} builds. */
+	surveys?: SurveyToolDeps;
 	/** The callers' freee sessions; defaults to D1's `freee_links` with the Worker's freee secrets. */
 	freeeSessions?: FreeeSessions;
 	/** Calls freee's API; defaults to the real one. */
@@ -999,6 +1011,7 @@ export class ThreadSession {
 							store: this.#deps.relays ?? relayStoreFor(this.#deps.env),
 						},
 					}),
+			...this.#surveysOf(),
 			apiTokens: {
 				tokens: this.#deps.apiTokens ?? apiTokensFor(this.#deps.env),
 				isPublic: publicChannelCheckFrom(
@@ -1074,6 +1087,32 @@ export class ThreadSession {
 			disabledTools: input.disabledTools,
 			now: this.#deps.now,
 			locale: this.#locale,
+		};
+	}
+
+	/**
+	 * Returns what `survey` reaches: {@link ThreadSessionDeps.surveys}, or else the deployment's questions posting
+	 * through {@link ThreadSessionDeps.surveyChat}; nothing without either.
+	 */
+	#surveysOf(): { surveys?: SurveyToolDeps } {
+		if (this.#deps.surveys !== undefined) {
+			return { surveys: this.#deps.surveys };
+		}
+		const chat = this.#deps.surveyChat;
+		if (chat === undefined) {
+			return {};
+		}
+		const { env, now } = this.#deps;
+		const service = surveyServiceFor(env, chat, now);
+		return {
+			surveys: {
+				desk: service.desk,
+				surveys: service.store,
+				people: slackPeopleFor(env),
+				names: service.directory,
+				check: this.#deps.relayChannels ?? relayChannelCheckFor(env),
+				...(now === undefined ? {} : { now }),
+			},
 		};
 	}
 

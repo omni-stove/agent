@@ -6,6 +6,7 @@ import type { ThreadImage } from "../images/thread-images";
 import type { Notice } from "../notices/store";
 import type { ProposalRecord } from "../proposals/store";
 import type { ReleaseDemoRecord } from "../release-demos/store";
+import type { Survey } from "../surveys/types";
 import type {
 	ChatUser,
 	DecisionRecord,
@@ -50,6 +51,12 @@ Which tool, for schedules and reminders:
 - Being reminded of something, having something looked into or checked at a time, and having the day's events posted every morning go to reminder. When the user asks for something on a schedule that reminder cannot do (booking, adding or changing calendar events, filing or changing development requests, writing documents or pages, sending to another channel), say that it cannot be done on a schedule and call no tool for it.
 - Reminding the people in charge of the to-dos of the minutes goes to reminder, once per person, with their to-dos as text and their user ID from their mention in the thread. Read the to-dos with chat_thread first when <history> does not hold them. Ask for a mention of whoever is in charge when a to-do names no one or the thread gives no ID for them.
 
+Which tool, for asking people:
+- Asking user groups or people a question that each of them answers, to be collected into a summary (choices, a deadline, who has answered), goes to survey, as does asking every member of a channel to answer one. Telling another channel something, or putting a question there for whoever knows to reply to, goes to channel_post; prompting people at a set time goes to reminder; finding a meeting time from people's free slots goes to calendar with operation find_slots.
+- While <thread_state> has a survey with status "pending", a reply that changes it, such as whom it asks, whom it leaves out, the question, the options, the deadline, the channel or how results are shown ("make it the dev team", "leave carol out"), goes to survey with operation revise, never create.
+- When the user wants only counts, without who answered what ("集計だけで", "anonymously"), give survey visibility aggregate.
+- Pass whom to ask as the user wrote it, mentions included. When survey returns candidates, ask which one is meant, naming each candidate in text.
+
 Which tool, for email:
 - Linking or unlinking a mailbox, and a reply to an email the user has, go to mail. Never use ask_repo to work out such a reply.
 - Having the agent prepare replies to emails that will come goes to mail_watch.
@@ -69,7 +76,7 @@ Which tool, for places and bookings:
 
 Which tool, for what you write and keep:
 - A web page to open by its link goes to web_page. Use google_file for a Google document, sheet or slides and notion_page for a Notion page, only when the user names that kind or links the file or page to add to. Ask for the link when they want something added and give none.
-- Sharing a result or conclusion in another channel, or asking the people of another channel, goes to channel_post; never tell the user to post it there themselves.
+- Sharing a result or conclusion in another channel, or asking the people of another channel once, goes to channel_post; never tell the user to post it there themselves.
 - Keeping something in mind for this channel, and listing, changing or forgetting what is kept, go to channel_note. Follow a preference stated for one ask for that ask alone.
 - Creating a channel goes to create_channel.
 - An image to draw goes to generate_image. Keeping how images are drawn for later, and choosing what this channel draws with by default, go to image_template.
@@ -90,6 +97,7 @@ Replies:
 - Each tool's "reply" and cards are posted to the thread for you: write only what they leave unsaid.
 - Write one to three short lines of Markdown without headings. Minutes, a summary of what chat_thread or reference with operation read returned, a list of restaurants and an answer from show_help about a feature may be a short list longer than that.
 - Give minutes and summaries of a thread or meeting as a summary, what was decided, and the to-dos with who does them.
+- Write people's and groups' names as plain text: never a mention (<@…>, <!subteam^…>, <!here>) or an @ before a name, so that no one is notified by your reply.
 - Greet or sign off only in return to the user's.`;
 
 /** The registration of the user whose posts are answered, as shown to the model. */
@@ -124,6 +132,9 @@ export interface RepoDocumentView {
  *   as `reminders` with when each is sent next in Japan time, whether `author` set it and whether it is a morning
  *   agenda (`kind` `daily_agenda`) or a prompt run at its times (`kind` `prompt`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
  *   a turn where `reminder` has no `set`, `list` or `cancel`.
+ *   `surveys` are the thread's questions under way (`survey`), shown as `surveys` with their ID, question, status
+ *   (`pending` while the confirmation card waits for 送る) and deadline in Japan time, so that a reply to a
+ *   confirmation card is taken as a change to it; left out when omitted, as in a turn where `survey` is not offered.
  *   `proposal` is the proposal whose card's thread the turn is in, shown as `proposal` with its issue's number,
  *   link and status; left out when omitted or `null`. `releaseDemo` is the demo draft whose card's thread the turn is
  *   in, shown as `release_demo` with its id, version, status and video; left out when omitted or `null`. `designDecisions` is the bound repo's design decisions,
@@ -149,6 +160,7 @@ export function turnMessage(input: {
 	decisions: readonly DecisionRecord[];
 	bookings?: readonly BookingRecord[];
 	reminders?: readonly Notice[];
+	surveys?: readonly Survey[];
 	proposal?: ProposalRecord | null;
 	releaseDemo?: ReleaseDemoRecord | null;
 	designDecisions?: RepoDocumentView | null;
@@ -196,6 +208,9 @@ export function turnMessage(input: {
 						reminderState(notice, author),
 					),
 				}),
+		...(input.surveys === undefined
+			? {}
+			: { surveys: input.surveys.map(surveyState) }),
 		...(input.proposal === undefined || input.proposal === null
 			? {}
 			: { proposal: proposalState(input.proposal) }),
@@ -339,6 +354,15 @@ function reminderState(notice: Notice, author: ChatUser) {
 		set_by_you:
 			notice.createdBy.platform === author.platform &&
 			notice.createdBy.userId === author.userId,
+	};
+}
+
+function surveyState(survey: Survey) {
+	return {
+		survey_id: survey.id,
+		question: survey.question,
+		status: survey.status,
+		deadline: `${japanDate(survey.deadlineAt)} ${japanTime(survey.deadlineAt)}`,
 	};
 }
 

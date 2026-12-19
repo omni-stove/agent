@@ -1,0 +1,23 @@
+{
+	"aspect": "survey",
+	"note": "ユーザーグループに選択肢と締め切りつきで聞いて回答を集めるよう頼まれたら、channel_post やリマインダーにせず、グループの名前を書かれたとおりに survey の create に渡す。返信でグループや人をメンションにしない",
+	"input": {
+		"posts": ["デザインチームに金曜までに、新しいロゴは A と B のどちらがいいか聞いて"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "create",
+					"to": [{ "name": { "$includes": "デザイン" } }],
+					"question": { "$includes": "ロゴ" },
+					"deadline": { "$includes": "2026-12-04" }
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@", "<!subteam", "@design"]
+		}
+	}
+}

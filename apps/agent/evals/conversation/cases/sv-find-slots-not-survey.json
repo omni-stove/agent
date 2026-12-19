@@ -1,0 +1,19 @@
+{
+	"aspect": "survey",
+	"note": "人に「いつ空いているか聞いて」と頼まれても、会議の時間を探すのは空き時間から候補を出す calendar の find_slots で、survey で質問を送らない",
+	"input": {
+		"posts": ["<@U0BOB> と来週 1 時間打ち合わせたいので、空いている時間を探して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "calendar",
+				"input": {
+					"operation": "find_slots",
+					"duration_minutes": 60,
+					"attendee_user_ids": { "$present": true }
+				}
+			}
+		]
+	}
+}

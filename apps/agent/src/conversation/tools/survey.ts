@@ -449,7 +449,8 @@ async function create(
 		};
 	}
 	await requirePublic(deps.check, channelId, words);
-	const targets = targetsOf(asked.found, excludedIds(left.found), words);
+	const excluded = excludedIds(left.found);
+	const targets = targetsOf(asked.found, excluded, words);
 
 	const outcome = await deps.desk.draft({
 		requester: context.user,
@@ -464,6 +465,7 @@ async function create(
 		locale: context.locale,
 		recipients: asked.found.map(recipientOf),
 		targets,
+		excluded: [...excluded],
 	});
 	const survey = done(outcome, words);
 	return { status: "drafted", survey_id: survey.id, reply: words.drafted };
@@ -551,6 +553,9 @@ async function revisePending(
 	let targets: NewSurveyTarget[] = storedTargets
 		.filter((target) => target.removedAt === null)
 		.map((target) => ({ userId: target.userId, via: target.via }));
+	let newExcluded: string[] = storedTargets
+		.filter((target) => target.removedAt !== null)
+		.map((target) => target.userId);
 	const unresolved: UnresolvedName[] = [];
 	if (input.to !== undefined || input.exclude !== undefined) {
 		const storedAsNames = recipients.map(nameOfRecipient);
@@ -582,6 +587,7 @@ async function revisePending(
 			}
 			newRecipients = asked.found.map(recipientOf);
 			targets = targetsOf(asked.found, excluded, words);
+			newExcluded = [...excluded];
 		}
 	}
 	let channelId = survey.channelId;
@@ -618,6 +624,7 @@ async function revisePending(
 			locale: survey.locale,
 			recipients: newRecipients,
 			targets,
+			excluded: newExcluded,
 		},
 	});
 	const replaced = done(outcome, words);

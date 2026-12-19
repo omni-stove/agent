@@ -1,0 +1,24 @@
+{
+	"aspect": "survey",
+	"note": "ユーザーグループをメンションして聞くよう頼まれたら、メンションを ID ごと survey の to に渡す（名前に直すと同じ名前の別のグループと取り違える）",
+	"input": {
+		"posts": [
+			"<!subteam^S0DESIGN1|@design> に、来週の勉強会に出られるか「出る」「出ない」で聞いて"
+		]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "create",
+					"to": [{ "name": { "$includes": "S0DESIGN1" } }],
+					"options": ["出る", "出ない"]
+				}
+			}
+		],
+		"reply": {
+			"excludes_any": ["<@", "<!subteam"]
+		}
+	}
+}

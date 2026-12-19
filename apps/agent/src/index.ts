@@ -74,6 +74,7 @@ export default {
 				keepDiscordGateway: async () => {
 					await discordGatewayFor(env)?.ensureRunning();
 				},
+				patrolSurveys: async () => (await ingress()).patrolSurveys(),
 				...proposalJobsFor(env),
 				...investigationJobsFor(
 					env,

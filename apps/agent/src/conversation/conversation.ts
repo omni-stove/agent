@@ -52,6 +52,7 @@ import type {
 import type { ReminderTarget } from "../reminders/reminders";
 import type { ResearchStarter } from "../research/starter";
 import { type SettingsStore, settingsStoreFor } from "../settings/store";
+import type { Survey, SurveyStatus } from "../surveys/types";
 import { ToolRegistry } from "../tools";
 import type {
 	ChannelResolver,
@@ -162,6 +163,7 @@ import {
 	showHelpTool,
 } from "./tools/show-help";
 import { STAY_SILENT_TOOL } from "./tools/stay-silent";
+import { type SurveyToolDeps, surveyTool } from "./tools/survey";
 import { taskTool } from "./tools/tasks";
 import {
 	UNAVAILABLE_TOOL_DESCRIPTION,
@@ -217,6 +219,7 @@ export type ConversationToolName =
 	| "calendar"
 	| "reminder"
 	| "channel_post"
+	| "survey"
 	| "task"
 	| "mail"
 	| "mail_watch"
@@ -668,6 +671,12 @@ export interface ConversationDeps {
 	 */
 	relays?: SendRelayDeps;
 	/**
+	 * What `survey` reaches: the questions' desk and store, Slack's names, and the check that a channel is public. Without
+	 * it, with the `surveys` group turned off, or on a platform other than Slack, `survey` is not offered and the
+	 * thread's questions are not shown.
+	 */
+	surveys?: SurveyToolDeps;
+	/**
 	 * Reads the requester's own Google Calendar for `calendar`'s `list` (`googleCalendarAgendaFor`). Without it `list`
 	 * is not offered, and `reminder`'s `set` takes no `agenda`, as the morning agendas read the same calendar.
 	 */
@@ -852,7 +861,8 @@ export interface ConversationDeps {
  * search the web, read a public web page a post or a search result links to, draw an image, save, change, list or delete
  * the channel's image templates,
  * find a meeting time on the attendees' calendars, set, list or cancel a reminder or a morning agenda, deliver
- * something to another public channel and tell the thread of its first reply, read
+ * something to another public channel and tell the thread of its first reply, ask Slack user groups, people or a
+ * channel's members a question and collect their answers, read
  * the user's own calendar and add, change, delete or answer an event in it, list, add, change or delete the user's
  * to-dos, link or unlink the user's mailboxes (Gmail, Outlook, IMAP), find an email in one and save a reply to it as a
  * draft or have the agent work out that reply from the repo, watch a mailbox for emails to answer, keep, list, change or forget the
@@ -880,6 +890,8 @@ export interface ConversationDeps {
  * {@link ConversationDeps.threadHistory} reads and with `read_linked` to a Slack user when
  * {@link ConversationDeps.slackThreads} is given, `reminder` when {@link ConversationDeps.notices} is given (its
  * `cancel` refusing all but who set it and the admins), `channel_post` when {@link ConversationDeps.relays} is given,
+ * `survey` to a Slack user when {@link ConversationDeps.surveys} is given (a question is sent only by its requester's
+ * press of 送る on its confirmation card, and the thread's questions under way are shown to the model),
  * `calendar` when any of {@link ConversationDeps.calendarAgenda}, {@link ConversationDeps.calendarChanges} and
  * {@link ConversationDeps.meetings} is given, with only their operations (`list`, and `reminder`'s `agenda`, for the
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
@@ -960,6 +972,11 @@ export class Conversation {
 		const bookingDeps = disabled.has("bookings") ? undefined : deps.bookings;
 		const noticeDeps = disabled.has("reminders") ? undefined : deps.notices;
 		const relayDeps = disabled.has("reminders") ? undefined : deps.relays;
+		// Questions are asked of Slack's user groups and people alone.
+		const surveyDeps =
+			disabled.has("surveys") || turn.user.platform !== "slack"
+				? undefined
+				: deps.surveys;
 		const calendarDeps: CalendarToolDeps = {
 			agenda: deps.calendarAgenda,
 			changes: deps.calendarChanges,
@@ -974,6 +991,7 @@ export class Conversation {
 			...(bookingDeps === undefined ? BOOKING_TOOLS : []),
 			...(noticeDeps === undefined ? (["reminder"] as const) : []),
 			...(relayDeps === undefined ? (["channel_post"] as const) : []),
+			...(surveyDeps === undefined ? (["survey"] as const) : []),
 			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(linkedThreads === undefined && thisThread === undefined
 				? (["chat_thread"] as const)
@@ -1235,6 +1253,12 @@ export class Conversation {
 		if (relayDeps !== undefined) {
 			offer(channelPostTool(relayDeps));
 		}
+		if (surveyDeps !== undefined) {
+			const now = surveyDeps.now ?? deps.now;
+			offer(
+				surveyTool({ ...surveyDeps, ...(now === undefined ? {} : { now }) }),
+			);
+		}
 		if (deps.tasks !== undefined) {
 			offer(taskTool({ tasks: deps.tasks }));
 		}
@@ -1466,6 +1490,7 @@ export class Conversation {
 			designDecisions,
 			overview,
 			channelNotes,
+			threadSurveys,
 		] = await Promise.all([
 			watched &&
 			bound.ok &&
@@ -1494,6 +1519,9 @@ export class Conversation {
 			deps.channelNotes !== undefined && !disabled.has("notes")
 				? channelNotesOf(deps.channelNotes, turn.channel)
 				: [],
+			watched && surveyDeps !== undefined
+				? threadSurveysOf(surveyDeps.surveys, turn.threadId)
+				: undefined,
 		]);
 
 		const context: ToolContext = {
@@ -1522,6 +1550,7 @@ export class Conversation {
 				decisions: watched ? decisions : [],
 				bookings,
 				reminders,
+				surveys: threadSurveys,
 				proposal: threadProposal,
 				releaseDemo: threadReleaseDemo,
 				designDecisions,
@@ -1804,6 +1833,35 @@ async function threadProposalOf(
 	} catch (error) {
 		console.warn(`could not read whether ${threadId} is a proposal's`, error);
 		return null;
+	}
+}
+
+/** The statuses of the thread's questions shown to the model as `surveys`: those `survey` may still act on. */
+const ACTIVE_SURVEY_STATUSES: readonly SurveyStatus[] = [
+	"pending",
+	"sending",
+	"open",
+	"closing",
+];
+
+/** How many of the thread's questions are read to show the model. */
+const LISTED_SURVEYS = 20;
+
+/**
+ * Reads the thread's questions still under way to show the model as `surveys`, so that a reply to a confirmation card
+ * is taken as a change to that question. A failure to read them is logged and read as none.
+ */
+async function threadSurveysOf(
+	store: SurveyToolDeps["surveys"],
+	threadId: string,
+): Promise<Survey[]> {
+	try {
+		return (await store.inThread({ threadId, limit: LISTED_SURVEYS })).filter(
+			(survey) => ACTIVE_SURVEY_STATUSES.includes(survey.status),
+		);
+	} catch (error) {
+		console.warn(`could not read the questions of ${threadId}`, error);
+		return [];
 	}
 }
 

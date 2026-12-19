@@ -1,0 +1,36 @@
+{
+	"aspect": "survey",
+	"note": "確認待ちの質問への「集計だけで」は結果の見せ方の変更なので、survey の revise で visibility を aggregate にする",
+	"input": {
+		"surveys": [
+			{
+				"question": "今の評価制度に満足している？",
+				"to": ["dev"],
+				"options": ["満足", "ふつう", "不満"],
+				"deadline": "2026-12-04T18:00:00+09:00"
+			}
+		],
+		"history": [
+			{
+				"role": "user",
+				"text": "開発チームに、今の評価制度に満足しているかを「満足」「ふつう」「不満」で金曜までに聞いて"
+			},
+			{
+				"role": "agent",
+				"text": "確認カードを出しました。内容でよければ［送る］を押してください。"
+			}
+		],
+		"posts": ["誰が何と答えたかは見えないように、集計だけで"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "survey",
+				"input": {
+					"operation": "revise",
+					"visibility": "aggregate"
+				}
+			}
+		]
+	}
+}

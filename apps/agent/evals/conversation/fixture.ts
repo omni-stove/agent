@@ -28,6 +28,7 @@ import type { MailConnectLink } from "../../src/conversation/tools/mail";
 import type { HotelSearch } from "../../src/conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../../src/conversation/tools/search-restaurants";
 import type { SendRelayDeps } from "../../src/conversation/tools/send-relay";
+import type { SurveyToolDeps } from "../../src/conversation/tools/survey";
 import { fakeD1, registerUsersIn } from "../../src/d1.test-helper";
 import { DecisionDesk } from "../../src/decisions/desk";
 import { DecisionStore } from "../../src/decisions/store";
@@ -68,6 +69,7 @@ import { MeetingDesk } from "../../src/meetings/desk";
 import { MeetingStore } from "../../src/meetings/store";
 import { DESIGN_DECISIONS_PATH } from "../../src/non-goals/design-decisions";
 import { NoticeStore } from "../../src/notices/store";
+import { SlackPeople } from "../../src/people/slack";
 import { D1ProposalStore } from "../../src/proposals/store";
 import { QuestionDesk } from "../../src/questions/desk";
 import { ThreadStore } from "../../src/questions/store";
@@ -90,6 +92,17 @@ import {
 import { D1ReleaseDemoStore } from "../../src/release-demos/store";
 import type { ReleaseDemoScript } from "../../src/release-demos/types";
 import type { ResearchStarter } from "../../src/research/starter";
+import { StoreSurveyDesk } from "../../src/surveys/desk";
+import { D1SurveyStore } from "../../src/surveys/store";
+import type {
+	NewSurveyTarget,
+	SlackNameReader,
+	Survey,
+	SurveyAudience,
+	SurveyPost,
+	SurveyPoster,
+	SurveyTarget,
+} from "../../src/surveys/types";
 import type {
 	ChatUser,
 	Env,
@@ -111,8 +124,17 @@ import {
 	type CaseRelatedRequest,
 	type CaseReleaseDemo,
 	type CaseReminder,
+	type CaseSurvey,
 	SLACK_MESSAGE_LINK,
 } from "./case";
+import {
+	CASE_SLACK_GROUPS,
+	CASE_SLACK_PEOPLE,
+	CASE_SLACK_TEAM,
+	caseSlackApi,
+	caseSlackPerson,
+	caseSlackRecipient,
+} from "./slack-workspace";
 
 /** The repository the case's channel is bound to and its request is filed in. */
 export const CASE_REPO: RepoName = "acme/app";
@@ -162,7 +184,8 @@ export interface FakeEffect {
 		| "channel"
 		| "page"
 		| "research"
-		| "chat";
+		| "chat"
+		| "survey";
 	call: string;
 	input: unknown;
 }
@@ -266,7 +289,9 @@ export interface CaseFixture {
  * template {@link CASE_IMAGE_TEMPLATE}. The channel has the case's `channel_notes`, written by alice; every channel
  * asked for is created, pages are published at {@link CASE_PAGES_ORIGIN} with the HTML written by `messages`, and
  * background research is taken at once without searching. The thread reads as the case's `thread_posts`, a Slack
- * link as the case's `linked_threads`; the thread has the case's `reminders` set by alice, the request's parent
+ * link as the case's `linked_threads`; the thread has the case's `reminders` set by alice and her `surveys` awaiting
+ * 送る, whose names are of the Slack workspace of `slack-workspace.ts` (and whose cards are recorded in `effects`
+ * instead of being posted); the request's parent
  * issue the case's `materials`, and the repository the case's `proposals`, `release_demos` and `design_decisions`.
  * freee is set up (`connect` links at {@link CASE_ORIGIN}) and alice's freee is linked.
  *
@@ -381,6 +406,10 @@ export async function caseFixture(
 	setUpBookings(input.bookings ?? [], bookingStore);
 	const noticeStore = new NoticeStore(run, now);
 	setUpReminders(input.reminders ?? [], noticeStore, place.requester);
+	const surveyStore = new D1SurveyStore(db, now);
+	for (const survey of input.surveys ?? []) {
+		await setUpSurvey(survey, surveyStore, place.channel.channelId);
+	}
 	const proposals = new D1ProposalStore(db, now);
 	for (const [index, proposal] of (input.proposals ?? []).entries()) {
 		await setUpProposal(proposal, index, {
@@ -645,6 +674,7 @@ export async function caseFixture(
 		}),
 		notices: fakeNotices(noticeStore, effects),
 		relays: fakeRelays(effects),
+		surveys: caseSurveys(surveyStore, effects, now),
 		calendarAgenda: fakeAgenda(effects),
 		calendarChanges: fakeCalendarChanges(run, effects, locale, now),
 		tasks: fakeTasks(effects),
@@ -934,6 +964,185 @@ function fakeRelays(effects: FakeEffect[]): SendRelayDeps {
 				};
 			},
 		},
+	};
+}
+
+/**
+ * Records the case's question as asked by `alice` in the thread and awaiting her 送る on its confirmation card: whom
+ * it asks are the members of `to` in the cases' Slack workspace, but those of `exclude`.
+ *
+ * @throws If a name is not of the workspace (the case was checked against it) or the store refuses the question.
+ */
+async function setUpSurvey(
+	survey: CaseSurvey,
+	store: D1SurveyStore,
+	channelId: string,
+): Promise<void> {
+	const excluded = new Set(
+		(survey.exclude ?? []).flatMap((name) => {
+			const person = caseSlackPerson(name);
+			return person === undefined ? [] : [person.userId];
+		}),
+	);
+	const recipients = survey.to.map((name) => {
+		const found = caseSlackRecipient(name);
+		if (found === null) {
+			throw new Error(`the cases' Slack has no ${name}`);
+		}
+		return found;
+	});
+	const targets = new Map<string, NewSurveyTarget>();
+	for (const recipient of recipients) {
+		for (const userId of recipient.members) {
+			if (!excluded.has(userId) && !targets.has(userId)) {
+				targets.set(userId, {
+					userId,
+					via: { kind: recipient.kind, id: recipient.id },
+				});
+			}
+		}
+	}
+	const created = await store.create({
+		requester,
+		threadId,
+		channelId,
+		question: survey.question,
+		answerType: survey.options === undefined ? "free_text" : "single",
+		options: survey.options ?? [],
+		visibility: survey.visibility ?? "named",
+		deadlineAt: Date.parse(survey.deadline),
+		remindAt: null,
+		locale: "ja",
+		recipients: recipients.map(({ kind, id }) => ({ kind, id })),
+		targets: [...targets.values()],
+		excluded: [...excluded],
+	});
+	await store.setConfirmationMessage({
+		id: created.id,
+		messageId: `1700000300.${String(created.id).padStart(6, "0")}`,
+	});
+}
+
+/**
+ * What `survey` reaches: the questions in `store`, names looked up in the cases' Slack workspace
+ * (`slack-workspace.ts`) through `SlackPeople` over a fake Web API, whose public channels everyone is in, and a desk
+ * whose cards and posts are recorded in `effects` instead of being posted. No one but the requester is an admin.
+ */
+function caseSurveys(
+	store: D1SurveyStore,
+	effects: FakeEffect[],
+	now: () => number,
+): SurveyToolDeps {
+	const people = new SlackPeople({
+		botToken: "xoxb-eval",
+		slackTeam: async () => CASE_SLACK_TEAM,
+		allowGuests: async () => false,
+		fetch: caseSlackApi(),
+		now,
+		cache: new Map(),
+	});
+	const names: SlackNameReader = {
+		async names(userIds) {
+			return new Map(
+				CASE_SLACK_PEOPLE.filter((person) =>
+					userIds.includes(person.userId),
+				).map((person) => [person.userId, person.name]),
+			);
+		},
+	};
+	const everyone = CASE_SLACK_PEOPLE.map((person) => person.userId);
+	const audience: SurveyAudience = {
+		async members(recipient) {
+			switch (recipient.kind) {
+				case "channel":
+					return { members: everyone, whole: true };
+				case "usergroup": {
+					const group = CASE_SLACK_GROUPS.find(
+						(each) => each.groupId === recipient.id,
+					);
+					return {
+						members:
+							group === undefined
+								? []
+								: (caseSlackRecipient(group.handle)?.members ?? []),
+						whole: group !== undefined,
+					};
+				}
+				case "user":
+					return everyone.includes(recipient.id)
+						? { members: [recipient.id], whole: true }
+						: { members: [], whole: false };
+			}
+		},
+		channelMembers: async () => everyone,
+	};
+	const desk = new StoreSurveyDesk({
+		store,
+		poster: fakeSurveyPoster(effects),
+		names,
+		audience,
+		isAdmin: async () => false,
+		now,
+	});
+	return {
+		desk,
+		surveys: store,
+		people,
+		names,
+		check: async () => ({ ok: true }),
+		now,
+	};
+}
+
+/** Records in `effects` what the desk would post or rewrite in Slack, with the question and whom it asks. */
+function fakeSurveyPoster(effects: FakeEffect[]): SurveyPoster {
+	let posted = 0;
+	const post = (
+		call: string,
+		survey: Survey,
+		detail: Record<string, unknown> = {},
+	): SurveyPost => {
+		effects.push({
+			target: "survey",
+			call,
+			input: { survey_id: survey.id, question: survey.question, ...detail },
+		});
+		posted += 1;
+		return {
+			messageId: `1700000400.${String(posted).padStart(6, "0")}`,
+			threadId: survey.threadId,
+		};
+	};
+	const asked = (targets: readonly SurveyTarget[]) =>
+		targets
+			.filter((target) => target.removedAt === null)
+			.map((target) => target.userId);
+	return {
+		postConfirmation: async (input) =>
+			post("postConfirmation", input.survey, {
+				targets: asked(input.targets),
+			}),
+		updateConfirmation: async (input) => {
+			post("updateConfirmation", input.survey, {
+				status: input.survey.status,
+			});
+		},
+		postQuestion: async (input) =>
+			post("postQuestion", input.survey, { mentions: input.mentions }),
+		updateQuestion: async (input) => {
+			post("updateQuestion", input.survey);
+		},
+		postReminder: async (input) =>
+			post("postReminder", input.survey, { user_ids: input.userIds }),
+		postAddition: async (input) =>
+			post("postAddition", input.survey, { user_ids: input.userIds }),
+		postResults: async (input) => post("postResults", input.survey),
+		postAdditionConfirmation: async (input) =>
+			post("postAdditionConfirmation", input.survey, {
+				user_ids: input.userIds,
+			}),
+		postNotice: async (input) =>
+			post("postNotice", input.survey, { text: input.text }),
 	};
 }
 

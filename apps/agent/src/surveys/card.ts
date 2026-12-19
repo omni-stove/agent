@@ -37,16 +37,22 @@ export const SURVEY_DISCARD_ACTION = `${SURVEY_ACTION_PREFIX}discard`;
 /** The action ID of the question card's 回答する, which opens `answerModal`. */
 export const SURVEY_ANSWER_ACTION = `${SURVEY_ACTION_PREFIX}answer`;
 
-/** What a button of a question's cards asks for: to send, discard or answer the question `surveyId`. */
-export interface SurveyActionPayload {
-	kind: "send" | "discard" | "answer";
-	surveyId: number;
-}
+/** The action ID of 加える on the card that adds people to a question already sent ({@link additionCard}). */
+export const SURVEY_ADD_ACTION = `${SURVEY_ACTION_PREFIX}add`;
+
+/**
+ * What a button of a question's cards asks for: to send, discard or answer the question `surveyId`, or to add
+ * `userIds` to it.
+ */
+export type SurveyActionPayload =
+	| { kind: "send" | "discard" | "answer"; surveyId: number }
+	| { kind: "add"; surveyId: number; userIds: string[] };
 
 const ACTION_KINDS = new Map<string, SurveyActionPayload["kind"]>([
 	[SURVEY_SEND_ACTION, "send"],
 	[SURVEY_DISCARD_ACTION, "discard"],
 	[SURVEY_ANSWER_ACTION, "answer"],
+	[SURVEY_ADD_ACTION, "add"],
 ]);
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -196,7 +202,7 @@ export function confirmationCard(input: SurveyConfirmationInput): CardElement {
 			),
 		);
 	}
-	const payload = (kind: SurveyActionPayload["kind"]) =>
+	const payload = (kind: "send" | "discard") =>
 		JSON.stringify({ kind, surveyId: survey.id } satisfies SurveyActionPayload);
 	children.push(
 		Actions([
@@ -279,6 +285,57 @@ export function questionCard(input: SurveyQuestionInput): CardElement {
 		);
 	} else {
 		children.push(Divider(), CardText(questionEnding(survey)));
+	}
+	// Card() is typed as the general ChatElement, but what it builds is always a card.
+	return Card({ title: card.title, children }) as CardElement;
+}
+
+/**
+ * Builds the card posted in the thread a question was asked in when people are to be added to it after it was sent:
+ * the people to add by name, none of them mentioned ({@link inertText}), the question, its channel and deadline. Its
+ * 加える (action ID {@link SURVEY_ADD_ACTION}, read with {@link parseSurveyAction}) carries the people, so that who is
+ * added is who the card showed. With `added` it says they were added and has no button, as it does while the question
+ * no longer takes answers.
+ */
+export function additionCard(
+	input: SurveyCardInput & { userIds: readonly string[]; added?: boolean },
+): CardElement {
+	const { survey } = input;
+	const words = surveyCardWords(survey.locale);
+	const card = words.addition;
+	const children: CardPart[] = [
+		CardText(
+			`${card.people}: ${words.list(input.userIds.map((id) => nameOf(id, input.names)))}`,
+		),
+		CardText(`${words.confirmation.question}\n${inertText(survey.question)}`),
+		CardText(
+			[
+				`${words.confirmation.channel}: <#${survey.channelId}>`,
+				`${words.confirmation.deadline}: ${formatSurveyTime(survey.deadlineAt, survey.locale)}`,
+			].join("\n"),
+		),
+		Divider(),
+	];
+	if (input.added === true) {
+		children.push(CardText(card.added));
+	} else if (survey.status !== "open") {
+		children.push(CardText(card.closed));
+	} else {
+		children.push(
+			Actions([
+				Button({
+					id: SURVEY_ADD_ACTION,
+					label: card.add,
+					style: "primary",
+					value: JSON.stringify({
+						kind: "add",
+						surveyId: survey.id,
+						userIds: [...input.userIds],
+					} satisfies SurveyActionPayload),
+				}),
+			]),
+			CardText(card.hint),
+		);
 	}
 	// Card() is typed as the general ChatElement, but what it builds is always a card.
 	return Card({ title: card.title, children }) as CardElement;
@@ -422,12 +479,21 @@ export function parseSurveyAction(
 	} catch {
 		return null;
 	}
-	const surveyId =
+	const fields =
 		typeof parsed === "object" && parsed !== null
-			? (parsed as Record<string, unknown>).surveyId
-			: undefined;
-	return typeof surveyId === "number" && Number.isSafeInteger(surveyId)
-		? { kind, surveyId }
+			? (parsed as Record<string, unknown>)
+			: {};
+	const { surveyId, userIds } = fields;
+	if (typeof surveyId !== "number" || !Number.isSafeInteger(surveyId)) {
+		return null;
+	}
+	if (kind !== "add") {
+		return { kind, surveyId };
+	}
+	return Array.isArray(userIds) &&
+		userIds.length > 0 &&
+		userIds.every((id) => typeof id === "string" && SLACK_ID.test(id))
+		? { kind, surveyId, userIds: userIds as string[] }
 		: null;
 }
 

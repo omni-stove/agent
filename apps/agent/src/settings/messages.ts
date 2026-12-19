@@ -44,6 +44,7 @@ export const settingsWords = dictionary({
 			images: "画像",
 			meetings: "日程調整・予定の確認と変更",
 			reminders: "リマインダー・朝の予定まとめ・別のチャンネルへの投稿",
+			surveys: "質問と回答集め（新しい質問と催促）",
 			tasks: "ToDo（Google Tasks）",
 			mail: "メールの返信の下書き・メールの見張り（Gmail）",
 			proposals: "毎朝の改善提案",
@@ -101,6 +102,8 @@ export const settingsWords = dictionary({
 			images: "images",
 			meetings: "meeting scheduling and calendar",
 			reminders: "reminders, morning agendas and posts to other channels",
+			surveys:
+				"questions to people and collecting answers (new questions and reminders)",
 			tasks: "to-dos (Google Tasks)",
 			mail: "email reply drafts and mail watches (Gmail)",
 			proposals: "weekday-morning improvement proposals",

@@ -27,6 +27,9 @@ export const TOOL_GROUPS = {
 	images: ["generate_image", "image_template"],
 	meetings: ["calendar"],
 	reminders: ["reminder", "channel_post"],
+	// Turning it off in a channel also keeps the sweep from reminding of the questions asked or posted there
+	// (`sweepSurveys`), and the confirmation cards of questions posted there from sending them.
+	surveys: ["survey"],
 	tasks: ["task"],
 	// Turning it off in a channel also stops the watches that post there (`patrolMailWatches`) and their digests.
 	mail: ["mail", "mail_watch"],

@@ -102,6 +102,7 @@ export const UNATTENDED_RULES = {
 	image_template: null,
 	reminder: null,
 	channel_post: null,
+	survey: null,
 	channel_note: null,
 	create_channel: null,
 	web_page: null,
