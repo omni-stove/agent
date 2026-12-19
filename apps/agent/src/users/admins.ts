@@ -6,6 +6,7 @@ import {
 	slackProfileIsOfWorkspace,
 	slackTeamFrom,
 } from "./membership";
+import { readSlackUsers } from "./slack-users";
 
 const SLACK_API = "https://slack.com/api";
 const DISCORD_API = "https://discord.com/api/v10";
@@ -13,7 +14,6 @@ const DISCORD_ADMINISTRATOR = 1n << 3n;
 const DISCORD_MANAGE_GUILD = 1n << 5n;
 // Listing admins reads only this many pages, so that a large workspace or server cannot hold the turn for long.
 const SLACK_USERS_PAGES = 20;
-const SLACK_USERS_PAGE_SIZE = 200;
 const DISCORD_MEMBERS_PAGES = 10;
 const DISCORD_MEMBERS_PAGE_SIZE = 1000;
 
@@ -294,36 +294,17 @@ async function slackAdmins(
 	fetcher: typeof fetch,
 ): Promise<string[]> {
 	const teamId = await slackTeam();
-	const admins: string[] = [];
-	let cursor = "";
-	for (let page = 0; page < SLACK_USERS_PAGES; page++) {
-		const params = new URLSearchParams({
-			limit: String(SLACK_USERS_PAGE_SIZE),
-		});
-		if (cursor !== "") {
-			params.set("cursor", cursor);
-		}
-		const body = await slackGet(env, "users.list", params, fetcher);
-		if (!Array.isArray(body.members)) {
-			throw new Error("Slack users.list returned no members");
-		}
-		for (const profile of body.members.map(objectOf)) {
-			if (
-				profile !== null &&
-				typeof profile.id === "string" &&
-				profile.is_bot !== true &&
-				slackProfileIsAdmin(profile, teamId)
-			) {
-				admins.push(profile.id);
-			}
-		}
-		const next = objectOf(body.response_metadata)?.next_cursor;
-		if (typeof next !== "string" || next === "") {
-			break;
-		}
-		cursor = next;
-	}
-	return admins;
+	const { members } = await readSlackUsers(
+		(params) => slackGet(env, "users.list", params, fetcher),
+		SLACK_USERS_PAGES,
+	);
+	return members.flatMap((profile) =>
+		typeof profile.id === "string" &&
+		profile.is_bot !== true &&
+		slackProfileIsAdmin(profile, teamId)
+			? [profile.id]
+			: [],
+	);
 }
 
 function slackProfileIsAdmin(
