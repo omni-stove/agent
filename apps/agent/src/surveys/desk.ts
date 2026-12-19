@@ -64,7 +64,8 @@ export function surveyReminderAt(
 	let day = jstDayStart(due);
 	const time = due - day;
 	if (isBusinessDay(day) && time >= OPENS_MS) {
-		return day + Math.min(time, LAST_REMINDER_MS);
+		const moved = day + Math.min(time, LAST_REMINDER_MS);
+		return moved >= sentAt ? moved : null;
 	}
 	for (day -= DAY_MS; day + LAST_REMINDER_MS >= sentAt; day -= DAY_MS) {
 		if (isBusinessDay(day)) {
@@ -352,7 +353,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			deadlineAt: revision.deadlineAt,
 			remindAt:
 				revision.remindAt === undefined
-					? remindAtAfter(survey, revision.deadlineAt)
+					? remindAtAfter(survey, revision.deadlineAt, this.#now())
 					: revision.remindAt,
 			removeTargets: removing.length > 0 ? removing : undefined,
 		};
@@ -1011,16 +1012,21 @@ function countRefusal(count: number): SurveyRefusal | null {
 	return count > MAX_SURVEY_TARGETS ? "too_many_targets" : null;
 }
 
-/** Returns the new reminder for a deadline moved to `deadlineAt`, or `undefined` to leave it as it is. */
+/**
+ * Returns the new reminder for a deadline moved to `deadlineAt` at `now`, or `undefined` to leave it as it is.
+ * A reminder that would fall before `now` is dropped (`null`), as it would go out outside business hours.
+ */
 function remindAtAfter(
 	survey: Survey,
 	deadlineAt: number | undefined,
+	now: number,
 ): number | null | undefined {
 	if (deadlineAt === undefined) {
 		return undefined;
 	}
 	if (survey.remindedAt === null) {
-		return surveyReminderAt(survey.sentAt ?? survey.createdAt, deadlineAt);
+		const at = surveyReminderAt(survey.sentAt ?? survey.createdAt, deadlineAt);
+		return at !== null && at < now ? null : at;
 	}
 	// It was reminded already, and is reminded once; only a reminder the new deadline comes before has to go.
 	return survey.remindAt !== null && survey.remindAt >= deadlineAt

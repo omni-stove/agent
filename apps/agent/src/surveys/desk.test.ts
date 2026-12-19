@@ -575,10 +575,14 @@ describe("締める", () => {
 		clock = survey.deadlineAt;
 		expect((await patrol()).closed).toBe(1);
 		const [results] = poster.of("postResults");
-		expect((results?.survey as Survey).status).toBe("closing");
+		expect(((results ?? {}) as { survey: Survey }).survey.status).toBe(
+			"closing",
+		);
 		expect(results?.answers).toHaveLength(1);
 		const updated = poster.of("updateQuestion").at(-1);
-		expect((updated?.survey as Survey).status).toBe("closed");
+		expect(((updated ?? {}) as { survey: Survey }).survey.status).toBe(
+			"closed",
+		);
 	});
 
 	it("頼んだ人と管理者だけが締められる", async () => {
@@ -599,7 +603,9 @@ describe("締める", () => {
 		await desk.close({ id, by: REQUESTER });
 		const [results] = poster.of("postResults");
 		expect(
-			(results?.answers as { userId: string }[]).map((each) => each.userId),
+			((results ?? {}) as { answers: { userId: string }[] }).answers.map(
+				(each) => each.userId,
+			),
 		).toEqual([""]);
 		expect(sqlite.prepare("SELECT * FROM survey_answers").all()).toEqual([]);
 	});
@@ -631,7 +637,9 @@ describe("送った後に直す", () => {
 		const [results] = poster.of("postResults");
 		expect(results?.answeredUserIds).toEqual(["U1", "U3"]);
 		expect(
-			(results?.answers as { userId: string }[]).map((each) => each.userId),
+			((results ?? {}) as { answers: { userId: string }[] }).answers.map(
+				(each) => each.userId,
+			),
 		).toEqual(["U1", "U3"]);
 	});
 
@@ -751,7 +759,9 @@ describe("取り消す", () => {
 		const cancelled = await desk.cancel({ id: survey.id, by: REQUESTER });
 		expect(surveyOf(cancelled).status).toBe("cancelled");
 		const updated = poster.of("updateQuestion").at(-1);
-		expect((updated?.survey as Survey).status).toBe("cancelled");
+		expect(((updated ?? {}) as { survey: Survey }).survey.status).toBe(
+			"cancelled",
+		);
 		clock = survey.remindAt ?? 0;
 		await patrol();
 		clock = survey.deadlineAt;
