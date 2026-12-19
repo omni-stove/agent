@@ -649,6 +649,7 @@ describe("revise", () => {
 				{ userId: "UTANAKA0", via: { kind: "usergroup", id: "SDESIGN0" } },
 				{ userId: "USATO000", via: { kind: "usergroup", id: "SDESIGN0" } },
 			],
+			excluded: ["UBOB0000"],
 		});
 	});
 
