@@ -422,10 +422,7 @@ export class D1SurveyStore implements SurveyStore {
 		return results.map(surveyOf);
 	}
 
-	async pastDeadline(input: {
-		now: number;
-		limit: number;
-	}): Promise<Survey[]> {
+	async pastDeadline(input: { now: number; limit: number }): Promise<Survey[]> {
 		const { results } = await this.#db
 			.prepare(
 				`SELECT ${SURVEY_COLUMNS} FROM surveys
@@ -438,10 +435,7 @@ export class D1SurveyStore implements SurveyStore {
 		return results.map(surveyOf);
 	}
 
-	async remindersDue(input: {
-		now: number;
-		limit: number;
-	}): Promise<Survey[]> {
+	async remindersDue(input: { now: number; limit: number }): Promise<Survey[]> {
 		const { results } = await this.#db
 			.prepare(
 				`SELECT ${SURVEY_COLUMNS} FROM surveys
