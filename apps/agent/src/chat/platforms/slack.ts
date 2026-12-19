@@ -8,6 +8,11 @@ import type { ChatPlatform } from "./types";
 // Slack's channel IDs and `ts` values never contain a colon.
 const THREAD_ID = /^slack:([^:]+):([^:]+)$/;
 
+// A DM's ID starts with D. The agent is not sent the posts there, so a conversation could not go on.
+const COMMAND_CHANNEL = /^slack:([CG][^:]*)$/;
+
+const RESPONSE_URL = "https://hooks.slack.com/";
+
 // Slack sends a mention as <@U012AB3CD> or <@U012AB3CD|name>; the model may pass it on as is.
 const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
 
@@ -122,6 +127,40 @@ export const slackPlatform: ChatPlatform = {
 	postThreadId(channelId, messageId) {
 		// A reply's `thread_ts` is the `ts` of the post it replies to.
 		return `slack:${channelId}:${messageId}`;
+	},
+
+	commands: {
+		place(channelId) {
+			const match = COMMAND_CHANNEL.exec(channelId);
+			return match === null
+				? null
+				: {
+						channel: { platform: "slack", channelId: match[1] },
+						threadId: null,
+					};
+		},
+		async answer(raw, text) {
+			if (text === null) {
+				return;
+			}
+			// Unlike `chat.postEphemeral`, the command's own URL also works in a channel the agent is not in.
+			const url = (raw as { response_url?: unknown } | null | undefined)
+				?.response_url;
+			if (typeof url !== "string" || !url.startsWith(RESPONSE_URL)) {
+				throw new Error("the slash command carries no Slack response_url");
+			}
+			const response = await fetch(url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ response_type: "ephemeral", text }),
+			});
+			await response.body?.cancel();
+			if (!response.ok) {
+				throw new Error(
+					`Slack refused the answer to a slash command: ${response.status}`,
+				);
+			}
+		},
 	},
 
 	uploadedFiles(sent) {

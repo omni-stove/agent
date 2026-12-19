@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { registerDiscordCommands } from "../chat/platforms/discord-commands";
 import type { Env } from "../types";
 import {
 	type ConnectGateway,
@@ -21,6 +22,7 @@ import {
  */
 export class DiscordGateway extends DurableObject<Env> {
 	readonly #session: DiscordGatewaySession;
+	#commandsRegistered = false;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -35,13 +37,25 @@ export class DiscordGateway extends DurableObject<Env> {
 
 	/**
 	 * Connects to the Gateway unless the connection is already up or being opened, however often it is called, and
-	 * schedules the alarm that keeps it up. See {@link DiscordGatewaySession.ensureRunning}.
+	 * schedules the alarm that keeps it up. See {@link DiscordGatewaySession.ensureRunning}. The first call of an
+	 * instance, so the first after each deploy, also registers the agent's slash commands; a failure to is logged and
+	 * the next call tries again.
 	 *
 	 * @param webhookUrl The Worker's `/webhooks/discord` on its public origin, which the ingress Agent also takes
 	 *   as the origin of the links it gives. Omit it to keep the one given last.
 	 */
 	async ensureRunning(webhookUrl?: string): Promise<void> {
 		await this.#session.ensureRunning(webhookUrl);
+		if (this.#commandsRegistered) {
+			return;
+		}
+		this.#commandsRegistered = true;
+		try {
+			await registerDiscordCommands(this.env);
+		} catch (error) {
+			this.#commandsRegistered = false;
+			console.error("registering Discord's slash commands failed", error);
+		}
 	}
 
 	/** Reconnects if the connection is down or old, and schedules the next alarm. */

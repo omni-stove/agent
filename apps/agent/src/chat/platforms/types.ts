@@ -28,6 +28,35 @@ export type WebhookVerdict =
 	| { ok: true }
 	| { ok: false; status: 401 | 403; error: string };
 
+/** Where a slash command was used. */
+export interface CommandPlace {
+	channel: ThreadLocation["channel"];
+	/** The thread it was used in, or `null` at the top level of the channel. */
+	threadId: string | null;
+}
+
+/** How a platform's slash commands are placed and answered. */
+export interface CommandSupport {
+	/**
+	 * Reads the Chat SDK's ID of the channel a command was used in.
+	 *
+	 * @returns `null` where the agent cannot hold a conversation, such as a Slack DM.
+	 */
+	place(channelId: string): CommandPlace | null;
+	/**
+	 * Shows `text` to the user of the command alone, or, when `text` is `null`, ends the command with nothing shown.
+	 * Call it once per command.
+	 *
+	 * @param raw The platform's payload of the command.
+	 * @throws If the platform fails.
+	 */
+	answer(
+		raw: unknown,
+		text: string | null,
+		env: Readonly<Partial<Env>>,
+	): Promise<void>;
+}
+
 /**
  * What the agent needs to know of one chat platform, so that the rest of the code does not branch on it.
  * Register an implementation in the table of src/chat/platforms/index.ts.
@@ -98,6 +127,8 @@ export interface ChatPlatform {
 		messageId: string,
 		env: Readonly<Partial<Env>>,
 	): string;
+	/** The platform's slash commands; left out where `commandsOn` gives none. */
+	readonly commands?: CommandSupport;
 	/**
 	 * Returns the downloader of the files users attach to the platform's posts, or `null` if the agent cannot
 	 * download them on this platform.

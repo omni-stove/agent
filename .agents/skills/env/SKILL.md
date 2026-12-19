@@ -10,9 +10,10 @@ Walk the user through only the services whose keys are unset. `<origin>` is the 
 
 Slack app
 
-- Event Subscriptions and Interactivity both use `<origin>/webhooks/slack` as the Request URL.
+- Event Subscriptions, Interactivity and every slash command use `<origin>/webhooks/slack` as the Request URL.
 - Bot events: `app_mention`, `message.channels`, `message.groups` for private channels, and `reaction_added`, by which 🤖 (`robot_face`) on a post in a public channel asks the agent about it.
-- Bot scopes: `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:read`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
+- Bot scopes: `commands`, `app_mentions:read`, `channels:history`, `channels:read`, `channels:manage` (to create public channels and invite the one asking), `groups:history`, `groups:read`, `chat:write`, `reactions:read`, `reactions:write`, `users:read`, `files:read`, `files:write` and `search:read.public` (or leave `search:read.public` out and, once deployed, ask the agent as an admin 「Slack では過去の投稿の検索を止めて」).
+- Create a slash command for each name `commandsOn("slack")` returns in `apps/agent/src/chat/commands.ts`, with its `ja` `description` as the Short Description, its `ja` `example` as the Usage Hint and "Escape channels, users, and links sent to your app" on. Then reinstall the app to the workspace.
 - Guests cannot use the agent until a root admin asks it 「ゲストも使えるようにして」.
 - Mail watches (`mail_watch`) post confidential mail only in one private channel an admin sets (「機密のメールは #mail-private に出して」). Invite the agent to that channel first (`/invite @agent` there): the agent checks that it is private, that it is in it and that it is not shared outside the company, and refuses it otherwise. No scope is added for it. The agent only posts there and answers nothing posted in it, mentions included.
 - The workspace's admins and owners are the agent's root admins: they bind channels, register or unregister other people, and appoint in chat (「@bob を管理者にして」) other admins who may do the first two.

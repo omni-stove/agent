@@ -103,6 +103,7 @@ import { handleReleaseDemoAction } from "../release-demos/actions";
 import { parseReleaseDemoAction } from "../release-demos/card";
 import type { ReleaseDemoDeskDeps } from "../release-demos/desk";
 import type { ThreadNotices } from "../runs/reconcile";
+import { defuseMentions } from "../turn-api/mentions";
 import type {
 	ChatUser,
 	Env,
@@ -118,12 +119,19 @@ import type {
 } from "../types";
 import type { Outcome } from "../users/access";
 import { parsePlatform } from "../users/registry";
+import {
+	type ChatCommand,
+	type CommandName,
+	commandRequest,
+	commandWords,
+	parseCommand,
+} from "./commands";
 import { isLeaveCommand } from "./leave";
 import { chatWords } from "./messages";
 import { chatPlatform, platformOfThread } from "./platforms";
 import { PartlyPostedError } from "./platforms/discord-post";
 import { FileInputError } from "./platforms/slack-file-input";
-import type { ThreadLocation } from "./platforms/types";
+import type { CommandPlace, ThreadLocation } from "./platforms/types";
 import {
 	acknowledge,
 	type ChatReaction,
@@ -369,6 +377,11 @@ export interface ThreadPoster {
 		message: CardElement,
 	): Promise<unknown>;
 	deleteMessage?(threadId: string, messageId: string): Promise<unknown>;
+	/**
+	 * Starts the thread `threadId`, as `ChatPlatform.postThreadId` gives it, from the post it names. Left out on a
+	 * platform whose threads need no start.
+	 */
+	startThread?(threadId: string): Promise<void>;
 }
 
 /**
@@ -391,6 +404,8 @@ export interface ThreadPoster {
  * - On Slack, `SUMMON_REACTION` put on a post in a public channel ({@link reaction}) asks the agent about the post
  *   as if whoever put it on had mentioned the agent with it: the post is answered in its thread, marked as a
  *   mention is, and the thread is subscribed.
+ * - A slash command ({@link command}) is posted in its channel as a request of its user and answered in the thread of
+ *   that post, as a mention with the command's request would be.
  * - The first post someone makes in the thread of a post `channel_post` delivered, whether the thread is
  *   followed, mentions the agent or neither ({@link otherMessage}), is told to the thread it was asked from
  *   (`notifyRelayReply`) before anything else is done with it.
@@ -426,8 +441,8 @@ export interface ThreadPoster {
  *   buttons are ignored); `releaseDemos` the same for the release demo drafts (without it, a demo card's buttons
  *   are ignored); `relays` where the posts `send` delivered are recorded (without it, no reply to one is told);
  *   `reactedPosts` reads the Slack post a reaction is on (without it, reactions are ignored); `openThread` returns
- *   the thread of a Chat SDK thread ID outside of a chat event, to answer a reaction in (without it, reactions are
- *   ignored); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
+ *   the thread of a Chat SDK thread ID outside of a chat event, to answer a reaction or a slash command in (without
+ *   it, reactions are ignored and commands fail); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
  *   while this ingress does).
  */
 export class ChatIngress {
@@ -669,6 +684,155 @@ export class ChatIngress {
 		});
 		await markReplied(thread, acknowledged, replied);
 		return replied;
+	}
+
+	/**
+	 * Handles a slash command, for `onSlashCommand`: posts who asked what in the channel, as the platform shows no one a
+	 * command, and answers it in the thread of that post, which is then subscribed as a mention's is. A command used
+	 * inside a Discord thread is posted and answered in that thread. The post gets {@link MENTION_REACTION}, then
+	 * `DONE_REACTION` or `FAILED_REACTION`, as a mention does.
+	 *
+	 * Only its user is told how to use a command that needs some text and got none, that it was used where the agent
+	 * cannot talk, or that its post failed. A command by someone `membership` refuses, and one the agent does not have,
+	 * are ended with nothing shown.
+	 */
+	async command(event: ChatCommand): Promise<void> {
+		const platform = platformOfThread(event.channel.id);
+		const support = platform?.commands;
+		if (platform === null || support === undefined) {
+			console.warn(
+				`a slash command in ${event.channel.id} is not on a platform with commands; ignored`,
+			);
+			return;
+		}
+		const tell = async (text: string | null): Promise<void> => {
+			try {
+				await support.answer(event.raw, text, this.#env);
+			} catch (error) {
+				console.warn(
+					`could not answer ${event.command} in ${event.channel.id}`,
+					error,
+				);
+			}
+		};
+		const name = parseCommand(platform.name, event.command);
+		const place = support.place(event.channel.id);
+		const location: ThreadLocation | null =
+			place === null
+				? null
+				: {
+						channel: place.channel,
+						url: platform.parseThreadId(event.channel.id)?.url ?? "",
+					};
+		const { userId } = event.user;
+		if (
+			name === null ||
+			(location !== null &&
+				!(await this.#mayUse(userId, location, event.channel.id)))
+		) {
+			console.info(
+				`${event.command} in ${event.channel.id} by ${userId} is unknown or from a user who may not use the agent; ignored`,
+			);
+			await tell(null);
+			return;
+		}
+		const locale = firstTurnLocale(
+			[event.text],
+			place === null ? null : await this.#localeOfChannel(place.channel),
+		);
+		const words = chatWords(locale);
+		if (place === null) {
+			await tell(words.commandElsewhere);
+			return;
+		}
+		const request = commandRequest(name, event.text, locale);
+		if (request === null) {
+			await tell(
+				words.commandUsage(`/${name}`, commandWords(locale)[name].example),
+			);
+			return;
+		}
+		let posted: { thread: ChatThread; messageId: string };
+		try {
+			posted = await this.#postCommand(event, name, place, locale);
+		} catch (error) {
+			console.error(
+				`could not post ${event.command} in ${event.channel.id}`,
+				error,
+			);
+			await tell(words.commandFailed);
+			return;
+		}
+		await tell(null);
+		await this.#answerCommand(event, request, place, posted);
+	}
+
+	/**
+	 * Posts the command `event` where it was used.
+	 *
+	 * @returns The thread to answer in, and the post's ID.
+	 * @throws If the platform refuses the post or the thread.
+	 */
+	async #postCommand(
+		event: ChatCommand,
+		name: CommandName,
+		place: CommandPlace,
+		locale: Locale,
+	): Promise<{ thread: ChatThread; messageId: string }> {
+		if (this.#openThread === null) {
+			throw new Error("there is no way to open a thread");
+		}
+		const { channel } = place;
+		const platform = this.#channelPlatform(channel);
+		const poster = await this.#poster(platform.name);
+		const markdown = chatWords(locale).commandPost(
+			platform.mention(event.user.userId),
+			`/${name}`,
+			defuseMentions(event.text.trim()),
+		);
+		if (place.threadId !== null) {
+			const sent = await poster.postMessage(place.threadId, { markdown });
+			return {
+				thread: await this.#openThread(place.threadId),
+				messageId: sent.id,
+			};
+		}
+		const { threadId, messageId } = await this.postCardToChannel(channel, {
+			markdown,
+		});
+		await poster.startThread?.(threadId);
+		return { thread: await this.#openThread(threadId), messageId };
+	}
+
+	/** Answers `request`, what the command `event` asks, in the thread of its post. */
+	async #answerCommand(
+		event: ChatCommand,
+		request: string,
+		place: CommandPlace,
+		posted: { thread: ChatThread; messageId: string },
+	): Promise<void> {
+		const { thread, messageId } = posted;
+		const { channel } = place;
+		try {
+			await thread.subscribe();
+		} catch (error) {
+			console.warn(
+				`subscribing ${thread.id} failed; later posts there reach the agent only with a mention`,
+				error,
+			);
+		}
+		const acknowledged = await acknowledge(thread, [{ id: messageId }]);
+		const origin = this.#origin();
+		const replied = await this.#reply(thread, await this.#threads(thread.id), {
+			threadId: thread.id,
+			threadUrl: parseThreadId(thread.id)?.url ?? "",
+			channel,
+			user: { platform: channel.platform, userId: event.user.userId },
+			...authorNameOf([{ id: messageId, text: request, author: event.user }]),
+			posts: [request],
+			...(origin === null ? {} : { origin }),
+		});
+		await markReplied(thread, acknowledged, replied);
 	}
 
 	/**
