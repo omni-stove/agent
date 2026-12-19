@@ -1564,6 +1564,70 @@ describe("research_runs", () => {
 	});
 });
 
+describe("surveys", () => {
+	function insert(values: {
+		status?: string;
+		answerType?: string;
+		options?: string;
+		post?: string | null;
+		sentAt?: number | null;
+		lease?: string | null;
+	}) {
+		const row = {
+			status: "pending",
+			answerType: "single",
+			options: '["はい","いいえ"]',
+			post: null,
+			sentAt: null,
+			lease: null,
+			...values,
+		};
+		return run(
+			"INSERT INTO surveys (platform, requester_id, thread_id, channel_id, question_message_id, question_thread_id, question, answer_type, options, visibility, deadline_at, locale, status, lease_token, lease_until, created_at, updated_at, sent_at) VALUES ('slack', 'U0', 'slack:C1:1.0', 'C9', ?1, ?1, '出社する？', ?2, ?3, 'named', 100, 'ja', ?4, ?5, CASE WHEN ?5 IS NULL THEN NULL ELSE 50 END, 0, 0, ?6)",
+			row.post,
+			row.answerType,
+			row.options,
+			row.status,
+			row.lease,
+			row.sentAt,
+		);
+	}
+
+	it("送っている途中の質問は印を持て、受付中の質問は質問カードを持つ", () => {
+		insert({ status: "sending", lease: "l1" });
+		insert({ status: "open", post: "1.0", sentAt: 10 });
+		insert({ answerType: "free_text", options: "[]" });
+	});
+
+	it.each<[string, Parameters<typeof insert>[0]]>([
+		["知らない状態", { status: "asking" }],
+		["確認待ちの印", { lease: "l1" }],
+		["質問カードの無い受付中", { status: "open" }],
+		["選択肢が 1 つ", { options: '["はい"]' }],
+		["自由記述の選択肢", { answerType: "free_text" }],
+		["配列でない選択肢", { options: '{"a":1}' }],
+	])("%s は拒む", (_, values) => {
+		expect(() => insert(values)).toThrow(/CHECK/);
+	});
+
+	it("対象者は質問ごとに 1 人 1 行、回答は対象者だけが 1 行持てる", () => {
+		insert({ status: "open", post: "1.0", sentAt: 10 });
+		const target = () =>
+			run("INSERT INTO survey_targets (survey_id, user_id) VALUES (1, 'U1')");
+		target();
+		expect(target).toThrow(/UNIQUE|PRIMARY KEY/);
+
+		const answer = (userId: string) =>
+			run(
+				"INSERT INTO survey_answers (survey_id, user_id, choices, answered_at) VALUES (1, ?, '[\"はい\"]', 20)",
+				userId,
+			);
+		answer("U1");
+		expect(() => answer("U1")).toThrow(/UNIQUE|PRIMARY KEY/);
+		expect(() => answer("U2")).toThrow(/FOREIGN KEY/);
+	});
+});
+
 describe("api_tokens と api_turns", () => {
 	const HASH = "a".repeat(64);
 
