@@ -41,6 +41,7 @@ function survey(overrides: Partial<Survey> = {}): Survey {
 		remindAt: null,
 		remindedAt: null,
 		locale: "ja",
+		timeZone: "Asia/Tokyo",
 		status: "pending",
 		lease: null,
 		createdAt: 0,
@@ -486,6 +487,11 @@ describe("inertText と formatSurveyTime", () => {
 	});
 
 	it("締め切りを JST で書く", () => {
-		expect(formatSurveyTime(DEADLINE, "ja")).toBe("12/25（金）18:00");
+		expect(formatSurveyTime(DEADLINE, "ja", "Asia/Tokyo")).toBe(
+			"12/25（金）18:00",
+		);
+		expect(formatSurveyTime(DEADLINE, "ja", "America/New_York")).toBe(
+			"12/25（金）04:00（America/New_York）",
+		);
 	});
 });

@@ -350,6 +350,7 @@ describe("propose_plan と似た依頼", () => {
 			now: () => NOW,
 		});
 		const context: ToolContext = {
+			timeZone: "Asia/Tokyo",
 			env: {} as ToolContext["env"],
 			threadId: THIS_THREAD,
 			user: alice,

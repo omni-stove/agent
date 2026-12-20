@@ -2,6 +2,7 @@ import type { ChatChannel } from "../../channels/resolver";
 import type { ConnectRequester } from "../../google/connect-links";
 import { googleConnectUrl } from "../../google/link";
 import type { Locale } from "../../i18n/locale";
+import { formatMinute, type TimeZone } from "../../i18n/time-zone";
 import { imapConnectUrl } from "../../imap/link";
 import {
 	MAX_CRITERIA_ADDRESSES,
@@ -40,7 +41,6 @@ import type {
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
 import { mailWords } from "./mail-messages";
-import { jstMinute } from "./search-messages";
 
 /** The longest `text` `mail` `find` takes, in characters. */
 export const MAX_TEXT_LENGTH = 500;
@@ -114,7 +114,7 @@ export interface ShownMailMessage {
 	thread_id: string;
 	subject: string;
 	from: string;
-	/** When the mailbox received it, in JST (`YYYY-MM-DD HH:mm`). */
+	/** When the mailbox received it, in the user's time zone (`YYYY-MM-DD HH:mm`). */
 	date: string;
 	/** The text of the body, for the model to write a reply from; never posted to the thread. */
 	body: string;
@@ -607,7 +607,11 @@ async function find(
 	deps: MailToolDeps,
 	provider: MailProvider,
 	input: Extract<CheckedInput, { operation: "find" }>,
-	{ user, locale }: { user: ChatUser; locale: Locale },
+	{
+		user,
+		locale,
+		timeZone,
+	}: { user: ChatUser; locale: Locale; timeZone: TimeZone },
 ): Promise<FindMailOutput> {
 	const words = mailWords(locale);
 	const found = await relay(
@@ -631,7 +635,7 @@ async function find(
 			thread_id: message.threadId,
 			subject: message.subject,
 			from: message.from,
-			date: jstMinute(new Date(message.receivedAt).toISOString()),
+			date: formatMinute(new Date(message.receivedAt).toISOString(), timeZone),
 			body: message.body,
 			body_truncated: message.bodyTruncated,
 		})),

@@ -1,4 +1,12 @@
 import type { Locale } from "../../i18n/locale";
+import {
+	addDays,
+	dayStart,
+	formatDateTime,
+	formatDay,
+	parseDay,
+	type TimeZone,
+} from "../../i18n/time-zone";
 import type { MeetingPost } from "../../meetings/card";
 import type { MeetingDesk, UnknownAvailability } from "../../meetings/desk";
 import { meetingWords } from "../../meetings/messages";
@@ -6,18 +14,13 @@ import {
 	businessDaysFrom,
 	DEFAULT_BUSINESS_DAYS,
 	defaultMeetingRange,
-	formatJstDate,
-	formatJstDateTime,
-	jstDayStart,
 	type MeetingRange,
-	parseJstDate,
 } from "../../meetings/slots";
 import { mention } from "../../questions/card";
 import type { ChatUser, ToolContext } from "../../types";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
 import { ToolError } from "../errors";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TITLE_LENGTH = 200;
 export const MIN_DURATION_MINUTES = 15;
 // A meeting has to fit in one day's 10:00–19:00.
@@ -37,7 +40,7 @@ export interface FindMeetingSlotsInput {
 	duration_minutes?: number;
 	/** The users mentioned in the posts, other than the requester. */
 	attendee_user_ids?: string[];
-	/** `YYYY-MM-DD` in JST, inclusive. */
+	/** `YYYY-MM-DD` in the user's time zone, inclusive. */
 	date_from?: string;
 	date_to?: string;
 	/** `true` only when the requester asked for meeting minutes. */
@@ -55,7 +58,7 @@ export interface UnknownAttendee {
 /**
  * What the `calendar` tool's `find_slots` returns to the model.
  *
- * - `proposed`: the candidates (JST, earliest first) are on a card in `posts`, which the conversation posts and
+ * - `proposed`: the candidates (earliest first) are on a card in `posts`, which the conversation posts and
  *   keeps from the model.
  * - `no_slots`: no slot has everyone free; `reply` says so and nothing was recorded.
  *
@@ -86,7 +89,7 @@ export interface FindMeetingSlotsDeps {
 }
 
 /**
- * Finds times when the requester and the users they mention are all free (weekdays 10:00–19:00 JST, holidays left
+ * Finds times when the requester and the users they mention are all free (weekdays 10:00–19:00 in the requester's time zone, Japanese holidays left
  * out, on a 30-minute step), and proposes them as a card whose buttons the requester presses to add the meeting to
  * their Google Calendar with invitations and a Google Meet link, and, when `minutes_doc` is set, a minutes document
  * in their Drive (`MeetingDesk`, `handleMeetingAction`). The `find_slots` operation of the `calendar` tool runs it.
@@ -100,9 +103,9 @@ export interface FindMeetingSlotsDeps {
 export async function findMeetingSlots(
 	deps: FindMeetingSlotsDeps,
 	input: FindMeetingSlotsInput,
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<FindMeetingSlotsOutput> {
-	const { locale, user } = context;
+	const { locale, timeZone, user } = context;
 	const words = meetingWords(locale);
 	const title = requireTitle(input.title, locale);
 	const durationMinutes = input.duration_minutes;
@@ -118,7 +121,7 @@ export async function findMeetingSlots(
 	}
 	const attendees = requireAttendees(user, input.attendee_user_ids, locale);
 	const at = (deps.now ?? Date.now)();
-	const range = requireRange(input, at, locale);
+	const range = requireRange(input, at, locale, timeZone);
 	const result = await deps.desk.propose(user, {
 		title,
 		durationMinutes,
@@ -127,10 +130,11 @@ export async function findMeetingSlots(
 		range: { from: Math.max(range.from, at), to: range.to },
 		// Only a literal true counts, so that a string the model sends does not create documents no one asked for.
 		minutesDoc: input.minutes_doc === true,
+		timeZone,
 	});
 	const period = {
-		from: formatJstDate(range.from),
-		to: formatJstDate(range.to - 1),
+		from: formatDay(range.from, timeZone),
+		to: formatDay(range.to - 1, timeZone),
 	};
 	const unknown = result.unknown.map(
 		(entry): UnknownAttendee => ({
@@ -152,8 +156,8 @@ export async function findMeetingSlots(
 		proposal_id: result.proposal.id,
 		period,
 		candidates: result.candidates.map((slot) => ({
-			start: formatJstDateTime(slot.start),
-			end: formatJstDateTime(slot.end),
+			start: formatDateTime(slot.start, timeZone),
+			end: formatDateTime(slot.end, timeZone),
 		})),
 		unknown_availability: unknown,
 		posts: [
@@ -208,12 +212,16 @@ function requireAttendees(
 	return attendees;
 }
 
-function requireDate(value: unknown, locale: Locale): number | null {
+function requireDate(
+	value: unknown,
+	locale: Locale,
+	zone: TimeZone,
+): number | null {
 	const blank = typeof value === "string" && value.trim() === "";
 	if (value === undefined || blank) {
 		return null;
 	}
-	const day = typeof value === "string" ? parseJstDate(value) : null;
+	const day = typeof value === "string" ? parseDay(value, zone) : null;
 	if (day === null) {
 		throw new ToolError(
 			meetingWords(locale).dateInvalid(JSON.stringify(value)),
@@ -226,28 +234,32 @@ function requireRange(
 	input: FindMeetingSlotsInput,
 	now: number,
 	locale: Locale,
+	zone: TimeZone,
 ): MeetingRange {
 	const words = meetingWords(locale);
-	const from = requireDate(input.date_from, locale);
-	const to = requireDate(input.date_to, locale);
+	const from = requireDate(input.date_from, locale, zone);
+	const to = requireDate(input.date_to, locale, zone);
 	let range: MeetingRange;
 	if (from === null && to === null) {
-		range = defaultMeetingRange(now);
+		range = defaultMeetingRange(now, zone);
 	} else if (to === null) {
-		range = businessDaysFrom(from ?? now, DEFAULT_BUSINESS_DAYS);
+		range = businessDaysFrom(from ?? now, DEFAULT_BUSINESS_DAYS, zone);
 	} else {
-		range = { from: from ?? jstDayStart(now), to: to + DAY_MS };
+		range = { from: from ?? dayStart(now, zone), to: addDays(to, 1, zone) };
 	}
 	if (range.to <= range.from) {
 		throw new ToolError(
-			words.rangeReversed(formatJstDate(range.from), formatJstDate(to ?? 0)),
+			words.rangeReversed(
+				formatDay(range.from, zone),
+				formatDay(to ?? 0, zone),
+			),
 		);
 	}
 	if (range.to <= now) {
-		throw new ToolError(words.rangeInPast(formatJstDate(range.to - 1)));
+		throw new ToolError(words.rangeInPast(formatDay(range.to - 1, zone)));
 	}
-	const span = range.to - Math.max(range.from, jstDayStart(now));
-	if (span > MAX_RANGE_DAYS * DAY_MS) {
+	const first = Math.max(range.from, dayStart(now, zone));
+	if (range.to > addDays(first, MAX_RANGE_DAYS, zone)) {
 		throw new ToolError(words.rangeTooLong(MAX_RANGE_DAYS));
 	}
 	return range;

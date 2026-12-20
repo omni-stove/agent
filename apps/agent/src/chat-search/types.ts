@@ -1,3 +1,4 @@
+import { parseDay, shiftDate, type TimeZone } from "../i18n/time-zone";
 import type { ChatUser } from "../types";
 
 /**
@@ -12,10 +13,12 @@ export class ChatSearchError extends Error {
 export interface ChatSearchQuery {
 	/** The words to look for; never empty. */
 	text: string;
-	/** The first day (JST, `YYYY-MM-DD`) to include, or `null` for no lower bound. */
+	/** The first day (`YYYY-MM-DD`) to include, or `null` for no lower bound. */
 	after: string | null;
-	/** The last day (JST, `YYYY-MM-DD`) to include, or `null` for no upper bound. */
+	/** The last day (`YYYY-MM-DD`) to include, or `null` for no upper bound. */
 	before: string | null;
+	/** The zone the days are in. */
+	timeZone: TimeZone;
 	/** `relevance` puts the best matches first, `newest` the latest posts. */
 	sort: "relevance" | "newest";
 }
@@ -59,13 +62,10 @@ export function clipHitText(text: string): string {
 		: `${chars.slice(0, MAX_HIT_TEXT_LENGTH).join("")}…`;
 }
 
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /**
  * Returns the bounds of a query's days as Unix epoch milliseconds.
  *
- * @returns `from` is the start of `after` (JST), `until` the end of `before` (the next day's start, exclusive);
+ * @returns `from` is the start of `after`, `until` the end of `before` (the next day's start, exclusive);
  *   each is `null` when the query sets no such bound.
  */
 export function dayBounds(query: ChatSearchQuery): {
@@ -73,11 +73,10 @@ export function dayBounds(query: ChatSearchQuery): {
 	until: number | null;
 } {
 	return {
-		from: query.after === null ? null : startOfJstDay(query.after),
-		until: query.before === null ? null : startOfJstDay(query.before) + DAY_MS,
+		from: query.after === null ? null : parseDay(query.after, query.timeZone),
+		until:
+			query.before === null
+				? null
+				: parseDay(shiftDate(query.before, 1), query.timeZone),
 	};
-}
-
-function startOfJstDay(day: string): number {
-	return Date.parse(`${day}T00:00:00Z`) - JST_OFFSET_MS;
 }

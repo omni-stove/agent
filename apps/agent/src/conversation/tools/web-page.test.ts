@@ -14,7 +14,12 @@ const admin: ChatUser = { platform: "slack", userId: "U_ADMIN" };
 const stranger: ChatUser = { platform: "slack", userId: "U_OTHER" };
 
 function contextOf(user: ChatUser, threadId = "slack:C1:1.0"): ToolContext {
-	return { locale: "ja", user, threadId } as unknown as ToolContext;
+	return {
+		timeZone: "Asia/Tokyo",
+		locale: "ja",
+		user,
+		threadId,
+	} as unknown as ToolContext;
 }
 
 function page(body: string): string {

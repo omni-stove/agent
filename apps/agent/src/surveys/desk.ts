@@ -1,4 +1,5 @@
-import { isBusinessDay, jstDayStart } from "../meetings/slots";
+import { DEFAULT_TIME_ZONE, dayStart } from "../i18n/time-zone";
+import { isBusinessDay } from "../meetings/slots";
 import type { ChatUser } from "../types";
 import { surveyDeskWords } from "./desk-messages";
 import { changesWhatIsAsked, type SurveyStore } from "./store";
@@ -61,14 +62,14 @@ export function surveyReminderAt(
 		span >= LONG_ENOUGH_MS
 			? deadlineAt - REMIND_BEFORE_MS
 			: sentAt + Math.floor(span / 2);
-	let day = jstDayStart(due);
+	let day = dayStart(due, DEFAULT_TIME_ZONE);
 	const time = due - day;
-	if (isBusinessDay(day) && time >= OPENS_MS) {
+	if (isBusinessDay(day, DEFAULT_TIME_ZONE) && time >= OPENS_MS) {
 		const moved = day + Math.min(time, LAST_REMINDER_MS);
 		return moved >= sentAt ? moved : null;
 	}
 	for (day -= DAY_MS; day + LAST_REMINDER_MS >= sentAt; day -= DAY_MS) {
-		if (isBusinessDay(day)) {
+		if (isBusinessDay(day, DEFAULT_TIME_ZONE)) {
 			return day + LAST_REMINDER_MS;
 		}
 	}
@@ -1044,6 +1045,7 @@ function draftOf(survey: Survey): Omit<NewSurvey, "recipients" | "targets"> {
 		deadlineAt: survey.deadlineAt,
 		remindAt: survey.remindAt,
 		locale: survey.locale,
+		timeZone: survey.timeZone,
 	};
 }
 

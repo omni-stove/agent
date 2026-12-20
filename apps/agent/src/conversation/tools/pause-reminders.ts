@@ -4,8 +4,8 @@ import {
 	type ReminderTarget,
 } from "../../reminders/reminders";
 import {
-	jstLabel,
-	parseJstTime,
+	parseTime,
+	timeLabel,
 	withinBusinessHours,
 } from "../../reminders/schedule";
 import type {
@@ -32,7 +32,7 @@ export interface PauseRemindersOutput {
 	/** The request as `owner/name#number`, or `null` while its parent issue is being created. */
 	request: string | null;
 	/**
-	 * When the postponed reminder is sent, in JST in the thread's language (「2026年12月8日(火) 9:00」); `null`
+	 * When the postponed reminder is sent, in the user's time zone and the thread's language (「2026年12月8日(火) 9:00」); `null`
 	 * unless `postponed`.
 	 */
 	until: string | null;
@@ -67,10 +67,10 @@ export interface RequestRemindersDeps {
 export async function pauseRequestReminders(
 	deps: RequestRemindersDeps,
 	input: { until?: unknown; issue_number?: unknown },
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<PauseRemindersOutput> {
 	const now = deps.now ?? Date.now;
-	const { locale } = context;
+	const { locale, timeZone } = context;
 	const words = requestWords(locale);
 	const { request, name } = await requestFor(deps, input.issue_number, context);
 	const text = input.until;
@@ -87,18 +87,18 @@ export async function pauseRequestReminders(
 			until: null,
 		};
 	}
-	const given = typeof text === "string" ? parseJstTime(text) : null;
+	const given = typeof text === "string" ? parseTime(text, timeZone) : null;
 	if (given === null) {
 		throw new ToolError(words.unreadableUntil(JSON.stringify(text)));
 	}
 	const until = withinBusinessHours(given);
 	if (until <= now()) {
-		throw new ToolError(words.untilPassed(jstLabel(given, locale)));
+		throw new ToolError(words.untilPassed(timeLabel(given, locale, timeZone)));
 	}
 	const reminder = postponedReminder(request.id, until);
 	await deps.schedule(reminder.at, reminder.target);
 	paused(deps.store.pauseReminders(request.id, until), request.id);
-	const label = jstLabel(until, locale);
+	const label = timeLabel(until, locale, timeZone);
 	return {
 		reply: words.remindersPostponed(name, label),
 		state: "postponed",
@@ -120,7 +120,7 @@ export async function pauseRequestReminders(
 export async function resumeRequestReminders(
 	deps: RequestRemindersDeps,
 	input: { issue_number?: unknown },
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<PauseRemindersOutput> {
 	const words = requestWords(context.locale);
 	const { request, name } = await requestFor(deps, input.issue_number, context);
@@ -143,7 +143,7 @@ export async function resumeRequestReminders(
 async function requestFor(
 	deps: RequestRemindersDeps,
 	issueNumber: unknown,
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<{ request: RequestRecord; name: RequestName }> {
 	const actor = await checkRegistered(deps.users, context.user, context.locale);
 	if (!actor.ok) {

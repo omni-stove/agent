@@ -86,7 +86,12 @@ function setup(
 			)) as CancelReminderOutput,
 	};
 	const context = (user: ChatUser = alice, locale: Locale = "ja") =>
-		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C1:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	return {
 		store,
 		scheduled,
@@ -155,6 +160,26 @@ describe("reminder: set", () => {
 				additionalProperties: false,
 			},
 		});
+	});
+
+	it("頼んだ人のタイムゾーンで日時と規則を読み、そのタイムゾーンを残す", async () => {
+		const { set, context, store } = setup();
+		const inNewYork = { ...context(), timeZone: "America/New_York" };
+		const once = await set.run(
+			{ text: "経費の締め", at: "2026-12-11T17:00" },
+			inNewYork,
+		);
+		expect(store.get(once.reminder.id)?.nextAt).toBe(
+			Date.parse("2026-12-11T17:00-05:00"),
+		);
+		expect(once.reply).toContain("17:00（America/New_York）");
+		const weekly = await set.run(
+			{ text: "週報", cron: "0 17 * * 5" },
+			inNewYork,
+		);
+		const kept = store.get(weekly.reminder.id);
+		expect(kept?.timeZone).toBe("America/New_York");
+		expect(new Date(kept?.nextAt ?? 0).getUTCHours()).toBe(22);
 	});
 
 	it("一度きりのものを JST の日時で記録して予約し、その日時を返事に出す", async () => {

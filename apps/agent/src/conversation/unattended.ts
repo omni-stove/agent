@@ -92,6 +92,7 @@ export const UNATTENDED_RULES = {
 	access: null,
 	channel_binding: null,
 	set_disabled_tools: null,
+	user_settings: null,
 	preview_login: null,
 	connect_google: null,
 	freee: null,

@@ -1,7 +1,8 @@
 import { dictionary } from "../i18n/locale";
+import { type TimeZone, zoneLabel, zoneSuffix } from "../i18n/time-zone";
 import type { SurveyAnswerType, SurveyStatus, SurveyVisibility } from "./types";
 
-/** The parts of a JST time the words put together, e.g. for 「12/20（金）18:00」. */
+/** The parts of a time the words put together, e.g. for 「12/20（金）18:00」. */
 export interface SurveyTimeParts {
 	month: number;
 	day: number;
@@ -9,6 +10,7 @@ export interface SurveyTimeParts {
 	weekday: number;
 	/** `HH:MM`. */
 	clock: string;
+	zone: TimeZone;
 }
 
 const JA_WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -37,8 +39,8 @@ const EN_MONTHS = [
  */
 export const surveyCardWords = dictionary({
 	ja: {
-		time: ({ month, day, weekday, clock }: SurveyTimeParts) =>
-			`${month}/${day}（${JA_WEEKDAYS[weekday]}）${clock}`,
+		time: ({ month, day, weekday, clock, zone }: SurveyTimeParts) =>
+			`${month}/${day}（${JA_WEEKDAYS[weekday]}）${clock}${zoneSuffix(zone, "ja")}`,
 		/** Joins names in a sentence. */
 		list: (names: readonly string[]) => names.join("、"),
 		people: (count: number) => `${count} 人`,
@@ -155,8 +157,8 @@ export const surveyCardWords = dictionary({
 		},
 	},
 	en: {
-		time: ({ month, day, weekday, clock }: SurveyTimeParts) =>
-			`${EN_WEEKDAYS[weekday]}, ${EN_MONTHS[month - 1]} ${day}, ${clock} JST`,
+		time: ({ month, day, weekday, clock, zone }: SurveyTimeParts) =>
+			`${EN_WEEKDAYS[weekday]}, ${EN_MONTHS[month - 1]} ${day}, ${clock} ${zoneLabel(zone)}`,
 		list: (names: readonly string[]) => names.join(", "),
 		people: (count: number) => (count === 1 ? "1 person" : `${count} people`),
 		answerTypes: {

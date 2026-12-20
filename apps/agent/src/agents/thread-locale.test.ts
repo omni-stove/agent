@@ -14,6 +14,7 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import { D1SettingsStore } from "../settings/store";
+import { D1UserSettingsStore } from "../settings/user-settings";
 import type { Env } from "../types";
 import { ThreadSession } from "./thread-session";
 
@@ -52,6 +53,7 @@ function setup(channel: Locale | null) {
 		messages: refusingMessages(),
 		users: fakeUsers(),
 		settings: new D1SettingsStore(fakeD1().db),
+		userSettings: new D1UserSettingsStore(fakeD1().db),
 		channels: new ConfigChannelResolver({
 			channels: [{ ...CHANNEL, repo: "acme/app" }],
 		}),

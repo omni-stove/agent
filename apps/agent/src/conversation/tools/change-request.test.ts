@@ -212,7 +212,12 @@ function setup(
 	};
 	const tool = changeRequestTool(deps);
 	const context = (user = alice) =>
-		({ threadId, user, locale: "ja" }) as unknown as ToolContext;
+		({
+			threadId,
+			user,
+			locale: "ja",
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	const writes = () =>
 		fake.calls.filter((call) =>
 			[

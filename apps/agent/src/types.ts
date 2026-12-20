@@ -3,6 +3,7 @@ import type { DiscordGateway } from "./agents/discord-gateway";
 import type { BookingPost } from "./bookings/card";
 import type { CalendarChangePost } from "./calendar-changes/card";
 import type { Locale } from "./i18n/locale";
+import type { TimeZone } from "./i18n/time-zone";
 import type { ImageRequestRecord } from "./images/store";
 import type { ImageUse } from "./images/uses";
 import type { MeetingPost } from "./meetings/card";
@@ -1687,6 +1688,8 @@ export interface ToolContext {
 	files: readonly ThreadFile[];
 	/** The thread's language, which what a tool shows people (cards, links, reasons) is written in. */
 	locale: Locale;
+	/** The time zone of {@link user}, which the model's dates and times are in. */
+	timeZone: TimeZone;
 }
 
 /** A block a tool gives the model as its result, e.g. a PDF it read. */

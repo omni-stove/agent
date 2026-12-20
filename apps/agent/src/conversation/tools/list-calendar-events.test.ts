@@ -43,6 +43,7 @@ const NOW = jst("2026-12-10T08:30");
 
 const context = (user: ChatUser = alice, locale: "ja" | "en" = "ja") =>
 	({
+		timeZone: "Asia/Tokyo",
 		threadId: "slack:C0DEV:1.0",
 		user,
 		locale,

@@ -17,11 +17,13 @@ import { ToolError, toolErrorMessage } from "../errors";
 import { generateImageTool } from "./generate-image";
 
 const context = {
+	timeZone: "Asia/Tokyo",
 	user: alice,
 	locale: "ja",
 	files: [] as ToolContext["files"],
 } as ToolContext;
 const english = {
+	timeZone: "Asia/Tokyo",
 	user: alice,
 	locale: "en",
 	files: [] as ToolContext["files"],

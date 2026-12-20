@@ -11,7 +11,10 @@ import type { MessagesClient } from "../conversation";
 import { ToolError, toolErrorMessage } from "../errors";
 import { webSearchTool } from "./web-search";
 
-const context = { locale: "ja" } as unknown as ToolContext;
+const context = {
+	locale: "ja",
+	timeZone: "Asia/Tokyo",
+} as unknown as ToolContext;
 
 /** A Messages API response that stopped for `stopReason` with `text` as its only content. */
 function response(

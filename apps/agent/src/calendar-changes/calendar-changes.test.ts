@@ -255,6 +255,7 @@ function setup(
 
 function context(user: ChatUser = alice, locale: Locale = "ja"): ToolContext {
 	return {
+		timeZone: "Asia/Tokyo",
 		env: {} as Env,
 		threadId: "slack:C1:1.0",
 		user,

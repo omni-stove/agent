@@ -1,8 +1,8 @@
+import { instantOf, localTime, type TimeZone } from "../i18n/time-zone";
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-// JST has no daylight saving time, so a fixed offset is exact and no time zone database is needed.
-const JST_OFFSET_MS = 9 * HOUR_MS;
 // The longest wait between two matching days: a rule for February 29 skips 2100, which is not a leap year.
 const MAX_SEARCH_DAYS = 8 * 366 + 1;
 
@@ -23,7 +23,7 @@ const MONTH_NAMES = [
 const WEEKDAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
 /**
- * A five-field cron rule read by {@link parseCron}, in JST. Each set holds the values its field allows; weekdays are
+ * A five-field cron rule read by {@link parseCron}, in the zone it was given in. Each set holds the values its field allows; weekdays are
  * 0 (Sunday) to 6. When both the day of the month and the weekday are restricted (neither starts with `*`), a day
  * matches if either does, as in Vixie cron.
  */
@@ -56,7 +56,7 @@ const FIELDS: readonly FieldSpec[] = [
 
 /**
  * Reads a five-field cron rule (`minute hour day-of-month month weekday`), as the conversation model writes the
- * recurring reminders a user asks for, e.g. `0 17 * * 5` for every Friday at 17:00 JST. Each field takes `*`,
+ * recurring reminders a user asks for, e.g. `0 17 * * 5` for every Friday at 17:00. Each field takes `*`,
  * numbers, ranges `a-b`, steps `*\/n` and `a-b/n`, and comma-separated lists of them; the month and weekday also
  * take English abbreviations (`jan`, `mon`).
  *
@@ -106,13 +106,17 @@ export function firesMoreThanHourly(rule: CronRule): boolean {
 }
 
 /**
- * Returns the first time after `after` that `rule` fires, reading the rule in JST. Holidays are not skipped.
+ * Returns the first time after `after` that `rule` fires, reading the rule in `zone`. Holidays are not skipped.
  *
  * @param after Unix epoch milliseconds; the result is strictly later.
  * @returns Unix epoch milliseconds at a whole minute, or `null` if the rule never fires (e.g. `0 9 31 2 *`).
  */
-export function nextCronTime(rule: CronRule, after: number): number | null {
-	const local = after + JST_OFFSET_MS;
+export function nextCronTime(
+	rule: CronRule,
+	after: number,
+	zone: TimeZone,
+): number | null {
+	const local = localTime(after, zone).getTime();
 	const firstDay = local - mod(local, DAY_MS);
 	const hours = [...rule.hours].sort((a, b) => a - b);
 	const minutes = [...rule.minutes].sort((a, b) => a - b);
@@ -127,8 +131,10 @@ export function nextCronTime(rule: CronRule, after: number): number | null {
 		}
 		for (const hour of hours) {
 			for (const minute of minutes) {
-				const at =
-					dayStart + hour * HOUR_MS + minute * MINUTE_MS - JST_OFFSET_MS;
+				const at = instantOf(
+					dayStart + hour * HOUR_MS + minute * MINUTE_MS,
+					zone,
+				);
 				if (at > after) {
 					return at;
 				}

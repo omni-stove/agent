@@ -31,7 +31,12 @@ function setup(answers: Parameters<typeof fakeRakuten>[0] = {}) {
 		rakuten,
 		tool,
 		context: (user: ChatUser = alice, locale: Locale = "ja") =>
-			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
+			({
+				threadId: "slack:C0DEV:1.0",
+				user,
+				locale,
+				timeZone: "Asia/Tokyo",
+			}) as unknown as ToolContext,
 	};
 }
 
@@ -372,6 +377,7 @@ describe("search_hotels", () => {
 				threadId: "slack:C0DEV:1.0",
 				user: alice,
 				locale: "ja",
+				timeZone: "Asia/Tokyo",
 			} as unknown as ToolContext)
 			.catch((thrown: unknown) => thrown);
 

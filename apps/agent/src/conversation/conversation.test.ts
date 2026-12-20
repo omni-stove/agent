@@ -52,6 +52,7 @@ import {
 } from "../references/types";
 import type { ReminderTarget } from "../reminders/reminders";
 import { D1SettingsStore } from "../settings/store";
+import { D1UserSettingsStore } from "../settings/user-settings";
 import { D1SurveyStore } from "../surveys/store";
 import { DEFAULT_CONVERSATION_MODEL } from "../tools";
 import type {
@@ -131,6 +132,7 @@ const NEW_GOOGLE_SLIDES_URL =
 	"https://docs.google.com/presentation/d/NEWSLIDES/edit";
 /** The tools on users, the agent's admins and the channel binding, offered to every registered user. */
 const ACCOUNT_TOOLS = [
+	"user_settings",
 	"access",
 	"channel_binding",
 	"set_disabled_tools",
@@ -353,6 +355,7 @@ function setup(options: { bound?: boolean; locale?: Locale } = {}) {
 			channels,
 			bindings,
 			settings: new D1SettingsStore(db, now),
+			userSettings: new D1UserSettingsStore(db, now),
 			github: fake.github,
 			store,
 			answer: (input) => desk.answerWaiting(input),
@@ -2384,6 +2387,7 @@ describe("Conversation: 未登録の人", () => {
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 		expect(toolNames(api.requests[0])).toEqual([
 			"reference",
+			"user_settings",
 			"access",
 			"connect_google",
 			"notion_page",
@@ -4450,6 +4454,7 @@ describe("Conversation: ワークスペースの投稿を検索する", () => {
 					text: "リリース",
 					after: null,
 					before: null,
+					timeZone: "Asia/Tokyo",
 					sort: "relevance",
 				},
 				user: alice,
@@ -4719,6 +4724,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		const { api, conversation, turn, run } = setup();
 		const reminders = notices(run);
 		const mine = reminders.store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [alice],
 			text: "請求書を送る",
@@ -4728,6 +4734,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			nextAt: Date.UTC(2099, 0, 5, 1, 0),
 		});
 		const bobs = reminders.store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: bob,
 			recipients: [bob],
 			text: "定例",
@@ -4737,6 +4744,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			nextAt: Date.UTC(2099, 0, 5, 1, 30),
 		});
 		const gone = reminders.store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [alice],
 			text: "もう要らない",
@@ -4848,6 +4856,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		const { api, conversation, turn, db } = setup();
 		const store = new D1SurveyStore(db, () => 1_000);
 		await store.create({
+			timeZone: "Asia/Tokyo",
 			requester: alice,
 			threadId,
 			channelId: "C0DEV",
@@ -4944,6 +4953,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		const proposed: unknown[] = [];
 		const change = {
 			id: 5,
+			timeZone: "Asia/Tokyo",
 			operation: "create",
 			event: {
 				title: "歯医者",
@@ -6141,6 +6151,7 @@ describe("Conversation: 人の見ていない turn", () => {
 			"propose_plan",
 			"change_request",
 			"reminder",
+			"user_settings",
 			"access",
 			"show_help",
 			"notion_page",

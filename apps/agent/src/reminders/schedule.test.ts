@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
 	businessDay,
-	jstDateLabel,
-	jstLabel,
-	parseJstTime,
+	dateLabel,
+	parseTime,
 	reminderTimes,
+	timeLabel,
 	withinBusinessHours,
 } from "./schedule";
 
@@ -62,7 +62,7 @@ describe("reminderTimes", () => {
 	});
 });
 
-describe("parseJstTime", () => {
+describe("parseTime", () => {
 	const cases: [string, number][] = [
 		["2026-12-08", jst("2026-12-08T09:00")],
 		["2026-12-08T14:30", jst("2026-12-08T14:30")],
@@ -72,40 +72,40 @@ describe("parseJstTime", () => {
 		["2026-12-08T00:30-05:00", jst("2026-12-08T14:30")],
 	];
 	it.each(cases)("%s を読む", (text, expected) => {
-		expect(parseJstTime(text)).toBe(expected);
+		expect(parseTime(text, "Asia/Tokyo")).toBe(expected);
 	});
 
 	it.each(["来週", "2026-02-30", "2026-12-08T24:00", "12/8", ""])(
 		"%s は読めない",
 		(text) => {
-			expect(parseJstTime(text)).toBe(null);
+			expect(parseTime(text, "Asia/Tokyo")).toBe(null);
 		},
 	);
 });
 
-describe("jstLabel", () => {
+describe("timeLabel", () => {
 	it("JST の日付・曜日・時刻で書く", () => {
-		expect(jstLabel(jst("2026-12-07T09:00"), "ja")).toBe(
+		expect(timeLabel(jst("2026-12-07T09:00"), "ja", "Asia/Tokyo")).toBe(
 			"2026年12月7日(月) 9:00",
 		);
-		expect(jstLabel(Date.parse("2026-12-07T15:05Z"), "ja")).toBe(
+		expect(timeLabel(Date.parse("2026-12-07T15:05Z"), "ja", "Asia/Tokyo")).toBe(
 			"2026年12月8日(火) 0:05",
 		);
 	});
 
 	it("英語では曜日・月・日・年の順に書き、JST と添える", () => {
-		expect(jstLabel(Date.parse("2026-12-07T15:05Z"), "en")).toBe(
+		expect(timeLabel(Date.parse("2026-12-07T15:05Z"), "en", "Asia/Tokyo")).toBe(
 			"Tue, Dec 8, 2026, 0:05 JST",
 		);
 	});
 });
 
-describe("jstDateLabel", () => {
+describe("dateLabel", () => {
 	it("JST の日付と曜日だけを書く", () => {
-		expect(jstDateLabel(Date.parse("2026-12-07T15:05Z"), "ja")).toBe(
+		expect(dateLabel(Date.parse("2026-12-07T15:05Z"), "ja", "Asia/Tokyo")).toBe(
 			"2026年12月8日(火)",
 		);
-		expect(jstDateLabel(jst("2027-01-03T09:00"), "en")).toBe(
+		expect(dateLabel(jst("2027-01-03T09:00"), "en", "Asia/Tokyo")).toBe(
 			"Sun, Jan 3, 2027",
 		);
 	});

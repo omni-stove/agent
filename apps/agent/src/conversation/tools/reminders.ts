@@ -14,7 +14,7 @@ import type {
 	NoticeStore,
 } from "../../notices/store";
 import { mention } from "../../questions/card";
-import { jstLabel, parseJstTime } from "../../reminders/schedule";
+import { parseTime, timeLabel } from "../../reminders/schedule";
 import type { ChatUser, ToolContext } from "../../types";
 import type { AdminCheck } from "../../users/admins";
 import { isPlatformId, mentionedUserId } from "../../users/registry";
@@ -31,7 +31,7 @@ export const MAX_ACTIVE_PROMPTS = 5;
 // How much of a prompt the replies and the list show; the model gets it whole.
 const PROMPT_SUMMARY_LENGTH = 60;
 
-/** The rule of a morning agenda when the user names no time or days: 8:30 JST on weekdays. */
+/** The rule of a morning agenda when the user names no time or days: 8:30 on weekdays. */
 export const DEFAULT_AGENDA_CRON = "30 8 * * 1-5";
 
 /**
@@ -49,9 +49,9 @@ export interface SetReminderInput {
 	prompt?: string;
 	/** For a `cron`: `true` to send nothing on Japanese days off, as for 「平日」 or 「営業日」. */
 	skip_holidays?: boolean;
-	/** A one-time reminder's time: ISO 8601, JST unless an offset is given. */
+	/** A one-time reminder's time: ISO 8601, in the user's time zone unless an offset is given. */
 	at?: string;
-	/** A recurring reminder's five-field cron rule in JST, e.g. `0 17 * * 5`; an agenda's defaults to {@link DEFAULT_AGENDA_CRON}. */
+	/** A recurring reminder's five-field cron rule in the user's time zone, e.g. `0 17 * * 5`; an agenda's defaults to {@link DEFAULT_AGENDA_CRON}. */
 	cron?: string;
 	/** `true` to post the user's own events of the day (and their due to-dos) instead of a text. */
 	agenda?: boolean;
@@ -78,7 +78,7 @@ export interface ReminderSummary {
 	cron: string | null;
 	/** `true` when nothing is sent on Japanese days off. */
 	skip_holidays: boolean;
-	/** When it is sent next, in JST in the thread's language (「2026年12月11日(金) 17:00」). */
+	/** When it is sent next, in the time zone it was set in, in the thread's language (「2026年12月11日(金) 17:00」). */
 	next_at: string;
 	/** The chat user ID of who set it. */
 	created_by: string;
@@ -130,7 +130,7 @@ export interface SetReminderDeps {
 }
 
 /** The part of the turn's `ToolContext` the reminder operations read. */
-export type ReminderContext = Pick<ToolContext, "user" | "locale">;
+export type ReminderContext = Pick<ToolContext, "user" | "locale" | "timeZone">;
 
 /**
  * Sets a reminder, with which a user asks for themself or the people they name to be reminded of something in the
@@ -138,7 +138,7 @@ export type ReminderContext = Pick<ToolContext, "user" | "locale">;
  * taken on the user's platform; who set it is not added to them unless named too. The `set` operation of the
  * `reminder` tool runs it; anyone in the thread may.
  *
- * The model passes times in JST: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
+ * The model passes times in the user's time zone, which is kept with the reminder so that its rule stays in it: a one-time reminder's as ISO 8601, a recurring one's as a five-field cron rule
  * (「毎週金曜17時」 is `0 17 * * 5`, 「平日9時」 `0 9 * * 1-5`). Holidays are not skipped unless `skip_holidays` is
  * `true`, which the model sets for 「平日」 and 「営業日」 and which only a `cron` takes: then nothing is sent on a
  * Japanese day off and each send, the first included, falls on a day that is not one (`nextBusinessCronTime`), as
@@ -174,7 +174,7 @@ export async function setReminder(
 	context: ReminderContext,
 ): Promise<SetReminderOutput> {
 	const now = deps.now ?? Date.now;
-	const { locale } = context;
+	const { locale, timeZone } = context;
 	const words = noticeWords(locale);
 	if (input.agenda === true) {
 		if (deps.agenda === undefined) {
@@ -233,12 +233,12 @@ export async function setReminder(
 	let nextAt: number;
 	let rule: string | null = null;
 	if (at !== null) {
-		const time = parseJstTime(at);
+		const time = parseTime(at, timeZone);
 		if (time === null) {
 			throw new ToolError(words.unreadableAt(JSON.stringify(at)));
 		}
 		if (time <= current) {
-			throw new ToolError(words.atPassed(jstLabel(time, locale)));
+			throw new ToolError(words.atPassed(timeLabel(time, locale, timeZone)));
 		}
 		nextAt = time;
 	} else {
@@ -251,8 +251,8 @@ export async function setReminder(
 			throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
 		}
 		const first = skipHolidays
-			? nextBusinessCronTime(parsed, current)
-			: nextCronTime(parsed, current);
+			? nextBusinessCronTime(parsed, current, timeZone)
+			: nextCronTime(parsed, current, timeZone);
 		if (first === null) {
 			throw new ToolError(words.neverDue(JSON.stringify(rule)));
 		}
@@ -266,6 +266,7 @@ export async function setReminder(
 		destination,
 		onceAt: rule === null ? nextAt : null,
 		rule,
+		timeZone,
 		nextAt,
 		skipHolidays,
 	});
@@ -280,7 +281,7 @@ export async function setReminder(
 		throw error;
 	}
 	deps.store.scheduled(notice.id, nextAt, scheduleId);
-	const label = jstLabel(nextAt, locale);
+	const label = timeLabel(nextAt, locale, timeZone);
 	const where = words.where(destination);
 	if (prompt !== null) {
 		return {
@@ -292,6 +293,7 @@ export async function setReminder(
 				where,
 				notice.recipients.length === 0 ? null : mentions(notice),
 				skipHolidays,
+				timeZone,
 			),
 			reminder: summary({ ...notice, nextAt }, locale),
 		};
@@ -301,7 +303,15 @@ export async function setReminder(
 		reply:
 			rule === null
 				? words.setOnce(notice.id, label, where, to)
-				: words.setRecurring(notice.id, rule, label, where, to, skipHolidays),
+				: words.setRecurring(
+						notice.id,
+						rule,
+						label,
+						where,
+						to,
+						skipHolidays,
+						timeZone,
+					),
 		reminder: summary({ ...notice, nextAt }, locale),
 	};
 }
@@ -332,7 +342,7 @@ async function setAgenda(
 	input: SetReminderInput,
 	context: ReminderContext,
 ): Promise<SetReminderOutput> {
-	const { locale, user } = context;
+	const { locale, timeZone, user } = context;
 	const words = noticeWords(locale);
 	if (given(input.at) !== null) {
 		throw new ToolError(words.agendaAt);
@@ -357,7 +367,7 @@ async function setAgenda(
 	if (firesMoreThanHourly(parsed)) {
 		throw new ToolError(words.tooFrequent(JSON.stringify(rule)));
 	}
-	const nextAt = nextBusinessCronTime(parsed, deps.now());
+	const nextAt = nextBusinessCronTime(parsed, deps.now(), timeZone);
 	if (nextAt === null) {
 		throw new ToolError(words.neverDue(JSON.stringify(rule)));
 	}
@@ -377,6 +387,7 @@ async function setAgenda(
 		destination,
 		onceAt: null,
 		rule,
+		timeZone,
 		nextAt,
 	});
 	let scheduleId: string;
@@ -410,7 +421,7 @@ async function setAgenda(
 			}
 		}
 	}
-	const next = jstLabel(nextAt, locale);
+	const next = timeLabel(nextAt, locale, timeZone);
 	return {
 		reply: words.agendaSet(
 			notice.id,
@@ -418,6 +429,7 @@ async function setAgenda(
 			words.where(destination),
 			next,
 			replaced,
+			timeZone,
 		),
 		reminder: summary({ ...notice, nextAt }, locale),
 		replaced,
@@ -605,7 +617,9 @@ function mentions(notice: Notice): string {
 }
 
 function nextAtLabel(notice: Notice, locale: Locale): string {
-	return notice.nextAt === null ? "" : jstLabel(notice.nextAt, locale);
+	return notice.nextAt === null
+		? ""
+		: timeLabel(notice.nextAt, locale, notice.timeZone);
 }
 
 /**

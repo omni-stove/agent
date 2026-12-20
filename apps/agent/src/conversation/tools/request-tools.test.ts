@@ -15,7 +15,7 @@ import {
 	threadDatabase,
 } from "../../questions/thread.test-helper";
 import type { ReminderTarget } from "../../reminders/reminders";
-import { jstLabel } from "../../reminders/schedule";
+import { timeLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
 import type { ChatUser, ToolContext } from "../../types";
 import { postedRejection } from "../posted-error.test-helper";
@@ -26,7 +26,12 @@ import {
 import { requestTool } from "./request";
 
 const context = (user: ChatUser = alice, locale: Locale = "ja") =>
-	({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+	({
+		threadId: "slack:C1:1.0",
+		user,
+		locale,
+		timeZone: "Asia/Tokyo",
+	}) as unknown as ToolContext;
 
 // 2026-12-04 is a Friday.
 const NOW = Date.parse("2026-12-04T10:00+09:00");
@@ -240,8 +245,8 @@ describe("request: pause_reminders・resume_reminders", () => {
 			english,
 		);
 		expect(postponed).toMatchObject({
-			reply: `Held the reminders of request omni-stove/agent#42 until ${jstLabel(MONDAY, "en")}`,
-			until: jstLabel(MONDAY, "en"),
+			reply: `Held the reminders of request omni-stove/agent#42 until ${timeLabel(MONDAY, "en", "Asia/Tokyo")}`,
+			until: timeLabel(MONDAY, "en", "Asia/Tokyo"),
 		});
 		await expect(
 			setup("cancelled").pause.run({ operation: "pause_reminders" }, english),

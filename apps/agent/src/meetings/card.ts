@@ -7,6 +7,7 @@ import {
 	Divider,
 } from "chat";
 import type { Locale } from "../i18n/locale";
+import type { TimeZone } from "../i18n/time-zone";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import { type MeetingWords, meetingWords } from "./messages";
@@ -99,9 +100,13 @@ export function meetingCard(
 	}) as CardElement;
 }
 
-/** Formats `slot` as the card and the replies show it, e.g. 「12/10（木）10:00〜10:30」 (JST). */
-export function formatSlot(slot: MeetingSlot, locale: Locale): string {
-	return meetingWords(locale).slot(slotParts(slot));
+/** Formats `slot` as the card and the replies show it, e.g. 「12/10（木）10:00〜10:30」 (in `zone`). */
+export function formatSlot(
+	slot: MeetingSlot,
+	locale: Locale,
+	zone: TimeZone,
+): string {
+	return meetingWords(locale).slot(slotParts(slot, zone));
 }
 
 /**
@@ -171,7 +176,7 @@ function statusParts(
 						proposal.candidates.map((candidate, index) =>
 							button(
 								`pick:${index}`,
-								words.slot(slotParts(candidate)),
+								words.slot(slotParts(candidate, proposal.timeZone)),
 								{
 									kind: "pick",
 									proposalId: proposal.id,
@@ -198,7 +203,9 @@ function statusParts(
 			const lines: string[] = [];
 			if (proposal.scheduledSlot !== null) {
 				lines.push(
-					words.scheduledLine(words.slot(slotParts(proposal.scheduledSlot))),
+					words.scheduledLine(
+						words.slot(slotParts(proposal.scheduledSlot, proposal.timeZone)),
+					),
 				);
 			}
 			lines.push(

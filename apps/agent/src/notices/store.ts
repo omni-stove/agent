@@ -1,4 +1,5 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
+import type { TimeZone } from "../i18n/time-zone";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 
@@ -38,8 +39,10 @@ export interface Notice {
 	unpostedResults: string[];
 	/** When a one-time notice is sent (Unix epoch milliseconds); `null` for a recurring one. */
 	onceAt: number | null;
-	/** A recurring notice's five-field cron rule in JST; `null` for a one-time one. */
+	/** A recurring notice's five-field cron rule in {@link timeZone}; `null` for a one-time one. */
 	rule: string | null;
+	/** The time zone of who asked when they did, which the rule and the day of an agenda are read in. */
+	timeZone: TimeZone;
 	/** When it is sent next (Unix epoch milliseconds); `null` once nothing is left to send. */
 	nextAt: number | null;
 	/** The Agent's schedule for {@link nextAt}; `null` while none is made. */
@@ -80,6 +83,7 @@ export class NoticeStore {
 		destination: NoticeDestination;
 		onceAt: number | null;
 		rule: string | null;
+		timeZone: TimeZone;
 		nextAt: number;
 		skipHolidays?: boolean;
 	}): Notice {
@@ -91,7 +95,7 @@ export class NoticeStore {
 					: [input.createdBy]
 				: input.recipients;
 		const [row] = this.#run(
-			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, next_at, skip_holidays, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+			"INSERT INTO notices (created_by_platform, created_by_user_id, recipients, text, content, destination, once_at, rule, time_zone, next_at, skip_holidays, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
 			input.createdBy.platform,
 			input.createdBy.userId,
 			JSON.stringify(
@@ -105,6 +109,7 @@ export class NoticeStore {
 			input.destination,
 			input.onceAt,
 			input.rule,
+			input.timeZone,
 			input.nextAt,
 			input.skipHolidays === true ? 1 : 0,
 			this.#now(),
@@ -253,6 +258,7 @@ function toNotice(row: Record<string, SqlValue>): Notice {
 		unpostedResults: parseStrings(row.unposted_results),
 		onceAt: nullableNumber(row.once_at),
 		rule: row.rule === null ? null : String(row.rule),
+		timeZone: String(row.time_zone),
 		nextAt: nullableNumber(row.next_at),
 		scheduleId: row.schedule_id === null ? null : String(row.schedule_id),
 		cancelledAt: nullableNumber(row.cancelled_at),

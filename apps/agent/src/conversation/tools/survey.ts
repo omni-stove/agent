@@ -1,10 +1,12 @@
 import { platformOfThread } from "../../chat/platforms";
 import {
-	formatJstDateTime,
-	isBusinessDay,
-	jstDayStart,
-	parseJstDate,
-} from "../../meetings/slots";
+	addDays,
+	formatDateTime,
+	parseDay,
+	type TimeZone,
+	timeOnDay,
+} from "../../i18n/time-zone";
+import { isBusinessDay } from "../../meetings/slots";
 import type {
 	Lookup,
 	NameQuery,
@@ -16,7 +18,7 @@ import type {
 	UnreadableReason,
 } from "../../people/slack";
 import type { RelayChannelCheck } from "../../relays/channels";
-import { parseJstTime } from "../../reminders/schedule";
+import { parseTime } from "../../reminders/schedule";
 import type { SurveyStore } from "../../surveys/store";
 import type {
 	NewSurveyTarget,
@@ -67,7 +69,7 @@ export interface SurveyInput {
 	question?: string;
 	answer_type?: SurveyAnswerType;
 	options?: string[];
-	/** `YYYY-MM-DD` (18:00 JST of that day) or `YYYY-MM-DDTHH:MM` (JST without an offset). */
+	/** `YYYY-MM-DD` (18:00 of that day) or `YYYY-MM-DDTHH:MM` (in the user's time zone without an offset). */
 	deadline?: string;
 	/** The channel to post the question in: its name, mention or ID. */
 	channel?: string;
@@ -116,7 +118,7 @@ export interface SurveyReport {
 	answer_type: SurveyAnswerType;
 	options: string[];
 	visibility: SurveyVisibility;
-	/** ISO 8601 with JST's offset. */
+	/** ISO 8601 with the offset of the requester's time zone. */
 	deadline: string;
 	channel_id: string;
 	asked: number;
@@ -202,7 +204,7 @@ const NAME_KINDS: readonly SurveyNameKind[] = ["group", "person", "channel"];
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-/** The deadline when none is given: this hour (JST) of the next business day. */
+/** The deadline when none is given: this hour of the next business day. */
 const DEFAULT_DEADLINE_HOUR = 18;
 const MAX_DEADLINE_DAYS = 30;
 /** How long before the deadline those who have not answered are reminded. */
@@ -269,7 +271,7 @@ const NAME_SCHEMA = {
  * `freee` returns `ask_category`). Nothing it returns or throws mentions anyone: every text is stripped of mention
  * markup and `@` ({@link plainText}).
  *
- * Without a deadline it is 18:00 JST of the next business day; one in the past or more than
+ * Without a deadline it is 18:00 in the requester's time zone of the next business day; one in the past or more than
  * {@link MAX_DEADLINE_DAYS} days ahead is refused. Without a channel it is posted in the thread's channel, which,
  * like a given one, has to be public (`deps.check`). Those who have not answered are reminded
  * {@link REMIND_BEFORE_MS} before the deadline, when that is still ahead.
@@ -342,7 +344,7 @@ export function surveyTool(
 				deadline: {
 					type: "string",
 					description:
-						"For create and revise: YYYY-MM-DD (18:00 JST that day) or YYYY-MM-DDTHH:MM in JST, within 30 days. Omit for 18:00 JST of the next business day.",
+						"For create and revise: YYYY-MM-DD (18:00 that day) or YYYY-MM-DDTHH:MM in the user's time zone, within 30 days. Omit for 18:00 in the requester's time zone of the next business day.",
 				},
 				channel: {
 					type: "string",
@@ -423,7 +425,8 @@ async function create(
 	const visibility = readVisibility(input.visibility, words) ?? "named";
 	const at = now();
 	const deadlineAt =
-		readDeadline(input.deadline, at, words) ?? defaultDeadline(at);
+		readDeadline(input.deadline, at, words, context.timeZone) ??
+		defaultDeadline(at, context.timeZone);
 	const to = readNames(input.to, words);
 	const exclude = readNames(input.exclude, words);
 	if (to.length + exclude.length > MAX_NAMES) {
@@ -463,6 +466,7 @@ async function create(
 		deadlineAt,
 		remindAt: remindAtFor(deadlineAt, at),
 		locale: context.locale,
+		timeZone: context.timeZone,
 		recipients: asked.found.map(recipientOf),
 		targets,
 		excluded: [...excluded],
@@ -535,7 +539,7 @@ async function revisePending(
 	const visibility =
 		readVisibility(input.visibility, words) ?? survey.visibility;
 	const at = now();
-	const given = readDeadline(input.deadline, at, words);
+	const given = readDeadline(input.deadline, at, words, context.timeZone);
 	const deadlineAt = given ?? survey.deadlineAt;
 	if (given === null) {
 		checkDeadline(deadlineAt, at, words);
@@ -622,6 +626,7 @@ async function revisePending(
 			deadlineAt,
 			remindAt,
 			locale: survey.locale,
+			timeZone: survey.timeZone,
 			recipients: newRecipients,
 			targets,
 			excluded: newExcluded,
@@ -679,7 +684,7 @@ async function reviseOpen(
 		revision.options = readOptions(survey.answerType, input.options, words);
 	}
 	const at = now();
-	const deadlineAt = readDeadline(input.deadline, at, words);
+	const deadlineAt = readDeadline(input.deadline, at, words, context.timeZone);
 	if (deadlineAt !== null) {
 		revision.deadlineAt = deadlineAt;
 		revision.remindAt = remindAtFor(deadlineAt, at);
@@ -850,7 +855,7 @@ async function pick(
 			survey_id: survey.id,
 			question: survey.question,
 			status: words.status(survey.status),
-			deadline: formatJstDateTime(survey.deadlineAt),
+			deadline: formatDateTime(survey.deadlineAt, survey.timeZone),
 		})),
 	};
 }
@@ -906,7 +911,7 @@ export function summarize(
 		answer_type: survey.answerType,
 		options: survey.options,
 		visibility: survey.visibility,
-		deadline: formatJstDateTime(survey.deadlineAt),
+		deadline: formatDateTime(survey.deadlineAt, survey.timeZone),
 		channel_id: survey.channelId,
 		asked: asked.length,
 		answered: answers.length,
@@ -1511,7 +1516,7 @@ export function readOptions(
 }
 
 /**
- * Reads a deadline: `YYYY-MM-DD` as 18:00 JST of that day, otherwise as `parseJstTime` does.
+ * Reads a deadline: `YYYY-MM-DD` as 18:00 of that day in `zone`, otherwise as `parseTime` does.
  *
  * @returns Unix epoch milliseconds, or `null` when none is given.
  * @throws {ToolError} When it cannot be read, has passed, or is more than {@link MAX_DEADLINE_DAYS} days after `now`.
@@ -1520,18 +1525,19 @@ export function readDeadline(
 	value: unknown,
 	now: number,
 	words: Words,
+	zone: TimeZone,
 ): number | null {
 	if (value === undefined || value === null) {
 		return null;
 	}
 	const text = typeof value === "string" ? value.trim() : "";
-	const day = DATE_ONLY.test(text) ? parseJstDate(text) : null;
+	const day = DATE_ONLY.test(text) ? parseDay(text, zone) : null;
 	const at =
 		day !== null
-			? day + DEFAULT_DEADLINE_HOUR * HOUR_MS
+			? timeOnDay(day, DEFAULT_DEADLINE_HOUR * HOUR_MS, zone)
 			: text === ""
 				? null
-				: parseJstTime(text);
+				: parseTime(text, zone);
 	if (at === null) {
 		throw new ToolError(words.deadlineInvalid(String(JSON.stringify(value))));
 	}
@@ -1548,13 +1554,13 @@ function checkDeadline(at: number, now: number, words: Words): void {
 	}
 }
 
-/** Returns 18:00 JST of the first business day after the JST day of `now`. */
-export function defaultDeadline(now: number): number {
-	let day = jstDayStart(now) + DAY_MS;
-	while (!isBusinessDay(day)) {
-		day += DAY_MS;
+/** Returns 18:00 of the first business day after the day of `now`, in `zone`. */
+export function defaultDeadline(now: number, zone: TimeZone): number {
+	let day = addDays(now, 1, zone);
+	while (!isBusinessDay(day, zone)) {
+		day = addDays(day, 1, zone);
 	}
-	return day + DEFAULT_DEADLINE_HOUR * HOUR_MS;
+	return timeOnDay(day, DEFAULT_DEADLINE_HOUR * HOUR_MS, zone);
 }
 
 function remindAtFor(deadlineAt: number, now: number): number | null {

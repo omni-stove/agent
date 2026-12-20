@@ -1,5 +1,6 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
 import type { EventResponse } from "../google/calendar-events";
+import { DEFAULT_TIME_ZONE, type TimeZone } from "../i18n/time-zone";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 
@@ -95,6 +96,8 @@ export type CalendarChangeDetails =
 /** A change to an event proposed on a card, as stored in the thread's `calendar_changes` table. */
 export type CalendarChange = CalendarChangeDetails & {
 	id: number;
+	/** The requester's time zone when they asked, which the card shows the event in. */
+	timeZone: TimeZone;
 	/** Who asked; the only one who may confirm it, and whose calendar it changes. */
 	createdBy: ChatUser;
 	calendarId: string;
@@ -116,6 +119,7 @@ export type CalendarChange = CalendarChangeDetails & {
 /** A change to record with {@link CalendarChangeStore.create}. */
 export type NewCalendarChangeRecord = CalendarChangeDetails & {
 	createdBy: ChatUser;
+	timeZone: TimeZone;
 	calendarId: string;
 	/** Required by every operation but `create`. */
 	eventId: string | null;
@@ -181,7 +185,10 @@ export class CalendarChangeStore {
 			change.operation,
 			change.calendarId,
 			change.eventId,
-			JSON.stringify(detailsJson(change)),
+			JSON.stringify({
+				...detailsJson(change),
+				timeZone: change.timeZone,
+			}),
 			this.#now(),
 		);
 		if (row === undefined) {
@@ -216,7 +223,10 @@ export class CalendarChangeStore {
 		if (current === null || current.status !== "pending") {
 			return null;
 		}
-		const json: Record<string, unknown> = detailsJson(current);
+		const json: Record<string, unknown> = {
+			...detailsJson(current),
+			timeZone: current.timeZone,
+		};
 		if (decision.status === "done" && decision.link !== null) {
 			json.link = decision.link;
 		}
@@ -339,6 +349,9 @@ function toChange(row: Row): CalendarChange {
 		calendarId: String(row.calendar_id),
 		eventId: nullableString(row.event_id),
 		status: status as CalendarChangeStatus,
+		// A change proposed before the zone was kept was shown in the default one.
+		timeZone:
+			typeof json.timeZone === "string" ? json.timeZone : DEFAULT_TIME_ZONE,
 		link: typeof json.link === "string" ? json.link : null,
 		failure: status === "failed" ? (failure ?? "failed") : null,
 		cardMessageId: nullableString(row.card_message_id),

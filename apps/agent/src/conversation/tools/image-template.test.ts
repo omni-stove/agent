@@ -10,7 +10,11 @@ import {
 } from "./image-template";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
-const context = { user: alice, locale: "ja" } as ToolContext;
+const context = {
+	user: alice,
+	locale: "ja",
+	timeZone: "Asia/Tokyo",
+} as ToolContext;
 
 function setup() {
 	const { db, sqlite } = fakeD1();

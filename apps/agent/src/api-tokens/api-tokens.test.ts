@@ -33,7 +33,11 @@ function setup(options: { isPublic?: boolean } = {}) {
 		sqlite,
 		tokens,
 		run: (input: ApiTokenInput, user: ChatUser = alice) =>
-			tool.run(input, { user, locale: "ja" } as ToolContext),
+			tool.run(input, {
+				user,
+				locale: "ja",
+				timeZone: "Asia/Tokyo",
+			} as ToolContext),
 	};
 }
 

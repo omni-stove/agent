@@ -1,10 +1,11 @@
 import { dictionary } from "../i18n/locale";
+import { type TimeZone, zoneLabel } from "../i18n/time-zone";
 
 /**
  * The words of the reminders users ask for: the notice or morning agenda posted when one is due, and what a `prompt`
  * reminder posts when its run fails or is stopped (`handleNotice`), and the replies and refusals (`ToolError`) of the
  * `reminder` tool's `set` (with or without `agenda` or `prompt`), `list` and
- * `cancel`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `jstLabel` writes
+ * `cancel`. `to` is passed as the recipients' chat mentions joined by spaces, and times as `timeLabel` writes
  * them.
  *
  * @example
@@ -24,8 +25,9 @@ export const noticeWords = dictionary({
 			where: string,
 			to: string | null,
 			skipHolidays: boolean,
+			zone: TimeZone,
 		) =>
-			`リマインダー #${id}: \`${rule}\`（JST${skipHolidays ? "、日本の休日を除く" : ""}）ごとに${where}で${to === null ? "" : `${to} に`}お知らせします。次は ${next} です${skipHolidays ? "。休日には送りません" : ""}`,
+			`リマインダー #${id}: \`${rule}\`（${zoneLabel(zone)}${skipHolidays ? "、日本の休日を除く" : ""}）ごとに${where}で${to === null ? "" : `${to} に`}お知らせします。次は ${next} です${skipHolidays ? "。休日には送りません" : ""}`,
 		promptSet: (
 			id: number,
 			summary: string,
@@ -34,8 +36,9 @@ export const noticeWords = dictionary({
 			where: string,
 			to: string | null,
 			skipHolidays: boolean,
+			zone: TimeZone,
 		) =>
-			`プロンプト #${id}「${summary}」: ${rule === null ? `${next} に` : `\`${rule}\`（JST${skipHolidays ? "、日本の休日を除く" : ""}）ごとに`}、頼んだ人の権限で読んで実行し、伝えることがあるときだけ${where}に${to === null ? "" : `${to} へのメンション付きで`}投稿します。伝えることが無ければ投稿しません。${rule === null ? "" : `次の実行は ${next} です。`}${skipHolidays ? "休日には実行しません。" : ""}止めるときは #${id} の取り消しを頼んでください`,
+			`プロンプト #${id}「${summary}」: ${rule === null ? `${next} に` : `\`${rule}\`（${zoneLabel(zone)}${skipHolidays ? "、日本の休日を除く" : ""}）ごとに`}、頼んだ人の権限で読んで実行し、伝えることがあるときだけ${where}に${to === null ? "" : `${to} へのメンション付きで`}投稿します。伝えることが無ければ投稿しません。${rule === null ? "" : `次の実行は ${next} です。`}${skipHolidays ? "休日には実行しません。" : ""}止めるときは #${id} の取り消しを頼んでください`,
 		promptName: (summary: string) => `プロンプト「${summary}」`,
 		promptFailed: (id: number, next: string | null) =>
 			`プロンプト #${id} の実行に失敗しました。${next === null ? "" : `次は ${next} に実行します`}`,
@@ -57,11 +60,11 @@ export const noticeWords = dictionary({
 		whenTwice:
 			"日時と cron の規則の両方があります。一度きりなら日時を、定期なら cron の規則を1つだけ渡してください",
 		unreadableAt: (given: string) =>
-			`${given} を日時として読めません。YYYY-MM-DDTHH:MM（JST）で渡してください`,
+			`${given} を日時として読めません。YYYY-MM-DDTHH:MM で渡してください`,
 		atPassed: (at: string) =>
 			`${at} はもう過ぎています。これから先の日時を指定してください`,
 		unreadableRule: (given: string) =>
-			`${given} を cron の規則として読めません。「分 時 日 月 曜日」の5項目（JST、例: 金曜17時なら 0 17 * * 5）で渡してください`,
+			`${given} を cron の規則として読めません。「分 時 日 月 曜日」の5項目（例: 金曜17時なら 0 17 * * 5）で渡してください`,
 		tooFrequent: (given: string) =>
 			`${given} は1時間より短い間隔で送ることになります。定期のリマインダーは1時間以上あけてください`,
 		neverDue: (given: string) =>
@@ -122,8 +125,9 @@ export const noticeWords = dictionary({
 			where: string,
 			next: string,
 			replaced: readonly number[],
+			zone: TimeZone,
 		) =>
-			`朝の予定まとめ #${id}: \`${rule}\`（JST、日本の休日を除く）ごとに${where}でその日の予定をお知らせします。次は ${next} です${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
+			`朝の予定まとめ #${id}: \`${rule}\`（${zoneLabel(zone)}、日本の休日を除く）ごとに${where}でその日の予定をお知らせします。次は ${next} です${replaced.length === 0 ? "" : `。前の設定（${replaced.map((old) => `#${old}`).join("、")}）は置き換えました`}`,
 		agendaUnavailable:
 			"いまは朝の予定まとめを設定できません。Google カレンダーを読めるようになってから、もう一度頼んでください",
 		agendaAt:
@@ -137,10 +141,10 @@ export const noticeWords = dictionary({
 			destination === "channel" ? "the channel" : "this thread",
 		setOnce: (id, at, where, to) =>
 			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} at ${at}`,
-		setRecurring: (id, rule, next, where, to, skipHolidays) =>
-			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} on \`${rule}\` (JST${skipHolidays ? ", except Japanese holidays" : ""}). The next one is ${next}${skipHolidays ? ". Nothing is sent on holidays" : ""}`,
-		promptSet: (id, summary, rule, next, where, to, skipHolidays) =>
-			`Prompt #${id} "${summary}": ${rule === null ? `at ${next}` : `on \`${rule}\` (JST${skipHolidays ? ", except Japanese holidays" : ""})`}, I'll run it with what its requester may read, and post in ${where}${to === null ? "" : ` mentioning ${to}`} only when there is something to tell; otherwise nothing is posted.${rule === null ? "" : ` The next run is ${next}.`}${skipHolidays ? " It does not run on holidays." : ""} To stop it, ask me to cancel #${id}`,
+		setRecurring: (id, rule, next, where, to, skipHolidays, zone) =>
+			`Reminder #${id}: I'll post in ${where}${to === null ? "" : ` for ${to}`} on \`${rule}\` (${zoneLabel(zone)}${skipHolidays ? ", except Japanese holidays" : ""}). The next one is ${next}${skipHolidays ? ". Nothing is sent on holidays" : ""}`,
+		promptSet: (id, summary, rule, next, where, to, skipHolidays, zone) =>
+			`Prompt #${id} "${summary}": ${rule === null ? `at ${next}` : `on \`${rule}\` (${zoneLabel(zone)}${skipHolidays ? ", except Japanese holidays" : ""})`}, I'll run it with what its requester may read, and post in ${where}${to === null ? "" : ` mentioning ${to}`} only when there is something to tell; otherwise nothing is posted.${rule === null ? "" : ` The next run is ${next}.`}${skipHolidays ? " It does not run on holidays." : ""} To stop it, ask me to cancel #${id}`,
 		promptName: (summary) => `Prompt "${summary}"`,
 		promptFailed: (id, next) =>
 			`Running prompt #${id} failed.${next === null ? "" : ` It runs again at ${next}`}`,
@@ -162,10 +166,10 @@ export const noticeWords = dictionary({
 		whenTwice:
 			"Both a date and time and a cron rule were given. Pass only one: a date and time for a one-time reminder, or a cron rule for a recurring one",
 		unreadableAt: (given) =>
-			`${given} is not a date and time I can read. Pass YYYY-MM-DDTHH:MM in JST`,
+			`${given} is not a date and time I can read. Pass YYYY-MM-DDTHH:MM`,
 		atPassed: (at) => `${at} has already passed. Give a time in the future`,
 		unreadableRule: (given) =>
-			`${given} is not a cron rule I can read. Pass the five fields "minute hour day month weekday" in JST (e.g. 0 17 * * 5 for Fridays at 17:00)`,
+			`${given} is not a cron rule I can read. Pass the five fields "minute hour day month weekday" (e.g. 0 17 * * 5 for Fridays at 17:00)`,
 		tooFrequent: (given) =>
 			`${given} would post more than once an hour. Keep recurring reminders at least an hour apart`,
 		neverDue: (given) =>
@@ -206,8 +210,8 @@ export const noticeWords = dictionary({
 			`${to} It's time for your morning agenda, but I can't read your Google Calendar. Connect Google with permission to read your calendar's events (ask me to "connect Google")`,
 		agendaFailed: (to) =>
 			`${to} Couldn't read the events of your Google Calendar. Please check today's events in Google Calendar`,
-		agendaSet: (id, rule, where, next, replaced) =>
-			`Morning agenda #${id}: I'll post your day's events in ${where} on \`${rule}\` (JST, except Japanese holidays). The next one is ${next}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
+		agendaSet: (id, rule, where, next, replaced, zone) =>
+			`Morning agenda #${id}: I'll post your day's events in ${where} on \`${rule}\` (${zoneLabel(zone)}, except Japanese holidays). The next one is ${next}${replaced.length === 0 ? "" : `. It replaces ${replaced.map((old) => `#${old}`).join(", ")}`}`,
 		agendaUnavailable:
 			"I can't set a morning agenda right now. Please ask again once your Google Calendar can be read",
 		agendaAt:

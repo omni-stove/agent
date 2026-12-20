@@ -963,7 +963,14 @@ describe("D1GoogleCredentials", () => {
 
 describe("connect_google", () => {
 	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [], locale };
+		return {
+			env,
+			threadId: "slack:C1:1.0",
+			user,
+			files: [],
+			locale,
+			timeZone: "Asia/Tokyo",
+		};
 	}
 
 	it.each([

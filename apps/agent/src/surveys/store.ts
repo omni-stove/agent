@@ -185,6 +185,7 @@ interface SurveyRow {
 	remind_at: number | null;
 	reminded_at: number | null;
 	locale: string;
+	time_zone: string;
 	status: SurveyStatus;
 	lease_token: string | null;
 	lease_until: number | null;
@@ -212,7 +213,7 @@ interface AnswerRow {
 }
 
 const SURVEY_COLUMNS =
-	"id, platform, requester_id, thread_id, confirmation_message_id, channel_id, question_message_id, question_thread_id, question, answer_type, options, visibility, deadline_at, remind_at, reminded_at, locale, status, lease_token, lease_until, created_at, updated_at, sent_at, ended_at";
+	"id, platform, requester_id, thread_id, confirmation_message_id, channel_id, question_message_id, question_thread_id, question, answer_type, options, visibility, deadline_at, remind_at, reminded_at, locale, time_zone, status, lease_token, lease_until, created_at, updated_at, sent_at, ended_at";
 
 const TARGET_COLUMNS =
 	"survey_id, user_id, via_kind, via_id, notified_at, removed_at";
@@ -251,8 +252,8 @@ export class D1SurveyStore implements SurveyStore {
 		const row = await this.#db
 			.prepare(
 				`INSERT INTO surveys (platform, requester_id, thread_id, channel_id, question, answer_type, options, visibility,
-					deadline_at, remind_at, locale, status, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+					deadline_at, remind_at, locale, time_zone, status, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
 				RETURNING ${SURVEY_COLUMNS}`,
 			)
 			.bind(
@@ -267,6 +268,7 @@ export class D1SurveyStore implements SurveyStore {
 				input.deadlineAt,
 				input.remindAt,
 				input.locale,
+				input.timeZone,
 				now,
 				now,
 			)
@@ -922,6 +924,7 @@ function surveyOf(row: SurveyRow): Survey {
 		remindAt: row.remind_at,
 		remindedAt: row.reminded_at,
 		locale,
+		timeZone: row.time_zone,
 		status: row.status,
 		lease:
 			row.lease_token === null || row.lease_until === null

@@ -41,7 +41,7 @@ function setup() {
 	const root: AdminCheck = async (user) => user.userId !== bob.userId;
 	const admins: AdminCheck = async () => true;
 	const context = (user: ChatUser, locale: Locale = "ja") =>
-		({ user, locale }) as unknown as ToolContext;
+		({ user, locale, timeZone: "Asia/Tokyo" }) as unknown as ToolContext;
 	const access = () =>
 		accessTool({
 			users,

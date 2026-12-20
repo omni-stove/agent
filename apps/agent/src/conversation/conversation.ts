@@ -52,6 +52,10 @@ import type {
 import type { ReminderTarget } from "../reminders/reminders";
 import type { ResearchStarter } from "../research/starter";
 import { type SettingsStore, settingsStoreFor } from "../settings/store";
+import {
+	type UserSettingsStore,
+	userSettingsFor,
+} from "../settings/user-settings";
 import type { Survey, SurveyStatus } from "../surveys/types";
 import { ToolRegistry } from "../tools";
 import type {
@@ -169,6 +173,7 @@ import {
 	UNAVAILABLE_TOOL_DESCRIPTION,
 	unavailableTool,
 } from "./tools/unavailable-tool";
+import { userSettingsTool } from "./tools/user-settings";
 import { type WebPageToolDeps, webPageTool } from "./tools/web-page";
 import { webSearchTool } from "./tools/web-search";
 import { unattendedPrompt, unattendedTools } from "./unattended";
@@ -202,6 +207,7 @@ export type ConversationToolName =
 	| "access"
 	| "channel_binding"
 	| "set_disabled_tools"
+	| "user_settings"
 	| "preview_login"
 	| "connect_google"
 	| "freee"
@@ -611,6 +617,8 @@ export interface ConversationDeps {
 	 * `settingsStoreFor(env)`, D1's.
 	 */
 	settings?: SettingsStore;
+	/** What each user set for themself, their time zone; defaults to `userSettingsFor(env)`, D1's. */
+	userSettings?: UserSettingsStore;
 	/**
 	 * Where `preview_login` keeps a sign-in's draft (`set`) and removes one (`remove`); defaults to
 	 * `previewLoginsFor(env)`, D1's.
@@ -906,6 +914,7 @@ export interface ConversationDeps {
  * code in the posts finds its booking. What a tool returns as `ephemeral` or
  * `posts` is kept from the model and returned apart ({@link ConversationReply.ephemeral} and
  * {@link ConversationReply.posts}).
+ * `user_settings`, the user's own time zone, is offered to every user.
  * `channel_note` is offered to every user when {@link ConversationDeps.channelNotes} is given, and every turn shows
  * the model the channel's notes, unless the `notes` group is turned off; `create_channel` when
  * {@link ConversationDeps.createChannel} is given, on Slack and on Discord with `DISCORD_GUILD_ID`; `web_page` when
@@ -1189,6 +1198,8 @@ export class Conversation {
 		const roster = deps.adminRoster ?? adminRosterFor(deps.env);
 		const admins = deps.admins ?? anyAdmin(root, roster);
 		const settings = deps.settings ?? settingsStoreFor(deps.env);
+		const userSettings = deps.userSettings ?? userSettingsFor(deps.env);
+		offer(userSettingsTool({ userSettings, now: deps.now }));
 		offer(accessTool({ users: deps.users, admins, root, roster, settings }));
 		offer(
 			channelBindingTool({
@@ -1491,6 +1502,7 @@ export class Conversation {
 			overview,
 			channelNotes,
 			threadSurveys,
+			timeZone,
 		] = await Promise.all([
 			watched &&
 			bound.ok &&
@@ -1522,6 +1534,7 @@ export class Conversation {
 			watched && surveyDeps !== undefined
 				? threadSurveysOf(surveyDeps.surveys, turn.threadId)
 				: undefined,
+			userSettings.timeZone(turn.user),
 		]);
 
 		const context: ToolContext = {
@@ -1531,6 +1544,7 @@ export class Conversation {
 			...(turn.userName === undefined ? {} : { userName: turn.userName }),
 			files: turn.files ?? [],
 			locale,
+			timeZone,
 		};
 		const tools = offered.definitions();
 		const attachments =
@@ -1564,6 +1578,7 @@ export class Conversation {
 				unread: read?.unread,
 				posts,
 				now: today,
+				timeZone,
 			});
 			return {
 				role: "user",

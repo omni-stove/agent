@@ -22,6 +22,7 @@ const OLD_NAMES = [
 
 function context(locale: "ja" | "en" = "ja"): ToolContext {
 	return {
+		timeZone: "Asia/Tokyo",
 		env: {} as Env,
 		threadId: "slack:C1:1.0",
 		user: alice,

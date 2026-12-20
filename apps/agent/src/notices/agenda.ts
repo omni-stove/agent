@@ -5,14 +5,17 @@ import {
 } from "../google/calendar-agenda";
 import type { TaskItem } from "../google/tasks";
 import type { Locale } from "../i18n/locale";
-import { formatJstDate, jstDayStart } from "../meetings/slots";
-import { jstDateLabel } from "../reminders/schedule";
+import {
+	addDays,
+	dayStart,
+	formatClock,
+	formatDay,
+	type TimeZone,
+} from "../i18n/time-zone";
+import { dateLabel } from "../reminders/schedule";
 import type { ChatUser } from "../types";
 import { noticeWords } from "./messages";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-// JST has no daylight saving time, so a fixed offset is exact.
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 // The whole agenda is one chat message; a day with more events than this is cut, with a line saying so.
 export const MAX_AGENDA_EVENTS = 50;
 export const MAX_AGENDA_TASKS = 20;
@@ -23,14 +26,14 @@ export type AgendaCalendar = Pick<GoogleCalendarAgenda, "listEvents">;
 /** Reads a user's to-dos for the morning agenda. */
 export interface AgendaTasks {
 	/**
-	 * Returns `user`'s open to-dos due on or before `day` (`YYYY-MM-DD`, JST), or `null` when they have not linked
+	 * Returns `user`'s open to-dos due on or before `day` (`YYYY-MM-DD`), or `null` when they have not linked
 	 * Google Tasks.
 	 */
 	dueTasks(user: ChatUser, day: string): Promise<TaskItem[] | null>;
 }
 
 /**
- * Writes the morning agenda posted to `user` for the JST day of `now`: their primary calendar's events that day,
+ * Writes the morning agenda posted to `user` for the day of `now` in `timeZone`: their primary calendar's events that day,
  * all-day ones first and then by start time, each timed one with its Meet link and marked when it overlaps another,
  * followed by their open to-dos due that day or earlier when `tasks` is given. Events they declined are left out.
  *
@@ -46,25 +49,26 @@ export async function agendaMarkdown(input: {
 	user: ChatUser;
 	to: string;
 	now: number;
+	timeZone: TimeZone;
 	locale: Locale;
 	calendar?: AgendaCalendar;
 	tasks?: AgendaTasks;
 }): Promise<string> {
 	const words = noticeWords(input.locale);
-	const { user, to } = input;
+	const { user, to, timeZone } = input;
 	if (input.calendar === undefined) {
 		console.error(
 			`the morning agenda of ${user.platform}:${user.userId} has no calendar to read`,
 		);
 		return words.agendaFailed(to);
 	}
-	const dayStart = jstDayStart(input.now);
-	const dayEnd = dayStart + DAY_MS;
+	const from = dayStart(input.now, timeZone);
+	const until = addDays(input.now, 1, timeZone);
 	let agenda: Awaited<ReturnType<AgendaCalendar["listEvents"]>>;
 	try {
 		agenda = await input.calendar.listEvents(
 			user,
-			{ from: dayStart, to: dayEnd },
+			{ from, to: until },
 			MAX_AGENDA_EVENTS,
 		);
 	} catch (error) {
@@ -88,12 +92,12 @@ export async function agendaMarkdown(input: {
 		events.length === 0
 			? [words.agendaNone(to)]
 			: [
-					words.agendaHeading(to, jstDateLabel(input.now, input.locale)),
+					words.agendaHeading(to, dateLabel(input.now, input.locale, timeZone)),
 					...events.map((event) =>
 						words.agendaEvent(
-							event.allDay || (event.start <= dayStart && event.end >= dayEnd)
+							event.allDay || (event.start <= from && event.end >= until)
 								? words.agendaAllDay
-								: timeRange(event.start, event.end, dayStart, dayEnd),
+								: timeRange(event.start, event.end, from, until, timeZone),
 							event.title.trim() === "" ? words.agendaUntitled : event.title,
 							event.meetLink ?? null,
 							overlapping.has(event),
@@ -101,7 +105,7 @@ export async function agendaMarkdown(input: {
 					),
 					...(agenda.truncated ? [words.agendaMore] : []),
 				];
-	const due = await dueTasks(input.tasks, user, formatJstDate(dayStart));
+	const due = await dueTasks(input.tasks, user, formatDay(from, timeZone));
 	if (due.length > 0) {
 		lines.push(
 			"",
@@ -145,20 +149,17 @@ function overlappingEvents(events: readonly AgendaEvent[]): Set<AgendaEvent> {
 	return found;
 }
 
-/** Writes `start`–`end` as JST clock times, leaving out a side that falls outside the day. */
+/** Writes `start`–`end` as clock times of `zone`, leaving out a side that falls outside the day. */
 function timeRange(
 	start: number,
 	end: number,
 	dayStart: number,
 	dayEnd: number,
+	zone: TimeZone,
 ): string {
-	const from = start < dayStart ? "" : clock(start);
-	const to = end > dayEnd ? "" : clock(end);
+	const from = start < dayStart ? "" : formatClock(start, zone);
+	const to = end > dayEnd ? "" : formatClock(end, zone);
 	return start === end ? from : `${from}–${to}`;
-}
-
-function clock(at: number): string {
-	return new Date(at + JST_OFFSET_MS).toISOString().slice(11, 16);
 }
 
 /** Writes `YYYY-MM-DD` as `M/D`, as short in either language. */

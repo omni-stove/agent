@@ -119,18 +119,26 @@ describe("nextCronTime", () => {
 			jst(2026, 12, 8, 18),
 		],
 	])("%s", (_, text, after, expected) => {
-		expect(nextCronTime(rule(text), after)).toBe(expected);
+		expect(nextCronTime(rule(text), after, "Asia/Tokyo")).toBe(expected);
 	});
 
 	it("秒の途中からでも、その分の後の時刻を返す", () => {
 		expect(
-			nextCronTime(rule("0 17 * * *"), jst(2026, 12, 8, 16, 59) + 30_000),
+			nextCronTime(
+				rule("0 17 * * *"),
+				jst(2026, 12, 8, 16, 59) + 30_000,
+				"Asia/Tokyo",
+			),
 		).toBe(jst(2026, 12, 8, 17));
 	});
 
 	it("一度も来ない日付なら null", () => {
-		expect(nextCronTime(rule("0 9 31 2 *"), jst(2026, 12, 8))).toBeNull();
-		expect(nextCronTime(rule("0 9 30 2 *"), jst(2026, 12, 8))).toBeNull();
+		expect(
+			nextCronTime(rule("0 9 31 2 *"), jst(2026, 12, 8), "Asia/Tokyo"),
+		).toBeNull();
+		expect(
+			nextCronTime(rule("0 9 30 2 *"), jst(2026, 12, 8), "Asia/Tokyo"),
+		).toBeNull();
 	});
 
 	it("定期の時刻を続けて出すと、毎回24時間ずつ進む", () => {
@@ -138,7 +146,7 @@ describe("nextCronTime", () => {
 		let at = jst(2026, 12, 25, 10);
 		const times: number[] = [];
 		for (let i = 0; i < 10; i++) {
-			at = nextCronTime(daily, at) ?? Number.NaN;
+			at = nextCronTime(daily, at, "Asia/Tokyo") ?? Number.NaN;
 			times.push(at);
 		}
 		for (const [index, time] of times.entries()) {
@@ -181,5 +189,35 @@ describe("firesMoreThanHourly", () => {
 		["0 17 * * 5", false],
 	])("%s → %s", (text, expected) => {
 		expect(firesMoreThanHourly(rule(text))).toBe(expected);
+	});
+});
+
+describe("nextCronTime の夏時間", () => {
+	const NEW_YORK = "America/New_York";
+	const instant = (text: string) => Date.parse(text);
+
+	it("夏時間に変わっても、現地の同じ時刻に来る", () => {
+		const daily = rule("0 9 * * *");
+		expect(nextCronTime(daily, instant("2027-03-13T12:00Z"), NEW_YORK)).toBe(
+			instant("2027-03-13T09:00-05:00"),
+		);
+		expect(nextCronTime(daily, instant("2027-03-13T15:00Z"), NEW_YORK)).toBe(
+			instant("2027-03-14T09:00-04:00"),
+		);
+	});
+
+	it("2 回ある時刻には 1 回だけ来る", () => {
+		const daily = rule("30 1 * * *");
+		const first = nextCronTime(daily, instant("2026-11-01T03:00Z"), NEW_YORK);
+		expect(first).toBe(instant("2026-11-01T01:30-04:00"));
+		expect(nextCronTime(daily, first ?? 0, NEW_YORK)).toBe(
+			instant("2026-11-02T01:30-05:00"),
+		);
+	});
+
+	it("曜日は現地の曜日で数える", () => {
+		expect(
+			nextCronTime(rule("0 20 * * 5"), instant("2026-12-08T00:00Z"), NEW_YORK),
+		).toBe(instant("2026-12-11T20:00-05:00"));
 	});
 });

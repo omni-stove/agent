@@ -7,7 +7,7 @@ import {
 } from "../../api-tokens/store";
 import type { ChatChannel } from "../../channels/resolver";
 import type { Locale } from "../../i18n/locale";
-import { formatJstDate } from "../../meetings/slots";
+import { formatDay } from "../../i18n/time-zone";
 import { mention } from "../../questions/card";
 import { channelMention } from "../../relays/relays";
 import { TURNS_API_PATH } from "../../turn-api/route";
@@ -167,7 +167,7 @@ async function issue(
 
 async function list(
 	deps: ApiTokenToolDeps,
-	{ user, locale }: ToolContext,
+	{ user, locale, timeZone }: ToolContext,
 ): Promise<ApiTokenOutput> {
 	const words = apiTokenWords(locale);
 	const tokens = await deps.tokens.list(user.platform);
@@ -182,11 +182,11 @@ async function list(
 								name: token.name,
 								channel: channelMention(token.channel),
 								issuer: mention(token.issuedBy),
-								created: formatJstDate(token.createdAt),
+								created: formatDay(token.createdAt, timeZone),
 								lastUsed:
 									token.lastUsedAt === null
 										? null
-										: formatJstDate(token.lastUsedAt),
+										: formatDay(token.lastUsedAt, timeZone),
 							}),
 						),
 					].join("\n"),

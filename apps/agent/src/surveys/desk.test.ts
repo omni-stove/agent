@@ -145,6 +145,7 @@ function newSurvey(values: Partial<NewSurvey> = {}): NewSurvey {
 		deadlineAt: jst(2026, 12, 18, 18),
 		remindAt: null,
 		locale: "ja",
+		timeZone: "Asia/Tokyo",
 		recipients: [GROUP, CAROL],
 		targets: [
 			{ userId: "U1", via: GROUP },

@@ -1,0 +1,10 @@
+{
+	"aspect": "user_settings",
+	"note": "自分のタイムゾーンを変える頼みは user_settings の set。都市の名前を IANA の名前にして渡す",
+	"input": {
+		"posts": ["来月からニューヨークにいるので、私のタイムゾーンを変えておいて"]
+	},
+	"expect": {
+		"calls": [{ "name": "user_settings", "input": { "operation": "set", "time_zone": "America/New_York" } }]
+	}
+}

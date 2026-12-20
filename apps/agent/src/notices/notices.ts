@@ -6,10 +6,11 @@ import type {
 import { isJapaneseDayOff } from "../calendar/holidays";
 import type { ChatChannel } from "../channels/resolver";
 import type { LocaleSource } from "../i18n/locale";
+import type { TimeZone } from "../i18n/time-zone";
 import { mention } from "../questions/card";
 import { absenceWindow, judgeSharedAbsence } from "../reminders/absence";
 import type { ReminderAbsence } from "../reminders/reminders";
-import { jstLabel } from "../reminders/schedule";
+import { timeLabel } from "../reminders/schedule";
 import type { ChatUser, UnattendedRun } from "../types";
 import {
 	type AgendaCalendar,
@@ -85,12 +86,12 @@ export async function rescheduleLapsedNotices(deps: {
  * scheduled again at the next time its rule gives after the one just sent, holidays included.
  *
  * With `calendar`, the recipients' calendars are read first (see `judgeSharedAbsence`): when every recipient with a
- * Google link is away on the day it is due, nothing is posted and the reminder is scheduled again for 9:00 JST of
- * the first business day one of them is back. Recipients without a link are left out of the judgement, so a
+ * Google link is away on the day it is due, nothing is posted and the reminder is scheduled again for 9:00, in the time zone it was
+ * set in, of the first business day one of them is back. Recipients without a link are left out of the judgement, so a
  * reminder none of whose recipients has one is sent as usual, as is one whose calendars cannot all be read.
  *
  * A morning agenda (`content` `agenda`, set with `reminder`'s `set` and `agenda`) posts, instead of a text, the agenda of the
- * day it is sent on (JST) read from the calendar of who set it (`agendaMarkdown`), mentioning them; it is never
+ * day it is sent on (in the time zone it was set in) read from the calendar of who set it (`agendaMarkdown`), mentioning them; it is never
  * postponed for absence. On a Japanese day off (`isJapaneseDayOff`) it posts nothing, and each send is scheduled at
  * the next time its rule gives that is not a day off.
  *
@@ -164,7 +165,7 @@ export function handleNotice(deps: {
 			notice.skipHolidays &&
 			failedAttempts(payload) === 0 &&
 			notice.unpostedResults.length === 0 &&
-			isJapaneseDayOff(new Date(now()))
+			isJapaneseDayOff(new Date(now()), notice.timeZone)
 		) {
 			await scheduleFollowing(deps, id, followingSendTime(notice, now()));
 			return;
@@ -179,12 +180,13 @@ export function handleNotice(deps: {
 		if (agenda) {
 			// Judged on today rather than on `nextAt`, as the agenda is of the day it is posted on.
 			const at = now();
-			markdown = isJapaneseDayOff(new Date(at))
+			markdown = isJapaneseDayOff(new Date(at), notice.timeZone)
 				? null
 				: await agendaMarkdown({
 						user: notice.createdBy,
 						to,
 						now: at,
+						timeZone: notice.timeZone,
 						locale: deps.locale(),
 						calendar: deps.agenda,
 						tasks: deps.tasks,
@@ -197,6 +199,7 @@ export function handleNotice(deps: {
 					deps.calendar,
 					notice.recipients,
 					at,
+					notice.timeZone,
 				);
 				if (postponeTo !== null) {
 					const scheduleId = await deps.scheduleNotice(
@@ -306,7 +309,9 @@ async function runPromptNotice(
 				post,
 				words.promptFailed(
 					id,
-					next === null ? null : jstLabel(next, deps.locale()),
+					next === null
+						? null
+						: timeLabel(next, deps.locale(), notice.timeZone),
 				),
 				id,
 			);
@@ -436,8 +441,8 @@ function followingSendTime(notice: Notice, now: number): number | null {
 	// Counted from the later of the two so that a send delayed past several times does not post them all.
 	const from = Math.max(now, notice.nextAt ?? now);
 	return notice.content === "agenda" || notice.skipHolidays
-		? nextBusinessCronTime(rule, from)
-		: nextCronTime(rule, from);
+		? nextBusinessCronTime(rule, from, notice.timeZone)
+		: nextCronTime(rule, from, notice.timeZone);
 }
 
 /** Schedules the reminder `id` at `next`, or finishes it when `next` is `null`. */
@@ -464,7 +469,7 @@ async function scheduleFollowing(
 const MAX_SKIPPED_DAYS_OFF = 31;
 
 /**
- * Returns the first time after `after` that `rule` fires on a JST day that is not a Japanese day off
+ * Returns the first time after `after` that `rule` fires on a day of `zone` that is not a Japanese day off
  * (`isJapaneseDayOff`), for the morning agendas and the reminders set to skip holidays, which are not posted on those
  * days.
  *
@@ -475,16 +480,17 @@ const MAX_SKIPPED_DAYS_OFF = 31;
 export function nextBusinessCronTime(
 	rule: CronRule,
 	after: number,
+	zone: TimeZone,
 ): number | null {
-	let at = nextCronTime(rule, after);
+	let at = nextCronTime(rule, after, zone);
 	for (
 		let skipped = 0;
 		at !== null &&
-		isJapaneseDayOff(new Date(at)) &&
+		isJapaneseDayOff(new Date(at), zone) &&
 		skipped < MAX_SKIPPED_DAYS_OFF;
 		skipped++
 	) {
-		at = nextCronTime(rule, at);
+		at = nextCronTime(rule, at, zone);
 	}
 	return at;
 }
@@ -497,8 +503,9 @@ async function sharedAbsence(
 	calendar: ReminderAbsence["calendar"],
 	recipients: readonly ChatUser[],
 	now: number,
+	zone: TimeZone,
 ): Promise<number | null> {
-	const range = absenceWindow(now, now);
+	const range = absenceWindow(now, now, zone);
 	const read = await Promise.all(
 		recipients.map(async (user) => {
 			try {
@@ -519,5 +526,5 @@ async function sharedAbsence(
 	const busy = read.flatMap((entry) =>
 		entry === null || entry.busy === null ? [] : [entry.busy],
 	);
-	return judgeSharedAbsence({ busy, dueAt: now, now });
+	return judgeSharedAbsence({ busy, dueAt: now, now, zone });
 }

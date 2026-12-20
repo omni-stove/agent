@@ -1,0 +1,10 @@
+{
+	"aspect": "user_settings",
+	"note": "/config を文なしで送ったとき（Discord）の依頼文。user_settings の show で答え、変えはしない",
+	"input": {
+		"posts": ["私の設定を見せて"]
+	},
+	"expect": {
+		"calls": [{ "name": "user_settings", "input": { "operation": "show" } }]
+	}
+}

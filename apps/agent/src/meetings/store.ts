@@ -1,4 +1,5 @@
 import type { SqlRun, SqlValue } from "../agents/thread-schema";
+import type { TimeZone } from "../i18n/time-zone";
 import type { ChatUser } from "../types";
 import { parsePlatform } from "../users/registry";
 import type { MeetingSlot } from "./slots";
@@ -42,6 +43,8 @@ export interface MeetingProposal {
 	minutesUrl: string | null;
 	/** The slot the minutes document was written for; `null` while there is no document. */
 	minutesSlot: MeetingSlot | null;
+	/** The requester's time zone when they asked, which the slots are found and shown in. */
+	timeZone: TimeZone;
 	/** Unix epoch milliseconds. */
 	createdAt: number;
 	updatedAt: number;
@@ -56,6 +59,7 @@ export interface NewMeetingProposal {
 	candidates: readonly MeetingSlot[];
 	/** Whether to create a minutes document when the event is added; defaults to `false`. */
 	minutesDoc?: boolean;
+	timeZone: TimeZone;
 }
 
 /**
@@ -77,8 +81,8 @@ export class MeetingStore {
 	create(proposal: NewMeetingProposal): MeetingProposal {
 		const now = this.#now();
 		const [row] = this.#run(
-			`INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, minutes_doc, status, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?) RETURNING *`,
+			`INSERT INTO meeting_proposals (requested_by_platform, requested_by_user_id, title, duration_minutes, attendees, candidates, minutes_doc, time_zone, status, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?) RETURNING *`,
 			proposal.requestedBy.platform,
 			proposal.requestedBy.userId,
 			proposal.title,
@@ -86,6 +90,7 @@ export class MeetingStore {
 			JSON.stringify(proposal.attendees.map(chatUser)),
 			JSON.stringify(proposal.candidates.map(slot)),
 			proposal.minutesDoc === true ? 1 : 0,
+			proposal.timeZone,
 			now,
 			now,
 		);
@@ -228,6 +233,7 @@ function toProposal(row: Row): MeetingProposal {
 		calendarEventId: nullableString(row.calendar_event_id),
 		calendarUrl: nullableString(row.calendar_url),
 		meetUrl: nullableString(row.meet_url),
+		timeZone: String(row.time_zone),
 		minutesDoc: Number(row.minutes_doc) === 1,
 		minutesUrl: nullableString(row.minutes_url),
 		minutesSlot:

@@ -73,7 +73,7 @@ function setup(options: { key?: string } = {}) {
 		repo: "acme/app" as const,
 	};
 	const context = (user: ChatUser, locale: Locale = "ja") =>
-		({ user, locale }) as unknown as ToolContext;
+		({ user, locale, timeZone: "Asia/Tokyo" }) as unknown as ToolContext;
 	const prepare = async () => {
 		const { posts } = await setLogin(deps, INPUT, context(alice));
 		return (posts[0] as PreviewLoginPost).draft;

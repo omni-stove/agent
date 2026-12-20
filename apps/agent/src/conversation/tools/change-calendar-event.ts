@@ -6,6 +6,7 @@ import type {
 } from "../../calendar-changes/store";
 import type { EventResponse } from "../../google/calendar-events";
 import type { Locale } from "../../i18n/locale";
+import type { TimeZone } from "../../i18n/time-zone";
 import type { ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import {
@@ -50,7 +51,7 @@ export interface ChangeCalendarEventInput {
 	event_id?: string;
 	calendar_id?: string;
 	title?: string;
-	/** `YYYY-MM-DDTHH:mm` or `YYYY-MM-DD` in JST. On `update`, both or neither of `start` and `end`. */
+	/** `YYYY-MM-DDTHH:mm` or `YYYY-MM-DD` in the user's time zone. On `update`, both or neither of `start` and `end`. */
 	start?: string;
 	/** Of the same kind as `start`; an all-day one is the last day, inclusive. */
 	end?: string;
@@ -88,16 +89,16 @@ export async function changeCalendarEvent(
 	deps: ChangeCalendarEventDeps,
 	operation: CalendarChangeOperation,
 	input: ChangeCalendarEventInput,
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<CalendarChangeToolOutput> {
-	const { locale, user } = context;
+	const { locale, timeZone, user } = context;
 	let change: NewCalendarChange;
 	switch (operation) {
 		case "create":
-			change = createChange(input, locale, (deps.now ?? Date.now)());
+			change = createChange(input, locale, timeZone, (deps.now ?? Date.now)());
 			break;
 		case "update":
-			change = updateChange(input, locale);
+			change = updateChange(input, locale, timeZone);
 			break;
 		case "delete":
 			change = {
@@ -109,17 +110,18 @@ export async function changeCalendarEvent(
 			change = respondChange(input, locale);
 			break;
 	}
-	return proposeChange(deps.desk, user, change, locale);
+	return proposeChange(deps.desk, user, change, locale, timeZone);
 }
 
 function createChange(
 	input: ChangeCalendarEventInput,
 	locale: Locale,
+	zone: TimeZone,
 	now: number,
 ): NewCalendarChange {
 	const title = requireTitle(input.title, locale);
-	const time = requireEventTime(input.start, input.end, locale);
-	if (startsInPast(time, now)) {
+	const time = requireEventTime(input.start, input.end, locale, zone);
+	if (startsInPast(time, now, zone)) {
 		throw new ToolError(
 			calendarChangeWords(locale).timeInPast(String(input.start).trim()),
 		);
@@ -153,6 +155,7 @@ function createChange(
 function updateChange(
 	input: ChangeCalendarEventInput,
 	locale: Locale,
+	zone: TimeZone,
 ): NewCalendarChange {
 	const words = calendarChangeWords(locale);
 	const ref = requireEventRef(input, locale);
@@ -164,7 +167,7 @@ function updateChange(
 		throw new ToolError(words.timeIncomplete);
 	}
 	if (!isBlank(input.start)) {
-		changes.time = requireEventTime(input.start, input.end, locale);
+		changes.time = requireEventTime(input.start, input.end, locale, zone);
 	}
 	const location = optionalText(
 		input.location,

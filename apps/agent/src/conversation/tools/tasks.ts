@@ -7,7 +7,7 @@ import {
 	type TaskRef,
 } from "../../google/tasks";
 import type { Locale } from "../../i18n/locale";
-import { parseJstDate } from "../../meetings/slots";
+import { parseDay } from "../../i18n/time-zone";
 import { ReferenceReadError } from "../../references/types";
 import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
@@ -131,7 +131,7 @@ export function taskTool(deps: {
 					description:
 						"Details, if any. On update, replaces the notes; an empty string removes them.",
 				},
-				due: { type: "string", description: "YYYY-MM-DD (JST)." },
+				due: { type: "string", description: "YYYY-MM-DD." },
 				remove_due: {
 					type: "boolean",
 					description: "For update: true to remove the due date.",
@@ -360,7 +360,7 @@ function optionalDue(value: unknown, locale: Locale): string | undefined {
 	) {
 		return undefined;
 	}
-	if (typeof value !== "string" || parseJstDate(value) === null) {
+	if (typeof value !== "string" || parseDay(value, "UTC") === null) {
 		throw new ToolError(tasksWords(locale).dateInvalid(JSON.stringify(value)));
 	}
 	return value.trim();

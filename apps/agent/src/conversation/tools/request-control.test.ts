@@ -73,7 +73,12 @@ function setup(initial: RequestStatus) {
 			),
 		cancel: requestTool({ ...deps, schedule: async () => {} }),
 		context: (user = alice, locale: Locale = "ja") =>
-			({ threadId, user, locale }) as unknown as ToolContext,
+			({
+				threadId,
+				user,
+				locale,
+				timeZone: "Asia/Tokyo",
+			}) as unknown as ToolContext,
 		methods: () => fake.calls.map((call) => call.method),
 		status: () => store.request(requestId)?.status,
 	};

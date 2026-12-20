@@ -105,6 +105,8 @@ export const helpWords = dictionary<HelpWords>({
 				"GitHub との連携（GitHub のユーザー名の登録）と解除（「GitHub は alice-gh です」「@bob を bob-gh で登録して」。ほかの人の登録と解除は管理者だけ）",
 			channel_binding:
 				"このチャンネルと repo の紐付けと解除（「このチャンネルは owner/name で」。管理者だけ）",
+			user_settings:
+				"自分のタイムゾーンを見る・変える。日時の解釈、リマインダー、予定に使う（「タイムゾーンをニューヨークにして」。Slack では `/config` の画面から、管理者はチャンネルのツールなども変えられる）",
 			set_disabled_tools:
 				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」。変えるのは管理者だけ）",
 			preview_login:
@@ -239,6 +241,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Link and unlink GitHub (register a GitHub username) ("My GitHub is alice-gh", "Register @bob as bob-gh"; only admins register or unregister others)',
 			channel_binding:
 				'Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only)',
+			user_settings:
+				'See or change your own time zone, used for dates, reminders and events ("Set my time zone to New York"; on Slack, `/config` opens a form, where admins can also change the channel\'s tools and more)',
 			set_disabled_tools:
 				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel"; only admins change them)',
 			preview_login:

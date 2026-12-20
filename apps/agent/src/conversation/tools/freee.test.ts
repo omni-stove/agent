@@ -80,6 +80,7 @@ function setup(
 				user,
 				files,
 				locale,
+				timeZone: "Asia/Tokyo",
 			}) as unknown as ToolContext,
 	};
 }

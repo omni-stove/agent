@@ -1,4 +1,5 @@
 import type { MessageSearcher } from "../../chat-search/types";
+import { formatMinute } from "../../i18n/time-zone";
 import type { ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import { searchMessagesWords } from "./lookup-messages";
@@ -16,7 +17,7 @@ export interface ShownHit {
 	channel: string;
 	author: string | null;
 	text: string;
-	/** When it was posted, in JST (`YYYY-MM-DD HH:mm`); empty when the platform gave no time. */
+	/** When it was posted, in the user's time zone (`YYYY-MM-DD HH:mm`); empty when the platform gave no time. */
 	posted_at: string;
 	url: string | null;
 }
@@ -68,11 +69,11 @@ export function searchMessagesTool(deps: {
 				},
 				after: {
 					type: "string",
-					description: "Only posts on or after this day (JST), as YYYY-MM-DD.",
+					description: "Only posts on or after this day, as YYYY-MM-DD.",
 				},
 				before: {
 					type: "string",
-					description: "Only posts on or before this day (JST), as YYYY-MM-DD.",
+					description: "Only posts on or before this day, as YYYY-MM-DD.",
 				},
 				sort: {
 					type: "string",
@@ -102,6 +103,7 @@ export function searchMessagesTool(deps: {
 					text,
 					after,
 					before,
+					timeZone: context.timeZone,
 					sort: input.sort === "newest" ? "newest" : "relevance",
 				},
 				context.user,
@@ -113,7 +115,7 @@ export function searchMessagesTool(deps: {
 					channel: hit.channel.name ?? hit.channel.id,
 					author: hit.author.name ?? hit.author.id,
 					text: hit.text,
-					posted_at: jstMinute(hit.postedAt),
+					posted_at: formatMinute(hit.postedAt, context.timeZone),
 					url: hit.url,
 				})),
 			};
@@ -137,19 +139,4 @@ function dayOf(
 		throw new ToolError(words.badDay(name));
 	}
 	return value;
-}
-
-/**
- * Returns the ISO 8601 instant `instant` as a minute in JST (`YYYY-MM-DD HH:mm`), for the times tools show the
- * model; empty when `instant` is not a time.
- */
-export function jstMinute(instant: string): string {
-	const at = Date.parse(instant);
-	if (Number.isNaN(at)) {
-		return "";
-	}
-	return new Date(at + 9 * 60 * 60 * 1000)
-		.toISOString()
-		.slice(0, 16)
-		.replace("T", " ");
 }

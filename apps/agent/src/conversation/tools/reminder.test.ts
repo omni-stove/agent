@@ -17,7 +17,12 @@ import type { SetReminderOutput } from "./reminders";
 const NOW = Date.parse("2026-12-08T10:00+09:00");
 
 const context = (user: ChatUser = alice, locale: Locale = "ja") =>
-	({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+	({
+		threadId: "slack:C1:1.0",
+		user,
+		locale,
+		timeZone: "Asia/Tokyo",
+	}) as unknown as ToolContext;
 
 function notices(
 	input: { admins?: ChatUser[]; agenda?: boolean } = {},

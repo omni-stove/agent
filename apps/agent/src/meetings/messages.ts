@@ -1,4 +1,5 @@
 import { dictionary } from "../i18n/locale";
+import { type TimeZone, zoneSuffix } from "../i18n/time-zone";
 
 const MONTHS_EN = [
 	"Jan",
@@ -15,13 +16,14 @@ const MONTHS_EN = [
 	"Dec",
 ];
 
-/** A slot's day and times in JST, as the card and the replies show it; `weekday` is Sunday first (0–6). */
+/** A slot's day and times in `zone`, as the card and the replies show it; `weekday` is Sunday first (0–6). */
 export interface SlotParts {
 	month: number;
 	day: number;
 	weekday: number;
 	start: string;
 	end: string;
+	zone: TimeZone;
 }
 
 /**
@@ -31,7 +33,7 @@ export interface SlotParts {
 export const meetingWords = dictionary({
 	ja: {
 		slot: (at: SlotParts) =>
-			`${at.month}/${at.day}（${"日月火水木金土"[at.weekday] ?? ""}）${at.start}〜${at.end}`,
+			`${at.month}/${at.day}（${"日月火水木金土"[at.weekday] ?? ""}）${at.start}〜${at.end}${zoneSuffix(at.zone, "ja")}`,
 		day: (month: number, day: number) => `${month}/${day}`,
 		titles: {
 			proposed: "日程の候補",
@@ -106,7 +108,7 @@ export const meetingWords = dictionary({
 	},
 	en: {
 		slot: (at) =>
-			`${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][at.weekday] ?? ""}, ${MONTHS_EN[at.month - 1] ?? at.month} ${at.day} ${at.start}–${at.end}`,
+			`${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][at.weekday] ?? ""}, ${MONTHS_EN[at.month - 1] ?? at.month} ${at.day} ${at.start}–${at.end}${zoneSuffix(at.zone, "en")}`,
 		day: (month, day) => `${MONTHS_EN[month - 1] ?? month} ${day}`,
 		titles: {
 			proposed: "Meeting time options",

@@ -155,7 +155,12 @@ function setup() {
 		calendar,
 		deskDeps,
 		context: (user: ChatUser = alice, locale: Locale = "ja") =>
-			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
+			({
+				threadId: "slack:C0DEV:1.0",
+				user,
+				locale,
+				timeZone: "Asia/Tokyo",
+			}) as unknown as ToolContext,
 	};
 }
 

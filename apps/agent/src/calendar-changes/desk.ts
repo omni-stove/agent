@@ -13,6 +13,7 @@ import {
 	grantsCalendarEvents,
 } from "../google/calendar-events";
 import type { LocaleSource } from "../i18n/locale";
+import type { TimeZone } from "../i18n/time-zone";
 import { mention } from "../questions/card";
 import { ReferenceReadError } from "../references/types";
 import type { ChatUser } from "../types";
@@ -131,7 +132,7 @@ export class CalendarChangeDesk {
 	 * Records `change` as `pending`, asked for by `requester`, without writing to the calendar. The requester must
 	 * have a Google link that writes events. For any operation but `create`, the event is read first: the card
 	 * shows it as it stands, an `update` or `delete` is refused unless the requester organizes it, and a `respond`
-	 * unless they are invited to it by someone else.
+	 * unless they are invited to it by someone else. The card shows its times in `timeZone`, the requester's.
 	 *
 	 * @throws {ReferenceReadError} When the requester's link cannot be used for a reason already written for them
 	 *   (the link was lost, the Worker's Google settings are broken).
@@ -139,13 +140,18 @@ export class CalendarChangeDesk {
 	async propose(
 		requester: ChatUser,
 		change: NewCalendarChange,
+		timeZone: TimeZone,
 	): Promise<CalendarChangeProposal> {
 		const linked = await this.#writesEvents(requester);
 		if (linked !== "yes") {
 			return { kind: "refused", refusal: linked };
 		}
 		const { store } = this.#deps;
-		const record = { createdBy: requester, calendarId: change.calendarId };
+		const record = {
+			createdBy: requester,
+			timeZone,
+			calendarId: change.calendarId,
+		};
 		if (change.operation === "create") {
 			return {
 				kind: "proposed",
@@ -263,7 +269,13 @@ export class CalendarChangeDesk {
 			switch (change.operation) {
 				case "create": {
 					const { event } = change;
-					if (startsInPast(event.time, (this.#deps.now ?? Date.now)())) {
+					if (
+						startsInPast(
+							event.time,
+							(this.#deps.now ?? Date.now)(),
+							change.timeZone,
+						)
+					) {
 						return failed("in_past");
 					}
 					const added = await events.addEvent(

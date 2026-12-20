@@ -88,6 +88,7 @@ describe("ThreadSession.receiveNotice", () => {
 		const run = threadDatabase();
 		const store = new NoticeStore(run, () => 1_000);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: { platform: "slack", userId: "U0ALICE" },
 			text: "請求書を送る",
 			destination: "thread",

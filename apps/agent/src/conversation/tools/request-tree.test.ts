@@ -163,7 +163,12 @@ function setup(options: {
 		ledger: fakeLedger(options.materials),
 	};
 	const context = (user = alice, locale: Locale = "ja") =>
-		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C1:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	const writes = () => fake.calls.filter((call) => WRITES.has(call.method));
 	return {
 		...fake,
@@ -301,7 +306,11 @@ describe("read_tree", () => {
 			ledger: fakeLedger(),
 		});
 		const error = await refused(
-			tool.run({}, { user: alice, locale: "ja" } as unknown as ToolContext),
+			tool.run({}, {
+				user: alice,
+				locale: "ja",
+				timeZone: "Asia/Tokyo",
+			} as unknown as ToolContext),
 		);
 		expect(error.message).toBe("このスレッドには起票した依頼がありません");
 		expect(fake.calls).toEqual([]);

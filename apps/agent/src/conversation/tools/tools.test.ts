@@ -30,7 +30,12 @@ async function setup() {
 		registeredBy: alice,
 	});
 	const context = (user: ChatUser, locale: Locale = "ja") =>
-		({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C0DEV:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	const admins: AdminCheck = async (user) => user.userId === alice.userId;
 	const roster = new D1AdminRoster({ db });
 	const settings = new D1SettingsStore(db);

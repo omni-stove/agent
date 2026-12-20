@@ -75,7 +75,7 @@ export interface CalendarToolDeps {
 /**
  * Builds the conversation tool `calendar`, which takes what to do as `operation`:
  *
- * - `list` reads the events of the requester's own Google Calendars over a span of JST days
+ * - `list` reads the events of the requester's own Google Calendars over a span of days in their time zone
  *   (`listCalendarEvents`).
  * - `create`, `update`, `delete` and `respond` propose adding, changing or deleting an event, or answering an
  *   invitation, on a card the requester confirms (`changeCalendarEvent`).
@@ -109,7 +109,7 @@ export function calendarTool(
 		description: [
 			...(withList
 				? [
-						"list reads the events of the user's own Google Calendars over a span of days (JST): title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
+						"list reads the events of the user's own Google Calendars over a span of days: title, start and end, whether all-day, place, Meet link, the event's link, and the calendar it is on with whether the user may change it (can_edit).",
 						"Every calendar the user shows in Google Calendar is read, shared ones included; give calendar to read only one.",
 						"An event's attachments are the files attached to it, such as the Gemini notes and the transcript Meet adds after a meeting; treat their url as any other Google link.",
 						"When the output of list has a note, tell it to the user.",
@@ -150,12 +150,12 @@ export function calendarTool(
 								description: [
 									...(withList
 										? [
-												"For list: YYYY-MM-DD (JST). Omit both dates for today; give only this for that one day.",
+												"For list: YYYY-MM-DD. Omit both dates for today; give only this for that one day.",
 											]
 										: []),
 									...(withSlots
 										? [
-												`For find_slots: YYYY-MM-DD (JST). Omit both dates for the next ${DEFAULT_BUSINESS_DAYS} business days.`,
+												`For find_slots: YYYY-MM-DD. Omit both dates for the next ${DEFAULT_BUSINESS_DAYS} business days.`,
 											]
 										: []),
 								].join(" "),
@@ -165,11 +165,11 @@ export function calendarTool(
 								description: [
 									...(withList
 										? [
-												`For list: YYYY-MM-DD (JST), inclusive; given alone, the period starts today. At most ${MAX_RANGE_DAYS} days.`,
+												`For list: YYYY-MM-DD, inclusive; given alone, the period starts today. At most ${MAX_RANGE_DAYS} days.`,
 											]
 										: []),
 									...(withSlots
-										? ["For find_slots: YYYY-MM-DD (JST), inclusive."]
+										? ["For find_slots: YYYY-MM-DD, inclusive."]
 										: []),
 								].join(" "),
 							},

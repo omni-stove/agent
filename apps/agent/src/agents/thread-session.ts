@@ -234,6 +234,10 @@ import {
 	type SettingsStore,
 	settingsStoreFor,
 } from "../settings/store";
+import {
+	type UserSettingsStore,
+	userSettingsFor,
+} from "../settings/user-settings";
 import type { SurveyChat } from "../surveys/poster";
 import { surveyServiceFor } from "../surveys/service";
 import type {
@@ -365,6 +369,8 @@ export interface ThreadSessionDeps {
 	bindings?: ChannelBindingStore;
 	/** The settings the admins change in chat; defaults to D1's (`settingsStoreFor`). */
 	settings?: SettingsStore;
+	/** What each user set for themself; defaults to D1's (`userSettingsFor`). */
+	userSettings?: UserSettingsStore;
 	/** The repos' sign-ins to their previews; defaults to D1's (`previewLoginsFor`). */
 	previewLogins?: PreviewLoginStore;
 	/** The improvement proposals posted to the channels, for `proposal`; defaults to D1's (`proposalStoreFor`). */
@@ -948,6 +954,7 @@ export class ThreadSession {
 			channels: input.channels,
 			bindings: this.#bindings(),
 			settings: this.#settings(),
+			userSettings: this.#deps.userSettings ?? userSettingsFor(this.#deps.env),
 			github: this.#gitHub(),
 			proposals: this.#deps.proposals ?? proposalStoreFor(this.#deps.env),
 			releaseDemos:

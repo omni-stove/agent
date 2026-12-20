@@ -19,7 +19,12 @@ async function setup(locale: Locale = "ja") {
 		decisions: null,
 	});
 	const context = (user = alice) =>
-		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C1:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	return { ...fixture, tool, context };
 }
 

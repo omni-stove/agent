@@ -9,18 +9,20 @@ import {
 import { canEditCalendar } from "../../google/calendar-list";
 import type { Locale } from "../../i18n/locale";
 import {
-	formatJstDate,
-	formatJstDateTime,
-	jstDayStart,
-	type MeetingRange,
-	parseJstDate,
-} from "../../meetings/slots";
+	addDays,
+	dayStart,
+	formatDateTime,
+	formatDay,
+	parseDay,
+	shiftDate,
+	type TimeZone,
+} from "../../i18n/time-zone";
+import type { MeetingRange } from "../../meetings/slots";
 import { ReferenceReadError } from "../../references/types";
 import type { ToolContext } from "../../types";
 import { ToolError } from "../errors";
 import { listCalendarEventsWords } from "./list-calendar-events-messages";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 // Bounds the events.list range Google is asked for.
 export const MAX_RANGE_DAYS = 31;
 // Every event goes into each later round of the turn; a month of a busy calendar would push the turn's cost up.
@@ -28,7 +30,7 @@ export const MAX_EVENTS = 100;
 
 /** The input of the `calendar` tool's `list`, as the model sends it. */
 export interface ListCalendarEventsInput {
-	/** `YYYY-MM-DD` in JST, inclusive. */
+	/** `YYYY-MM-DD` in the user's time zone, inclusive. */
 	date_from?: string;
 	date_to?: string;
 	/** Part of the name of the calendar to read; every calendar when absent. */
@@ -38,7 +40,7 @@ export interface ListCalendarEventsInput {
 /**
  * An event as the model is shown it.
  *
- * A timed event has `start` and `end` as ISO 8601 in JST (`2026-12-10T10:00:00+09:00`); an all-day one has them
+ * A timed event has `start` and `end` as ISO 8601 in the user's time zone (`2026-12-10T10:00:00+09:00`); an all-day one has them
  * as the first and the last day (`YYYY-MM-DD`, both inclusive).
  */
 export interface ShownCalendarEvent {
@@ -69,7 +71,7 @@ export interface ShownCalendarEvent {
 
 /** What the `calendar` tool's `list` returns to the model. */
 export interface ListCalendarEventsOutput {
-	/** The days read, in JST, both inclusive. */
+	/** The days read, in the user's time zone, both inclusive. */
 	period: { from: string; to: string };
 	/** Earliest start first; those that began before the period but overlap it are included. */
 	events: ShownCalendarEvent[];
@@ -91,7 +93,7 @@ export interface ListCalendarEventsDeps {
 }
 
 /**
- * Reads the events of the requester's own Google Calendars over a span of JST days (today when none is given):
+ * Reads the events of the requester's own Google Calendars over a span of days (today when none is given):
  * every calendar they show in Google Calendar, or the one whose name contains `calendar`. While their link may not
  * read the calendar list, only the primary calendar is read and the output's `note` asks them to link Google again.
  * The `list` operation of the `calendar` tool runs it; it reads only the requester's calendars and writes nothing.
@@ -105,11 +107,11 @@ export interface ListCalendarEventsDeps {
 export async function listCalendarEvents(
 	deps: ListCalendarEventsDeps,
 	input: ListCalendarEventsInput,
-	context: Pick<ToolContext, "user" | "locale">,
+	context: Pick<ToolContext, "user" | "locale" | "timeZone">,
 ): Promise<ListCalendarEventsOutput> {
-	const { locale, user } = context;
+	const { locale, timeZone, user } = context;
 	const words = listCalendarEventsWords(locale);
-	const range = requireRange(input, (deps.now ?? Date.now)(), locale);
+	const range = requireRange(input, (deps.now ?? Date.now)(), locale, timeZone);
 	const calendar = requireCalendar(input.calendar, locale);
 	let agenda: Agenda | null;
 	try {
@@ -152,10 +154,10 @@ export async function listCalendarEvents(
 	}
 	const output: ListCalendarEventsOutput = {
 		period: {
-			from: formatJstDate(range.from),
-			to: formatJstDate(range.to - 1),
+			from: formatDay(range.from, timeZone),
+			to: formatDay(range.to - 1, timeZone),
 		},
-		events: agenda.events.map((event) => showEvent(event, locale)),
+		events: agenda.events.map((event) => showEvent(event, locale, timeZone)),
 		truncated: agenda.truncated,
 	};
 	if (agenda.primaryOnly) {
@@ -164,7 +166,11 @@ export async function listCalendarEvents(
 	return output;
 }
 
-function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
+function showEvent(
+	event: AgendaEvent,
+	locale: Locale,
+	timeZone: TimeZone,
+): ShownCalendarEvent {
 	const about = {
 		id: event.id,
 		calendar_id: event.calendarId,
@@ -183,8 +189,8 @@ function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
 			}
 		: {
 				...about,
-				start: formatJstDateTime(event.start),
-				end: formatJstDateTime(event.end),
+				start: formatDateTime(event.start, timeZone),
+				end: formatDateTime(event.end, timeZone),
 				all_day: false,
 			};
 	if (shown.title.trim() === "") {
@@ -213,16 +219,19 @@ function showEvent(event: AgendaEvent, locale: Locale): ShownCalendarEvent {
 
 /** Returns the day before Google's exclusive end date of an all-day event, so that both ends are inclusive. */
 function lastDay(endDate: string): string {
-	const end = parseJstDate(endDate);
-	return end === null ? endDate : formatJstDate(end - DAY_MS);
+	return shiftDate(endDate, -1);
 }
 
-function requireDate(value: unknown, locale: Locale): number | null {
+function requireDate(
+	value: unknown,
+	locale: Locale,
+	zone: TimeZone,
+): number | null {
 	const blank = typeof value === "string" && value.trim() === "";
 	if (value === undefined || blank) {
 		return null;
 	}
-	const day = typeof value === "string" ? parseJstDate(value) : null;
+	const day = typeof value === "string" ? parseDay(value, zone) : null;
 	if (day === null) {
 		throw new ToolError(
 			listCalendarEventsWords(locale).dateInvalid(JSON.stringify(value)),
@@ -248,17 +257,22 @@ function requireRange(
 	input: ListCalendarEventsInput,
 	now: number,
 	locale: Locale,
+	zone: TimeZone,
 ): MeetingRange {
 	const words = listCalendarEventsWords(locale);
-	const from = requireDate(input.date_from, locale) ?? jstDayStart(now);
-	const to = requireDate(input.date_to, locale);
-	const range = { from, to: (to ?? from) + DAY_MS };
+	const from =
+		requireDate(input.date_from, locale, zone) ?? dayStart(now, zone);
+	const to = requireDate(input.date_to, locale, zone);
+	const range = { from, to: addDays(to ?? from, 1, zone) };
 	if (range.to <= range.from) {
 		throw new ToolError(
-			words.rangeReversed(formatJstDate(range.from), formatJstDate(to ?? 0)),
+			words.rangeReversed(
+				formatDay(range.from, zone),
+				formatDay(to ?? 0, zone),
+			),
 		);
 	}
-	if (range.to - range.from > MAX_RANGE_DAYS * DAY_MS) {
+	if (range.to > addDays(range.from, MAX_RANGE_DAYS, zone)) {
 		throw new ToolError(words.rangeTooLong(MAX_RANGE_DAYS));
 	}
 	return range;

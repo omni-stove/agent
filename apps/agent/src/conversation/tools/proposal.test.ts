@@ -90,6 +90,7 @@ function rowOf(issue: number) {
 
 function context(user: ChatUser = alice): ToolContext {
 	return {
+		timeZone: "Asia/Tokyo",
 		threadId: "slack:C1:1700000000.000001",
 		user,
 		locale: "ja",

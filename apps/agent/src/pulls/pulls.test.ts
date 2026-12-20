@@ -253,6 +253,7 @@ describe("list_pull_requests", () => {
 		const output = await tool.run({}, {
 			user: alice,
 			locale: "ja",
+			timeZone: "Asia/Tokyo",
 		} as ToolContext);
 		expect(output.total_count).toBe(2);
 		expect(output.pulls.map((p) => [p.number, p.refixable])).toEqual([
@@ -277,6 +278,7 @@ describe("list_pull_requests", () => {
 		const listing = tool.run({}, {
 			user: mallory,
 			locale: "ja",
+			timeZone: "Asia/Tokyo",
 		} as ToolContext);
 		await expect(listing).rejects.toThrow(ToolError);
 		await expect(postedRejection(listing)).resolves.toBe(NOT_REGISTERED_REASON);

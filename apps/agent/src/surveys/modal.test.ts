@@ -36,6 +36,7 @@ function survey(overrides: Partial<Survey> = {}): Survey {
 		remindAt: null,
 		remindedAt: null,
 		locale: "ja",
+		timeZone: "Asia/Tokyo",
 		status: "open",
 		lease: null,
 		createdAt: 0,

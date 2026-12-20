@@ -70,7 +70,12 @@ function setup(
 			)) as CancelReminderOutput,
 	};
 	const context = (user: ChatUser = alice, locale: Locale = "ja") =>
-		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C1:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 	return {
 		store,
 		scheduled,
