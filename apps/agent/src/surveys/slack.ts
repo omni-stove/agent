@@ -3,6 +3,7 @@ import type {
 	SlackNameReader,
 	SurveyAudience,
 	SurveyAudienceMembers,
+	SurveyChannelMembers,
 	SurveyGroupLabel,
 	SurveyRecipient,
 } from "./types";
@@ -75,11 +76,26 @@ export class SlackSurveyDirectory
 		}
 	}
 
-	async channelMembers(channelId: string): Promise<string[] | null> {
-		return (
-			found(await this.#people.findChannel({ name: channelId }))?.members ??
-			null
-		);
+	/**
+	 * Returns the members of the public channel `channelId`, `complete` only when Slack's member list was read to the
+	 * end, or `null` when it is not a public channel that is not archived.
+	 *
+	 * @throws {Error} When Slack could not be read, or the channel is not among the channels read while that list was
+	 *   cut short, as it may then be among the rest.
+	 */
+	async channelMembers(
+		channelId: string,
+	): Promise<SurveyChannelMembers | null> {
+		const lookup = await this.#people.findChannel({ name: channelId });
+		if (lookup.status === "not_found" && lookup.truncated) {
+			throw new Error(
+				`the channel ${channelId} is not among the channels read from Slack, whose list was cut short`,
+			);
+		}
+		const channel = found(lookup);
+		return channel === null
+			? null
+			: { members: channel.members, complete: !channel.membersIncomplete };
 	}
 
 	async names(userIds: readonly string[]): Promise<Map<string, string>> {

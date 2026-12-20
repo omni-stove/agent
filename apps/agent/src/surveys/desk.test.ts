@@ -85,6 +85,7 @@ let store: D1SurveyStore;
 let poster: FakePoster;
 let members: Map<string, SurveyAudienceMembers>;
 let channel: string[] | null;
+let channelComplete: boolean;
 let unreadable: boolean;
 let desk: StoreSurveyDesk;
 
@@ -99,6 +100,7 @@ beforeEach(() => {
 		["user:U3", { members: ["U3"], whole: true }],
 	]);
 	channel = ["U0", "U1", "U2", "U3", "U4", "U8"];
+	channelComplete = true;
 	unreadable = false;
 	const audience: SurveyAudience = {
 		members: async (recipient) => {
@@ -116,7 +118,9 @@ beforeEach(() => {
 			if (unreadable) {
 				throw new Error("missing_scope");
 			}
-			return channel;
+			return channel === null
+				? null
+				: { members: channel, complete: channelComplete };
 		},
 	};
 	desk = new StoreSurveyDesk({
@@ -319,20 +323,44 @@ describe("送る", () => {
 		const targets = await store.targets(survey.id);
 		expect(targets.every((target) => target.notifiedAt === NOW)).toBe(true);
 		expect(survey.remindAt).toBe(jst(2026, 12, 17, 17, 55));
+		expect(await store.questionMentions(survey.id)).toEqual([
+			GROUP,
+			{ kind: "user", id: "U3" },
+		]);
 	});
 
-	it("外した人がいると、グループではなく 1 人ずつメンションする", async () => {
-		await sent({
+	it("外した人がいると、グループではなく 1 人ずつメンションし、書き換えても変えない", async () => {
+		const survey = await sent({
 			targets: [
 				{ userId: "U1", via: GROUP },
 				{ userId: "U3", via: CAROL },
 			],
 			excluded: ["U2"],
 		});
-		expect(poster.of("postQuestion")[0]?.mentions).toEqual([
+		const individually = [
 			{ kind: "user", id: "U1" },
 			{ kind: "user", id: "U3" },
-		]);
+		];
+		expect(poster.of("postQuestion")[0]?.mentions).toEqual(individually);
+		expect(await store.questionMentions(survey.id)).toEqual(individually);
+		await answer(survey.id, "U1");
+		expect(poster.of("updateQuestion").at(-1)?.sentMentions).toEqual(
+			individually,
+		);
+	});
+
+	it("チャンネルのメンバーを読み切れていなければ、一覧に無い人がいても止めない", async () => {
+		channel = ["U1"];
+		channelComplete = false;
+		const survey = await sent();
+		expect(poster.of("postConfirmation")[0]?.notInChannel).toBeUndefined();
+		const added = await desk.add({
+			id: survey.id,
+			by: REQUESTER,
+			userIds: ["U5"],
+		});
+		expect(added.kind).toBe("done");
+		expect(poster.of("postAddition")[0]?.userIds).toEqual(["U5"]);
 	});
 
 	it("「送る」を 2 度押しても、1 度しか出ない", async () => {
@@ -742,6 +770,100 @@ describe("送った後に直す", () => {
 		expect((await answer(survey.id, "U4")).kind).toBe("recorded");
 	});
 
+	it("未回答の最後の 1 人を別の人に替えても締めず、加えた人が答えると締める", async () => {
+		const survey = await sent();
+		await answer(survey.id, "U1");
+		await answer(survey.id, "U2");
+		const revised = await desk.revise({
+			id: survey.id,
+			by: REQUESTER,
+			revision: { removeTargets: ["U3"], addTargets: ["U4"] },
+		});
+		expect(surveyOf(revised).status).toBe("open");
+		expect(await store.awaitingAdditions(survey.id)).toEqual(["U4"]);
+		await patrol();
+		expect((await store.find(survey.id))?.status).toBe("open");
+		expect(poster.of("postResults")).toHaveLength(0);
+
+		const added = await desk.add({
+			id: survey.id,
+			by: REQUESTER,
+			userIds: ["U4"],
+		});
+		expect(added.kind).toBe("done");
+		expect(await store.awaitingAdditions(survey.id)).toEqual([]);
+		expect(poster.of("postAddition")[0]?.userIds).toEqual(["U4"]);
+		await answer(survey.id, "U4");
+		expect((await store.find(survey.id))?.status).toBe("closed");
+		expect(poster.of("postResults")).toHaveLength(1);
+	});
+
+	it("加える人を待つ質問も、締め切りが来れば締める", async () => {
+		const survey = await sent();
+		await answer(survey.id, "U1");
+		await answer(survey.id, "U2");
+		await desk.revise({
+			id: survey.id,
+			by: REQUESTER,
+			revision: { removeTargets: ["U3"], addTargets: ["U4"] },
+		});
+		clock = survey.deadlineAt;
+		expect((await patrol()).closed).toBe(1);
+		expect((await store.find(survey.id))?.status).toBe("closed");
+	});
+
+	it("加える人のカードを出せなければ、その人を待たない", async () => {
+		const survey = await sent();
+		poster.failing.add("postAdditionConfirmation");
+		const revised = await desk.revise({
+			id: survey.id,
+			by: REQUESTER,
+			revision: { addTargets: ["U4"] },
+		});
+		expect(revised).toEqual({
+			kind: "failed",
+			reason: "postAdditionConfirmation failed",
+		});
+		expect(await store.awaitingAdditions(survey.id)).toEqual([]);
+	});
+
+	it("足した人に知らせられなければ、もう一度［加える］を押したときに知らせる", async () => {
+		const survey = await sent();
+		poster.failing.add("postAddition");
+		const first = await desk.add({
+			id: survey.id,
+			by: REQUESTER,
+			userIds: ["U4"],
+		});
+		expect(first).toEqual({
+			kind: "failed",
+			reason: "postAddition failed",
+			added: true,
+		});
+		expect(surveyOutcomeText(first, "ja")).toContain("知らせを出せなかった");
+		const added = (await store.targets(survey.id)).find(
+			(target) => target.userId === "U4",
+		);
+		expect(added).toMatchObject({ removedAt: null, notifiedAt: null });
+
+		poster.failing.delete("postAddition");
+		const second = await desk.add({
+			id: survey.id,
+			by: REQUESTER,
+			userIds: ["U4"],
+		});
+		expect(second.kind).toBe("done");
+		await desk.add({ id: survey.id, by: REQUESTER, userIds: ["U4"] });
+		expect(poster.of("postAddition").map((call) => call.userIds)).toEqual([
+			["U4"],
+			["U4"],
+		]);
+		expect(
+			(await store.targets(survey.id)).find((target) => target.userId === "U4")
+				?.notifiedAt,
+		).toBe(NOW);
+	});
+
 	it("投稿先にいない人は足さない", async () => {
 		const survey = await sent();
 		const added = await desk.add({
@@ -788,5 +910,48 @@ describe("巡回", () => {
 		expect(report).toMatchObject({ closed: 1, failed: 1 });
 		expect((await store.find(second.id))?.status).toBe("closed");
 		expect((await store.find(first.id))?.status).toBe("open");
+	});
+
+	it("読んだ後に締め切りを延ばした質問は、元の締め切りで締めない", async () => {
+		const survey = await sent();
+		clock = survey.deadlineAt;
+		const read = store.pastDeadline.bind(store);
+		vi.spyOn(store, "pastDeadline").mockImplementation(async (input) => {
+			const due = await read(input);
+			await desk.revise({
+				id: survey.id,
+				by: REQUESTER,
+				revision: { deadlineAt: survey.deadlineAt + 24 * HOUR },
+			});
+			return due;
+		});
+		const report = await patrol();
+		expect(report.closed).toBe(0);
+		expect((await store.find(survey.id))?.status).toBe("open");
+		expect(poster.of("postResults")).toHaveLength(0);
+	});
+
+	it("全員の回答を読んだ後に人を足すことになった質問は締めない", async () => {
+		const survey = await sent();
+		for (const userId of ["U1", "U2", "U3"]) {
+			await store.answer({
+				id: survey.id,
+				userId,
+				answer: { choices: ["月"] },
+			});
+		}
+		const read = store.allAnswered.bind(store);
+		vi.spyOn(store, "allAnswered").mockImplementation(async (input) => {
+			const answered = await read(input);
+			await desk.revise({
+				id: survey.id,
+				by: REQUESTER,
+				revision: { addTargets: ["U4"] },
+			});
+			return answered;
+		});
+		const report = await patrol();
+		expect(report.closed).toBe(0);
+		expect((await store.find(survey.id))?.status).toBe("open");
 	});
 });

@@ -1075,7 +1075,7 @@ function caseSurveys(
 						: { members: [], whole: false };
 			}
 		},
-		channelMembers: async () => everyone,
+		channelMembers: async () => ({ members: everyone, complete: true }),
 	};
 	const desk = new StoreSurveyDesk({
 		store,

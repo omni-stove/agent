@@ -15,6 +15,7 @@ import {
 	type SurveyAudience,
 	type SurveyAudienceMembers,
 	type SurveyCardInput,
+	type SurveyChannelMembers,
 	type SurveyDesk,
 	type SurveyOperationOutcome,
 	type SurveyPost,
@@ -177,7 +178,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			this.#store.targets(survey.id),
 		]);
 		let readings: Map<string, SurveyAudienceMembers>;
-		let channel: string[] | null;
+		let channel: SurveyChannelMembers | null;
 		try {
 			[readings, channel] = await Promise.all([
 				this.#read(recipients),
@@ -208,10 +209,10 @@ export class StoreSurveyDesk implements SurveyDesk {
 			asked.map((target) => target.userId),
 			active,
 		);
-		const inChannel = new Set(channel);
-		const notInChannel = asked
-			.map((target) => target.userId)
-			.filter((userId) => !inChannel.has(userId));
+		const notInChannel = outsideChannel(
+			channel,
+			asked.map((target) => target.userId),
+		);
 		if (changed || notInChannel.length > 0) {
 			const redrafted = await this.#postDraft(
 				{
@@ -305,7 +306,9 @@ export class StoreSurveyDesk implements SurveyDesk {
 	 * Changes the open question `id`. What is asked, how it is answered and how answers are shown change only while no
 	 * one asked has answered; otherwise nothing changes and `answered` is returned, for the caller to ask whether to
 	 * close it and ask anew. A new deadline sets the reminder again unless one was sent. People taken off are no
-	 * longer reminded nor counted; people to add get a confirmation card.
+	 * longer reminded nor counted; people to add get a confirmation card, and until its 加える is pressed the question is
+	 * not closed for everyone asked having answered, only at its deadline or when told to. When the card cannot be
+	 * posted, it is no longer waited on.
 	 */
 	async revise(input: {
 		id: number;
@@ -358,11 +361,15 @@ export class StoreSurveyDesk implements SurveyDesk {
 					: revision.remindAt,
 			removeTargets: removing.length > 0 ? removing : undefined,
 		};
+		const changes = Object.values(change).some((value) => value !== undefined);
 		let revised = survey;
-		if (Object.values(change).some((value) => value !== undefined)) {
+		if (changes || adding.length > 0) {
+			// The people to add are waited on in the change that takes others off, so that taking off the last one who
+			// had not answered does not close it before the card adding them is pressed.
 			const changed = await this.#store.revise({
 				id: survey.id,
 				revision: change,
+				awaiting: adding,
 			});
 			if (changed === null) {
 				const current = await this.#store.find(survey.id);
@@ -379,7 +386,9 @@ export class StoreSurveyDesk implements SurveyDesk {
 				return { kind: "conflict", survey: current };
 			}
 			revised = changed;
-			await this.#updateQuestion(revised);
+			if (changes) {
+				await this.#updateQuestion(revised);
+			}
 		}
 		if (adding.length > 0) {
 			try {
@@ -392,6 +401,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 					`could not post the card adding people to the survey ${survey.id}`,
 					error,
 				);
+				await this.#store.stopAwaiting({ id: survey.id, userIds: adding });
 				return { kind: "failed", reason: reasonOf(error) };
 			}
 		}
@@ -423,47 +433,68 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (now >= survey.deadlineAt) {
 			return { kind: "refused", reason: "past_deadline", survey };
 		}
-		const active = activeIds(await this.#store.targets(survey.id));
-		const adding = unique(input.userIds).filter(
-			(userId) => userId !== "" && !active.includes(userId),
-		);
-		if (adding.length === 0) {
+		const targets = await this.#store.targets(survey.id);
+		const active = activeIds(targets);
+		const requested = unique(input.userIds).filter((userId) => userId !== "");
+		const adding = requested.filter((userId) => !active.includes(userId));
+		const untold = targets
+			.filter(
+				(target) =>
+					target.removedAt === null &&
+					target.notifiedAt === null &&
+					requested.includes(target.userId),
+			)
+			.map((target) => target.userId);
+		if (adding.length === 0 && untold.length === 0) {
 			return { kind: "done", survey };
 		}
-		const refusal = countRefusal(active.length + adding.length);
-		if (refusal !== null) {
-			return { kind: "refused", reason: refusal, survey };
+		let revised = survey;
+		if (adding.length > 0) {
+			// A refused addition must not keep the survey waiting for people who will never be added.
+			const refuse = async (
+				reason: SurveyRefusal,
+			): Promise<SurveyOperationOutcome> => {
+				await this.#store.stopAwaiting({ id: survey.id, userIds: adding });
+				return { kind: "refused", reason, survey };
+			};
+			const refusal = countRefusal(active.length + adding.length);
+			if (refusal !== null) {
+				return refuse(refusal);
+			}
+			let channel: SurveyChannelMembers | null;
+			try {
+				channel = await this.#audience.channelMembers(survey.channelId);
+			} catch (error) {
+				console.error(
+					`could not read the channel of the survey ${survey.id}`,
+					error,
+				);
+				return refuse("unreadable");
+			}
+			if (channel === null) {
+				return refuse("channel_not_public");
+			}
+			if (outsideChannel(channel, adding).length > 0) {
+				return refuse("not_in_channel");
+			}
+			const changed = await this.#store.revise({
+				id: survey.id,
+				revision: { addTargets: adding },
+			});
+			if (changed === null) {
+				return this.#conflict(survey);
+			}
+			revised = changed;
 		}
-		let channel: string[] | null;
-		try {
-			channel = await this.#audience.channelMembers(survey.channelId);
-		} catch (error) {
-			console.error(
-				`could not read the channel of the survey ${survey.id}`,
-				error,
-			);
-			return { kind: "refused", reason: "unreadable", survey };
-		}
-		if (channel === null) {
-			return { kind: "refused", reason: "channel_not_public", survey };
-		}
-		const inChannel = new Set(channel);
-		if (adding.some((userId) => !inChannel.has(userId))) {
-			return { kind: "refused", reason: "not_in_channel", survey };
-		}
-		const revised = await this.#store.revise({
-			id: survey.id,
-			revision: { addTargets: adding },
-		});
-		if (revised === null) {
-			return this.#conflict(survey);
-		}
+		// Marked before posting, so that two presses at once tell each person once.
 		const told = await this.#store.markNotified({
 			id: survey.id,
-			userIds: adding,
+			userIds: [...adding, ...untold],
 			at: now,
 		});
-		await this.#updateQuestion(revised);
+		if (adding.length > 0) {
+			await this.#updateQuestion(revised);
+		}
 		if (told.length > 0) {
 			try {
 				await this.#poster.postAddition({ survey: revised, userIds: told });
@@ -472,7 +503,12 @@ export class StoreSurveyDesk implements SurveyDesk {
 					`could not tell the people added to the survey ${survey.id}`,
 					error,
 				);
-				return { kind: "failed", reason: reasonOf(error) };
+				await this.#store.unmarkNotified({
+					id: survey.id,
+					userIds: told,
+					at: now,
+				});
+				return { kind: "failed", reason: reasonOf(error), added: true };
 			}
 		}
 		return { kind: "done", survey: revised };
@@ -503,10 +539,17 @@ export class StoreSurveyDesk implements SurveyDesk {
 	/**
 	 * Closes the open question `id` and posts its results once. With `aggregate`, the answers are then forgotten. When
 	 * the results could not be posted, its requester is told and it is closed all the same.
+	 *
+	 * What closes it with no one acting says why, so that a question changed since it was read stays open:
+	 * `deadlineBy` closes it only while its deadline is at or before that time, and `allAnswered` only when everyone
+	 * still asked answered and no card adding people waits to be pressed, read again right before it closes. Otherwise
+	 * `conflict` is returned with it as it is.
 	 */
 	async close(input: {
 		id: number;
 		by: ChatUser | null;
+		deadlineBy?: number;
+		allAnswered?: boolean;
 	}): Promise<SurveyOperationOutcome> {
 		const survey = await this.#store.find(input.id);
 		if (survey === null) {
@@ -518,11 +561,15 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (survey.status !== "open") {
 			return { kind: "conflict", survey };
 		}
+		if (input.allAnswered === true && !(await this.#allAnswered(survey.id))) {
+			return { kind: "conflict", survey };
+		}
 		const closing = await this.#store.advance({
 			id: survey.id,
 			from: "open",
 			to: "closing",
 			holdMs: SURVEY_LEASE_MS,
+			deadlineBy: input.deadlineBy,
 		});
 		if (closing === null) {
 			return this.#conflict(survey);
@@ -642,7 +689,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (input.deadlineAt <= this.#now()) {
 			return { kind: "refused", reason: "past_deadline" };
 		}
-		let channel: string[] | null;
+		let channel: SurveyChannelMembers | null;
 		try {
 			channel = await this.#audience.channelMembers(input.channelId);
 		} catch (error) {
@@ -652,8 +699,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 		if (channel === null) {
 			return { kind: "refused", reason: "channel_not_public" };
 		}
-		const inChannel = new Set(channel);
-		return { notInChannel: asked.filter((userId) => !inChannel.has(userId)) };
+		return { notInChannel: outsideChannel(channel, asked) };
 	}
 
 	/**
@@ -769,7 +815,7 @@ export class StoreSurveyDesk implements SurveyDesk {
 			}
 			return { kind: "failed", reason: reasonOf(error) };
 		}
-		const open = await this.#advanceHeld(sending, "open", post);
+		const open = await this.#advanceHeld(sending, "open", post, mentions);
 		if (open === null) {
 			console.error(
 				`the survey ${sending.id} was posted, but another process moved it before it was opened`,
@@ -855,19 +901,27 @@ export class StoreSurveyDesk implements SurveyDesk {
 	}
 
 	async #closeIfAllAnswered(survey: Survey): Promise<Survey | null> {
-		const [targets, answers] = await Promise.all([
-			this.#store.targets(survey.id),
-			this.#store.answers(survey.id),
+		const outcome = await this.close({
+			id: survey.id,
+			by: null,
+			allAnswered: true,
+		});
+		return outcome.kind === "done" ? outcome.survey : null;
+	}
+
+	/** Whether everyone still asked by the question `id` answered and no card adding people to it waits to be pressed. */
+	async #allAnswered(id: number): Promise<boolean> {
+		const [targets, answers, awaiting] = await Promise.all([
+			this.#store.targets(id),
+			this.#store.answers(id),
+			this.#store.awaitingAdditions(id),
 		]);
 		const active = activeIds(targets);
-		if (
-			active.length === 0 ||
-			answeredOf(targets, answers).length < active.length
-		) {
-			return null;
-		}
-		const outcome = await this.close({ id: survey.id, by: null });
-		return outcome.kind === "done" ? outcome.survey : null;
+		return (
+			awaiting.length === 0 &&
+			active.length > 0 &&
+			answeredOf(targets, answers).length >= active.length
+		);
 	}
 
 	/**
@@ -878,8 +932,15 @@ export class StoreSurveyDesk implements SurveyDesk {
 		survey: Survey,
 		to: SurveyStatus,
 		questionPost?: SurveyPost,
+		mentions?: readonly SurveyRecipient[],
 	): Promise<Survey | null> {
-		const move = { id: survey.id, from: survey.status, to, questionPost };
+		const move = {
+			id: survey.id,
+			from: survey.status,
+			to,
+			questionPost,
+			mentions,
+		};
 		return (
 			(await this.#store.advance({ ...move, lease: leaseOf(survey) })) ??
 			(await this.#store.advance(move))
@@ -957,7 +1018,11 @@ export class StoreSurveyDesk implements SurveyDesk {
 			return;
 		}
 		try {
-			await this.#poster.updateQuestion(read ?? (await this.#card(survey)));
+			const [card, sentMentions] = await Promise.all([
+				read ?? this.#card(survey),
+				this.#store.questionMentions(survey.id),
+			]);
+			await this.#poster.updateQuestion({ ...card, sentMentions });
 		} catch (error) {
 			console.error(
 				`could not rewrite the question card of the survey ${survey.id}`,
@@ -1105,6 +1170,22 @@ function mentionsOf(
 		}
 	}
 	return mentions;
+}
+
+/**
+ * Returns those of `userIds` who are not in `channel`, for refusing to ask them there. When its members were not all
+ * read it returns none, as one missing from them may be in it: refusing then would stop a question in a large workspace
+ * for people who are there.
+ */
+function outsideChannel(
+	channel: SurveyChannelMembers,
+	userIds: readonly string[],
+): string[] {
+	if (!channel.complete) {
+		return [];
+	}
+	const inChannel = new Set(channel.members);
+	return userIds.filter((userId) => !inChannel.has(userId));
 }
 
 function keyOf(recipient: SurveyRecipient): string {

@@ -529,6 +529,18 @@ describe("質問を頼んでから集計まで", () => {
 		expect(question).not.toContain("subteam");
 
 		await expect(t.answer(open, BOB, 0)).resolves.toBeUndefined();
+		const rewritten = t.slack.outbound
+			.filter(
+				(entry) =>
+					entry.kind === "edit" &&
+					entry.messageId === questionCards[0]?.messageId,
+			)
+			.map(written);
+		expect(rewritten).not.toEqual([]);
+		for (const each of rewritten) {
+			expect(each).not.toContain("subteam");
+			expect(each).toContain(`<@${DAVE}>`);
+		}
 		await expect(t.answer(open, CAROL, 0)).resolves.toBeNull();
 		expect(
 			t.slack.outbound.filter(

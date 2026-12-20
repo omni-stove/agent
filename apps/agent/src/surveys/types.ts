@@ -256,7 +256,8 @@ export const MAX_SURVEY_TARGETS = 100;
  * - `not_found`: no such question.
  * - `conflict`: it is no longer at a status the operation applies to (e.g. sent or discarded by another click); `survey`
  *   is how it now is.
- * - `failed`: posting to Slack failed; `reason` can be shown.
+ * - `failed`: posting to Slack failed; `reason` can be shown. `added` tells that {@link SurveyDesk.add} added the
+ *   people but could not tell them, which pressing 加える again does.
  * - `refused`: it was not done, for `reason`; `survey` is the question that now stands, which is a new one when a new
  *   confirmation card replaced it.
  */
@@ -264,7 +265,7 @@ export type SurveyOperationOutcome =
 	| { kind: "done"; survey: Survey }
 	| { kind: "forbidden" | "not_found" }
 	| { kind: "conflict"; survey: Survey }
-	| { kind: "failed"; reason: string }
+	| { kind: "failed"; reason: string; added?: true }
 	| { kind: "refused"; reason: SurveyRefusal; survey?: Survey };
 
 /**
@@ -304,7 +305,8 @@ export interface SurveyDesk {
 	}): Promise<SurveyOperationOutcome>;
 	/**
 	 * Adds `userIds` to the open question `id` once the confirmation card for them is pressed, and mentions only those
-	 * not told of it before. Only its requester and the agent's admins may.
+	 * not told of it before, including those of them added by an earlier press that could not tell them. Only its
+	 * requester and the agent's admins may.
 	 */
 	add(input: {
 		id: number;
@@ -346,6 +348,11 @@ export interface SurveyCardInput {
 	answeredUserIds?: readonly string[];
 	/** Those asked who are not in its channel; while there are any, the confirmation card offers no 送る. */
 	notInChannel?: readonly string[];
+	/**
+	 * Whom the question card mentioned when it was sent, for rewriting it; `null` for a question sent before they were
+	 * kept, and left out when not read.
+	 */
+	sentMentions?: readonly SurveyRecipient[] | null;
 }
 
 /** A user group or a channel named as a recipient, as the confirmation card shows it. */
@@ -446,7 +453,18 @@ export interface SurveyAudience {
 	/** Returns whom `recipient` reaches now: a group's or a channel's members, or the person themself. */
 	members(recipient: SurveyRecipient): Promise<SurveyAudienceMembers>;
 	/** Returns the members of `channelId`, or `null` if it is not a public channel that is not archived. */
-	channelMembers(channelId: string): Promise<string[] | null>;
+	channelMembers(channelId: string): Promise<SurveyChannelMembers | null>;
+}
+
+/** Who is in a question's channel, as read from Slack. */
+export interface SurveyChannelMembers {
+	/** The user IDs read as its members. */
+	members: string[];
+	/**
+	 * Whether every member was read. When not, one missing from `members` may be in the channel all the same, and is not
+	 * to be taken as outside it.
+	 */
+	complete: boolean;
 }
 
 /** Reads people's display names from Slack. */

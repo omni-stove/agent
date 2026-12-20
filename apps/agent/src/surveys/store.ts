@@ -60,11 +60,12 @@ export interface SurveyStore {
 	 * With `lease`, it has to be the one holding the question, which keeps holding it while `to` is one of
 	 * {@link HELD_SURVEY_STATUSES}; without, no process may hold it. With `holdMs`, a new lease is taken for that many
 	 * milliseconds, `to` having to be one of {@link HELD_SURVEY_STATUSES}. A lease that ran out holds nothing.
-	 * `questionPost` records the question card when moving to `open`; reaching `open` sets the time it was sent, and
-	 * reaching `closed` or `cancelled` the time it ended.
+	 * `questionPost` records the question card when moving to `open`, and `mentions` whom it mentioned; reaching `open`
+	 * sets the time it was sent, and reaching `closed` or `cancelled` the time it ended. With `deadlineBy`, it moves only
+	 * while its deadline is at or before that time, so that a deadline moved later after it was read keeps it.
 	 *
-	 * @returns The question as it now is, or `null` (nothing changed) if it is not recorded, not at `from`, or held by
-	 *   another process.
+	 * @returns The question as it now is, or `null` (nothing changed) if it is not recorded, not at `from`, held by
+	 *   another process, or its deadline is after `deadlineBy`.
 	 * @throws If `holdMs` is given with a `to` no lease is held at.
 	 */
 	advance(input: {
@@ -74,6 +75,8 @@ export interface SurveyStore {
 		lease?: string;
 		holdMs?: number;
 		questionPost?: SurveyPost;
+		mentions?: readonly SurveyRecipient[];
+		deadlineBy?: number;
 	}): Promise<Survey | null>;
 	/**
 	 * Takes over the question `id` left at one of {@link HELD_SURVEY_STATUSES} by a process whose lease ran out, holding
@@ -123,10 +126,25 @@ export interface SurveyStore {
 		post: "question" | "results";
 	}): Promise<boolean>;
 	/**
-	 * Returns up to `limit` `open` questions that no process holds at `now` and that every person still asked answered,
-	 * the oldest first.
+	 * Returns up to `limit` `open` questions that no process holds at `now`, that every person still asked answered and
+	 * that wait on no card adding people ({@link SurveyStore.awaitingAdditions}), the oldest first.
 	 */
 	allAnswered(input: { now: number; limit: number }): Promise<Survey[]>;
+	/**
+	 * Returns the people a card adding them to the question `id` was posted for and not pressed yet; while there are any,
+	 * it is not closed for everyone asked having answered.
+	 */
+	awaitingAdditions(id: number): Promise<string[]>;
+	/** Stops waiting on adding `userIds` to the question `id`, as the card adding them could not be posted. */
+	stopAwaiting(input: {
+		id: number;
+		userIds: readonly string[];
+	}): Promise<void>;
+	/**
+	 * Returns whom the question card of `id` mentioned when it was sent, or `null` when that is not recorded: before it
+	 * was sent, or for a question sent before it was kept.
+	 */
+	questionMentions(id: number): Promise<SurveyRecipient[] | null>;
 	/** Deletes the answers to the `closed` question `id` whose results show only counts, so none is tied to a person. */
 	forgetAnswers(id: number): Promise<void>;
 	/**
@@ -135,6 +153,9 @@ export interface SurveyStore {
 	 * Answers keep the option texts they chose. The text, answer type, options and visibility change only while no one
 	 * still asked has answered.
 	 *
+	 * `awaiting` are the people a card adding them is about to be posted for, who are waited on
+	 * ({@link SurveyStore.awaitingAdditions}) from the same change; the people `revision.addTargets` adds are no longer.
+	 *
 	 * @returns The question as it now is, or `null` (nothing changed) if it is not recorded, not `open`, held, or
 	 *   answered while the revision changes what is asked.
 	 * @throws If `revision` does not fit the question (options for free text, a reminder not before the deadline).
@@ -142,6 +163,7 @@ export interface SurveyStore {
 	revise(input: {
 		id: number;
 		revision: SurveyRevision;
+		awaiting?: readonly string[];
 	}): Promise<Survey | null>;
 	/**
 	 * Records that `userIds` among those asked by the question `id` were mentioned with it at `at`; one mentioned before
@@ -154,6 +176,15 @@ export interface SurveyStore {
 		userIds: readonly string[];
 		at: number;
 	}): Promise<string[]>;
+	/**
+	 * Undoes {@link SurveyStore.markNotified} for those of `userIds` whose time is `at`, as telling them failed, so that
+	 * they are told when it is tried again.
+	 */
+	unmarkNotified(input: {
+		id: number;
+		userIds: readonly string[];
+		at: number;
+	}): Promise<void>;
 	/** Returns the recipients the requester named for the question `id`, in the order they were given. */
 	recipients(id: number): Promise<SurveyRecipient[]>;
 	/** Returns everyone the question `id` asks or asked, taken off or not, in the order they were added. */
@@ -219,6 +250,15 @@ const TARGET_COLUMNS =
 	"survey_id, user_id, via_kind, via_id, notified_at, removed_at";
 
 const ANSWER_COLUMNS = "survey_id, user_id, choices, text, answered_at";
+
+/**
+ * The people a question waits on after a change, as an SQL expression of its two parameters: the JSON arrays of the user
+ * IDs no longer waited on and of those waited on from now.
+ */
+const AWAITING_AFTER = `(SELECT json_group_array(value) FROM (
+	SELECT value FROM json_each(awaiting_additions) WHERE value NOT IN (SELECT value FROM json_each(?))
+	UNION SELECT value FROM json_each(?)
+))`;
 
 const HELD_STATUSES_SQL = HELD_SURVEY_STATUSES.map(
 	(status) => `'${status}'`,
@@ -391,6 +431,8 @@ export class D1SurveyStore implements SurveyStore {
 		lease?: string;
 		holdMs?: number;
 		questionPost?: SurveyPost;
+		mentions?: readonly SurveyRecipient[];
+		deadlineBy?: number;
 	}): Promise<Survey | null> {
 		if (input.holdMs !== undefined && !isHeldSurveyStatus(input.to)) {
 			throw new Error(`no lease is held on a survey at ${input.to}`);
@@ -401,6 +443,17 @@ export class D1SurveyStore implements SurveyStore {
 		if (input.questionPost !== undefined) {
 			set.push("question_message_id = ?", "question_thread_id = ?");
 			values.push(input.questionPost.messageId, input.questionPost.threadId);
+		}
+		if (input.mentions !== undefined) {
+			set.push("question_mentions = ?");
+			values.push(
+				JSON.stringify(
+					input.mentions.map((mention) => ({
+						kind: mention.kind,
+						id: mention.id,
+					})),
+				),
+			);
 		}
 		if (input.to === "open") {
 			set.push("sent_at = coalesce(sent_at, ?)");
@@ -422,13 +475,15 @@ export class D1SurveyStore implements SurveyStore {
 				? "(lease_token IS NULL OR lease_until <= ?)"
 				: "lease_token = ? AND lease_until > ?";
 		const heldValues = input.lease === undefined ? [now] : [input.lease, now];
+		const due = input.deadlineBy === undefined ? "" : "AND deadline_at <= ?";
+		const dueValues = input.deadlineBy === undefined ? [] : [input.deadlineBy];
 		const row = await this.#db
 			.prepare(
 				`UPDATE surveys SET ${set.join(", ")}
-				WHERE id = ? AND status = ? AND ${held}
+				WHERE id = ? AND status = ? AND ${held} ${due}
 				RETURNING ${SURVEY_COLUMNS}`,
 			)
-			.bind(...values, input.id, input.from, ...heldValues)
+			.bind(...values, input.id, input.from, ...heldValues, ...dueValues)
 			.first<SurveyRow>();
 		return row === null ? null : surveyOf(row);
 	}
@@ -546,6 +601,7 @@ export class D1SurveyStore implements SurveyStore {
 			.prepare(
 				`SELECT ${SURVEY_COLUMNS} FROM surveys s
 				WHERE s.status = 'open' AND (s.lease_token IS NULL OR s.lease_until <= ?)
+					AND json_array_length(s.awaiting_additions) = 0
 					AND EXISTS (SELECT 1 FROM survey_targets t WHERE t.survey_id = s.id AND t.removed_at IS NULL)
 					AND NOT EXISTS (
 						SELECT 1 FROM survey_targets t
@@ -562,6 +618,44 @@ export class D1SurveyStore implements SurveyStore {
 		return results.map(surveyOf);
 	}
 
+	async awaitingAdditions(id: number): Promise<string[]> {
+		const row = await this.#db
+			.prepare("SELECT awaiting_additions FROM surveys WHERE id = ?")
+			.bind(id)
+			.first<{ awaiting_additions: string }>();
+		if (row === null) {
+			return [];
+		}
+		return JSON.parse(row.awaiting_additions) as string[];
+	}
+
+	async stopAwaiting(input: {
+		id: number;
+		userIds: readonly string[];
+	}): Promise<void> {
+		if (input.userIds.length === 0) {
+			return;
+		}
+		await this.#db
+			.prepare(
+				`UPDATE surveys SET awaiting_additions = ${AWAITING_AFTER}
+				WHERE id = ?`,
+			)
+			.bind(JSON.stringify(input.userIds), "[]", input.id)
+			.run();
+	}
+
+	async questionMentions(id: number): Promise<SurveyRecipient[] | null> {
+		const row = await this.#db
+			.prepare("SELECT question_mentions FROM surveys WHERE id = ?")
+			.bind(id)
+			.first<{ question_mentions: string | null }>();
+		if (row === null || row.question_mentions === null) {
+			return null;
+		}
+		return JSON.parse(row.question_mentions) as SurveyRecipient[];
+	}
+
 	async forgetAnswers(id: number): Promise<void> {
 		await this.#db
 			.prepare(
@@ -576,6 +670,7 @@ export class D1SurveyStore implements SurveyStore {
 	async revise(input: {
 		id: number;
 		revision: SurveyRevision;
+		awaiting?: readonly string[];
 	}): Promise<Survey | null> {
 		const current = await this.find(input.id);
 		if (current === null) {
@@ -612,6 +707,12 @@ export class D1SurveyStore implements SurveyStore {
 			set.push("remind_at = ?", "reminded_at = NULL");
 			values.push(revision.remindAt);
 		}
+		const added = [...new Set(revision.addTargets ?? [])];
+		const awaiting = [...new Set(input.awaiting ?? [])];
+		if (added.length > 0 || awaiting.length > 0) {
+			set.push(`awaiting_additions = ${AWAITING_AFTER}`);
+			values.push(JSON.stringify(added), JSON.stringify(awaiting));
+		}
 		// An answer written after `current` was read would no longer fit a changed question, so the statement that
 		// changes it checks again that there is none.
 		const unanswered = changesWhatIsAsked(revision)
@@ -632,7 +733,6 @@ export class D1SurveyStore implements SurveyStore {
 				)
 				.bind(...values, input.id, now),
 		];
-		const added = [...new Set(revision.addTargets ?? [])];
 		if (added.length > 0) {
 			statements.push(
 				this.#db
@@ -678,6 +778,23 @@ export class D1SurveyStore implements SurveyStore {
 			.bind(input.at, input.id, JSON.stringify(input.userIds))
 			.all<{ user_id: string }>();
 		return results.map((row) => row.user_id);
+	}
+
+	async unmarkNotified(input: {
+		id: number;
+		userIds: readonly string[];
+		at: number;
+	}): Promise<void> {
+		if (input.userIds.length === 0) {
+			return;
+		}
+		await this.#db
+			.prepare(
+				`UPDATE survey_targets SET notified_at = NULL
+				WHERE survey_id = ? AND notified_at = ? AND user_id IN (SELECT value FROM json_each(?))`,
+			)
+			.bind(input.id, input.at, JSON.stringify(input.userIds))
+			.run();
 	}
 
 	async recipients(id: number): Promise<SurveyRecipient[]> {
