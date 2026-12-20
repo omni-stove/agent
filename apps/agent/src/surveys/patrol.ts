@@ -74,10 +74,17 @@ export async function patrolSurveys(
 			}
 		}
 	};
-	const close = async (survey: Survey) => {
-		const outcome = await deps.desk.close({ id: survey.id, by: null });
-		return outcome.kind === "done" ? "closed" : null;
-	};
+	// Each says why it closes, as a question read here may have its deadline moved later or people added before it does.
+	const close =
+		(why: { deadlineBy: number } | { allAnswered: true }) =>
+		async (survey: Survey) => {
+			const outcome = await deps.desk.close({
+				id: survey.id,
+				by: null,
+				...why,
+			});
+			return outcome.kind === "done" ? "closed" : null;
+		};
 
 	await each(
 		"left midway",
@@ -88,12 +95,12 @@ export async function patrolSurveys(
 	await each(
 		"past their deadline",
 		() => deps.store.pastDeadline({ now, limit }),
-		close,
+		close({ deadlineBy: now }),
 	);
 	await each(
 		"answered by everyone",
 		() => deps.store.allAnswered({ now, limit }),
-		close,
+		close({ allAnswered: true }),
 	);
 	await each(
 		"due to be reminded",

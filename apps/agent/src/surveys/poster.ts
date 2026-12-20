@@ -46,8 +46,8 @@ export interface SurveyChat {
  *
  * Only what the question's cards decide is a mention is one (`questionCard`, `reminderMessage`, `additionMessage`,
  * `resultsMessages`), and the requester's in a notice; nothing posted before the question card mentions anyone. A
- * rewritten question card mentions the user groups that all their members asked came from, and the rest one by one,
- * as Slack does not notify anyone mentioned in an edit.
+ * rewritten question card mentions the user groups it mentioned when sent that all their members asked still come from,
+ * and the rest one by one, as Slack does not notify anyone mentioned in an edit.
  */
 export class ChatSurveyPoster implements SurveyPoster {
 	readonly #chat: SurveyChat;
@@ -96,7 +96,11 @@ export class ChatSurveyPoster implements SurveyPoster {
 			post.messageId,
 			questionCard({
 				...input,
-				mentions: mentionsOnEdit(input.recipients, input.targets),
+				mentions: mentionsOnEdit(
+					input.recipients,
+					input.targets,
+					input.sentMentions,
+				),
 				answers: answersOf(input),
 			}),
 		);
@@ -205,17 +209,32 @@ function answersOf(input: SurveyCardInput): SurveyAnswer[] {
 }
 
 /**
- * Whom a rewritten question card names as mentions: each user group whose members asked all came from it, then those
- * asked who did not come from one of them.
+ * Whom a rewritten question card names as mentions: each user group the card mentioned when it was sent (`sent`) whose
+ * members asked still all come from it, then those asked who did not come from one of them.
+ *
+ * @param sent `null` or left out for a question sent before they were kept: its user groups are judged by `targets`
+ *   alone then, and none is named when someone with no recipient they came from was taken off, as one left out before
+ *   it was sent is kept that way.
  */
 function mentionsOnEdit(
 	recipients: readonly SurveyRecipient[],
 	targets: readonly SurveyTarget[],
+	sent: readonly SurveyRecipient[] | null | undefined,
 ): SurveyRecipient[] {
 	const active = targets.filter((target) => target.removedAt === null);
+	const mentioned = (recipient: SurveyRecipient) =>
+		sent === null || sent === undefined
+			? !targets.some(
+					(target) => target.removedAt !== null && target.via === null,
+				)
+			: sent.some(
+					(mention) =>
+						mention.kind === "usergroup" && mention.id === recipient.id,
+				);
 	const groups = recipients.filter(
 		(recipient) =>
 			recipient.kind === "usergroup" &&
+			mentioned(recipient) &&
 			active.some((target) => target.via?.id === recipient.id) &&
 			!targets.some(
 				(target) =>
