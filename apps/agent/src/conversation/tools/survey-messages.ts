@@ -131,6 +131,8 @@ export const surveyWords = dictionary({
 		closed: "質問を締め切りました。集計はこのスレッドに出します",
 		discarded: "確認待ちの質問をやめました。誰にも送っていません",
 		cancelled: "質問を取り消しました。集計は出しません",
+		countsInResults:
+			"回答の件数と選択肢ごとの件数は、このスレッドに投稿した集計にあります。集計のみの質問のため、回答は集計を投稿した後に消しており、ここでは数え直せません",
 		status: (status: SurveyStatus) => JA_STATUSES[status],
 	},
 	en: {
@@ -202,6 +204,8 @@ export const surveyWords = dictionary({
 		discarded:
 			"I discarded the question awaiting confirmation. No one was sent it.",
 		cancelled: "I withdrew the question. No results will be posted.",
+		countsInResults:
+			"How many answered and how many chose each option are in the results posted in this thread. As the question shows only counts, its answers were deleted once the results were posted and cannot be counted here.",
 		status: (status: SurveyStatus) => EN_STATUSES[status],
 	},
 });
