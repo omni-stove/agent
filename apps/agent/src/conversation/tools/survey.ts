@@ -122,13 +122,19 @@ export interface SurveyReport {
 	deadline: string;
 	channel_id: string;
 	asked: number;
-	answered: number;
+	/** Left out, as are `not_answered`, `not_answered_more` and `counts`, when only `results_posted` can tell them. */
+	answered?: number;
 	/** The names of those who have not answered, at most {@link MAX_LISTED}. */
-	not_answered: string[];
+	not_answered?: string[];
 	/** How many more have not answered than `not_answered` lists. */
-	not_answered_more: number;
+	not_answered_more?: number;
 	/** How many chose each option; `null` for free text. */
-	counts: { option: string; count: number }[] | null;
+	counts?: { option: string; count: number }[] | null;
+	/**
+	 * Given in place of the counts for a closed `aggregate` question whose answers were forgotten once its results
+	 * were posted: that the counts are in those results.
+	 */
+	results_posted?: string;
 	/** Who answered what, only with `named`, at most {@link MAX_LISTED}. */
 	answers?: { name: string; answer: string }[];
 }
@@ -503,7 +509,8 @@ async function revise(
 
 /**
  * Replaces the pending `survey` with one that differs only where `input` says. Whom it asks is looked up again only
- * when `to` or `exclude` is given; those left out before stay left out unless `exclude` is given.
+ * when `to` or `exclude` is given; those left out before stay left out unless `exclude` is given or `to` names them as
+ * people.
  */
 async function revisePending(
 	deps: SurveyToolDeps,
@@ -580,12 +587,16 @@ async function revisePending(
 		if (unresolved.length === 0) {
 			const excluded = excludedIds(left.found);
 			if (input.exclude === undefined) {
-				// Only a person asked by name is known to have been left out; a group's or channel's members now may
-				// include people who joined since, who were never left out.
-				const kept = new Set(targets.map((target) => target.userId));
-				for (const recipient of recipients) {
-					if (recipient.kind === "user" && !kept.has(recipient.id)) {
-						excluded.add(recipient.id);
+				const named = new Set(
+					input.to === undefined
+						? []
+						: asked.found.flatMap((each) =>
+								each.kind === "person" ? [each.person.userId] : [],
+							),
+				);
+				for (const userId of newExcluded) {
+					if (!named.has(userId)) {
+						excluded.add(userId);
 					}
 				}
 			}
@@ -686,8 +697,9 @@ async function reviseOpen(
 	const at = now();
 	const deadlineAt = readDeadline(input.deadline, at, words, context.timeZone);
 	if (deadlineAt !== null) {
+		// No `remindAt`: only the desk knows whether it was reminded already and keeps the reminder in business hours,
+		// so one set here would remind twice or at night.
 		revision.deadlineAt = deadlineAt;
-		revision.remindAt = remindAtFor(deadlineAt, at);
 	}
 	const add = readNames(input.to, words);
 	const remove = readNames(input.exclude, words);
@@ -877,6 +889,8 @@ async function reportOf(
 /**
  * Builds the {@link SurveyReport} the model is given of `report`. With `aggregate`, who answered what is left out
  * whatever `report` holds, so that the model cannot tell it either; only the counts and who has not answered are.
+ * A closed `aggregate` question with no answers left had them forgotten once its results were posted, so instead of
+ * counting nothing it gives no counts and tells that they are in the posted results.
  *
  * @param names Display names by user ID; one missing is shown by its ID.
  */
@@ -886,12 +900,32 @@ export function summarize(
 	words: Words,
 ): SurveyReport {
 	const { survey } = report;
+	const aggregate = survey.visibility === "aggregate";
 	const asked = report.targets.filter((target) => target.removedAt === null);
+	const base = {
+		survey_id: survey.id,
+		question: survey.question,
+		status: words.status(survey.status),
+		answer_type: survey.answerType,
+		options: survey.options,
+		visibility: survey.visibility,
+		deadline: formatDateTime(survey.deadlineAt, survey.timeZone),
+		channel_id: survey.channelId,
+		asked: asked.length,
+	};
+	if (aggregate && survey.status === "closed" && report.answers.length === 0) {
+		return { ...base, results_posted: words.countsInResults };
+	}
 	const askedIds = new Set(asked.map((target) => target.userId));
-	const answers = report.answers.filter((answer) =>
-		askedIds.has(answer.userId),
+	// An `aggregate` question's answers come with no user ID, and only those of the people still asked.
+	const answers = aggregate
+		? report.answers
+		: report.answers.filter((answer) => askedIds.has(answer.userId));
+	const answeredIds = new Set(
+		aggregate
+			? (report.answeredUserIds ?? [])
+			: answers.map((answer) => answer.userId),
 	);
-	const answeredIds = new Set(answers.map((answer) => answer.userId));
 	const notAnswered = asked
 		.filter((target) => !answeredIds.has(target.userId))
 		.map((target) => names.get(target.userId) ?? target.userId);
@@ -905,21 +939,13 @@ export function summarize(
 					).length,
 				}));
 	const summary: SurveyReport = {
-		survey_id: survey.id,
-		question: survey.question,
-		status: words.status(survey.status),
-		answer_type: survey.answerType,
-		options: survey.options,
-		visibility: survey.visibility,
-		deadline: formatDateTime(survey.deadlineAt, survey.timeZone),
-		channel_id: survey.channelId,
-		asked: asked.length,
+		...base,
 		answered: answers.length,
 		not_answered: notAnswered.slice(0, MAX_LISTED),
 		not_answered_more: Math.max(0, notAnswered.length - MAX_LISTED),
 		counts,
 	};
-	if (survey.visibility === "named") {
+	if (!aggregate) {
 		summary.answers = answers.slice(0, MAX_LISTED).map((answer) => ({
 			name: names.get(answer.userId) ?? answer.userId,
 			answer: answer.text ?? (answer.choices ?? []).join(", "),

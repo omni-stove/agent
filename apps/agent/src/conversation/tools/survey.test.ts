@@ -676,6 +676,48 @@ describe("revise", () => {
 		]);
 	});
 
+	it("確認待ちでグループから外した人は、外した人に触れずに宛先を変えても外したままにする", async () => {
+		await created({
+			...asked,
+			to: [{ name: "デザインチーム" }],
+			exclude: [{ name: "bob" }],
+		});
+
+		await run({
+			operation: "revise",
+			to: [{ name: "デザインチーム" }, { name: "山田" }],
+		});
+
+		const replaced = fakes.replace.mock.calls[0][0] as { survey: NewSurvey };
+		expect(replaced.survey.targets.map((target) => target.userId)).toEqual([
+			"UTANAKA0",
+			"USATO000",
+			"UYAMADA0",
+		]);
+		expect(replaced.survey.excluded).toEqual(["UBOB0000"]);
+	});
+
+	it("確認待ちで外した人を新しい宛先で名指しすると、外すのをやめて聞く", async () => {
+		await created({
+			...asked,
+			to: [{ name: "デザインチーム" }],
+			exclude: [{ name: "bob" }],
+		});
+
+		await run({
+			operation: "revise",
+			to: [{ name: "デザインチーム" }, { name: "bob" }],
+		});
+
+		const replaced = fakes.replace.mock.calls[0][0] as { survey: NewSurvey };
+		expect(replaced.survey.targets.map((target) => target.userId)).toEqual([
+			"UTANAKA0",
+			"USATO000",
+			"UBOB0000",
+		]);
+		expect(replaced.survey.excluded).toEqual([]);
+	});
+
 	it("確認待ちで非公開チャンネルに移そうとすると断る", async () => {
 		await created();
 		verdict = { ok: false, reason: "private" };
@@ -708,7 +750,6 @@ describe("revise", () => {
 			by: alice,
 			revision: {
 				deadlineAt: Date.parse("2026-12-22T18:00+09:00"),
-				remindAt: Date.parse("2026-12-22T15:00+09:00"),
 				addTargets: ["UYAMADA0"],
 				removeTargets: ["UBOB0000"],
 			},
@@ -809,14 +850,14 @@ describe("status", () => {
 
 	it("集計だけの質問では、誰が何と答えたかを返さない", async () => {
 		const survey = await opened({ ...asked, visibility: "aggregate" });
-		reports.set(
-			survey.id,
-			reportOf(survey, [
-				{ userId: "UTANAKA0", choices: ["月", "木"], text: null },
-				{ userId: "UBOB0000", choices: ["木"], text: null },
-				{ userId: "UGONE000", choices: ["水"], text: null },
+		// As the desk gives them: no user ID, and only those still asked.
+		reports.set(survey.id, {
+			...reportOf(survey, [
+				{ userId: "", choices: ["月", "木"], text: null },
+				{ userId: "", choices: ["木"], text: null },
 			]),
-		);
+			answeredUserIds: ["UTANAKA0", "UBOB0000"],
+		});
 
 		const output = await run({ operation: "status" });
 
