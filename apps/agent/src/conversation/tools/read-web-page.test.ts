@@ -7,7 +7,10 @@ import { PageSources, readWebPageTool } from "./read-web-page";
 const PAGE = "https://example.com/news";
 const PDF = "https://example.com/report.pdf";
 
-const context = { locale: "ja" } as unknown as ToolContext;
+const context = {
+	locale: "ja",
+	timeZone: "Asia/Tokyo",
+} as unknown as ToolContext;
 
 function setup(read: PageReader["read"]) {
 	const sources = new PageSources();

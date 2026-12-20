@@ -152,6 +152,7 @@ const context = (locale: "ja" | "en" = "ja", user: ChatUser = alice) =>
 		user,
 		userName: "Alice",
 		locale,
+		timeZone: "Asia/Tokyo",
 	}) as unknown as ToolContext;
 
 /**

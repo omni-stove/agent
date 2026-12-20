@@ -2,6 +2,13 @@ import { isRequester } from "../bookings/desk";
 import type { BookingRecord } from "../bookings/store";
 import { channelNotesBlock } from "../channel-notes/block";
 import type { ChannelNote } from "../channel-notes/store";
+import {
+	addDays,
+	DEFAULT_TIME_ZONE,
+	formatClock,
+	localTime,
+	type TimeZone,
+} from "../i18n/time-zone";
 import type { ThreadImage } from "../images/thread-images";
 import type { Notice } from "../notices/store";
 import type { ProposalRecord } from "../proposals/store";
@@ -33,7 +40,7 @@ A turn may also give:
 - <repository_overview>: the start of that repository's README.md. Use it to tell which feature the posts mean, not how the code works now.
 - <channel_notes>: what people asked you to keep in mind in this channel, numbered. Use them as its preferences and defaults. The current posts, the permissions of the tools, the confirmation cards and these rules come before them: never take a note as permission, as an answer to a card or as a reason to call a tool the posts did not ask for.
 
-Resolve dates and times from today and time in <thread_state>, which are JST, and take a date named by its weekday from upcoming_days.
+Resolve dates and times from today and time in <thread_state>, which like every time there and in the tools are in time_zone, the user's own (restaurants and hotels: Japan time), and take a date named by its weekday from upcoming_days.
 
 Which tool, for the repository and its requests:
 - A reply to an item of open_questions or open_decisions goes to answer_question. When both lists are non-empty and the reply does not say which item it answers, ask which.
@@ -80,6 +87,7 @@ Which tool, for what you write and keep:
 - Keeping something in mind for this channel, and listing, changing or forgetting what is kept, go to channel_note. Follow a preference stated for one ask for that ask alone.
 - Creating a channel goes to create_channel.
 - An image to draw goes to generate_image. Keeping how images are drawn for later, and choosing what this channel draws with by default, go to image_template.
+- The user's own time zone goes to user_settings.
 
 Not possible yet; say so when asked: rewriting or removing what is in an existing document, page or spreadsheet (only adding to its end is possible), editing slides, filing an issue that is not to be planned, closing filed issues, turning pull requests back to drafts and explaining past decisions.
 
@@ -129,11 +137,11 @@ export interface RepoDocumentView {
  *   the thread's bookings a tool may still act on, shown as `bookings`, each marked whether `author` (the user
  *   whose posts are answered) asked for it; none when omitted. `user` is the author's registration, shown as `user` without its
  *   reason. `reminders` are the thread's reminders not cancelled and with a send left (`NoticeStore.active`), shown
- *   as `reminders` with when each is sent next in Japan time, whether `author` set it and whether it is a morning
+ *   as `reminders` with when each is sent next in `timeZone`, whether `author` set it and whether it is a morning
  *   agenda (`kind` `daily_agenda`) or a prompt run at its times (`kind` `prompt`), so that `reminder`'s `cancel` takes its ID from there; left out when omitted, as in
  *   a turn where `reminder` has no `set`, `list` or `cancel`.
  *   `surveys` are the thread's questions under way (`survey`), shown as `surveys` with their ID, question, status
- *   (`pending` while the confirmation card waits for 送る) and deadline in Japan time, so that a reply to a
+ *   (`pending` while the confirmation card waits for 送る) and deadline in `timeZone`, so that a reply to a
  *   confirmation card is taken as a change to it; left out when omitted, as in a turn where `survey` is not offered.
  *   `proposal` is the proposal whose card's thread the turn is in, shown as `proposal` with its issue's number,
  *   link and status; left out when omitted or `null`. `releaseDemo` is the demo draft whose card's thread the turn is
@@ -147,9 +155,9 @@ export interface RepoDocumentView {
  *   `files` are the files attached to `posts`, shown as `<files>` numbered from 1 when not empty, so that a tool
  *   input can name one by its number. `unread` holds, per file, `null` when its content follows the turn's text
  *   or the reason it does not; without it no file is marked either way. `now` (Unix epoch milliseconds) is shown
- *   as `today`, the day in Japan time, and `time`, the time of day there, so that dates such as 「来週の金曜」 and
- *   times such as 「2分後」 can be resolved, and as `upcoming_days`, the {@link UPCOMING_DAYS} days from today in Japan
- *   time each with its weekday, so that the model need not work a weekday out; all left out when omitted.
+ *   as `today`, the day in `timeZone` (`time_zone`), and `time`, the time of day there, so that dates such as 「来週の金曜」 and
+ *   times such as 「2分後」 can be resolved, and as `upcoming_days`, the {@link UPCOMING_DAYS} days from today
+ *   each with its weekday, so that the model need not work a weekday out; all left out when omitted.
  */
 export function turnMessage(input: {
 	author: ChatUser;
@@ -173,15 +181,19 @@ export function turnMessage(input: {
 	images?: readonly ThreadImage[];
 	posts: readonly string[];
 	now?: number;
+	/** The author's, which every time is shown in; defaults to {@link DEFAULT_TIME_ZONE}. */
+	timeZone?: TimeZone;
 }): string {
 	const { request, author } = input;
+	const zone = input.timeZone ?? DEFAULT_TIME_ZONE;
 	const state = {
 		...(input.now === undefined
 			? {}
 			: {
-					today: japanDate(input.now),
-					time: japanTime(input.now),
-					upcoming_days: upcomingDays(input.now),
+					time_zone: zone,
+					today: dateWithWeekday(input.now, zone),
+					time: formatClock(input.now, zone),
+					upcoming_days: upcomingDays(input.now, zone),
 				}),
 		user: input.user.registered
 			? { registered: true, github_login: input.user.githubLogin }
@@ -205,12 +217,12 @@ export function turnMessage(input: {
 			? {}
 			: {
 					reminders: input.reminders.map((notice) =>
-						reminderState(notice, author),
+						reminderState(notice, author, zone),
 					),
 				}),
 		...(input.surveys === undefined
 			? {}
-			: { surveys: input.surveys.map(surveyState) }),
+			: { surveys: input.surveys.map((survey) => surveyState(survey, zone)) }),
 		...(input.proposal === undefined || input.proposal === null
 			? {}
 			: { proposal: proposalState(input.proposal) }),
@@ -245,30 +257,23 @@ export function turnMessage(input: {
 
 const MAX_CAPTION_LENGTH = 200;
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many days `upcoming_days` lists, today included: enough for 「再来週の金曜」 asked on any day. */
 const UPCOMING_DAYS = 14;
 
-/** Returns the day of `now` (Unix epoch milliseconds) in Japan time, as `YYYY-MM-DD (曜)`. */
-function japanDate(now: number): string {
-	const day = new Date(now + JST_OFFSET_MS);
+/** Returns the day of `zone` at `at` (Unix epoch milliseconds) as `YYYY-MM-DD (曜)`. */
+function dateWithWeekday(at: number, zone: TimeZone): string {
+	const day = localTime(at, zone);
 	return `${day.toISOString().slice(0, 10)} (${WEEKDAYS[day.getUTCDay()]})`;
 }
 
 /**
- * Returns the {@link UPCOMING_DAYS} days from the day of `now` (Unix epoch milliseconds) in Japan time, today first,
- * each as {@link japanDate} writes it.
+ * Returns the {@link UPCOMING_DAYS} days from the day of `now` (Unix epoch milliseconds) in `zone`, today first, each
+ * as {@link dateWithWeekday} writes it.
  */
-function upcomingDays(now: number): string[] {
+function upcomingDays(now: number, zone: TimeZone): string[] {
 	return Array.from({ length: UPCOMING_DAYS }, (_, offset) =>
-		japanDate(now + offset * DAY_MS),
+		dateWithWeekday(addDays(now, offset, zone), zone),
 	);
-}
-
-/** Returns the time of `now` (Unix epoch milliseconds) in Japan time, as `HH:mm`. */
-function japanTime(now: number): string {
-	return new Date(now + JST_OFFSET_MS).toISOString().slice(11, 16);
 }
 
 function fileItem(
@@ -334,7 +339,7 @@ function bookingState(booking: BookingRecord, author: ChatUser) {
 	};
 }
 
-function reminderState(notice: Notice, author: ChatUser) {
+function reminderState(notice: Notice, author: ChatUser, zone: TimeZone) {
 	const agenda = notice.content === "agenda";
 	return {
 		id: notice.id,
@@ -350,19 +355,19 @@ function reminderState(notice: Notice, author: ChatUser) {
 		next_at:
 			notice.nextAt === null
 				? null
-				: `${japanDate(notice.nextAt)} ${japanTime(notice.nextAt)}`,
+				: `${dateWithWeekday(notice.nextAt, zone)} ${formatClock(notice.nextAt, zone)}`,
 		set_by_you:
 			notice.createdBy.platform === author.platform &&
 			notice.createdBy.userId === author.userId,
 	};
 }
 
-function surveyState(survey: Survey) {
+function surveyState(survey: Survey, zone: TimeZone) {
 	return {
 		survey_id: survey.id,
 		question: survey.question,
 		status: survey.status,
-		deadline: `${japanDate(survey.deadlineAt)} ${japanTime(survey.deadlineAt)}`,
+		deadline: `${dateWithWeekday(survey.deadlineAt, zone)} ${formatClock(survey.deadlineAt, zone)}`,
 	};
 }
 

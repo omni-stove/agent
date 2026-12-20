@@ -29,7 +29,11 @@ function setup() {
 			now += 1000;
 		},
 		run: (input: ChannelNoteInput, user: ChatUser = alice) =>
-			tool.run(input, { user, locale: "ja" } as ToolContext),
+			tool.run(input, {
+				user,
+				locale: "ja",
+				timeZone: "Asia/Tokyo",
+			} as ToolContext),
 	};
 }
 
@@ -68,7 +72,11 @@ describe("channel_note", () => {
 		const t = setup();
 		await t.run(MINUTES);
 		const other = t.toolOf("C0OTHER");
-		const context = { user: bob, locale: "ja" } as ToolContext;
+		const context = {
+			user: bob,
+			locale: "ja",
+			timeZone: "Asia/Tokyo",
+		} as ToolContext;
 		expect((await other.run({ operation: "list" }, context)).notes).toEqual([]);
 		await expect(
 			other.run({ operation: "update", number: 1, text: "書き換え" }, context),

@@ -118,7 +118,9 @@ export function answerModal(input: {
 				[
 					inertText(survey.question),
 					"",
-					words.deadline(formatSurveyTime(survey.deadlineAt, survey.locale)),
+					words.deadline(
+						formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone),
+					),
 					survey.visibility === "named" ? words.namedNote : words.aggregateNote,
 					...(previous === null ? [] : [words.previous]),
 				].join("\n"),

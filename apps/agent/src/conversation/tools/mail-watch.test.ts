@@ -143,6 +143,7 @@ function setup(
 				threadId: "slack:C1:1.0",
 				user,
 				locale: "ja",
+				timeZone: "Asia/Tokyo",
 			} as unknown as ToolContext) as Promise<MailWatchOutput>,
 	};
 }

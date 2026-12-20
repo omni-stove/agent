@@ -11,6 +11,7 @@ const en: LocaleSource = () => "en";
 const slackUser: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const discordUser: ChatUser = { platform: "discord", userId: "100" };
 const query: ChatSearchQuery = {
+	timeZone: "Asia/Tokyo",
 	text: "リリース",
 	after: null,
 	before: null,

@@ -107,6 +107,7 @@ function setup() {
 	const add = { run: operating("add") };
 	const context = (user = alice, locale: Locale = "ja") =>
 		({
+			timeZone: "Asia/Tokyo",
 			threadId: "slack:C0DEV:1.0",
 			user,
 			locale,
@@ -248,6 +249,7 @@ describe("reference の操作", () => {
 		expect(tool.inputSchema.properties).not.toHaveProperty("file");
 		expect(tool.readOnly).toBe(true);
 		const context = {
+			timeZone: "Asia/Tokyo",
 			threadId: "slack:C0DEV:1.0",
 			user: alice,
 			locale: "ja",
@@ -352,6 +354,7 @@ describe("依頼の無いスレッドの reference の read", () => {
 	}
 	const context = (user = alice, locale: Locale = "ja") =>
 		({
+			timeZone: "Asia/Tokyo",
 			threadId: "slack:C0DEV:1.0",
 			user,
 			locale,

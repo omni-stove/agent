@@ -183,6 +183,7 @@ describe("judgeSharedAbsence", () => {
 	it("全員が不在の日だけを不在として、誰かが戻る営業日の 9:00 に延びる", () => {
 		expect(
 			judgeSharedAbsence({
+				zone: "Asia/Tokyo",
 				busy: [
 					[allDay("2026-12-01", "2026-12-03")],
 					[allDay("2026-12-01", "2026-12-01")],
@@ -196,6 +197,7 @@ describe("judgeSharedAbsence", () => {
 	it("予定時刻の日に一人でも居れば延ばさない", () => {
 		expect(
 			judgeSharedAbsence({
+				zone: "Asia/Tokyo",
 				busy: [
 					[allDay("2026-12-01", "2026-12-03")],
 					[busy("2026-12-01T09:00", "2026-12-01T12:00")],
@@ -209,16 +211,28 @@ describe("judgeSharedAbsence", () => {
 	it("一人だけなら judgeAbsence と同じ日に延びる", () => {
 		const busyIntervals = [allDay("2026-12-04", "2026-12-07")];
 		const due = jst("2026-12-04T15:00");
-		expect(judgeSharedAbsence({ busy: [busyIntervals], dueAt: due, now })).toBe(
-			judge({ busy: busyIntervals, dueAt: due, now }).postponeTo,
-		);
-		expect(judgeSharedAbsence({ busy: [busyIntervals], dueAt: due, now })).toBe(
-			jst("2026-12-08T09:00"),
-		);
+		expect(
+			judgeSharedAbsence({
+				zone: "Asia/Tokyo",
+				busy: [busyIntervals],
+				dueAt: due,
+				now,
+			}),
+		).toBe(judge({ busy: busyIntervals, dueAt: due, now }).postponeTo);
+		expect(
+			judgeSharedAbsence({
+				zone: "Asia/Tokyo",
+				busy: [busyIntervals],
+				dueAt: due,
+				now,
+			}),
+		).toBe(jst("2026-12-08T09:00"));
 	});
 
 	it("カレンダーを読めた人が一人もいなければ延ばさない", () => {
-		expect(judgeSharedAbsence({ busy: [], dueAt, now })).toBeNull();
+		expect(
+			judgeSharedAbsence({ zone: "Asia/Tokyo", busy: [], dueAt, now }),
+		).toBeNull();
 	});
 });
 

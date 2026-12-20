@@ -1,4 +1,5 @@
 import type { Locale } from "../i18n/locale";
+import type { TimeZone } from "../i18n/time-zone";
 import type { ChatUser } from "../types";
 
 /**
@@ -104,6 +105,8 @@ export interface Survey {
 	/** When they were reminded; `null` until then. */
 	remindedAt: number | null;
 	locale: Locale;
+	/** The requester's time zone when they asked, which the cards show the deadline in. */
+	timeZone: TimeZone;
 	status: SurveyStatus;
 	/** The process holding it; `null` when none does. A lease whose `until` passed holds nothing. */
 	lease: SurveyLease | null;
@@ -163,6 +166,8 @@ export interface NewSurvey {
 	deadlineAt: number;
 	remindAt: number | null;
 	locale: Locale;
+	/** The requester's time zone when they asked, which the cards show the deadline in. */
+	timeZone: TimeZone;
 	recipients: SurveyRecipient[];
 	targets: NewSurveyTarget[];
 	/**

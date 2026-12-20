@@ -1,15 +1,21 @@
 import { isJapaneseDayOff } from "../calendar/holidays";
 import type { BusyInterval } from "../google/calendar";
+import {
+	addDays,
+	dayStart,
+	formatClock,
+	localTime,
+	type TimeZone,
+	timeOnDay,
+} from "../i18n/time-zone";
 import type { SlotParts } from "./messages";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
-const JST_OFFSET_MS = 9 * HOUR_MS;
 
 /** Candidates start on this step from {@link WORKDAY_START_HOUR}. */
 export const SLOT_STEP_MS = 30 * MINUTE_MS;
-/** The hours (JST) a candidate lies within: it starts at or after the first and ends by the second. */
+/** The hours (in the requester's time zone) a candidate lies within: it starts at or after the first and ends by the second. */
 export const WORKDAY_START_HOUR = 10;
 export const WORKDAY_END_HOUR = 19;
 /** At most this many candidates are offered. */
@@ -29,89 +35,50 @@ export interface MeetingRange {
 	to: number;
 }
 
-const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** Returns the instant at which the JST day containing `at` starts. */
-export function jstDayStart(at: number): number {
-	return Math.floor((at + JST_OFFSET_MS) / DAY_MS) * DAY_MS - JST_OFFSET_MS;
-}
-
-/**
- * Reads `YYYY-MM-DD` as a JST day.
- *
- * @returns The instant the day starts, or `null` when `text` is not such a date or names no real day.
- */
-export function parseJstDate(text: string): number | null {
-	const match = DATE.exec(text.trim());
-	if (match === null) {
-		return null;
-	}
-	const [year, month, day] = match.slice(1).map(Number);
-	const utc = new Date(Date.UTC(year, month - 1, day));
-	if (
-		utc.getUTCFullYear() !== year ||
-		utc.getUTCMonth() !== month - 1 ||
-		utc.getUTCDate() !== day
-	) {
-		return null;
-	}
-	return utc.getTime() - JST_OFFSET_MS;
-}
-
-/** Formats the JST day containing `at` as `YYYY-MM-DD`. */
-export function formatJstDate(at: number): string {
-	return new Date(at + JST_OFFSET_MS).toISOString().slice(0, 10);
-}
-
-/**
- * Formats `at` as ISO 8601 with JST's offset, e.g. `2026-12-10T10:00:00+09:00`, as `calendar`'s `find_slots` gives
- * candidates to the model.
- */
-export function formatJstDateTime(at: number): string {
-	return `${new Date(at + JST_OFFSET_MS).toISOString().slice(0, 19)}+09:00`;
-}
-
-/** Splits `slot` into its JST day and times for `meetingWords(locale).slot`. */
-export function slotParts(slot: MeetingSlot): SlotParts {
-	const start = new Date(slot.start + JST_OFFSET_MS);
-	const end = new Date(slot.end + JST_OFFSET_MS);
-	const time = (at: Date) => at.toISOString().slice(11, 16);
+/** Splits `slot` into its day and times in `zone` for `meetingWords(locale).slot`. */
+export function slotParts(slot: MeetingSlot, zone: TimeZone): SlotParts {
+	const start = localTime(slot.start, zone);
 	return {
 		month: start.getUTCMonth() + 1,
 		day: start.getUTCDate(),
 		weekday: start.getUTCDay(),
-		start: time(start),
-		end: time(end),
+		start: formatClock(slot.start, zone),
+		end: formatClock(slot.end, zone),
+		zone,
 	};
 }
 
 /**
- * Whether the JST day starting at `dayStart` (see {@link jstDayStart}) is a business day: a weekday that is not a
- * Japanese day off (`isJapaneseDayOff`, which also counts the year-end break).
+ * Whether the day of `zone` containing `at` is a business day: a weekday that is not a Japanese day off
+ * (`isJapaneseDayOff`, which also counts the year-end break).
  */
-export function isBusinessDay(dayStart: number): boolean {
-	const weekday = new Date(dayStart + JST_OFFSET_MS).getUTCDay();
+export function isBusinessDay(at: number, zone: TimeZone): boolean {
+	const weekday = localTime(at, zone).getUTCDay();
 	return (
-		weekday !== 0 && weekday !== 6 && !isJapaneseDayOff(new Date(dayStart))
+		weekday !== 0 && weekday !== 6 && !isJapaneseDayOff(new Date(at), zone)
 	);
 }
 
 /**
- * Returns the period that spans `days` business days, starting on the first business day on or after the JST day
- * starting at `firstDay`. It runs from the start of the first of those days to the end of the last.
+ * Returns the period that spans `days` business days, starting on the first business day on or after the day of `zone`
+ * containing `firstDay`. It runs from the start of the first of those days to the end of the last.
  */
-export function businessDaysFrom(firstDay: number, days: number): MeetingRange {
-	let day = jstDayStart(firstDay);
+export function businessDaysFrom(
+	firstDay: number,
+	days: number,
+	zone: TimeZone,
+): MeetingRange {
+	let day = dayStart(firstDay, zone);
 	let from: number | null = null;
 	let last = day;
-	for (let found = 0; found < days; day += DAY_MS) {
-		if (isBusinessDay(day)) {
+	for (let found = 0; found < days; day = addDays(day, 1, zone)) {
+		if (isBusinessDay(day, zone)) {
 			from ??= day;
 			last = day;
 			found++;
 		}
 	}
-	return { from: from ?? jstDayStart(firstDay), to: last + DAY_MS };
+	return { from: from ?? dayStart(firstDay, zone), to: addDays(last, 1, zone) };
 }
 
 /**
@@ -119,13 +86,13 @@ export function businessDaysFrom(firstDay: number, days: number): MeetingRange {
  *
  * @feature calendar
  */
-export function defaultMeetingRange(now: number): MeetingRange {
-	return businessDaysFrom(jstDayStart(now) + DAY_MS, DEFAULT_BUSINESS_DAYS);
+export function defaultMeetingRange(now: number, zone: TimeZone): MeetingRange {
+	return businessDaysFrom(addDays(now, 1, zone), DEFAULT_BUSINESS_DAYS, zone);
 }
 
 /**
- * Lists the slots of `durationMs` in `range` that start on a {@link SLOT_STEP_MS} step from 10:00 JST and end by
- * 19:00 JST on a business day ({@link isBusinessDay}), do not start before `now`, and overlap none of `busy`;
+ * Lists the slots of `durationMs` in `range` that start on a {@link SLOT_STEP_MS} step from 10:00 and end by
+ * 19:00 in `zone` on a business day ({@link isBusinessDay}), do not start before `now`, and overlap none of `busy`;
  * earliest first, at most `limit`.
  *
  * @param busy Everyone's busy intervals together, in any order.
@@ -136,25 +103,26 @@ export function freeSlots(options: {
 	durationMs: number;
 	busy: readonly BusyInterval[];
 	now: number;
+	zone: TimeZone;
 	limit?: number;
 }): MeetingSlot[] {
-	const { range, durationMs, busy, now } = options;
+	const { range, durationMs, busy, now, zone } = options;
 	const limit = options.limit ?? MAX_CANDIDATES;
 	const slots: MeetingSlot[] = [];
 	if (!(durationMs > 0) || limit <= 0) {
 		return slots;
 	}
 	for (
-		let day = jstDayStart(range.from);
+		let day = dayStart(range.from, zone);
 		day < range.to && slots.length < limit;
-		day += DAY_MS
+		day = addDays(day, 1, zone)
 	) {
-		if (!isBusinessDay(day)) {
+		if (!isBusinessDay(day, zone)) {
 			continue;
 		}
-		const close = day + WORKDAY_END_HOUR * HOUR_MS;
+		const close = timeOnDay(day, WORKDAY_END_HOUR * HOUR_MS, zone);
 		for (
-			let start = day + WORKDAY_START_HOUR * HOUR_MS;
+			let start = timeOnDay(day, WORKDAY_START_HOUR * HOUR_MS, zone);
 			start + durationMs <= close && slots.length < limit;
 			start += SLOT_STEP_MS
 		) {

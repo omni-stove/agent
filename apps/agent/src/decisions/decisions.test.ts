@@ -1180,7 +1180,12 @@ describe("answer_question の判断への回答", () => {
 		});
 	}
 	const context = (user = alice, locale: Locale = "ja") =>
-		({ threadId: "slack:C1:1.0", user, locale }) as unknown as ToolContext;
+		({
+			threadId: "slack:C1:1.0",
+			user,
+			locale,
+			timeZone: "Asia/Tokyo",
+		}) as unknown as ToolContext;
 
 	it("strict な tool として登録できる", () => {
 		const { desk } = setup();

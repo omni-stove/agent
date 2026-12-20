@@ -91,6 +91,7 @@ export const HELP_ENTRIES = {
 	mail_watch: { section: "errands" },
 	access: { section: "settings" },
 	channel_binding: { section: "settings" },
+	user_settings: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
 	preview_login: { section: "settings" },
 	connect_google: { section: "settings" },

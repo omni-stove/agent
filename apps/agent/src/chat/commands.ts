@@ -108,6 +108,12 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 				`このチャンネルの覚え書きについて（変更・削除・一覧の頼みでなければ、次の内容を覚えて）: ${text}`,
 			askAlone: "このチャンネルで覚えていることを一覧にして",
 		},
+		config: {
+			description: "設定を見る・変える",
+			example: "タイムゾーンをニューヨークにして",
+			ask: (text) => `agent の設定について: ${text}`,
+			askAlone: "私の設定を見せて",
+		},
 		guide: {
 			description: "agent にできることを見る",
 			example: "リマインダーについて詳しく",
@@ -209,6 +215,12 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 				`About this channel's notes (unless this asks to change, delete or list them, remember it): ${text}`,
 			askAlone: "List what you remember for this channel",
 		},
+		config: {
+			description: "See or change settings",
+			example: "Set my time zone to New York",
+			ask: (text) => `About the agent's settings: ${text}`,
+			askAlone: "Show me my settings",
+		},
 		guide: {
 			description: "See what the agent can do",
 			example: "Tell me more about reminders",
@@ -234,6 +246,7 @@ const COMMAND_NAMES = [
 	"imagen-template",
 	"find",
 	"note",
+	"config",
 	"guide",
 ] as const;
 export type CommandName = (typeof COMMAND_NAMES)[number];

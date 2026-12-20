@@ -7,6 +7,7 @@ import {
 	type NewCalendarEvent,
 } from "../google/calendar-events";
 import type { LocaleSource } from "../i18n/locale";
+import { formatDay, type TimeZone } from "../i18n/time-zone";
 import { mention } from "../questions/card";
 import type { ChatUser } from "../types";
 import {
@@ -16,7 +17,6 @@ import {
 } from "./card";
 import { meetingWords } from "./messages";
 import {
-	formatJstDate,
 	freeSlots,
 	type MeetingRange,
 	type MeetingSlot,
@@ -118,6 +118,8 @@ export interface MeetingRequest {
 	range: MeetingRange;
 	/** Whether the requester asked for a minutes document to go with the event; defaults to `false`. */
 	minutesDoc?: boolean;
+	/** The requester's time zone, whose working hours the slots are in. */
+	timeZone: TimeZone;
 }
 
 /**
@@ -188,6 +190,7 @@ export class MeetingDesk {
 			durationMs: request.durationMinutes * 60 * 1000,
 			busy,
 			now: this.#now(),
+			zone: request.timeZone,
 		});
 		if (candidates.length === 0) {
 			return { proposal: null, candidates, unknown };
@@ -199,6 +202,7 @@ export class MeetingDesk {
 			attendees,
 			candidates,
 			minutesDoc: request.minutesDoc === true,
+			timeZone: request.timeZone,
 		});
 		return { proposal, candidates, unknown };
 	}
@@ -291,7 +295,9 @@ export class MeetingDesk {
 						proposal: replaced,
 						notes: {
 							...notes,
-							notice: words.slotTaken(formatSlot(chosen, locale)),
+							notice: words.slotTaken(
+								formatSlot(chosen, locale, proposal.timeZone),
+							),
 						},
 					};
 		}
@@ -386,7 +392,7 @@ export class MeetingDesk {
 		const markdown = [
 			`## ${headings.when}`,
 			"",
-			formatSlot(chosen, locale),
+			formatSlot(chosen, locale, proposal.timeZone),
 			"",
 			`## ${headings.attendees}`,
 			"",
@@ -401,7 +407,7 @@ export class MeetingDesk {
 				{
 					title: words.minutesTitle(
 						proposal.title,
-						formatJstDate(chosen.start),
+						formatDay(chosen.start, proposal.timeZone),
 					),
 					markdown,
 				},

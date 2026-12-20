@@ -175,6 +175,7 @@ describe("ThreadSession.runUnattended", () => {
 		const t = setup();
 		const store = new NoticeStore(t.run, () => 1_000);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: t.input.prompt,
 			content: "prompt",

@@ -49,6 +49,7 @@ function survey(values: Partial<NewSurvey> = {}): NewSurvey {
 		deadlineAt: NOW + 48 * HOUR,
 		remindAt: NOW + 24 * HOUR,
 		locale: "ja",
+		timeZone: "Asia/Tokyo",
 		recipients: [
 			{ kind: "usergroup", id: "S1" },
 			{ kind: "user", id: "U3" },

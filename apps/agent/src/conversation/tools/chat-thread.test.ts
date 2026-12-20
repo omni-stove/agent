@@ -20,7 +20,13 @@ const slackUser: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const discordUser: ChatUser = { platform: "discord", userId: "100" };
 
 const context = (threadId: string, user: ChatUser, locale = "ja") =>
-	({ threadId, user, files: [], locale }) as unknown as ToolContext;
+	({
+		threadId,
+		user,
+		files: [],
+		locale,
+		timeZone: "Asia/Tokyo",
+	}) as unknown as ToolContext;
 
 const json = (body: unknown, status = 200) =>
 	new Response(JSON.stringify(body), {
@@ -480,6 +486,7 @@ describe("chat_thread: read_linked", () => {
 			(await tool.run({ operation: "read_linked", url }, {
 				...linkedContext,
 				locale,
+				timeZone: "Asia/Tokyo",
 			} as ToolContext)) as LinkedThreadOutput;
 		return { run, reads };
 	}

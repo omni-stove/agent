@@ -212,7 +212,12 @@ const NAMES: Record<string, string> = {
 };
 
 const context = (user: ChatUser = alice) =>
-	({ threadId: THREAD, user, locale: "ja" }) as unknown as ToolContext;
+	({
+		threadId: THREAD,
+		user,
+		locale: "ja",
+		timeZone: "Asia/Tokyo",
+	}) as unknown as ToolContext;
 
 function run(input: Partial<SurveyInput>, user?: ChatUser) {
 	return surveyTool(fakes.deps).run(
@@ -339,6 +344,7 @@ describe("create", () => {
 			options: ["月", "水", "木"],
 			visibility: "aggregate",
 			locale: "ja",
+			timeZone: "Asia/Tokyo",
 			recipients: [
 				{ kind: "usergroup", id: "SDESIGN0" },
 				{ kind: "user", id: "UBOB0000" },
@@ -367,9 +373,9 @@ describe("create", () => {
 	});
 
 	it("次の営業日は休日と年末年始を飛ばす", () => {
-		expect(defaultDeadline(Date.parse("2026-12-28T12:00+09:00"))).toBe(
-			Date.parse("2027-01-04T18:00+09:00"),
-		);
+		expect(
+			defaultDeadline(Date.parse("2026-12-28T12:00+09:00"), "Asia/Tokyo"),
+		).toBe(Date.parse("2027-01-04T18:00+09:00"));
 	});
 
 	it("日付だけの締め切りは、その日の 18:00 JST にする", async () => {
@@ -641,6 +647,7 @@ describe("revise", () => {
 			deadlineAt: Date.parse("2026-12-23T12:00+09:00"),
 			remindAt: Date.parse("2026-12-23T09:00+09:00"),
 			locale: "ja",
+			timeZone: "Asia/Tokyo",
 			recipients: [
 				{ kind: "usergroup", id: "SDESIGN0" },
 				{ kind: "user", id: "UBOB0000" },
@@ -764,6 +771,7 @@ describe("revise", () => {
 			deadlineAt: NOW + 24 * HOUR,
 			remindAt: null,
 			locale: "ja",
+			timeZone: "Asia/Tokyo",
 			recipients: [],
 			targets: [{ userId: "UBOB0000", via: null }],
 		});

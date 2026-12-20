@@ -68,6 +68,7 @@ function setup(locale: Locale = "ja") {
 		threadId: "slack:C0DEV:1700000000.000100",
 		user: alice,
 		locale,
+		timeZone: "Asia/Tokyo",
 	} as unknown as ToolContext;
 	return { tool, calls, context };
 }

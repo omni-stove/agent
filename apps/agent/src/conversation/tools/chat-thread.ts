@@ -3,11 +3,11 @@ import type {
 	ThreadHistoryReader,
 	ThreadPost,
 } from "../../chat-history/types";
+import { formatMinute, type TimeZone } from "../../i18n/time-zone";
 import type { SlackThreadReader } from "../../references/slack";
 import type { ChatUser, ConversationTool } from "../../types";
 import { ToolError } from "../errors";
 import { chatThreadWords } from "./lookup-messages";
-import { jstMinute } from "./search-messages";
 
 /**
  * What `chat_thread` does. `read_this` reads the thread the turn is in; `read_linked` reads the Slack thread a
@@ -26,7 +26,7 @@ export interface ShownThreadPost {
 	/** The poster's name, or their user ID when the name is not known; `null` when the platform gave neither. */
 	author: string | null;
 	text: string;
-	/** When it was posted, in JST (`YYYY-MM-DD HH:mm`); empty when the platform gave no time. */
+	/** When it was posted, in the user's time zone (`YYYY-MM-DD HH:mm`); empty when the platform gave no time. */
 	posted_at: string;
 }
 
@@ -168,7 +168,7 @@ export function chatThreadTool(
 							"the operation read_this is offered without the thread's reader",
 						);
 					}
-					return readThis(thisThread, context.threadId);
+					return readThis(thisThread, context.threadId, context.timeZone);
 				case "read_linked": {
 					if (linked === undefined) {
 						throw new Error(
@@ -186,14 +186,15 @@ export function chatThreadTool(
 	};
 }
 
-/** Reads the turn's own thread `threadId` with `reader` for `read_this`. */
+/** Reads the turn's own thread `threadId` with `reader` for `read_this`, its times shown in `zone`. */
 async function readThis(
 	reader: ThreadHistoryReader,
 	threadId: string,
+	zone: TimeZone,
 ): Promise<ThisThreadOutput> {
 	const history = await reader.readThread(threadId, MAX_SHOWN_MESSAGES);
 	if (history.transcript === true) {
-		const shown = shownTranscript(history.posts, history.truncated);
+		const shown = shownTranscript(history.posts, history.truncated, zone);
 		return history.meetingSummary === undefined
 			? shown
 			: {
@@ -214,7 +215,7 @@ async function readThis(
 		return {
 			author: post.authorName ?? post.authorId,
 			text: text.text,
-			posted_at: jstMinute(post.postedAt),
+			posted_at: formatMinute(post.postedAt, zone),
 		};
 	});
 	return { messages, truncated: cut };
@@ -274,6 +275,7 @@ function showSlackMessage(message: Record<string, unknown>): ShownSlackMessage {
 function shownTranscript(
 	posts: ThreadPost[],
 	truncated: boolean,
+	zone: TimeZone,
 ): ThisThreadOutput {
 	const messages: ShownThreadPost[] = [];
 	let left = MAX_TRANSCRIPT_LENGTH;
@@ -288,7 +290,7 @@ function shownTranscript(
 		messages.push({
 			author: post.authorName ?? post.authorId,
 			text: fits ? post.text : `${chars.slice(0, left).join("")}…`,
-			posted_at: jstMinute(post.postedAt),
+			posted_at: formatMinute(post.postedAt, zone),
 		});
 		if (!fits) {
 			cut = true;

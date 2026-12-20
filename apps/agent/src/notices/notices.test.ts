@@ -95,6 +95,7 @@ function task(title: string, due: string, completed = false): TaskItem {
 /** Records a morning agenda of alice's at 8:30 JST on weekdays, due at `at`. */
 function agendaNotice(store: NoticeStore, at: number) {
 	const notice = store.create({
+		timeZone: "Asia/Tokyo",
 		createdBy: alice,
 		recipients: [alice],
 		text: "朝の予定まとめ",
@@ -199,6 +200,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled } = setup();
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "経費の締め",
 			destination: "thread",
@@ -225,6 +227,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted } = setup();
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [bob, mallory],
 			text: "資料を送る",
@@ -246,6 +249,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled, setNow } = setup({ calendar });
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [bob, mallory, alice],
 			text: "資料を送る",
@@ -288,6 +292,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled, setNow } = setup({ calendar });
 		const first = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [bob],
 			text: "週報",
@@ -318,6 +323,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled } = setup({ calendar });
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [bob, mallory],
 			text: "資料を送る",
@@ -340,6 +346,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled, setNow } = setup();
 		const first = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "週報",
 			destination: "thread",
@@ -380,6 +387,7 @@ describe("handleNotice", () => {
 		});
 		const missed = jst(2026, 12, 7, 9);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "朝会",
 			destination: "thread",
@@ -399,6 +407,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted, scheduled } = setup();
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "週報",
 			destination: "thread",
@@ -419,6 +428,7 @@ describe("handleNotice", () => {
 		const { store, scheduled, scheduleNotice, handler } = setup();
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "週報",
 			destination: "thread",
@@ -445,6 +455,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted } = setup();
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "週報",
 			destination: "thread",
@@ -464,6 +475,7 @@ describe("handleNotice", () => {
 		const { store, deliver, posted } = setup({ locale: "en" });
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "Submit expenses",
 			destination: "channel",
@@ -484,6 +496,7 @@ describe("handleNotice", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 		const at = jst(2026, 12, 11, 17);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "経費の締め",
 			destination: "channel",
@@ -530,6 +543,7 @@ describe("handleNotice", () => {
 			const { store, scheduled, posted, handler, post } = context;
 			const at = jst(2026, 12, 11, 17);
 			const notice = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "週報",
 				destination: "thread",
@@ -584,6 +598,7 @@ describe("handleNotice", () => {
 			const { store, scheduled, posted, handler, post } = context;
 			const at = jst(2026, 12, 11, 17);
 			const notice = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "経費の締め",
 				destination: "channel",
@@ -618,6 +633,7 @@ describe("handleNotice", () => {
 			});
 			const at = jst(2026, 12, 11, 9);
 			const notice = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "朝会",
 				destination: "thread",
@@ -642,6 +658,7 @@ describe("handleNotice", () => {
 			const { store, scheduled, handler } = setup();
 			const at = jst(2026, 12, 11, 17);
 			const weekly = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "週報",
 				destination: "thread",
@@ -650,6 +667,7 @@ describe("handleNotice", () => {
 				nextAt: at,
 			});
 			const once = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "経費の締め",
 				destination: "thread",
@@ -675,6 +693,7 @@ describe("handleNotice", () => {
 			const { store, handler, scheduleNotice } = setup();
 			const at = jst(2026, 12, 11, 17);
 			const notice = store.create({
+				timeZone: "Asia/Tokyo",
 				createdBy: alice,
 				text: "週報",
 				destination: "thread",
@@ -953,6 +972,7 @@ describe("rescheduleLapsedNotices", () => {
 		const now = jst(2026, 12, 11, 17);
 		const store = new NoticeStore(threadDatabase(), () => now);
 		const lapsed = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "週報",
 			destination: "thread",
@@ -962,6 +982,7 @@ describe("rescheduleLapsedNotices", () => {
 		});
 		store.scheduled(lapsed.id, jst(2026, 12, 4, 17), "dropped");
 		const unscheduled = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "経費の締め",
 			destination: "thread",
@@ -970,6 +991,7 @@ describe("rescheduleLapsedNotices", () => {
 			nextAt: jst(2026, 12, 12, 9),
 		});
 		const alive = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "朝会",
 			destination: "thread",
@@ -979,6 +1001,7 @@ describe("rescheduleLapsedNotices", () => {
 		});
 		store.scheduled(alive.id, jst(2026, 12, 12, 9), "alive");
 		const done = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "終わったもの",
 			destination: "thread",
@@ -1023,6 +1046,7 @@ describe("handleNotice: 休日を飛ばすもの", () => {
 		skipHolidays: boolean,
 	) {
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "日報",
 			destination: "thread",
@@ -1091,6 +1115,7 @@ describe("handleNotice: プロンプト", () => {
 		extra: { recipients?: ChatUser[]; skipHolidays?: boolean } = {},
 	) {
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: extra.recipients,
 			text: "acme/app の未レビューの PR を調べ、前回から増えたものだけを伝える",
@@ -1184,6 +1209,7 @@ describe("handleNotice: プロンプト", () => {
 		const run = vi.fn<UnattendedRun>().mockResolvedValue("増えました");
 		const { store, deliver, posted } = setup({ now: FIRST, run });
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			recipients: [bob],
 			text: "調べる",
@@ -1251,6 +1277,7 @@ describe("handleNotice: プロンプト", () => {
 		const run = vi.fn<UnattendedRun>().mockResolvedValue("結果");
 		const { store, handler, scheduled, setNow } = setup({ now: FIRST, run });
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: alice,
 			text: "調べる",
 			content: "prompt",

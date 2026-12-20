@@ -18,6 +18,7 @@ const context = () =>
 		threadId: "slack:C1:1.0",
 		user: alice,
 		locale: "ja",
+		timeZone: "Asia/Tokyo",
 	}) as unknown as ToolContext;
 
 function relays(verdict: RelayChannelVerdict = { ok: true }) {

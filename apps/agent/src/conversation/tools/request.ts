@@ -47,7 +47,7 @@ const OPERATIONS: readonly RequestOperation[] = [
 export interface RequestInput extends Partial<HandOverRequestInput> {
 	operation: RequestOperation;
 	/**
-	 * For `pause_reminders`: the end of a postponement, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in JST; left out to stop
+	 * For `pause_reminders`: the end of a postponement, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the user's time zone; left out to stop
 	 * them.
 	 */
 	until?: string;
@@ -118,7 +118,7 @@ export function requestTool(
 				until: {
 					type: "string",
 					description:
-						"For pause_reminders: YYYY-MM-DD or YYYY-MM-DDTHH:MM in JST to hold them until. Omit to stop them.",
+						"For pause_reminders: YYYY-MM-DD or YYYY-MM-DDTHH:MM in the user's time zone to hold them until. Omit to stop them.",
 				},
 				issue_number: {
 					...ISSUE_NUMBER_PROPERTY,

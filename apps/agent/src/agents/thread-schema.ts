@@ -396,7 +396,7 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 	["DROP TABLE ready_reports"],
 	[
 		// A recurring rule is not handed to the Agents SDK's cron, which runs in UTC and knows no holidays: each send
-		// works out the next time in JST and schedules it once, so `next_at` and `schedule_id` follow that schedule.
+		// works out the next time in the zone of who asked and schedules it once, so `next_at` and `schedule_id` follow that schedule.
 		`CREATE TABLE notices (
 			id INTEGER PRIMARY KEY,
 			created_by_platform TEXT NOT NULL CHECK (created_by_platform <> ''),
@@ -591,6 +591,11 @@ const MIGRATIONS: readonly (readonly string[])[] = [
 			CHECK (status = 'failed' OR error IS NULL)
 		)`,
 	],
+	[
+		// Everything recorded before a user could choose a time zone was read and shown in JST.
+		"ALTER TABLE notices ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'Asia/Tokyo' CHECK (time_zone <> '')",
+		"ALTER TABLE meeting_proposals ADD COLUMN time_zone TEXT NOT NULL DEFAULT 'Asia/Tokyo' CHECK (time_zone <> '')",
+	],
 ];
 
 /** The schema version that {@link migrateThreadSchema} brings a thread's database to. */
@@ -647,7 +652,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  * - `notices`: the reminders the thread's users asked for — who asked, whom it mentions (`recipients`, a JSON array of
  *   `ChatUser`; who asked, for the ones made before it could be chosen), the text, where it goes (`thread`, or the
  *   channel the thread's channel is bound as: `channel`), either one time (`once_at`, Unix ms) or a recurring rule
- *   (`rule`, a five-field cron in JST), the next time it is sent and the ID of the Agent's schedule for it (both
+ *   (`rule`, a five-field cron in `time_zone`, the zone of who asked when they did), the next time it is sent and the ID of the Agent's schedule for it (both
  *   NULL once nothing is left to send), when it was cancelled and created, and what it sends (`content`: the text
  *   itself, `text`; the day's agenda read from the calendar of who asked, `agenda`; or what running `text` as a
  *   prompt finds, `prompt`); whether a send falling on a Japanese holiday is skipped (`skip_holidays`, 0 or 1; 0
@@ -666,7 +671,7 @@ export const THREAD_SCHEMA_VERSION = MIGRATIONS.length;
  *   the chat message ID of its card, the status (`proposed` / `scheduled` / `cancelled`), whether the requester
  *   asked for a minutes document (`minutes_doc`, 0 or 1) and its link once created together with the start and end of the candidate it was written for
  *   (`minutes_start` / `minutes_end`), and, once scheduled, the
- *   calendar event's ID and link and its Google Meet link.
+ *   calendar event's ID and link and its Google Meet link; and the requester's time zone when they asked (`time_zone`).
  * - `calendar_changes`: the changes to a Google Calendar event proposed on a card for its requester to confirm — who
  *   asked, the operation (`create` / `update` / `delete` / `respond`), the calendar and the event (NULL for `create`
  *   until it is created), what to change (`changes`, a JSON object that also keeps the event as it was read when

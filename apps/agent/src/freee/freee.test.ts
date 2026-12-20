@@ -705,7 +705,14 @@ describe("D1FreeeCredentials", () => {
 
 describe("freee の connect", () => {
 	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
-		return { env, threadId: "slack:C1:1.0", user, files: [], locale };
+		return {
+			env,
+			threadId: "slack:C1:1.0",
+			user,
+			files: [],
+			locale,
+			timeZone: "Asia/Tokyo",
+		};
 	}
 
 	/** Runs `freee` `connect` with an origin; it reaches none of what `create_expense` uses. */

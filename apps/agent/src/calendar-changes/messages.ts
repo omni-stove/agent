@@ -23,7 +23,7 @@ const MONTHS_EN = [
 ];
 const WEEKDAYS_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/** A JST day as the card shows it; `weekday` is Sunday first (0–6). */
+/** A day as the card shows it; `weekday` is Sunday first (0–6). */
 export interface DayParts {
 	month: number;
 	day: number;
@@ -143,7 +143,7 @@ export const calendarChangeWords = dictionary({
 			`${field} が長すぎます。${max} 文字以内にしてください`,
 		idEmpty: (field: string) => `${field} を指定してください`,
 		timeInvalid: (value: string) =>
-			`日時は YYYY-MM-DDTHH:mm（JST）、終日なら YYYY-MM-DD で指定してください: ${value}`,
+			`日時は YYYY-MM-DDTHH:mm、終日なら YYYY-MM-DD で指定してください: ${value}`,
 		timeMixed:
 			"始まりと終わりは、どちらも日時（YYYY-MM-DDTHH:mm）か、どちらも日付（YYYY-MM-DD）にしてください",
 		timeReversed: (start: string, end: string) =>
@@ -263,7 +263,7 @@ export const calendarChangeWords = dictionary({
 			`${field} is too long. Keep it within ${max} characters`,
 		idEmpty: (field) => `Give ${field}`,
 		timeInvalid: (value) =>
-			`Give the time as YYYY-MM-DDTHH:mm (JST), or YYYY-MM-DD for an all-day event: ${value}`,
+			`Give the time as YYYY-MM-DDTHH:mm, or YYYY-MM-DD for an all-day event: ${value}`,
 		timeMixed:
 			"Give both the start and the end as times (YYYY-MM-DDTHH:mm), or both as dates (YYYY-MM-DD)",
 		timeReversed: (start, end) => `The end ${end} is before the start ${start}`,

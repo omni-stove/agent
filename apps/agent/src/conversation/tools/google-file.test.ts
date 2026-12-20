@@ -64,6 +64,7 @@ function setup() {
 			threadId: "slack:C0DEV:1.0",
 			user: alice,
 			locale,
+			timeZone: "Asia/Tokyo",
 		}) as unknown as ToolContext;
 	const tool = googleFileTool({ writer });
 	const run = (input: unknown, locale: Locale = "ja") =>

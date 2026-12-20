@@ -54,6 +54,7 @@ const settings = () => ({
 describe("show_help: 機能の仕様", () => {
 	const ask = (feature: string, scope: HelpScope = full) =>
 		showHelpTool(scope, settings(), admins(true)).run({ feature }, {
+			timeZone: "Asia/Tokyo",
 			locale: "ja",
 			user: { platform: "slack" },
 		} as ToolContext);
@@ -128,6 +129,7 @@ describe("show_help", () => {
 		});
 		await expect(
 			tool.run({}, {
+				timeZone: "Asia/Tokyo",
 				locale: "ja",
 				user: { platform: "slack" },
 			} as ToolContext),
@@ -387,7 +389,11 @@ describe("show_help", () => {
 				scope,
 				settings(),
 				admins(any, root),
-			).run({}, { locale: "ja", user: { platform } } as ToolContext);
+			).run({}, {
+				timeZone: "Asia/Tokyo",
+				locale: "ja",
+				user: { platform },
+			} as ToolContext);
 			const post = "posts" in output ? output.posts[0] : null;
 			return post?.kind === "markdown" ? post.text : "";
 		};
@@ -442,7 +448,11 @@ describe("show_help", () => {
 				settings(),
 				admins(true),
 				links,
-			).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+			).run({}, {
+				timeZone: "Asia/Tokyo",
+				locale: "ja",
+				user: { platform: "slack" },
+			} as ToolContext);
 			const post = "posts" in output ? output.posts[0] : null;
 			return post?.kind === "markdown" ? post.text.split("\n") : [];
 		};
@@ -478,7 +488,11 @@ describe("show_help", () => {
 				throw new Error("D1 is down");
 			},
 			freee: async () => true,
-		}).run({}, { locale: "ja", user: { platform: "slack" } } as ToolContext);
+		}).run({}, {
+			timeZone: "Asia/Tokyo",
+			locale: "ja",
+			user: { platform: "slack" },
+		} as ToolContext);
 		expect(errors).toHaveBeenCalledOnce();
 		errors.mockRestore();
 		const post = "posts" in output ? output.posts[0] : null;
@@ -490,6 +504,7 @@ describe("show_help", () => {
 	it("英語のスレッドでは前置きもヘルプも英語で返す", async () => {
 		const tool = showHelpTool(full, settings(), admins(true, false));
 		const output = await tool.run({}, {
+			timeZone: "Asia/Tokyo",
 			locale: "en",
 			user: { platform: "slack" },
 		} as ToolContext);

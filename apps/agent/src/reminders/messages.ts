@@ -1,7 +1,8 @@
 import { dictionary } from "../i18n/locale";
+import { type TimeZone, zoneLabel, zoneSuffix } from "../i18n/time-zone";
 
-/** A JST day as read from a shifted Date's UTC fields: `month` 1–12, `weekday` 0 (Sunday)–6. */
-export interface JstDay {
+/** A day as read from a shifted Date's UTC fields: `month` 1–12, `weekday` 0 (Sunday)–6. */
+export interface DayParts {
 	year: number;
 	month: number;
 	day: number;
@@ -26,8 +27,8 @@ const EN_MONTHS = [
 ];
 
 /**
- * The words of reminders (`Reminders`), of the absence that defers them (`judgeAbsence`), and the JST dates and
- * times they and the reminder tools show (`jstLabel`, `jstDateLabel`). A mention `to` is passed as a chat
+ * The words of reminders (`Reminders`), of the absence that defers them (`judgeAbsence`), and the dates and
+ * times they and the reminder tools show (`timeLabel`, `dateLabel`). A mention `to` is passed as a chat
  * mention.
  *
  * @example
@@ -35,10 +36,10 @@ const EN_MONTHS = [
  */
 export const remindersWords = dictionary({
 	ja: {
-		date: (at: JstDay) =>
+		date: (at: DayParts) =>
 			`${at.year}年${at.month}月${at.day}日(${JA_WEEKDAYS[at.weekday]})`,
-		time: (date: string, hour: number, minutes: string) =>
-			`${date} ${hour}:${minutes}`,
+		time: (date: string, hour: number, minutes: string, zone: TimeZone) =>
+			`${date} ${hour}:${minutes}${zoneSuffix(zone, "ja")}`,
 		awayUntil: (date: string) =>
 			`${date}まで不在らしい。引き継ぐなら『@誰々 に引き継いで』と返信`,
 		unansweredQuestions: (to: string, count: number, card: string) =>
@@ -52,10 +53,10 @@ export const remindersWords = dictionary({
 			`${to} ${where} が判断待ちで停止（未回答 ${waiting} 件）: [判断のカード](${card})`,
 	},
 	en: {
-		date: (at: JstDay) =>
+		date: (at: DayParts) =>
 			`${EN_WEEKDAYS[at.weekday]}, ${EN_MONTHS[at.month - 1]} ${at.day}, ${at.year}`,
-		time: (date: string, hour: number, minutes: string) =>
-			`${date}, ${hour}:${minutes} JST`,
+		time: (date: string, hour: number, minutes: string, zone: TimeZone) =>
+			`${date}, ${hour}:${minutes} ${zoneLabel(zone)}`,
 		awayUntil: (date: string) =>
 			`Away until ${date}. To hand this over, reply "hand it over to @name"`,
 		unansweredQuestions: (to: string, count: number, card: string) =>

@@ -5,9 +5,9 @@ export interface TokenLine {
 	name: string;
 	channel: string;
 	issuer: string;
-	/** `YYYY-MM-DD` in JST. */
+	/** `YYYY-MM-DD` in the reader's time zone. */
 	created: string;
-	/** `YYYY-MM-DD` in JST; `null` when it has never been used. */
+	/** `YYYY-MM-DD` in the reader's time zone; `null` when it has never been used. */
 	lastUsed: string | null;
 }
 

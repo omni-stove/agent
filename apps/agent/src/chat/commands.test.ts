@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ConversationTurn } from "../conversation/conversation";
 import { fakeD1 } from "../d1.test-helper";
 import { imageTemplatesFor } from "../images/templates";
+import { D1SettingsStore } from "../settings/store";
+import { D1UserSettingsStore } from "../settings/user-settings";
+import { D1UserRegistry } from "../users/registry";
 import { type ChatCommand, commandsOn, commandWords } from "./commands";
 import {
 	ChatIngress,
@@ -80,7 +83,16 @@ function setup(
 		{ DB: fakeD1().db },
 		{ platform: "slack", channelId: "C0DEV" },
 	);
+	const { db } = fakeD1();
+	const userSettings = new D1UserSettingsStore(db);
 	const ingress = new ChatIngress({
+		config: {
+			users: new D1UserRegistry({ db }),
+			admins: async () => false,
+			root: async () => false,
+			settings: new D1SettingsStore(db),
+			userSettings,
+		},
 		imageTemplates: async () => (options.imagesOff === true ? null : templates),
 		threads: async () => handle,
 		poster: () => ({
@@ -101,7 +113,7 @@ function setup(
 		membership: async () => options.allowed ?? true,
 		openThread,
 	});
-	return { ingress, turns, log, answers, templates };
+	return { ingress, turns, log, answers, templates, userSettings };
 }
 
 const onDiscord = (
@@ -264,6 +276,52 @@ describe("ChatIngress.command", () => {
 			},
 		]);
 		expect(await submit()).toMatchObject({ action: "errors" });
+	});
+
+	it("Slack の /config だけなら設定のモーダルを開き、変えたら本人にだけ知らせる", async () => {
+		const t = setup();
+		const opened: ModalElement[] = [];
+		await t.ingress.command({
+			...onSlack("/config", ""),
+			openModal: async (modal) => opened.push(modal),
+		});
+		expect(t.log).toEqual([]);
+		expect(opened).toMatchObject([{ callbackId: "config" }]);
+
+		const submit = (values: Record<string, string>) =>
+			t.ingress.submitConfig({
+				privateMetadata: opened[0]?.privateMetadata,
+				values,
+				user: { userId: "U0ALICE" },
+			});
+		expect(await submit({ other_time_zone: "Mars/Base" })).toEqual({
+			action: "errors",
+			errors: { other_time_zone: expect.stringContaining("Mars/Base") },
+		});
+		expect(await submit({ time_zone: "Europe/Paris" })).toBeUndefined();
+		expect(
+			await t.userSettings.timeZone({ platform: "slack", userId: "U0ALICE" }),
+		).toBe("Europe/Paris");
+		expect(t.answers).toMatchObject([
+			{
+				url: RESPONSE_URL,
+				body: {
+					response_type: "ephemeral",
+					text: expect.stringContaining("Europe/Paris"),
+				},
+			},
+		]);
+	});
+
+	it.each([
+		["文を付けた", onSlack("/config", "タイムゾーンをパリにして")],
+		["Discord の", onDiscord("/config", "")],
+	])("%s /config は、モーダルを開かず会話で答える", async (_, event) => {
+		const t = setup();
+		const openModal = vi.fn(async () => undefined);
+		await t.ingress.command({ ...event, openModal });
+		expect(openModal).not.toHaveBeenCalled();
+		expect(t.turns[0]?.posts[0]).toContain("設定");
 	});
 
 	it("/imagen-template のモーダルを開けなければ、本人にだけ伝える", async () => {

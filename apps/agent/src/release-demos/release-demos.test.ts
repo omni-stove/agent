@@ -567,7 +567,14 @@ describe("release_demo", () => {
 		});
 
 	function context(threadId = THREAD, user: ChatUser = alice): ToolContext {
-		return { env, threadId, user, files: [], locale: "ja" };
+		return {
+			env,
+			threadId,
+			user,
+			files: [],
+			locale: "ja",
+			timeZone: "Asia/Tokyo",
+		};
 	}
 
 	it("list はリポジトリの下書きを新しい順に返す", async () => {

@@ -8,6 +8,7 @@ import {
 } from "chat";
 import { splitMessage } from "../chat/platforms/split-message";
 import type { Locale } from "../i18n/locale";
+import { formatClock, localTime, type TimeZone } from "../i18n/time-zone";
 import type { SlackMembers } from "../people/slack";
 import { surveyCardWords } from "./card-messages";
 import type {
@@ -55,7 +56,6 @@ const ACTION_KINDS = new Map<string, SurveyActionPayload["kind"]>([
 	[SURVEY_ADD_ACTION, "add"],
 ]);
 
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 // Slack refuses a section's text longer than this, which a message's Markdown may be posted as.
 const MAX_POST_LENGTH = 3000;
 const ZERO_WIDTH_SPACE = "​";
@@ -76,14 +76,19 @@ export function inertText(text: string): string {
 		.replace(/@(?=\S)/g, `@${ZERO_WIDTH_SPACE}`);
 }
 
-/** Formats `at` (Unix epoch milliseconds) in JST as the cards show it, e.g. 「12/20（金）18:00」. */
-export function formatSurveyTime(at: number, locale: Locale): string {
-	const jst = new Date(at + JST_OFFSET_MS);
+/** Formats `at` (Unix epoch milliseconds) in `zone` as the cards show it, e.g. 「12/20（金）18:00」. */
+export function formatSurveyTime(
+	at: number,
+	locale: Locale,
+	zone: TimeZone,
+): string {
+	const local = localTime(at, zone);
 	return surveyCardWords(locale).time({
-		month: jst.getUTCMonth() + 1,
-		day: jst.getUTCDate(),
-		weekday: jst.getUTCDay(),
-		clock: jst.toISOString().slice(11, 16),
+		month: local.getUTCMonth() + 1,
+		day: local.getUTCDate(),
+		weekday: local.getUTCDay(),
+		clock: formatClock(at, zone),
+		zone,
 	});
 }
 
@@ -181,7 +186,7 @@ export function confirmationCard(input: SurveyConfirmationInput): CardElement {
 							...survey.options.map((option) => `• ${inertText(option)}`),
 						]),
 				`${card.channel}: <#${survey.channelId}>`,
-				`${card.deadline}: ${formatSurveyTime(survey.deadlineAt, survey.locale)}`,
+				`${card.deadline}: ${formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone)}`,
 				`${card.visibility}: ${words.visibility[survey.visibility]}`,
 			].join("\n"),
 		),
@@ -262,7 +267,9 @@ export function questionCard(input: SurveyQuestionInput): CardElement {
 			[
 				card.requester(nameOf(survey.requester.userId, input.names)),
 				card.answerType(words.answerTypes[survey.answerType]),
-				card.deadline(formatSurveyTime(survey.deadlineAt, survey.locale)),
+				card.deadline(
+					formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone),
+				),
 				card.visibility(words.visibility[survey.visibility]),
 				card.progress(answeredBy(input.answers, asked).size, asked.length),
 			].join("\n"),
@@ -311,7 +318,7 @@ export function additionCard(
 		CardText(
 			[
 				`${words.confirmation.channel}: <#${survey.channelId}>`,
-				`${words.confirmation.deadline}: ${formatSurveyTime(survey.deadlineAt, survey.locale)}`,
+				`${words.confirmation.deadline}: ${formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone)}`,
 			].join("\n"),
 		),
 		Divider(),
@@ -355,7 +362,7 @@ export function reminderMessage(input: {
 	return surveyCardWords(survey.locale).reminder(
 		userMentions(input.userIds),
 		inertText(survey.question),
-		formatSurveyTime(survey.deadlineAt, survey.locale),
+		formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone),
 	);
 }
 
@@ -373,7 +380,7 @@ export function additionMessage(input: {
 	return surveyCardWords(survey.locale).added(
 		userMentions(input.userIds),
 		inertText(survey.question),
-		formatSurveyTime(survey.deadlineAt, survey.locale),
+		formatSurveyTime(survey.deadlineAt, survey.locale, survey.timeZone),
 	);
 }
 

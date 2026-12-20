@@ -20,6 +20,7 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import { D1SettingsStore } from "../settings/store";
+import { D1UserSettingsStore } from "../settings/user-settings";
 import type { Env } from "../types";
 import { RAKUTEN_CREDIT } from "./travel";
 import { fakeRakuten } from "./travel.test-helper";
@@ -144,6 +145,7 @@ function setup(env: Partial<Env>) {
 		messages: api.client,
 		users: fakeUsers(),
 		settings,
+		userSettings: new D1UserSettingsStore(fakeD1().db),
 		channels: new ConfigChannelResolver({
 			channels: [{ platform: "slack", channelId: CHANNEL, repo: "acme/app" }],
 		}),

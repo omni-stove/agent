@@ -20,6 +20,7 @@ const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
 
 const context = (user: ChatUser = alice, locale: "ja" | "en" = "ja") =>
 	({
+		timeZone: "Asia/Tokyo",
 		threadId: "slack:C0DEV:1.0",
 		user,
 		locale,

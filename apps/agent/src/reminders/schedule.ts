@@ -1,11 +1,17 @@
 import type { Locale } from "../i18n/locale";
+import {
+	addDays,
+	DEFAULT_TIME_ZONE,
+	instantOf,
+	localTime,
+	type TimeZone,
+	timeOnDay,
+} from "../i18n/time-zone";
 import { remindersWords } from "./messages";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-// JST has no daylight saving time, so a fixed offset is exact and no time zone database is needed.
-const JST_OFFSET_MS = 9 * HOUR_MS;
 const OPEN_HOUR = 9;
 const CLOSE_HOUR = 18;
 
@@ -16,46 +22,50 @@ export const REMINDER_DELAYS_MS: readonly number[] = [DAY_MS, 3 * DAY_MS];
 export const MAX_REMINDERS = REMINDER_DELAYS_MS.length;
 
 /**
- * Moves a time into JST business hours: weekdays from 9:00 up to (not including) 18:00. Holidays are not
+ * Moves a time into the business hours of `zone`: weekdays from 9:00 up to (not including) 18:00. Holidays are not
  * considered.
  *
  * @param at Unix epoch milliseconds.
- * @returns `at` itself if it is within business hours; otherwise 9:00 JST of the same day when `at` is a
- *   weekday before 9:00, else 9:00 JST of the next weekday.
+ * @param zone Defaults to JST, the hours of what belongs to a whole thread, such as its question cards.
+ * @returns `at` itself if it is within business hours; otherwise 9:00 of the same day when `at` is a
+ *   weekday before 9:00, else 9:00 of the next weekday.
  * @feature request
  */
-export function withinBusinessHours(at: number): number {
-	const local = at + JST_OFFSET_MS;
-	const dayStart = local - mod(local, DAY_MS);
-	const hour = (local - dayStart) / HOUR_MS;
-	if (isWeekday(dayStart)) {
+export function withinBusinessHours(
+	at: number,
+	zone: TimeZone = DEFAULT_TIME_ZONE,
+): number {
+	const hour = localTime(at, zone).getUTCHours();
+	if (isWeekday(at, zone)) {
 		if (hour >= OPEN_HOUR && hour < CLOSE_HOUR) {
 			return at;
 		}
 		if (hour < OPEN_HOUR) {
-			return dayStart + OPEN_HOUR * HOUR_MS - JST_OFFSET_MS;
+			return timeOnDay(at, OPEN_HOUR * HOUR_MS, zone);
 		}
 	}
-	return nextWeekdayOpening(at);
+	return nextWeekdayOpening(at, zone);
 }
 
-/** A business day's hours, in Unix epoch milliseconds: 9:00 JST up to (not including) 18:00 JST. */
+/** A business day's hours, in Unix epoch milliseconds: 9:00 up to (not including) 18:00. */
 export interface BusinessDay {
 	opens: number;
 	closes: number;
 }
 
 /**
- * Returns the business day of the JST day that contains `at`, or of the first weekday after it when that day is
- * a Saturday or Sunday. Holidays are not considered. Walk business days with `businessDay(day.opens + DAY)`.
+ * Returns the business day of the day of `zone` that contains `at`, or of the first weekday after it when that day is
+ * a Saturday or Sunday. Holidays are not considered. Walk business days with `businessDay(day.opens + DAY, zone)`.
  *
  * @param at Unix epoch milliseconds; the time of day does not matter.
+ * @param zone Defaults to JST.
  */
-export function businessDay(at: number): BusinessDay {
-	const local = at + JST_OFFSET_MS;
-	const midnight = local - mod(local, DAY_MS) - JST_OFFSET_MS;
-	const opens = withinBusinessHours(midnight);
-	return { opens, closes: opens + (CLOSE_HOUR - OPEN_HOUR) * HOUR_MS };
+export function businessDay(
+	at: number,
+	zone: TimeZone = DEFAULT_TIME_ZONE,
+): BusinessDay {
+	const opens = withinBusinessHours(timeOnDay(at, 0, zone), zone);
+	return { opens, closes: timeOnDay(opens, CLOSE_HOUR * HOUR_MS, zone) };
 }
 
 /**
@@ -90,11 +100,11 @@ const DATE_TIME =
 /**
  * Reads a time a user gave, as the conversation model wrote it down.
  *
- * @param text `YYYY-MM-DD`, taken as the opening of that day (9:00 JST), or `YYYY-MM-DDTHH:MM[:SS]` with an
- *   optional `Z` or `±HH:MM` offset, taken as JST without one.
+ * @param text `YYYY-MM-DD`, taken as the opening of that day (9:00 in `zone`), or `YYYY-MM-DDTHH:MM[:SS]` with an
+ *   optional `Z` or `±HH:MM` offset, taken in `zone` without one.
  * @returns Unix epoch milliseconds, or `null` if `text` is in neither form or names a date that does not exist.
  */
-export function parseJstTime(text: string): number | null {
+export function parseTime(text: string, zone: TimeZone): number | null {
 	const trimmed = text.trim();
 	const date = DATE_ONLY.exec(trimmed);
 	const time = date === null ? DATE_TIME.exec(trimmed) : null;
@@ -116,41 +126,42 @@ export function parseJstTime(text: string): number | null {
 	if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
 		return null;
 	}
-	const zone = time?.[7];
-	if (zone === undefined) {
-		return local - JST_OFFSET_MS;
+	const offset = time?.[7];
+	if (offset === undefined) {
+		return instantOf(local, zone);
 	}
-	if (zone === "Z") {
+	if (offset === "Z") {
 		return local;
 	}
-	const sign = zone.startsWith("-") ? -1 : 1;
-	const hours = Number(zone.slice(1, 3));
-	const minutes = Number(zone.slice(4, 6));
+	const sign = offset.startsWith("-") ? -1 : 1;
+	const hours = Number(offset.slice(1, 3));
+	const minutes = Number(offset.slice(4, 6));
 	return local - sign * (hours * HOUR_MS + minutes * MINUTE_MS);
 }
 
 /**
- * Writes `at` (Unix epoch milliseconds) as JST in `locale`, e.g. 「2026年12月8日(火) 9:00」 or
+ * Writes `at` (Unix epoch milliseconds) in `zone` and `locale`, e.g. 「2026年12月8日(火) 9:00」 or
  * "Tue, Dec 8, 2026, 9:00 JST".
  *
  * @param locale The thread's language.
  */
-export function jstLabel(at: number, locale: Locale): string {
-	const local = new Date(at + JST_OFFSET_MS);
+export function timeLabel(at: number, locale: Locale, zone: TimeZone): string {
+	const local = localTime(at, zone);
 	const minutes = String(local.getUTCMinutes()).padStart(2, "0");
 	return remindersWords(locale).time(
-		jstDateLabel(at, locale),
+		dateLabel(at, locale, zone),
 		local.getUTCHours(),
 		minutes,
+		zone,
 	);
 }
 
 /**
- * Writes the JST day of `at` (Unix epoch milliseconds) for the thread in its `locale`, e.g. 「2026年12月8日(火)」
+ * Writes the day of `zone` at `at` (Unix epoch milliseconds) for the thread in its `locale`, e.g. 「2026年12月8日(火)」
  * or "Tue, Dec 8, 2026".
  */
-export function jstDateLabel(at: number, locale: Locale): string {
-	const local = new Date(at + JST_OFFSET_MS);
+export function dateLabel(at: number, locale: Locale, zone: TimeZone): string {
+	const local = localTime(at, zone);
 	return remindersWords(locale).date({
 		year: local.getUTCFullYear(),
 		month: local.getUTCMonth() + 1,
@@ -159,22 +170,19 @@ export function jstDateLabel(at: number, locale: Locale): string {
 	});
 }
 
-/** Returns 9:00 JST of the first weekday after the JST day that contains `at`. */
-function nextWeekdayOpening(at: number): number {
-	const local = at + JST_OFFSET_MS;
-	let dayStart = local - mod(local, DAY_MS) + DAY_MS;
-	while (!isWeekday(dayStart)) {
-		dayStart += DAY_MS;
+/** Returns 9:00 of the first weekday after the day of `zone` that contains `at`. */
+function nextWeekdayOpening(
+	at: number,
+	zone: TimeZone = DEFAULT_TIME_ZONE,
+): number {
+	let day = addDays(at, 1, zone);
+	while (!isWeekday(day, zone)) {
+		day = addDays(day, 1, zone);
 	}
-	return dayStart + OPEN_HOUR * HOUR_MS - JST_OFFSET_MS;
+	return timeOnDay(day, OPEN_HOUR * HOUR_MS, zone);
 }
 
-/** `localDayStart` is midnight of a JST day, shifted so that its UTC fields read as JST. */
-function isWeekday(localDayStart: number): boolean {
-	const day = new Date(localDayStart).getUTCDay();
+function isWeekday(at: number, zone: TimeZone): boolean {
+	const day = localTime(at, zone).getUTCDay();
 	return day !== 0 && day !== 6;
-}
-
-function mod(value: number, divisor: number): number {
-	return ((value % divisor) + divisor) % divisor;
 }

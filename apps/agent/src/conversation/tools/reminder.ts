@@ -124,13 +124,13 @@ export function reminderTool(
 				at: {
 					type: "string",
 					description:
-						"For set, a one-time reminder: ISO 8601 date and time in JST, e.g. 2026-12-11T17:00.",
+						"For set, a one-time reminder: ISO 8601 date and time in the user's time zone, e.g. 2026-12-11T17:00.",
 				},
 				cron: {
 					type: "string",
 					description: withAgenda
-						? `For set, a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in JST, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON} unless the user names a time or days.`
-						: "For set, a recurring reminder: five-field cron (minute hour day month weekday) in JST, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
+						? `For set, a recurring reminder or an agenda: five-field cron (minute hour day month weekday) in the user's time zone, e.g. \`0 17 * * 5\` for every Friday at 17:00. At least an hour apart. For an agenda, omit for ${DEFAULT_AGENDA_CRON} unless the user names a time or days.`
+						: "For set, a recurring reminder: five-field cron (minute hour day month weekday) in the user's time zone, e.g. `0 17 * * 5` for every Friday at 17:00. At least an hour apart.",
 				},
 				skip_holidays: {
 					type: "boolean",

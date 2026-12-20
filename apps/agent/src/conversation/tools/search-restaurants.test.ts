@@ -23,7 +23,12 @@ function setup(answer?: Parameters<typeof fakeHotPepper>[0]) {
 		hotpepper,
 		tool,
 		context: (user: ChatUser = alice, locale: Locale = "ja") =>
-			({ threadId: "slack:C0DEV:1.0", user, locale }) as unknown as ToolContext,
+			({
+				threadId: "slack:C0DEV:1.0",
+				user,
+				locale,
+				timeZone: "Asia/Tokyo",
+			}) as unknown as ToolContext,
 	};
 }
 

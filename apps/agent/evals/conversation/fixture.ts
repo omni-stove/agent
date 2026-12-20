@@ -1003,6 +1003,7 @@ async function setUpSurvey(
 		}
 	}
 	const created = await store.create({
+		timeZone: "Asia/Tokyo",
 		requester,
 		threadId,
 		channelId,
@@ -1937,6 +1938,7 @@ function setUpReminders(
 	reminders.forEach((reminder, index) => {
 		const at = Date.parse(reminder.next_at);
 		const notice = store.create({
+			timeZone: "Asia/Tokyo",
 			createdBy: author,
 			text: reminder.text,
 			destination: "thread",

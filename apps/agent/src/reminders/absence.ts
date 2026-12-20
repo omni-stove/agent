@@ -1,7 +1,8 @@
 import type { BusyInterval } from "../google/calendar";
 import type { Locale } from "../i18n/locale";
+import { DEFAULT_TIME_ZONE, type TimeZone } from "../i18n/time-zone";
 import { remindersWords } from "./messages";
-import { type BusinessDay, businessDay, jstDateLabel } from "./schedule";
+import { type BusinessDay, businessDay, dateLabel } from "./schedule";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,13 +30,18 @@ export interface AbsenceJudgement {
  *
  * @param dueAt When the reminder is due, in Unix epoch milliseconds.
  * @param now Unix epoch milliseconds.
+ * @param zone The zone of the business days; defaults to JST.
  */
 export function absenceWindow(
 	dueAt: number,
 	now: number,
+	zone: TimeZone = DEFAULT_TIME_ZONE,
 ): { from: number; to: number } {
 	return {
-		from: Math.min(businessDay(now).opens, businessDay(dueAt).opens),
+		from: Math.min(
+			businessDay(now, zone).opens,
+			businessDay(dueAt, zone).opens,
+		),
 		to: dueAt + ABSENCE_HORIZON_MS,
 	};
 }
@@ -69,18 +75,20 @@ export function judgeAbsence(
 ): AbsenceJudgement {
 	const absent = (day: BusinessDay) =>
 		awayOn(day, input.busy, input.dueAt + ABSENCE_HORIZON_MS);
-	const postponeTo = firstDayBack(input.dueAt, absent);
+	const postponeTo = firstDayBack(input.dueAt, absent, DEFAULT_TIME_ZONE);
 
 	let away = 0;
 	let lastAway: BusinessDay | null = null;
 	for (let today = businessDay(input.now); absent(today); ) {
 		away += 1;
 		lastAway = today;
-		today = nextBusinessDay(today);
+		today = nextBusinessDay(today, DEFAULT_TIME_ZONE);
 	}
 	const handover =
 		lastAway !== null && away >= HANDOVER_AFTER_DAYS
-			? remindersWords(locale).awayUntil(jstDateLabel(lastAway.opens, locale))
+			? remindersWords(locale).awayUntil(
+					dateLabel(lastAway.opens, locale, DEFAULT_TIME_ZONE),
+				)
 			: null;
 
 	return { postponeTo, handover };
@@ -93,21 +101,24 @@ export function judgeAbsence(
  *
  * @param input `busy` holds each person's busy intervals over at least {@link absenceWindow}, one array per person
  *   whose calendar could be read; people without a calendar are left out. `dueAt` and `now` in Unix epoch
- *   milliseconds.
- * @returns 9:00 JST (Unix epoch milliseconds) of the first business day after the absence the due time falls in, or
+ *   milliseconds; `zone` the zone whose business days are judged.
+ * @returns 9:00 in `zone` (Unix epoch milliseconds) of the first business day after the absence the due time falls in, or
  *   `null` when someone is present on the due time's day or `busy` is empty.
  */
 export function judgeSharedAbsence(input: {
 	busy: readonly (readonly BusyInterval[])[];
 	dueAt: number;
 	now: number;
+	zone: TimeZone;
 }): number | null {
 	if (input.busy.length === 0) {
 		return null;
 	}
 	const horizon = input.dueAt + ABSENCE_HORIZON_MS;
-	return firstDayBack(input.dueAt, (day) =>
-		input.busy.every((busy) => awayOn(day, busy, horizon)),
+	return firstDayBack(
+		input.dueAt,
+		(day) => input.busy.every((busy) => awayOn(day, busy, horizon)),
+		input.zone,
 	);
 }
 
@@ -132,17 +143,18 @@ function awayOn(
 function firstDayBack(
 	dueAt: number,
 	absent: (day: BusinessDay) => boolean,
+	zone: TimeZone,
 ): number | null {
-	let day = businessDay(dueAt);
+	let day = businessDay(dueAt, zone);
 	if (!absent(day)) {
 		return null;
 	}
 	do {
-		day = nextBusinessDay(day);
+		day = nextBusinessDay(day, zone);
 	} while (absent(day));
 	return day.opens;
 }
 
-function nextBusinessDay(day: BusinessDay): BusinessDay {
-	return businessDay(day.opens + DAY_MS);
+function nextBusinessDay(day: BusinessDay, zone: TimeZone): BusinessDay {
+	return businessDay(day.opens + DAY_MS, zone);
 }

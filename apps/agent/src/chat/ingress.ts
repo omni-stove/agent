@@ -116,6 +116,14 @@ import { handleReleaseDemoAction } from "../release-demos/actions";
 import { parseReleaseDemoAction } from "../release-demos/card";
 import type { ReleaseDemoDeskDeps } from "../release-demos/desk";
 import type { ThreadNotices } from "../runs/reconcile";
+import { configWords } from "../settings/config-messages";
+import {
+	applyConfig,
+	type ConfigDeps,
+	configModal,
+	configView,
+	parseConfigMetadata,
+} from "../settings/modal";
 import {
 	handleSurveyAction,
 	type SurveyActionDeps,
@@ -474,7 +482,8 @@ export interface SurveyIngressDeps extends SurveyActionDeps {
  *   the thread of a Chat SDK thread ID outside of a chat event, to answer a reaction or a slash command in (without
  *   it, reactions are ignored and commands fail); `imageTemplates` returns the image templates a channel works with, or
  *   `null` where images are turned off (without it, they are everywhere); `reactionClaims` keeps a post from being answered twice for its reactions (without it, a claim lasts
- *   while this ingress does).
+ *   while this ingress does); `config` is what the settings modal of `/config` reads and changes (without it, the
+ *   command is answered as any other).
  */
 export class ChatIngress {
 	readonly #threads: (threadId: string) => Promise<ThreadHandle>;
@@ -501,6 +510,7 @@ export class ChatIngress {
 		| null;
 	readonly #reactionClaims: ReactionClaims;
 	readonly #surveys: (() => SurveyIngressDeps) | null;
+	readonly #config: ConfigDeps | null;
 
 	constructor(deps: {
 		threads: (threadId: string) => Promise<ThreadHandle>;
@@ -523,6 +533,7 @@ export class ChatIngress {
 		openThread?: (threadId: string) => ChatThread | Promise<ChatThread>;
 		reactionClaims?: ReactionClaims;
 		surveys?: () => SurveyIngressDeps;
+		config?: ConfigDeps;
 	}) {
 		this.#threads = deps.threads;
 		this.#poster = deps.poster;
@@ -542,6 +553,7 @@ export class ChatIngress {
 		this.#openThread = deps.openThread ?? null;
 		this.#reactionClaims = deps.reactionClaims ?? memoryReactionClaims();
 		this.#surveys = deps.surveys ?? null;
+		this.#config = deps.config ?? null;
 	}
 
 	/**
@@ -734,7 +746,8 @@ export class ChatIngress {
 	 * `DONE_REACTION` or `FAILED_REACTION`, as a mention does.
 	 *
 	 * `/imagen-template` with nothing after it instead opens the modal that saves an image template ({@link submitImageTemplate}),
-	 * where a command can open one and images are not turned off.
+	 * where a command can open one and images are not turned off. `/config` with nothing after it likewise opens the
+	 * settings modal ({@link submitConfig}).
 	 *
 	 * Only its user is told that it was used where the agent cannot talk, or that its post failed. A command by someone
 	 * `membership` refuses, and one the agent does not have, are ended with nothing shown.
@@ -816,6 +829,37 @@ export class ChatIngress {
 			}
 			return;
 		}
+		if (
+			name === "config" &&
+			event.text.trim() === "" &&
+			support.receipt !== undefined &&
+			event.openModal !== undefined &&
+			this.#config !== null
+		) {
+			try {
+				const view = await configView(
+					this.#config,
+					{ platform: platform.name, userId },
+					place.channel,
+				);
+				await event.openModal(
+					configModal(
+						view,
+						{
+							channelId: event.channel.id,
+							locale,
+							receipt: support.receipt(event.raw),
+						},
+						Date.now(),
+					),
+				);
+			} catch (error) {
+				const { code, details } = modalError(error);
+				console.error("opening the settings modal failed", { code, details });
+				await tell(configWords(locale).formFailed(code));
+			}
+			return;
+		}
 		const request = commandRequest(name, event.text, locale);
 		let posted: { thread: ChatThread; messageId: string };
 		try {
@@ -830,6 +874,51 @@ export class ChatIngress {
 		}
 		await tell(null);
 		await this.#answerCommand(event, request, place, posted);
+	}
+
+	/**
+	 * Handles the submit of the settings modal (`onModalSubmit` of `CONFIG_MODAL`): sets what was changed
+	 * (`applyConfig`) and tells the user of the command alone.
+	 *
+	 * @returns The error to show in the modal when a setting is refused; nothing closes it.
+	 */
+	async submitConfig(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+	}): Promise<
+		{ action: "errors"; errors: Record<string, string> } | undefined
+	> {
+		const shown = parseConfigMetadata(event.privateMetadata);
+		const id = shown?.channelId ?? "";
+		const support = platformOfThread(id)?.commands;
+		const channel = support?.place(id)?.channel;
+		if (shown === null || channel === undefined || this.#config === null) {
+			console.info(
+				"a settings modal of no known channel was submitted; ignored",
+			);
+			return undefined;
+		}
+		const user = { platform: channel.platform, userId: event.user.userId };
+		if (!(await this.#mayUse(user.userId, { channel, url: "" }, id))) {
+			return undefined;
+		}
+		const applied = await applyConfig(this.#config, {
+			user,
+			channel,
+			values: event.values,
+			shown,
+			now: Date.now(),
+		});
+		if (!applied.ok) {
+			return { action: "errors", errors: { [applied.field]: applied.reason } };
+		}
+		await this.#inBackground(
+			support?.answer(shown.receipt, applied.reply, this.#env) ??
+				Promise.resolve(),
+			`telling of the settings changed in ${id}`,
+		);
+		return undefined;
 	}
 
 	/**

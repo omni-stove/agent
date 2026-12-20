@@ -30,6 +30,7 @@ import {
 	threadDatabase,
 } from "../questions/thread.test-helper";
 import { D1SettingsStore } from "../settings/store";
+import { D1UserSettingsStore } from "../settings/user-settings";
 import type { ChatUser, Env } from "../types";
 import type { BookingMailConfirmation } from "./mailbox";
 import { bookingWords } from "./messages";
@@ -259,6 +260,7 @@ function setup(options: { scopes?: string } = {}) {
 		messages: api.client,
 		users: fakeUsers(),
 		settings: new D1SettingsStore(fakeD1().db),
+		userSettings: new D1UserSettingsStore(fakeD1().db),
 		channels: new ConfigChannelResolver({
 			channels: [{ platform: "slack", channelId: CHANNEL, repo: "acme/app" }],
 		}),

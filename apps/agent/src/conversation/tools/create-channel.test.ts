@@ -7,7 +7,12 @@ import { createChannelTool } from "./create-channel";
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 
 function contextIn(locale: "ja" | "en"): ToolContext {
-	return { user: alice, files: [], locale } as unknown as ToolContext;
+	return {
+		user: alice,
+		files: [],
+		locale,
+		timeZone: "Asia/Tokyo",
+	} as unknown as ToolContext;
 }
 
 function toolAnswering(creation: ChannelCreation) {

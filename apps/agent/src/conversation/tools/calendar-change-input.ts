@@ -8,7 +8,14 @@ import { calendarChangeWords } from "../../calendar-changes/messages";
 import type { CalendarChangeTime } from "../../calendar-changes/store";
 import { PRIMARY_CALENDAR_ID } from "../../google/calendar-events";
 import type { Locale } from "../../i18n/locale";
-import { formatJstDate, jstDayStart, parseJstDate } from "../../meetings/slots";
+import {
+	addDays,
+	dayStart,
+	formatDay,
+	parseDay,
+	type TimeZone,
+	timeOnDay,
+} from "../../i18n/time-zone";
 import type { ChatUser } from "../../types";
 import { ToolError } from "../errors";
 
@@ -25,7 +32,7 @@ export const DEFAULT_EVENT_MINUTES = 60;
 
 /** How the `calendar` tool tells the model to write a time for its changes. */
 export const TIME_DESCRIPTION =
-	"JST: YYYY-MM-DDTHH:mm for a timed event, or YYYY-MM-DD for an all-day one.";
+	"In the user's time zone: YYYY-MM-DDTHH:mm for a timed event, or YYYY-MM-DD for an all-day one.";
 
 /**
  * What the `calendar` tool's `create`, `update`, `delete` and `respond` return to the model: the card in `posts`,
@@ -42,20 +49,25 @@ export interface CalendarChangeToolOutput {
 /** The desk the `calendar` tool's changes are proposed through: the thread's one `CalendarChangeDesk`. */
 export type CalendarChangeProposer = Pick<CalendarChangeDesk, "propose">;
 
-/** A time as the model writes it: an instant, or a JST day. */
+/** A time as the model writes it: an instant, or a day. */
 type ParsedTime =
 	| { kind: "instant"; at: number }
 	| { kind: "day"; date: string; dayStart: number };
 
-const INSTANT = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::00)?(?:\+09:00)?$/;
+const INSTANT =
+	/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::00)?(Z|[+-]\d{2}:\d{2})?$/;
 
 /**
- * Reads `value` as `YYYY-MM-DDTHH:mm` (seconds `:00` and the offset `+09:00` allowed, as `calendar`'s `list`
- * writes them) or `YYYY-MM-DD`, both in JST.
+ * Reads `value` as `YYYY-MM-DDTHH:mm` (seconds `:00` and an offset allowed, as `calendar`'s `list` writes them) or
+ * `YYYY-MM-DD`, both in `zone` unless an offset is given.
  *
  * @throws {ToolError} When it is neither.
  */
-function requireTime(value: unknown, locale: Locale): ParsedTime {
+function requireTime(
+	value: unknown,
+	locale: Locale,
+	zone: TimeZone,
+): ParsedTime {
 	const words = calendarChangeWords(locale);
 	const invalid = () => new ToolError(words.timeInvalid(JSON.stringify(value)));
 	if (typeof value !== "string") {
@@ -64,27 +76,30 @@ function requireTime(value: unknown, locale: Locale): ParsedTime {
 	const text = value.trim();
 	const match = INSTANT.exec(text);
 	if (match !== null) {
-		const [, date, hour, minute] = match;
-		const dayStart = parseJstDate(date);
+		const [, date, hour, minute, offset] = match;
+		const day = parseDay(date, zone);
 		const hours = Number(hour);
 		const minutes = Number(minute);
-		if (dayStart === null || hours > 23 || minutes > 59) {
+		if (day === null || hours > 23 || minutes > 59) {
 			throw invalid();
 		}
 		return {
 			kind: "instant",
-			at: dayStart + hours * 60 * MINUTE_MS + minutes * MINUTE_MS,
+			at:
+				offset === undefined
+					? timeOnDay(day, (hours * 60 + minutes) * MINUTE_MS, zone)
+					: Date.parse(`${date}T${hour}:${minute}:00${offset}`),
 		};
 	}
-	const dayStart = parseJstDate(text);
+	const dayStart = parseDay(text, zone);
 	if (dayStart === null) {
 		throw invalid();
 	}
-	return { kind: "day", date: formatJstDate(dayStart), dayStart };
+	return { kind: "day", date: formatDay(dayStart, zone), dayStart };
 }
 
 /**
- * Reads the time of an event from `start` and `end` (JST). A timed event without `end` lasts
+ * Reads the time of an event from `start` and `end` (in `zone`). A timed event without `end` lasts
  * {@link DEFAULT_EVENT_MINUTES}; an all-day one without `end` is the day of `start`. An all-day `end` is the last
  * day, inclusive, as `calendar`'s `list` shows it.
  *
@@ -96,10 +111,11 @@ export function requireEventTime(
 	start: unknown,
 	end: unknown,
 	locale: Locale,
+	zone: TimeZone,
 ): CalendarChangeTime {
 	const words = calendarChangeWords(locale);
-	const from = requireTime(start, locale);
-	const to = isBlank(end) ? null : requireTime(end, locale);
+	const from = requireTime(start, locale, zone);
+	const to = isBlank(end) ? null : requireTime(end, locale, zone);
 	if (to !== null && to.kind !== from.kind) {
 		throw new ToolError(words.timeMixed);
 	}
@@ -114,29 +130,36 @@ export function requireEventTime(
 		time = { start: from.at, end: endAt };
 	} else {
 		const lastDay = to?.kind === "day" ? to.dayStart : from.dayStart;
-		span = { from: from.dayStart, to: lastDay + DAY_MS };
+		span = { from: from.dayStart, to: addDays(lastDay, 1, zone) };
 		time = {
 			startDate: from.date,
-			endDate: formatJstDate(lastDay + DAY_MS),
+			endDate: formatDay(addDays(lastDay, 1, zone), zone),
 		};
 	}
 	if (span.to <= span.from) {
 		throw new ToolError(words.timeReversed(String(start), String(end)));
 	}
-	if (span.to - span.from > MAX_EVENT_DAYS * DAY_MS) {
+	if (
+		span.to - span.from > MAX_EVENT_DAYS * DAY_MS &&
+		span.to > addDays(span.from, MAX_EVENT_DAYS, zone)
+	) {
 		throw new ToolError(words.timeTooLong(MAX_EVENT_DAYS));
 	}
 	return time;
 }
 
 /**
- * Whether `time` starts before `now`: a timed event before the instant, an all-day one on a JST day before
+ * Whether `time` starts before `now`: a timed event before the instant, an all-day one on a day of `zone` before
  * today.
  */
-export function startsInPast(time: CalendarChangeTime, now: number): boolean {
+export function startsInPast(
+	time: CalendarChangeTime,
+	now: number,
+	zone: TimeZone,
+): boolean {
 	if ("startDate" in time) {
-		const day = parseJstDate(time.startDate);
-		return day !== null && day < jstDayStart(now);
+		const day = parseDay(time.startDate, zone);
+		return day !== null && day < dayStart(now, zone);
 	}
 	return time.start < now;
 }
@@ -216,8 +239,9 @@ export async function proposeChange(
 	requester: ChatUser,
 	change: NewCalendarChange,
 	locale: Locale,
+	zone: TimeZone,
 ): Promise<CalendarChangeToolOutput> {
-	const proposal = await desk.propose(requester, change);
+	const proposal = await desk.propose(requester, change, zone);
 	if (proposal.kind === "refused") {
 		throw refusalError(proposal, change, locale);
 	}

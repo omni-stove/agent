@@ -83,7 +83,7 @@ export const surveyWords = dictionary({
 			`選択肢「${option}」が重なっています。重ならないようにしてください`,
 		optionsForFreeText: "自由記述の質問には選択肢を付けられません",
 		deadlineInvalid: (value: string) =>
-			`締め切りは YYYY-MM-DD か YYYY-MM-DDTHH:MM（JST）で指定してください: ${value}`,
+			`締め切りは YYYY-MM-DD か YYYY-MM-DDTHH:MM で指定してください: ${value}`,
 		deadlinePast:
 			"締め切りが過ぎた日時になっています。これから先の日時にしてください",
 		deadlineTooFar: (days: number) =>
@@ -151,7 +151,7 @@ export const surveyWords = dictionary({
 			`The option "${option}" is given twice. Make the options differ.`,
 		optionsForFreeText: "A free-text question takes no options.",
 		deadlineInvalid: (value: string) =>
-			`Give the deadline as YYYY-MM-DD or YYYY-MM-DDTHH:MM (JST): ${value}`,
+			`Give the deadline as YYYY-MM-DD or YYYY-MM-DDTHH:MM: ${value}`,
 		deadlinePast: "The deadline has already passed. Give a time from now on.",
 		deadlineTooFar: (days: number) =>
 			`Set the deadline within ${days} days from now.`,

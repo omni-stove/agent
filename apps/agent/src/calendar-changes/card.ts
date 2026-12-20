@@ -8,7 +8,14 @@ import {
 } from "chat";
 import { PRIMARY_CALENDAR_ID } from "../google/calendar-events";
 import type { Locale } from "../i18n/locale";
-import { parseJstDate } from "../meetings/slots";
+import {
+	formatClock,
+	formatDay,
+	localTime,
+	parseDay,
+	type TimeZone,
+	zoneSuffix,
+} from "../i18n/time-zone";
 import { mention } from "../questions/card";
 import { type CalendarChangeWords, calendarChangeWords } from "./messages";
 import type {
@@ -24,7 +31,6 @@ type CardPart =
 	| ReturnType<typeof Divider>;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
 /**
  * Every action ID on a calendar change card starts with this, so the action handler can tell its buttons apart
@@ -80,36 +86,39 @@ export function calendarChangeCard(
 }
 
 /**
- * Formats `time` as the card shows it (JST), e.g. 「12/10（木）10:00〜11:00」 or 「12/10（木） 終日」.
+ * Formats `time` as the card shows it in `zone`, e.g. 「12/10（木）10:00〜11:00」 or 「12/10（木） 終日」.
  */
 export function formatEventTime(
 	time: CalendarChangeTime,
 	locale: Locale,
+	zone: TimeZone,
 ): string {
 	const words = calendarChangeWords(locale);
 	if ("startDate" in time) {
-		const first = parseJstDate(time.startDate);
-		const after = parseJstDate(time.endDate);
+		const first = parseDay(time.startDate, "UTC");
+		const after = parseDay(time.endDate, "UTC");
 		if (first === null || after === null) {
 			return words.allDay(words.timeRange(time.startDate, time.endDate));
 		}
 		const last = after - DAY_MS;
 		return words.allDay(
 			last <= first
-				? dayOf(first, words)
-				: words.timeRange(dayOf(first, words), dayOf(last, words)),
+				? dayOf(first, words, "UTC")
+				: words.timeRange(
+						dayOf(first, words, "UTC"),
+						dayOf(last, words, "UTC"),
+					),
 		);
 	}
-	const sameDay =
-		Math.floor((time.start + JST_OFFSET_MS) / DAY_MS) ===
-		Math.floor((time.end - 1 + JST_OFFSET_MS) / DAY_MS);
+	const sameDay = formatDay(time.start, zone) === formatDay(time.end - 1, zone);
 	const end = sameDay
-		? clockOf(time.end)
-		: words.at(dayOf(time.end, words), clockOf(time.end));
-	return words.at(
-		dayOf(time.start, words),
-		words.timeRange(clockOf(time.start), end),
+		? formatClock(time.end, zone)
+		: words.at(dayOf(time.end, words, zone), formatClock(time.end, zone));
+	const shown = words.at(
+		dayOf(time.start, words, zone),
+		words.timeRange(formatClock(time.start, zone), end),
 	);
+	return `${shown}${zoneSuffix(zone, locale)}`;
 }
 
 /**
@@ -159,6 +168,7 @@ function cardTitle(change: CalendarChange, words: CalendarChangeWords): string {
 
 function eventLines(change: CalendarChange, locale: Locale): string[] {
 	const words = calendarChangeWords(locale);
+	const zone = change.timeZone;
 	const calendar = words.calendarLine(
 		change.calendarId === PRIMARY_CALENDAR_ID
 			? words.primaryCalendar
@@ -169,7 +179,7 @@ function eventLines(change: CalendarChange, locale: Locale): string[] {
 			const { event } = change;
 			const lines = [
 				words.titleLine(titleOf(event.title, words)),
-				words.whenLine(formatEventTime(event.time, locale)),
+				words.whenLine(formatEventTime(event.time, locale, zone)),
 			];
 			if (event.location !== undefined && event.location !== "") {
 				lines.push(words.locationLine(event.location));
@@ -184,10 +194,10 @@ function eventLines(change: CalendarChange, locale: Locale): string[] {
 			const after = applied(change.before, change.changes);
 			const lines = [
 				words.before,
-				...snapshotLines(change.before, locale),
+				...snapshotLines(change.before, locale, zone),
 				"",
 				words.after,
-				...snapshotLines(after, locale),
+				...snapshotLines(after, locale, zone),
 			];
 			if (change.changes.description !== undefined) {
 				lines.push(
@@ -202,11 +212,15 @@ function eventLines(change: CalendarChange, locale: Locale): string[] {
 			return lines;
 		}
 		case "delete":
-			return [words.target, ...snapshotLines(change.before, locale), calendar];
+			return [
+				words.target,
+				...snapshotLines(change.before, locale, zone),
+				calendar,
+			];
 		case "respond":
 			return [
 				words.target,
-				...snapshotLines(change.before, locale),
+				...snapshotLines(change.before, locale, zone),
 				calendar,
 				words.responseLine(words.responses[change.response]),
 			];
@@ -280,11 +294,12 @@ function notifyLine(
 function snapshotLines(
 	event: Pick<CalendarEventSnapshot, "title" | "time" | "location">,
 	locale: Locale,
+	zone: TimeZone,
 ): string[] {
 	const words = calendarChangeWords(locale);
 	return [
 		words.titleLine(titleOf(event.title, words)),
-		words.whenLine(formatEventTime(event.time, locale)),
+		words.whenLine(formatEventTime(event.time, locale, zone)),
 		words.locationLine(
 			event.location === undefined || event.location === ""
 				? words.none
@@ -310,17 +325,13 @@ function titleOf(title: string, words: CalendarChangeWords): string {
 	return title.trim() === "" ? words.untitled : title;
 }
 
-function dayOf(at: number, words: CalendarChangeWords): string {
-	const date = new Date(at + JST_OFFSET_MS);
+function dayOf(at: number, words: CalendarChangeWords, zone: TimeZone): string {
+	const date = localTime(at, zone);
 	return words.day({
 		month: date.getUTCMonth() + 1,
 		day: date.getUTCDate(),
 		weekday: date.getUTCDay(),
 	});
-}
-
-function clockOf(at: number): string {
-	return new Date(at + JST_OFFSET_MS).toISOString().slice(11, 16);
 }
 
 function button(

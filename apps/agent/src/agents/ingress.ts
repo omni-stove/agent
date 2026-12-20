@@ -71,7 +71,9 @@ import type { AnswerOutcome } from "../questions/desk";
 import { relayStoreFor } from "../relays/store";
 import { releaseDemoStoreFor } from "../release-demos/store";
 import { RECONCILE_INTERVAL_SECONDS, reconcile } from "../runs/reconcile";
+import { CONFIG_MODAL, type ConfigDeps } from "../settings/modal";
 import { disabledGroupsFor, settingsStoreFor } from "../settings/store";
+import { userSettingsFor } from "../settings/user-settings";
 import { type AgentStatus, agentStatus } from "../status";
 import { SURVEY_ANSWER_MODAL } from "../surveys/modal";
 import type { SurveyPatrolReport } from "../surveys/patrol";
@@ -189,6 +191,7 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),
 	);
+	chat.onModalSubmit(CONFIG_MODAL, (event) => ingress.submitConfig(event));
 	chat.onModalSubmit(SURVEY_ANSWER_MODAL, (event) =>
 		ingress.submitSurveyAnswer(event),
 	);
@@ -626,6 +629,17 @@ export class IngressAgent extends Agent<Env> {
 		}
 	}
 
+	#configDeps(): ConfigDeps {
+		const root = rootAdminCheckFor(this.env);
+		return {
+			users: userRegistryFor(this.env),
+			admins: anyAdmin(root, adminRosterFor(this.env)),
+			root,
+			settings: settingsStoreFor(this.env),
+			userSettings: userSettingsFor(this.env),
+		};
+	}
+
 	#chatBot(): Bot {
 		this.#bot ??= createBot(this.env, this.#chatIngress());
 		return this.#bot;
@@ -690,6 +704,7 @@ export class IngressAgent extends Agent<Env> {
 				github: gitHubClientFor(this.env, () => locale),
 				users: userRegistryFor(this.env),
 			}),
+			config: this.#configDeps(),
 			relays: relayStoreFor(this.env),
 			surveys: () => {
 				const service = surveyServiceFor(

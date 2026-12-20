@@ -597,7 +597,14 @@ describe("ask_repo", () => {
 		});
 
 	function context(user: ChatUser = alice): ToolContext {
-		return { env, threadId: THREAD, user, files: [], locale: "ja" };
+		return {
+			env,
+			threadId: THREAD,
+			user,
+			files: [],
+			locale: "ja",
+			timeZone: "Asia/Tokyo",
+		};
 	}
 
 	function dispatches() {

@@ -1055,6 +1055,7 @@ describe("ChatIngress", () => {
 	describe("日程調整のカード", () => {
 		const start = Date.UTC(2026, 11, 10, 1, 0);
 		const proposal: MeetingProposal = {
+			timeZone: "Asia/Tokyo",
 			id: 7,
 			requestedBy: { platform: "slack", userId: "U1" },
 			title: "定例",
@@ -1162,6 +1163,7 @@ describe("ChatIngress", () => {
 	describe("予定の変更のカード", () => {
 		const change: CalendarChange = {
 			id: 3,
+			timeZone: "Asia/Tokyo",
 			operation: "create",
 			event: {
 				title: "歯医者",

@@ -194,6 +194,7 @@ function setup(
 
 function context(user: ChatUser = alice, locale: Locale = "ja"): ToolContext {
 	return {
+		timeZone: "Asia/Tokyo",
 		env: {} as Env,
 		threadId: "slack:C1:1.0",
 		user,
@@ -205,6 +206,7 @@ function context(user: ChatUser = alice, locale: Locale = "ja"): ToolContext {
 describe("freeSlots", () => {
 	it("平日 10:00〜19:00 に収まる枠だけを 30 分刻みで出す", () => {
 		const slots = freeSlots({
+			zone: "Asia/Tokyo",
 			range: { from: jst("2026-12-10T00:00"), to: jst("2026-12-11T00:00") },
 			durationMs: 60 * 60 * 1000,
 			busy: [],
@@ -219,6 +221,7 @@ describe("freeSlots", () => {
 
 	it("週末と祝日と年末年始を除く", () => {
 		const slots = freeSlots({
+			zone: "Asia/Tokyo",
 			range: { from: jst("2027-01-08T00:00"), to: jst("2027-01-13T00:00") },
 			durationMs: 9 * 60 * 60 * 1000,
 			busy: [],
@@ -232,6 +235,7 @@ describe("freeSlots", () => {
 		]);
 
 		const yearEnd = freeSlots({
+			zone: "Asia/Tokyo",
 			range: { from: jst("2026-12-28T00:00"), to: jst("2027-01-06T00:00") },
 			durationMs: 9 * 60 * 60 * 1000,
 			busy: [],
@@ -247,6 +251,7 @@ describe("freeSlots", () => {
 
 	it("今より前と、埋まっている時間に重なる枠を除き、接するだけなら残す", () => {
 		const slots = freeSlots({
+			zone: "Asia/Tokyo",
 			range: { from: jst("2026-12-09T00:00"), to: jst("2026-12-10T00:00") },
 			durationMs: 30 * 60 * 1000,
 			busy: [{ start: jst("2026-12-09T12:30"), end: jst("2026-12-09T18:30") }],
@@ -258,13 +263,33 @@ describe("freeSlots", () => {
 		]);
 	});
 
+	it("候補は、渡したタイムゾーンの 10:00〜19:00 から出す", () => {
+		const at = (text: string) => Date.parse(text);
+		const slots = freeSlots({
+			range: {
+				from: at("2026-12-10T00:00-05:00"),
+				to: at("2026-12-11T00:00-05:00"),
+			},
+			durationMs: 9 * 60 * 60 * 1000,
+			busy: [],
+			now: NOW,
+			zone: "America/New_York",
+		});
+		expect(slots).toEqual([
+			{
+				start: at("2026-12-10T10:00-05:00"),
+				end: at("2026-12-10T19:00-05:00"),
+			},
+		]);
+	});
+
 	it("既定の期間は翌営業日から 5 営業日", () => {
-		expect(defaultMeetingRange(NOW)).toEqual({
+		expect(defaultMeetingRange(NOW, "Asia/Tokyo")).toEqual({
 			from: jst("2026-12-10T00:00"),
 			to: jst("2026-12-17T00:00"),
 		});
 		// 金曜の夜からなら週末を飛ばす。
-		expect(defaultMeetingRange(jst("2026-12-11T22:00"))).toEqual({
+		expect(defaultMeetingRange(jst("2026-12-11T22:00"), "Asia/Tokyo")).toEqual({
 			from: jst("2026-12-14T00:00"),
 			to: jst("2026-12-19T00:00"),
 		});
@@ -562,6 +587,7 @@ describe("handleMeetingAction", () => {
 		minutesDoc = false,
 	) {
 		return harness.store.create({
+			timeZone: "Asia/Tokyo",
 			requestedBy: alice,
 			title: "定例",
 			durationMinutes: 30,
@@ -903,6 +929,7 @@ describe("meetingCard", () => {
 	it("英語でも組める", () => {
 		const store = new MeetingStore(threadDatabase(), () => NOW);
 		const proposal = store.create({
+			timeZone: "Asia/Tokyo",
 			requestedBy: alice,
 			title: "Weekly",
 			durationMinutes: 30,
