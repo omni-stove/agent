@@ -136,7 +136,10 @@ export interface SurveyStore {
 	 */
 	awaitingAdditions(id: number): Promise<string[]>;
 	/** Stops waiting on adding `userIds` to the question `id`, as the card adding them could not be posted. */
-	stopAwaiting(input: { id: number; userIds: readonly string[] }): Promise<void>;
+	stopAwaiting(input: {
+		id: number;
+		userIds: readonly string[];
+	}): Promise<void>;
 	/**
 	 * Returns whom the question card of `id` mentioned when it was sent, or `null` when that is not recorded: before it
 	 * was sent, or for a question sent before it was kept.
