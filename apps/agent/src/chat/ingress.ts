@@ -130,7 +130,13 @@ import {
 	submitSurveyAnswer,
 } from "../surveys/actions";
 import { parseSurveyAction } from "../surveys/card";
-import { parseAnswerModalMetadata } from "../surveys/modal";
+import { surveyCardWords } from "../surveys/card-messages";
+import {
+	parseAnswerModalMetadata,
+	SURVEY_CHOICE_FIELD,
+	SURVEY_CHOICES_FIELD,
+	SURVEY_TEXT_FIELD,
+} from "../surveys/modal";
 import type { SurveyChat } from "../surveys/poster";
 import type { SurveyDesk } from "../surveys/types";
 import { defuseMentions } from "../turn-api/mentions";
@@ -1229,9 +1235,10 @@ export class ChatIngress {
 
 	/**
 	 * Handles the submit of a question's answer modal (`onModalSubmit` of `SURVEY_ANSWER_MODAL`): records the answer
-	 * (`submitSurveyAnswer`) unless `membership` refuses its user in the question's channel.
+	 * (`submitSurveyAnswer`) unless `membership` refuses its user in the question's channel, or could not be asked.
 	 *
-	 * @returns The errors to show in the modal when the answer was not recorded; nothing closes it.
+	 * @returns The errors to show in the modal when the answer was not recorded, which keep what was entered; nothing
+	 *   closes it.
 	 */
 	async submitSurveyAnswer(event: {
 		privateMetadata?: string;
@@ -1261,9 +1268,20 @@ export class ChatIngress {
 				!(await this.#mayUse(event.user.userId, location, survey.channelId))
 			) {
 				console.info(
-					`an answer to the survey ${survey.id} by ${event.user.userId} is from a user who may not use the agent; ignored`,
+					`an answer to the survey ${survey.id} by ${event.user.userId} is from a user who may not use the agent; not recorded`,
 				);
-				return undefined;
+				// Closing the modal would read as recorded, and `#mayUse` is false also when Slack could not be asked.
+				const field = {
+					single: SURVEY_CHOICE_FIELD,
+					multiple: SURVEY_CHOICES_FIELD,
+					free_text: SURVEY_TEXT_FIELD,
+				}[survey.answerType];
+				return {
+					action: "errors",
+					errors: {
+						[field]: surveyCardWords(survey.locale).refusals.notRecorded,
+					},
+				};
 			}
 		}
 		return submitSurveyAnswer(event, deps);

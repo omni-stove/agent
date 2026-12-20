@@ -154,6 +154,7 @@ export const surveyCardWords = dictionary({
 			notOpen: "この質問はもう回答を受け付けていない",
 			notTarget: "この質問の宛先に入っていないので、回答できない",
 			invalid: "この回答は質問に合わない。モーダルを開き直して",
+			notRecorded: "回答を記録できなかった。もう一度試して",
 		},
 	},
 	en: {
@@ -278,6 +279,7 @@ export const surveyCardWords = dictionary({
 			notOpen: "This question no longer takes answers",
 			notTarget: "You are not asked this question, so you cannot answer it",
 			invalid: "This answer does not fit the question. Open the form again",
+			notRecorded: "Your answer could not be recorded. Try again",
 		},
 	},
 });

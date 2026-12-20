@@ -11,6 +11,8 @@ import type { MeetingProposal } from "../meetings/store";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { RelayReplyDeps } from "../relays/relays";
 import type { RelayRecord } from "../relays/store";
+import { answerModal, SURVEY_TEXT_FIELD } from "../surveys/modal";
+import type { Survey } from "../surveys/types";
 import type {
 	Env,
 	IssueThreadLink,
@@ -28,6 +30,7 @@ import {
 	MENTION_REACTION,
 	type MembershipCheck,
 	parseThreadId,
+	type SurveyIngressDeps,
 	stripLeadingMention,
 	type ThreadHandle,
 } from "./ingress";
@@ -908,6 +911,95 @@ describe("ChatIngress", () => {
 			const { ingress, pressed } = pressIngress(membership);
 			await ingress.action(press("U1").event);
 			expect(pressed).toEqual(["U1"]);
+		});
+
+		/** An ingress whose one question asks for free text, recording who an answer was recorded for. */
+		const surveyIngress = (membership: MembershipCheck) => {
+			const recorded: string[] = [];
+			const survey: Survey = {
+				id: 7,
+				requester: { platform: "slack", userId: "U1" },
+				threadId,
+				confirmationMessageId: "1700000000.000200",
+				channelId: "C0DEV",
+				questionPost: {
+					messageId: "1700000000.000300",
+					threadId: "slack:C0DEV:1700000000.000300",
+				},
+				question: "来週の出社日は？",
+				answerType: "free_text",
+				options: [],
+				visibility: "named",
+				deadlineAt: Date.UTC(2026, 11, 25, 9, 0),
+				remindAt: null,
+				remindedAt: null,
+				locale: "ja",
+				timeZone: "Asia/Tokyo",
+				status: "open",
+				lease: null,
+				createdAt: 0,
+				updatedAt: 0,
+				sentAt: 1,
+				endedAt: null,
+			};
+			const ingress = new ChatIngress({
+				threads: async () => idleThread,
+				poster: () => {
+					throw new Error("no poster in this test");
+				},
+				membership,
+				surveys: () =>
+					({
+						desk: {
+							answer: async ({ by }: { by: { userId: string } }) => {
+								recorded.push(by.userId);
+								return {
+									kind: "recorded",
+									answer: {
+										surveyId: 7,
+										userId: by.userId,
+										choices: null,
+										text: "火曜",
+										answeredAt: 0,
+									},
+								};
+							},
+						},
+						store: { find: async () => survey },
+					}) as unknown as SurveyIngressDeps,
+			});
+			const submit = (userId: string) =>
+				ingress.submitSurveyAnswer({
+					privateMetadata: answerModal({ survey, previous: null })
+						.privateMetadata,
+					values: { [SURVEY_TEXT_FIELD]: "火曜" },
+					user: { userId },
+				});
+			return { submit, recorded };
+		};
+
+		it("通らない人の回答は記録せず、入力を残したまま回答の欄に記録できなかったと出す", async () => {
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const { submit, recorded } = surveyIngress(refusing("U9").membership);
+			expect(await submit("U9")).toEqual({
+				action: "errors",
+				errors: {
+					[SURVEY_TEXT_FIELD]: expect.stringContaining("記録できなかった"),
+				},
+			});
+			expect(recorded).toEqual([]);
+			expect(await submit("U1")).toBeUndefined();
+			expect(recorded).toEqual(["U1"]);
+		});
+
+		it("回答した人を確かめるのに失敗したときも、フォームを閉じずに記録できなかったと出す", async () => {
+			vi.spyOn(console, "error").mockImplementation(() => undefined);
+			vi.spyOn(console, "info").mockImplementation(() => undefined);
+			const { submit, recorded } = surveyIngress(async () => {
+				throw new Error("ratelimited");
+			});
+			expect(await submit("U1")).toMatchObject({ action: "errors" });
+			expect(recorded).toEqual([]);
 		});
 	});
 
