@@ -10,8 +10,8 @@ const ZERO_WIDTH_SPACE = "​";
  * can tell which group was meant by its ID (`survey` looks a group up by it).
  *
  * The SDK writes a post's `<!subteam^S0123|@design>` its own way, or drops it; the mention as Slack sent it is read
- * from the post's own event (`raw.text`). Each group mention not already in `text` replaces the first `@design` there,
- * or is added at the end when `text` has none.
+ * from the post's own event (`raw.text`). Each group mention not already in `text` replaces the first `@design` written there on its
+ * own (not `@design-team` or `a@design.example`), or is added at the end when `text` has none.
  *
  * @param raw The post's Slack event, as the SDK keeps it; anything without a string `text` leaves `text` as it is.
  * @example
@@ -40,14 +40,26 @@ export function withSlackGroupMentions(text: string, raw: unknown): string {
 	return added.length === 0 ? restored : `${restored} ${added.join(" ")}`;
 }
 
-/** Where `handle` is written in `text` other than inside a mention put back already, or -1. */
+const HANDLE_CHAR = /^[A-Za-z0-9._-]$/;
+
+/**
+ * Where `handle` is written in `text` on its own, or -1: not inside a mention put back already, nor as the start of a
+ * longer handle (`@design-team`) or inside an address (`a@design.example`). A `.` right after it that nothing of a
+ * handle follows ends a sentence, so `@design.` and `@design...` are one.
+ */
 function plainAt(text: string, handle: string): number {
 	for (
 		let at = text.indexOf(handle);
 		at !== -1;
 		at = text.indexOf(handle, at + 1)
 	) {
-		if (text[at - 1] !== "|") {
+		const before = text[at - 1] ?? "";
+		const end = at + handle.length;
+		const after = text[end] ?? "";
+		const continues =
+			HANDLE_CHAR.test(after) &&
+			(after !== "." || /^[A-Za-z0-9_-]$/.test(text[end + 1] ?? ""));
+		if (before !== "|" && !HANDLE_CHAR.test(before) && !continues) {
 			return at;
 		}
 	}

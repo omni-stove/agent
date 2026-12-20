@@ -135,6 +135,26 @@ describe("applyConfig", () => {
 		});
 		expect((await deps.settings.access()).slackAllowGuests).toBe(false);
 	});
+
+	it("ツールの変更を断ったときは、一緒に送ったタイムゾーンも変えない", async () => {
+		const { deps, submit } = setup();
+		expect(
+			await submit(bob, { time_zone: "Asia/Seoul", tools: "off:images" }),
+		).toMatchObject({ ok: false, field: "tools" });
+		expect(await deps.userSettings.timeZone(bob)).toBe("Asia/Tokyo");
+	});
+
+	it("タイムゾーンの変更は、ツールの変更より先に返す", async () => {
+		const { submit } = setup();
+		const result = await submit(alice, {
+			time_zone: "Asia/Seoul",
+			tools: "off:images",
+		});
+		expect(result).toMatchObject({ ok: true });
+		const lines = (result.ok ? result.reply : "").split("\n\n");
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toContain("Asia/Seoul");
+	});
 });
 
 describe("user_settings", () => {

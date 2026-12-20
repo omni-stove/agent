@@ -234,8 +234,9 @@ export function parseConfigMetadata(
  * again here.
  *
  * @param input `values` are the modal's, and `shown` its metadata.
- * @returns The text to tell the user, or, when something is refused, the field and the reason to show on it; the
- *   settings before it in the modal are then set already.
+ * @returns The text to tell the user, the time zone's change first; or, when something is refused, the field and the
+ *   reason to show on it. The tools are then set already if it is the guests that are refused, and the time zone is
+ *   not set.
  * @feature user_settings
  */
 export async function applyConfig(
@@ -264,10 +265,6 @@ export async function applyConfig(
 		};
 	}
 	const lines: string[] = [];
-	if (zone !== shown.timeZone) {
-		await deps.userSettings.setTimeZone(user, zone);
-		lines.push(words.timeZoneSet(zone, formatClock(input.now, zone)));
-	}
 	const change = toolChange(values[TOOLS_FIELD]);
 	if (change !== null) {
 		const changed = await changeToolSettings(
@@ -299,6 +296,13 @@ export async function applyConfig(
 			return { ok: false, field: GUESTS_FIELD, reason: changed.reason };
 		}
 		lines.push(settingsWords(locale).accessSet(user.platform, changed.access));
+	}
+	// Set last, as a refusal above keeps the modal open with `shown.timeZone` as it was, and a zone set already would
+	// then make changing it back read as no change. Comparing with the stored zone instead would let a modal left
+	// open overwrite a zone changed elsewhere since.
+	if (zone !== shown.timeZone) {
+		await deps.userSettings.setTimeZone(user, zone);
+		lines.unshift(words.timeZoneSet(zone, formatClock(input.now, zone)));
 	}
 	return {
 		ok: true,

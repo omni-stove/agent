@@ -70,6 +70,34 @@ describe("withSlackGroupMentions", () => {
 		).toBe("<!subteam^S0DESIGN1|@design> と <!subteam^S0DESIGN2|@design>");
 	});
 
+	it("長いハンドルの先頭やアドレスの途中にある @handle は飛ばし、単独で書かれたものを置き換える", () => {
+		const mention = "<!subteam^S0DESIGN1|@design>";
+		expect(
+			withSlackGroupMentions("@design-team ではなく @design に聞いて", {
+				text: `@design-team ではなく ${mention} に聞いて`,
+			}),
+		).toBe(`@design-team ではなく ${mention} に聞いて`);
+		expect(
+			withSlackGroupMentions("a@design.example の件を @designに聞いて", {
+				text: `a@design.example の件を ${mention}に聞いて`,
+			}),
+		).toBe(`a@design.example の件を ${mention}に聞いて`);
+		expect(
+			withSlackGroupMentions("聞く相手は @design.", {
+				text: `聞く相手は ${mention}.`,
+			}),
+		).toBe(`聞く相手は ${mention}.`);
+	});
+
+	it("単独で書かれた @handle が無ければ、末尾に足す", () => {
+		const mention = "<!subteam^S0DESIGN1|@design>";
+		expect(
+			withSlackGroupMentions("@design_team と a@design に聞いて", {
+				text: `@design_team と a@design に聞いて ${mention}`,
+			}),
+		).toBe(`@design_team と a@design に聞いて ${mention}`);
+	});
+
 	it("raw に text が無ければ、そのまま返す", () => {
 		expect(withSlackGroupMentions("@design に聞いて", null)).toBe(
 			"@design に聞いて",
