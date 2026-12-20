@@ -450,9 +450,16 @@ export class StoreSurveyDesk implements SurveyDesk {
 		}
 		let revised = survey;
 		if (adding.length > 0) {
+			// A refused addition must not keep the survey waiting for people who will never be added.
+			const refuse = async (
+				reason: SurveyRefusal,
+			): Promise<SurveyOperationOutcome> => {
+				await this.#store.stopAwaiting({ id: survey.id, userIds: adding });
+				return { kind: "refused", reason, survey };
+			};
 			const refusal = countRefusal(active.length + adding.length);
 			if (refusal !== null) {
-				return { kind: "refused", reason: refusal, survey };
+				return refuse(refusal);
 			}
 			let channel: SurveyChannelMembers | null;
 			try {
@@ -462,13 +469,13 @@ export class StoreSurveyDesk implements SurveyDesk {
 					`could not read the channel of the survey ${survey.id}`,
 					error,
 				);
-				return { kind: "refused", reason: "unreadable", survey };
+				return refuse("unreadable");
 			}
 			if (channel === null) {
-				return { kind: "refused", reason: "channel_not_public", survey };
+				return refuse("channel_not_public");
 			}
 			if (outsideChannel(channel, adding).length > 0) {
-				return { kind: "refused", reason: "not_in_channel", survey };
+				return refuse("not_in_channel");
 			}
 			const changed = await this.#store.revise({
 				id: survey.id,

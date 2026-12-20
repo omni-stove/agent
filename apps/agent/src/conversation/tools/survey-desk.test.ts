@@ -114,7 +114,10 @@ beforeEach(() => {
 						: [],
 			whole: true,
 		}),
-		channelMembers: async () => [alice.userId, ...design.members],
+		channelMembers: async () => ({
+			members: [alice.userId, ...design.members],
+			complete: true,
+		}),
 	};
 	desk = new StoreSurveyDesk({
 		store,
