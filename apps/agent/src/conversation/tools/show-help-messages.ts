@@ -196,7 +196,7 @@ export const helpWords = dictionary<HelpWords>({
 			change_request:
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
 			request:
-				'Tell how this thread\'s request is going and list its materials, cancel it or hand it over to someone else, or pause, postpone or resume the reminders about its pending questions and decisions; only the person who made it can cancel it, and only before it is filed ("Where are we now?", "Drop this request","Hand this request over to @bob", "Pause the reminders until Friday")',
+				'Tell how this thread\'s request is going and list its materials, cancel it or hand it over to someone else, or pause, postpone or resume the reminders about its pending questions and decisions; only the person who made it can cancel it, and only before it is filed ("Where are we now?", "Drop this request", "Hand this request over to @bob", "Pause the reminders until Friday")',
 			ask_repo:
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
