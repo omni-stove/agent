@@ -1919,27 +1919,33 @@ export class ChatIngress {
 	): Promise<void> {
 		await this.#redrawImageCard(threadId, request, locale);
 		const drawn = await thread.drawImageRequest(request.id);
-		await this.#publish(threadId, thread, drawn.posts);
+		const posted = await this.#publish(threadId, thread, drawn.posts);
 		if (drawn.request !== null) {
-			await this.#redrawImageCard(threadId, drawn.request, locale);
+			await this.#redrawImageCard(threadId, drawn.request, locale, posted);
 		}
 	}
 
 	/**
 	 * Redraws the card of `request` as it now stands, or deletes it once the image is posted, as the image below says all
-	 * the card would. A card that cannot be deleted is redrawn instead.
+	 * the card would. A card that cannot be deleted is redrawn instead, as is one whose image `posted` says did not get
+	 * posted.
 	 */
 	async #redrawImageCard(
 		threadId: string,
 		request: ImageRequestRecord,
 		locale: Locale,
+		posted = true,
 	): Promise<void> {
 		if (request.cardMessageId === null) {
 			return;
 		}
 		try {
 			const poster = await this.#posterOf(threadId);
-			if (request.status === "drawn" && poster.deleteMessage !== undefined) {
+			if (
+				posted &&
+				request.status === "drawn" &&
+				poster.deleteMessage !== undefined
+			) {
 				try {
 					await poster.deleteMessage(threadId, request.cardMessageId);
 					return;
@@ -2134,26 +2140,30 @@ export class ChatIngress {
 		return handleRefixAction(event, press, locale);
 	}
 
+	/** Posts `posts` to `threadId`, and returns whether every one of them was posted. */
 	async #publish(
 		threadId: string,
 		thread: ThreadHandle,
 		posts: readonly ThreadPost[],
-	): Promise<void> {
+	): Promise<boolean> {
 		if (posts.length === 0) {
-			return;
+			return true;
 		}
 		const poster = retryingPoster(await this.#posterOf(threadId));
 		const locale = await thread.locale();
+		let posted = true;
 		for (const post of posts) {
 			try {
 				await this.#publishPost(threadId, thread, poster, post, locale);
 			} catch (error) {
+				posted = false;
 				console.error(
 					`could not post a ${post.kind} post in ${threadId}`,
 					error,
 				);
 			}
 		}
+		return posted;
 	}
 
 	/** Posts `post` to `threadId` with `poster`, and has `thread` remember the card it posted, if any. */

@@ -88,7 +88,10 @@ const AUTO_ASPECT = "auto";
 const NO_TEMPLATE = "none";
 const TEMPLATE_VALUE_PREFIX = "template:";
 // How many options a select takes, with the one for no template among them.
-const MAX_TEMPLATE_OPTIONS = { slack: 100, discord: 25 };
+/** Slack refuses a section whose text is longer than this. */
+const SLACK_SECTION_TEXT_LIMIT = 3000;
+
+const MAX_TEMPLATE_OPTIONS ={ slack: 100, discord: 25 };
 // Slack rejects a longer description of an option.
 const OPTION_DESCRIPTION_MAX_LENGTH = 75;
 
@@ -463,7 +466,11 @@ export function templateListModal(
 		closeLabel: words.close,
 		privateMetadata: JSON.stringify(origin),
 		children: [
-			CardText(listed),
+			CardText(
+				listed.length > SLACK_SECTION_TEXT_LIMIT
+					? `${listed.slice(0, SLACK_SECTION_TEXT_LIMIT - 1)}…`
+					: listed,
+			),
 			Select({
 				id: TEMPLATE_PICK_FIELD,
 				label: words.pick,
