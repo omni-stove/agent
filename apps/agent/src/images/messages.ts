@@ -60,16 +60,30 @@ interface ImageWords {
 		editTitle: string;
 		editSubmit: string;
 	};
-	/** The modal that lists the templates and picks one to edit, or a new one to save. */
+	/** The modal that lists the templates and picks one to edit or delete, or a new one to save. */
 	templateList: {
 		title: string;
 		pick: string;
 		/** The option that saves a new template rather than editing one. */
 		create: string;
+		/** The select of what to do with the template picked, and its options. */
+		operation: string;
+		edit: string;
+		delete: string;
+		/** Why deleting was refused: no template was picked. */
+		pickToDelete: string;
 		submit: string;
 		close: string;
 		/** Why a template whose description the form has no room for cannot be edited in it. */
 		tooLong: (name: string) => string;
+	};
+	/** The modal that asks before a template is deleted. */
+	deleteTemplate: {
+		title: string;
+		/** What is deleted, `summary` being what the template fixes, and what deleting it does to the channels' defaults. */
+		confirm: (name: string, summary: string) => string;
+		submit: string;
+		close: string;
 	};
 	/** The modal that shows the prompt before it is drawn. */
 	/** The part of the details modal that writes the prompt from what is entered and the template picked. */
@@ -204,12 +218,23 @@ export const imageWords = dictionary<ImageWords>({
 		},
 		templateList: {
 			title: "画像テンプレート",
-			pick: "編集するテンプレート",
+			pick: "テンプレート",
 			create: "新しく登録する",
+			operation: "操作",
+			edit: "編集する",
+			delete: "削除する",
+			pickToDelete: "削除するテンプレートを選んでください",
 			submit: "次へ",
 			close: "閉じる",
 			tooLong: (name) =>
 				`「${name}」は説明が長く、この画面では編集できません。「${name}の説明を〇〇に変えて」と頼んでください`,
+		},
+		deleteTemplate: {
+			title: "画像テンプレートの削除",
+			confirm: (name, summary) =>
+				`画像のテンプレート「${name}」を削除します（${summary}）。どのチャンネルでも使えなくなり、デフォルトにしているチャンネルはデフォルトなしになります`,
+			submit: "削除する",
+			close: "やめる",
 		},
 		suggest: {
 			button: "プロンプトを作る",
@@ -328,12 +353,23 @@ export const imageWords = dictionary<ImageWords>({
 		},
 		templateList: {
 			title: "Image templates",
-			pick: "Template to edit",
+			pick: "Template",
 			create: "Save a new one",
+			operation: "Action",
+			edit: "Edit",
+			delete: "Delete",
+			pickToDelete: "Pick the template to delete",
 			submit: "Next",
 			close: "Close",
 			tooLong: (name) =>
 				`The description of "${name}" is too long to edit here. Ask to "change the description of ${name} to …" instead`,
+		},
+		deleteTemplate: {
+			title: "Delete image template",
+			confirm: (name, summary) =>
+				`The image template "${name}" will be deleted (${summary}). No channel can use it any more, and channels that have it as their default are left without one`,
+			submit: "Delete",
+			close: "Cancel",
 		},
 		suggest: {
 			button: "Write the prompt",

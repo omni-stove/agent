@@ -32,6 +32,7 @@ import { gitHubClientFor } from "../github/client";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
 import {
 	IMAGE_DETAILS_MODAL,
+	IMAGE_TEMPLATE_DELETE_MODAL,
 	IMAGE_TEMPLATE_LIST_MODAL,
 	IMAGE_TEMPLATE_MODAL,
 } from "../images/card";
@@ -187,6 +188,9 @@ function createBot(env: Env, ingress: ChatIngress) {
 	);
 	chat.onModalSubmit(IMAGE_TEMPLATE_LIST_MODAL, (event) =>
 		ingress.submitImageTemplateList(event),
+	);
+	chat.onModalSubmit(IMAGE_TEMPLATE_DELETE_MODAL, (event) =>
+		ingress.submitImageTemplateDelete(event),
 	);
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),

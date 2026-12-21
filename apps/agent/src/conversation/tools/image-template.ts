@@ -135,7 +135,7 @@ export function imageTemplateTool(deps: {
 				case "list":
 					return listTemplates(templates, context.locale);
 				case "delete":
-					return remove(templates, input, context.locale);
+					return deleteTemplate(templates, input.name, context.locale);
 				case "set_default":
 					return setDefault(templates, input, context);
 				case "clear_default":
@@ -281,15 +281,21 @@ export async function listTemplates(
 	};
 }
 
-async function remove(
-	templates: ImageTemplateStore,
-	input: ImageTemplateInput,
+/**
+ * Deletes the template `name` of `templates`, for the tool's `delete` and for the modal that deletes one, and replies
+ * with what it was, so that it can be saved again.
+ *
+ * @throws {ToolError} When the name is missing or too long, or no template has it, with the names there are.
+ */
+export async function deleteTemplate(
+	templates: Pick<ImageTemplateStore, "delete" | "list">,
+	name: unknown,
 	locale: Locale,
-): Promise<ImageTemplateOutput> {
-	const name = requireName(input.name, locale);
-	const template = await templates.delete(name);
+): Promise<ImageTemplateOutput & { templates: [ImageTemplate] }> {
+	const key = requireName(name, locale);
+	const template = await templates.delete(key);
 	if (template === null) {
-		throw await notFound(templates, name, locale);
+		throw await notFound(templates, key, locale);
 	}
 	return {
 		reply: imageTemplateWords(locale).deleted(
@@ -377,6 +383,14 @@ function readContents(
 	return use === null && description === null && aspect === null
 		? null
 		: { use, description, aspect };
+}
+
+/** Writes what `template` fixes as one line, for the modal that asks before it is deleted; its description is cut short. */
+export function templateSummary(
+	template: ImageTemplate,
+	locale: Locale,
+): string {
+	return summaryOf(template, locale, true);
 }
 
 /** Writes what `template` fixes as one line; `clipped` cuts its description short, where the user need not see all of it. */

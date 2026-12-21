@@ -50,13 +50,18 @@ export const IMAGE_TEMPLATE_MODAL = "image_template";
  */
 export const TEMPLATE_FIELD = "template";
 
-/** The callback ID of {@link templateListModal}, which lists the image templates and picks one to edit. */
+/** The callback ID of {@link templateListModal}, which lists the image templates and picks one to edit or delete. */
 export const IMAGE_TEMPLATE_LIST_MODAL = "image_template_list";
 
 /** The ID of the select of {@link templateListModal}; read its value with {@link parseTemplatePick}. */
 export const TEMPLATE_PICK_FIELD = "template_pick";
 
+/** The callback ID of {@link templateDeleteModal}, which asks before an image template is deleted. */
+export const IMAGE_TEMPLATE_DELETE_MODAL = "image_template_delete";
+
 const NEW_TEMPLATE = "new";
+const TEMPLATE_OPERATION_FIELD = "template_operation";
+const DELETE_OPERATION = "delete";
 
 /** The ID of the input of the name in {@link templateModal}. */
 export const TEMPLATE_NAME_FIELD = "template_name";
@@ -434,19 +439,24 @@ export type TemplateModalOrigin =
 	| { threadId: string; requestId: number; viewId: string }
 	| CommandTemplateOrigin;
 
-/** Where a slash command opened {@link templateListModal} or {@link templateModal}; see {@link TemplateModalOrigin}. */
+/**
+ * Where a slash command opened {@link templateListModal}, {@link templateModal} or {@link templateDeleteModal}; see
+ * {@link TemplateModalOrigin}. `deleting` is the name of the template {@link templateDeleteModal} deletes.
+ */
 export interface CommandTemplateOrigin {
 	channelId: string;
 	locale: Locale;
 	receipt: object;
 	editing?: string;
+	deleting?: string;
 }
 
 /**
  * Builds the modal that `/imagen-template` with nothing after it opens on Slack when the workspace has templates: the
- * list of them, `listed` as `listTemplates` writes it, and a select of the one to edit or of saving a new one. Submitted,
- * it gives way to {@link templateModal} for what was picked; read the pick with {@link parseTemplatePick}, and its
- * private metadata with {@link parseTemplateModalMetadata}.
+ * list of them, `listed` as `listTemplates` writes it, a select of the one to edit or delete or of saving a new one,
+ * and a select of editing or deleting it. Submitted, it gives way to {@link templateModal} or
+ * {@link templateDeleteModal} for what was picked; read the pick with {@link parseTemplatePick} and
+ * {@link parseTemplateDeleting}, and its private metadata with {@link parseTemplateModalMetadata}.
  *
  * @param locale The language the modal's own words are in.
  * @feature image_template
@@ -487,15 +497,57 @@ export function templateListModal(
 						),
 				],
 			}),
+			Select({
+				id: TEMPLATE_OPERATION_FIELD,
+				label: words.operation,
+				initialOption: "edit",
+				options: [
+					SelectOption({ label: words.edit, value: "edit" }),
+					SelectOption({ label: words.delete, value: DELETE_OPERATION }),
+				],
+			}),
 		],
 	});
 }
 
-/** Reads the pick of a submitted {@link templateListModal}: the name of the template to edit, or `null` for a new one. */
+/** Reads the pick of a submitted {@link templateListModal}: the name of the template picked, or `null` for a new one. */
 export function parseTemplatePick(
 	values: Readonly<Record<string, string>>,
 ): string | null {
 	return parseTemplateField(values[TEMPLATE_PICK_FIELD]);
+}
+
+/** Tells whether a submitted {@link templateListModal} asks to delete the template picked rather than edit it. */
+export function parseTemplateDeleting(
+	values: Readonly<Record<string, string>>,
+): boolean {
+	return values[TEMPLATE_OPERATION_FIELD] === DELETE_OPERATION;
+}
+
+/**
+ * Builds the modal that asks before the image template `template` is deleted, which {@link templateListModal} gives way
+ * to when deleting is picked there; submitted, the template is deleted. Read its private metadata, whose `deleting` is
+ * the template's name, with {@link parseTemplateModalMetadata}.
+ *
+ * @param summary What the template fixes, as `templateSummary` writes it.
+ * @param locale The language the modal's own words are in.
+ * @feature image_template
+ */
+export function templateDeleteModal(
+	template: ImageTemplate,
+	summary: string,
+	origin: CommandTemplateOrigin,
+	locale: Locale,
+): ModalElement {
+	const words = imageWords(locale).deleteTemplate;
+	return Modal({
+		callbackId: IMAGE_TEMPLATE_DELETE_MODAL,
+		title: words.title,
+		submitLabel: words.submit,
+		closeLabel: words.close,
+		privateMetadata: JSON.stringify({ ...origin, deleting: template.name }),
+		children: [CardText(words.confirm(template.name, summary))],
+	});
 }
 
 /** Tells whether {@link templateModal} can show the whole description of `template` to edit. */
@@ -602,7 +654,7 @@ export function parseTemplateModalMetadata(
 	if (parsed === null) {
 		return null;
 	}
-	const { channelId, receipt, viewId, editing } = parsed;
+	const { channelId, receipt, viewId, editing, deleting } = parsed;
 	if (typeof channelId === "string") {
 		return typeof receipt === "object" && receipt !== null
 			? {
@@ -610,6 +662,7 @@ export function parseTemplateModalMetadata(
 					locale: parseLocale(parsed.locale) ?? DEFAULT_LOCALE,
 					receipt,
 					...(typeof editing === "string" ? { editing } : {}),
+					...(typeof deleting === "string" ? { deleting } : {}),
 				}
 			: null;
 	}
