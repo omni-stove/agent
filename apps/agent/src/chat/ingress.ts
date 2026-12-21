@@ -19,9 +19,11 @@ import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
 import {
+	deleteTemplate,
 	listTemplates,
 	replaceTemplate,
 	saveTemplate,
+	templateSummary,
 } from "../conversation/tools/image-template";
 import { handleDecisionAction } from "../decisions/actions";
 import {
@@ -44,6 +46,7 @@ import {
 	parsePromptFields,
 	parseReferenceFields,
 	parseRole,
+	parseTemplateDeleting,
 	parseTemplateField,
 	parseTemplateForm,
 	parseTemplateModalMetadata,
@@ -52,6 +55,7 @@ import {
 	TEMPLATE_DESCRIPTION_FIELD,
 	TEMPLATE_NAME_FIELD,
 	TEMPLATE_PICK_FIELD,
+	templateDeleteModal,
 	templateFieldId,
 	templateListModal,
 	templateModal,
@@ -1608,10 +1612,11 @@ export class ChatIngress {
 
 	/**
 	 * Handles the submit of the list of image templates (`onModalSubmit` of `IMAGE_TEMPLATE_LIST_MODAL`): shows in its
-	 * place the modal that edits the template picked, or that saves a new one ({@link submitImageTemplate}).
+	 * place the modal that edits the template picked, that asks before deleting it ({@link submitImageTemplateDelete}),
+	 * or that saves a new one ({@link submitImageTemplate}).
 	 *
-	 * @returns The modal to show next, or the error to show in the list when the template picked is gone or has a
-	 *   description the modal has no room for.
+	 * @returns The modal to show next, or the error to show in the list when the template picked is gone, deleting is
+	 *   asked with none picked, or the template to edit has a description the modal has no room for.
 	 */
 	async submitImageTemplateList(event: {
 		privateMetadata?: string;
@@ -1632,14 +1637,17 @@ export class ChatIngress {
 		}
 		const { locale } = origin;
 		const picked = parseTemplatePick(event.values);
-		if (picked === null) {
-			return { action: "update", modal: templateModal(origin, locale) };
-		}
+		const deleting = parseTemplateDeleting(event.values);
 		const words = imageTemplateWords(locale);
 		const refuse = (reason: string): ImageModalResponse => ({
 			action: "errors",
 			errors: { [TEMPLATE_PICK_FIELD]: reason },
 		});
+		if (picked === null) {
+			return deleting
+				? refuse(imageWords(locale).templateList.pickToDelete)
+				: { action: "update", modal: templateModal(origin, locale) };
+		}
 		const templates = await this.#imageTemplates(channel);
 		if (templates === null) {
 			return refuse(words.turnedOff);
@@ -1649,6 +1657,17 @@ export class ChatIngress {
 			const names = (await templates.list()).map((each) => each.name);
 			return refuse(words.notFound(picked, names));
 		}
+		if (deleting) {
+			return {
+				action: "update",
+				modal: templateDeleteModal(
+					template,
+					templateSummary(template, locale),
+					origin,
+					locale,
+				),
+			};
+		}
 		if (!fitsTemplateModal(template)) {
 			return refuse(imageWords(locale).templateList.tooLong(template.name));
 		}
@@ -1656,6 +1675,58 @@ export class ChatIngress {
 			action: "update",
 			modal: templateModal(origin, locale, template),
 		};
+	}
+
+	/**
+	 * Handles the submit of the modal that asks before an image template is deleted (`onModalSubmit` of
+	 * `IMAGE_TEMPLATE_DELETE_MODAL`): deletes it, also as the default of every channel, and tells the user of the
+	 * command that opened the modal what it was, or why it was not deleted.
+	 *
+	 * @returns Nothing, which closes the modal.
+	 */
+	async submitImageTemplateDelete(event: {
+		privateMetadata?: string;
+		user: { userId: string };
+	}): Promise<undefined> {
+		const origin = parseTemplateModalMetadata(event.privateMetadata);
+		const id = origin === null || "viewId" in origin ? "" : origin.channelId;
+		const support = platformOfThread(id)?.commands;
+		const channel = support?.place(id)?.channel;
+		if (
+			origin === null ||
+			"viewId" in origin ||
+			origin.deleting === undefined ||
+			support === undefined ||
+			channel === undefined
+		) {
+			console.info(
+				"an image template deletion of no known channel was submitted; ignored",
+			);
+			return undefined;
+		}
+		if (!(await this.#mayUse(event.user.userId, { channel, url: "" }, id))) {
+			return undefined;
+		}
+		const { locale, deleting, receipt } = origin;
+		const templates = await this.#imageTemplates(channel);
+		let reply: string;
+		if (templates === null) {
+			reply = imageTemplateWords(locale).turnedOff;
+		} else {
+			try {
+				({ reply } = await deleteTemplate(templates, deleting, locale));
+			} catch (error) {
+				if (!(error instanceof ToolError)) {
+					throw error;
+				}
+				reply = error.message;
+			}
+		}
+		await this.#inBackground(
+			support.answer(receipt, reply, this.#env),
+			`telling of a deleted image template in ${id}`,
+		);
+		return undefined;
 	}
 
 	/**

@@ -331,6 +331,62 @@ describe("ChatIngress.command", () => {
 		]);
 	});
 
+	it("/imagen-template の一覧で削除を選ぶと確認を挟んで消し、デフォルトからも外して本人にだけ知らせる", async () => {
+		const t = setup();
+		const alice = { platform: "slack" as const, userId: "U0ALICE" };
+		await t.templates.create(
+			{ name: "バナー", description: "フラット", use: "general", aspect: null },
+			alice,
+		);
+		await t.templates.setDefault("バナー", alice);
+		const opened: ModalElement[] = [];
+		await t.ingress.command({
+			...onSlack("/imagen-template", ""),
+			openModal: async (modal) => opened.push(modal),
+		});
+		const pick = (value: string) =>
+			t.ingress.submitImageTemplateList({
+				privateMetadata: opened[0]?.privateMetadata,
+				values: { template_pick: value, template_operation: "delete" },
+				user: { userId: "U0ALICE" },
+			});
+		expect(await pick("new")).toEqual({
+			action: "errors",
+			errors: { template_pick: "削除するテンプレートを選んでください" },
+		});
+		const confirm = await pick("template:バナー");
+		expect(confirm).toMatchObject({
+			action: "update",
+			modal: { callbackId: "image_template_delete" },
+		});
+		expect(JSON.stringify(confirm)).toContain("フラット");
+		expect(await t.templates.list()).toHaveLength(1);
+
+		const modal = confirm?.action === "update" ? confirm.modal : undefined;
+		const submit = () =>
+			t.ingress.submitImageTemplateDelete({
+				privateMetadata: modal?.privateMetadata,
+				user: { userId: "U0ALICE" },
+			});
+		expect(await submit()).toBeUndefined();
+		expect(await t.templates.list()).toEqual([]);
+		expect(await t.templates.findDefault()).toBeNull();
+		expect(t.answers).toMatchObject([
+			{
+				url: RESPONSE_URL,
+				body: {
+					response_type: "ephemeral",
+					text: expect.stringContaining("「バナー」を削除しました"),
+				},
+			},
+		]);
+
+		await submit();
+		expect(t.answers[1]).toMatchObject({
+			body: { text: expect.stringContaining("バナー") },
+		});
+	});
+
 	it("Slack の /config だけなら設定のモーダルを開き、変えたら本人にだけ知らせる", async () => {
 		const t = setup();
 		const opened: ModalElement[] = [];
