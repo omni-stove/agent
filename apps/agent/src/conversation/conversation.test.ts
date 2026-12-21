@@ -5087,6 +5087,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			"hand_over",
 			"pause_reminders",
 			"resume_reminders",
+			"read",
 		]);
 	});
 

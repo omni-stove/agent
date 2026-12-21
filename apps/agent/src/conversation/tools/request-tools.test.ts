@@ -329,7 +329,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は cancel・hand_over・pause_reminders・resume_reminders のどれかで指定してください: "reopen"',
+			'operation は cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);
