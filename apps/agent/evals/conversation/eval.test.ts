@@ -425,7 +425,7 @@ describe("parseCase", () => {
 		aspect: "progress",
 		note: "進捗",
 		input: { posts: ["今どうなってる？"] },
-		expect: { calls: [{ name: "read_tree" }] },
+		expect: { calls: [{ name: "request", input: { operation: "read" } }] },
 	};
 
 	it("正しいケースに id を付けて返す", () => {
@@ -683,14 +683,14 @@ describe("scoreTurn", () => {
 				calls: [
 					{ name: "answer_question", input: { option_id: "created" } },
 					{ name: "change_request" },
-					{ name: "read_tree" },
+					{ name: "list_pull_requests" },
 				],
 			},
 			{
 				text: "進めます",
 				toolCalls: [
 					call("answer_question", { option_id: "updated" }),
-					call("read_tree", {}, { output: null, error: "読めません" }),
+					call("list_pull_requests", {}, { output: null, error: "読めません" }),
 					call("request", {}),
 				],
 				reasons,
@@ -699,7 +699,7 @@ describe("scoreTurn", () => {
 		expect(failures).toEqual([
 			'answer_question の引数が違う: option_id は "created" のはずが "updated"',
 			"change_request が呼ばれていない",
-			"read_tree がエラーを返した: 読めません",
+			"list_pull_requests がエラーを返した: 読めません",
 			"期待していない request が呼ばれた: {}",
 		]);
 	});
@@ -726,10 +726,11 @@ describe("scoreTurn", () => {
 
 	it("tool の reply をそのまま貼る返信は行数を問わない", () => {
 		const text = "あ\nい\nう\nえ";
-		const tree = call("read_tree", {}, { output: { reply: text } });
+		const read = { operation: "read" };
+		const tree = call("request", read, { output: { reply: text } });
 		expect(
 			scoreTurn(
-				{ calls: [{ name: "read_tree" }] },
+				{ calls: [{ name: "request", input: read }] },
 				{ text, toolCalls: [tree], reasons },
 			).passed,
 		).toBe(true);
@@ -830,7 +831,7 @@ describe("scoreTurn", () => {
 describe("standInReasons", () => {
 	it("代わりの tool の名前を説明で見分け、呼ばれて返した理由だけを取り出す", () => {
 		const tools = [
-			unavailableTool("read_tree", "まだ起票していません"),
+			unavailableTool("request", "まだ依頼がありません"),
 			unavailableTool("propose_plan", "紐付いていません"),
 			{ name: "web_search", description: "Search the web." },
 		].map(({ name, description }) => ({
@@ -839,13 +840,13 @@ describe("standInReasons", () => {
 			input_schema: { type: "object" as const },
 		}));
 		const standIns = standInNames(tools);
-		expect(standIns).toEqual(["read_tree", "propose_plan"]);
+		expect(standIns).toEqual(["request", "propose_plan"]);
 		expect(
 			standInReasons(standIns, [
-				call("read_tree", {}, { output: { reply: "まだ起票していません" } }),
+				call("request", {}, { output: { reply: "まだ依頼がありません" } }),
 				call("web_search", {}, { output: { reply: "検索しました" } }),
 			]),
-		).toEqual({ read_tree: "まだ起票していません" });
+		).toEqual({ request: "まだ依頼がありません" });
 		expect(standInReasons(standIns, [])).toEqual({});
 	});
 });
@@ -955,18 +956,18 @@ describe("formatReport", () => {
 					case: "pg-a",
 					model: "claude-sonnet-5-5",
 					status: "failed",
-					failures: ["read_tree が呼ばれていない"],
+					failures: ["request が呼ばれていない"],
 				},
 			],
 		};
 		const text = formatReport(report);
 		expect(text).toContain("| 観点");
 		expect(text).toMatch(
-			/progress（進捗は read_tree） \|\s+1\/1 \(100%\) \|\s+0\/1 \(0%\) \|/,
+			/progress（進捗は request の read） \|\s+1\/1 \(100%\) \|\s+0\/1 \(0%\) \|/,
 		);
 		expect(text).toContain("## 失敗（1 件）");
 		expect(text).toContain("- pg-a（claude-sonnet-5-5、1 回目）");
-		expect(text).toContain("  - read_tree が呼ばれていない");
+		expect(text).toContain("  - request が呼ばれていない");
 	});
 
 	it("全角文字を2桁と数えて列をそろえる", () => {

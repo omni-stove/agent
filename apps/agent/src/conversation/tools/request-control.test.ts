@@ -36,6 +36,14 @@ const parentUrl = `https://github.com/${repo}/issues/42`;
 const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 const CANCEL = { operation: "cancel" } as const;
 
+/** What `requestTool` needs besides the thread, offering every operation; `read` is not called here. */
+const OFFER_ALL = {
+	runs: { activeOn: async () => [] },
+	ledger: { list: async () => [] } as unknown as ReferenceLedger,
+	blocked: null,
+	unfiled: null,
+};
+
 /**
  * A thread whose request on parent #42 is in `initial`, with `request` (as `cancel`) and the re-plan `change_request`
  * hands a change to (`replan` of the request actions, asked for by alice) over the fake GitHub.
@@ -71,7 +79,7 @@ function setup(initial: RequestStatus) {
 				{ store, github: fake.github, links, events: metrics.eventLog },
 				{ note, login: "alice-gh", threadId, locale },
 			),
-		cancel: requestTool({ ...deps, schedule: async () => {} }),
+		cancel: requestTool({ ...deps, ...OFFER_ALL, schedule: async () => {} }),
 		context: (user = alice, locale: Locale = "ja") =>
 			({
 				threadId,
@@ -479,6 +487,7 @@ describe("request: cancel", () => {
 			users: empty.users,
 			events: empty.metrics.eventLog,
 			schedule: async () => {},
+			...OFFER_ALL,
 		});
 		await expect(
 			postedRejection(bare.run(CANCEL, empty.context())),
@@ -501,6 +510,7 @@ describe("request: cancel", () => {
 			users: fixture.users,
 			events: fixture.metrics.eventLog,
 			schedule: async () => {},
+			...OFFER_ALL,
 		});
 		await expect(
 			postedRejection(cancel.run(CANCEL, fixture.context())),

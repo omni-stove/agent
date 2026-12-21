@@ -71,7 +71,6 @@ export const HELP_ENTRIES = {
 	ask_repo: { section: "dev" },
 	answer_question: { section: "dev" },
 	reference: { section: "dev" },
-	read_tree: { section: "dev" },
 	list_pull_requests: { section: "dev" },
 	proposal: { section: "dev" },
 	release_demo: { section: "dev" },

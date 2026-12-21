@@ -82,7 +82,6 @@ export const UNATTENDED_RULES = {
 		operations: ["find"] satisfies readonly MailOperation[],
 	},
 	mail_watch: null,
-	read_tree: null,
 	request: null,
 	propose_plan: null,
 	change_request: null,

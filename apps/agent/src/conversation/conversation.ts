@@ -144,7 +144,6 @@ import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
-import { readTreeTool } from "./tools/read-tree";
 import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
@@ -354,7 +353,6 @@ const BOOKING_TOOLS: readonly ConversationToolName[] = ["booking"];
  */
 const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"ask_repo",
-	"read_tree",
 	"request",
 	"propose_plan",
 	"change_request",
@@ -409,14 +407,14 @@ export const UNTRUSTED_OUTPUT_NOTE = [
 const LINKING_TOOLS: readonly ConversationToolName[] = ["connect_google"];
 
 /** The tools offered to a registered user or not depending on the thread's requests. */
-export type RequestToolName = "reference" | "read_tree" | "request";
+export type RequestToolName = "reference" | "request";
 
 /**
  * Tells why nothing can be done to the thread's request: there is none, or it is cancelled.
  *
  * @param request The thread's newest request (`ThreadStore.latestRequest`).
- * @returns The reason in `words`' language, or `null` when the request can be acted on. {@link requestToolReasons}
- *   holds back `request` with it.
+ * @returns The reason in `words`' language, or `null` when the request can be acted on. {@link requestOperationReasons}
+ *   holds back `request`'s operations that change a request with it.
  */
 function requestBlockedReason(
 	request: RequestRecord | null,
@@ -429,15 +427,39 @@ function requestBlockedReason(
 }
 
 /**
+ * Decides which of `request`'s operations a registered user is offered in a turn, and why the others are not.
+ *
+ * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which `cancel`, `hand_over`,
+ *   `pause_reminders` and `resume_reminders` act on; `tracked` the newest one that has a parent issue and is not
+ *   cancelled (`ThreadStore.latestRequestWithIssue`), which `read` acts on.
+ * @param locale The language of the reasons.
+ * @returns `blocked`, why the operations that change a request are not offered, and `unfiled`, why `read` is not;
+ *   each `null` when offered. `requestTool` takes both.
+ */
+export function requestOperationReasons(
+	input: {
+		request: RequestRecord | null;
+		tracked: RequestRecord | null;
+	},
+	locale: Locale,
+): { blocked: string | null; unfiled: string | null } {
+	const words = conversationWords(locale);
+	return {
+		blocked: requestBlockedReason(input.request, words),
+		unfiled: input.tracked === null ? words.notFiledYet : null,
+	};
+}
+
+/**
  * Decides which of the request tools a registered user is offered in a turn, and why the others are not.
  *
- * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which the tools that
- *   change a request act on; `tracked` the newest one that has a parent issue and is not cancelled
- *   (`ThreadStore.latestRequestWithIssue`), which `read_tree` acts on.
+ * @param input As {@link requestOperationReasons} takes it.
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
  *   tool's stand-in, `unavailableTool`, returns). For `reference`, the reason is why its `add` and `remove` are not
- *   offered; it is then offered with `read` alone, and replies with the reason to those.
+ *   offered; it is then offered with `read` alone, and replies with the reason to those. `request` is held back
+ *   only when none of its operations is offered, with the reason its `cancel` would give; otherwise it is offered
+ *   with those of {@link requestOperationReasons}.
  */
 export function requestToolReasons(
 	input: {
@@ -447,16 +469,15 @@ export function requestToolReasons(
 	locale: Locale,
 ): Record<RequestToolName, string | null> {
 	const words = conversationWords(locale);
-	const { request, tracked } = input;
-	const blocked = requestBlockedReason(request, words);
+	const { request } = input;
+	const { blocked, unfiled } = requestOperationReasons(input, locale);
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
-	const unfiled = status === "planning" || status === "waiting";
+	const planning = status === "planning" || status === "waiting";
 	return {
-		reference: withIssue ?? (unfiled ? null : words.filedReferences),
-		read_tree: tracked === null ? words.notFiledYet : null,
-		request: blocked,
+		reference: withIssue ?? (planning ? null : words.filedReferences),
+		request: blocked !== null && unfiled !== null ? blocked : null,
 	};
 }
 
@@ -776,7 +797,7 @@ export interface ConversationDeps {
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
 	/**
-	 * The planner, issue-worker and fix runs in flight, for `read_tree`, `change_request`, and `propose_plan` on
+	 * The planner, issue-worker and fix runs in flight, for `request`'s `read`, `change_request`, and `propose_plan` on
 	 * other threads' requests (D1's `runs`).
 	 */
 	runs: IssueRunLookup;
@@ -1033,6 +1054,10 @@ export class Conversation {
 		const questions = request === null ? [] : deps.store.list(request.id);
 		const decisions = deps.decisions.open();
 		const reasons = requestToolReasons({ request, tracked }, locale);
+		const operationReasons = requestOperationReasons(
+			{ request, tracked },
+			locale,
+		);
 		const unavailable: Partial<Record<ConversationToolName, string>> = {};
 
 		const registry = new ToolRegistry(deps.defaultModel);
@@ -1172,25 +1197,16 @@ export class Conversation {
 				}),
 			);
 		}
-		const onRequest = {
-			store: deps.store,
-			github: deps.github,
-			users: deps.users,
-		};
-		offerFor("read_tree", () =>
-			readTreeTool({
+		offerFor("request", () =>
+			requestTool({
 				store: deps.store,
 				github: deps.github,
 				users: deps.users,
-				runs: deps.runs,
-				ledger,
-			}),
-		);
-		offerFor("request", () =>
-			requestTool({
-				...onRequest,
 				events: deps.events,
 				schedule: deps.schedule,
+				runs: deps.runs,
+				ledger,
+				...operationReasons,
 				now: deps.now,
 			}),
 		);
