@@ -3216,12 +3216,9 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				},
 			},
 		]);
-		expect(Object.keys(progress.toolCalls[0]?.output as object).sort()).toEqual([
-			"issues",
-			"materials",
-			"parent_issue_url",
-			"reply",
-		]);
+		expect(Object.keys(progress.toolCalls[0]?.output as object).sort()).toEqual(
+			["issues", "materials", "parent_issue_url", "reply"],
+		);
 	});
 
 	it("propose_plan で起票 → change_request で計画のやり直し → change_request で PR の修正 が1つのスレッドで通る", async () => {

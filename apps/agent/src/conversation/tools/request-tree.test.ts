@@ -361,9 +361,7 @@ describe("request の read", () => {
 
 		const single = setup({ children: false });
 		single.active.push(runOn(42, "expected"));
-		expect(
-			(await single.read(single.context(alice, "en"))).reply,
-		).toBe(
+		expect((await single.read(single.context(alice, "en"))).reply).toBe(
 			[
 				"Request omni-stove/agent#42 (filed)",
 				"- parent #42: open / label implementation / issue-worker waiting to start",
