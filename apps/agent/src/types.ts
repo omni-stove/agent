@@ -1256,7 +1256,6 @@ export interface ImageRequestPost {
 /** A message with the images `generate_image` made, as {@link ThreadPost} carries it. */
 export interface GeneratedImagesPost {
 	kind: "images";
-	text: string;
 	/** What was drawn, by which the thread remembers the images (`ThreadSession.rememberImages`). */
 	use: ImageUse;
 	caption: string;
@@ -1279,7 +1278,7 @@ export interface GeneratedImagesPost {
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
- * - `images`: a message in Markdown with the generated images in `images[].data` attached (see {@link GeneratedImagesPost}).
+ * - `images`: the generated images in `images[].data`, posted without text (see {@link GeneratedImagesPost}).
  * - `image_request`: the card asking for an image request's details (see {@link ImageRequestPost}).
  * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
  *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with

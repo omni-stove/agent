@@ -13,7 +13,6 @@ interface ImageWords {
 		drawn: (label: string) => string;
 		failed: (label: string) => string;
 		/** The body of a card whose details are complete. */
-		imageOf: (use: string | null) => string;
 		redraw: string;
 		fillIn: string;
 	};
@@ -57,21 +56,36 @@ interface ImageWords {
 		/** Goes back to the form the modal was opened from. */
 		back: string;
 		close: string;
+		/** The title of the modal when it edits a saved template, whose name it shows and keeps. */
+		editTitle: string;
+		editSubmit: string;
+	};
+	/** The modal that lists the templates and picks one to edit, or a new one to save. */
+	templateList: {
+		title: string;
+		pick: string;
+		/** The option that saves a new template rather than editing one. */
+		create: string;
+		submit: string;
+		close: string;
+		/** Why a template whose description the form has no room for cannot be edited in it. */
+		tooLong: (name: string) => string;
 	};
 	/** The modal that shows the prompt before it is drawn. */
-	preview: {
-		title: string;
+	/** The part of the details modal that writes the prompt from what is entered and the template picked. */
+	suggest: {
+		button: string;
+		/** The button once a prompt is shown. */
+		again: string;
 		writing: string;
-		/** Shows the prompt in case the modal was not updated with it. */
-		refresh: string;
-		explanation: (template: string) => string;
+		failed: string;
+		/** Why no prompt is written: no template with a description is picked. */
+		noTemplate: string;
 		prompt: string;
 		/** The label of the inputs a long prompt goes on in. */
 		promptContinued: string;
-		submit: string;
-		close: string;
-		failed: string;
-		retry: string;
+		/** Says that the prompt is drawn as it is. */
+		promptHint: string;
 	};
 	refusals: {
 		notFound: string;
@@ -81,9 +95,6 @@ interface ImageWords {
 		noDescription: string;
 		/** Files were added in the form without saying how to use them. */
 		noUploadRole: string;
-		noPrompt: string;
-		/** The form was submitted again since this prompt was shown. */
-		draftReplaced: string;
 		stillDrawing: (minutes: number) => string;
 		cannotRedraw: string;
 		/** The platform has no modal to fill in the details in. */
@@ -141,7 +152,6 @@ export const imageWords = dictionary<ImageWords>({
 			drawing: (label) => `${label}を描いています`,
 			drawn: (label) => `${label}を描きました`,
 			failed: (label) => `${label}を描けませんでした`,
-			imageOf: (use) => `${use ?? ""}の画像`,
 			redraw: "描き直す",
 			fillIn: "画像の詳細を入力",
 		},
@@ -189,21 +199,30 @@ export const imageWords = dictionary<ImageWords>({
 			submit: "登録",
 			back: "戻る",
 			close: "やめる",
+			editTitle: "画像テンプレートの編集",
+			editSubmit: "保存",
 		},
-		preview: {
-			title: "プロンプトの確認",
+		templateList: {
+			title: "画像テンプレート",
+			pick: "編集するテンプレート",
+			create: "新しく登録する",
+			submit: "次へ",
+			close: "閉じる",
+			tooLong: (name) =>
+				`「${name}」は説明が長く、この画面では編集できません。「${name}の説明を〇〇に変えて」と頼んでください`,
+		},
+		suggest: {
+			button: "プロンプトを作る",
+			again: "プロンプトを作り直す",
 			writing:
 				"入力した内容とテンプレートから、プロンプトを作っています。できるとこの画面に出ます",
-			refresh: "表示を更新",
-			explanation: (template) =>
-				`テンプレート「${template}」で描きます。下のプロンプトは書き換えられます。「やめる」を押すと描かず、入力した内容は「画像の詳細を入力」から直せます`,
+			failed: "プロンプトを作れませんでした。もう一度押してください",
+			noTemplate:
+				"プロンプトを作るには、説明のあるテンプレートを選んでください",
 			prompt: "プロンプト",
 			promptContinued: "プロンプト（続き）",
-			submit: "描く",
-			close: "やめる",
-			failed:
-				"プロンプトを作れませんでした。閉じて、「画像の詳細を入力」からやり直してください",
-			retry: "作り直す",
+			promptHint:
+				"このプロンプトのまま描きます。内容やテンプレートを変えたら作り直してください。空にすると描くときに作ります",
 		},
 		refusals: {
 			notFound: "この画像の依頼は見つかりません",
@@ -212,9 +231,6 @@ export const imageWords = dictionary<ImageWords>({
 			notRequesterRedraw: "描き直せるのは画像を頼んだ人だけです",
 			noDescription: "何を描くかを入力してください",
 			noUploadRole: "追加した画像の使い方を選んでください",
-			noPrompt: "プロンプトを入力してください",
-			draftReplaced:
-				"この後に別の内容が入力されました。閉じて、「画像の詳細を入力」からやり直してください",
 			stillDrawing: (minutes) =>
 				`まだ描いています。${minutes}分たっても終わらなければ描き直せます`,
 			cannotRedraw: "この画像は描き直せません",
@@ -260,7 +276,6 @@ export const imageWords = dictionary<ImageWords>({
 			drawing: (label) => `Drawing the ${noun(label)}`,
 			drawn: (label) => `Drew the ${noun(label)}`,
 			failed: (label) => `Could not draw the ${noun(label)}`,
-			imageOf: (use) => (use === null ? "Image" : `${use} image`),
 			redraw: "Redraw",
 			fillIn: "Enter image details",
 		},
@@ -308,21 +323,30 @@ export const imageWords = dictionary<ImageWords>({
 			submit: "Save",
 			back: "Back",
 			close: "Cancel",
+			editTitle: "Edit image template",
+			editSubmit: "Save",
 		},
-		preview: {
-			title: "Check the prompt",
+		templateList: {
+			title: "Image templates",
+			pick: "Template to edit",
+			create: "Save a new one",
+			submit: "Next",
+			close: "Close",
+			tooLong: (name) =>
+				`The description of "${name}" is too long to edit here. Ask to "change the description of ${name} to …" instead`,
+		},
+		suggest: {
+			button: "Write the prompt",
+			again: "Write the prompt again",
 			writing:
 				"Writing the prompt from what you entered and the template. It will appear here",
-			refresh: "Refresh",
-			explanation: (template) =>
-				`This draws with the template "${template}". You can change the prompt below. "Cancel" draws nothing, and "Enter image details" lets you change what you entered`,
+			failed: "Could not write the prompt. Please press the button again",
+			noTemplate:
+				"Pick a template with a description to have the prompt written",
 			prompt: "Prompt",
 			promptContinued: "Prompt (continued)",
-			submit: "Draw",
-			close: "Cancel",
-			failed:
-				'Could not write the prompt. Close this and start again from "Enter image details"',
-			retry: "Try again",
+			promptHint:
+				"This draws with the prompt as it is. Write it again after changing the details or the template. Left empty, it is written when drawing",
 		},
 		refusals: {
 			notFound: "This image request could not be found",
@@ -333,9 +357,6 @@ export const imageWords = dictionary<ImageWords>({
 				"Only the person who asked for the image can redraw it",
 			noDescription: "Enter what to draw",
 			noUploadRole: "Choose how to use the added images",
-			noPrompt: "Enter the prompt",
-			draftReplaced:
-				'Other details were entered after this. Close this and start again from "Enter image details"',
 			stillDrawing: (minutes) =>
 				`Still drawing. If it has not finished in ${minutes} ${minutes === 1 ? "minute" : "minutes"}, you can redraw it`,
 			cannotRedraw: "This image cannot be redrawn",

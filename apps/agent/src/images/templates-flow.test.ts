@@ -141,7 +141,7 @@ it("フォームで選んだテンプレートを入力と合わせて描き、�
 	]);
 });
 
-it("プロンプトを確認するときは、承認するまで描かず、書き換えたプロンプトのまま描く", async () => {
+it("フォームでプロンプトを作るときは描かずに下書きに残し、送信されたプロンプトのまま描く", async () => {
 	const t = setup();
 	const { session, call } = t.sessionOf("C0DEV", "1.0");
 	await call("image_template", flat);
@@ -150,7 +150,7 @@ it("プロンプトを確認するときは、承認するまで描かず、書�
 		template: "Banner",
 		description: "a cat",
 		aspect: null,
-		preview: true,
+		draft: true,
 	};
 	expect(await session.completeImageRequest(1, form, alice)).toMatchObject({
 		kind: "drafted",
@@ -166,27 +166,24 @@ it("プロンプトを確認するときは、承認するまで描かず、書�
 		},
 	});
 	expect((await session.writeImageDraft(1, 1))?.prompt).toContain("a cat");
-	expect((await session.writeImageDraft(1, 1, false))?.prompt).toContain(
-		"a cat",
-	);
+	expect(await session.imageRequest(1)).toMatchObject({
+		request: { draft: { prompt: expect.stringContaining("a cat") } },
+	});
 
 	await session.completeImageRequest(1, form, alice);
 	expect(await session.writeImageDraft(1, 1)).toBe(null);
-	expect(session.approveImagePrompt(1, 1, "old", alice)).toMatchObject({
-		kind: "rejected",
-	});
-	expect(session.approveImagePrompt(1, 2, " ", alice)).toMatchObject({
-		kind: "rejected",
-		reason: "プロンプトを入力してください",
-	});
-	expect(
-		session.approveImagePrompt(1, 2, "x", { ...alice, userId: "U0OTHER" }),
-	).toMatchObject({ kind: "rejected" });
 	expect(t.generate).not.toHaveBeenCalled();
 
 	expect(
-		session.approveImagePrompt(1, 2, "A red cat, flat.", alice),
-	).toMatchObject({ kind: "chosen", request: { use: "general", draft: null } });
+		await session.completeImageRequest(
+			1,
+			{ template: "Banner", prompt: " A red cat, flat. " },
+			alice,
+		),
+	).toMatchObject({
+		kind: "chosen",
+		request: { use: "general", draft: null, prompt: "A red cat, flat." },
+	});
 	await session.drawImageRequest(1);
 	expect(t.generate.mock.calls).toEqual([
 		[{ prompt: "A red cat, flat.", aspect: "landscape" }],

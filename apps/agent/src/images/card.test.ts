@@ -3,10 +3,8 @@ import type { ChatUser } from "../types";
 import {
 	detailsModal,
 	imageRequestCard,
-	parsePreviewModalMetadata,
 	parsePromptFields,
 	parseTemplateField,
-	previewModal,
 } from "./card";
 import { orderLabel } from "./draw";
 import type { ImageRequestRecord } from "./store";
@@ -57,7 +55,6 @@ describe("英語のスレッドの画像のカードとモーダル", () => {
 		expect(card("failed")).toMatchObject({
 			title: "Could not draw the character",
 		});
-		expect(failed).toContain("Character image");
 		expect(failed).toContain("Redraw");
 		expect(failed).not.toMatch(JAPANESE);
 	});
@@ -123,7 +120,11 @@ describe("テンプレートのあるモーダル", () => {
 		).children;
 
 	it("複数のテンプレートから選べ、依頼のテンプレートを選んだ状態で開き", () => {
-		const [select, button, description, aspect] = modalOf("slack", 2, "T1");
+		const [select, button, description, suggest, aspect] = modalOf(
+			"slack",
+			2,
+			"T1",
+		);
 		expect(button).toMatchObject({ label: "テンプレートを登録" });
 		expect(select).toEqual({
 			type: "select",
@@ -141,6 +142,7 @@ describe("テンプレートのあるモーダル", () => {
 			],
 		});
 		expect(description).toMatchObject({ initialValue: undefined });
+		expect(suggest).toMatchObject({ label: "プロンプトを作る" });
 		expect(aspect).toMatchObject({ id: "aspect" });
 	});
 
@@ -172,7 +174,14 @@ describe("テンプレートのあるモーダル", () => {
 	});
 });
 
-describe("プロンプトの確認のモーダル", () => {
+describe("詳細のモーダルで作るプロンプト", () => {
+	const banner = {
+		name: "バナー",
+		use: null,
+		description: "[hair]",
+		aspect: null,
+	};
+	const offered = { templates: [banner], defaultTemplate: null };
 	const draft = (prompt: string | null) => ({
 		id: 2,
 		use: "character" as const,
@@ -183,14 +192,39 @@ describe("プロンプトの確認のモーダル", () => {
 		references: [],
 		prompt,
 	});
-
-	it("長いプロンプトは Slack の入力欄に収まるよう改行で分け、送信で元に戻す", () => {
-		const prompt = `${"a".repeat(2900)}\n\n${"b".repeat(2900)}\n${"c".repeat(50)}`;
-		const modal = previewModal("slack:C1:1.1", 1, draft(prompt), "ja");
-		const inputs = modal.children.flatMap((child) =>
+	const modalOf = (
+		record: ImageRequestRecord,
+		notice: string | null = null,
+		platform: "slack" | "discord" = "slack",
+	) =>
+		detailsModal(
+			{ ...record, requestedBy: { platform, userId: "U1" } },
+			"slack:C1:1.1",
+			"ja",
+			undefined,
+			offered,
+			notice,
+		);
+	const inputsOf = (modal: ReturnType<typeof modalOf>) =>
+		modal.children.flatMap((child) =>
 			child.type === "text_input" ? [child] : [],
 		);
+
+	it("Slack でテンプレートがあれば作るボタンを置き、Discord には置かない", () => {
+		const ids = inputsOf(modalOf(request())).map(({ id }) => id);
+		expect(ids).toContain("image:suggest_prompt");
+		expect(ids.some((id) => id.startsWith("prompt:"))).toBe(false);
+		expect(
+			inputsOf(modalOf(request(), null, "discord")).map(({ id }) => id),
+		).not.toContain("image:suggest_prompt");
+	});
+
+	it("作ったプロンプトを入力欄に出し、長ければ分けて、送信で元に戻す", () => {
+		const prompt = `${"a".repeat(2900)}\n\n${"b".repeat(2900)}\n${"c".repeat(50)}`;
+		const modal = modalOf(request({ draft: draft(prompt) }));
+		const inputs = inputsOf(modal).filter(({ id }) => id.startsWith("prompt:"));
 		expect(inputs).toHaveLength(2);
+		expect(inputs.every(({ optional }) => optional)).toBe(true);
 		expect(
 			inputs.every(({ initialValue }) => (initialValue?.length ?? 0) <= 3000),
 		).toBe(true);
@@ -201,21 +235,16 @@ describe("プロンプトの確認のモーダル", () => {
 				),
 			),
 		).toBe(prompt);
-		expect(parsePreviewModalMetadata(modal.privateMetadata)).toEqual({
-			threadId: "slack:C1:1.1",
-			requestId: 1,
-			draftId: 2,
-			failed: false,
-		});
+		expect(JSON.stringify(modal)).toContain("プロンプトを作り直す");
 	});
 
-	it("まだ書けていなければ待つよう伝え、書けなければ作り直せる", () => {
-		const waiting = previewModal("slack:C1:1.1", 1, draft(null), "ja");
-		expect(waiting).toMatchObject({ submitLabel: "表示を更新" });
+	it("作っている間や作れなかったときは、プロンプトの代わりにそう伝える", () => {
+		const modal = modalOf(request({ draft: draft("old") }), "作っています");
+		expect(JSON.stringify(modal)).toContain("作っています");
+		expect(inputsOf(modal).some(({ id }) => id.startsWith("prompt:"))).toBe(
+			false,
+		);
 		expect(parsePromptFields({})).toBe(null);
-		expect(
-			previewModal("slack:C1:1.1", 1, draft(null), "ja", true),
-		).toMatchObject({ submitLabel: "作り直す" });
 	});
 });
 

@@ -133,7 +133,7 @@ export function imageTemplateTool(deps: {
 				case "update":
 					return update(templates, input, context);
 				case "list":
-					return list(templates, context.locale);
+					return listTemplates(templates, context.locale);
 				case "delete":
 					return remove(templates, input, context.locale);
 				case "set_default":
@@ -196,6 +196,33 @@ export async function saveTemplate(
 	};
 }
 
+/**
+ * Replaces the contents of the template `input` names with what `input` gives, a field left out becoming open, for the
+ * form that edits one. Unlike the tool's `update`, which keeps what is left out, the form shows every field.
+ *
+ * @throws {ToolError} When the description is too long, `input` gives nothing to keep, or no template has the name.
+ */
+export async function replaceTemplate(
+	templates: Pick<ImageTemplateStore, "update" | "list">,
+	input: Omit<ImageTemplateInput, "operation">,
+	{ locale, user }: Pick<ToolContext, "locale" | "user">,
+): Promise<ImageTemplateOutput & { templates: [ImageTemplate] }> {
+	const words = imageTemplateWords(locale);
+	const name = requireName(input.name, locale);
+	const contents = readContents(input, locale);
+	if (contents === null) {
+		throw new ToolError(words.empty);
+	}
+	const template: ImageTemplate = { name, ...contents };
+	if (!(await templates.update(template, user))) {
+		throw await notFound(templates, name, locale);
+	}
+	return {
+		reply: words.updated(name, summaryOf(template, locale, true)),
+		templates: [template],
+	};
+}
+
 async function update(
 	templates: ImageTemplateStore,
 	input: ImageTemplateInput,
@@ -223,8 +250,12 @@ async function update(
 	};
 }
 
-async function list(
-	templates: ImageTemplateStore,
+/**
+ * Lists the templates of `templates`, marking the default of its channel, for the tool's `list` and for the modal that
+ * picks one to edit.
+ */
+export async function listTemplates(
+	templates: Pick<ImageTemplateStore, "list" | "findDefault">,
 	locale: Locale,
 ): Promise<ImageTemplateOutput> {
 	const words = imageTemplateWords(locale);
