@@ -2734,10 +2734,12 @@ describe("Conversation: needs_decision への回答", () => {
 });
 
 describe("Conversation: 依頼のあとで直す・止める・やり直す・確かめる", () => {
-	const REQUEST_TOOLS: RequestToolName[] = [
-		"reference",
-		"read_tree",
-		"request",
+	const REQUEST_TOOLS: RequestToolName[] = ["reference", "request"];
+	const CHANGES = [
+		"cancel",
+		"hand_over",
+		"pause_reminders",
+		"resume_reminders",
 	];
 	const parentUrl = "https://github.com/omni-stove/agent/issues/42";
 
@@ -2773,12 +2775,18 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		offered: string[];
 		/** The `operation` enum of `reference` offered then. */
 		references: string[];
+		/** The `operation` enum of `request` offered then, or `undefined` when it is a stand-in. */
+		requests: string[] | undefined;
+		/** What `request`'s stand-in replies, when it is one. */
+		standIn?: string;
 	}[] = [
 		{
 			state: "依頼なし",
 			prepare: () => {},
 			offered: ["reference"],
 			references: ["read"],
+			requests: undefined,
+			standIn: "このスレッドにはまだ依頼がありません",
 		},
 		{
 			state: "親 Issue を作っている途中",
@@ -2789,30 +2797,34 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "request"],
 			references: ["read"],
+			requests: CHANGES,
 		},
 		{
 			state: "計画中",
 			prepare: ({ run }) => {
 				insertRequest(run, "planning");
 			},
-			offered: ["reference", "read_tree", "request"],
+			offered: ["reference", "request"],
 			references: ["add", "remove"],
+			requests: [...CHANGES, "read"],
 		},
 		{
 			state: "回答待ち",
 			prepare: async ({ run, desk }) => {
 				await desk.ask(insertRequest(run), twoQuestions);
 			},
-			offered: ["reference", "answer_question", "read_tree", "request"],
+			offered: ["reference", "answer_question", "request"],
 			references: ["add", "remove"],
+			requests: [...CHANGES, "read"],
 		},
 		{
 			state: "起票済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "filed");
 			},
-			offered: ["reference", "read_tree", "request"],
+			offered: ["reference", "request"],
 			references: ["read"],
+			requests: [...CHANGES, "read"],
 		},
 		{
 			state: "取り消し済み",
@@ -2821,11 +2833,30 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference"],
 			references: ["read"],
+			requests: undefined,
+			standIn: "このスレッドの依頼は取り消されています。新しく依頼してください",
+		},
+		{
+			state: "取り消した依頼の後に親 Issue のある依頼が残る",
+			prepare: ({ run }) => {
+				insertRequest(run, "filed");
+				insertRequest(run, "cancelled");
+			},
+			offered: ["reference", "request"],
+			references: ["read"],
+			requests: ["read"],
 		},
 	];
 
-	for (const { state, prepare, offered, references } of states) {
-		it(`${state}: 状態に合う tool と reference の操作だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
+	for (const {
+		state,
+		prepare,
+		offered,
+		references,
+		requests,
+		standIn,
+	} of states) {
+		it(`${state}: 状態に合う tool と reference・request の操作だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
 			const fixture = setup();
 			await prepare(fixture);
 			fixture.api.respond(text("…"));
@@ -2834,6 +2865,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			const [request] = fixture.api.requests;
 			expect(requestTools(request)).toEqual(offered);
 			expect(operationsOf(request, "reference")).toEqual(references);
+			expect(operationsOf(request, "request")).toEqual(requests);
+			if (standIn !== undefined) {
+				const reply = await replyOf(prepare, "request", { operation: "read" });
+				expect(reply).toBe(standIn);
+			}
 			expect(
 				standInNames(request)
 					.filter((name) => REQUEST_TOOLS.includes(name as RequestToolName))
@@ -2856,9 +2892,29 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 		const cancel = { operation: "cancel" };
 		expect(await replyOf(() => {}, "request", cancel)).toBe(noRequest);
-		expect(await replyOf(() => {}, "read_tree")).toBe(
+		expect(await replyOf(() => {}, "request", { operation: "read" })).toBe(
+			noRequest,
+		);
+		const creatingParent = ({ run }: Fixture) => {
+			run(
+				"INSERT INTO requests (repo, issue_number, status, requested_by_platform, requested_by_user_id, created_at, updated_at) VALUES ('omni-stove/agent', NULL, 'planning', 'slack', 'U1', 0, 0)",
+			);
+		};
+		expect(
+			await replyOf(creatingParent, "request", { operation: "read" }),
+		).toBe(
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
 		);
+		const cancelledAfterFiled = ({ run }: Fixture) => {
+			insertRequest(run, "filed");
+			insertRequest(run, "cancelled");
+		};
+		for (const operation of CHANGES) {
+			expect(
+				await replyOf(cancelledAfterFiled, "request", { operation }),
+				operation,
+			).toBe(cancelled);
+		}
 		for (const operation of ["add", "remove"]) {
 			expect(
 				await replyOf(inStatus("filed"), "reference", {
@@ -2960,12 +3016,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 	it("ヘルプには、スレッドの依頼の状態で今使える tool の行だけを出す", async () => {
 		const { lines } = helpWords("ja");
-		const onRequest = [
-			"reference",
-			"answer_question",
-			"read_tree",
-			"request",
-		] as const;
+		const onRequest = ["reference", "answer_question", "request"] as const;
 		for (const { state, prepare, offered, references } of states) {
 			const help = await helpOf(async (fixture) => {
 				await prepare(fixture);
@@ -3152,11 +3203,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			conclusion: null,
 			stalledAt: null,
 		});
-		api.respond(toolUse("read_tree", {}), text("…"));
+		api.respond(toolUse("request", { operation: "read" }), text("…"));
 		const progress = await conversation().reply(turn(["今どうなってる？"]));
 		expect(progress.toolCalls).toMatchObject([
 			{
-				name: "read_tree",
+				name: "request",
 				error: null,
 				output: {
 					reply:
@@ -3165,6 +3216,9 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 				},
 			},
 		]);
+		expect(Object.keys(progress.toolCalls[0]?.output as object).sort()).toEqual(
+			["issues", "materials", "parent_issue_url", "reply"],
+		);
 	});
 
 	it("propose_plan で起票 → change_request で計画のやり直し → change_request で PR の修正 が1つのスレッドで通る", async () => {
@@ -5033,6 +5087,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 			"hand_over",
 			"pause_reminders",
 			"resume_reminders",
+			"read",
 		]);
 	});
 

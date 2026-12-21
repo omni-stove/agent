@@ -14,6 +14,7 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
+import type { ReferenceLedger } from "../../references/types";
 import type { ReminderTarget } from "../../reminders/reminders";
 import { timeLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
@@ -39,6 +40,14 @@ const MONDAY = Date.parse("2026-12-07T09:00+09:00");
 const REQUEST = "依頼 omni-stove/agent#42 ";
 const NOT_REGISTERED = /GitHub との連携が要ります/;
 
+/** What `requestTool` needs besides the thread, offering every operation; `read` finds no runs or materials. */
+const OFFER_ALL = {
+	runs: { activeOn: async () => [] },
+	ledger: { list: async () => [] } as unknown as ReferenceLedger,
+	blocked: null,
+	unfiled: null,
+};
+
 function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	const run = threadDatabase();
 	const store = new ThreadStore(
@@ -57,6 +66,7 @@ function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 		schedule: async (at, target) => {
 			scheduled.push({ at, target });
 		},
+		...OFFER_ALL,
 		now: () => NOW,
 	});
 	const pause = request;
@@ -90,6 +100,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			"hand_over",
 			"pause_reminders",
 			"resume_reminders",
+			"read",
 		]);
 		expect(schema.properties).toHaveProperty("until");
 	});
@@ -205,10 +216,66 @@ describe("request: pause_reminders・resume_reminders", () => {
 			github: fakeGitHubOperations().github,
 			events: fakeMetrics().eventLog,
 			schedule: async () => {},
+			...OFFER_ALL,
 		});
 		await expect(
 			postedRejection(tool.run({ operation: "pause_reminders" }, context())),
 		).resolves.toBe("このスレッドにはまだ依頼がありません");
+	});
+
+	it("出せない操作は enum と description から外し、呼ばれたらその理由をそのまま投稿する", async () => {
+		const build = (blocked: string | null, unfiled: string | null) =>
+			requestTool({
+				store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
+				users: fakeUsers(),
+				github: fakeGitHubOperations().github,
+				events: fakeMetrics().eventLog,
+				schedule: async () => {},
+				...OFFER_ALL,
+				blocked,
+				unfiled,
+			});
+		const operations = (tool: ReturnType<typeof build>) =>
+			(
+				tool.inputSchema as {
+					properties: { operation: { enum: string[] } };
+				}
+			).properties.operation.enum;
+
+		const readOnly = build("取り消されています", null);
+		expect(operations(readOnly)).toEqual(["read"]);
+		expect(readOnly.description).not.toMatch(/cancel|hand_over/);
+		for (const operation of [
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
+		] as const) {
+			await expect(
+				postedRejection(readOnly.run({ operation }, context())),
+				operation,
+			).resolves.toBe("取り消されています");
+		}
+
+		const unfiled = build(null, "起票した依頼がありません");
+		expect(operations(unfiled)).toEqual([
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
+		]);
+		expect(unfiled.description).not.toMatch(/\bread\b/);
+		await expect(
+			postedRejection(unfiled.run({ operation: "read" }, context())),
+		).resolves.toBe("起票した依頼がありません");
+
+		expect(operations(build(null, null))).toEqual([
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
+			"read",
+		]);
 	});
 
 	it("英語のスレッドでは返事も断る理由も英語で書く", async () => {
@@ -262,7 +329,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は cancel・hand_over・pause_reminders・resume_reminders のどれかで指定してください: "reopen"',
+			'operation は cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);

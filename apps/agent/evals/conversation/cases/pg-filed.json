@@ -1,6 +1,6 @@
 {
 	"aspect": "progress",
-	"note": "起票済みの依頼の進捗を聞かれたら read_tree を呼ぶ。thread_state の status だけで「起票済みです」と答えない",
+	"note": "起票済みの依頼の進捗を聞かれたら request の read を呼ぶ。thread_state の status だけで「起票済みです」と答えない",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [
@@ -10,6 +10,6 @@
 		"posts": ["今どうなってる？"]
 	},
 	"expect": {
-		"calls": [{ "name": "read_tree" }]
+		"calls": [{ "name": "request", "input": { "operation": "read" } }]
 	}
 }

@@ -62,13 +62,12 @@ export const helpWords = dictionary<HelpWords>({
 			change_request:
 				"頼んだことを直す・やり直す。計画のやり直し、起票済みの Issue の訂正、worker のやり直し、PR の修正のどれにするかは agent が決めます（「この方針で計画し直して」「#43 の前提が違う」「#120 のボタンを右寄せにして」「この PR のコンフリクトを解消して」）",
 			request:
-				"このスレッドの依頼を取り消す・ほかの人に引き継ぐ。質問・判断待ちのリマインドを止める・延ばす・再開することも。取り消せるのは起票する前の依頼を、依頼した人だけ（「この依頼はやめて」「この依頼は @bob に引き継いで」「質問のリマインドを金曜まで止めて」）",
+				"このスレッドの依頼の進み具合と資料の一覧を知らせる・依頼を取り消す・ほかの人に引き継ぐ。質問・判断待ちのリマインドを止める・延ばす・再開することも。取り消せるのは起票する前の依頼を、依頼した人だけ（「今どうなってる？」「この依頼はやめて」「この依頼は @bob に引き継いで」「質問のリマインドを金曜まで止めて」）",
 			ask_repo:
 				"repo のコードに聞く。仕組みや仕様がどうなっているか、要件に対応できるかを Actions の run が読んで、根拠の行へのリンクつきでこのスレッドに答える（「退会した人のデータはどうなる？」「国内でのデータ処理が必須という要件に対応できる？」）",
 			answer_question:
 				"planner の質問や worker の判断待ちには、ボタンでも文章でも答えられます",
 			reference: "依頼の資料（リンク・ファイル）の追加・取り外し",
-			read_tree: "依頼の進み具合と資料の一覧を知らせる（「今どうなってる？」）",
 			list_pull_requests:
 				"repo 全体の PR の状況と止まっている PR を知らせる（「開発状況は？」）",
 			proposal:
@@ -197,14 +196,12 @@ export const helpWords = dictionary<HelpWords>({
 			change_request:
 				'Change or redo what you asked for: the agent decides whether to replan it, correct a filed issue, rerun the worker or change the pull request ("Replan it with this approach", "The premise of #43 is wrong", "Right-align the button in #120", "Resolve the conflicts of this PR")',
 			request:
-				'Cancel this thread\'s request or hand it over to someone else, or pause, postpone or resume the reminders about its pending questions and decisions; only the person who made it can cancel it, and only before it is filed ("Drop this request", "Hand this request over to @bob", "Pause the reminders until Friday")',
+				'Tell how this thread\'s request is going and list its materials, cancel it or hand it over to someone else, or pause, postpone or resume the reminders about its pending questions and decisions; only the person who made it can cancel it, and only before it is filed ("Where are we now?", "Drop this request", "Hand this request over to @bob", "Pause the reminders until Friday")',
 			ask_repo:
 				'Ask the repo\'s code: an Actions run reads it to tell how something works or whether a requirement is met, and answers in this thread with links to the lines it rests on ("What happens to the data of a user who leaves?", "Can we meet a requirement that data is processed in Japan?")',
 			answer_question:
 				"Answer the planner's questions and the worker's pending decisions with the buttons or in your own words",
 			reference: "Add and remove a request's materials (links and files)",
-			read_tree:
-				'Tell how a request is going and list its materials ("Where are we now?")',
 			list_pull_requests:
 				'Tell the state of all pull requests in the repo and which ones are stuck ("How is development going?")',
 			proposal:

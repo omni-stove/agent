@@ -22,8 +22,8 @@ import { NOT_REGISTERED_REASON } from "../../users/access";
 import { ToolError } from "../errors";
 import { postedReason } from "../posted-error.test-helper";
 import { RETRY_HEADING, retry } from "../request-actions/retry";
-import { readTreeTool } from "./read-tree";
 import { requestWords } from "./request-messages";
+import { readRequest } from "./request-read";
 
 const REPO = "omni-stove/agent" as const;
 
@@ -178,7 +178,8 @@ function setup(options: {
 		failAddLabels,
 		metrics,
 		events: metrics.events,
-		readTree: readTreeTool(deps),
+		/** What `request`'s `read` returns for a call in `toolContext`. */
+		read: (toolContext: ToolContext) => readRequest(deps, toolContext),
 		/**
 		 * The worker run again by `change_request` (`retry` of the request actions) as alice asks, with the line
 		 * the tool posts as `reply`.
@@ -223,10 +224,10 @@ async function refused(promise: Promise<unknown>): Promise<ToolError> {
 	return error as ToolError;
 }
 
-describe("read_tree", () => {
+describe("request の read", () => {
 	it("子のある依頼は、親と子を1行ずつ並べ、manual Issue を「あなたの番」に分けて書く", async () => {
-		const { readTree, context, writes } = setup({ children: true });
-		const output = await readTree.run({}, context());
+		const { read, context, writes } = setup({ children: true });
+		const output = await read(context());
 		expect(output.reply).toBe(
 			[
 				"依頼 omni-stove/agent#42（起票済み）",
@@ -262,9 +263,9 @@ describe("read_tree", () => {
 	});
 
 	it("子の無い依頼は親だけを返す", async () => {
-		const { readTree, context, active } = setup({ children: false });
+		const { read, context, active } = setup({ children: false });
 		active.push(runOn(42, "expected"));
-		const output = await readTree.run({}, context());
+		const output = await read(context());
 		expect(output.reply).toBe(
 			[
 				"依頼 omni-stove/agent#42（起票済み）",
@@ -275,20 +276,20 @@ describe("read_tree", () => {
 	});
 
 	it("親 Issue の判断材料を materials に返す", async () => {
-		const { readTree, context } = setup({
+		const { read, context } = setup({
 			children: false,
 			materials: [{ title: "仕様", url: "https://a.example/1" }],
 		});
-		const output = await readTree.run({}, context());
+		const output = await read(context());
 		expect(output.materials).toEqual([
 			{ title: "仕様", url: "https://a.example/1" },
 		]);
 	});
 
 	it("manual Issue が無ければ「あなたの番: なし」と書く", async () => {
-		const { readTree, context, subIssues } = setup({ children: true });
+		const { read, context, subIssues } = setup({ children: true });
 		subIssues.set(`${REPO}#42`, [{ repo: REPO, number: 43 }]);
-		const output = await readTree.run({}, context());
+		const output = await read(context());
 		expect(output.reply.split("\n").slice(-2)).toEqual([
 			"",
 			"あなたの番: なし",
@@ -298,15 +299,15 @@ describe("read_tree", () => {
 	it("起票した依頼の無いスレッドでは断る", async () => {
 		const run = threadDatabase();
 		const fake = fakeGitHubOperations();
-		const tool = readTreeTool({
+		const deps = {
 			store: new ThreadStore(run, undefined, () => "ja"),
 			github: fake.github,
 			users: fakeUsers(),
 			runs: { activeOn: async () => [] },
 			ledger: fakeLedger(),
-		});
+		};
 		const error = await refused(
-			tool.run({}, {
+			readRequest(deps, {
 				user: alice,
 				locale: "ja",
 				timeZone: "Asia/Tokyo",
@@ -317,14 +318,14 @@ describe("read_tree", () => {
 	});
 
 	it("未登録のユーザーには GitHub を読まずに断る", async () => {
-		const { readTree, context, calls } = setup({ children: true });
-		const error = await refused(readTree.run({}, context(mallory)));
+		const { read, context, calls } = setup({ children: true });
+		const error = await refused(read(context(mallory)));
 		expect(error.message).toBe(NOT_REGISTERED_REASON);
 		expect(calls).toEqual([]);
 	});
 
 	it("英語のスレッドでは一覧を英語で書く", async () => {
-		const { readTree, context, issues } = setup({ children: true });
+		const { read, context, issues } = setup({ children: true });
 		const titles: [number, string][] = [
 			[43, "Build the settings page"],
 			[44, "Send the notices"],
@@ -337,7 +338,7 @@ describe("read_tree", () => {
 				issue.title = title;
 			}
 		}
-		const output = await readTree.run({}, context(alice, "en"));
+		const output = await read(context(alice, "en"));
 		expect(output.reply).toBe(
 			[
 				"Request omni-stove/agent#42 (filed)",
@@ -355,14 +356,12 @@ describe("read_tree", () => {
 	it("英語のスレッドでは起動待ちと「あなたの番: なし」も英語で書く", async () => {
 		const empty = setup({ children: true });
 		empty.subIssues.set(`${REPO}#42`, [{ repo: REPO, number: 43 }]);
-		const output = await empty.readTree.run({}, empty.context(alice, "en"));
+		const output = await empty.read(empty.context(alice, "en"));
 		expect(output.reply.split("\n").slice(-2)).toEqual(["", "Your turn: none"]);
 
 		const single = setup({ children: false });
 		single.active.push(runOn(42, "expected"));
-		expect(
-			(await single.readTree.run({}, single.context(alice, "en"))).reply,
-		).toBe(
+		expect((await single.read(single.context(alice, "en"))).reply).toBe(
 			[
 				"Request omni-stove/agent#42 (filed)",
 				"- parent #42: open / label implementation / issue-worker waiting to start",

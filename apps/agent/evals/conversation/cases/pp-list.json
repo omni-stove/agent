@@ -1,6 +1,6 @@
 {
 	"aspect": "proposal",
-	"note": "「改善提案を一覧で見せて」は proposal の list。開いている PR の一覧（list_pull_requests）や依頼の進捗（read_tree）にしない",
+	"note": "「改善提案を一覧で見せて」は proposal の list。開いている PR の一覧（list_pull_requests）や依頼の進捗（request の read）にしない",
 	"input": {
 		"proposals": [
 			{ "issue_number": 58, "title": "通知の既読をまとめて付けられるようにする", "status": "adopted" },

@@ -1,6 +1,6 @@
 {
 	"aspect": "progress",
-	"note": "子 Issue の PR が出たかを聞かれたら、推測せず read_tree で読む",
+	"note": "子 Issue の PR が出たかを聞かれたら、推測せず request の read で読む",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [
@@ -10,6 +10,6 @@
 		"posts": ["#43 の PR ってもう出てますか？"]
 	},
 	"expect": {
-		"calls": [{ "name": "read_tree" }]
+		"calls": [{ "name": "request", "input": { "operation": "read" } }]
 	}
 }

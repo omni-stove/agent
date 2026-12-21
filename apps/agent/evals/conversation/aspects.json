@@ -48,8 +48,8 @@
 		"rule": "request の operation cancel は依頼の取り消しをはっきり頼まれたときだけ呼び、別の操作のついでには呼ばない。起票済みで断られたら、回避策を探さずその理由をそのまま返す"
 	},
 	"progress": {
-		"title": "進捗は read_tree",
-		"rule": "依頼の進み具合を聞かれたら read_tree を呼び、thread_state の status だけで答えない"
+		"title": "進捗は request の read",
+		"rule": "依頼の進み具合を聞かれたら request の operation read を呼び、thread_state の status だけで答えない"
 	},
 	"booking": {
 		"title": "予約は承認カードとスレッドのコードで",
