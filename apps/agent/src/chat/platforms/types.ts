@@ -154,6 +154,11 @@ export interface ChatPlatform {
 	 */
 	modalFiles?(raw: unknown, fieldId: string): ThreadFile[];
 	/**
+	 * Returns what is entered in the modal a button was pressed in, whose raw payload is `raw`, by field ID as a submit
+	 * gives it. Left out where a modal has no buttons.
+	 */
+	modalValues?(raw: unknown): Record<string, string>;
+	/**
 	 * Returns why the files of the platform's posts cannot be read, in `locale`, for the user, when
 	 * {@link fileDownloader} returns `null`. Without it, the user is told only that the file cannot be read from
 	 * this chat.

@@ -278,6 +278,59 @@ describe("ChatIngress.command", () => {
 		expect(await submit()).toMatchObject({ action: "errors" });
 	});
 
+	it("テンプレートがあれば /imagen-template は一覧を開き、選んだものを編集させる", async () => {
+		const t = setup();
+		const alice = { platform: "slack" as const, userId: "U0ALICE" };
+		await t.templates.create(
+			{ name: "バナー", description: "フラット", use: "general", aspect: null },
+			alice,
+		);
+		const opened: ModalElement[] = [];
+		await t.ingress.command({
+			...onSlack("/imagen-template", ""),
+			openModal: async (modal) => opened.push(modal),
+		});
+		expect(opened).toMatchObject([{ callbackId: "image_template_list" }]);
+		expect(JSON.stringify(opened[0])).toContain("バナー");
+
+		const pick = (value: string) =>
+			t.ingress.submitImageTemplateList({
+				privateMetadata: opened[0]?.privateMetadata,
+				values: { template_pick: value },
+				user: { userId: "U0ALICE" },
+			});
+		expect(await pick("new")).toMatchObject({
+			action: "update",
+			modal: { callbackId: "image_template", title: "画像テンプレートの登録" },
+		});
+		expect(await pick("template:なし")).toMatchObject({ action: "errors" });
+		const edit = await pick("template:バナー");
+		expect(edit).toMatchObject({
+			action: "update",
+			modal: { callbackId: "image_template", title: "画像テンプレートの編集" },
+		});
+		expect(JSON.stringify(edit)).toContain("フラット");
+
+		const modal = edit?.action === "update" ? edit.modal : undefined;
+		expect(
+			await t.ingress.submitImageTemplate({
+				privateMetadata: modal?.privateMetadata,
+				values: {
+					template_description: "水彩",
+					template_use: "unused",
+					template_aspect: "square",
+				},
+				user: { userId: "U0ALICE" },
+			}),
+		).toBeUndefined();
+		expect(await t.templates.list()).toEqual([
+			{ name: "バナー", description: "水彩", use: null, aspect: "square" },
+		]);
+		expect(t.answers).toMatchObject([
+			{ body: { text: expect.stringContaining("「バナー」を変更しました") } },
+		]);
+	});
+
 	it("Slack の /config だけなら設定のモーダルを開き、変えたら本人にだけ知らせる", async () => {
 		const t = setup();
 		const opened: ModalElement[] = [];

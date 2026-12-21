@@ -90,7 +90,7 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 			askAlone: "画像を描いて",
 		},
 		"imagen-template": {
-			description: "画像のテンプレートを登録する・一覧を見る",
+			description: "画像のテンプレートを登録する・編集する・一覧を見る",
 			example: "「バナー」をこのチャンネルのデフォルトにして",
 			ask: (text) => `画像のテンプレートについて: ${text}`,
 			askAlone: "画像のテンプレートを一覧にして",
@@ -197,7 +197,7 @@ export const commandWords = dictionary<Record<CommandName, CommandWords>>({
 			askAlone: "Draw an image",
 		},
 		"imagen-template": {
-			description: "Save or list image templates",
+			description: "Save, edit or list image templates",
 			example: "Make Banner the default in this channel",
 			ask: (text) => `About the image templates: ${text}`,
 			askAlone: "List the image templates",

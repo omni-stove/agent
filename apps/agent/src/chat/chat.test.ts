@@ -179,7 +179,6 @@ const idleThread: ThreadHandle = {
 	imageRequest: () => null,
 	completeImageRequest: () => ({ kind: "rejected", reason: "not used" }),
 	writeImageDraft: async () => null,
-	approveImagePrompt: () => ({ kind: "rejected", reason: "not used" }),
 	retryImageRequest: () => ({ kind: "rejected", reason: "" }),
 	drawImageRequest: async () => ({ request: null, posts: [] }),
 	pressQuestionButton: async () => ({ kind: "unregistered" }),
@@ -1621,13 +1620,12 @@ describe("ChatIngress", () => {
 			]);
 		});
 
-		it("生成した画像の投稿は、R2 を読まずに、投稿が持つ画像をそのまま投稿が決めたファイル名でアップロードする", async () => {
+		it("生成した画像の投稿は、R2 を読まずに、投稿が持つ画像をそのまま投稿が決めたファイル名で、文を付けずにアップロードする", async () => {
 			const t = screenshots({
 				stored: {},
 				bucket: false,
 				post: {
 					kind: "images",
-					text: "立ち絵",
 					use: "general",
 					caption: "a cat",
 					images: [
@@ -1644,7 +1642,7 @@ describe("ChatIngress", () => {
 				markdown: string;
 				files: { data: ArrayBuffer; filename: string; mimeType: string }[];
 			};
-			expect(message.markdown).toBe("立ち絵");
+			expect(message.markdown).toBe("");
 			expect(
 				message.files.map((file) => ({ ...file, data: decoded(file.data) })),
 			).toEqual([

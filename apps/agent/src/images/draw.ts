@@ -35,7 +35,7 @@ export interface ImageOrder {
 	description: string;
 	/** The text of the image template to work the description into; `null` for none. */
 	template: string | null;
-	/** The prompt the requester approved, drawn as it is; `null` to write one. */
+	/** The prompt the requester kept in the form, drawn as it is; `null` to write one. */
 	prompt: string | null;
 	aspect: ImageAspect | null;
 	references: readonly ImageReference[];
@@ -64,13 +64,13 @@ export function orderLabel(
 }
 
 /**
- * Draws `order` with `deps.generator`: its approved prompt, or else the one `deps.writePrompt` writes, and the shape is the one
+ * Draws `order` with `deps.generator`: the prompt kept in the form, or else the one `deps.writePrompt` writes, and the shape is the one
  * asked for, else the use's. An edit of an image keeps the image's shape unless one is asked for.
  *
  * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
  * @param locale The thread's language, which the caption is in.
- * @returns The post that uploads the image to the thread, captioned with {@link orderLabel}.
+ * @returns The post that uploads the image to the thread, with no text: the image says what it is.
  * @throws {ImageReferenceError} When the model cannot use the references, or one cannot be read.
  * @throws {ImageGenerationError} When the service refuses or fails, the prompt cannot be written, or the
  *   image is over {@link MAX_IMAGE_BYTES}.
@@ -110,7 +110,6 @@ export async function drawImage(
 	const id = (deps.newId ?? (() => crypto.randomUUID()))();
 	return {
 		kind: "images",
-		text: label,
 		use: order.use,
 		caption: order.description,
 		images: [

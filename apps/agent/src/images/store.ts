@@ -43,7 +43,7 @@ export interface ImageRequestRecord {
 	 * change made since; `null` until then, and for a template without one.
 	 */
 	templateDescription: string | null;
-	/** The prompt the requester approved to draw with; `null` when it is written while drawing. */
+	/** The prompt the requester kept in the form to draw with; `null` when it is written while drawing. */
 	prompt: string | null;
 	/** The details whose prompt the requester is shown before approving it; `null` for none. */
 	draft: ImageDraft | null;
@@ -61,11 +61,11 @@ export interface ImageRequestRecord {
 }
 
 /**
- * The details a requester filled in, kept apart from the request's own until they approve the prompt, so that its form,
- * opened again, still offers every use and template.
+ * The details a requester filled in when they had the prompt written in the form, kept apart from the request's own
+ * until they submit it, so that its form, opened again, still offers every use and template.
  */
 export interface ImageDraft {
-	/** Tells it from the request's earlier drafts, whose preview may still be open. */
+	/** Tells it from the request's earlier drafts, whose prompt may still be being written. */
 	id: number;
 	use: ImageUse;
 	description: string;
@@ -84,8 +84,8 @@ export interface ImageDraft {
 export const DRAWING_STALLED_MS = 10 * 60_000;
 
 /**
- * What {@link ImageRequestStore.choose}, {@link ImageRequestStore.approve} or {@link ImageRequestStore.retry} did: the
- * request now drawing, the draft whose prompt is to be approved first, or why the press was not taken.
+ * What {@link ImageRequestStore.choose} or {@link ImageRequestStore.retry} did: the request now drawing, the draft whose
+ * prompt is to be written into the form, or why the press was not taken.
  */
 export type ImageRequestOutcome =
 	| { kind: "chosen"; request: ImageRequestRecord }
@@ -129,8 +129,13 @@ export interface ImageDetails {
 	references?: readonly ImageReference[];
 	/** Files added in the form, used after the others. */
 	uploads?: { files: readonly ThreadFile[]; role: ReferenceRole };
-	/** Whether the requester can be shown the prompt to approve it, when a template is worked into it. */
-	preview?: boolean;
+	/**
+	 * Whether to keep the details as the request's draft, for the prompt to be written from them and shown in the form,
+	 * rather than draw; only with a template that has a description.
+	 */
+	draft?: boolean;
+	/** The prompt to draw with as it is, as the requester kept or changed it in the form; left out or blank to write one. */
+	prompt?: string;
 }
 
 type Row = Record<string, SqlValue>;
@@ -212,8 +217,8 @@ export class ImageRequestStore {
 
 	/**
 	 * Completes request `id` with what the requester filled in and moves it to `drawing`, when `user` asked for it,
-	 * it still awaits its details, and the requester said what to draw: a template alone does not. With `details.preview` and a template with a description it keeps them as the request's
-	 * draft instead, for {@link approve}, and the request goes on waiting.
+	 * it still awaits its details, and the requester said what to draw: a template alone does not. With `details.draft` and a template with a description it keeps them as the request's
+	 * draft instead, whose prompt {@link writeDraft} keeps, and the request goes on waiting.
 	 *
 	 * @param details `description`, `aspect` (`null` for the template's own)
 	 *   and `references` replace the request's; left out, they stay. `uploads` is not read: the thread records the files
@@ -243,7 +248,7 @@ export class ImageRequestStore {
 			details.aspect === undefined ? request.aspect : details.aspect;
 		const aspect = picked ?? template?.aspect ?? null;
 		const references = [...(details.references ?? request.references)];
-		if (details.preview === true && template !== null && template.description) {
+		if (details.draft === true && template !== null && template.description) {
 			const draft: ImageDraft = {
 				id: (request.draft?.id ?? 0) + 1,
 				use,
@@ -275,7 +280,7 @@ export class ImageRequestStore {
 			return { kind: "drafted", draft };
 		}
 		const [row] = this.#run(
-			`UPDATE image_requests SET image_use = ?, description = ?, aspect = ?, template = ?, template_description = ?, image_references = ?, draft = NULL, status = 'drawing', updated_at = ?
+			`UPDATE image_requests SET image_use = ?, description = ?, aspect = ?, template = ?, template_description = ?, image_references = ?, prompt = ?, draft = NULL, status = 'drawing', updated_at = ?
 			WHERE id = ? AND status = 'awaiting_details'
 			RETURNING *`,
 			use,
@@ -284,6 +289,7 @@ export class ImageRequestStore {
 			template?.name ?? null,
 			template?.description ?? null,
 			JSON.stringify(references),
+			details.prompt?.trim() || null,
 			this.#now(),
 			id,
 		);
@@ -303,49 +309,6 @@ export class ImageRequestStore {
 			id,
 			draftId,
 		);
-	}
-
-	/**
-	 * Moves request `id` to `drawing` with the details of its draft `draftId` and `prompt`, as `user`, who asked for
-	 * it, approved or changed it.
-	 *
-	 * @returns The request now drawing, or the reason to tell the presser alone.
-	 */
-	approve(
-		id: number,
-		draftId: number,
-		prompt: string,
-		user: ChatUser,
-	): ImageRequestOutcome {
-		const locale = this.#locale();
-		const { refusals } = imageWords(locale);
-		const request = this.find(id);
-		const refusal = detailsRefusal(request, user, locale);
-		if (refusal !== null || request === null) {
-			return { kind: "rejected", reason: refusal ?? refusals.notFound };
-		}
-		const { draft } = request;
-		if (draft === null || draft.id !== draftId) {
-			return { kind: "rejected", reason: refusals.draftReplaced };
-		}
-		if (prompt.trim() === "") {
-			return { kind: "rejected", reason: refusals.noPrompt };
-		}
-		const [row] = this.#run(
-			`UPDATE image_requests SET image_use = ?, description = ?, aspect = ?, template = ?, template_description = ?, image_references = ?, prompt = ?, draft = NULL, status = 'drawing', updated_at = ?
-			WHERE id = ? AND status = 'awaiting_details'
-			RETURNING *`,
-			draft.use,
-			draft.description,
-			draft.aspect,
-			draft.template,
-			draft.templateDescription,
-			JSON.stringify(draft.references),
-			prompt.trim(),
-			this.#now(),
-			id,
-		);
-		return { kind: "chosen", request: toRecord(row) };
 	}
 
 	/**

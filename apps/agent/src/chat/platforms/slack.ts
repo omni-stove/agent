@@ -1,5 +1,6 @@
 import {
 	NEW_TEMPLATE_ACTION,
+	SUGGEST_PROMPT_ACTION,
 	UPLOAD_FIELD,
 	UPLOAD_ROLE_FIELD,
 } from "../../images/fields";
@@ -24,7 +25,7 @@ const MENTION = /^<@([^|>]+)(?:\|[^>]*)?>$/;
 // `@name` is how the mention reads when Slack hands over the post's plain text rather than its markup.
 const LEADING_MENTION = /^\s*(?:<@[^>\s]+>|@[^\s]+)\s*/;
 
-/** The part of a Slack `view_submission` payload that a file input's files are in. */
+/** The part of a Slack payload from a modal that what is entered in it, files included, is in. */
 interface SlackViewSubmission {
 	view?: {
 		state?: {
@@ -33,6 +34,8 @@ interface SlackViewSubmission {
 				Record<
 					string,
 					{
+						value?: string | null;
+						selected_option?: { value: string } | null;
 						files?: {
 							id: string;
 							name?: string;
@@ -67,7 +70,7 @@ export const slackPlatform: ChatPlatform = {
 				files: [UPLOAD_FIELD],
 				with: [UPLOAD_ROLE_FIELD],
 				multiple: [SURVEY_CHOICES_FIELD],
-				buttons: [NEW_TEMPLATE_ACTION],
+				buttons: [NEW_TEMPLATE_ACTION, SUGGEST_PROMPT_ACTION],
 			},
 		);
 	},
@@ -192,6 +195,19 @@ export const slackPlatform: ChatPlatform = {
 				size: size ?? null,
 				...(url_private ? { url: url_private } : { url: "", fileId: id }),
 			}),
+		);
+	},
+
+	modalValues(raw) {
+		const blocks = (raw as SlackViewSubmission | undefined)?.view?.state
+			?.values;
+		return Object.fromEntries(
+			Object.values(blocks ?? {}).flatMap((inputs) =>
+				Object.entries(inputs).map(([id, input]) => [
+					id,
+					input.value ?? input.selected_option?.value ?? "",
+				]),
+			),
 		);
 	},
 

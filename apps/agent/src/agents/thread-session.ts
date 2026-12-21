@@ -1398,7 +1398,7 @@ export class ThreadSession {
 	 * Completes image request `requestId` with `details`, filled in by `user` on its card or in its modal (see
 	 * `ImageRequestStore.choose`). Files added there become images of the thread, and are used after the references
 	 * picked. Draw it next with {@link drawImageRequest}, or write the prompt of the draft it returns with
-	 * {@link writeImageDraft}.
+	 * {@link writeImageDraft} and show it in the form.
 	 *
 	 * @returns Also rejected, with nothing recorded, when the use has no model, its model cannot use the
 	 *   references, or the template picked no longer exists.
@@ -1492,22 +1492,20 @@ export class ThreadSession {
 
 	/**
 	 * Writes the prompt of draft `draftId` of image request `requestId`, unless it already has one, for the requester to
-	 * approve with {@link approveImagePrompt}.
+	 * see in the form, change, and draw with by submitting it.
 	 *
-	 * @param wait `false` to return the draft as it is, without writing.
-	 * @returns The draft, whose `prompt` is `null` when it has not been, or could not be, written; `null` when the draft
-	 *   was replaced or the request no longer waits.
+	 * @returns The draft, whose `prompt` is `null` when it could not be written; `null` when the draft was replaced or
+	 *   the request no longer waits.
 	 */
 	async writeImageDraft(
 		requestId: number,
 		draftId: number,
-		wait = true,
 	): Promise<ImageDraft | null> {
 		const draft = this.#imageRequests.find(requestId)?.draft ?? null;
 		if (draft === null || draft.id !== draftId) {
 			return null;
 		}
-		if (draft.prompt !== null || !wait) {
+		if (draft.prompt !== null) {
 			return draft;
 		}
 		const usage: ModelTokens[] = [];
@@ -1530,19 +1528,6 @@ export class ThreadSession {
 		} finally {
 			await this.#recordUsage(usage, () => this.#usageTarget());
 		}
-	}
-
-	/**
-	 * Takes `prompt`, which `user` approved or changed, for draft `draftId` of image request `requestId` (see
-	 * `ImageRequestStore.approve`). Draw it next with {@link drawImageRequest}.
-	 */
-	approveImagePrompt(
-		requestId: number,
-		draftId: number,
-		prompt: string,
-		user: ChatUser,
-	): ImageRequestOutcome {
-		return this.#imageRequests.approve(requestId, draftId, prompt, user);
 	}
 
 	/**

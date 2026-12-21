@@ -382,7 +382,6 @@ describe("ChatIngress につないだとき", () => {
 			imageRequest: () => null,
 			completeImageRequest: () => ({ kind: "rejected", reason: "not used" }),
 			writeImageDraft: async () => null,
-			approveImagePrompt: () => ({ kind: "rejected", reason: "not used" }),
 			retryImageRequest: () => ({ kind: "rejected", reason: "" }),
 			drawImageRequest: async () => ({ request: null, posts: [] }),
 			pressQuestionButton: async () => ({ kind: "unregistered" }),

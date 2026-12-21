@@ -32,7 +32,7 @@ import { gitHubClientFor } from "../github/client";
 import { DEFAULT_LOCALE, type Locale, type LocaleSource } from "../i18n/locale";
 import {
 	IMAGE_DETAILS_MODAL,
-	IMAGE_PREVIEW_MODAL,
+	IMAGE_TEMPLATE_LIST_MODAL,
 	IMAGE_TEMPLATE_MODAL,
 } from "../images/card";
 import type {
@@ -182,11 +182,11 @@ function createBot(env: Env, ingress: ChatIngress) {
 	chat.onModalSubmit(IMAGE_DETAILS_MODAL, (event) =>
 		ingress.submitImageDetails(event),
 	);
-	chat.onModalSubmit(IMAGE_PREVIEW_MODAL, (event) =>
-		ingress.submitImagePreview(event),
-	);
 	chat.onModalSubmit(IMAGE_TEMPLATE_MODAL, (event) =>
 		ingress.submitImageTemplate(event),
+	);
+	chat.onModalSubmit(IMAGE_TEMPLATE_LIST_MODAL, (event) =>
+		ingress.submitImageTemplateList(event),
 	);
 	chat.onModalSubmit(PREVIEW_LOGIN_MODAL, (event) =>
 		ingress.submitPreviewLogin(event),
@@ -826,24 +826,11 @@ export class IngressAgent extends Agent<Env> {
 					details,
 					user,
 				) as Promise<ImageRequestOutcome>,
-			writeImageDraft: (requestId: number, draftId: number, wait?: boolean) =>
+			writeImageDraft: (requestId: number, draftId: number) =>
 				thread.writeImageDraft(
 					requestId,
 					draftId,
-					wait,
 				) as Promise<ImageDraft | null>,
-			approveImagePrompt: (
-				requestId: number,
-				draftId: number,
-				prompt: string,
-				user: ChatUser,
-			) =>
-				thread.approveImagePrompt(
-					requestId,
-					draftId,
-					prompt,
-					user,
-				) as Promise<ImageRequestOutcome>,
 			retryImageRequest: (requestId: number, user: ChatUser) =>
 				thread.retryImageRequest(
 					requestId,

@@ -18,7 +18,11 @@ import type { CalendarChangeOutcome } from "../calendar-changes/desk";
 import type { ChatChannel } from "../channels/resolver";
 import type { ConversationTurn } from "../conversation/conversation";
 import { ToolError } from "../conversation/errors";
-import { saveTemplate } from "../conversation/tools/image-template";
+import {
+	listTemplates,
+	replaceTemplate,
+	saveTemplate,
+} from "../conversation/tools/image-template";
 import { handleDecisionAction } from "../decisions/actions";
 import {
 	type DecisionActionPayload,
@@ -32,27 +36,29 @@ import {
 	ASPECT_FIELD,
 	DESCRIPTION_FIELD,
 	detailsModal,
+	fitsTemplateModal,
 	imageRequestCard,
-	PROMPT_FIELD,
 	parseAspectField,
 	parseDetailsModalMetadata,
 	parseImageAction,
-	parsePreviewModalMetadata,
 	parsePromptFields,
 	parseReferenceFields,
 	parseRole,
 	parseTemplateField,
 	parseTemplateForm,
 	parseTemplateModalMetadata,
-	previewModal,
+	parseTemplatePick,
 	referenceFields,
 	TEMPLATE_DESCRIPTION_FIELD,
 	TEMPLATE_NAME_FIELD,
+	TEMPLATE_PICK_FIELD,
 	templateFieldId,
+	templateListModal,
 	templateModal,
 } from "../images/card";
 import {
 	NEW_TEMPLATE_ACTION,
+	SUGGEST_PROMPT_ACTION,
 	UPLOAD_FIELD,
 	UPLOAD_ROLE_FIELD,
 } from "../images/fields";
@@ -231,14 +237,7 @@ export interface ThreadHandle {
 	writeImageDraft(
 		requestId: number,
 		draftId: number,
-		wait?: boolean,
 	): Promise<ImageDraft | null>;
-	approveImagePrompt(
-		requestId: number,
-		draftId: number,
-		prompt: string,
-		user: ChatUser,
-	): ImageRequestOutcome | Promise<ImageRequestOutcome>;
 	retryImageRequest(
 		requestId: number,
 		user: ChatUser,
@@ -751,8 +750,9 @@ export class ChatIngress {
 	 * inside a Discord thread is posted and answered in that thread. The post gets {@link MENTION_REACTION}, then
 	 * `DONE_REACTION` or `FAILED_REACTION`, as a mention does.
 	 *
-	 * `/imagen-template` with nothing after it instead opens the modal that saves an image template ({@link submitImageTemplate}),
-	 * where a command can open one and images are not turned off. `/config` with nothing after it likewise opens the
+	 * `/imagen-template` with nothing after it instead opens the list of the image templates, from which one is picked to
+	 * edit or a new one saved ({@link submitImageTemplateList}), or, while there are none, the modal that saves one
+	 * ({@link submitImageTemplate}); this where a command can open one and images are not turned off. `/config` with nothing after it likewise opens the
 	 * settings modal ({@link submitConfig}).
 	 *
 	 * Only its user is told that it was used where the agent cannot talk, or that its post failed. A command by someone
@@ -807,23 +807,29 @@ export class ChatIngress {
 			await tell(words.commandElsewhere);
 			return;
 		}
-		if (
+		const templates =
 			name === "imagen-template" &&
 			event.text.trim() === "" &&
 			support.receipt !== undefined &&
-			event.openModal !== undefined &&
-			(await this.#imageTemplates(place.channel)) !== null
+			event.openModal !== undefined
+				? await this.#imageTemplates(place.channel)
+				: null;
+		if (
+			templates !== null &&
+			support.receipt !== undefined &&
+			event.openModal !== undefined
 		) {
+			const origin = {
+				channelId: event.channel.id,
+				locale,
+				receipt: support.receipt(event.raw),
+			};
 			try {
+				const listed = await listTemplates(templates, locale);
 				await event.openModal(
-					templateModal(
-						{
-							channelId: event.channel.id,
-							locale,
-							receipt: support.receipt(event.raw),
-						},
-						locale,
-					),
+					listed.templates.length === 0
+						? templateModal(origin, locale)
+						: templateListModal(listed.templates, listed.reply, origin, locale),
 				);
 			} catch (error) {
 				const { code, details } = modalError(error);
@@ -1450,10 +1456,10 @@ export class ChatIngress {
 	/**
 	 * Handles the submit of the modal in which the requester fills in an image request (`onModalSubmit` of
 	 * `IMAGE_DETAILS_MODAL`): takes them and draws the image after the modal closes, as drawing outlasts the
-	 * platform's wait for the submit's answer. With a template to work what was typed into, the modal instead turns into
-	 * `previewModal` where the platform can update it, and nothing is drawn until {@link submitImagePreview}.
+	 * platform's wait for the submit's answer. With a template picked, the prompt in the form, written by 「プロンプトを作る」
+	 * ({@link #suggestPrompt}) and maybe changed, is drawn as it is; without one it is written while drawing.
 	 *
-	 * @returns The error to show in the modal when the pick is not taken, or the modal to show next; nothing closes it.
+	 * @returns The error to show in the modal when the pick is not taken; nothing closes it.
 	 */
 	async submitImageDetails(event: {
 		privateMetadata?: string;
@@ -1506,15 +1512,16 @@ export class ChatIngress {
 				errors: { [UPLOAD_ROLE_FIELD]: refusals.noUploadRole },
 			};
 		}
-		const show = modalUpdater(event);
 		const templateField = templateFieldId(event.values);
+		const template = parseTemplateField(
+			templateField === undefined ? undefined : event.values[templateField],
+		);
+		const prompt = template === null ? null : parsePromptFields(event.values);
 		const outcome = await thread.completeImageRequest(
 			metadata.requestId,
 			{
-				preview: show !== null,
-				template: parseTemplateField(
-					templateField === undefined ? undefined : event.values[templateField],
-				),
+				template,
+				...(prompt === null ? {} : { prompt }),
 				...(description === undefined ? {} : { description }),
 				...(aspect === undefined ? {} : { aspect }),
 				...(references === undefined ? {} : { references }),
@@ -1532,21 +1539,21 @@ export class ChatIngress {
 					: (templateField ?? DESCRIPTION_FIELD);
 			return { action: "errors", errors: { [field]: outcome.reason } };
 		}
-		if (outcome.kind === "drafted") {
-			return this.#previewPrompt(metadata, thread, outcome.draft, locale, show);
+		if (outcome.kind === "chosen") {
+			await this.#drawInBackground(
+				metadata.threadId,
+				thread,
+				outcome.request,
+				locale,
+			);
 		}
-		await this.#drawInBackground(
-			metadata.threadId,
-			thread,
-			outcome.request,
-			locale,
-		);
 		return undefined;
 	}
 
 	/**
 	 * Handles a button press in a modal (`onAction` without a thread): 「テンプレートを登録」 in an image request's form opens
-	 * `templateModal` on top of it. Any other press is ignored.
+	 * `templateModal` on top of it, and 「プロンプトを作る」 there writes the prompt into it ({@link #suggestPrompt}). Any
+	 * other press is ignored.
 	 */
 	async modalAction(event: {
 		actionId: string;
@@ -1556,6 +1563,10 @@ export class ChatIngress {
 		adapter: object;
 		raw?: unknown;
 	}): Promise<void> {
+		if (event.actionId === SUGGEST_PROMPT_ACTION) {
+			await this.#suggestPrompt(event);
+			return;
+		}
 		if (event.actionId !== NEW_TEMPLATE_ACTION) {
 			return;
 		}
@@ -1596,8 +1607,61 @@ export class ChatIngress {
 	}
 
 	/**
+	 * Handles the submit of the list of image templates (`onModalSubmit` of `IMAGE_TEMPLATE_LIST_MODAL`): shows in its
+	 * place the modal that edits the template picked, or that saves a new one ({@link submitImageTemplate}).
+	 *
+	 * @returns The modal to show next, or the error to show in the list when the template picked is gone or has a
+	 *   description the modal has no room for.
+	 */
+	async submitImageTemplateList(event: {
+		privateMetadata?: string;
+		values: Record<string, string>;
+		user: { userId: string };
+	}): Promise<ImageModalResponse | undefined> {
+		const origin = parseTemplateModalMetadata(event.privateMetadata);
+		const id = origin === null || "viewId" in origin ? "" : origin.channelId;
+		const channel = platformOfThread(id)?.commands?.place(id)?.channel;
+		if (origin === null || "viewId" in origin || channel === undefined) {
+			console.info(
+				"an image template list of no known channel was submitted; ignored",
+			);
+			return undefined;
+		}
+		if (!(await this.#mayUse(event.user.userId, { channel, url: "" }, id))) {
+			return undefined;
+		}
+		const { locale } = origin;
+		const picked = parseTemplatePick(event.values);
+		if (picked === null) {
+			return { action: "update", modal: templateModal(origin, locale) };
+		}
+		const words = imageTemplateWords(locale);
+		const refuse = (reason: string): ImageModalResponse => ({
+			action: "errors",
+			errors: { [TEMPLATE_PICK_FIELD]: reason },
+		});
+		const templates = await this.#imageTemplates(channel);
+		if (templates === null) {
+			return refuse(words.turnedOff);
+		}
+		const template = await templates.find(picked);
+		if (template === null) {
+			const names = (await templates.list()).map((each) => each.name);
+			return refuse(words.notFound(picked, names));
+		}
+		if (!fitsTemplateModal(template)) {
+			return refuse(imageWords(locale).templateList.tooLong(template.name));
+		}
+		return {
+			action: "update",
+			modal: templateModal(origin, locale, template),
+		};
+	}
+
+	/**
 	 * Handles the submit of the modal that saves an image template (`onModalSubmit` of `IMAGE_TEMPLATE_MODAL`): saves it,
-	 * and has the form below offer it, picked, or tells the user of the command that opened the modal.
+	 * or replaces the contents of the one it edits, and has the form below offer it, picked, or tells the user of the
+	 * command that opened the modal.
 	 *
 	 * @returns The error to show in the modal when it is not saved; nothing closes it, which shows the form below again.
 	 */
@@ -1642,31 +1706,35 @@ export class ChatIngress {
 			action: "errors",
 			errors: { [field]: reason },
 		});
+		const editing = "editing" in origin ? origin.editing : undefined;
+		// The modal that edits a template has no input of its name.
+		const nameField =
+			editing === undefined ? TEMPLATE_NAME_FIELD : TEMPLATE_DESCRIPTION_FIELD;
 		const { name, description, use, aspect } = parseTemplateForm(event.values);
 		if (description.trim() === "") {
 			return refuse(TEMPLATE_DESCRIPTION_FIELD, words.descriptionMissing);
 		}
 		const templates = await this.#imageTemplates(location.channel);
 		if (templates === null) {
-			return refuse(TEMPLATE_NAME_FIELD, words.turnedOff);
+			return refuse(nameField, words.turnedOff);
 		}
 		let saved: Awaited<ReturnType<typeof saveTemplate>>;
 		try {
-			saved = await saveTemplate(
-				templates,
-				{
-					name,
-					description,
-					...(use === null ? {} : { use }),
-					...(aspect === null ? {} : { aspect }),
-				},
-				{ locale, user },
-			);
+			const input = {
+				name: editing ?? name,
+				description,
+				...(use === null ? {} : { use }),
+				...(aspect === null ? {} : { aspect }),
+			};
+			saved =
+				editing === undefined
+					? await saveTemplate(templates, input, { locale, user })
+					: await replaceTemplate(templates, input, { locale, user });
 		} catch (error) {
 			if (!(error instanceof ToolError)) {
 				throw error;
 			}
-			return refuse(TEMPLATE_NAME_FIELD, error.message);
+			return refuse(nameField, error.message);
 		}
 		const tell = async () => {
 			if (!("viewId" in origin)) {
@@ -1689,98 +1757,133 @@ export class ChatIngress {
 	}
 
 	/**
-	 * Handles the submit of the modal that shows an image's prompt (`onModalSubmit` of `IMAGE_PREVIEW_MODAL`): draws the
-	 * prompt as it was submitted after the modal closes. Submitted before it had a prompt, the modal shows it once it is
-	 * written, and one that could not be written is written again.
-	 *
-	 * @returns The error to show in the modal, or the modal to show next; nothing closes it.
+	 * Handles 「プロンプトを作る」 in an image request's form: keeps what is entered there, files included, as the request's
+	 * draft, says in the form that the prompt is being written, writes it from the draft and the template picked, and
+	 * shows it in the form to be drawn with by submitting it. What cannot be drafted, such as no template with a
+	 * description, is said in the form, which keeps what was entered.
 	 */
-	async submitImagePreview(event: {
-		privateMetadata?: string;
-		values: Record<string, string>;
+	async #suggestPrompt(event: {
+		value?: string;
 		user: { userId: string };
-		viewId?: string;
-		adapter?: object;
-	}): Promise<ImageModalResponse | undefined> {
-		const metadata = parsePreviewModalMetadata(event.privateMetadata);
+		adapter: object;
+		raw?: unknown;
+	}): Promise<void> {
+		const metadata = parseDetailsModalMetadata(event.value);
 		const location =
 			metadata === null ? null : parseThreadId(metadata.threadId);
-		if (metadata === null || location === null) {
-			console.info(
-				"an image preview modal without its thread was submitted; ignored",
-			);
-			return undefined;
+		const viewId = (event.raw as { view?: { id?: string } } | undefined)?.view
+			?.id;
+		const show =
+			viewId === undefined
+				? null
+				: modalUpdater({ viewId, adapter: event.adapter });
+		const platform =
+			metadata === null ? null : platformOfThread(metadata.threadId);
+		if (
+			metadata === null ||
+			location === null ||
+			show === null ||
+			platform?.modalValues === undefined
+		) {
+			console.warn("a press to write an image prompt lacks its modal; ignored");
+			return;
 		}
 		if (!(await this.#mayUse(event.user.userId, location, metadata.threadId))) {
-			return undefined;
+			return;
 		}
-		const { threadId, requestId, draftId } = metadata;
+		const { threadId, requestId } = metadata;
 		const thread = await this.#threads(threadId);
 		const locale = await thread.locale();
-		const prompt = parsePromptFields(event.values);
-		if (prompt === null) {
-			const draft = await thread.writeImageDraft(requestId, draftId, false);
-			if (draft === null) {
-				return undefined;
-			}
-			return metadata.failed && draft.prompt === null
-				? this.#previewPrompt(
-						metadata,
-						thread,
-						draft,
-						locale,
-						modalUpdater(event),
-					)
-				: {
-						action: "update",
-						modal: previewModal(threadId, requestId, draft, locale),
-					};
+		const words = imageWords(locale);
+		const values = platform.modalValues(event.raw);
+		const templateField = templateFieldId(values);
+		const template = parseTemplateField(
+			templateField === undefined ? undefined : values[templateField],
+		);
+		const picked = values[ASPECT_FIELD];
+		const aspect = picked === undefined ? undefined : parseAspectField(picked);
+		const description = values[DESCRIPTION_FIELD];
+		const references = parseReferenceFields(values);
+		const files = platform.modalFiles?.(event.raw, UPLOAD_FIELD) ?? [];
+		const uploadRole = parseRole(values[UPLOAD_ROLE_FIELD]);
+		const form = await thread.imageRequest(requestId);
+		if (form === null) {
+			return;
 		}
-		const outcome = await thread.approveImagePrompt(
+		const user = {
+			platform: location.channel.platform,
+			userId: event.user.userId,
+		};
+		const showForm = async (notice: string | null) => {
+			const current = (await thread.imageRequest(requestId)) ?? form;
+			await show(
+				formModal(current, platform.name, threadId, locale, undefined, notice),
+			);
+		};
+		const refuse = (reason: string) =>
+			show(
+				formModal(
+					{
+						...form,
+						request: {
+							...form.request,
+							template,
+							...(description === undefined ? {} : { description }),
+							...(aspect === undefined ? {} : { aspect }),
+						},
+					},
+					platform.name,
+					threadId,
+					locale,
+					undefined,
+					reason,
+				),
+			);
+		// Drafting with a template that has no description would draw the request at once.
+		if (
+			!form.templates.some((each) => each.name === template && each.description)
+		) {
+			await refuse(words.suggest.noTemplate);
+			return;
+		}
+		if (files.length > 0 && uploadRole === null) {
+			await refuse(words.refusals.noUploadRole);
+			return;
+		}
+		const outcome = await thread.completeImageRequest(
 			requestId,
-			draftId,
-			prompt,
-			{ platform: location.channel.platform, userId: event.user.userId },
+			{
+				draft: true,
+				template,
+				...(description === undefined ? {} : { description }),
+				...(aspect === undefined ? {} : { aspect }),
+				...(references === undefined ? {} : { references }),
+				...(uploadRole === null || files.length === 0
+					? {}
+					: { uploads: { files, role: uploadRole } }),
+			},
+			user,
 		);
 		if (outcome.kind === "rejected") {
-			return { action: "errors", errors: { [PROMPT_FIELD]: outcome.reason } };
+			await refuse(outcome.reason);
+			return;
 		}
 		if (outcome.kind === "chosen") {
 			await this.#drawInBackground(threadId, thread, outcome.request, locale);
+			return;
 		}
-		return undefined;
-	}
-
-	/** Has the prompt of `draft` written and shown with `show`, and returns the modal to show meanwhile. */
-	async #previewPrompt(
-		{ threadId, requestId }: { threadId: string; requestId: number },
-		thread: ThreadHandle,
-		draft: ImageDraft,
-		locale: Locale,
-		show: ((modal: ModalElement) => Promise<unknown>) | null,
-	): Promise<ImageModalResponse> {
+		const { draft } = outcome;
 		const write = async () => {
+			await showForm(words.suggest.writing);
 			const written = await thread.writeImageDraft(requestId, draft.id);
 			if (written !== null) {
-				await show?.(
-					previewModal(
-						threadId,
-						requestId,
-						written,
-						locale,
-						written.prompt === null,
-					),
-				);
+				await showForm(written.prompt === null ? words.suggest.failed : null);
 			}
 		};
 		await this.#inBackground(
 			write(),
-			`showing the prompt of image request ${requestId} in ${threadId}`,
+			`writing the prompt of image request ${requestId} in ${threadId}`,
 		);
-		return {
-			action: "update",
-			modal: previewModal(threadId, requestId, draft, locale),
-		};
 	}
 
 	async #drawInBackground(
@@ -1822,6 +1925,10 @@ export class ChatIngress {
 		}
 	}
 
+	/**
+	 * Redraws the card of `request` as it now stands, or deletes it once the image is posted, as the image below says all
+	 * the card would. A card that cannot be deleted is redrawn instead.
+	 */
 	async #redrawImageCard(
 		threadId: string,
 		request: ImageRequestRecord,
@@ -1832,6 +1939,17 @@ export class ChatIngress {
 		}
 		try {
 			const poster = await this.#posterOf(threadId);
+			if (request.status === "drawn" && poster.deleteMessage !== undefined) {
+				try {
+					await poster.deleteMessage(threadId, request.cardMessageId);
+					return;
+				} catch (error) {
+					console.warn(
+						`could not delete the image card ${request.cardMessageId} in ${threadId}; redrawing it`,
+						error,
+					);
+				}
+			}
 			await poster.editMessage(
 				threadId,
 				request.cardMessageId,
@@ -2133,7 +2251,7 @@ export class ChatIngress {
 			}
 			case "images": {
 				const sent = await poster.postMessage(threadId, {
-					markdown: post.text,
+					markdown: "",
 					files: post.images.map((image) => ({
 						...image,
 						data: Uint8Array.from(image.data).buffer,
@@ -2730,6 +2848,7 @@ function formModal(
 	threadId: string,
 	locale: Locale,
 	added?: string,
+	notice: string | null = null,
 ): ModalElement {
 	const fields = referenceFields(platform, form.images.length);
 	return detailsModal(
@@ -2745,6 +2864,7 @@ function formModal(
 			defaultTemplate: form.defaultTemplate,
 			...(added === undefined ? {} : { added }),
 		},
+		notice,
 	);
 }
 

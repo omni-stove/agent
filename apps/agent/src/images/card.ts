@@ -18,6 +18,7 @@ import {
 	IMAGE_ACTION_PREFIX,
 	NEW_TEMPLATE_ACTION,
 	OPEN_ACTION,
+	SUGGEST_PROMPT_ACTION,
 	UPLOAD_FIELD,
 	UPLOAD_ROLE_FIELD,
 } from "./fields";
@@ -28,7 +29,7 @@ import {
 	REFERENCE_ROLES,
 	type ReferenceRole,
 } from "./references";
-import type { FormImage, ImageDraft, ImageRequestRecord } from "./store";
+import type { FormImage, ImageRequestRecord } from "./store";
 import type { ImageTemplate } from "./templates";
 import {
 	IMAGE_ASPECTS,
@@ -40,9 +41,6 @@ import {
 /** The callback ID of the modal in which the requester fills in an image request. */
 export const IMAGE_DETAILS_MODAL = "image_purpose";
 
-/** The callback ID of {@link previewModal}, in which the requester approves the prompt. */
-export const IMAGE_PREVIEW_MODAL = "image_preview";
-
 /** The callback ID of {@link templateModal}, in which the requester saves an image template. */
 export const IMAGE_TEMPLATE_MODAL = "image_template";
 
@@ -51,6 +49,14 @@ export const IMAGE_TEMPLATE_MODAL = "image_template";
  * {@link parseTemplateField}.
  */
 export const TEMPLATE_FIELD = "template";
+
+/** The callback ID of {@link templateListModal}, which lists the image templates and picks one to edit. */
+export const IMAGE_TEMPLATE_LIST_MODAL = "image_template_list";
+
+/** The ID of the select of {@link templateListModal}; read its value with {@link parseTemplatePick}. */
+export const TEMPLATE_PICK_FIELD = "template_pick";
+
+const NEW_TEMPLATE = "new";
 
 /** The ID of the input of the name in {@link templateModal}. */
 export const TEMPLATE_NAME_FIELD = "template_name";
@@ -68,8 +74,6 @@ export const DESCRIPTION_FIELD = "description";
 export const ASPECT_FIELD = "aspect";
 
 const PROMPT_FIELD_PREFIX = "prompt:";
-/** The ID of the first input of {@link previewModal}, which an error about the prompt is shown at. */
-export const PROMPT_FIELD = `${PROMPT_FIELD_PREFIX}0`;
 const REFERENCE_FIELD_PREFIX = "reference:";
 const UNUSED = "unused";
 // Slack rejects a longer label of an input.
@@ -118,14 +122,12 @@ export function imageRequestCard(
 	locale: Locale,
 ): CardElement {
 	const words = imageWords(locale);
-	const use = request.use === null ? null : words.uses[request.use];
 	if (request.status !== "awaiting_details") {
 		const label = orderLabel(request, locale);
 		// Card() is typed as the general ChatElement, but what it builds is always a card.
 		return Card({
 			title: words.card[request.status](label),
 			children: [
-				CardText(words.card.imageOf(use)),
 				// A drawing the Worker died in cannot redraw its card, so the button is there before it is known to be needed.
 				...(request.status === "drawn"
 					? []
@@ -181,13 +183,18 @@ export function referenceFields(
 /**
  * Builds the modal in which the requester fills in `request`: the image template, what to draw and the shape,
  * each starting as what the thread said, and the shape otherwise as the template's own. Without `templates` there is no
- * select of them. On Slack a button opens {@link templateModal} to save one. Its private metadata carries the
- * thread and the request, for the submit handler to find them.
+ * select of them. On Slack a button opens {@link templateModal} to save one, and with templates another,
+ * 「プロンプトを作る」, has the prompt written from what is entered and the template picked into the request's draft; the
+ * modal then shows that prompt, which the requester may change and which is drawn as it is (read it with
+ * {@link parsePromptFields}). Its private metadata carries the thread and the request, for the submit handler and the
+ * buttons to find them.
  *
  * @param locale The thread's language, which the modal's own words are in.
  * @param references The images listed, each starting in its role, and whether files can be added (`upload`).
  * @param offered The workspace's templates, and the name of the channel's default. `added` is the one just saved from
  *   this modal, which is picked whatever was picked before.
+ * @param notice What to say of the writing of the prompt, such as that it is being written, in place of the prompt;
+ *   `null` shows the draft's prompt, if any.
  * @feature generate_image
  */
 export function detailsModal(
@@ -203,6 +210,7 @@ export function detailsModal(
 		defaultTemplate: string | null;
 		added?: string;
 	} = { templates: [], defaultTemplate: null },
+	notice: string | null = null,
 ): ModalElement {
 	const words = imageWords(locale);
 	const { platform } = request.requestedBy;
@@ -254,6 +262,9 @@ export function detailsModal(
 							),
 						}),
 			}),
+			...(templated && platform === "slack"
+				? suggestFields(request, privateMetadata, notice, locale)
+				: []),
 			Select({
 				id: ASPECT_FIELD,
 				label: words.modal.aspect,
@@ -308,6 +319,42 @@ export function detailsModal(
 				: []),
 		],
 	});
+}
+
+/** Builds the button that writes the prompt in {@link detailsModal}, and the prompt of the request's draft or its state. */
+function suggestFields(
+	request: ImageRequestRecord,
+	privateMetadata: string,
+	notice: string | null,
+	locale: Locale,
+): ModalElement["children"] {
+	const words = imageWords(locale).suggest;
+	const prompt = notice === null ? (request.draft?.prompt ?? null) : null;
+	return [
+		TextInput({
+			id: SUGGEST_PROMPT_ACTION,
+			label: prompt === null ? words.button : words.again,
+			// A press in a modal does not tell its thread.
+			initialValue: privateMetadata,
+		}),
+		...(notice !== null
+			? [CardText(notice)]
+			: prompt === null
+				? []
+				: [
+						CardText(words.promptHint, { style: "muted" }),
+						...promptParts(prompt).map((part, index) =>
+							TextInput({
+								id: `${PROMPT_FIELD_PREFIX}${index}`,
+								label: index === 0 ? words.prompt : words.promptContinued,
+								multiline: true,
+								optional: true,
+								maxLength: DESCRIPTION_MAX_LENGTH,
+								initialValue: part,
+							}),
+						),
+					]),
+	];
 }
 
 /** Builds the select of templates, with `picked` picked and listed first, so that it is never among those left out. */
@@ -378,51 +425,127 @@ export function templateFieldId(
 /**
  * Where {@link templateModal} was opened: from the {@link detailsModal} shown as `viewId`, which is to offer the template
  * once it is saved, or by a slash command in `channelId` (the Chat SDK's ID), whose user is told in `locale` by way of
- * `receipt` (`CommandSupport.receipt`).
+ * `receipt` (`CommandSupport.receipt`). `editing` is the name of the saved template the modal edits.
  */
 export type TemplateModalOrigin =
 	| { threadId: string; requestId: number; viewId: string }
-	| { channelId: string; locale: Locale; receipt: object };
+	| CommandTemplateOrigin;
+
+/** Where a slash command opened {@link templateListModal} or {@link templateModal}; see {@link TemplateModalOrigin}. */
+export interface CommandTemplateOrigin {
+	channelId: string;
+	locale: Locale;
+	receipt: object;
+	editing?: string;
+}
+
+/**
+ * Builds the modal that `/imagen-template` with nothing after it opens on Slack when the workspace has templates: the
+ * list of them, `listed` as `listTemplates` writes it, and a select of the one to edit or of saving a new one. Submitted,
+ * it gives way to {@link templateModal} for what was picked; read the pick with {@link parseTemplatePick}, and its
+ * private metadata with {@link parseTemplateModalMetadata}.
+ *
+ * @param locale The language the modal's own words are in.
+ * @feature image_template
+ */
+export function templateListModal(
+	templates: readonly ImageTemplate[],
+	listed: string,
+	origin: CommandTemplateOrigin,
+	locale: Locale,
+): ModalElement {
+	const words = imageWords(locale).templateList;
+	const create = SelectOption({ label: words.create, value: NEW_TEMPLATE });
+	return Modal({
+		callbackId: IMAGE_TEMPLATE_LIST_MODAL,
+		title: words.title,
+		submitLabel: words.submit,
+		closeLabel: words.close,
+		privateMetadata: JSON.stringify(origin),
+		children: [
+			CardText(listed),
+			Select({
+				id: TEMPLATE_PICK_FIELD,
+				label: words.pick,
+				initialOption: NEW_TEMPLATE,
+				options: [
+					create,
+					...templates
+						.slice(0, MAX_TEMPLATE_OPTIONS.slack - 1)
+						.map((template) =>
+							SelectOption({
+								label: template.name,
+								value: `${TEMPLATE_VALUE_PREFIX}${template.name}`,
+							}),
+						),
+				],
+			}),
+		],
+	});
+}
+
+/** Reads the pick of a submitted {@link templateListModal}: the name of the template to edit, or `null` for a new one. */
+export function parseTemplatePick(
+	values: Readonly<Record<string, string>>,
+): string | null {
+	return parseTemplateField(values[TEMPLATE_PICK_FIELD]);
+}
+
+/** Tells whether {@link templateModal} can show the whole description of `template` to edit. */
+export function fitsTemplateModal(template: ImageTemplate): boolean {
+	return (template.description?.length ?? 0) <= DESCRIPTION_MAX_LENGTH;
+}
 
 /**
  * Builds the modal that saves an image template for the whole workspace: its name, its description, and the use and
  * shape, which may be left open. On Slack the button 「テンプレートを登録」 of {@link detailsModal} opens it on top of that
- * modal, and `/imagen-template` with nothing after it opens it on its own. Read what was submitted with
- * {@link parseTemplateForm}, and its private metadata with {@link parseTemplateModalMetadata}.
+ * modal, and `/imagen-template` with nothing after it opens it on its own or by way of {@link templateListModal}. Read
+ * what was submitted with {@link parseTemplateForm}, and its private metadata with {@link parseTemplateModalMetadata}.
  *
  * @param locale The language the modal's own words are in.
+ * @param editing The saved template to edit, whose contents the modal starts with and whose name it keeps; only from a
+ *   slash command, and only one that {@link fitsTemplateModal}.
  * @feature image_template
  */
 export function templateModal(
 	origin: TemplateModalOrigin,
 	locale: Locale,
+	editing?: ImageTemplate,
 ): ModalElement {
 	const { newTemplate: words, uses, aspects } = imageWords(locale);
 	const open = SelectOption({ label: words.open, value: UNUSED });
 	return Modal({
 		callbackId: IMAGE_TEMPLATE_MODAL,
-		title: words.title,
-		submitLabel: words.submit,
+		title: editing === undefined ? words.title : words.editTitle,
+		submitLabel: editing === undefined ? words.submit : words.editSubmit,
 		closeLabel: "viewId" in origin ? words.back : words.close,
-		privateMetadata: JSON.stringify(origin),
+		privateMetadata: JSON.stringify(
+			editing === undefined ? origin : { ...origin, editing: editing.name },
+		),
 		children: [
-			TextInput({
-				id: TEMPLATE_NAME_FIELD,
-				label: words.name,
-				placeholder: words.namePlaceholder,
-				maxLength: MAX_TEMPLATE_NAME_LENGTH,
-			}),
+			// A template is renamed by deleting and saving it again, as the defaults of channels refer to it by name.
+			editing === undefined
+				? TextInput({
+						id: TEMPLATE_NAME_FIELD,
+						label: words.name,
+						placeholder: words.namePlaceholder,
+						maxLength: MAX_TEMPLATE_NAME_LENGTH,
+					})
+				: CardText(`${words.name}: **${editing.name}**`),
 			TextInput({
 				id: TEMPLATE_DESCRIPTION_FIELD,
 				label: words.description,
 				placeholder: words.descriptionPlaceholder,
 				multiline: true,
 				maxLength: DESCRIPTION_MAX_LENGTH,
+				...(editing?.description == null
+					? {}
+					: { initialValue: editing.description }),
 			}),
 			Select({
 				id: TEMPLATE_USE_FIELD,
 				label: words.use,
-				initialOption: UNUSED,
+				initialOption: editing?.use ?? UNUSED,
 				options: [
 					open,
 					...IMAGE_USE_NAMES.map((use) =>
@@ -433,7 +556,7 @@ export function templateModal(
 			Select({
 				id: TEMPLATE_ASPECT_FIELD,
 				label: words.aspect,
-				initialOption: UNUSED,
+				initialOption: editing?.aspect ?? UNUSED,
 				options: [
 					open,
 					...IMAGE_ASPECTS.map((aspect) =>
@@ -472,13 +595,14 @@ export function parseTemplateModalMetadata(
 	if (parsed === null) {
 		return null;
 	}
-	const { channelId, receipt, viewId } = parsed;
+	const { channelId, receipt, viewId, editing } = parsed;
 	if (typeof channelId === "string") {
 		return typeof receipt === "object" && receipt !== null
 			? {
 					channelId,
 					locale: parseLocale(parsed.locale) ?? DEFAULT_LOCALE,
 					receipt,
+					...(typeof editing === "string" ? { editing } : {}),
 				}
 			: null;
 	}
@@ -565,58 +689,6 @@ export function parseImageAction(
 	return null;
 }
 
-/**
- * Builds the modal that replaces {@link detailsModal} once it is submitted with a template: the prompt written from
- * `draft`, which the requester may change before it is drawn. Until it is written the modal says so, or that it could
- * not be when `failed`. Its private metadata carries the thread, the request and the draft
- * ({@link parsePreviewModalMetadata}); read the prompt submitted with {@link parsePromptFields}.
- *
- * @param locale The thread's language, which the modal's own words are in.
- * @feature generate_image
- */
-export function previewModal(
-	threadId: string,
-	requestId: number,
-	draft: ImageDraft,
-	locale: Locale,
-	failed = false,
-): ModalElement {
-	const words = imageWords(locale).preview;
-	return Modal({
-		callbackId: IMAGE_PREVIEW_MODAL,
-		title: words.title,
-		submitLabel:
-			draft.prompt !== null
-				? words.submit
-				: failed
-					? words.retry
-					: words.refresh,
-		closeLabel: words.close,
-		privateMetadata: JSON.stringify({
-			threadId,
-			requestId,
-			draftId: draft.id,
-			failed,
-		}),
-		children:
-			draft.prompt === null
-				? [CardText(failed ? words.failed : words.writing)]
-				: [
-						CardText(words.explanation(draft.template)),
-						...promptParts(draft.prompt).map((part, index) =>
-							TextInput({
-								id: `${PROMPT_FIELD_PREFIX}${index}`,
-								label: index === 0 ? words.prompt : words.promptContinued,
-								multiline: true,
-								optional: index > 0,
-								maxLength: DESCRIPTION_MAX_LENGTH,
-								initialValue: part,
-							}),
-						),
-					],
-	});
-}
-
 /** Splits `prompt` at line breaks, or else spaces, into what an input each takes. */
 function promptParts(prompt: string): string[] {
 	const parts: string[] = [];
@@ -631,7 +703,7 @@ function promptParts(prompt: string): string[] {
 	return [...parts, rest];
 }
 
-/** Reads the prompt of a submitted {@link previewModal}; `null` when it had none to submit yet. */
+/** Reads the prompt of a submitted {@link detailsModal}; `null` when it showed none. */
 export function parsePromptFields(
 	values: Readonly<Record<string, string>>,
 ): string | null {
@@ -644,24 +716,6 @@ export function parsePromptFields(
 		)
 		.map(([, value]) => value);
 	return parts.length === 0 ? null : parts.join("\n").trim();
-}
-
-/**
- * Reads the private metadata of {@link previewModal}.
- *
- * @returns `null` if it does not parse.
- */
-export function parsePreviewModalMetadata(metadata: string | undefined): {
-	threadId: string;
-	requestId: number;
-	draftId: number;
-	failed: boolean;
-} | null {
-	const base = parseDetailsModalMetadata(metadata);
-	const parsed = metadata === undefined ? null : parseJson(metadata);
-	return base === null || typeof parsed?.draftId !== "number"
-		? null
-		: { ...base, draftId: parsed.draftId, failed: parsed.failed === true };
 }
 
 /**

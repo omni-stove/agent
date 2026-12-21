@@ -15,6 +15,12 @@ export const OPEN_ACTION = `${IMAGE_ACTION_PREFIX}open`;
  */
 export const NEW_TEMPLATE_ACTION = `${IMAGE_ACTION_PREFIX}new_template`;
 
+/**
+ * The action ID of the button in `detailsModal` that writes the prompt from what is entered and the template picked, and
+ * shows it in that modal; the Slack adapter puts it in place of the text input of this ID.
+ */
+export const SUGGEST_PROMPT_ACTION = `${IMAGE_ACTION_PREFIX}suggest_prompt`;
+
 /** The ID of the modal's file input, which the Slack and Discord adapters put in place of the text input of this ID. */
 export const UPLOAD_FIELD = "reference_upload";
 

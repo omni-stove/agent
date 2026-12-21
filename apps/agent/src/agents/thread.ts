@@ -198,24 +198,8 @@ export class ThreadAgent extends Agent<Env> {
 	writeImageDraft(
 		requestId: number,
 		draftId: number,
-		wait?: boolean,
 	): Promise<ImageDraft | null> {
-		return this.#threadSession().writeImageDraft(requestId, draftId, wait);
-	}
-
-	/** See {@link ThreadSession.approveImagePrompt}. */
-	approveImagePrompt(
-		requestId: number,
-		draftId: number,
-		prompt: string,
-		user: ChatUser,
-	): ImageRequestOutcome {
-		return this.#threadSession().approveImagePrompt(
-			requestId,
-			draftId,
-			prompt,
-			user,
-		);
+		return this.#threadSession().writeImageDraft(requestId, draftId);
 	}
 
 	/** See {@link ThreadSession.retryImageRequest}. */

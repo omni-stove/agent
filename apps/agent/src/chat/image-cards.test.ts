@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeD1 } from "../d1.test-helper";
-import {
-	detailsModal,
-	imageRequestCard,
-	previewModal,
-	templateModal,
-} from "../images/card";
+import { detailsModal, imageRequestCard, templateModal } from "../images/card";
 import {
 	detailsRefusal,
 	type FormImage,
@@ -134,6 +129,7 @@ function setup(
 		ingress,
 		log,
 		background,
+		poster: async () => poster,
 		thread,
 		templates,
 		current: () => current,
@@ -351,6 +347,42 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		]);
 	});
 
+	it("描いた画像を投稿したら、消せるならカードを消し、消せなければ描き終わりにする", async () => {
+		const t = setup(awaiting(alice));
+		const poster = await t.poster();
+		const deleted: unknown[] = [];
+		poster.deleteMessage = async (threadId, messageId) => {
+			deleted.push([threadId, messageId]);
+		};
+		const submit = () =>
+			t.ingress.submitImageDetails({
+				privateMetadata: JSON.stringify({
+					threadId: slackThread,
+					requestId: 1,
+				}),
+				values: { description: "a knight" },
+				user: { userId: "U1" },
+			});
+		await submit();
+		expect(deleted).toEqual([[slackThread, "CARD"]]);
+		expect(t.log.at(-1)).toEqual({ posted: { markdown: "描いた画像" } });
+
+		const failing = setup(awaiting(alice));
+		(await failing.poster()).deleteMessage = async () => {
+			throw new Error("x");
+		};
+		vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		await failing.ingress.submitImageDetails({
+			privateMetadata: JSON.stringify({ threadId: slackThread, requestId: 1 }),
+			values: { description: "a knight" },
+			user: { userId: "U1" },
+		});
+		expect(failing.log.at(-1)).toEqual({
+			edited: "CARD",
+			card: expect.objectContaining({ title: "キャラクターを描きました" }),
+		});
+	});
+
 	it("失敗したカードの「描き直す」を押すと、選ばれた目的のまま描いて投稿する", async () => {
 		const failed = awaiting(alice, { template: "standing", status: "failed" });
 		expect(JSON.stringify(imageRequestCard(failed, "ja"))).toContain(
@@ -385,63 +417,117 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		expect(t.log).toContainEqual({ posted: { markdown: "描いた画像" } });
 	});
 
-	it("テンプレートで頼むと、モーダルをプロンプトの確認に替え、書けたら見せ、送信されたプロンプトで描く", async () => {
+	it("「プロンプトを作る」で入力内容を下書きに残し、同じモーダルにプロンプトを出し、送信されたプロンプトで描く", async () => {
 		const t = setup(awaiting(alice), { background: true });
-		const draft = {
-			id: 1,
-			use: "character" as const,
-			description: "a knight",
+		const banner = {
+			name: "バナー",
+			use: null,
+			description: "[hair]",
 			aspect: null,
-			template: "バナー",
-			templateDescription: "[hair]",
-			references: [],
-			prompt: null as string | null,
 		};
-		const approved: unknown[] = [];
+		const drafted: ImageDetails[] = [];
+		const chosen: ImageDetails[] = [];
+		let current = t.current();
 		Object.assign(t.thread, {
-			completeImageRequest: (_id: number, details: ImageDetails) =>
-				details.preview
-					? { kind: "drafted", draft }
-					: { kind: "rejected", reason: "no preview" },
-			writeImageDraft: async () => ({ ...draft, prompt: "silver hair" }),
-			approveImagePrompt: (...args: unknown[]) => {
-				approved.push(args);
-				return { kind: "chosen", request: t.current() };
+			imageRequest: () => ({
+				request: current,
+				images: [],
+				acceptsReferences: false,
+				templates: [banner],
+				defaultTemplate: null,
+			}),
+			completeImageRequest: (_id: number, details: ImageDetails) => {
+				if (details.draft) {
+					drafted.push(details);
+					const draft = {
+						id: 1,
+						use: "character" as const,
+						description: details.description ?? "",
+						aspect: null,
+						template: "バナー",
+						templateDescription: "[hair]",
+						references: [],
+						prompt: null as string | null,
+					};
+					current = {
+						...current,
+						template: "バナー",
+						description: draft.description,
+						draft,
+					};
+					return { kind: "drafted", draft };
+				}
+				chosen.push(details);
+				current = { ...current, status: "drawing", draft: null };
+				return { kind: "chosen", request: current };
+			},
+			writeImageDraft: async () => {
+				const draft = current.draft && {
+					...current.draft,
+					prompt: "silver hair",
+				};
+				current = { ...current, draft };
+				return draft;
 			},
 		});
 		const updateModal = vi.fn(async (_viewId: string, _modal: object) => {});
-		const base = {
-			user: { userId: "U1" },
-			viewId: "V1",
-			adapter: { updateModal },
-		};
-		const response = await t.ingress.submitImageDetails({
-			...base,
-			privateMetadata: JSON.stringify({ threadId: slackThread, requestId: 1 }),
-			values: { template: "template:バナー" },
-		});
-		expect(response).toEqual({
-			action: "update",
-			modal: previewModal(slackThread, 1, draft, "ja"),
-		});
-		await Promise.all(t.background);
-		const shown = previewModal(
-			slackThread,
-			1,
-			{ ...draft, prompt: "silver hair" },
-			"ja",
+		const metadata = JSON.stringify({ threadId: slackThread, requestId: 1 });
+		const pressSuggest = (template: string) =>
+			t.ingress.modalAction({
+				actionId: "image:suggest_prompt",
+				value: metadata,
+				user: { userId: "U1" },
+				adapter: { updateModal },
+				raw: {
+					view: {
+						id: "V1",
+						state: {
+							values: {
+								template: {
+									template: { selected_option: { value: template } },
+								},
+								description: { description: { value: "a silver knight" } },
+							},
+						},
+					},
+				},
+			});
+
+		await pressSuggest("none");
+		expect(drafted).toEqual([]);
+		expect(JSON.stringify(updateModal.mock.calls[0]?.[1])).toContain(
+			"説明のあるテンプレートを選んでください",
 		);
-		expect(updateModal.mock.calls).toEqual([["V1", shown]]);
+		expect(JSON.stringify(updateModal.mock.calls[0]?.[1])).toContain(
+			"a silver knight",
+		);
+
+		updateModal.mockClear();
+		await pressSuggest("template:バナー");
+		await Promise.all(t.background);
+		expect(drafted).toMatchObject([
+			{ template: "バナー", description: "a silver knight" },
+		]);
+		const [writing, written] = updateModal.mock.calls.map(([, modal]) =>
+			JSON.stringify(modal),
+		);
+		expect(writing).toContain("プロンプトを作っています");
+		expect(written).toContain('"initialValue":"silver hair"');
+		expect(written).toContain("プロンプトを作り直す");
 		expect(t.log).toEqual([]);
 
 		expect(
-			await t.ingress.submitImagePreview({
-				...base,
-				privateMetadata: shown.privateMetadata,
-				values: { "prompt:0": "red hair" },
+			await t.ingress.submitImageDetails({
+				privateMetadata: metadata,
+				values: {
+					template: "template:バナー",
+					description: "a silver knight",
+					"prompt:0": "red hair",
+				},
+				user: { userId: "U1" },
 			}),
 		).toBeUndefined();
-		expect(approved).toEqual([[1, 1, "red hair", alice]]);
+		expect(chosen).toMatchObject([{ template: "バナー", prompt: "red hair" }]);
 		await Promise.all(t.background);
 		expect(t.log).toContainEqual({ posted: { markdown: "描いた画像" } });
 	});
@@ -622,6 +708,7 @@ describe("フォームからのテンプレートの登録", () => {
 						{ id: "template:バナー", initialOption: "template:バナー" },
 						{ id: "image:new_template" },
 						{ id: "description" },
+						{ id: "image:suggest_prompt" },
 						{ id: "aspect" },
 					],
 				},

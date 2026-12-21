@@ -147,7 +147,6 @@ describe("generate_image", () => {
 			posts: [
 				{
 					kind: "images",
-					text: "キャラクター",
 					use: "character",
 					caption: "銀髪の騎士",
 					images: [
@@ -209,7 +208,6 @@ describe("generate_image", () => {
 			posts: [
 				{
 					kind: "images",
-					text: "イラスト",
 					images: [
 						{ filename: "general-01234567.jpg", mimeType: "image/jpeg" },
 					],
@@ -268,14 +266,14 @@ describe("generate_image", () => {
 		);
 	});
 
-	it("英語のスレッドでは、画像の見出しと失敗の文を英語で返す", async () => {
+	it("英語のスレッドでは、失敗の文を英語で返す", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		expect(
 			await setup(image()).tool.run(
 				{ use: "character", description: "x" },
 				english,
 			),
-		).toMatchObject({ posts: [{ kind: "images", text: "Character" }] });
+		).toMatchObject({ posts: [{ kind: "images", use: "character" }] });
 
 		await expect(
 			setup(image()).tool.run({ use: "item", description: "x" }, english),
