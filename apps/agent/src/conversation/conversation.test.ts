@@ -5094,6 +5094,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(toolNames(api.requests[1])).not.toContain("reminder");
 		expect(standInNames(api.requests[1])).not.toContain("reminder");
 		expect(operationsOf(api.requests[1], "request")).toEqual([
+			"change",
 			"cancel",
 			"hand_over",
 			"pause_reminders",

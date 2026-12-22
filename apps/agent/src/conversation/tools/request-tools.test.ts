@@ -350,7 +350,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
+			'operation は change・cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);
@@ -445,9 +445,9 @@ describe("request: hand_over", () => {
 			"<@U1> is already the requester of request omni-stove/agent#42",
 		);
 		const output = await handOver.run({ user_id: "<@U2|bob>" }, english);
-		expect(output.reply).toBe(
-			"Handed request omni-stove/agent#42 over to <@U2>",
-		);
+		expect(output).toMatchObject({
+			reply: "Handed request omni-stove/agent#42 over to <@U2>",
+		});
 		expect(calls[0]?.input).toMatchObject({
 			body: handOverComment({ from: "alice-gh", to: "bob-gh", by: "alice-gh" }),
 		});

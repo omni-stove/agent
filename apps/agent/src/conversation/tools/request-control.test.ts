@@ -565,7 +565,9 @@ describe("request: cancel", () => {
 			await closeIssue(input);
 		};
 		const output = await cancel.run(CANCEL, context());
-		expect(output.reply).toBe(`依頼を取り消しました: ${parentUrl}`);
+		expect(output).toMatchObject({
+			reply: `依頼を取り消しました: ${parentUrl}`,
+		});
 		expect(events).toEqual([]);
 	});
 
