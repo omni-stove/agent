@@ -8,7 +8,6 @@ import { decisionWords } from "../../decisions/messages";
 import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { pullsWords } from "../../pulls/messages";
 import { ThreadStore } from "../../questions/store";
-import type { ReferenceLedger } from "../../references/types";
 import {
 	alice,
 	fakeGitHubOperations,
@@ -17,6 +16,7 @@ import {
 	mallory,
 	threadDatabase,
 } from "../../questions/thread.test-helper";
+import type { ReferenceLedger } from "../../references/types";
 import { ToolRegistry } from "../../tools";
 import type {
 	DecisionAnswer,
@@ -215,7 +215,8 @@ function setup(
 		...deps,
 		schedule: async () => {},
 		ledger: { list: async () => [] } as unknown as ReferenceLedger,
-		blocked: input.held === true ? "このスレッドにはまだ依頼がありません" : null,
+		blocked:
+			input.held === true ? "このスレッドにはまだ依頼がありません" : null,
 		unfiled: input.held === true ? "起票した依頼がありません" : null,
 	});
 	const tool = {
