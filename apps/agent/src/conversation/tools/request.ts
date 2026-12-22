@@ -5,6 +5,9 @@ import type {
 	ConversationTool,
 	GitHubOperations,
 	IssueRunLookup,
+	IssueThreadLookup,
+	IssueUnlinker,
+	RepoName,
 	RequestEventLog,
 	UserRegistry,
 } from "../../types";
@@ -20,24 +23,35 @@ import {
 	pauseRequestReminders,
 	resumeRequestReminders,
 } from "./pause-reminders";
+import {
+	changeRequestOperation,
+	type DecisionAnswerer,
+	type RequestChangeInput,
+	type RequestChangeOutput,
+} from "./request-change";
 import { requestWords } from "./request-messages";
 import { type ReadRequestOutput, readRequest } from "./request-read";
 import { ISSUE_NUMBER_PROPERTY } from "./thread-request";
 
 /**
- * What `request` does: `cancel` drops the thread's latest request, `hand_over` changes a request's requester,
- * `pause_reminders` and `resume_reminders` stop and restart the agent's reminders about a request's open questions
- * and decisions, and `read` reads how the thread's filed request is going.
+ * What `request` does: `change` changes or redoes what the agent does for a request (its plan, a filed issue, the
+ * worker's run or a pull request), `cancel` drops the thread's latest request, `hand_over` changes a request's
+ * requester, `pause_reminders` and `resume_reminders` stop and restart the agent's reminders about a request's open
+ * questions and decisions, and `read` reads how the thread's filed request is going.
  */
 export type RequestOperation =
+	| "change"
 	| "cancel"
 	| "hand_over"
 	| "pause_reminders"
 	| "resume_reminders"
 	| "read";
 
+/** The operation that names its own target, offered in any thread, with a request or not. */
+const TARGETED_OPERATIONS: readonly RequestOperation[] = ["change"];
+
 /** The operations that act on the thread's latest request, held back while it is missing or cancelled. */
-const CHANGE_OPERATIONS: readonly RequestOperation[] = [
+const LATEST_OPERATIONS: readonly RequestOperation[] = [
 	"cancel",
 	"hand_over",
 	"pause_reminders",
@@ -48,16 +62,19 @@ const CHANGE_OPERATIONS: readonly RequestOperation[] = [
 const READ_OPERATIONS: readonly RequestOperation[] = ["read"];
 
 const OPERATIONS: readonly RequestOperation[] = [
-	...CHANGE_OPERATIONS,
+	...TARGETED_OPERATIONS,
+	...LATEST_OPERATIONS,
 	...READ_OPERATIONS,
 ];
 
 /**
- * The input of `request`, as the model sends it. `cancel` and `read` read nothing else; `hand_over` reads the fields
- * of {@link HandOverRequestInput}; `pause_reminders` reads `until` and `issue_number`; `resume_reminders` reads
- * `issue_number`.
+ * The input of `request`, as the model sends it. `cancel` and `read` read nothing else; `change` reads `target` and
+ * `instruction` ({@link RequestChangeInput}); `hand_over` reads the fields of {@link HandOverRequestInput};
+ * `pause_reminders` reads `until` and `issue_number`; `resume_reminders` reads `issue_number`.
  */
-export interface RequestInput extends Partial<HandOverRequestInput> {
+export interface RequestInput
+	extends Partial<HandOverRequestInput>,
+		RequestChangeInput {
 	operation: RequestOperation;
 	/**
 	 * For `pause_reminders`: the end of a postponement, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the user's time zone; left out to stop
@@ -68,6 +85,7 @@ export interface RequestInput extends Partial<HandOverRequestInput> {
 
 /** What `request` returns to the model: the output of its operation. */
 export type RequestOutput =
+	| RequestChangeOutput
 	| CancelRequestOutput
 	| HandOverRequestOutput
 	| PauseRemindersOutput
@@ -79,17 +97,26 @@ export interface RequestToolDeps {
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
-	/** Where `cancel` records the request's milestone (D1's `request_events`). */
+	/** Where `cancel` and `change` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of a
 	 * postponement by `pause_reminders`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
-	/** The planner and issue-worker runs in flight, which `read` lists (D1's `runs`). */
+	/** The planner, issue-worker and fix runs in flight, which `read` lists and `change` checks (D1's `runs`). */
 	runs: IssueRunLookup;
 	/** The materials of the requests' parent issues, which `read` lists. */
 	ledger: ReferenceLedger;
+	/**
+	 * D1's `issue_links`: where `change` finds the request an issue belongs to, and forgets the manual issues it
+	 * withdraws when it plans a request again.
+	 */
+	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
+	/** The thread's decisions (`DecisionDesk`), which `change` answers on a stuck PR. */
+	decisions: DecisionAnswerer;
+	/** The channel's repo, which `change` reads a bare issue number in; `null` for an unbound channel. */
+	repo: RepoName | null;
 	/**
 	 * Why `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` are not offered (the thread has no request,
 	 * or its latest one is cancelled), or `null` to offer them.
@@ -102,8 +129,11 @@ export interface RequestToolDeps {
 }
 
 /**
- * Builds the conversation tool `request`, which takes what to do with one of the thread's requests as `operation`:
+ * Builds the conversation tool `request`, which takes what to do with a request as `operation`:
  *
+ * - `change` changes or redoes what the agent does for the request an issue or PR belongs to, or this thread's: the
+ *   answer to a stuck PR's decision, a PR fix, a re-plan, a correction of an issue not started on, or the worker run
+ *   again, chosen from where the target stands (`changeRequestOperation`).
  * - `cancel` drops the thread's latest request while it is being planned or waits for answers (`cancelRequest`).
  * - `hand_over` makes another registered user the requester of one of the thread's requests (`handOverRequest`).
  * - `pause_reminders` stops, or with `until` postpones, the agent's own reminders about a request's open questions
@@ -112,32 +142,35 @@ export interface RequestToolDeps {
  * - `read` reads how the thread's newest filed request is going (its parent issue and sub-issues, the runs in
  *   flight, the issues each waits for) and the materials on its parent issue (`readRequest`).
  *
- * Only the operations allowed now are in the schema: the first four unless `deps.blocked` is given, `read` unless
- * `deps.unfiled` is. Register it in the turn's `ToolRegistry` while either is offered. The reminders' pause is part of
- * the request, so turning the `reminders` tool group off leaves it.
+ * Only the operations allowed now are in the schema: `change` always, since the issue or PR to change is often
+ * another thread's; `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` unless `deps.blocked` is given;
+ * `read` unless `deps.unfiled` is. Register it in the turn's `ToolRegistry` of every registered user. The reminders'
+ * pause is part of the request, so turning the `reminders` tool group off leaves it.
  *
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an unknown operation or a `hand_over` without `user_id` (the model can fix
  *   both), with `deps.blocked` or `deps.unfiled` as the final answer for an operation held back, or as the
  *   operation refuses its input.
  * @example
- *   requestTool({ ...deps, blocked: null, unfiled: words.notFiledYet }); // a request being planned without its parent issue
+ *   requestTool({ ...deps, blocked: words.noRequest, unfiled: words.notFiledYet }); // offers `change` alone
  * @feature request
  */
 export function requestTool(
 	deps: RequestToolDeps,
 ): ConversationTool<RequestInput, RequestOutput> {
 	const { blocked, unfiled } = deps;
-	const changes = blocked === null;
+	const latest = blocked === null;
 	const operations = [
-		...(changes ? CHANGE_OPERATIONS : []),
+		...TARGETED_OPERATIONS,
+		...(latest ? LATEST_OPERATIONS : []),
 		...(unfiled === null ? READ_OPERATIONS : []),
 	];
 	return {
 		name: "request",
 		description: [
-			"Act on a request in this thread.",
-			...(changes
+			"Act on a request in this thread, or on the request an issue or pull request belongs to.",
+			"change changes or redoes what the agent does for a request: the plan, an issue already filed, the worker's run, or a pull request (review feedback, a change of approach, resolving its conflicts and CI failures). Name the issue or pull request as target and say what to change as instruction; which step it takes is decided from where it stands. When it returns status ask_target, nothing was done: show the user the candidates (number, title, state) and ask which one they mean, then call it again with that target.",
+			...(latest
 				? [
 						"cancel cancels this thread's latest request; use it only when the user who made the request asks to drop it.",
 						"hand_over makes another registered user the requester.",
@@ -157,7 +190,17 @@ export function requestTool(
 					type: "string",
 					enum: [...operations],
 				},
-				...(changes
+				target: {
+					type: ["string", "null"],
+					description:
+						"For change: the issue or pull request as the user names it: #12, owner/name#12 or its GitHub URL, issue and pull request numbers alike. null for this thread's request when the user names none.",
+				},
+				instruction: {
+					type: ["string", "null"],
+					description:
+						"For change: what to change, self-contained, in the user's language, with what the posts and <history> say of it; null when they only ask to do it again.",
+				},
+				...(latest
 					? {
 							user_id: {
 								type: "string",
@@ -182,9 +225,9 @@ export function requestTool(
 		async run(input, context) {
 			const operation = OPERATIONS.find((each) => each === input.operation);
 			const heldBack =
-				operation === undefined
+				operation === undefined || TARGETED_OPERATIONS.includes(operation)
 					? null
-					: CHANGE_OPERATIONS.includes(operation)
+					: LATEST_OPERATIONS.includes(operation)
 						? blocked
 						: unfiled;
 			if (heldBack !== null) {
@@ -192,6 +235,12 @@ export function requestTool(
 				throw new ToolError(heldBack, { final: true });
 			}
 			switch (operation) {
+				case "change":
+					return changeRequestOperation(
+						deps,
+						{ target: input.target, instruction: input.instruction },
+						context,
+					);
 				case "cancel":
 					return cancelRequest(deps, {}, context);
 				case "hand_over":

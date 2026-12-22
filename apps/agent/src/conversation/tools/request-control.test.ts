@@ -36,17 +36,23 @@ const parentUrl = `https://github.com/${repo}/issues/42`;
 const requestBody = `通知を Slack にも送りたい\n\n---\n\n依頼のスレッド: ${threadUrl}\n`;
 const CANCEL = { operation: "cancel" } as const;
 
-/** What `requestTool` needs besides the thread, offering every operation; `read` is not called here. */
+/** What `requestTool` needs besides the thread, offering every operation; `read` and `change` are not called here. */
 const OFFER_ALL = {
 	runs: { activeOn: async () => [] },
 	ledger: { list: async () => [] } as unknown as ReferenceLedger,
+	links: { find: async () => null, unlink: async () => {} },
+	decisions: {
+		open: () => [],
+		answer: async () => ({ kind: "unregistered" as const }),
+	},
+	repo,
 	blocked: null,
 	unfiled: null,
 };
 
 /**
- * A thread whose request on parent #42 is in `initial`, with `request` (as `cancel`) and the re-plan `change_request`
- * hands a change to (`replan` of the request actions, asked for by alice) over the fake GitHub.
+ * A thread whose request on parent #42 is in `initial`, with `request` (as `cancel`) and the re-plan `request`'s
+ * `change` hands a change to (`replan` of the request actions, asked for by alice) over the fake GitHub.
  */
 function setup(initial: RequestStatus) {
 	const run = threadDatabase();
@@ -123,7 +129,7 @@ function bodyOf(input: unknown): string {
 	return (input as { body: string }).body;
 }
 
-describe("change_request の計画のやり直し", () => {
+describe("request の change の計画のやり直し", () => {
 	it("計画中なら note をコメントして planning を付け直し、計画中のままにする", async () => {
 		const { replan, calls, methods, status, events } = setup("planning");
 		const output = await replan(

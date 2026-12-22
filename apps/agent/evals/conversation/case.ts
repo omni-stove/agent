@@ -325,7 +325,7 @@ export interface ExpectedCall {
 	name: string;
 	/** The part of the input to check; omitted to check only that the tool was called. */
 	input?: Record<string, InputMatcher>;
-	/** Whether the tool may return an error (e.g. change_request refusing). Defaults to `false`. */
+	/** Whether the tool may return an error (e.g. `request`'s `change` refusing). Defaults to `false`. */
 	allow_error?: boolean;
 }
 

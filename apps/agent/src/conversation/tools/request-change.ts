@@ -11,7 +11,6 @@ import { pullsWords } from "../../pulls/messages";
 import type { ThreadStore } from "../../questions/store";
 import type {
 	ChatUser,
-	ConversationTool,
 	DecisionAnswer,
 	DecisionRecord,
 	GitHubOperations,
@@ -20,6 +19,7 @@ import type {
 	IssueUnlinker,
 	RepoName,
 	RequestEventLog,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import { checkRegistered } from "../../users/access";
@@ -39,15 +39,18 @@ import {
 } from "./change-request-route";
 import { requestWords } from "./request-messages";
 
-/** The input of `change_request`, as the model sends it. */
-export interface ChangeRequestInput {
+/**
+ * What `request`'s `change` reads of the model's input. Either may be left out, which counts as `null`, since
+ * `request` is not strict.
+ */
+export interface RequestChangeInput {
 	/** The issue or PR: `12`, `#12`, `owner/name#12` or its URL; `null` for this thread's request. */
-	target: string | null;
+	target?: string | null;
 	/** What to change, as a self-contained statement; `null` to only do it again. */
-	instruction: string | null;
+	instruction?: string | null;
 }
 
-/** Which step `change_request` handed the change to. */
+/** Which step `request`'s `change` handed the change to. */
 export type ChangeRequestAction =
 	| "answer_decision"
 	| "fix_pull"
@@ -56,10 +59,10 @@ export type ChangeRequestAction =
 	| "retry";
 
 /**
- * What `change_request` returns to the model: what was done, with the line to post to the thread; or, with
+ * What `request`'s `change` returns to the model: what was done, with the line to post to the thread; or, with
  * `ask_target`, nothing done and the child issues to ask the user to choose from.
  */
-export type ChangeRequestOutput =
+export type RequestChangeOutput =
 	| {
 			status: "done";
 			action: ChangeRequestAction;
@@ -83,8 +86,8 @@ export interface DecisionAnswerer {
 	}): Promise<DecisionOutcome>;
 }
 
-/** What `change_request` needs: what its route reads and what the steps it hands over to write. */
-export interface ChangeRequestToolDeps {
+/** What `request`'s `change` needs: what its route reads and what the steps it hands over to write. */
+export interface RequestChangeDeps {
 	/** The thread's SQLite. */
 	store: ThreadStore;
 	github: GitHubOperations;
@@ -108,84 +111,56 @@ interface Done {
 }
 
 /**
- * Builds the conversation tool `change_request`, which changes or redoes what the agent is doing for a request:
- * the model names the issue or PR (or none, for this thread's request) and what to change, and the step is
- * chosen from where the target stands (`changeRequest`): the answer to a stuck PR's decision, a PR fix, a
- * re-plan, a correction of an issue the worker has not started on, or the worker run again. Only registered users
- * may call it.
+ * Changes or redoes what the agent is doing for a request, for `request`'s `change`: the model names the issue or
+ * PR (or none, for this thread's request) and what to change, and the step is chosen from where the target stands
+ * (`changeRequest`): the answer to a stuck PR's decision, a PR fix, a re-plan, a correction of an issue the worker
+ * has not started on, or the worker run again. Only registered users may call it.
  *
- * An instruction left `null` does the step again as it was: the stuck PR's 「修正をやり直す」, the PR fixed for
- * its conflicts, CI and review comments, the request planned again with nothing changed, the worker run again;
- * a correction cannot be made without one and is refused.
+ * An instruction left `null` (or blank) does the step again as it was: the stuck PR's 「修正をやり直す」, the PR
+ * fixed for its conflicts, CI and review comments, the request planned again with nothing changed, the worker run
+ * again; a correction cannot be made without one and is refused.
  *
- * Register it in the turn's `ToolRegistry`.
- *
- * @feature change_request
+ * @param input The target and instruction as the model sent them.
+ * @param context The call's user, thread and locale.
+ * @returns What was done with the line to post, or `ask_target` with the candidates to ask the user to choose from,
+ *   when nothing was done.
+ * @throws {ToolError} As the final answer when the caller is not registered, a correction comes without an
+ *   instruction, or the stuck PR's decision cannot be answered; to the model when the target cannot be read or
+ *   changed as asked.
+ * @feature request
  */
-export function changeRequestTool(
-	deps: ChangeRequestToolDeps,
-): ConversationTool<ChangeRequestInput, ChangeRequestOutput> {
-	return {
-		name: "change_request",
-		description: [
-			"Change or redo what the agent does for a request: the plan, an issue already filed, the worker's run, or a",
-			"pull request (review feedback, a change of approach, resolving its conflicts and CI failures). Name the",
-			"issue or pull request and say what to change; which step it takes is decided from where it stands. When",
-			"it returns status ask_target, nothing was done: show the user the candidates (number, title, state) and",
-			"ask which one they mean, then call it again with that target.",
-		].join(" "),
-		strict: true,
-		inputSchema: {
-			type: "object",
-			properties: {
-				target: {
-					type: ["string", "null"],
-					description:
-						"The issue or pull request as the user names it: #12, owner/name#12 or its GitHub URL, issue and pull request numbers alike. null for this thread's request when the user names none.",
-				},
-				instruction: {
-					type: ["string", "null"],
-					description:
-						"What to change, self-contained, in the user's language, with what the posts and <history> say of it; null when they only ask to do it again.",
-				},
-			},
-			required: ["target", "instruction"],
-			additionalProperties: false,
-		},
-		async run(input, context) {
-			const actor = await checkRegistered(
-				deps.users,
-				context.user,
-				context.locale,
-			);
-			if (!actor.ok) {
-				throw new ToolError(actor.reason, { final: true });
-			}
-			const instruction =
-				typeof input.instruction === "string" && input.instruction.trim() !== ""
-					? input.instruction.trim()
-					: null;
-			const step: Step = {
-				deps,
-				instruction,
-				login: actor.user.githubLogin,
-				user: context.user,
-				threadId: context.threadId,
-				locale: context.locale,
-			};
-			const outcome = await changeRequest(deps, handlers(step), {
-				target: typeof input.target === "string" ? input.target : null,
-				locale: context.locale,
-			});
-			return outcome.status === "ask_target"
-				? outcome
-				: { status: "done", ...outcome.result };
-		},
+export async function changeRequestOperation(
+	deps: RequestChangeDeps,
+	input: RequestChangeInput,
+	context: ToolContext,
+): Promise<RequestChangeOutput> {
+	const actor = await checkRegistered(deps.users, context.user, context.locale);
+	if (!actor.ok) {
+		throw new ToolError(actor.reason, { final: true });
+	}
+	const instruction =
+		typeof input.instruction === "string" && input.instruction.trim() !== ""
+			? input.instruction.trim()
+			: null;
+	const step: Step = {
+		deps,
+		instruction,
+		login: actor.user.githubLogin,
+		user: context.user,
+		threadId: context.threadId,
+		locale: context.locale,
 	};
+	const outcome = await changeRequest(deps, handlers(step), {
+		target: typeof input.target === "string" ? input.target : null,
+		locale: context.locale,
+	});
+	return outcome.status === "ask_target"
+		? outcome
+		: { status: "done", ...outcome.result };
 }
 
 interface Step {
-	deps: ChangeRequestToolDeps;
+	deps: RequestChangeDeps;
 	instruction: string | null;
 	login: string;
 	user: ChatUser;

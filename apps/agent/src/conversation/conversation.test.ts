@@ -964,8 +964,8 @@ describe("Conversation: 依頼", () => {
 			"propose_plan",
 			"ask_repo",
 			"list_pull_requests",
-			"change_request",
 			"reference",
+			"request",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1133,8 +1133,8 @@ describe("Conversation: 依頼", () => {
 		const reply = await conversation().reply(turn(["通知設定を作り直したい"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
-			"change_request",
 			"reference",
+			"request",
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
@@ -1811,8 +1811,8 @@ describe("Conversation: 無効にした tool のグループ", () => {
 		}).reply(turn(["何ができる？"]));
 
 		expect(toolNames(api.requests[0])).toEqual([
-			"change_request",
 			"reference",
+			"request",
 			...ACCOUNT_TOOLS,
 			"freee",
 			"search_restaurants",
@@ -2404,7 +2404,6 @@ describe("Conversation: 未登録の人", () => {
 				"propose_plan",
 				"ask_repo",
 				"list_pull_requests",
-				"change_request",
 				"answer_question",
 				"request",
 				"channel_binding",
@@ -2775,18 +2774,15 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		offered: string[];
 		/** The `operation` enum of `reference` offered then. */
 		references: string[];
-		/** The `operation` enum of `request` offered then, or `undefined` when it is a stand-in. */
-		requests: string[] | undefined;
-		/** What `request`'s stand-in replies, when it is one. */
-		standIn?: string;
+		/** The `operation` enum of `request` offered then. */
+		requests: string[];
 	}[] = [
 		{
 			state: "依頼なし",
 			prepare: () => {},
-			offered: ["reference"],
+			offered: ["reference", "request"],
 			references: ["read"],
-			requests: undefined,
-			standIn: "このスレッドにはまだ依頼がありません",
+			requests: ["change"],
 		},
 		{
 			state: "親 Issue を作っている途中",
@@ -2797,7 +2793,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "request"],
 			references: ["read"],
-			requests: CHANGES,
+			requests: ["change", ...CHANGES],
 		},
 		{
 			state: "計画中",
@@ -2806,7 +2802,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "request"],
 			references: ["add", "remove"],
-			requests: [...CHANGES, "read"],
+			requests: ["change", ...CHANGES, "read"],
 		},
 		{
 			state: "回答待ち",
@@ -2815,7 +2811,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "answer_question", "request"],
 			references: ["add", "remove"],
-			requests: [...CHANGES, "read"],
+			requests: ["change", ...CHANGES, "read"],
 		},
 		{
 			state: "起票済み",
@@ -2824,17 +2820,16 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "request"],
 			references: ["read"],
-			requests: [...CHANGES, "read"],
+			requests: ["change", ...CHANGES, "read"],
 		},
 		{
 			state: "取り消し済み",
 			prepare: ({ run }) => {
 				insertRequest(run, "cancelled");
 			},
-			offered: ["reference"],
+			offered: ["reference", "request"],
 			references: ["read"],
-			requests: undefined,
-			standIn: "このスレッドの依頼は取り消されています。新しく依頼してください",
+			requests: ["change"],
 		},
 		{
 			state: "取り消した依頼の後に親 Issue のある依頼が残る",
@@ -2844,18 +2839,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			},
 			offered: ["reference", "request"],
 			references: ["read"],
-			requests: ["read"],
+			requests: ["change", "read"],
 		},
 	];
 
-	for (const {
-		state,
-		prepare,
-		offered,
-		references,
-		requests,
-		standIn,
-	} of states) {
+	for (const { state, prepare, offered, references, requests } of states) {
 		it(`${state}: 状態に合う tool と reference・request の操作だけを出し、出さない tool は理由を返す代わりの tool にする`, async () => {
 			const fixture = setup();
 			await prepare(fixture);
@@ -2866,10 +2854,6 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			expect(requestTools(request)).toEqual(offered);
 			expect(operationsOf(request, "reference")).toEqual(references);
 			expect(operationsOf(request, "request")).toEqual(requests);
-			if (standIn !== undefined) {
-				const reply = await replyOf(prepare, "request", { operation: "read" });
-				expect(reply).toBe(standIn);
-			}
 			expect(
 				standInNames(request)
 					.filter((name) => REQUEST_TOOLS.includes(name as RequestToolName))
@@ -2890,10 +2874,12 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			};
 		}
 
+		const notFiled =
+			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください";
 		const cancel = { operation: "cancel" };
 		expect(await replyOf(() => {}, "request", cancel)).toBe(noRequest);
 		expect(await replyOf(() => {}, "request", { operation: "read" })).toBe(
-			noRequest,
+			notFiled,
 		);
 		const creatingParent = ({ run }: Fixture) => {
 			run(
@@ -2902,9 +2888,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		};
 		expect(
 			await replyOf(creatingParent, "request", { operation: "read" }),
-		).toBe(
-			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
-		);
+		).toBe(notFiled);
 		const cancelledAfterFiled = ({ run }: Fixture) => {
 			insertRequest(run, "filed");
 			insertRequest(run, "cancelled");
@@ -2975,7 +2959,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 					.conversation()
 					.reply(fixture.turn(["リマインドを止めて"]));
 				const [request] = fixture.api.requests;
-				expect(standInNames(request)).toContain("request");
+				expect(operationsOf(request, "request")).toEqual(["change"]);
 				expect(reply.text, `${status} ${operation}`).toBe(reason);
 			}
 		}
@@ -3059,13 +3043,13 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		const unbound = await helpOf(() => {}, alice, { bound: false });
 		expect(unbound).not.toContain(lines.propose_plan);
 		expect(unbound).not.toContain(lines.ask_repo);
-		expect(unbound).toContain(lines.change_request);
+		expect(unbound).toContain(lines.request);
 		expect(unbound).toContain(channelWords("ja").notBound);
 		expect(unbound).not.toContain(lines.search_hotels);
 		expect(unbound).not.toContain(lines.search_restaurants);
 	});
 
-	it("change_request は依頼の状態によらず出し、代わりの tool にしない", async () => {
+	it("request は依頼の状態によらず change つきで出し、代わりの tool にしない", async () => {
 		for (const status of [null, "planning", "filed", "cancelled"] as const) {
 			const fixture = setup();
 			if (status !== null) {
@@ -3074,9 +3058,19 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			fixture.api.respond(text("…"));
 			await fixture.conversation().reply(fixture.turn(["直して"]));
 			const [request] = fixture.api.requests;
-			expect(toolNames(request), String(status)).toContain("change_request");
-			expect(standInNames(request)).not.toContain("change_request");
+			expect(toolNames(request), String(status)).toContain("request");
+			expect(operationsOf(request, "request")).toContain("change");
+			expect(standInNames(request)).not.toContain("request");
 		}
+	});
+
+	it("依頼のないスレッドの登録済みの人のターンでは、request の operation を change だけにする", async () => {
+		const fixture = setup();
+		fixture.api.respond(text("…"));
+		await fixture.conversation().reply(fixture.turn(["#43 の前提が違う"]));
+		const [request] = fixture.api.requests;
+		expect(operationsOf(request, "request")).toEqual(["change"]);
+		expect(standInNames(request)).not.toContain("request");
 	});
 
 	it("依頼 → 取り消し → 依頼 → やり直し → 進捗の確認 が1つのスレッドで通る", async () => {
@@ -3147,7 +3141,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 		await conversation().reply(turn(["代わりに通知をメールで送りたい"]));
 		expect(toolNames(api.requests[4])).toContain("propose_plan");
-		expect(toolNames(api.requests[4])).not.toContain("request");
+		expect(operationsOf(api.requests[4], "request")).toEqual(["change"]);
 		expect(store.latestRequest()).toMatchObject({
 			issueNumber: 2,
 			status: "planning",
@@ -3155,7 +3149,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 		const note = "宛先は登録済みのメールアドレスだけにする";
 		api.respond(
-			toolUse("change_request", { target: null, instruction: note }),
+			toolUse("request", {
+				operation: "change",
+				target: null,
+				instruction: note,
+			}),
 			text("計画し直しています"),
 		);
 		const replanned = await conversation().reply(
@@ -3163,7 +3161,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 		expect(replanned.toolCalls).toMatchObject([
 			{
-				name: "change_request",
+				name: "request",
 				error: null,
 				output: {
 					status: "done",
@@ -3221,7 +3219,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 	});
 
-	it("propose_plan で起票 → change_request で計画のやり直し → change_request で PR の修正 が1つのスレッドで通る", async () => {
+	it("propose_plan で起票 → request の change で計画のやり直し → request の change で PR の修正 が1つのスレッドで通る", async () => {
 		const {
 			api,
 			conversation,
@@ -3259,7 +3257,11 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 		const note = "通知はメールではなく Slack に送る";
 		api.respond(
-			toolUse("change_request", { target: null, instruction: note }),
+			toolUse("request", {
+				operation: "change",
+				target: null,
+				instruction: note,
+			}),
 			text("計画し直しています"),
 		);
 		const replanned = await conversation().reply(
@@ -3267,7 +3269,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 		expect(replanned.toolCalls).toMatchObject([
 			{
-				name: "change_request",
+				name: "request",
 				error: null,
 				output: {
 					status: "done",
@@ -3324,7 +3326,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 		const instruction = "保存ボタンを右寄せにする";
 		api.respond(
-			toolUse("change_request", { target: null, instruction }),
+			toolUse("request", { operation: "change", target: null, instruction }),
 			text("PR を直しています"),
 		);
 		const fixed = await conversation().reply(
@@ -3332,7 +3334,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 		expect(fixed.toolCalls).toMatchObject([
 			{
-				name: "change_request",
+				name: "request",
 				error: null,
 				output: { status: "done", action: "fix_pull", url: pullUrl },
 			},
@@ -3349,14 +3351,18 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(store.latestRequest()?.status).toBe("filed");
 	});
 
-	it("回答待ちでは answer_question と change_request の両方を出し、change_request は依頼を計画中に戻す", async () => {
+	it("回答待ちでは answer_question と request の change の両方を出し、change は依頼を計画中に戻す", async () => {
 		const { api, conversation, turn, run, desk, store, calls, events } =
 			setup();
 		const requestId = insertRequest(run);
 		await desk.ask(requestId, twoQuestions);
 		const note = "通知の対象に管理者も含める";
 		api.respond(
-			toolUse("change_request", { target: null, instruction: note }),
+			toolUse("request", {
+				operation: "change",
+				target: null,
+				instruction: note,
+			}),
 			text("計画し直しています"),
 		);
 		const reply = await conversation().reply(
@@ -3364,8 +3370,9 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		);
 
 		expect(toolNames(api.requests[0])).toEqual(
-			expect.arrayContaining(["answer_question", "change_request"]),
+			expect.arrayContaining(["answer_question", "request"]),
 		);
+		expect(operationsOf(api.requests[0], "request")).toContain("change");
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			action: "plan_again",
 			reply: `計画し直しています: ${parentUrl}`,
@@ -3394,7 +3401,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		]);
 	});
 
-	it("起票済みで子の無い依頼に change_request を呼ぶと、親 Issue の worker のラベルを付け直す", async () => {
+	it("起票済みで子の無い依頼に request の change を呼ぶと、親 Issue の worker のラベルを付け直す", async () => {
 		const { api, conversation, turn, run, issues, calls } = setup();
 		insertRequest(run, "filed");
 		issues.set("omni-stove/agent#42", {
@@ -3403,15 +3410,19 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			labels: ["implementation"],
 		});
 		api.respond(
-			toolUse("change_request", { target: null, instruction: null }),
+			toolUse("request", {
+				operation: "change",
+				target: null,
+				instruction: null,
+			}),
 			text("やり直します"),
 		);
 		const reply = await conversation().reply(turn(["もう一度動かして"]));
 
 		expect(reply.toolCalls).toEqual([
 			{
-				name: "change_request",
-				input: { target: null, instruction: null },
+				name: "request",
+				input: { operation: "change", target: null, instruction: null },
 				output: {
 					status: "done",
 					action: "retry",
@@ -4604,9 +4615,9 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		await bound.conversation().reply(bound.turn(["Issue にしといて"]));
 		expect(
 			toolNames(bound.api.requests[0])?.filter((name) =>
-				["propose_plan", "change_request"].includes(name ?? ""),
+				["propose_plan", "request"].includes(name ?? ""),
 			),
-		).toEqual(["propose_plan", "change_request"]);
+		).toEqual(["propose_plan", "request"]);
 
 		const unbound = setup({ bound: false });
 		unbound.api.respond(
@@ -4629,15 +4640,15 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		});
 	});
 
-	it("change_request は未登録の人には渡さず、呼ばれたら登録の理由を返す", async () => {
+	it("request は未登録の人には代わりの tool として渡し、change を呼ばれたら登録の理由を返す", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(
-			toolUse("change_request", { target: "#42" }),
+			toolUse("request", { operation: "change", target: "#42" }),
 			text("登録してください"),
 		);
 		const reply = await conversation().reply(turn(["#42 を直して"], mallory));
-		expect(toolNames(api.requests[0])).not.toContain("change_request");
-		expect(standInNames(api.requests[0])).toContain("change_request");
+		expect(toolNames(api.requests[0])).not.toContain("request");
+		expect(standInNames(api.requests[0])).toContain("request");
 		expect(reply.text).toBe(NOT_REGISTERED_REASON);
 	});
 
@@ -6204,7 +6215,7 @@ describe("Conversation: 人の見ていない turn", () => {
 		expect(offered).toContain("calendar");
 		for (const name of [
 			"propose_plan",
-			"change_request",
+			"request",
 			"reminder",
 			"user_settings",
 			"access",

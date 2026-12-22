@@ -117,7 +117,6 @@ import {
 	calendarTool,
 	hasCalendarOperations,
 } from "./tools/calendar";
-import { changeRequestTool } from "./tools/change-request";
 import { channelBindingTool } from "./tools/channel-binding";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
@@ -198,7 +197,6 @@ export type ConversationToolName =
 	| RequestToolName
 	| "propose_plan"
 	| "ask_repo"
-	| "change_request"
 	| "list_pull_requests"
 	| "proposal"
 	| "release_demo"
@@ -355,7 +353,6 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"ask_repo",
 	"request",
 	"propose_plan",
-	"change_request",
 	"list_pull_requests",
 	"proposal",
 	"release_demo",
@@ -406,7 +403,7 @@ export const UNTRUSTED_OUTPUT_NOTE = [
 /** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
 const LINKING_TOOLS: readonly ConversationToolName[] = ["connect_google"];
 
-/** The tools offered to a registered user or not depending on the thread's requests. */
+/** The tools on the thread's requests, whose offer to a registered user {@link requestToolReasons} decides. */
 export type RequestToolName = "reference" | "request";
 
 /**
@@ -457,9 +454,9 @@ export function requestOperationReasons(
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
  *   tool's stand-in, `unavailableTool`, returns). For `reference`, the reason is why its `add` and `remove` are not
- *   offered; it is then offered with `read` alone, and replies with the reason to those. `request` is held back
- *   only when none of its operations is offered, with the reason its `cancel` would give; otherwise it is offered
- *   with those of {@link requestOperationReasons}.
+ *   offered; it is then offered with `read` alone, and replies with the reason to those. `request` is always
+ *   `null`: its `change` names its own target, so it is offered in any thread, with the operations on the thread's
+ *   request held back as {@link requestOperationReasons} decides.
  */
 export function requestToolReasons(
 	input: {
@@ -470,14 +467,14 @@ export function requestToolReasons(
 ): Record<RequestToolName, string | null> {
 	const words = conversationWords(locale);
 	const { request } = input;
-	const { blocked, unfiled } = requestOperationReasons(input, locale);
+	const { blocked } = requestOperationReasons(input, locale);
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
 	const planning = status === "planning" || status === "waiting";
 	return {
 		reference: withIssue ?? (planning ? null : words.filedReferences),
-		request: blocked !== null && unfiled !== null ? blocked : null,
+		request: null,
 	};
 }
 
@@ -653,7 +650,7 @@ export interface ConversationDeps {
 	/**
 	 * The thread's `needs_decision` asks: `open` lists those not answered yet, and `answer` records an answer in
 	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `answer_question` and for
-	 * `change_request` on a stuck PR.
+	 * `request`'s `change` on a stuck PR.
 	 */
 	decisions: {
 		open(): DecisionRecord[];
@@ -792,16 +789,16 @@ export interface ConversationDeps {
 	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
-	 * D1's `issue_links`: finds the request an issue belongs to, for `change_request`, and forgets the manual issues
-	 * it withdraws when it plans a request again.
+	 * D1's `issue_links`: finds the request an issue belongs to, for `request`'s `change`, and forgets the manual
+	 * issues it withdraws when it plans a request again.
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
 	/**
-	 * The planner, issue-worker and fix runs in flight, for `request`'s `read`, `change_request`, and `propose_plan` on
+	 * The planner, issue-worker and fix runs in flight, for `request`'s `read` and `change`, and `propose_plan` on
 	 * other threads' requests (D1's `runs`).
 	 */
 	runs: IssueRunLookup;
-	/** Where `change_request` and `request`'s `cancel` record the request's milestones (D1's `request_events`). */
+	/** Where `request`'s `change` and `cancel` record the request's milestones (D1's `request_events`). */
 	events: RequestEventLog;
 	/**
 	 * Schedules a reminder on the thread Agent (its `this.schedule(at, "sendReminder", target)`), for the end of
@@ -904,9 +901,10 @@ export interface ConversationDeps {
  * {@link REGISTERED_TOOLS} need the user's GitHub link (the reason
  * `checkRegistered` gives); the tools that change what everyone shares are offered to every registered user and
  * refuse those who are not admins ({@link ConversationDeps.admins}); `propose_plan`, `ask_repo`, `list_pull_requests`, `proposal` and `release_demo` (the
- * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `change_request` is offered
- * in any thread and refuses what it cannot change, the tools on the
- * thread's request follow its status ({@link requestToolReasons}), except that `reference` is offered to every user:
+ * last two only when {@link ConversationDeps.proposals} and {@link ConversationDeps.releaseDemos} are given) need the channel to be bound, `request` is offered
+ * in any thread with its `change`, which refuses what it cannot change, its other operations following the thread's
+ * request's status ({@link requestOperationReasons}), the tools on the thread's request follow its status
+ * ({@link requestToolReasons}), except that `reference` is offered to every user:
  * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
  * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
  * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
@@ -1152,19 +1150,6 @@ export class Conversation {
 				unavailable[name] = bound.reason;
 			}
 		}
-		// Offered with no request in the thread too, since the issue or PR to change is often another thread's.
-		offer(
-			changeRequestTool({
-				store: deps.store,
-				github: deps.github,
-				users: deps.users,
-				links: deps.links,
-				runs: deps.runs,
-				events: deps.events,
-				decisions: deps.decisions,
-				repo: bound.ok ? bound.repo : null,
-			}),
-		);
 		const { reader, ledger } = deps.references;
 		const planning =
 			request?.status === "planning" || request?.status === "waiting";
@@ -1197,6 +1182,7 @@ export class Conversation {
 				}),
 			);
 		}
+		// Offered with no request in the thread too, since the issue or PR to `change` is often another thread's.
 		offerFor("request", () =>
 			requestTool({
 				store: deps.store,
@@ -1206,6 +1192,9 @@ export class Conversation {
 				schedule: deps.schedule,
 				runs: deps.runs,
 				ledger,
+				links: deps.links,
+				decisions: deps.decisions,
+				repo: bound.ok ? bound.repo : null,
 				...operationReasons,
 				now: deps.now,
 			}),

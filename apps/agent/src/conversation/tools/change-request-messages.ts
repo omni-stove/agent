@@ -1,7 +1,7 @@
 import { dictionary } from "../../i18n/locale";
 
 /**
- * The note handed to the planner when `change_request` plans a request again without an instruction. Read by
+ * The note handed to the planner when `request`'s `change` plans a request again without an instruction. Read by
  * the planner rather than by people in the thread, so it stays in Japanese in every thread, as the rest of the
  * re-plan comment does (`replanComment`).
  */
@@ -9,7 +9,7 @@ export const REPLAN_WITHOUT_INSTRUCTION =
 	"指示はありません。同じ依頼のまま、もう一度計画してください。";
 
 /**
- * The words `change_request` writes for the thread that the request actions it hands over to do not already
+ * The words `request`'s `change` writes for the thread that the request actions it hands over to do not already
  * have: refusals of a target it cannot route, in each language.
  *
  * @example

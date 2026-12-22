@@ -8,6 +8,7 @@ import { decisionWords } from "../../decisions/messages";
 import { fakeMetrics } from "../../metrics/fake-metrics.test-helper";
 import { pullsWords } from "../../pulls/messages";
 import { ThreadStore } from "../../questions/store";
+import type { ReferenceLedger } from "../../references/types";
 import {
 	alice,
 	fakeGitHubOperations,
@@ -30,13 +31,11 @@ import type {
 import { ToolError } from "../errors";
 import { postedReason } from "../posted-error.test-helper";
 import {
-	type ChangeRequestToolDeps,
-	changeRequestTool,
-} from "./change-request";
-import {
 	changeRequestWords,
 	REPLAN_WITHOUT_INSTRUCTION,
 } from "./change-request-messages";
+import { requestTool } from "./request";
+import type { RequestChangeDeps, RequestChangeInput } from "./request-change";
 import { requestWords } from "./request-messages";
 
 const repo: RepoName = "omni-stove/agent";
@@ -105,8 +104,9 @@ function decidedDecision(): DecisionRecord {
 }
 
 /**
- * The tool over a thread whose request (in `status`) has parent #42; the filed request has child #50 with
- * `labels`, closed by PR #60 when `pullOpen`.
+ * `request` over a thread whose request (in `status`) has parent #42; the filed request has child #50 with
+ * `labels`, closed by PR #60 when `pullOpen`. `tool.run` calls it with `operation: change`; `held` builds it as for
+ * a thread with no request, with every other operation held back.
  */
 function setup(
 	input: {
@@ -117,6 +117,7 @@ function setup(
 		active?: RunRecord[];
 		/** What answering the stuck PR's decision comes to, when it is not recorded. */
 		answered?: "unregistered" | "closed";
+		held?: boolean;
 	} = {},
 ) {
 	const run = threadDatabase();
@@ -163,7 +164,7 @@ function setup(
 	const answers: { decisionId: number; answer: DecisionAnswer }[] = [];
 	const open = input.stuck === true ? [stuckDecision()] : [];
 	const metrics = fakeMetrics();
-	const deps: ChangeRequestToolDeps = {
+	const deps: RequestChangeDeps = {
 		store,
 		github: fake.github,
 		users: fakeUsers(),
@@ -210,7 +211,17 @@ function setup(
 		},
 		repo,
 	};
-	const tool = changeRequestTool(deps);
+	const request = requestTool({
+		...deps,
+		schedule: async () => {},
+		ledger: { list: async () => [] } as unknown as ReferenceLedger,
+		blocked: input.held === true ? "このスレッドにはまだ依頼がありません" : null,
+		unfiled: input.held === true ? "起票した依頼がありません" : null,
+	});
+	const tool = {
+		run: (change: RequestChangeInput, at: ToolContext) =>
+			request.run({ operation: "change", ...change }, at),
+	};
 	const context = (user = alice) =>
 		({
 			threadId,
@@ -232,6 +243,7 @@ function setup(
 		...fake,
 		run,
 		links,
+		request,
 		tool,
 		context,
 		writes,
@@ -250,17 +262,32 @@ async function refusal(promise: Promise<unknown>): Promise<string | null> {
 	return postedReason(error);
 }
 
-describe("change_request", () => {
-	it("対象と指示を必須の入力とする tool として登録できる", () => {
-		const { tool } = setup();
-		const [definition] = new ToolRegistry().register(tool).definitions();
-		expect(definition).toMatchObject({
-			name: "change_request",
-			input_schema: {
-				required: ["target", "instruction"],
-				additionalProperties: false,
-			},
+describe("request: change", () => {
+	it("request の operation に change を出し、対象と指示を入力に持つ", () => {
+		const { request } = setup();
+		const [definition] = new ToolRegistry().register(request).definitions();
+		const schema = definition?.input_schema as {
+			properties: Record<string, { type?: unknown; enum?: string[] }>;
+		};
+		expect(definition?.name).toBe("request");
+		expect(schema.properties.operation?.enum).toContain("change");
+		expect(schema.properties.target?.type).toEqual(["string", "null"]);
+		expect(schema.properties.instruction?.type).toEqual(["string", "null"]);
+		expect(definition?.description).toMatch(/ask_target/);
+	});
+
+	it("ほかの操作を出せないスレッドでも change だけを出し、止めずに動かす", async () => {
+		const { request, tool, context, writes } = setup({
+			pullOpen: true,
+			held: true,
 		});
+		const schema = request.inputSchema as {
+			properties: Record<string, { enum?: string[] }>;
+		};
+		expect(schema.properties.operation?.enum).toEqual(["change"]);
+		const output = await tool.run({ target: "#60" }, context());
+		expect(output).toMatchObject({ status: "done", action: "fix_pull" });
+		expect(writes().map((call) => call.method)).toEqual(["requestFix"]);
 	});
 
 	it("登録されていない人は断り、GitHub を読まず、理由をそのまま投稿する", async () => {

@@ -24,7 +24,7 @@ export function refixRequest(note: string | null): string {
 
 /**
  * Returns the request `fix-request.yml` is given when someone asks in a thread to change an open pull request
- * (`change_request`): their instruction, then who asked.
+ * (`request`'s `change`): their instruction, then who asked.
  *
  * @param instruction What to change, as the conversation model wrote it from the posts.
  * @param login The GitHub login of who asked, written without `@` so that the request does not notify them.
@@ -100,7 +100,7 @@ export function noChangeDecision(
  *
  * @param resumeLabel The label that started issue-worker on the PR's issue; 「手元で引き取る」 takes it off.
  * @param locale The thread's language, which the reason and options are written and kept in.
- * @feature answer_question, change_request
+ * @feature answer_question, request
  */
 export function stuckPullRequestDecision(
 	input: {

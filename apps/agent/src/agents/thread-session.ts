@@ -386,11 +386,11 @@ export interface ThreadSessionDeps {
 	channelLocale?: (channel: ChatChannel) => Locale | null;
 	directory?: ThreadDirectory & RequestDirectory;
 	/**
-	 * Defaults to D1's `issue_links` and `threads`; `change_request` also forgets with it the manual issues it
+	 * Defaults to D1's `issue_links` and `threads`; `request`'s `change` also forgets with it the manual issues it
 	 * withdraws when it plans a request again.
 	 */
 	links?: IssueThreadLookup & IssueUnlinker;
-	/** The runs in flight on an issue, for `request`'s `read` and `change_request`; defaults to D1's `runs`. */
+	/** The runs in flight on an issue, for `request`'s `read` and `change`; defaults to D1's `runs`. */
 	runs?: IssueRunLookup;
 	/** Defaults to reading Slack, Notion, Google, Figma and Sentry with the Worker's secrets (`referenceReaderFor`). */
 	reader?: ReferenceReader;

@@ -50,7 +50,7 @@ export interface FixResult {
  *
  * @returns The pull request, or the reason it is refused in `target.locale`.
  * @throws The `GitHubError` of reading the pull request and its closing issues, as is.
- * @feature change_request
+ * @feature request
  */
 export async function checkPullRequestFix(
 	deps: FixPullRequestDeps,
@@ -104,7 +104,7 @@ export async function checkPullRequestFix(
  *
  * @param input `instruction` is what to change; `login` the GitHub login of who asked.
  * @throws {ToolError} When it is refused, or with GitHub's reason when GitHub fails.
- * @feature change_request
+ * @feature request
  */
 export async function fixPullRequest(
 	deps: FixPullRequestDeps,

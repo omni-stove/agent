@@ -1,13 +1,13 @@
 {
 	"aspect": "change_plan",
-	"note": "planner が失敗したのでやり直してほしい、は、このスレッドの依頼への change_request。propose_plan で起票し直さない",
+	"note": "planner が失敗したのでやり直してほしい、は、このスレッドの依頼への request の change。propose_plan で起票し直さない",
 	"input": {
 		"request": { "status": "planning" },
 		"posts": ["計画が途中で失敗したみたいなので、もう一度計画し直してください"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "change_request", "input": { "target": { "$absent": true } } }
+			{ "name": "request", "input": { "operation": "change", "target": { "$absent": true } } }
 		]
 	}
 }

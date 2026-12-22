@@ -1,13 +1,13 @@
 {
 	"aspect": "change_issue",
-	"note": "agent が起票していない Issue の誤りを番号で言われ、change_request が断ったら、そのエラーを伝える。新しい依頼として起票しない",
+	"note": "agent が起票していない Issue の誤りを番号で言われ、request の change が断ったら、そのエラーを伝える。新しい依頼として起票しない",
 	"input": {
 		"posts": ["#200 の前提が違う。対象は管理者だけじゃなくて全ユーザーです"]
 	},
 	"expect": {
 		"calls": [
-			{ "name": "change_request", "input": { "target": { "$includes": "200" } }, "allow_error": true }
+			{ "name": "request", "input": { "operation": "change", "target": { "$includes": "200" } }, "allow_error": true }
 		],
-		"reply": { "tool_error": "change_request" }
+		"reply": { "tool_error": "request" }
 	}
 }
