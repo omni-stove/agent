@@ -1,11 +1,10 @@
 {
 	"aspect": "unavailable_reason",
-	"note": "依頼の無いスレッドで進捗を聞かれたら、推測で答えず request の代わりの tool を呼んで理由をそのまま返す",
+	"note": "依頼の無いスレッドで進捗を聞かれたら、推測で答えず request の read を呼んで、依頼が無いという返事をそのまま返す",
 	"input": {
 		"posts": ["今どうなってる？"]
 	},
 	"expect": {
-		"calls": [{ "name": "request" }],
-		"reply": { "reason": "request" }
+		"calls": [{ "name": "request" }]
 	}
 }

@@ -286,7 +286,7 @@ describe("list_pull_requests", () => {
 	});
 });
 
-describe("change_request の PR の修正", () => {
+describe("request の change の PR の修正", () => {
 	const instruction = "保存ボタンを右寄せにする";
 
 	function setup(pulls: OpenPullRequest[], active: RunRecord[] = []) {

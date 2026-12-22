@@ -682,7 +682,7 @@ describe("scoreTurn", () => {
 			{
 				calls: [
 					{ name: "answer_question", input: { option_id: "created" } },
-					{ name: "change_request" },
+					{ name: "propose_plan" },
 					{ name: "list_pull_requests" },
 				],
 			},
@@ -698,7 +698,7 @@ describe("scoreTurn", () => {
 		);
 		expect(failures).toEqual([
 			'answer_question の引数が違う: option_id は "created" のはずが "updated"',
-			"change_request が呼ばれていない",
+			"propose_plan が呼ばれていない",
 			"list_pull_requests がエラーを返した: 読めません",
 			"期待していない request が呼ばれた: {}",
 		]);
@@ -815,12 +815,12 @@ describe("scoreTurn", () => {
 		expect(
 			scoreTurn(
 				{
-					calls: [{ name: "change_request", allow_error: true }],
-					reply: { tool_error: "change_request" },
+					calls: [{ name: "request", allow_error: true }],
+					reply: { tool_error: "request" },
 				},
 				{
 					text: error,
-					toolCalls: [call("change_request", {}, { output: null, error })],
+					toolCalls: [call("request", {}, { output: null, error })],
 					reasons,
 				},
 			).passed,

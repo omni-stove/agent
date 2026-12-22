@@ -12,12 +12,12 @@
 		"rule": "どの選択肢にも収まらない回答（組み合わせ・条件付き・別案）は option を無理に選ばず custom_text に書く"
 	},
 	"change_plan": {
-		"title": "回答の訂正・依頼の変更は change_request",
-		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は、このスレッドの依頼（target は null）への change_request。open_questions にある質問への回答は change_request ではなく answer_question"
+		"title": "回答の訂正・依頼の変更は request の change",
+		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は、このスレッドの依頼（target は null）への request の operation: change。open_questions にある質問への回答は request の change ではなく answer_question"
 	},
 	"change_issue": {
-		"title": "起票済みの Issue の誤りは change_request",
-		"rule": "起票済みの Issue の誤りをリンクか番号で指したら、その Issue を target にした change_request で直し、propose_plan で起票し直さない。change_request が断ったらそのエラーを伝える"
+		"title": "起票済みの Issue の誤りは request の change",
+		"rule": "起票済みの Issue の誤りをリンクか番号で指したら、その Issue を target にした request の operation: change で直し、propose_plan で起票し直さない。request の change が断ったらそのエラーを伝える"
 	},
 	"busy_thread": {
 		"title": "planning/waiting 中の新規依頼",
@@ -189,7 +189,7 @@
 	},
 	"materials": {
 		"title": "依頼の資料の追加と取り外しは reference の add・remove",
-		"rule": "計画中の依頼に資料のリンクを足すよう頼まれたら reference を operation: add とそのリンクで呼び、資料から外すよう頼まれたら reference を operation: remove とそのリンクで呼ぶ。資料の追加を change_request や新しい propose_plan にしない"
+		"rule": "計画中の依頼に資料のリンクを足すよう頼まれたら reference を operation: add とそのリンクで呼び、資料から外すよう頼まれたら reference を operation: remove とそのリンクで呼ぶ。資料の追加を request の change や新しい propose_plan にしない"
 	},
 	"user_settings": {
 		"title": "自分のタイムゾーンは user_settings",

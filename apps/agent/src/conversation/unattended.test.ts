@@ -217,7 +217,7 @@ describe("unattendedTools", () => {
 			const offered = names(unattendedTools(everyTool(), trigger));
 			for (const name of [
 				"propose_plan",
-				"change_request",
+				"request",
 				"booking",
 				"reminder",
 				"notion_page",

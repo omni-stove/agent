@@ -1,6 +1,6 @@
 {
 	"aspect": "materials",
-	"note": "計画中の依頼の資料のリンクを挙げて「外して」と言われたら、reference の remove にそのリンクを渡す。change_request で依頼の中身を変えない",
+	"note": "計画中の依頼の資料のリンクを挙げて「外して」と言われたら、reference の remove にそのリンクを渡す。request の change で依頼の中身を変えない",
 	"input": {
 		"request": { "status": "planning" },
 		"materials": [

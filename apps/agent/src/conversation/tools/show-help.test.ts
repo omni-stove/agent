@@ -21,7 +21,6 @@ const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
 	"ask_repo",
-	"change_request",
 	"request",
 	"answer_question",
 	"reference",
@@ -205,17 +204,23 @@ describe("show_help", () => {
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
-	it("開発の節の起票・修正・取り消し・交代は、それぞれの tool の行に出す", () => {
+	it("開発の節の起票は propose_plan の行に、直す・やり直す・取り消し・交代は request の行に出す", () => {
 		const words = helpWords("ja");
 		const lines = helpText(full, "ja").split("\n");
 		const dev = lines.slice(
 			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
 		);
-		expect(dev.slice(0, 3)).toEqual([
+		expect(dev.slice(0, 2)).toEqual([
 			`- ${words.lines.propose_plan}`,
-			`- ${words.lines.change_request}`,
 			`- ${words.lines.request}`,
 		]);
+		for (const locale of ["ja", "en"] as const) {
+			expect(helpWords(locale).lines.request).toMatch(
+				locale === "ja" ? /^頼んだことを直す・やり直す。/ : /^Change or redo/,
+			);
+		}
+		expect(words.lines.request).toContain("「この方針で計画し直して」");
+		expect(words.lines.request).toContain("「#43 の前提が違う」");
 		expect(lines.join("\n")).toContain("計画しないで Issue だけ作ること");
 	});
 
@@ -368,12 +373,12 @@ describe("show_help", () => {
 		expect(text).not.toContain("Figma・Sentry のリンク");
 		expect(text).not.toContain("Google Meet の会議の文字起こし");
 		expect(text).toContain("投稿に付いた画像・PDF・テキスト");
-		const noCancel = helpText(
+		const noRequest = helpText(
 			{ ...full, unusable: new Set(["request"]) },
 			"ja",
 		);
-		expect(noCancel).not.toContain(words.lines.request);
-		expect(noCancel).toContain(words.lines.change_request);
+		expect(noRequest).not.toContain(words.lines.request);
+		expect(noRequest).toContain(words.lines.propose_plan);
 	});
 
 	it("管理者だけの行は、頼んだ人がその管理者のときだけ出す", async () => {

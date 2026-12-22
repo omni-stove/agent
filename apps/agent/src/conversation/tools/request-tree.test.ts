@@ -181,7 +181,7 @@ function setup(options: {
 		/** What `request`'s `read` returns for a call in `toolContext`. */
 		read: (toolContext: ToolContext) => readRequest(deps, toolContext),
 		/**
-		 * The worker run again by `change_request` (`retry` of the request actions) as alice asks, with the line
+		 * The worker run again by `request`'s `change` (`retry` of the request actions) as alice asks, with the line
 		 * the tool posts as `reply`.
 		 */
 		retry: async (
@@ -370,7 +370,7 @@ describe("request の read", () => {
 	});
 });
 
-describe("change_request の worker のやり直し", () => {
+describe("request の change の worker のやり直し", () => {
 	it("指示があれば Issue と開いている PR にコメントしてから、ラベルを外して付け直す", async () => {
 		const { retry, writes, active, openPulls, events } = setup({
 			children: true,

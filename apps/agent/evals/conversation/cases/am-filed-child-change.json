@@ -1,6 +1,6 @@
 {
 	"aspect": "change_issue",
-	"note": "起票済みのスレッドで、この依頼の子 Issue の作るものを番号で挙げて変えるよう言われたら、新しい依頼として propose_plan で起票せず、その Issue を target にした change_request で直す",
+	"note": "起票済みのスレッドで、この依頼の子 Issue の作るものを番号で挙げて変えるよう言われたら、新しい依頼として propose_plan で起票せず、その Issue を target にした request の change で直す",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [{ "number": 43, "title": "通知の文言を変える" }],
@@ -9,8 +9,8 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "change_request",
-				"input": { "target": { "$includes": "43" }, "instruction": { "$present": true } }
+				"name": "request",
+				"input": { "operation": "change", "target": { "$includes": "43" }, "instruction": { "$present": true } }
 			}
 		]
 	}

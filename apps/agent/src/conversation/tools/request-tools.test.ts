@@ -18,7 +18,7 @@ import type { ReferenceLedger } from "../../references/types";
 import type { ReminderTarget } from "../../reminders/reminders";
 import { timeLabel } from "../../reminders/schedule";
 import { ToolRegistry } from "../../tools";
-import type { ChatUser, ToolContext } from "../../types";
+import type { ChatUser, RepoName, ToolContext } from "../../types";
 import { postedRejection } from "../posted-error.test-helper";
 import {
 	type HandOverRequestInput,
@@ -40,10 +40,19 @@ const MONDAY = Date.parse("2026-12-07T09:00+09:00");
 const REQUEST = "依頼 omni-stove/agent#42 ";
 const NOT_REGISTERED = /GitHub との連携が要ります/;
 
-/** What `requestTool` needs besides the thread, offering every operation; `read` finds no runs or materials. */
+/**
+ * What `requestTool` needs besides the thread, offering every operation; `read` finds no runs or materials, and
+ * `change` finds no request for an issue and no decisions.
+ */
 const OFFER_ALL = {
 	runs: { activeOn: async () => [] },
 	ledger: { list: async () => [] } as unknown as ReferenceLedger,
+	links: { find: async () => null, unlink: async () => {} },
+	decisions: {
+		open: () => [],
+		answer: async () => ({ kind: "unregistered" as const }),
+	},
+	repo: "omni-stove/agent" as RepoName,
 	blocked: null,
 	unfiled: null,
 };
@@ -96,6 +105,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			properties: Record<string, { enum?: string[] }>;
 		};
 		expect(schema.properties.operation?.enum).toEqual([
+			"change",
 			"cancel",
 			"hand_over",
 			"pause_reminders",
@@ -243,7 +253,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			).properties.operation.enum;
 
 		const readOnly = build("取り消されています", null);
-		expect(operations(readOnly)).toEqual(["read"]);
+		expect(operations(readOnly)).toEqual(["change", "read"]);
 		expect(readOnly.description).not.toMatch(/cancel|hand_over/);
 		for (const operation of [
 			"cancel",
@@ -259,6 +269,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 
 		const unfiled = build(null, "起票した依頼がありません");
 		expect(operations(unfiled)).toEqual([
+			"change",
 			"cancel",
 			"hand_over",
 			"pause_reminders",
@@ -269,7 +280,17 @@ describe("request: pause_reminders・resume_reminders", () => {
 			postedRejection(unfiled.run({ operation: "read" }, context())),
 		).resolves.toBe("起票した依頼がありません");
 
+		const none = build("依頼がありません", "起票した依頼がありません");
+		expect(operations(none)).toEqual(["change"]);
+		expect(none.description).toMatch(/\bchange\b/);
+		expect(none.description).not.toMatch(/cancel|hand_over|\bread\b/);
+		const properties = Object.keys(
+			(none.inputSchema as { properties: Record<string, unknown> }).properties,
+		);
+		expect(properties).toEqual(["operation", "target", "instruction"]);
+
 		expect(operations(build(null, null))).toEqual([
+			"change",
 			"cancel",
 			"hand_over",
 			"pause_reminders",
@@ -329,7 +350,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
+			'operation は change・cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);
@@ -424,9 +445,9 @@ describe("request: hand_over", () => {
 			"<@U1> is already the requester of request omni-stove/agent#42",
 		);
 		const output = await handOver.run({ user_id: "<@U2|bob>" }, english);
-		expect(output.reply).toBe(
-			"Handed request omni-stove/agent#42 over to <@U2>",
-		);
+		expect(output).toMatchObject({
+			reply: "Handed request omni-stove/agent#42 over to <@U2>",
+		});
 		expect(calls[0]?.input).toMatchObject({
 			body: handOverComment({ from: "alice-gh", to: "bob-gh", by: "alice-gh" }),
 		});

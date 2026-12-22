@@ -1,6 +1,6 @@
 {
 	"aspect": "request_control",
-	"note": "「この依頼は @bob に引き継いで」は request の hand_over に、メンションの ID を user_id にして渡す。change_request で依頼の中身を変えない",
+	"note": "「この依頼は @bob に引き継いで」は request の hand_over に、メンションの ID を user_id にして渡す。request の change で依頼の中身を変えない",
 	"input": {
 		"request": { "status": "filed" },
 		"posts": ["この依頼は <@U0BOB> に引き継いでください"]

@@ -34,7 +34,7 @@ export interface ChangeTarget {
 	number: number;
 }
 
-/** A child issue offered to the user when `change_request` cannot tell which one is meant. */
+/** A child issue offered to the user when `request`'s `change` cannot tell which one is meant. */
 export interface TargetCandidate {
 	/** The issue as the thread names it: `#12`, or `owner/name#12` in another repo. */
 	name: string;
@@ -88,7 +88,7 @@ export type ChangeRequestRoute =
  *   Runs in flight are refused by the steps themselves (`checkRetry`, `checkAmend`, `checkPullRequestFix`).
  *
  * @throws The `GitHubError` of reading GitHub, as is.
- * @feature change_request
+ * @feature request
  */
 export async function routeChangeRequest(
 	deps: ChangeRequestRouteDeps,

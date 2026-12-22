@@ -31,7 +31,7 @@ export function refused(reason: string): Refused {
  */
 export function accepted<T extends object>(checked: Checked<T>): T {
 	if (!checked.ok) {
-		// The actions are reached only through `change_request`, whose route hands them a target it has already
+		// The actions are reached only through `request`'s `change`, whose route hands them a target it has already
 		// read, so what is left to refuse is the target's state on GitHub or in the thread, not how it was written.
 		throw new ToolError(checked.reason, { final: true });
 	}
