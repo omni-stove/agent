@@ -10,8 +10,10 @@ import { D1UserRegistry } from "../../users/registry";
 import { ToolError } from "../errors";
 import { postedRejection } from "../posted-error.test-helper";
 import { type AccessOperation, accessTool } from "./access";
-import { channelBindingTool } from "./channel-binding";
-import type { SetOrRemove } from "./set-or-remove";
+import {
+	type ChannelBindingOperation,
+	channelBindingTool,
+} from "./channel-binding";
 
 const alice: ChatUser = { platform: "slack", userId: "U0ALICE" };
 const bob: ChatUser = { platform: "slack", userId: "U0BOB" };
@@ -233,8 +235,8 @@ describe("管理者でない登録済みの人", () => {
 				{ operation: "unregister", user_id: "<@U0ALICE>" },
 				context(bob),
 			),
-			binding.run({ action: "set", repo: "acme/app" }, context(bob)),
-			binding.run({ action: "remove" }, context(bob)),
+			binding.run({ operation: "bind", repo: "acme/app" }, context(bob)),
+			binding.run({ operation: "unbind" }, context(bob)),
 		];
 		for (const run of runs) {
 			await expect(run).rejects.toBeInstanceOf(ToolError);
@@ -356,16 +358,16 @@ describe("channel_binding", () => {
 		return channels.find((b) => b.channelId === channelId)?.repo ?? null;
 	}
 
-	it("tool として登録でき、remove で紐付けをその場で外して元の repo を返す", async () => {
+	it("tool として登録でき、unbind で紐付けをその場で外して元の repo を返す", async () => {
 		const { context, bindings, deps } = await bound();
 		const tool = channelBindingTool({ ...deps, channel: dev });
 		const [definition] = new ToolRegistry().register(tool).definitions();
 		expect(definition).toMatchObject({
 			name: "channel_binding",
-			input_schema: { required: ["action"] },
+			input_schema: { required: ["operation"] },
 		});
 		await expect(
-			tool.run({ action: "remove" }, context(alice)),
+			tool.run({ operation: "unbind" }, context(alice)),
 		).resolves.toEqual({
 			reply:
 				"このチャンネルと acme/app の紐付けを外しました。以後このチャンネルの依頼は起票されません",
@@ -374,46 +376,46 @@ describe("channel_binding", () => {
 		expect(await repoOf(bindings, "C0DEV")).toBeNull();
 	});
 
-	it("紐付けの無いチャンネルの remove は断る", async () => {
+	it("紐付けの無いチャンネルの unbind は断る", async () => {
 		const { context, deps } = await bound();
 		const tool = channelBindingTool({ ...deps, channel: general });
-		const run = tool.run({ action: "remove" }, context(alice));
+		const run = tool.run({ operation: "unbind" }, context(alice));
 		await expect(run).rejects.toBeInstanceOf(ToolError);
 		await expect(postedRejection(run)).resolves.toMatch(
 			/どの repo にも紐付いていない/,
 		);
 	});
 
-	it("もう紐付いている repo は理由をそのまま投稿し、読めない repo や repo の無い set は理由をモデルに返す", async () => {
+	it("もう紐付いている repo は理由をそのまま投稿し、読めない repo や repo の無い bind は理由をモデルに返す", async () => {
 		const { context, deps } = await bound();
 		const tool = channelBindingTool({ ...deps, channel: dev });
 		await expect(
 			postedRejection(
-				tool.run({ action: "set", repo: "acme/app" }, context(alice)),
+				tool.run({ operation: "bind", repo: "acme/app" }, context(alice)),
 			),
 		).resolves.toMatch(/既に acme\/app に紐付いています/);
 		await expect(
 			postedRejection(
-				tool.run({ action: "set", repo: "acme" }, context(alice)),
+				tool.run({ operation: "bind", repo: "acme" }, context(alice)),
 			),
 		).resolves.toBeNull();
 		await expect(
-			postedRejection(tool.run({ action: "set" }, context(alice))),
+			postedRejection(tool.run({ operation: "bind" }, context(alice))),
 		).resolves.toBeNull();
 	});
 
-	it("set で紐付けと付け替えをその場で行い、そう伝える", async () => {
+	it("bind で紐付けと付け替えをその場で行い、そう伝える", async () => {
 		const { context, bindings, deps } = await bound();
 		const bind = channelBindingTool({ ...deps, channel: general });
 		const rebind = channelBindingTool({ ...deps, channel: dev });
 		await expect(
-			bind.run({ action: "set", repo: "acme/web" }, context(alice)),
+			bind.run({ operation: "bind", repo: "acme/web" }, context(alice)),
 		).resolves.toEqual({
 			reply: "このチャンネルの依頼の起票先を acme/web にしました",
 			previous_repo: null,
 		});
 		await expect(
-			rebind.run({ action: "set", repo: "acme/web" }, context(alice)),
+			rebind.run({ operation: "bind", repo: "acme/web" }, context(alice)),
 		).resolves.toEqual({
 			reply: "このチャンネルの依頼の起票先を acme/app から acme/web にしました",
 			previous_repo: "acme/app",
@@ -428,9 +430,9 @@ describe("channel_binding", () => {
 		const rebind = channelBindingTool({ ...deps, channel: dev });
 		const en = context(alice, "en");
 		const replies = [
-			(await bind.run({ action: "set", repo: "acme/web" }, en)).reply,
-			(await rebind.run({ action: "set", repo: "acme/web" }, en)).reply,
-			(await rebind.run({ action: "remove" }, en)).reply,
+			(await bind.run({ operation: "bind", repo: "acme/web" }, en)).reply,
+			(await rebind.run({ operation: "bind", repo: "acme/web" }, en)).reply,
+			(await rebind.run({ operation: "unbind" }, en)).reply,
 		];
 		expect(replies).toEqual([
 			"This channel's requests are now filed to acme/web.",
@@ -439,20 +441,20 @@ describe("channel_binding", () => {
 		]);
 	});
 
-	it("set・remove 以外の action は、紐付けを変えずに受け付ける action を挙げて断る", async () => {
+	it("bind・unbind 以外の operation は、紐付けを変えずに受け付ける operation を挙げて断る", async () => {
 		const { context, bindings, deps } = await bound();
 		const tool = channelBindingTool({ ...deps, channel: dev });
 		const run = tool.run(
-			{ action: "unlink" as SetOrRemove },
+			{ operation: "unlink" as ChannelBindingOperation },
 			context(alice, "en"),
 		);
-		await expect(run).rejects.toThrow(/set or remove/);
+		await expect(run).rejects.toThrow(/Give operation as one of bind, unbind/);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(await repoOf(bindings, "C0DEV")).toBe("acme/app");
 	});
 });
 
-describe("管理者でない人の channel_binding の set", () => {
+describe("管理者でない人の channel_binding の bind", () => {
 	const dev = { platform: "slack", channelId: "C0DEV" } as const;
 	const carol: ChatUser = { platform: "slack", userId: "U0CAROL" };
 
@@ -473,11 +475,11 @@ describe("管理者でない人の channel_binding の set", () => {
 		return { tool, context, repoOfDev };
 	}
 
-	it("紐付けずに、管理者へのメンションつきで依頼を返し、管理者が同じ set を頼めば紐付く", async () => {
+	it("紐付けずに、管理者へのメンションつきで依頼を返し、管理者が同じ bind を頼めば紐付く", async () => {
 		const { tool, context, repoOfDev } = await requesting();
 		await expect(
 			tool.run(
-				{ action: "set", repo: "https://github.com/acme/web" },
+				{ operation: "bind", repo: "https://github.com/acme/web" },
 				context(bob),
 			),
 		).resolves.toEqual({
@@ -488,7 +490,7 @@ describe("管理者でない人の channel_binding の set", () => {
 		});
 		expect(await repoOfDev()).toBe("acme/app");
 		await expect(
-			tool.run({ action: "set", repo: "acme/web" }, context(alice)),
+			tool.run({ operation: "bind", repo: "acme/web" }, context(alice)),
 		).resolves.toEqual({
 			reply: "このチャンネルの依頼の起票先を acme/app から acme/web にしました",
 			previous_repo: "acme/app",
@@ -499,7 +501,7 @@ describe("管理者でない人の channel_binding の set", () => {
 	it("英語のスレッドでは英語で頼む", async () => {
 		const { tool, context } = await requesting();
 		const output = await tool.run(
-			{ action: "set", repo: "acme/web" },
+			{ operation: "bind", repo: "acme/web" },
 			context(bob, "en"),
 		);
 		expect(output.reply).toBe(
@@ -510,18 +512,20 @@ describe("管理者でない人の channel_binding の set", () => {
 	it("GitHub と連携していない人も頼める", async () => {
 		const { tool, context } = await requesting();
 		await expect(
-			tool.run({ action: "set", repo: "acme/web" }, context(mallory)),
+			tool.run({ operation: "bind", repo: "acme/web" }, context(mallory)),
 		).resolves.toMatchObject({ asked_admins: ["U0ALICE", "U0CAROL"] });
 	});
 
 	it("読めない repo は理由をモデルに返し、もう紐付いている repo は理由をそのまま投稿する", async () => {
 		const { tool, context } = await requesting();
 		await expect(
-			postedRejection(tool.run({ action: "set", repo: "acme" }, context(bob))),
+			postedRejection(
+				tool.run({ operation: "bind", repo: "acme" }, context(bob)),
+			),
 		).resolves.toBeNull();
 		await expect(
 			postedRejection(
-				tool.run({ action: "set", repo: "acme/app" }, context(bob)),
+				tool.run({ operation: "bind", repo: "acme/app" }, context(bob)),
 			),
 		).resolves.toMatch(/既に acme\/app に紐付いています/);
 	});
@@ -537,16 +541,16 @@ describe("管理者でない人の channel_binding の set", () => {
 		const before = await bindings.load();
 		await expect(
 			postedRejection(
-				tool.run({ action: "set", repo: "acme/web" }, context(bob)),
+				tool.run({ operation: "bind", repo: "acme/web" }, context(bob)),
 			),
 		).resolves.toMatch(/管理者だけができます/);
 		expect(await bindings.load()).toEqual(before);
 	});
 
-	it("remove は頼まずに断る", async () => {
+	it("unbind は頼まずに断る", async () => {
 		const { tool, context, repoOfDev } = await requesting();
 		await expect(
-			postedRejection(tool.run({ action: "remove" }, context(bob))),
+			postedRejection(tool.run({ operation: "unbind" }, context(bob))),
 		).resolves.toMatch(/管理者だけができます/);
 		expect(await repoOfDev()).toBe("acme/app");
 	});

@@ -12,21 +12,34 @@ import type {
 	ChatUser,
 	ConversationTool,
 	RepoName,
+	ToolContext,
 	UserRegistry,
 } from "../../types";
 import { invalidInput, type Outcome } from "../../users/access";
 import type { AdminCheck } from "../../users/admins";
 import { userWords } from "../../users/messages";
-import { refusalError } from "../errors";
-import { actionProperty, type SetOrRemove, setOrRemove } from "./set-or-remove";
+import { refusalError, ToolError } from "../errors";
 
-/** The input of `channel_binding`, as the model sends it. `repo` is read by `set` alone. */
+/** What `channel_binding` does with the turn's channel's binding. */
+export type ChannelBindingOperation = "bind" | "unbind";
+
+const OPERATIONS: readonly ChannelBindingOperation[] = ["bind", "unbind"];
+
+/** The input of `channel_binding`, as the model sends it. `repo` is read by `bind` alone. */
 export interface ChannelBindingInput {
-	action: SetOrRemove;
+	operation: ChannelBindingOperation;
 	repo?: string;
 }
 
-/** What `channel_binding` returns to the model for `set` by an admin. */
+/** What `channel_binding` reaches; `channel` is the channel of the thread the turn is in. */
+export interface ChannelBindingDeps {
+	users: UserRegistry;
+	admins: AdminCheck;
+	bindings: ChannelBindingStore;
+	channel: ChatChannel;
+}
+
+/** What `channel_binding` returns to the model for `bind` by an admin. */
 export interface LinkChannelOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -35,7 +48,7 @@ export interface LinkChannelOutput {
 }
 
 /**
- * What `channel_binding` returns to the model for `set` by one who is not an admin: the channel was left as it
+ * What `channel_binding` returns to the model for `bind` by one who is not an admin: the channel was left as it
  * was, and the admins were asked to bind it.
  */
 export interface BindingRequestOutput {
@@ -47,7 +60,7 @@ export interface BindingRequestOutput {
 	asked_admins: string[];
 }
 
-/** What `channel_binding` returns to the model for `remove`. */
+/** What `channel_binding` returns to the model for `unbind`. */
 export interface UnlinkChannelOutput {
 	/** The line to post to the thread. */
 	reply: string;
@@ -58,106 +71,125 @@ export interface UnlinkChannelOutput {
 /**
  * Builds the conversation tool `channel_binding`, which changes the turn's channel's binding to a repo at once:
  *
- * - `set` binds the channel to `repo`, or rebinds it from another (see `bindChannelTo`). When the one asking is
+ * - `bind` binds the channel to `repo`, or rebinds it from another (see `bindChannelTo`). When the one asking is
  *   not an admin, it leaves the channel as it is and returns a line mentioning the admins of their platform
  *   (`AdminCheck.list`), telling who asks to bind it to which repo and that an admin binds it by asking the agent
  *   in the thread. When no admin to mention is known, it is refused as before.
- * - `remove` removes its binding (see `unbindChannelFrom`); only an admin may.
+ * - `unbind` removes its binding (see `unbindChannelFrom`); only an admin may.
  *
  * A refused call fails with a reason to post to the thread.
  *
- * @param deps `channel` is the channel of the thread the turn is in.
+ * @throws {ToolError} From `run`, when `operation` is neither `bind` nor `unbind`, with a reason that lists both, so
+ *   that the model calls again (not final).
+ *
  * @feature channel_binding
  */
-export function channelBindingTool(deps: {
-	users: UserRegistry;
-	admins: AdminCheck;
-	bindings: ChannelBindingStore;
-	channel: ChatChannel;
-}): ConversationTool<
+export function channelBindingTool(
+	deps: ChannelBindingDeps,
+): ConversationTool<
 	ChannelBindingInput,
 	LinkChannelOutput | BindingRequestOutput | UnlinkChannelOutput
 > {
-	const reached = {
-		users: deps.users,
-		admins: deps.admins,
-		bindings: deps.bindings,
-	};
 	return {
 		name: "channel_binding",
 		description: [
-			"Bind or rebind this channel to a GitHub repository (set), or remove its binding (remove).",
-			"When the user is not an admin, set binds nothing and instead asks the admins, by mention, to bind it; an admin then binds it by asking in this thread, with set and the same repo.",
+			"Bind or rebind this channel to a GitHub repository (bind), or remove its binding (unbind).",
+			"When the user is not an admin, bind binds nothing and instead asks the admins, by mention, to bind it; an admin then binds it by asking in this thread, with bind and the same repo.",
 		].join(" "),
 		inputSchema: {
 			type: "object",
 			properties: {
-				action: actionProperty(
-					"set: bind or rebind this channel to repo; remove: remove its binding.",
-				),
+				operation: {
+					type: "string",
+					enum: [...OPERATIONS],
+				},
 				repo: {
 					type: "string",
 					description:
-						"For set: the repository as owner/name or its github.com URL. Not used by remove.",
+						"For bind: the repository as owner/name or its github.com URL. Not used by unbind.",
 				},
 			},
-			required: ["action"],
+			required: ["operation"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			const words = channelWords(context.locale);
-			if (setOrRemove(input.action, context.locale) === "remove") {
-				const outcome = await unbindChannelFrom(
-					reached,
-					{ actor: context.user, channel: deps.channel },
-					context.locale,
-				);
-				if (!outcome.ok) {
-					throw refusalError(outcome);
-				}
-				return {
-					reply: words.unbound(outcome),
-					previous_repo: outcome.previous,
-				};
+			switch (input.operation) {
+				case "bind":
+					return bind(deps, input, context);
+				case "unbind":
+					return unbind(deps, context);
+				default:
+					throw new ToolError(
+						channelWords(context.locale).unknownOperation(
+							String(JSON.stringify(input.operation)),
+							OPERATIONS,
+						),
+					);
 			}
-			const repo = typeof input.repo === "string" ? input.repo : "";
-			const actor = context.user;
-			const actorIsAdmin = await deps.admins(actor);
-			if (!actorIsAdmin) {
-				const request = await requestBinding(
-					deps,
-					{ requester: actor, repo },
-					context.locale,
-				);
-				if (request !== null) {
-					if (!request.ok) {
-						throw refusalError(request);
-					}
-					return {
-						reply: request.reply,
-						requested_repo: request.repo,
-						asked_admins: request.admins,
-					};
-				}
-			}
-			const outcome = await bindChannelTo(
-				{
-					...reached,
-					// Asking the platform again for the actor would repeat the call just made.
-					admins: async (user) =>
-						user === actor ? actorIsAdmin : deps.admins(user),
-				},
-				{ actor, channel: deps.channel, repo },
-				context.locale,
-			);
-			if (!outcome.ok) {
-				throw refusalError(outcome);
+		},
+	};
+}
+
+async function bind(
+	deps: ChannelBindingDeps,
+	input: ChannelBindingInput,
+	context: ToolContext,
+): Promise<LinkChannelOutput | BindingRequestOutput> {
+	const repo = typeof input.repo === "string" ? input.repo : "";
+	const actor = context.user;
+	const actorIsAdmin = await deps.admins(actor);
+	if (!actorIsAdmin) {
+		const request = await requestBinding(
+			deps,
+			{ requester: actor, repo },
+			context.locale,
+		);
+		if (request !== null) {
+			if (!request.ok) {
+				throw refusalError(request);
 			}
 			return {
-				reply: words.bound(outcome),
-				previous_repo: outcome.previous,
+				reply: request.reply,
+				requested_repo: request.repo,
+				asked_admins: request.admins,
 			};
+		}
+	}
+	const outcome = await bindChannelTo(
+		{
+			users: deps.users,
+			bindings: deps.bindings,
+			// Asking the platform again for the actor would repeat the call just made.
+			admins: async (user) =>
+				user === actor ? actorIsAdmin : deps.admins(user),
 		},
+		{ actor, channel: deps.channel, repo },
+		context.locale,
+	);
+	if (!outcome.ok) {
+		throw refusalError(outcome);
+	}
+	return {
+		reply: channelWords(context.locale).bound(outcome),
+		previous_repo: outcome.previous,
+	};
+}
+
+async function unbind(
+	deps: ChannelBindingDeps,
+	context: ToolContext,
+): Promise<UnlinkChannelOutput> {
+	const outcome = await unbindChannelFrom(
+		deps,
+		{ actor: context.user, channel: deps.channel },
+		context.locale,
+	);
+	if (!outcome.ok) {
+		throw refusalError(outcome);
+	}
+	return {
+		reply: channelWords(context.locale).unbound(outcome),
+		previous_repo: outcome.previous,
 	};
 }
 

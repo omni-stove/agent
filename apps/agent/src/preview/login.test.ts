@@ -9,6 +9,7 @@ import { ToolError } from "../conversation/errors";
 import { postedRejection } from "../conversation/posted-error.test-helper";
 import {
 	type PreviewLoginInput,
+	type PreviewLoginOperation,
 	type PreviewLoginToolDeps,
 	previewLoginTool,
 	type SetPreviewLoginOutput,
@@ -28,7 +29,7 @@ const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
 const PASSWORD = "hunter2 secret";
 const THREAD = "slack:C0DEV:1700000000.000100";
 const INPUT: PreviewLoginInput = {
-	action: "set",
+	operation: "set",
 	login_path: "/login",
 	fields: ["#email", "#password"],
 	submit: "button[type=submit]",
@@ -39,7 +40,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-/** Calls `preview_login` with `input` (whose `action` is `set`), and returns the output with the card's post. */
+/** Calls `preview_login` with `input` (whose `operation` is `set`), and returns the output with the card's post. */
 async function setLogin(
 	deps: PreviewLoginToolDeps,
 	input: PreviewLoginInput,
@@ -255,16 +256,38 @@ describe("値の入力と保存", () => {
 		);
 		const tool = previewLoginTool(t.deps);
 		await expect(
-			tool.run({ action: "remove" }, t.context(alice, "en")),
+			tool.run({ operation: "remove" }, t.context(alice, "en")),
 		).resolves.toEqual({
 			reply:
 				"Removed the preview sign-in of acme/app. Its next previews are shot signed out.",
 		});
 		await expect(
 			postedRejection(
-				tool.run({ action: "remove", repo: "acme/app" }, t.context(alice)),
+				tool.run({ operation: "remove", repo: "acme/app" }, t.context(alice)),
 			),
 		).resolves.toMatch(/ログイン情報がありません/);
+	});
+
+	it("set・remove 以外の operation は、ログイン情報を変えずに受け付ける operation を挙げて断る", async () => {
+		const t = setup();
+		const saved = {
+			loginPath: "/login",
+			fields: { "#p": PASSWORD },
+			submit: "b",
+			host: "pr-1.example.com",
+		};
+		await t.store.save("acme/app", saved, "alice-gh");
+		const run = previewLoginTool(t.deps).run(
+			{ ...INPUT, operation: "delete" as PreviewLoginOperation },
+			t.context(alice, "en"),
+		);
+		await expect(run).rejects.toBeInstanceOf(ToolError);
+		await expect(run).rejects.toThrow(/Give operation as one of set, remove/);
+		await expect(postedRejection(run)).resolves.toBeNull();
+		await expect(t.store.find("acme/app")).resolves.toEqual(saved);
+		expect(
+			t.sqlite.prepare("SELECT * FROM preview_login_drafts").all(),
+		).toEqual([]);
 	});
 });
 

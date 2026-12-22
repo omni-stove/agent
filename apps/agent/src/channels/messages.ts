@@ -22,6 +22,8 @@ export const channelWords = dictionary({
 			`このチャンネルの依頼の起票先を ${input.previous === null ? "" : `${input.previous} から `}${input.repo} にしました`,
 		unbound: (input: { previous: RepoName }) =>
 			`このチャンネルと ${input.previous} の紐付けを外しました。以後このチャンネルの依頼は起票されません`,
+		unknownOperation: (given: string, operations: readonly string[]) =>
+			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
 	},
 	en: {
 		notBound: `This channel is not bound to a repo yet. When one of the agent's admins asks "Use owner/name for this channel", I will bind it.`,
@@ -34,5 +36,7 @@ export const channelWords = dictionary({
 			`This channel's requests are now filed to ${input.repo}${input.previous === null ? "" : ` instead of ${input.previous}`}.`,
 		unbound: (input) =>
 			`Unbound this channel from ${input.previous}. Requests in this channel are no longer filed.`,
+		unknownOperation: (given, operations) =>
+			`Give operation as one of ${operations.join(", ")}: ${given}`,
 	},
 });

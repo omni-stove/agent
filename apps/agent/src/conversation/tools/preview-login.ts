@@ -9,15 +9,19 @@ import type {
 	UserRegistry,
 } from "../../types";
 import type { AdminCheck } from "../../users/admins";
-import { refusalError } from "../errors";
-import { actionProperty, type SetOrRemove, setOrRemove } from "./set-or-remove";
+import { refusalError, ToolError } from "../errors";
+
+/** What `preview_login` does with a repo's preview sign-in. */
+export type PreviewLoginOperation = "set" | "remove";
+
+const OPERATIONS: readonly PreviewLoginOperation[] = ["set", "remove"];
 
 /**
  * The input of `preview_login`, as the model sends it. `login_path`, `fields`, `submit` and `host` are read by `set`
  * alone; one it lacks is taken as empty, which `prepareLogin` refuses.
  */
 export interface PreviewLoginInput {
-	action: SetOrRemove;
+	operation: PreviewLoginOperation;
 	repo?: string;
 	login_path?: string;
 	fields?: string[];
@@ -58,6 +62,8 @@ export interface PreviewLoginToolDeps {
  * Only a registered admin of the agent may do either. Without `repo` it acts on the repo the channel is bound to. A
  * refused call fails with a reason to post to the thread.
  *
+ * @throws {ToolError} From `run`, when `operation` is neither `set` nor `remove`, with a reason that lists both, so
+ *   that the model calls again (not final).
  * @feature preview_login
  */
 export function previewLoginTool(
@@ -78,9 +84,10 @@ export function previewLoginTool(
 		inputSchema: {
 			type: "object",
 			properties: {
-				action: actionProperty(
-					"set: set the repo's preview sign-in; remove: remove it.",
-				),
+				operation: {
+					type: "string",
+					enum: [...OPERATIONS],
+				},
 				repo: {
 					type: "string",
 					description:
@@ -111,15 +118,22 @@ export function previewLoginTool(
 					].join(" "),
 				},
 			},
-			required: ["action"],
+			required: ["operation"],
 			additionalProperties: false,
 		},
 		async run(input, context) {
-			switch (setOrRemove(input.action, context.locale)) {
+			switch (input.operation) {
 				case "set":
 					return prepare(deps, input, context);
 				case "remove":
 					return remove(deps, input, context);
+				default:
+					throw new ToolError(
+						previewLoginWords(context.locale).unknownOperation(
+							String(JSON.stringify(input.operation)),
+							OPERATIONS,
+						),
+					);
 			}
 		},
 	};
