@@ -57,6 +57,8 @@ export const previewLoginWords = dictionary({
 			`${repo} のプレビューのログイン情報を保存しました。次のプレビューから、登録したホストならログインしてから撮ります`,
 		removed: (repo: RepoName) =>
 			`${repo} のプレビューのログイン情報を消しました。次のプレビューからログインせずに撮ります`,
+		unknownOperation: (given: string, operations: readonly string[]) =>
+			`operation は ${operations.join("・")} のどれかで指定してください: ${given}`,
 	},
 	en: {
 		noKey:
@@ -100,5 +102,7 @@ export const previewLoginWords = dictionary({
 			`Saved the preview sign-in of ${repo}. Its next previews on the host given are shot signed in.`,
 		removed: (repo) =>
 			`Removed the preview sign-in of ${repo}. Its next previews are shot signed out.`,
+		unknownOperation: (given, operations) =>
+			`Give operation as one of ${operations.join(", ")}: ${given}`,
 	},
 });

@@ -125,7 +125,7 @@ export class D1PreviewLogins implements PreviewLoginStore {
 		const fields = plain === null ? null : fieldsOf(plain);
 		if (fields === null) {
 			throw new PreviewLoginsError(
-				`the sign-in of ${row.repo} cannot be read; set it again with preview_login (action set)`,
+				`the sign-in of ${row.repo} cannot be read; set it again with preview_login (operation set)`,
 			);
 		}
 		return {

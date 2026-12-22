@@ -3574,13 +3574,13 @@ describe("Conversation: 登録と紐付け", () => {
 		expect(await users.find(bob)).toBe(null);
 	});
 
-	it("紐付けの依頼で channel_binding の set を呼び、その場で紐付ける", async () => {
+	it("紐付けの依頼で channel_binding の bind を呼び、その場で紐付ける", async () => {
 		const { api, conversation, turn, calls, bindings } = setup({
 			bound: false,
 		});
 		api.respond(
 			toolUse("channel_binding", {
-				action: "set",
+				operation: "bind",
 				repo: "https://github.com/acme/app",
 			}),
 			text("紐付けました"),
@@ -3632,10 +3632,10 @@ describe("Conversation: 登録と紐付け", () => {
 		expect(await users.find(bob)).toBe(null);
 	});
 
-	it("紐付けの解除の依頼で channel_binding の remove を呼び、その場で紐付けを外す", async () => {
+	it("紐付けの解除の依頼で channel_binding の unbind を呼び、その場で紐付けを外す", async () => {
 		const { api, conversation, turn, bindings } = setup();
 		api.respond(
-			toolUse("channel_binding", { action: "remove" }),
+			toolUse("channel_binding", { operation: "unbind" }),
 			text("外しました"),
 		);
 		const reply = await conversation().reply(
