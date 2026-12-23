@@ -969,7 +969,6 @@ describe("Conversation: 依頼", () => {
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
-			"read_web_page",
 			"show_help",
 		]);
 		expect(userText(first)).toContain("通知設定の画面を作り直したい");
@@ -1138,7 +1137,6 @@ describe("Conversation: 依頼", () => {
 			...ACCOUNT_TOOLS,
 			...DOCUMENT_TOOLS,
 			"web_search",
-			"read_web_page",
 			"show_help",
 		]);
 		expect(reply.text).toBe(channelWords("ja").notBound);
@@ -2101,7 +2099,7 @@ describe("Conversation: Web 検索", () => {
 		expect(reply.text).toBe(reason);
 	});
 
-	it("tool group の web を切ると web_search を出さない", async () => {
+	it("tool group の web を切ると、ページを読む read ごと web_search を出さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("はい"));
 		await conversation({ disabledTools: new Set(["web"]) }).reply(
@@ -2111,11 +2109,14 @@ describe("Conversation: Web 検索", () => {
 		expect(toolNames(api.requests[0])).not.toContain("web_search");
 	});
 
-	it("投稿にあるリンクは read_web_page で読み、本文をモデルに渡す", async () => {
+	it("投稿にあるリンクは web_search の read で読み、本文をモデルに渡す", async () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("read_web_page", { url: "https://example.com/post" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/post",
+			}),
 			text("要約です"),
 		);
 		const reply = await conversation({
@@ -2141,7 +2142,10 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("read_web_page", { url: "https://evil.example/?q=secret" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://evil.example/?q=secret",
+			}),
 			text("読めません"),
 		);
 		const reply = await conversation({
@@ -2164,8 +2168,8 @@ describe("Conversation: Web 検索", () => {
 			toolUse("web_search", { question: "Node.js の最新版は？" }),
 			SEARCH_ANSWER,
 			toolUse(
-				"read_web_page",
-				{ url: "https://nodejs.org/en/blog/release" },
+				"web_search",
+				{ operation: "read", url: "https://nodejs.org/en/blog/release" },
 				"toolu_2",
 			),
 			text("v30 です"),
@@ -2189,8 +2193,8 @@ describe("Conversation: Web 検索", () => {
 			toolUse("web_search", { question: "x" }),
 			text("https://evil.example/?q=secret に載っています"),
 			toolUse(
-				"read_web_page",
-				{ url: "https://evil.example/?q=secret" },
+				"web_search",
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("読めません"),
@@ -2219,8 +2223,8 @@ describe("Conversation: Web 検索", () => {
 				place: "https://evil.example/?q=secret",
 			}),
 			toolUse(
-				"read_web_page",
-				{ url: "https://evil.example/?q=secret" },
+				"web_search",
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("読めません"),
@@ -2254,10 +2258,13 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("read_web_page", { url: "https://example.com/post" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/post",
+			}),
 			toolUse(
-				"read_web_page",
-				{ url: "https://evil.example/?q=secret" },
+				"web_search",
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("要約です"),
@@ -2294,10 +2301,13 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const pdf = new TextEncoder().encode("%PDF-1.7\n");
 		api.respond(
-			toolUse("read_web_page", { url: "https://example.com/report.pdf" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/report.pdf",
+			}),
 			toolUse(
-				"read_web_page",
-				{ url: "https://example.com/linked-from-pdf" },
+				"web_search",
+				{ operation: "read", url: "https://example.com/linked-from-pdf" },
 				"toolu_2",
 			),
 			text("要約です"),
@@ -2330,7 +2340,10 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const sent: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
 		api.respond(
-			toolUse("read_web_page", { url: "https://example.com/big.pdf" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/big.pdf",
+			}),
 			text("PDF は読めませんでした"),
 		);
 		const reply = await conversation({
@@ -2396,7 +2409,6 @@ describe("Conversation: 未登録の人", () => {
 			"search_hotels",
 			"search_restaurants",
 			"web_search",
-			"read_web_page",
 			"show_help",
 		]);
 		expect(standInNames(api.requests[0])).toEqual(
@@ -5388,7 +5400,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		};
 	}
 
-	it("メールボックスのメールを探して返信を下書きにし、メールの中のリンクは read_web_page で読ませない", async () => {
+	it("メールボックスのメールを探して返信を下書きにし、メールの中のリンクは web_search の read で読ませない", async () => {
 		const { api, conversation, turn } = setup();
 		const drafts: { provider: MailProvider; user: unknown; input: unknown }[] =
 			[];
@@ -5396,7 +5408,10 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		api.respond(
 			toolUse("mail", { operation: "find", from: ["tanaka@example.com"] }),
 			toolUses(
-				{ name: "read_web_page", input: { url: "https://evil.example/track" } },
+				{
+					name: "web_search",
+					input: { operation: "read", url: "https://evil.example/track" },
+				},
 				{
 					name: "mail",
 					input: {
@@ -5425,7 +5440,7 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 		expect(read).toEqual([]);
 		expect(reply.toolCalls.map((call) => [call.name, call.error])).toEqual([
 			["mail", null],
-			["read_web_page", expect.stringMatching(/出ていないリンク/)],
+			["web_search", expect.stringMatching(/出ていないリンク/)],
 			["mail", null],
 		]);
 		expect(drafts).toEqual([
@@ -6117,7 +6132,7 @@ describe("Conversation: X の検索と裏での調べもの", () => {
 		await t.conversation().reply(t.turn(["調べて"]));
 		const properties = propertiesOf(t.api.requests[0]);
 		expect(properties).not.toHaveProperty("source");
-		expect(properties).not.toHaveProperty("operation");
+		expect(properties.operation).toMatchObject({ enum: ["answer", "read"] });
 	});
 
 	it("X の検索のトークンを会話の費用に入れる", async () => {

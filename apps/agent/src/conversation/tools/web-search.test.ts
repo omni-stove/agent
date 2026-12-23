@@ -9,6 +9,7 @@ import {
 } from "../../x-search/client";
 import type { MessagesClient } from "../conversation";
 import { ToolError, toolErrorMessage } from "../errors";
+import { PageSources } from "./web-page-read";
 import { webSearchTool } from "./web-search";
 
 const context = {
@@ -27,8 +28,25 @@ function response(
 	} as unknown as Anthropic.Messages.Message;
 }
 
+/** What `read` reads with: no page in the sources, and a reader that must not be reached. */
+function noPages() {
+	return {
+		reader: {
+			read: async () => {
+				throw new Error("not read");
+			},
+		},
+		sources: new PageSources(),
+		blockedHosts: [],
+	};
+}
+
 function tool(create: MessagesClient["create"]) {
-	return webSearchTool({ messages: { create }, onResponse: () => {} });
+	return webSearchTool({
+		messages: { create },
+		onResponse: () => {},
+		pages: noPages(),
+	});
 }
 
 /** What the conversation does with the {@link ToolError} `promise` rejects with. */
@@ -68,22 +86,39 @@ describe("web_search", () => {
 		});
 	});
 
-	it("X の検索を渡さなければ、schema と説明は source の無い今のまま", () => {
+	it("X の検索も裏で調べる依存も渡さなければ、schema は answer と read の operation と question と url だけ", () => {
 		const search = tool(async () => response("end_turn"));
 
-		expect(search.description).toBe("Research a question on the web.");
+		expect(search.description).not.toContain("X");
+		expect(search.description).toContain("operation read");
 		expect(search.inputSchema).toEqual({
 			type: "object",
 			properties: {
+				operation: {
+					type: "string",
+					enum: ["answer", "read"],
+					description: expect.any(String),
+				},
 				question: {
 					type: "string",
 					description:
 						"What to find out, as one self-contained question with whatever in the thread tells apart who or what is meant.",
 				},
+				url: { type: "string", description: expect.any(String) },
 			},
-			required: ["question"],
+			required: ["operation"],
 			additionalProperties: false,
 		});
+	});
+
+	it("operation を省けば answer として調べる", async () => {
+		const create = vi.fn(async () => response("end_turn", "答え"));
+
+		expect(await tool(create).run({ question: "x" }, context)).toEqual({
+			answer: "答え",
+			sources: [],
+		});
+		expect(create).toHaveBeenCalledOnce();
 	});
 
 	it("X の検索を渡さなければ、source に x が来ても Web を調べる", async () => {
@@ -125,6 +160,7 @@ function toolWithX(search: XSearcher["search"]) {
 		tool: webSearchTool({
 			messages: { create },
 			onResponse: () => {},
+			pages: noPages(),
 			x: { searcher, onUsage: (tokens) => usages.push(tokens) },
 		}),
 		create,
@@ -149,7 +185,7 @@ describe("web_search の source: x", () => {
 			to: { type: "string" },
 			handles: { type: "array" },
 		});
-		expect(search.inputSchema.required).toEqual(["question"]);
+		expect(search.inputSchema.required).toEqual(["operation"]);
 	});
 
 	it("source を省けば Web を調べる", async () => {
@@ -304,6 +340,7 @@ function toolWithResearch(
 		tool: webSearchTool({
 			messages: { create },
 			onResponse: () => {},
+			pages: noPages(),
 			research: { sources, start },
 		}),
 		create,
@@ -318,12 +355,12 @@ describe("web_search の operation: research", () => {
 		reply: "次の 1 件を裏で調べます",
 	} as const;
 
-	it("裏で調べる依存を渡せば、schema と説明に operation と topic と questions を出し、question を必須にしない", () => {
+	it("裏で調べる依存を渡せば、schema と説明に research と topic と questions を出し、question を必須にしない", () => {
 		const { tool: search } = toolWithResearch(accepted);
 
 		expect(search.description).toContain("operation research");
 		expect(search.inputSchema.properties).toMatchObject({
-			operation: { type: "string", enum: ["answer", "research"] },
+			operation: { type: "string", enum: ["answer", "read", "research"] },
 			topic: { type: "string" },
 			questions: {
 				type: "array",
@@ -337,7 +374,7 @@ describe("web_search の operation: research", () => {
 			},
 			question: { type: "string" },
 		});
-		expect(search.inputSchema.required).toEqual([]);
+		expect(search.inputSchema.required).toEqual(["operation"]);
 	});
 
 	it("X を調べられるときだけ、質問ごとに source を選ばせる", () => {
@@ -420,6 +457,47 @@ describe("web_search の operation: research", () => {
 				),
 			),
 		).toEqual({ message: "topic がありません", expected: true, final: false });
+	});
+
+	it("read なら、検索も裏の調べものもせず、投稿にあるリンクのページを読んで返す", async () => {
+		const create = vi.fn();
+		const start = vi.fn<ResearchStarter["start"]>();
+		const sources = new PageSources();
+		sources.add("これを要約して https://example.com/post");
+		const read = vi.fn(async (url: string) => ({
+			url,
+			title: "記事",
+			text: "本文",
+			truncated: false,
+		}));
+		const search = webSearchTool({
+			messages: { create },
+			onResponse: () => {},
+			pages: {
+				reader: { read },
+				sources,
+				blockedHosts: ["agent.example"],
+			},
+			research: { sources: ["web"], start },
+		});
+
+		const output = await search.run(
+			{ operation: "read", url: " https://example.com/post " },
+			context,
+		);
+
+		expect(output).toEqual({
+			url: "https://example.com/post",
+			title: "記事",
+			text: "本文",
+			truncated: false,
+		});
+		expect(read).toHaveBeenCalledWith("https://example.com/post", {
+			blockedHosts: ["agent.example"],
+		});
+		expect(search.pageSources?.(output)).toEqual([]);
+		expect(create).not.toHaveBeenCalled();
+		expect(start).not.toHaveBeenCalled();
 	});
 
 	it("answer で question が無ければ、書くようモデルに返す", async () => {

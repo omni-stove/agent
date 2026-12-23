@@ -11,7 +11,7 @@ import type { MailOperation } from "./tools/mail";
 import type { ReferenceInput, ReferenceOperation } from "./tools/reference";
 import { STAY_SILENT_TOOL, staySilentTool } from "./tools/stay-silent";
 import type { TaskOperation } from "./tools/tasks";
-import type { WebSearchInput } from "./tools/web-search";
+import type { WebSearchInput, WebSearchOperation } from "./tools/web-search";
 import { unattendedWords } from "./unattended-messages";
 
 /** How a conversation tool may be used in a run no one watches. */
@@ -41,15 +41,19 @@ const SCHEDULE_ONLY: readonly UnattendedTrigger[] = ["schedule"];
  * by every {@link ConversationToolName}, so a tool added to the conversation does not compile until it is decided
  * here, and a name not here (a tool added without a name in the union) is never offered.
  *
- * Only tools that read are offered. `web_search` answers on the spot; `reference`'s `read` reads a link for the
- * model without adding it to a request.
+ * Only tools that read are offered. `web_search` answers on the spot or reads a page, without starting research in
+ * the background or searching X; `reference`'s `read` reads a link for the model without adding it to a request.
  */
 export const UNATTENDED_RULES = {
 	web_search: {
 		triggers: BOTH,
-		fields: ["question"] satisfies readonly (keyof WebSearchInput)[],
+		operations: ["answer", "read"] satisfies readonly WebSearchOperation[],
+		fields: [
+			"operation",
+			"question",
+			"url",
+		] satisfies readonly (keyof WebSearchInput)[],
 	},
-	read_web_page: { triggers: BOTH },
 	list_pull_requests: { triggers: BOTH },
 	ask_repo: { triggers: BOTH },
 	search_hotels: { triggers: BOTH },

@@ -1730,11 +1730,11 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	run(input: Input, context: ToolContext): Promise<Output>;
 	/**
 	 * Returns the texts of `output` (a successful run's, without `ephemeral` and `posts`) that the tool took from
-	 * outside the model, such as the URLs of a search's results; `read_web_page` may read the URLs in them.
+	 * outside the model, such as the URLs of a search's results; `web_search`'s `read` may read the URLs in them.
 	 *
 	 * Omit it when no part of the output is both taken from outside and safe to follow, e.g. when the output
 	 * repeats the model's input or holds what the model wrote earlier: the output of a tool without it is never a
-	 * source of `read_web_page`.
+	 * source of `web_search`'s `read`.
 	 */
 	pageSources?(output: Output): string[];
 	/**

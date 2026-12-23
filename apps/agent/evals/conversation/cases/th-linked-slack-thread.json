@@ -1,6 +1,6 @@
 {
 	"aspect": "chat_thread",
-	"note": "貼られた Slack のメッセージのリンクについて「これ対応済み？」と聞かれたら、reference の read や read_web_page ではなく chat_thread の read_linked でリンク先のスレッドを読み、その中身から答える",
+	"note": "貼られた Slack のメッセージのリンクについて「これ対応済み？」と聞かれたら、reference の read や web_search の read ではなく chat_thread の read_linked でリンク先のスレッドを読み、その中身から答える",
 	"input": {
 		"linked_threads": [
 			{

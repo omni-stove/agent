@@ -29,7 +29,7 @@
 	},
 	"link_content": {
 		"title": "資料のリンクは reference の read で読んで答える",
-		"rule": "Notion・Google・Figma・Sentry のリンクそのものについて聞かれたら、依頼の無いスレッドや起票済みのスレッドでも reference を operation: read で呼んで読み、返った中身に沿って答える。読まずに中身を推測したり、読めないと断ったり、read_web_page や web_search で読もうとしたりしない。要約を文書にするよう頼まれたら、読んだあとで頼まれた種類の作成 tool に渡す"
+		"rule": "Notion・Google・Figma・Sentry のリンクそのものについて聞かれたら、依頼の無いスレッドや起票済みのスレッドでも reference を operation: read で呼んで読み、返った中身に沿って答える。読まずに中身を推測したり、読めないと断ったり、web_search（read を含む）で読もうとしたりしない。要約を文書にするよう頼まれたら、読んだあとで頼まれた種類の作成 tool に渡す"
 	},
 	"ask_repo": {
 		"title": "repo のコード・仕様・要件への質問は ask_repo",
@@ -165,7 +165,7 @@
 	},
 	"chat_thread": {
 		"title": "このスレッドは chat_thread の read_this、Slack のリンク先は read_linked",
-		"rule": "このスレッドの要約や議事録を頼まれたら chat_thread を operation: read_this で呼び、返った投稿から要約・決まったこと・担当つきの TODO を答える。Slack のメッセージのリンクについて聞かれたら chat_thread を operation: read_linked と貼られたリンクの url で呼び、reference や read_web_page で読まず、中身を推測しない"
+		"rule": "このスレッドの要約や議事録を頼まれたら chat_thread を operation: read_this で呼び、返った投稿から要約・決まったこと・担当つきの TODO を答える。Slack のメッセージのリンクについて聞かれたら chat_thread を operation: read_linked と貼られたリンクの url で呼び、reference や web_search の read で読まず、中身を推測しない"
 	},
 	"freee": {
 		"title": "freee の連携と経費申請は freee",
