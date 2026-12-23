@@ -3772,10 +3772,7 @@ describe("Conversation: Google との連携", () => {
 
 	it("Google の secret が無ければ理由をそのまま投稿し、本人向けには何も出さない", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(
-			toolUse("google_account", { operation: "connect" }),
-			text("…"),
-		);
+		api.respond(toolUse("google_account", { operation: "connect" }), text("…"));
 		const reply = await conversation().reply({
 			...turn(["Google と連携して"]),
 			origin,

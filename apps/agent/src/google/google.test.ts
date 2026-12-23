@@ -1025,9 +1025,7 @@ describe("google_account", () => {
 		const tool = googleAccountTool({ origin: ORIGIN });
 
 		const named = { ...context(alice), userName: "Alice" };
-		const output = await connect(
-			tool.run({ operation: "connect" }, named),
-		);
+		const output = await connect(tool.run({ operation: "connect" }, named));
 
 		clock = Date.now();
 		const url = /https:\/\/\S+/.exec(output.ephemeral)?.[0] ?? "";
