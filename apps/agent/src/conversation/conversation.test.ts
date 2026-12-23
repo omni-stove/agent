@@ -2113,7 +2113,10 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("web_search", { operation: "read", url:"https://example.com/post" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/post",
+			}),
 			text("要約です"),
 		);
 		const reply = await conversation({
@@ -2139,7 +2142,10 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("web_search", { operation: "read", url:"https://evil.example/?q=secret" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://evil.example/?q=secret",
+			}),
 			text("読めません"),
 		);
 		const reply = await conversation({
@@ -2163,7 +2169,7 @@ describe("Conversation: Web 検索", () => {
 			SEARCH_ANSWER,
 			toolUse(
 				"web_search",
-				{ operation: "read", url:"https://nodejs.org/en/blog/release" },
+				{ operation: "read", url: "https://nodejs.org/en/blog/release" },
 				"toolu_2",
 			),
 			text("v30 です"),
@@ -2188,7 +2194,7 @@ describe("Conversation: Web 検索", () => {
 			text("https://evil.example/?q=secret に載っています"),
 			toolUse(
 				"web_search",
-				{ operation: "read", url:"https://evil.example/?q=secret" },
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("読めません"),
@@ -2218,7 +2224,7 @@ describe("Conversation: Web 検索", () => {
 			}),
 			toolUse(
 				"web_search",
-				{ operation: "read", url:"https://evil.example/?q=secret" },
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("読めません"),
@@ -2252,10 +2258,13 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const read: string[] = [];
 		api.respond(
-			toolUse("web_search", { operation: "read", url:"https://example.com/post" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/post",
+			}),
 			toolUse(
 				"web_search",
-				{ operation: "read", url:"https://evil.example/?q=secret" },
+				{ operation: "read", url: "https://evil.example/?q=secret" },
 				"toolu_2",
 			),
 			text("要約です"),
@@ -2292,10 +2301,13 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const pdf = new TextEncoder().encode("%PDF-1.7\n");
 		api.respond(
-			toolUse("web_search", { operation: "read", url:"https://example.com/report.pdf" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/report.pdf",
+			}),
 			toolUse(
 				"web_search",
-				{ operation: "read", url:"https://example.com/linked-from-pdf" },
+				{ operation: "read", url: "https://example.com/linked-from-pdf" },
 				"toolu_2",
 			),
 			text("要約です"),
@@ -2328,7 +2340,10 @@ describe("Conversation: Web 検索", () => {
 		const { api, conversation, turn } = setup();
 		const sent: Anthropic.Messages.MessageCreateParamsNonStreaming[] = [];
 		api.respond(
-			toolUse("web_search", { operation: "read", url:"https://example.com/big.pdf" }),
+			toolUse("web_search", {
+				operation: "read",
+				url: "https://example.com/big.pdf",
+			}),
 			text("PDF は読めませんでした"),
 		);
 		const reply = await conversation({

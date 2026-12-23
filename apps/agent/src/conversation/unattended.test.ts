@@ -446,10 +446,7 @@ describe("unattendedTools", () => {
 		expect(pages.reader.read).toHaveBeenCalledOnce();
 
 		await expect(
-			tool.run(
-				{ operation: "research", topic: "t", questions: [] },
-				context(),
-			),
+			tool.run({ operation: "research", topic: "t", questions: [] }, context()),
 		).rejects.toThrow(ToolError);
 		await expect(
 			tool.run(

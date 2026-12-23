@@ -1352,13 +1352,10 @@ export class Conversation {
 				messages: deps.messages,
 				onResponse: (response) => addUsage(usage, response),
 				pages: {
-					reader:
-						deps.webPages ?? new WebPageReader({ locale: deps.locale }),
+					reader: deps.webPages ?? new WebPageReader({ locale: deps.locale }),
 					sources,
 					blockedHosts:
-						turn.origin === undefined
-							? []
-							: [new URL(turn.origin).hostname],
+						turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
 				},
 				...(xSearch === undefined
 					? {}
