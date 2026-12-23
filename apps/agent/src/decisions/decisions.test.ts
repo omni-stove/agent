@@ -1,10 +1,11 @@
 import type { CardElement } from "chat";
 import { describe, expect, it } from "vitest";
 import { postedRejection } from "../conversation/posted-error.test-helper";
+import { requestTool } from "../conversation/tools/request";
+import type { RequestAnswerInput } from "../conversation/tools/request-answer";
 import { GitHubError } from "../github/errors";
 import type { Locale } from "../i18n/locale";
 import { fakeMetrics } from "../metrics/fake-metrics.test-helper";
-import { answerQuestionTool } from "../questions/answer-question-tool";
 import { ThreadStore } from "../questions/store";
 import {
 	alice,
@@ -17,6 +18,7 @@ import {
 	THREAD_ID,
 	threadDatabase,
 } from "../questions/thread.test-helper";
+import type { ReferenceLedger } from "../references/types";
 import type { CiGateResult, IssueWorkerResult } from "../results/types";
 import { ToolRegistry } from "../tools";
 import type {
@@ -30,6 +32,7 @@ import type {
 	WorkflowResultEnvelope,
 } from "../types";
 import { type DecisionActionEvent, handleDecisionAction } from "./actions";
+import type { AnswerDecisionOutput } from "./answer-decision-tool";
 import { decisionCard, parseDecisionAction } from "./card";
 import { DECISION_HEADING } from "./comment";
 import { DecisionDesk } from "./desk";
@@ -1172,12 +1175,35 @@ describe("GitHub への書き込みの失敗", () => {
 	});
 });
 
-describe("answer_question の判断への回答", () => {
-	function tool(desk: DecisionDesk) {
-		return answerQuestionTool({
+describe("request の answer での判断への回答", () => {
+	/** `request` offering `answer` on `desk`; only `answer` is called, so what the other operations need is stubbed. */
+	function requestOn(desk: DecisionDesk) {
+		return requestTool({
+			store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
+			github: fakeGitHubOperations().github,
+			users: fakeUsers(),
+			events: fakeMetrics().eventLog,
+			schedule: async () => {},
+			runs: { activeOn: async () => [] },
+			ledger: { list: async () => [] } as unknown as ReferenceLedger,
+			links: { find: async () => null, unlink: async () => {} },
+			decisions: desk,
+			repo: "omni-stove/agent",
 			questions: null,
-			decisions: (input) => desk.answer(input),
+			blocked: null,
+			unfiled: null,
+			unasked: null,
 		});
+	}
+	function tool(desk: DecisionDesk) {
+		const request = requestOn(desk);
+		return {
+			run: (input: RequestAnswerInput, at: ToolContext) =>
+				request.run(
+					{ operation: "answer", ...input },
+					at,
+				) as Promise<AnswerDecisionOutput>,
+		};
 	}
 	const context = (user = alice, locale: Locale = "ja") =>
 		({
@@ -1187,17 +1213,35 @@ describe("answer_question の判断への回答", () => {
 			timeZone: "Asia/Tokyo",
 		}) as unknown as ToolContext;
 
-	it("strict な tool として登録できる", () => {
+	it("request の operation に answer を出し、回答の4つのフィールドを入力に持つ", () => {
 		const { desk } = setup();
-		const [definition] = new ToolRegistry().register(tool(desk)).definitions();
-		expect(definition).toMatchObject({
-			name: "answer_question",
-			strict: true,
-			input_schema: {
-				required: ["question_id", "decision_id", "option_id", "custom_text"],
-				additionalProperties: false,
-			},
-		});
+		const [definition] = new ToolRegistry()
+			.register(requestOn(desk))
+			.definitions();
+		const schema = definition?.input_schema as {
+			properties: Record<string, { enum?: string[] }>;
+		};
+		expect(definition?.name).toBe("request");
+		expect(schema.properties.operation?.enum).toContain("answer");
+		expect(Object.keys(schema.properties)).toEqual(
+			expect.arrayContaining([
+				"question_id",
+				"decision_id",
+				"option_id",
+				"custom_text",
+			]),
+		);
+	});
+
+	it("開いている判断が無ければ、decision_id の回答を断る", async () => {
+		const { desk, calls } = setup();
+		const run = tool(desk).run(
+			{ decision_id: 1, option_id: "keep" },
+			context(),
+		);
+		await expect(run).rejects.toThrow("open_decisions は空です");
+		await expect(postedRejection(run)).resolves.toBeNull();
+		expect(calls).toEqual([]);
 	});
 
 	it("自由入力を記録して再開し、記録したものを返す", async () => {
@@ -1297,6 +1341,11 @@ describe("answer_question の判断への回答", () => {
 	it("未登録の人の回答と、決まった判断への回答は断り、理由をそのまま投稿する", async () => {
 		const { desk } = setup();
 		const recorded = await asked(desk);
+		// Another open decision keeps `answer` taking decision ids once this one is decided.
+		await asked(desk, workerResult({ issue: 44 }, "101"), {
+			...child,
+			issueNumber: 44,
+		});
 		const input = {
 			question_id: null,
 			decision_id: recorded.id,
@@ -1315,6 +1364,10 @@ describe("answer_question の判断への回答", () => {
 	it("英語のスレッドでは、記録したものと結果を英語で返す", async () => {
 		const { desk } = setup("en");
 		const recorded = await asked(desk);
+		await asked(desk, workerResult({ issue: 44 }, "101"), {
+			...child,
+			issueNumber: 44,
+		});
 		const input = {
 			question_id: null,
 			decision_id: recorded.id,

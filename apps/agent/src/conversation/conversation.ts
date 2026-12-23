@@ -38,10 +38,6 @@ import type { MeetingDesk } from "../meetings/desk";
 import type { NoticeStore } from "../notices/store";
 import { type PreviewLoginStore, previewLoginsFor } from "../preview/logins";
 import type { ProposalRecord, ProposalStore } from "../proposals/store";
-import {
-	type AnswerQuestion,
-	answerQuestionTool,
-} from "../questions/answer-question-tool";
 import type { ThreadStore } from "../questions/store";
 import type { SlackThreadReader } from "../references/slack";
 import type { ReferenceLedger, ReferenceReader } from "../references/types";
@@ -147,6 +143,7 @@ import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
 import { requestTool } from "./tools/request";
+import type { AnswerQuestion } from "./tools/request-answer";
 import type { SlotCalendar } from "./tools/search-booking-slots";
 import { type HotelSearch, searchHotelsTool } from "./tools/search-hotels";
 import { searchMessagesTool } from "./tools/search-messages";
@@ -200,7 +197,6 @@ export type ConversationToolName =
 	| "list_pull_requests"
 	| "proposal"
 	| "release_demo"
-	| "answer_question"
 	| "access"
 	| "channel_binding"
 	| "set_disabled_tools"
@@ -355,7 +351,6 @@ const REGISTERED_TOOLS: ReadonlySet<ConversationToolName> = new Set([
 	"list_pull_requests",
 	"proposal",
 	"release_demo",
-	"answer_question",
 	"channel_binding",
 	"set_disabled_tools",
 	"preview_login",
@@ -427,29 +422,36 @@ function requestBlockedReason(
  *
  * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`), which `cancel`, `hand_over`,
  *   `pause_reminders` and `resume_reminders` act on; `tracked` the newest one that has a parent issue and is not
- *   cancelled (`ThreadStore.latestRequestWithIssue`), which `read` acts on.
+ *   cancelled (`ThreadStore.latestRequestWithIssue`), which `read` acts on; `questionsOpen` whether that request
+ *   waits for answers to its questions, and `decisions` how many of the thread's decisions are open, which `answer`
+ *   answers.
  * @param locale The language of the reasons.
- * @returns `blocked`, why the operations that change a request are not offered, and `unfiled`, why `read` is not;
- *   each `null` when offered. `requestTool` takes both.
+ * @returns `blocked`, why the operations that change a request are not offered, `unfiled`, why `read` is not, and
+ *   `unasked`, why `answer` is not; each `null` when offered. `requestTool` takes all three.
  */
 export function requestOperationReasons(
 	input: {
 		request: RequestRecord | null;
 		tracked: RequestRecord | null;
+		questionsOpen: boolean;
+		decisions: number;
 	},
 	locale: Locale,
-): { blocked: string | null; unfiled: string | null } {
+): { blocked: string | null; unfiled: string | null; unasked: string | null } {
 	const words = conversationWords(locale);
 	return {
 		blocked: requestBlockedReason(input.request, words),
 		unfiled: input.tracked === null ? words.notFiledYet : null,
+		unasked:
+			input.questionsOpen || input.decisions > 0 ? null : words.nothingToAnswer,
 	};
 }
 
 /**
  * Decides which of the request tools a registered user is offered in a turn, and why the others are not.
  *
- * @param input As {@link requestOperationReasons} takes it.
+ * @param input `request` is the thread's newest request (`ThreadStore.latestRequest`); `tracked` the newest one
+ *   that has a parent issue and is not cancelled (`ThreadStore.latestRequestWithIssue`).
  * @param locale The language of the reasons.
  * @returns For each tool, `null` if it is offered, or else the reason posted when the user asks for it (what the
  *   tool's stand-in, `unavailableTool`, returns). For `reference`, the reason is why its `add` and `remove` are not
@@ -466,7 +468,7 @@ export function requestToolReasons(
 ): Record<RequestToolName, string | null> {
 	const words = conversationWords(locale);
 	const { request } = input;
-	const { blocked } = requestOperationReasons(input, locale);
+	const blocked = requestBlockedReason(request, words);
 	const hasIssue = request !== null && request.issueNumber !== null;
 	const withIssue = blocked ?? (hasIssue ? null : words.creatingIssue);
 	const status = request?.status;
@@ -648,8 +650,8 @@ export interface ConversationDeps {
 	answer: AnswerQuestion;
 	/**
 	 * The thread's `needs_decision` asks: `open` lists those not answered yet, and `answer` records an answer in
-	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `answer_question` and for
-	 * `request`'s `change` on a stuck PR.
+	 * words and resumes the worker (`DecisionDesk.open` and `DecisionDesk.answer`), for `request`'s `answer` and for
+	 * its `change` on a stuck PR.
 	 */
 	decisions: {
 		open(): DecisionRecord[];
@@ -906,8 +908,7 @@ export interface ConversationDeps {
  * ({@link requestToolReasons}), except that `reference` is offered to every user:
  * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
  * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
- * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), `answer_question` needs the request to be
- * waiting for answers or an open decision, and `connect_google` and `freee`'s `connect` a turn that
+ * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), and `connect_google` and `freee`'s `connect` a turn that
  * knows the Worker's origin, though not a GitHub link; `freee` is offered without `connect` otherwise.
  * The document tools (`notion_page` and `google_file`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
@@ -1052,8 +1053,9 @@ export class Conversation {
 		const questions = request === null ? [] : deps.store.list(request.id);
 		const decisions = deps.decisions.open();
 		const reasons = requestToolReasons({ request, tracked }, locale);
+		const questionsOpen = request?.status === "waiting" && questions.length > 0;
 		const operationReasons = requestOperationReasons(
-			{ request, tracked },
+			{ request, tracked, questionsOpen, decisions: decisions.length },
 			locale,
 		);
 		const unavailable: Partial<Record<ConversationToolName, string>> = {};
@@ -1170,18 +1172,6 @@ export class Conversation {
 			}),
 			{ toAnyone: true },
 		);
-		const questionsOpen = request?.status === "waiting" && questions.length > 0;
-		if (questionsOpen || decisions.length > 0) {
-			offer(
-				answerQuestionTool({
-					questions: questionsOpen ? deps.answer : null,
-					decisions:
-						decisions.length > 0
-							? (input) => deps.decisions.answer(input)
-							: null,
-				}),
-			);
-		}
 		// Offered with no request in the thread too, since the issue or PR to `change` is often another thread's.
 		offerFor("request", () =>
 			requestTool({
@@ -1194,6 +1184,7 @@ export class Conversation {
 				ledger,
 				links: deps.links,
 				decisions: deps.decisions,
+				questions: questionsOpen ? deps.answer : null,
 				repo: bound.ok ? bound.repo : null,
 				...operationReasons,
 				now: deps.now,
@@ -2088,7 +2079,7 @@ function splitOutput(output: unknown): {
 /**
  * Builds the reply for a turn that stopped after tools had already run: the text of each successful tool's
  * `reply` (e.g. the parent issue's link), or a note that the operations were done, so the thread is never told
- * to redo what took effect. A call whose output carries a non-null `error` (e.g. answer_question recorded the
+ * to redo what took effect. A call whose output carries a non-null `error` (e.g. request's answer recorded the
  * answer but could not restart the planner) is not counted as done; its reason is put in the reply instead.
  * The reason of each call that failed with a posted reason ({@link ToolCallRecord.posted}) is put among the
  * replies, in the order the calls ran, since the model was told it was posted.

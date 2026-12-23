@@ -2416,7 +2416,6 @@ describe("Conversation: 未登録の人", () => {
 				"propose_plan",
 				"ask_repo",
 				"list_pull_requests",
-				"answer_question",
 				"request",
 				"channel_binding",
 			]),
@@ -2488,10 +2487,11 @@ describe("Conversation: 質問への回答", () => {
 		return { ...fixture, requestId };
 	}
 
-	it("質問待ちの自由な返信で answer_question を呼び、文の回答を記録する", async () => {
+	it("質問待ちの自由な返信で request の answer を呼び、文の回答を記録する", async () => {
 		const { api, conversation, turn, store, requestId } = await waiting();
 		api.respond(
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: "screen",
 				option_id: null,
 				custom_text: "両方残して設定で切り替えられるようにする",
@@ -2506,9 +2506,7 @@ describe("Conversation: 質問への回答", () => {
 			"「両方残して設定で切り替えられるようにする」と記録しました（残りの質問 1 件）",
 		);
 		const [first, second] = api.requests;
-		expect(first?.tools).toContainEqual(
-			expect.objectContaining({ name: "answer_question", strict: true }),
-		);
+		expect(operationsOf(first, "request")).toContain("answer");
 		const state = userText(first);
 		expect(state).toContain('"status": "waiting"');
 		expect(state).toContain('"id": "screen"');
@@ -2530,7 +2528,8 @@ describe("Conversation: 質問への回答", () => {
 	it("無い選択肢で答えたら、理由は投稿せずにモデルへ返し、モデルの聞き直しを投稿する", async () => {
 		const { api, conversation, turn, store, requestId } = await waiting();
 		api.respond(
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: "screen",
 				option_id: "nope",
 				custom_text: null,
@@ -2550,11 +2549,27 @@ describe("Conversation: 質問への回答", () => {
 		expect(store.list(requestId)[0]?.answer).toBeNull();
 	});
 
-	it("質問待ちでなければ answer_question を渡さない", async () => {
+	it("質問待ちでなければ request の answer を出さない", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("回答を待っている質問はありません"));
 		await conversation().reply(turn(["A でお願いします"]));
-		expect(toolNames(api.requests[0])).not.toContain("answer_question");
+		expect(operationsOf(api.requests[0], "request")).not.toContain("answer");
+	});
+
+	it("出していない answer が呼ばれたら、答えるものが無い理由をそのまま投稿する", async () => {
+		const { api, conversation, turn } = setup();
+		api.respond(
+			toolUse("request", {
+				operation: "answer",
+				question_id: "screen",
+				option_id: "keep",
+			}),
+			text("…"),
+		);
+		const reply = await conversation().reply(turn(["A でお願いします"]));
+		expect(reply.toolCalls[0]?.posted).toBe(
+			"このスレッドには答えを待っている質問も判断もありません",
+		);
 	});
 });
 
@@ -2585,11 +2600,12 @@ describe("Conversation: needs_decision への回答", () => {
 		return { ...fixture, requestId, decision };
 	}
 
-	it("判断待ちのスレッドで「2つ目の案で」と返すと、decision_id 付きの answer_question を2つ目の選択肢で呼んで再開する", async () => {
+	it("判断待ちのスレッドで「2つ目の案で」と返すと、decision_id 付きの request の answer を2つ目の選択肢で呼んで再開する", async () => {
 		const { api, conversation, turn, decision, decisionStore, calls } =
 			deciding();
 		api.respond(
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: null,
 				decision_id: decision.id,
 				option_id: "keep",
@@ -2603,9 +2619,7 @@ describe("Conversation: needs_decision への回答", () => {
 			"「並べて残す（設定から隠す）」と記録し、worker を再開",
 		);
 		const [first, second] = api.requests;
-		expect(first?.tools).toContainEqual(
-			expect.objectContaining({ name: "answer_question", strict: true }),
-		);
+		expect(operationsOf(first, "request")).toContain("answer");
 		expect(threadState(first)).toMatchObject({
 			open_questions: [],
 			open_decisions: [
@@ -2621,8 +2635,12 @@ describe("Conversation: needs_decision への回答", () => {
 		});
 		expect(reply.toolCalls).toMatchObject([
 			{
-				name: "answer_question",
-				input: { decision_id: decision.id, option_id: "keep" },
+				name: "request",
+				input: {
+					operation: "answer",
+					decision_id: decision.id,
+					option_id: "keep",
+				},
 				error: null,
 			},
 		]);
@@ -2650,7 +2668,8 @@ describe("Conversation: needs_decision への回答", () => {
 	it("選択肢に収まらない返信は custom_text として記録する", async () => {
 		const { api, conversation, turn, decision, decisionStore } = deciding();
 		api.respond(
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: null,
 				decision_id: decision.id,
 				option_id: null,
@@ -2680,7 +2699,8 @@ describe("Conversation: needs_decision への回答", () => {
 			deciding();
 		failComment.push(forbidden());
 		api.respond(
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: null,
 				decision_id: decision.id,
 				option_id: "replace",
@@ -2699,11 +2719,13 @@ describe("Conversation: needs_decision への回答", () => {
 		expect(decisionStore.find(decision.id)?.resume).toBe("failed");
 	});
 
-	it("質問も判断待ちも無ければ answer_question を渡さず、決まった判断も状態に出さない", async () => {
+	it("質問も判断待ちも無ければ request の answer を出さず、決まった判断も状態に出さない", async () => {
 		const empty = setup();
 		empty.api.respond(text("判断を待っているものはありません"));
 		await empty.conversation().reply(empty.turn(["2つ目の案で"]));
-		expect(toolNames(empty.api.requests[0])).not.toContain("answer_question");
+		expect(operationsOf(empty.api.requests[0], "request")).not.toContain(
+			"answer",
+		);
 		expect(threadState(empty.api.requests[0])).toMatchObject({
 			open_decisions: [],
 		});
@@ -2716,22 +2738,21 @@ describe("Conversation: needs_decision への回答", () => {
 		});
 		api.respond(text("判断を待っているものはありません"));
 		await conversation().reply(turn(["2つ目の案で"]));
-		expect(toolNames(api.requests[0])).not.toContain("answer_question");
+		expect(operationsOf(api.requests[0], "request")).not.toContain("answer");
 		expect(threadState(api.requests[0])).toMatchObject({
 			open_decisions: [],
 		});
 	});
 
-	it("質問と判断の両方が待っていれば、answer_question を1つ渡して別々の一覧で見せる", async () => {
+	it("質問と判断の両方が待っていれば、request の answer を1つ出して別々の一覧で見せる", async () => {
 		const { api, conversation, turn, desk, requestId, decision } =
 			deciding("planning");
 		await desk.ask(requestId, twoQuestions);
 		api.respond(text("質問と判断のどちらへの回答ですか？"));
 		await conversation().reply(turn(["2つ目で"]));
 
-		const names = toolNames(api.requests[0]);
-		expect(names).toContain("answer_question");
-		expect(names).not.toContain("answer_decision");
+		expect(operationsOf(api.requests[0], "request")).toContain("answer");
+		expect(toolNames(api.requests[0])).not.toContain("answer_decision");
 		const state = threadState(api.requests[0]) as {
 			open_questions: { id: unknown }[];
 			open_decisions: { id: unknown }[];
@@ -2758,10 +2779,8 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 	function requestTools(
 		request: Anthropic.Messages.MessageCreateParamsNonStreaming | undefined,
 	) {
-		return toolNames(request)?.filter(
-			(name) =>
-				name === "answer_question" ||
-				REQUEST_TOOLS.includes(name as RequestToolName),
+		return toolNames(request)?.filter((name) =>
+			REQUEST_TOOLS.includes(name as RequestToolName),
 		);
 	}
 
@@ -2821,9 +2840,9 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			prepare: async ({ run, desk }) => {
 				await desk.ask(insertRequest(run), twoQuestions);
 			},
-			offered: ["reference", "answer_question", "request"],
+			offered: ["reference", "request"],
 			references: ["add", "remove"],
-			requests: ["change", ...CHANGES, "read"],
+			requests: ["change", ...CHANGES, "read", "answer"],
 		},
 		{
 			state: "起票済み",
@@ -3012,7 +3031,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 
 	it("ヘルプには、スレッドの依頼の状態で今使える tool の行だけを出す", async () => {
 		const { lines } = helpWords("ja");
-		const onRequest = ["reference", "answer_question", "request"] as const;
+		const onRequest = ["reference", "request"] as const;
 		for (const { state, prepare, offered, references } of states) {
 			const help = await helpOf(async (fixture) => {
 				await prepare(fixture);
@@ -3363,7 +3382,7 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 		expect(store.latestRequest()?.status).toBe("filed");
 	});
 
-	it("回答待ちでは answer_question と request の change の両方を出し、change は依頼を計画中に戻す", async () => {
+	it("回答待ちでは request の answer と change の両方を出し、change は依頼を計画中に戻す", async () => {
 		const { api, conversation, turn, run, desk, store, calls, events } =
 			setup();
 		const requestId = insertRequest(run);
@@ -3381,10 +3400,9 @@ describe("Conversation: 依頼のあとで直す・止める・やり直す・�
 			turn(["質問とは別に、通知の対象に管理者も含めて計画し直して"]),
 		);
 
-		expect(toolNames(api.requests[0])).toEqual(
-			expect.arrayContaining(["answer_question", "request"]),
+		expect(operationsOf(api.requests[0], "request")).toEqual(
+			expect.arrayContaining(["answer", "change"]),
 		);
-		expect(operationsOf(api.requests[0], "request")).toContain("change");
 		expect(reply.toolCalls[0]?.output).toMatchObject({
 			action: "plan_again",
 			reply: `計画し直しています: ${parentUrl}`,

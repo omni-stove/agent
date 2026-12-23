@@ -17,6 +17,7 @@ export const conversationWords = dictionary({
 			"親 Issue を作っている途中です。少し待ってからやり直してください",
 		notFiledYet:
 			"このスレッドには起票した依頼がありません。依頼をしてから頼んでください",
+		nothingToAnswer: "このスレッドには答えを待っている質問も判断もありません",
 		filedReferences:
 			"依頼はもう起票済みのため、判断材料を足したり外したりしても計画は変わりません",
 		slackSearchNeedsMention:
@@ -51,6 +52,8 @@ export const conversationWords = dictionary({
 			"The parent issue is still being created. Wait a moment and try again",
 		notFiledYet:
 			"This thread has no filed request. Make a request first, then ask again",
+		nothingToAnswer:
+			"This thread has no questions or decisions waiting for an answer",
 		filedReferences:
 			"The request is already filed, so adding or removing materials won't change the plan",
 		slackSearchNeedsMention:

@@ -2,7 +2,7 @@ import { dictionary } from "../i18n/locale";
 import type { RequestStatus } from "../types";
 
 /**
- * The words of the question card, its button handler, `QuestionDesk`, `ThreadStore` and `answer_question`, by
+ * The words of the question card, its button handler, `QuestionDesk`, `ThreadStore` and `request`'s `answer`, by
  * the thread's language. The planner's questions and options are shown as written and are not here.
  *
  * @example

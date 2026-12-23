@@ -90,7 +90,6 @@ export const UNATTENDED_RULES = {
 	propose_plan: null,
 	proposal: null,
 	release_demo: null,
-	answer_question: null,
 	access: null,
 	channel_binding: null,
 	set_disabled_tools: null,

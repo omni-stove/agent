@@ -78,6 +78,7 @@ import type {
 	FreeeSessions,
 } from "../conversation/tools/freee";
 import { imageFailureMessage } from "../conversation/tools/generate-image";
+import type { AnswerQuestion } from "../conversation/tools/request-answer";
 import type { SlotCalendar } from "../conversation/tools/search-booking-slots";
 import type { HotelSearch } from "../conversation/tools/search-hotels";
 import type { RestaurantSearch } from "../conversation/tools/search-restaurants";
@@ -192,7 +193,6 @@ import {
 import { ProgressReports } from "../progress/reports";
 import { HandoverStore } from "../progress/store";
 import { type ProposalStore, proposalStoreFor } from "../proposals/store";
-import type { AnswerQuestion } from "../questions/answer-question-tool";
 import type { QuestionActionPayload } from "../questions/card";
 import { type AnswerOutcome, QuestionDesk } from "../questions/desk";
 import { QuestionError } from "../questions/errors";

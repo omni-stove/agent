@@ -1,7 +1,7 @@
 {
 	"question_or_decision": {
 		"title": "質問と判断の区別",
-		"rule": "open_questions への回答は question_id で、open_decisions への回答は decision_id で answer_question に渡す。両方開いていてどちらへの回答か分からなければ、推測せず一言で聞き返す"
+		"rule": "open_questions への回答は question_id で、open_decisions への回答は decision_id で request の operation: answer に渡す。両方開いていてどちらへの回答か分からなければ、推測せず一言で聞き返す"
 	},
 	"ordinal_option": {
 		"title": "「2つ目の案」の解決",
@@ -13,7 +13,7 @@
 	},
 	"change_plan": {
 		"title": "回答の訂正・依頼の変更は request の change",
-		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は、このスレッドの依頼（target は null）への request の operation: change。open_questions にある質問への回答は request の change ではなく answer_question"
+		"rule": "planner に送り済みの回答の訂正・依頼の追加や変更・planner の失敗は、このスレッドの依頼（target は null）への request の operation: change。open_questions にある質問への回答は request の change ではなく request の operation: answer"
 	},
 	"change_issue": {
 		"title": "起票済みの Issue の誤りは request の change",

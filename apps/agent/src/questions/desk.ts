@@ -71,7 +71,7 @@ type CardOutcome = Extract<AnswerOutcome, { kind: "closed" | "recorded" }>;
  * answer, and only while the request is `waiting`. When the last answer comes in, the request moves to
  * `planning` before GitHub is called, so two answers arriving together post the comment once.
  *
- * @feature answer_question
+ * @feature request
  */
 export class QuestionDesk {
 	readonly #store: ThreadStore;
@@ -213,7 +213,7 @@ export class QuestionDesk {
 
 	/**
 	 * Records a free-form answer on the thread's request that is waiting for answers. This is what the
-	 * conversation model's `answer_question` calls.
+	 * conversation model's `request` calls with `answer`.
 	 */
 	async answerWaiting(input: {
 		questionId: string;

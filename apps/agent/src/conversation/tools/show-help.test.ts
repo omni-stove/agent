@@ -22,7 +22,6 @@ const DEV_TOOLS: ConversationToolName[] = [
 	"propose_plan",
 	"ask_repo",
 	"request",
-	"answer_question",
 	"reference",
 	"list_pull_requests",
 	"proposal",

@@ -23,7 +23,7 @@ describe("ToolRegistry", () => {
 	it("登録した順に API の tool 定義を返し、strict は指定したものだけに付ける", () => {
 		const registry = new ToolRegistry()
 			.register(tool("reference"))
-			.register(tool("answer_question", { strict: true }));
+			.register(tool("list_pull_requests", { strict: true }));
 		expect(registry.definitions()).toEqual([
 			{
 				name: "reference",
@@ -31,8 +31,8 @@ describe("ToolRegistry", () => {
 				input_schema: tool("x").inputSchema,
 			},
 			{
-				name: "answer_question",
-				description: "answer_question の説明",
+				name: "list_pull_requests",
+				description: "list_pull_requests の説明",
 				input_schema: tool("x").inputSchema,
 				strict: true,
 			},
@@ -58,19 +58,19 @@ describe("ToolRegistry", () => {
 
 	describe("modelAfter", () => {
 		const registry = new ToolRegistry()
-			.register(tool("answer_question"))
+			.register(tool("list_pull_requests"))
 			.register(tool("explain", { model: "claude-sonnet-5-5" }))
 			.register(tool("summarize", { model: "claude-opus-5-5" }));
 
 		it("どの tool もモデルを指定しなければ既定のモデル", () => {
 			expect(registry.modelAfter([])).toBe(DEFAULT_CONVERSATION_MODEL);
-			expect(registry.modelAfter(["answer_question"])).toBe(
+			expect(registry.modelAfter(["list_pull_requests"])).toBe(
 				DEFAULT_CONVERSATION_MODEL,
 			);
 		});
 
 		it("呼ばれた順で最初にモデルを指定した tool のモデル", () => {
-			expect(registry.modelAfter(["answer_question", "explain"])).toBe(
+			expect(registry.modelAfter(["list_pull_requests", "explain"])).toBe(
 				"claude-sonnet-5-5",
 			);
 			expect(registry.modelAfter(["summarize", "explain"])).toBe(
@@ -81,8 +81,8 @@ describe("ToolRegistry", () => {
 		it("既定のモデルは registry ごとに差し替えられる", () => {
 			expect(
 				new ToolRegistry("claude-sonnet-5-5")
-					.register(tool("answer_question"))
-					.modelAfter(["answer_question"]),
+					.register(tool("list_pull_requests"))
+					.modelAfter(["list_pull_requests"]),
 			).toBe("claude-sonnet-5-5");
 		});
 

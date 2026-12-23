@@ -218,6 +218,11 @@ function setup(
 		blocked:
 			input.held === true ? "このスレッドにはまだ依頼がありません" : null,
 		unfiled: input.held === true ? "起票した依頼がありません" : null,
+		questions: null,
+		unasked:
+			input.held === true
+				? "このスレッドには答えを待っている質問も判断もありません"
+				: null,
 	});
 	const tool = {
 		run: (change: RequestChangeInput, at: ToolContext) =>
