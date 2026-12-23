@@ -141,7 +141,11 @@
 	},
 	"mail_connect": {
 		"title": "メールボックスの連携は mail の connect",
-		"rule": "「Outlook と連携して」のようにメールボックスの連携を頼まれたら、mail の connect に接続先（gmail・outlook・imap）を渡す。connect_google にしない。パスワードをスレッドで尋ねない"
+		"rule": "「Outlook と連携して」のように Outlook や IMAP のメールボックスの連携と解除を頼まれたら、mail の connect・disconnect に接続先（outlook・imap）を渡す。Gmail は mail に渡さず google_account にする。パスワードをスレッドで尋ねない"
+	},
+	"google_account": {
+		"title": "Google（Gmail を含む）の連携と解除は google_account",
+		"rule": "「Google と連携して」「Gmail と連携して」と頼まれたら google_account を operation: connect で、「Google の連携を外して」「Gmail の連携を外して」と頼まれたら operation: disconnect で呼び、mail の connect・disconnect にしない。連携のリンクは本人にだけ届くのでスレッドに出さない"
 	},
 	"mail_watch": {
 		"title": "これから届くメールへの返信の用意は mail_watch",
@@ -169,7 +173,7 @@
 	},
 	"freee": {
 		"title": "freee の連携と経費申請は freee",
-		"rule": "freee との連携を頼まれたら freee を operation: connect で呼び、connect_google や mail の connect にしない。領収書を添えて経費申請を頼まれたら freee を operation: create_expense で呼び、file_number に領収書の番号を、transaction_date と amount_yen に領収書の日付と税込みの金額を入れる"
+		"rule": "freee との連携を頼まれたら freee を operation: connect で呼び、google_account や mail の connect にしない。領収書を添えて経費申請を頼まれたら freee を operation: create_expense で呼び、file_number に領収書の番号を、transaction_date と amount_yen に領収書の日付と税込みの金額を入れる"
 	},
 	"proposal": {
 		"title": "改善提案の採用・不採用・一覧は proposal",

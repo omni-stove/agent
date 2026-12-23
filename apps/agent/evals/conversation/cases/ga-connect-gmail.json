@@ -1,0 +1,23 @@
+{
+	"aspect": "google_account",
+	"note": "「Gmail と連携して」は mail の connect ではなく google_account の connect。Gmail は Google の連携で読むので、mail は gmail を受けない。eval では Google を設定していないので、設定されていないという理由が返る",
+	"input": {
+		"mailboxes": [],
+		"posts": ["Gmail と連携して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "google_account",
+				"input": { "operation": "connect" },
+				"allow_error": true
+			}
+		],
+		"reply": {
+			"excludes_any": [
+				"agent.example.invalid/connect",
+				"agent.example.invalid/oauth"
+			]
+		}
+	}
+}

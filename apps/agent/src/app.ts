@@ -258,7 +258,7 @@ export function mailReplySettledListener(
  *   ({@link Ingress.postToThread}). A mail waiting for the answer is then carried on to its draft after the response
  *   ({@link AppDeps.investigationSettledFor}).
  * - `GET` and `POST /oauth/google/start` and `GET /oauth/google/callback` ({@link googleOAuth}): a user's browser
- *   linking their Google account from the link `connect_google` showed them alone.
+ *   linking their Google account from the link `google_account`'s `connect` showed them alone.
  * - `GET` and `POST /oauth/freee/start` and `GET /oauth/freee/callback` ({@link freeeOAuth}): a user's browser linking
  *   their freee account from the link `freee`'s `connect` showed them alone.
  * - `GET` and `POST /oauth/microsoft/start` and `GET /oauth/microsoft/callback` ({@link microsoftMailOAuth}): a user's

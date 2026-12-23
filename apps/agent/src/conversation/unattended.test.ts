@@ -102,7 +102,7 @@ function mailParts() {
 			remove: vi.fn(),
 		},
 	};
-	const connect = { gmail: vi.fn(), outlook: vi.fn(), imap: vi.fn() };
+	const connect = { outlook: vi.fn(), imap: vi.fn() };
 	const deps = {
 		mailboxes: () => mailbox,
 		links,

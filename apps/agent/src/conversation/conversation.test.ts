@@ -2402,7 +2402,7 @@ describe("Conversation: 未登録の人", () => {
 			"reference",
 			"user_settings",
 			"access",
-			"connect_google",
+			"google_account",
 			"notion_page",
 			"google_file",
 			"freee",
@@ -2420,7 +2420,7 @@ describe("Conversation: 未登録の人", () => {
 				"channel_binding",
 			]),
 		);
-		expect(standInNames(api.requests[0])).not.toContain("connect_google");
+		expect(standInNames(api.requests[0])).not.toContain("google_account");
 		const message = userText(api.requests[0]);
 		expect(message).toContain(`"user": {\n    "registered": false\n  }`);
 		expect(message).not.toContain(NOT_REGISTERED_REASON);
@@ -3707,21 +3707,28 @@ describe("Conversation: Google との連携", () => {
 	const SENT = "リンクをあなたにだけ送りました";
 	const START = `${origin}/oauth/google/start`;
 
-	it("「Google と連携して」で connect_google を呼び、リンクは本人向けに分けて model には渡さない", async () => {
+	it("「Google と連携して」で google_account の connect を呼び、リンクは本人向けに分けて model には渡さない", async () => {
 		const { api, conversation, turn, db } = setup();
-		api.respond(toolUse("connect_google", {}), text(SENT));
+		api.respond(
+			toolUse("google_account", { operation: "connect" }),
+			text(SENT),
+		);
 		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"]),
 			origin,
 		});
 
-		expect(toolNames(api.requests[0])).toContain("connect_google");
+		expect(operationsOf(api.requests[0], "google_account")).toEqual([
+			"connect",
+			"disconnect",
+		]);
 		expect(reply.text).toBe(SENT);
 		expect(reply.ephemeral).toContain(`${START}?state=`);
+		expect(reply.ephemeral).toContain("Gmail の閲覧と下書きの作成も許可して");
 		expect(reply.toolCalls).toEqual([
 			{
-				name: "connect_google",
-				input: {},
+				name: "google_account",
+				input: { operation: "connect" },
 				output: { reply: SENT },
 				error: null,
 			},
@@ -3733,16 +3740,19 @@ describe("Conversation: Google との連携", () => {
 		).not.toContain("ephemeral");
 	});
 
-	it("GitHub を登録していない人にも connect_google でリンクを返す", async () => {
+	it("GitHub を登録していない人にも google_account の connect でリンクを返す", async () => {
 		const { api, conversation, turn, db } = setup();
-		api.respond(toolUse("connect_google", {}), text(SENT));
+		api.respond(
+			toolUse("google_account", { operation: "connect" }),
+			text(SENT),
+		);
 		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"], mallory),
 			origin,
 		});
 
 		expect(reply.toolCalls).toMatchObject([
-			{ name: "connect_google", error: null },
+			{ name: "google_account", error: null },
 		]);
 		expect(reply.ephemeral).toContain(`${START}?state=`);
 	});
@@ -3750,7 +3760,7 @@ describe("Conversation: Google との連携", () => {
 	it("返答の生成に失敗しても、本人向けのリンクは返す", async () => {
 		const { api, conversation, turn, db } = setup();
 		vi.spyOn(console, "error").mockImplementation(() => {});
-		api.respond(toolUse("connect_google", {}));
+		api.respond(toolUse("google_account", { operation: "connect" }));
 		const reply = await conversation({ env: linkEnv(db) }).reply({
 			...turn(["Google と連携して"]),
 			origin,
@@ -3762,7 +3772,10 @@ describe("Conversation: Google との連携", () => {
 
 	it("Google の secret が無ければ理由をそのまま投稿し、本人向けには何も出さない", async () => {
 		const { api, conversation, turn } = setup();
-		api.respond(toolUse("connect_google", {}), text("…"));
+		api.respond(
+			toolUse("google_account", { operation: "connect" }),
+			text("…"),
+		);
 		const reply = await conversation().reply({
 			...turn(["Google と連携して"]),
 			origin,
@@ -3773,12 +3786,38 @@ describe("Conversation: Google との連携", () => {
 		expect(reply.text).toBe(reply.toolCalls[0]?.posted);
 	});
 
-	it("Worker の origin が分からないターンには connect_google を渡さない", async () => {
+	it("「Google の連携を外して」で google_account の disconnect を呼び、外し方と影響をスレッドに返す", async () => {
+		const { api, conversation, turn, db } = setup();
+		api.respond(
+			toolUse("google_account", { operation: "disconnect" }),
+			text("…"),
+		);
+		const reply = await conversation({ env: linkEnv(db) }).reply({
+			...turn(["Google の連携を外して"]),
+			origin,
+		});
+
+		expect(reply.text).toContain("https://myaccount.google.com/connections");
+		expect(reply.text).toContain("Google を使う機能がすべて使えなくなります");
+		expect(reply.ephemeral).toBe(null);
+		expect(reply.toolCalls).toMatchObject([
+			{
+				name: "google_account",
+				output: { status: "manual" },
+				error: null,
+			},
+		]);
+	});
+
+	it("Worker の origin が分からないターンにも google_account を渡し、operation は disconnect だけ", async () => {
 		const { api, conversation, turn } = setup();
 		api.respond(text("…"));
 		await conversation({ env: googleEnv }).reply(turn(["Google と連携して"]));
 
-		expect(toolNames(api.requests[0])).not.toContain("connect_google");
+		expect(toolNames(api.requests[0])).toContain("google_account");
+		expect(operationsOf(api.requests[0], "google_account")).toEqual([
+			"disconnect",
+		]);
 	});
 });
 
@@ -5393,7 +5432,6 @@ describe("Conversation: 起票の tool・スレッドを読む・日程調整・
 				},
 			},
 			connect: () => ({
-				gmail: linkOf("gmail"),
 				outlook: linkOf("outlook"),
 				imap: linkOf("imap"),
 			}),

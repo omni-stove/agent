@@ -13,7 +13,10 @@ import {
 	type MailProvider,
 } from "./types";
 
-/** The providers whose link is kept by the agent alone, so that a person can remove it from the chat. */
+/**
+ * The providers whose link is kept by the agent alone, so that a person can remove it from the chat: the ones `mail`
+ * links and unlinks.
+ */
 export type RemovableMailProvider = Exclude<MailProvider, "gmail">;
 
 /** Every {@link RemovableMailProvider}. */

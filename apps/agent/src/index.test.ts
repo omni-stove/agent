@@ -1517,7 +1517,7 @@ describe("Notion と Google の資料から起票まで", () => {
 		const t = setup([
 			toolUse("propose_plan", proposed),
 			text(NOT_LINKED),
-			toolUse("connect_google", {}),
+			toolUse("google_account", { operation: "connect" }),
 			text(SENT_PRIVATELY),
 			toolUse("propose_plan", proposed),
 			text(`計画しています: ${PARENT_URL}\n判断材料: Google Docs: 決済の仕様`),

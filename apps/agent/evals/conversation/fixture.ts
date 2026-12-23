@@ -253,12 +253,12 @@ export const CASE_MATERIALS: readonly {
 /** Where the case's in-house pages are published. */
 export const CASE_PAGES_ORIGIN = "https://pages.example.invalid";
 
-/** The agent's own origin, which the links of `freee`'s `connect` and of `connect_google` lead to. */
+/** The agent's own origin, which the links of `freee`'s and `google_account`'s `connect` lead to. */
 export const CASE_ORIGIN = "https://agent.example.invalid";
 
 /**
  * The Worker's settings the case's tools read: D1, and a freee app, so that `freee`'s `connect` makes its link
- * (signed and recorded in D1, without reaching freee). Google is not set up, so `connect_google` refuses.
+ * (signed and recorded in D1, without reaching freee). Google is not set up, so `google_account`'s `connect` refuses.
  */
 function caseEnv(db: D1Database): Env {
 	return {
@@ -1649,7 +1649,6 @@ function fakeMail(
 			},
 		},
 		connect: () => ({
-			gmail: linkOf("gmail"),
 			outlook: linkOf("outlook"),
 			imap: linkOf("imap"),
 		}),

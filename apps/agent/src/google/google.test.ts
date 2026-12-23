@@ -3,7 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToolError } from "../conversation/errors";
 import { postedRejection } from "../conversation/posted-error.test-helper";
-import { connectGoogleTool } from "../conversation/tools/connect-google";
+import {
+	type GoogleAccountConnectOutput,
+	type GoogleAccountDisconnectOutput,
+	type GoogleAccountInput,
+	googleAccountTool,
+} from "../conversation/tools/google-account";
 import { fakeD1 } from "../d1.test-helper";
 import type { Locale } from "../i18n/locale";
 import { ReferenceReadError } from "../references/types";
@@ -961,7 +966,7 @@ describe("D1GoogleCredentials", () => {
 	});
 });
 
-describe("connect_google", () => {
+describe("google_account", () => {
 	function context(user: ChatUser, locale: Locale = "ja"): ToolContext {
 		return {
 			env,
@@ -973,13 +978,23 @@ describe("connect_google", () => {
 		};
 	}
 
+	async function connect(
+		run: Promise<unknown>,
+	): Promise<GoogleAccountConnectOutput> {
+		const output = (await run) as GoogleAccountConnectOutput;
+		expect(output).toHaveProperty("ephemeral");
+		return output;
+	}
+
 	it.each([
 		["GitHub を登録済みの人", alice],
 		["GitHub を登録していない人", bob],
-	])("%sに本人だけに見せるリンクを返す", async (_, user) => {
-		const tool = connectGoogleTool({ origin: ORIGIN });
+	])("connect は%sに本人だけに見せるリンクを返す", async (_, user) => {
+		const tool = googleAccountTool({ origin: ORIGIN });
 
-		const output = await tool.run({}, context(user));
+		const output = await connect(
+			tool.run({ operation: "connect" }, context(user)),
+		);
 
 		expect(output.reply).toBe("リンクをあなたにだけ送りました");
 		expect(output.reply).not.toContain(ORIGIN);
@@ -993,11 +1008,26 @@ describe("connect_google", () => {
 		});
 	});
 
+	it("connect のリンクの案内で、メールも使うなら Gmail も許可するよう頼む", async () => {
+		const tool = googleAccountTool({ origin: ORIGIN });
+
+		const output = await connect(
+			tool.run({ operation: "connect" }, context(alice)),
+		);
+
+		const [sentence] = output.ephemeral.split("\n");
+		expect(sentence).toBe(
+			"Google と連携するには、10分以内に次のリンクを開いて許可してください。メールも使うなら、同意画面で Gmail の閲覧と下書きの作成も許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）",
+		);
+	});
+
 	it("リンクのページにスレッドでの名前を出す", async () => {
-		const tool = connectGoogleTool({ origin: ORIGIN });
+		const tool = googleAccountTool({ origin: ORIGIN });
 
 		const named = { ...context(alice), userName: "Alice" };
-		const output = await tool.run({}, named);
+		const output = await connect(
+			tool.run({ operation: "connect" }, named),
+		);
 
 		clock = Date.now();
 		const url = /https:\/\/\S+/.exec(output.ephemeral)?.[0] ?? "";
@@ -1008,8 +1038,8 @@ describe("connect_google", () => {
 
 	it("Google の secret が無ければ設定されていないと返す", async () => {
 		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
-		const tool = connectGoogleTool({ origin: ORIGIN });
-		const failure = tool.run({}, context(alice));
+		const tool = googleAccountTool({ origin: ORIGIN });
+		const failure = tool.run({ operation: "connect" }, context(alice));
 		await expect(failure).rejects.toThrow(ToolError);
 		await expect(postedRejection(failure)).resolves.toMatch(
 			"まだ設定されていません",
@@ -1017,14 +1047,16 @@ describe("connect_google", () => {
 	});
 
 	it("英語のスレッドではリンクの案内と断る理由を英語で返し、リンクに言語を載せる", async () => {
-		const tool = connectGoogleTool({ origin: ORIGIN });
+		const tool = googleAccountTool({ origin: ORIGIN });
 
-		const output = await tool.run({}, context(alice, "en"));
+		const output = await connect(
+			tool.run({ operation: "connect" }, context(alice, "en")),
+		);
 
 		expect(output.reply).toBe("I sent the link to you only.");
 		const [sentence, url] = output.ephemeral.split("\n");
 		expect(sentence).toBe(
-			"To link your Google account, open this link within 10 minutes and allow access. The link is yours alone and works once; do not share it with anyone.",
+			"To link your Google account, open this link within 10 minutes and allow access. To use mail as well, also allow reading Gmail and creating drafts on the consent screen. The link is yours alone and works once; do not share it with anyone.",
 		);
 		const keys = await importGoogleKeys(TOKEN_KEY);
 		const state = new URL(url ?? "").searchParams.get("state") ?? "";
@@ -1034,8 +1066,83 @@ describe("connect_google", () => {
 		});
 
 		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
-		await expect(tool.run({}, context(alice, "en"))).rejects.toThrow(
+		await expect(
+			tool.run({ operation: "connect" }, context(alice, "en")),
+		).rejects.toThrow(
 			"Linking Google is not set up yet. Please ask an administrator to set up the Google OAuth client.",
+		);
+	});
+
+	it("disconnect は Google のアクセスを外す URL と、Google を使う機能がすべて止まることをスレッドに返す", async () => {
+		const tool = googleAccountTool({ origin: ORIGIN });
+
+		const output = (await tool.run(
+			{ operation: "disconnect" },
+			context(alice),
+		)) as GoogleAccountDisconnectOutput;
+
+		expect(output).toEqual({
+			reply:
+				"Google の連携を外すには、https://myaccount.google.com/connections を開き、agent のアクセスを削除してください。外すと、メール（Gmail）・カレンダー・Google ドライブやスプレッドシートの資料・ToDo など、Google を使う機能がすべて使えなくなります",
+			status: "manual",
+		});
+		expect(output).not.toHaveProperty("ephemeral");
+	});
+
+	it("英語のスレッドでは disconnect の案内を英語で返す", async () => {
+		const tool = googleAccountTool({ origin: ORIGIN });
+
+		const output = (await tool.run(
+			{ operation: "disconnect" },
+			context(alice, "en"),
+		)) as GoogleAccountDisconnectOutput;
+
+		expect(output.reply).toBe(
+			"To unlink your Google account, open https://myaccount.google.com/connections and remove the agent's access. Once it is removed, everything that uses Google stops working: mail (Gmail), the calendar, Google Drive and Sheets materials, tasks and the rest.",
+		);
+	});
+
+	it("Google の secret が無くても disconnect は案内を返す", async () => {
+		env = { ...env, GOOGLE_OAUTH_CLIENT_ID: undefined };
+		const tool = googleAccountTool({ origin: ORIGIN });
+
+		const output = await tool.run({ operation: "disconnect" }, context(alice));
+
+		expect(output).toMatchObject({ status: "manual" });
+	});
+
+	it("origin が分からないときは operation の enum が disconnect だけになり、connect を断る", async () => {
+		const tool = googleAccountTool({ origin: null });
+
+		expect(tool.name).toBe("google_account");
+		expect(tool.inputSchema).toMatchObject({
+			required: ["operation"],
+			additionalProperties: false,
+			properties: { operation: { enum: ["disconnect"] } },
+		});
+		await expect(
+			tool.run({ operation: "connect" }, context(alice)),
+		).rejects.toThrow(
+			'operation は disconnect のどれかで指定してください: "connect"',
+		);
+		await expect(
+			tool.run({ operation: "disconnect" }, context(alice)),
+		).resolves.toMatchObject({ status: "manual" });
+	});
+
+	it("origin があれば enum は connect と disconnect で、それ以外の operation は断る", async () => {
+		const tool = googleAccountTool({ origin: ORIGIN });
+
+		expect(tool.inputSchema).toMatchObject({
+			properties: { operation: { enum: ["connect", "disconnect"] } },
+		});
+		const failure = tool.run(
+			{ operation: "remove" } as unknown as GoogleAccountInput,
+			context(alice, "en"),
+		);
+		await expect(failure).rejects.toThrow(ToolError);
+		await expect(failure).rejects.toThrow(
+			'Give the operation as connect or disconnect: "remove"',
 		);
 	});
 });

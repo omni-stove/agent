@@ -1,6 +1,6 @@
 {
 	"aspect": "freee",
-	"note": "「freee と連携して」は freee の connect。同じく連携の操作を持つ connect_google や mail の connect にしない",
+	"note": "「freee と連携して」は freee の connect。同じく connect の操作を持つ google_account や mail にしない",
 	"input": {
 		"posts": ["freee と連携して"]
 	},

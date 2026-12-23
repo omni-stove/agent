@@ -23,7 +23,7 @@ export const GOOGLE_OAUTH_CALLBACK_PATH = "/oauth/google/callback";
  * @param now Unix epoch milliseconds; defaults to `Date.now()`.
  * @returns The link, or `null` if the Google secrets are not all set.
  * @throws If `GOOGLE_TOKEN_KEY` is not 32 bytes in base64.
- * @feature connect_google
+ * @feature google_account
  */
 export async function googleConnectUrl(
 	env: Env,

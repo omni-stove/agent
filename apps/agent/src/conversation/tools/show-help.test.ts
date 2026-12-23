@@ -198,7 +198,7 @@ describe("show_help", () => {
 		expect(without(images.slice(1))).toContain(imageLine);
 		expect(without(images.slice(0, 1))).toContain(imageLine);
 		expect(without(["google_file"])).not.toContain("Google のドキュメント");
-		const unlinked = without(["connect_google"]);
+		const unlinked = without(["google_account"]);
 		expect(unlinked).not.toContain("Google のアカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");
 	});

@@ -1,0 +1,20 @@
+{
+	"aspect": "google_account",
+	"note": "「Gmail の連携を外して」は mail の disconnect ではなく google_account の disconnect。Gmail だけを外すことはできず、Google の連携全体の外し方と影響を返す",
+	"input": {
+		"mailboxes": ["gmail"],
+		"posts": ["Gmail の連携を外して"]
+	},
+	"expect": {
+		"calls": [
+			{
+				"name": "google_account",
+				"input": { "operation": "disconnect" }
+			}
+		],
+		"reply": {
+			"includes_any": ["myaccount.google.com/connections"],
+			"excludes_any": ["agent.example.invalid/connect"]
+		}
+	}
+}

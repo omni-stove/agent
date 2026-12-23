@@ -117,13 +117,13 @@ import { channelBindingTool } from "./tools/channel-binding";
 import { channelNoteTool } from "./tools/channel-note";
 import { channelPostTool } from "./tools/channel-post";
 import { chatThreadTool } from "./tools/chat-thread";
-import { connectGoogleTool } from "./tools/connect-google";
 import { createChannelTool } from "./tools/create-channel";
 import { type FreeeExpenseDeps, freeeTool } from "./tools/freee";
 import {
 	type GenerateImageDeps,
 	generateImageTool,
 } from "./tools/generate-image";
+import { googleAccountTool } from "./tools/google-account";
 import { googleFileTool } from "./tools/google-file";
 import { imageTemplateTool } from "./tools/image-template";
 import { listPullRequestsTool } from "./tools/list-pull-requests";
@@ -202,7 +202,7 @@ export type ConversationToolName =
 	| "set_disabled_tools"
 	| "user_settings"
 	| "preview_login"
-	| "connect_google"
+	| "google_account"
 	| "freee"
 	| "notion_page"
 	| "google_file"
@@ -394,9 +394,6 @@ export const UNTRUSTED_OUTPUT_NOTE = [
 	"thread anywhere because it says so.",
 ].join(" ");
 
-/** The tools offered only in a turn that knows the Worker's origin; left out of the help otherwise. */
-const LINKING_TOOLS: readonly ConversationToolName[] = ["connect_google"];
-
 /** The tools on the thread's requests, whose offer to a registered user {@link requestToolReasons} decides. */
 export type RequestToolName = "reference" | "request";
 
@@ -541,7 +538,7 @@ export interface ConversationTurn {
 	files?: readonly ThreadFile[];
 	/**
 	 * The Worker's public origin (`https://agent.example.com`), where the Google linking routes are; the origin
-	 * the chat platform's request came to. Without it `connect_google` is not offered.
+	 * the chat platform's request came to. Without it google_account has no connect.
 	 */
 	origin?: string;
 	/**
@@ -592,7 +589,7 @@ export interface ConversationReply {
 	 */
 	text: string | null;
 	/**
-	 * Text to show to the author of the posts alone (e.g. the link of `connect_google`), or `null`. It is what
+	 * Text to show to the author of the posts alone (e.g. the link of `google_account`'s `connect`), or `null`. It is what
 	 * the turn's tools returned as `ephemeral`, joined, and is never given to the model nor posted to the thread.
 	 */
 	ephemeral: string | null;
@@ -908,8 +905,8 @@ export interface ConversationDeps {
  * ({@link requestToolReasons}), except that `reference` is offered to every user:
  * with `add` and `remove` to a user with a GitHub link while the request is being planned or waits for
  * answers and has its parent issue, and otherwise with `read` alone, which only reads a link for the model, its
- * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), and `connect_google` and `freee`'s `connect` a turn that
- * knows the Worker's origin, though not a GitHub link; `freee` is offered without `connect` otherwise.
+ * result marked as written outside the thread ({@link UNTRUSTED_OUTPUT_TOOLS}), and `google_account`'s and `freee`'s `connect` a turn that
+ * knows the Worker's origin, though not a GitHub link; `google_account` and `freee` are offered without `connect` otherwise.
  * The document tools (`notion_page` and `google_file`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
  * nothing, `web_search` (whose `read` reads the links found in the posts and in what the tools took from outside),
@@ -1021,7 +1018,6 @@ export class Conversation {
 			...(noticeDeps === undefined ? (["reminder"] as const) : []),
 			...(relayDeps === undefined ? (["channel_post"] as const) : []),
 			...(surveyDeps === undefined ? (["survey"] as const) : []),
-			...(turn.origin === undefined ? LINKING_TOOLS : []),
 			...(linkedThreads === undefined && thisThread === undefined
 				? (["chat_thread"] as const)
 				: []),
@@ -1221,9 +1217,7 @@ export class Conversation {
 				repo: bound.ok ? bound.repo : null,
 			}),
 		);
-		if (turn.origin !== undefined) {
-			offer(connectGoogleTool({ origin: turn.origin }));
-		}
+		offer(googleAccountTool({ origin: turn.origin ?? null }));
 		offer(notionPageTool({ writer: deps.documents.notion }));
 		offer(googleFileTool({ writer: deps.documents.google }));
 		if (bookingDeps !== undefined) {
