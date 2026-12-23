@@ -6114,7 +6114,7 @@ describe("Conversation: X の検索と裏での調べもの", () => {
 		await t.conversation().reply(t.turn(["調べて"]));
 		const properties = propertiesOf(t.api.requests[0]);
 		expect(properties).not.toHaveProperty("source");
-		expect(properties).not.toHaveProperty("operation");
+		expect(properties.operation).toMatchObject({ enum: ["answer", "read"] });
 	});
 
 	it("X の検索のトークンを会話の費用に入れる", async () => {
