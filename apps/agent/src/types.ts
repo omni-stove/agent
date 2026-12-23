@@ -1719,7 +1719,7 @@ export interface ConversationTool<Input = unknown, Output = unknown> {
 	name: string;
 	description: string;
 	inputSchema: Anthropic.Messages.Tool.InputSchema;
-	/** Makes the API guarantee the input matches `inputSchema` (used by `answer_question`). */
+	/** Makes the API guarantee the input matches `inputSchema` (used by `list_pull_requests`). */
 	strict?: boolean;
 	/** The model for the reply after this tool's result. Omit to keep the registry's default. */
 	model?: ModelId;

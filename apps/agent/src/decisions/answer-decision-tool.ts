@@ -10,7 +10,7 @@ import type { DecisionOutcome } from "./desk";
 import { type ResumeAction, resumeAction } from "./github-asks";
 import { decisionWords } from "./messages";
 
-/** What `answer_question` returns to the model for a decision. */
+/** What `request`'s `answer` returns to the model for a decision. */
 export interface AnswerDecisionOutput {
 	/** The line to post to the thread: the answer as recorded, and what was done or what failed. */
 	reply: string;
@@ -35,8 +35,8 @@ export type AnswerDecision = (input: {
 
 /**
  * Records a reply in words as the answer to one of the thread's open decisions (a worker's `needs_decision`, or
- * one the agent asked for a stuck PR or a run that changed nothing), for `answer_question` when it is given a
- * `decision_id`. The answer is then written to the PR (or issue) and handed back to GitHub (see `resumeAction`).
+ * one the agent asked for a stuck PR or a run that changed nothing), for `request`'s `answer` when it is given
+ * a `decision_id`. The answer is then written to the PR (or issue) and handed back to GitHub (see `resumeAction`).
  *
  * @param record Records the answer in the thread's SQLite and hands it back to GitHub.
  * @param input The decision and the answer, already checked to be one option or a non-empty text.
@@ -87,7 +87,7 @@ export async function answerDecision(
 
 /**
  * Returns a decided decision's answer as the thread is told it was recorded: the free text, or the chosen
- * option's label with its description, in `locale`. Used by `answer_question` and `request`'s `change` in their
+ * option's label with its description, in `locale`. Used by `request`'s `answer` and `change` in their
  * replies; `""` for a decision not decided yet.
  */
 export function recordedAs(decision: DecisionRecord, locale: Locale): string {

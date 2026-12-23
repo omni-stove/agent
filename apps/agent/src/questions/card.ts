@@ -47,7 +47,7 @@ export type QuestionActionPayload =
  * @param request The request the questions belong to; its status decides the footer.
  * @param questions The request's questions in the planner's order.
  * @param locale The thread's language, which the card's own words are in.
- * @feature answer_question
+ * @feature request
  */
 export function questionCard(
 	request: RequestRecord,

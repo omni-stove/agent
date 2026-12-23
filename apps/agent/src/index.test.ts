@@ -1110,7 +1110,8 @@ describe("Slack のスレッドから起票まで", () => {
 			}),
 			text(`計画しています: ${PARENT_URL}`),
 			text("通知の設定を新しい1つの画面にまとめます。"),
-			toolUse("answer_question", {
+			toolUse("request", {
+				operation: "answer",
 				question_id: "screen",
 				option_id: null,
 				custom_text: "古い画面は1か月残してから消す",

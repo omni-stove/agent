@@ -68,7 +68,6 @@ export const HELP_ENTRIES = {
 	propose_plan: { section: "dev" },
 	request: { section: "dev" },
 	ask_repo: { section: "dev" },
-	answer_question: { section: "dev" },
 	reference: { section: "dev" },
 	list_pull_requests: { section: "dev" },
 	proposal: { section: "dev" },

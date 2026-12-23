@@ -46,8 +46,10 @@ const OFFER_ALL = {
 		answer: async () => ({ kind: "unregistered" as const }),
 	},
 	repo,
+	questions: null,
 	blocked: null,
 	unfiled: null,
+	unasked: null,
 };
 
 /**

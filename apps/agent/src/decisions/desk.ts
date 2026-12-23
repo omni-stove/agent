@@ -76,7 +76,7 @@ export type DecisionOutcome =
  * answer, and a decision is answered once: the first answer moves it to `resuming` before GitHub is called,
  * so two presses arriving together write the decision once.
  *
- * @feature answer_question
+ * @feature request
  */
 export class DecisionDesk {
 	readonly #decisions: DecisionLog;

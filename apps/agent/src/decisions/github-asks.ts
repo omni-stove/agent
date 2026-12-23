@@ -72,7 +72,7 @@ export function resumeAction(decision: DecisionRecord): ResumeAction {
  * @param message The agent's reason, quoted from the worker's comment; `""` when it gave none.
  * @param resumeLabel The label that starts issue-worker on the issue.
  * @param locale The thread's language, which the reason and options are written and kept in.
- * @feature answer_question
+ * @feature request
  */
 export function noChangeDecision(
 	input: {
@@ -100,7 +100,7 @@ export function noChangeDecision(
  *
  * @param resumeLabel The label that started issue-worker on the PR's issue; 「手元で引き取る」 takes it off.
  * @param locale The thread's language, which the reason and options are written and kept in.
- * @feature answer_question, request
+ * @feature request
  */
 export function stuckPullRequestDecision(
 	input: {

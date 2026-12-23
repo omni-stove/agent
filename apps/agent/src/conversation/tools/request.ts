@@ -1,3 +1,4 @@
+import type { AnswerDecisionOutput } from "../../decisions/answer-decision-tool";
 import type { ThreadStore } from "../../questions/store";
 import type { ReferenceLedger } from "../../references/types";
 import type { ReminderTarget } from "../../reminders/reminders";
@@ -24,6 +25,12 @@ import {
 	resumeRequestReminders,
 } from "./pause-reminders";
 import {
+	type AnswerQuestion,
+	type AnswerQuestionOutput,
+	answerRequestOperation,
+	type RequestAnswerInput,
+} from "./request-answer";
+import {
 	changeRequestOperation,
 	type DecisionAnswerer,
 	type RequestChangeInput,
@@ -37,7 +44,8 @@ import { ISSUE_NUMBER_PROPERTY } from "./thread-request";
  * What `request` does: `change` changes or redoes what the agent does for a request (its plan, a filed issue, the
  * worker's run or a pull request), `cancel` drops the thread's latest request, `hand_over` changes a request's
  * requester, `pause_reminders` and `resume_reminders` stop and restart the agent's reminders about a request's open
- * questions and decisions, and `read` reads how the thread's filed request is going.
+ * questions and decisions, `read` reads how the thread's filed request is going, and `answer` records a reply to one
+ * of the thread's open questions or decisions.
  */
 export type RequestOperation =
 	| "change"
@@ -45,7 +53,8 @@ export type RequestOperation =
 	| "hand_over"
 	| "pause_reminders"
 	| "resume_reminders"
-	| "read";
+	| "read"
+	| "answer";
 
 /** The operation that names its own target, offered in any thread, with a request or not. */
 const TARGETED_OPERATIONS: readonly RequestOperation[] = ["change"];
@@ -61,20 +70,26 @@ const LATEST_OPERATIONS: readonly RequestOperation[] = [
 /** The operations that read the thread's newest filed request, held back while there is none. */
 const READ_OPERATIONS: readonly RequestOperation[] = ["read"];
 
+/** The operation that answers the thread's open questions and decisions, held back while there are none. */
+const ANSWER_OPERATIONS: readonly RequestOperation[] = ["answer"];
+
 const OPERATIONS: readonly RequestOperation[] = [
 	...TARGETED_OPERATIONS,
 	...LATEST_OPERATIONS,
 	...READ_OPERATIONS,
+	...ANSWER_OPERATIONS,
 ];
 
 /**
  * The input of `request`, as the model sends it. `cancel` and `read` read nothing else; `change` reads `target` and
  * `instruction` ({@link RequestChangeInput}); `hand_over` reads the fields of {@link HandOverRequestInput};
- * `pause_reminders` reads `until` and `issue_number`; `resume_reminders` reads `issue_number`.
+ * `pause_reminders` reads `until` and `issue_number`; `resume_reminders` reads `issue_number`; `answer` reads
+ * `question_id`, `decision_id`, `option_id` and `custom_text` ({@link RequestAnswerInput}).
  */
 export interface RequestInput
 	extends Partial<HandOverRequestInput>,
-		RequestChangeInput {
+		RequestChangeInput,
+		RequestAnswerInput {
 	operation: RequestOperation;
 	/**
 	 * For `pause_reminders`: the end of a postponement, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the user's time zone; left out to stop
@@ -89,7 +104,9 @@ export type RequestOutput =
 	| CancelRequestOutput
 	| HandOverRequestOutput
 	| PauseRemindersOutput
-	| ReadRequestOutput;
+	| ReadRequestOutput
+	| AnswerQuestionOutput
+	| AnswerDecisionOutput;
 
 /** What {@link requestTool} needs. */
 export interface RequestToolDeps {
@@ -113,8 +130,16 @@ export interface RequestToolDeps {
 	 * withdraws when it plans a request again.
 	 */
 	links: Pick<IssueThreadLookup, "find"> & IssueUnlinker;
-	/** The thread's decisions (`DecisionDesk`), which `change` answers on a stuck PR. */
+	/**
+	 * The thread's decisions (`DecisionDesk`), which `change` answers on a stuck PR and `answer` answers by
+	 * `decision_id`.
+	 */
 	decisions: DecisionAnswerer;
+	/**
+	 * Records `answer`'s reply to one of the planner's questions (`QuestionDesk.answerWaiting`); given only while the
+	 * thread's request waits for answers to its questions, `null` otherwise.
+	 */
+	questions: AnswerQuestion | null;
 	/** The channel's repo, which `change` reads a bare issue number in; `null` for an unbound channel. */
 	repo: RepoName | null;
 	/**
@@ -124,6 +149,11 @@ export interface RequestToolDeps {
 	blocked: string | null;
 	/** Why `read` is not offered (the thread has no filed request), or `null` to offer it. */
 	unfiled: string | null;
+	/**
+	 * Why `answer` is not offered (the thread has neither a question waiting for an answer nor an open decision), or
+	 * `null` to offer it.
+	 */
+	unasked: string | null;
 	/** Unix epoch milliseconds; defaults to `Date.now`. */
 	now?: () => number;
 }
@@ -141,29 +171,41 @@ export interface RequestToolDeps {
  * - `resume_reminders` lifts that pause (`resumeRequestReminders`).
  * - `read` reads how the thread's newest filed request is going (its parent issue and sub-issues, the runs in
  *   flight, the issues each waits for) and the materials on its parent issue (`readRequest`).
+ * - `answer` records a reply as the answer to one of the thread's open questions (by `question_id`) or open
+ *   decisions (by `decision_id`), as one of its options or as free text (`answerRequestOperation`).
  *
  * Only the operations allowed now are in the schema: `change` always, since the issue or PR to change is often
  * another thread's; `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` unless `deps.blocked` is given;
- * `read` unless `deps.unfiled` is. Register it in the turn's `ToolRegistry` of every registered user. The reminders'
- * pause is part of the request, so turning the `reminders` tool group off leaves it.
+ * `read` unless `deps.unfiled` is; `answer`, with its four fields, unless `deps.unasked` is. Register it in the
+ * turn's `ToolRegistry` of every registered user. The reminders' pause is part of the request, so turning the
+ * `reminders` tool group off leaves it.
  *
  * @returns A tool whose output is that of its operation.
  * @throws {ToolError} From `run`, for an unknown operation or a `hand_over` without `user_id` (the model can fix
- *   both), with `deps.blocked` or `deps.unfiled` as the final answer for an operation held back, or as the
- *   operation refuses its input.
+ *   both), with `deps.blocked`, `deps.unfiled` or `deps.unasked` as the final answer for an operation held back, or
+ *   as the operation refuses its input.
  * @example
- *   requestTool({ ...deps, blocked: words.noRequest, unfiled: words.notFiledYet }); // offers `change` alone
+ *   // offers `change` alone
+ *   requestTool({
+ *     ...deps,
+ *     questions: null,
+ *     blocked: words.noRequest,
+ *     unfiled: words.notFiledYet,
+ *     unasked: words.nothingToAnswer,
+ *   });
  * @feature request
  */
 export function requestTool(
 	deps: RequestToolDeps,
 ): ConversationTool<RequestInput, RequestOutput> {
-	const { blocked, unfiled } = deps;
+	const { blocked, unfiled, unasked } = deps;
 	const latest = blocked === null;
+	const asked = unasked === null;
 	const operations = [
 		...TARGETED_OPERATIONS,
 		...(latest ? LATEST_OPERATIONS : []),
 		...(unfiled === null ? READ_OPERATIONS : []),
+		...(asked ? ANSWER_OPERATIONS : []),
 	];
 	return {
 		name: "request",
@@ -180,6 +222,11 @@ export function requestTool(
 			...(unfiled === null
 				? [
 						"read reads how this thread's request is going and what materials it has; answer follow-up questions from `issues` and `materials`.",
+					]
+				: []),
+			...(asked
+				? [
+						"answer records the user's reply in words as the answer to one item of open_questions (give its id as question_id) or of open_decisions (give its id as decision_id); set the other id to null. Set option_id when the reply amounts to one of the item's options, otherwise custom_text, a self-contained statement of what the user wants in the user's language; set the other to null. An ordinal in the reply is the option at that position, counting from 1.",
 					]
 				: []),
 		].join(" "),
@@ -218,6 +265,30 @@ export function requestTool(
 							},
 						}
 					: {}),
+				...(asked
+					? {
+							question_id: {
+								type: ["string", "null"],
+								description:
+									"For answer: the id of the item of open_questions the reply answers; null when it answers a decision.",
+							},
+							decision_id: {
+								type: ["integer", "null"],
+								description:
+									"For answer: the id of the item of open_decisions the reply answers; null when it answers a question.",
+							},
+							option_id: {
+								type: ["string", "null"],
+								description:
+									"For answer: the id of the option the reply amounts to; null when custom_text is given.",
+							},
+							custom_text: {
+								type: ["string", "null"],
+								description:
+									"For answer: the reply as a self-contained statement in the user's language, when it fits no option; null when option_id is given.",
+							},
+						}
+					: {}),
 			},
 			required: ["operation"],
 			additionalProperties: false,
@@ -229,7 +300,9 @@ export function requestTool(
 					? null
 					: LATEST_OPERATIONS.includes(operation)
 						? blocked
-						: unfiled;
+						: ANSWER_OPERATIONS.includes(operation)
+							? unasked
+							: unfiled;
 			if (heldBack !== null) {
 				// Posted as it is, as the stand-in of a held-back tool would, so the thread hears the reason from code.
 				throw new ToolError(heldBack, { final: true });
@@ -263,6 +336,17 @@ export function requestTool(
 					);
 				case "read":
 					return readRequest(deps, context);
+				case "answer":
+					return answerRequestOperation(
+						deps,
+						{
+							question_id: input.question_id ?? null,
+							decision_id: input.decision_id ?? null,
+							option_id: input.option_id ?? null,
+							custom_text: input.custom_text ?? null,
+						},
+						context,
+					);
 				default:
 					throw new ToolError(
 						requestWords(context.locale).unknownOperation(

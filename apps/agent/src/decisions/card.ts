@@ -51,7 +51,7 @@ export type DecisionActionPayload =
  * requires; the button's value is a {@link DecisionActionPayload} (read it with {@link parseDecisionAction}).
  *
  * @param locale The thread's language, which the card's own words are in.
- * @feature answer_question
+ * @feature request
  */
 export function decisionCard(
 	decision: DecisionRecord,

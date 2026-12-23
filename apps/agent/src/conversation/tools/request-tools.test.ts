@@ -53,9 +53,13 @@ const OFFER_ALL = {
 		answer: async () => ({ kind: "unregistered" as const }),
 	},
 	repo: "omni-stove/agent" as RepoName,
+	questions: null,
 	blocked: null,
 	unfiled: null,
+	unasked: null,
 };
+
+const NOTHING_TO_ANSWER = "このスレッドには答えを待っている質問も判断もありません";
 
 function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	const run = threadDatabase();
@@ -111,6 +115,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 			"pause_reminders",
 			"resume_reminders",
 			"read",
+			"answer",
 		]);
 		expect(schema.properties).toHaveProperty("until");
 	});
@@ -234,7 +239,11 @@ describe("request: pause_reminders・resume_reminders", () => {
 	});
 
 	it("出せない操作は enum と description から外し、呼ばれたらその理由をそのまま投稿する", async () => {
-		const build = (blocked: string | null, unfiled: string | null) =>
+		const build = (
+			blocked: string | null,
+			unfiled: string | null,
+			unasked: string | null = NOTHING_TO_ANSWER,
+		) =>
 			requestTool({
 				store: new ThreadStore(threadDatabase(), undefined, () => "ja"),
 				users: fakeUsers(),
@@ -244,6 +253,7 @@ describe("request: pause_reminders・resume_reminders", () => {
 				...OFFER_ALL,
 				blocked,
 				unfiled,
+				unasked,
 			});
 		const operations = (tool: ReturnType<typeof build>) =>
 			(
@@ -288,6 +298,32 @@ describe("request: pause_reminders・resume_reminders", () => {
 			(none.inputSchema as { properties: Record<string, unknown> }).properties,
 		);
 		expect(properties).toEqual(["operation", "target", "instruction"]);
+		expect(none.description).not.toMatch(/question_id|decision_id/);
+		await expect(
+			postedRejection(
+				none.run(
+					{ operation: "answer", question_id: "screen", option_id: "keep" },
+					context(),
+				),
+			),
+		).resolves.toBe(NOTHING_TO_ANSWER);
+
+		const asked = build("依頼がありません", "起票した依頼がありません", null);
+		expect(operations(asked)).toEqual(["change", "answer"]);
+		expect(
+			Object.keys(
+				(asked.inputSchema as { properties: Record<string, unknown> })
+					.properties,
+			),
+		).toEqual([
+			"operation",
+			"target",
+			"instruction",
+			"question_id",
+			"decision_id",
+			"option_id",
+			"custom_text",
+		]);
 
 		expect(operations(build(null, null))).toEqual([
 			"change",
@@ -296,6 +332,15 @@ describe("request: pause_reminders・resume_reminders", () => {
 			"pause_reminders",
 			"resume_reminders",
 			"read",
+		]);
+		expect(operations(build(null, null, null))).toEqual([
+			"change",
+			"cancel",
+			"hand_over",
+			"pause_reminders",
+			"resume_reminders",
+			"read",
+			"answer",
 		]);
 	});
 
@@ -350,7 +395,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は change・cancel・hand_over・pause_reminders・resume_reminders・read のどれかで指定してください: "reopen"',
+			'operation は change・cancel・hand_over・pause_reminders・resume_reminders・read・answer のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);
