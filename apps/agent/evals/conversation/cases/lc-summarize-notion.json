@@ -1,6 +1,6 @@
 {
 	"aspect": "link_content",
-	"note": "依頼の無いスレッドで Notion ページの要約を頼まれたら、read_web_page ではなく reference の read で読んで答える。読めないと断らない",
+	"note": "依頼の無いスレッドで Notion ページの要約を頼まれたら、web_search の read ではなく reference の read で読んで答える。読めないと断らない",
 	"input": {
 		"posts": ["このページの内容を要約して https://www.notion.so/acme/Spec-0123456789abcdef0123456789abcdef"]
 	},
