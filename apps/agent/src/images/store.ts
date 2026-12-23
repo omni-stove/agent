@@ -200,6 +200,38 @@ export class ImageRequestStore {
 		return toRecord(row);
 	}
 
+	/**
+	 * Records a request that `generate_image` drew at once, with the prompt it drew from, so that its image can be
+	 * drawn again from that prompt ({@link retry}).
+	 */
+	recordDrawn(input: {
+		use: ImageUse;
+		description: string;
+		aspect: ImageAspect | null;
+		template: string | null;
+		references: readonly ImageReference[];
+		prompt: string;
+		requestedBy: ChatUser;
+	}): ImageRequestRecord {
+		const now = this.#now();
+		const [row] = this.#run(
+			`INSERT INTO image_requests (image_use, description, aspect, template, image_references, prompt, status, requested_by_platform, requested_by_user_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 'drawn', ?, ?, ?, ?)
+			RETURNING *`,
+			input.use,
+			input.description,
+			input.aspect,
+			input.template,
+			JSON.stringify(input.references),
+			input.prompt,
+			input.requestedBy.platform,
+			input.requestedBy.userId,
+			now,
+			now,
+		);
+		return toRecord(row);
+	}
+
 	find(id: number): ImageRequestRecord | null {
 		const [row] = this.#run("SELECT * FROM image_requests WHERE id = ?", id);
 		return row === undefined ? null : toRecord(row);
@@ -313,7 +345,8 @@ export class ImageRequestStore {
 
 	/**
 	 * Moves request `id` back to `drawing` with the details it has, when `user` asked for it and its drawing failed,
-	 * or started {@link DRAWING_STALLED_MS} ago or earlier and never ended.
+	 * or started {@link DRAWING_STALLED_MS} ago or earlier and never ended, or it was drawn from a kept prompt and its
+	 * card still offers drawing it again ({@link closeRedraws} has not taken the card).
 	 *
 	 * @returns The request now drawing, or the reason to tell the presser alone.
 	 */
@@ -329,7 +362,8 @@ export class ImageRequestStore {
 		const now = this.#now();
 		const [row] = this.#run(
 			`UPDATE image_requests SET status = 'drawing', updated_at = ?
-			WHERE id = ? AND (status = 'failed' OR (status = 'drawing' AND updated_at <= ?))
+			WHERE id = ? AND (status = 'failed' OR (status = 'drawing' AND updated_at <= ?)
+				OR (status = 'drawn' AND prompt IS NOT NULL AND card_message_id IS NOT NULL))
 			RETURNING *`,
 			now,
 			id,
@@ -347,17 +381,45 @@ export class ImageRequestStore {
 		};
 	}
 
-	/** Records how drawing request `id` ended. */
-	settle(id: number, status: "drawn" | "failed"): ImageRequestRecord | null {
+	/**
+	 * Records how drawing request `id` ended.
+	 *
+	 * @param prompt The prompt it was drawn from, kept so that drawing it again draws the same; `null` keeps the one it has.
+	 */
+	settle(
+		id: number,
+		status: "drawn" | "failed",
+		prompt: string | null = null,
+	): ImageRequestRecord | null {
 		const [row] = this.#run(
-			`UPDATE image_requests SET status = ?, updated_at = ?
+			`UPDATE image_requests SET status = ?, prompt = COALESCE(?, prompt), updated_at = ?
 			WHERE id = ? AND status = 'drawing'
 			RETURNING *`,
 			status,
+			prompt,
 			this.#now(),
 			id,
 		);
 		return row === undefined ? null : toRecord(row);
+	}
+
+	/**
+	 * Takes the cards that offer drawing a drawn image again, once the thread has moved on past them, and forgets them,
+	 * so that {@link retry} no longer takes a press on them.
+	 *
+	 * @returns The requests as they were, with the card to take down in `cardMessageId`.
+	 */
+	closeRedraws(): ImageRequestRecord[] {
+		const rows = this.#run(
+			"SELECT * FROM image_requests WHERE status = 'drawn' AND card_message_id IS NOT NULL",
+		);
+		if (rows.length > 0) {
+			this.#run(
+				"UPDATE image_requests SET card_message_id = NULL, updated_at = ? WHERE status = 'drawn' AND card_message_id IS NOT NULL",
+				this.#now(),
+			);
+		}
+		return rows.map(toRecord);
 	}
 }
 

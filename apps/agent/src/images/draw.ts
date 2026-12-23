@@ -70,7 +70,8 @@ export function orderLabel(
  * Used by `generate_image` when the thread says all it needs, and by the thread when the requester filled in the rest.
  *
  * @param locale The thread's language, which the caption is in.
- * @returns The post that uploads the image to the thread, with no text: the image says what it is.
+ * @returns The post that uploads the image to the thread, with no text: the image says what it is; and the prompt it
+ *   was drawn from, without the words about the references, for drawing it again.
  * @throws {ImageReferenceError} When the model cannot use the references, or one cannot be read.
  * @throws {ImageGenerationError} When the service refuses or fails, the prompt cannot be written, or the
  *   image is over {@link MAX_IMAGE_BYTES}.
@@ -79,7 +80,7 @@ export async function drawImage(
 	deps: DrawImageDeps,
 	order: ImageOrder,
 	locale: Locale,
-): Promise<GeneratedImagesPost> {
+): Promise<{ post: GeneratedImagesPost; prompt: string }> {
 	const edit = isEdit(order.references);
 	const { references } = order;
 	const label = orderLabel(order, locale);
@@ -109,15 +110,18 @@ export async function drawImage(
 	const extension = EXTENSIONS[image.mimeType] ?? "png";
 	const id = (deps.newId ?? (() => crypto.randomUUID()))();
 	return {
-		kind: "images",
-		use: order.use,
-		caption: order.description,
-		images: [
-			{
-				data: image.data,
-				filename: `${order.use}-${id.slice(0, 8)}.${extension}`,
-				mimeType: image.mimeType,
-			},
-		],
+		post: {
+			kind: "images",
+			use: order.use,
+			caption: order.description,
+			images: [
+				{
+					data: image.data,
+					filename: `${order.use}-${id.slice(0, 8)}.${extension}`,
+					mimeType: image.mimeType,
+				},
+			],
+		},
+		prompt,
 	};
 }

@@ -383,6 +383,50 @@ describe("ChatIngress の画像のボタンとモーダル", () => {
 		});
 	});
 
+	it("描いた画像の下に「同じプロンプトで描き直す」を出し、押すと描き直して前のボタンを消す", async () => {
+		const t = setup(awaiting(alice, { status: "drawn", prompt: "a knight" }));
+		const poster = await t.poster();
+		const deleted: unknown[] = [];
+		poster.deleteMessage = async (_threadId, messageId) => {
+			deleted.push(messageId);
+		};
+		t.thread.drawImageRequest = async () => {
+			const request = { ...t.current(), status: "drawn" as const };
+			return {
+				request,
+				posts: [
+					{
+						kind: "images",
+						use: "character",
+						caption: "a knight",
+						images: [
+							{
+								data: new Uint8Array([1]),
+								filename: "a.png",
+								mimeType: "image/png",
+							},
+						],
+						request,
+					},
+				],
+			};
+		};
+		await t.ingress.action(
+			press("slack", "U1", "image:retry", { kind: "retry", requestId: 1 })
+				.event,
+		);
+		const redraw = t.log.find(
+			(entry) =>
+				typeof entry === "object" &&
+				entry !== null &&
+				"posted" in entry &&
+				JSON.stringify(entry.posted).includes("同じプロンプトで描き直す"),
+		);
+		expect(redraw).toBeDefined();
+		expect(t.log).toContainEqual({ remembered: 1, messageId: "SENT" });
+		expect(deleted).toEqual(["CARD"]);
+	});
+
 	it("失敗したカードの「描き直す」を押すと、選ばれた目的のまま描いて投稿する", async () => {
 		const failed = awaiting(alice, { template: "standing", status: "failed" });
 		expect(JSON.stringify(imageRequestCard(failed, "ja"))).toContain(

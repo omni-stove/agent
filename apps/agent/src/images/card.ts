@@ -172,6 +172,33 @@ export function imageRequestCard(
 	}) as CardElement;
 }
 
+/**
+ * Builds the card posted under the image of `request`, once drawn, whose one button, 「同じプロンプトで描き直す」, draws it
+ * again from the prompt it was drawn from (`ImageRequestStore.retry`). The thread takes it down once someone posts
+ * after it (`ImageRequestStore.closeRedraws`).
+ *
+ * The button's value is the same `retry` {@link ImageActionPayload} as 「描き直す」's.
+ *
+ * @param locale The thread's language, which the button's label is in.
+ * @feature generate_image
+ */
+export function redrawCard(
+	request: ImageRequestRecord,
+	locale: Locale,
+): CardElement {
+	return Card({
+		children: [
+			Actions([
+				Button({
+					id: `${IMAGE_ACTION_PREFIX}retry`,
+					label: imageWords(locale).card.redrawSame,
+					value: JSON.stringify({ kind: "retry", requestId: request.id }),
+				}),
+			]),
+		],
+	}) as CardElement;
+}
+
 // A Discord modal takes five components, and three of them are the template, the description and the shape.
 const DISCORD_REFERENCE_FIELDS = 2;
 

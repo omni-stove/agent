@@ -207,6 +207,11 @@ export class ThreadAgent extends Agent<Env> {
 		return this.#threadSession().retryImageRequest(requestId, user);
 	}
 
+	/** See {@link ThreadSession.closeImageRedraws}. */
+	closeImageRedraws(): ImageRequestRecord[] {
+		return this.#threadSession().closeImageRedraws();
+	}
+
 	/** See {@link ThreadSession.drawImageRequest}. */
 	drawImageRequest(
 		requestId: number,

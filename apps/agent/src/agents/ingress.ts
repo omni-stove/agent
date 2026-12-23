@@ -840,6 +840,8 @@ export class IngressAgent extends Agent<Env> {
 					requestId,
 					user,
 				) as Promise<ImageRequestOutcome>,
+			closeImageRedraws: () =>
+				thread.closeImageRedraws() as Promise<ImageRequestRecord[]>,
 			drawImageRequest: (requestId: number) =>
 				thread.drawImageRequest(requestId) as Promise<{
 					request: ImageRequestRecord | null;

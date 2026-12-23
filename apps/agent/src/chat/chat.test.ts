@@ -7,6 +7,7 @@ import type {
 	ConversationReply,
 	ConversationTurn,
 } from "../conversation/conversation";
+import type { ImageRequestRecord } from "../images/store";
 import type { MeetingProposal } from "../meetings/store";
 import type { QuestionActionEvent } from "../questions/actions";
 import type { RelayReplyDeps } from "../relays/relays";
@@ -180,6 +181,7 @@ const idleThread: ThreadHandle = {
 	completeImageRequest: () => ({ kind: "rejected", reason: "not used" }),
 	writeImageDraft: async () => null,
 	retryImageRequest: () => ({ kind: "rejected", reason: "" }),
+	closeImageRedraws: () => [],
 	drawImageRequest: async () => ({ request: null, posts: [] }),
 	pressQuestionButton: async () => ({ kind: "unregistered" }),
 	pressDecisionButton: async () => ({ kind: "unregistered" }),
@@ -226,15 +228,19 @@ describe("ChatIngress", () => {
 			locale?: ThreadHandle["locale"];
 			unsubscribe?: "works" | "fails";
 			relays?: RelayReplyDeps["store"];
+			/** What the thread's Agent does apart from the turn. */
+			handle?: Partial<ThreadHandle>;
 		} = {},
 	) {
 		const turns: ConversationTurn[] = [];
+		const edited: { messageId: string; card: unknown }[] = [];
 		const reactions: { to: string; messageId: string; emoji: string }[] = [];
 		const removed: { to: string; messageId: string; emoji: string }[] = [];
 		const posted: string[] = [];
 		const sent: { to: string; markdown: string }[] = [];
 		const handle: ThreadHandle = {
 			...idleThread,
+			...options.handle,
 			locale: options.locale ?? idleThread.locale,
 			async converse(turn) {
 				turns.push(turn);
@@ -250,7 +256,9 @@ describe("ChatIngress", () => {
 					}
 					return { id: "1700000100.000001" };
 				},
-				editMessage: async () => undefined,
+				editMessage: async (_to, messageId, card) => {
+					edited.push({ messageId, card });
+				},
 				openDM: async (userId) => {
 					if (options.dm === "fails") {
 						throw new Error("cannot_dm");
@@ -314,6 +322,7 @@ describe("ChatIngress", () => {
 			turns,
 			posted,
 			sent,
+			edited,
 			reactions,
 			removed,
 			subscribed: () => subscribed,
@@ -342,6 +351,52 @@ describe("ChatIngress", () => {
 		text,
 		isMention,
 		author: { userId, isMe },
+	});
+
+	it("スレッドに投稿が来たら、ターンの前に描いた画像の「同じプロンプトで描き直す」を取り下げる", async () => {
+		const order: string[] = [];
+		const drawn = {
+			id: 3,
+			use: "character",
+			description: "銀髪の騎士",
+			aspect: null,
+			template: null,
+			templateDescription: null,
+			prompt: "a silver-haired knight",
+			draft: null,
+			references: [],
+			offeredImages: [],
+			status: "drawn",
+			requestedBy: { platform: "slack", userId: "U0BOB" },
+			cardMessageId: "REDRAW",
+			createdAt: 0,
+			updatedAt: 0,
+		} satisfies ImageRequestRecord;
+		const t = setup(
+			async () => {
+				order.push("turn");
+				return reply("はい");
+			},
+			{
+				handle: {
+					closeImageRedraws: () => {
+						order.push("close");
+						return [drawn];
+					},
+				},
+			},
+		);
+
+		await t.ingress.message(t.thread, post("U0BOB", "次は背景を描いて"));
+
+		expect(order).toEqual(["close", "turn"]);
+		expect(t.edited).toEqual([
+			{
+				messageId: "REDRAW",
+				card: expect.objectContaining({ title: "キャラクターを描きました" }),
+			},
+		]);
+		expect(JSON.stringify(t.edited[0]?.card)).not.toContain("描き直す");
 	});
 
 	describe("channel_post で届けた投稿への返信", () => {
