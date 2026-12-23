@@ -1199,9 +1199,10 @@ describe("request の answer での判断への回答", () => {
 		const request = requestOn(desk);
 		return {
 			run: (input: RequestAnswerInput, at: ToolContext) =>
-				request.run({ operation: "answer", ...input }, at) as Promise<
-					AnswerDecisionOutput
-				>,
+				request.run(
+					{ operation: "answer", ...input },
+					at,
+				) as Promise<AnswerDecisionOutput>,
 		};
 	}
 	const context = (user = alice, locale: Locale = "ja") =>

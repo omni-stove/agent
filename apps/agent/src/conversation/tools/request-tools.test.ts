@@ -59,7 +59,8 @@ const OFFER_ALL = {
 	unasked: null,
 };
 
-const NOTHING_TO_ANSWER = "このスレッドには答えを待っている質問も判断もありません";
+const NOTHING_TO_ANSWER =
+	"このスレッドには答えを待っている質問も判断もありません";
 
 function setup(status: "waiting" | "filed" | "cancelled" = "waiting") {
 	const run = threadDatabase();

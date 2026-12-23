@@ -13,7 +13,10 @@ import type { ReferenceLedger } from "../../references/types";
 import { ToolRegistry } from "../../tools";
 import type { RepoName, ToolContext } from "../../types";
 import { requestTool } from "./request";
-import type { AnswerQuestionOutput, RequestAnswerInput } from "./request-answer";
+import type {
+	AnswerQuestionOutput,
+	RequestAnswerInput,
+} from "./request-answer";
 
 async function setup(locale: Locale = "ja", waiting = true) {
 	const fixture = await deskWithQuestions(locale);
@@ -39,9 +42,10 @@ async function setup(locale: Locale = "ja", waiting = true) {
 	});
 	const tool = {
 		run: (input: RequestAnswerInput, at: ToolContext) =>
-			request.run({ operation: "answer", ...input }, at) as Promise<
-				AnswerQuestionOutput
-			>,
+			request.run(
+				{ operation: "answer", ...input },
+				at,
+			) as Promise<AnswerQuestionOutput>,
 	};
 	const context = (user = alice) =>
 		({
@@ -201,9 +205,7 @@ describe("request: answer", () => {
 		).rejects.toThrow(
 			"question_id と decision_id のどちらか一方だけを指定してください",
 		);
-		await expect(
-			tool.run({ option_id: "keep" }, context()),
-		).rejects.toThrow(
+		await expect(tool.run({ option_id: "keep" }, context())).rejects.toThrow(
 			"question_id と decision_id のどちらか一方だけを指定してください",
 		);
 	});
