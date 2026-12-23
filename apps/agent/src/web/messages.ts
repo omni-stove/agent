@@ -1,7 +1,7 @@
 import { dictionary } from "../i18n/locale";
 
 /**
- * The reasons a web page cannot be read (`WebPageError`'s message), which `read_web_page` relays to the thread.
+ * The reasons a web page cannot be read (`WebPageError`'s message), which `web_search`'s `read` relays to the thread.
  *
  * @example
  *   webPageWords(locale).notFound(404);

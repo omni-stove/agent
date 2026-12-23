@@ -17,6 +17,7 @@ import { type ReferenceToolDeps, referenceTool } from "./tools/reference";
 import { STAY_SILENT_TOOL } from "./tools/stay-silent";
 import { taskTool } from "./tools/tasks";
 import { unavailableTool } from "./tools/unavailable-tool";
+import { PageSources } from "./tools/web-page-read";
 import { webSearchTool } from "./tools/web-search";
 import {
 	UNATTENDED_RULES,
@@ -118,6 +119,24 @@ const referenceDeps = {
 	users: {},
 } as unknown as Omit<ReferenceToolDeps, "issue">;
 
+/** What `web_search`'s `read` reads with: `text` as the posts its links come from, and a reader that records. */
+function pageDeps(text = "") {
+	const sources = new PageSources();
+	sources.add(text);
+	return {
+		reader: {
+			read: vi.fn(async (url: string) => ({
+				url,
+				title: "記事",
+				text: "本文",
+				truncated: false,
+			})),
+		},
+		sources,
+		blockedHosts: [],
+	};
+}
+
 const chatThreadDeps = {
 	thisThread: { read: vi.fn() },
 	linked: { read: vi.fn() },
@@ -140,6 +159,7 @@ function everyTool(): ConversationTool[] {
 		web_search: webSearchTool({
 			messages: { create: vi.fn() },
 			onResponse: () => {},
+			pages: pageDeps(),
 		}) as ConversationTool,
 		chat_thread: chatThreadTool(chatThreadDeps) as ConversationTool,
 	};
@@ -174,7 +194,6 @@ function operationEnum(tool: ConversationTool): unknown {
 const BOTH = [
 	"ask_repo",
 	"list_pull_requests",
-	"read_web_page",
 	"search_hotels",
 	"search_messages",
 	"search_restaurants",
@@ -390,27 +409,53 @@ describe("unattendedTools", () => {
 		expect(reading.readOnly).toBe(true);
 	});
 
-	it("web_search はその場で答える question だけを受け、ほかの引数は断る", async () => {
+	it("web_search は answer と read だけを受け、research や source は断る", async () => {
 		const create = vi.fn();
+		const start = vi.fn();
+		const searchX = vi.fn();
+		const pages = pageDeps("これを読んで https://example.com/post");
 		const tool = toolNamed(
 			unattendedTools(
 				[
 					webSearchTool({
 						messages: { create },
 						onResponse: () => {},
+						pages,
+						x: { searcher: { search: searchX }, onUsage: () => {} },
+						research: { sources: ["web"], start },
 					}) as ConversationTool,
 				],
 				"api",
 			),
 			"web_search",
 		);
-		expect(tool.inputSchema).toMatchObject({
-			properties: { question: { type: "string" } },
-			additionalProperties: false,
-		});
+		expect(operationEnum(tool)).toEqual(["answer", "read"]);
+		expect(Object.keys(tool.inputSchema.properties as object).sort()).toEqual([
+			"operation",
+			"question",
+			"url",
+		]);
+		expect(tool.inputSchema.additionalProperties).toBe(false);
+
+		expect(
+			await tool.run(
+				{ operation: "read", url: "https://example.com/post" },
+				context(),
+			),
+		).toMatchObject({ url: "https://example.com/post", text: "本文" });
+		expect(pages.reader.read).toHaveBeenCalledOnce();
+
 		await expect(
-			tool.run({ question: "東京の天気", background: true }, context()),
+			tool.run({ operation: "research", topic: "t", questions: [] }, context()),
 		).rejects.toThrow(ToolError);
+		await expect(
+			tool.run(
+				{ operation: "answer", question: "評判は？", source: "x" },
+				context(),
+			),
+		).rejects.toThrow(ToolError);
+		expect(start).not.toHaveBeenCalled();
+		expect(searchX).not.toHaveBeenCalled();
 		expect(create).not.toHaveBeenCalled();
 	});
 
@@ -418,10 +463,11 @@ describe("unattendedTools", () => {
 		const background = fake("web_search", {
 			type: "object",
 			properties: {
+				operation: { type: "string", enum: ["answer", "read"] },
 				question: { type: "string" },
 				topics: { type: "array" },
 			},
-			required: ["topics"],
+			required: ["operation", "topics"],
 		});
 		expect(names(unattendedTools([background], "schedule"))).toEqual([
 			STAY_SILENT_TOOL,
@@ -441,11 +487,11 @@ describe("unattendedTools", () => {
 
 	it("stay_silent は最後に一つだけ足す", () => {
 		const offered = unattendedTools(
-			[fake(STAY_SILENT_TOOL), fake("read_web_page")],
+			[fake(STAY_SILENT_TOOL), fake("ask_repo")],
 			"schedule",
 		);
 		expect(offered.map((tool) => tool.name)).toEqual([
-			"read_web_page",
+			"ask_repo",
 			STAY_SILENT_TOOL,
 		]);
 		expect(offered[1]?.description).toContain("Post nothing");

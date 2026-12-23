@@ -22,7 +22,8 @@ export const searchMessagesWords = dictionary({
 });
 
 /**
- * The reasons `web_search` gives no answer (`ToolError`).
+ * The reasons `web_search` gives no answer, and those its `read` refuses a link for before reading it
+ * (`ToolError`).
  *
  * @example
  *   webSearchWords(locale).refused;
@@ -40,6 +41,11 @@ export const webSearchWords = dictionary({
 			"X の検索は出典の投稿を返さなかったため、この答えは投稿で確かめられていません",
 		xBadQuery: (reason: string) =>
 			`X の検索の条件が正しくありません（${reason}）。期間は YYYY-MM-DD、アカウントは @ の後の名前で、10 件までにしてください`,
+		emptyLink: "ページのリンクが空です",
+		notInSources:
+			"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
+		pdfTooMuch:
+			"このやり取りで読んだ PDF の合計が 20 MB を超えるため、この PDF は読めません",
 	},
 	en: {
 		failed: "The web search failed. Try again in a while",
@@ -53,24 +59,6 @@ export const webSearchWords = dictionary({
 			"The X search returned no posts as sources, so this answer is not confirmed by any post",
 		xBadQuery: (reason: string) =>
 			`The X search conditions are invalid (${reason}). Pass days as YYYY-MM-DD and up to 10 accounts by the name after @`,
-	},
-});
-
-/**
- * The reasons `read_web_page` refuses a link before reading it (`ToolError`).
- *
- * @example
- *   readWebPageWords(locale).notInSources;
- */
-export const readWebPageWords = dictionary({
-	ja: {
-		emptyLink: "ページのリンクが空です",
-		notInSources:
-			"投稿や検索結果に出ていないリンクは読めません。読みたいページのリンクを貼ってください",
-		pdfTooMuch:
-			"このやり取りで読んだ PDF の合計が 20 MB を超えるため、この PDF は読めません",
-	},
-	en: {
 		emptyLink: "The page link is empty",
 		notInSources:
 			"Only links in the posts or search results can be read. Paste the link of the page to read",

@@ -11,8 +11,8 @@ import type { ConversationToolName } from "./conversation";
  * was made, so that a channel that turned it off does not start posting to other channels.
  *
  * Turning `notes` off also keeps the channel's notes from being shown to the model, so a channel that stops them
- * is answered as if it had none. Turning `web` off takes the search of posts on X and the background research away
- * with `web_search`.
+ * is answered as if it had none. Turning `web` off takes the search of posts on X, the background research and the
+ * reading of web pages (`web_search`'s `read`) away with `web_search`.
  *
  * @feature set_disabled_tools
  */
@@ -22,7 +22,7 @@ export const TOOL_GROUPS = {
 	bookings: ["booking"],
 	hotels: ["search_hotels"],
 	restaurants: ["search_restaurants"],
-	web: ["web_search", "read_web_page"],
+	web: ["web_search"],
 	chat_search: ["search_messages"],
 	images: ["generate_image", "image_template"],
 	meetings: ["calendar"],

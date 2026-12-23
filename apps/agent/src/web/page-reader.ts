@@ -57,7 +57,7 @@ const TIMEOUT_MS = 10_000;
 
 /**
  * Reads a public web page over HTTP(S) and extracts its text, or returns a PDF's bytes whole, for the conversation
- * tool `read_web_page`. The text is cut at {@link MAX_TEXT_LENGTH} characters, and a PDF over {@link MAX_PDF_BYTES} is
+ * tool `web_search`'s `read`. The text is cut at {@link MAX_TEXT_LENGTH} characters, and a PDF over {@link MAX_PDF_BYTES} is
  * refused.
  *
  * It reads only what a person asked for, one page at a time, so robots.txt is not consulted, as with other
@@ -65,7 +65,7 @@ const TIMEOUT_MS = 10_000;
  * it (401, 403, 429 or a bot challenge) rather than retrying or posing as a browser. Hosts that are not public
  * (`localhost`, IP literals, `.local`, `.internal`) and URLs with credentials are refused, at every redirect too.
  *
- * @feature read_web_page
+ * @feature web_search
  */
 export class WebPageReader implements PageReader {
 	readonly #fetch: typeof fetch;

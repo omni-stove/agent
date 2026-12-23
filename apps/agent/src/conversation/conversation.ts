@@ -143,7 +143,6 @@ import type { LinkedGoogleAccounts } from "./tools/prepare-booking";
 import { previewLoginTool } from "./tools/preview-login";
 import { MAX_DESIGN_DECISIONS_LENGTH, proposalTool } from "./tools/proposal";
 import { proposePlanTool } from "./tools/propose-plan";
-import { PageSources, readWebPageTool } from "./tools/read-web-page";
 import { referenceTool } from "./tools/reference";
 import { releaseDemoTool } from "./tools/release-demo";
 import { reminderTool } from "./tools/reminder";
@@ -173,6 +172,7 @@ import {
 } from "./tools/unavailable-tool";
 import { userSettingsTool } from "./tools/user-settings";
 import { type WebPageToolDeps, webPageTool } from "./tools/web-page";
+import { PageSources } from "./tools/web-page-read";
 import { webSearchTool } from "./tools/web-search";
 import { unattendedPrompt, unattendedTools } from "./unattended";
 
@@ -216,7 +216,6 @@ export type ConversationToolName =
 	| "chat_thread"
 	| "search_messages"
 	| "web_search"
-	| "read_web_page"
 	| "generate_image"
 	| "image_template"
 	| "calendar"
@@ -786,7 +785,7 @@ export interface ConversationDeps {
 	 * features. Without it nothing is read.
 	 */
 	overview?: (repo: RepoName) => Promise<string | null>;
-	/** Reads the public web pages of `read_web_page`; defaults to a `WebPageReader` over the global `fetch`. */
+	/** Reads the public web pages of `web_search`'s `read`; defaults to a `WebPageReader` over the global `fetch`. */
 	webPages?: PageReader;
 	/**
 	 * D1's `issue_links`: finds the request an issue belongs to, for `request`'s `change`, and forgets the manual
@@ -912,7 +911,8 @@ export interface ConversationDeps {
  * knows the Worker's origin, though not a GitHub link; `freee` is offered without `connect` otherwise.
  * The document tools (`notion_page` and `google_file`) are offered to every user; what a call still lacks (a Notion page shared with the integration, a linked Google account with
  * `drive.file`, or with `documents` to add to a file) comes back as the tool's error. So are `search_hotels` and `search_restaurants`, which book
- * nothing, `web_search`, `read_web_page`, `generate_image` and `image_template` when
+ * nothing, `web_search` (whose `read` reads the links found in the posts and in what the tools took from outside),
+ * `generate_image` and `image_template` when
  * {@link ConversationDeps.images} is given, `chat_thread` with `read_this` on a platform
  * {@link ConversationDeps.threadHistory} reads and with `read_linked` to a Slack user when
  * {@link ConversationDeps.slackThreads} is given, `reminder` when {@link ConversationDeps.notices} is given (its
@@ -924,7 +924,7 @@ export interface ConversationDeps {
  * first; `create`, `update`, `delete` and `respond` for the second, an event written only by its requester's press of
  * 「実行する」 on its card; `find_slots` for the third), `task` when
  * {@link ConversationDeps.tasks} is given, `mail` when {@link ConversationDeps.mail} is given (what it returns is
- * never a source of the links `read_web_page` reads; its `answer`, which has the agent work out the reply itself, only
+ * never a source of the links `web_search`'s `read` reads; its `answer`, which has the agent work out the reply itself, only
  * in a bound channel when {@link ConversationDeps.mailReplies} is given; its `connect` links on the turn's origin),
  * `mail_watch` on Slack when both are given (its `set` refusing outside a public channel bound to a repo, and
  * users without a GitHub link), and `booking`, when
@@ -1337,10 +1337,26 @@ export class Conversation {
 		}
 		const usage = new Map<string, ModelTokens>();
 		const xSearch = deps.xSearch ?? undefined;
+		const sources = new PageSources();
+		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.
+		for (const text of [
+			...posts,
+			...(turn.history ?? []).flatMap((entry) =>
+				entry.role === "user" ? [entry.text] : [],
+			),
+		]) {
+			sources.add(text);
+		}
 		offer(
 			webSearchTool({
 				messages: deps.messages,
 				onResponse: (response) => addUsage(usage, response),
+				pages: {
+					reader: deps.webPages ?? new WebPageReader({ locale: deps.locale }),
+					sources,
+					blockedHosts:
+						turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
+				},
 				...(xSearch === undefined
 					? {}
 					: {
@@ -1385,24 +1401,6 @@ export class Conversation {
 			offer(generateImageTool(deps.images));
 			offer(imageTemplateTool(deps.images));
 		}
-		const sources = new PageSources();
-		// The agent's replies are the model's own words, which a page read earlier could have made carry a URL.
-		for (const text of [
-			...posts,
-			...(turn.history ?? []).flatMap((entry) =>
-				entry.role === "user" ? [entry.text] : [],
-			),
-		]) {
-			sources.add(text);
-		}
-		offer(
-			readWebPageTool({
-				reader: deps.webPages ?? new WebPageReader({ locale: deps.locale }),
-				sources,
-				blockedHosts:
-					turn.origin === undefined ? [] : [new URL(turn.origin).hostname],
-			}),
-		);
 		if (!registered.ok) {
 			// The reason is returned by each held-back tool, not shown with the user, because a reason the model sees
 			// every turn ends up in replies that need no tool, such as a greeting.
