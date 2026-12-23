@@ -664,13 +664,13 @@ describe("scoreTurn", () => {
 	});
 
 	it("期待どおりの tool 呼び出しと日本語の短い返信なら合格", () => {
-		const input = { option_id: "keep" };
+		const input = { operation: "answer", option_id: "keep" };
 		expect(
 			scoreTurn(
-				{ calls: [{ name: "answer_question", input }] },
+				{ calls: [{ name: "request", input }] },
 				{
 					text: "並べて残すで進めます",
-					toolCalls: [call("answer_question", input)],
+					toolCalls: [call("request", input)],
 					reasons,
 				},
 			),
@@ -681,7 +681,10 @@ describe("scoreTurn", () => {
 		const { failures } = scoreTurn(
 			{
 				calls: [
-					{ name: "answer_question", input: { option_id: "created" } },
+					{
+						name: "request",
+						input: { operation: "answer", option_id: "created" },
+					},
 					{ name: "propose_plan" },
 					{ name: "list_pull_requests" },
 				],
@@ -689,18 +692,18 @@ describe("scoreTurn", () => {
 			{
 				text: "進めます",
 				toolCalls: [
-					call("answer_question", { option_id: "updated" }),
+					call("request", { operation: "answer", option_id: "updated" }),
 					call("list_pull_requests", {}, { output: null, error: "読めません" }),
-					call("request", {}),
+					call("web_search", {}),
 				],
 				reasons,
 			},
 		);
 		expect(failures).toEqual([
-			'answer_question の引数が違う: option_id は "created" のはずが "updated"',
+			'request の引数が違う: option_id は "created" のはずが "updated"',
 			"propose_plan が呼ばれていない",
 			"list_pull_requests がエラーを返した: 読めません",
-			"期待していない request が呼ばれた: {}",
+			"期待していない web_search が呼ばれた: {}",
 		]);
 	});
 
