@@ -529,7 +529,7 @@ describe("show_help", () => {
 			'- Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only) (GitHub link required)',
 		);
 		expect(lines).toContain(
-			'- Link your Google account ("Link my Google account")',
+			'- Link and unlink your Google account ("Link my Google account", "Unlink my Google account")',
 		);
 		expect(lines).toContain("**Not available yet**");
 		expect(text).not.toMatch(

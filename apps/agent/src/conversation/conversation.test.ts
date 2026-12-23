@@ -137,6 +137,7 @@ const ACCOUNT_TOOLS = [
 	"channel_binding",
 	"set_disabled_tools",
 	"preview_login",
+	"google_account",
 ];
 /**
  * The tools every registered user is offered whatever the thread's state, after the ones that depend on it: the
