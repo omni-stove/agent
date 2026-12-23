@@ -76,8 +76,11 @@ export type GenerateImageOutput =
 export interface GenerateImageDeps {
 	/** The generator of each use set up (`imageGeneratorsFrom`); a use left out is answered as not set up. */
 	generators: Partial<Record<ImageUse, ImageGenerator>>;
-	/** The thread's image requests, where one lacking details waits for the requester. */
-	requests: Pick<ImageRequestStore, "create">;
+	/**
+	 * The thread's image requests, where one lacking details waits for the requester, and one drawn at once keeps its
+	 * prompt for drawing it again.
+	 */
+	requests: Pick<ImageRequestStore, "create" | "recordDrawn">;
 	/** Writes the English description to draw (`writeImagePrompt`). */
 	writePrompt: DrawImageDeps["writePrompt"];
 	/** The thread's images, which references name. */
@@ -96,7 +99,8 @@ export interface GenerateImageDeps {
  * An edit of an image of the thread needs its description alone, and is drawn for the use that image was drawn for
  * unless the call says otherwise. When a call gives the description and the template is settled, the image is drawn at
  * once ({@link drawImage}), unless an image to draw from is still to be given, or the posts' own images include one
- * that is not in `references` and the use's model takes references. Otherwise the request is recorded in the thread and its card asks the requester for the
+ * that is not in `references` and the use's model takes references; the request is then recorded as drawn with the prompt
+ * it was drawn from, which the card under the image draws again. Otherwise the request is recorded in the thread and its card asks the requester for the
  * rest; the thread draws it once they fill it in.
  *
  * With `template`, or else the channel's default, the shape the call leaves out is the template's, and the call's
@@ -310,11 +314,21 @@ export function generateImageTool(
 				...(deps.newId === undefined ? {} : { newId: deps.newId }),
 			};
 			try {
+				const drawn = await drawImage(drawDeps, order, context.locale);
+				const request = deps.requests.recordDrawn({
+					use,
+					description,
+					aspect: order.aspect,
+					template: template?.name ?? null,
+					references,
+					prompt: drawn.prompt,
+					requestedBy: context.user,
+				});
 				return {
 					status: "drawn",
 					use,
 					...(template === null ? {} : { template: template.name }),
-					posts: [await drawImage(drawDeps, order, context.locale)],
+					posts: [{ ...drawn.post, request }],
 					...(unassigned.length === 0
 						? {}
 						: {

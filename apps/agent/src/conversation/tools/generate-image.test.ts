@@ -105,7 +105,10 @@ describe("generate_image の定義", () => {
 				generateImageTool({
 					generators: {},
 					writePrompt: async ({ description }) => description,
-					requests: { create: () => ({}) as never },
+					requests: {
+						create: () => ({}) as never,
+						recordDrawn: () => ({}) as never,
+					},
 					images: { find: () => null, idsOf: () => [] },
 					templates: {
 						find: async () => null,
@@ -156,6 +159,11 @@ describe("generate_image", () => {
 							mimeType: "image/png",
 						},
 					],
+					request: expect.objectContaining({
+						status: "drawn",
+						prompt: "a silver-haired knight",
+						requestedBy: context.user,
+					}),
 				},
 			],
 		});
@@ -286,7 +294,10 @@ describe("generate_image", () => {
 		const none = generateImageTool({
 			generators: {},
 			writePrompt: async ({ description }) => description,
-			requests: { create: () => ({}) as never },
+			requests: {
+				create: () => ({}) as never,
+				recordDrawn: () => ({}) as never,
+			},
 			images: { find: () => null, idsOf: () => [] },
 			templates: {
 				find: async () => null,
@@ -413,7 +424,10 @@ describe("generate_image の参照画像", () => {
 		const tool = generateImageTool({
 			generators: { general: { references: { max: 4 }, generate: image() } },
 			writePrompt: async ({ description }) => description,
-			requests: { create: () => ({}) as never },
+			requests: {
+				create: () => ({}) as never,
+				recordDrawn: () => ({}) as never,
+			},
 			images: setup(image()).images,
 			templates: {
 				find: async () => null,

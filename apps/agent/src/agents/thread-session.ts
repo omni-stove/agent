@@ -1291,6 +1291,16 @@ export class ThreadSession {
 	}
 
 	/**
+	 * Forgets the cards that offer drawing a drawn image again, as someone posted after them (see
+	 * `ImageRequestStore.closeRedraws`). Called before a turn is answered.
+	 *
+	 * @returns The requests whose card in `cardMessageId` is to be taken down.
+	 */
+	closeImageRedraws(): ImageRequestRecord[] {
+		return this.#imageRequests.closeRedraws();
+	}
+
+	/**
 	 * Remembers the files of an `images` post as the platform holds them, so that later drawings can refer to them.
 	 *
 	 * @param drawn The post's `use` and `caption`.
@@ -1540,10 +1550,10 @@ export class ThreadSession {
 
 	/**
 	 * Draws image request `requestId` once its details are complete, with the model set for its use, and records how
-	 * it ended.
+	 * it ended, keeping the prompt it was drawn from so that drawing it again draws the same.
 	 *
 	 * @returns The request as it ended, for its card to be redrawn (`null` when it is not drawing), and what to
-	 *   post: the image, or why it could not be drawn.
+	 *   post: the image with the request, whose card to draw it again goes under it, or why it could not be drawn.
 	 */
 	async drawImageRequest(requestId: number): Promise<{
 		request: ImageRequestRecord | null;
@@ -1572,7 +1582,7 @@ export class ThreadSession {
 		}
 		const promptUsage: ModelTokens[] = [];
 		try {
-			const post = await drawImage(
+			const drawn = await drawImage(
 				{
 					generator,
 					writePrompt: (source) => this.#writePrompt(source, promptUsage),
@@ -1588,9 +1598,16 @@ export class ThreadSession {
 				},
 				locale,
 			);
+			const settled = this.#imageRequests.settle(
+				requestId,
+				"drawn",
+				drawn.prompt,
+			);
 			return {
-				request: this.#imageRequests.settle(requestId, "drawn"),
-				posts: [post],
+				request: settled,
+				posts: [
+					settled === null ? drawn.post : { ...drawn.post, request: settled },
+				],
 			};
 		} catch (error) {
 			console.error(`drawing image request ${requestId} failed`, error);

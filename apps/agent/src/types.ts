@@ -1261,6 +1261,11 @@ export interface GeneratedImagesPost {
 	caption: string;
 	/** `data` is each image's bytes, and `filename` the name it is uploaded as. */
 	images: { data: Uint8Array; filename: string; mimeType: string }[];
+	/**
+	 * The request the images were drawn for, whose `redrawCard` is posted under them and remembered with
+	 * `ThreadSession.rememberImageCard`; left out for none.
+	 */
+	request?: ImageRequestRecord;
 }
 
 /**
@@ -1278,7 +1283,8 @@ export interface GeneratedImagesPost {
  * - `pull_requests`: the card listing a repo's open pull requests (see {@link PullRequestsPost}).
  * - `screenshots`: a message in Markdown with the images stored under `images[].key` in the `SNAPSHOTS` bucket
  *   attached (see {@link ScreenshotsPost}).
- * - `images`: the generated images in `images[].data`, posted without text (see {@link GeneratedImagesPost}).
+ * - `images`: the generated images in `images[].data`, posted without text, and the card to draw them again (see
+ *   {@link GeneratedImagesPost}).
  * - `image_request`: the card asking for an image request's details (see {@link ImageRequestPost}).
  * - `booking`: the card of a booking (build it with `bookingCard(booking)`). A booking whose card is already in
  *   the thread (`cardMessageId`) has that card redrawn; otherwise the posted message is remembered with

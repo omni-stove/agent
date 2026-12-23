@@ -51,6 +51,7 @@ import {
 	parseTemplateForm,
 	parseTemplateModalMetadata,
 	parseTemplatePick,
+	redrawCard,
 	referenceFields,
 	TEMPLATE_DESCRIPTION_FIELD,
 	TEMPLATE_NAME_FIELD,
@@ -246,6 +247,7 @@ export interface ThreadHandle {
 		requestId: number,
 		user: ChatUser,
 	): ImageRequestOutcome | Promise<ImageRequestOutcome>;
+	closeImageRedraws(): ImageRequestRecord[] | Promise<ImageRequestRecord[]>;
 	drawImageRequest(
 		requestId: number,
 	): Promise<{ request: ImageRequestRecord | null; posts: ThreadPost[] }>;
@@ -1384,7 +1386,8 @@ export class ChatIngress {
 	/**
 	 * Handles a button press on an image request's card: 「画像の詳細を入力」 opens the modal of its details, and the
 	 * button of what to draw on an older card draws the image without a template. 「描き直す」 draws it again
-	 * with the details it has. A press the requester may not make is told only to the presser.
+	 * with the details it has, and 「同じプロンプトで描き直す」 under a drawn image from the prompt it was drawn from. A
+	 * press the requester may not make is told only to the presser.
 	 *
 	 * @returns `false` if the action is not an image card's button.
 	 */
@@ -1997,6 +2000,32 @@ export class ChatIngress {
 	}
 
 	/**
+	 * Takes down the cards under drawn images that offer drawing them again, as the thread has moved on past them:
+	 * deletes each, or where it cannot be deleted, redraws it without the button. A failure leaves that card up, and its
+	 * button refused (`ImageRequestStore.retry`).
+	 */
+	async #closeImageRedraws(
+		threadId: string,
+		thread: ThreadHandle,
+	): Promise<void> {
+		try {
+			const requests = await thread.closeImageRedraws();
+			if (requests.length === 0) {
+				return;
+			}
+			const locale = await thread.locale();
+			for (const request of requests) {
+				await this.#redrawImageCard(threadId, request, locale);
+			}
+		} catch (error) {
+			console.warn(
+				`could not take down the redraw buttons in ${threadId}`,
+				error,
+			);
+		}
+	}
+
+	/**
 	 * Redraws the card of `request` as it now stands, or deletes it once the image is posted, as the image below says all
 	 * the card would. A card that cannot be deleted is redrawn instead, as is one whose image `posted` says did not get
 	 * posted.
@@ -2339,6 +2368,13 @@ export class ChatIngress {
 					})),
 				});
 				await this.#rememberImages(threadId, thread, post, sent);
+				if (post.request !== undefined) {
+					const card = await poster.postMessage(
+						threadId,
+						redrawCard(post.request, locale),
+					);
+					await thread.rememberImageCard(post.request.id, card.id);
+				}
 				break;
 			}
 		}
@@ -2544,6 +2580,7 @@ export class ChatIngress {
 				),
 		);
 		const handle = await this.#threads(thread.id);
+		await this.#closeImageRedraws(thread.id, handle);
 		const origin = this.#origin();
 		for (const run of runs) {
 			const replied = await this.#reply(thread, handle, {

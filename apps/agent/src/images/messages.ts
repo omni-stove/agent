@@ -14,6 +14,8 @@ interface ImageWords {
 		failed: (label: string) => string;
 		/** The body of a card whose details are complete. */
 		redraw: string;
+		/** The button under a drawn image that draws it again from the same prompt. */
+		redrawSame: string;
 		fillIn: string;
 	};
 	modal: {
@@ -167,6 +169,7 @@ export const imageWords = dictionary<ImageWords>({
 			drawn: (label) => `${label}を描きました`,
 			failed: (label) => `${label}を描けませんでした`,
 			redraw: "描き直す",
+			redrawSame: "同じプロンプトで描き直す",
 			fillIn: "画像の詳細を入力",
 		},
 		modal: {
@@ -302,6 +305,7 @@ export const imageWords = dictionary<ImageWords>({
 			drawn: (label) => `Drew the ${noun(label)}`,
 			failed: (label) => `Could not draw the ${noun(label)}`,
 			redraw: "Redraw",
+			redrawSame: "Redraw with the same prompt",
 			fillIn: "Enter image details",
 		},
 		modal: {

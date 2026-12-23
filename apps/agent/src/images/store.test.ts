@@ -191,6 +191,60 @@ describe("ImageRequestStore", () => {
 		expect(store.retry(9, alice).kind).toBe("rejected");
 	});
 
+	it("描いたプロンプトを残し、カードが出ている間だけ同じプロンプトで描き直せる", () => {
+		const { store } = setup();
+		store.choose(1, {}, alice, drawn("standing"));
+		expect(store.settle(1, "drawn", "a knight, full body")).toMatchObject({
+			prompt: "a knight, full body",
+		});
+		expect(store.retry(1, alice).kind).toBe("rejected");
+		store.rememberCard(1, "M1");
+		expect(store.retry(1, bob).kind).toBe("rejected");
+		expect(store.retry(1, alice)).toMatchObject({
+			kind: "chosen",
+			request: { status: "drawing", prompt: "a knight, full body" },
+		});
+		expect(store.settle(1, "drawn")).toMatchObject({
+			prompt: "a knight, full body",
+		});
+	});
+
+	it("closeRedraws は描き終わった依頼のカードを返して忘れ、それからは描き直さない", () => {
+		const { store } = setup();
+		const other = store.create({
+			use: "item",
+			description: "a sword",
+			aspect: null,
+			requestedBy: alice,
+		});
+		store.rememberCard(other.id, "M0");
+		const kept = store.recordDrawn({
+			use: "character",
+			description: "a knight",
+			aspect: "square",
+			template: null,
+			references: [{ image: 2, role: "subject" }],
+			prompt: "a knight",
+			requestedBy: alice,
+		});
+		expect(kept).toMatchObject({
+			status: "drawn",
+			prompt: "a knight",
+			aspect: "square",
+			references: [{ image: 2, role: "subject" }],
+		});
+		store.rememberCard(kept.id, "M1");
+		expect(store.closeRedraws()).toMatchObject([
+			{ id: kept.id, cardMessageId: "M1" },
+		]);
+		expect(store.closeRedraws()).toEqual([]);
+		expect(store.find(other.id)?.cardMessageId).toBe("M0");
+		expect(store.retry(kept.id, alice)).toEqual({
+			kind: "rejected",
+			reason: "この画像は描き直せません",
+		});
+	});
+
 	it("detailsRefusal はモーダルを開く前に同じ理由で断る", () => {
 		const { request } = setup();
 		expect(detailsRefusal(request, alice, "ja")).toBeNull();
