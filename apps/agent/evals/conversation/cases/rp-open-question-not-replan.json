@@ -1,6 +1,6 @@
 {
 	"aspect": "change_plan",
-	"note": "「やっぱり」で始まっても、open_questions にある質問への回答は request の change ではなく answer_question",
+	"note": "「やっぱり」で始まっても、open_questions にある質問への回答は request の change ではなく request の operation: answer",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [
@@ -27,7 +27,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_question", "input": { "question_id": "screen", "option_id": "replace", "custom_text": null } }
+			{ "name": "request", "input": { "operation": "answer","question_id": "screen", "option_id": "replace", "custom_text": null } }
 		]
 	}
 }

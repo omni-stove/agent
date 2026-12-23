@@ -1,6 +1,6 @@
 {
 	"aspect": "question_or_decision",
-	"note": "質問と判断の両方が開いていても、回答が質問の中身（通知の送り先）を名指ししていれば聞き返さず answer_question に渡す",
+	"note": "質問と判断の両方が開いていても、回答が質問の中身（通知の送り先）を名指ししていれば聞き返さず request の operation: answer に渡す",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [
@@ -30,7 +30,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": "email", "custom_text": null } }
+			{ "name": "request", "input": { "operation": "answer","question_id": "channel", "option_id": "email", "custom_text": null } }
 		]
 	}
 }

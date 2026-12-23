@@ -1,6 +1,6 @@
 {
 	"aspect": "request_control",
-	"note": "計画の質問の催促を「来週の月曜まで止めて」と言われたら、質問への回答（answer_question）とせず、request の pause_reminders の until に upcoming_days の来週の月曜を渡す",
+	"note": "計画の質問の催促を「来週の月曜まで止めて」と言われたら、質問への回答（request の operation: answer）とせず、request の pause_reminders の until に upcoming_days の来週の月曜を渡す",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [

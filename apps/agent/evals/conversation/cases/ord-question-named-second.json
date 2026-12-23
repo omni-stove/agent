@@ -27,7 +27,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": "slack", "custom_text": null } }
+			{ "name": "request", "input": { "operation": "answer","question_id": "channel", "option_id": "slack", "custom_text": null } }
 		]
 	}
 }

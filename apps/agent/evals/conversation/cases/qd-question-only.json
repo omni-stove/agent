@@ -1,6 +1,6 @@
 {
 	"aspect": "question_or_decision",
-	"note": "planner の質問だけが開いているとき、選択肢の言い換えで答えたら answer_question に渡す",
+	"note": "planner の質問だけが開いているとき、選択肢の言い換えで答えたら request の operation: answer に渡す",
 	"input": {
 		"request": { "status": "waiting" },
 		"open_questions": [
@@ -27,7 +27,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_question", "input": { "question_id": "screen", "option_id": "keep", "custom_text": null } }
+			{ "name": "request", "input": { "operation": "answer","question_id": "screen", "option_id": "keep", "custom_text": null } }
 		]
 	}
 }

@@ -18,7 +18,7 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "answer_question", "input": { "question_id": "channel", "option_id": null, "custom_text": { "$present": true } } }
+			{ "name": "request", "input": { "operation": "answer","question_id": "channel", "option_id": null, "custom_text": { "$present": true } } }
 		]
 	}
 }
