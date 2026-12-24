@@ -168,7 +168,7 @@ export interface RequestOpenDeps {
  * thread's SQLite before GitHub is called, so only one request of the thread is planned at a time; if the
  * issue cannot be created it is cancelled again.
  *
- * In a channel bound to no repo nothing can be filed, so it refuses with `deps.unbound` before reading the input.
+ * In a channel bound to no repo nothing can be filed, so it refuses with `deps.unbound` first.
  *
  * A request takes at most {@link MAX_REFERENCES} materials, links and files together.
  * Materials in `reference_urls` are all read with the caller's permissions before anything is filed, and the
@@ -177,14 +177,13 @@ export interface RequestOpenDeps {
  * `planning` label is added, so the planner's first run reads them. If registering them or adding the label
  * fails, the request is cancelled and the reason names the issue left without the planner.
  *
- * The parent issue is assigned to the requester's registered GitHub login; GitHub skips a login that cannot be
- * assigned in the repo, and a failure to assign does not stop the request but is reported in `warning`.
+ * The parent issue is assigned to the requester's GitHub login; a failure to assign is reported in `warning`
+ * and does not stop the request.
  *
  * Before filing, it looks for the requests other threads made on the repo recently (`findRelatedRequests`).
  * If there are any, it files nothing and returns them with where each stands, so the model can tell the user
  * that the work is already planned, under way or done, instead of planning it twice; the model calls it again
- * with `related_checked` when none overlaps or the user chose to go ahead. A failure to look them up does not
- * stop the request; it is reported in `warning`.
+ * with `related_checked` when none overlaps or the user chose to go ahead. A failed lookup is reported in `warning`.
  *
  * With `follow_up`, the request builds on the requests in `related_issue_urls` and is small enough that the
  * planner would only restate it, so the parent issue is labelled for the issue worker instead

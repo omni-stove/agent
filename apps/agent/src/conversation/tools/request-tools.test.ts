@@ -421,7 +421,7 @@ describe("request", () => {
 		>[0];
 		const run = request.run(unknown, context());
 		await expect(run).rejects.toThrow(
-			'operation は change・cancel・hand_over・pause_reminders・resume_reminders・read・answer のどれかで指定してください: "reopen"',
+			'operation は open・change・cancel・hand_over・pause_reminders・resume_reminders・read・answer のどれかで指定してください: "reopen"',
 		);
 		await expect(postedRejection(run)).resolves.toBeNull();
 		expect(calls).toEqual([]);
