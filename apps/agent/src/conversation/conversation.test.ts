@@ -943,9 +943,7 @@ describe("Conversation: 依頼", () => {
 		);
 
 		expect(reply.text).toBe("計画しています: https://github.com/x/y/1");
-		expect(reply.toolCalls).toMatchObject([
-			{ name: "request", error: null },
-		]);
+		expect(reply.toolCalls).toMatchObject([{ name: "request", error: null }]);
 		expect(calls).toEqual([
 			{
 				method: "createIssue",
@@ -1123,33 +1121,33 @@ describe("Conversation: 依頼", () => {
 		expect(calls).toEqual([]);
 	});
 
-	it.each([
-		"planning",
-		"waiting",
-	] as const)("%s の依頼があるスレッドでも request の enum に open を出し、呼ばれたら unfinishedRequest を投稿して起票も依頼の変更もしない", async (status) => {
-		const { api, conversation, turn, run, calls, store } = setup();
-		insertRequest(run, status);
-		const before = store.latestRequest();
-		api.respond(
-			toolUse("request", {
-				operation: "open",
-				request: "CSV 出力を足したい",
-				title: "CSV 出力",
-				delegate_all: false,
-			}),
-			text("…"),
-		);
-		const reply = await conversation().reply(turn(["CSV 出力もお願い"]));
+	it.each(["planning", "waiting"] as const)(
+		"%s の依頼があるスレッドでも request の enum に open を出し、呼ばれたら unfinishedRequest を投稿して起票も依頼の変更もしない",
+		async (status) => {
+			const { api, conversation, turn, run, calls, store } = setup();
+			insertRequest(run, status);
+			const before = store.latestRequest();
+			api.respond(
+				toolUse("request", {
+					operation: "open",
+					request: "CSV 出力を足したい",
+					title: "CSV 出力",
+					delegate_all: false,
+				}),
+				text("…"),
+			);
+			const reply = await conversation().reply(turn(["CSV 出力もお願い"]));
 
-		expect(operationsOf(api.requests[0], "request")).toContain("open");
-		expect(reply.toolCalls[0]).toMatchObject({
-			name: "request",
-			posted: requestWords("ja").unfinishedRequest,
-		});
-		expect(reply.text).toBe(requestWords("ja").unfinishedRequest);
-		expect(calls.map((call) => call.method)).not.toContain("createIssue");
-		expect(store.latestRequest()).toEqual(before);
-	});
+			expect(operationsOf(api.requests[0], "request")).toContain("open");
+			expect(reply.toolCalls[0]).toMatchObject({
+				name: "request",
+				posted: requestWords("ja").unfinishedRequest,
+			});
+			expect(reply.text).toBe(requestWords("ja").unfinishedRequest);
+			expect(calls.map((call) => call.method)).not.toContain("createIssue");
+			expect(store.latestRequest()).toEqual(before);
+		},
+	);
 
 	it("親 Issue を閉じられず取り消せなければ、どこまで済んだかをそのまま1回だけ投稿する", async () => {
 		const { api, conversation, turn, run, github, store } = setup();

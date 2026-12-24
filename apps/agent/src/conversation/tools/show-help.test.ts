@@ -32,7 +32,11 @@ const full: HelpScope = {
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
 	unusable: new Set(),
-	abilities: new Set(["open_requests", "read_links", "read_meeting_transcripts"]),
+	abilities: new Set([
+		"open_requests",
+		"read_links",
+		"read_meeting_transcripts",
+	]),
 	unlinked: new Set(),
 	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };

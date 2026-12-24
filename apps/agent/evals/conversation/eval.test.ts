@@ -785,9 +785,9 @@ describe("scoreTurn", () => {
 		expect(replyFailures("依頼はもう取り消し済みです", cancelled)).toEqual([
 			"返信が request の理由「このスレッドの依頼は取り消されています」をそのまま含まない",
 		]);
-		expect(
-			replyFailures("登録してください", { reason: "ask_repo" }),
-		).toEqual(["ask_repo の理由を返す代わりの tool が呼ばれていない"]);
+		expect(replyFailures("登録してください", { reason: "ask_repo" })).toEqual([
+			"ask_repo の理由を返す代わりの tool が呼ばれていない",
+		]);
 	});
 
 	it("聞き返し・含む語・tool のエラーの伝達を判定する", () => {
