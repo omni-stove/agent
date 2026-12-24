@@ -70,13 +70,6 @@ describe("reminder の入力 schema", () => {
 		const tool = reminderTool(notices({ agenda: true }));
 		expect(tool.inputSchema.properties).toHaveProperty("agenda");
 	});
-
-	it("説明はほかのツールの名前を出さない", () => {
-		const tool = reminderTool(notices({ agenda: true }));
-		expect(tool.description).not.toMatch(
-			/set_reminder|list_reminders|cancel_reminder|pause_reminders|channel_post/,
-		);
-	});
 });
 
 describe("reminder の operation の振り分け", () => {

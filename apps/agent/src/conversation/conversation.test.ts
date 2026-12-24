@@ -77,6 +77,7 @@ import {
 	type ConversationDeps,
 	type ConversationMail,
 	type ConversationMailReplies,
+	type ConversationToolName,
 	MAX_OVERVIEW_LENGTH,
 	type MessagesClient,
 	type RequestToolName,
@@ -87,7 +88,7 @@ import { D1ThreadDirectory } from "./thread-directory";
 import type { MailConnectLink } from "./tools/mail";
 import { MAX_DESIGN_DECISIONS_LENGTH } from "./tools/proposal";
 import { requestWords } from "./tools/request-messages";
-import { HELP_LEAD } from "./tools/show-help";
+import { HELP_ENTRIES, HELP_LEAD } from "./tools/show-help";
 import { helpWords } from "./tools/show-help-messages";
 import type { SurveyToolDeps } from "./tools/survey";
 import { UNAVAILABLE_TOOL_DESCRIPTION } from "./tools/unavailable-tool";
@@ -6546,5 +6547,200 @@ describe("Conversation: API のトークン", () => {
 			})
 			.reply(t.turn(["API のトークンを作って"]));
 		expect(toolNames(t.api.requests[0])).not.toContain("api_token");
+	});
+});
+
+describe("Conversation: ツールの説明", () => {
+	type Offered = NonNullable<
+		Anthropic.Messages.MessageCreateParamsNonStreaming["tools"]
+	>[number];
+
+	interface SchemaNode {
+		description?: unknown;
+		properties?: Record<string, SchemaNode>;
+		items?: SchemaNode | SchemaNode[];
+		anyOf?: SchemaNode[];
+		oneOf?: SchemaNode[];
+	}
+
+	/** Every `description` string of a JSON schema, its own and those inside its properties, items and alternatives. */
+	function schemaDescriptions(node: SchemaNode | undefined): string[] {
+		if (node === undefined || node === null || typeof node !== "object") {
+			return [];
+		}
+		return [
+			...(typeof node.description === "string" ? [node.description] : []),
+			...Object.values(node.properties ?? {}).flatMap(schemaDescriptions),
+			...[node.items ?? []].flat().flatMap(schemaDescriptions),
+			...(node.anyOf ?? []).flatMap(schemaDescriptions),
+			...(node.oneOf ?? []).flatMap(schemaDescriptions),
+		];
+	}
+
+	/**
+	 * What finds `name` in a text as a mention of that tool: a name with `_` as a whole word, where `\b` takes `_` as part
+	 * of the word so that `set_reminder` does not mention `reminder`; a name without one only in backquotes, as plain
+	 * words such as "request" or "mail" are not mentions of the tool.
+	 */
+	function mentionOf(name: string): RegExp {
+		return name.includes("_")
+			? new RegExp(`\\b${name}\\b`)
+			: new RegExp(`\`${name}\``);
+	}
+
+	/** Every optional dependency that adds a tool or an operation, as fakes enough to build the tools from. */
+	function everyTool(t: ReturnType<typeof setup>): Partial<ConversationDeps> {
+		const unused = async () => {
+			throw new Error("not used");
+		};
+		return {
+			images: {
+				generators: { general: {} },
+				requests: { create: unused, recordDrawn: unused },
+				writePrompt: unused,
+				images: { find: () => null, idsOf: () => [] },
+				loadReference: unused,
+				templates: {
+					find: async () => null,
+					list: async () => [],
+					findDefault: async () => null,
+				},
+				recent: [],
+			} as unknown as ConversationDeps["images"],
+			mail: {
+				mailboxes: () => ({}),
+				links: {
+					google: { find: async () => null },
+					accounts: {
+						microsoftScopes: async () => null,
+						hasImapAccount: async () => false,
+						remove: async () => false,
+					},
+				},
+				connect: () => ({ outlook: unused, imap: unused }),
+			} as unknown as ConversationMail,
+			mailReplies: {
+				starter: { start: unused },
+				store: {
+					openJobFor: async () => null,
+					activeWatches: async () => [],
+				},
+				isPublic: async () => true,
+				isConfidential: async () => ({ ok: true }),
+			} as unknown as ConversationMailReplies,
+			bookings: {
+				store: { unsettled: () => [], inStatus: () => [] },
+			} as unknown as ConversationDeps["bookings"],
+			notices: {
+				store: new NoticeStore(t.run, () => 0),
+				scheduleNotice: async () => "s1",
+				cancelNotice: async () => true,
+				unattendedRun: async () => null,
+			},
+			relays: {
+				check: async () => ({ ok: true }) as const,
+				post: unused,
+				store: { record: unused },
+			} as unknown as ConversationDeps["relays"],
+			surveys: {
+				surveys: { inThread: async () => [] },
+			} as unknown as SurveyToolDeps,
+			calendarAgenda: { listEvents: async () => null },
+			calendarChanges: {
+				propose: async () => ({ kind: "refused", refusal: "not_linked" }),
+			},
+			meetings: {} as unknown as MeetingDesk,
+			tasks: {
+				listTaskLists: async () => null,
+				listTasks: async () => null,
+				dueTasks: async () => null,
+				addTask: async () => null,
+				updateTask: async () => null,
+				deleteTask: async () => null,
+			} as unknown as ConversationDeps["tasks"],
+			channelNotes: new D1ChannelNoteStore(t.db, channel),
+			createChannel: async () => ({ status: "unsupported" }),
+			pages: {
+				pages: new D1WebPageStore(t.db),
+				bucket: { put: unused, get: async () => null, delete: unused },
+				origin: "https://pages.example.com",
+			} as unknown as ConversationDeps["pages"],
+			apiTokens: {
+				tokens: new D1ApiTokenStore({ db: t.db }),
+				isPublic: async () => true,
+			},
+			proposals: new D1ProposalStore(t.db),
+			releaseDemos: {
+				findByThread: async () => null,
+			} as unknown as ConversationDeps["releaseDemos"],
+			chatSearch: { slack: { search: async () => [] } },
+			threadHistory: {
+				slack: { readThread: async () => ({ posts: [], truncated: false }) },
+			},
+			slackThreads: { readThread: unused } as unknown as SlackThreadReader,
+			xSearch: {
+				search: async () => ({ answer: "", citations: [], usage: null }),
+			},
+			research: {
+				sources: ["web", "x"],
+				start: async () => ({ kind: "refused", reason: "", final: true }),
+			},
+		};
+	}
+
+	it("どのツールの説明もほかのツールの名前を出さない", async () => {
+		const t = setup();
+		t.api.respond(text("…"));
+		await t.conversation(everyTool(t)).reply({
+			...t.turn(["何ができる？"]),
+			origin: "https://agent.example.com",
+			slackActionToken: "action-1",
+		});
+
+		const tools = t.api.requests[0]?.tools ?? [];
+		const byName = new Map<string, Offered>(
+			tools.flatMap((tool): [string, Offered][] =>
+				"name" in tool ? [[tool.name, tool]] : [],
+			),
+		);
+		const names = Object.keys(HELP_ENTRIES) as ConversationToolName[];
+		expect(
+			names.filter((name) => !byName.has(name)),
+			"tools not offered",
+		).toEqual([]);
+		expect(
+			names.filter((name) => {
+				const tool = byName.get(name);
+				return tool !== undefined && isStandIn(tool);
+			}),
+			"tools offered as stand-ins",
+		).toEqual([]);
+
+		const mentions: string[] = [];
+		for (const tool of tools) {
+			if (!("description" in tool) || !("name" in tool)) {
+				continue;
+			}
+			const texts = [
+				...(typeof tool.description === "string" ? [tool.description] : []),
+				...schemaDescriptions(
+					"input_schema" in tool
+						? (tool.input_schema as unknown as SchemaNode)
+						: undefined,
+				),
+			];
+			for (const other of names) {
+				if (other === tool.name) {
+					continue;
+				}
+				const pattern = mentionOf(other);
+				for (const text of texts) {
+					if (pattern.test(text)) {
+						mentions.push(`${tool.name} mentions ${other}: ${text}`);
+					}
+				}
+			}
+		}
+		expect(mentions).toEqual([]);
 	});
 });
