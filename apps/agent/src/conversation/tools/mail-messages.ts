@@ -1,6 +1,7 @@
 import { gmailDraftsWords } from "../../google/gmail-drafts-messages";
 import { dictionary } from "../../i18n/locale";
 import type { MailboxFailure } from "../../mail-replies/errors";
+import type { RemovableMailProvider } from "../../mail-replies/mailboxes";
 import type { MailProvider } from "../../mail-replies/types";
 
 const NAMES: Record<MailProvider, string> = {
@@ -11,13 +12,13 @@ const NAMES: Record<MailProvider, string> = {
 
 // What a person says to link each provider, as the conversation's prompt leads the model to `connect` on it.
 const JA_ASK_CONNECT: Record<MailProvider, string> = {
-	gmail: "「Gmail と連携して」",
+	gmail: "「Google と連携して」",
 	outlook: "「Outlook と連携して」",
 	imap: "「IMAP のメールと連携して」",
 };
 
 const EN_ASK_CONNECT: Record<MailProvider, string> = {
-	gmail: '"connect Gmail"',
+	gmail: '"Link my Google account"',
 	outlook: '"connect Outlook"',
 	imap: '"connect my IMAP mail"',
 };
@@ -34,10 +35,6 @@ const EN_DRAFTS: Record<MailProvider, string> = {
 	outlook: "an Outlook draft",
 	imap: "a draft in your mailbox's drafts folder",
 };
-
-/** Where a person removes the agent's access to their Google account, which also ends every other use of Google. */
-export const GOOGLE_CONNECTIONS_URL =
-	"https://myaccount.google.com/connections";
 
 const JA_FAILURES: Record<
 	Exclude<MailProvider, "gmail">,
@@ -147,7 +144,7 @@ export const mailWords = dictionary({
 		mailboxInvalid: (value: string) =>
 			`mailbox は gmail・outlook・imap のどれかで指定してください: ${value}`,
 		providerInvalid: (value: string) =>
-			`provider は gmail・outlook・imap のどれかで指定してください: ${value}`,
+			`provider は outlook・imap のどれかで指定してください: ${value}`,
 		chooseMailbox: (available: readonly MailProvider[]) =>
 			`使えるメールボックスが ${available.length} つあります（${available.map((each) => NAMES[each]).join("・")}）。どれを使うか教えてください`,
 		noMailbox: `連携しているメールボックスがありません。${JA_ASK_CONNECT.gmail}・${JA_ASK_CONNECT.outlook}・${JA_ASK_CONNECT.imap}のように頼んで、先にメールボックスを連携してください`,
@@ -156,10 +153,8 @@ export const mailWords = dictionary({
 			available: readonly MailProvider[],
 		) =>
 			`${NAMES[provider]} とはまだ連携していません。${JA_ASK_CONNECT[provider]}と頼んで連携してください${available.length === 0 ? "" : `（いま使えるのは ${available.map((each) => NAMES[each]).join("・")} です）`}`,
-		connectLink: (provider: MailProvider, url: string) => {
+		connectLink: (provider: RemovableMailProvider, url: string) => {
 			switch (provider) {
-				case "gmail":
-					return `Gmail と連携するには、次のリンクを開いて Google アカウントを選び、Gmail の閲覧と下書きの作成も許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`;
 				case "outlook":
 					return `Outlook と連携するには、次のリンクを開いて Microsoft アカウントでサインインし、メールの読み書きを許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`;
 				case "imap":
@@ -167,14 +162,13 @@ export const mailWords = dictionary({
 			}
 		},
 		linkSent: "リンクをあなたにだけ送りました",
-		connectNotConfigured: (provider: MailProvider) =>
+		connectNotConfigured: (provider: RemovableMailProvider) =>
 			`${NAMES[provider]} との連携はまだ設定されていません。agent の管理者に設定を頼んでください`,
-		disconnectGmail: `Gmail の連携だけを解除することはできません。Gmail は Google との連携で読んでいるので、解除するとカレンダーや Google ドライブの資料など、Google を使うほかの機能も使えなくなります。それでも解除するなら、${GOOGLE_CONNECTIONS_URL} を開き、agent のアクセスを削除してください`,
-		disconnected: (provider: Exclude<MailProvider, "gmail">): string =>
+		disconnected: (provider: RemovableMailProvider): string =>
 			provider === "outlook"
 				? "Outlook との連携を解除しました。保存していた Microsoft のトークンは消しました"
 				: "IMAP のメールボックスの登録を解除しました。保存していたパスワードは消しました",
-		notConnected: (provider: Exclude<MailProvider, "gmail">): string =>
+		notConnected: (provider: RemovableMailProvider): string =>
 			provider === "outlook"
 				? "Outlook とは連携していません"
 				: "IMAP のメールボックスは登録されていません",
@@ -213,7 +207,7 @@ export const mailWords = dictionary({
 		mailboxInvalid: (value) =>
 			`Give the mailbox as gmail, outlook or imap: ${value}`,
 		providerInvalid: (value) =>
-			`Give the provider as gmail, outlook or imap: ${value}`,
+			`Give the provider as outlook or imap: ${value}`,
 		chooseMailbox: (available) =>
 			`You have ${available.length} mailboxes you can use (${available.map((each) => NAMES[each]).join(", ")}). Which one should I use?`,
 		noMailbox: `No mailbox is linked. First link one by asking to ${EN_ASK_CONNECT.gmail}, ${EN_ASK_CONNECT.outlook} or ${EN_ASK_CONNECT.imap}`,
@@ -221,8 +215,6 @@ export const mailWords = dictionary({
 			`${NAMES[provider]} isn't linked yet. Ask to ${EN_ASK_CONNECT[provider]} to link it${available.length === 0 ? "" : ` (you can use ${available.map((each) => NAMES[each]).join(", ")} now)`}`,
 		connectLink: (provider, url) => {
 			switch (provider) {
-				case "gmail":
-					return `To link Gmail, open this link, choose your Google account, and allow reading Gmail and creating drafts too. The link is yours alone and works once; do not share it with anyone.\n${url}`;
 				case "outlook":
 					return `To link Outlook, open this link, sign in with your Microsoft account, and allow reading and writing mail. The link is yours alone and works once; do not share it with anyone.\n${url}`;
 				case "imap":
@@ -232,7 +224,6 @@ export const mailWords = dictionary({
 		linkSent: "I sent the link to you only.",
 		connectNotConfigured: (provider) =>
 			`Linking ${NAMES[provider]} isn't set up yet. Ask an administrator of the agent to set it up`,
-		disconnectGmail: `Gmail can't be unlinked on its own. Gmail is read through the Google link, so removing it also stops everything else that uses Google, such as the calendar and Google Drive materials. To remove it anyway, open ${GOOGLE_CONNECTIONS_URL} and remove the agent's access`,
 		disconnected: (provider) =>
 			provider === "outlook"
 				? "Unlinked Outlook. The Microsoft tokens that were kept are deleted"

@@ -4,9 +4,19 @@ const JA_ASK_AGAIN = "スレッドでもう一度「Google と連携して」と
 const EN_ASK_AGAIN =
 	'Please ask again in the thread with "Link my Google account".';
 
+/** Where a person removes the agent's access to their Google account, which ends every use of Google. */
+export const GOOGLE_CONNECTIONS_URL =
+	"https://myaccount.google.com/connections";
+
+function orList(items: readonly string[]): string {
+	return items.length < 2
+		? items.join("")
+		: `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
+}
+
 /**
  * The words of the Google link in each language: the pages the OAuth routes answer, the reasons a linked user's
- * access token cannot be had, and what `connect_google` tells the user.
+ * access token cannot be had, and what `google_account` tells the user.
  *
  * @example
  *   googleWords(locale).linkExpired;
@@ -48,8 +58,11 @@ export const googleWords = dictionary({
 		connectNotConfigured:
 			"Google との連携はまだ設定されていません。管理者に Google の OAuth クライアントの設定を頼んでください",
 		connectLink: (url: string) =>
-			`Google と連携するには、10分以内に次のリンクを開いて許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`,
+			`Google と連携するには、10分以内に次のリンクを開いて許可してください。メールも使うなら、同意画面で Gmail の閲覧と下書きの作成も許可してください（あなた専用の、1度だけ使えるリンクです。ほかの人に渡さないでください）\n${url}`,
 		linkSent: "リンクをあなたにだけ送りました",
+		disconnect: `Google の連携を外すには、${GOOGLE_CONNECTIONS_URL} を開き、agent のアクセスを削除してください。外すと、メール（Gmail）・カレンダー・Google ドライブやスプレッドシートの資料・ToDo など、Google を使う機能がすべて使えなくなります`,
+		operationInvalid: (operations: readonly string[], value: string) =>
+			`operation は ${operations.join("・")} のどれかで指定してください: ${value}`,
 	},
 	en: {
 		pageTitle: "Linking Google",
@@ -87,7 +100,10 @@ export const googleWords = dictionary({
 		connectNotConfigured:
 			"Linking Google is not set up yet. Please ask an administrator to set up the Google OAuth client.",
 		connectLink: (url) =>
-			`To link your Google account, open this link within 10 minutes and allow access. The link is yours alone and works once; do not share it with anyone.\n${url}`,
+			`To link your Google account, open this link within 10 minutes and allow access. To use mail as well, also allow reading Gmail and creating drafts on the consent screen. The link is yours alone and works once; do not share it with anyone.\n${url}`,
 		linkSent: "I sent the link to you only.",
+		disconnect: `To unlink your Google account, open ${GOOGLE_CONNECTIONS_URL} and remove the agent's access. Once it is removed, everything that uses Google stops working: mail (Gmail), the calendar, Google Drive and Sheets materials, tasks and the rest.`,
+		operationInvalid: (operations, value) =>
+			`Give the operation as ${orList(operations)}: ${value}`,
 	},
 });

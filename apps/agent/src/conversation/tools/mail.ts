@@ -1,6 +1,5 @@
 import type { ChatChannel } from "../../channels/resolver";
 import type { ConnectRequester } from "../../google/connect-links";
-import { googleConnectUrl } from "../../google/link";
 import type { Locale } from "../../i18n/locale";
 import { formatMinute, type TimeZone } from "../../i18n/time-zone";
 import { imapConnectUrl } from "../../imap/link";
@@ -18,6 +17,8 @@ import {
 	type MailboxChoice,
 	type MailboxLinks,
 	mailboxLinkProblem,
+	REMOVABLE_MAIL_PROVIDERS,
+	type RemovableMailProvider,
 } from "../../mail-replies/mailboxes";
 import type { MailReplyStore } from "../../mail-replies/store";
 import {
@@ -40,7 +41,7 @@ import type {
 } from "../../types";
 import { checkRegistered } from "../../users/access";
 import { ToolError } from "../errors";
-import { mailWords } from "./mail-messages";
+import { type MailWords, mailWords } from "./mail-messages";
 
 /** The longest `text` `mail` `find` takes, in characters. */
 export const MAX_TEXT_LENGTH = 500;
@@ -102,7 +103,7 @@ export interface MailInput {
 	thread_id?: string;
 	/** For `draft_reply`. */
 	body?: string;
-	/** For `connect` and `disconnect`. */
+	/** For `connect` and `disconnect`: `outlook` or `imap`. */
 	provider?: string;
 }
 
@@ -176,8 +177,8 @@ export interface ConnectMailOutput {
 export interface DisconnectMailOutput {
 	/** The line to post to the thread. */
 	reply: string;
-	/** `removed` when a link was removed now, `not_linked` when there was none, `manual` for Gmail. */
-	status: "removed" | "not_linked" | "manual";
+	/** `removed` when a link was removed now, `not_linked` when there was none. */
+	status: "removed" | "not_linked";
 }
 
 /** What `mail` returns to the model, by operation. */
@@ -200,13 +201,13 @@ export type MailConnectLink = (
 
 /**
  * Returns the links of `mail` `connect` over the Worker's secrets, on `origin` (the Worker's public origin the turn came
- * through): the start of Google's OAuth (`googleConnectUrl`), of Microsoft's (`microsoftMailConnectUrl`), and the IMAP
- * form (`imapConnectUrl`). Each is `null` when its secrets are not set, and all are without an origin.
+ * through): the start of Microsoft's OAuth (`microsoftMailConnectUrl`) and the IMAP form (`imapConnectUrl`). Each is
+ * `null` when its secrets are not set, and both are without an origin.
  */
 export function mailConnectLinks(
 	env: Env,
 	origin: string | null,
-): Record<MailProvider, MailConnectLink> {
+): Record<RemovableMailProvider, MailConnectLink> {
 	const on =
 		(
 			make: (
@@ -219,7 +220,6 @@ export function mailConnectLinks(
 		async (user, locale) =>
 			origin === null ? null : make(env, origin, user, locale);
 	return {
-		gmail: on(googleConnectUrl),
 		outlook: on(microsoftMailConnectUrl),
 		imap: on(imapConnectUrl),
 	};
@@ -248,8 +248,8 @@ export interface MailToolDeps {
 	) => Pick<Mailbox, "find" | "saveReplyDraft" | "readThread">;
 	/** The person's links, to tell which mailboxes they can use, and to remove an Outlook or IMAP one. */
 	links: MailboxLinks & { accounts: MailAccounts };
-	/** Makes the link of `connect`, by provider: the Google link, the start of Microsoft's OAuth, the IMAP form. */
-	connect: Record<MailProvider, MailConnectLink>;
+	/** Makes the link of `connect`, by provider: the start of Microsoft's OAuth, the IMAP form. */
+	connect: Record<RemovableMailProvider, MailConnectLink>;
 	/** Tells who has a GitHub link, which `answer` needs. */
 	users: UserRegistry;
 	/** Without it, the tool has no `answer` operation. */
@@ -268,9 +268,11 @@ export interface MailToolDeps {
  *   needed, looks into the repo's code when the email asks about the product, and saves the reply as a draft, posting
  *   its progress in the channel. It needs a GitHub link and a link of the mailbox that can read mail and save drafts.
  *   Asked again while the same email is under way, it says so instead of beginning again.
- * - `connect` returns the link with which the caller links a mailbox of `provider`, shown to them alone.
- * - `disconnect` removes the caller's Outlook or IMAP link. Gmail is read over the Google link, which other features
- *   use as well, so for it the way to remove the Google link is returned instead.
+ * - `connect` returns the link with which the caller links an Outlook or IMAP mailbox (`provider`), shown to them alone.
+ * - `disconnect` removes the caller's Outlook or IMAP link.
+ *
+ * Neither takes `gmail`: Gmail is read over the Google link, which other features use as well, so it is linked and
+ * unlinked with the Google account, not here.
  *
  * `find`, `draft_reply` and `answer` use the mailbox `mailbox` names, else the only one the caller has. When they have
  * several and named none, or none at all, or named one they have not linked, the tool returns the question or how to
@@ -300,7 +302,7 @@ export function mailTool(
 						"answer has the agent work out the reply to one email itself, looking into this channel's repository when the email asks about the product, and save it as a draft; use it when the user leaves what to answer to you.",
 					]),
 			"When the user has several mailboxes, give `mailbox`; without it, the tool posts the question of which; call again with the answer.",
-			"connect gives the user a link with which they link a mailbox, where any password is typed: never ask for one in the thread. disconnect unlinks one.",
+			"connect gives the user a link with which they link an Outlook or IMAP mailbox, where any password is typed: never ask for one in the thread. disconnect unlinks one.",
 			"The thread may be public: never quote a sender, an address, a body or the reply's text there.",
 		].join(" "),
 		inputSchema: {
@@ -370,9 +372,9 @@ export function mailTool(
 				},
 				provider: {
 					type: "string",
-					enum: [...MAIL_PROVIDERS],
+					enum: [...REMOVABLE_MAIL_PROVIDERS],
 					description:
-						"For connect and disconnect: gmail (Gmail or Google Workspace), outlook (Outlook, Hotmail or Microsoft 365), or imap (any other mail, such as iCloud, Yahoo or a company's own server).",
+						"For connect and disconnect: outlook (Outlook, Hotmail or Microsoft 365), or imap (any other mail than Gmail, such as iCloud, Yahoo or a company's own server).",
 				},
 			},
 			required: ["operation"],
@@ -757,10 +759,7 @@ async function connect(
 ): Promise<ConnectMailOutput> {
 	const { locale, user } = context;
 	const words = mailWords(locale);
-	const provider = providerOrThrow(input.provider, words.providerInvalid);
-	if (provider === null) {
-		throw new ToolError(words.providerInvalid("undefined"));
-	}
+	const provider = linkedProviderOrThrow(input.provider, words);
 	const url = await deps.connect[provider](
 		{ ...user, name: context.userName },
 		locale,
@@ -777,16 +776,30 @@ async function disconnect(
 	{ user, locale }: ToolContext,
 ): Promise<DisconnectMailOutput> {
 	const words = mailWords(locale);
-	const provider = providerOrThrow(input.provider, words.providerInvalid);
-	if (provider === null) {
-		throw new ToolError(words.providerInvalid("undefined"));
-	}
-	if (!isRemovableMailProvider(provider)) {
-		return { reply: words.disconnectGmail, status: "manual" };
-	}
+	const provider = linkedProviderOrThrow(input.provider, words);
 	return (await deps.links.accounts.remove(user, provider))
 		? { reply: words.disconnected(provider), status: "removed" }
 		: { reply: words.notConnected(provider), status: "not_linked" };
+}
+
+/**
+ * Reads the `provider` of `connect` or `disconnect`.
+ *
+ * @throws {ToolError} When it is absent or not `outlook` or `imap`, `gmail` included, for the model to fix.
+ */
+function linkedProviderOrThrow(
+	value: unknown,
+	words: MailWords,
+): RemovableMailProvider {
+	const provider = providerOrThrow(value, words.providerInvalid);
+	if (provider === null || !isRemovableMailProvider(provider)) {
+		throw new ToolError(
+			words.providerInvalid(
+				provider === null ? "undefined" : String(JSON.stringify(value)),
+			),
+		);
+	}
+	return provider;
 }
 
 /** Runs `call`, turning a {@link MailboxError} into a {@link ToolError} with the reason for the thread. */

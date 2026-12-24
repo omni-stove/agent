@@ -445,7 +445,7 @@ export interface SurveyIngressDeps extends SurveyActionDeps {
  *   are not answered either, as whoever asked the agent to leave wants it quiet.
  *   When a turn answered a question in words, the question card is redrawn with the answer. What the turn's tools
  *   posted (`posts`, e.g. a card) follows the reply, as a planner result's posts do. What a turn has for
- *   its author alone (`ephemeral`, e.g. the link of `connect_google`) is shown to them ephemerally in the
+ *   its author alone (`ephemeral`, e.g. the link of `google_account`'s `connect`) is shown to them ephemerally in the
  *   thread, or sent by DM when that fails; if neither works the thread is told, without the content. A turn the
  *   thread's Agent fails to answer is answered with `chatWords(locale).turnFailed`. Once a turn is answered, the
  *   {@link MENTION_REACTION} of its posts is replaced with `DONE_REACTION`, or with `FAILED_REACTION` when the turn

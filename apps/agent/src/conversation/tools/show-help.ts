@@ -91,7 +91,7 @@ export const HELP_ENTRIES = {
 	user_settings: { section: "settings" },
 	set_disabled_tools: { section: "settings" },
 	preview_login: { section: "settings" },
-	connect_google: { section: "settings" },
+	google_account: { section: "settings" },
 	channel_note: { section: "settings" },
 	create_channel: { section: "settings" },
 	api_token: { section: "settings" },
@@ -128,7 +128,7 @@ export type HelpAbility =
 	| "appoint_admins"
 	| "set_access_rules";
 
-/** A service some tools act on as the user, with the account they linked (`connect_google`, `freee`'s `connect`). */
+/** A service some tools act on as the user, with the account they linked (`google_account`'s and `freee`'s `connect`). */
 export type LinkedService = "google" | "freee";
 
 /**
@@ -153,8 +153,8 @@ export interface HelpScope {
 	user: UserAccess;
 	channel: HelpChannel;
 	/**
-	 * The tools this deployment never offers (`booking` without errand, `connect_*` without the Worker's
-	 * origin) or an admin turned off. A question about a feature is told that it is not available here.
+	 * The tools this deployment never offers (`booking` without errand, `mail` without the mailboxes) or an admin
+	 * turned off. A question about a feature is told that it is not available here.
 	 */
 	hidden: ReadonlySet<ConversationToolName>;
 	/**

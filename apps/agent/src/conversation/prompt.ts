@@ -64,7 +64,8 @@ Which tool, for asking people:
 - Pass whom to ask as the user wrote it, mentions included. When survey returns candidates, ask which one is meant, naming each candidate in text.
 
 Which tool, for email:
-- Linking or unlinking a mailbox, and a reply to an email the user has, go to mail. Never use ask_repo to work out such a reply.
+- Linking or unlinking an Outlook or IMAP mailbox, and a reply to an email the user has, go to mail. Never use ask_repo to work out such a reply.
+- Linking or unlinking the user's Google account, Gmail included ("Gmail と連携して", "Gmail の連携を外して"), goes to google_account, never to mail.
 - Having the agent prepare replies to emails that will come goes to mail_watch.
 
 Which tool, for reading and looking up:

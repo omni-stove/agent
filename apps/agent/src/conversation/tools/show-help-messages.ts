@@ -93,7 +93,7 @@ export const helpWords = dictionary<HelpWords>({
 			survey:
 				"Slack のユーザーグループ・人・チャンネルのメンバーに質問して回答を集め、締め切りに集計をこのスレッドに出す。宛先は名前で書けばよく、まず確認カードを出して［送る］を押すまで誰にも届かない。答える人は質問カードの［回答する］から答え、まだの人には締め切り前に 1 回催促する。集計だけで誰が何と答えたかを見せないこともできる（「デザインチームに金曜までに新しいロゴの A 案と B 案のどちらがいいか聞いて」「開発チームに来週の勉強会に出るか聞いて、集計だけで」「さっきの質問、佐藤さんを外して」「回答状況は？」）",
 			task: "Google Tasks の ToDo の一覧・追加・変更・完了・削除（「ToDo に請求書の送付を金曜期限で入れて」「残ってる ToDo は？」「請求書の ToDo を完了にして」）",
-			mail: "連携したメールボックス（Gmail・Outlook・IMAP のメール）でメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す（IMAP はメールソフトで開く）。送るのはご自身で、スレッドにはメールの本文を出さない。メールボックスの連携と解除も（「Outlook と連携して」「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
+			mail: "連携したメールボックス（Gmail・Outlook・IMAP のメール）でメールを探して、返信を下書きに保存する。repo を紐付けたチャンネルでは、製品への質問なら repo を調べて返信を考え、下書きのリンクを出す（IMAP はメールソフトで開く）。送るのはご自身で、スレッドにはメールの本文を出さない。Outlook と IMAP のメールボックスの連携と解除も。Gmail は Google との連携で使う（「Outlook と連携して」「〇〇さんからのメールに、来週で大丈夫ですと返信を下書きして」「〇〇からの質問に返信を考えて」）",
 			mail_watch:
 				"差出人・宛先・件名・フォルダの条件に合うメールが連携したメールボックス（Gmail・Outlook・IMAP）に届いたら、このチャンネルに件名と要約を出し、repo を調べて返信の下書きまで作る。機密のメールは管理者が決めた非公開チャンネルにだけ出し、返信の要らないメールは平日の朝にまとめて出す。見張りの一覧と停止も（「support@ 宛てのメールが来たら返信を用意して」「メールの見張りの一覧」「2 番の見張りを止めて」）",
 			access:
@@ -106,7 +106,8 @@ export const helpWords = dictionary<HelpWords>({
 				"ツールを止める・使えるようにする。全体・プラットフォーム・チャンネルごとに（「このチャンネルでは画像を止めて」。変えるのは管理者だけ）",
 			preview_login:
 				"プレビューを撮る前のログイン情報の設定と削除。パスワードはボタンから開く画面で入力（「*.example.pages.dev のプレビューは /login で #email と #password に入れてログインして」。管理者だけ）",
-			connect_google: "Google のアカウントとの連携（「Google と連携して」）",
+			google_account:
+				"Google のアカウントとの連携と解除（「Google と連携して」「Google の連携を外して」）",
 			channel_note:
 				"このチャンネルでの好みや決まりを覚え書きに残し、このチャンネルのどのスレッドでも守る。頼まれたときだけ残す（「このチャンネルでは要約を箇条書き 3 つにして。覚えて」「覚えていることは？」「1 番を忘れて」）",
 			create_channel:
@@ -223,7 +224,7 @@ export const helpWords = dictionary<HelpWords>({
 			survey:
 				'Ask Slack user groups, people or a channel\'s members a question, collect their answers, and post the results to this thread at the deadline. Write whom to ask by name; a confirmation card comes first, and no one is asked until you press Send on it. People answer with the Answer button on the question card, and those who have not are reminded once before the deadline. The results can show counts only, without who answered what ("Ask the design team which logo they prefer, A or B, by Friday", "Ask the dev team whether they join next week\'s study session, counts only", "Leave Sato out of that question", "How many have answered?")',
 			task: 'List, add, change, complete and delete the to-dos of your Google Tasks ("Add sending the invoice to my to-dos, due Friday", "What to-dos are left?", "Mark the invoice to-do done")',
-			mail: 'Find an email in a mailbox you linked (Gmail, Outlook or IMAP mail) and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link (for IMAP, open it in your mail app). You send it yourself, and the email\'s text is not posted to the thread. Link and unlink a mailbox too ("Connect my Outlook", "Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
+			mail: 'Find an email in a mailbox you linked (Gmail, Outlook or IMAP mail) and save a reply to it as a draft; in a channel bound to a repo, the agent looks into the repo to work out the reply to a question about the product and posts the draft\'s link (for IMAP, open it in your mail app). You send it yourself, and the email\'s text is not posted to the thread. Link and unlink an Outlook or IMAP mailbox too, as Gmail comes with your Google account ("Connect my Outlook", "Draft a reply to the mail from Tanaka saying next week works", "Work out a reply to the question from Acme")',
 			mail_watch:
 				'When an email matching the senders, recipients, subject or folder you give reaches a mailbox you linked (Gmail, Outlook or IMAP), post its subject and summary in this channel and draft the reply, looking into the repo; confidential emails go only to the private channel the admins chose, and those needing no reply are listed on weekday mornings. List and stop the watches too ("When mail to support@ comes in, prepare a reply", "List the mail watches", "Stop watch 2")',
 			access:
@@ -236,7 +237,8 @@ export const helpWords = dictionary<HelpWords>({
 				'Turn tools off or on, everywhere, on a platform or in a channel ("Turn off images in this channel"; only admins change them)',
 			preview_login:
 				'Set or remove how previews are signed in to before their screenshots; passwords are typed in the form a button opens ("Sign in to previews on *.example.pages.dev at /login with #email and #password"; admins only)',
-			connect_google: 'Link your Google account ("Link my Google account")',
+			google_account:
+				'Link and unlink your Google account ("Link my Google account", "Unlink my Google account")',
 			channel_note:
 				'Keep notes of this channel\'s preferences and rules, followed in every thread of the channel; kept only when you ask ("In this channel, summarize in three bullets. Remember that", "What do you remember?", "Forget number 1")',
 			create_channel:

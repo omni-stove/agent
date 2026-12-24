@@ -48,7 +48,6 @@ const stranger: ChatUser = { platform: "slack", userId: "U0NOBODY" };
 const GMAIL = `openid email ${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE}`;
 const OUTLOOK = "User.Read Mail.ReadWrite offline_access";
 
-const GOOGLE_LINK = "https://agent.example.com/oauth/google/start";
 const MICROSOFT_LINK = "https://agent.example.com/oauth/microsoft/start";
 const IMAP_LINK = "https://agent.example.com/imap/form";
 
@@ -184,7 +183,6 @@ function setup(
 		}),
 	};
 	const connect = {
-		gmail: vi.fn(async () => GOOGLE_LINK),
 		outlook: vi.fn(async () => MICROSOFT_LINK),
 		imap: vi.fn(async () => IMAP_LINK),
 		...options.connect,
@@ -309,7 +307,7 @@ describe("mail: メールボックスの選び方", () => {
 
 		expect(output).toEqual({
 			reply: expect.stringContaining(
-				"「Gmail と連携して」・「Outlook と連携して」・「IMAP のメールと連携して」",
+				"「Google と連携して」・「Outlook と連携して」・「IMAP のメールと連携して」",
 			),
 			status: "no_mailbox",
 			mailboxes: [],
@@ -503,7 +501,7 @@ describe("mail: answer", () => {
 		const tool = mailTool({
 			mailboxes: vi.fn(),
 			links: { google: { find: vi.fn() }, accounts },
-			connect: { gmail: vi.fn(), outlook: vi.fn(), imap: vi.fn() },
+			connect: { outlook: vi.fn(), imap: vi.fn() },
 			users,
 		});
 		const properties = tool.inputSchema.properties as Record<
@@ -528,7 +526,6 @@ describe("mail: connect", () => {
 	it("接続先ごとの連携のリンクを、頼んだ人にだけ見せる", async () => {
 		const { connect, mailboxes, run } = setup({ gmail: null });
 		const cases = [
-			["gmail", GOOGLE_LINK, "Gmail と連携するには"],
 			["outlook", MICROSOFT_LINK, "Outlook と連携するには"],
 			["imap", IMAP_LINK, "IMAP のメールボックスを登録するには"],
 		] as const;
@@ -554,7 +551,7 @@ describe("mail: connect", () => {
 		const { connect, run } = setup();
 		const asStranger = context("ja", stranger);
 
-		for (const provider of ["gmail", "outlook", "imap"] as const) {
+		for (const provider of ["outlook", "imap"] as const) {
 			await run({ operation: "connect", provider }, asStranger);
 			expect(connect[provider]).toHaveBeenCalledTimes(1);
 		}
@@ -576,12 +573,40 @@ describe("mail: connect", () => {
 			final: true,
 		});
 		expect(unknown).toMatchObject({
-			message: expect.stringContaining("provider は gmail・outlook・imap"),
+			message: expect.stringContaining("provider は outlook・imap"),
 			final: false,
 		});
 		expect(missing).toMatchObject({
-			message: expect.stringContaining("provider は gmail・outlook・imap"),
+			message: expect.stringContaining("provider は outlook・imap"),
 		});
+	});
+
+	it("gmail は知らない接続先として断る", async () => {
+		const { connect, run } = setup();
+
+		const gmail = await refusal(
+			run({ operation: "connect", provider: "gmail" }),
+		);
+
+		expect(gmail).toMatchObject({
+			message: expect.stringContaining(
+				'provider は outlook・imap のどれかで指定してください: "gmail"',
+			),
+			final: false,
+		});
+		expect(connect.outlook).not.toHaveBeenCalled();
+		expect(connect.imap).not.toHaveBeenCalled();
+	});
+
+	it("connect と disconnect の provider に gmail を出さない", () => {
+		const { tool } = setup();
+		const properties = tool.inputSchema.properties as Record<
+			string,
+			{ enum?: string[] }
+		>;
+
+		expect(properties.provider?.enum).toEqual(["outlook", "imap"]);
+		expect(properties.mailbox?.enum).toEqual(["gmail", "outlook", "imap"]);
 	});
 });
 
@@ -617,20 +642,19 @@ describe("mail: disconnect", () => {
 		});
 	});
 
-	it("Gmail は Google の連携を消さず、解除の方法を返す", async () => {
+	it("gmail は知らない接続先として断り、Google の連携には触れない", async () => {
 		const { run } = setup();
 		const remove = vi.spyOn(accounts, "remove");
 
-		const output = await run({ operation: "disconnect", provider: "gmail" });
+		const gmail = await refusal(
+			run({ operation: "disconnect", provider: "gmail" }),
+		);
 
-		expect(output).toEqual({
-			reply: expect.stringContaining(
-				"https://myaccount.google.com/connections",
+		expect(gmail).toMatchObject({
+			message: expect.stringContaining(
+				'provider は outlook・imap のどれかで指定してください: "gmail"',
 			),
-			status: "manual",
-		});
-		expect(output).toMatchObject({
-			reply: expect.stringContaining("ほかの機能も使えなくなります"),
+			final: false,
 		});
 		expect(remove).not.toHaveBeenCalled();
 	});

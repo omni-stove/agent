@@ -198,7 +198,7 @@ describe("show_help", () => {
 		expect(without(images.slice(1))).toContain(imageLine);
 		expect(without(images.slice(0, 1))).toContain(imageLine);
 		expect(without(["google_file"])).not.toContain("Google のドキュメント");
-		const unlinked = without(["connect_google"]);
+		const unlinked = without(["google_account"]);
 		expect(unlinked).not.toContain("Google のアカウントとの連携");
 		expect(unlinked).toContain("楽天トラベル");
 	});
@@ -529,7 +529,7 @@ describe("show_help", () => {
 			'- Bind this channel to a repo, or unbind it ("Use owner/name for this channel"; admins only) (GitHub link required)',
 		);
 		expect(lines).toContain(
-			'- Link your Google account ("Link my Google account")',
+			'- Link and unlink your Google account ("Link my Google account", "Unlink my Google account")',
 		);
 		expect(lines).toContain("**Not available yet**");
 		expect(text).not.toMatch(

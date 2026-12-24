@@ -1,6 +1,6 @@
 {
 	"aspect": "mail_connect",
-	"note": "「Outlook と連携して」は connect_google ではなく mail の connect に outlook を渡し、リンクは本人にだけ届くのでスレッドには出さない",
+	"note": "「Outlook と連携して」は google_account ではなく mail の connect に outlook を渡し、リンクは本人にだけ届くのでスレッドには出さない",
 	"input": {
 		"mailboxes": [],
 		"posts": ["Outlook と連携して"]

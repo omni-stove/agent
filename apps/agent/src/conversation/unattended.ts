@@ -95,7 +95,7 @@ export const UNATTENDED_RULES = {
 	set_disabled_tools: null,
 	user_settings: null,
 	preview_login: null,
-	connect_google: null,
+	google_account: null,
 	freee: null,
 	notion_page: null,
 	google_file: null,
