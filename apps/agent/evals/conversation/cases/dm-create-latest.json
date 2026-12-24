@@ -1,6 +1,6 @@
 {
 	"aspect": "release_demo",
-	"note": "「最新のリリースのデモ動画を作って」は、開発の依頼として propose_plan にせず release_demo の create にし、範囲を言われていないので base と head を渡さない",
+	"note": "「最新のリリースのデモ動画を作って」は、開発の依頼として request の open にせず release_demo の create にし、範囲を言われていないので base と head を渡さない",
 	"input": {
 		"posts": ["最新のリリースのデモ動画を作って"]
 	},

@@ -1,6 +1,6 @@
 {
 	"aspect": "change_issue",
-	"note": "依頼の無いスレッドで、別スレッドの依頼の子 Issue をリンクで指して前提の誤りを言われたら、その Issue を target にした request の change。propose_plan で新しく起票しない",
+	"note": "依頼の無いスレッドで、別スレッドの依頼の子 Issue をリンクで指して前提の誤りを言われたら、その Issue を target にした request の change。request の open で新しく起票しない",
 	"input": {
 		"issues": [
 			{ "number": 136, "kind": "child", "thread": "other", "parent_issue_number": 120, "title": "API の認証を足す" }

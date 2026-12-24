@@ -17,6 +17,7 @@ import type {
 	AnswerQuestionOutput,
 	RequestAnswerInput,
 } from "./request-answer";
+import { OPEN_DEPS } from "./request-open.test-helper";
 
 async function setup(locale: Locale = "ja", waiting = true) {
 	const fixture = await deskWithQuestions(locale);
@@ -35,6 +36,7 @@ async function setup(locale: Locale = "ja", waiting = true) {
 			answer: async () => ({ kind: "unregistered" as const }),
 		},
 		repo: "omni-stove/agent" as RepoName,
+		...OPEN_DEPS,
 		questions: waiting ? (input) => fixture.desk.answerWaiting(input) : null,
 		blocked: null,
 		unfiled: null,

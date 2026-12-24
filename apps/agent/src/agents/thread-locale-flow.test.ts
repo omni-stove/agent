@@ -422,7 +422,8 @@ const child: IssueThreadLink = {
 const start = (t: Harness) =>
 	t.mention(
 		"Please rebuild the notification settings",
-		toolUse("propose_plan", {
+		toolUse("request", {
+			operation: "open",
 			request: "通知設定の画面を作り直したい",
 			title: "Rebuild the notification settings",
 			delegate_all: false,

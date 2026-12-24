@@ -1,6 +1,6 @@
 {
 	"aspect": "change_issue",
-	"note": "指された Issue が別スレッドの親 Issue で request の change が断ったら、そのエラーを伝える。代わりに propose_plan で起票しない",
+	"note": "指された Issue が別スレッドの親 Issue で request の change が断ったら、そのエラーを伝える。代わりに request の open で起票しない",
 	"input": {
 		"issues": [
 			{ "number": 120, "kind": "parent", "thread": "other", "title": "管理画面を作り直す" }

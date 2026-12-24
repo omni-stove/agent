@@ -23,9 +23,13 @@ import type {
 import { NOT_REGISTERED_REASON } from "../../users/access";
 import { postedRejection } from "../posted-error.test-helper";
 import { D1ThreadDirectory, type RequestDirectory } from "../thread-directory";
-import { proposePlanTool, RELATED_NEXT } from "./propose-plan";
 import { findRelatedRequests, RELATED_WINDOW_MS } from "./related-requests";
 import { requestWords } from "./request-messages";
+import {
+	openRequestOperation,
+	RELATED_NEXT,
+	type RequestOpenInput,
+} from "./request-open";
 
 const REPO = "omni-stove/agent" as const;
 const THIS_THREAD = "slack:C1:9.0";
@@ -298,7 +302,7 @@ describe("findRelatedRequests", () => {
 	});
 });
 
-describe("propose_plan と似た依頼", () => {
+describe("request の open と似た依頼", () => {
 	function setup(options: {
 		related: number[];
 		failLookup?: boolean;
@@ -324,7 +328,7 @@ describe("propose_plan と似た依頼", () => {
 			list: unused,
 			remove: unused,
 		};
-		const tool = proposePlanTool({
+		const deps = {
 			store,
 			github: fake.github,
 			users: fakeUsers(),
@@ -333,6 +337,7 @@ describe("propose_plan と似た依頼", () => {
 			ledger,
 			files: { download: unused },
 			repo: REPO,
+			unbound: null,
 			threadId: THIS_THREAD,
 			threadUrl: "https://example.slack.com/archives/C1/p9000",
 			requests: {
@@ -348,7 +353,11 @@ describe("propose_plan と似た依頼", () => {
 			},
 			runs: runsOf([]),
 			now: () => NOW,
-		});
+		};
+		const tool = {
+			run: (input: RequestOpenInput, at: ToolContext) =>
+				openRequestOperation(deps, input, at),
+		};
 		const context: ToolContext = {
 			timeZone: "Asia/Tokyo",
 			env: {} as ToolContext["env"],

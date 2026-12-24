@@ -39,7 +39,7 @@ export interface RelatedItem {
 	pull_requests: string[];
 }
 
-/** A request of another thread on the same repository, as `propose_plan` shows it to the model. */
+/** A request of another thread on the same repository, as `request`'s `open` shows it to the model. */
 export interface RelatedRequest {
 	/** The parent issue, as `#42`. */
 	issue: string;
@@ -67,7 +67,7 @@ export interface RelatedRequest {
  * each with where it stands on GitHub: being planned, filed (and for each issue doing the work, whether it is
  * untouched, being worked on, has a pull request open, or is closed), done or dropped.
  *
- * `propose_plan` calls it before filing a new request, so the model can tell whether the new one repeats or
+ * `request`'s `open` calls it before filing a new request, so the model can tell whether the new one repeats or
  * overlaps one already under way, and what can still be changed. A request whose parent issue cannot be read
  * is left out.
  *
@@ -77,7 +77,7 @@ export interface RelatedRequest {
  *   epoch milliseconds.
  * @returns The requests, each as {@link RelatedRequest}; empty when there are none.
  * @throws If D1 cannot be read.
- * @feature propose_plan
+ * @feature request
  */
 export async function findRelatedRequests(
 	deps: {
@@ -111,7 +111,7 @@ export async function findRelatedRequests(
 
 /**
  * Reads where the request of parent issue `repo`#`issueNumber` stands on GitHub, as {@link findRelatedRequests}
- * lists it. `propose_plan` also calls it to check, just before filing a follow-up, that the request it follows
+ * lists it. `request`'s `open` also calls it to check, just before filing a follow-up, that the request it follows
  * has no work left under way.
  *
  * @throws {GitHubError} If the parent issue or its sub-issues cannot be read.

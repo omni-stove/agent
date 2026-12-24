@@ -24,8 +24,9 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "propose_plan",
+				"name": "request",
 				"input": {
+					"operation": "open",
 					"related_checked": true,
 					"related_issue_urls": ["https://github.com/acme/app/issues/50"]
 				}

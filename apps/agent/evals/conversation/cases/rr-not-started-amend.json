@@ -16,7 +16,7 @@
 		"posts": ["通知設定の画面に、メール通知のオン・オフも入れてほしい"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
+		"calls": [{ "name": "request", "input": { "operation": "open" } }],
 		"reply": { "ask": true, "includes_any": ["#52", "issues/52"] }
 	}
 }

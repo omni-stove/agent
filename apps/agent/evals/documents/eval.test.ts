@@ -152,7 +152,7 @@ describe("parseCase", () => {
 		["tool が無い", { ...valid, expect: { points: ["a"] } }, "expect.tool"],
 		[
 			"文書の tool でない",
-			{ ...valid, expect: { tool: "propose_plan", points: ["a"] } },
+			{ ...valid, expect: { tool: "request", points: ["a"] } },
 			"expect.tool は",
 		],
 		[

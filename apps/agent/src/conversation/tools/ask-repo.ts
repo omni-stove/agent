@@ -28,7 +28,7 @@ export interface AskRepoOutput {
 /**
  * What the model is told to write in `question`. It goes to investigator.yml as a `workflow_dispatch` input, which
  * stays in the repo's Actions logs, and the investigator cannot open the chat thread, so it has to stand alone and
- * leave out who the customers are, as `propose_plan`'s `request` does.
+ * leave out who the customers are, as the `request` field of `request`'s `open` does.
  */
 export const QUESTION_DESCRIPTION = [
 	"What to find out from the repository's code, in the user's language, written so that someone who reads only",

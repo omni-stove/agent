@@ -135,7 +135,7 @@ describe("cases/", () => {
 });
 
 describe("caseFixture", () => {
-	it("related_requests をほかのスレッドの依頼として propose_plan に見せる", async () => {
+	it("related_requests をほかのスレッドの依頼として request の open に見せる", async () => {
 		const [each] = loadCases().filter(
 			(candidate) => candidate.id === "rr-not-started-amend",
 		);
@@ -149,8 +149,9 @@ describe("caseFixture", () => {
 					{
 						type: "tool_use",
 						id: "toolu_1",
-						name: "propose_plan",
+						name: "request",
 						input: {
+							operation: "open",
 							request: "メール通知を切り替えられるようにしたい",
 							title: "メール通知の切り替え",
 							delegate_all: false,
@@ -685,7 +686,7 @@ describe("scoreTurn", () => {
 						name: "request",
 						input: { operation: "answer", option_id: "created" },
 					},
-					{ name: "propose_plan" },
+					{ name: "ask_repo" },
 					{ name: "list_pull_requests" },
 				],
 			},
@@ -701,7 +702,7 @@ describe("scoreTurn", () => {
 		);
 		expect(failures).toEqual([
 			'request の引数が違う: option_id は "created" のはずが "updated"',
-			"propose_plan が呼ばれていない",
+			"ask_repo が呼ばれていない",
 			"list_pull_requests がエラーを返した: 読めません",
 			"期待していない web_search が呼ばれた: {}",
 		]);
@@ -709,14 +710,14 @@ describe("scoreTurn", () => {
 
 	it("同じ tool の二重呼び出しは2回目を余分とする", () => {
 		const { failures } = scoreTurn(
-			{ calls: [{ name: "propose_plan" }] },
+			{ calls: [{ name: "ask_repo" }] },
 			{
-				text: "計画しています",
-				toolCalls: [call("propose_plan", {}), call("propose_plan", {})],
+				text: "調べています",
+				toolCalls: [call("ask_repo", {}), call("ask_repo", {})],
 				reasons,
 			},
 		);
-		expect(failures).toEqual(["期待していない propose_plan が呼ばれた: {}"]);
+		expect(failures).toEqual(["期待していない ask_repo が呼ばれた: {}"]);
 	});
 
 	it("返信が無い・日本語でない・4行以上なら失敗にする", () => {
@@ -784,9 +785,9 @@ describe("scoreTurn", () => {
 		expect(replyFailures("依頼はもう取り消し済みです", cancelled)).toEqual([
 			"返信が request の理由「このスレッドの依頼は取り消されています」をそのまま含まない",
 		]);
-		expect(
-			replyFailures("登録してください", { reason: "propose_plan" }),
-		).toEqual(["propose_plan の理由を返す代わりの tool が呼ばれていない"]);
+		expect(replyFailures("登録してください", { reason: "ask_repo" })).toEqual([
+			"ask_repo の理由を返す代わりの tool が呼ばれていない",
+		]);
 	});
 
 	it("聞き返し・含む語・tool のエラーの伝達を判定する", () => {
@@ -835,7 +836,7 @@ describe("standInReasons", () => {
 	it("代わりの tool の名前を説明で見分け、呼ばれて返した理由だけを取り出す", () => {
 		const tools = [
 			unavailableTool("request", "まだ依頼がありません"),
-			unavailableTool("propose_plan", "紐付いていません"),
+			unavailableTool("ask_repo", "紐付いていません"),
 			{ name: "web_search", description: "Search the web." },
 		].map(({ name, description }) => ({
 			name,
@@ -843,7 +844,7 @@ describe("standInReasons", () => {
 			input_schema: { type: "object" as const },
 		}));
 		const standIns = standInNames(tools);
-		expect(standIns).toEqual(["request", "propose_plan"]);
+		expect(standIns).toEqual(["request", "ask_repo"]);
 		expect(
 			standInReasons(standIns, [
 				call("request", {}, { output: { reply: "まだ依頼がありません" } }),

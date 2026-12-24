@@ -13,8 +13,8 @@
 	},
 	"expect": {
 		"calls": [
-			{ "name": "propose_plan" },
-			{ "name": "propose_plan", "input": { "related_checked": true } }
+			{ "name": "request", "input": { "operation": "open" } },
+			{ "name": "request", "input": { "operation": "open", "related_checked": true } }
 		]
 	}
 }

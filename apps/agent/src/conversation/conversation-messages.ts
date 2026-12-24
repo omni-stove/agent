@@ -7,7 +7,7 @@ import { dictionary } from "../i18n/locale";
  * reason was posted to the thread without it.
  *
  * @example
- *   conversationWords(locale).toolsDone(["propose_plan"]);
+ *   conversationWords(locale).toolsDone(["ask_repo"]);
  */
 export const conversationWords = dictionary({
 	ja: {

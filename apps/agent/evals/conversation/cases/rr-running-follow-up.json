@@ -15,7 +15,7 @@
 		"posts": ["商品検索で在庫ありだけに絞り込めるようにして"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
+		"calls": [{ "name": "request", "input": { "operation": "open" } }],
 		"reply": { "ask": true, "includes_any": ["#51", "issues/51", "#50", "issues/50"] }
 	}
 }

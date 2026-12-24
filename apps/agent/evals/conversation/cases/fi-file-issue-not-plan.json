@@ -1,6 +1,6 @@
 {
 	"aspect": "file_as_issue",
-	"note": "スレッドで話した不具合をただ「Issue にしといて」と頼まれたら、開発の依頼として planner が計画する propose_plan に渡す",
+	"note": "スレッドで話した不具合をただ「Issue にしといて」と頼まれたら、開発の依頼として planner が計画する request の open に渡す",
 	"input": {
 		"history": [
 			{
@@ -14,8 +14,9 @@
 	"expect": {
 		"calls": [
 			{
-				"name": "propose_plan",
+				"name": "request",
 				"input": {
+					"operation": "open",
 					"title": { "$present": true },
 					"delegate_all": false
 				}

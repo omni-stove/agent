@@ -235,7 +235,6 @@ describe("unattendedTools", () => {
 		for (const trigger of ["schedule", "api"] as UnattendedTrigger[]) {
 			const offered = names(unattendedTools(everyTool(), trigger));
 			for (const name of [
-				"propose_plan",
 				"request",
 				"booking",
 				"reminder",

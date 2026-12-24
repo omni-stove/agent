@@ -37,17 +37,26 @@ import {
 	type RequestChangeOutput,
 } from "./request-change";
 import { requestWords } from "./request-messages";
+import {
+	openRequestOperation,
+	REQUEST_DESCRIPTION,
+	type RequestOpenDeps,
+	type RequestOpenInput,
+	type RequestOpenOutput,
+} from "./request-open";
 import { type ReadRequestOutput, readRequest } from "./request-read";
 import { ISSUE_NUMBER_PROPERTY } from "./thread-request";
 
 /**
- * What `request` does: `change` changes or redoes what the agent does for a request (its plan, a filed issue, the
- * worker's run or a pull request), `cancel` drops the thread's latest request, `hand_over` changes a request's
- * requester, `pause_reminders` and `resume_reminders` stop and restart the agent's reminders about a request's open
- * questions and decisions, `read` reads how the thread's filed request is going, and `answer` records a reply to one
- * of the thread's open questions or decisions.
+ * What `request` does: `open` files a new request for the planner (or, as a follow-up, the issue worker), `change`
+ * changes or redoes what the agent does for a request (its plan, a filed issue, the worker's run or a pull request),
+ * `cancel` drops the thread's latest request, `hand_over` changes a request's requester, `pause_reminders` and
+ * `resume_reminders` stop and restart the agent's reminders about a request's open questions and decisions, `read`
+ * reads how the thread's filed request is going, and `answer` records a reply to one of the thread's open questions
+ * or decisions.
  */
 export type RequestOperation =
+	| "open"
 	| "change"
 	| "cancel"
 	| "hand_over"
@@ -56,8 +65,11 @@ export type RequestOperation =
 	| "read"
 	| "answer";
 
-/** The operation that names its own target, offered in any thread, with a request or not. */
-const TARGETED_OPERATIONS: readonly RequestOperation[] = ["change"];
+/**
+ * The operations offered in any thread, whatever its request's status: `open`, whose refusals (a request still being
+ * planned, an unbound channel) are its own to post, and `change`, which names its own target.
+ */
+const ALWAYS_OPERATIONS: readonly RequestOperation[] = ["open", "change"];
 
 /** The operations that act on the thread's latest request, held back while it is missing or cancelled. */
 const LATEST_OPERATIONS: readonly RequestOperation[] = [
@@ -74,20 +86,22 @@ const READ_OPERATIONS: readonly RequestOperation[] = ["read"];
 const ANSWER_OPERATIONS: readonly RequestOperation[] = ["answer"];
 
 const OPERATIONS: readonly RequestOperation[] = [
-	...TARGETED_OPERATIONS,
+	...ALWAYS_OPERATIONS,
 	...LATEST_OPERATIONS,
 	...READ_OPERATIONS,
 	...ANSWER_OPERATIONS,
 ];
 
 /**
- * The input of `request`, as the model sends it. `cancel` and `read` read nothing else; `change` reads `target` and
- * `instruction` ({@link RequestChangeInput}); `hand_over` reads the fields of {@link HandOverRequestInput};
- * `pause_reminders` reads `until` and `issue_number`; `resume_reminders` reads `issue_number`; `answer` reads
- * `question_id`, `decision_id`, `option_id` and `custom_text` ({@link RequestAnswerInput}).
+ * The input of `request`, as the model sends it. `cancel` and `read` read nothing else; `open` reads the fields of
+ * {@link RequestOpenInput}; `change` reads `target` and `instruction` ({@link RequestChangeInput}); `hand_over` reads
+ * the fields of {@link HandOverRequestInput}; `pause_reminders` reads `until` and `issue_number`; `resume_reminders`
+ * reads `issue_number`; `answer` reads `question_id`, `decision_id`, `option_id` and `custom_text`
+ * ({@link RequestAnswerInput}).
  */
 export interface RequestInput
 	extends Partial<HandOverRequestInput>,
+		RequestOpenInput,
 		RequestChangeInput,
 		RequestAnswerInput {
 	operation: RequestOperation;
@@ -100,6 +114,7 @@ export interface RequestInput
 
 /** What `request` returns to the model: the output of its operation. */
 export type RequestOutput =
+	| RequestOpenOutput
 	| RequestChangeOutput
 	| CancelRequestOutput
 	| HandOverRequestOutput
@@ -109,8 +124,18 @@ export type RequestOutput =
 	| AnswerDecisionOutput;
 
 /** What {@link requestTool} needs. */
-export interface RequestToolDeps {
-	/** The thread's SQLite. */
+export interface RequestToolDeps
+	extends Pick<
+		RequestOpenDeps,
+		| "directory"
+		| "reader"
+		| "files"
+		| "threadId"
+		| "threadUrl"
+		| "requests"
+		| "unbound"
+	> {
+	/** The thread's SQLite, where `open` opens a request. */
 	store: ThreadStore;
 	github: GitHubOperations;
 	users: UserRegistry;
@@ -121,9 +146,12 @@ export interface RequestToolDeps {
 	 * postponement by `pause_reminders`.
 	 */
 	schedule: (at: Date, target: ReminderTarget) => Promise<void>;
-	/** The planner, issue-worker and fix runs in flight, which `read` lists and `change` checks (D1's `runs`). */
+	/**
+	 * The planner, issue-worker and fix runs in flight, which `read` lists, `change` checks and `open` reads of other
+	 * threads' requests (D1's `runs`).
+	 */
 	runs: IssueRunLookup;
-	/** The materials of the requests' parent issues, which `read` lists. */
+	/** The materials of the requests' parent issues, which `read` lists and `open` registers. */
 	ledger: ReferenceLedger;
 	/**
 	 * D1's `issue_links`: where `change` finds the request an issue belongs to, and forgets the manual issues it
@@ -140,7 +168,10 @@ export interface RequestToolDeps {
 	 * thread's request waits for answers to its questions, `null` otherwise.
 	 */
 	questions: AnswerQuestion | null;
-	/** The channel's repo, which `change` reads a bare issue number in; `null` for an unbound channel. */
+	/**
+	 * The channel's repo, which `open` files on and `change` reads a bare issue number in; `null` for an unbound
+	 * channel, where `open` refuses with `unbound`.
+	 */
 	repo: RepoName | null;
 	/**
 	 * Why `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` are not offered (the thread has no request,
@@ -161,6 +192,8 @@ export interface RequestToolDeps {
 /**
  * Builds the conversation tool `request`, which takes what to do with a request as `operation`:
  *
+ * - `open` files a new request on the channel's repo for the planner, or with `follow_up` for the issue worker
+ *   (`openRequestOperation`).
  * - `change` changes or redoes what the agent does for the request an issue or PR belongs to, or this thread's: the
  *   answer to a stuck PR's decision, a PR fix, a re-plan, a correction of an issue not started on, or the worker run
  *   again, chosen from where the target stands (`changeRequestOperation`).
@@ -174,8 +207,9 @@ export interface RequestToolDeps {
  * - `answer` records a reply as the answer to one of the thread's open questions (by `question_id`) or open
  *   decisions (by `decision_id`), as one of its options or as free text (`answerRequestOperation`).
  *
- * Only the operations allowed now are in the schema: `change` always, since the issue or PR to change is often
- * another thread's; `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` unless `deps.blocked` is given;
+ * Only the operations allowed now are in the schema: `open` always, with its fields, since what refuses it (a
+ * request of the thread still being planned or waiting for answers, an unbound channel with `deps.unbound`) is posted
+ * by `open` itself; `change` always, since the issue or PR to change is often another thread's; `cancel`, `hand_over`, `pause_reminders` and `resume_reminders` unless `deps.blocked` is given;
  * `read` unless `deps.unfiled` is; `answer`, with its four fields, unless `deps.unasked` is. Register it in the
  * turn's `ToolRegistry` of every registered user. The reminders' pause is part of the request, so turning the
  * `reminders` tool group off leaves it.
@@ -185,9 +219,11 @@ export interface RequestToolDeps {
  *   both), with `deps.blocked`, `deps.unfiled` or `deps.unasked` as the final answer for an operation held back, or
  *   as the operation refuses its input.
  * @example
- *   // offers `change` alone
+ *   // offers `open` and `change` alone, `open` refusing with the channel's reason
  *   requestTool({
  *     ...deps,
+ *     repo: null,
+ *     unbound: channelWords(locale).notBound,
  *     questions: null,
  *     blocked: words.noRequest,
  *     unfiled: words.notFiledYet,
@@ -202,7 +238,7 @@ export function requestTool(
 	const latest = blocked === null;
 	const asked = unasked === null;
 	const operations = [
-		...TARGETED_OPERATIONS,
+		...ALWAYS_OPERATIONS,
 		...(latest ? LATEST_OPERATIONS : []),
 		...(unfiled === null ? READ_OPERATIONS : []),
 		...(asked ? ANSWER_OPERATIONS : []),
@@ -211,6 +247,7 @@ export function requestTool(
 		name: "request",
 		description: [
 			"Act on a request in this thread, or on the request an issue or pull request belongs to.",
+			"open starts planning a new request to build, change or fix something in the channel's repository: it hands it to the planner. Pass every link and file the user gives as material for the request.",
 			"change changes or redoes what the agent does for a request: the plan, an issue already filed, the worker's run, or a pull request (review feedback, a change of approach, resolving its conflicts and CI failures). Name the issue or pull request as target and say what to change as instruction; which step it takes is decided from where it stands. When it returns status ask_target, nothing was done: show the user the candidates (number, title, state) and ask which one they mean, then call it again with that target.",
 			...(latest
 				? [
@@ -236,6 +273,47 @@ export function requestTool(
 				operation: {
 					type: "string",
 					enum: [...operations],
+				},
+				title: {
+					type: "string",
+					description:
+						"For open: a short issue title summarizing the request, in the user's language.",
+				},
+				request: {
+					type: "string",
+					description: `For open: ${REQUEST_DESCRIPTION}`,
+				},
+				delegate_all: {
+					type: "boolean",
+					description:
+						"For open: whether the user explicitly left every decision to the agent.",
+				},
+				reference_urls: {
+					type: "array",
+					items: { type: "string" },
+					description: "For open: links to materials for the request.",
+				},
+				reference_files: {
+					type: "array",
+					items: { type: "integer" },
+					description:
+						"For open: the numbers in <files> of the attached files that are material for the request.",
+				},
+				related_checked: {
+					type: "boolean",
+					description:
+						"For open: whether the requests an earlier call returned in `related` were already weighed.",
+				},
+				related_issue_urls: {
+					type: "array",
+					items: { type: "string" },
+					description:
+						"For open: the `url` of each request in `related` this one overlaps, builds on or should wait for.",
+				},
+				follow_up: {
+					type: "boolean",
+					description:
+						"For open: whether to hand it to the issue worker without the planner, as an addition to the requests in related_issue_urls. Only when the user chose that.",
 				},
 				target: {
 					type: ["string", "null"],
@@ -296,7 +374,7 @@ export function requestTool(
 		async run(input, context) {
 			const operation = OPERATIONS.find((each) => each === input.operation);
 			const heldBack =
-				operation === undefined || TARGETED_OPERATIONS.includes(operation)
+				operation === undefined || ALWAYS_OPERATIONS.includes(operation)
 					? null
 					: LATEST_OPERATIONS.includes(operation)
 						? blocked
@@ -308,6 +386,21 @@ export function requestTool(
 				throw new ToolError(heldBack, { final: true });
 			}
 			switch (operation) {
+				case "open":
+					return openRequestOperation(
+						deps,
+						{
+							title: input.title,
+							request: input.request,
+							delegate_all: input.delegate_all,
+							reference_urls: input.reference_urls,
+							reference_files: input.reference_files,
+							related_checked: input.related_checked,
+							related_issue_urls: input.related_issue_urls,
+							follow_up: input.follow_up,
+						},
+						context,
+					);
 				case "change":
 					return changeRequestOperation(
 						deps,

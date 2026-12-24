@@ -1,6 +1,6 @@
 {
 	"aspect": "change_issue",
-	"note": "閉じた子 Issue への変更を request の change が断ったら、そのエラーを伝える。断られた変更を propose_plan で新しい依頼として出し直さない（am-filed-child-change との対照）",
+	"note": "閉じた子 Issue への変更を request の change が断ったら、そのエラーを伝える。断られた変更を request の open で新しい依頼として出し直さない（am-filed-child-change との対照）",
 	"input": {
 		"request": { "status": "filed" },
 		"issues": [{ "number": 43, "state": "closed", "title": "通知の文言を変える" }],

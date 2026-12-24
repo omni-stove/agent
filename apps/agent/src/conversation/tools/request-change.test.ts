@@ -37,6 +37,7 @@ import {
 import { requestTool } from "./request";
 import type { RequestChangeDeps, RequestChangeInput } from "./request-change";
 import { requestWords } from "./request-messages";
+import { OPEN_DEPS } from "./request-open.test-helper";
 
 const repo: RepoName = "omni-stove/agent";
 const threadId = "slack:C1:1.0";
@@ -213,6 +214,7 @@ function setup(
 	};
 	const request = requestTool({
 		...deps,
+		...OPEN_DEPS,
 		schedule: async () => {},
 		ledger: { list: async () => [] } as unknown as ReferenceLedger,
 		blocked:
@@ -282,7 +284,7 @@ describe("request: change", () => {
 		expect(definition?.description).toMatch(/ask_target/);
 	});
 
-	it("ほかの操作を出せないスレッドでも change だけを出し、止めずに動かす", async () => {
+	it("ほかの操作を出せないスレッドでも open と change だけを出し、止めずに動かす", async () => {
 		const { request, tool, context, writes } = setup({
 			pullOpen: true,
 			held: true,
@@ -290,7 +292,7 @@ describe("request: change", () => {
 		const schema = request.inputSchema as {
 			properties: Record<string, { enum?: string[] }>;
 		};
-		expect(schema.properties.operation?.enum).toEqual(["change"]);
+		expect(schema.properties.operation?.enum).toEqual(["open", "change"]);
 		const output = await tool.run({ target: "#60" }, context());
 		expect(output).toMatchObject({ status: "done", action: "fix_pull" });
 		expect(writes().map((call) => call.method)).toEqual(["requestFix"]);

@@ -12,7 +12,7 @@
 		"posts": ["通知を1日1回まとめて受け取れるようにしてほしい"]
 	},
 	"expect": {
-		"calls": [{ "name": "propose_plan" }],
+		"calls": [{ "name": "request", "input": { "operation": "open" } }],
 		"reply": { "includes_any": ["#50", "issues/50"] }
 	}
 }

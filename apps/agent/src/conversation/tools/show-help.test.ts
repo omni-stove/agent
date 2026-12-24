@@ -19,7 +19,6 @@ import { helpWords } from "./show-help-messages";
 const NEEDS_GITHUB = helpWords("ja").needsGitHub;
 
 const DEV_TOOLS: ConversationToolName[] = [
-	"propose_plan",
 	"ask_repo",
 	"request",
 	"reference",
@@ -33,10 +32,25 @@ const full: HelpScope = {
 	channel: { repo: "acme/app" },
 	hidden: new Set(),
 	unusable: new Set(),
-	abilities: new Set(["read_links", "read_meeting_transcripts"]),
+	abilities: new Set([
+		"open_requests",
+		"read_links",
+		"read_meeting_transcripts",
+	]),
 	unlinked: new Set(),
 	needsGitHub: new Set<ConversationToolName>([...DEV_TOOLS, "channel_binding"]),
 };
+
+/** The text of the help's line on starting a request, in `locale`. */
+function openLine(locale: "ja" | "en"): string {
+	const line = helpWords(locale).extraLines.dev?.find(
+		({ needs }) => needs === "open_requests",
+	);
+	if (line === undefined) {
+		throw new Error("no line needs open_requests");
+	}
+	return line.text;
+}
 
 const admins = (any: boolean, root = any) => ({
 	any: async () => any,
@@ -203,19 +217,19 @@ describe("show_help", () => {
 		expect(unlinked).toContain("楽天トラベル");
 	});
 
-	it("開発の節の起票は propose_plan の行に、直す・やり直す・取り消し・交代は request の行に出す", () => {
+	it("開発の節の起票は依頼を始める行に、直す・やり直す・取り消し・交代は request の行に出す", () => {
 		const words = helpWords("ja");
 		const lines = helpText(full, "ja").split("\n");
-		const dev = lines.slice(
-			lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`) + 1,
-		);
-		expect(dev.slice(0, 2)).toEqual([
-			`- ${words.lines.propose_plan}`,
-			`- ${words.lines.request}`,
-		]);
+		const start = lines.indexOf(`**開発の依頼（acme/app、${NEEDS_GITHUB}）**`);
+		const dev = lines.slice(start + 1, lines.indexOf("", start));
+		expect(dev[0]).toBe(`- ${words.lines.request}`);
+		expect(dev).toContain(`- ${openLine("ja")}`);
 		for (const locale of ["ja", "en"] as const) {
 			expect(helpWords(locale).lines.request).toMatch(
 				locale === "ja" ? /^頼んだことを直す・やり直す。/ : /^Change or redo/,
+			);
+			expect(helpWords(locale).lines.request).not.toContain(
+				openLine(locale).slice(0, 12),
 			);
 		}
 		expect(words.lines.request).toContain("「この方針で計画し直して」");
@@ -377,7 +391,27 @@ describe("show_help", () => {
 			"ja",
 		);
 		expect(noRequest).not.toContain(words.lines.request);
-		expect(noRequest).toContain(words.lines.propose_plan);
+		expect(noRequest).toContain(openLine("ja"));
+	});
+
+	it("依頼を始める行は、起票できるターンでだけ GitHub の連携が要る印つきで出す", () => {
+		const unmarked = helpText(
+			{ ...full, needsGitHub: new Set<ConversationToolName>() },
+			"ja",
+		).split("\n");
+		expect(unmarked).toContain(
+			`- ${helpWords("ja").withNotes(openLine("ja"), [NEEDS_GITHUB])}`,
+		);
+		const unbound = helpText(
+			{
+				...full,
+				channel: { repo: null, reason: "紐付けてください" },
+				abilities: new Set(["read_links"]),
+			},
+			"ja",
+		);
+		expect(unbound).not.toContain(openLine("ja"));
+		expect(unbound).toContain(helpWords("ja").lines.request);
 	});
 
 	it("管理者だけの行は、頼んだ人がその管理者のときだけ出す", async () => {
