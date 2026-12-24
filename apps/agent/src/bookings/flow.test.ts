@@ -10,7 +10,7 @@ import type {
 } from "@agent/errand-contract";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CardElement } from "chat";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThreadSession } from "../agents/thread-session";
 import { ConfigChannelResolver } from "../channels/resolver";
 import {
@@ -503,7 +503,14 @@ async function requested(t: ReturnType<typeof setup>): Promise<string> {
 	return posted.messageId;
 }
 
+// The booked times are fixed dates, which `prepare` refuses once they are past; only `Date` is faked so timers run.
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.setSystemTime(Date.parse("2026-12-20T00:00:00Z"));
+});
+
 afterEach(() => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
 

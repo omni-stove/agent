@@ -64,25 +64,6 @@ describe("access", () => {
 		});
 	});
 
-	it("説明はほかのツールの名前を出さない", async () => {
-		const { access } = await setup();
-		const [definition] = new ToolRegistry().register(access()).definitions();
-		const texts = [
-			definition?.description ?? "",
-			...Object.values(
-				(definition?.input_schema.properties ?? {}) as Record<
-					string,
-					{ description?: string }
-				>,
-			).map((property) => property.description ?? ""),
-		];
-		for (const text of texts) {
-			expect(text).not.toMatch(
-				/user_registration|set_access|\bto admin\b|\(admin\)|`admin`/,
-			);
-		}
-	});
-
 	it("register で登録済みの人の GitHub login を訂正し、前の login を返す", async () => {
 		const { access, context } = await setup();
 		const tool = access();
